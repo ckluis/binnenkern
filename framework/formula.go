@@ -393,8 +393,10 @@ func (a *Engine) touch(r Resource, x Row) {
 // Seed files leave calculated fields out. Children settle before the parents
 // that total them because a pass repeats until nothing changes.
 func (a *Engine) calculateAll(s *State) error {
+	var last error
 	for range len(a.model) + 1 {
 		changed := false
+		last = nil
 		for _, r := range a.model {
 			if !slices.ContainsFunc(r.Fields, func(f Field) bool { return f.Formula != "" }) {
 				continue
@@ -402,16 +404,17 @@ func (a *Engine) calculateAll(s *State) error {
 			for _, x := range s.Rows[r.Route] {
 				moved, e := a.calculate(s, r, x)
 				if e != nil {
-					return fmt.Errorf("%s #%d: %w", r.Route, num(x["id"]), e)
+					// A payment can count before the lines it pays for do.
+					last = fmt.Errorf("%s #%d: %w", r.Route, num(x["id"]), e)
 				}
 				changed = changed || moved
 			}
 		}
 		if !changed {
-			return nil
+			break
 		}
 	}
-	return nil
+	return last
 }
 
 // fill supplies declared defaults for values the writer left out. A copied

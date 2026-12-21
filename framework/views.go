@@ -461,9 +461,9 @@ func (v *view) parentRef(route, ref string) Row {
 		return nil
 	}
 	for _, p := range target.Fields {
-		if parent := v.a.resource(p.Ref); parent != nil {
+		if parent := v.a.resource(p.Ref); parent != nil && p.Ref != ref {
 			key := r.prefix() + "_" + parent.prefix() + "_fk"
-			if own := r.field(key); own != nil && own.Ref == p.Ref {
+			if own := r.field(key); own != nil && own.From == "" && own.Ref == p.Ref {
 				return Row{"own": key, "ref": p.Name}
 			}
 		}

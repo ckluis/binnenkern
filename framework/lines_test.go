@@ -106,7 +106,7 @@ func TestDocumentLines(t *testing.T) {
 	a.do("GET", "/api/order_lines/3", "", 404)
 	// A removed identifier is never given to another line.
 	a.do("PATCH", "/api/orders/2", `{"sor_version":2,"order_lines":[{"sol_id":2}]}`, 200)
-	has(t, a.do("PATCH", "/api/orders/2", `{"sor_version":3,"order_lines":[{"sol_id":2},{"sol_prd_fk":2},{"sol_prd_fk":1}]}`, 200), `"sol_id":6`, `"sol_id":7`)
+	has(t, a.do("PATCH", "/api/orders/2", `{"sor_version":3,"order_lines":[{"sol_id":2},{"sol_prd_fk":2},{"sol_prd_fk":1,"sol_lac_fk":4100}]}`, 200), `"sol_lac_fk":4100`, `"sol_id":6`, `"sol_id":7`)
 	if o.DatabaseURL != "" {
 		// A second process that saw the earlier lines must drop them as well.
 		b := open(t, o)

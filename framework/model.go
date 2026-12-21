@@ -723,12 +723,12 @@ func (a *Engine) validate(s State) error {
 				return err
 			}
 			for _, w := range a.creationRules(r.Route) {
-				if x[w.Marker] == nil {
+				if x[w.Marker] == nil || x[w.ChildParent] == nil {
 					continue
 				}
 				key := "marker:" + w.Marker + ":" + fmt.Sprint(x[w.ChildParent])
 				if unique[key] {
-					return fmt.Errorf("a handoff already exists for this record")
+					return fmt.Errorf("%s already exist for this record", r.Route)
 				}
 				unique[key] = true
 			}
@@ -760,11 +760,11 @@ func (a *Engine) validate(s State) error {
 						return fmt.Errorf("missing target for %s", f.Name)
 					}
 					for _, parent := range a.resource(f.Ref).Fields {
-						if parent.Ref == "" {
+						if parent.Ref == "" || parent.Ref == f.Ref {
 							continue
 						}
 						for _, own := range r.Fields {
-							if own.Ref == parent.Ref && own.Name == r.prefix()+"_"+a.resource(parent.Ref).prefix()+"_fk" && ref[parent.Key] != x[own.Key] {
+							if own.Ref == parent.Ref && own.From == "" && own.Name == r.prefix()+"_"+a.resource(parent.Ref).prefix()+"_fk" && ref[parent.Key] != x[own.Key] {
 								return fmt.Errorf("inconsistent parent for %s", f.Name)
 							}
 						}
