@@ -89,6 +89,37 @@
         "label": "Income account",
         "type": "integer",
         "description": "Income account."
+      },
+      {
+        "name": "prd_stocked",
+        "label": "Stocked",
+        "type": "boolean",
+        "description": "Stocked.",
+        "default": false
+      },
+      {
+        "name": "prd_onhand",
+        "label": "On hand",
+        "type": "number",
+        "description": "On hand.",
+        "minimum": 0,
+        "formula": "sum(mov_in) - sum(mov_out)"
+      },
+      {
+        "name": "prd_worth",
+        "label": "Stock value",
+        "type": "number",
+        "description": "Stock value.",
+        "unit": "USD",
+        "formula": "sum(mov_added) - sum(mov_used)"
+      },
+      {
+        "name": "prd_average",
+        "label": "Average cost",
+        "type": "number",
+        "description": "Average cost.",
+        "minimum": 0,
+        "formula": "ratio(prd_worth, prd_onhand)"
       }
     ]
   },
@@ -122,7 +153,8 @@
         "enum": [
           "Draft",
           "Confirmed",
-          "Invoiced"
+          "Invoiced",
+          "Shipped"
         ],
         "default": "Draft"
       },
@@ -165,6 +197,14 @@
         "unit": "USD",
         "minimum": 0,
         "formula": "sor_net + sor_tax"
+      },
+      {
+        "name": "sor_open",
+        "label": "Not shipped",
+        "type": "number",
+        "description": "Not shipped.",
+        "minimum": 0,
+        "formula": "sum(sol_open)"
       }
     ]
   },
@@ -269,6 +309,14 @@
         "unit": "USD",
         "minimum": 0,
         "formula": "sol_net * sol_rate / 100"
+      },
+      {
+        "name": "sol_open",
+        "label": "Not shipped",
+        "type": "number",
+        "description": "Not shipped.",
+        "minimum": 0,
+        "formula": "sol_quantity - sum(shl_quantity)"
       }
     ]
   },
@@ -513,6 +561,182 @@
         "unit": "USD",
         "minimum": 0,
         "default": 0
+      }
+    ]
+  },
+  {
+    "route": "shipments",
+    "table": "shipment_shp",
+    "fields": [
+      {
+        "name": "shp_id",
+        "label": "Shipment ID",
+        "type": "integer",
+        "description": "Shipment ID."
+      },
+      {
+        "name": "shp_version",
+        "label": "Version",
+        "type": "integer",
+        "description": "Version."
+      },
+      {
+        "name": "shp_sor_fk",
+        "label": "Order",
+        "type": "integer",
+        "description": "Order."
+      },
+      {
+        "name": "shp_date",
+        "label": "Date",
+        "type": "date",
+        "description": "Date.",
+        "default": "$today"
+      },
+      {
+        "name": "shp_cost",
+        "label": "Cost",
+        "type": "number",
+        "description": "Cost.",
+        "unit": "USD",
+        "minimum": 0,
+        "formula": "sum(shl_cost)"
+      }
+    ]
+  },
+  {
+    "route": "shipment_lines",
+    "table": "shipment_line_shl",
+    "fields": [
+      {
+        "name": "shl_id",
+        "label": "Shipment line ID",
+        "type": "integer",
+        "description": "Shipment line ID."
+      },
+      {
+        "name": "shl_version",
+        "label": "Version",
+        "type": "integer",
+        "description": "Version."
+      },
+      {
+        "name": "shl_shp_fk",
+        "label": "Shipment",
+        "type": "integer",
+        "description": "Shipment."
+      },
+      {
+        "name": "shl_sol_fk",
+        "label": "Order line",
+        "type": "integer",
+        "description": "Order line."
+      },
+      {
+        "name": "shl_prd_fk",
+        "label": "Product",
+        "type": "integer",
+        "description": "Product.",
+        "optional": true
+      },
+      {
+        "name": "shl_quantity",
+        "label": "Quantity",
+        "type": "number",
+        "description": "Quantity.",
+        "minimum": 0
+      },
+      {
+        "name": "shl_stocked",
+        "label": "Stocked",
+        "type": "boolean",
+        "description": "Stocked.",
+        "default": false,
+        "from": "shl_prd_fk.prd_stocked"
+      },
+      {
+        "name": "shl_average",
+        "label": "Unit cost",
+        "type": "number",
+        "description": "Unit cost.",
+        "minimum": 0,
+        "default": 0,
+        "from": "shl_prd_fk.prd_average"
+      },
+      {
+        "name": "shl_taken",
+        "label": "Taken from stock",
+        "type": "number",
+        "description": "Taken from stock.",
+        "minimum": 0,
+        "formula": "shl_quantity * shl_stocked"
+      },
+      {
+        "name": "shl_cost",
+        "label": "Cost",
+        "type": "number",
+        "description": "Cost.",
+        "unit": "USD",
+        "minimum": 0,
+        "formula": "shl_taken * shl_average"
+      }
+    ]
+  },
+  {
+    "route": "moves",
+    "table": "stock_move_mov",
+    "fields": [
+      {
+        "name": "mov_id",
+        "label": "Move ID",
+        "type": "integer",
+        "description": "Move ID."
+      },
+      {
+        "name": "mov_version",
+        "label": "Version",
+        "type": "integer",
+        "description": "Version."
+      },
+      {
+        "name": "mov_prd_fk",
+        "label": "Product",
+        "type": "integer",
+        "description": "Product."
+      },
+      {
+        "name": "mov_in",
+        "label": "In",
+        "type": "number",
+        "description": "In.",
+        "minimum": 0,
+        "default": 0
+      },
+      {
+        "name": "mov_out",
+        "label": "Out",
+        "type": "number",
+        "description": "Out.",
+        "minimum": 0,
+        "default": 0
+      },
+      {
+        "name": "mov_added",
+        "label": "Value in",
+        "type": "number",
+        "description": "Value in.",
+        "minimum": 0,
+        "default": 0,
+        "unit": "USD"
+      },
+      {
+        "name": "mov_used",
+        "label": "Value out",
+        "type": "number",
+        "description": "Value out.",
+        "minimum": 0,
+        "default": 0,
+        "unit": "USD"
       }
     ]
   }

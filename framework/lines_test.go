@@ -181,6 +181,11 @@ func TestLineDefinitions(t *testing.T) {
 		{`"Each": "order_lines"`, `"Each": "entry_lines"`},
 		{`"$inv_due"`, `"$inv_status"`},
 		{`"Less": "jln_credit"`, `"Less": "jln_debit"`},
+		{`"shl_quantity * shl_stocked"`, `"shl_quantity * sum(shl_stocked)"`},
+		{`"ratio(prd_worth, prd_onhand)"`, `"ratio(prd_worth)"`},
+		{`"shl_sol_fk": "$sol_id"`, `"shl_sol_fk": 1`},
+		{`"If": "$shl_taken"`, `"If": "$sol_open"`},
+		{`"Each": "shipment_lines"`, `"Each": "invoice_lines"`},
 	} {
 		dir := t.TempDir()
 		if err := os.CopyFS(dir, os.DirFS("testdata/books")); err != nil {
@@ -207,4 +212,66 @@ func TestLineDefinitions(t *testing.T) {
 			t.Fatal("accepted", bad[1])
 		}
 	}
+}
+
+// An order leaves in two shipments. The caller chooses the lines, stock goes
+// out at its average cost, and the order closes with the last of them.
+func TestChosenLines(t *testing.T) {
+	o := bk.Options{Dir: "testdata/books", DatabaseURL: os.Getenv("BK_LINES_TEST_DATABASE")}
+	if o.DatabaseURL != "" {
+		o.InitDatabase = true
+	}
+	o.Identities = []bk.Identity{{Login: "ada", User: 1, Role: "admin", Secret: "ada"}, {Login: "ben", User: 2, Role: "seller", Secret: "ben"}}
+	a := open(t, o)
+	a.token = "ada"
+	has(t, a.get("/api/products/3"), `"prd_average":3.333333`, `"prd_onhand":3`, `"prd_worth":10`)
+	has(t, a.get("/api/products/1"), `"prd_average":0`)
+	a.do("POST", "/api/orders", `{"sor_name":"Bins","sor_usr_fk":2,"order_lines":[{"sol_prd_fk":3,"sol_quantity":5},{"sol_prd_fk":2,"sol_quantity":2},{"sol_name":"Freight","sol_price":5,"sol_lac_fk":4100}]}`, 200)
+	a.do("POST", "/api/actions/confirm_order", `{"id":2,"version":1}`, 200)
+	revision := a.get("/api/revision")
+	ship := func(version, lines string, status int) string {
+		return a.do("POST", "/api/actions/ship_order", `{"id":2,"version":`+version+`,"shp_date":"2026-02-01"`+lines+`}`, status)
+	}
+	has(t, ship("2", "", 422), "Bin: On hand cannot go below zero")
+	has(t, ship("2", `,"shipment_lines":[{"shl_sol_fk":2,"shl_quantity":6}]`, 422), "Bin: Not shipped cannot go below zero")
+	has(t, ship("2", `,"shipment_lines":[{"shl_sol_fk":1,"shl_quantity":1}]`, 422), "line 1 does not match")
+	has(t, ship("2", `,"shipment_lines":[{"shl_sol_fk":[1],"shl_quantity":1}]`, 422), "line 1 does not match")
+	has(t, ship("2", `,"shipment_lines":[{"shl_sol_fk":2,"shl_quantity":1},{"shl_sol_fk":2,"shl_quantity":1}]`, 422), "line 2 does not match")
+	has(t, ship("2", `,"shipment_lines":[{"shl_sol_fk":2}]`, 422), "line 1 requires a valid Quantity")
+	has(t, ship("2", `,"shipment_lines":[{"shl_sol_fk":2,"shl_quantity":1,"shl_average":9}]`, 422), "unknown argument shl_average")
+	has(t, ship("2", `,"shipment_lines":[{"shl_sol_fk":2,"shl_quantity":0}]`, 422), "at least 1 line")
+	has(t, ship("2", `,"shipment_lines":[]`, 422), "at least 1 line")
+	if got := a.get("/api/revision"); got != revision {
+		t.Fatal("a refused shipment was stored")
+	}
+
+	// The workspace of a role offers the same choice as a form.
+	a.token = "ben"
+	has(t, a.get("/orders/2"), `name="shipment_lines[0][shl_quantity]"`, `value="5"`, "Freight")
+	has(t, a.rpc("tools/list", "{}"), "act_ship_order", `"shl_sol_fk"`)
+	form := url.Values{"id": {"2"}, "version": {"2"}, "shp_date": {"2026-02-01"}, "shipment_lines": {""},
+		"shipment_lines[0][shl_sol_fk]": {"2"}, "shipment_lines[0][shl_quantity]": {""}}
+	has(t, post(t, a, "/api/actions/ship_order", form, 422), "line 1 requires a valid Quantity")
+	form.Set("shipment_lines[0][shl_quantity]", "2")
+	form.Set("shipment_lines[1][shl_sol_fk]", "3")
+	form.Set("shipment_lines[1][shl_quantity]", "0")
+	has(t, post(t, a, "/api/actions/ship_order", form, 200), `"sor_open":6`, `"sor_status":"Confirmed"`)
+	a.token = "ada"
+	has(t, a.get("/api/shipments/1"), `"shl_cost":6.67`, `"shp_cost":6.67`)
+	has(t, a.get("/api/products/3"), `"prd_onhand":1`, `"prd_worth":3.33`)
+	has(t, a.get("/api/entries/1"), `"jln_credit":6.67`, `"jln_debit":6.67`)
+	ship("2", "", 409)
+
+	// The last unit takes the rest of the value, whatever rounding came before.
+	a.do("POST", "/api/moves", `{"mov_prd_fk":3,"mov_in":2,"mov_added":8}`, 200)
+	version := "4"
+	has(t, a.rpc("tools/call", `{"name":"act_ship_order","arguments":{"id":2,"version":3,"shp_date":"2026-02-02","shipment_lines":[{"shl_sol_fk":2,"shl_quantity":3}]}}`), `"sor_open":3`)
+	has(t, a.get("/api/products/3"), `"prd_average":0`, `"prd_onhand":0`, `"prd_worth":0`)
+	// Leaving the lines out ships everything that is left. Nothing here is
+	// stocked, so no goods move and no cost is posted.
+	has(t, ship(version, "", 200), `"sor_open":0`, `"sor_status":"Shipped"`)
+	a.do("GET", "/api/moves/5", "", 404)
+	a.do("GET", "/api/entries/3", "", 404)
+	has(t, a.get("/api/shipments/3"), `"shl_sol_fk":3`, `"shl_sol_fk":4`)
+	without(t, a.get("/api/shipments/3"), `"shl_sol_fk":2`)
 }

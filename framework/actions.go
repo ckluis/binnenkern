@@ -93,6 +93,21 @@ func (a *Engine) actionSchema(d Action) Row {
 		props["message"] = Row{"type": "string", "minLength": 1, "maxLength": 4000}
 		required = append(required, "message")
 	}
+	source := a
+	if a.root != nil {
+		source = a.root
+	}
+	for _, rule := range d.lineRules() {
+		into, key := source.resource(rule.Into), source.lineKey(rule)
+		fields := Row{key: Row{"type": "integer", "minimum": 1, "description": "Identifies a line in " + rule.Each + " of this record."}}
+		for _, k := range rule.Inputs {
+			f := *into.field(k)
+			f.Default = nil
+			fields[k] = f.schema()
+		}
+		props[rule.Into] = Row{"type": "array", "maxItems": a.config.Lines[rule.Into].limit(), "items": schema(fields, append([]string{key}, rule.Inputs...)...),
+			"description": "The lines to include. Leave it out to accept every suggested value. A line you do not name is not included."}
+	}
 	return schema(props, required...)
 }
 func (a *Engine) actionValues(d Action, x, in Row) (Row, error) {
@@ -148,6 +163,10 @@ func (a *Engine) runAction(name string, in Row, editor bool) (Row, error) {
 		}
 		return a.appendEvent(name, d, id, argString(in, "message"), editor)
 	}
+	in, picks, e := a.pickLines(d, x, in)
+	if e != nil {
+		return nil, e
+	}
 	values, e := a.actionValues(d, x, in)
 	if e != nil {
 		return nil, e
@@ -179,7 +198,7 @@ func (a *Engine) runAction(name string, in Row, editor bool) (Row, error) {
 			return nil, err
 		}
 		if d.Creates != nil {
-			made, err := a.writer().create(state, d.Creates, &full, updated, nil, inputs)
+			made, err := a.writer().create(state, d.Creates, &full, updated, nil, inputs, picks)
 			if err != nil {
 				return nil, err
 			}
@@ -426,6 +445,18 @@ func (a *Engine) handleOperations(w http.ResponseWriter, r *http.Request, editor
 			return true
 		}
 		in = Row{}
+		if len(d.lineRules()) != 0 {
+			root := a
+			if a.root != nil {
+				root = a.root
+			}
+			lines, _, e := root.lineValues(root.resource(d.Creates.Create), r.PostForm)
+			if e != nil {
+				result(w, nil, e)
+				return true
+			}
+			in = lines
+		}
 		for k, v := range r.PostForm {
 			if len(v) != 1 || k != "id" && k != "version" && !(d.Event != "" && k == "message") && !slices.Contains(d.Inputs, k) {
 				http.Error(w, "Unexpected input", 422)

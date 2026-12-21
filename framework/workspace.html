@@ -9,6 +9,7 @@
 {{if .field.Ref}}{{template "reference" .reference}}
 {{else if .field.Enum}}<select name="{{.field.Name}}">{{range .field.Enum}}<option>{{.}}</option>{{end}}</select>
 {{else}}<input name="{{.field.Name}}" value="{{plain .value}}" required {{with .field.Minimum}}min="{{.}}"{{end}} {{with .field.Maximum}}max="{{.}}"{{end}} {{if eq .field.Type "number"}}step="{{.field.Step}}"{{end}} {{if .field.Limit}}maxlength="{{.field.Limit}}"{{end}} type="{{if eq .field.Type "date"}}date{{else if eq .field.Type "number"}}number{{else}}text{{end}}">{{end}}</label>{{end}}
+{{range .lines}}<input type="hidden" name="{{.route}}" value=""><div class="sheet"><table><thead><tr><th>{{.noun}}</th>{{range .labels}}<th>{{.}}</th>{{end}}</tr></thead><tbody>{{range .rows}}{{$line := .}}<tr><td>{{.title}}<input type="hidden" name="{{.key}}" value="{{.id}}"></td>{{range .fields}}<td><input name="{{.name}}" aria-label="{{.field.Label}} · {{$line.title}}" value="{{plain .field.Default}}" required {{if eq .field.Type "number" "integer"}}type="number" step="{{.field.Step}}" {{with .field.Minimum}}min="{{.}}"{{end}} {{with .field.Maximum}}max="{{.}}"{{end}}{{end}}></td>{{end}}</tr>{{end}}</tbody></table></div>{{end}}
 <button>{{.name}}</button></form></details>{{end}}{{end}}</div></article>{{end}}
 {{define "summary"}}{{end}}
 <!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>{{.Name}} · My workspace</title>

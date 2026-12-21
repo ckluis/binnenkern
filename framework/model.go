@@ -57,6 +57,10 @@ type Rule struct {
 	Resource, Field, Equals, Create string
 	Values                          Row
 	Lines                           []LineRule `json:"Lines,omitempty"`
+	// Each creates one record for every line of a document. If names a value,
+	// and nothing is created when it is empty, zero or false.
+	Each string `json:"Each,omitempty"`
+	If   string `json:"If,omitempty"`
 }
 type Condition struct {
 	Field, Op string

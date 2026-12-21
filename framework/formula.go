@@ -12,10 +12,11 @@ import (
 )
 
 // A formula is arithmetic over fields of one record, plus sum() over records
-// that reference it. It holds no functions, no conditions and no side effects,
-// so the catalog can publish it and every surface shows the same amount.
+// that reference it. min(), max() and ratio() take two amounts, and a yes/no
+// field counts as 1 or 0. It holds no conditions and no side effects, so the
+// catalog can publish it and every surface shows the same amount.
 type formula struct {
-	op          byte // n number, f field, s sum, or one of + - * /
+	op          byte // n number, f field, s sum, < min, > max, : ratio, or one of + - * /
 	value       *big.Rat
 	name        string
 	left, right *formula
@@ -38,6 +39,8 @@ func parseFormula(src string) (*formula, error) {
 	formulas.Store(src, x)
 	return x, nil
 }
+
+var pairs = map[string]byte{"min": '<', "max": '>', "ratio": ':'}
 
 type formulaParser struct {
 	src string
@@ -111,6 +114,23 @@ func (p *formulaParser) term(depth int) (*formula, error) {
 		p.at++
 		return &formula{op: 's', name: x.name}, nil
 	}
+	if op := pairs[word]; op != 0 && p.peek() == '(' {
+		p.at++
+		x := &formula{op: op}
+		var e error
+		if x.left, e = p.sum(depth + 1); e == nil && p.peek() != ',' {
+			e = fmt.Errorf("%s takes two amounts", word)
+		}
+		if e != nil {
+			return nil, e
+		}
+		p.at++
+		if x.right, e = p.sum(depth + 1); e == nil && p.peek() != ')' {
+			e = fmt.Errorf("%s takes two amounts", word)
+		}
+		p.at++
+		return x, e
+	}
 	return &formula{op: 'f', name: word}, nil
 }
 func (x *formula) walk(visit func(*formula)) {
@@ -122,6 +142,9 @@ func (x *formula) walk(visit func(*formula)) {
 }
 
 func decimal(v any) *big.Rat {
+	if v == true {
+		return big.NewRat(1, 1)
+	}
 	n, _ := v.(float64)
 	r, _ := new(big.Rat).SetString(strconv.FormatFloat(n, 'f', -1, 64))
 	return r
@@ -207,7 +230,7 @@ func (a *Engine) checkFormulas() error {
 				default:
 					return
 				}
-				if !numeric(src) || src.protected() || src.CurrencyField != "" {
+				if !numeric(src) && (n.op != 'f' || src == nil || src.Type != "boolean") || src.protected() || src.CurrencyField != "" {
 					e = fmt.Errorf("%s cannot use %s", f.Name, n.name)
 					return
 				}
@@ -278,8 +301,16 @@ func (a *Engine) calculate(s *State, r Resource, x Row) (bool, error) {
 			return out.Sub(left, right), nil
 		case '*':
 			return out.Mul(left, right), nil
+		case '<', '>':
+			if (left.Cmp(right) < 0) == (n.op == '<') {
+				return left, nil
+			}
+			return right, nil
 		}
 		if right.Sign() == 0 {
+			if n.op == ':' {
+				return out, nil
+			}
 			return nil, fmt.Errorf("cannot divide by zero")
 		}
 		return out.Quo(left, right), nil
@@ -365,7 +396,7 @@ func (a *Engine) carry(s *State, r Resource, before, after Row) error {
 			next := maps.Clone(x)
 			changed, e := a.calculate(s, parent, next)
 			if e != nil {
-				return e
+				return fmt.Errorf("%s: %w", a.recordTitle(parent, x), e)
 			}
 			if changed {
 				old = maps.Clone(old)

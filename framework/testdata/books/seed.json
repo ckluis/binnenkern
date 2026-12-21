@@ -45,7 +45,8 @@
       "name": "Rack",
       "price": 19.99,
       "tax": 8.875,
-      "lac_fk": 4000
+      "lac_fk": 4000,
+      "stocked": false
     },
     {
       "id": 2,
@@ -53,7 +54,17 @@
       "name": "Setup",
       "price": 150,
       "tax": 0,
-      "lac_fk": 4100
+      "lac_fk": 4100,
+      "stocked": false
+    },
+    {
+      "id": 3,
+      "version": 1,
+      "name": "Bin",
+      "price": 10,
+      "tax": 0,
+      "lac_fk": 4000,
+      "stocked": true
     }
   ],
   "orders": [
@@ -79,6 +90,17 @@
       "discount": 0,
       "rate": 0,
       "lac_fk": 4100
+    }
+  ],
+  "moves": [
+    {
+      "id": 1,
+      "version": 1,
+      "prd_fk": 3,
+      "in": 3,
+      "out": 0,
+      "added": 10,
+      "used": 0
     }
   ]
 }

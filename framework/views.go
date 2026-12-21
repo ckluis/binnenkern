@@ -58,17 +58,22 @@ func label(s string) string {
 	return b.String()
 }
 
-// orderBy sorts numbers by value and everything else as text. A key such as
-// "jln_jrn_fk.jrn_date" sorts by a field of the linked record.
-func orderBy(rows []Row, key string) []Row {
+// reach reads a field of a row, or of a record it links to.
+func reach(key string) func(Row) any {
 	link, remote, linked := strings.Cut(key, ".")
-	value := func(x Row) any {
+	return func(x Row) any {
 		if !linked {
 			return x[key]
 		}
 		target, _ := x.Links()[link].(Row)
 		return target[remote]
 	}
+}
+
+// orderBy sorts numbers by value and everything else as text. A key such as
+// "jln_jrn_fk.jrn_date" sorts by a field of the linked record.
+func orderBy(rows []Row, key string) []Row {
+	value := reach(key)
 	out := slices.Clone(rows)
 	slices.SortStableFunc(out, func(x, y Row) int {
 		a, b := value(x), value(y)
@@ -83,20 +88,22 @@ func orderBy(rows []Row, key string) []Row {
 }
 func filterRows(rows []Row, key, op string, args ...any) []Row {
 	var out []Row
+	value := reach(key)
 	for _, r := range rows {
-		x := fmt.Sprint(r[key])
+		v := value(r)
+		x := fmt.Sprint(v)
 		ok := false
 		for _, arg := range args {
 			y := fmt.Sprint(arg)
 			comparison := cmp.Compare(x, y)
-			if n, number := r[key].(float64); number {
+			if n, number := v.(float64); number {
 				m, e := strconv.ParseFloat(y, 64)
 				if e != nil {
 					continue
 				}
 				comparison = cmp.Compare(n, m)
 			}
-			if r[key] == nil && op != "eq" && op != "not" {
+			if v == nil && op != "eq" && op != "not" {
 				continue
 			}
 			switch op {
@@ -486,13 +493,14 @@ func (v *view) functions(ctx Row) template.FuncMap {
 			return r
 		},
 		"record": func(route string, id any) Row {
+			// Templates pass numbers, a user id or text from the address.
+			n, e := strconv.Atoi(plain(id))
 			r := v.a.resource(route)
-			if r != nil {
-				for _, x := range v.rows(route) {
-					if fmt.Sprint(x[r.prefix()+"_id"]) == fmt.Sprint(id) {
-						return x
-					}
-				}
+			if r == nil || e != nil {
+				return nil
+			}
+			if x := v.a.state.find(route, n); x != nil {
+				return v.a.context(*r, x, 0)
 			}
 			return nil
 		},

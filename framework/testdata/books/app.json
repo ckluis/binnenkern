@@ -23,6 +23,11 @@
         "jln_debit",
         "jln_credit"
       ]
+    },
+    "shipment_lines": {
+      "Parent": "shipments",
+      "Link": "shl_shp_fk",
+      "Minimum": 1
     }
   },
   "Presentation": {
@@ -38,6 +43,9 @@
     "entries": {
       "Title": "jrn_name",
       "Value": "jrn_total"
+    },
+    "order_lines": {
+      "Title": "sol_name"
     }
   },
   "Views": {
@@ -45,6 +53,17 @@
       "settled": [
         {
           "Field": "inv_due",
+          "Op": "eq",
+          "Values": [
+            "0"
+          ]
+        }
+      ]
+    },
+    "orders": {
+      "shipped": [
+        {
+          "Field": "sor_open",
           "Op": "eq",
           "Values": [
             "0"
@@ -94,6 +113,37 @@
         "Values": {
           "pay_inv_fk": "$inv_id"
         }
+      }
+    },
+    "ship_order": {
+      "Description": "Ship all or part of a confirmed order.",
+      "Resource": "orders",
+      "Require": {
+        "sor_status": "Confirmed"
+      },
+      "Inputs": [
+        "shp_date"
+      ],
+      "Creates": {
+        "Create": "shipments",
+        "Values": {
+          "shp_sor_fk": "$sor_id"
+        },
+        "Lines": [
+          {
+            "Into": "shipment_lines",
+            "Each": "order_lines",
+            "Inputs": [
+              "shl_quantity"
+            ],
+            "Nonzero": "shl_quantity",
+            "Values": {
+              "shl_sol_fk": "$sol_id",
+              "shl_prd_fk": "$sol_prd_fk",
+              "shl_quantity": "$sol_open"
+            }
+          }
+        ]
       }
     }
   },
@@ -205,6 +255,59 @@
           }
         }
       ]
+    },
+    "ship": {
+      "Resource": "orders",
+      "On": "ship_order",
+      "Steps": [
+        {
+          "Create": {
+            "Create": "moves",
+            "Each": "shipment_lines",
+            "If": "$shl_taken",
+            "Values": {
+              "mov_prd_fk": "$shl_prd_fk",
+              "mov_out": "$shl_taken",
+              "mov_used": "$shl_cost"
+            }
+          }
+        },
+        {
+          "Create": {
+            "Create": "entries",
+            "If": "$new.shipments.shp_cost",
+            "Values": {
+              "jrn_name": "Shipped goods",
+              "jrn_status": "Posted"
+            },
+            "Lines": [
+              {
+                "Into": "entry_lines",
+                "Each": "shipment_lines",
+                "Merge": true,
+                "Nonzero": "jln_debit",
+                "Values": {
+                  "jln_lac_fk": "$shl_sol_fk.sol_lac_fk",
+                  "jln_debit": "$shl_cost"
+                }
+              },
+              {
+                "Into": "entry_lines",
+                "Values": {
+                  "jln_lac_fk": 1100,
+                  "jln_credit": "$new.shipments.shp_cost"
+                }
+              }
+            ]
+          }
+        },
+        {
+          "When": "shipped",
+          "Set": {
+            "sor_status": "Shipped"
+          }
+        }
+      ]
     }
   },
   "Lifecycles": {
@@ -218,12 +321,14 @@
           "Confirmed"
         ],
         "Confirmed": [
-          "Invoiced"
+          "Invoiced",
+          "Shipped"
         ]
       },
       "Via": {
         "Confirmed": "confirm_order",
-        "Invoiced": "invoice_order"
+        "Invoiced": "invoice_order",
+        "Shipped": "ship_order"
       },
       "ActionOnly": true,
       "Editable": [
@@ -288,7 +393,8 @@
         "users"
       ],
       "Actions": [
-        "confirm_order"
+        "confirm_order",
+        "ship_order"
       ],
       "Reports": []
     },

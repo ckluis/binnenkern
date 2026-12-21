@@ -138,10 +138,13 @@ func (a *Engine) validateFlows() error {
 			}
 			if w := step.Create; w != nil {
 				n++
-				if !a.checkCreate(r, w, made) {
+				if !a.checkCreate(r, w, made) || slices.ContainsFunc(w.Lines, func(x LineRule) bool { return len(x.Inputs) != 0 }) {
 					return fail
 				}
-				made = append(made, w.Create)
+				// A later step can only refer to a record that always exists.
+				if w.Each+w.If == "" {
+					made = append(made, w.Create)
+				}
 			}
 			if len(step.Set) > 0 {
 				n++
@@ -282,16 +285,20 @@ func (a *Engine) advance(s *State, run *Run, now time.Time) error {
 				run.History = append(run.History, "reused "+w.Create)
 				continue
 			}
-			created, err := a.create(s, w, r, x, run.Made, nil)
+			created, err := a.createEach(s, w, r, x, run.Made)
 			if err != nil {
 				return err
+			}
+			if len(created) != 1 || w.Each != "" {
+				run.History = append(run.History, fmt.Sprintf("created %d %s", len(created), w.Create))
+				break
 			}
 			run.Made = maps.Clone(run.Made)
 			if run.Made == nil {
 				run.Made = map[string]int{}
 			}
-			run.Made[w.Create] = num(created["id"])
-			run.History = append(run.History, fmt.Sprintf("created %s #%d", w.Create, num(created["id"])))
+			run.Made[w.Create] = created[0]
+			run.History = append(run.History, fmt.Sprintf("created %s #%d", w.Create, created[0]))
 		case step.Approve != "":
 			run.Status = "approval"
 			run.Waiting = step.Approve

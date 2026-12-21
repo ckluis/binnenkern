@@ -40,7 +40,7 @@ func (v *view) commands(route string, id any) []Row {
 			f.Default = a.suggest(d, k, x)
 			fields = append(fields, f)
 		}
-		out = append(out, Row{"name": name, "label": d.caption(name), "description": d.Description, "fields": fields, "event": d.Event, "id": id, "version": x["version"]})
+		out = append(out, Row{"name": name, "label": d.caption(name), "description": d.Description, "fields": fields, "lines": a.choices(d, x), "event": d.Event, "id": id, "version": x["version"]})
 	}
 	return out
 }

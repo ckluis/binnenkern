@@ -11,13 +11,16 @@ import (
 // LineRule writes lines of a created document. Each names a line resource of
 // the source record and repeats the rule for every one of its lines. Merge
 // adds up amounts of lines that otherwise agree. A line whose Nonzero amount
-// is zero is left out, such as tax on an untaxed sale.
+// is zero is left out, such as tax on an untaxed sale. In a rule of an action,
+// Inputs are values the caller may choose for each source line. The rule's own
+// value is then the suggestion.
 type LineRule struct {
-	Into    string `json:"Into"`
-	Each    string `json:"Each,omitempty"`
-	Nonzero string `json:"Nonzero,omitempty"`
-	Merge   bool   `json:"Merge,omitempty"`
-	Values  Row    `json:"Values"`
+	Into    string   `json:"Into"`
+	Each    string   `json:"Each,omitempty"`
+	Nonzero string   `json:"Nonzero,omitempty"`
+	Merge   bool     `json:"Merge,omitempty"`
+	Inputs  []string `json:"Inputs,omitempty"`
+	Values  Row      `json:"Values"`
 }
 type record struct {
 	resource *Resource
@@ -102,13 +105,63 @@ func (a *Engine) valueOf(s *State, value any, made map[string]int, from ...recor
 	return nil
 }
 
+// eachSource checks a rule that repeats over lines. They belong to the source
+// record or to a document created earlier in the same run.
+func (a *Engine) eachSource(r *Resource, each string, made []string) []*Resource {
+	if each == "" {
+		return []*Resource{r}
+	}
+	parent := a.config.Lines[each].Parent
+	if parent == "" || parent != r.Route && !slices.Contains(made, parent) {
+		return nil
+	}
+	return []*Resource{a.resource(each), r}
+}
+
+// eachRecord lists what a rule repeats over, nearest record first.
+func (a *Engine) eachRecord(s *State, source record, each string, made map[string]int) [][]record {
+	if each == "" {
+		return [][]record{{source}}
+	}
+	id := num(source.row["id"])
+	if parent := a.config.Lines[each].Parent; parent != source.resource.Route {
+		id = made[parent]
+	}
+	var out [][]record
+	for _, line := range a.lineRows(*s, each, id) {
+		out = append(out, []record{{a.resource(each), line}, source})
+	}
+	return out
+}
+
+// checkIf accepts a reference to a number, a yes/no field or an optional value.
+func (a *Engine) checkIf(value string, made []string, from ...*Resource) bool {
+	for _, r := range a.model {
+		for i := range r.Fields {
+			f := r.Fields[i]
+			f.Managed, f.Key = false, ""
+			if strings.HasPrefix(value, "$") && a.checkValue(&f, value, made, from...) {
+				return true
+			}
+		}
+	}
+	return false
+}
+func present(v any) bool {
+	return v != nil && v != false && v != 0.0 && v != ""
+}
+
 func (a *Engine) checkCreate(r *Resource, w *Rule, made []string) bool {
 	dest := a.resource(w.Create)
 	if dest == nil || a.isLine(w.Create) || w.Marker != "" && (!dest.hasKey(w.Marker) || !dest.hasKey(w.ChildParent)) {
 		return false
 	}
+	each := a.eachSource(r, w.Each, made)
+	if each == nil || w.Each != "" && (w.Marker != "" || len(w.Lines) != 0) || w.If != "" && !a.checkIf(w.If, made, each...) {
+		return false
+	}
 	for name, value := range w.Values {
-		if !a.checkValue(dest.field(name), value, made, r) {
+		if !a.checkValue(dest.field(name), value, made, each...) {
 			return false
 		}
 	}
@@ -117,12 +170,20 @@ func (a *Engine) checkCreate(r *Resource, w *Rule, made []string) bool {
 		if into == nil || a.config.Lines[rule.Into].Parent != w.Create || len(rule.Values) == 0 {
 			return false
 		}
-		from := []*Resource{r}
-		if rule.Each != "" {
-			if a.config.Lines[rule.Each].Parent != r.Route {
+		from := a.eachSource(r, rule.Each, made)
+		if from == nil {
+			return false
+		}
+		if len(rule.Inputs) != 0 {
+			if a.lineKey(rule) == "" || rule.Merge || slices.ContainsFunc(w.Lines, func(x LineRule) bool { return x.Into == rule.Into && !slices.Equal(x.Inputs, rule.Inputs) }) {
 				return false
 			}
-			from = []*Resource{a.resource(rule.Each), r}
+			for _, k := range rule.Inputs {
+				f := into.field(k)
+				if _, ok := rule.Values[k]; !ok || f == nil || f.protected() || f.Ref != "" {
+					return false
+				}
+			}
 		}
 		if f := into.field(rule.Nonzero); rule.Nonzero != "" && !numeric(f) {
 			return false
@@ -137,7 +198,7 @@ func (a *Engine) checkCreate(r *Resource, w *Rule, made []string) bool {
 }
 
 // create writes a document from a rule inside the caller's transaction.
-func (a *Engine) create(s *State, w *Rule, r *Resource, x Row, made map[string]int, inputs Row) (Row, error) {
+func (a *Engine) create(s *State, w *Rule, r *Resource, x Row, made map[string]int, inputs Row, picks map[string][]Row) (Row, error) {
 	source := record{r, x}
 	values := Row{}
 	for k, v := range w.Values {
@@ -147,18 +208,19 @@ func (a *Engine) create(s *State, w *Rule, r *Resource, x Row, made map[string]i
 	lines := map[string][]Row{}
 	for _, rule := range w.Lines {
 		into := a.resource(rule.Into)
-		sources := [][]record{{source}}
-		if rule.Each != "" {
-			sources = nil
-			for _, line := range a.lineRows(*s, rule.Each, num(x["id"])) {
-				sources = append(sources, []record{{a.resource(rule.Each), line}, source})
-			}
-		}
 		var added []Row
-		for _, from := range sources {
+		for _, from := range a.eachRecord(s, source, rule.Each, made) {
 			line := Row{}
 			for k, v := range rule.Values {
 				line[k] = a.valueOf(s, v, made, from...)
+			}
+			if chosen, ok := picks[rule.Into]; ok && len(rule.Inputs) != 0 {
+				key := a.lineKey(rule)
+				i := slices.IndexFunc(chosen, func(pick Row) bool { return pick[key] == line[key] })
+				if i < 0 {
+					continue
+				}
+				maps.Copy(line, chosen[i])
 			}
 			if rule.Merge && merge(into, added, line) {
 				continue
@@ -175,6 +237,153 @@ func (a *Engine) create(s *State, w *Rule, r *Resource, x Row, made map[string]i
 		values[route] = list
 	}
 	return a.applyDocument(s, *a.resource(w.Create), 0, values, false, "@workflow")
+}
+
+// createEach writes one record for every line a rule repeats over. Without
+// Each that is a single record. The If value can leave any of them out.
+func (a *Engine) createEach(s *State, w *Rule, r *Resource, x Row, made map[string]int) ([]int, error) {
+	var out []int
+	for _, from := range a.eachRecord(s, record{r, x}, w.Each, made) {
+		if w.If != "" && !present(a.valueOf(s, w.If, made, from...)) {
+			continue
+		}
+		var created Row
+		var e error
+		if w.Each == "" {
+			created, e = a.create(s, w, r, x, made, nil, nil)
+		} else {
+			values := Row{}
+			for k, v := range w.Values {
+				values[k] = a.valueOf(s, v, made, from...)
+			}
+			created, e = a.applyDocument(s, *a.resource(w.Create), 0, values, false, "@workflow")
+		}
+		if e != nil {
+			return nil, e
+		}
+		out = append(out, num(created["id"]))
+	}
+	return out, nil
+}
+
+// lineKey is the field that ties a chosen line to the line it came from.
+func (a *Engine) lineKey(rule LineRule) string {
+	each := a.resource(rule.Each)
+	if each == nil {
+		return ""
+	}
+	for _, k := range slices.Sorted(maps.Keys(rule.Values)) {
+		if f := a.resource(rule.Into).fieldOrNil(k); f != nil && f.Ref == rule.Each && rule.Values[k] == "$"+each.prefix()+"_id" && !slices.Contains(rule.Inputs, k) {
+			return k
+		}
+	}
+	return ""
+}
+
+// lineRules are the lines an action lets its caller choose.
+func (d Action) lineRules() []LineRule {
+	var out []LineRule
+	if d.Creates != nil {
+		for _, rule := range d.Creates.Lines {
+			if len(rule.Inputs) != 0 {
+				out = append(out, rule)
+			}
+		}
+	}
+	return out
+}
+
+// pickLines separates chosen lines from the other inputs of an action. Leaving
+// the list out accepts every suggestion. A given list is complete: a source
+// line it does not name is left out of the new document.
+func (a *Engine) pickLines(d Action, x, in Row) (Row, map[string][]Row, error) {
+	rules := d.lineRules()
+	if len(rules) == 0 {
+		return in, nil, nil
+	}
+	if a.root != nil {
+		a = a.root
+	}
+	in = maps.Clone(in)
+	picks := map[string][]Row{}
+	for _, rule := range rules {
+		raw, ok := in[rule.Into]
+		if !ok {
+			continue
+		}
+		delete(in, rule.Into)
+		var list []Row
+		switch items := raw.(type) {
+		case []Row:
+			list = items
+		case []any:
+			for _, v := range items {
+				item, _ := v.(map[string]any)
+				list = append(list, item)
+			}
+		default:
+			return nil, nil, fmt.Errorf("invalid %s", rule.Into)
+		}
+		key, into := a.lineKey(rule), a.resource(rule.Into)
+		sources := a.lineRows(a.state, rule.Each, num(x["id"]))
+		seen := map[any]bool{}
+		for i, item := range list {
+			id := item[key]
+			if !slices.ContainsFunc(sources, func(line Row) bool { return line["id"] == id }) || seen[id] {
+				return nil, nil, fmt.Errorf("line %d does not match a line of this record", i+1)
+			}
+			seen[id] = true
+			for k := range item {
+				if k != key && !slices.Contains(rule.Inputs, k) {
+					return nil, nil, fmt.Errorf("line %d: unknown argument %s", i+1, k)
+				}
+			}
+			for _, k := range rule.Inputs {
+				if v, given := item[k]; !given || !into.field(k).check(v) {
+					return nil, nil, fmt.Errorf("line %d requires a valid %s", i+1, into.field(k).Label)
+				}
+			}
+		}
+		picks[rule.Into] = append([]Row{}, list...)
+	}
+	return in, picks, nil
+}
+
+// choices lays out the lines a caller can choose, with their suggestions.
+func (a *Engine) choices(d Action, x Row) []Row {
+	root := a
+	if a.root != nil {
+		root = a.root
+	}
+	var out []Row
+	for _, rule := range d.lineRules() {
+		into, each := root.resource(rule.Into), a.resource(rule.Each)
+		if each == nil {
+			continue
+		}
+		key := root.lineKey(rule)
+		rows := []Row{}
+		for _, from := range root.eachRecord(&root.state, record{root.resource(d.Resource), x}, rule.Each, nil) {
+			line := from[0].row
+			if n, _ := root.valueOf(&root.state, rule.Values[rule.Nonzero], nil, from...).(float64); rule.Nonzero != "" && n == 0 {
+				continue
+			}
+			i := len(rows)
+			fields := []Row{}
+			for _, k := range rule.Inputs {
+				f := *into.field(k)
+				f.Default = root.valueOf(&root.state, rule.Values[k], nil, from...)
+				fields = append(fields, Row{"field": f, "name": lineName(rule.Into, i, k)})
+			}
+			rows = append(rows, Row{"id": line["id"], "key": lineName(rule.Into, i, key), "title": a.recordTitle(*each, line), "from": a.context(*each, line, 0), "fields": fields})
+		}
+		var labels []string
+		for _, k := range rule.Inputs {
+			labels = append(labels, into.field(k).Label)
+		}
+		out = append(out, Row{"route": rule.Into, "each": rule.Each, "noun": each.noun(), "labels": labels, "rows": rows})
+	}
+	return out
 }
 func merge(r *Resource, lines []Row, line Row) bool {
 	for _, x := range lines {
@@ -225,7 +434,7 @@ func (a *Engine) checkCreates(name string, d Action) error {
 		if len(d.Suggest) > 0 && len(d.Inputs) == 0 {
 			return bad
 		}
-	} else if d.Event != "" || d.Extension != nil || d.After != "" || d.Self != "" || !a.checkCreate(a.resource(d.Resource), d.Creates, nil) {
+	} else if d.Event != "" || d.Extension != nil || d.After != "" || d.Self != "" || d.Creates.Each+d.Creates.If != "" || !a.checkCreate(a.resource(d.Resource), d.Creates, nil) {
 		return bad
 	}
 	for key, value := range d.Suggest {

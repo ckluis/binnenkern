@@ -84,12 +84,6 @@ func (a *Engine) checkLifecycles() error {
 				return fmt.Errorf("creator must be a managed required identity reference on %s", r.Route)
 			}
 		}
-		if l.Creator != "" {
-			c := r.field(l.Creator)
-			if c == nil || !c.Managed || c.Ref == "" || c.Ref != a.config.IdentityResource || c.Optional || c.protected() {
-				return fmt.Errorf("creator must be a managed required identity reference on %s", r.Route)
-			}
-		}
 		for _, state := range l.Editable {
 			if !slices.Contains(f.Enum, state) {
 				return fmt.Errorf("unknown editable state %s", state)

@@ -120,17 +120,38 @@ Three registry properties fill in the numbers.
 | `from` | `sol_prd_fk.prd_price` | Copied from the linked record when the line is added or the link changes. A later price change leaves existing lines alone. |
 | `default` | `$today`, `$in30days` or a constant | Used when a create leaves the field out |
 
-A calculated money field cannot go below zero. A balance such as `inv_amount - inv_paid` therefore stops an overpayment without another rule.
+Formulas also accept `min(a, b)`, `max(a, b)` and `ratio(a, b)`, which is a divided by b, or zero when b is zero. A yes/no field counts as 1 or 0, so `dll_quantity * dll_stocked` is the part of a delivery that leaves stock.
+
+Set `minimum` to 0 on a calculated field to refuse any change that would take it below zero. A balance such as `inv_amount - inv_paid` then stops an overpayment, and stock on hand stops a delivery of goods you do not have. The refusal names the record that ran out.
 
 ### Edit lines in a page
 
 Add `data-calculate="orders"` to the form and `data-lines="order_lines"` to the table. Mark each row `data-line` and supply an empty row in a `<template>`. `framework/lines.js` then adds, removes and reorders rows, and asks `POST /query/calculate` for amounts as the user types. That route runs the same calculation as a save and writes nothing. Without JavaScript the form still posts, and rows marked `data-spare` give room for new lines.
 
-`Presentation` accepts `Columns` for the order of fields and `Totals` for the figures under the lines. Role workspaces use both, so a document needs no page of its own there. In templates, `lines` returns the rows, `exact` writes an amount with its cents, `running` adds a running balance, and `orderBy` accepts a linked field such as `jln_jrn_fk.jrn_date`.
+`Presentation` accepts `Columns` for the order of fields and `Totals` for the figures under the lines. Role workspaces use both, so a document needs no page of its own there. In templates, `lines` returns the rows, `exact` writes an amount with its cents, `running` adds a running balance, and `orderBy` and `where` accept a linked field such as `jln_jrn_fk.jrn_date`.
 
 ### Create documents from actions
 
 A workflow `Create` step takes `Lines` to copy or compose child rows. `Each` repeats over the lines of the source, `Merge` adds rows that share the given fields, and `Nonzero` drops empty amounts. `$new.invoices` refers to a record created earlier in the same run. An action with `Creates` and `Inputs` collects the fields of the new record, and `Suggest` fills in a starting value. A failure in any step undoes all of them.
+
+Two more keys belong to a workflow `Create`. `Each` with a line resource creates one record per line, such as a stock movement for every delivered product. The lines may belong to the source record or to a document made earlier in the same run. `If` names a value, and nothing is created when that value is zero, false or empty.
+
+### Let people choose the lines
+
+An action can cover part of a document. Name the fields the caller may choose in `Inputs` of a line rule. The value of the rule becomes the suggestion.
+
+```json
+"deliver_order": {
+  "Resource": "orders",
+  "Inputs": ["dlv_date"],
+  "Creates": {"Create": "deliveries", "Values": {"dlv_sor_fk": "$sor_id"}, "Lines": [{
+    "Into": "delivery_lines", "Each": "order_lines", "Nonzero": "dll_quantity", "Inputs": ["dll_quantity"],
+    "Values": {"dll_sol_fk": "$sol_id", "dll_prd_fk": "$sol_prd_fk", "dll_quantity": "$sol_remaining"}
+  }]}
+}
+```
+
+One value must be the id of the source line, here `dll_sol_fk`, because it tells the chosen lines apart. Forms, the API and MCP then accept `"delivery_lines": [{"dll_sol_fk": 7, "dll_quantity": 12}]`. Leave the list out to accept every suggestion. A list you send is complete, and a line you do not name is not delivered. Role workspaces draw the table of quantities on their own. In a template, each entry of `commands` has `lines` with the rows, input names and suggested values.
 
 [The ERP](https://github.com/ckluis/binnenkern-erp) uses this for orders, invoices, bills, payments and its journal.
 
