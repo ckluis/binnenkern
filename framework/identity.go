@@ -156,7 +156,9 @@ func (a *Engine) as(id Identity) *Engine {
 		b.model = a.model
 		return b
 	}
-	for _, res := range a.catalog(false) {
+	catalog := a.catalog(false)
+	visible := map[string]func(Row) bool{}
+	for _, res := range catalog {
 		if a.isLine(res.Route) {
 			continue
 		}
@@ -166,40 +168,42 @@ func (a *Engine) as(id Identity) *Engine {
 			continue
 		}
 		b.model = append(b.model, res)
-		for _, x := range a.state.Rows[res.Route] {
-			visible := shared
-			if !shared {
-				assigned := x[owner.Key]
-				if queue, ok := policy.Queue[res.Route]; ok && x[res.field(queue.Field).Key] == queue.Value {
-					assigned = x[res.field(queue.Assignee).Key]
-					visible = assigned == nil
+		queue, queued := policy.Queue[res.Route]
+		var stage, assignee string
+		if queued && !shared {
+			stage, assignee = res.field(queue.Field).Key, res.field(queue.Assignee).Key
+		}
+		visible[res.Route] = func(x Row) bool {
+			if shared {
+				return true
+			}
+			assigned := x[owner.Key]
+			if queued && x[stage] == queue.Value {
+				if assigned = x[assignee]; assigned == nil {
+					return true
 				}
-				visible = visible || num(assigned) == id.User || slices.Contains(id.Team, num(assigned)) || slices.Contains(id.Grants[res.Route], num(x["id"]))
 			}
-			if !visible {
-				continue
-			}
-			b.state.Rows[res.Route] = append(b.state.Rows[res.Route], b.projection(*a.resource(res.Route), x, false, true))
+			return num(assigned) == id.User || slices.Contains(id.Team, num(assigned)) || slices.Contains(id.Grants[res.Route], num(x["id"]))
 		}
 	}
+	scope := &scoped{root: a.state, seen: map[string]map[int]Row{}, list: map[string][]Row{}}
 	// Lines carry no permission of their own. They follow their document.
-	for _, res := range a.catalog(false) {
+	for _, res := range catalog {
 		l := a.config.Lines[res.Route]
 		if l.Parent == "" || b.resource(l.Parent) == nil {
 			continue
 		}
 		b.model = append(b.model, res)
-		visible := map[int]bool{}
-		for _, x := range b.state.Rows[l.Parent] {
-			visible[num(x["id"])] = true
-		}
-		full := *a.resource(res.Route)
-		for _, x := range a.state.Rows[res.Route] {
-			if visible[num(x[full.field(l.Link).Key])] {
-				b.state.Rows[res.Route] = append(b.state.Rows[res.Route], b.projection(full, x, false, true))
-			}
-		}
+		link := a.resource(res.Route).field(l.Link).Key
+		visible[res.Route] = func(x Row) bool { return scope.find(l.Parent, num(x[link])) != nil }
 	}
+	scope.show = func(route string, x Row) Row {
+		if may := visible[route]; may == nil || !may(x) {
+			return nil
+		}
+		return b.projection(*a.resource(route), x, false, true)
+	}
+	b.state.scope = scope
 	return b
 }
 func (a *Engine) checkDefinitions() error {

@@ -86,11 +86,11 @@ func (a *Engine) transitions(s *State, r Resource, old, x Row) error {
 	}
 	// An edit to an active projection writes through to its exact child, not a name match.
 	if c := a.config.Rollup; c != nil && r.Route == c.Parent && old[c.Link] != nil {
-		child := s.find(c.Child, num(old[c.Link]))
-		if child != nil && (x[c.Text] != old[c.Text] || x[c.Date] != old[c.Date]) {
+		if s.find(c.Child, num(old[c.Link])) != nil && (x[c.Text] != old[c.Text] || x[c.Date] != old[c.Date]) {
 			if x[c.Text] == nil || x[c.Date] == nil {
 				return fmt.Errorf("complete the linked record to clear this value")
 			}
+			child := s.edit(c.Child, num(old[c.Link]))
 			child[c.Title] = x[c.Text]
 			child[c.Due] = x[c.Date]
 			child["version"] = float64(num(child["version"]) + 1)
@@ -104,27 +104,36 @@ func (a *Engine) refreshLinks(s *State, initial bool) {
 	if c == nil {
 		return
 	}
-	parents := map[int]Row{}
-	for _, parent := range s.Rows[c.Parent] {
-		parents[num(parent["id"])] = parent
-	}
-	next := map[int]Row{}
-	for _, x := range s.Rows[c.Child] {
-		if x[c.Done] == true {
-			continue
+	// Only a parent that changed, or one whose child did, can point elsewhere.
+	ids := map[int]bool{}
+	if s.touched == nil || s.index == nil {
+		for _, p := range s.Rows[c.Parent] {
+			ids[num(p["id"])] = true
 		}
-		id := num(x[c.Foreign])
-		if !c.Phase.active(parents[id], x) {
-			continue
-		}
-		best := next[id]
-		if best == nil || fmt.Sprint(x[c.Due]) < fmt.Sprint(best[c.Due]) || x[c.Due] == best[c.Due] && num(x["id"]) < num(best["id"]) {
-			next[id] = x
+	} else {
+		maps.Copy(ids, s.touched[c.Parent])
+		for id := range s.touched[c.Child] {
+			for _, x := range []Row{s.index.find(c.Child, id), s.find(c.Child, id)} {
+				if x[c.Foreign] != nil {
+					ids[num(x[c.Foreign])] = true
+				}
+			}
 		}
 	}
-	for _, p := range s.Rows[c.Parent] {
-		id := num(p["id"])
-		chosen := next[id]
+	for _, id := range slices.Sorted(maps.Keys(ids)) {
+		p := s.find(c.Parent, id)
+		if p == nil {
+			continue
+		}
+		var chosen Row
+		for _, x := range s.where(c.Child, c.Foreign, float64(id)) {
+			if x[c.Done] == true || !c.Phase.active(p, x) {
+				continue
+			}
+			if chosen == nil || fmt.Sprint(x[c.Due]) < fmt.Sprint(chosen[c.Due]) || x[c.Due] == chosen[c.Due] && num(x["id"]) < num(chosen["id"]) {
+				chosen = x
+			}
+		}
 		if chosen == nil && p[c.Link] == nil {
 			continue
 		}
@@ -135,6 +144,7 @@ func (a *Engine) refreshLinks(s *State, initial bool) {
 		if p[c.Link] == chosen["id"] && p[c.Text] == chosen[c.Title] && p[c.Date] == chosen[c.Due] {
 			continue
 		}
+		p = s.edit(c.Parent, id)
 		p[c.Link], p[c.Text], p[c.Date] = chosen["id"], chosen[c.Title], chosen[c.Due]
 		if !initial {
 			if old := a.state.find(c.Parent, id); old != nil && old["version"] == p["version"] {

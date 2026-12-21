@@ -208,7 +208,7 @@ func (a *Engine) runCleanup(in Row, now time.Time, automatic bool) (Row, error) 
 		c.resource = argString(in, "resource")
 		c.id = num(in["id"])
 		r := a.resource(c.resource)
-		x := s.find(c.resource, c.id)
+		x := s.edit(c.resource, c.id)
 		if r == nil || x == nil || c.id < 1 || in["id"] != float64(c.id) {
 			return nil, missing
 		}
@@ -230,9 +230,9 @@ func (a *Engine) runCleanup(in Row, now time.Time, automatic bool) (Row, error) 
 			return nil, missing
 		}
 		x["version"] = float64(num(x["version"]) + 1)
-		for _, event := range s.Events {
+		for i, event := range s.Events {
 			if event["kind"] == r.Alias && num(event["id"]) == c.id {
-				event["text"] = "[removed]"
+				s.retext(i, "[removed]")
 			}
 		}
 		s.event(*r, c.id, "Protected fields removed", "privacy")
@@ -253,9 +253,9 @@ func (a *Engine) runCleanup(in Row, now time.Time, automatic bool) (Row, error) 
 				affected++
 			}
 		}
-		for _, x := range s.Events {
+		for i, x := range s.Events {
 			if older(argString(x, "at")) && x["text"] != "[expired]" {
-				x["text"] = "[expired]"
+				s.retext(i, "[expired]")
 				affected++
 			}
 		}

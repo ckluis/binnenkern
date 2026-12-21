@@ -259,14 +259,8 @@ func (a *Engine) calculate(s *State, r Resource, x Row) (bool, error) {
 		case 'f':
 			return field(*r.field(n.name))
 		case 's':
-			total := new(big.Rat)
 			child, f, link := a.summed(r.Route, n.name)
-			for _, row := range s.Rows[child.Route] {
-				if row[link.Key] == x["id"] {
-					total.Add(total, decimal(row[f.Key]))
-				}
-			}
-			return total, nil
+			return s.sum(child.Route, f.Key, link.Key, num(x["id"])), nil
 		}
 		left, e := eval(n.left)
 		if e != nil {
@@ -367,12 +361,16 @@ func (a *Engine) carry(s *State, r Resource, before, after Row) error {
 			if x == nil {
 				continue
 			}
-			old := maps.Clone(x)
-			changed, e := a.calculate(s, parent, x)
+			old := x
+			next := maps.Clone(x)
+			changed, e := a.calculate(s, parent, next)
 			if e != nil {
 				return e
 			}
 			if changed {
+				old = maps.Clone(old)
+				x = s.edit(parent.Route, num(id))
+				maps.Copy(x, next)
 				a.touch(parent, x)
 				if e = a.carry(s, parent, old, x); e != nil {
 					return e

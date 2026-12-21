@@ -123,6 +123,11 @@ type Feedback struct {
 }
 type State struct {
 	Rollouts       map[string]RolloutDecision `json:"rollouts,omitempty"`
+	index          *index
+	scope          *scoped
+	touched        map[string]map[int]bool
+	owned          map[string]bool
+	retold         map[int]bool
 	receipt        *actionReceipt
 	held           []change
 	made           map[string]int
@@ -177,7 +182,6 @@ type Engine struct {
 	deliveryFault           atomic.Bool
 	cancelDelivery          func()
 	deliveryDone            chan struct{}
-	positions               map[string]map[int]int
 	lastMode                string
 	initialKey              []byte
 	replayTicket            string
@@ -330,6 +334,7 @@ func Open(o Options) (*Engine, error) {
 			return nil, e
 		}
 	}
+	s.ready()
 	if len(raw) > 0 {
 		if e := a.calculateAll(&s); e != nil {
 			return nil, e
@@ -356,6 +361,7 @@ func Open(o Options) (*Engine, error) {
 			return nil, e
 		}
 	}
+	s.ready()
 	a.refreshLinks(&s, true)
 	if e := a.validate(s); e != nil {
 		a.Close()
@@ -369,6 +375,7 @@ func Open(o Options) (*Engine, error) {
 		}
 	}
 	a.clean(&s)
+	s.ready()
 	a.state = s
 	a.actor = Identity{User: a.config.DefaultUser, Role: "admin"}
 	if err := a.checkDefinitions(); err != nil {
@@ -600,35 +607,34 @@ func (r Resource) byKey(key string) *Field {
 	return nil
 }
 func (r Resource) field(n string) *Field {
-	for i, f := range r.Fields {
-		if f.Name == n {
+	for i := range r.Fields {
+		if r.Fields[i].Name == n {
 			return &r.Fields[i]
 		}
 	}
 	return nil
 }
 func (a *Engine) resource(name string) *Resource {
-	for i, r := range a.model {
-		if r.Route == name {
+	for i := range a.model {
+		if a.model[i].Route == name {
 			return &a.model[i]
 		}
 	}
 	return nil
 }
 func num(x any) int { n, _ := x.(float64); return int(n) }
-func (s State) find(route string, id int) Row {
-	for _, x := range s.Rows[route] {
-		if num(x["id"]) == id {
-			return x
-		}
-	}
-	return nil
-}
 
-// Catalog fields and journal event values are scalars. Keep all mutable
-// collections isolated without serializing a tenant for each transaction.
+// A clone shares records and events with its source. Records change through
+// edit, which copies one first. Events are replaced and never changed.
 func (s State) clone() State {
 	c := s
+	c.held, c.made, c.draft = nil, nil, ""
+	c.touched, c.owned = map[string]map[int]bool{}, map[string]bool{}
+	c.Rows = maps.Clone(s.Rows)
+	if s.scope != nil {
+		c.Rows = maps.Clone(s.scope.everything())
+		c.scope, c.index = nil, nil
+	}
 	c.delta, c.receipt, c.pendingCleanup = nil, nil, nil
 	if s.Subscription != nil {
 		v := *s.Subscription
@@ -642,20 +648,10 @@ func (s State) clone() State {
 	c.Jobs = slices.Clone(s.Jobs)
 	c.Runs = slices.Clone(s.Runs)
 	for i := range c.Runs {
-		c.Runs[i].History = slices.Clone(c.Runs[i].History)
+		c.Runs[i].History = slices.Clip(c.Runs[i].History)
 	}
-	rows := func(src []Row) []Row {
-		dst := slices.Clone(src)
-		for i, row := range src {
-			dst[i] = maps.Clone(row)
-		}
-		return dst
-	}
-	c.Events = rows(s.Events)
-	c.Rows = maps.Clone(s.Rows)
-	for k, v := range s.Rows {
-		c.Rows[k] = rows(v)
-	}
+	c.Events = slices.Clone(s.Events)
+	c.retold = maps.Clone(s.retold)
 	return c
 }
 func (f Field) check(v any) bool {
@@ -668,7 +664,7 @@ func (f Field) check(v any) bool {
 		if !ok || strings.ContainsRune(t, 0) || (!f.Optional && strings.TrimSpace(t) == "") || f.Limit > 0 && utf8.RuneCountInString(t) > f.Limit {
 			return false
 		}
-		if f.Pattern != "" && !regexp.MustCompile(f.Pattern).MatchString(t) {
+		if f.Pattern != "" && !compiled(f.Pattern).MatchString(t) {
 			return false
 		}
 		if f.Type == "date" {
@@ -707,76 +703,168 @@ func (a *Engine) validate(s State) error {
 	if s.Fired == nil || s.Revision < 1 || s.Rows == nil {
 		return fmt.Errorf("invalid workspace")
 	}
-	index := map[string]map[int]Row{}
-	for _, r := range a.model {
-		index[r.Route] = map[int]Row{}
-		for _, x := range s.Rows[r.Route] {
-			index[r.Route][num(x["id"])] = x
-		}
-	}
-	for _, r := range a.model {
-		known := map[string]bool{}
-		for _, f := range r.Fields {
-			known[f.Key] = true
-		}
-		ids := map[int]bool{}
-		unique := map[string]bool{}
-		for _, x := range s.Rows[r.Route] {
-			if err := a.enforceState(r, nil, x, false, ""); err != nil {
-				return err
-			}
-			for _, w := range a.creationRules(r.Route) {
-				if x[w.Marker] == nil || x[w.ChildParent] == nil {
-					continue
-				}
-				key := "marker:" + w.Marker + ":" + fmt.Sprint(x[w.ChildParent])
-				if unique[key] {
-					return fmt.Errorf("%s already exist for this record", r.Route)
-				}
-				unique[key] = true
-			}
-			for k := range x {
-				if !known[k] {
-					return fmt.Errorf("unregistered field %s.%s", r.Table, k)
-				}
-			}
-			id := num(x["id"])
-			if id < 1 || ids[id] || num(x["version"]) < 1 {
-				return fmt.Errorf("%s: invalid identity", r.Route)
-			}
-			ids[id] = true
-			for _, f := range r.Fields {
-				v := x[f.Key]
-				if !f.check(v) || !f.currencyValid(r, x) {
-					return fmt.Errorf("invalid %s on %s #%d", f.Name, r.Route, id)
-				}
-				if f.Unique && v != nil {
-					k := f.Name + ":" + fmt.Sprint(v)
-					if unique[k] {
-						return fmt.Errorf("duplicate %s", f.Label)
-					}
-					unique[k] = true
-				}
-				if f.Ref != "" && v != nil {
-					ref := index[f.Ref][num(v)]
-					if ref == nil {
-						return fmt.Errorf("missing target for %s", f.Name)
-					}
-					for _, parent := range a.resource(f.Ref).Fields {
-						if parent.Ref == "" || parent.Ref == f.Ref {
-							continue
-						}
-						for _, own := range r.Fields {
-							if own.Ref == parent.Ref && own.From == "" && own.Name == r.prefix()+"_"+a.resource(parent.Ref).prefix()+"_fk" && ref[parent.Key] != x[own.Key] {
-								return fmt.Errorf("inconsistent parent for %s", f.Name)
-							}
-						}
-					}
-				}
-			}
+	pick := a.affected(s)
+	for i := range a.model {
+		r := &a.model[i]
+		if e := a.validateRecords(s, r, pick); e != nil {
+			return e
 		}
 	}
 	return a.checkDocuments(s)
+}
+
+// affected lists the records a transaction can have made invalid. That is
+// every record it changed, plus the ones that point at a record it removed or
+// moved to another parent. Nil means that all records need the check.
+func (a *Engine) affected(s State) map[string]map[int]bool {
+	if s.touched == nil || s.index == nil {
+		return nil
+	}
+	out := map[string]map[int]bool{}
+	add := func(route string, id int) {
+		if out[route] == nil {
+			out[route] = map[int]bool{}
+		}
+		out[route][id] = true
+	}
+	for route, ids := range s.touched {
+		r := a.resource(route)
+		for id := range ids {
+			before, after := s.index.find(route, id), s.find(route, id)
+			if after != nil {
+				add(route, id)
+			}
+			if before == nil {
+				continue
+			}
+			moved := after == nil
+			for i := range r.Fields {
+				f := &r.Fields[i]
+				moved = moved || f.Ref != "" && before[f.Key] != after[f.Key]
+			}
+			if !moved {
+				continue
+			}
+			for i := range a.model {
+				other := &a.model[i]
+				for j := range other.Fields {
+					if f := &other.Fields[j]; f.Ref == route {
+						for _, x := range s.where(other.Route, f.Key, float64(id)) {
+							add(other.Route, num(x["id"]))
+						}
+					}
+				}
+			}
+		}
+	}
+	return out
+}
+func (a *Engine) validateRecords(s State, r *Resource, pick map[string]map[int]bool) error {
+	rows := s.Rows[r.Route]
+	known := map[string]bool{}
+	for _, f := range r.Fields {
+		known[f.Key] = true
+	}
+	rules := a.creationRules(r.Route)
+	unique := map[string]bool{}
+	// The first use of a value is fine. A partial check asks the index whether
+	// a second record holds it.
+	repeated := func(kind, key string, v any, counts func(Row) bool) bool {
+		if pick == nil {
+			k := kind + ":" + fmt.Sprint(v)
+			seen := unique[k]
+			unique[k] = true
+			return seen
+		}
+		n := 0
+		for _, x := range s.where(r.Route, key, v) {
+			if counts(x) {
+				n++
+			}
+		}
+		return n > 1
+	}
+	check := func(x Row) error {
+		if err := a.enforceState(*r, nil, x, false, ""); err != nil {
+			return err
+		}
+		for _, w := range rules {
+			if x[w.Marker] == nil || x[w.ChildParent] == nil {
+				continue
+			}
+			if repeated("marker:"+w.Marker, w.ChildParent, x[w.ChildParent], func(x Row) bool { return x[w.Marker] != nil }) {
+				return fmt.Errorf("%s already exist for this record", r.Route)
+			}
+		}
+		for k := range x {
+			if !known[k] {
+				return fmt.Errorf("unregistered field %s.%s", r.Table, k)
+			}
+		}
+		id := num(x["id"])
+		if id < 1 || num(x["version"]) < 1 {
+			return fmt.Errorf("%s: invalid identity", r.Route)
+		}
+		for i := range r.Fields {
+			f := &r.Fields[i]
+			v := x[f.Key]
+			if !f.check(v) || !f.currencyValid(*r, x) {
+				return fmt.Errorf("invalid %s on %s #%d", f.Name, r.Route, id)
+			}
+			if f.Unique && v != nil && repeated(f.Name, f.Key, v, func(Row) bool { return true }) {
+				return fmt.Errorf("duplicate %s", f.Label)
+			}
+			if f.Ref == "" || v == nil {
+				continue
+			}
+			ref := s.find(f.Ref, num(v))
+			if ref == nil {
+				return fmt.Errorf("missing target for %s", f.Name)
+			}
+			target := a.resource(f.Ref)
+			for j := range target.Fields {
+				parent := &target.Fields[j]
+				if parent.Ref == "" || parent.Ref == f.Ref {
+					continue
+				}
+				for k := range r.Fields {
+					own := &r.Fields[k]
+					if own.Ref == parent.Ref && own.From == "" && own.Name == r.prefix()+"_"+a.resource(parent.Ref).prefix()+"_fk" && ref[parent.Key] != x[own.Key] {
+						return fmt.Errorf("inconsistent parent for %s", f.Name)
+					}
+				}
+			}
+		}
+		return nil
+	}
+	if pick != nil {
+		for _, id := range slices.Sorted(maps.Keys(pick[r.Route])) {
+			if e := check(s.find(r.Route, id)); e != nil {
+				return e
+			}
+		}
+		return nil
+	}
+	for i, x := range rows {
+		if i > 0 && num(rows[i-1]["id"]) == num(x["id"]) {
+			return fmt.Errorf("%s: invalid identity", r.Route)
+		}
+		if e := check(x); e != nil {
+			return e
+		}
+	}
+	return nil
+}
+
+var patterns sync.Map
+
+func compiled(pattern string) *regexp.Regexp {
+	if v, ok := patterns.Load(pattern); ok {
+		return v.(*regexp.Regexp)
+	}
+	re := regexp.MustCompile(pattern)
+	patterns.Store(pattern, re)
+	return re
 }
 func (a *Engine) commit(s State) error {
 	if a.root != nil {
@@ -829,10 +917,10 @@ func (a *Engine) commit(s State) error {
 	if s.receipt != nil && a.db == nil {
 		a.remember(a.score(s))
 	}
-	a.positions = nil
 	s.pendingCleanup = nil
 	s.receipt = nil
-	a.state = s
+	s.retold = nil
+	a.adopt(s)
 	return nil
 }
 

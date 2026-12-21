@@ -91,7 +91,7 @@ func (a *Engine) overview(ctx context.Context) (Row, error) {
 	slices.Reverse(trace)
 	routes := map[string]int{}
 	for _, r := range a.model {
-		routes[r.Route] = len(a.state.Rows[r.Route])
+		routes[r.Route] = len(a.state.all(r.Route))
 	}
 	var outbox []Row
 	var queued, dead, late int

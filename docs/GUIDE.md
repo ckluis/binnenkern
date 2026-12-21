@@ -224,7 +224,7 @@ For a configured tenant, use the same resident row budget for verification and s
 go run ./cmd/binnenkern verify -app apps/fieldwork -ready -max-resident-rows 50000
 ```
 
-Readiness checks the database, explicit tenant, authentication, row budget and delivery state at the time of inspection. Use the platform endpoint on the running instance for worker health. Independent PostgreSQL edits and eligible actions use a row transaction with version checks and journal persistence. Relationship changes and workflows that create rows retain full workspace validation. Capacity planning must include the resident model, projected records, history, workflow metadata and serialized writes.
+Readiness checks the database, explicit tenant, authentication, row budget and delivery state at the time of inspection. Use the platform endpoint on the running instance for worker health. Independent PostgreSQL edits and eligible actions use a row transaction with version checks and journal persistence. Other changes run as a workspace transaction. It validates the records it touched, the documents they belong to and the records that point at them. Capacity planning must include the resident model, projected records, history, workflow metadata and serialized writes.
 
     go test -race -count=1 -v ./...
     go vet ./...
@@ -278,6 +278,8 @@ Fieldwork adds customer success, forecasting and coaching to the file-based work
 - **Help and assistants.** The guide matches configured workflow terms and field aliases. The MCP tools `help_goal` and editor-only `get_activity` also work over GET /help?mode=goal&q=... and GET /activity?resource=opportunities&id=100. The churn topic uses the same account scope as the portfolio. Unknown objectives offer an editable workflow request that requires submission. Use the standard feedback tool with workflow target unlisted. Activity contains free text and is editor-only. Named identities are configured separately below.
 
 ### PostgreSQL upgrades
+
+Events, workflow runs and timers have their own table, `history`. The first start of this release moves them out of the registry row of an existing database, in one transaction. Take a backup and stop every server and reader of the earlier release first. One that still runs refuses requests after the move. There is no automatic way back, so a rollback restores the backup.
 
 File-backed workspaces need no SQL. For an existing PostgreSQL installation of the previous Fieldwork registry, stop the server, take a database backup and run the following from the project root. The transaction rejects a different registry definition. A fresh database can use the normal initialization command.
 
@@ -789,7 +791,7 @@ Use the administrator endpoints for diagnosis.
 | GET /api/usage | Current UTC month, base price, usage and estimate in USD cents |
 | POST /api/platform/retry | Requeue one dead delivery by ticket |
 
-Request history is a bounded in-process sample. A restart clears it. Durable receipts and usage survive restarts. Independent PostgreSQL edits check the record version and commit the row and journal together. The full server caches the working set and serializes writes per application. Scoped reads can project many records. Complex edits still use workspace validation. Measure those paths separately.
+Request history is a bounded in-process sample. A restart clears it. Durable receipts and usage survive restarts. Independent PostgreSQL edits check the record version and commit the row and journal together. The full server caches the working set and serializes writes per application. Scoped reads can project many records. Complex edits validate the records they affect. Measure those paths separately.
 
 In either sample app, click Search in the sidebar or press Command/Ctrl + K. Fieldwork also searches beyond the current page. Help and Feedback live in the sidebar. Find loaded records, open a view, or pin its route on this device. Pinned routes retain only scope, mode, sort, direction and period. The panel hash supports browser history. Declare resource dependencies on a data-region with data-watch, including related records displayed by the template. Omit data-watch to refresh on any revision. Unknown change sets cause a full refresh.
 
@@ -948,6 +950,18 @@ go run ./cmd/binnenkern doctor -app apps/dispatch
 ```
 
 ### Operating envelopes
+
+The full server loads every record at startup and keeps it in memory. The cost of a request depends on the records it reads or changes. The cost of a page that lists or totals a whole resource depends on the size of that resource. Startup time and memory depend on the total.
+
+These are medians from one run of the ERP application on a laptop with a local PostgreSQL. Each order brought its invoice, payment, journal entries and lines. Measure your own data and hardware with the same test, `BK_SCALE=5000 go test -run TestScale -v .` in the ERP repository.
+
+| Records | Startup | Go heap | Edit a field | Create an order | Order page | Order list |
+| --- | --- | --- | --- | --- | --- | --- |
+| 17,076 | 0.2 s | 13 MB | 2 ms | 3 ms | 10 ms | 12 ms |
+| 85,076 | 0.6 s | 59 MB | 1 ms | 2 ms | 11 ms | 22 ms |
+| 1,020,076 | 8 s | 693 MB | 2 ms | 3 ms | 46 ms | 238 ms |
+
+File mode writes its complete state file on every save. Use PostgreSQL for more than a few thousand records.
 
 A fleet entry may set MaxResidentRows to a positive business-row count. Zero is unlimited. The PostgreSQL writer streams records on startup and retains a working set for transactional decisions. The limit applies to the whole tenant and is checked at load and validation. It is not a byte limit. Configure identical budgets across replicas and monitor growth before the limit. A tenant above its limit cannot start. Use the catalog-only reader for bounded API reads, and isolate large writers. Reports and semantic queries can finish on the already authorized in-memory snapshot if a concurrent database commit advances the revision.
 

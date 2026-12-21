@@ -1,0 +1,602 @@
+package binnenkern
+
+import (
+	"cmp"
+	"maps"
+	"math/big"
+	"slices"
+	"strings"
+	"sync"
+	"unicode"
+)
+
+// Records of one resource are kept in order of their identifier. Everything a
+// request or a commit does goes through the methods in this file, so its cost
+// follows the records it touches and not the size of the workspace.
+//
+// A transaction works on a clone. The clone shares every record with the
+// committed state until edit copies the one that is about to change. The
+// indexes always describe the committed state. A clone answers from them and
+// then corrects the answer for the records it touched.
+
+type index struct {
+	mu    sync.Mutex
+	rows  map[string][]Row
+	keys  map[column]map[any][]int
+	sums  map[total]*big.Rat
+	words *vocabulary
+	// Positions in the event list for one record.
+	events  map[subject][]int
+	indexed int
+}
+type column struct{ route, key string }
+type total struct {
+	column
+	link string
+	id   int
+}
+type subject struct {
+	alias string
+	id    int
+}
+
+// ready orders the records and starts empty indexes over them.
+func (s *State) ready() {
+	for route, rows := range s.Rows {
+		byID := func(x, y Row) int { return cmp.Compare(num(x["id"]), num(y["id"])) }
+		if !slices.IsSortedFunc(rows, byID) {
+			slices.SortStableFunc(rows, byID)
+		}
+		s.Rows[route] = rows
+	}
+	s.touched, s.owned = nil, nil
+	s.index = &index{rows: s.Rows}
+}
+
+func locate(rows []Row, id int) (int, bool) {
+	// New identifiers are the common case, and identifiers are mostly dense.
+	if n := len(rows); n == 0 || num(rows[n-1]["id"]) < id {
+		return n, false
+	}
+	return slices.BinarySearchFunc(rows, id, func(x Row, id int) int { return cmp.Compare(num(x["id"]), id) })
+}
+
+// find returns a record for reading. Use edit to change it.
+func (s State) find(route string, id int) Row {
+	if s.scope != nil {
+		return s.scope.find(route, id)
+	}
+	if i, ok := locate(s.Rows[route], id); ok {
+		return s.Rows[route][i]
+	}
+	return nil
+}
+
+// all lists the records of a resource for reading.
+func (s State) all(route string) []Row {
+	if s.scope != nil {
+		return s.scope.all(route)
+	}
+	return s.Rows[route]
+}
+
+// edit returns the transaction's own copy of a record.
+func (s *State) edit(route string, id int) Row {
+	i, ok := locate(s.Rows[route], id)
+	if !ok {
+		return nil
+	}
+	if s.touched == nil || s.touched[route][id] {
+		return s.Rows[route][i]
+	}
+	s.own(route)
+	x := maps.Clone(s.Rows[route][i])
+	s.Rows[route][i] = x
+	s.touch(route, id)
+	return x
+}
+func (s *State) own(route string) {
+	if s.touched != nil && !s.owned[route] {
+		s.Rows[route] = slices.Clone(s.Rows[route])
+		s.owned[route] = true
+	}
+}
+func (s *State) touch(route string, id int) {
+	if s.touched == nil {
+		return
+	}
+	if s.touched[route] == nil {
+		s.touched[route] = map[int]bool{}
+	}
+	s.touched[route][id] = true
+}
+
+// put adds a record or replaces the one with the same identifier.
+func (s *State) put(route string, x Row) {
+	id := num(x["id"])
+	s.own(route)
+	i, ok := locate(s.Rows[route], id)
+	if ok {
+		s.Rows[route][i] = x
+	} else {
+		s.Rows[route] = slices.Insert(s.Rows[route], i, x)
+	}
+	s.touch(route, id)
+}
+func (s *State) remove(route string, id int) {
+	if i, ok := locate(s.Rows[route], id); ok {
+		s.own(route)
+		s.Rows[route] = slices.Delete(s.Rows[route], i, i+1)
+		s.touch(route, id)
+	}
+}
+
+// last is the highest identifier in use.
+func (s State) last(route string) int {
+	if rows := s.Rows[route]; len(rows) > 0 {
+		return num(rows[len(rows)-1]["id"])
+	}
+	return 0
+}
+
+// where lists the records whose stored key holds a value, in order.
+func (s State) where(route, key string, value any) []Row {
+	if s.scope != nil {
+		return s.scope.where(route, key, value)
+	}
+	var out []Row
+	if s.index == nil {
+		for _, x := range s.Rows[route] {
+			if x[key] == value {
+				out = append(out, x)
+			}
+		}
+		return out
+	}
+	changed := s.touched[route]
+	for _, id := range s.index.ids(route, key, value) {
+		if !changed[id] {
+			if x := s.find(route, id); x != nil {
+				out = append(out, x)
+			}
+		}
+	}
+	added := false
+	for id := range changed {
+		if x := s.find(route, id); x != nil && x[key] == value {
+			out = append(out, x)
+			added = true
+		}
+	}
+	if added {
+		slices.SortFunc(out, func(x, y Row) int { return cmp.Compare(num(x["id"]), num(y["id"])) })
+	}
+	return out
+}
+
+// sum adds one amount over the records that link to id.
+func (s State) sum(route, key, link string, id int) *big.Rat {
+	out := new(big.Rat)
+	if s.index == nil || s.touched == nil || s.scope != nil {
+		for _, x := range s.where(route, link, float64(id)) {
+			out.Add(out, decimal(x[key]))
+		}
+		return out
+	}
+	out.Set(s.index.sum(total{column{route, key}, link, id}))
+	for touched := range s.touched[route] {
+		if x := s.index.find(route, touched); x != nil && num(x[link]) == id {
+			out.Sub(out, decimal(x[key]))
+		}
+		if x := s.find(route, touched); x != nil && num(x[link]) == id {
+			out.Add(out, decimal(x[key]))
+		}
+	}
+	return out
+}
+
+func (i *index) find(route string, id int) Row {
+	if n, ok := locate(i.rows[route], id); ok {
+		return i.rows[route][n]
+	}
+	return nil
+}
+
+// ids builds the index of a key the first time it is asked for.
+func (i *index) ids(route, key string, value any) []int {
+	i.mu.Lock()
+	defer i.mu.Unlock()
+	return i.values(route, key)[value]
+}
+func (i *index) values(route, key string) map[any][]int {
+	c := column{route, key}
+	if m, ok := i.keys[c]; ok {
+		return m
+	}
+	m := map[any][]int{}
+	for _, x := range i.rows[route] {
+		if v := x[key]; v != nil {
+			m[v] = append(m[v], num(x["id"]))
+		}
+	}
+	if i.keys == nil {
+		i.keys = map[column]map[any][]int{}
+	}
+	i.keys[c] = m
+	return m
+}
+func (i *index) sum(t total) *big.Rat {
+	i.mu.Lock()
+	defer i.mu.Unlock()
+	if v := i.sums[t]; v != nil {
+		return v
+	}
+	v := new(big.Rat)
+	for _, id := range i.values(t.route, t.link)[float64(t.id)] {
+		v.Add(v, decimal(i.find(t.route, id)[t.key]))
+	}
+	if i.sums == nil {
+		i.sums = map[total]*big.Rat{}
+	}
+	i.sums[t] = v
+	return v
+}
+
+// adopt makes a stored transaction the committed state. The caller holds the
+// engine lock, and nothing after this point can fail.
+func (a *Engine) adopt(s State) {
+	i := s.index
+	if i == nil || s.touched == nil {
+		s.ready()
+		a.state = s
+		return
+	}
+	i.mu.Lock()
+	for route, ids := range s.touched {
+		r := a.resource(route)
+		for id := range ids {
+			before, after := i.find(route, id), s.find(route, id)
+			for c, m := range i.keys {
+				if c.route != route || before[c.key] == after[c.key] {
+					continue
+				}
+				if v := before[c.key]; v != nil {
+					if m[v] = slices.DeleteFunc(m[v], func(n int) bool { return n == id }); len(m[v]) == 0 {
+						delete(m, v)
+					}
+				}
+				if v := after[c.key]; v != nil {
+					n, _ := slices.BinarySearch(m[v], id)
+					m[v] = slices.Insert(m[v], n, id)
+				}
+			}
+			if i.words != nil && r != nil {
+				i.words.replace(*r, before, after)
+			}
+		}
+	}
+	if len(i.sums) > 0 {
+		links := map[column][]string{}
+		for t := range i.sums {
+			if s.touched[t.route] != nil && !slices.Contains(links[t.column], t.link) {
+				links[t.column] = append(links[t.column], t.link)
+			}
+		}
+		for c, keys := range links {
+			for id := range s.touched[c.route] {
+				before, after := i.find(c.route, id), s.find(c.route, id)
+				for _, link := range keys {
+					if before[link] == after[link] && before[c.key] == after[c.key] {
+						continue
+					}
+					if v := i.sums[total{c, link, num(before[link])}]; v != nil && before != nil {
+						v.Sub(v, decimal(before[c.key]))
+					}
+					if v := i.sums[total{c, link, num(after[link])}]; v != nil && after != nil {
+						v.Add(v, decimal(after[c.key]))
+					}
+				}
+			}
+		}
+	}
+	i.rows = s.Rows
+	i.mu.Unlock()
+	s.touched, s.owned = nil, nil
+	a.state = s
+}
+
+// retext replaces the text of an event. The committed state keeps its own.
+func (s *State) retext(i int, text string) {
+	x := maps.Clone(s.Events[i])
+	x["text"] = text
+	s.Events[i] = x
+	if s.retold == nil {
+		s.retold = map[int]bool{}
+	}
+	s.retold[i] = true
+}
+
+// about lists the positions of the events of one record.
+func (s State) about(alias string, id int) []int {
+	var out []int
+	i := s.index
+	if i == nil {
+		for n, e := range s.Events {
+			if e["kind"] == alias && num(e["id"]) == id {
+				out = append(out, n)
+			}
+		}
+		return out
+	}
+	i.mu.Lock()
+	defer i.mu.Unlock()
+	if i.events == nil || i.indexed > len(s.Events) {
+		i.events, i.indexed = map[subject][]int{}, 0
+	}
+	for ; i.indexed < len(s.Events); i.indexed++ {
+		e := s.Events[i.indexed]
+		k := subject{argString(e, "kind"), num(e["id"])}
+		i.events[k] = append(i.events[k], i.indexed)
+	}
+	return slices.Clone(i.events[subject{alias, id}])
+}
+
+// scoped is one person's view of the committed state. Records are projected
+// when they are asked for. Hidden records do not exist in it.
+type scoped struct {
+	root State
+	show func(route string, x Row) Row
+	seen map[string]map[int]Row
+	list map[string][]Row
+}
+
+func (v *scoped) project(route string, x Row) Row {
+	id := num(x["id"])
+	y, ok := v.seen[route][id]
+	if !ok {
+		y = v.show(route, x)
+		if v.seen[route] == nil {
+			v.seen[route] = map[int]Row{}
+		}
+		v.seen[route][id] = y
+	}
+	return y
+}
+func (v *scoped) find(route string, id int) Row {
+	if x := v.root.find(route, id); x != nil {
+		return v.project(route, x)
+	}
+	return nil
+}
+func (v *scoped) all(route string) []Row {
+	if rows, ok := v.list[route]; ok {
+		return rows
+	}
+	var out []Row
+	for _, x := range v.root.all(route) {
+		if y := v.project(route, x); y != nil {
+			out = append(out, y)
+		}
+	}
+	v.list[route] = out
+	return out
+}
+func (v *scoped) everything() map[string][]Row {
+	out := map[string][]Row{}
+	for route := range v.root.Rows {
+		out[route] = v.all(route)
+	}
+	return out
+}
+func (v *scoped) where(route, key string, value any) []Row {
+	var out []Row
+	for _, x := range v.root.where(route, key, value) {
+		// A masked or private key must not reveal which records match.
+		if y := v.project(route, x); y != nil && y[key] == value {
+			out = append(out, y)
+		}
+	}
+	return out
+}
+
+// vocabulary holds the private values that free text must not repeat. It
+// counts them, so a value stays known until no record holds it.
+type vocabulary struct {
+	count map[string]int
+	// The lengths of the known values that begin with a prefix.
+	starts map[string]map[int]int
+}
+
+const wordStart = 4
+
+func privateWord(f Field) bool { return f.Private || f.personal() && f.Key == "name" }
+
+// fold gives every spelling of a letter that differs only in case one form.
+func fold(v string) string {
+	return strings.Map(func(r rune) rune {
+		if r < unicode.MaxASCII {
+			if r >= 'a' && r <= 'z' {
+				return r - 'a' + 'A'
+			}
+			return r
+		}
+		low := r
+		for n := unicode.SimpleFold(r); n != r; n = unicode.SimpleFold(n) {
+			low = min(low, n)
+		}
+		return low
+	}, v)
+}
+func (w *vocabulary) add(value string, n int) {
+	if len(value) < 4 {
+		return
+	}
+	v := fold(value)
+	if v == "" {
+		return
+	}
+	if w.count == nil {
+		w.count, w.starts = map[string]int{}, map[string]map[int]int{}
+	}
+	before := w.count[v]
+	after := before + n
+	start := v[:min(wordStart, len(v))]
+	switch {
+	case before <= 0 && after > 0:
+		if w.starts[start] == nil {
+			w.starts[start] = map[int]int{}
+		}
+		w.starts[start][len(v)]++
+	case before > 0 && after <= 0:
+		if w.starts[start][len(v)]--; w.starts[start][len(v)] == 0 {
+			delete(w.starts[start], len(v))
+		}
+		if len(w.starts[start]) == 0 {
+			delete(w.starts, start)
+		}
+	}
+	if after <= 0 {
+		delete(w.count, v)
+	} else {
+		w.count[v] = after
+	}
+}
+func (w *vocabulary) replace(r Resource, before, after Row) {
+	for i := range r.Fields {
+		if f := &r.Fields[i]; privateWord(*f) && before[f.Key] != after[f.Key] {
+			w.add(argString(before, f.Key), -1)
+			w.add(argString(after, f.Key), 1)
+		}
+	}
+}
+
+// match gives the length of the longest known value at the start of a folded
+// text.
+func (w *vocabulary) match(v string) int {
+	best := 0
+	for n := 1; n <= min(wordStart, len(v)); n++ {
+		for size := range w.starts[v[:n]] {
+			// A key shorter than the prefix is a whole value.
+			if size > best && size <= len(v) && (n == wordStart || size == n) && w.count[v[:size]] > 0 {
+				best = size
+			}
+		}
+	}
+	return best
+}
+func (w *vocabulary) redact(v string) string {
+	if w == nil || len(w.count) == 0 || v == "" {
+		return v
+	}
+	folded := fold(v)
+	// Folding can change the width of a letter. Keep both offsets in step.
+	var out strings.Builder
+	at, kept := 0, 0
+	source := []rune(v)
+	target := []rune(folded)
+	if len(source) != len(target) {
+		return "[redacted]"
+	}
+	width := func(rs []rune) (n int) {
+		for _, r := range rs {
+			n += len(string(r))
+		}
+		return
+	}
+	for i := 0; i < len(target); {
+		n := w.match(folded[at:])
+		if n == 0 {
+			at += len(string(target[i]))
+			i++
+			continue
+		}
+		out.WriteString(string(source[kept:i]))
+		out.WriteString("[redacted]")
+		for end := at + n; at < end; i++ {
+			at += width(target[i : i+1])
+		}
+		kept = i
+	}
+	if kept == 0 {
+		return v
+	}
+	out.WriteString(string(source[kept:]))
+	return out.String()
+}
+
+// secrets collects the private values of every record.
+func (a *Engine) secrets(s *State) *vocabulary {
+	w := &vocabulary{}
+	for _, r := range a.model {
+		for _, f := range r.Fields {
+			if privateWord(f) {
+				for _, x := range s.Rows[r.Route] {
+					w.add(argString(x, f.Key), 1)
+				}
+			}
+		}
+	}
+	return w
+}
+
+// known returns the private values of the committed state.
+func (a *Engine) known() *vocabulary {
+	i := a.state.index
+	if i == nil {
+		return a.secrets(&a.state)
+	}
+	i.mu.Lock()
+	defer i.mu.Unlock()
+	if i.words == nil {
+		i.words = a.secrets(&a.state)
+	}
+	return i.words
+}
+
+// introduced lists the private values a transaction adds.
+func (a *Engine) introduced(s *State, known *vocabulary) *vocabulary {
+	if s.touched == nil {
+		return a.secrets(s)
+	}
+	w := &vocabulary{}
+	for i := range a.model {
+		r := &a.model[i]
+		for id := range s.touched[r.Route] {
+			x := s.find(r.Route, id)
+			for j := range r.Fields {
+				if f := &r.Fields[j]; privateWord(*f) {
+					if v := argString(x, f.Key); len(v) >= 4 && known.count[fold(v)] == 0 {
+						w.add(v, 1)
+					}
+				}
+			}
+		}
+	}
+	return w
+}
+
+// follow loads a linked record the first time a template or a sort needs it.
+type follow struct {
+	load func() Row
+	row  Row
+}
+
+func (f *follow) MarshalJSON() ([]byte, error) { return encode(f.get()), nil }
+func (f *follow) get() Row {
+	if f.load != nil {
+		f.row, f.load = f.load(), nil
+	}
+	return f.row
+}
+
+// Links returns the records this one points at. Templates write .links, which
+// the renderer directs here.
+func (x Row) Links() Row {
+	switch v := x["links"].(type) {
+	case *follow:
+		return v.get()
+	case Row:
+		return v
+	}
+	return nil
+}

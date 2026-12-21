@@ -166,8 +166,8 @@ func (a *Engine) score(s State) Outcome {
 			child := a.resource(c.Child)
 			var match Row
 			count := 0
-			for _, x := range s.Rows[c.Child] {
-				if num(x[child.field(c.Link).Key]) != id || c.Marker != "" && x[child.field(c.Marker).Key] == nil {
+			for _, x := range s.where(c.Child, child.field(c.Link).Key, float64(id)) {
+				if c.Marker != "" && x[child.field(c.Marker).Key] == nil {
 					continue
 				}
 				count++

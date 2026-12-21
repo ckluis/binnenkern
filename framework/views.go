@@ -20,7 +20,11 @@ type view struct {
 	path        string
 	args        url.Values
 	cache       map[string][]Row
-	byReference map[string]map[int][]Row
+	byReference map[reference][]Row
+}
+type reference struct {
+	key string
+	id  int
 }
 
 func (v *view) rows(route string) []Row {
@@ -32,7 +36,7 @@ func (v *view) rows(route string) []Row {
 		return nil
 	}
 	var rows []Row
-	for _, x := range v.a.state.Rows[route] {
+	for _, x := range v.a.state.all(route) {
 		rows = append(rows, v.a.context(*r, x, 0))
 	}
 	v.cache[route] = rows
@@ -62,8 +66,7 @@ func orderBy(rows []Row, key string) []Row {
 		if !linked {
 			return x[key]
 		}
-		links, _ := x["links"].(Row)
-		target, _ := links[link].(Row)
+		target, _ := x.Links()[link].(Row)
 		return target[remote]
 	}
 	out := slices.Clone(rows)
@@ -134,6 +137,9 @@ func (v *view) scope(rows []Row, route, name string) []Row {
 }
 func matches(r Row, q string) bool {
 	for _, value := range r {
+		if linked, ok := value.(*follow); ok {
+			value = linked.get()
+		}
 		if nested, ok := value.(Row); ok {
 			if matches(nested, q) {
 				return true
@@ -280,22 +286,30 @@ func (v *view) activity(route string, id any) []Row {
 	if r == nil {
 		return items
 	}
-	for _, e := range v.a.state.Events {
-		match := e["kind"] == r.Alias && e["id"] == id
-		for _, other := range v.a.model {
-			if match || other.Alias != e["kind"] {
-				continue
-			}
-			x := v.a.state.find(other.Route, num(e["id"]))
-			for _, f := range other.Fields {
-				if !f.Managed && f.Ref == route && x[f.Key] == id {
-					match = true
+	// Only administrators see events, and their state lists all of them.
+	s := v.a.state
+	var places []int
+	seen := map[subject]bool{}
+	include := func(alias string, id int) {
+		if k := (subject{alias, id}); !seen[k] {
+			seen[k] = true
+			places = append(places, s.about(alias, id)...)
+		}
+	}
+	include(r.Alias, num(id))
+	for i := range v.a.model {
+		other := &v.a.model[i]
+		for j := range other.Fields {
+			if f := &other.Fields[j]; !f.Managed && f.Ref == route {
+				for _, x := range s.where(other.Route, f.Key, id) {
+					include(other.Alias, num(x["id"]))
 				}
 			}
 		}
-		if match {
-			items = append(items, e)
-		}
+	}
+	slices.Sort(places)
+	for _, n := range places {
+		items = append(items, s.Events[n])
 	}
 	sort.SliceStable(items, func(i, j int) bool { return fmt.Sprint(items[i]["at"]) > fmt.Sprint(items[j]["at"]) })
 	return items

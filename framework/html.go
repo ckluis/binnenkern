@@ -9,9 +9,11 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"strconv"
 	"strings"
+	syntax "text/template/parse"
 )
 
 var source = regexp.MustCompile(`<main[^>]* source="([a-zA-Z0-9_]+)"`)
@@ -90,17 +92,20 @@ func (a *Engine) context(r Resource, x Row, depth int) Row {
 	if depth > 3 {
 		return out
 	}
-	links := Row{}
-	for _, f := range r.Fields {
-		if f.Ref == "" || f.Managed {
-			continue
+	out["links"] = &follow{load: func() Row {
+		links := Row{}
+		for i := range r.Fields {
+			f := &r.Fields[i]
+			if f.Ref == "" || f.Managed {
+				continue
+			}
+			links[f.Name] = nil
+			if target := a.state.find(f.Ref, num(x[f.Key])); target != nil {
+				links[f.Name] = a.context(*a.resource(f.Ref), target, depth+1)
+			}
 		}
-		links[f.Name] = nil
-		if target := a.state.find(f.Ref, num(x[f.Key])); target != nil {
-			links[f.Name] = a.context(*a.resource(f.Ref), target, depth+1)
-		}
-	}
-	out["links"] = links
+		return links
+	}}
 	return out
 }
 func (a *Engine) page(w http.ResponseWriter, r *http.Request, parts []string) {
@@ -193,6 +198,7 @@ func (a *Engine) page(w http.ResponseWriter, r *http.Request, parts []string) {
 		http.Error(w, e.Error(), 500)
 		return
 	}
+	followLinks(t)
 	if m, ok := w.(*meterWriter); ok {
 		m.obs.Template = fmt.Sprintf("%x", fingerprint.Sum(nil)[:8])
 		m.mark("templates")
@@ -215,6 +221,50 @@ func (a *Engine) page(w http.ResponseWriter, r *http.Request, parts []string) {
 		m.mark("render")
 	}
 	w.Write(html.Bytes())
+}
+
+// followLinks points .links in a parsed template at the Links method, so a
+// linked record loads only when the page shows it.
+func followLinks(t *template.Template) {
+	for _, part := range t.Templates() {
+		if part.Tree != nil {
+			directLinks(reflect.ValueOf(part.Tree.Root))
+		}
+	}
+}
+func directLinks(v reflect.Value) {
+	switch v.Kind() {
+	case reflect.Interface, reflect.Pointer:
+		if v.IsNil() || v.Type() == reflect.TypeFor[*syntax.Tree]() {
+			return
+		}
+		switch n := v.Interface().(type) {
+		case *syntax.FieldNode:
+			renameLinks(n.Ident)
+		case *syntax.ChainNode:
+			renameLinks(n.Field)
+		case *syntax.VariableNode:
+			renameLinks(n.Ident[1:])
+		}
+		directLinks(v.Elem())
+	case reflect.Struct:
+		for i := range v.NumField() {
+			if v.Type().Field(i).IsExported() {
+				directLinks(v.Field(i))
+			}
+		}
+	case reflect.Slice:
+		for i := range v.Len() {
+			directLinks(v.Index(i))
+		}
+	}
+}
+func renameLinks(names []string) {
+	for i := range names {
+		if names[i] == "links" {
+			names[i] = "Links"
+		}
+	}
 }
 
 func invalidView(w http.ResponseWriter, r *http.Request) {

@@ -13,7 +13,7 @@ import (
 // by primary key on startup and catalog change, without loading business rows.
 func (a *Engine) readerModel(ctx context.Context, tx *sql.Tx) error {
 	var tenant string
-	if err := tx.QueryRowContext(ctx, "SELECT tenant FROM "+a.db.schema+"runtime_version WHERE singleton AND version=2").Scan(&tenant); err != nil {
+	if err := tx.QueryRowContext(ctx, "SELECT tenant FROM "+a.db.schema+"runtime_version WHERE singleton AND version=3").Scan(&tenant); err != nil {
 		return err
 	}
 	if tenant != a.opt.Tenant {

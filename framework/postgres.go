@@ -7,6 +7,8 @@ import (
 
 	"fmt"
 	_ "github.com/jackc/pgx/v5/stdlib"
+	"maps"
+	"slices"
 	"strings"
 	"time"
 )
@@ -24,7 +26,8 @@ func (a *Engine) connect(s *State) error {
 	}
 	a.db = &database{db, q("bk_"+strings.ToLower(strings.ReplaceAll(a.config.Name, " ", "_"))) + "."}
 	db.SetMaxOpenConns(4)
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	// Installing or loading a large workspace takes longer than a request may.
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
 	defer cancel()
 	tx, e := db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelRepeatableRead})
 	if e != nil {
@@ -34,6 +37,7 @@ func (a *Engine) connect(s *State) error {
 	defer tx.Rollback()
 	ns := a.db.schema
 	if a.opt.InitDatabase {
+		s.ready()
 		a.refreshLinks(s, true)
 		if e = a.validate(*s); e != nil {
 			return e
@@ -85,7 +89,8 @@ func (a *Engine) connect(s *State) error {
 		}
 	} else {
 		var meta, definition []byte
-		if e = tx.QueryRowContext(ctx, "SELECT meta,definition FROM "+ns+"registry WHERE id=1").Scan(&meta, &definition); e != nil {
+		var revision int
+		if e = tx.QueryRowContext(ctx, "SELECT revision,meta,definition FROM "+ns+"registry WHERE id=1").Scan(&revision, &meta, &definition); e != nil {
 			return e
 		}
 		if a.version == 0 {
@@ -102,6 +107,16 @@ func (a *Engine) connect(s *State) error {
 		*s = State{}
 		if e = json.Unmarshal(meta, s); e != nil {
 			return e
+		}
+		var separate bool
+		if e = tx.QueryRowContext(ctx, "SELECT to_regclass($1) IS NOT NULL", ns+"history").Scan(&separate); e != nil {
+			return e
+		}
+		if separate {
+			s.Revision = revision
+			if e = a.loadHistory(ctx, tx, s, 0); e != nil {
+				return e
+			}
 		}
 		s.Rows = map[string][]Row{}
 		// Stream one row per scan. Avoid retaining both a JSON table and a second decoded copy.
@@ -133,6 +148,7 @@ func (a *Engine) connect(s *State) error {
 	if e = a.verifyColumns(ctx, tx); e != nil {
 		return e
 	}
+	s.ready()
 	if a.opt.InitDatabase || a.opt.Adopt && a.version == 0 {
 		if e = a.validate(*s); e != nil {
 			return e
@@ -156,16 +172,14 @@ func (a *Engine) connect(s *State) error {
 	if e = a.productDDL(ctx, tx); e != nil {
 		return e
 	}
-	if e = a.migrateRuntime(ctx, tx, *s); e != nil {
+	if e = a.migrateRuntime(ctx, tx, s); e != nil {
 		return e
 	}
 	return tx.Commit()
 }
 func (a *Engine) persistSQL(ctx context.Context, tx *sql.Tx, s State, init bool) error {
 	ns := a.db.schema
-	meta := s
-	meta.Rows = nil
-	b, _ := json.Marshal(meta)
+	b := s.brief()
 	if init {
 		cfg, _ := json.Marshal(a.model)
 		if _, e := tx.ExecContext(ctx, "INSERT INTO "+ns+"registry VALUES(1,$1,$2,$3)", s.Revision, b, cfg); e != nil {
@@ -189,22 +203,46 @@ func (a *Engine) persistSQL(ctx context.Context, tx *sql.Tx, s State, init bool)
 			}
 		}
 	}
+	if !init {
+		if e := a.saveHistory(ctx, tx, s, a.state); e != nil {
+			return e
+		}
+	}
 	if s.delta != nil {
 		return a.persistDelta(ctx, tx, s)
 	}
 	for _, r := range a.model {
 		name := ns + q(r.Table)
-		prior := map[int]Row{}
-		for _, row := range a.state.Rows[r.Route] {
-			prior[num(row["id"])] = row
-		}
-		if a.isLine(r.Route) && !init {
-			if e := a.removeLines(ctx, tx, s, r, prior); e != nil {
-				return e
+		rows := s.Rows[r.Route]
+		if s.touched != nil {
+			rows = nil
+			for _, id := range slices.Sorted(maps.Keys(s.touched[r.Route])) {
+				if x := s.find(r.Route, id); x != nil {
+					rows = append(rows, x)
+				} else if a.state.find(r.Route, id) != nil {
+					if e := a.removeLine(ctx, tx, s, r, id); e != nil {
+						return e
+					}
+				}
 			}
 		}
-		for _, x := range s.Rows[r.Route] {
-			old := prior[num(x["id"])]
+		if init {
+			for part := range slices.Chunk(rows, 1000) {
+				list := make([]Row, len(part))
+				for i, x := range part {
+					list[i] = r.project(x, true)
+					if e := a.protectRow(r, list[i], true); e != nil {
+						return e
+					}
+				}
+				if _, e := tx.ExecContext(ctx, "INSERT INTO "+name+" SELECT * FROM jsonb_populate_recordset(NULL::"+name+",$1)", encode(list)); e != nil {
+					return e
+				}
+			}
+			continue
+		}
+		for _, x := range rows {
+			old := a.state.find(r.Route, num(x["id"]))
 			if old != nil && old["version"] == x["version"] {
 				continue
 			}
@@ -213,10 +251,8 @@ func (a *Engine) persistSQL(ctx context.Context, tx *sql.Tx, s State, init bool)
 				return e
 			}
 			raw := encode(data)
-			if !init {
-				if _, e := tx.ExecContext(ctx, "INSERT INTO "+ns+"record_changes VALUES($1,$2,$3,$4)", s.Revision, r.Route, num(x["id"]), encode(historyRow(r, x))); e != nil {
-					return e
-				}
+			if _, e := tx.ExecContext(ctx, "INSERT INTO "+ns+"record_changes VALUES($1,$2,$3,$4)", s.Revision, r.Route, num(x["id"]), encode(historyRow(r, x))); e != nil {
+				return e
 			}
 			var update []string
 			for _, f := range r.Fields {
@@ -233,26 +269,18 @@ func (a *Engine) persistSQL(ctx context.Context, tx *sql.Tx, s State, init bool)
 	return nil
 }
 
-// removeLines deletes lines the document dropped. Their last image is already
+// removeLine deletes a line the document dropped. Its last image is already
 // in the journal, so the entry written here only marks the removal.
-func (a *Engine) removeLines(ctx context.Context, tx *sql.Tx, s State, r Resource, prior map[int]Row) error {
-	kept := map[int]bool{}
-	for _, x := range s.Rows[r.Route] {
-		kept[num(x["id"])] = true
+func (a *Engine) removeLine(ctx context.Context, tx *sql.Tx, s State, r Resource, id int) error {
+	if !a.isLine(r.Route) {
+		return fmt.Errorf("%s records cannot be removed", r.Route)
 	}
 	ns, pk := a.db.schema, r.prefix()+"_id"
-	for id := range prior {
-		if kept[id] {
-			continue
-		}
-		if _, e := tx.ExecContext(ctx, "DELETE FROM "+ns+q(r.Table)+" WHERE "+q(pk)+"=$1", id); e != nil {
-			return e
-		}
-		if _, e := tx.ExecContext(ctx, "INSERT INTO "+ns+"record_changes VALUES($1,$2,$3,$4)", s.Revision, r.Route, id, encode(Row{pk: id, "removed": true})); e != nil {
-			return e
-		}
+	if _, e := tx.ExecContext(ctx, "DELETE FROM "+ns+q(r.Table)+" WHERE "+q(pk)+"=$1", id); e != nil {
+		return e
 	}
-	return nil
+	_, e := tx.ExecContext(ctx, "INSERT INTO "+ns+"record_changes VALUES($1,$2,$3,$4)", s.Revision, r.Route, id, encode(Row{pk: id, "removed": true}))
+	return e
 }
 func (a *Engine) storeSQL(s State) error {
 	if m := a.activeObservation; m != nil {

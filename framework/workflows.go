@@ -237,11 +237,13 @@ func (a *Engine) advance(s *State, run *Run, now time.Time) error {
 		return nil
 	}
 	r := a.resource(run.Resource)
-	x := s.find(run.Resource, run.Record)
+	var x Row
 	run.Updated = now
 	run.Waiting = ""
 	for run.Next < len(f.Steps) {
 		step := f.Steps[run.Next]
+		// An earlier step may have replaced the record it changed.
+		x = s.find(run.Resource, run.Record)
 		firstEvent := len(s.Events)
 		run.Next++
 		if step.When != "" && !a.eligible(Action{Resource: r.Route, Scope: step.When}, x) {
@@ -269,8 +271,8 @@ func (a *Engine) advance(s *State, run *Run, now time.Time) error {
 			w := step.Create
 			exists := false
 			if w.Marker != "" {
-				for _, item := range s.Rows[w.Create] {
-					if num(item[w.ChildParent]) == run.Record && item[w.Marker] != nil {
+				for _, item := range s.where(w.Create, w.ChildParent, float64(run.Record)) {
+					if item[w.Marker] != nil {
 						exists = true
 						break
 					}
@@ -362,7 +364,7 @@ func (a *Engine) appendEvent(name string, d Action, id int, message string, edit
 	}
 	s := w.state.clone()
 	s.receipt = &actionReceipt{name, id}
-	x := s.find(d.Resource, id)
+	x := s.edit(d.Resource, id)
 	if _, err := appendMessage(&s, x); err != nil {
 		return nil, err
 	}

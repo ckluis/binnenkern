@@ -45,31 +45,29 @@ func (v *view) commands(route string, id any) []Row {
 	return out
 }
 
-// Build each reverse link once per render from the viewer's projected rows.
+// Read each reverse link once per render from the viewer's projected rows.
 // Keys use the catalog column name, so a second reference to the same entity
 // (such as bill-to and ship-to) remains unambiguous.
 func (v *view) related(key string, id any) ([]Row, error) {
-	if v.byReference == nil {
-		v.byReference = map[string]map[int][]Row{}
+	for i := range v.a.model {
+		r := &v.a.model[i]
+		f := r.field(key)
+		if f == nil || f.Ref == "" || f.protected() {
+			continue
+		}
+		k := reference{key, num(id)}
+		if rows, ok := v.byReference[k]; ok {
+			return rows, nil
+		}
+		var out []Row
+		for _, x := range v.a.state.where(r.Route, f.Key, float64(k.id)) {
+			out = append(out, v.a.context(*r, x, 0))
+		}
+		if v.byReference == nil {
+			v.byReference = map[reference][]Row{}
+		}
+		v.byReference[k] = out
+		return out, nil
 	}
-	if _, ok := v.byReference[key]; !ok {
-		var route string
-		for _, r := range v.a.model {
-			if f := r.field(key); f != nil && f.Ref != "" && !f.protected() {
-				route = r.Route
-				break
-			}
-		}
-		if route == "" {
-			return nil, fmt.Errorf("expected a visible reference, got %s", key)
-		}
-		index := map[int][]Row{}
-		for _, x := range v.rows(route) {
-			if parent := num(x[key]); parent > 0 {
-				index[parent] = append(index[parent], x)
-			}
-		}
-		v.byReference[key] = index
-	}
-	return v.byReference[key][num(id)], nil
+	return nil, fmt.Errorf("expected a visible reference, got %s", key)
 }

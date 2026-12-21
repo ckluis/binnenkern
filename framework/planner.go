@@ -103,7 +103,7 @@ func (a *Engine) planEdit(r Resource, in Row) ExecutionPlan {
 	return p
 }
 
-// Only called inside the decision lock. Publish the in-memory change after
+// Only called inside the decision lock. Adopt the change in memory after
 // both the SQL version predicate and the journal transaction have committed.
 func (a *Engine) patchOne(r Resource, id int, in Row) (Row, error) {
 	return a.rowDecision(r, id, nil, func(s *State, x Row) (Row, error) { return a.apply(s, r, id, in, false) })
@@ -151,36 +151,13 @@ func (a *Engine) rowDecision(r Resource, id int, receipt *actionReceipt, apply f
 	if receipt != nil && !a.permits(receipt.Name, true, a.policy == nil) {
 		return nil, forbidden
 	}
-	if root.positions == nil {
-		root.positions = map[string]map[int]int{}
-	}
-	index := root.positions[r.Route]
-	if index == nil {
-		index = map[int]int{}
-		for i, x := range root.state.Rows[r.Route] {
-			index[num(x["id"])] = i
-		}
-		root.positions[r.Route] = index
-	}
-	pos, ok := index[id]
-	if !ok {
+	old := root.state.find(r.Route, id)
+	if old == nil {
 		return nil, missing
 	}
-	old := root.state.Rows[r.Route][pos]
-	s := root.state
-	s.Rows = map[string][]Row{r.Route: {maps.Clone(old)}}
-	s.Events = slices.Clip(s.Events)
+	s := root.state.clone()
 	s.receipt = receipt
-	if receipt != nil {
-		// Continuations may update an existing history or schedule future work.
-		s.Fired = maps.Clone(s.Fired)
-		s.Jobs = slices.Clip(s.Jobs)
-		s.Runs = slices.Clone(s.Runs)
-		for i := range s.Runs {
-			s.Runs[i].History = slices.Clip(s.Runs[i].History)
-		}
-	}
-	x, e := apply(&s, s.Rows[r.Route][0])
+	x, e := apply(&s, s.edit(r.Route, id))
 	if e != nil {
 		return nil, e
 	}
@@ -201,10 +178,8 @@ func (a *Engine) rowDecision(r Resource, id int, receipt *actionReceipt, apply f
 	if e = root.storeSQL(s); e != nil {
 		return nil, e
 	}
-	root.state.Rows[r.Route][pos] = x
-	root.state.Revision = s.Revision
-	root.state.Events = s.Events
-	root.state.Runs, root.state.Jobs, root.state.Fired = s.Runs, s.Jobs, s.Fired
+	s.delta, s.receipt, s.retold = nil, nil, nil
+	root.adopt(s)
 	if a.policy == nil {
 		a.state = root.state
 	}

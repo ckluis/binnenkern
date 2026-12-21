@@ -97,7 +97,7 @@ func (a *Engine) workspace(w http.ResponseWriter, req *http.Request) bool {
 		if queue, ok := a.policy.Queue[r.Route]; ok {
 			n := 0
 			f := r.field(queue.Field)
-			for _, x := range a.state.Rows[r.Route] {
+			for _, x := range a.state.all(r.Route) {
 				if x[f.Key] == queue.Value && !a.held(r.Route, x) {
 					n++
 				}
@@ -273,6 +273,7 @@ func (a *Engine) workspace(w http.ResponseWriter, req *http.Request) bool {
 	if err == nil {
 		if data, e := os.ReadFile(filepath.Join(a.opt.Dir, "workspace", "record.html")); e == nil {
 			_, err = t.New("summary").Parse(a.expand(string(data)))
+			followLinks(t)
 		}
 	}
 	var buf bytes.Buffer

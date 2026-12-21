@@ -86,67 +86,57 @@ func (a *Engine) textValue(v string) string {
 	return screen(v)
 }
 
-// Build one literal matcher for each sanitization pass, including old values
-// during replacement. Keep the input as data, never as a regular expression.
+// scrubber removes sensitive formats and the private values of any record
+// from a text. A transaction passes its own state, so that the values it
+// replaces and the values it adds are both removed.
 func (a *Engine) scrubber(extra *State) func(string) string {
 	if a.root != nil {
 		return a.root.scrubber(extra)
 	}
-	states := []*State{&a.state}
+	known, added := a.known(), (*vocabulary)(nil)
 	if extra != nil {
-		states = append(states, extra)
-	}
-	known := map[string]bool{}
-	for _, r := range a.model {
-		for _, f := range r.Fields {
-			if !f.Private && !(f.personal() && f.Key == "name") {
-				continue
-			}
-			for _, s := range states {
-				for _, x := range s.Rows[r.Route] {
-					if v := argString(x, f.Key); len(v) >= 4 {
-						known[strings.ToLower(v)] = true
-					}
-				}
-			}
-		}
-	}
-	names := slices.Sorted(maps.Keys(known))
-	slices.SortStableFunc(names, func(a, b string) int { return len(b) - len(a) })
-	var patterns []*regexp.Regexp
-	for len(names) > 0 {
-		n := min(128, len(names))
-		parts := make([]string, n)
-		for i, v := range names[:n] {
-			parts[i] = regexp.QuoteMeta(v)
-		}
-		re, e := regexp.Compile("(?i)" + strings.Join(parts, "|"))
-		if e != nil {
-			return func(string) string { return "[redacted]" }
-		}
-		patterns = append(patterns, re)
-		names = names[n:]
+		added = a.introduced(extra, known)
 	}
 	return func(v string) string {
 		if v == "" {
 			return ""
 		}
-		v = screen(v)
-		for _, re := range patterns {
-			v = re.ReplaceAllString(v, "[redacted]")
-		}
-		return v
+		return added.redact(known.redact(screen(v)))
 	}
 }
 func (a *Engine) scrub(v string) string { return a.scrubber(nil)(v) }
+
+// clean runs before every commit. Text that is already stored was cleaned
+// when it was written, so it only needs another pass for new private values.
 func (a *Engine) clean(s *State) {
-	scrub := a.scrubber(s)
+	known := a.known()
+	added := a.introduced(s, known)
+	partial := s.touched != nil && s.index != nil
+	scrub := func(v string) string {
+		if v == "" {
+			return ""
+		}
+		return added.redact(known.redact(screen(v)))
+	}
 	if a.opt.StrictText {
 		scrub = a.textValue
 	}
-	for _, x := range s.Events {
-		if v, ok := x["text"].(string); ok {
-			x["text"] = scrub(v)
+	stored := 0
+	if partial {
+		stored = min(len(a.state.Events), len(s.Events))
+	}
+	recheck := partial && !a.opt.StrictText && len(added.count) > 0
+	for i, x := range s.Events {
+		v, ok := x["text"].(string)
+		if !ok || i < stored && !recheck {
+			continue
+		}
+		clean := scrub
+		if i < stored {
+			clean = added.redact
+		}
+		if text := clean(v); text != v {
+			s.retext(i, text)
 		}
 	}
 	for i, x := range s.Checks {
@@ -161,13 +151,33 @@ func (a *Engine) clean(s *State) {
 			p.Alias = ""
 		}
 	}
-	for _, r := range a.model {
-		for _, f := range r.Fields {
-			if f.Privacy != nil && f.Privacy.Class == "text" {
-				for _, x := range s.Rows[r.Route] {
-					if v, ok := x[f.Key].(string); ok {
-						x[f.Key] = a.fieldText(f, scrub(v))
+	for i := range a.model {
+		r := &a.model[i]
+		for j := range r.Fields {
+			f := &r.Fields[j]
+			if f.Privacy == nil || f.Privacy.Class != "text" {
+				continue
+			}
+			settle := func(x Row, clean func(string) string) {
+				if v, ok := x[f.Key].(string); ok {
+					if text := clean(v); text != v {
+						s.edit(r.Route, num(x["id"]))[f.Key] = text
 					}
+				}
+			}
+			written := func(v string) string { return a.fieldText(*f, scrub(v)) }
+			if partial {
+				for id := range s.touched[r.Route] {
+					settle(s.find(r.Route, id), written)
+				}
+			}
+			if !partial || recheck {
+				clean := written
+				if recheck {
+					clean = added.redact
+				}
+				for _, x := range slices.Clone(s.Rows[r.Route]) {
+					settle(x, clean)
 				}
 			}
 		}

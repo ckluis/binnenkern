@@ -83,11 +83,7 @@ func (a *Engine) lineRows(s State, route string, id int) []Row {
 	}
 	link := r.field(l.Link).Key
 	var out []Row
-	for _, x := range s.Rows[route] {
-		if num(x[link]) == id {
-			out = append(out, x)
-		}
-	}
+	out = s.where(route, link, float64(id))
 	if l.Position != "" {
 		key := r.field(l.Position).Key
 		slices.SortStableFunc(out, func(x, y Row) int { return num(x[key]) - num(y[key]) })
@@ -242,7 +238,7 @@ func (a *Engine) applyLines(s *State, route string, parent Row, list []Row) (boo
 			s.Sequences = map[string]int{}
 		}
 		s.Sequences[route] = max(s.Sequences[route], id)
-		s.Rows[route] = slices.DeleteFunc(s.Rows[route], func(row Row) bool { return num(row["id"]) == id })
+		s.remove(route, id)
 		if e := a.carry(s, r, x, nil); e != nil {
 			return false, e
 		}
@@ -291,54 +287,67 @@ func (a *Engine) applyLines(s *State, route string, parent Row, list []Row) (boo
 	return changed, nil
 }
 
-// checkDocuments holds at every commit, whichever path wrote the lines.
+// checkDocuments holds at every commit, whichever path wrote the lines. A
+// transaction checks the documents it changed. Nil means all of them.
 func (a *Engine) checkDocuments(s State) error {
 	for _, r := range a.model {
-		if e := a.checkDocument(s, r); e != nil {
+		if len(a.linesOf(r.Route)) == 0 {
+			continue
+		}
+		var ids map[int]bool
+		if s.touched != nil && s.index != nil {
+			ids = maps.Clone(s.touched[r.Route])
+			if ids == nil {
+				ids = map[int]bool{}
+			}
+			for _, route := range a.linesOf(r.Route) {
+				link := a.resource(route).field(a.config.Lines[route].Link).Key
+				for id := range s.touched[route] {
+					ids[num(s.index.find(route, id)[link])] = true
+					ids[num(s.find(route, id)[link])] = true
+				}
+			}
+		}
+		if e := a.checkDocument(s, r, ids); e != nil {
 			return e
 		}
 	}
 	return nil
 }
-func (a *Engine) checkDocument(s State, parent Resource) error {
+func (a *Engine) checkDocument(s State, parent Resource, ids map[int]bool) error {
+	documents := s.Rows[parent.Route]
+	if ids != nil {
+		documents = nil
+		for _, id := range slices.Sorted(maps.Keys(ids)) {
+			if x := s.find(parent.Route, id); x != nil {
+				documents = append(documents, x)
+			}
+		}
+	}
 	for _, route := range a.linesOf(parent.Route) {
 		l := a.config.Lines[route]
 		r := a.resource(route)
 		link := r.field(l.Link).Key
-		type tally struct {
-			count int
-			left  *big.Rat
-			right *big.Rat
-		}
-		sums := map[int]*tally{}
-		for _, x := range s.Rows[route] {
-			id := num(x[link])
-			t := sums[id]
-			if t == nil {
-				t = &tally{left: new(big.Rat), right: new(big.Rat)}
-				sums[id] = t
+		for _, x := range documents {
+			lines := s.where(route, link, x["id"])
+			if len(lines) < l.Minimum {
+				return fmt.Errorf("%s needs at least %d %s", parent.noun(), l.Minimum, plural(l.Minimum, "line"))
 			}
-			t.count++
-			if len(l.Balance) == 2 {
-				t.left.Add(t.left, decimal(x[r.field(l.Balance[0]).Key]))
-				t.right.Add(t.right, decimal(x[r.field(l.Balance[1]).Key]))
+			if len(lines) > l.limit() {
+				return fmt.Errorf("%s holds at most %d lines", parent.noun(), l.limit())
 			}
-		}
-		for _, x := range s.Rows[l.Parent] {
-			t := sums[num(x["id"])]
-			if t == nil {
-				t = &tally{left: new(big.Rat), right: new(big.Rat)}
+			if len(l.Balance) != 2 {
+				continue
 			}
-			if t.count < l.Minimum {
-				return fmt.Errorf("%s needs at least %d %s", a.resource(l.Parent).noun(), l.Minimum, plural(l.Minimum, "line"))
+			x, y := r.field(l.Balance[0]), r.field(l.Balance[1])
+			left, right := new(big.Rat), new(big.Rat)
+			for _, line := range lines {
+				left.Add(left, decimal(line[x.Key]))
+				right.Add(right, decimal(line[y.Key]))
 			}
-			if t.count > l.limit() {
-				return fmt.Errorf("%s holds at most %d lines", a.resource(l.Parent).noun(), l.limit())
-			}
-			if t.left.Cmp(t.right) != 0 {
-				x, y := r.field(l.Balance[0]), r.field(l.Balance[1])
+			if left.Cmp(right) != 0 {
 				places := moneyScale(x.Unit)
-				return fmt.Errorf("%s %s and %s %s must be equal", x.Label, t.left.FloatString(places), y.Label, t.right.FloatString(places))
+				return fmt.Errorf("%s %s and %s %s must be equal", x.Label, left.FloatString(places), y.Label, right.FloatString(places))
 			}
 		}
 	}
@@ -484,18 +493,8 @@ func (a *Engine) calculateHTTP(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 	maps.Copy(in, lines)
-	s := a.state
+	s := a.state.clone()
 	s.draft = r.Route
-	s.Events = slices.Clip(s.Events)
-	s.Sequences = maps.Clone(s.Sequences)
-	s.Rows = maps.Clone(s.Rows)
-	for _, route := range append(a.linesOf(r.Route), r.Route) {
-		rows := slices.Clone(s.Rows[route])
-		for i := range rows {
-			rows[i] = maps.Clone(rows[i])
-		}
-		s.Rows[route] = rows
-	}
 	x, e := a.applyDocument(&s, *r, id, in, false, "")
 	if e != nil {
 		reply(w, Row{"problem": e.Error()})
@@ -530,8 +529,7 @@ func (a *Engine) calculateHTTP(w http.ResponseWriter, req *http.Request) {
 		sets[route] = list
 	}
 	out["lines"] = sets
-	s.Rows[r.Route] = []Row{x}
-	if e := a.checkDocument(s, *r); e != nil {
+	if e := a.checkDocument(s, *r, map[int]bool{num(x["id"]): true}); e != nil {
 		out["problem"] = e.Error()
 	}
 	reply(w, out)

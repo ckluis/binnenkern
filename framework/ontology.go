@@ -508,7 +508,7 @@ func (a *Engine) semanticQuery(in Row, editor bool) (Row, error) {
 	amounts := map[string]*big.Int{}
 	count := 0
 	view := view{a: a}
-	for _, x := range a.state.Rows[route] {
+	for _, x := range a.state.all(route) {
 		if concept != "" && len(view.scope([]Row{r.project(x, editor)}, route, concept)) == 0 {
 			continue
 		}

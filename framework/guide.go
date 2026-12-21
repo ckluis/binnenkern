@@ -99,7 +99,7 @@ func (a *Engine) explain(editor bool, q string) Row {
 			if kind == "entity" && r.Route == key {
 				out["fields"] = r.Fields
 				refs := []Row{}
-				for _, x := range a.state.Rows[key] {
+				for _, x := range a.state.all(key) {
 					if len(refs) == 5 {
 						break
 					}

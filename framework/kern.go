@@ -363,6 +363,7 @@ func (a *Engine) installCatalog(ctx context.Context, tx *sql.Tx, s State) error 
 	if _, err := tx.ExecContext(ctx, "INSERT INTO kern.application_app(app_key) VALUES($1)", key); err != nil {
 		return err
 	}
+	s.ready()
 	a.state = s
 	a.actor = Identity{Role: "admin", User: a.config.DefaultUser}
 	if err := a.checkDefinitions(); err != nil {
@@ -472,6 +473,7 @@ func (a *Engine) swap(b *Engine, id int64) {
 	a.config = b.config
 	a.model = b.model
 	a.version = id
+	a.state.ready()
 	g := b.graph(true)
 	g.Version = id
 	a.compiled = &g
@@ -497,6 +499,8 @@ func (a *Engine) refreshCatalog(ctx context.Context) error {
 	// A remote extension and its first writes may arrive together. Decode
 	// the journal with the new model before validating either change.
 	staged := &Engine{config: s.Config, model: s.Model, state: a.state, db: a.db, opt: a.opt, actor: a.actor, version: active}
+	// The committed state keeps its indexes until the new model is accepted.
+	staged.state.ready()
 	if err = staged.syncRecords(ctx); err != nil {
 		return err
 	}
@@ -505,7 +509,6 @@ func (a *Engine) refreshCatalog(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	a.positions = nil
 	a.state = staged.state
 	a.swap(b, active)
 	return nil

@@ -81,13 +81,10 @@ func (a *Engine) applyOperation(s *State, r Resource, id int, input Row, runRule
 	}
 	var x Row
 	if create {
-		id = s.Sequences[r.Route] + 1
-		for _, row := range s.Rows[r.Route] {
-			id = max(id, num(row["id"])+1)
-		}
+		id = max(s.Sequences[r.Route], s.last(r.Route)) + 1
 		x = Row{"id": float64(id), "version": float64(1)}
 	} else {
-		x = s.find(r.Route, id)
+		x = s.edit(r.Route, id)
 		if x == nil {
 			return nil, missing
 		}
@@ -145,7 +142,7 @@ func (a *Engine) applyOperation(s *State, r Resource, id int, input Row, runRule
 		return nil, err
 	}
 	if create {
-		s.Rows[r.Route] = append(s.Rows[r.Route], x)
+		s.put(r.Route, x)
 		if !a.isLine(r.Route) {
 			s.event(r, id, "Created "+strings.ToUpper(r.prefix())+"-"+fmt.Sprint(id), "change")
 		}
@@ -186,7 +183,7 @@ func (a *Engine) write(r Resource, id int, in Row) (Row, error) {
 func (a *Engine) snapshot() Row {
 	rows := map[string][]Row{}
 	for _, r := range a.model {
-		for _, x := range a.state.Rows[r.Route] {
+		for _, x := range a.state.all(r.Route) {
 			y := maps.Clone(x)
 			for _, f := range r.Fields {
 				if f.protected() {

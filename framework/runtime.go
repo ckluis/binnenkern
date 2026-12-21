@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
-	"maps"
 	"net/http"
 	"slices"
 	"strconv"
@@ -15,7 +14,7 @@ import (
 
 // Each deployed application schema is bound to one tenant at initialization.
 // A migration establishes the earliest observable revision, without inventing prior history.
-func (a *Engine) migrateRuntime(ctx context.Context, tx *sql.Tx, s State) error {
+func (a *Engine) migrateRuntime(ctx context.Context, tx *sql.Tx, s *State) error {
 	ns := a.db.schema
 	if _, e := tx.ExecContext(ctx, "SELECT pg_advisory_xact_lock(hashtext($1))", ns); e != nil {
 		return e
@@ -30,14 +29,20 @@ func (a *Engine) migrateRuntime(ctx context.Context, tx *sql.Tx, s State) error 
 		if e := tx.QueryRowContext(ctx, "SELECT tenant,version FROM "+ns+"runtime_version WHERE singleton").Scan(&tenant, &version); e != nil {
 			return e
 		}
-		if tenant != a.opt.Tenant || version != 1 && version != 2 {
+		if tenant != a.opt.Tenant || version < 1 || version > 3 {
 			return fmt.Errorf("tenant or runtime schema version mismatch")
 		}
-		if version == 1 {
-			_, err := tx.ExecContext(ctx, "UPDATE "+ns+"runtime_version SET version=2")
-			return err
+		if version == 3 {
+			return nil
 		}
-		return nil
+		if _, e := tx.ExecContext(ctx, strings.ReplaceAll(historyDDL, "@", ns)); e != nil {
+			return e
+		}
+		if e := a.separateHistory(ctx, tx, s); e != nil {
+			return e
+		}
+		_, err := tx.ExecContext(ctx, "UPDATE "+ns+"runtime_version SET version=3")
+		return err
 	}
 	if a.opt.Tenant != "" && !a.opt.InitDatabase {
 		return fmt.Errorf("tenant requires a new dedicated database")
@@ -49,24 +54,32 @@ func (a *Engine) migrateRuntime(ctx context.Context, tx *sql.Tx, s State) error 
  CREATE INDEX record_timeline ON @record_changes(resource,record_id,revision DESC);
  CREATE TABLE @receipts(token text PRIMARY KEY,digest text NOT NULL,revision bigint NOT NULL REFERENCES @commits);
  CREATE TABLE @consumer_offsets(consumer text PRIMARY KEY,revision bigint NOT NULL REFERENCES @commits);
- `, "@", ns)
+ `+historyDDL, "@", ns)
 	if _, e := tx.ExecContext(ctx, ddl); e != nil {
 		return e
 	}
-	if _, e := tx.ExecContext(ctx, "INSERT INTO "+ns+"runtime_version(tenant,version) VALUES($1,2)", a.opt.Tenant); e != nil {
+	if _, e := tx.ExecContext(ctx, "INSERT INTO "+ns+"runtime_version(tenant,version) VALUES($1,3)", a.opt.Tenant); e != nil {
 		return e
 	}
 	if _, e := tx.ExecContext(ctx, "INSERT INTO "+ns+"commits(revision,model,principal,origin,events) VALUES($1,$2,'system','baseline','[]')", s.Revision, a.version); e != nil {
 		return e
 	}
 	for _, r := range a.model {
-		for _, x := range s.Rows[r.Route] {
-			if _, e := tx.ExecContext(ctx, "INSERT INTO "+ns+"record_changes VALUES($1,$2,$3,$4)", s.Revision, r.Route, num(x["id"]), encode(historyRow(r, x))); e != nil {
+		for part := range slices.Chunk(s.Rows[r.Route], 1000) {
+			list := make([]Row, len(part))
+			for i, x := range part {
+				list[i] = Row{"id": x["id"], "body": historyRow(r, x)}
+			}
+			if _, e := tx.ExecContext(ctx, "INSERT INTO "+ns+"record_changes SELECT $1,$2,id,body FROM jsonb_to_recordset($3::jsonb) AS x(id bigint,body jsonb)", s.Revision, r.Route, encode(list)); e != nil {
 				return e
 			}
 		}
 	}
-	return nil
+	if e := a.saveHistory(ctx, tx, *s, State{}); e != nil {
+		return e
+	}
+	_, e := tx.ExecContext(ctx, "UPDATE "+ns+"registry SET meta=$1 WHERE id=1", s.brief())
+	return e
 }
 
 func (a *Engine) syncRecords(ctx context.Context) error {
@@ -95,18 +108,16 @@ func (a *Engine) syncRecords(ctx context.Context) error {
 	if err = tx.QueryRowContext(ctx, "SELECT count(*) FROM "+ns+"commits WHERE revision>$1", a.state.Revision).Scan(&n); err != nil {
 		return err
 	}
-	if n != rev-a.state.Revision || rev != next.Revision {
+	if n != rev-a.state.Revision {
 		return fmt.Errorf("incomplete commit history")
 	}
-	// Copy row slices once. Unaffected rows remain immutable during replay.
-	next.Rows = make(map[string][]Row, len(a.model))
-	indexes := map[string]map[int]int{}
-	for _, r := range a.model {
-		next.Rows[r.Route] = append([]Row(nil), a.state.Rows[r.Route]...)
-		indexes[r.Route] = map[int]int{}
-		for i, x := range next.Rows[r.Route] {
-			indexes[r.Route][num(x["id"])] = i
-		}
+	// Start from the current records and replace the ones that changed.
+	fresh := next
+	next = a.state.clone()
+	next.Rollouts, next.Sequences, next.Subscription = fresh.Rollouts, fresh.Sequences, fresh.Subscription
+	next.Checks, next.Feedback, next.Revision = fresh.Checks, fresh.Feedback, rev
+	if err = a.loadHistory(ctx, tx, &next, a.state.Revision); err != nil {
+		return err
 	}
 	// Journal bodies omit sensitive fields. Fetch current images at the same snapshot.
 	for _, r := range a.model {
@@ -122,12 +133,7 @@ func (a *Engine) syncRecords(ctx context.Context) error {
 				rows.Close()
 				return e
 			}
-			id := num(x["id"])
-			if i, ok := indexes[route][id]; ok {
-				next.Rows[route][i] = x
-			} else {
-				next.Rows[route] = append(next.Rows[route], x)
-			}
+			next.put(route, x)
 		}
 		rows.Close()
 		if err = rows.Err(); err != nil {
@@ -143,38 +149,24 @@ func (a *Engine) syncRecords(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
-		gone := map[int]bool{}
 		for rows.Next() {
 			var id int
 			if err = rows.Scan(&id); err != nil {
 				rows.Close()
 				return err
 			}
-			gone[id] = true
+			next.remove(route, id)
 		}
 		rows.Close()
 		if err = rows.Err(); err != nil {
 			return err
-		}
-		next.Rows[route] = slices.DeleteFunc(next.Rows[route], func(x Row) bool { return gone[num(x["id"])] })
-	}
-	// Never mutate shared rows from the preceding snapshot.
-	for _, r := range a.model {
-		for _, f := range r.Fields {
-			if f.Privacy != nil && f.Privacy.Class == "text" {
-				for i, x := range next.Rows[r.Route] {
-					next.Rows[r.Route][i] = maps.Clone(x)
-				}
-				break
-			}
 		}
 	}
 	a.clean(&next)
 	if err = a.validate(next); err != nil {
 		return err
 	}
-	a.positions = nil
-	a.state = next
+	a.adopt(next)
 	return nil
 }
 

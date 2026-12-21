@@ -22,7 +22,7 @@ func (v *view) reference(route string, f Field, selected any, required bool) Row
 	}
 	parent := v.parentRef(route, f.Ref)
 	props := Row{"large": false, "name": f.Name, "from": "", "route": route, "field": f, "value": id, "required": required, "parent": parent, "current": ""}
-	if len(a.state.Rows[f.Ref]) > 80 {
+	if len(a.state.all(f.Ref)) > 80 {
 		props["large"] = true
 		if row := a.state.find(f.Ref, parseID(id)); row != nil {
 			props["current"] = row["name"]
@@ -30,7 +30,7 @@ func (v *view) reference(route string, f Field, selected any, required bool) Row
 		return props
 	}
 	choices := []Row{}
-	for _, row := range a.state.Rows[f.Ref] {
+	for _, row := range a.state.all(f.Ref) {
 		item := Row{"id": row["id"], "name": row["name"], "selected": fmt.Sprint(row["id"]) == id}
 		if parent != nil {
 			item["parent"] = row[a.resource(f.Ref).field(parent["ref"].(string)).Key]
@@ -70,7 +70,7 @@ func (a *Engine) referenceOptions(w http.ResponseWriter, r *http.Request) {
 		parentKey = a.resource(f.Ref).field(parent["ref"].(string)).Key
 	}
 	choices := []Row{}
-	for _, row := range a.state.Rows[f.Ref] {
+	for _, row := range a.state.all(f.Ref) {
 		if parentKey != "" && fmt.Sprint(row[parentKey]) != args.Get("parent") {
 			continue
 		}
