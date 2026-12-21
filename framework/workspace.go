@@ -120,7 +120,11 @@ func (a *Engine) workspace(w http.ResponseWriter, req *http.Request) bool {
 		if id > 0 {
 			rows = []Row{a.context(r, a.state.find(route, id), 0)}
 		} else {
-			rows = v.filtered(&r)
+			var e error
+			if rows, e = v.selected(&r); e != nil {
+				invalidList(w, req)
+				return true
+			}
 			if v.args.Get("queue") == "1" {
 				if queue, ok := a.policy.Queue[r.Route]; ok {
 					rows = slices.DeleteFunc(slices.Clone(rows), func(row Row) bool { return row[queue.Field] != queue.Value || row["onHold"] == true })

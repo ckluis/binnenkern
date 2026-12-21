@@ -197,7 +197,7 @@ async function refresh(force=false){
   if(!affected(current,changed))continue
   const fresh=current===root?next:one('[data-region="'+current.dataset.region+'"]',outside.includes(current)?doc:next)
   if(!fresh||current.isEqualNode(fresh))continue
-  if(!force&&(one('[data-dirty],:focus,input[type=checkbox]:checked',current)||one('[data-filter]',current)?.value)){defer=true;continue}
+  if(!force&&(one('[data-dirty],:focus,:popover-open',current)||all('input[type=checkbox]:checked',current).some(b=>!b.defaultChecked)||one('[data-filter]',current)?.value)){defer=true;continue}
   const x=current.scrollLeft,y=current.scrollTop
   const scroll=one('[data-scroll]',current)
   const offsets=scroll?[scroll.scrollLeft,scroll.scrollTop]:null
@@ -207,6 +207,18 @@ async function refresh(force=false){
  }
  if(!defer){revision=rev;model=version}
  document.dispatchEvent(new Event('bk-refresh'))
+}
+// Say what an action on several records did, and keep the refusals on screen.
+function outcome(run){
+ one('body > [data-outcome]')?.remove()
+ const text=run.label+': '+run.done.length+' done'+(run.failed.length?', '+run.failed.length+' not done':'')
+ if(!run.failed.length)return notice(text)
+ const box=document.createElement('section'),title=document.createElement('strong'),list=document.createElement('ul'),close=document.createElement('button')
+ box.dataset.outcome='';box.setAttribute('role','alert')
+ title.textContent=text
+ for(const item of run.failed){const line=document.createElement('li');line.textContent=item.title+': '+item.reason;list.append(line)}
+ close.type='button';close.textContent='Close';close.onclick=()=>box.remove()
+ box.append(title,list,close);document.body.append(box)
 }
 async function submit(url,body,form){
  if(busy)return
@@ -220,6 +232,13 @@ async function submit(url,body,form){
    form.reset()
    form.closest('[popover]')?.hidePopover()
    notice('Feedback submitted')
+   return
+  }
+  if(form&&'each' in form.dataset){
+   const run=await response.json()
+   form.closest('[popover]')?.hidePopover()
+   await refresh(true)
+   outcome(run)
    return
   }
   if(form?.dataset.create==='yes'&&('then' in form.dataset||!dialog?.open)){
@@ -257,7 +276,9 @@ document.addEventListener('submit',e=>{
  const form=e.target
  if(form.method!=='post')return
  e.preventDefault()
- submit(form.action,new URLSearchParams(new FormData(form,e.submitter)),form)
+ const body=new URLSearchParams(new FormData(form,e.submitter))
+ if(form.dataset.each)for(const box of picked(form.closest('[data-collection]'),form.dataset.each))body.append('_rows',box.value)
+ submit(form.action,body,form)
 })
 document.addEventListener('dragstart',e=>{
  drag=e.target.closest('[draggable=true][data-action]')
@@ -297,6 +318,16 @@ function syncCollection(root) {
  if(count)count.textContent=String(visible)
  if(empty)empty.hidden=visible!==0
 }
+const picked=(root,action)=>all('[data-pick]:checked',root).filter(box=>!action||box.dataset.runs?.split(' ').includes(action))
+let lastPick
+// Shift and a click select every row in between.
+document.addEventListener('click',e=>{
+ const box=e.target
+ if(!box.matches('[data-pick]'))return
+ const boxes=all('[data-pick]:not(:disabled)',box.closest('[data-collection]')),from=boxes.indexOf(lastPick),to=boxes.indexOf(box)
+ if(e.shiftKey&&from>=0)for(const b of boxes.slice(Math.min(from,to),Math.max(from,to)+1))b.checked=box.checked
+ lastPick=box
+})
 function selection(root){
  const boxes=all('[data-pick]:not(:disabled)',root)
  const checked=boxes.filter(box=>box.checked).length
@@ -304,6 +335,27 @@ function selection(root){
  if(control){control.checked=checked>0&&checked===boxes.length;control.indeterminate=checked>0&&checked<boxes.length}
  const count=one('[data-selected]',root)
  if(count)count.textContent=String(checked)
+ for(const bar of all('[data-selection]',root))bar.hidden=!checked
+ for(const box of all('[data-when]',root)){
+  const fits=picked(root,box.dataset.when).length
+  box.hidden=!fits
+  for(const n of all('[data-fits]',box))n.textContent=String(fits)
+ }
+ for(const form of all('form[data-each]',root)){
+  const fits=picked(root,form.dataset.each).length
+  for(const n of all('[data-fits]',form))n.textContent=String(fits)
+  for(const n of all('[data-misfits]',form))n.hidden=fits===checked
+ }
+ for(const sum of all('[data-sum]',root)){
+  const n=picked(root).reduce((n,b)=>n+Number(b.dataset.amount||0),0)
+  sum.textContent=sum.dataset.sum?new Intl.NumberFormat(document.documentElement.lang||'en',{style:'currency',currency:sum.dataset.sum}).format(n):String(n)
+ }
+ for(const link of all('a[data-export-picked]',root)){
+  const url=new URL(link.href),rows=picked(root)
+  url.searchParams.delete('where')
+  for(const b of rows)url.searchParams.append('where',link.dataset.exportPicked+':eq:'+b.value.split(':')[0])
+  link.href=url
+ }
 }
 document.addEventListener('input',e=>{
  if(!e.target.matches('[data-filter]'))return

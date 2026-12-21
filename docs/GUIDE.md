@@ -406,6 +406,39 @@ Every `periods` record in the `closed` view closes all days through its `per_end
 
 Only days that are over can be closed, and closing goes forward. To undo it, let an action move the record out of the scope, starting with the last one. `closedThrough "books"` gives a page the last closed day. `$lastMonthEnd` is a default for the date of the next one.
 
+### Let people shape their lists
+
+A page with `source="orders"` keeps the whole state of its list in the address, so a list can be linked, saved and exported.
+
+| Address | Effect |
+| --- | --- |
+| `where=sor_amount:gte:1000` | One condition. Repeat it for more. Different fields narrow the list, several `eq` values for one field widen it. |
+| `cols=sor_name,sor_amount` | The columns and their order. Without it the list shows `List` from `Presentation`. |
+| `scope`, `q`, `sort` | A named view, a search and an order. A linked record sorts by its name. |
+
+The comparisons are `eq`, `not`, `gte`, `lte`, `gt`, `lt`, `has` for text and linked names, `in` for a period such as `2026-11` or `thisMonth`, and `missing` or `present`. A condition that does not fit its field is refused with 422, because skipping it would show too many records.
+
+Templates build the controls from `listFields`, `activeFilters`, `columns`, `cell` and `keep`. A plain form with `filter`, `op` and `value` also works without a script. The framework turns it into a `where`.
+
+**Files.** `/export/orders` takes the same address and returns CSV with the same rows and columns. A role gets only its own records and fields, private fields stay out, and text that a spreadsheet would run as a formula is quoted.
+
+**Saved views.** Point `SavedViews` in app.json to a resource with a name, page, query, owner and two yes/no fields. People then save a list through `POST /views`, for themselves or for everyone. `savedViews` lists what the caller may open. Give no role access to that resource, since it also holds private views.
+
+```json
+"SavedViews": {"Resource": "saved_views", "Name": "viw_name", "Page": "viw_page", "Query": "viw_query",
+  "Owner": "viw_usr_fk", "Shared": "viw_shared", "Removed": "viw_removed"}
+```
+
+**Several records at once.** Add `"Batch": true` to an action, and `POST /api/actions/NAME/each` runs it on up to 200 records:
+
+```json
+{"rows": [{"id": 4, "version": 2}, {"id": 7, "version": 1}], "pay_date": "2026-12-21", "pay_reference": "RUN-21"}
+```
+
+Each record is its own decision with its own version check, so one that no longer fits does not stop the rest. The answer lists `done` and `failed`, with a reason for each refusal. An input with a `Suggest` that you leave out gets the suggestion of each record, such as its own balance. Lines go in full. A text that must be unique ends with the number of its record. Because of the versions, sending the same request again does nothing twice, also without an idempotency key.
+
+In a page, put the rows in `data-collection`, give each checkbox `data-pick`, `value="ID:VERSION"` and `data-runs="{{runs .route .id}}"`, and add a form with `data-each="NAME"` for each entry of `batches`. An element with `data-when="NAME"` shows when that action fits a selected row.
+
 ### Named access
 
 Set BINNENKERN_IDENTITIES to the absolute path of an app-specific JSON file outside the project. Keep it readable only by the server account. Replace each placeholder with a unique random secret. Each user number must exist in the app's identity resource.

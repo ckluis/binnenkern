@@ -88,6 +88,7 @@ type Config struct {
 	Lifecycles  map[string]Lifecycle `json:"Lifecycles,omitempty"`
 	Lines       map[string]Lines     `json:"Lines,omitempty"`
 	Locks       map[string]Lock      `json:"Locks,omitempty"`
+	SavedViews  *SavedViews          `json:"SavedViews,omitempty"`
 	Notices     []Notice
 	Checks      map[string]Check
 	Workflows   map[string]Flow
@@ -596,6 +597,9 @@ func (a *Engine) checkModel() error {
 		}
 	}
 	if err := a.checkRecords(); err != nil {
+		return err
+	}
+	if err := a.checkSavedViews(); err != nil {
 		return err
 	}
 	if err := a.checkLocks(); err != nil {

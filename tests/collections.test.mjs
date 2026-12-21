@@ -5,9 +5,10 @@ import vm from 'node:vm'
 const source=readFileSync(new URL('../framework/live.js',import.meta.url),'utf8')
 test('collection filtering, empty state, and partial selection stay local',()=>{
  const items=[{textContent:'Chiller'},{textContent:'Motor'}]
- const boxes=[{checked:false},{checked:true}]
+ const boxes=[{checked:false,value:'1:1',dataset:{runs:'approve',amount:'5'}},{checked:true,value:'2:1',dataset:{runs:'approve close',amount:'7.5'}}]
+ const buttons=['approve','reopen'].map(when=>({dataset:{when},querySelectorAll:()=>[]})),bar={hidden:true},sum={dataset:{}}
  const elements={'[data-filter]':{value:'CHILL'},'[data-count]':{},'[data-empty]':{},'[data-pick-all]':{},'[data-selected]':{}}
- const root={querySelector:s=>elements[s],querySelectorAll:s=>s==='[data-item]'?items:boxes}
+ const root={querySelector:s=>elements[s],querySelectorAll:s=>({'[data-item]':items,'[data-pick]:not(:disabled)':boxes,'[data-pick]:checked':boxes.filter(b=>b.checked),'[data-when]':buttons,'[data-selection]':[bar],'[data-sum]':[sum]})[s]||[]}
  const document={currentScript:{dataset:{}},documentElement:{classList:{add(){}}},querySelector:()=>null,addEventListener(){}}
  const ctx=vm.createContext({document,window:{addEventListener(){}},setInterval(){}})
  vm.runInContext(source,ctx)
@@ -20,6 +21,10 @@ test('collection filtering, empty state, and partial selection stay local',()=>{
  ctx.selection(root)
  assert.equal(elements['[data-pick-all]'].indeterminate,true)
  assert.equal(elements['[data-selected]'].textContent,'1')
+ // Only actions that fit a selected row are offered.
+ assert.deepEqual(buttons.map(b=>b.hidden),[false,true])
+ assert.equal(bar.hidden,false)
+ assert.equal(sum.textContent,'7.5')
 })
 test('saved views exclude search terms and records, and refresh fails open on missing dependencies',()=>{
  const document={currentScript:{dataset:{}},documentElement:{classList:{add(){}}},querySelector:()=>null,addEventListener(){}}

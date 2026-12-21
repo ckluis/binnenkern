@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"html/template"
+	"maps"
 	"net/http"
 	"net/url"
 	"slices"
@@ -175,8 +176,14 @@ func (v *view) search(rows []Row) []Row {
 	}
 	return found
 }
-func (v *view) filtered(r *Resource) []Row {
+
+// selected returns the records that match the address of a list, in its order.
+func (v *view) selected(r *Resource) ([]Row, error) {
 	rows := v.scope(v.search(v.rows(r.Route)), r.Route, v.args.Get("scope"))
+	rows, e := v.narrow(r, rows)
+	if e != nil {
+		return nil, e
+	}
 	for _, f := range r.Fields {
 		if val := v.args.Get(f.Name); val != "" {
 			if val == "missing" && f.Optional {
@@ -200,8 +207,22 @@ func (v *view) filtered(r *Resource) []Row {
 	for i := len(orders) - 1; i >= 0; i-- {
 		order := orders[i]
 		key := strings.TrimPrefix(order, "-")
-		if r.field(key) != nil {
+		if f := r.field(key); f != nil {
 			rows = slices.Clone(rows)
+			// A linked record sorts by the name people see.
+			if f.Ref != "" {
+				names := map[string]string{}
+				for _, x := range rows {
+					names[fmt.Sprint(x[key])] = strings.ToLower(v.cell(*f, x))
+				}
+				sort.SliceStable(rows, func(i, j int) bool {
+					if order != key {
+						i, j = j, i
+					}
+					return names[fmt.Sprint(rows[i][key])] < names[fmt.Sprint(rows[j][key])]
+				})
+				continue
+			}
 			sort.SliceStable(rows, func(i, j int) bool {
 				if order != key {
 					i, j = j, i
@@ -216,7 +237,7 @@ func (v *view) filtered(r *Resource) []Row {
 			})
 		}
 	}
-	return rows
+	return rows, nil
 }
 
 // closedThrough gives a page the last closed day of a lock, or nothing.
@@ -359,7 +380,10 @@ func (v *view) functions(ctx Row) template.FuncMap {
 			}
 			return ""
 		},
-		"may":          v.a.may,
+		"may":     v.a.may,
+		"columns": v.columns, "listFields": v.listFields, "activeFilters": v.activeFilters, "keep": v.keep, "cell": func(field Field, row Row) string { return v.cell(field, row) },
+		"batches": v.batches, "runs": v.runs, "savedViews": v.savedViews, "spans": func() [][2]string { return spans },
+		"address":      func(path string) string { return address(path, maps.Clone(v.args)) },
 		"presentation": func(route string) Presentation { return v.a.config.Presentation[route] },
 		"canReport": func(name string) bool {
 			_, ok := v.a.config.Reports[name]

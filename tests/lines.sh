@@ -5,9 +5,9 @@ cd "$(dirname "$0")/.."
 export PGHOST=127.0.0.1
 db="bk_lines_$(date +%s)_$$"
 trap 'dropdb -w --if-exists "$db"' EXIT
-for name in TestDocumentLines TestChosenLines TestPeriodsAndLocks; do
+for name in TestDocumentLines TestChosenLines TestPeriodsAndLocks TestLists; do
   createdb -w "$db"
   export BK_LINES_TEST_DATABASE="postgres://127.0.0.1/$db?sslmode=disable"
-  BK_PERIODS_TEST_DATABASE="$BK_LINES_TEST_DATABASE" go test -race -count=1 -run "^$name\$" -v ./framework
+  BK_LISTS_TEST_DATABASE="$BK_LINES_TEST_DATABASE" BK_PERIODS_TEST_DATABASE="$BK_LINES_TEST_DATABASE" go test -race -count=1 -run "^$name\$" -v ./framework
   dropdb -w "$db"
 done

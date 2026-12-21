@@ -181,7 +181,15 @@ func (a *Engine) page(w http.ResponseWriter, r *http.Request, parts []string) {
 			}
 			ctx = a.context(*res, x, 0)
 		} else {
-			rows := v.filtered(res)
+			if next, ok := tidyList(v.args); ok {
+				http.Redirect(w, r, address(v.path, next), 303)
+				return
+			}
+			rows, e := v.selected(res)
+			if e != nil {
+				invalidList(w, r)
+				return
+			}
 			ctx["allRows"] = rows
 			ctx["rows"], ctx["prev"], ctx["next"] = v.window(rows, 100)
 		}
@@ -293,6 +301,12 @@ func invalidView(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.WriteHeader(422)
 	fmt.Fprintf(w, `<!doctype html><title>Check filters</title><main><h1>Check the reporting period</h1><p>Choose a quarter such as 2026-Q4.</p><a href="%s">Reset filters</a></main>`, template.HTMLEscapeString(r.URL.Path))
+}
+
+func invalidList(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.WriteHeader(422)
+	fmt.Fprintf(w, `<!doctype html><title>Check filters</title><main><h1>Check the filters</h1><p>One of them does not fit this list, for example text where a number belongs.</p><a href="%s">Show the whole list</a></main>`, template.HTMLEscapeString(r.URL.Path))
 }
 
 //go:embed commands.css

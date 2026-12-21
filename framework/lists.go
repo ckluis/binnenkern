@@ -1,0 +1,632 @@
+package binnenkern
+
+import (
+	"encoding/csv"
+	"errors"
+	"fmt"
+	"maps"
+	"net/http"
+	"net/url"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+)
+
+// A list keeps its whole state in the address, so it can be shared, saved and
+// exported. where=FIELD:OP:VALUE may repeat. Different fields narrow the list.
+// Several values for one field with eq widen it. cols=a,b picks the columns.
+
+const maxFilters = 120
+
+var errFilter = errors.New("check the filters of this list")
+
+type listFilter struct {
+	field *Field
+	op    string
+	value string
+	at    int
+}
+
+// kind decides which comparisons make sense for a field.
+func (f Field) kind() string {
+	switch {
+	case f.Ref != "":
+		return "link"
+	case len(f.Enum) > 0:
+		return "choice"
+	case f.Type == "boolean":
+		return "yesno"
+	case f.Type == "date":
+		return "date"
+	case f.Type == "number" || f.Type == "integer":
+		return "number"
+	}
+	return "text"
+}
+
+var comparisons = map[string][][2]string{
+	"text":   {{"has", "contains"}, {"eq", "is"}, {"not", "is not"}, {"missing", "is empty"}, {"present", "is filled in"}},
+	"link":   {{"has", "contains"}, {"eq", "is"}, {"not", "is not"}, {"missing", "is empty"}, {"present", "is filled in"}},
+	"number": {{"gte", "at least"}, {"lte", "at most"}, {"eq", "is"}, {"not", "is not"}, {"gt", "above"}, {"lt", "below"}, {"missing", "is empty"}, {"present", "is filled in"}},
+	"date":   {{"gte", "from"}, {"lte", "until"}, {"eq", "on"}, {"in", "in"}, {"missing", "is empty"}, {"present", "is filled in"}},
+	"choice": {{"eq", "is"}, {"not", "is not"}, {"missing", "is empty"}, {"present", "is filled in"}},
+	"yesno":  {{"eq", "is"}, {"missing", "is empty"}, {"present", "is filled in"}},
+}
+
+func wording(kind, op string) string {
+	for _, pair := range comparisons[kind] {
+		if pair[0] == op {
+			return pair[1]
+		}
+	}
+	return ""
+}
+
+// spans are periods that move with the calendar, so a saved view stays useful.
+var spans = [][2]string{{"thisMonth", "this month"}, {"lastMonth", "last month"}, {"thisQuarter", "this quarter"}, {"lastQuarter", "last quarter"}, {"thisYear", "this year"}, {"lastYear", "last year"}}
+
+func (a *Engine) moving(period string) string {
+	now, _ := time.Parse(time.DateOnly, a.day(0))
+	first := time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, time.UTC)
+	switch period {
+	case "thisMonth":
+		return first.Format("2006-01")
+	case "lastMonth":
+		return first.AddDate(0, -1, 0).Format("2006-01")
+	case "thisQuarter":
+		return a.quarter(0)
+	case "lastQuarter":
+		return a.quarter(-1)
+	case "thisYear":
+		return first.Format("2006")
+	case "lastYear":
+		return first.AddDate(-1, 0, 0).Format("2006")
+	}
+	return period
+}
+
+// listed names the fields a person can filter, show and export.
+func (r *Resource) listed() []Field {
+	var out []Field
+	for _, f := range r.Fields {
+		if f.Key != "version" && !f.Private {
+			out = append(out, f)
+		}
+	}
+	return out
+}
+func (r *Resource) listedField(name string) *Field {
+	if f := r.field(name); f != nil && f.Key != "version" && !f.Private {
+		return f
+	}
+	return nil
+}
+
+// filters reads the conditions in the address. A condition that cannot be
+// applied is an error, because leaving it out would show too many records.
+func (v *view) filters(r *Resource) ([]listFilter, error) {
+	list := v.args["where"]
+	if len(list) > maxFilters {
+		return nil, errFilter
+	}
+	var out []listFilter
+	for i, text := range list {
+		parts := strings.SplitN(text, ":", 3)
+		if len(parts) < 2 {
+			return nil, errFilter
+		}
+		f := r.listedField(parts[0])
+		if f == nil || wording(f.kind(), parts[1]) == "" {
+			return nil, errFilter
+		}
+		c := listFilter{field: f, op: parts[1], at: i}
+		if len(parts) == 3 {
+			c.value = strings.TrimSpace(parts[2])
+		}
+		if c.op == "missing" || c.op == "present" {
+			if c.value != "" {
+				return nil, errFilter
+			}
+		} else if !v.comparable(c) {
+			return nil, errFilter
+		}
+		out = append(out, c)
+	}
+	return out, nil
+}
+func (v *view) comparable(c listFilter) bool {
+	if c.value == "" || len(c.value) > 200 {
+		return false
+	}
+	switch c.field.kind() {
+	case "number":
+		n, e := strconv.ParseFloat(c.value, 64)
+		return e == nil && n == n && n-n == 0
+	case "date":
+		if c.op == "in" {
+			_, _, ok := v.a.span(v.a.moving(c.value))
+			return ok
+		}
+		_, e := time.Parse(time.DateOnly, v.a.resolveDay(c.value))
+		return e == nil
+	case "link":
+		return c.op == "has" || parseID(c.value) > 0
+	case "choice":
+		return slices.Contains(c.field.Enum, c.value)
+	case "yesno":
+		return c.value == "true" || c.value == "false"
+	}
+	return true
+}
+
+// narrow applies the conditions of the address.
+func (v *view) narrow(r *Resource, rows []Row) ([]Row, error) {
+	filters, e := v.filters(r)
+	if e != nil {
+		return nil, e
+	}
+	either := map[string][]string{}
+	for _, c := range filters {
+		key := c.field.Name
+		switch c.op {
+		case "missing":
+			rows = filterRows(rows, key, "eq", nil)
+		case "present":
+			rows = filterRows(rows, key, "not", nil)
+		case "in":
+			rows = v.a.periodRows(rows, key, v.a.moving(c.value))
+		case "has":
+			q := strings.ToLower(c.value)
+			var found []Row
+			for _, x := range rows {
+				if x[key] != nil && strings.Contains(strings.ToLower(v.cell(*c.field, x)), q) {
+					found = append(found, x)
+				}
+			}
+			rows = found
+		case "eq":
+			either[key] = append(either[key], c.value)
+		default:
+			rows = filterRows(rows, key, c.op, v.operand(c))
+		}
+	}
+	for _, c := range filters {
+		if values := either[c.field.Name]; c.op == "eq" && values != nil {
+			args := []any{}
+			for _, value := range values {
+				args = append(args, v.operand(listFilter{field: c.field, value: value}))
+			}
+			rows = filterRows(rows, c.field.Name, "eq", args...)
+			delete(either, c.field.Name)
+		}
+	}
+	return rows, nil
+}
+func (v *view) operand(c listFilter) string {
+	if c.field.kind() == "date" {
+		return v.a.resolveDay(c.value)
+	}
+	return c.value
+}
+
+// cell is the text of a field as a person reads it.
+func (v *view) cell(f Field, x Row) string {
+	value := x[f.Name]
+	if value == nil {
+		return ""
+	}
+	switch f.kind() {
+	case "link":
+		if target := v.a.resource(f.Ref); target != nil {
+			if row := v.a.state.find(f.Ref, num(value)); row != nil {
+				return v.a.recordTitle(*target, row)
+			}
+		}
+		return "#" + plain(value)
+	case "choice":
+		return label(plain(value))
+	case "yesno":
+		if value == true {
+			return "Yes"
+		}
+		return "No"
+	case "date":
+		return v.a.viewerDate(value)
+	case "number":
+		if n, ok := value.(float64); ok && f.Unit != "" {
+			return v.a.exact(f.Unit, n)
+		}
+	}
+	return plain(value)
+}
+
+// columns lists what a table shows, from the address or the application.
+func (v *view) columns(route string) []Row {
+	r := v.a.resource(route)
+	if r == nil {
+		return nil
+	}
+	p := v.a.config.Presentation[route]
+	names := strings.Split(strings.Join(v.args["cols"], ","), ",")
+	chosen := false
+	for _, name := range names {
+		chosen = chosen || r.listedField(name) != nil
+	}
+	if !chosen {
+		if names = p.List; len(names) == 0 {
+			names = append([]string{p.Title}, p.Columns...)
+			names = append(names, p.State, p.Due, p.Value)
+		}
+		if !slices.ContainsFunc(names, func(name string) bool { return r.listedField(name) != nil }) {
+			names = nil
+			for _, f := range r.listed() {
+				if names = append(names, f.Name); len(names) == 8 {
+					break
+				}
+			}
+		}
+	}
+	out, seen := []Row{}, map[string]bool{}
+	for _, name := range names {
+		f := r.listedField(name)
+		if f == nil || seen[name] || f.Key == "id" {
+			continue
+		}
+		seen[name] = true
+		out = append(out, Row{"name": name, "label": f.Label, "kind": f.kind(), "field": *f, "sum": numeric(f) && (len(p.Totals) == 0 && name == p.Value || slices.Contains(p.Totals, name))})
+	}
+	return out
+}
+
+// listFields offers every column and filter of a list, the shown ones first.
+func (v *view) listFields(route string) []Row {
+	r := v.a.resource(route)
+	if r == nil {
+		return nil
+	}
+	out := v.columns(route)
+	shown := len(out)
+	for _, f := range r.listed() {
+		if f.Key != "id" && !slices.ContainsFunc(out[:shown], func(c Row) bool { return c["name"] == f.Name }) {
+			out = append(out, Row{"name": f.Name, "label": f.Label, "kind": f.kind(), "field": f})
+		}
+	}
+	for i, c := range out {
+		var ops []Row
+		f := c["field"].(Field)
+		for _, pair := range comparisons[f.kind()] {
+			if f.Optional || pair[0] != "missing" && pair[0] != "present" {
+				ops = append(ops, Row{"op": pair[0], "label": pair[1]})
+			}
+		}
+		c["shown"], c["ops"] = i < shown, ops
+	}
+	return out
+}
+
+// activeFilters describes the conditions of the address, each with the
+// address of the same list without it.
+func (v *view) activeFilters(route string) ([]Row, error) {
+	r := v.a.resource(route)
+	if r == nil {
+		return nil, nil
+	}
+	filters, e := v.filters(r)
+	if e != nil {
+		return nil, e
+	}
+	// A link such as ?FIELD=5 from another page is a condition too.
+	for _, f := range r.listed() {
+		if value := v.args.Get(f.Name); value != "" {
+			op := "eq"
+			if value == "missing" && f.Optional {
+				op, value = "missing", ""
+			}
+			filters = append(filters, listFilter{field: r.listedField(f.Name), op: op, value: value, at: -1})
+		}
+	}
+	var out []Row
+	for _, c := range filters {
+		text := c.value
+		if c.value != "" {
+			switch c.field.kind() {
+			case "date":
+				if c.op != "in" {
+					text = v.a.viewerDate(v.a.resolveDay(c.value))
+				} else {
+					text = v.a.periodName(c.value)
+					for _, s := range spans {
+						if s[0] == c.value {
+							text = s[1]
+						}
+					}
+				}
+			case "number":
+				if n, e := strconv.ParseFloat(c.value, 64); e == nil {
+					text = v.cell(*c.field, Row{c.field.Name: n})
+				}
+			case "yesno":
+				text = v.cell(*c.field, Row{c.field.Name: c.value == "true"})
+			case "link":
+				if c.op != "has" {
+					text = v.cell(*c.field, Row{c.field.Name: float64(parseID(c.value))})
+				}
+			case "choice":
+				text = label(c.value)
+			}
+		}
+		q := maps.Clone(v.args)
+		if c.at < 0 {
+			q.Del(c.field.Name)
+		} else {
+			q["where"] = slices.Delete(slices.Clone(q["where"]), c.at, c.at+1)
+		}
+		q.Del("page")
+		out = append(out, Row{"name": c.field.Name, "label": c.field.Label, "op": wording(c.field.kind(), c.op), "value": text, "without": address(v.path, q)})
+	}
+	return out, nil
+}
+func address(path string, q url.Values) string {
+	for k, list := range q {
+		if list = slices.DeleteFunc(slices.Clone(list), func(s string) bool { return s == "" }); len(list) == 0 {
+			delete(q, k)
+		} else {
+			q[k] = list
+		}
+	}
+	if len(q) == 0 {
+		return path
+	}
+	return path + "?" + q.Encode()
+}
+
+// keep lists the current address as pairs for the hidden inputs of a form.
+func (v *view) keep(except ...string) []Row {
+	var out []Row
+	for _, k := range slices.Sorted(maps.Keys(v.args)) {
+		if k == "page" || slices.Contains(except, k) {
+			continue
+		}
+		for _, value := range v.args[k] {
+			if value != "" {
+				out = append(out, Row{"name": k, "value": value})
+			}
+		}
+	}
+	return out
+}
+
+// tidyList turns the plain fields of a filter or column form into the short
+// address of the list. It works without a script.
+func tidyList(q url.Values) (url.Values, bool) {
+	if !q.Has("filter") && len(q["cols"]) < 2 {
+		return nil, false
+	}
+	next := url.Values{}
+	for k, list := range q {
+		if k != "filter" && k != "op" && k != "value" && k != "page" {
+			next[k] = slices.Clone(list)
+		}
+	}
+	if name := q.Get("filter"); name != "" {
+		op := q.Get("op")
+		if op == "missing" || op == "present" {
+			next.Add("where", name+":"+op)
+		} else {
+			for _, value := range q["value"] {
+				if value = strings.TrimSpace(value); value != "" {
+					next.Add("where", name+":"+op+":"+value)
+				}
+			}
+		}
+		slices.Sort(next["where"])
+		next["where"] = slices.Compact(next["where"])
+	}
+	if cols := next["cols"]; len(cols) > 1 {
+		next["cols"] = []string{strings.Join(cols, ",")}
+	}
+	return next, true
+}
+
+// exportHTTP writes the list a person is looking at as a file. It reads the
+// same projected rows as the page, so it never holds more than the page could
+// show.
+func (a *Engine) exportHTTP(w http.ResponseWriter, r *http.Request, editor bool) bool {
+	route, ok := strings.CutPrefix(r.URL.Path, "/export/")
+	if !ok || r.Method != "GET" || !editor && a.policy == nil {
+		return false
+	}
+	res := a.resource(route)
+	if res == nil || a.isLine(route) {
+		http.NotFound(w, r)
+		return true
+	}
+	v := a.newView(r)
+	rows, e := v.selected(res)
+	if e != nil {
+		result(w, nil, e)
+		return true
+	}
+	columns := v.columns(route)
+	w.Header().Set("Content-Type", "text/csv; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="%s-%s.csv"`, route, a.day(0)))
+	// Spreadsheets need the mark to read accents correctly.
+	fmt.Fprint(w, "\ufeff")
+	out := csv.NewWriter(w)
+	out.UseCRLF = true
+	line := []string{"Number"}
+	for _, c := range columns {
+		line = append(line, sheetText(c["label"].(string)))
+	}
+	out.Write(line)
+	for _, x := range rows {
+		line = []string{strings.ToUpper(res.prefix()) + "-" + plain(x[res.prefix()+"_id"])}
+		for _, c := range columns {
+			f := c["field"].(Field)
+			switch value := x[f.Name]; f.kind() {
+			case "number":
+				line = append(line, inputAmount(f, value))
+			case "date":
+				line = append(line, plain(value))
+			default:
+				line = append(line, sheetText(v.cell(f, x)))
+			}
+		}
+		out.Write(line)
+	}
+	out.Flush()
+	return true
+}
+
+var signed = regexp.MustCompile(`^[=+\-@\t\r]`)
+
+// sheetText keeps a spreadsheet from running text as a formula.
+func sheetText(s string) string {
+	if signed.MatchString(s) {
+		return "'" + s
+	}
+	return s
+}
+
+// batches lists the actions a caller may run on several records of a list.
+func (v *view) batches(route string) []Row {
+	var out []Row
+	for _, name := range v.a.batchable(route) {
+		d := v.a.config.Actions[name]
+		var fields, own []Field
+		for _, k := range d.Inputs {
+			f := *v.a.input(d, k)
+			if _, suggested := d.Suggest[k]; suggested {
+				own = append(own, f)
+			} else if k != d.Self || v.a.policy == nil {
+				if f.Default != nil {
+					f.Default = v.a.defaultFor(f)
+				} else if f.Type == "date" {
+					f.Default = v.a.day(0)
+				}
+				fields = append(fields, f)
+			}
+		}
+		out = append(out, Row{"name": name, "label": d.caption(name), "description": d.Description, "fields": fields, "own": own, "lines": len(d.lineRules()) > 0})
+	}
+	return out
+}
+func (a *Engine) batchable(route string) []string {
+	var out []string
+	for name, d := range a.config.Actions {
+		if d.Batch && d.Resource == route && a.permits(name, true, a.policy == nil) {
+			out = append(out, name)
+		}
+	}
+	slices.Sort(out)
+	return out
+}
+
+// runs names the batch actions that fit one record now.
+func (v *view) runs(route string, id any) string {
+	x := v.a.state.find(route, num(id))
+	var out []string
+	for _, name := range v.a.batchable(route) {
+		if v.a.unavailable(name, x, v.a.policy == nil) == "" {
+			out = append(out, name)
+		}
+	}
+	return strings.Join(out, " ")
+}
+func (a *Engine) checkBatch(name string, d Action) error {
+	if d.Batch && (d.Event != "" || d.Extension != nil || len(d.Choices) > 0) {
+		return fmt.Errorf("action %s cannot run on several records", name)
+	}
+	return nil
+}
+
+const maxBatch = 200
+
+// runEach runs one action on several records. Every record is its own
+// decision with its own version check, so one that no longer fits does not
+// stop the others. The answer names what was done and what was not.
+func (a *Engine) runEach(name string, in Row, editor bool) (Row, error) {
+	d, ok := a.config.Actions[name]
+	if !ok || !d.Batch || !a.permits(name, true, editor) {
+		return nil, forbidden
+	}
+	items, _ := in["rows"].([]any)
+	if len(items) == 0 || len(items) > maxBatch {
+		return nil, fmt.Errorf("select 1 to %d records", maxBatch)
+	}
+	delete(in, "rows")
+	for k := range in {
+		if !slices.Contains(d.Inputs, k) {
+			return nil, fmt.Errorf("unknown argument %s", k)
+		}
+	}
+	type pick struct{ id, version float64 }
+	var picks []pick
+	seen := map[float64]bool{}
+	for _, item := range items {
+		x, _ := item.(map[string]any)
+		id, ok := x["id"].(float64)
+		version, okay := x["version"].(float64)
+		if !ok || !okay || len(x) != 2 || seen[id] {
+			return nil, fmt.Errorf("expected an id and a version for each record")
+		}
+		seen[id] = true
+		picks = append(picks, pick{id, version})
+	}
+	// One receipt covers one commit. Here the versions stop a repeat instead.
+	if a.root != nil {
+		a.root.commandKey = ""
+	}
+	a.commandKey = ""
+	done, failed := []Row{}, []Row{}
+	for _, p := range picks {
+		// Read again, because the record before may have changed this one.
+		b := a
+		if a.root != nil {
+			b = a.root.as(a.actor)
+		}
+		r := b.resource(d.Resource)
+		x := b.state.find(d.Resource, int(p.id))
+		title, reason := fmt.Sprintf("%s-%d", strings.ToUpper(r.prefix()), int(p.id)), ""
+		if x == nil {
+			reason = "This record is not available."
+		} else if title += " " + b.recordTitle(*r, x); x["version"] != p.version {
+			reason = "This record changed since the list was loaded."
+		} else {
+			reason = b.unavailable(name, x, editor)
+		}
+		if reason == "" {
+			args := Row{"id": p.id, "version": p.version}
+			for _, k := range d.Inputs {
+				if value, given := in[k]; given {
+					// A text that must be unique ends with the number of its record.
+					if f := b.input(d, k); f.Unique && f.Type == "string" {
+						value = fmt.Sprintf("%v-%s-%d", value, strings.ToUpper(r.prefix()), int(p.id))
+					}
+					args[k] = value
+				} else if value = b.suggest(d, k, x); value != nil {
+					args[k] = value
+				} else if k == d.Self && b.policy != nil {
+					args[k] = float64(b.actor.User)
+				}
+			}
+			if _, e := b.runAction(name, args, editor); e != nil {
+				if reason = e.Error(); errors.Is(e, conflict) {
+					reason = "This record changed since the list was loaded."
+				}
+				for _, k := range d.Inputs {
+					reason = strings.ReplaceAll(reason, k, b.input(d, k).Label)
+				}
+			}
+		}
+		if reason != "" {
+			failed = append(failed, Row{"id": p.id, "title": title, "reason": reason})
+		} else {
+			done = append(done, Row{"id": p.id, "title": title})
+		}
+	}
+	return Row{"action": name, "label": d.caption(name), "done": done, "failed": failed}, nil
+}

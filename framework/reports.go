@@ -214,7 +214,11 @@ func (a *Engine) runReport(name, period string, editor bool) (Row, error) {
 			}
 		} else {
 			v.args = args
-			for _, x := range v.filtered(r) {
+			rows, err := v.selected(r)
+			if err != nil {
+				return nil, err
+			}
+			for _, x := range rows {
 				result.add(&v, c, x)
 				if c.Items {
 					deleteLinks := Row{}

@@ -14,7 +14,7 @@ var segment = regexp.MustCompile("^[a-z][a-z0-9-]{0,39}$")
 
 func reserved(s string) bool {
 	switch s {
-	case "api", "actions", "mcp", "query", "static", "help", "feedback", "activity", "observe", "work", "platform", "review", "privacy", "history", "studio", "approvals", "login", "marketing", "site":
+	case "api", "actions", "mcp", "query", "static", "help", "feedback", "activity", "observe", "work", "platform", "review", "privacy", "history", "studio", "approvals", "export", "views", "login", "marketing", "site":
 		return true
 	}
 	return false

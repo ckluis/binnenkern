@@ -340,6 +340,9 @@ func (a *Engine) checkDefinitions() error {
 		if e := a.checkChoices(k, d); e != nil {
 			return e
 		}
+		if e := a.checkBatch(k, d); e != nil {
+			return e
+		}
 		if e := a.checkCreates(k, d); e != nil {
 			return e
 		}

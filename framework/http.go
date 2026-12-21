@@ -238,6 +238,9 @@ func (root *Engine) Handler() http.Handler {
 			a.calculateHTTP(w, r)
 			return
 		}
+		if a.exportHTTP(w, r, !reader) || a.viewsHTTP(w, r, !reader) {
+			return
+		}
 		if a.policy != nil && r.Method == "GET" && a.rolePage(w, r) {
 			return
 		}

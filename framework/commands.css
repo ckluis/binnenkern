@@ -9,3 +9,6 @@ dialog.bk-commands button:is([data-current],:hover,:focus){color:#483ec2;backgro
 dialog.bk-commands footer{display:block;padding:12px 20px;color:#676b7d;background:#fafafa;border-top:1px solid #eee;font-size:12px}
 @media(max-width:610px){button[data-commands] kbd{display:none}button[data-commands]{padding:5px;font-size:11px}}
 .bk-sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+[data-outcome]{position:fixed;z-index:60;right:20px;bottom:20px;max-width:min(440px,calc(100vw - 40px));max-height:50dvh;overflow:auto;box-sizing:border-box;padding:16px 18px;border:1px solid #d9dce4;border-radius:12px;background:white;color:#242832;box-shadow:0 16px 60px #1b203533;font:13px/1.45 system-ui}
+[data-outcome] ul{margin:8px 0 12px;padding-left:18px}
+[data-outcome] button{border:1px solid #d9dce4;border-radius:7px;padding:6px 12px;background:white;color:inherit;font:500 13px system-ui;cursor:pointer}

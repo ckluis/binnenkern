@@ -16,6 +16,8 @@ type Presentation struct {
 	// Columns orders the fields of a form or a line. Totals closes a document.
 	Columns []string `json:"Columns,omitempty"`
 	Totals  []string `json:"Totals,omitempty"`
+	// List names the columns a list shows until a person picks others.
+	List []string `json:"List,omitempty"`
 }
 
 // Scope names the existing concept whose members need review.
@@ -46,7 +48,7 @@ func (a *Engine) validateSemantics() error {
 				return fmt.Errorf("invalid or protected %s field %s on %s", kind, k, route)
 			}
 		}
-		for _, k := range append(slices.Clone(p.Columns), p.Totals...) {
+		for _, k := range slices.Concat(p.Columns, p.Totals, p.List) {
 			if f := r.field(k); f == nil || f.Private {
 				return fmt.Errorf("invalid or protected column %s on %s", k, route)
 			}

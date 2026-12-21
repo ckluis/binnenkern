@@ -24,6 +24,8 @@ type Action struct {
 	Require, Set                       Row
 	After                              string
 	Delay                              int
+	// Batch lets people run the action on several records of a list at once.
+	Batch bool `json:"Batch,omitempty"`
 }
 
 func (d Action) caption(name string) string {
@@ -391,7 +393,7 @@ func (a *Engine) describe(editor bool) []Row {
 	}
 	for k, d := range a.config.Actions {
 		if a.permits(k, true, editor) {
-			out = append(out, Row{"kind": "action", "label": d.caption(k), "name": k, "path": "/api/actions/" + k, "tool": "act_" + k, "description": d.Description, "input": a.actionSchema(d), "resource": d.Resource, "requires": d.Require, "creates": d.Creates, "choices": d.Choices, "scope": d.Scope, "effects": d.Set, "extension": d.Extension, "percent": d.Percent, "differentFrom": d.DifferentFrom, "event": d.Event, "after": d.After, "delaySeconds": d.Delay, "self": d.Self, "conditions": a.config.Views[d.Resource][d.Scope]})
+			out = append(out, Row{"kind": "action", "label": d.caption(k), "name": k, "path": "/api/actions/" + k, "batch": d.Batch, "tool": "act_" + k, "description": d.Description, "input": a.actionSchema(d), "resource": d.Resource, "requires": d.Require, "creates": d.Creates, "choices": d.Choices, "scope": d.Scope, "effects": d.Set, "extension": d.Extension, "percent": d.Percent, "differentFrom": d.DifferentFrom, "event": d.Event, "after": d.After, "delaySeconds": d.Delay, "self": d.Self, "conditions": a.config.Views[d.Resource][d.Scope]})
 		}
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i]["path"].(string) < out[j]["path"].(string) })
@@ -461,6 +463,7 @@ func (a *Engine) handleOperations(w http.ResponseWriter, r *http.Request, editor
 		return false
 	}
 	name, preview := strings.CutSuffix(strings.TrimPrefix(path, "/api/actions/"), "/preview")
+	name, each := strings.CutSuffix(name, "/each")
 	d, ok := a.config.Actions[name]
 	if !ok || !a.permits(name, true, editor) {
 		result(w, nil, forbidden)
@@ -475,7 +478,15 @@ func (a *Engine) handleOperations(w http.ResponseWriter, r *http.Request, editor
 			return true
 		}
 		in = Row{}
-		if len(d.lineRules()) != 0 {
+		if each {
+			var rows []any
+			for _, item := range r.PostForm["_rows"] {
+				id, version, _ := strings.Cut(item, ":")
+				rows = append(rows, map[string]any{"id": float64(parseID(id)), "version": float64(parseID(version))})
+			}
+			in["rows"] = rows
+			r.PostForm.Del("_rows")
+		} else if len(d.lineRules()) != 0 {
 			root := a
 			if a.root != nil {
 				root = a.root
@@ -518,7 +529,9 @@ func (a *Engine) handleOperations(w http.ResponseWriter, r *http.Request, editor
 		return true
 	}
 	var out Row
-	if err == nil {
+	if err == nil && each {
+		out, err = a.runEach(name, in, editor)
+	} else if err == nil {
 		out, err = a.runAction(name, in, editor)
 	}
 	if err == nil && form && r.Header.Get("Accept") != "application/json" {
