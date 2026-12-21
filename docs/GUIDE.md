@@ -97,6 +97,43 @@ The sidebar, toolbar, table, board and drawer are separate components. The table
 
 `framework/live.js` enhances links, forms, drag-and-drop and server-rendered region refreshes. It polls the revision every three seconds and defers background refresh while the drawer is open or inputs are active. `apps/fieldwork/public/controls.js` manages workspace shortcuts, sidebar collapse and locally saved links. Command/Ctrl K opens search. J and K navigate the drawer. Escape or an outside click dismisses it. The server owns record data. Favorites and saved views use browser storage.
 
+## Documents with lines
+
+An order, an invoice or a journal entry is one record with a table of lines. Declare the relationship in app.json, and the framework saves both in one commit.
+
+```json
+{
+  "Lines": {
+    "order_lines": {"Parent": "orders", "Link": "sol_sor_fk", "Position": "sol_position", "Minimum": 1},
+    "posting_lines": {"Parent": "postings", "Link": "jln_jrn_fk", "Position": "jln_position", "Minimum": 2, "Balance": ["jln_debit", "jln_credit"]}
+  }
+}
+```
+
+Send the lines inside their document through forms, the API or MCP. The list replaces the saved lines. A line with its id is kept or changed, a line without one is added, and a saved line you leave out is removed. `Balance` refuses a document whose two columns differ, compared as exact decimals. Lines follow the visibility and lifecycle of their document.
+
+Three registry properties fill in the numbers.
+
+| Property | Example | Effect |
+| --- | --- | --- |
+| `formula` | `sol_quantity * sol_price * (100 - sol_discount) / 100` | Calculated on every write and rounded once to the unit. `sum(sol_amount)` adds up child records. Callers cannot write it. |
+| `from` | `sol_prd_fk.prd_price` | Copied from the linked record when the line is added or the link changes. A later price change leaves existing lines alone. |
+| `default` | `$today`, `$in30days` or a constant | Used when a create leaves the field out |
+
+A calculated money field cannot go below zero. A balance such as `inv_amount - inv_paid` therefore stops an overpayment without another rule.
+
+### Edit lines in a page
+
+Add `data-calculate="orders"` to the form and `data-lines="order_lines"` to the table. Mark each row `data-line` and supply an empty row in a `<template>`. `framework/lines.js` then adds, removes and reorders rows, and asks `POST /query/calculate` for amounts as the user types. That route runs the same calculation as a save and writes nothing. Without JavaScript the form still posts, and rows marked `data-spare` give room for new lines.
+
+`Presentation` accepts `Columns` for the order of fields and `Totals` for the figures under the lines. Role workspaces use both, so a document needs no page of its own there. In templates, `lines` returns the rows, `exact` writes an amount with its cents, `running` adds a running balance, and `orderBy` accepts a linked field such as `jln_jrn_fk.jrn_date`.
+
+### Create documents from actions
+
+A workflow `Create` step takes `Lines` to copy or compose child rows. `Each` repeats over the lines of the source, `Merge` adds rows that share the given fields, and `Nonzero` drops empty amounts. `$new.invoices` refers to a record created earlier in the same run. An action with `Creates` and `Inputs` collects the fields of the new record, and `Suggest` fills in a starting value. A failure in any step undoes all of them.
+
+[The ERP](https://github.com/ckluis/binnenkern-erp) uses this for orders, invoices, bills, payments and its journal.
+
 ## Template data
 
 The framework loads URL parameters into each view and resolves schema links before rendering. Request helpers include `rows`, `where`, `scope`, `field`, `activity`, `query`, `total` and `probability`. Fieldwork defines its filters in app.json. The generic record-form component derives its inputs from the registry. Collection routes may use either pages/books.html or pages/books/index.html. A detail page uses pages/books/[id].html. Set data-region on a container to make it a refresh boundary. Unknown writes, invalid relationships and stale revisions fail on the server.

@@ -57,6 +57,7 @@ Open [Books](http://127.0.0.1:8188/app/books). Change the markup in `my-books/co
 | --- | --- |
 | Which behavior comes from naming? | [Field conventions](docs/GUIDE.md#what-drives-what) and [minimal registry](apps/reading/registry.json) |
 | Can an agent preview changes? | [Guided discovery](docs/GUIDE.md#discover-a-running-application) |
+| How do I model an order with lines? | [Documents with lines](docs/GUIDE.md#documents-with-lines) |
 | Where do I write Go? | [Extension example and boundaries](docs/ARCHITECTURE.md) |
 | Can tenants share infrastructure? | [Capacity, timing and measurements](docs/TENANCY.md) |
 | How do I migrate or leave? | [Portability](docs/ARCHITECTURE.md#leaving-binnenkern) |

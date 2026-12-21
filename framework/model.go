@@ -470,6 +470,9 @@ func (a *Engine) checkModel() error {
 
 			}
 			if f.Pattern != "" {
+				if c := browserClass(f.Pattern); c != "" {
+					return fmt.Errorf("%s.%s pattern: escape %s inside brackets, browsers reject it otherwise", r.Route, f.Name, c)
+				}
 				if _, err := regexp.Compile(f.Pattern); err != nil {
 					return err
 				}
@@ -831,4 +834,32 @@ func (a *Engine) commit(s State) error {
 	s.receipt = nil
 	a.state = s
 	return nil
+}
+
+// browserClass finds a character that Go accepts bare inside brackets but the
+// HTML pattern attribute does not. A browser ignores the whole pattern then.
+func browserClass(pattern string) string {
+	class, first := false, false
+	for i := 0; i < len(pattern); i++ {
+		c := pattern[i]
+		switch {
+		case c == '\\':
+			i++
+			first = false
+		case !class:
+			if c == '[' {
+				class, first = true, true
+				if i+1 < len(pattern) && pattern[i+1] == '^' {
+					i++
+				}
+			}
+		case c == ']':
+			class = false
+		case strings.IndexByte("()[{}/|", c) >= 0, c == '-' && (first || i+1 < len(pattern) && pattern[i+1] == ']'):
+			return string(c)
+		default:
+			first = false
+		}
+	}
+	return ""
 }

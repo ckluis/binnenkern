@@ -20,3 +20,14 @@ func TestOrderBy(t *testing.T) {
 		}
 	}
 }
+
+func TestBrowserPatterns(t *testing.T) {
+	for pattern, want := range map[string]string{
+		"^[0-9]{4}-Q[1-4]$": "", `^[A-Z0-9\-]+$`: "", `[^a-z\/]`: "",
+		"[A-Z0-9-]": "-", "[-a]": "-", "[a/b]": "/", "[a(]": "(",
+	} {
+		if got := browserClass(pattern); got != want {
+			t.Fatalf("%s: got %q, want %q", pattern, got, want)
+		}
+	}
+}
