@@ -191,9 +191,11 @@ async function refresh(force=false){
  if(!root||!next)return
  const regions=all('[data-region]',root)
  let defer=false
- for(const current of regions.length?regions:[root]){
+ // A count in the navigation is outside the live part of a record page.
+ const outside=all('[data-region]').filter(el=>!root.contains(el)&&!el.closest('dialog'))
+ for(const current of [...regions.length?regions:[root],...outside]){
   if(!affected(current,changed))continue
-  const fresh=current===root?next:one('[data-region="'+current.dataset.region+'"]',next)
+  const fresh=current===root?next:one('[data-region="'+current.dataset.region+'"]',outside.includes(current)?doc:next)
   if(!fresh||current.isEqualNode(fresh))continue
   if(!force&&(one('[data-dirty],:focus,input[type=checkbox]:checked',current)||one('[data-filter]',current)?.value)){defer=true;continue}
   const x=current.scrollLeft,y=current.scrollTop

@@ -139,6 +139,7 @@ type State struct {
 	held           []change
 	made           map[string]int
 	draft          string
+	trial          bool
 	Sequences      map[string]int `json:"sequences,omitempty"`
 	Subscription   *Subscription  `json:"subscription,omitempty"`
 	delta          *change
@@ -649,7 +650,7 @@ func num(x any) int { n, _ := x.(float64); return int(n) }
 // edit, which copies one first. Events are replaced and never changed.
 func (s State) clone() State {
 	c := s
-	c.held, c.made, c.draft = nil, nil, ""
+	c.held, c.made, c.draft, c.trial = nil, nil, "", false
 	c.touched, c.owned = map[string]map[int]bool{}, map[string]bool{}
 	c.Rows = maps.Clone(s.Rows)
 	if s.scope != nil {
@@ -850,6 +851,10 @@ func (a *Engine) validateRecords(s State, r *Resource, pick map[string]map[int]b
 				}
 				for k := range r.Fields {
 					own := &r.Fields[k]
+					// An optional link left empty makes no claim about the parent.
+					if own.Optional && x[own.Key] == nil {
+						continue
+					}
 					if own.Ref == parent.Ref && own.From == "" && own.Name == r.prefix()+"_"+a.resource(parent.Ref).prefix()+"_fk" && ref[parent.Key] != x[own.Key] {
 						return fmt.Errorf("inconsistent parent for %s", f.Name)
 					}

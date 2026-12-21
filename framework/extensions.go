@@ -3,6 +3,7 @@ package binnenkern
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"fmt"
 	"reflect"
 	"slices"
@@ -104,16 +105,40 @@ func (a *Engine) requireColumns(ctx context.Context, tx *sql.Tx, b *Engine) erro
 
 // Lifecycle keys use canonical field names. The empty source is creation.
 type Lifecycle struct {
-	Creator      string            `json:"Creator,omitempty"`
-	Editable     []string          `json:"Editable,omitempty"`
-	WorkflowOnly bool              `json:"WorkflowOnly,omitempty"`
-	Frozen       []string          `json:"Frozen,omitempty"`
-	ActionOnly   bool              `json:"ActionOnly,omitempty"`
-	Fixed        map[string]Row    `json:"Fixed,omitempty"`
-	Via          map[string]string `json:"Via,omitempty"`
+	Creator      string           `json:"Creator,omitempty"`
+	Editable     []string         `json:"Editable,omitempty"`
+	WorkflowOnly bool             `json:"WorkflowOnly,omitempty"`
+	Frozen       []string         `json:"Frozen,omitempty"`
+	ActionOnly   bool             `json:"ActionOnly,omitempty"`
+	Fixed        map[string]Row   `json:"Fixed,omitempty"`
+	Via          map[string]Names `json:"Via,omitempty"`
 	Resource     string
 	Allowed      map[string][]string
 	Required     map[string][]string
+}
+
+// Names lists the actions that may move a record to a state. One action is
+// written as a plain string.
+type Names []string
+
+func (n Names) MarshalJSON() ([]byte, error) {
+	if len(n) == 1 {
+		return json.Marshal(n[0])
+	}
+	return json.Marshal([]string(n))
+}
+func (n *Names) UnmarshalJSON(b []byte) error {
+	var one string
+	if json.Unmarshal(b, &one) == nil {
+		*n = Names{one}
+		return nil
+	}
+	var list []string
+	if e := json.Unmarshal(b, &list); e != nil || len(list) == 0 {
+		return fmt.Errorf("name one or more actions")
+	}
+	*n = list
+	return nil
 }
 
 func (a *Engine) checkLifecycles() error {
@@ -153,10 +178,12 @@ func (a *Engine) checkLifecycles() error {
 				}
 			}
 		}
-		for target, action := range l.Via {
-			d, ok := a.config.Actions[action]
-			if !ok || d.Resource != l.Resource || d.Set[name] != target && !a.flowSets(action, name, target) || !slices.Contains(f.Enum, target) {
-				return fmt.Errorf("invalid action %s for %s", action, name)
+		for target, actions := range l.Via {
+			for _, action := range actions {
+				d, ok := a.config.Actions[action]
+				if !ok || d.Resource != l.Resource || d.Set[name] != target && !a.flowSets(action, name, target) || !slices.Contains(f.Enum, target) {
+					return fmt.Errorf("invalid action %s for %s", action, name)
+				}
 			}
 		}
 		for from, states := range l.Allowed {
@@ -214,8 +241,8 @@ func (a *Engine) enforceState(r Resource, old, x Row, transition bool, action st
 		if transition && from != to && !slices.Contains(l.Allowed[from], to) {
 			return fmt.Errorf("%s cannot move from %s to %s", name, from, to)
 		}
-		if expected := l.Via[to]; transition && from != to && expected != "" && expected != action {
-			return fmt.Errorf("%s cannot move to %s directly, use action %s", name, to, expected)
+		if expected := l.Via[to]; transition && from != to && len(expected) != 0 && !slices.Contains(expected, action) {
+			return fmt.Errorf("%s cannot move to %s directly, use action %s", name, to, strings.Join(expected, " or "))
 		}
 		for key, want := range l.Fixed[to] {
 			if x[r.field(key).Key] != want {

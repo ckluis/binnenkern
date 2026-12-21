@@ -12,7 +12,7 @@ test('a preview fills blank copied inputs without reformatting them',async()=>{
  const problem={textContent:'',hidden:true}
  const row={querySelectorAll:q=>q==='[data-show]'?[amount]:q==='[data-from]'?[rate,price]:[]}
  const table={dataset:{lines:'order_lines'},querySelectorAll:q=>q==='[data-line]'?[row]:[]}
- const form={dataset:{calculate:'orders'},isConnected:true,querySelector:()=>problem,querySelectorAll:q=>q==='[data-lines]'?[table]:[]}
+ const form={dataset:{calculate:'orders'},matches:()=>true,isConnected:true,querySelector:()=>problem,querySelectorAll:q=>q==='[data-lines]'?[table]:[]}
  let sent
  const ctx=vm.createContext({window:{},AbortController,URLSearchParams,WeakMap,clearTimeout,setTimeout,
   FormData:class{*[Symbol.iterator](){yield ['order_lines[0][sol_prd_fk]','1']}},
@@ -28,4 +28,23 @@ test('a preview fills blank copied inputs without reformatting them',async()=>{
  assert.equal(amount.textContent,'$1,850.00')
  assert.equal(problem.textContent,'Needs a customer')
  assert.equal(problem.hidden,false)
+})
+test('an action form shows the documents it would make',async()=>{
+ const events={}
+ const total={textContent:'',dataset:{show:'invoices.inv_amount'}},left={textContent:'9',dataset:{show:'sor_open'}},gone={textContent:'x',dataset:{show:'credits.crd_amount'}}
+ const form={dataset:{preview:''},isConnected:true,matches:q=>q==='form',getAttribute:()=>'/api/actions/ship',querySelector:()=>null,querySelectorAll:q=>q==='[data-show]'?[total,left,gone]:[]}
+ let sent
+ const ctx=vm.createContext({window:{},AbortController,URLSearchParams,WeakMap,clearTimeout,setTimeout,
+  FormData:class{*[Symbol.iterator](){yield ['id','1']}},
+  one:(q,r)=>r.querySelector(q),all:(q,r)=>Array.from(r.querySelectorAll(q)),
+  document:{addEventListener:(n,f)=>(events[n]||=[]).push(f),activeElement:null},
+  fetch:async(url,o)=>{sent=[url,String(o.body)];return {ok:true,json:async()=>({problem:'',record:{sor_open:{text:'3'}},made:{invoices:{inv_amount:{text:'$12.00'}}}})}}})
+ vm.runInContext(source,ctx)
+ for(const f of events.toggle)f({target:form,newState:'closed'})
+ await new Promise(r=>setTimeout(r,220))
+ assert.equal(sent,undefined)
+ for(const f of events.toggle)f({target:form,newState:'open'})
+ await new Promise(r=>setTimeout(r,220))
+ assert.deepEqual(sent,['/api/actions/ship/preview','id=1'])
+ assert.deepEqual([total.textContent,left.textContent,gone.textContent],['$12.00','3',''])
 })

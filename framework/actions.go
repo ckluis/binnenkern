@@ -123,6 +123,10 @@ func (a *Engine) actionValues(d Action, x, in Row) (Row, error) {
 		if k == d.Self && a.policy != nil && v != float64(a.actor.User) {
 			return nil, forbidden
 		}
+		if v == unanswered {
+			values[k] = v
+			continue
+		}
 		if v == nil || !f.check(v) {
 			return nil, fmt.Errorf("invalid %s", k)
 		}
@@ -134,15 +138,23 @@ func (a *Engine) actionValues(d Action, x, in Row) (Row, error) {
 	return values, nil
 }
 func (a *Engine) runAction(name string, in Row, editor bool) (Row, error) {
-	d, ok := a.config.Actions[name]
-	if !ok || !a.permits(name, true, editor) {
-		return nil, forbidden
-	}
 	observer := a
 	if a.root != nil {
 		observer = a.root
 	}
-	observer.lastOperation = "action:" + name
+	if a.permits(name, true, editor) {
+		observer.lastOperation = "action:" + name
+	}
+	return a.act(name, in, editor, nil)
+}
+
+// act runs an action. With a trial it works on that copy of the workspace and
+// saves nothing.
+func (a *Engine) act(name string, in Row, editor bool, trial *State) (Row, error) {
+	d, ok := a.config.Actions[name]
+	if !ok || !a.permits(name, true, editor) {
+		return nil, forbidden
+	}
 	id := num(in["id"])
 	if id <= 0 || in["id"] != float64(id) {
 		return nil, missing
@@ -158,6 +170,9 @@ func (a *Engine) runAction(name string, in Row, editor bool) (Row, error) {
 		return nil, conflict
 	}
 	if d.Event != "" {
+		if trial != nil {
+			return nil, fmt.Errorf("a message has no preview")
+		}
 		if len(in) != 3 {
 			return nil, fmt.Errorf("expected id, version and message")
 		}
@@ -166,6 +181,11 @@ func (a *Engine) runAction(name string, in Row, editor bool) (Row, error) {
 	in, picks, e := a.pickLines(d, x, in)
 	if e != nil {
 		return nil, e
+	}
+	if trial != nil {
+		if in, e = a.assume(d, in); e != nil {
+			return nil, e
+		}
 	}
 	values, e := a.actionValues(d, x, in)
 	if e != nil {
@@ -205,13 +225,19 @@ func (a *Engine) runAction(name string, in Row, editor bool) (Row, error) {
 			// A repeated submission must meet a newer version.
 			root.touch(full, updated)
 			state.made = map[string]int{d.Creates.Create: num(made["id"])}
-			defer func() { state.made = nil }()
+			if trial == nil {
+				defer func() { state.made = nil }()
+			}
 		}
 		if err = a.writer().trigger(state, full, nil, updated, name); err != nil {
 			return nil, err
 		}
 		state.Events = append(state.Events, Row{"kind": r.Alias, "id": float64(id), "type": "action", "text": name, "actor": a.actor.User, "at": time.Now().UTC().Format(time.RFC3339Nano)})
 		return updated, nil
+	}
+	if trial != nil {
+		_, e = execute(trial, nil)
+		return nil, e
 	}
 	if root.actionPlan(name, values).Mode == "row" {
 		return a.rowDecision(full, id, receipt, execute)
@@ -430,7 +456,7 @@ func (a *Engine) handleOperations(w http.ResponseWriter, r *http.Request, editor
 	if !strings.HasPrefix(path, "/api/actions/") || r.Method != "POST" {
 		return false
 	}
-	name := strings.TrimPrefix(path, "/api/actions/")
+	name, preview := strings.CutSuffix(strings.TrimPrefix(path, "/api/actions/"), "/preview")
 	d, ok := a.config.Actions[name]
 	if !ok || !a.permits(name, true, editor) {
 		result(w, nil, forbidden)
@@ -462,6 +488,9 @@ func (a *Engine) handleOperations(w http.ResponseWriter, r *http.Request, editor
 				http.Error(w, "Unexpected input", 422)
 				return true
 			}
+			if preview && v[0] == "" {
+				continue
+			}
 			if f := a.input(d, k); k == "message" || f != nil && (f.Type == "string" || f.Type == "date") {
 				in[k] = v[0]
 			} else {
@@ -475,6 +504,14 @@ func (a *Engine) handleOperations(w http.ResponseWriter, r *http.Request, editor
 		}
 	} else {
 		in, err = parse(r)
+	}
+	if preview {
+		var shown Row
+		if err == nil {
+			shown, err = a.previewAction(name, in, editor)
+		}
+		result(w, shown, err)
+		return true
 	}
 	var out Row
 	if err == nil {

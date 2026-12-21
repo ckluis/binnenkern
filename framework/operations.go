@@ -112,7 +112,7 @@ func (a *Engine) applyOperation(s *State, r Resource, id int, input Row, runRule
 		if f == nil || f.Managed || k == pk || k == rev {
 			return nil, fmt.Errorf("unknown or reserved field %s", k)
 		}
-		if !f.check(v) {
+		if !f.check(v) && !(s.trial && v == unanswered) {
 			return nil, fmt.Errorf("invalid %s", k)
 		}
 		if x[f.Key] == v {

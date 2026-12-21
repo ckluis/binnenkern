@@ -6,6 +6,7 @@ import (
 	"net/url"
 	"os"
 	"strings"
+	"sync"
 	"testing"
 
 	bk "github.com/ckluis/binnenkern/framework"
@@ -255,6 +256,29 @@ func TestChosenLines(t *testing.T) {
 	form.Set("shipment_lines[0][shl_quantity]", "2")
 	form.Set("shipment_lines[1][shl_sol_fk]", "3")
 	form.Set("shipment_lines[1][shl_quantity]", "0")
+	// Preview the form while it is half filled in.
+	a.token = "ada"
+	revision = a.get("/api/revision")
+	try := url.Values{"id": {"2"}, "version": {"2"}, "shp_date": {""}, "shipment_lines": {""},
+		"shipment_lines[0][shl_sol_fk]": {"2"}, "shipment_lines[0][shl_quantity]": {"2"}}
+	has(t, post(t, a, "/api/actions/ship_order/preview", try, 200), `"shipments":{`, `"shp_cost":{"input":"6.67","text":"$6.67"}`, `"entries":{`, `"sor_open":{"input":"6"`, `"problem":""`)
+	try.Set("shipment_lines[0][shl_quantity]", "4")
+	has(t, post(t, a, "/api/actions/ship_order/preview", try, 200), `"problem":"Bin: On hand cannot go below zero"`)
+	try.Set("shipment_lines[0][shl_quantity]", "")
+	has(t, post(t, a, "/api/actions/ship_order/preview", try, 200), `"problem":"line 1 requires a valid Quantity"`)
+	a.do("POST", "/api/actions/ship_order/preview", `{"id":2,"version":1}`, 409)
+	a.do("POST", "/api/actions/ship_order/preview", `{"id":99,"version":1}`, 404)
+	a.do("POST", "/api/actions/invent/preview", `{"id":2,"version":2}`, 403)
+	// A seller has no access to shipments or the journal, before or after.
+	a.token = "ben"
+	seen := a.do("POST", "/api/actions/ship_order/preview", `{"id":2,"version":2,"shipment_lines":[{"shl_sol_fk":2,"shl_quantity":1}]}`, 200)
+	has(t, seen, `"made":{}`, `"sor_open":{"input":"7"`)
+	a.do("POST", "/api/actions/record_payment/preview", `{"id":1,"version":1}`, 403)
+	a.token = "ada"
+	if got := a.get("/api/revision"); got != revision {
+		t.Fatal("a preview was stored")
+	}
+	a.token = "ben"
 	has(t, post(t, a, "/api/actions/ship_order", form, 200), `"sor_open":6`, `"sor_status":"Confirmed"`)
 	a.token = "ada"
 	has(t, a.get("/api/shipments/1"), `"shl_cost":6.67`, `"shp_cost":6.67`)
@@ -274,4 +298,45 @@ func TestChosenLines(t *testing.T) {
 	a.do("GET", "/api/entries/3", "", 404)
 	has(t, a.get("/api/shipments/3"), `"shl_sol_fk":3`, `"shl_sol_fk":4`)
 	without(t, a.get("/api/shipments/3"), `"shl_sol_fk":2`)
+}
+
+// A state can be reached through more than one action.
+func TestActionNames(t *testing.T) {
+	var l bk.Lifecycle
+	text := `{"Via":{"Paid":["pay","credit"],"Void":"void"},"Resource":"invoices","Allowed":null,"Required":null}`
+	if e := json.Unmarshal([]byte(text), &l); e != nil {
+		t.Fatal(e)
+	}
+	b, e := json.Marshal(l)
+	if e != nil || string(b) != text {
+		t.Fatalf("%v: %s", e, b)
+	}
+	for _, bad := range []string{`{"Via":{"Paid":[]}}`, `{"Via":{"Paid":3}}`} {
+		if json.Unmarshal([]byte(bad), &l) == nil {
+			t.Fatal("accepted", bad)
+		}
+	}
+}
+
+// Previews read the workspace at the same time as others do.
+func TestPreviewTogether(t *testing.T) {
+	a := open(t, bk.Options{Dir: "testdata/books"})
+	var group sync.WaitGroup
+	for range 8 {
+		group.Add(1)
+		go func() {
+			defer group.Done()
+			for range 20 {
+				r := httptest.NewRequest("POST", "http://localhost/api/actions/confirm_order/preview", strings.NewReader(`{"id":1,"version":1}`))
+				r.Header.Set("Content-Type", "application/json")
+				w := httptest.NewRecorder()
+				a.h.ServeHTTP(w, r)
+				if w.Code != 200 || !strings.Contains(w.Body.String(), "Confirmed") {
+					t.Errorf("%d %s", w.Code, w.Body.String())
+				}
+			}
+		}()
+	}
+	group.Wait()
+	has(t, a.get("/api/orders/1"), `"sor_status":"Draft"`)
 }

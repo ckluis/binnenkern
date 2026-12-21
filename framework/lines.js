@@ -20,26 +20,40 @@
  function changed(form){form.dataset.dirty='';calculate(form)}
  const timers=new WeakMap(),calls=new WeakMap()
  function calculate(form){
-  if(!form?.dataset.calculate)return
+  const work=form&&('calculate' in form.dataset?preview:'preview' in form.dataset?rehearse:null)
+  if(!work)return
   clearTimeout(timers.get(form))
-  timers.set(form,setTimeout(()=>preview(form),140))
+  timers.set(form,setTimeout(()=>work(form),140))
  }
- async function preview(form){
+ async function ask(form,url,body){
   calls.get(form)?.abort()
   const call=new AbortController();calls.set(form,call)
-  const body=new URLSearchParams(new FormData(form))
-  body.set('_resource',form.dataset.calculate)
-  if(form.dataset.record)body.set('_id',form.dataset.record)
   let data
   try{
-   const response=await fetch('/query/calculate',{method:'POST',body,signal:call.signal})
+   const response=await fetch(url,{method:'POST',body,signal:call.signal})
    if(!response.ok)return
    data=await response.json()
   }catch{return}
   if(call.signal.aborted||!form.isConnected)return
   const problem=one('[data-problem]',form)
   if(problem){problem.textContent=data.problem||'';problem.hidden=!data.problem}
-  if(!data.record)return
+  return data
+ }
+ // An action form shows what the action would make before it is confirmed.
+ async function rehearse(form){
+  const data=await ask(form,form.getAttribute('action')+'/preview',new URLSearchParams(new FormData(form)))
+  if(!data)return
+  for(const cell of all('[data-show]',form)){
+   const [route,key]=cell.dataset.show.split('.')
+   cell.textContent=(key?data.made?.[route]?.[key]:data.record?.[route])?.text||''
+  }
+ }
+ async function preview(form){
+  const body=new URLSearchParams(new FormData(form))
+  body.set('_resource',form.dataset.calculate)
+  if(form.dataset.record)body.set('_id',form.dataset.record)
+  const data=await ask(form,'/query/calculate',body)
+  if(!data?.record)return
   for(const table of all('[data-lines]',form)){
    const list=rows(table)
    for(const row of list)for(const cell of all('[data-show]',row))cell.textContent=''
@@ -71,9 +85,15 @@
   }
  })
  document.addEventListener('input',e=>{
-  const form=e.target.form
-  if(form?.dataset.calculate)calculate(form)
+  if(e.target.form)calculate(e.target.form)
  })
+ // The record changes on a submit, so a preview of the old one is pointless.
+ document.addEventListener('submit',e=>{clearTimeout(timers.get(e.target));calls.get(e.target)?.abort()})
+ // Opening a popover or a disclosure is the moment its form is first read.
+ document.addEventListener('toggle',e=>{
+  const form=e.target.matches('form')?e.target:one('form[data-preview]',e.target)
+  if(form&&(e.newState==='open'||e.target.open))calculate(form)
+ },true)
  document.addEventListener('change',e=>{
   const input=e.target,row=input.closest?.('[data-line]')
   const key=/\[(\w+)\]$/.exec(input.name||'')?.[1]

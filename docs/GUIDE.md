@@ -153,11 +153,27 @@ An action can cover part of a document. Name the fields the caller may choose in
 
 One value must be the id of the source line, here `dll_sol_fk`, because it tells the chosen lines apart. Forms, the API and MCP then accept `"delivery_lines": [{"dll_sol_fk": 7, "dll_quantity": 12}]`. Leave the list out to accept every suggestion. A list you send is complete, and a line you do not name is not delivered. Role workspaces draw the table of quantities on their own. In a template, each entry of `commands` has `lines` with the rows, input names and suggested values.
 
-[The ERP](https://github.com/ckluis/binnenkern-erp) uses this for orders, invoices, bills, payments and its journal.
+### Show the outcome first
+
+Send the same body to `POST /api/actions/NAME/preview` and the server runs the action, with its workflow, on a copy of the workspace. Nothing is saved.
+
+```json
+{"problem": "", "record": {"inv_balance": {"input": "0.00", "text": "$0.00"}}, "made": {"credits": {"crd_amount": {"input": "4461.63", "text": "$4,461.63"}}}}
+```
+
+`record` is the record after the action. `made` holds the documents the action would create, as far as the caller may read them. `problem` is the refusal the caller would get. A text or date that is still empty does not count as a problem, so a half filled form already shows its amounts. Because of that, a preview without a problem is not a promise that the action will be accepted.
+
+In a page, add `data-preview` to the action form. `lines.js` asks for a preview when the form opens and after each change. It fills `data-show="credits.crd_amount"` from a new document, `data-show="inv_balance"` from the record, and `data-problem` with the refusal.
+
+### Reach a state in more than one way
+
+`Via` in a lifecycle names the action that may move a record to a state. Give it a list when several may: `"Via": {"Paid": ["collect_invoice", "credit_invoice"]}`.
+
+[The ERP](https://github.com/ckluis/binnenkern-erp) uses this for orders, invoices, credit notes, bills, payments and its journal.
 
 ## Template data
 
-The framework loads URL parameters into each view and resolves schema links before rendering. Request helpers include `rows`, `where`, `scope`, `field`, `activity`, `query`, `total` and `probability`. Fieldwork defines its filters in app.json. The generic record-form component derives its inputs from the registry. Collection routes may use either pages/books.html or pages/books/index.html. A detail page uses pages/books/[id].html. Set data-region on a container to make it a refresh boundary. Unknown writes, invalid relationships and stale revisions fail on the server.
+The framework loads URL parameters into each view and resolves schema links before rendering. Request helpers include `rows`, `where`, `scope`, `field`, `activity`, `query`, `total` and `probability`. Fieldwork defines its filters in app.json. The generic record-form component derives its inputs from the registry. Collection routes may use either pages/books.html or pages/books/index.html. A detail page uses pages/books/[id].html. Set data-region on a container to make it a refresh boundary. A region outside the live part of the page, such as a count in the navigation, is refreshed with it. Unknown writes, invalid relationships and stale revisions fail on the server.
 
 ## What drives what
 

@@ -136,8 +136,10 @@ func (a *Engine) graph(editor bool) Graph {
 			for _, key := range l.Frozen {
 				add("field:"+key, node, "fixed at creation")
 			}
-			for _, key := range l.Via {
-				add("action:"+key, node, "authorizes transition")
+			for _, actions := range l.Via {
+				for _, key := range actions {
+					add("action:"+key, node, "authorizes transition")
+				}
 			}
 			for _, values := range l.Fixed {
 				for field := range values {

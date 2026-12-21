@@ -1,0 +1,78 @@
+package binnenkern
+
+import (
+	"errors"
+	"fmt"
+	"maps"
+	"slices"
+	"strings"
+)
+
+// unanswered stands in for a text the caller has not typed yet. It only
+// passes inside a trial, which is never saved.
+const unanswered = "…"
+
+func isPreview(path string) bool {
+	return strings.HasPrefix(path, "/api/actions/") && strings.HasSuffix(path, "/preview")
+}
+
+// assume fills in inputs that are still empty, so a half finished form already
+// shows its amounts.
+func (a *Engine) assume(d Action, in Row) (Row, error) {
+	in = maps.Clone(in)
+	for _, k := range d.Inputs {
+		if v, given := in[k]; given && v != nil && v != "" {
+			continue
+		}
+		switch f := a.input(d, k); {
+		case f.Type == "date":
+			in[k] = a.day(0)
+		case f.Type == "string" && len(f.Enum) == 0:
+			in[k] = unanswered
+		default:
+			return nil, fmt.Errorf("enter %s", f.Label)
+		}
+	}
+	return in, nil
+}
+
+// previewAction runs an action with its workflow on a copy of the workspace.
+// It returns the record and the documents the action would make, as far as the
+// caller may read them. Nothing is saved, and no number is used up.
+func (a *Engine) previewAction(name string, in Row, editor bool) (Row, error) {
+	root := a
+	if a.root != nil {
+		root = a.root
+	}
+	s := root.state.clone()
+	s.trial = true
+	runs := len(s.Runs)
+	_, e := a.act(name, in, editor, &s)
+	if e == nil {
+		e = root.checkDocuments(s)
+	}
+	if errors.Is(e, forbidden) || errors.Is(e, missing) || errors.Is(e, conflict) {
+		return nil, e
+	}
+	if e != nil {
+		return Row{"problem": e.Error()}, nil
+	}
+	made := maps.Clone(s.made)
+	if made == nil {
+		made = map[string]int{}
+	}
+	for _, run := range s.Runs[runs:] {
+		maps.Copy(made, run.Made)
+	}
+	documents := Row{}
+	for route, id := range made {
+		r := a.resource(route)
+		if r == nil || a.policy != nil && !slices.Contains(a.policy.Shared, route) {
+			continue
+		}
+		documents[route] = a.written(*r, s.find(route, id))
+	}
+	d := a.config.Actions[name]
+	r := a.resource(d.Resource)
+	return Row{"problem": "", "record": a.written(*r, s.find(d.Resource, num(in["id"]))), "made": documents}, nil
+}

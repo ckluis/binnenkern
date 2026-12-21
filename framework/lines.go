@@ -500,27 +500,12 @@ func (a *Engine) calculateHTTP(w http.ResponseWriter, req *http.Request) {
 		reply(w, Row{"problem": e.Error()})
 		return
 	}
-	text := func(r Resource, x Row) Row {
-		out := Row{}
-		for _, f := range r.Fields {
-			v := x[f.Key]
-			if f.protected() || f.Key == "id" || f.Key == "version" {
-				continue
-			}
-			if n, ok := v.(float64); ok && f.Unit != "" && f.Ref == "" {
-				out[f.Name] = Row{"input": inputAmount(f, v), "text": a.exact(f.Unit, n)}
-			} else if v != nil {
-				out[f.Name] = Row{"input": plain(v), "text": plain(v)}
-			}
-		}
-		return out
-	}
-	out := Row{"record": text(*r, x), "problem": ""}
+	out := Row{"record": a.written(*r, x), "problem": ""}
 	sets := Row{}
 	for _, route := range a.linesOf(r.Route) {
 		list := []Row{}
 		for i, line := range a.lineRows(s, route, num(x["id"])) {
-			shown := text(*a.resource(route), line)
+			shown := a.written(*a.resource(route), line)
 			if a.config.Lines[route].Position != "" && i < len(places[route]) {
 				shown["_row"] = places[route][i]
 			}
@@ -533,6 +518,23 @@ func (a *Engine) calculateHTTP(w http.ResponseWriter, req *http.Request) {
 		out["problem"] = e.Error()
 	}
 	reply(w, out)
+}
+
+// written gives the values of a record as an input and a reader expect them.
+func (a *Engine) written(r Resource, x Row) Row {
+	out := Row{}
+	for _, f := range r.Fields {
+		v := x[f.Key]
+		if f.protected() || f.Key == "id" || f.Key == "version" {
+			continue
+		}
+		if n, ok := v.(float64); ok && f.Unit != "" && f.Ref == "" {
+			out[f.Name] = Row{"input": inputAmount(f, v), "text": a.exact(f.Unit, n)}
+		} else if v != nil {
+			out[f.Name] = Row{"input": plain(v), "text": plain(v)}
+		}
+	}
+	return out
 }
 
 // lines gives a template the ordered lines of one document.
