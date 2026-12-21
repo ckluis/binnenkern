@@ -13,6 +13,9 @@ import (
 type Presentation struct {
 	Title, State, Value, Due string
 	Views                    []string
+	// Columns orders the fields of a form or a line. Totals closes a document.
+	Columns []string `json:"Columns,omitempty"`
+	Totals  []string `json:"Totals,omitempty"`
 }
 
 // Scope names the existing concept whose members need review.
@@ -41,6 +44,16 @@ func (a *Engine) validateSemantics() error {
 			f := r.field(k)
 			if f == nil || f.historyExcluded() || kind == "value" && f.CurrencyField != "" || kind == "state" && len(f.Enum) == 0 || kind == "value" && f.Type != "number" && f.Type != "integer" || kind == "due" && f.Type != "date" || kind == "title" && f.Type != "string" {
 				return fmt.Errorf("invalid or protected %s field %s on %s", kind, k, route)
+			}
+		}
+		for _, k := range append(slices.Clone(p.Columns), p.Totals...) {
+			if f := r.field(k); f == nil || f.Private {
+				return fmt.Errorf("invalid or protected column %s on %s", k, route)
+			}
+		}
+		for _, k := range p.Totals {
+			if !numeric(r.field(k)) {
+				return fmt.Errorf("total %s on %s is not an amount", k, route)
 			}
 		}
 		for _, scope := range p.Views {

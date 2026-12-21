@@ -147,7 +147,7 @@ func (a *Engine) applyOperation(s *State, r Resource, id int, input Row, runRule
 	if create {
 		s.Rows[r.Route] = append(s.Rows[r.Route], x)
 		if !a.isLine(r.Route) {
-			s.event(r, id, "Created "+r.Route+" #"+fmt.Sprint(id), "change")
+			s.event(r, id, "Created "+strings.ToUpper(r.prefix())+"-"+fmt.Sprint(id), "change")
 		}
 	} else if len(changed) > 0 {
 		x["version"] = float64(num(x["version"]) + 1)

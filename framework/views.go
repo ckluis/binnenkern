@@ -53,9 +53,29 @@ func label(s string) string {
 	}
 	return b.String()
 }
+
+// orderBy sorts numbers by value and everything else as text. A key such as
+// "jln_jrn_fk.jrn_date" sorts by a field of the linked record.
 func orderBy(rows []Row, key string) []Row {
+	link, remote, linked := strings.Cut(key, ".")
+	value := func(x Row) any {
+		if !linked {
+			return x[key]
+		}
+		links, _ := x["links"].(Row)
+		target, _ := links[link].(Row)
+		return target[remote]
+	}
 	out := slices.Clone(rows)
-	sort.SliceStable(out, func(i, j int) bool { return fmt.Sprint(out[i][key]) < fmt.Sprint(out[j][key]) })
+	slices.SortStableFunc(out, func(x, y Row) int {
+		a, b := value(x), value(y)
+		n, first := a.(float64)
+		m, second := b.(float64)
+		if first && second {
+			return cmp.Compare(n, m)
+		}
+		return cmp.Compare(plain(a), plain(b))
+	})
 	return out
 }
 func filterRows(rows []Row, key, op string, args ...any) []Row {
@@ -283,7 +303,16 @@ func (v *view) activity(route string, id any) []Row {
 func (v *view) functions(ctx Row) template.FuncMap {
 	return template.FuncMap{
 		"decimal":  func(n json.Number) (float64, error) { return n.Float64() },
-		"commands": v.commands, "related": v.related, "lines": v.lines, "editable": v.editable, "human": humanName,
+		"commands": v.commands, "related": v.related, "lines": v.lines, "editable": v.editable, "lineName": lineName, "lineReference": v.lineReference, "running": running, "exact": v.exact, "inputAmount": inputAmount, "lineRoutes": v.a.linesOf,
+		"position": func(i int) int { return i + 1 },
+		"sourceOf": func(f Field) string { link, _, _ := strings.Cut(f.From, "."); return link },
+		"spares": func(n, from int) []int {
+			out := make([]int, max(0, min(n, 20)))
+			for i := range out {
+				out[i] = from + i
+			}
+			return out
+		}, "human": humanName,
 		"recordTitle": func(route string, id any) string {
 			r := v.a.resource(route)
 			if x := v.a.state.find(route, num(id)); r != nil && x != nil {
@@ -317,6 +346,12 @@ func (v *view) functions(ctx Row) template.FuncMap {
 			return fmt.Sprintf("%.1f%%", 100*x/y)
 		},
 		"difference": func(x, y float64) float64 { return x - y },
+		"noun": func(route string) string {
+			if r := v.a.resource(route); r != nil {
+				return strings.ToLower(r.noun())
+			}
+			return "record"
+		},
 		"prefix": func(route string) string {
 			if r := v.a.resource(route); r != nil {
 				return r.prefix()

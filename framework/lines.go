@@ -509,9 +509,9 @@ func (a *Engine) calculateHTTP(w http.ResponseWriter, req *http.Request) {
 				continue
 			}
 			if n, ok := v.(float64); ok && f.Unit != "" && f.Ref == "" {
-				out[f.Name] = Row{"value": v, "text": a.display(f.Unit, n)}
+				out[f.Name] = Row{"input": inputAmount(f, v), "text": a.exact(f.Unit, n)}
 			} else if v != nil {
-				out[f.Name] = Row{"value": v, "text": plain(v)}
+				out[f.Name] = Row{"input": plain(v), "text": plain(v)}
 			}
 		}
 		return out
@@ -569,7 +569,16 @@ func (a *Engine) sheets(r Resource, id int) []Row {
 		l := a.config.Lines[route]
 		var fields []Field
 		var columns []string
-		for _, f := range child.Fields {
+		listed := child.Fields
+		if names := a.config.Presentation[route].Columns; len(names) > 0 {
+			listed = nil
+			for _, k := range names {
+				if f := child.field(k); f != nil {
+					listed = append(listed, *f)
+				}
+			}
+		}
+		for _, f := range listed {
 			if f.Key != "id" && f.Key != "version" && f.Name != l.Link && f.Name != l.Position && !f.protected() {
 				fields = append(fields, f)
 				columns = append(columns, f.Label)
@@ -582,7 +591,7 @@ func (a *Engine) sheets(r Resource, id int) []Row {
 				v := x[f.Key]
 				text := plain(v)
 				if n, ok := v.(float64); ok && f.Unit != "" {
-					text = a.display(f.Unit, n)
+					text = a.exact(f.Unit, n)
 				} else if f.Ref != "" && v != nil {
 					if target := a.resource(f.Ref); target != nil {
 						if row := a.state.find(f.Ref, num(v)); row != nil {
@@ -595,6 +604,38 @@ func (a *Engine) sheets(r Resource, id int) []Row {
 			rows = append(rows, cells)
 		}
 		out = append(out, Row{"title": label(route), "columns": columns, "rows": rows})
+	}
+	return out
+}
+
+// lineName is the form name of one cell. Index and field come from templates.
+func lineName(route string, i int, key string) string {
+	return fmt.Sprintf("%s[%d][%s]", route, i, key)
+}
+
+// lineReference is a picker for one cell. It is never marked as required,
+// because an untouched blank row is not an error.
+func (v *view) lineReference(route string, i int, key string, value any) (Row, error) {
+	r := v.a.resource(route)
+	f := r.fieldOrNil(key)
+	if f == nil || f.Ref == "" {
+		return nil, fmt.Errorf("%s is not a reference on %s", key, route)
+	}
+	p := v.reference(route, *f, value, false)
+	p["name"] = lineName(route, i, key)
+	p["from"], _, _ = strings.Cut(f.From, ".")
+	return p, nil
+}
+
+// running adds the balance after each row, such as an account statement.
+func running(rows []Row, plus, minus string) []Row {
+	total := new(big.Rat)
+	out := make([]Row, len(rows))
+	for i, x := range rows {
+		total.Add(total, decimal(x[plus]))
+		total.Sub(total, decimal(x[minus]))
+		out[i] = maps.Clone(x)
+		out[i]["balance"], _ = total.Float64()
 	}
 	return out
 }

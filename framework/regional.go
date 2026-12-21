@@ -386,3 +386,21 @@ func (f Field) currencyValid(r Resource, x Row) bool {
 	n, ok := x[f.Key].(float64)
 	return ok && validMinor(n, fmt.Sprint(x[code.Key]))
 }
+
+// exact always writes the minor units, so a column of amounts lines up.
+func (a *Engine) exact(unit string, n float64) string {
+	text := a.display(unit, n)
+	if unit == "USD" && a.execution().Locale == "en-US" && !strings.Contains(text, ".") {
+		return text + ".00"
+	}
+	return text
+}
+func (v *view) exact(key string, n float64) string { return v.a.exact(v.field(key).Unit, n) }
+
+// inputAmount fills a number input. Money keeps its minor units.
+func inputAmount(f Field, v any) string {
+	if n, ok := v.(float64); ok && isMoney(f.Unit) {
+		return strconv.FormatFloat(n, 'f', moneyScale(f.Unit), 64)
+	}
+	return plain(v)
+}

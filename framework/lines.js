@@ -54,7 +54,7 @@
   for(const cell of all('[data-show]',row))cell.textContent=line[cell.dataset.show]?.text||''
   for(const input of all('[data-from]',row)){
    const field=line[/\[(\w+)\]$/.exec(input.name)?.[1]]
-   if(field&&input.value===''&&input!==document.activeElement)input.value=field.value
+   if(field&&input.value===''&&input!==document.activeElement)input.value=field.input
   }
  }
  document.addEventListener('click',e=>{
@@ -147,9 +147,14 @@
    const table=row.closest('[data-lines]')
    row.remove();number(table)
   }
-  for(const table of all('[data-lines][data-start]',root))if(!rows(table).length)add(table,false)
+  for(const table of all('[data-lines][data-start]',root))for(let n=rows(table).length;n<Number(table.dataset.start||1);n++)add(table,false)
  }
  window.hydrateLines=hydrate
+ // A native reset cannot bring removed rows back, so read the saved record again.
+ document.addEventListener('reset',e=>{
+  if(!e.target.dataset?.calculate)return
+  dialog?.open?show(stack.at(-1),false):refresh(true)
+ })
  document.addEventListener('bk-refresh',()=>hydrate())
  document.addEventListener('DOMContentLoaded',()=>hydrate())
 })()

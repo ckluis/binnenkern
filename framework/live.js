@@ -220,9 +220,9 @@ async function submit(url,body,form){
    notice('Feedback submitted')
    return
   }
-  if(form?.dataset.create==='yes'&&(form.dataset.then||!dialog?.open)){
+  if(form?.dataset.create==='yes'&&('then' in form.dataset||!dialog?.open)){
    const saved=await response.json(),id=Object.entries(saved).find(([key])=>/^[a-z]{3}_id$/.test(key))
-   location.assign((form.dataset.then||pageBase+new URL(form.action).pathname.replace(/^.*\/actions/,'')+'/')+id[1])
+   location.assign(pageBase+new URL(form.action).pathname.replace(/^.*\/actions/,'')+'/'+id[1])
    return
   }
   if(form?.dataset.create==='yes'&&dialog?.open){

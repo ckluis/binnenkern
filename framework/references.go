@@ -12,7 +12,7 @@ var referencesJS string
 
 // Both renderers consume the same projected rows. Large sets are searched
 // without materializing record templates, nested relations or private fields.
-const referenceTemplate = `{{define "reference"}}{{if .large}}<span data-picker="{{.route}}" data-key="{{.field.Name}}" data-caption="{{.field.Label}}" data-current="{{.current}}" {{if .parent}}data-depends="{{.parent.own}}"{{end}}><input type="number" min="1" name="{{.field.Name}}" value="{{.value}}" placeholder="Record ID" {{if .required}}required{{end}}><small role="status">{{.current}}</small></span>{{else}}<select {{if .required}}required {{end}}name="{{.field.Name}}" {{if .parent}}data-parent="{{.parent.own}}"{{end}}><option value="">Select…</option>{{range .options}}<option value="{{.id}}" {{if $.parent}}data-ref="{{.parent}}"{{end}} {{if .selected}}selected{{end}}>{{.name}}</option>{{end}}</select>{{end}}{{end}}`
+const referenceTemplate = `{{define "reference"}}{{if .large}}<span data-picker="{{.route}}" data-key="{{.field.Name}}" data-caption="{{.field.Label}}" data-current="{{.current}}" {{if .parent}}data-depends="{{.parent.own}}"{{end}}><input type="number" min="1" name="{{.name}}" {{with .from}}data-from="{{.}}"{{end}} value="{{.value}}" placeholder="Record ID" {{if .required}}required{{end}}><small role="status">{{.current}}</small></span>{{else}}<select {{if .required}}required {{end}}name="{{.name}}" aria-label="{{.field.Label}}" {{with .from}}data-from="{{.}}"{{end}} {{if .parent}}data-parent="{{.parent.own}}"{{end}}><option value="">Select…</option>{{range .options}}<option value="{{.id}}" {{if $.parent}}data-ref="{{.parent}}"{{end}} {{if .selected}}selected{{end}}>{{.name}}</option>{{end}}</select>{{end}}{{end}}`
 
 func (v *view) reference(route string, f Field, selected any, required bool) Row {
 	a := v.a
@@ -21,7 +21,7 @@ func (v *view) reference(route string, f Field, selected any, required bool) Row
 		id = ""
 	}
 	parent := v.parentRef(route, f.Ref)
-	props := Row{"large": false, "route": route, "field": f, "value": id, "required": required, "parent": parent, "current": ""}
+	props := Row{"large": false, "name": f.Name, "from": "", "route": route, "field": f, "value": id, "required": required, "parent": parent, "current": ""}
 	if len(a.state.Rows[f.Ref]) > 80 {
 		props["large"] = true
 		if row := a.state.find(f.Ref, parseID(id)); row != nil {

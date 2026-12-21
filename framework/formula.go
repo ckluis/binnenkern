@@ -320,7 +320,7 @@ func (a *Engine) calculate(s *State, r Resource, x Row) (bool, error) {
 		n, _ := v.Float64()
 		if !f.check(n) {
 			if n < 0 {
-				return changed, fmt.Errorf("%s would be %s, it cannot be negative", f.Label, strconv.FormatFloat(n, 'f', -1, 64))
+				return changed, fmt.Errorf("%s cannot go below zero", f.Label)
 			}
 			return changed, fmt.Errorf("invalid %s", f.Name)
 		}
