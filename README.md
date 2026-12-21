@@ -4,7 +4,7 @@
 
 A Go framework for business applications. Describe what a record means, who owns it and which actions change it. The server uses those definitions for HTTP, Help, MCP, workflows and operational diagnostics. The optional web interface uses HTML components and CSS files.
 
-**Preview release** · [MIT](LICENSE) · [ERP example](https://github.com/ckluis/binnenkern-erp)
+**Preview release** · [Website](https://ckluis.github.io/binnenkern/) · [MIT](LICENSE) · [ERP example](https://github.com/ckluis/binnenkern-erp)
 
 Use fictional data for evaluation. Catalog formats, APIs and the Go embedding interface can change. No long-term support or compatibility window has been established. See [security boundaries](SECURITY.md) and [deployment choices](docs/TENANCY.md).
 
