@@ -48,3 +48,9 @@ section:has(.empty-toggle input:not(:checked)) .kanban .empty{display:none}
  .sort span{display:none}.sort a{color:var(--brand)}.sort a{font-size:11px;padding:5px}
  .empty-toggle{margin:0 0 7px}header h1{font-size:20px}.modes a{padding:4px 8px}
 }
+
+.sheet{grid-column:1/-1;flex:1 0 100%;overflow-x:auto;margin:12px 0}
+.sheet table{width:100%;border-collapse:collapse;font-size:13px;white-space:nowrap}
+.sheet caption{text-align:left;font-weight:600;padding-bottom:6px}
+.sheet :is(th,td){padding:7px 12px 7px 0;text-align:left;border-bottom:1px solid #e7e8ec;font-variant-numeric:tabular-nums}
+.sheet th{font-weight:500;color:#696d7b}

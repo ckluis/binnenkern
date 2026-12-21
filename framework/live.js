@@ -67,6 +67,7 @@ document.addEventListener('reset',e=>{
 function restoreDrafts(main){
  for(const form of all('form',main)){
   const values=drafts.get(draftKey(form))
+  if(values&&form.dataset?.calculate)restoreLines(form,values)
   if(values)for(const token of all('input[type=hidden]',form)){
    if(!/(^|_)version$/.test(token.name)||!values.has(token.name)||values.get(token.name)===token.value)continue
    const review=document.createElement('fieldset'),confirm=document.createElement('input'),label=document.createElement('label')
@@ -115,6 +116,7 @@ async function show(url,push=true){
   remember()
   if(push&&stack.at(-1)!==url)stack.push(url)
   outlet.replaceChildren(main)
+  hydrateLines(main)
   restoreDrafts(main);syncReferences(main)
   one('[data-direct]',dialog).href=url
   one('[data-back]',dialog).hidden=stack.length<2
@@ -166,7 +168,7 @@ document.addEventListener('keydown',e=>{
 })
 // A standalone record uses native navigation, so warn before leaving an unfinished note.
 window.addEventListener('beforeunload',event=>{
- if(one('body > main[record] .note[data-dirty] textarea')?.value){
+ if(one('body > main[record] .note[data-dirty] textarea')?.value||one('form[data-calculate][data-dirty]')){
   event.preventDefault()
   event.returnValue=true
  }
@@ -218,6 +220,11 @@ async function submit(url,body,form){
    notice('Feedback submitted')
    return
   }
+  if(form?.dataset.create==='yes'&&(form.dataset.then||!dialog?.open)){
+   const saved=await response.json(),id=Object.entries(saved).find(([key])=>/^[a-z]{3}_id$/.test(key))
+   location.assign((form.dataset.then||pageBase+new URL(form.action).pathname.replace(/^.*\/actions/,'')+'/')+id[1])
+   return
+  }
   if(form?.dataset.create==='yes'&&dialog?.open){
    if(stack.length>1)stack.pop()
    else dialog.close()
@@ -232,7 +239,9 @@ async function submit(url,body,form){
  }catch(error){
   if(form?.querySelector){
    const name=error.message.match(/\b[a-z]{3}_[a-zA-Z0-9_]+\b/)?.[0]
-   const control=name&&form.elements.namedItem(name)
+   const line=error.message.match(/\bline (\d+)\b/)?.[1]
+   const control=name&&(line?one('[name$="['+(line-1)+']['+name+']"]',form):form.elements.namedItem(name))
+   if(control?.focus){control.setAttribute('aria-invalid','true');control.addEventListener('input',()=>control.removeAttribute('aria-invalid'),{once:true})}
    const errorBox=one('[data-error]',form)||document.createElement('p')
    errorBox.dataset.error='';errorBox.setAttribute('role','alert');errorBox.textContent=error.message
    if(control?.closest('label'))control.closest('label').after(errorBox)
@@ -244,7 +253,7 @@ async function submit(url,body,form){
 }
 document.addEventListener('submit',e=>{
  const form=e.target
- if(form.method!=='post'||form.dataset.create==='yes'&&!dialog?.open)return
+ if(form.method!=='post')return
  e.preventDefault()
  submit(form.action,new URLSearchParams(new FormData(form,e.submitter)),form)
 })

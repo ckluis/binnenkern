@@ -1,0 +1,155 @@
+// Documents with lines. Rows are plain repeated inputs, so the form also works
+// without this file. The server does every calculation.
+;(()=>{
+ const rows=table=>all('[data-line]',table)
+ function number(table){
+  rows(table).forEach((row,i)=>{
+   for(const input of all('[name]',row))input.name=input.name.replace(/\[\d+\]/,'['+i+']')
+   const place=one('[data-position]',row)
+   if(place)place.textContent=String(i+1)
+  })
+ }
+ function add(table,focus=true){
+  const row=one('template',table).content.firstElementChild.cloneNode(true)
+  const last=rows(table).at(-1)
+  last?last.after(row):one('tbody',table).prepend(row)
+  number(table)
+  if(focus)one('select,input:not([type=hidden])',row)?.focus()
+  return row
+ }
+ function changed(form){form.dataset.dirty='';calculate(form)}
+ const timers=new WeakMap(),calls=new WeakMap()
+ function calculate(form){
+  if(!form?.dataset.calculate)return
+  clearTimeout(timers.get(form))
+  timers.set(form,setTimeout(()=>preview(form),140))
+ }
+ async function preview(form){
+  calls.get(form)?.abort()
+  const call=new AbortController();calls.set(form,call)
+  const body=new URLSearchParams(new FormData(form))
+  body.set('_resource',form.dataset.calculate)
+  if(form.dataset.record)body.set('_id',form.dataset.record)
+  let data
+  try{
+   const response=await fetch('/query/calculate',{method:'POST',body,signal:call.signal})
+   if(!response.ok)return
+   data=await response.json()
+  }catch{return}
+  if(call.signal.aborted||!form.isConnected)return
+  const problem=one('[data-problem]',form)
+  if(problem){problem.textContent=data.problem||'';problem.hidden=!data.problem}
+  if(!data.record)return
+  for(const table of all('[data-lines]',form)){
+   const list=rows(table)
+   for(const row of list)for(const cell of all('[data-show]',row))cell.textContent=''
+   for(const line of data.lines[table.dataset.lines]||[]){
+    const row=list[line._row]
+    if(row)fill(row,line)
+   }
+  }
+  for(const cell of all('[data-show]',form))if(!cell.closest('[data-line]'))cell.textContent=data.record[cell.dataset.show]?.text||''
+ }
+ function fill(row,line){
+  for(const cell of all('[data-show]',row))cell.textContent=line[cell.dataset.show]?.text||''
+  for(const input of all('[data-from]',row)){
+   const field=line[/\[(\w+)\]$/.exec(input.name)?.[1]]
+   if(field&&input.value===''&&input!==document.activeElement)input.value=field.value
+  }
+ }
+ document.addEventListener('click',e=>{
+  const plus=e.target.closest('[data-add-line]'),minus=e.target.closest('[data-remove-line]')
+  if(plus){
+   const form=plus.closest('form'),table=one('[data-lines="'+plus.dataset.addLine+'"]',form)
+   add(table);changed(form)
+  }
+  if(minus){
+   const form=minus.closest('form'),table=minus.closest('[data-lines]'),row=minus.closest('[data-line]')
+   const next=row.nextElementSibling?.matches('[data-line]')?row.nextElementSibling:row.previousElementSibling
+   row.remove();number(table);changed(form)
+   ;(next&&one('[data-remove-line]',next)||one('[data-add-line]',form))?.focus()
+  }
+ })
+ document.addEventListener('input',e=>{
+  const form=e.target.form
+  if(form?.dataset.calculate)calculate(form)
+ })
+ document.addEventListener('change',e=>{
+  const input=e.target,row=input.closest?.('[data-line]')
+  const key=/\[(\w+)\]$/.exec(input.name||'')?.[1]
+  if(!row||!key)return
+  // A new product brings its own name and price. The server supplies them.
+  for(const other of all('[data-from="'+key+'"]',row))if(input.value)other.value=''
+  changed(input.form)
+ })
+ document.addEventListener('keydown',e=>{
+  const row=e.target.closest?.('[data-line]')
+  if(!row||e.target.matches('button'))return
+  const table=row.closest('[data-lines]'),form=e.target.form,list=rows(table),i=list.indexOf(row)
+  if(e.key==='Enter'&&!e.metaKey&&!e.ctrlKey&&!e.target.matches('select')){
+   e.preventDefault()
+   const key=/\[(\w+)\]$/.exec(e.target.name)?.[1]
+   const next=list[i+1]||add(table,false)
+   if(!list[i+1])changed(form)
+   ;(list[i+1]?one('[name$="['+key+']"]',next):one('select,input:not([type=hidden])',next))?.focus()
+  }else if(e.key==='Enter'&&(e.metaKey||e.ctrlKey)){
+   e.preventDefault();form.requestSubmit()
+  }else if(e.altKey&&(e.key==='ArrowUp'||e.key==='ArrowDown')){
+   const other=list[i+(e.key==='ArrowUp'?-1:1)]
+   if(!other)return
+   e.preventDefault()
+   e.key==='ArrowUp'?other.before(row):other.after(row)
+   number(table);changed(form);e.target.focus()
+  }
+ })
+ let moved
+ document.addEventListener('pointerdown',e=>{
+  const handle=e.target.closest('[data-move-line]')
+  if(!handle||e.button)return
+  e.preventDefault()
+  moved={row:handle.closest('[data-line]'),table:handle.closest('[data-lines]')}
+  moved.row.dataset.moving=''
+ })
+ document.addEventListener('pointermove',e=>{
+  if(!moved)return
+  const over=document.elementFromPoint(e.clientX,e.clientY)?.closest('[data-line]')
+  if(!over||over===moved.row||!moved.table.contains(over))return
+  const box=over.getBoundingClientRect(),down=moved.row.compareDocumentPosition(over)&Node.DOCUMENT_POSITION_FOLLOWING
+  if(down&&e.clientY>box.top+box.height/2)over.after(moved.row)
+  if(!down&&e.clientY<box.top+box.height/2)over.before(moved.row)
+ })
+ function drop(){
+  if(!moved)return
+  const {row,table}=moved;moved=null
+  delete row.dataset.moving;number(table);changed(table.closest('form'))
+ }
+ document.addEventListener('pointerup',drop)
+ document.addEventListener('pointercancel',drop)
+ // Put the rows of an unsaved draft back before its values return.
+ window.restoreLines=(form,values)=>{
+  for(const table of all('[data-lines]',form)){
+   const ids=new Set()
+   for(const name of values.keys()){
+    const m=/^(\w+)\[(\d+)\]/.exec(name)
+    if(m&&m[1]===table.dataset.lines)ids.add(Number(m[2]))
+   }
+   if(!values.has(table.dataset.lines))continue
+   const want=ids.size?Math.max(...ids)+1:0,current=rows(table)
+   for(const row of current.slice(want))row.remove()
+   for(let i=current.length;i<want;i++)add(table,false)
+   // Identifiers move with their row when a draft reordered it.
+   for(const input of all('[data-line] input[type=hidden]',table))if(values.has(input.name))input.value=values.get(input.name)
+  }
+  calculate(form)
+ }
+ function hydrate(root=document){
+  for(const row of all('[data-spare]',root)){
+   const table=row.closest('[data-lines]')
+   row.remove();number(table)
+  }
+  for(const table of all('[data-lines][data-start]',root))if(!rows(table).length)add(table,false)
+ }
+ window.hydrateLines=hydrate
+ document.addEventListener('bk-refresh',()=>hydrate())
+ document.addEventListener('DOMContentLoaded',()=>hydrate())
+})()

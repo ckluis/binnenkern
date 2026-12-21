@@ -91,6 +91,9 @@ func (a *Engine) workspace(w http.ResponseWriter, req *http.Request) bool {
 	}
 	lists, nav := []Row{}, []Row{}
 	for _, r := range a.model {
+		if a.isLine(r.Route) {
+			continue
+		}
 		if queue, ok := a.policy.Queue[r.Route]; ok {
 			n := 0
 			f := r.field(queue.Field)
@@ -157,7 +160,11 @@ func (a *Engine) workspace(w http.ResponseWriter, req *http.Request) bool {
 				actions = append(actions, Row{"name": d.caption(name), "description": d.Description, "path": "/api/actions/" + name, "inputs": inputs, "event": d.Event, "self": d.Self})
 			}
 			title := a.recordTitle(r, x)
-			items = append(items, Row{"name": title, "noun": r.noun(), "highlights": a.highlights(r, x), "resource": r.Route, "user": a.actor.User, "record": row, "id": x["id"], "version": x["version"], "path": fmt.Sprintf("/%s/%d", r.Route, num(x["id"])), "actions": actions})
+			var sheets []Row
+			if id > 0 {
+				sheets = a.sheets(r, id)
+			}
+			items = append(items, Row{"sheets": sheets, "name": title, "noun": r.noun(), "highlights": a.highlights(r, x), "resource": r.Route, "user": a.actor.User, "record": row, "id": x["id"], "version": x["version"], "path": fmt.Sprintf("/%s/%d", r.Route, num(x["id"])), "actions": actions})
 		}
 		list := Row{"route": label(r.Route), "items": items, "count": count, "prev": prev, "next": next}
 		list["url"] = "/" + r.Route

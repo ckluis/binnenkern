@@ -92,7 +92,7 @@ func (a *Engine) form(w http.ResponseWriter, r *http.Request, res *Resource, id 
 		}
 	default:
 		var vals, lines Row
-		lines, e = a.lineValues(res, form)
+		lines, _, e = a.lineValues(res, form)
 		if e == nil {
 			vals, e = valuesFor(res, form)
 		}

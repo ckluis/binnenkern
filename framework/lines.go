@@ -1,6 +1,7 @@
 package binnenkern
 
 import (
+	_ "embed"
 	"fmt"
 	"maps"
 	"math/big"
@@ -24,6 +25,9 @@ type Lines struct {
 }
 
 const maximumLines = 200
+
+//go:embed lines.js
+var linesJS string
 
 func (l Lines) limit() int {
 	if l.Maximum > 0 {
@@ -394,8 +398,8 @@ var lineInput = regexp.MustCompile(`^([a-z][a-zA-Z0-9_]*)\[([0-9]{1,6})\]\[([a-z
 // lineValues reads repeated form rows named lines[0][field]. An empty input
 // named after the collection marks it as present, so a form can clear it.
 // A new row that holds nothing beyond its defaults is ignored.
-func (a *Engine) lineValues(res *Resource, form url.Values) (Row, error) {
-	out := Row{}
+func (a *Engine) lineValues(res *Resource, form url.Values) (Row, map[string][]int, error) {
+	out, places := Row{}, map[string][]int{}
 	for _, route := range a.linesOf(res.Route) {
 		if !form.Has(route) {
 			continue
@@ -420,7 +424,7 @@ func (a *Engine) lineValues(res *Resource, form url.Values) (Row, error) {
 			for k := range row {
 				f := child.field(k)
 				if f == nil {
-					return nil, fmt.Errorf("unknown field %s", k)
+					return nil, nil, fmt.Errorf("unknown field %s", k)
 				}
 				v := strings.TrimSpace(row.Get(k))
 				if v == "" {
@@ -436,13 +440,14 @@ func (a *Engine) lineValues(res *Resource, form url.Values) (Row, error) {
 			}
 			values, e := valuesFor(child, row)
 			if e != nil {
-				return nil, fmt.Errorf("%w on line %d", e, len(list)+1)
+				return nil, nil, fmt.Errorf("%w on line %d", e, i+1)
 			}
 			list = append(list, values)
+			places[route] = append(places[route], i)
 		}
 		out[route] = list
 	}
-	return out, nil
+	return out, places, nil
 }
 
 // calculateHTTP previews a form with the server's own rules. Nothing is
@@ -464,7 +469,7 @@ func (a *Engine) calculateHTTP(w http.ResponseWriter, req *http.Request) {
 			form.Del(name)
 		}
 	}
-	lines, e := a.lineValues(r, form)
+	lines, places, e := a.lineValues(r, form)
 	for name := range form {
 		if strings.TrimSpace(form.Get(name)) == "" {
 			form.Del(name)
@@ -515,8 +520,12 @@ func (a *Engine) calculateHTTP(w http.ResponseWriter, req *http.Request) {
 	sets := Row{}
 	for _, route := range a.linesOf(r.Route) {
 		list := []Row{}
-		for _, line := range a.lineRows(s, route, num(x["id"])) {
-			list = append(list, text(*a.resource(route), line))
+		for i, line := range a.lineRows(s, route, num(x["id"])) {
+			shown := text(*a.resource(route), line)
+			if a.config.Lines[route].Position != "" && i < len(places[route]) {
+				shown["_row"] = places[route][i]
+			}
+			list = append(list, shown)
 		}
 		sets[route] = list
 	}
@@ -547,4 +556,45 @@ func (v *view) editable(route string, id any) bool {
 	}
 	x := v.a.state.find(route, num(id))
 	return x != nil && v.a.editable(*r, x)
+}
+
+// sheets lays out a document's lines for the workspace of a role.
+func (a *Engine) sheets(r Resource, id int) []Row {
+	var out []Row
+	for _, route := range a.linesOf(r.Route) {
+		child := a.resource(route)
+		if child == nil {
+			continue
+		}
+		l := a.config.Lines[route]
+		var fields []Field
+		var columns []string
+		for _, f := range child.Fields {
+			if f.Key != "id" && f.Key != "version" && f.Name != l.Link && f.Name != l.Position && !f.protected() {
+				fields = append(fields, f)
+				columns = append(columns, f.Label)
+			}
+		}
+		rows := [][]string{}
+		for _, x := range a.lineRows(a.state, route, id) {
+			cells := []string{}
+			for _, f := range fields {
+				v := x[f.Key]
+				text := plain(v)
+				if n, ok := v.(float64); ok && f.Unit != "" {
+					text = a.display(f.Unit, n)
+				} else if f.Ref != "" && v != nil {
+					if target := a.resource(f.Ref); target != nil {
+						if row := a.state.find(f.Ref, num(v)); row != nil {
+							text = a.recordTitle(*target, row)
+						}
+					}
+				}
+				cells = append(cells, text)
+			}
+			rows = append(rows, cells)
+		}
+		out = append(out, Row{"title": label(route), "columns": columns, "rows": rows})
+	}
+	return out
 }

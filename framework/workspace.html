@@ -1,5 +1,6 @@
 {{define "item"}}{{$item:=.}}<article><div class="identity">{{if ne .name (printf "%s #%v" .noun .id)}}<small>{{.noun}} #{{.id}}</small>{{end}}<a href="{{.path}}"><strong>{{.name}}</strong></a>{{if .record.onHold}}<p><em>On hold</em></p>{{end}}{{template "summary" .record}}{{if .record.onHold}}<a href="/help?resource={{.resource}}&id={{.id}}">Why is this on hold?</a>{{end}}</div>
 {{with .highlights}}<dl class="facts">{{range .}}<div class="{{.kind}}"><dt>{{.label}}</dt><dd>{{.value}}</dd></div>{{end}}</dl>{{end}}
+{{range .sheets}}<div class="sheet"><table><caption>{{.title}}</caption><thead><tr>{{range .columns}}<th>{{.}}</th>{{end}}</tr></thead><tbody>{{range .rows}}<tr>{{range .}}<td>{{.}}</td>{{end}}</tr>{{end}}</tbody></table></div>{{end}}
 <div class="actions"><a class="explain" aria-label="Explain actions for {{.name}}" href="/help?resource={{.resource}}&amp;id={{.id}}">Details</a>{{if .actions}}{{range .actions}}<details><summary aria-label="{{.name}} · {{$item.name}}">{{.name}}</summary><form method="post" action="{{.path}}">
 <p>{{.description}}</p><input type="hidden" name="id" value="{{$item.id}}"><input type="hidden" name="version" value="{{$item.version}}">
 {{if .self}}<input type="hidden" name="{{.self}}" value="{{$item.user}}">{{end}}

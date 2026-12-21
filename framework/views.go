@@ -43,6 +43,8 @@ func label(s string) string {
 	for i, c := range s {
 		if i == 0 {
 			c = unicode.ToUpper(c)
+		} else if c == '_' {
+			c = ' '
 		} else if unicode.IsUpper(c) {
 			b.WriteByte(' ')
 			c = unicode.ToLower(c)

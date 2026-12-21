@@ -80,7 +80,7 @@ func TestDocumentLines(t *testing.T) {
 		"order_lines[0][sol_id]": {"2"}, "order_lines[0][sol_quantity]": {"10"},
 		"order_lines[4][sol_prd_fk]": {"2"}, "order_lines[4][sol_price]": {""}, "order_lines[4][sol_quantity]": {"1"},
 		"order_lines[7][sol_name]": {""}, "order_lines[7][sol_quantity]": {"1"}}
-	has(t, post(t, a, "/query/calculate", form, 200), `"text":"$174.91"`, `"sol_price":{"text":"$150","value":150}`, `"problem":""`)
+	has(t, post(t, a, "/query/calculate", form, 200), `"text":"$174.91"`, `"_row":4`, `"sol_price":{"text":"$150","value":150}`, `"problem":""`)
 	if got := a.get("/api/revision"); got != revision {
 		t.Fatal("a preview was stored")
 	}
@@ -131,7 +131,8 @@ func TestDocumentLines(t *testing.T) {
 	pay := func(version, amount, ref string, status int) string {
 		return a.do("POST", "/api/actions/record_payment", `{"id":1,"version":`+version+`,"pay_amount":`+amount+`,"pay_date":"2026-02-01","pay_reference":"`+ref+`"}`, status)
 	}
-	has(t, a.get("/invoices/1"), `value="340.43"`)
+	has(t, a.get("/invoices/1"), `value="340.43"`, "<caption>Invoice lines</caption>", "<td>$174.91</td>")
+	without(t, a.get("/work"), `href="/invoice_lines"`)
 	pay("1", "400", "B-0", 422)
 	has(t, pay("1", "100.43", "B-1", 200), `"inv_due":240`, `"inv_status":"Open"`)
 	pay("1", "100.43", "B-2", 409)
