@@ -362,7 +362,34 @@ Relay's registry gives ord_hours a minimum and multipleOf of 0.25. Its lifecycle
 
 Use examples.json to verify expected record IDs for a question, Count and Total for a report collection, or fields and queued jobs after an action. Reject also checks that state stayed unchanged. Each case runs on a fresh fictional seed. Give it an explicit Role and User when scope matters. A reviewer can pair a named example with a guidance check in Feedback. Both the answer and the example need to pass. Test and doctor also render home pages for the project's roles. Existing PostgreSQL projects require a reviewed catalog publication to change definitions.
 
-Admin opens the full app. Other roles open their policy Home or the scoped workspace. /work lists permitted records. The optional workspace/record.html component renders projected values and links, with action eligibility, permitted reference choices and report links supplied by the framework. Policies grant whole shared resources or rows owned by the identity and configured team. Managers need explicit team IDs. Fieldwork also defines success and executive roles. Relay uses dispatcher and technician roles with technician IDs. Scoped identities cannot edit arbitrary fields or access the full editor pages. The assistant role can inspect its pipeline and has no write actions.
+Admin opens the full app. Other roles open their policy Home or the scoped workspace. /work lists permitted records. The optional workspace/record.html component renders projected values and links, with action eligibility, permitted reference choices and report links supplied by the framework. Policies grant whole shared resources or rows owned by the identity and configured team. Managers need explicit team IDs. Fieldwork also defines success and executive roles. Relay uses dispatcher and technician roles with technician IDs. Without the settings below, a role has no direct edits and does not reach the app’s own pages. The assistant role can inspect its pipeline and has no write actions.
+
+### Give a role the app's own pages
+
+A policy can open pages of the app and let a role write records without a named action.
+
+```json
+"buyer": {
+  "Home": "purchases",
+  "Shared": ["purchases", "suppliers", "products", "users"],
+  "Actions": ["approve_purchase", "close_purchase"],
+  "Pages": ["purchases", "suppliers", "products", "search", "create"],
+  "Create": ["purchases", "suppliers"],
+  "Edit": ["purchases", "suppliers"]
+}
+```
+
+`Pages` lists page names from `pages/`. The role starts on `Home` when that page is listed. Any page left out stays closed, and a role without `Pages` keeps the scoped workspace. The app refuses to start when `Pages` names a resource the role cannot see, or when `Create` or `Edit` names one that only accepts named actions.
+
+The pages are the same files the administrator uses. They render from the records and fields the role may read:
+
+- A hidden field is empty, and so is its link. `related` and `lines` return nothing for hidden records.
+- A link to a page the role cannot open becomes plain text.
+- `commands` offers only the role's actions.
+- `resource "bills"` is empty when the role cannot see bills. Use it to leave out a column.
+- `may` leaves out what the role cannot do: `may "open" "ledger"`, `may "create" "orders"`, `may "edit" .route` and `may "note" .route`. An administrator gets true for every page that exists and every resource that accepts direct writes.
+
+A role's write runs the same rules, totals, workflows and version checks as an administrator's. It cannot name a hidden or masked field, link to a record it cannot see, or save a record that would leave its own view. The same permission governs the form, the REST request and the `create_` and `update_` MCP tools. `may` only shapes the page. The server checks every request.
 
 ### Relay
 

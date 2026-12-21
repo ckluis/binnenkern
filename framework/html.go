@@ -89,11 +89,24 @@ func (a *Engine) context(r Resource, x Row, depth int) Row {
 	if c := a.config.Rollup; c != nil && c.Child == r.Route {
 		out["onHold"] = a.held(r.Route, x)
 	}
+	// A page may name a field that this role cannot see. It is then empty.
+	var hidden []Field
+	if a.policy != nil {
+		for _, f := range a.root.resource(r.Route).Fields {
+			if r.field(f.Name) == nil {
+				hidden = append(hidden, f)
+				out[f.Name] = nil
+			}
+		}
+	}
 	if depth > 3 {
 		return out
 	}
 	out["links"] = &follow{load: func() Row {
 		links := Row{}
+		for _, f := range hidden {
+			links[f.Name] = nil
+		}
 		for i := range r.Fields {
 			f := &r.Fields[i]
 			if f.Ref == "" || f.Managed {
@@ -152,6 +165,10 @@ func (a *Engine) page(w http.ResponseWriter, r *http.Request, parts []string) {
 	ctx := Row{"route": "", "id": 0}
 	if m != nil {
 		res := a.resource(m[1])
+		if res == nil && a.policy != nil {
+			http.NotFound(w, r)
+			return
+		}
 		if res == nil {
 			http.Error(w, "Invalid source", 500)
 			return
@@ -171,7 +188,7 @@ func (a *Engine) page(w http.ResponseWriter, r *http.Request, parts []string) {
 		ctx["route"] = res.Route
 		ctx["id"] = float64(id)
 	}
-	ctx["database"] = a.db != nil
+	ctx["database"] = a.db != nil && a.policy == nil
 	ctx["pagePath"] = "/" + parts[0]
 	if id > 0 {
 		ctx["pagePath"] = "/" + parts[0] + "/:id"
@@ -212,10 +229,15 @@ func (a *Engine) page(w http.ResponseWriter, r *http.Request, parts []string) {
 		http.Error(w, e.Error(), 500)
 		return
 	}
+	if a.policy != nil {
+		closed := a.unlink(html.Bytes())
+		html.Reset()
+		html.Write(closed)
+	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	if strings.Contains(src, " live>") {
 		viewer := sha256.Sum256(encode([]any{a.config.Name, a.opt.Tenant, a.actor.Login, a.actor.User}))
-		fmt.Fprintf(&html, `<link rel="stylesheet" href="/commands.css"><script defer src="/live.js" data-base="/%s" data-home="%s" data-revision="%d" data-model="%d" data-viewer="%x"></script><script defer src="/observe/capture.js"></script>`, a.opt.AppPrefix, template.HTMLEscapeString(a.config.Home), a.state.Revision, a.version, viewer[:12])
+		fmt.Fprintf(&html, `<link rel="stylesheet" href="/commands.css"><script defer src="/live.js" data-base="/%s" data-home="%s" data-revision="%d" data-model="%d" data-viewer="%x"></script><script defer src="/observe/capture.js"></script>`, a.opt.AppPrefix, template.HTMLEscapeString(a.home()), a.state.Revision, a.version, viewer[:12])
 	}
 	if m, ok := w.(*meterWriter); ok {
 		m.mark("render")

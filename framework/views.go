@@ -341,6 +341,7 @@ func (v *view) functions(ctx Row) template.FuncMap {
 			}
 			return ""
 		},
+		"may":          v.a.may,
 		"presentation": func(route string) Presentation { return v.a.config.Presentation[route] },
 		"canReport": func(name string) bool {
 			_, ok := v.a.config.Reports[name]

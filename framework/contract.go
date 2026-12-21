@@ -117,7 +117,7 @@ func (a *Engine) openapi(editor bool) Row {
 				ops["parameters"] = []Row{{"name": "after", "in": "query", "schema": Row{"type": "integer", "minimum": 0}}, {"name": "limit", "in": "query", "schema": Row{"type": "integer", "minimum": 1, "maximum": 500}}}
 			}
 			ops["get"] = Row{"operationId": verb + "_" + r.Route, "responses": Row{"200": Row{"description": "Visible records", "content": Row{"application/json": Row{"schema": result}}}}}
-			if editor && a.directWrite(r.Route, single) {
+			if a.mayWrite(r.Route, single, editor) {
 				method, action := "post", "create"
 				if single {
 					method, action = "patch", "update"
@@ -175,10 +175,10 @@ func (a *Engine) tools(editor bool) []Row {
 	tools := []Row{tool("help", "Search fields and synonyms. Use help_goal when available for workflow questions.", schema(Row{"query": Row{"type": "string"}}))}
 	for _, r := range a.catalog(editor) {
 		tools = append(tools, tool("list_"+r.Route, "List visible "+r.Route, schema(Row{"after": Row{"type": "integer", "minimum": 0}, "limit": Row{"type": "integer", "minimum": 1, "maximum": 500}})), tool("get_"+r.Route, "Read one "+r.Route+" record.", schema(Row{"id": Row{"type": "integer"}}, "id")))
-		if editor && a.directWrite(r.Route, false) {
+		if a.mayWrite(r.Route, false, editor) {
 			tools = append(tools, tool("create_"+r.Route, "Create a record in "+r.Route, a.shape(r, "create")))
 		}
-		if editor && a.directWrite(r.Route, true) {
+		if a.mayWrite(r.Route, true, editor) {
 			tools = append(tools, tool("update_"+r.Route, "Update one record with its ID and latest revision.", a.shape(r, "tool")))
 		}
 	}
@@ -344,11 +344,11 @@ func (a *Engine) call(editor bool, name string, in Row) (any, error) {
 			}
 			return a.recordPage(r, num(in["id"]), editor, 0, 0)
 		case "create_" + r.Route:
-			if editor {
+			if a.mayWrite(r.Route, false, editor) {
 				return a.write(r, 0, in)
 			}
 		case "update_" + r.Route:
-			if editor {
+			if a.mayWrite(r.Route, true, editor) {
 				pk := r.prefix() + "_id"
 				id := num(in[pk])
 				delete(in, pk)

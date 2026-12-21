@@ -157,7 +157,7 @@ func (root *Engine) Handler() http.Handler {
 				}
 			}
 		}
-		if strings.HasPrefix(path, "/static/") && (!reader || id.Role != "" && path == "/static/guide.css") {
+		if strings.HasPrefix(path, "/static/") && (!reader || id.Role != "" && (path == "/static/guide.css" || len(root.config.Policies[id.Role].Pages) > 0)) {
 			// Buffered copies also work on hosts that restrict sendfile.
 			files.ServeHTTP(struct{ http.ResponseWriter }{w}, r)
 			return
@@ -234,8 +234,11 @@ func (root *Engine) Handler() http.Handler {
 			a.referenceOptions(w, r)
 			return
 		}
-		if path == "/query/calculate" && r.Method == "POST" && !reader {
+		if path == "/query/calculate" && r.Method == "POST" && (!reader || a.policy != nil) {
 			a.calculateHTTP(w, r)
+			return
+		}
+		if a.policy != nil && r.Method == "GET" && a.rolePage(w, r) {
 			return
 		}
 		if a.policy != nil && r.Method == "GET" && a.workspace(w, r) {
@@ -275,7 +278,7 @@ func (root *Engine) Handler() http.Handler {
 		if (!reader || a.policy != nil) && a.feedbackHTTP(w, r) {
 			return
 		}
-		if reader && r.Method != "GET" {
+		if reader && r.Method != "GET" && !a.roleWritePath(r) {
 			result(w, nil, forbidden)
 			return
 		}

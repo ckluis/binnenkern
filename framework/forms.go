@@ -44,6 +44,10 @@ func (a *Engine) form(w http.ResponseWriter, r *http.Request, res *Resource, id 
 	form.Del("_stay")
 	var e error
 	var row Row
+	if a.policy != nil && form.Has("_action") {
+		result(w, nil, forbidden)
+		return
+	}
 	switch form.Get("_action") {
 	case "note":
 		text := strings.TrimSpace(form.Get("_text"))
@@ -116,7 +120,7 @@ func (a *Engine) form(w http.ResponseWriter, r *http.Request, res *Resource, id 
 	http.Redirect(w, r, back, 303)
 }
 func (a *Engine) formReturn(r *http.Request) string {
-	back := a.config.Home
+	back := a.home()
 	if u, err := url.Parse(r.Referer()); err == nil && u.Host == r.Host && strings.HasPrefix(u.Path, "/") && !strings.HasPrefix(u.Path, "//") {
 		back = u.RequestURI()
 	}

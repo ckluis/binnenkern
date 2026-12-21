@@ -473,6 +473,10 @@ func (a *Engine) calculateHTTP(w http.ResponseWriter, req *http.Request) {
 		http.NotFound(w, req)
 		return
 	}
+	if !a.mayWrite(r.Route, id > 0, a.policy == nil) {
+		result(w, nil, forbidden)
+		return
+	}
 	for name := range form {
 		if strings.HasPrefix(name, "_") {
 			form.Del(name)
@@ -493,9 +497,17 @@ func (a *Engine) calculateHTTP(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 	maps.Copy(in, lines)
-	s := a.state.clone()
+	full := a
+	if a.policy != nil {
+		if e = a.checkRoleInput(*r, id, in); e != nil {
+			reply(w, Row{"problem": e.Error()})
+			return
+		}
+		full = a.writer()
+	}
+	s := full.state.clone()
 	s.draft = r.Route
-	x, e := a.applyDocument(&s, *r, id, in, false, "")
+	x, e := full.applyDocument(&s, *full.resource(r.Route), id, in, false, "")
 	if e != nil {
 		reply(w, Row{"problem": e.Error()})
 		return
@@ -504,7 +516,7 @@ func (a *Engine) calculateHTTP(w http.ResponseWriter, req *http.Request) {
 	sets := Row{}
 	for _, route := range a.linesOf(r.Route) {
 		list := []Row{}
-		for i, line := range a.lineRows(s, route, num(x["id"])) {
+		for i, line := range full.lineRows(s, route, num(x["id"])) {
 			shown := a.written(*a.resource(route), line)
 			if a.config.Lines[route].Position != "" && i < len(places[route]) {
 				shown["_row"] = places[route][i]
@@ -514,7 +526,7 @@ func (a *Engine) calculateHTTP(w http.ResponseWriter, req *http.Request) {
 		sets[route] = list
 	}
 	out["lines"] = sets
-	if e := a.checkDocument(s, *r, map[int]bool{num(x["id"]): true}); e != nil {
+	if e := full.checkDocument(s, *full.resource(r.Route), map[int]bool{num(x["id"]): true}); e != nil {
 		out["problem"] = e.Error()
 	}
 	reply(w, out)
@@ -542,8 +554,11 @@ func (v *view) lines(route string, id any) ([]Row, error) {
 	if !v.a.isLine(route) {
 		return nil, fmt.Errorf("%s are not document lines", route)
 	}
-	r := *v.a.resource(route)
 	out := []Row{}
+	if v.a.resource(route) == nil {
+		return out, nil
+	}
+	r := *v.a.resource(route)
 	for _, x := range v.a.lineRows(v.a.state, route, num(id)) {
 		out = append(out, v.a.context(r, x, 0))
 	}
@@ -551,7 +566,7 @@ func (v *view) lines(route string, id any) ([]Row, error) {
 }
 func (v *view) editable(route string, id any) bool {
 	r := v.a.resource(route)
-	if r == nil || v.a.policy != nil || !v.a.directWrite(route, true) {
+	if r == nil || !v.a.mayWrite(route, true, v.a.policy == nil) {
 		return false
 	}
 	x := v.a.state.find(route, num(id))

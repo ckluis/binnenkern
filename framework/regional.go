@@ -367,7 +367,12 @@ func moneyScale(code string) int {
 	return n
 }
 func (a *Engine) fieldMeasure(key string, n float64) (string, error) {
-	for _, r := range a.model {
+	model := a.model
+	if a.policy != nil {
+		// A unit is a definition. A role may total an empty list of hidden records.
+		model = a.root.model
+	}
+	for _, r := range model {
 		if f := r.field(key); f != nil && f.Unit != "" {
 			return a.display(f.Unit, n), nil
 		}

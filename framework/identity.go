@@ -37,6 +37,11 @@ type Policy struct {
 	Gates                    map[string]ActionGate `json:"Gates,omitempty"`
 	Owner                    map[string]string
 	Shared, Reports, Actions []string
+	// Pages lists the application pages this role opens instead of the plain
+	// workspace. Create and Edit list the records it may write directly.
+	Pages  []string `json:"Pages,omitempty"`
+	Create []string `json:"Create,omitempty"`
+	Edit   []string `json:"Edit,omitempty"`
 }
 
 func parseID(s string) int                { n, _ := strconv.Atoi(s); return n }
@@ -362,6 +367,9 @@ func (a *Engine) checkDefinitions() error {
 				route = l.Parent
 			}
 			return slices.Contains(p.Shared, route) || p.Owner[route] != ""
+		}
+		if e := a.checkRoleAccess(role, p, visible); e != nil {
+			return e
 		}
 		if p.Home != "" && !visible(p.Home) {
 			return fmt.Errorf("role %s cannot see its home", role)

@@ -35,12 +35,17 @@ func (v *view) commands(route string, id any) []Row {
 			continue
 		}
 		var fields []Field
+		self := ""
 		for _, k := range d.Inputs {
+			if k == d.Self && a.policy != nil {
+				self = k
+				continue
+			}
 			f := *a.input(d, k)
 			f.Default = a.suggest(d, k, x)
 			fields = append(fields, f)
 		}
-		out = append(out, Row{"name": name, "label": d.caption(name), "description": d.Description, "fields": fields, "lines": a.choices(d, x), "event": d.Event, "id": id, "version": x["version"]})
+		out = append(out, Row{"name": name, "label": d.caption(name), "description": d.Description, "fields": fields, "lines": a.choices(d, x), "event": d.Event, "self": self, "id": id, "version": x["version"]})
 	}
 	return out
 }
@@ -68,6 +73,14 @@ func (v *view) related(key string, id any) ([]Row, error) {
 		}
 		v.byReference[k] = out
 		return out, nil
+	}
+	// Records this role cannot see count as none.
+	if v.a.policy != nil {
+		for _, r := range v.a.root.model {
+			if f := r.field(key); f != nil && f.Ref != "" {
+				return nil, nil
+			}
+		}
 	}
 	return nil, fmt.Errorf("expected a visible reference, got %s", key)
 }

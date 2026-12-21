@@ -166,6 +166,9 @@ func (a *Engine) applyOperation(s *State, r Resource, id int, input Row, runRule
 	return x, nil
 }
 func (a *Engine) write(r Resource, id int, in Row) (Row, error) {
+	if a.policy != nil {
+		return a.roleWrite(r, id, in)
+	}
 	if id > 0 && a.planEdit(r, in).Mode == "row" {
 		return a.patchOne(r, id, in)
 	}
