@@ -93,6 +93,28 @@
         "sor_status": "Invoiced"
       }
     },
+    "pay_order": {
+      "Description": "Record a payment for the invoice of an order.",
+      "Resource": "orders",
+      "Require": {
+        "sor_status": "Invoiced"
+      },
+      "Inputs": [
+        "pay_amount",
+        "pay_date",
+        "pay_reference"
+      ],
+      "Suggest": {
+        "pay_amount": "$invoices.inv_due",
+        "pay_date": "$today"
+      },
+      "Creates": {
+        "Create": "payments",
+        "Values": {
+          "pay_inv_fk": "$invoices"
+        }
+      }
+    },
     "record_payment": {
       "Description": "Record a received payment.",
       "Resource": "invoices",
@@ -214,6 +236,19 @@
                 }
               }
             ]
+          }
+        }
+      ]
+    },
+    "pay_order": {
+      "Resource": "orders",
+      "On": "pay_order",
+      "Steps": [
+        {
+          "Of": "invoices",
+          "When": "settled",
+          "Set": {
+            "inv_status": "Paid"
           }
         }
       ]
@@ -349,7 +384,10 @@
         ]
       },
       "Via": {
-        "Paid": "record_payment"
+        "Paid": [
+          "record_payment",
+          "pay_order"
+        ]
       },
       "WorkflowOnly": true,
       "ActionOnly": true

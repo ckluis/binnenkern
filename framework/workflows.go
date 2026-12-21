@@ -25,6 +25,9 @@ type Step struct {
 	After                       int
 	Create                      *Rule
 	Set                         Row `json:"Set,omitempty"`
+	// Of moves When and Set to the one record of this route that refers to the
+	// source, such as the bill of a returned receipt.
+	Of string `json:"Of,omitempty"`
 }
 type Run struct {
 	ID, Record, Next, Actor                     int
@@ -73,7 +76,7 @@ func (a *Engine) digest(f Flow) string {
 		include(step.Action)
 		include(step.WaitFor)
 		if step.When != "" {
-			views[step.When] = a.config.Views[f.Resource][step.When]
+			views[strings.TrimPrefix(step.Of+"."+step.When, ".")] = a.config.Views[step.on(f)][step.When]
 		}
 	}
 	info := Row{"flow": f, "actions": actions, "views": views}
@@ -107,7 +110,10 @@ func (a *Engine) validateFlows() error {
 			if step.Calendar != "" && (step.After <= 0 || a.config.Calendars[step.Calendar].Zone == "") {
 				return fail
 			}
-			if step.When != "" && a.config.Views[r.Route][step.When] == nil {
+			if step.Of != "" && (len(step.Set) == 0 || a.counterpart(step.Of, r) == nil) {
+				return fail
+			}
+			if step.When != "" && a.config.Views[step.on(f)][step.When] == nil {
 				return fail
 			}
 			if step.Approve != "" {
@@ -149,7 +155,7 @@ func (a *Engine) validateFlows() error {
 			if len(step.Set) > 0 {
 				n++
 				for key, value := range step.Set {
-					if f := r.field(key); f == nil || f.Ref != "" || !a.checkValue(f, value, made, r) {
+					if f := a.resource(step.on(f)).field(key); f == nil || f.Ref != "" || !a.checkValue(f, value, made, r) {
 						return fail
 					}
 				}
@@ -249,7 +255,15 @@ func (a *Engine) advance(s *State, run *Run, now time.Time) error {
 		x = s.find(run.Resource, run.Record)
 		firstEvent := len(s.Events)
 		run.Next++
-		if step.When != "" && !a.eligible(Action{Resource: r.Route, Scope: step.When}, x) {
+		to, target := r, x
+		if step.Of != "" {
+			to = a.resource(step.Of)
+			if target = a.matching(s, step.Of, record{r, x}); target == nil {
+				run.History = append(run.History, "no "+step.Of)
+				continue
+			}
+		}
+		if step.When != "" && !a.eligible(Action{Resource: to.Route, Scope: step.When}, target) {
 			run.History = append(run.History, "skipped "+step.When)
 			continue
 		}
@@ -258,7 +272,7 @@ func (a *Engine) advance(s *State, run *Run, now time.Time) error {
 			s.event(*r, run.Record, step.Emit, "workflow")
 			run.History = append(run.History, step.Emit)
 		case len(step.Set) > 0:
-			values := Row{r.prefix() + "_version": x["version"]}
+			values := Row{to.prefix() + "_version": target["version"]}
 			for k, v := range step.Set {
 				values[k] = a.valueOf(s, v, run.Made, record{r, x})
 			}
@@ -266,10 +280,10 @@ func (a *Engine) advance(s *State, run *Run, now time.Time) error {
 			if by == "" {
 				by = "@workflow"
 			}
-			if _, err := a.applyOperation(s, *r, run.Record, values, false, by); err != nil {
+			if _, err := a.applyOperation(s, *to, num(target["id"]), values, false, by); err != nil {
 				return err
 			}
-			run.History = append(run.History, "updated "+r.Route)
+			run.History = append(run.History, "updated "+to.Route)
 		case step.Create != nil:
 			w := step.Create
 			exists := false

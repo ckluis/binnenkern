@@ -81,6 +81,10 @@ func books(t *testing.T) (string, func(weight any)) {
 		})
 		var app object
 		edit(t, filepath.Join(dir, "app.json"), &app, func() {
+			// This action relies on the one invoice of an order.
+			delete(app["Actions"].(object), "pay_order")
+			delete(app["Workflows"].(object), "pay_order")
+			app["Lifecycles"].(object)["inv_status"].(object)["Via"].(object)["Paid"] = "record_payment"
 			app["Records"] = object{"accounts": []object{{"lac_id": 1000, "lac_name": "Bank"}, {"lac_id": 1300, "lac_name": "Stock"}}}
 		})
 	}

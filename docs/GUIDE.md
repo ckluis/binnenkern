@@ -136,6 +136,16 @@ A workflow `Create` step takes `Lines` to copy or compose child rows. `Each` rep
 
 Two more keys belong to a workflow `Create`. `Each` with a line resource creates one record per line, such as a stock movement for every delivered product. The lines may belong to the source record or to a document made earlier in the same run. `If` names a value, and nothing is created when that value is zero, false or empty.
 
+A rule can also read a record that refers back to its source. When `bil_rcp_fk` on bills is unique, a receipt has at most one bill. In a rule or `Suggest` on receipts, `$bills` is that bill and `$bills.bil_balance` is one of its fields. The app refuses to start when the reference is not unique, because the rule could then mean several records.
+
+A workflow step with `Of` changes that record instead of the source. `When` then names a view of the other resource:
+
+```json
+{"Of": "bills", "When": "settled", "Set": {"bil_status": "Paid"}}
+```
+
+The step is skipped when no such record exists. The lifecycle of the bill still applies, and its `Via` can name the action on the receipt.
+
 ### Let people choose the lines
 
 An action can cover part of a document. Name the fields the caller may choose in `Inputs` of a line rule. The value of the rule becomes the suggestion.

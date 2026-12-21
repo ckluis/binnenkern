@@ -181,7 +181,7 @@ func (a *Engine) checkLifecycles() error {
 		for target, actions := range l.Via {
 			for _, action := range actions {
 				d, ok := a.config.Actions[action]
-				if !ok || d.Resource != l.Resource || d.Set[name] != target && !a.flowSets(action, name, target) || !slices.Contains(f.Enum, target) {
+				if !ok || (d.Resource != l.Resource || d.Set[name] != target) && !a.flowSets(action, l.Resource, name, target) || !slices.Contains(f.Enum, target) {
 					return fmt.Errorf("invalid action %s for %s", action, name)
 				}
 			}

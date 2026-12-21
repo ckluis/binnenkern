@@ -29,6 +29,36 @@ type record struct {
 
 const newRecord = "$new."
 
+// counterpart finds the field that ties at most one record of a route to a
+// record of the source, such as the one bill of a receipt. The reference has
+// to be unique, so a rule can never pick between several records.
+func (a *Engine) counterpart(route string, source *Resource) *Field {
+	var link *Field
+	if r := a.resource(route); r != nil {
+		for i := range r.Fields {
+			if f := &r.Fields[i]; f.Unique && f.Ref == source.Route && !f.protected() {
+				if link != nil {
+					return nil
+				}
+				link = f
+			}
+		}
+	}
+	return link
+}
+
+// matching returns that one record, or nil when there is none yet.
+func (a *Engine) matching(s *State, route string, source record) Row {
+	link := a.counterpart(route, source.resource)
+	if link == nil {
+		return nil
+	}
+	if found := s.where(route, link.Key, source.row["id"]); len(found) == 1 {
+		return found[0]
+	}
+	return nil
+}
+
 // checkValue verifies a constant or a $reference against its target field.
 func (a *Engine) checkValue(target *Field, value any, made []string, from ...*Resource) bool {
 	if target == nil || target.Managed || target.Key == "id" || target.Key == "version" {
@@ -67,6 +97,16 @@ func (a *Engine) checkValue(target *Field, value any, made []string, from ...*Re
 		}
 		return src.Type == target.Type
 	}
+	for _, r := range from {
+		if a.counterpart(first, r) == nil {
+			continue
+		}
+		if !related {
+			return target.Ref == first
+		}
+		src := a.resource(first).field(next)
+		return src != nil && !src.protected() && src.Type == target.Type && src.Ref == target.Ref
+	}
 	return false
 }
 func (r *Resource) fieldOrNil(name string) *Field {
@@ -101,6 +141,16 @@ func (a *Engine) valueOf(s *State, value any, made map[string]int, from ...recor
 			return s.find(f.Ref, num(v))[a.resource(f.Ref).field(next).Key]
 		}
 		return v
+	}
+	for _, src := range from {
+		if a.counterpart(first, src.resource) == nil {
+			continue
+		}
+		x := a.matching(s, first, src)
+		if !related {
+			return x["id"]
+		}
+		return x[a.resource(first).field(next).Key]
 	}
 	return nil
 }
@@ -452,14 +502,22 @@ func (a *Engine) checkCreates(name string, d Action) error {
 	return nil
 }
 
+// on names the resource a step reads its condition from and changes.
+func (s Step) on(f Flow) string {
+	if s.Of != "" {
+		return s.Of
+	}
+	return f.Resource
+}
+
 // flowSets lets a lifecycle name an action whose workflow moves the state.
-func (a *Engine) flowSets(action, field, value string) bool {
+func (a *Engine) flowSets(action, route, field, value string) bool {
 	for _, flow := range a.config.Workflows {
 		if flow.On != action {
 			continue
 		}
 		for _, step := range flow.Steps {
-			if step.Set[field] == value {
+			if step.Set[field] == value && step.on(flow) == route {
 				return true
 			}
 		}

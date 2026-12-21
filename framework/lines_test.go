@@ -2,6 +2,7 @@ package binnenkern_test
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http/httptest"
 	"net/url"
 	"os"
@@ -187,6 +188,9 @@ func TestLineDefinitions(t *testing.T) {
 		{`"shl_sol_fk": "$sol_id"`, `"shl_sol_fk": 1`},
 		{`"If": "$shl_taken"`, `"If": "$sol_open"`},
 		{`"Each": "shipment_lines"`, `"Each": "invoice_lines"`},
+		{`"$invoices.inv_due"`, `"$invoices.inv_status"`},
+		{`"$invoices"`, `"$shipments"`},
+		{`"Of": "invoices"`, `"Of": "shipments"`},
 	} {
 		dir := t.TempDir()
 		if err := os.CopyFS(dir, os.DirFS("testdata/books")); err != nil {
@@ -298,6 +302,29 @@ func TestChosenLines(t *testing.T) {
 	a.do("GET", "/api/entries/3", "", 404)
 	has(t, a.get("/api/shipments/3"), `"shl_sol_fk":3`, `"shl_sol_fk":4`)
 	without(t, a.get("/api/shipments/3"), `"shl_sol_fk":2`)
+}
+
+// An order has one invoice. An action on the order can read it, pay it and
+// close it without naming it.
+func TestCounterpart(t *testing.T) {
+	a := open(t, bk.Options{Dir: "testdata/books"})
+	a.do("POST", "/api/actions/confirm_order", `{"id":1,"version":1}`, 200)
+	pay := func(version, reference, amount string, status int) string {
+		return a.do("POST", "/api/actions/pay_order", `{"id":1,"version":`+version+`,"pay_date":"2026-02-01","pay_reference":"`+reference+`","pay_amount":`+amount+`}`, status)
+	}
+	pay("2", "ACH-1", "1", 409)
+	a.do("POST", "/api/actions/invoice_order", `{"id":1,"version":2}`, 200)
+	var invoice struct {
+		Due float64 `json:"inv_due"`
+	}
+	if e := json.Unmarshal([]byte(a.get("/api/invoices/1")), &invoice); e != nil || invoice.Due < 2 {
+		t.Fatal(e, invoice.Due)
+	}
+	has(t, pay("3", "ACH-1", fmt.Sprint(invoice.Due+1), 422), "cannot go below zero")
+	pay("3", "ACH-1", "1", 200)
+	has(t, a.get("/api/invoices/1"), `"inv_paid":1`, `"inv_status":"Open"`)
+	pay("4", "ACH-2", fmt.Sprint(invoice.Due-1), 200)
+	has(t, a.get("/api/invoices/1"), `"inv_due":0`, `"inv_status":"Paid"`)
 }
 
 // A state can be reached through more than one action.
