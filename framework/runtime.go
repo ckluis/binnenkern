@@ -12,6 +12,16 @@ import (
 	"time"
 )
 
+// An upgrade locks out servers of the earlier release, so only starting the new
+// server does it. A check, an evaluation or an inspection must not.
+func (a *Engine) mayUpgrade() error {
+	o := a.opt
+	if o.CheckOnly && !o.InitDatabase && !o.Adopt && !o.Protect && !o.ReplayPrivacy {
+		return fmt.Errorf("this database was last used by an earlier release. Start the server to upgrade it, after a backup")
+	}
+	return nil
+}
+
 // Each deployed application schema is bound to one tenant at initialization.
 // A migration establishes the earliest observable revision, without inventing prior history.
 func (a *Engine) migrateRuntime(ctx context.Context, tx *sql.Tx, s *State) error {
@@ -35,6 +45,9 @@ func (a *Engine) migrateRuntime(ctx context.Context, tx *sql.Tx, s *State) error
 		if version == 3 {
 			return nil
 		}
+		if e := a.mayUpgrade(); e != nil {
+			return e
+		}
 		if _, e := tx.ExecContext(ctx, strings.ReplaceAll(historyDDL, "@", ns)); e != nil {
 			return e
 		}
@@ -46,6 +59,9 @@ func (a *Engine) migrateRuntime(ctx context.Context, tx *sql.Tx, s *State) error
 	}
 	if a.opt.Tenant != "" && !a.opt.InitDatabase {
 		return fmt.Errorf("tenant requires a new dedicated database")
+	}
+	if e := a.mayUpgrade(); e != nil {
+		return e
 	}
 	ddl := strings.ReplaceAll(`
  CREATE TABLE @runtime_version(singleton boolean primary key default true check(singleton),tenant text NOT NULL,version integer NOT NULL);

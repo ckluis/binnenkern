@@ -7,8 +7,14 @@ go mod verify
 go vet ./...
 go test -race -count=1 ./...
 node --test tests/*.test.mjs
+# An app folder can point at a live database, so replay on copies without its
+# local settings.
+unset BINNENKERN_DATABASE_URL
+copies="$(mktemp -d)"
+trap 'rm -rf "$copies"' EXIT
 for app in fieldwork dispatch; do
- go run ./cmd/binnenkern evals replay -app "apps/$app" >/dev/null
+ rsync -a --exclude=.data "apps/$app" "$copies/"
+ go run ./cmd/binnenkern evals replay -app "$copies/$app" >/dev/null
 done
 bash tests/starter.sh
 if [[ "${1:-}" == --postgres ]]; then

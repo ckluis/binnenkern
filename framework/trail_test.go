@@ -126,6 +126,16 @@ func TestHistoryRows(t *testing.T) {
 		}
 	}
 	a.Close()
+
+	// A check of a newer release leaves the database to the running server.
+	o.CheckOnly = true
+	if x, e := Open(o); e == nil {
+		x.Close()
+		t.Fatal("a check upgraded the database")
+	} else if !strings.Contains(e.Error(), "earlier release") {
+		t.Fatal(e)
+	}
+	o.CheckOnly = false
 	a = open()
 	defer a.Close()
 	if got := string(encode([]any{a.state.Events, a.state.Runs, a.state.Jobs, a.state.Fired})); got != want {
