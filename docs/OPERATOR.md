@@ -1,0 +1,76 @@
+# Operate assigned tenants
+
+The optional fleet desk is served by Go on its own host. It uses the existing tenant directory, engine pool and PostgreSQL databases. It never accepts a database URL from a browser. There is no shared-table mode. A tenant administrator cannot turn a tenant identity into an operator through the application API.
+
+## Enable on a test fleet
+
+Start with [the fleet instructions](TENANCY.md). Match the tenant keys below to the Tenant property in the deployment file. Keep the operator file outside the checkout, restrict its permissions and use separate randomly generated secrets for every operator. These placeholders are intentionally too short to start a server.
+
+```json
+{
+  "Host":"desk.example.test",
+  "Users":[
+    {"Login":"casey","Role":"support","Secret":"<unique secret>","Tenants":["north","south"]},
+    {"Login":"lee","Role":"operations","Secret":"<different secret>","Tenants":["north"]},
+    {"Login":"report","Role":"aggregate","Secret":"<third secret>","Tenants":["north","south"]}
+  ]
+}
+```
+
+Each secret must be at least 24 characters. The two-tenant aggregate example intentionally withholds results. Reserve a distinct exact hostname and serve the loopback listener behind a trusted HTTPS reverse proxy. Preserve Host and Origin. Restrict the operator origin to authorized staff. The preview uses Basic authentication and a static directory loaded at startup. Use an identity-aware gateway for MFA and revocation, restart after changing assignments, and never reuse customer credentials. Use opaque tenant and case keys.
+
+```sh
+BINNENKERN_OPERATORS=/run/secrets/operators.json \
+go run ./cmd/binnenkern -fleet /run/secrets/fleet.json -fleet-capacity 8 -fleet-sweep 1m -port 8182
+```
+
+| Identity | Allowed |
+| --- | --- |
+| Tenant administrator | Open /platform/access using a named administrator login. Authorize, inspect or revoke a grant and lift a tenant pause. |
+| Support | View assigned operational summaries. Enter a grant number for a read-only card on one record. |
+| Operations | Review base MRR and stage rollouts on assigned tenants. Pause automated writes for one assigned tenant. No customer record access. |
+| Aggregate | Receive combined live evaluation counts only for the complete assigned cohort of at least five tenants. |
+
+The dashboard and GET /api/portfolio use the same limited reports. Plan, job counts, feedback volume and up to 100 recent retained live evaluations per tenant are operational signals. A missing report is marked unavailable. Aggregate statistics are suppressed if any member is missing. The minimum cohort size alone cannot prevent inference through repeated observations. Avoid overlapping reporting identities for the same analyst.
+
+Reports visit assigned engines sequentially with a 15-second request budget. This can load parked engines and evict idle ones. Keep assignments small and avoid frequent polling. This is an on-demand view, not a persisted historical warehouse.
+
+## Reproduce a support case
+
+1. Sign in to the north deployment as a named administrator and open /platform/access. Use the fictional Fieldwork resource contacts, record 201, operator casey and ticket case-25. Leave disclosure empty.
+2. Sign in to the operator host as casey. Enter the grant number under north. The resulting card exposes field names, labels and predefined non-sensitive enum choices. Other values are masked and private fields are omitted.
+3. Revoke the grant on the tenant page. The next read is refused. A new grant can explicitly allow one personal column such as con_name. Keep the phone and email hidden.
+4. Inspect the tenant access history. It records successful grants, reads, revocations, pauses and resumes in PostgreSQL. The history view shows the latest 200 events and 100 grants. Rows remain in these tables until managed by the database operator. This log has no independent tamper-proof storage.
+
+A grant binds the tenant database, operator login, catalog version, resource, record ID, record version and a 1–30 minute window. Do not recycle operator login names. The tenant administrator is the approving party. There is no additional internal countersignature. Revocation cannot remove information already viewed. No unrestricted impersonation or session replay access is granted.
+
+Programmatic administrators can GET /api/operator or POST a JSON body to that path. Example bodies follow, one per request.
+
+```jsonl
+{"Op":"grant","Operator":"casey","Resource":"contacts","Record":201,"Minutes":10,"Ticket":"case-25"}
+{"Op":"revoke","Grant":1}
+{"Op":"resume"}
+```
+
+The fleet pause blocks commits by identities explicitly bound to Automation. Ordinary staff writes, workflow timers and delivery jobs continue. Lifting the pause leaves individual qualification and suspension decisions intact.
+
+## Exchange case updates
+
+While the grant is valid, support can acknowledge a report, confirm reproduction, ask the customer to retry or request new evidence. A tenant administrator can report a blocker, intermittent behavior, a persistent issue or a resolution. The audit log supplies the conversation. Refresh to see replies. No free text or customer login is sent to the desk. Revocation ends the exchange. The tenant retains its audit trail.
+
+## Share interaction history
+
+A named administrator with Replay permission may enter the session key from Observe in the access form and check the sharing box, or supply Session in a grant request. Approval attaches up to 30 currently viewable session wireframes. A session can cover more than the record being inspected. The record is case context, not evidence that each event belongs to that record. A grant cannot combine a personal field disclosure and wireframes.
+
+The tenant database holds references to existing observations. Future events are excluded. Each read checks grant, version, expiry and replay policy. Revocation drops references and deleting events cascades. Approval and viewing are audited. Previously delivered content cannot be recalled. Use opaque case identifiers and avoid screenshots.
+
+See [portfolio operations](FOUNDRY.md) for the optional reporting store, rollout controls and status pages.
+
+## Test isolation
+
+The local tests create and drop disposable databases.
+
+```sh
+bash tests/fleet.sh
+bash tests/evaluations.sh
+```

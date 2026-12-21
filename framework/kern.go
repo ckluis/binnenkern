@@ -1,0 +1,749 @@
+package binnenkern
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"database/sql"
+	_ "embed"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"maps"
+	"os"
+	"path/filepath"
+	"reflect"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+)
+
+//go:embed kern.sql
+var kernDDL string
+
+type Snapshot struct {
+	Config Config     `json:"config"`
+	Model  []Resource `json:"entities"`
+}
+type definition struct {
+	Kind, Owner, Name string
+	Value             any
+}
+type object = map[string]any
+
+func encode(x any) []byte {
+	b, e := json.Marshal(x)
+	if e != nil {
+		panic(e)
+	}
+	return b
+}
+func strictJSON(data []byte, x any) error {
+	d := json.NewDecoder(bytes.NewReader(data))
+	d.DisallowUnknownFields()
+	if err := d.Decode(x); err != nil {
+		return err
+	}
+	if d.Decode(new(any)) != io.EOF {
+		return fmt.Errorf("unexpected trailing content")
+	}
+	return nil
+}
+func (a *Engine) snapshotModel() Snapshot { return Snapshot{a.config, a.model} }
+func (s Snapshot) digest() string         { return fmt.Sprintf("%x", sha256.Sum256(encode(s))) }
+
+// Split named definitions from nested members. Only a member's expression
+// or settings are JSON. Empty parents preserve arrays, maps and nil values.
+func splitConfig(c Config) []definition {
+	var top object
+	json.Unmarshal(encode(c), &top)
+	var out []definition
+	add := func(kind, owner, name string, x any) { out = append(out, definition{kind, owner, name, x}) }
+	for k, v := range top {
+		switch items := v.(type) {
+		case object:
+			if k == "Workflow" || k == "Rollup" {
+				continue
+			}
+			for name, item := range items {
+				if k == "Translations" || k == "Views" || k == "DefaultSort" {
+					if members, ok := item.(object); ok {
+						for sub, x := range members {
+							add(k, name, sub, x)
+						}
+						items[name] = object{}
+					}
+					continue
+				}
+				if parent, ok := item.(object); ok {
+					if k == "Evaluations" {
+						if members, ok := parent["Criteria"].(object); ok {
+							for sub, x := range members {
+								add("Criteria", name, sub, x)
+							}
+							parent["Criteria"] = object{}
+						}
+					}
+					if k == "Reports" {
+						for _, kind := range []string{"Metrics", "Collections"} {
+							if members, ok := parent[kind].(object); ok {
+								for sub, x := range members {
+									add(kind, name, sub, x)
+								}
+								parent[kind] = object{}
+							}
+						}
+					}
+					if k == "Workflows" {
+						if list, ok := parent["Steps"].([]any); ok {
+							for i, x := range list {
+								add("Steps", name, strconv.Itoa(i), x)
+							}
+							parent["Steps"] = make([]any, len(list))
+						}
+					}
+				}
+				add(k, "", name, item)
+				delete(items, name)
+			}
+		case []any:
+			for i, x := range items {
+				add(k, "", strconv.Itoa(i), x)
+				items[i] = nil
+			}
+		}
+	}
+	add("Settings", "", "", top)
+	return out
+}
+func mergeConfig(defs []definition) (Config, error) {
+	var top object
+	var c Config
+	invalid := errors.New("invalid catalog member")
+	for _, d := range defs {
+		if d.Kind == "Settings" {
+			top, _ = d.Value.(object)
+		}
+	}
+	put := func(parent any, key string, value any) error {
+		switch p := parent.(type) {
+		case object:
+			if p != nil {
+				p[key] = value
+				return nil
+			}
+		case []any:
+			i, e := strconv.Atoi(key)
+			if e == nil && i >= 0 && i < len(p) {
+				p[i] = value
+				return nil
+			}
+		}
+		return invalid
+	}
+	for _, d := range defs {
+		if d.Kind != "Settings" && d.Owner == "" {
+			if err := put(top[d.Kind], d.Name, d.Value); err != nil {
+				return c, err
+			}
+		}
+	}
+	for _, d := range defs {
+		if d.Owner == "" {
+			continue
+		}
+		section := d.Kind
+		switch d.Kind {
+		case "Criteria":
+			section = "Evaluations"
+		case "Metrics", "Collections":
+			section = "Reports"
+		case "Steps":
+			section = "Workflows"
+		}
+		m, _ := top[section].(object)
+		parent := m[d.Owner]
+		if section != d.Kind {
+			p, _ := parent.(object)
+			parent = p[d.Kind]
+		}
+		if err := put(parent, d.Name, d.Value); err != nil {
+			return c, err
+		}
+	}
+	return c, strictJSON(encode(top), &c)
+}
+func storeVersion(ctx context.Context, tx *sql.Tx, key string, base int64, s Snapshot, author, message string, g Graph) (int64, error) {
+	var id int64
+	if err := tx.QueryRowContext(ctx, `INSERT INTO kern.version_ver(ver_app_fk,ver_parent_fk,ver_author,ver_message,ver_digest)
+ VALUES($1,nullif($2,0),$3,$4,$5) RETURNING ver_id`, key, base, author, message, s.digest()).Scan(&id); err != nil {
+		return 0, err
+	}
+	exec := func(query string, values ...any) error { _, err := tx.ExecContext(ctx, query, values...); return err }
+	for i, r := range s.Model {
+		if err := exec("INSERT INTO kern.entity_ent VALUES($1,$2,$3,$4,$5)", id, r.Route, r.Table, r.Alias, i); err != nil {
+			return 0, err
+		}
+		for j, f := range r.Fields {
+			var rules object
+			json.Unmarshal(encode(f), &rules)
+			for _, k := range []string{"name", "key", "type", "label", "description", "unit", "optional", "private", "ref"} {
+				delete(rules, k)
+			}
+			if err := exec("INSERT INTO kern.field_fld VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)", id, r.Route, f.Name, f.Key, f.Type, f.Label, f.Description, f.Unit, f.Private, f.Optional, j, encode(rules)); err != nil {
+				return 0, err
+			}
+		}
+	}
+	for _, rel := range g.Relationships {
+		if err := exec("INSERT INTO kern.relationship_rel VALUES($1,$2,$3,$4,$5,$6)", id, rel.Field, rel.Target, rel.Role, rel.Inverse, rel.Many); err != nil {
+			return 0, err
+		}
+	}
+	for _, d := range splitConfig(s.Config) {
+		if err := exec("INSERT INTO kern.definition_def VALUES($1,$2,$3,$4,$5)", id, d.Kind, d.Owner, d.Name, encode(d.Value)); err != nil {
+			return 0, err
+		}
+	}
+	for _, e := range g.Edges {
+		if err := exec("INSERT INTO kern.dependency_dep VALUES($1,$2,$3,$4)", id, e.Source, e.Target, e.Reason); err != nil {
+			return 0, err
+		}
+	}
+	check, e := readVersion(ctx, tx, key, id)
+	if e != nil {
+		return 0, e
+	}
+	if check.digest() != s.digest() {
+		return 0, errors.New("catalog round trip mismatch")
+	}
+	res, e := tx.ExecContext(ctx, "UPDATE kern.application_app SET app_active=$2,app_generation=app_generation+1 WHERE app_key=$1 AND coalesce(app_active,0)=$3", key, id, base)
+	if e != nil {
+		return 0, e
+	}
+	if n, _ := res.RowsAffected(); n != 1 {
+		return 0, conflict
+	}
+	return id, exec("SELECT pg_notify('kern_publish',$1)", key)
+}
+func readVersion(ctx context.Context, tx *sql.Tx, key string, id int64) (Snapshot, error) {
+	var s Snapshot
+	var digest string
+	if err := tx.QueryRowContext(ctx, "SELECT ver_digest FROM kern.version_ver WHERE ver_id=$1 AND ver_app_fk=$2", id, key).Scan(&digest); err != nil {
+		return s, err
+	}
+	rows, err := tx.QueryContext(ctx, `SELECT ent_route,ent_table,ent_alias,fld_name,fld_key,fld_type,fld_label,fld_description,fld_unit,fld_private,fld_optional,coalesce(rel_target,''),fld_rules
+ FROM kern.entity_ent JOIN kern.field_fld ON ent_route=fld_entity AND ent_ver_fk=fld_ver_fk
+ LEFT JOIN kern.relationship_rel ON rel_field=fld_name AND rel_ver_fk=fld_ver_fk
+ WHERE ent_ver_fk=$1 ORDER BY ent_position,fld_position`, id)
+	if err != nil {
+		return s, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var r Resource
+		var f Field
+		var raw []byte
+		if err = rows.Scan(&r.Route, &r.Table, &r.Alias, &f.Name, &f.Key, &f.Type, &f.Label, &f.Description, &f.Unit, &f.Private, &f.Optional, &f.Ref, &raw); err != nil {
+			return s, err
+		}
+		if err = strictJSON(raw, &f); err != nil {
+			return s, err
+		}
+		if len(s.Model) == 0 || s.Model[len(s.Model)-1].Route != r.Route {
+			s.Model = append(s.Model, r)
+		}
+		last := &s.Model[len(s.Model)-1]
+		last.Fields = append(last.Fields, f)
+	}
+	if err = rows.Err(); err != nil {
+		return s, err
+	}
+	rows, err = tx.QueryContext(ctx, "SELECT def_kind,def_owner,def_name,def_value FROM kern.definition_def WHERE def_ver_fk=$1", id)
+	if err != nil {
+		return s, err
+	}
+	defer rows.Close()
+	var defs []definition
+	for rows.Next() {
+		var d definition
+		var data []byte
+		if err = rows.Scan(&d.Kind, &d.Owner, &d.Name, &data); err != nil {
+			return s, err
+		}
+		if err = json.Unmarshal(data, &d.Value); err != nil {
+			return s, err
+		}
+		defs = append(defs, d)
+	}
+	if err = rows.Err(); err != nil {
+		return s, err
+	}
+	s.Config, err = mergeConfig(defs)
+	if err != nil {
+		return s, err
+	}
+	if digest != s.digest() {
+		return s, fmt.Errorf("catalog version %d integrity mismatch", id)
+	}
+	return s, nil
+}
+
+func appKey(name string) string { return strings.ToLower(strings.ReplaceAll(name, " ", "_")) }
+func (a *Engine) bootstrap() (bool, error) {
+	if a.opt.DatabaseURL == "" || a.opt.InitDatabase {
+		return false, nil
+	}
+	key := a.opt.CatalogKey
+	if key == "" {
+		b, err := os.ReadFile(filepath.Join(a.opt.Dir, "catalog.key"))
+		if err == nil {
+			key = strings.TrimSpace(string(b))
+		} else {
+			var c Config
+			if e := load(filepath.Join(a.opt.Dir, "app.json"), &c); e != nil {
+				return false, e
+			}
+			key = appKey(c.Name)
+		}
+	}
+	db, err := sql.Open("pgx", a.opt.DatabaseURL)
+	if err != nil {
+		return false, err
+	}
+	defer db.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	tx, err := db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
+	if err != nil {
+		return false, err
+	}
+	defer tx.Rollback()
+	var exists bool
+	if err = tx.QueryRowContext(ctx, "SELECT to_regclass('kern.application_app') IS NOT NULL").Scan(&exists); err != nil {
+		return false, err
+	}
+	if !exists {
+		return false, nil
+	}
+	err = tx.QueryRowContext(ctx, "SELECT app_active FROM kern.application_app WHERE app_key=$1", key).Scan(&a.version)
+	if err == sql.ErrNoRows {
+		var c Config
+		if e := load(filepath.Join(a.opt.Dir, "app.json"), &c); e != nil {
+			return false, e
+		}
+		if appKey(c.Name) != key {
+			return false, errors.New("unknown catalog key")
+		}
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	s, err := readVersion(ctx, tx, key, a.version)
+	if err != nil {
+		return false, err
+	}
+	if appKey(s.Config.Name) != key {
+		return false, errors.New("catalog identity mismatch")
+	}
+	a.config, a.model = s.Config, s.Model
+	return true, nil
+}
+func (a *Engine) installCatalog(ctx context.Context, tx *sql.Tx, s State) error {
+	if _, err := tx.ExecContext(ctx, "SELECT pg_advisory_xact_lock(22200481)"); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, kernDDL); err != nil {
+		return err
+	}
+	key := appKey(a.config.Name)
+	if _, err := tx.ExecContext(ctx, "INSERT INTO kern.application_app(app_key) VALUES($1)", key); err != nil {
+		return err
+	}
+	a.state = s
+	a.actor = Identity{Role: "admin", User: a.config.DefaultUser}
+	if err := a.checkDefinitions(); err != nil {
+		return err
+	}
+	tmp := &Engine{config: a.config, model: a.model, state: s, actor: a.actor, opt: a.opt}
+	for _, test := range tmp.checks() {
+		if !test.Pass {
+			return fmt.Errorf("bootstrap check failed: %s", test.Name)
+		}
+	}
+	id, err := storeVersion(ctx, tx, key, 0, a.snapshotModel(), "bootstrap", "Initial import", a.graph(true))
+	if err == nil {
+		a.version = id
+	}
+	return err
+}
+func (a *Engine) guardVersion(ctx context.Context, tx *sql.Tx) error {
+	if a.version == 0 {
+		return nil
+	}
+	var active int64
+	if err := tx.QueryRowContext(ctx, "SELECT app_active FROM kern.application_app WHERE app_key=$1 FOR SHARE", appKey(a.config.Name)).Scan(&active); err != nil {
+		return err
+	}
+	if active != a.version {
+		return conflict
+	}
+	return nil
+}
+
+func (a *Engine) candidate(s Snapshot) (*Engine, error) { return a.plan(s, false) }
+func (a *Engine) plan(s Snapshot, extend bool) (*Engine, error) {
+	b := &Engine{config: s.Config, model: s.Model, opt: a.opt, state: a.state, db: a.db, actor: a.actor, version: a.version}
+	if err := b.checkModel(); err != nil {
+		return nil, err
+	}
+	if err := a.compatibility(b); err != nil {
+		return nil, err
+	}
+	if b.config.Name != a.config.Name || b.config.DefaultUser != a.config.DefaultUser || b.config.IdentityResource != a.config.IdentityResource || len(b.model) < len(a.model) || !extend && len(b.model) != len(a.model) {
+		return nil, fmt.Errorf("identity and physical changes require a migration")
+	}
+	for i, r := range b.model {
+		if i >= len(a.model) {
+
+			continue
+		}
+		old := a.model[i]
+		if old.Route != r.Route || old.Alias != r.Alias || old.Table != r.Table || len(old.Fields) > len(r.Fields) || !extend && len(old.Fields) != len(r.Fields) {
+			return nil, fmt.Errorf("physical changes require a migration")
+		}
+		for j, f := range r.Fields {
+			if j >= len(old.Fields) {
+				if !f.Optional {
+					return nil, fmt.Errorf("existing tables require nullable additions")
+				}
+				continue
+			}
+			o := old.Fields[j]
+			if o.Name != f.Name || o.Key != f.Key || o.Type != f.Type || o.Unique != f.Unique || o.Ref != f.Ref || o.Managed != f.Managed || o.Limit != f.Limit || o.Optional != f.Optional || o.Private != f.Private || string(encode(o.Privacy)) != string(encode(f.Privacy)) {
+				return nil, fmt.Errorf("physical changes require a migration: %s", f.Name)
+			}
+		}
+	}
+	if err := b.validate(b.state); err != nil {
+		return nil, err
+	}
+	if err := b.checkDefinitions(); err != nil {
+		return nil, err
+	}
+	for _, run := range b.state.Runs {
+		if (run.Status == "scheduled" || run.Status == "waiting" || run.Status == "approval") && b.digest(b.flow(run.Name)) != run.Definition {
+			return nil, fmt.Errorf("in-flight workflow %s #%d requires migration", run.Name, run.ID)
+		}
+	}
+	// Additive candidates can reference relations and columns which only
+	// exist after publication. Check the projected snapshot before DDL.
+	if extend {
+		b.db = nil
+	}
+	checks := b.checks()
+	b.db = a.db
+	for _, test := range checks {
+		if !test.Pass {
+			return nil, fmt.Errorf("failed check %s: %s", test.Name, test.Actual)
+		}
+	}
+	g := b.graph(true)
+	b.compiled = &g
+	return b, nil
+}
+func (a *Engine) versionSnapshot(id int64) (Snapshot, error) {
+	if a.db == nil || id <= 0 {
+		return Snapshot{}, fmt.Errorf("a database version is required")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	tx, e := a.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
+	if e != nil {
+		return Snapshot{}, e
+	}
+	defer tx.Rollback()
+	return readVersion(ctx, tx, appKey(a.config.Name), id)
+}
+func (a *Engine) swap(b *Engine, id int64) {
+	a.config = b.config
+	a.model = b.model
+	a.version = id
+	g := b.graph(true)
+	g.Version = id
+	a.compiled = &g
+}
+
+// Called with the engine lock. Use a small pointer read so missed notifications
+// cannot leave a process serving a revoked policy.
+func (a *Engine) refreshCatalog(ctx context.Context) error {
+	if a.version == 0 {
+		return nil
+	}
+	var active int64
+	if err := a.db.QueryRow("SELECT app_active FROM kern.application_app WHERE app_key=$1", appKey(a.config.Name)).Scan(&active); err != nil {
+		return err
+	}
+	if active == a.version {
+		return nil
+	}
+	s, err := a.versionSnapshot(active)
+	if err != nil {
+		return err
+	}
+	// A remote extension and its first writes may arrive together. Decode
+	// the journal with the new model before validating either change.
+	staged := &Engine{config: s.Config, model: s.Model, state: a.state, db: a.db, opt: a.opt, actor: a.actor, version: active}
+	if err = staged.syncRecords(ctx); err != nil {
+		return err
+	}
+	previous := &Engine{config: a.config, model: a.model, state: staged.state, db: a.db, opt: a.opt, actor: a.actor, version: active}
+	b, err := previous.plan(s, true)
+	if err != nil {
+		return err
+	}
+	a.positions = nil
+	a.state = staged.state
+	a.swap(b, active)
+	return nil
+}
+func (a *Engine) publish(s Snapshot, base int64, author, message string) (int64, error) {
+	return a.publishPlan(s, base, author, message, false)
+}
+func (a *Engine) publishPlan(s Snapshot, base int64, author, message string, extend bool) (int64, error) {
+	if a.version == 0 || base != a.version {
+		return 0, conflict
+	}
+	b, err := a.plan(s, extend)
+	if err != nil {
+		return 0, err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	tx, err := a.db.BeginTx(ctx, nil)
+	if err != nil {
+		return 0, err
+	}
+	defer tx.Rollback()
+	key := appKey(a.config.Name)
+	var current int64
+	if err = tx.QueryRowContext(ctx, "SELECT app_active FROM kern.application_app WHERE app_key=$1 FOR UPDATE", key).Scan(&current); err != nil {
+		return 0, err
+	}
+	if current != base {
+		return 0, conflict
+	}
+	var rev int
+	if err = tx.QueryRowContext(ctx, "SELECT revision FROM "+a.db.schema+"registry WHERE id=1 FOR SHARE").Scan(&rev); err != nil {
+		return 0, err
+	}
+	if rev != a.state.Revision {
+		return 0, conflict
+	}
+	if extend {
+		if err = a.applyExtensions(ctx, tx, b); err != nil {
+			return 0, err
+		}
+	}
+	if err = b.verifyColumns(ctx, tx); err != nil {
+		return 0, err
+	}
+	id, err := storeVersion(ctx, tx, key, base, b.snapshotModel(), author, message, b.graph(true))
+	if err != nil {
+		return 0, err
+	}
+	if err = tx.Commit(); err != nil {
+		return 0, err
+	}
+	a.swap(b, id)
+	return id, nil
+}
+func (a *Engine) history() ([]Row, error) {
+	var out = []Row{}
+	if a.version == 0 {
+		return out, nil
+	}
+	rows, e := a.db.Query("SELECT ver_id,ver_author,ver_message,ver_created,ver_digest FROM kern.version_ver WHERE ver_app_fk=$1 ORDER BY ver_id DESC", appKey(a.config.Name))
+	if e != nil {
+		return nil, e
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id int64
+		var who, msg, hash string
+		var ts time.Time
+		if e = rows.Scan(&id, &who, &msg, &ts, &hash); e != nil {
+			return nil, e
+		}
+		out = append(out, Row{"id": id, "author": who, "message": msg, "created": ts.UTC().Format(time.RFC3339), "digest": hash})
+	}
+	return out, rows.Err()
+}
+func changes(x, y Snapshot) []string {
+	flatten := func(s Snapshot) map[string]any {
+		m := map[string]any{}
+		for _, r := range s.Model {
+			for _, f := range r.Fields {
+				m["field:"+f.Name] = f
+			}
+		}
+		for _, d := range splitConfig(s.Config) {
+			m[d.Kind+":"+d.Owner+":"+d.Name] = d.Value
+		}
+		return m
+	}
+	l, r := flatten(x), flatten(y)
+	all := maps.Clone(l)
+	maps.Copy(all, r)
+	out := []string{}
+	for _, key := range slices.Sorted(maps.Keys(all)) {
+		if !reflect.DeepEqual(l[key], r[key]) {
+			out = append(out, key)
+		}
+	}
+	return out
+}
+func (a *Engine) Catalog(op, path string, base, target int64) (any, error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	switch op {
+	case "augment":
+		var defaults Config
+		if err := load(filepath.Join(a.opt.Dir, "app.json"), &defaults); err != nil {
+			return nil, err
+		}
+		s := a.snapshotModel()
+		s.Config.Rollouts = maps.Clone(s.Config.Rollouts)
+		if e := mergeNamed(&s.Config.Rollouts, defaults.Rollouts); e != nil {
+			return nil, e
+		}
+		s.Config.Regions = maps.Clone(s.Config.Regions)
+		if err := mergeNamed(&s.Config.Regions, defaults.Regions); err != nil {
+			return nil, err
+		}
+		s.Config.Translations = maps.Clone(s.Config.Translations)
+		if err := mergeNamed(&s.Config.Translations, defaults.Translations); err != nil {
+			return nil, err
+		}
+		if s.Config.AccountingCurrency == "" {
+			s.Config.AccountingCurrency = defaults.AccountingCurrency
+		}
+		s.Config.Views = maps.Clone(s.Config.Views)
+		for name, rule := range defaults.Evaluations {
+			if rule.Scope == "" {
+				continue
+			}
+			route := defaults.Actions[name].Resource
+			views := maps.Clone(s.Config.Views[route])
+			if e := mergeNamed(&views, map[string][]Condition{rule.Scope: defaults.Views[route][rule.Scope]}); e != nil {
+				return nil, e
+			}
+			if s.Config.Views == nil {
+				s.Config.Views = map[string]map[string][]Condition{}
+			}
+			s.Config.Views[route] = views
+		}
+		s.Config.Evaluations = maps.Clone(s.Config.Evaluations)
+		if e := mergeNamed(&s.Config.Evaluations, defaults.Evaluations); e != nil {
+			return nil, e
+		}
+		s.Config.Budgets = maps.Clone(s.Config.Budgets)
+		if e := mergeNamed(&s.Config.Budgets, defaults.Budgets); e != nil {
+			return nil, e
+		}
+		s.Config.Offers = maps.Clone(s.Config.Offers)
+		s.Config.Stewards = maps.Clone(s.Config.Stewards)
+		s.Config.Deliveries = maps.Clone(s.Config.Deliveries)
+		s.Config.Actions = maps.Clone(s.Config.Actions)
+		if e := mergeNamed(&s.Config.Offers, defaults.Offers); e != nil {
+			return nil, e
+		}
+		if e := mergeNamed(&s.Config.Stewards, defaults.Stewards); e != nil {
+			return nil, e
+		}
+		if e := mergeNamed(&s.Config.Deliveries, defaults.Deliveries); e != nil {
+			return nil, e
+		}
+		for k, d := range defaults.Actions {
+			if d.Extension != nil {
+				if e := mergeNamed(&s.Config.Actions, map[string]Action{k: d}); e != nil {
+					return nil, e
+				}
+			}
+		}
+		if _, e := a.candidate(s); e != nil {
+			return nil, e
+		}
+		if base == 0 || s.digest() == a.snapshotModel().digest() {
+			return Row{"version": a.version, "changes": changes(a.snapshotModel(), s)}, nil
+		}
+		return a.publish(s, base, "cli", "Install application product definitions")
+	case "resource":
+		return a.resourcePackage(path)
+	case "package", "install":
+		return a.packagePlan(path, base, op == "install")
+	case "history":
+		return a.history()
+	case "export":
+		if target > 0 {
+			return a.versionSnapshot(target)
+		}
+		return a.snapshotModel(), nil
+	case "rollback":
+		s, e := a.versionSnapshot(target)
+		if e != nil {
+			return nil, e
+		}
+		return a.publish(s, base, "cli", fmt.Sprintf("Restore version %d", target))
+	case "publish", "diff", "validate", "extend", "plan":
+		var s Snapshot
+		if path == "" {
+			return nil, fmt.Errorf("specify -snapshot")
+		}
+		if e := load(path, &s); e != nil {
+			return nil, e
+		}
+		if op == "extend" {
+			return a.publishPlan(s, base, "cli", "Extend "+filepath.Base(path), true)
+		}
+		if op == "publish" {
+			return a.publish(s, base, "cli", "Publish "+filepath.Base(path))
+		}
+		b, e := a.plan(s, op == "plan")
+		if e != nil {
+			return nil, e
+		}
+		return Row{"version": a.version, "changes": changes(a.snapshotModel(), b.snapshotModel())}, nil
+	default:
+		return nil, fmt.Errorf("unknown catalog operation")
+	}
+}
+
+func (a *Engine) acquire(read bool) (func(), error) {
+	if read {
+		a.mu.RLock()
+		if a.db == nil {
+			return a.mu.RUnlock, nil
+		}
+		var id int64
+		ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
+		defer cancel()
+		var rev int
+		var key string
+		err := a.db.QueryRowContext(ctx, "SELECT revision,fingerprint FROM "+a.db.schema+"registry CROSS JOIN "+a.db.schema+"privacy_settings WHERE id=1").Scan(&rev, &key)
+		if err == nil && a.version != 0 {
+			err = a.db.QueryRowContext(ctx, "SELECT app_active FROM kern.application_app WHERE app_key=$1", appKey(a.config.Name)).Scan(&id)
+		}
+		if err == nil && key == a.keyID() && id == a.version && rev == a.state.Revision {
+			return a.mu.RUnlock, nil
+		}
+		a.mu.RUnlock()
+		if err != nil {
+			return nil, err
+		}
+	}
+	return a.beginDecision()
+}

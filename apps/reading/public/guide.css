@@ -1,0 +1,7 @@
+body{font:16px/1.55 system-ui;color:#23232e;background:#f8f9fa}
+main{max-width:670px;margin:5vh auto;padding:20px}
+article{padding:18px 0;border-bottom:1px solid #ddd}
+article:target{background:#eeefff}
+h2{margin:0 0 4px;font-size:18px}
+code,em{color:#5551b9;background:#ebeaf8;border-radius:4px;padding:2px 5px;font-size:14px}
+a{color:#514eb7}input,button{font:inherit;padding:7px 12px;background:white;border:1px solid #ccd;border-radius:7px}

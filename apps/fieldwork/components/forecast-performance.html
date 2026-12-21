@@ -1,0 +1,21 @@
+<div class="split">
+  <section><h3>Sales judgment</h3>
+    {{range .collections.open.Groups.opp_forecast}}
+    <a class="metric" href="{{.Link}}">{{.Label}}<div class="spacer"></div>{{show "opp_amount" .Total}}</a>
+    {{end}}
+    {{with .collections.overdue}}<a class="metric late" href="{{.Link}}">Past close · all periods<div class="spacer"></div>{{show "opp_amount" .Total}}</a>{{end}}
+  </section>
+  <section><h3>Performance</h3>
+  {{with .metricDetails.winRate}}<div class="metric"><a href="{{.rightLink}}">Win rate · {{.left}} of {{.right}} decisions</a><div class="spacer"></div>{{if ne .value nil}}{{printf "%.1f%%" .value}}{{else}}No decisions{{end}}</div>
+  <small>Current outcomes by target close date · <a href="/help?q=win+rate">Definition ↗</a></small>{{end}}
+  {{if .period}}
+    {{range .collections.quota.Items}}
+    <a class="metric" data-open href="/quotas/{{qta_id}}">Team quota<div class="spacer"></div>{{show "qta_amount" .qta_amount}}</a>
+    <div class="metric">Attainment<div class="spacer"></div>{{if ne $.metrics.attainment nil}}{{printf "%.1f%%" $.metrics.attainment}}{{else}}—{{end}}</div>
+    {{else}}<a class="metric" data-open href="/create?resource=quotas&amp;qta_name={{.period}}">Set team quota for {{.period}} ↗</a>{{end}}
+    <a class="metric" href="{{.collections.previous.Link}}">Change vs {{.prior}}<div class="spacer"></div>{{if and (not .collections.won.Count) (not .collections.previous.Count) .collections.undated.Count}}No dated wins{{else}}{{show "opp_amount" .metrics.change}}{{end}}</a>
+  {{else}}<a class="metric" href="/forecast?period=current">View this quarter’s quota and change →</a>{{end}}
+  <a class="metric" href="{{.collections.undated.Link}}">Undated wins<div class="spacer"></div>{{.collections.undated.Count}}</a>
+  <small>Undated wins are excluded from quarter comparisons. Cash collected is unavailable. <a href="/success">Account ARR ↗</a></small>
+  </section>
+</div>

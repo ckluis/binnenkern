@@ -1,0 +1,469 @@
+package binnenkern
+
+import (
+	"cmp"
+	"encoding/json"
+	"fmt"
+	"html/template"
+	"net/http"
+	"net/url"
+	"slices"
+	"sort"
+	"strconv"
+	"strings"
+	"unicode"
+)
+
+// Each render gets its own projections. No global template state or app hooks.
+type view struct {
+	a           *Engine
+	path        string
+	args        url.Values
+	cache       map[string][]Row
+	byReference map[string]map[int][]Row
+}
+
+func (v *view) rows(route string) []Row {
+	if rows, ok := v.cache[route]; ok {
+		return rows
+	}
+	r := v.a.resource(route)
+	if r == nil {
+		return nil
+	}
+	var rows []Row
+	for _, x := range v.a.state.Rows[route] {
+		rows = append(rows, v.a.context(*r, x, 0))
+	}
+	v.cache[route] = rows
+	return rows
+}
+func label(s string) string {
+	var b strings.Builder
+	for i, c := range s {
+		if i == 0 {
+			c = unicode.ToUpper(c)
+		} else if unicode.IsUpper(c) {
+			b.WriteByte(' ')
+			c = unicode.ToLower(c)
+		}
+		b.WriteRune(c)
+	}
+	return b.String()
+}
+func orderBy(rows []Row, key string) []Row {
+	out := slices.Clone(rows)
+	sort.SliceStable(out, func(i, j int) bool { return fmt.Sprint(out[i][key]) < fmt.Sprint(out[j][key]) })
+	return out
+}
+func filterRows(rows []Row, key, op string, args ...any) []Row {
+	var out []Row
+	for _, r := range rows {
+		x := fmt.Sprint(r[key])
+		ok := false
+		for _, arg := range args {
+			y := fmt.Sprint(arg)
+			comparison := cmp.Compare(x, y)
+			if n, number := r[key].(float64); number {
+				m, e := strconv.ParseFloat(y, 64)
+				if e != nil {
+					continue
+				}
+				comparison = cmp.Compare(n, m)
+			}
+			if r[key] == nil && op != "eq" && op != "not" {
+				continue
+			}
+			switch op {
+			case "eq", "not":
+				ok = comparison == 0
+			case "gt":
+				ok = comparison > 0
+			case "lt":
+				ok = comparison < 0
+			case "gte":
+				ok = comparison >= 0
+			case "lte":
+				ok = comparison <= 0
+			}
+			if ok {
+				break
+			}
+		}
+		if ok != (op == "not") {
+			out = append(out, r)
+		}
+	}
+	return out
+}
+func (v *view) scope(rows []Row, route, name string) []Row {
+	for _, rule := range v.a.config.Views[route][name] {
+		args := []any{}
+		if rule.Op == "missing" {
+			rows = filterRows(rows, rule.Field, "eq", nil)
+			continue
+		}
+		for _, s := range rule.Values {
+			args = append(args, v.a.resolveDay(s))
+		}
+		rows = filterRows(rows, rule.Field, rule.Op, args...)
+	}
+	return rows
+}
+func matches(r Row, q string) bool {
+	for _, value := range r {
+		if nested, ok := value.(Row); ok {
+			if matches(nested, q) {
+				return true
+			}
+		} else if value != nil && strings.Contains(strings.ToLower(fmt.Sprint(value)), q) {
+			return true
+		}
+	}
+	return false
+}
+func (v *view) search(rows []Row) []Row {
+	q := strings.ToLower(strings.TrimSpace(v.args.Get("q")))
+	if q == "" {
+		return rows
+	}
+	var found []Row
+	for _, r := range rows {
+		if matches(r, q) {
+			found = append(found, r)
+		}
+	}
+	return found
+}
+func (v *view) filtered(r *Resource) []Row {
+	rows := v.scope(v.search(v.rows(r.Route)), r.Route, v.args.Get("scope"))
+	for _, f := range r.Fields {
+		if val := v.args.Get(f.Name); val != "" {
+			if val == "missing" && f.Optional {
+				rows = filterRows(rows, f.Name, "eq", nil)
+			} else {
+				rows = filterRows(rows, f.Name, "eq", val)
+			}
+		}
+	}
+	if key := v.args.Get("dateField"); r.field(key) != nil {
+		rows = v.a.periodRows(rows, key, v.args.Get("period"))
+	}
+	if key := v.args.Get("fromToday"); r.field(key) != nil {
+		rows = filterRows(rows, key, "gte", v.a.day(0))
+	}
+	order := v.args.Get("sort")
+	if order == "" {
+		order = v.a.config.DefaultSort[r.Route][v.args.Get("scope")]
+	}
+	orders := strings.Split(order, ",")
+	for i := len(orders) - 1; i >= 0; i-- {
+		order := orders[i]
+		key := strings.TrimPrefix(order, "-")
+		if r.field(key) != nil {
+			rows = slices.Clone(rows)
+			sort.SliceStable(rows, func(i, j int) bool {
+				if order != key {
+					i, j = j, i
+				}
+				x, y := rows[i][key], rows[j][key]
+				if n, ok := x.(float64); ok {
+					if m, ok := y.(float64); ok {
+						return n < m
+					}
+				}
+				return fmt.Sprint(x) < fmt.Sprint(y)
+			})
+		}
+	}
+	return rows
+}
+func (v *view) field(name string) Field {
+	for _, r := range v.a.model {
+		if f := r.field(name); f != nil {
+			return v.a.localized(*f)
+		}
+	}
+	return Field{}
+}
+func (v *view) probability(key string, val any) int {
+	f := v.field(key)
+	i := slices.Index(f.Enum, fmt.Sprint(val))
+	if i < 0 || i >= len(f.Probabilities) {
+		return 0
+	}
+	return f.Probabilities[i]
+}
+func (v *view) total(rows []Row, key string, prob ...string) float64 {
+	if unit := v.field(key).Unit; isMoney(unit) {
+		c := Collection{Sum: key}
+		if len(prob) > 0 {
+			c.Weight = prob[0]
+		}
+		b := bucket{}
+		for _, x := range rows {
+			b.add(v, c, x)
+		}
+		b.finalizeMoney(false, unit)
+		if c.Weight != "" {
+			return b.Weighted
+		}
+		return b.Total
+	}
+	var total float64
+	for _, x := range rows {
+		n, _ := x[key].(float64)
+		if len(prob) > 0 {
+			n *= float64(v.probability(prob[0], x[prob[0]])) / 100
+		}
+		total += n
+	}
+	return total
+}
+func (v *view) url(pairs ...string) string {
+	q := url.Values{}
+	for k, x := range v.args {
+		q[k] = x
+	}
+	q.Del("page")
+	for i := 0; i+1 < len(pairs); i += 2 {
+		if pairs[i] == "scope" && pairs[i+1] != q.Get("scope") {
+			q.Del("fromToday")
+			q.Del("dateField")
+			q.Del("period")
+		}
+		if pairs[i+1] == "" {
+			q.Del(pairs[i])
+		} else {
+			q.Set(pairs[i], pairs[i+1])
+		}
+	}
+	return v.path + "?" + q.Encode()
+}
+func (v *view) window(rows []Row, size int) ([]Row, string, string) {
+	n := min(max(1, parseID(v.args.Get("page"))), max(1, (len(rows)+size-1)/size))
+	start := (n - 1) * size
+	var prev, next string
+	if n > 1 {
+		prev = v.url("page", strconv.Itoa(n-1))
+	}
+	if start+size < len(rows) {
+		next = v.url("page", strconv.Itoa(n+1))
+	}
+	return rows[start:min(start+size, len(rows))], prev, next
+}
+func (v *view) activity(route string, id any) []Row {
+	r := v.a.resource(route)
+	var items []Row
+	if r == nil {
+		return items
+	}
+	for _, e := range v.a.state.Events {
+		match := e["kind"] == r.Alias && e["id"] == id
+		for _, other := range v.a.model {
+			if match || other.Alias != e["kind"] {
+				continue
+			}
+			x := v.a.state.find(other.Route, num(e["id"]))
+			for _, f := range other.Fields {
+				if !f.Managed && f.Ref == route && x[f.Key] == id {
+					match = true
+				}
+			}
+		}
+		if match {
+			items = append(items, e)
+		}
+	}
+	sort.SliceStable(items, func(i, j int) bool { return fmt.Sprint(items[i]["at"]) > fmt.Sprint(items[j]["at"]) })
+	return items
+}
+func (v *view) functions(ctx Row) template.FuncMap {
+	return template.FuncMap{
+		"decimal":  func(n json.Number) (float64, error) { return n.Float64() },
+		"commands": v.commands, "related": v.related, "human": humanName,
+		"recordTitle": func(route string, id any) string {
+			r := v.a.resource(route)
+			if x := v.a.state.find(route, num(id)); r != nil && x != nil {
+				return v.a.recordTitle(*r, x)
+			}
+			return ""
+		},
+		"presentation": func(route string) Presentation { return v.a.config.Presentation[route] },
+		"canReport": func(name string) bool {
+			_, ok := v.a.config.Reports[name]
+			return ok && v.a.permits(name, false, v.a.policy == nil)
+		},
+		"available": func(name string, id any) bool {
+			d, ok := v.a.config.Actions[name]
+			return ok && v.a.unavailable(name, v.a.state.find(d.Resource, num(id)), v.a.policy == nil) == ""
+		},
+		"enabled": func(name string) bool {
+			f := v.a.feature(name)
+			k, n, _ := strings.Cut(f.Target, ":")
+			return f.Enabled && v.a.permits(n, k == "action", v.a.policy == nil)
+		}, "goal": v.a.objective, "topics": v.a.topics, "quarter": v.a.quarter, "prior": prior, "periodRows": v.a.periodRows, "groupTotals": func(rows []Row, group, key string) ([]Row, error) {
+			if v.field(key).CurrencyField != "" {
+				return nil, fmt.Errorf("use a grouped currency query")
+			}
+			return groupTotals(rows, group, key), nil
+		},
+		"percent": func(x, y float64) string {
+			if y == 0 {
+				return "—"
+			}
+			return fmt.Sprintf("%.1f%%", 100*x/y)
+		},
+		"difference": func(x, y float64) float64 { return x - y },
+		"prefix": func(route string) string {
+			if r := v.a.resource(route); r != nil {
+				return r.prefix()
+			}
+			return ""
+		},
+		"window": func(rows []Row) Row {
+			items, prev, next := v.window(rows, 40)
+			return Row{"items": items, "prev": prev, "next": next, "count": len(rows)}
+		},
+		"reference": v.reference,
+		"picker": func(key string, value any) (Row, error) {
+			for _, r := range v.a.model {
+				if f := r.field(key); f != nil && f.Ref != "" {
+					return v.reference(r.Route, *f, value, !f.Optional), nil
+				}
+			}
+			return nil, fmt.Errorf("%s is not a reference", key)
+		},
+		"activeChildren": func(rows []Row) []Row {
+			c := v.a.config.Rollup
+			if c == nil || c.Phase == nil {
+				return rows
+			}
+			var out []Row
+			child := v.a.resource(c.Child)
+			for _, row := range rows {
+				x := v.a.state.find(c.Child, num(row[child.prefix()+"_id"]))
+				if c.Phase.active(v.a.state.find(c.Parent, num(x[c.Foreign])), x) {
+					out = append(out, row)
+				}
+			}
+			return out
+		},
+		"fieldname": func(route, key string) string {
+			if r := v.a.resource(route); r != nil {
+				for _, f := range r.Fields {
+					if f.Key == key {
+						return f.Name
+					}
+				}
+			}
+			return ""
+		},
+		"defaultValue": func(f Field) any {
+			if val := v.args.Get(f.Name); val != "" {
+				return val
+			}
+			if f.Type == "date" && !f.Optional {
+				return v.a.day(0)
+			}
+			return nil
+		},
+		"coalesce": func(x any) any {
+			if x == nil {
+				return ""
+			}
+			return x
+		},
+		"sequence": func() []Resource { return v.a.model },
+		"words":    strings.Fields, "quarters": func() []string { return []string{v.a.quarter(-1), v.a.quarter(0), v.a.quarter(1), v.a.quarter(2)} },
+		"principal":       func() Identity { return v.a.actor },
+		"operations":      func(q string) []Row { return v.a.searchOperations(v.a.policy == nil, q) },
+		"report":          func(name string) (Row, error) { return v.a.runReport(name, v.args.Get("period"), v.a.policy == nil) },
+		"feedbackTargets": v.a.feedbackTargets,
+		"orderBy":         orderBy,
+		"sortKey": func() string {
+			if key := v.args.Get("sort"); key != "" {
+				return key
+			}
+			return v.a.config.DefaultSort[fmt.Sprint(ctx["route"])][v.args.Get("scope")]
+		},
+		"query": v.args.Get, "url": v.url, "rows": v.rows, "scope": v.scope, "where": filterRows, "search": v.search,
+		"resource": v.a.resource, "field": v.field, "total": func(rows []Row, key string, weights ...string) (float64, error) {
+			if v.field(key).CurrencyField != "" {
+				return 0, fmt.Errorf("use a grouped currency query")
+			}
+			return v.total(rows, key, weights...), nil
+		}, "probability": v.probability,
+		"today": v.a.day, "label": label, "activity": v.activity, "page": func() Row { return ctx },
+		"feedback": func() []Feedback {
+			level := v.args.Get("level")
+			if level == "" {
+				return v.a.state.Feedback
+			}
+			var filtered []Feedback
+			for _, item := range v.a.state.Feedback {
+				if item.Level == level {
+					filtered = append(filtered, item)
+				}
+			}
+			return filtered
+		},
+		"fields": func(q string) []Field { return v.a.fields(true, q) },
+		"same":   func(a, b any) bool { return fmt.Sprint(a) == fmt.Sprint(b) },
+		"first": func(s string) string {
+			for _, r := range s {
+				return strings.ToUpper(string(r))
+			}
+			return ""
+		},
+		"initials": func(s string) string {
+			out := ""
+			for _, part := range strings.Fields(s) {
+				out += string([]rune(part)[0])
+			}
+			return strings.ToUpper(out)
+		},
+		"date": v.a.viewerDate, "choice": func(f Field, value any) int { return slices.Index(f.Enum, fmt.Sprint(value)) },
+		"dict": func(pairs ...any) Row {
+			r := Row{}
+			for i := 0; i+1 < len(pairs); i += 2 {
+				r[fmt.Sprint(pairs[i])] = pairs[i+1]
+			}
+			return r
+		},
+		"record": func(route string, id any) Row {
+			r := v.a.resource(route)
+			if r != nil {
+				for _, x := range v.rows(route) {
+					if fmt.Sprint(x[r.prefix()+"_id"]) == fmt.Sprint(id) {
+						return x
+					}
+				}
+			}
+			return nil
+		},
+		"title":    func(route string) string { return label(route) },
+		"pageName": func() string { return v.path },
+		"version":  func() int { return v.a.state.Revision },
+	}
+}
+func (a *Engine) newView(r *http.Request) *view {
+	return &view{a: a, path: r.URL.Path, args: r.URL.Query(), cache: map[string][]Row{}}
+}
+
+func (v *view) parentRef(route, ref string) Row {
+	r := v.a.resource(route)
+	target := v.a.resource(ref)
+	if r == nil || target == nil {
+		return nil
+	}
+	for _, p := range target.Fields {
+		if parent := v.a.resource(p.Ref); parent != nil {
+			key := r.prefix() + "_" + parent.prefix() + "_fk"
+			if own := r.field(key); own != nil && own.Ref == p.Ref {
+				return Row{"own": key, "ref": p.Name}
+			}
+		}
+	}
+	return nil
+}

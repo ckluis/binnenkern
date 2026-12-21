@@ -1,0 +1,212 @@
+[
+  {
+    "route": "technicians",
+    "table": "technician_tec",
+    "fields": [
+      {
+        "key": "id",
+        "name": "tec_id",
+        "type": "integer",
+        "label": "ID",
+        "description": "Stable identifier."
+      },
+      {
+        "key": "name",
+        "name": "tec_name",
+        "type": "string",
+        "label": "Technician",
+        "description": "Person assigned to the shift.",
+        "limit": 180,
+        "privacy": {
+          "class": "internal",
+          "subject": "employee",
+          "purpose": "service"
+        }
+      },
+      {
+        "key": "trade",
+        "name": "tec_trade",
+        "type": "string",
+        "label": "Trade",
+        "description": "Primary service specialty.",
+        "limit": 180
+      },
+      {
+        "key": "version",
+        "name": "tec_version",
+        "type": "integer",
+        "label": "Version",
+        "description": "Latest revision required for changes."
+      }
+    ]
+  },
+  {
+    "route": "assets",
+    "table": "asset_ast",
+    "fields": [
+      {
+        "key": "id",
+        "name": "ast_id",
+        "type": "integer",
+        "label": "ID",
+        "description": "Stable identifier."
+      },
+      {
+        "key": "name",
+        "name": "ast_name",
+        "type": "string",
+        "label": "Equipment",
+        "description": "Installed equipment name.",
+        "limit": 180
+      },
+      {
+        "key": "site",
+        "name": "ast_site",
+        "type": "string",
+        "label": "Site",
+        "description": "Building and service area.",
+        "limit": 180
+      },
+      {
+        "key": "serial",
+        "name": "ast_serial",
+        "type": "string",
+        "label": "Serial",
+        "description": "Unique equipment serial number.",
+        "limit": 180,
+        "unique": true
+      },
+      {
+        "key": "service",
+        "name": "ast_service",
+        "type": "string",
+        "label": "Service notes",
+        "description": "Access and service instructions.",
+        "limit": 180
+      },
+      {
+        "key": "version",
+        "name": "ast_version",
+        "type": "integer",
+        "label": "Version",
+        "description": "Latest revision required for changes."
+      }
+    ]
+  },
+  {
+    "route": "orders",
+    "table": "workorder_ord",
+    "fields": [
+      {
+        "key": "id",
+        "name": "ord_id",
+        "type": "integer",
+        "label": "ID",
+        "description": "Stable identifier."
+      },
+      {
+        "key": "name",
+        "name": "ord_name",
+        "type": "string",
+        "label": "Work order",
+        "description": "Fault or service request.",
+        "limit": 180
+      },
+      {
+        "key": "asset",
+        "name": "ord_ast_fk",
+        "type": "integer",
+        "label": "Equipment",
+        "description": "Link to the equipment."
+      },
+      {
+        "key": "owner",
+        "name": "ord_tec_owner_fk",
+        "type": "integer",
+        "label": "Technician",
+        "description": "Link to the technician."
+      },
+      {
+        "key": "status",
+        "name": "ord_status",
+        "type": "string",
+        "label": "Status",
+        "description": "Dispatch tracks the handoff until a technician starts work.",
+        "limit": 180,
+        "enum": [
+          "queued",
+          "assigned",
+          "active",
+          "closed"
+        ]
+      },
+      {
+        "key": "priority",
+        "name": "ord_priority",
+        "type": "string",
+        "label": "Priority",
+        "description": "Impact on operations.",
+        "limit": 180,
+        "enum": [
+          "urgent",
+          "normal"
+        ]
+      },
+      {
+        "key": "due",
+        "name": "ord_due",
+        "type": "date",
+        "label": "Due",
+        "description": "Target service date."
+      },
+      {
+        "key": "hours",
+        "name": "ord_hours",
+        "type": "number",
+        "label": "Estimated hours",
+        "description": "Expected on-site effort.",
+        "minimum": 0.25,
+        "multipleOf": 0.25,
+        "unit": "hours"
+      },
+      {
+        "key": "alert",
+        "name": "ord_alert",
+        "type": "boolean",
+        "label": "Escalated",
+        "description": "An unacknowledged assignment requires dispatcher attention."
+      },
+      {
+        "key": "note",
+        "name": "ord_note",
+        "type": "string",
+        "label": "Service log",
+        "description": "Technician completion notes.",
+        "limit": 180,
+        "optional": true,
+        "privacy": {
+          "class": "text",
+          "subject": "customer",
+          "purpose": "service"
+        }
+      },
+      {
+        "key": "finished",
+        "name": "ord_finished",
+        "type": "string",
+        "label": "Finished at",
+        "description": "Completion timestamp in UTC.",
+        "limit": 180,
+        "managed": true,
+        "optional": true
+      },
+      {
+        "key": "version",
+        "name": "ord_version",
+        "type": "integer",
+        "label": "Version",
+        "description": "Latest revision required for changes."
+      }
+    ]
+  }
+]

@@ -1,0 +1,74 @@
+[
+  [
+    100,
+    "Route optimization",
+    "Northwind",
+    "proposal",
+    185000,
+    "Send revised proposal"
+  ],
+  [
+    101,
+    "Cold storage retrofit",
+    "Harbor Foods",
+    "qualification",
+    72500,
+    "Schedule a site visit"
+  ],
+  [
+    102,
+    "Fleet telemetry",
+    "Northwind",
+    "negotiation",
+    94000,
+    "Review contract terms"
+  ],
+  [
+    104,
+    "Studio rollout",
+    "Forma",
+    "proposal",
+    36000,
+    "Confirm seat count"
+  ],
+  [
+    105,
+    "Platform migration",
+    "Orbit Labs",
+    "negotiation",
+    245000,
+    "Get security sign-off"
+  ],
+  [
+    106,
+    "Regional clinics",
+    "Arcwell",
+    "discovery",
+    162000,
+    "Map technical stakeholders"
+  ],
+  [
+    107,
+    "Grid monitoring",
+    "Lumen Power",
+    "qualification",
+    88000,
+    "Share pilot benchmarks"
+  ],
+  [
+    108,
+    "Risk analytics",
+    "Meridian",
+    "proposal",
+    198000,
+    "Reconfirm close date"
+  ],
+  [
+    109,
+    "Design partnership",
+    "Clay Studio",
+    "discovery",
+    24000,
+    "Book discovery call"
+  ]
+]

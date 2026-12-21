@@ -1,0 +1,366 @@
+package binnenkern
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+
+	"fmt"
+	_ "github.com/jackc/pgx/v5/stdlib"
+	"strings"
+	"time"
+)
+
+type database struct {
+	*sql.DB
+	schema string
+}
+
+func q(v string) string { return `"` + strings.ReplaceAll(v, `"`, `""`) + `"` }
+func (a *Engine) connect(s *State) error {
+	db, e := sql.Open("pgx", a.opt.DatabaseURL)
+	if e != nil {
+		return e
+	}
+	a.db = &database{db, q("bk_"+strings.ToLower(strings.ReplaceAll(a.config.Name, " ", "_"))) + "."}
+	db.SetMaxOpenConns(4)
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	tx, e := db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelRepeatableRead})
+	if e != nil {
+		db.Close()
+		return e
+	}
+	defer tx.Rollback()
+	ns := a.db.schema
+	if a.opt.InitDatabase {
+		a.refreshLinks(s, true)
+		if e = a.validate(*s); e != nil {
+			return e
+		}
+		if _, e = tx.ExecContext(ctx, "CREATE SCHEMA "+strings.TrimSuffix(ns, ".")); e != nil {
+			return e
+		}
+		if _, e = tx.ExecContext(ctx, "CREATE TABLE "+ns+"registry (id int primary key, revision bigint not null, meta jsonb not null, definition jsonb not null)"); e != nil {
+			return e
+		}
+		if e = a.preparePrivacy(ctx, tx); e != nil {
+			return e
+		}
+		a.clean(s)
+		for _, r := range a.model {
+			fields := []string{}
+			for _, f := range r.Fields {
+				t := map[string]string{"string": "text", "integer": "bigint", "number": "numeric", "date": "date", "boolean": "boolean"}[f.Type]
+				if f.Limit > 0 && !(f.protected() && len(a.opt.PrivacyKey) > 0) {
+					t = fmt.Sprintf("varchar(%d)", f.Limit)
+				}
+				if !f.Optional {
+					t += " NOT NULL"
+				}
+				if f.Unique {
+					t += " UNIQUE"
+				}
+				if f.Key == "id" {
+					t += " PRIMARY KEY"
+				}
+				fields = append(fields, q(f.Name)+" "+t)
+			}
+			if _, e = tx.ExecContext(ctx, "CREATE TABLE "+ns+q(r.Table)+" ("+strings.Join(fields, ",")+")"); e != nil {
+				return e
+			}
+		}
+		for _, r := range a.model {
+			for _, f := range r.Fields {
+				if f.Ref != "" {
+					t := a.resource(f.Ref)
+					if _, e = tx.ExecContext(ctx, "ALTER TABLE "+ns+q(r.Table)+" ADD FOREIGN KEY ("+q(f.Name)+") REFERENCES "+ns+q(t.Table)+" DEFERRABLE INITIALLY DEFERRED"); e != nil {
+						return e
+					}
+				}
+			}
+		}
+		if e = a.persistSQL(ctx, tx, *s, true); e != nil {
+			return e
+		}
+	} else {
+		var meta, definition []byte
+		if e = tx.QueryRowContext(ctx, "SELECT meta,definition FROM "+ns+"registry WHERE id=1").Scan(&meta, &definition); e != nil {
+			return e
+		}
+		if a.version == 0 {
+			if e = json.Unmarshal(definition, &a.model); e != nil {
+				return e
+			}
+		}
+		if e = a.checkModel(); e != nil {
+			return e
+		}
+		if e = a.preparePrivacy(ctx, tx); e != nil {
+			return e
+		}
+		*s = State{}
+		if e = json.Unmarshal(meta, s); e != nil {
+			return e
+		}
+		s.Rows = map[string][]Row{}
+		// Stream one row per scan. Avoid retaining both a JSON table and a second decoded copy.
+		count := 0
+		for _, r := range a.model {
+			rows, err := tx.QueryContext(ctx, "SELECT row_to_json(t) FROM "+ns+q(r.Table)+" t ORDER BY "+q(r.prefix()+"_id"))
+			if err != nil {
+				return err
+			}
+			for rows.Next() {
+				count++
+				if limit := a.opt.MaxResidentRows; limit != 0 && count > limit {
+					rows.Close()
+					return fmt.Errorf("resident row budget %d exceeded", limit)
+				}
+				x, err := a.scanRecord(rows, r)
+				if err != nil {
+					rows.Close()
+					return err
+				}
+				s.Rows[r.Route] = append(s.Rows[r.Route], x)
+			}
+			rows.Close()
+			if err := rows.Err(); err != nil {
+				return err
+			}
+		}
+	}
+	if e = a.verifyColumns(ctx, tx); e != nil {
+		return e
+	}
+	if a.opt.InitDatabase || a.opt.Adopt && a.version == 0 {
+		if e = a.validate(*s); e != nil {
+			return e
+		}
+		if e = a.installCatalog(ctx, tx, *s); e != nil {
+			return e
+		}
+	}
+	if e = a.guardVersion(ctx, tx); e != nil {
+		return e
+	}
+	if e = a.observeDDL(ctx, tx); e != nil {
+		return e
+	}
+	if e = a.evaluationDDL(ctx, tx); e != nil {
+		return e
+	}
+	if e = a.operatorDDL(ctx, tx); e != nil {
+		return e
+	}
+	if e = a.productDDL(ctx, tx); e != nil {
+		return e
+	}
+	if e = a.migrateRuntime(ctx, tx, *s); e != nil {
+		return e
+	}
+	return tx.Commit()
+}
+func (a *Engine) persistSQL(ctx context.Context, tx *sql.Tx, s State, init bool) error {
+	ns := a.db.schema
+	meta := s
+	meta.Rows = nil
+	b, _ := json.Marshal(meta)
+	if init {
+		cfg, _ := json.Marshal(a.model)
+		if _, e := tx.ExecContext(ctx, "INSERT INTO "+ns+"registry VALUES(1,$1,$2,$3)", s.Revision, b, cfg); e != nil {
+			return e
+		}
+	} else {
+		res, e := tx.ExecContext(ctx, "UPDATE "+ns+"registry SET revision=$1,meta=$2 WHERE id=1 AND revision=$3", s.Revision, b, s.Revision-1)
+		if e != nil {
+			return e
+		}
+		if n, _ := res.RowsAffected(); n != 1 {
+			return conflict
+		}
+		events := s.Events[min(len(a.state.Events), len(s.Events)):]
+		if _, e = tx.ExecContext(ctx, "INSERT INTO "+ns+"commits(revision,model,principal,origin,events) VALUES($1,$2,$3,$4,$5)", s.Revision, a.version, a.principal, a.origin, encode(events)); e != nil {
+			return e
+		}
+		if a.commandKey != "" {
+			if _, err := tx.ExecContext(ctx, "INSERT INTO "+ns+"receipts VALUES($1,$2,$3)", a.commandKey, a.commandHash, s.Revision); err != nil {
+				return conflict
+			}
+		}
+	}
+	if s.delta != nil {
+		return a.persistDelta(ctx, tx, s)
+	}
+	for _, r := range a.model {
+		name := ns + q(r.Table)
+		prior := map[int]Row{}
+		for _, row := range a.state.Rows[r.Route] {
+			prior[num(row["id"])] = row
+		}
+		for _, x := range s.Rows[r.Route] {
+			old := prior[num(x["id"])]
+			if old != nil && old["version"] == x["version"] {
+				continue
+			}
+			data := r.project(x, true)
+			if e := a.protectRow(r, data, true); e != nil {
+				return e
+			}
+			raw := encode(data)
+			if !init {
+				if _, e := tx.ExecContext(ctx, "INSERT INTO "+ns+"record_changes VALUES($1,$2,$3,$4)", s.Revision, r.Route, num(x["id"]), encode(historyRow(r, x))); e != nil {
+					return e
+				}
+			}
+			var update []string
+			for _, f := range r.Fields {
+				if f.Key != "id" {
+					update = append(update, q(f.Name)+"=excluded."+q(f.Name))
+				}
+			}
+			query := "INSERT INTO " + name + " SELECT * FROM jsonb_populate_record(NULL::" + name + ",$1) ON CONFLICT (" + q(r.prefix()+"_id") + ") DO UPDATE SET " + strings.Join(update, ",")
+			if _, e := tx.ExecContext(ctx, query, raw); e != nil {
+				return e
+			}
+		}
+	}
+	return nil
+}
+func (a *Engine) storeSQL(s State) error {
+	if m := a.activeObservation; m != nil {
+		m.mark("rules")
+		defer m.mark("postgres")
+	}
+	a.lastMode = "workspace"
+	if s.delta != nil {
+		a.lastMode = "row"
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	tx, e := a.db.BeginTx(ctx, nil)
+	if e != nil {
+		return e
+	}
+	defer tx.Rollback()
+	if e = a.guardVersion(ctx, tx); e != nil {
+		return e
+	}
+	if e = a.verifyKey(ctx, tx); e != nil {
+		return e
+	}
+	if s.pendingCleanup != nil {
+		if e = a.recordCleanup(ctx, tx, s); e != nil {
+			return e
+		}
+		if s.pendingCleanup.schedule == nil {
+			if e = a.cleanupSQL(ctx, tx, s.pendingCleanup); e != nil {
+				return e
+			}
+		}
+	}
+	if a.machine != nil && s.receipt == nil {
+		return forbidden
+	}
+	if s.receipt != nil {
+		if e = a.recordOutcome(ctx, tx, s); e != nil {
+			return e
+		}
+	}
+	if e = a.productEffects(ctx, tx, s); e != nil {
+		return e
+	}
+	if e = a.persistSQL(ctx, tx, s, false); e != nil {
+		return e
+	}
+	return tx.Commit()
+}
+
+// Verify that the persisted semantic model still covers the physical columns.
+func (a *Engine) verifyColumns(ctx context.Context, tx *sql.Tx) error {
+	schema := "bk_" + strings.ToLower(strings.ReplaceAll(a.config.Name, " ", "_"))
+	refs, err := tx.QueryContext(ctx, `SELECT src.relname, col.attname, tn.nspname, dst.relname, target.attname
+FROM pg_constraint c JOIN pg_class src ON src.oid=c.conrelid
+JOIN pg_namespace sn ON sn.oid=src.relnamespace
+JOIN pg_class dst ON dst.oid=c.confrelid JOIN pg_namespace tn ON tn.oid=dst.relnamespace
+JOIN pg_attribute col ON col.attrelid=src.oid AND col.attnum=c.conkey[1]
+JOIN pg_attribute target ON target.attrelid=dst.oid AND target.attnum=c.confkey[1]
+WHERE sn.nspname=$1 AND c.contype='f' AND cardinality(c.conkey)=1 AND c.convalidated`, schema)
+	if err != nil {
+		return err
+	}
+	type link struct{ table, column, namespace, target, id string }
+	links := map[link]bool{}
+	for refs.Next() {
+		var l link
+		if err = refs.Scan(&l.table, &l.column, &l.namespace, &l.target, &l.id); err != nil {
+			refs.Close()
+			return err
+		}
+		links[l] = true
+	}
+	refs.Close()
+	if err = refs.Err(); err != nil {
+		return err
+	}
+	for _, r := range a.model {
+		for _, f := range r.Fields {
+			if f.Ref != "" {
+				t := a.resource(f.Ref)
+				if !links[link{r.Table, f.Name, schema, t.Table, t.prefix() + "_id"}] {
+					return fmt.Errorf("missing foreign key for %s.%s to %s", r.Table, f.Name, t.Table)
+				}
+			}
+		}
+		rows, e := tx.QueryContext(ctx, `SELECT column_name, data_type, is_nullable, coalesce(character_maximum_length,0)
+ FROM information_schema.columns WHERE table_schema=$1 AND table_name=$2`, schema, r.Table)
+		if e != nil {
+			return e
+		}
+		count := 0
+		for rows.Next() {
+			var name, typ, nullable string
+			var limit int
+			if e = rows.Scan(&name, &typ, &nullable, &limit); e != nil {
+				rows.Close()
+				return e
+			}
+			f := r.field(name)
+			actual := map[string]string{"bigint": "integer", "date": "date", "numeric": "number", "text": "string", "character varying": "string", "boolean": "boolean"}[typ]
+			if f == nil || f.Type != actual || f.Limit != limit && !(f.protected() && len(a.opt.PrivacyKey) > 0 && typ == "text") || f.Optional != (nullable == "YES") {
+				rows.Close()
+				return fmt.Errorf("registry mismatch for %s.%s", r.Table, name)
+			}
+			count++
+		}
+		rows.Close()
+		if e = rows.Err(); e != nil {
+			return e
+		}
+		if count != len(r.Fields) {
+			return fmt.Errorf("registry coverage mismatch for %s: %d physical and %d declared", r.Table, count, len(r.Fields))
+		}
+	}
+	return nil
+}
+
+func (a *Engine) scanRecord(rows *sql.Rows, r Resource) (Row, error) {
+	var raw []byte
+	var values Row
+	if err := rows.Scan(&raw); err != nil {
+		return nil, err
+	}
+	if err := json.Unmarshal(raw, &values); err != nil {
+		return nil, err
+	}
+	if err := a.protectRow(r, values, false); err != nil {
+		return nil, err
+	}
+	x := make(Row, len(r.Fields))
+	for _, f := range r.Fields {
+		if v := values[f.Name]; v != nil {
+			x[f.Key] = v
+		}
+	}
+	return x, nil
+}

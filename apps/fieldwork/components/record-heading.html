@@ -1,0 +1,18 @@
+<a class="full-page" href="/{{.route}}">← {{title .route}}</a>
+<div class="identity">
+  <h2>{{index . (fieldname .route "name")}}</h2>
+  <div class="spacer"></div>
+  <feedback-box></feedback-box>
+  <button data-bookmark="pins" aria-label="Favorite">{{template "icon-star"}}</button>
+</div>
+<div class="actions">
+  <a class="outline" data-open href="/{{.route}}/{{.id}}?tab=edit">{{template "icon-edit"}}Edit</a>
+  <a class="outline" data-open href="/{{.route}}/{{.id}}?tab=activity">{{template "icon-note"}}Log activity</a>
+  {{if eq .route "opportunities"}}<a class="outline" data-open href="/create?resource=tasks&amp;tsk_opp_fk={{opp_id}}">{{template "icon-add"}}Task</a>{{end}}
+</div>
+<div class="tabs">
+  {{if .database}}<a href="/history?resource={{.route}}&amp;id={{.id}}">Changes</a>{{end}}
+  <a data-open href="/{{.route}}/{{.id}}" data-active="{{eq (query "tab") ""}}">Overview</a>
+  <a data-open href="/{{.route}}/{{.id}}?tab=activity" data-active="{{eq (query "tab") "activity"}}">Activity</a>
+  <a data-open href="/{{.route}}/{{.id}}?tab=related" data-active="{{eq (query "tab") "related"}}">Related</a>
+</div>

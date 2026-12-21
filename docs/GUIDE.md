@@ -1,0 +1,917 @@
+# Binnenkern
+
+Consistency is a form of automation.
+
+One Go server runs applications from a versioned PostgreSQL catalog or local preview files. See [the catalog guide](#database-catalog-and-derived-ontology). The engine in `framework/` knows about resources, foreign keys, schemas, rules and projections. The sales pipeline is one app in `apps/fieldwork/`. Relay in `apps/dispatch/` uses that engine for equipment maintenance. The small reading app remains a minimal example.
+
+## Discover a running application
+
+Start with Help in the sidebar, or use the CLI against a running demo. Set BINNENKERN_TOKEN in your environment for a named identity. The client sends the same MCP requests locally and remotely. Only use a trusted server. An unauthenticated local demo has editor privileges.
+
+~~~sh
+export BINNENKERN_URL=http://127.0.0.1:8182
+go run ./cmd/binnenkern guide
+go run ./cmd/binnenkern ask "How do I close a deal?"
+go run ./cmd/binnenkern ask won -previous "How do I close a deal?"
+go run ./cmd/binnenkern explore opportunities
+go run ./cmd/binnenkern explain opp_amount
+go run ./cmd/binnenkern inspect opportunities 100
+go run ./cmd/binnenkern preview win_deal 100 -json
+go run ./cmd/binnenkern why "Why can't I complete task 301?"
+go run ./cmd/binnenkern ask "How do I merge duplicate accounts?"
+~~~
+
+Use feedback with a reviewed question to submit it to the running server. Run inbox to see replies. Editors can run improvements, open /app/feedback to review a proposed test and use check to replay it. A missing workflow requires a passing check before resolution. A role-level check uses the configured default user. Use a multi-actor example to verify ownership and handoffs. Free text is untrusted. Keep personal data out of questions and shell history.
+
+Without BINNENKERN_URL or -server, reads use the local application selected with -app. The test command always runs the local examples and checks. Bare inspect still checks deployment readiness. The plan command remains reserved for catalog changes. Action preview validates declared inputs and eligibility and displays visible before and after values for declared assignments and built-in calculations. Custom handlers and workflow conditions run at execution. Execution can still fail.
+
+### HTTP and MCP discovery
+
+Use /help for HTML. With Accept application/json, /help returns the guide and /help?q=... answers a question. Request /help?mode=fields or /api/fields for the field array. Use mode=goal with previous and q for a clarification. Record guidance accepts resource and id. Editors can ask about the framework or open /help?mode=framework.
+
+Use /mcp?focus=guide for compact discovery. The focus setting only changes tools/list. Every call checks the caller's authority. The full generated tools remain on /mcp. The help resource now returns guidance for named actors and editors. The original dictionary is available at binnenkern://fields.
+
+| Tool | Use |
+| --- | --- |
+| guide | Start with tasks and counts. Use section feedback for visible reports, quality for assigned checks or targets for permitted subjects. Pass retry alone with a feedback ID to revisit its Help question. |
+| ask | Send query and optionally previous. Review a suggestion before forwarding it to feedback. |
+| explore | Omit resource for node names or supply a route to see fields, relationships and up to five visible record IDs. |
+| explain | Pass a field or qualified node as query. Follow dependency and impact links. |
+| inspect | Supply resource and id for blockers, access and effects. |
+| plan | Supply action, id and optional inputs. A ready plan returns a receipt. |
+| execute | After explicit approval repeat those arguments with receipt and confirm set to true. Replan after a conflict. A receipt detects changed intent. It does not authenticate a user or enforce human approval on direct action endpoints. |
+| feedback | Submit a reviewed level, target, message and optional page. Use /help as the page for missing guidance. |
+
+## Try it
+
+From the project root, using Go 1.25 or later, run
+
+    go run ./cmd/binnenkern -app apps/fieldwork -port 8182
+
+Open [Fieldwork](http://127.0.0.1:8182/). The first build may download Go modules. HTML changes take effect on refresh. No npm install or frontend build is required.
+
+In a second terminal, from the same project directory, run
+
+    go run ./cmd/binnenkern -app apps/reading -port 8183
+
+Open [Reading room](http://127.0.0.1:8183/app/books). Edit `apps/reading/components/book-author.html`, then refresh. The book form, generated API, field guide and MCP tools all operate on the same records.
+
+### Public sites and workspaces
+
+Publish the repository's standalone `index.html` on GitHub Pages to explain the framework. Each Go project owns a separate public site. Try Fieldwork or Relay (`apps/dispatch`).
+
+| Project file | Browser URL | Access |
+| --- | --- | --- |
+| `marketing/index.html` | `/` | Public if present |
+| `marketing/pricing.html` | `/pricing` | Example public page you can add |
+| `marketing/site.css` | `/site.css` | Public |
+| `marketing/login.html` | `/app/login` | Public entry page |
+| `pages/opportunities/index.html` | `/app/opportunities` | Workspace policy |
+| `public/workspace.css` | `/static/workspace.css` | Workspace policy |
+
+Public HTML is read on request. Use `<a href="{{app}}/login">{{enter}}</a>` to link to the entry page and `{{access}}` for the access explanation. No application template functions, records or scripts are available there. Treat everything placed in marketing files as public. Without a marketing homepage, the root keeps the existing authenticated home redirect.
+
+The entry page links to `/app/`. A password deployment prompts for browser credentials there. Federated bearer access requires your authenticated gateway. With no identities or password, the local demo opens with editor privileges. Keep it on loopback with fictional data.
+
+Choose a lowercase segment with `BINNENKERN_APP_PREFIX`, the server flag below, a fleet host's `AppPrefix` or Go's `Options.AppPrefix`. Reserved services and page collisions fail startup.
+
+```sh
+go run ./cmd/binnenkern -app apps/fieldwork -app-prefix desk -port 8182
+```
+
+Now use `/desk/login` and `/desk/opportunities`. Write logical links such as `href="/accounts"` in app templates. The server mounts page links and redirects. Keep service paths like `/api`, `/actions`, `/help`, `/feedback` and `/mcp` stable for integrations. Old business-page bookmarks redirect on browser navigation. Direct clients using legacy routes still pass through the same authorization.
+
+### Follow one sale
+
+1. In the [workspace](http://127.0.0.1:8182/app/), switch to Kanban. Move Route optimization to Closed won.
+2. Open [the API record](http://127.0.0.1:8182/api/opportunities/100) and [its HTML page](http://127.0.0.1:8182/app/opportunities/100). Check the stage and revision.
+3. Check Tasks for the onboarding action. The rule in `apps/fieldwork/app.json` creates that task once within the same commit.
+4. Open the [field dictionary](http://127.0.0.1:8182/app/guide), search for “follow-up”, and suggest a synonym. Accept it in Review feedback. Accepted terms become searchable in help and appear in API and MCP descriptions.
+5. Edit `apps/fieldwork/components/company-name.html`, add “Customer” before the name and refresh. The list, board, account list and deal page all use that file. No Go rebuild is required.
+
+## One CRM
+
+Fieldwork is a directory of templates, styles and registration files. The main index lives at `apps/fieldwork/pages/opportunities/index.html`. The workspace at `/app/` opens `/app/opportunities`. The ?mode=board parameter selects the Kanban component. The same filtered collection drives both views. There is no second CRM, client-side seed store, application rendering script or build step.
+
+The sidebar, toolbar, table, board and drawer are separate components. The table and board select a record through a real link. The framework opens its HTML in a native dialog. Without JavaScript the link opens the same record as a full page. Try [a deal](http://127.0.0.1:8182/opportunities/100) directly. Both the native stage form and a Kanban drop post a revision-checked change through the same Go write path used by the API and MCP.
+
+`framework/live.js` enhances links, forms, drag-and-drop and server-rendered region refreshes. It polls the revision every three seconds and defers background refresh while the drawer is open or inputs are active. `apps/fieldwork/public/controls.js` manages workspace shortcuts, sidebar collapse and locally saved links. Command/Ctrl K opens search. J and K navigate the drawer. Escape or an outside click dismisses it. The server owns record data. Favorites and saved views use browser storage.
+
+## Template data
+
+The framework loads URL parameters into each view and resolves schema links before rendering. Request helpers include `rows`, `where`, `scope`, `field`, `activity`, `query`, `total` and `probability`. Fieldwork defines its filters in app.json. The generic record-form component derives its inputs from the registry. Collection routes may use either pages/books.html or pages/books/index.html. A detail page uses pages/books/[id].html. Set data-region on a container to make it a refresh boundary. Unknown writes, invalid relationships and stale revisions fail on the server.
+
+## What drives what
+
+| Input | Derived behavior |
+| --- | --- |
+| Table names such as `book_bok` | Field namespace, ID, version and default route |
+| `bok_aut_fk` | Link to the unique `aut` resource, foreign key validation, SQL reference and component context |
+| Label, description, type, limits, unit, aliases and enum | Write validation, help, OpenAPI, typed clients, MCP schema and money/date HTML |
+| Privacy settings and identity | Reader projection of rows, fields, contracts, help and tools |
+| `pages/<route>.html` and `pages/<route>/[id].html` | Collection and record routes |
+| `components/<tag>.html` | Server-side component expansion on request |
+| Version and app workflow | Conflict rejection, activity entries and atomic related writes |
+
+Generate a starter with the new command and replace the registry, seed, pages and components as needed. There is no app switch statement. Supply a resource route override for irregular plurals. Otherwise the default is the table stem plus “s”. Each resource needs its three-letter table suffix, matching field prefixes and integer id/version columns. Descriptions are mandatory. A field's optional `key` names its short property in the seed and workspace snapshot. Public JSON APIs always use full field names.
+
+Templates are trusted files built on Go html/template. Bind text as `{{bok_title}}`. Use `via="bok_aut_fk"` to pass a linked row to a child. Use explicit paths when two references point to the same table. A collection repeats an element marked `each="row" key="bok_id"`. The prototype supports these exact conventions, simple row blocks and component tags with a single via, select or record attribute. It is not a general HTML parser. The app manifest and registry load on startup.
+
+## Clients
+
+| Route | Behavior |
+| --- | --- |
+| GET /api/contract | Resolved resource definitions with relationships |
+| GET /api/fields?q=phase | Search the field registry |
+| GET /help | Human guide or JSON with Accept application/json |
+| GET /openapi.json | Generated OpenAPI 3.1 contract |
+| GET /client.ts | TypeScript record interfaces and list functions |
+| GET or POST /api/{resource} | List or create |
+| GET or PATCH /api/{resource}/{id} | Read or update with the latest prefixed version field |
+| GET /api/snapshot and POST /api/batch | Optional editor API for external clients and all-or-nothing mutations |
+| GET /api/revision | Current commit number |
+| GET or POST /feedback | Role-filtered inbox, submission and editor decisions |
+| POST /mcp | Stateless Streamable HTTP JSON-RPC, protocol 2025-06-18 |
+
+A mobile client can use the same public contract. After checking the current revision, an example update for a fresh seed is
+
+    curl -X PATCH http://127.0.0.1:8182/api/opportunities/100 \
+      -H 'Content-Type: application/json' \
+      -d '{"opp_version":1,"opp_nextStep":"Confirm terms"}'
+
+### MCP
+
+Connect an HTTP MCP client to `http://127.0.0.1:8182/mcp`. The endpoint supports initialize, notifications, ping, tools/list, tools/call, resources/list and resources/read. It responds with single JSON objects. There is no long-lived SSE channel. Run the read-only shell demonstration against an unauthenticated local demo using
+
+    sh tests/mcp.sh http://127.0.0.1:8182
+
+Tools include help and list/get per resource. Named users and editors can submit feedback. Generic create and update require editor access. Tools require the full canonical ID and version to update. The field guide and API contract are exposed as MCP resources. A model client is optional. The CRM speaks HTTP to Go and does not send records to an LLM.
+
+### Access and storage
+
+The default server binds to loopback and gives local callers editor privileges. Use fictional data. For an editor password, set `BINNENKERN_PASSWORD` and use HTTP Basic with the username demo. Set a distinct `BINNENKERN_READER_TOKEN` together with the password for read-only HTTP Bearer access. Optionally set `BINNENKERN_READER_OWNER=1` to restrict owned resources to owner 1. Resources without an owner are shared. Readers cannot access editor pages, snapshots, feedback, private fields or write tools. This is a local access model without OAuth, tenants or production identity management.
+
+The first write persists application state under `apps/<app>/.data/state.json` via atomic replacement. Run one process per app store. The seed uses illustrative dates. The new apps do not import older browser-only records. Export those from the previous workspace separately.
+
+### Optional PostgreSQL
+
+Use an empty development database. Set `BINNENKERN_DATABASE_URL` to its connection URL. Run once to create a fresh schema and seed it
+
+    go run ./cmd/binnenkern -app apps/fieldwork -init-db
+
+Then run the normal command with that environment variable still set. The initializer creates a dedicated bk_fieldwork schema with typed tables, primary keys, foreign keys, registry and revision metadata. It refuses to replace an existing schema. On subsequent starts the stored definition is read and physical column coverage checked. Schema evolution requires an explicit database migration. There is no automatic migration of the old crm schema.
+
+The engine loads the working set into memory, validates a candidate state, and stores changed records and shared metadata in one transaction. PostgreSQL servers coordinate mutations through an application lock, then verify both catalog version and record revision. File mode assumes a single writer. External SQL updates are not streamed. Reports use SQL aggregates, ownership filters, foreign-key joins and a repeatable-read transaction checked against the loaded revision. General record editing still uses the in-memory working set.
+
+## Catalog-driven workspaces
+
+Presentation maps a resource to Title, State, Value, Due and an ordered list of existing Views. State must be an enum. Value must be numeric. Due must be a date. The server validates references, projects records for the acting identity and builds filters, sorting, list summaries and board lanes from those same definitions. An application can add contextual HTML in `workspace/record.html`. Masked titles use a stable record number. The board groups the current page of up to 40 records. The heading totals all filtered records.
+
+Quality assigns an existing view to an Owner role and supplies Label, Severity and Remedy. For example, Fieldwork’s pastClose references opportunities.risk. Its count and destination are shared across the sidebar, /api/quality, Help, the quality command and the guide tool’s quality section. A rule runs on the owner's visible records. Administrators can review all rules. Change the view once to change its meaning everywhere.
+
+TimeZone accepts an IANA zone and defaults to UTC. FiscalStart is a month number and defaults to January. Fiscal years use the starting year. In New York with an April start, 2026-04-01T01:00:00Z is still 2025-Q4. Date-only fields retain their literal day. Report collections include grain and unit. For USD, read exactTotal and exactWeighted with a decimal-aware JSON decoder to preserve cents and hundredths of cents. Inputs still use the framework's numeric type.
+
+## Verify
+
+```sh
+go run ./cmd/binnenkern verify -app apps/fieldwork
+go run ./cmd/binnenkern verify -app apps/dispatch
+go run ./cmd/binnenkern verify -app apps/reading
+```
+
+Verification runs reviewed checks and fixture examples, looks for missing operation topics and explicit tool tests, and tries every advertised term under each role with the default fixture identity ID. Role checks run against the selected catalog. Fixture examples read project files. A check can name one expected topic, a required tool and a forbidden alternative. Editors can exercise just the vocabulary with /api/checks?topics=1 or the run_checks MCP tool with topics set to true.
+
+For a configured tenant, use the same resident row budget for verification and service startup. The following limit is illustrative.
+
+```sh
+go run ./cmd/binnenkern verify -app apps/fieldwork -ready -max-resident-rows 50000
+```
+
+Readiness checks the database, explicit tenant, authentication, row budget and delivery state at the time of inspection. Use the platform endpoint on the running instance for worker health. Independent PostgreSQL edits and eligible actions use a row transaction with version checks and journal persistence. Relationship changes and workflows that create rows retain full workspace validation. Capacity planning must include the resident model, projected records, history, workflow metadata and serialized writes.
+
+    go test -race -count=1 -v ./...
+    go vet ./...
+
+The tests exercise the real Go handlers and HTML files without opening a listening port. See tests/VERIFICATION.md for boundaries.
+
+## Feedback from the workspace
+
+A resolved item has a review number. The original named reporter can confirm or reopen it from My feedback. The feedback tool and POST /feedback accept exactly three fields for this operation, for example `{"retest":7,"review":2,"outcome":"still_blocked"}`. A reopened item returns to accepted with its regression check intact. Each new resolution increments the review number, making previous replies stale. Use the returned ID and review in place of these examples.
+
+```sh
+go run ./cmd/binnenkern inbox -server "$BINNENKERN_URL"
+go run ./cmd/binnenkern retry 7 -server "$BINNENKERN_URL"
+go run ./cmd/binnenkern retest 7 2 fixed -server "$BINNENKERN_URL"
+```
+
+Open Feedback from a page or record panel. Choose a level and subject, then describe the problem and expected outcome. The app includes a page pattern such as `/opportunities/:id`. It excludes record IDs, query strings and record contents from automatic context. Text you enter is stored in the editor queue.
+
+| Level | Source | Example target |
+|---|---|---|
+| Field | Registry | opp_amount |
+| Component | HTML component files with optional ComponentLabels in app.json | activity-timeline |
+| Page | File routes | /today |
+| Workflow | FeedbackWorkflows in app.json | pipeline-review |
+| Report | Visible reports | pipeline |
+| Action | Visible actions | win_deal |
+
+Named users and editors can discover permitted targets through GET /feedback/targets or the feedback_targets MCP tool. Submit through POST /feedback or the feedback MCP tool.
+
+```json
+{"level":"component","target":"opportunity-board","page":"/opportunities","message":"Filtering should bring the matching lane into view."}
+```
+
+The original field and message format still works. Field, action and report suggestions can publish a synonym on acceptance. Review feedback in the Field guide, GET /feedback or list_feedback. Decisions remain human actions. Reviewers can reclassify reports, preserve their original field and record a resolution. To resolve a report through POST /feedback, supply its ID and a description of the fix.
+
+```json
+{"id":12,"level":"component","target":"opportunity-board","status":"resolved","resolution":"Selecting a stage now shows only that lane."}
+```
+
+Fieldwork keeps unsaved activity drafts in memory for the lifetime of the current workspace document. Switching panel tabs or records preserves them. Saving or discarding clears the draft. Reloading or leaving the workspace clears in-memory drafts. Standalone record pages warn on navigation with an unsaved note.
+
+Run `go test ./...` for the server and render checks. The optional `node --test tests/drafts.test.mjs` exercises the browser adapter using simulated form controls.
+
+## Role workflows
+
+Fieldwork adds customer success, forecasting and coaching to the file-based workspace. Existing workspaces keep their sales data. New optional attributes are unknown until entered. The file adapter derives task references on load and persists them on the next write.
+
+- **Sales and coaching.** The first open task by due date and ID on a deal supplies the linked action. Existing independent manual instructions are preserved when they differ from the task. Clear them in Edit to adopt the earliest open task. Updating a linked next step also updates the task. Completing it advances the action or clears it. The table counts overdue tasks and treats logged calls as customer touches.
+- **Customer success.** Edit the account to enter the success owner, ARR, next renewal, health assessment, reason and review date. The 90-day view includes today and day 90. Risk counts require an explicit at-risk assessment. Missing health, dates and ARR remain visible. The owner filter follows the account owner for customer success. Handoff acceptance is recorded for a named team member, separate from the sales owner. Historical wins can reuse an existing task. New wins generate a pending kickoff once.
+- **Forecast.** Calendar-quarter tabs use remaining target dates for open deals and actual UTC timestamps for wins. Past-close exposure is listed separately. The all-date view includes overdue open deals. Commit and upside are rep-entered categories independent of stage weighting. Quarter targets are entered from Forecast. Undated wins stay out of prior-quarter comparisons. Reopening clears the current win timestamp. Winning again records the new time. The view compares the current records, not immutable finance snapshots. Cash collection has no source.
+- **Help and assistants.** The guide matches configured workflow terms and field aliases. The MCP tools `help_goal` and editor-only `get_activity` also work over GET /help?mode=goal&q=... and GET /activity?resource=opportunities&id=100. The churn topic uses the same account scope as the portfolio. Unknown objectives offer an editable workflow request that requires submission. Use the standard feedback tool with workflow target unlisted. Activity contains free text and is editor-only. Named identities are configured separately below.
+
+### PostgreSQL upgrades
+
+File-backed workspaces need no SQL. For an existing PostgreSQL installation of the previous Fieldwork registry, stop the server, take a database backup and run the following from the project root. The transaction rejects a different registry definition. A fresh database can use the normal initialization command.
+
+```bash
+psql "$BINNENKERN_DATABASE_URL" -X -f apps/fieldwork/migrations/001-roles.sql
+```
+
+## Shared reports and actions
+
+In each app, registry.json defines typed fields, references, validation and probabilities. In app.json, Views supplies reusable conditions. Reports composes those conditions into named collections with totals, counts, weights and groups. Metrics can compare two totals by difference or percentage. A percentage with no denominator returns null. Actions declares allowed inputs, preconditions, effects and optional follow-up work. Restart after editing file-mode definitions. With a PostgreSQL catalog, these files only seed the initial definitions. Publish subsequent edits through Studio or the catalog CLI. HTML components and CSS are read from disk without a build step.
+
+| Intent | HTTP | MCP |
+|---|---|---|
+| Inspect available definitions and schemas | GET /api/operations | describe_operations |
+| Sales forecast | GET /api/reports/forecast?period=2026-Q4 | report_forecast |
+| Owned open deals | GET /api/reports/pipeline | report_pipeline |
+| Upcoming renewals | GET /api/reports/renewals | report_renewals |
+| Accept a kickoff | POST /api/actions/accept_handoff | act_accept_handoff |
+| Complete a task | POST /api/actions/complete_task | act_complete_task |
+| Mark a deal won | POST /api/actions/win_deal | act_win_deal |
+| Dispatch workload | GET /api/reports/shift | report_shift |
+
+The Forecast page binds `{{with report "forecast"}}` once and passes its result to three components. The same named report accepts all, current or a calendar quarter. See /help in a browser, /help?mode=goal&q=win_deal as an editor, and /openapi.json for the permitted operations. JSON writes use the current record id and version, plus exactly the declared inputs. For example, dispatch takes `{"id":401,"version":1,"ord_tec_owner_fk":2}`. A stale version or ineligible record returns 409. Refresh before resubmitting.
+
+### Named access
+
+Set BINNENKERN_IDENTITIES to the absolute path of an app-specific JSON file outside the project. Keep it readable only by the server account. Replace each placeholder with a unique random secret. Each user number must exist in the app's identity resource.
+
+```json
+[
+  {"login":"owner","user":1,"role":"admin","secret":"REPLACE_ADMIN"},
+  {"login":"sales","user":2,"role":"rep","secret":"REPLACE_REP"},
+  {"login":"lead","user":1,"team":[2],"role":"manager","secret":"REPLACE_MANAGER"},
+  {"login":"agent","user":2,"role":"assistant","secret":"REPLACE_AGENT"}
+]
+```
+
+Use Basic with login and secret or Bearer with the secret. Leave the demo password and legacy reader token unset for named-only access. Without credentials the loopback demo grants full access. Secrets are stored in plaintext in the local configuration. This setup is for local development.
+
+### Project decisions and their examples
+
+Relay's registry gives ord_hours a minimum and multipleOf of 0.25. Its lifecycle maps assigned to dispatch, active to start and closed to finish with Via. Use those actions so the reminder, escalation and service record follow the decision. Fieldwork uses task phases to pause sales follow-ups after a win and onboarding after reopening. Accepting a handoff transfers task ownership. The historical task stays available.
+
+Use examples.json to verify expected record IDs for a question, Count and Total for a report collection, or fields and queued jobs after an action. Reject also checks that state stayed unchanged. Each case runs on a fresh fictional seed. Give it an explicit Role and User when scope matters. A reviewer can pair a named example with a guidance check in Feedback. Both the answer and the example need to pass. Test and doctor also render home pages for the project's roles. Existing PostgreSQL projects require a reviewed catalog publication to change definitions.
+
+Admin opens the full app. Other roles open their policy Home or the scoped workspace. /work lists permitted records. The optional workspace/record.html component renders projected values and links, with action eligibility, permitted reference choices and report links supplied by the framework. Policies grant whole shared resources or rows owned by the identity and configured team. Managers need explicit team IDs. Fieldwork also defines success and executive roles. Relay uses dispatcher and technician roles with technician IDs. Scoped identities cannot edit arbitrary fields or access the full editor pages. The assistant role can inspect its pipeline and has no write actions.
+
+### Relay
+
+From the project root in a separate terminal, using file storage and demo access
+
+```bash
+go run ./cmd/binnenkern -app apps/dispatch -port 8191
+```
+
+Open http://127.0.0.1:8191/board and choose WO-401. Dispatch to a technician, start work and finish with a service log. The board reports hours per technician. Equipment pages link to service history and new requests.
+
+Dispatch commits a delayed action alongside the assignment. After 900 seconds the local worker rechecks the status. It flags an assigned order, skips work already started and retries failed internal changes up to four attempts. Pending jobs survive restart in either store. Editors can inspect /api/jobs. The worker commits internal state and job status together. Multiple PostgreSQL servers may run the worker. They serialize decisions per application. External delivery and pg_durable are outside this worker.
+
+## Shared Help and feedback
+
+Ask a question in /help. JSON clients use GET /help?mode=goal&q=... or MCP help_goal for workflow search. Plain JSON /help?q=... retains field lookup. Topic terms match normalized words and phrases. A configured Tool binds a topic to its permitted action or report. Scope and ResultFields return visible records, including zero results. Collection and optional Group return totals and breakdowns from the report engine. FieldTerms adds app-specific vocabulary without changing the database. Multiple unrelated matches require clarification.
+
+Open /feedback in a browser for the inbox. Named users can submit feedback against visible fields, actions, reports, workspace pages and missing workflows. They can read their own messages and reviewer replies. Keep login names unique and stable across deployments because they identify feedback history. The legacy reader has no feedback access. Admins see all entries and make decisions through the browser or HTTP. Alias acceptance affects searches immediately. It never grants permission or triggers an action. Visible replies must omit private information. Exact retries of outstanding reports from the same login return the existing item.
+
+See tests/HELP-CYCLE.md for the two-app exercise. The synthetic queues are separate from the app distribution.
+
+## Workflows, business events and regression checks
+
+Open /review as an administrator to see definitions, execution history, jobs and live checks. The read-only HTTP routes are /api/workflows and /api/checks. Their editor-only MCP equivalents are list_workflows and run_checks.
+
+### Workflows
+
+Each entry in Workflows in app.json has a Resource and either an On signal or a Field and Equals transition. Field transitions run on create and change across forms, actions, batches and API writes. On listens for a named action or a business event. A flow run belongs to one source record. Steps run in declaration order.
+
+```json
+{
+  "service": {
+    "Resource": "orders",
+    "On": "start",
+    "Steps": [
+      {"WaitFor": "finish"},
+      {"Emit": "Service log received and work order closed"}
+    ]
+  }
+}
+```
+
+- Create writes a related record with validated constants, source fields such as $opp_id or $tomorrow. Once limits a named flow to one run per record. Preserve its name across releases. Existing onboarding markers and legacy fired keys still prevent duplicate kickoffs.
+- Emit appends a timeline entry. When applies a named view as a step condition.
+- WaitFor suspends until the same source record receives that signal. In Relay use Start work and Finish work. A raw status edit does not emit a named action signal.
+- After schedules an input-free Action in seconds. Relay dispatch schedules escalation after 900 seconds. The worker rechecks eligibility and skips a repair already started. Changed definitions fail closed on resume. Review a failed run before manually correcting the underlying record.
+
+Synchronous writes and workflow progress commit together. A timer commits its effects and continuation together. Internal effects cannot recursively trigger new flows. Runs, pending steps, checks and jobs use the existing state metadata in both stores. File mode requires one writer. PostgreSQL workers synchronize through the application lock and journal. The worker does not send external messages or migrate in-flight workflows.
+
+The event action log_call is available to reps and managers on visible opportunities through /work, POST /api/actions/log_call and act_log_call. Send the current id, version and a message of 1–4000 characters. An append advances the version. Replaying an old version fails. The editor Activity form and batch Call entries feed the same Call trigger. Activity text stays editor-only.
+
+### Capabilities and measures
+
+GET /api/capabilities?resource=orders&id=406 or MCP capabilities returns only authorized actions with their current status, input schema, record version and prerequisites. A visible action may be blocked by the record state. The write path rechecks authorization, eligibility and version.
+
+Goal-based Help distinguishes available, ambiguous, unknown, unsupported, restricted and temporarily unavailable replies. Notices explicitly authorizes safe public explanations. Without one, a hidden operation cannot be discovered by asking about it.
+
+Metric definitions accept count, known, total or weighted measures and percent, ratio or difference operations. Each report includes metricDetails with operands, definitions, links and a reason for a null rate. Fieldwork win rate uses current wins divided by all current wins and losses by target close quarter. Reopened deals leave the calculation. This differs from booked revenue by actual win timestamp. Relay late rate uses overdue open orders divided by all open orders. A due date of today is still on time.
+
+### Replay feedback
+
+In /feedback open a report and attach a redacted question, role, outcome, expected tool and optional shape. Accepting can save a failing check. Resolution of an unlisted workflow or a request with an attached check requires a passing replay. Read-only replays use the role with the app default user and no additional team members. They test discovery and result structure. Test numerical correctness and side effects separately using Go integration tests.
+
+Checks in app.json travel with the application. Reviewer checks travel with the store. Run these from the project root to evaluate both without starting the HTTP listener or worker. Select the matching identity file and database for each app if configured.
+
+```bash
+go run ./cmd/binnenkern -app apps/fieldwork -check
+go run ./cmd/binnenkern -app apps/dispatch -check
+```
+
+The command exits nonzero on a failed check. Use the same commands for continuous integration. 
+
+## Database catalog and derived ontology
+
+Open [Studio](http://127.0.0.1:8182/studio?node=field:opp_amount) as a trusted editor or local administrator. Follow deal value into the forecast collections and then attainment. Explore the reverse direction from the metric to its sources. The same engine follows work order status in Relay. Each application has an independent catalog and history.
+
+### Where meaning comes from
+
+The framework resolves conventional foreign key names against registered entities and checks the declared links against PostgreSQL. It derives relationship roles, inverse names and dependencies from the model, named conditions, report sources, actions, workflows, policies, help, checks and static template references. A concept with additional matching conditions can specialize another concept. The graph records possible dependencies. A template mentioning a field can appear even when a branch never runs. Dynamically constructed references can be missed.
+
+Business meaning still comes from the application. For example, Fieldwork defines which stages count as open. The framework can reuse that rule across consumers and trace its impact. It cannot deduce the correct sales policy from a stage name or match customer identities across unrelated applications.
+
+| Source | Role |
+| --- | --- |
+| PostgreSQL application schema | Typed records, constraints and revision metadata |
+| Shared kern schema | Versioned entities, fields, relationships, named definitions and dependency edges |
+| JSONB values | Nested expressions, lists and per-definition settings |
+| HTML and CSS files | Rendering on refresh without a build |
+| JSON snapshot | Portable definition for review and source control, excluding records and credentials |
+
+With PostgreSQL active, catalog.key selects the application. Fieldwork uses fieldwork and Relay uses relay. After initialization the server can start without app.json, registry.json or seed.json. File mode remains available for previews with read-only Studio. Template changes render on refresh. The administrator graph captures static component references at startup or publication. Publish a version to update stored SQL dependency edges after template changes.
+
+### Install or adopt
+
+A local installation can store its database name in .data/postgres.local. BINNENKERN_DATABASE_URL takes precedence over the local marker. Back up the database as well as the project files after migration.
+
+For a manual installation set BINNENKERN_DATABASE_URL and choose one initialization path. For an empty development database with sample data run
+
+```bash
+go run ./cmd/binnenkern -app apps/fieldwork -init-db
+```
+
+For a fresh schema populated from existing .data/state.json run
+
+```bash
+go run ./cmd/binnenkern -app apps/fieldwork -init-db -import-state
+```
+
+For an existing compatible PostgreSQL schema without a catalog, apply outstanding application migrations first, then run
+
+```bash
+go run ./cmd/binnenkern -app apps/fieldwork -adopt-db
+```
+
+### Inspect and query
+
+The ontology and semantic_query MCP tools expose the same operations as the HTTP examples below. These examples assume a loopback development server. Named users see scoped projections. Studio can change application behavior, so restrict editor access to trusted administrators.
+
+```bash
+curl -fsS 'http://127.0.0.1:8182/ontology?node=field:opp_amount'
+curl -fsS 'http://127.0.0.1:8182/query' \
+  -H 'Content-Type: application/json' \
+  -d '{"from":"opportunities","concept":"open","group":"opp_acc_fk.acc_name","sum":"opp_amount"}'
+```
+
+Each opportunity contributes once. The query accepts equality filters in where and follows up to three forward references for grouping or filtering. It applies visibility at each hop. Reverse collections could multiply the total and are excluded. PostgreSQL executes parameterized queries. File mode evaluates the same request against local records.
+
+For trusted database maintainers the following SQL traces downstream use across the published definitions. Database access bypasses HTTP role projections.
+
+```sql
+SELECT * FROM kern.impact('fieldwork', 'field:opp_amount');
+SELECT * FROM kern.active_relationships;
+SELECT * FROM kern.metric_met;
+```
+
+### Review, publish and restore
+
+Studio edits field labels and descriptions, named concept conditions and metrics. For broader edits export a snapshot from the project root. Capture the version before editing so a concurrent publication will cause a conflict.
+
+```bash
+go run ./cmd/binnenkern -catalog history
+base=$(go run ./cmd/binnenkern -catalog history | python3 -c 'import json,sys;print(json.load(sys.stdin)[0]["id"])')
+go run ./cmd/binnenkern -catalog export -version "$base" > fieldwork.json
+```
+
+After editing fieldwork.json, inspect changes and publish from the same shell.
+
+```bash
+go run ./cmd/binnenkern -catalog validate -snapshot fieldwork.json
+go run ./cmd/binnenkern -catalog diff -snapshot fieldwork.json
+published=$(go run ./cmd/binnenkern -catalog publish -snapshot fieldwork.json -base "$base")
+echo "$published"
+```
+
+To restore the original definition if this publication is still active, run
+
+```bash
+go run ./cmd/binnenkern -catalog rollback -base "$published" -version "$base"
+```
+
+Restoring creates a new version and leaves business records in place. Publishing checks definitions, current records, in-flight workflows, regression checks and the expected version before committing. Physical changes require an explicit migration or a supported additive extension. Use Studio or the CLI for writes. Direct catalog edits bypass validation and can invalidate version digests. Servers check the active version on each request. Servers also catch up on committed record changes before making decisions.
+
+Run the catalog integration suite with a local PostgreSQL account that can create disposable databases.
+
+```bash
+bash tests/catalog.sh
+```
+
+## Operating the PostgreSQL runtime
+
+### Deployment boundary and upgrade
+
+Stop all older writers before the first upgrade. Back up PostgreSQL first. A normal full server startup creates missing runtime tables in the application schema in one transaction and captures a baseline. A check run also opens the store and can initialize this schema. Never mix the old writer with the journal writer. A gap in committed revisions fails closed. External SQL edits to business records are unsupported.
+
+Use separate databases and credentials per tenant. A [bounded fleet](TENANCY.md) can share one Go process, loopback listener and PostgreSQL cluster. On a fresh database set BINNENKERN_TENANT to a stable lowercase key before initialization. Keep it set on subsequent starts and CLI operations. A tenant requires a password or configured identities. The runtime rejects a mismatched key. Existing unnamed databases remain unnamed. There is no request header to switch tenants. This is deployment isolation, without shared-table row-level tenant security. Use fictional data on the default unauthenticated local editor.
+
+The full server still keeps a working set for HTML, workflow decisions and validation. PostgreSQL coordinates decisions per application, checks revisions at commit and journals changed rows, actor, interface, business events and catalog version. Other processes apply missed record images. Concurrent requests can originate from different servers, but decisions serialize. This is a correctness boundary and a throughput limit. File mode has no shared lock or journal.
+
+### Scaling reads
+
+For a separate read-only endpoint, first initialize the full runtime. Configure credentials through BINNENKERN_IDENTITIES or BINNENKERN_PASSWORD and optionally a distinct BINNENKERN_READER_TOKEN. Start the reader against the same database. In addition to read privileges, it needs INSERT on privacy_access and USAGE on its sequence for the separate request audit.
+
+```bash
+go run ./cmd/binnenkern -app apps/fieldwork -read-api -port 8201
+```
+
+This service exposes GET /api/contract and resource lists and details. It retains catalog metadata, checks authorization against the active version and runs queries in read-only transactions without loading the business dataset. It serves up to 100 rows by default. Supply limit from 1 to 500 and pass the last ID as after. X-Next-After indicates a full page and the next page can be empty. The full server and MCP list tools also support after and limit. They keep their original unbounded default for compatibility.
+
+### Decisions, policy and workflow
+
+Named identity files accept optional Grants with a route mapped to record IDs and Expires as an RFC 3339 timestamp. Expires ends the entire credential. A record grant adds that record to a role's owned scope, including actions the role may already perform. It cannot open a resource outside the role. Use a separate identity for a temporary delegation. Team lists remain explicit.
+
+A policy can narrow an action using a named condition. The example assumes the role already has win_deal and that the opportunities concept within_limit exists. Declare the business threshold in the concept. The UI, REST and MCP action share enforcement.
+
+```json
+{
+  "Gates": {
+    "win_deal": {
+      "Scope": "within_limit",
+      "Explanation": "Request approval from a sales manager for deals above your limit."
+    }
+  }
+}
+```
+
+Open /help?resource=opportunities&id=100 to see permitted actions and unmet conditions. The API and MCP capabilities tool return the same explanation. Record history and the integration feed are editor-only. See the privacy section for omissions and remaining identifiers.
+
+A workflow step can pause for a role decision. Insert this step before the effects it gates. A decision governs the continuation only. Rejecting it leaves earlier committed changes in place.
+
+```json
+{"Approve":"manager"}
+```
+
+Use /approvals to inspect pending decisions. The approver must see the source record, have the requested role and be a different user from the initiator. GET /api/approvals returns eligible requests. POST the run, step, current record version and an approve or reject decision. Workflow changes that would invalidate an active continuation block publication. Relay's lifecycle package separately enforces queued, assigned, active and closed transitions and requires a service log on close.
+
+### History and integrations
+
+- /history displays transaction groups and before-and-after values. History begins at the migration baseline. Timestamps reflect journal insertion. Revisions order changes.
+- /api/history?resource=opportunities&id=100&at=10 selects the last image at or before revision 10. Omit at for the last 100 images.
+- /api/changes?consumer=warehouse returns up to 50 envelopes and X-Checkpoint. Persist the batch, then POST previous and revision to /api/changes/ack?consumer=warehouse. A stale checkpoint conflicts. Consumers must tolerate replay and use dedicated checkpoints. Use after instead of consumer for stateless inspection.
+- For PostgreSQL business writes under /api/, /actions/, /feedback or /mcp, clients can supply a unique Idempotency-Key. For MCP, preserve the original JSON-RPC ID and exact bytes on retry. Native browsers do not send this header automatically. The same principal, method, path, query, content type and identical body receive a minimal committed revision receipt on retry. A different payload under that key conflicts. This applies to writes that commit a business revision. The feed checkpoint has its own concurrency check.
+- The local example below drains the feed into a dedicated private directory. Run it again to resume. It reads BINNENKERN_PASSWORD for editor authentication. Keep the files out of source control. Use a new directory and consumer per database. The journal, receipts and mirror contain retained data. Operators should establish retention and backup policy before using real customer records.
+
+```bash
+go run ./cmd/mirror -port 8182 -consumer warehouse -out "$HOME/.binnenkern/fieldwork-mirror"
+```
+
+### Additive packages
+
+The following optional CRM extension adds a nullable region and a project resource linked to opportunities. The new resource appears in the generated contract, graph and editor tools. Design any custom pages and authorize named roles separately. Plan against an initialized PostgreSQL catalog first.
+
+```bash
+pkg=apps/fieldwork/packages/projects.json
+plan=$(go run ./cmd/binnenkern -catalog package -snapshot "$pkg")
+printf '%s\n' "$plan"
+```
+
+After reviewing the change list, apply that exact base in the same terminal.
+
+```bash
+base=$(printf '%s' "$plan" | python3 -c 'import json,sys;print(json.load(sys.stdin)["version"])')
+go run ./cmd/binnenkern -catalog install -snapshot "$pkg" -base "$base"
+```
+
+Installation adds compatible entities, fields, workflows and lifecycles. Conflicting definitions reject the package. Reinstalling identical definitions makes no change. For a complete exported snapshot use catalog plan and extend instead. Additions to existing tables must be nullable. DDL and the new version commit together. Renames, drops and rollback across physical additions require an explicit migration. Take a backup and allow for table locks.
+
+### Interface and improvement cycle
+
+The live adapter supports data-collection with data-item, data-filter, data-count and data-empty for local filtering. Use data-pick-all, data-pick and data-selected for scoped selection. See Relay's board and the CRM opportunity table. The adapter checks the catalog version alongside data revisions.
+
+Review /review for unresolved feedback grouped by canonical subject, missing explicit guidance and check coverage, missing numeric units, overdue timers and stalled runs. These are heuristics. /api/diagnostics and /api/improvements expose the findings. The editor MCP tool review_improvements serves both. An editor can accept a suggested field, action or report check in /feedback. Suggested tests use model identifiers and the reporting role. They do not interpret the original complaint. Test the real wording too. Accepted aliases automatically produce a discovery regression replay. Human review remains required for publication. Replays verify discovery and response shape, not side effects or numerical correctness.
+
+### Verification
+
+The database suites create and remove fresh PostgreSQL databases on loopback. They require local database creation privileges.
+
+```bash
+go vet ./...
+go test -race -count=1 ./...
+node --test tests/*.test.mjs
+bash tests/catalog.sh
+bash tests/platform.sh
+bash tests/privacy.sh
+bash tests/restore.sh
+```
+
+## Release checklist for the project index
+
+The framework guide is the single root `index.html`. Open the file in a browser or publish just that file at the root of a static site or project subdirectory. Keep Go sources, application data and local configuration out of the publishing directory. No database, CDN, JS package install or template preprocessing is needed to serve the page. The page embeds literal template examples, so publish the HTML verbatim. Only the links in the local setup section assume separately started example servers.
+
+The role examples, deal walkthrough and decision guide have static content. JavaScript enables the in-page labs, source browser and simulated session. The design lab uses a sandboxed local frame with limited markup and fictional data. The release checks generate the field dictionary, compare identity-specific API and MCP access, and measure the same rep's pipeline before and after a simulated win in an isolated Go engine.
+
+Update tests/release.json with the release date, title and changes. Review the privacy matrix in index.html against the current permission and retention paths. Run these checks from the project root.
+
+```bash
+BK_RENDER_RELEASE=1 go test -count=1 -run TestLandingRelease ./tests
+go test -count=1 ./...
+bash tests/platform.sh
+bash tests/privacy.sh
+bash tests/restore.sh
+```
+
+The first command refreshes the release notes, source excerpts and selected graph examples in the standalone project index. It builds in-process sample models from the application definitions with no state file or database. Deal examples come from tests/landing-deals.json. Keep these fixtures fictional and review the output before distribution. The release test rejects a stale generated section. No release tooling invents release notes or runs automatically when editing a working app.
+
+### Privacy and data handling
+
+Open **Studio → Privacy** at /privacy. The administrator inventory at /api/privacy reports each declaration, its graph dependencies, examples generated without reading customer values, unclassified string candidates and the last 20 requests. The release generator reads the same policies into the project page. The examples are illustrative values for individual fields. They are unsuitable as complete database fixtures.
+
+Fieldwork declares the following policy on con_name in its registry. PostgreSQL stores it in kern.field_fld.fld_rules under privacy. The catalog version includes these rules. Existing pre-privacy installations import matching declarations from the supplied registry once during the first full-server upgrade. Keep that file present during the upgrade and inspect the resulting inventory. Later changes to the protection of existing columns need a reviewed migration. Publication and rollback reject silent changes.
+
+```json
+{"class":"personal","subject":"contact","purpose":"sales"}
+```
+
+| Classification | What the engine does |
+|---|---|
+| personal | Masks values for non-editors without the declared purpose. Applies ownership and grants independently. |
+| restricted | Requires the private flag. Hides values and field definitions from non-editors. A purpose cannot override this. |
+| text | Screens recognized patterns in declared text, including Relay service logs. Excludes the column from new journal images. The live SQL column remains plaintext. |
+| internal | Documents the audience in the inventory. Normal role permissions apply. |
+| Unclassified | Normal permissions apply. Review new fields and derived copies explicitly. Legacy private fields retain restricted handling. |
+
+Grant purposes only in server-managed identities. For example, add `"Purposes":["sales"]` to a named rep. Legacy reader tokens have no purposes. No request parameter supplies them. Administrators have unrestricted direct record access. Local demo mode gives editor rights to anyone with loopback access. Use synthetic records.
+
+Personal and restricted columns are omitted from browser snapshot rows, MCP tool results, new history images and the change feed. A direct editor record response can contain them. Protected fields cannot drive semantic predicates, groupings, report measures or workflow field copies. OpenAPI includes the x-privacy extension for permitted fields. History and feed responses filter older images at read time. Each server reloads the latest changed rows under one database snapshot. Links, IDs, activity, company data, operator identities and unclassified strings can still identify someone.
+
+Screening looks for email addresses, common North American phone formats, some token patterns and known private strings or contact names in the full server. It applies to feedback, regression questions, activity text and declared text columns. The SQL reader does not load a dictionary of names. Pattern matching misses other formats and may redact legitimate text. Raw transport, browser history, logs outside the framework, previous catalog drafts, checks and external systems need separate controls. Never submit secrets to help or feedback.
+
+PostgreSQL logs authenticated application requests before dispatch, including requests that may subsequently be refused. It stores the login or role reference, coarse route, method, time and granted purposes. It skips static assets and does not store request bodies, query strings or returned values in the request audit. The audit is separate from the write journal. It records attempts, not proof of a particular disclosure. Database audit failures block the request. File mode has no persistent request audit.
+
+#### Storage protection
+
+Encryption is opt-in. For a single operator-supplied key, supply BINNENKERN_PRIVACY_KEY through a secure environment as standard base64 encoding of 32 random bytes. Keep an independently recoverable key outside the project, database, dumps and shell history. A lost key prevents recovery. Never reuse a demonstration key. The managed directory option below supports scheduled rotation. Operators control key custody, backup and retirement.
+
+For a new database, provide the key during initialization and at every subsequent start, including readers. For an existing database, stop all processes using the schema, take and verify a protected backup, set the key and database connection, then run the conversion once for each applicable app. Run these from the project root.
+
+```bash
+go run ./cmd/binnenkern -app apps/fieldwork -protect
+go run ./cmd/binnenkern -app apps/fieldwork -check
+```
+
+The conversion uses one transaction per application. Eligible protected columns must be non-unique strings. PostgreSQL stores randomized AES-256-GCM ciphertext bound to the app, tenant, table, field and ID. Physical storage widens to text. The engine validates original input lengths. A key fingerprint prevents accidental plaintext restarts. File mode encrypts the whole state file on the next successful save. Templates, seed data, catalog metadata, audit entries, old journals, dumps, existing mirrors and memory are outside column encryption. A configured key can cover zero columns. Check encryptedFields in /api/privacy.
+
+#### Cleanup and retention
+
+Use the forms at /privacy or send one JSON object to POST /api/privacy/cleanup. All three operations default to a preview.
+
+```json
+{"operation":"pseudonymize","resource":"contacts","id":201}
+```
+
+```json
+{"operation":"scrub_history"}
+```
+
+```json
+{"operation":"expire","days":90}
+```
+
+To apply, include the returned revision and copy the exact confirmation string into confirm on the same request. The server recomputes it and rejects stale revisions. A preview reports live item counts separately from historical changes. Review the scope before confirming.
+
+- Pseudonymization replaces required identifying strings, removes optional protected values, clears linked activity text and removes protected and screened columns from that record’s PostgreSQL journal images. IDs, foreign keys and unrelated references remain.
+- History scrubbing removes protected and screened fields from all old PostgreSQL record images. Use this explicitly after upgrading. The upgrade does not purge prior records.
+- Expiry uses midnight UTC and removes old access entries, clears old commit events and replaces older live activity and closed feedback text. Open feedback, accepted aliases, checks, undated items, audit identities in the commit journal and business records remain. The expiry schedule is opt-in.
+
+These controls cannot guarantee complete erasure or regulatory compliance. Review downstream copies, exports, backups, retention obligations and restoration procedures separately. Test upgrades against an isolated database first.
+
+## Operating the privacy lifecycle
+
+The control plane is Studio → Privacy. The PostgreSQL schema for each application holds the active schedule in privacy_policy, key generation history in privacy_rotations, cleanup instructions in privacy_orders, consumer receipts in privacy_deliveries and recovery receipts in privacy_replayed. These tables are independent of the model version. Changing a template or rolling back a report does not roll back a cleanup. The field catalog decides which columns participate.
+
+### Set up protected stores
+
+Run the complete drill with synthetic data before deploying. It creates two temporary loopback databases, performs a real dump and restore and verifies that the mirror removes an old value.
+
+```bash
+bash tests/restore.sh
+```
+
+For PostgreSQL, provision two different absolute directories outside the application, public web root, backup tree and repository. Require owner-only access. The key directory holds immutable key generations. The archive must persist independently of database backups. The following example creates two local directories for development. Use independently durable mounts in production. Keep paths consistent across writers and readers.
+
+```bash
+umask 077
+export BINNENKERN_KEY_DIRECTORY="$HOME/.binnenkern/fieldwork-keys"
+export BINNENKERN_ERASURE_DIRECTORY="$HOME/.binnenkern/fieldwork-orders"
+mkdir -p "$BINNENKERN_KEY_DIRECTORY" "$BINNENKERN_ERASURE_DIRECTORY"
+```
+
+With these variables set and no single key supplied, initialization or offline protection generates a random 32-byte key in the key directory. For a previously encrypted database, supply its original BINNENKERN_PRIVACY_KEY alongside the directory on first use. Retain that key to open older backups and archive entries. Every server must be able to read each relevant generation. Only writers should have write access. Review the account and filesystem boundary. A local directory is not a hardware security module. A process with access to both the directory and the database can decrypt protected records.
+
+Rotation writes and synchronizes a new file, authenticates current ciphertext by record and field, re-encrypts eligible columns in batches of 256 records and commits the fingerprint and audit record together. Other instances reload the generation on their next database check. The operation holds the application decision lock and uses a 25-second transaction deadline. Benchmark with realistic data. A timeout rolls back and can leave an unused key file. Do not delete older generations without checking every retained backup and erasure entry. Protect and independently back up key material. The framework never discards a key automatically.
+
+### Schedule and monitor
+
+Both clocks default to off. Use the preview and confirmation forms in Studio or submit a complete replacement to POST /api/privacy/cleanup. These illustrative settings are not a recommended retention requirement.
+
+```json
+{
+  "operation": "schedule",
+  "schedule": {
+    "retentionDays": 90,
+    "rotationDays": 30,
+    "destinations": ["warehouse"]
+  }
+}
+```
+
+Confirm with the returned revision and confirmation string. Zero disables a clock. Scheduling expiry can immediately affect existing eligible data. A running full server checks each minute, serializes decisions across servers and catches up on restart. The UTC day marker commits with the expiry. Rotation is measured from the last committed generation. Use operation rotate for an immediate preview. Check /api/privacy → lifecycle for last_run, rotated, failure, pending, unarchived and waiting. Monitor missed runs, missing mounts, stale keys and unacknowledged deliveries independently. Read-only and file servers do not perform maintenance.
+
+### Text handling
+
+Default screening covers familiar email, phone, credential, private-key, IP and financial or identity number patterns plus known values. It normalizes common invisible separators and full-width digits. It can miss data or remove valid text. For a field that should never preserve prose, declare the following in its privacy object before provisioning.
+
+```json
+{"class":"text","subject":"customer","purpose":"service","handling":"withhold"}
+```
+
+Set BINNENKERN_STRICT_TEXT=1 on every process to replace nonempty declared text, activity text, feedback messages, replies and stored regression questions with [withheld] and reject new free-form aliases and check questions. It sacrifices useful content. On the next save, previously loaded metadata can also be overwritten. Existing unchanged SQL business columns may still contain old values. Use a reviewed migration to remove those. The switch does not discover unclassified strings, sanitize infrastructure logs or guarantee arbitrary natural-language detection. Use controlled inputs and restrict sensitive workflows when retaining the prose would be unsafe.
+
+### Downstream delivery
+
+Cleanup writes a durable order and one delivery for each configured destination and known feed checkpoint in the same transaction. Register destinations before sending data. A connection that has never checkpointed needs explicit registration. Pending orders block checkpoint advancement. Consumers pull up to 100 outstanding items at GET /api/privacy/orders?consumer=warehouse. Apply the specified operation, resource, record_id, cutoff and fields idempotently using ticket as the deduplication key. Only then POST the ticket to the same URL. Repeat until the queue is empty. A repeated acknowledgement is safe. Removing a destination from the schedule preserves its outstanding work.
+
+For an external cleanup agent, provision a dedicated identity with Role set to delivery, Destination set to warehouse, a unique Login and secret and no User, Team, Grants or Purposes. That credential can read and acknowledge only that queue. It cannot fetch business records. The bundled mirror still needs access to the administrator change feed. Use a dedicated private directory and a unique consumer name. When a cleanup is pending, the mirror refreshes its existing revision files before acknowledging. It stops on a mismatched lineage or unexpected revision. The first binding of an older mirror directory requires operator verification. The server stores an acknowledgement, not proof of independent deletion inside a third-party system.
+
+### Restore without resurrecting data
+
+Archive entries carry encrypted cleanup instructions bound to the database lineage and ticket. After commit the server writes the archive and retries failures on later worker checks. The database and external directory do not share a transaction. A failure between commit and archive delivery can leave a gap. Require zero unarchived orders, verify the complete external store and compare it with the source before promoting a restore. Preserve the directory independently. The binding marker detects a missing mount but cannot detect every lost or maliciously rolled-back archive file.
+
+Take a fresh baseline dump after enabling restore protection. Restore into an isolated database with the same app, tenant, configured directories, original keys and current archive. Ensure BINNENKERN_DATABASE_URL points at the isolated restore. A bound database refuses startup without its archive. If outstanding entries exist, run the following offline before exposing the restored instance.
+
+```bash
+go run ./cmd/binnenkern -app apps/fieldwork -replay-privacy
+go run ./cmd/binnenkern -app apps/fieldwork -check
+```
+
+Replay authenticates the instructions and commits each receipt with the applied change. Repeating replay is safe. Verify a sample and reconcile external consumers separately. Previously unbound backups, copies outside this workflow, unmanaged exports and underlying backup media remain the operator’s responsibility. The archive coordinates logical cleanup after recovery. It does not physically erase the backup.
+
+## Operating a catalog-backed application
+
+All examples run from the project root. The binary embeds a fixed list of Reading Room files. The new command derives the application name and catalog key from the directory name, lowercasing it and replacing hyphens with underscores. Choose a unique key before initializing a database.
+
+```bash
+go run ./cmd/binnenkern new apps/myapp
+go run ./cmd/binnenkern test -app apps/myapp
+go run ./cmd/binnenkern doctor -app apps/myapp
+go run ./cmd/binnenkern dev -app apps/myapp -port 8188
+```
+
+For an existing PostgreSQL app, inspect the current deployment with doctor or inspect. The catalog commands validate, diff, plan, publish, history, export, rollback, package and install accept the same flags as their catalog equivalents. The migrate command invokes the additive schema extension path. Plan destructive changes separately. The augment command previews new stewards, offers, deliveries and compiled action bindings from app.json. A conflicting definition stops the merge. Review the preview and pass its catalog version as the base for publication.
+
+```bash
+go run ./cmd/binnenkern augment -app apps/fieldwork
+```
+
+```bash
+go run ./cmd/binnenkern augment -app apps/fieldwork -base "${CATALOG_VERSION:?set the reviewed catalog version}"
+```
+
+### One contract across interfaces
+
+Fieldwork’s apply_discount action uses the percentage handler with Percent set to 85. The command retains discount15 for older catalogs. It reads and writes opp_amount. An application embedding the engine can register trusted Go functions through Options.Operations. For example, bind the following handler as round_amount, read and write only opp_amount and declare no inputs.
+
+```go
+options.Operations = map[string]bk.Operation{
+    "round_amount": func(record, input bk.Row) (bk.Row, error) {
+        amount, ok := record["opp_amount"].(float64)
+        if !ok { return nil, fmt.Errorf("amount required") }
+        return bk.Row{"opp_amount": math.Round(amount)}, nil
+    },
+}
+```
+
+The function runs inside the write decision. Keep it pure and bounded. It receives only declared values and returns proposed field changes. Go code runs with process privileges. Deploy the handler on every instance before publishing the binding. Use a delivery for network side effects. DifferentFrom on an action names an identity reference whose user cannot perform that action. Policies still determine record visibility and permitted actions. A steward links a field, metric, report, action or workflow to a domain, owner, revision and status. Changing a certified definition requires a revision increase. Ownership is descriptive and does not confer permissions.
+
+Use the administrator endpoints for diagnosis.
+
+| Request | Result |
+|---|---|
+| GET /api/plan?resource=opportunities&fields=opp_amount | Write strategy, reason and downstream dependencies |
+| GET /api/plan?resource=opportunities&fields=opp_stage | Why a transition needs workspace validation |
+| GET /platform or /api/platform | Deployment, catalog, stewards, usage, deliveries and recent request timings |
+| GET /api/usage | Current UTC month, base price, usage and estimate in USD cents |
+| POST /api/platform/retry | Requeue one dead delivery by ticket |
+
+Request history is a bounded in-process sample. A restart clears it. Durable receipts and usage survive restarts. Independent PostgreSQL edits check the record version and commit the row and journal together. The full server caches the working set and serializes writes per application. Scoped reads can project many records. Complex edits still use workspace validation. Measure those paths separately.
+
+In either sample app, click Search in the sidebar or press Command/Ctrl + K. Fieldwork also searches beyond the current page. Help and Feedback live in the sidebar. Find loaded records, open a view, or pin its route on this device. Pinned routes retain only scope, mode, sort, direction and period. The panel hash supports browser history. Declare resource dependencies on a data-region with data-watch, including related records displayed by the template. Omit data-watch to refresh on any revision. Unknown change sets cause a full refresh.
+
+### Host and identity configuration
+
+See [capacity planning](TENANCY.md) for on-demand loading, worker timing and the conditions for moving a tenant to dedicated capacity.
+
+Provision each tenant with its own database, tenant name, identity directory and key material. Initialize with the same tenant and application settings that will serve traffic. For a single instance, BINNENKERN_PROVIDER and BINNENKERN_DESTINATIONS point to protected JSON files outside the application. A fleet file maps exact lowercase hostnames to provisioned tenants. Terminate HTTPS at a trusted proxy that preserves the configured Host. The listener binds to loopback.
+
+```json
+{
+  "north.example.org": {
+    "Tenant":"north", "MaxResidentRows":5000, "Dir":"apps/fieldwork", "DatabaseEnv":"NORTH_DATABASE_URL",
+    "IdentityFile":"/run/secrets/north-members.json",
+    "ProviderFile":"/run/secrets/north-provider.json",
+    "DestinationFile":"/run/secrets/north-receivers.json",
+    "KeyDirectory":"/run/keys/north", "ErasureDirectory":"/srv/orders/north"
+  }
+}
+```
+
+```bash
+go run ./cmd/binnenkern -fleet /run/secrets/fleet.json -port 8182
+```
+
+The provider file contains Endpoint, Issuer, Audience, ClientID, ClientSecret and optionally RequiredACR. The HTTPS introspection service must return active, sub, iss, aud, tenant and exp. The engine checks nbf and any required acr. Map subjects locally, for example with the following identity directory.
+
+```json
+[{"Login":"north-rep","Subject":"identity-184","Role":"rep","User":1}]
+```
+
+All directory entries for a federated tenant use subjects. User references and team membership come from the local directory. Keep the demo password unset for federation-only access. Browser login, identity provisioning and external provider availability are deployment responsibilities. Never expose the unauthenticated local demo.
+
+### Delivery and commercial terms
+
+A destination file maps a name such as fulfillment to Endpoint and Secret, with an HTTPS endpoint and a secret of at least 32 bytes. Receivers get a JSON envelope containing id, tenant, revision, action, resource, record ID and model version. Treat IDs as potentially sensitive. Verify X-BK-Signature as hexadecimal HMAC-SHA256 over the X-BK-Time value, a literal dot and the exact request body. Validate timestamp freshness and deduplicate by Idempotency-Key. Return a 2xx after durable acceptance. A crashed worker can redeliver after the lease expires. Six unsuccessful responses move the ticket to the dead queue. Unconfigured destinations remain queued. Each destination checks every 500 ms, claiming up to 32 due tickets in sequence. At most four destinations run concurrently per engine. Inspect reports oldestDueSeconds and flags deliveryOverdue after 60 seconds. Retries and competing workers can reorder deliveries.
+
+A deployment operator can assign a tenant offer using the current **data revision** from doctor and an RFC3339 expiry.
+
+```bash
+go run ./cmd/binnenkern -app apps/fieldwork -subscribe starter \
+  -until "${EXPIRY:?set an RFC3339 timestamp}" -revision "${DATA_REVISION:?set current data revision}"
+```
+
+Unenrolled apps retain access and log zero-price usage. Enrolled tenants receive the intersection of their offer and role permissions. An expired subscription disables covered operations. Limits count successful named actions in the current UTC month across plan changes. Reports are access gated. Direct record edits have separate permissions and no action charge. Restrict generic edits if business transitions must always go through a paid action. Prices here estimate usage only. Payment collection, tax, proration and invoicing require a billing integration.
+
+### Release checks
+
+The PostgreSQL suites require a local role able to create disposable databases. The scale harness measures 20 sequential administrator price edits after three warmups at each account count. The landing chart uses the captured comparison in tests/benchmark.json. Refresh the chart data only after repeating those conditions.
+
+```bash
+go vet ./...
+go test -race -count=1 ./...
+node --test tests/*.test.mjs
+bash tests/product.sh
+bash tests/platform.sh
+bash tests/catalog.sh
+bash tests/privacy.sh
+bash tests/restore.sh
+bash tests/scale.sh
+```
+
+## Observe
+
+Open **Studio → Observe** on the full PostgreSQL server. The application schema holds indexed events in obs_event, the running tenant contract in obs_control and a history of contract changes in obs_contract_history. Each production tenant has its own database. Fieldwork uses bk_fieldwork and Relay uses bk_relay. The shared application catalog owns operation definitions and performance budgets. A catalog rollback leaves the tenant's replay policy alone.
+
+### Investigate a failed operation
+
+1. Open /observe/friction for repeated failures of the same operation and outcome within one session. A conflict is a failed request even if the server correctly rejected a stale version. This view does not measure service uptime.
+2. Follow the session to its help visits and feedback. Use the timestamp on an event to inspect measured stages. The acquisition stage includes both lock waiting and model refresh. The PostgreSQL stage covers persistence as a whole. It does not break down individual SQL statements.
+3. Open the feedback item and inspect its suggested check. An unlisted workflow can use the most recent eligible failed action or report in the five minutes before submission. A reviewer should confirm the suggested operation and role. Acceptance stores a contract check. A separate UI test is needed for what users actually see.
+4. Set BINNENKERN_RELEASE to a stable build label and compare /observe/releases across deployments. HTML requests also include a fingerprint of the page source and component files, excluding CSS. Add Budgets to the catalog to connect latency and failure targets to the graph. For example, the following entry targets p95 of 150 milliseconds and a failure rate of at most 100 basis points (1%).
+
+```json
+{"Budgets":{"action:win_deal":{"P95MS":150,"ErrorBPS":100}}}
+```
+
+GET /api/observe accepts view, session, trace, operation and feedback. The dashboard groups up to 3,000 recent matching events and shows up to 100 groups and 200 details. Choose health, performance, logs, traces, sessions, errors, workflows, releases or friction. Workers record delivery attempts and timer outcomes. Audit and business history remain separate.
+
+Administrator MCP discovery includes observe_health, observe_performance, observe_trace, observe_session, observe_errors, observe_release, observe_friction, observe_dependencies, observe_regressions, observe_logs and observe_workflows. Ask /help?mode=observe for the inventory. MCP summaries omit visual frames. For a series of API or MCP calls use an opaque, random per-journey X-BK-Session token of 16–64 letters, digits, underscores or hyphens. Never use a customer identifier, credential or access token. Scope and rotate this identifier at the client. Browsers use a 30-minute HttpOnly cookie. The stored session key is derived from application, tenant, actor and token. It is a correlation hint and conveys no authority.
+
+### Tenant contracts and visual replay
+
+Replay and live viewing start disabled. The defaults below describe a possible Fieldwork support agreement. Apply only on the designated tenant database through its authorized operator. Changing the policy needs no Go restart. Replace the schema for other applications. The application exposes no public settings write endpoint.
+
+```sql
+SELECT tenant FROM bk_fieldwork.runtime_version;
+SELECT * FROM bk_fieldwork.obs_control;
+```
+
+```sql
+UPDATE bk_fieldwork.obs_control
+SET replay_enabled = true,
+    live_enabled = false,
+    sample_percent = 25,
+    use_seconds = 3600,
+    store_seconds = 86400,
+    diagnostics_seconds = 604800
+WHERE singleton AND EXISTS (
+    SELECT 1 FROM bk_fieldwork.runtime_version WHERE tenant = 'north'
+)
+RETURNING *;
+```
+
+| Policy | Operational meaning |
+|---|---|
+| replay_enabled | Allows opt-in collection and playback. Disabling immediately deletes stored frames for this application. |
+| live_enabled | Allows immediate viewing. Otherwise the most recent 60 seconds are withheld, even through the historical endpoint. With a viewing window of 60 seconds or less this leaves no historical playback. |
+| sample_percent | Approximate percentage of sessions eligible to share, from 0 to 100. Lowering it clears prior frames conservatively. |
+| use_seconds | Maximum frame viewing age in seconds. Shortening the window clamps existing deadlines. Increasing it cannot revive expired frames. |
+| store_seconds | Maximum frame retention, from 1 second to 30 days, at least the viewing window. |
+| diagnostics_seconds | Separate diagnostic retention, from 60 seconds to 90 days, at least the frame retention. This governs nonvisual events including operation and feedback IDs. |
+
+The recorder reads the contract when the user starts sharing, then checks on ingestion and again during asynchronous persistence. Each viewer fetch rechecks the active policy. Live mode polls every 1.5 seconds. Revocation takes effect for subsequent reads. The supplied player clears its canvas on an empty or denied refresh. Data already delivered to an authorized device cannot be recalled.
+
+Grant Replay=true on a **named administrator** in the trusted identity directory, then load the identities at server startup. The anonymous local editor and the demo password do not get frame access. At an eligible page, choose Share replay and confirm the displayed terms. Sharing ends when the user stops or leaves that document. Open /observe/sessions as the reviewer, choose the session and play, scrub or watch live. The latest 300 eligible interactions are available. Viewer access passes through the privacy access log. Protect the tenant database and backups separately.
+
+The browser draws normalized rectangles and markers for clicks, focus, scroll and other interactions. It never needs to send text, form values, screenshots, raw HTML or key events. This deliberately coarse view cannot show copy, colors, exact layouts or browser timing. Positions and activity patterns can still be sensitive. The server validates types and geometry. Treat browser events as untrusted evidence. Avoid recording sensitive workflows unless this scope fits the tenant agreement.
+
+### Data lifecycle and capacity
+
+The full PostgreSQL server collects operational events even with visual replay off. File mode and the separate read-only server do not produce durable observation events. Set BINNENKERN_DISABLE_OBSERVATION=1 to disable the collector. When collection is disabled or the process is offline, schedule database-side expiry separately if a physical deletion deadline applies.
+
+The writer uses a separate connection, a 1,024-event memory queue and batches of up to 64 or 125 ms. Queue saturation or a failed write can lose events. The dashboard reports drops for this instance. Read paths check expiration directly. The running worker deletes expired rows at startup and approximately every five seconds. A non-time-based privacy erasure conservatively clears the entire application observation window because telemetry holds no customer-record mapping. Audit retention, backups, replicas, PostgreSQL WAL and externally exported data require independent lifecycle policies. Current storage is one indexed table per application. Size, partition and monitor before sustained high-volume deployment.
+
+### Verify the installation
+
+These tests create local, disposable PostgreSQL databases. The contract suite also checks that a second tenant cannot see the first tenant’s recording through the same host router.
+
+```bash
+bash tests/observe.sh
+node --test tests/replay.test.mjs
+bash tests/concurrent.sh
+BK_BENCH_OFF=1 bash tests/scale.sh
+bash tests/scale.sh
+```
+
+## Semantic integrity
+
+Start with the project model. A regular app still needs no build step for HTML edits.
+
+- Relay declares Fixed in the ord_status lifecycle. Each state maps canonical field names to required values. Only an assigned order can carry an escalation. Via still protects the transition itself. The catalog rejects incompatible existing data before publication.
+- Fieldwork declares Phase on the task rollup. A win pauses proposals, reopening pauses onboarding and a loss pauses both. The parent governs pending work even if the employee cannot see the parent. An editor may classify a previously unmarked task into its active phase.
+- A workflow value such as `$opp_acc_fk.acc_usr_success_fk` follows a checked relationship at creation. Later account changes do not silently transfer an existing assignment. The success policy’s Queue selects pending tasks by assignee. With no assignee, all holders of that policy in the tenant can claim the task. Existing team coverage and explicit record grants still apply. Review that audience before enabling a queue. Acceptance records the actor, transfers the task and consumes its version. Diagnostics flag overdue assignments by role. A designated editor can change the pending assignee. No automatic reassignment happens on expiry.
+- A small relation uses an HTML select. Above 80 visible records, the same picker searches up to 25 authorized names or IDs at a time. With JavaScript disabled the fallback takes the numeric record ID. The final mutation still validates the reference.
+- `/mcp?focus=orders` narrows discovery to order tools and support functions. This is a convenience filter. The identity, policy and current state govern every invocation. To resolve an explicit question, pass the original text as previous and the chosen answer as query to help_goal. The HTML guide supplies the same choices. No server transcript is required.
+- Observe shows the current dependency graph, linked checks and open feedback count for a selected operation. Retention and replay grants continue to control session evidence.
+- In examples.json, each Then step runs against the preceding synthetic state with an explicit Role and User. Attach the first actor’s example to a reviewed feedback check. Run the project checks after changing either the model or templates. The binding check covers canonical field names in template expressions. Dynamic string construction still needs rendered tests.
+
+Inspect downstream dependencies and run local scenarios from the project directory.
+
+```bash
+go run ./cmd/binnenkern impact opp_amount -app apps/fieldwork
+go run ./cmd/binnenkern test -app apps/fieldwork
+go run ./cmd/binnenkern doctor -app apps/dispatch
+```
+
+### Operating envelopes
+
+A fleet entry may set MaxResidentRows to a positive business-row count. Zero is unlimited. The PostgreSQL writer streams records on startup and retains a working set for transactional decisions. The limit applies to the whole tenant and is checked at load and validation. It is not a byte limit. Configure identical budgets across replicas and monitor growth before the limit. A tenant above its limit cannot start. Use the catalog-only reader for bounded API reads, and isolate large writers. Reports and semantic queries can finish on the already authorized in-memory snapshot if a concurrent database commit advances the revision.
+
+For a field replacement, add an optional column, backfill through versioned writes, cut over consumers after verifying the data and roll back to the expanded catalog if necessary. Keep the old column until all consumers and historical workflows have migrated. Physical removal or an in-place rename requires a separate migration. The catalog checks reject incompatible active workflow edits.

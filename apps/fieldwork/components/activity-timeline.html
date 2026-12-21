@@ -1,0 +1,14 @@
+<section class="block"><h4>Activity</h4>
+{{if eq (query "tab") "activity"}}
+<form id="activityDraft" method="post" action="/actions/{{.route}}/{{.id}}" class="note">
+  <input type="hidden" name="_action" value="note">
+  <textarea name="_text" required maxlength="4000" aria-label="Activity details" placeholder="What happened? What comes next?"></textarea>
+  <button class="outline" name="_type" value="Note">Add note</button>
+  <button class="primary" name="_type" value="Call">Log call</button>
+<button type="reset" class="discard">Discard draft</button>
+</form>
+{{end}}
+{{range activity .route .id}}
+ <article>{{template "icon-clock"}}<div><strong>{{label .type}}</strong><small>{{date .at}}</small><p>{{.text}}</p></div></article>
+{{else}}<p>No activity yet.</p>{{end}}
+</section>

@@ -1,0 +1,37 @@
+:root{font:14px/1.5 -apple-system,BlinkMacSystemFont,system-ui,sans-serif;color:#17362e;background:#f5f7f5;--line:#dae3df;--muted:#60766e;--ink:#133d33}
+*{box-sizing:border-box}body{margin:0}main{max-width:1200px;margin:auto;padding:0 4vw 60px}
+a{color:inherit;text-decoration:none}nav,header,.line,.tabs{display:flex;align-items:center;gap:20px}
+nav{height:74px;border-bottom:1px solid var(--line);color:var(--muted);font-weight:500}
+nav span,.line div,.line>strong{flex:1}.logo{font-size:23px;color:var(--ink);font-weight:700;letter-spacing:-1px;margin-right:18px}.logo b{color:#168567}
+header{justify-content:space-between;margin:34px 0 24px}h1{font-size:clamp(25px,3vw,36px);letter-spacing:-.045em;margin:0;line-height:1.24}
+small{font-size:11px;letter-spacing:.035em;color:var(--muted);display:block;margin:2px 0 5px}
+button,.cta{background:var(--ink);border:none;border-radius:8px;color:white;padding:11px 16px;cursor:pointer;font:inherit;font-weight:550}
+.stats,.columns{display:grid;grid-template-columns:repeat(4,1fr);gap:14px}.stats a,.list,aside,article{background:white;border:1px solid var(--line);border-radius:14px}
+.stats a{padding:18px;color:var(--muted)}.stats b{display:block;font-size:29px;letter-spacing:-.04em;color:var(--ink);margin-top:7px}
+.stats a:nth-child(2){background:#fff7ea;border-color:#f0dec1}.stats a:nth-child(2) b{color:#99501c}
+.tabs{margin:28px 0 14px;font-weight:550}.tabs a:hover,nav a:hover{color:#118664}
+.columns{grid-template-columns:2.6fr 1fr;align-items:start;gap:20px}.list{overflow:hidden}.line{padding:16px 18px;border-bottom:1px solid var(--line);gap:15px}
+.line:last-child{border:0}.line:hover,.person:hover,.stats a:hover{background:#edf6f0}
+.line i{background:#91aaa2;width:7px;height:7px;border-radius:50%}.line i.urgent{background:#df7846}
+.line span,p,label{color:var(--muted)}em{font-size:12px;font-weight:550;font-style:normal;padding:4px 10px;border-radius:7px;background:#eef1f3;min-width:80px;text-align:center}
+.active{background:#d9f1e7;color:#1b6650}.assigned{background:#e7edff;color:#465392}
+aside,article,form,.list>p{padding:22px}h3{font-size:15px;margin:20px 0 10px}aside h3:first-child{margin-top:0}
+.person{display:block;padding:10px 0}progress{width:100%;accent-color:#218665;height:7px}
+article{max-width:680px;margin:40px auto}form{background:#f4f7f6;display:grid;gap:16px;border-radius:10px;margin:20px 0}
+input,textarea,select{display:block;font:inherit;width:100%;background:white;padding:10px;border:1px solid #c6d5cf;margin-top:6px;border-radius:7px}
+[data-status]{position:fixed;bottom:20px;left:50%;transform:translateX(-50%);background:#17362e;color:white;padding:12px;border-radius:12px}
+@media(max-width:820px){.columns{grid-template-columns:1fr}.stats{grid-template-columns:1fr 1fr}.line span,nav span,nav a:last-of-type{display:none}nav{font-size:0;gap:12px}nav a:not(.logo){font-size:14px}.tabs{font-size:12px;gap:12px}.line{gap:9px;padding:12px}.cta{font-size:12px}.stats a{padding:12px}}
+
+.tabs{flex-wrap:wrap}.tabs a{white-space:nowrap} @media(max-width:820px){nav{flex-wrap:wrap;height:auto;padding:16px 0}nav a:last-of-type{display:inline}}
+
+.quick-filter{display:none}.enhanced .quick-filter{display:flex;align-items:center;gap:12px;padding:12px 18px;border-bottom:1px solid var(--line)}.quick-filter input{margin:0;flex:1;min-width:0}.quick-filter output{color:var(--muted)}[data-item][hidden]{display:none}
+
+relay-nav nav{font-size:13px}relay-nav [data-commands]{justify-content:space-between}
+@media(min-width:901px){
+ main:has(>relay-nav){padding-left:250px;margin-left:auto;margin-right:auto;max-width:1480px}
+ relay-nav nav{position:fixed;left:0;top:0;bottom:0;padding:26px 16px 20px;width:212px;height:100dvh;flex-direction:column;align-items:stretch;gap:4px;border-right:1px solid var(--line);background:#eff4f0}
+ relay-nav .logo{margin:0 10px 24px}relay-nav a:not(.logo){padding:9px 11px;border-radius:7px}relay-nav a:hover{background:#e1ebe4}
+ relay-nav nav button[data-commands]{padding:9px 11px;margin:0 0 16px;background:white;border-color:var(--line)}
+ relay-nav nav span{border-bottom:1px solid var(--line);margin-bottom:8px}
+}
+@media(max-width:900px){relay-nav nav{gap:11px;flex-wrap:wrap;height:auto;padding:12px 0;font-size:12px}relay-nav .logo{margin-right:auto}}

@@ -1,0 +1,1 @@
+{{define "sort"}}<a href="{{if eq (sortKey) .}}{{url "sort" (printf "-%s" .)}}{{else}}{{url "sort" .}}{{end}}">{{(field .).Label}}{{if eq (sortKey) .}} ↑{{else if eq (sortKey) (printf "-%s" .)}} ↓{{end}}</a>{{end}}

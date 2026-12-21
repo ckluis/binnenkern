@@ -1,0 +1,160 @@
+{
+  "technicians": [
+    {
+      "id": 1,
+      "version": 1,
+      "name": "Nora Diaz",
+      "trade": "Mechanical"
+    },
+    {
+      "id": 2,
+      "version": 1,
+      "name": "Kai Patel",
+      "trade": "Electrical"
+    },
+    {
+      "id": 3,
+      "version": 1,
+      "name": "Emi Park",
+      "trade": "Controls"
+    }
+  ],
+  "assets": [
+    {
+      "id": 1,
+      "version": 1,
+      "name": "Chiller 02",
+      "site": "West plant",
+      "serial": "EQ-2451",
+      "service": "Coordinate access with the plant supervisor."
+    },
+    {
+      "id": 2,
+      "version": 1,
+      "name": "Conveyor 14",
+      "site": "Packing hall",
+      "serial": "EQ-2452",
+      "service": "Service access on the mezzanine."
+    },
+    {
+      "id": 3,
+      "version": 1,
+      "name": "Dock gate B",
+      "site": "Goods in",
+      "serial": "EQ-2453",
+      "service": "Arrange access with logistics."
+    },
+    {
+      "id": 4,
+      "version": 1,
+      "name": "Boiler 01",
+      "site": "West plant",
+      "serial": "EQ-2454",
+      "service": "Check the service history before scheduling."
+    },
+    {
+      "id": 5,
+      "version": 1,
+      "name": "Air handler 06",
+      "site": "North offices",
+      "serial": "EQ-2455",
+      "service": "Book access through reception."
+    },
+    {
+      "id": 6,
+      "version": 1,
+      "name": "Label station 3",
+      "site": "Packing hall",
+      "serial": "EQ-2456",
+      "service": "Confirm production window."
+    }
+  ],
+  "orders": [
+    {
+      "id": 401,
+      "version": 1,
+      "name": "Investigate vibration",
+      "asset": 1,
+      "owner": 1,
+      "status": "queued",
+      "priority": "urgent",
+      "hours": 3,
+      "due": "2026-12-18",
+      "alert": false
+    },
+    {
+      "id": 402,
+      "version": 1,
+      "name": "Replace photo sensor",
+      "asset": 2,
+      "owner": 2,
+      "status": "assigned",
+      "priority": "urgent",
+      "hours": 2,
+      "due": "2026-12-18",
+      "alert": true
+    },
+    {
+      "id": 403,
+      "version": 1,
+      "name": "Inspect travel limit",
+      "asset": 3,
+      "owner": 3,
+      "status": "active",
+      "priority": "normal",
+      "hours": 1.5,
+      "due": "2026-12-18",
+      "alert": false
+    },
+    {
+      "id": 404,
+      "version": 1,
+      "name": "Review pressure trend",
+      "asset": 4,
+      "owner": 1,
+      "status": "active",
+      "priority": "normal",
+      "hours": 2,
+      "due": "2026-12-19",
+      "alert": false
+    },
+    {
+      "id": 405,
+      "version": 1,
+      "name": "Check airflow sensor",
+      "asset": 5,
+      "owner": 3,
+      "status": "queued",
+      "priority": "normal",
+      "hours": 1,
+      "due": "2026-12-19",
+      "alert": false
+    },
+    {
+      "id": 406,
+      "version": 1,
+      "name": "Calibrate print head",
+      "asset": 6,
+      "owner": 2,
+      "status": "assigned",
+      "priority": "normal",
+      "hours": 1.5,
+      "due": "2026-12-19",
+      "alert": false
+    },
+    {
+      "id": 407,
+      "version": 1,
+      "name": "Verify bearing readings",
+      "asset": 2,
+      "owner": 1,
+      "status": "closed",
+      "priority": "normal",
+      "hours": 2,
+      "due": "2026-12-20",
+      "alert": false,
+      "note": "Readings recorded in the service log.",
+      "finished": "2026-12-17T17:00:00Z"
+    }
+  ]
+}

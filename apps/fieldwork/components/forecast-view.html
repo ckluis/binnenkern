@@ -1,0 +1,11 @@
+{{with report "forecast"}}
+<div class="pad portfolio">
+  <h1>Forecast</h1>
+  <div class="tabs"><a href="/forecast" data-active="{{not .period}}">All dates</a>
+  {{$period := .period}}{{range $q := quarters}}<a href="/forecast?period={{$q}}" data-active="{{eq $period $q}}">{{$q}}</a>{{end}}</div>
+  <p>{{if .period}}{{.period}} · Remaining open deals by target date · Won by actual date (UTC){{else}}All close dates · Includes overdue pipeline{{end}} · <a href="/guide?q=forecast">Calculation rules ↗</a></p>
+  <forecast-summary></forecast-summary>
+  <forecast-performance></forecast-performance>
+  <forecast-breakdown></forecast-breakdown>
+</div>
+{{end}}

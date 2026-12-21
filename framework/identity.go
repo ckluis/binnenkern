@@ -1,0 +1,471 @@
+package binnenkern
+
+import (
+	"crypto/sha256"
+	"crypto/subtle"
+	"fmt"
+	"net/http"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+)
+
+type Identity struct {
+	Preferences Preferences `json:",omitzero"`
+	Automation  *Automation `json:",omitempty"`
+	Replay      bool
+	Subject     string
+	Destination string
+	Purposes    []string
+	Login       string
+	Secret      string `json:"secret"`
+	Role        string
+	User        int
+	Team        []int
+	Grants      map[string][]int
+	Expires     *time.Time
+}
+type ActionGate struct{ Scope, Explanation string }
+type ClaimQueue struct {
+	Field, Value, Assignee string
+	Due                    string `json:"Due,omitempty"`
+}
+type Policy struct {
+	Queue                    map[string]ClaimQueue `json:"Queue,omitempty"`
+	Home                     string                `json:"Home,omitempty"`
+	Gates                    map[string]ActionGate `json:"Gates,omitempty"`
+	Owner                    map[string]string
+	Shared, Reports, Actions []string
+}
+
+func parseID(s string) int                { n, _ := strconv.Atoi(s); return n }
+func argString(in Row, key string) string { v, _ := in[key].(string); return v }
+func (a *Engine) authenticate(r *http.Request) (Identity, bool, bool) {
+	auth := r.Header.Get("Authorization")
+	if len(a.opt.Identities) == 0 && a.opt.Password == "" {
+		return a.actor, false, true
+	}
+	u, p, basic := r.BasicAuth()
+	match := func(secret string) bool {
+		one, two := sha256.Sum256([]byte(p)), sha256.Sum256([]byte(secret))
+		return secret != "" && subtle.ConstantTimeCompare(one[:], two[:]) == 1
+	}
+	if basic && u == "demo" && match(a.opt.Password) {
+		return a.actor, false, true
+	}
+	if strings.HasPrefix(auth, "Bearer ") {
+		p = strings.TrimPrefix(auth, "Bearer ")
+		if match(a.opt.ReaderToken) {
+			return Identity{}, true, true
+		}
+	}
+	if !basic && !strings.HasPrefix(auth, "Bearer ") {
+		return Identity{}, false, false
+	}
+	for _, id := range a.opt.Identities {
+		subject, _ := r.Context().Value(subjectKey{}).(string)
+		if (id.Subject != "" && subject == id.Subject) || (id.Subject == "" && (!basic || u == id.Login) && match(id.Secret)) {
+			if id.Expires != nil && !time.Now().Before(*id.Expires) {
+				return Identity{}, false, false
+			}
+			id.Secret = ""
+			return id, id.Role != "admin", true
+		}
+	}
+	return Identity{}, false, false
+}
+func (a *Engine) permits(name string, action, editor bool) bool {
+	key := "report:" + name
+	if action {
+		key = "action:" + name
+	}
+	if !a.included(key) {
+		return false
+	}
+	if a.policy == nil {
+		return editor
+	}
+	if action {
+		return slices.Contains(a.policy.Actions, name)
+	}
+	return slices.Contains(a.policy.Reports, name)
+}
+func (a *Engine) ownerSQL(r *Resource, alias string, bind func(any) string) string {
+	if a.policy == nil || slices.Contains(a.policy.Shared, r.Route) {
+		return ""
+	}
+	k := a.policy.Owner[r.Route]
+	if k == "" {
+		return "false"
+	}
+	terms := []string{bind(a.actor.User)}
+	for _, owner := range a.actor.Team {
+		terms = append(terms, bind(owner))
+	}
+	predicate := alias + "." + q(k) + " IN (" + strings.Join(terms, ",") + ")"
+	if queue, ok := a.policy.Queue[r.Route]; ok {
+		stage := alias + "." + q(queue.Field)
+		assignee := alias + "." + q(queue.Assignee)
+		predicate = "(CASE WHEN " + stage + "=" + bind(queue.Value) + " THEN (" + assignee + " IS NULL OR " + assignee + " IN (" + strings.Join(terms, ",") + ")) ELSE " + predicate + " END)"
+	}
+	var ids []string
+	for _, id := range a.actor.Grants[r.Route] {
+		ids = append(ids, bind(id))
+	}
+	if len(ids) > 0 {
+		predicate = "(" + predicate + " OR " + alias + "." + q(r.prefix()+"_id") + " IN (" + strings.Join(ids, ",") + "))"
+	}
+	return predicate
+}
+
+// Project from the locked engine per request. Scoped clients cannot reach raw state or generic mutations.
+func (a *Engine) as(id Identity) *Engine {
+	if id.Role == "admin" && id.User == a.actor.User && id.Login == "" && id.Preferences == a.actor.Preferences {
+		return a
+	}
+	policy := a.config.Policies[id.Role]
+	b := &Engine{version: a.version, root: a, actor: id, policy: &policy, config: a.config, db: a.db, state: State{Revision: a.state.Revision, Rows: map[string][]Row{}}}
+	b.state.Subscription = a.state.Subscription
+	b.state.Rollouts = a.state.Rollouts
+	b.opt.Dir = a.opt.Dir
+	b.opt.AppPrefix = a.opt.AppPrefix
+	b.opt.Release = a.opt.Release
+	b.opt.Operations = a.opt.Operations
+	b.opt.StrictText = a.opt.StrictText
+	b.opt.KeyDirectory = a.opt.KeyDirectory
+	b.opt.ErasureDirectory = a.opt.ErasureDirectory
+	b.opt.PrivacyKey = a.opt.PrivacyKey
+	b.opt.Tenant = a.opt.Tenant
+	if id.Role == "admin" {
+		b.policy = nil
+		b.compiled = a.compiled
+		b.state = a.state
+		b.model = a.model
+		return b
+	}
+	for _, res := range a.catalog(false) {
+		shared := slices.Contains(policy.Shared, res.Route)
+		owner := res.field(policy.Owner[res.Route])
+		if !shared && owner == nil {
+			continue
+		}
+		b.model = append(b.model, res)
+		for _, x := range a.state.Rows[res.Route] {
+			visible := shared
+			if !shared {
+				assigned := x[owner.Key]
+				if queue, ok := policy.Queue[res.Route]; ok && x[res.field(queue.Field).Key] == queue.Value {
+					assigned = x[res.field(queue.Assignee).Key]
+					visible = assigned == nil
+				}
+				visible = visible || num(assigned) == id.User || slices.Contains(id.Team, num(assigned)) || slices.Contains(id.Grants[res.Route], num(x["id"]))
+			}
+			if !visible {
+				continue
+			}
+			b.state.Rows[res.Route] = append(b.state.Rows[res.Route], b.projection(*a.resource(res.Route), x, false, true))
+		}
+	}
+	return b
+}
+func (a *Engine) checkDefinitions() error {
+	if err := a.validateRegion(); err != nil {
+		return err
+	}
+	if err := a.validateEvaluations(); err != nil {
+		return err
+	}
+	if err := a.validateSemantics(); err != nil {
+		return err
+	}
+	if err := a.checkProduct(); err != nil {
+		return err
+	}
+	for route, views := range a.config.Views {
+		r := a.resource(route)
+		if r == nil {
+			return fmt.Errorf("unknown concept entity %s", route)
+		}
+		for name, conditions := range views {
+			for _, rule := range conditions {
+				if r.field(rule.Field) == nil || rule.Op != "missing" && (len(rule.Values) == 0 || !slices.Contains([]string{"eq", "not", "gt", "lt", "gte", "lte"}, rule.Op)) {
+					return fmt.Errorf("invalid condition in %s.%s", route, name)
+				}
+				if kind := r.field(rule.Field).Type; kind == "number" || kind == "integer" {
+					for _, v := range rule.Values {
+						var x float64
+						if strictJSON([]byte(v), &x) != nil || strings.TrimSpace(v) == "null" {
+							return fmt.Errorf("invalid numeric threshold on %s", rule.Field)
+						}
+					}
+				}
+			}
+		}
+	}
+	for name, d := range a.config.Reports {
+		if !ident.MatchString(name) || len(d.Collections) == 0 {
+			return fmt.Errorf("invalid report %s", name)
+		}
+		for key, c := range d.Collections {
+			r := a.resource(c.Resource)
+			if r == nil || !ident.MatchString(key) || c.Offset != 0 && c.Offset != -1 {
+				return fmt.Errorf("invalid collection %s", key)
+			}
+			if slices.Contains(c.Groups, "") {
+				return fmt.Errorf("empty group in %s", key)
+			}
+			for _, k := range append([]string{c.Date, c.PeriodKey, c.Sum, c.Weight}, c.Groups...) {
+				if k != "" && (r.field(k) == nil || r.field(k).protected()) {
+					return fmt.Errorf("invalid report field %s", k)
+				}
+			}
+			if c.Scope != "" {
+				rules, ok := a.config.Views[c.Resource][c.Scope]
+				if !ok {
+					return fmt.Errorf("unknown scope %s", c.Scope)
+				}
+				for _, rule := range rules {
+					if r.field(rule.Field) == nil || r.field(rule.Field).protected() || len(rule.Values) == 0 || !slices.Contains([]string{"eq", "not", "lt", "gt", "gte", "lte"}, rule.Op) {
+						return fmt.Errorf("invalid condition in %s", c.Scope)
+					}
+				}
+			}
+			if len(c.NetBy) > 0 {
+				if len(c.NetBy) != 2 || c.NetBy[0] == c.NetBy[1] || c.Sum == "" || !isMoney(r.field(c.Sum).Unit) {
+					return fmt.Errorf("expected a monetary sum and two distinct groups in %s", key)
+				}
+				for _, field := range c.NetBy {
+					if !slices.Contains(c.Groups, field) || r.field(field).Type != "string" || r.field(field).Optional {
+						return fmt.Errorf("expected a required group in %s", key)
+					}
+				}
+			}
+			if c.Weight != "" && len(r.field(c.Weight).Probabilities) == 0 {
+				return fmt.Errorf("missing weights on %s", key)
+			}
+			if c.Sum != "" && r.field(c.Sum).CurrencyField != "" {
+				return fmt.Errorf("group %s by currency through semantic_query", c.Sum)
+			}
+			if c.Sum != "" && !slices.Contains([]string{"integer", "number"}, r.field(c.Sum).Type) {
+				return fmt.Errorf("non-numeric sum on %s", key)
+			}
+		}
+		for k, m := range d.Metrics {
+			if !ident.MatchString(k) || !slices.Contains([]string{"", "count", "known", "total", "weighted"}, m.Measure) || !slices.Contains([]string{"percent", "ratio", "difference"}, m.Op) {
+				return fmt.Errorf("invalid metric %s", k)
+			}
+			for _, key := range []string{m.Left, m.Right} {
+				c := d.Collections[key]
+				if c.Resource == "" || m.Measure != "count" && c.Sum == "" || m.Measure == "weighted" && c.Weight == "" {
+					return fmt.Errorf("invalid source %s for metric %s", key, k)
+				}
+			}
+			if m.Measure != "count" && m.Measure != "known" {
+				left, right := d.Collections[m.Left], d.Collections[m.Right]
+				l, u := a.resource(left.Resource).field(left.Sum).Unit, a.resource(right.Resource).field(right.Sum).Unit
+				if l != u || m.Op == "difference" && m.Unit != "" && m.Unit != l {
+					return fmt.Errorf("metric %s requires matching units", k)
+				}
+			}
+			if m.Unit == "%" && m.Op != "percent" {
+				return fmt.Errorf("invalid metric %s", k)
+			}
+		}
+	}
+	for k, d := range a.config.Actions {
+		r := a.resource(d.Resource)
+		if !ident.MatchString(k) || r == nil {
+			return fmt.Errorf("invalid action %s", k)
+		}
+		if e := a.checkExtension(d, r); e != nil {
+			return fmt.Errorf("%s: %w", k, e)
+		}
+		if d.Scope != "" && a.config.Views[r.Route][d.Scope] == nil {
+			return fmt.Errorf("invalid scope %s", d.Scope)
+		}
+		if d.DifferentFrom != "" && (a.config.IdentityResource == "" || r.field(d.DifferentFrom) == nil || r.field(d.DifferentFrom).Ref != a.config.IdentityResource || r.field(d.DifferentFrom).protected()) {
+			return fmt.Errorf("invalid separation rule")
+		}
+		if d.Self != "" && (!slices.Contains(d.Inputs, d.Self) || r.field(d.Self) == nil || r.field(d.Self).Ref != a.config.IdentityResource) {
+			return fmt.Errorf("invalid identity binding %s", k)
+		}
+		for _, key := range d.Inputs {
+			f := r.field(key)
+			if f == nil || f.protected() || f.Managed || f.Key == "id" || f.Key == "version" {
+				return fmt.Errorf("invalid action input %s", key)
+			}
+		}
+		for _, values := range []Row{d.Require, d.Set} {
+			for key, v := range values {
+				f := r.field(key)
+				if f == nil || f.protected() || f.Managed || !f.check(v) || f.Key == "id" || f.Key == "version" {
+					return fmt.Errorf("invalid action value %s", key)
+				}
+			}
+		}
+		if d.Event != "" && (!ident.MatchString(strings.ToLower(d.Event)) || len(d.Inputs)+len(d.Set) > 0 || d.After != "") {
+			return fmt.Errorf("invalid event %s", k)
+		}
+		if d.After != "" && (a.config.Actions[d.After].DifferentFrom != "" || a.config.Actions[d.After].Extension != nil || a.config.Actions[d.After].Event != "" || a.config.Actions[d.After].Resource != d.Resource || a.config.Actions[d.After].After != "" || len(a.config.Actions[d.After].Inputs) != 0 || d.Delay < 1) {
+			return fmt.Errorf("invalid deferred action %s", k)
+		}
+	}
+	for role, p := range a.config.Policies {
+		visible := func(route string) bool { return slices.Contains(p.Shared, route) || p.Owner[route] != "" }
+		if p.Home != "" && !visible(p.Home) {
+			return fmt.Errorf("role %s cannot see its home", role)
+		}
+		for name, gate := range p.Gates {
+			route := a.config.Actions[name].Resource
+			rules := a.config.Views[route][gate.Scope]
+			if !slices.Contains(p.Actions, name) || gate.Scope == "" || len(rules) == 0 || gate.Explanation == "" {
+				return fmt.Errorf("invalid action gate %s", name)
+			}
+			for _, rule := range rules {
+				if a.resource(route).field(rule.Field).protected() {
+					return fmt.Errorf("private action gate %s", name)
+				}
+			}
+		}
+		for route, key := range p.Owner {
+			r := a.resource(route)
+			if r == nil || r.field(key) == nil || r.field(key).Type != "integer" || r.field(key).protected() || slices.Contains(p.Shared, route) {
+				return fmt.Errorf("invalid owner for %s", role)
+			}
+		}
+		for route, queue := range p.Queue {
+			r := a.resource(route)
+			if r == nil || p.Owner[route] == "" {
+				return fmt.Errorf("queue requires owner on %s", route)
+			}
+			field, to := r.field(queue.Field), r.field(queue.Assignee)
+			if queue.Due != "" {
+				if due := r.field(queue.Due); due == nil || due.protected() || due.Type != "date" {
+					return fmt.Errorf("invalid due field in %s queue", role)
+				}
+			}
+			if field == nil || field.protected() || !slices.Contains(field.Enum, queue.Value) || to == nil || to.protected() || to.Ref != a.config.IdentityResource || !to.Optional {
+				return fmt.Errorf("invalid queue on %s", route)
+			}
+		}
+		for _, route := range p.Shared {
+			if a.resource(route) == nil {
+				return fmt.Errorf("unknown resource %s", route)
+			}
+		}
+		for _, name := range p.Actions {
+			if !visible(a.config.Actions[name].Resource) {
+				return fmt.Errorf("invalid action permission %s", name)
+			}
+		}
+		for _, name := range p.Reports {
+			d, ok := a.config.Reports[name]
+			if !ok {
+				return fmt.Errorf("invalid report permission %s", name)
+			}
+			for _, c := range d.Collections {
+				if !visible(c.Resource) {
+					return fmt.Errorf("missing report permission %s", c.Resource)
+				}
+				for _, key := range c.Groups {
+					if ref := a.resource(c.Resource).field(key).Ref; ref != "" && !slices.Contains(p.Shared, ref) {
+						return fmt.Errorf("group labels require shared %s", ref)
+					}
+				}
+			}
+		}
+	}
+	for _, notice := range a.config.Notices {
+		if notice.Explanation == "" || len(notice.Terms) == 0 || notice.Tool != "" && !a.registeredTool(notice.Tool) {
+			return fmt.Errorf("invalid capability notice %s", notice.Tool)
+		}
+	}
+	for _, topic := range a.config.Topics {
+		if topic.Tool != "" {
+			name, isAction := strings.CutPrefix(topic.Tool, "act_")
+			if isAction {
+				if _, ok := a.config.Actions[name]; !ok {
+					return fmt.Errorf("unknown help action %s", name)
+				}
+			} else if name, ok := strings.CutPrefix(topic.Tool, "report_"); !ok || a.config.Reports[name].Collections == nil {
+				return fmt.Errorf("unknown help report %s", topic.Tool)
+			}
+		}
+		if topic.Metric != "" {
+			if _, ok := a.config.Reports[strings.TrimPrefix(topic.Tool, "report_")].Metrics[topic.Metric]; !ok {
+				return fmt.Errorf("unknown help metric %s", topic.Metric)
+			}
+		}
+		if topic.Group != "" || topic.Collection != "" {
+			name, ok := strings.CutPrefix(topic.Tool, "report_")
+			c := a.config.Reports[name].Collections[topic.Collection]
+			if !ok || c.Sum == "" || (topic.Group != "" && !slices.Contains(c.Groups, topic.Group)) {
+				return fmt.Errorf("unknown report group in help topic %s", topic.Title)
+			}
+		}
+		if topic.Resource != "" {
+			r := a.resource(topic.Resource)
+			if r == nil || topic.Scope != "" && a.config.Views[topic.Resource][topic.Scope] == nil {
+				return fmt.Errorf("invalid help scope for %s", topic.Title)
+			}
+			for _, keys := range [][]string{topic.Coverage, topic.ResultFields} {
+				for _, key := range keys {
+					if r.field(key) == nil {
+						return fmt.Errorf("unknown help field %s", key)
+					}
+				}
+			}
+		}
+	}
+	users := map[string]bool{"demo": true}
+	secrets := map[string]bool{"": true, a.opt.Password: true, a.opt.ReaderToken: true}
+	agents := map[string]bool{}
+	for _, id := range a.opt.Identities {
+		if id.Automation != nil {
+			if agents[id.Automation.Name] {
+				return fmt.Errorf("duplicate automation name")
+			}
+			agents[id.Automation.Name] = true
+		}
+		if id.Automation != nil && !a.validAgent(id) {
+			return fmt.Errorf("invalid automation binding")
+		}
+		if id.Replay && id.Role != "admin" {
+			return fmt.Errorf("replay access requires an administrator")
+		}
+		if id.Role == "delivery" {
+			if !ident.MatchString(id.Destination) || id.Login == "" || users[id.Login] || (id.Subject == "" && secrets[id.Secret]) || id.User != 0 || len(id.Grants)+len(id.Team)+len(id.Purposes) != 0 {
+				return fmt.Errorf("invalid delivery identity")
+			}
+			users[id.Login] = true
+			secrets[id.Secret] = true
+			continue
+		}
+		if id.Destination != "" {
+			return fmt.Errorf("only delivery identities may bind a destination")
+		}
+		_, ok := a.config.Policies[id.Role]
+		if !ok && id.Role != "admin" || id.Login == "" || users[id.Login] || (id.Subject == "" && secrets[id.Secret]) || id.User < 1 || a.state.find(a.config.IdentityResource, id.User) == nil {
+			return fmt.Errorf("invalid login, role, user or duplicate credential for %q", id.Login)
+		}
+		for _, member := range id.Team {
+			if member < 1 || a.state.find(a.config.IdentityResource, member) == nil {
+				return fmt.Errorf("unknown team member")
+			}
+		}
+		for route, records := range id.Grants {
+			if a.config.Policies[id.Role].Owner[route] == "" {
+				return fmt.Errorf("grant requires an owned resource")
+			}
+			for _, rid := range records {
+				if rid <= 0 || a.state.find(route, rid) == nil {
+					return fmt.Errorf("invalid granted record")
+				}
+			}
+		}
+		users[id.Login] = true
+		secrets[id.Secret] = true
+	}
+	return nil
+}

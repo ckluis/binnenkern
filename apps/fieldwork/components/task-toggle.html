@@ -1,0 +1,5 @@
+{{if .onHold}}<span>On hold</span>{{else if eq .tsk_handoff "pending"}}<span>Awaiting acceptance</span>{{else}}<form class="inline" method="post" action="/actions/tasks/{{tsk_id}}">
+  <input type="hidden" name="tsk_version" value="{{tsk_version}}">
+  <button name="tsk_done" value="{{if .tsk_done}}false{{else}}true{{end}}" class="tick {{if .tsk_done}}checked{{end}}" aria-label="Toggle completion">{{if .tsk_done}}{{template "icon-check"}}{{end}}</button>
+</form>
+{{end}}

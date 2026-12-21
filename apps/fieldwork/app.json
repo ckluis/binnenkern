@@ -1,0 +1,1544 @@
+{
+  "Rollouts": {"calls":{"Target":"action:log_call","Percent":100}},
+  "Regions": {
+    "en-US": {
+      "Language": "en",
+      "DateFormat": "Jan 2",
+      "Direction": "ltr"
+    },
+    "nl-NL": {
+      "Language": "nl",
+      "DateFormat": "02-01-2006",
+      "Direction": "ltr"
+    },
+    "de-DE": {
+      "Language": "de",
+      "DateFormat": "02.01.2006",
+      "Direction": "ltr"
+    },
+    "fr-FR": {
+      "Language": "fr",
+      "DateFormat": "02/01/2006",
+      "Direction": "ltr"
+    },
+    "en-GB": {
+      "Language": "en",
+      "DateFormat": "02/01/2006",
+      "Direction": "ltr"
+    }
+  },
+  "Translations": {
+    "nl": {
+      "Search": {
+        "Label": "Zoeken"
+      },
+      "Help": {
+        "Label": "Hulp"
+      },
+      "Feedback": {
+        "Label": "Feedback"
+      },
+      "My day": {
+        "Label": "Mijn dag"
+      },
+      "Workspace": {
+        "Label": "Werkruimte"
+      },
+      "Opportunities": {
+        "Label": "Verkoopkansen"
+      },
+      "Accounts": {
+        "Label": "Bedrijven"
+      },
+      "Contacts": {
+        "Label": "Contacten"
+      },
+      "Tasks": {
+        "Label": "Taken"
+      },
+      "Customer success": {
+        "Label": "Klantbeheer"
+      },
+      "Forecast": {
+        "Label": "Prognose"
+      },
+      "Views": {
+        "Label": "Weergaven"
+      },
+      "My open deals": {
+        "Label": "Mijn open kansen"
+      },
+      "Past close date": {
+        "Label": "Sluitdatum verstreken"
+      },
+      "Closing in 30 days": {
+        "Label": "Sluit binnen 30 dagen"
+      },
+      "Favorites": {
+        "Label": "Favorieten"
+      },
+      "Account": {
+        "Label": "Bedrijf"
+      },
+      "Owner": {
+        "Label": "Eigenaar"
+      },
+      "Next action": {
+        "Label": "Volgende actie"
+      },
+      "Overdue": {
+        "Label": "Te laat"
+      },
+      "Last call": {
+        "Label": "Laatste gesprek"
+      },
+      "Won on": {
+        "Label": "Gewonnen op"
+      },
+      "opp_amount": {
+        "Label": "Dealwaarde",
+        "Description": "Verwachte waarde van de verkoopkans in USD."
+      },
+      "opp_stage": {
+        "Label": "Fase"
+      },
+      "opp_closeDate": {
+        "Label": "Sluitdatum"
+      },
+      "opp_name": {
+        "Label": "Verkoopkans"
+      },
+      "proposal": {
+        "Label": "Voorstel"
+      },
+      "negotiation": {
+        "Label": "Onderhandeling"
+      },
+      "closedWon": {
+        "Label": "Gewonnen"
+      },
+      "closedLost": {
+        "Label": "Verloren"
+      },
+      "act_win_deal": {
+        "Label": "Hoe sluit ik een deal af?",
+        "Answer": "Markeer de verkoopkans als gewonnen om de onboarding te starten.",
+        "ScopedAnswer": "Markeer de verkoopkans als gewonnen om de onboarding te starten.",
+        "Terms": [
+          "Hoe sluit ik een deal af"
+        ]
+      }
+    },
+    "de": {
+      "Search": {
+        "Label": "Suche"
+      },
+      "Help": {
+        "Label": "Hilfe"
+      },
+      "Feedback": {
+        "Label": "Feedback"
+      },
+      "My day": {
+        "Label": "Mein Tag"
+      },
+      "Workspace": {
+        "Label": "Arbeitsbereich"
+      },
+      "Opportunities": {
+        "Label": "Verkaufschancen"
+      },
+      "Accounts": {
+        "Label": "Unternehmen"
+      },
+      "Contacts": {
+        "Label": "Kontakte"
+      },
+      "Tasks": {
+        "Label": "Aufgaben"
+      },
+      "Customer success": {
+        "Label": "Kundenbetreuung"
+      },
+      "Forecast": {
+        "Label": "Prognose"
+      },
+      "Views": {
+        "Label": "Ansichten"
+      },
+      "My open deals": {
+        "Label": "Meine offenen Chancen"
+      },
+      "Past close date": {
+        "Label": "Abschluss überfällig"
+      },
+      "Closing in 30 days": {
+        "Label": "Abschluss in 30 Tagen"
+      },
+      "Favorites": {
+        "Label": "Favoriten"
+      },
+      "Account": {
+        "Label": "Unternehmen"
+      },
+      "Owner": {
+        "Label": "Zuständig"
+      },
+      "Next action": {
+        "Label": "Nächste Aktion"
+      },
+      "Overdue": {
+        "Label": "Überfällig"
+      },
+      "Last call": {
+        "Label": "Letzter Anruf"
+      },
+      "Won on": {
+        "Label": "Gewonnen am"
+      },
+      "opp_amount": {
+        "Label": "Auftragswert",
+        "Description": "Erwarteter Auftragswert in USD."
+      },
+      "opp_stage": {
+        "Label": "Phase"
+      },
+      "opp_closeDate": {
+        "Label": "Abschlussdatum"
+      },
+      "opp_name": {
+        "Label": "Verkaufschance"
+      },
+      "proposal": {
+        "Label": "Angebot"
+      },
+      "negotiation": {
+        "Label": "Verhandlung"
+      },
+      "closedWon": {
+        "Label": "Gewonnen"
+      },
+      "closedLost": {
+        "Label": "Verloren"
+      },
+      "act_win_deal": {
+        "Label": "Wie gewinne ich einen Deal?",
+        "Answer": "Als gewonnen markieren, um das Onboarding zu starten.",
+        "ScopedAnswer": "Als gewonnen markieren, um das Onboarding zu starten.",
+        "Terms": [
+          "Wie gewinne ich einen Deal"
+        ]
+      }
+    },
+    "fr": {
+      "Search": {
+        "Label": "Rechercher"
+      },
+      "Help": {
+        "Label": "Aide"
+      },
+      "Feedback": {
+        "Label": "Avis"
+      },
+      "My day": {
+        "Label": "Ma journée"
+      },
+      "Workspace": {
+        "Label": "Espace de travail"
+      },
+      "Opportunities": {
+        "Label": "Opportunités"
+      },
+      "Accounts": {
+        "Label": "Comptes"
+      },
+      "Contacts": {
+        "Label": "Contacts"
+      },
+      "Tasks": {
+        "Label": "Tâches"
+      },
+      "Customer success": {
+        "Label": "Suivi client"
+      },
+      "Forecast": {
+        "Label": "Prévisions"
+      },
+      "Views": {
+        "Label": "Vues"
+      },
+      "My open deals": {
+        "Label": "Mes opportunités ouvertes"
+      },
+      "Past close date": {
+        "Label": "Clôture dépassée"
+      },
+      "Closing in 30 days": {
+        "Label": "Clôture sous 30 jours"
+      },
+      "Favorites": {
+        "Label": "Favoris"
+      },
+      "Account": {
+        "Label": "Compte"
+      },
+      "Owner": {
+        "Label": "Responsable"
+      },
+      "Next action": {
+        "Label": "Prochaine action"
+      },
+      "Overdue": {
+        "Label": "En retard"
+      },
+      "Last call": {
+        "Label": "Dernier appel"
+      },
+      "Won on": {
+        "Label": "Gagné le"
+      },
+      "opp_amount": {
+        "Label": "Montant",
+        "Description": "Montant prévu en USD."
+      },
+      "opp_stage": {
+        "Label": "Étape"
+      },
+      "opp_closeDate": {
+        "Label": "Date de clôture"
+      },
+      "opp_name": {
+        "Label": "Opportunité"
+      },
+      "proposal": {
+        "Label": "Proposition"
+      },
+      "negotiation": {
+        "Label": "Négociation"
+      },
+      "closedWon": {
+        "Label": "Gagné"
+      },
+      "closedLost": {
+        "Label": "Perdu"
+      },
+      "act_win_deal": {
+        "Label": "Comment gagner une affaire?",
+        "Answer": "Marquez l’opportunité comme gagnée pour lancer l’intégration.",
+        "ScopedAnswer": "Marquez l’opportunité comme gagnée pour lancer l’intégration.",
+        "Terms": [
+          "Comment gagner une affaire"
+        ]
+      }
+    }
+  },
+  "AccountingCurrency": "USD",
+  "Evaluations": {
+    "win_deal": {
+      "Criteria": {
+        "amount": {
+          "Kind": "preserve",
+          "Field": "opp_amount",
+          "Critical": true
+        },
+        "kickoff": {
+          "Kind": "exactlyOne",
+          "Child": "tasks",
+          "Link": "tsk_opp_fk",
+          "Marker": "tsk_handoff",
+          "Critical": true
+        },
+        "successOwner": {
+          "Kind": "matches",
+          "Child": "tasks",
+          "Link": "tsk_opp_fk",
+          "Marker": "tsk_handoff",
+          "Field": "tsk_usr_success_fk",
+          "From": "opp_acc_fk.acc_usr_success_fk",
+          "Critical": true
+        }
+      },
+      "Scenarios": [
+        "A rep can win an owned deal",
+        "Another rep cannot take that action"
+      ],
+      "MinSamples": 2,
+      "Scope": "pilotProposal"
+    }
+  },
+  "name": "Fieldwork",
+  "home": "/opportunities",
+  "DefaultSort": {
+    "opportunities": {
+      "soon": "opp_closeDate"
+    }
+  },
+  "FeedbackWorkflows": {
+    "call-prep": "Prepare for a customer call",
+    "follow-up": "Plan and complete a follow-up",
+    "pipeline-review": "Review the pipeline",
+    "close-deal": "Close a deal and start onboarding",
+    "renewal-review": "Review renewals and churn risk",
+    "unlisted": "Suggest a new workflow"
+  },
+  "ComponentLabels": {
+    "activity-timeline": "Activity and call notes",
+    "opportunity-board": "Kanban board",
+    "record-panel": "Record side panel",
+    "collection-toolbar": "List filters and views",
+    "workspace-nav": "Sidebar",
+    "today-view": "My day overview"
+  },
+  "Aliases": {
+    "/app/": "/opportunities",
+    "/pipeline": "/opportunities",
+    "/app/index.html": "/opportunities",
+    "/deals/:id": "/opportunities/:id"
+  },
+  "Views": {
+    "opportunities": {
+      "pilotProposal": [{"Field":"opp_stage","Op":"eq","Values":["proposal"]}],
+      "open": [
+        {
+          "Field": "opp_stage",
+          "Op": "not",
+          "Values": [
+            "closedWon",
+            "closedLost"
+          ]
+        }
+      ],
+      "risk": [
+        {
+          "Field": "opp_stage",
+          "Op": "not",
+          "Values": [
+            "closedWon",
+            "closedLost"
+          ]
+        },
+        {
+          "Field": "opp_closeDate",
+          "Op": "lt",
+          "Values": [
+            "today"
+          ]
+        }
+      ],
+      "soon": [
+        {
+          "Field": "opp_stage",
+          "Op": "not",
+          "Values": [
+            "closedWon",
+            "closedLost"
+          ]
+        },
+        {
+          "Field": "opp_closeDate",
+          "Op": "gte",
+          "Values": [
+            "today"
+          ]
+        },
+        {
+          "Field": "opp_closeDate",
+          "Op": "lte",
+          "Values": [
+            "in30days"
+          ]
+        }
+      ],
+      "won": [
+        {
+          "Field": "opp_stage",
+          "Op": "eq",
+          "Values": [
+            "closedWon"
+          ]
+        }
+      ],
+      "thisMonth": [
+        {
+          "Field": "opp_stage",
+          "Op": "not",
+          "Values": [
+            "closedWon",
+            "closedLost"
+          ]
+        },
+        {
+          "Field": "opp_closeDate",
+          "Op": "gte",
+          "Values": [
+            "monthStart"
+          ]
+        },
+        {
+          "Field": "opp_closeDate",
+          "Op": "lt",
+          "Values": [
+            "nextMonthStart"
+          ]
+        }
+      ],
+      "decided": [
+        {
+          "Field": "opp_stage",
+          "Op": "eq",
+          "Values": [
+            "closedWon",
+            "closedLost"
+          ]
+        }
+      ],
+      "noNext": [
+        {
+          "Field": "opp_nextStep",
+          "Op": "missing"
+        }
+      ]
+    },
+    "tasks": {
+      "open": [
+        {
+          "Field": "tsk_done",
+          "Op": "eq",
+          "Values": [
+            "false"
+          ]
+        }
+      ],
+      "today": [
+        {
+          "Field": "tsk_done",
+          "Op": "eq",
+          "Values": [
+            "false"
+          ]
+        },
+        {
+          "Field": "tsk_dueDate",
+          "Op": "lte",
+          "Values": [
+            "today"
+          ]
+        }
+      ],
+      "done": [
+        {
+          "Field": "tsk_done",
+          "Op": "eq",
+          "Values": [
+            "true"
+          ]
+        }
+      ],
+      "incoming": [
+        {
+          "Field": "tsk_handoff",
+          "Op": "eq",
+          "Values": [
+            "pending"
+          ]
+        }
+      ]
+    },
+    "accounts": {
+      "atRisk": [
+        {
+          "Field": "acc_health",
+          "Op": "eq",
+          "Values": [
+            "atRisk"
+          ]
+        },
+        {
+          "Field": "acc_renewalDate",
+          "Op": "gte",
+          "Values": [
+            "today"
+          ]
+        },
+        {
+          "Field": "acc_renewalDate",
+          "Op": "lte",
+          "Values": [
+            "in90days"
+          ]
+        }
+      ],
+      "renewals": [
+        {
+          "Field": "acc_renewalDate",
+          "Op": "gte",
+          "Values": [
+            "today"
+          ]
+        },
+        {
+          "Field": "acc_renewalDate",
+          "Op": "lte",
+          "Values": [
+            "in90days"
+          ]
+        }
+      ]
+    }
+  },
+  "Rollup": {
+    "Parent": "opportunities",
+    "Child": "tasks",
+    "Foreign": "deal",
+    "Done": "done",
+    "Due": "due",
+    "Title": "name",
+    "Link": "nextTask",
+    "Text": "next",
+    "Date": "nextDate",
+    "Phase": {
+      "ParentField": "stage",
+      "Value": "closedWon",
+      "Marker": "handoff",
+      "Pending": "pending",
+      "Stop": [
+        "closedLost"
+      ]
+    }
+  },
+  "Transitions": [
+    {
+      "Resource": "opportunities",
+      "Key": "stage",
+      "Value": "closedWon",
+      "Stamp": "wonAt"
+    },
+    {
+      "Resource": "tasks",
+      "Key": "handoff",
+      "Value": "accepted",
+      "Stamp": "acceptedAt",
+      "Require": "success",
+      "Final": true,
+      "Assign": "owner"
+    }
+  ],
+  "Topics": [
+    {
+      "Title": "Record a lost deal",
+      "Terms": [
+        "I lost a deal",
+        "mark this deal as lost",
+        "close as lost",
+        "mark lost",
+        "deal as lost",
+        "lost the deal",
+        "close lost",
+        "lost a deal"
+      ],
+      "Answer": "Open the deal, edit Stage to Closed lost and save. Check the current version first. This does not create onboarding.",
+      "ScopedAnswer": "Ask an editor to set Stage to Closed lost. This workspace has no loss action. Share the deal number and reason with the editor.",
+      "Link": "/opportunities?scope=open",
+      "Resource": "opportunities",
+      "Scope": "open",
+      "ResultFields": [
+        "opp_id",
+        "opp_name",
+        "opp_stage"
+      ]
+    },
+    {
+      "Title": "Deals missing a next step",
+      "Terms": [
+        "Which deals have no next step",
+        "deals with no next step",
+        "missing next steps",
+        "deals need a next step",
+        "deals missing next steps",
+        "what deals need a next step",
+        "deals without next steps",
+        "deals without a next step",
+        "which deals need a next step"
+      ],
+      "Resource": "opportunities",
+      "Scope": "noNext",
+      "Answer": "These deals have no recorded next step. Review their open tasks before scheduling follow-up.",
+      "Link": "/opportunities?scope=noNext",
+      "ResultFields": [
+        "opp_id",
+        "opp_name",
+        "opp_stage"
+      ]
+    },
+    {
+      "Title": "Choose the closing outcome",
+      "Terms": [
+        "How do I close a deal",
+        "close a deal"
+      ],
+      "Clarify": true,
+      "Answer": "Was the deal won or lost? Confirm the outcome before changing the stage.",
+      "Choices": {
+        "won": "win a deal",
+        "lost": "close as lost"
+      }
+    },
+    {
+      "Title": "Find customers at risk of churn",
+      "Terms": [
+        "churn",
+        "churning",
+        "health",
+        "retention",
+        "arr",
+        "at risk"
+      ],
+      "Answer": "Open Customer success → At risk · 90 days. This includes at-risk accounts renewing today through day 90. Check unknown health, missing renewal dates and missing ARR before quoting totals. ARR excludes one-time fees.",
+      "Link": "/success?scope=atRisk",
+      "Fields": [
+        "acc_health",
+        "acc_renewalDate",
+        "acc_arr",
+        "acc_usr_success_fk"
+      ],
+      "Resource": "accounts",
+      "Scope": "atRisk",
+      "ResultFields": [
+        "acc_id",
+        "acc_name",
+        "acc_health",
+        "acc_renewalDate",
+        "acc_arr",
+        "acc_usr_success_fk",
+        "acc_healthReason"
+      ],
+      "Coverage": [
+        "acc_health",
+        "acc_renewalDate",
+        "acc_arr"
+      ],
+      "Tool": "report_renewals",
+      "ScopedAnswer": "Check at-risk accounts renewing today through day 90 within your access. Missing health, renewal dates and ARR can understate exposure."
+    },
+    {
+      "Title": "Accept an onboarding handoff",
+      "Terms": [
+        "onboarding",
+        "handoff",
+        "kickoff",
+        "customer success"
+      ],
+      "Answer": "Open Customer success → Handoffs. Reuse an existing kickoff task or create one when missing. Select the person accepting the handoff. This is independent of account ownership.",
+      "Link": "/success?scope=handoffs",
+      "Fields": [
+        "tsk_handoff",
+        "tsk_usr_success_fk",
+        "tsk_acceptedAt"
+      ],
+      "Tool": "act_accept_handoff",
+      "ScopedAnswer": "Open Tasks to claim an unassigned kickoff or accept one routed to you. Acceptance transfers the task to you. The sales owner stays unchanged."
+    },
+    {
+      "Title": "Explain the forecast",
+      "Terms": [
+        "quota",
+        "forecast",
+        "weighted",
+        "commit",
+        "upside",
+        "revenue",
+        "quarter",
+        "closed won",
+        "bookings",
+        "cash"
+      ],
+      "Answer": "Select a calendar quarter. Open deals use target dates. Weighted pipeline multiplies value by stage probability. Past-due deals are shown separately. Wins use the latest actual win in UTC and exclude unknown dates from quarters. Quota compares won deal value to the team target. No cash or payment ledger is connected.",
+      "Link": "/forecast?period=current",
+      "Fields": [
+        "opp_stage",
+        "opp_closeDate",
+        "opp_wonAt",
+        "opp_forecast",
+        "qta_amount"
+      ],
+      "Tool": "report_forecast",
+      "ScopedAnswer": "Weighted open value is the sum of each open deal amount multiplied by its stage probability. Quarterly forecasts exclude overdue open deals. Bookings use the actual win date. Cash collection is unavailable."
+    },
+    {
+      "Title": "Prepare for a call",
+      "Terms": [
+        "activity",
+        "conversation",
+        "notes",
+        "buyer",
+        "meeting",
+        "prepare for a call",
+        "call prep",
+        "last call"
+      ],
+      "Answer": "Open a deal → Activity. For an assistant use get_activity with resource and id. Cite the source and date. Calls are customer touches. Internal notes and changes are not.",
+      "Link": "/opportunities",
+      "Fields": [
+        "opp_id"
+      ]
+    },
+    {
+      "Title": "Plan a follow-up",
+      "Terms": [
+        "next step",
+        "follow-up",
+        "overdue",
+        "task",
+        "coaching"
+      ],
+      "Answer": "The earliest open task supplies the next step and date. Edit or finish that task to move to the next one. Use Past close to check overdue actions and the last logged call.",
+      "Link": "/opportunities?scope=risk",
+      "Fields": [
+        "opp_tsk_next_fk",
+        "opp_nextStepDate",
+        "tsk_dueDate"
+      ],
+      "Tool": "act_complete_task",
+      "ScopedAnswer": "Complete your earliest open task to advance a linked next step. Independently edited next steps are preserved."
+    },
+    {
+      "Title": "Close a deal as won",
+      "Terms": [
+        "deal as won",
+        "mark won",
+        "win a deal",
+        "won a deal",
+        "won the deal",
+        "close a sale",
+        "win_deal"
+      ],
+      "Tool": "act_win_deal",
+      "Answer": "Set an open deal to Closed won, or call win_deal with the deal ID and current version. Winning records the win time and creates a kickoff once.",
+      "Link": "/opportunities?scope=open",
+      "Fields": [
+        "opp_stage",
+        "opp_wonAt",
+        "opp_version"
+      ],
+      "ScopedAnswer": "Choose Win deal on an open opportunity. The form supplies its ID and current version. Winning records the win time and creates the kickoff once."
+    },
+    {
+      "Title": "Review open opportunities",
+      "Terms": [
+        "open deals",
+        "my pipeline",
+        "open opportunities",
+        "active deals",
+        "sales funnel",
+        "weighted pipeline"
+      ],
+      "Tool": "report_pipeline",
+      "Answer": "Open deals exclude won and lost opportunities. The pipeline report groups visible deals by owner and stage. Weighted value uses each stage probability.",
+      "Link": "/opportunities?scope=open",
+      "Fields": [
+        "opp_stage",
+        "opp_amount",
+        "opp_usr_owner_fk"
+      ],
+      "Resource": "opportunities",
+      "Scope": "open",
+      "ResultFields": [
+        "opp_id",
+        "opp_name",
+        "opp_amount",
+        "opp_closeDate",
+        "opp_stage"
+      ],
+      "Collection": "open"
+    },
+    {
+      "Title": "Find deals past their target date",
+      "Terms": [
+        "past their close date",
+        "past close",
+        "overdue deals",
+        "past due deals",
+        "missed close",
+        "past the close date",
+        "slipped deals",
+        "deals have slipped",
+        "slipped opportunities",
+        "missed their close",
+        "deals need attention today"
+      ],
+      "Tool": "report_pipeline",
+      "Answer": "These deals are still open with a target close date before today. A missed target date is separate from an overdue task.",
+      "Link": "/opportunities?scope=risk",
+      "Fields": [
+        "opp_closeDate",
+        "opp_stage"
+      ],
+      "Resource": "opportunities",
+      "Scope": "risk",
+      "ResultFields": [
+        "opp_id",
+        "opp_name",
+        "opp_amount",
+        "opp_closeDate",
+        "opp_stage"
+      ]
+    },
+    {
+      "Title": "Upcoming account renewals",
+      "Terms": [
+        "renewal",
+        "accounts expiring",
+        "up for renewal",
+        "renewing"
+      ],
+      "Tool": "report_renewals",
+      "Resource": "accounts",
+      "Scope": "renewals",
+      "Fields": [
+        "acc_health",
+        "acc_renewalDate",
+        "acc_arr",
+        "acc_usr_success_fk"
+      ],
+      "ResultFields": [
+        "acc_id",
+        "acc_name",
+        "acc_health",
+        "acc_renewalDate",
+        "acc_arr",
+        "acc_usr_success_fk",
+        "acc_healthReason"
+      ],
+      "Coverage": [
+        "acc_health",
+        "acc_renewalDate",
+        "acc_arr"
+      ],
+      "Answer": "Includes all visible accounts renewing today through day 90, regardless of health. Check missing renewal dates before quoting a total. At-risk renewals are a subset.",
+      "Link": "/success?scope=renewals"
+    },
+    {
+      "Title": "Deals targeted for this month",
+      "Terms": [
+        "close this month",
+        "closing this month",
+        "this month’s deals"
+      ],
+      "Tool": "report_pipeline",
+      "Resource": "opportunities",
+      "Scope": "thisMonth",
+      "Fields": [
+        "opp_closeDate",
+        "opp_stage",
+        "opp_amount"
+      ],
+      "ResultFields": [
+        "opp_id",
+        "opp_name",
+        "opp_closeDate",
+        "opp_amount"
+      ],
+      "Answer": "Shows visible open deals with a close date in the current calendar month, including any already past due. This is a target date, not a booking.",
+      "Link": "/opportunities?scope=thisMonth",
+      "Collection": "thisMonth"
+    },
+    {
+      "Title": "Log a customer call",
+      "Terms": [
+        "log a call",
+        "record a call",
+        "log call",
+        "log_call"
+      ],
+      "Tool": "act_log_call",
+      "Fields": [
+        "opp_name",
+        "opp_version"
+      ],
+      "Link": "/opportunities",
+      "Answer": "Open a deal and choose Activity → Log call. Enter a concise summary. Calls count as customer touches.",
+      "ScopedAnswer": "Find the opportunity in My workspace. Enter the call summary and choose Log call. The action records your identity and advances the version."
+    },
+    {
+      "Title": "Deal win rate",
+      "Terms": [
+        "win rate",
+        "win percentage",
+        "win ratio"
+      ],
+      "Tool": "report_forecast",
+      "Metric": "winRate",
+      "Fields": [
+        "opp_stage",
+        "opp_closeDate"
+      ],
+      "Link": "/forecast",
+      "Answer": "This answer covers all dates. Choose a quarter in Forecast to narrow the target dates. Current wins divided by current wins plus losses, counted by deal. Quarters use target close dates. Reopened deals leave the cohort until closed again. No decisions means no rate."
+    },
+    {
+      "Title": "Apply a discount",
+      "Terms": [
+        "apply a discount"
+      ],
+      "Tool": "act_apply_discount",
+      "Answer": "Reduce the open deal amount by 15 percent, rounded to cents.",
+      "Fields": []
+    }
+  ],
+  "IdentityResource": "users",
+  "DefaultUser": 1,
+  "Reports": {
+    "forecast": {
+      "Description": "Forecast by quarter. Open target dates exclude overdue deals in quarterly views. Weighted value uses stage probabilities. Actual win times determine bookings.",
+      "Collections": {
+        "open": {
+          "Resource": "opportunities",
+          "Scope": "open",
+          "Date": "opp_closeDate",
+          "Remaining": true,
+          "Sum": "opp_amount",
+          "Weight": "opp_stage",
+          "Groups": [
+            "opp_forecast",
+            "opp_stage",
+            "opp_usr_owner_fk"
+          ]
+        },
+        "won": {
+          "Resource": "opportunities",
+          "Scope": "won",
+          "Date": "opp_wonAt",
+          "Sum": "opp_amount",
+          "Groups": [
+            "opp_acc_fk"
+          ]
+        },
+        "previous": {
+          "Resource": "opportunities",
+          "Scope": "won",
+          "Date": "opp_wonAt",
+          "Offset": -1,
+          "Sum": "opp_amount"
+        },
+        "undated": {
+          "Resource": "opportunities",
+          "Scope": "won",
+          "Date": "opp_wonAt",
+          "Undated": true,
+          "Sum": "opp_amount"
+        },
+        "overdue": {
+          "Resource": "opportunities",
+          "Scope": "risk",
+          "Sum": "opp_amount",
+          "Items": true
+        },
+        "quota": {
+          "Resource": "quotas",
+          "PeriodKey": "qta_name",
+          "Sum": "qta_amount",
+          "Items": true
+        },
+        "winsByTarget": {
+          "Resource": "opportunities",
+          "Scope": "won",
+          "Date": "opp_closeDate"
+        },
+        "decisions": {
+          "Resource": "opportunities",
+          "Scope": "decided",
+          "Date": "opp_closeDate"
+        }
+      },
+      "Metrics": {
+        "attainment": {
+          "Left": "won",
+          "Right": "quota",
+          "Op": "percent",
+          "Unit": "%",
+          "Description": "Booked value divided by team quota for the selected quarter."
+        },
+        "change": {
+          "Left": "won",
+          "Right": "previous",
+          "Op": "difference",
+          "Unit": "USD",
+          "Description": "Won value less prior-quarter won value by actual win date."
+        },
+        "winRate": {
+          "Left": "winsByTarget",
+          "Right": "decisions",
+          "Op": "percent",
+          "Measure": "count",
+          "Unit": "%",
+          "Description": "Current wins divided by current wins plus losses, counted by deal. Quarters use target close dates. Reopened deals leave the cohort until closed again. No decisions means no rate."
+        }
+      }
+    },
+    "renewals": {
+      "Description": "All visible renewals due in the next 90 days, including today, and the subset explicitly marked at risk. Missing dates are excluded.",
+      "Collections": {
+        "risk": {
+          "Resource": "accounts",
+          "Scope": "atRisk",
+          "Sum": "acc_arr",
+          "Groups": [
+            "acc_usr_success_fk"
+          ],
+          "Items": true
+        },
+        "due": {
+          "Resource": "accounts",
+          "Scope": "renewals",
+          "Sum": "acc_arr",
+          "Groups": [
+            "acc_usr_success_fk"
+          ],
+          "Items": true
+        }
+      }
+    },
+    "pipeline": {
+      "Description": "Open deals by stage and owner, weighted by stage probability within your access.",
+      "Collections": {
+        "open": {
+          "Resource": "opportunities",
+          "Scope": "open",
+          "Sum": "opp_amount",
+          "Date": "opp_closeDate",
+          "Weight": "opp_stage",
+          "Groups": [
+            "opp_stage",
+            "opp_usr_owner_fk"
+          ],
+          "Items": true
+        },
+        "thisMonth": {
+          "Resource": "opportunities",
+          "Scope": "thisMonth",
+          "Sum": "opp_amount",
+          "Weight": "opp_stage"
+        }
+      }
+    }
+  },
+  "Actions": {
+    "accept_handoff": {
+      "Description": "Accept a pending kickoff once with a named success owner.",
+      "Resource": "tasks",
+      "Require": {
+        "tsk_handoff": "pending"
+      },
+      "Inputs": [
+        "tsk_usr_success_fk"
+      ],
+      "Set": {
+        "tsk_handoff": "accepted"
+      },
+      "Self": "tsk_usr_success_fk"
+    },
+    "complete_task": {
+      "Description": "Complete an open task and advance its linked next action.",
+      "Resource": "tasks",
+      "Require": {
+        "tsk_done": false
+      },
+      "Set": {
+        "tsk_done": true
+      }
+    },
+    "win_deal": {
+      "Description": "Win an open deal and create its onboarding task once.",
+      "Resource": "opportunities",
+      "Scope": "open",
+      "Set": {
+        "opp_stage": "closedWon"
+      }
+    },
+    "log_call": {
+      "Resource": "opportunities",
+      "Event": "Call",
+      "Description": "Append a customer call to a visible opportunity. Requires its current version and a message. Does not grant general editing rights."
+    },
+    "apply_discount": {
+      "Description": "Reduce the open deal amount by 15 percent, rounded to cents.",
+      "Scope": "open",
+      "Resource": "opportunities",
+      "Extension": {
+        "Handler": "percentage",
+        "Reads": [
+          "opp_amount"
+        ],
+        "Writes": [
+          "opp_amount"
+        ]
+      },
+      "Percent": 85
+    }
+  },
+  "Policies": {
+    "rep": {
+      "Owner": {
+        "opportunities": "opp_usr_owner_fk",
+        "tasks": "tsk_usr_owner_fk",
+        "accounts": "acc_usr_owner_fk",
+        "contacts": "con_usr_owner_fk"
+      },
+      "Shared": [
+        "users"
+      ],
+      "Actions": [
+        "complete_task",
+        "win_deal",
+        "log_call"
+      ],
+      "Reports": [
+        "pipeline"
+      ]
+    },
+    "manager": {
+      "Owner": {
+        "opportunities": "opp_usr_owner_fk",
+        "tasks": "tsk_usr_owner_fk",
+        "accounts": "acc_usr_owner_fk",
+        "contacts": "con_usr_owner_fk"
+      },
+      "Shared": [
+        "users"
+      ],
+      "Actions": [
+        "complete_task",
+        "win_deal",
+        "log_call"
+      ],
+      "Reports": [
+        "pipeline"
+      ]
+    },
+    "success": {
+      "Owner": {
+        "accounts": "acc_usr_success_fk",
+        "tasks": "tsk_usr_owner_fk"
+      },
+      "Shared": [
+        "users"
+      ],
+      "Actions": [
+        "accept_handoff",
+        "complete_task"
+      ],
+      "Reports": [
+        "renewals"
+      ],
+      "Home": "tasks",
+      "Queue": {
+        "tasks": {
+          "Field": "tsk_handoff",
+          "Value": "pending",
+          "Assignee": "tsk_usr_success_fk",
+          "Due": "tsk_dueDate"
+        }
+      }
+    },
+    "executive": {
+      "Shared": [
+        "users",
+        "accounts",
+        "opportunities",
+        "quotas"
+      ],
+      "Reports": [
+        "forecast",
+        "renewals"
+      ]
+    },
+    "assistant": {
+      "Owner": {
+        "opportunities": "opp_usr_owner_fk",
+        "tasks": "tsk_usr_owner_fk"
+      },
+      "Shared": [
+        "users"
+      ],
+      "Reports": [
+        "pipeline"
+      ]
+    }
+  },
+  "FieldTerms": {
+    "opp_amount": [
+      "deal ticket size",
+      "deal size"
+    ]
+  },
+  "Workflows": {
+    "onboard": {
+      "Resource": "opportunities",
+      "Field": "opp_stage",
+      "Equals": "closedWon",
+      "Once": true,
+      "Steps": [
+        {
+          "Create": {
+            "create": "tasks",
+            "values": {
+              "tsk_name": "Schedule customer onboarding",
+              "tsk_opp_fk": "$opp_id",
+              "tsk_usr_owner_fk": "$opp_usr_owner_fk",
+              "tsk_dueDate": "$tomorrow",
+              "tsk_done": false,
+              "tsk_priority": "High",
+              "tsk_handoff": "pending",
+              "tsk_usr_success_fk": "$opp_acc_fk.acc_usr_success_fk"
+            },
+            "ChildParent": "deal",
+            "Marker": "handoff"
+          }
+        },
+        {
+          "Emit": "Onboarding kickoff linked"
+        }
+      ]
+    },
+    "call_review": {
+      "Resource": "opportunities",
+      "On": "Call",
+      "Steps": [
+        {
+          "When": "risk",
+          "Emit": "Past target date at last call. Review the close date."
+        }
+      ]
+    }
+  },
+  "Notices": [
+    {
+      "Terms": [
+        "log a call",
+        "record a call",
+        "log call"
+      ],
+      "Explanation": "Your role cannot record calls. Ask a sales rep or manager to record the interaction.",
+      "Tool": "act_log_call"
+    },
+    {
+      "Terms": [
+        "win rate",
+        "win percentage"
+      ],
+      "Explanation": "This report requires executive or administrator access.",
+      "Tool": "report_forecast"
+    },
+    {
+      "Terms": [
+        "invoice",
+        "invoices",
+        "cash collected",
+        "cash did we collect"
+      ],
+      "Explanation": "This app has no billing ledger. A booked deal cannot establish payment or generate an invoice.",
+      "Tool": ""
+    },
+    {
+      "Terms": [
+        "reverse a lost deal",
+        "reopen lost"
+      ],
+      "Explanation": "Your workspace has no dedicated reopening action. Ask an administrator to review the stage change.",
+      "Tool": ""
+    }
+  ],
+  "Checks": {
+    "call logging": {
+      "question": "How do I log a call?",
+      "role": "rep",
+      "tool": "act_log_call",
+      "shape": "input",
+      "expect": "available"
+    },
+    "assistant boundaries": {
+      "question": "How do I log a call?",
+      "role": "assistant",
+      "tool": "",
+      "shape": "",
+      "expect": "restricted"
+    },
+    "win rate": {
+      "question": "What is our win rate?",
+      "role": "executive",
+      "tool": "report_forecast",
+      "shape": "metric",
+      "expect": "available"
+    },
+    "billing": {
+      "question": "Download a quarterly invoice",
+      "role": "admin",
+      "tool": "",
+      "shape": "",
+      "expect": "unsupported"
+    },
+    "renewals": {
+      "question": "Which accounts are up for renewal?",
+      "role": "success",
+      "tool": "report_renewals",
+      "shape": "matches",
+      "expect": "available"
+    },
+    "weighted deals": {
+      "question": "What is my weighted pipeline?",
+      "role": "assistant",
+      "tool": "report_pipeline",
+      "shape": "weighted",
+      "expect": "available"
+    },
+    "two goals": {
+      "question": "log a call and win a deal",
+      "role": "rep",
+      "tool": "",
+      "shape": "",
+      "expect": "ambiguous"
+    },
+    "discount": {
+      "question": "apply a discount",
+      "role": "admin",
+      "expect": "available",
+      "tool": "act_apply_discount"
+    },
+    "win": {
+      "question": "How do I close a deal as won?",
+      "role": "rep",
+      "expect": "available",
+      "tool": "act_win_deal"
+    },
+    "loss": {
+      "question": "How do I close a deal as lost?",
+      "role": "rep",
+      "expect": "available",
+      "forbid": "act_win_deal",
+      "topic": "Record a lost deal"
+    },
+    "handoff": {
+      "question": "onboarding",
+      "role": "success",
+      "expect": "available",
+      "tool": "act_accept_handoff"
+    },
+    "complete": {
+      "question": "complete task",
+      "role": "rep",
+      "expect": "available",
+      "tool": "act_complete_task"
+    }
+  },
+  "Stewards": {
+    "action:win_deal": {
+      "Domain": "sales",
+      "Owner": "Revenue operations",
+      "Status": "certified",
+      "Revision": 1
+    },
+    "report:pipeline": {
+      "Domain": "sales",
+      "Owner": "Business intelligence",
+      "Status": "draft",
+      "Revision": 1
+    }
+  },
+  "Deliveries": {
+    "win_deal": {
+      "Action": "win_deal",
+      "Destination": "fulfillment"
+    }
+  },
+  "Budgets": {
+    "action:win_deal": {
+      "P95MS": 150,
+      "ErrorBPS": 100
+    },
+    "report:forecast": {
+      "P95MS": 500,
+      "ErrorBPS": 50
+    }
+  },
+  "Offers": {
+    "starter": {
+      "MonthlyCents": 2900,
+      "Features": {
+        "action:accept_handoff": {},
+        "action:complete_task": {},
+        "action:win_deal": {
+          "Limit": 25,
+          "Cents": 20
+        },
+        "action:log_call": {},
+        "report:forecast": {},
+        "report:renewals": {},
+        "report:pipeline": {}
+      }
+    },
+    "team": {
+      "MonthlyCents": 9900,
+      "Features": {
+        "action:accept_handoff": {},
+        "action:complete_task": {},
+        "action:win_deal": {
+          "Cents": 10
+        },
+        "action:log_call": {},
+        "report:forecast": {},
+        "report:renewals": {},
+        "report:pipeline": {},
+        "action:apply_discount": {}
+      }
+    }
+  },
+  "Presentation": {
+    "opportunities": {
+      "Title": "opp_name",
+      "State": "opp_stage",
+      "Value": "opp_amount",
+      "Due": "opp_closeDate",
+      "Views": [
+        "open",
+        "risk",
+        "soon",
+        "won",
+        "noNext"
+      ]
+    },
+    "tasks": {
+      "Due": "tsk_dueDate",
+      "Views": [
+        "open",
+        "today",
+        "done"
+      ]
+    },
+    "accounts": {
+      "Value": "acc_arr",
+      "Due": "acc_renewalDate",
+      "Views": [
+        "atRisk",
+        "renewals"
+      ]
+    }
+  },
+  "Quality": {
+    "missingNext": {
+      "Resource": "opportunities",
+      "Scope": "noNext",
+      "Label": "Deals missing a next step",
+      "Severity": "warning",
+      "Owner": "manager",
+      "Remedy": "Review the owner and agree on a dated next action."
+    },
+    "pastClose": {
+      "Resource": "opportunities",
+      "Scope": "risk",
+      "Label": "Open deals past target",
+      "Owner": "rep",
+      "Severity": "warning",
+      "Remedy": "Confirm the outcome or request a revised close date from an editor."
+    }
+  }
+}

@@ -1,0 +1,13 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Relay · Maintenance</title><link rel="stylesheet" href="/static/relay.css"></head><body>
+<main source="orders" live><relay-nav></relay-nav><section data-region="board" data-watch="orders assets technicians">
+<header><div><small>FIELD OPERATIONS · {{date (today 0)}}</small><h1>{{tr "Shift overview" "Shift overview"}}</h1></div><a class="cta" href="/create">＋ New work order</a></header>
+{{ $shift := report "shift" }}{{with $shift}}<shift-summary></shift-summary>{{end}}
+<div class="tabs"><a href="/board">{{tr "All work" "All work"}}</a><a href="/board?scope=open">{{tr "Open" "Open"}}</a><a href="/board?scope=waiting">Waiting ({{$shift.collections.waiting.Count}})</a><a href="/board?scope=late">{{tr "Overdue" "Overdue"}} ({{$shift.collections.late.Count}})</a><a href="/board?scope=escalated">Escalated</a><a href="/board?scope=closed">{{tr "Completed" "Completed"}}</a></div>
+<div class="columns"><section class="list" data-collection>
+<div class="quick-filter"><input data-filter aria-label="Filter visible orders" type="search" placeholder="Filter orders, assets or technicians…"><output data-count>{{len .rows}}</output></div>
+{{range .rows}}<order-line></order-line>{{else}}<p>No work in this view.</p>{{end}}
+{{if .rows}}<p data-empty hidden>No matching work orders. Clear the filter to see the full list.</p>{{end}}</section>
+<aside><h3>Team workload</h3>{{with $shift}}{{range .collections.open.Groups.ord_tec_owner_fk}}<a class="person" href="/board?scope=open&amp;ord_tec_owner_fk={{.Value}}"><strong>{{.Label}}</strong><small>{{.Count}} open · {{.Total}} h</small><progress max="100" value="{{.Share}}"></progress></a>{{end}}{{end}}
+<h3>{{tr "Overdue" "Overdue"}} share</h3>{{with $shift.metricDetails.lateRate}}<a href="{{.leftLink}}">{{.left}} of {{.right}} open{{if ne .value nil}} · {{printf "%.1f%%" .value}}{{end}}</a>{{end}} · <a href="/help?q=late+rate">Definition</a><h3>{{tr "Dispatch" "Dispatch"}} rule</h3><p>Assignments waiting 15 minutes for a start are flagged for review.</p></aside></div></section>{{if .prev}}<a href="{{.prev}}">← Previous</a>{{end}}{{if .next}}<a href="{{.next}}">Next →</a>{{end}}</main>
+</body></html>

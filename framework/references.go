@@ -1,0 +1,87 @@
+package binnenkern
+
+import (
+	_ "embed"
+	"fmt"
+	"net/http"
+	"strings"
+)
+
+//go:embed references.js
+var referencesJS string
+
+// Both renderers consume the same projected rows. Large sets are searched
+// without materializing record templates, nested relations or private fields.
+const referenceTemplate = `{{define "reference"}}{{if .large}}<span data-picker="{{.route}}" data-key="{{.field.Name}}" data-caption="{{.field.Label}}" data-current="{{.current}}" {{if .parent}}data-depends="{{.parent.own}}"{{end}}><input type="number" min="1" name="{{.field.Name}}" value="{{.value}}" placeholder="Record ID" {{if .required}}required{{end}}><small role="status">{{.current}}</small></span>{{else}}<select {{if .required}}required {{end}}name="{{.field.Name}}" {{if .parent}}data-parent="{{.parent.own}}"{{end}}><option value="">Select…</option>{{range .options}}<option value="{{.id}}" {{if $.parent}}data-ref="{{.parent}}"{{end}} {{if .selected}}selected{{end}}>{{.name}}</option>{{end}}</select>{{end}}{{end}}`
+
+func (v *view) reference(route string, f Field, selected any, required bool) Row {
+	a := v.a
+	id := fmt.Sprint(selected)
+	if selected == nil {
+		id = ""
+	}
+	parent := v.parentRef(route, f.Ref)
+	props := Row{"large": false, "route": route, "field": f, "value": id, "required": required, "parent": parent, "current": ""}
+	if len(a.state.Rows[f.Ref]) > 80 {
+		props["large"] = true
+		if row := a.state.find(f.Ref, parseID(id)); row != nil {
+			props["current"] = row["name"]
+		}
+		return props
+	}
+	choices := []Row{}
+	for _, row := range a.state.Rows[f.Ref] {
+		item := Row{"id": row["id"], "name": row["name"], "selected": fmt.Sprint(row["id"]) == id}
+		if parent != nil {
+			item["parent"] = row[a.resource(f.Ref).field(parent["ref"].(string)).Key]
+		}
+		choices = append(choices, item)
+	}
+	props["options"] = choices
+	return props
+}
+
+func (a *Engine) referenceOptions(w http.ResponseWriter, r *http.Request) {
+	if err := r.ParseForm(); err != nil {
+		http.Error(w, "Invalid search", 400)
+		return
+	}
+	args := r.PostForm
+	route := args.Get("resource")
+	res := a.resource(route)
+	if res == nil {
+		http.NotFound(w, r)
+		return
+	}
+	f := res.field(args.Get("field"))
+	if f == nil || f.Ref == "" || a.resource(f.Ref) == nil || a.resource(f.Ref).byKey("name") == nil {
+		http.NotFound(w, r)
+		return
+	}
+	q := strings.ToLower(strings.TrimSpace(args.Get("q")))
+	if len(q) > 256 {
+		http.Error(w, "Search too long", 400)
+		return
+	}
+	v := view{a: a}
+	parent := v.parentRef(route, f.Ref)
+	var parentKey string
+	if parent != nil && args.Get("parent") != "" {
+		parentKey = a.resource(f.Ref).field(parent["ref"].(string)).Key
+	}
+	choices := []Row{}
+	for _, row := range a.state.Rows[f.Ref] {
+		if parentKey != "" && fmt.Sprint(row[parentKey]) != args.Get("parent") {
+			continue
+		}
+		name := fmt.Sprint(row["name"])
+		if strings.Contains(strings.ToLower(name), q) || fmt.Sprint(row["id"]) == q {
+			choices = append(choices, Row{"id": row["id"], "name": name})
+			if len(choices) == 25 {
+				break
+			}
+		}
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	reply(w, choices)
+}

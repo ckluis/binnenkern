@@ -1,0 +1,3 @@
+<div class="taskrow"><task-toggle></task-toggle>
+<a data-key="{{tsk_id}}" data-open href="/tasks/{{tsk_id}}">{{tsk_name}}<small>{{.links.tsk_opp_fk.opp_name}}</small></a>
+<div class="spacer"></div><small {{if and (not .onHold) (not .tsk_done) (lt .tsk_dueDate (today 0))}}class="late"{{end}}>{{date .tsk_dueDate}}</small></div>

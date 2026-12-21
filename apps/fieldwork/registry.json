@@ -1,0 +1,604 @@
+[
+  {
+    "route": "users",
+    "table": "user_usr",
+    "alias": "users",
+    "fields": [
+      {
+        "key": "id",
+        "name": "usr_id",
+        "type": "integer",
+        "label": "Id",
+        "description": "Stable record identifier."
+      },
+      {
+        "key": "name",
+        "name": "usr_name",
+        "type": "string",
+        "label": "Name",
+        "description": "Name of a sales team member.",
+        "limit": 160,
+        "privacy": {
+          "class": "internal",
+          "subject": "employee",
+          "purpose": "operations"
+        }
+      },
+      {
+        "key": "version",
+        "name": "usr_version",
+        "type": "integer",
+        "label": "Version",
+        "description": "Send this revision when editing. A stale revision returns HTTP 409."
+      }
+    ]
+  },
+  {
+    "route": "accounts",
+    "table": "account_acc",
+    "alias": "accounts",
+    "fields": [
+      {
+        "key": "id",
+        "name": "acc_id",
+        "type": "integer",
+        "label": "Id",
+        "description": "Stable record identifier."
+      },
+      {
+        "key": "name",
+        "name": "acc_name",
+        "type": "string",
+        "label": "Name",
+        "description": "Company name shown on the pipeline.",
+        "limit": 160
+      },
+      {
+        "key": "industry",
+        "name": "acc_industry",
+        "type": "string",
+        "label": "Industry",
+        "description": "Primary line of business.",
+        "limit": 160
+      },
+      {
+        "key": "city",
+        "name": "acc_city",
+        "type": "string",
+        "label": "City",
+        "description": "Account headquarters.",
+        "limit": 160
+      },
+      {
+        "key": "segment",
+        "name": "acc_segment",
+        "type": "string",
+        "label": "Segment",
+        "description": "Sales segment used to group similar customers.",
+        "limit": 160
+      },
+      {
+        "key": "owner",
+        "name": "acc_usr_owner_fk",
+        "type": "integer",
+        "label": "Owner",
+        "description": "Sales team member responsible for follow-up."
+      },
+      {
+        "name": "acc_usr_success_fk",
+        "key": "success",
+        "type": "integer",
+        "label": "Success owner",
+        "description": "Customer success manager responsible for adoption and renewal. Independent of sales ownership.",
+        "optional": true
+      },
+      {
+        "name": "acc_renewalDate",
+        "key": "renewal",
+        "type": "date",
+        "label": "Renewal date",
+        "description": "Next contract renewal. A missing date means renewal timing is unknown.",
+        "optional": true
+      },
+      {
+        "name": "acc_arr",
+        "key": "arr",
+        "type": "number",
+        "label": "Annual recurring revenue",
+        "description": "Annualized recurring contract amount in USD. Excludes one-time fees and cash collected.",
+        "optional": true,
+        "unit": "USD",
+        "synonyms": [
+          "ARR",
+          "recurring revenue"
+        ]
+      },
+      {
+        "name": "acc_health",
+        "key": "health",
+        "type": "string",
+        "label": "Customer health",
+        "description": "Latest assessment of churn risk. Unassessed accounts are unknown, never healthy by default.",
+        "optional": true,
+        "enum": [
+          "healthy",
+          "watch",
+          "atRisk"
+        ]
+      },
+      {
+        "name": "acc_healthReason",
+        "key": "reason",
+        "type": "string",
+        "label": "Health reason",
+        "description": "Evidence for this assessment and suggested intervention.",
+        "optional": true,
+        "limit": 350,
+        "privacy": {
+          "class": "text",
+          "subject": "account",
+          "purpose": "sales"
+        }
+      },
+      {
+        "name": "acc_reviewDate",
+        "key": "review",
+        "type": "date",
+        "label": "Last health review",
+        "description": "Date the success team last assessed this account.",
+        "optional": true
+      },
+      {
+        "key": "version",
+        "name": "acc_version",
+        "type": "integer",
+        "label": "Version",
+        "description": "Send this revision when editing. A stale revision returns HTTP 409."
+      }
+    ]
+  },
+  {
+    "route": "contacts",
+    "table": "contact_con",
+    "alias": "people",
+    "fields": [
+      {
+        "key": "id",
+        "name": "con_id",
+        "type": "integer",
+        "label": "Id",
+        "description": "Stable record identifier."
+      },
+      {
+        "key": "name",
+        "name": "con_name",
+        "type": "string",
+        "label": "Name",
+        "description": "Display name of the person at this account.",
+        "limit": 160,
+        "privacy": {
+          "class": "personal",
+          "subject": "contact",
+          "purpose": "sales"
+        }
+      },
+      {
+        "key": "account",
+        "name": "con_acc_fk",
+        "type": "integer",
+        "label": "Account",
+        "description": "Account associated with this record."
+      },
+      {
+        "key": "title",
+        "name": "con_title",
+        "type": "string",
+        "label": "Title",
+        "description": "Job title at the account.",
+        "limit": 160,
+        "privacy": {
+          "class": "personal",
+          "subject": "contact",
+          "purpose": "sales"
+        }
+      },
+      {
+        "key": "role",
+        "name": "con_role",
+        "type": "string",
+        "label": "Role",
+        "description": "Buying role, such as champion or evaluator.",
+        "limit": 160,
+        "privacy": {
+          "class": "personal",
+          "subject": "contact",
+          "purpose": "sales"
+        }
+      },
+      {
+        "key": "email",
+        "name": "con_email",
+        "type": "string",
+        "label": "Email",
+        "description": "Business email. Restricted to editors.",
+        "limit": 254,
+        "private": true,
+        "privacy": {
+          "class": "restricted",
+          "subject": "contact",
+          "purpose": "sales"
+        }
+      },
+      {
+        "key": "phone",
+        "name": "con_phone",
+        "type": "string",
+        "label": "Phone",
+        "description": "Business telephone. Restricted to editors.",
+        "limit": 160,
+        "private": true,
+        "optional": true,
+        "privacy": {
+          "class": "restricted",
+          "subject": "contact",
+          "purpose": "sales"
+        }
+      },
+      {
+        "key": "owner",
+        "name": "con_usr_owner_fk",
+        "type": "integer",
+        "label": "Owner",
+        "description": "Sales team member responsible for follow-up."
+      },
+      {
+        "key": "version",
+        "name": "con_version",
+        "type": "integer",
+        "label": "Version",
+        "description": "Send this revision when editing. A stale revision returns HTTP 409."
+      }
+    ]
+  },
+  {
+    "route": "opportunities",
+    "table": "opportunity_opp",
+    "alias": "deals",
+    "fields": [
+      {
+        "key": "id",
+        "name": "opp_id",
+        "type": "integer",
+        "label": "Deal ID",
+        "description": "Permanent identifier of one opportunity. It stays the same if the deal is renamed.",
+        "synonyms": [
+          "deal id",
+          "opportunity number"
+        ]
+      },
+      {
+        "key": "name",
+        "name": "opp_name",
+        "type": "string",
+        "label": "Deal name",
+        "description": "Short description of the commercial opportunity. Keep personal details out of the title.",
+        "limit": 160,
+        "synonyms": [
+          "deal name",
+          "title"
+        ]
+      },
+      {
+        "key": "account",
+        "name": "opp_acc_fk",
+        "type": "integer",
+        "label": "Account",
+        "description": "The business buying the product. Use this link to group pipeline value by customer.",
+        "synonyms": [
+          "customer",
+          "company",
+          "buyer account"
+        ]
+      },
+      {
+        "key": "person",
+        "name": "opp_con_fk",
+        "type": "integer",
+        "label": "Primary contact",
+        "description": "The buyer leading this deal. The link identifies a contact without exposing an email address.",
+        "optional": true,
+        "synonyms": [
+          "champion",
+          "buyer",
+          "contact"
+        ]
+      },
+      {
+        "key": "owner",
+        "name": "opp_usr_owner_fk",
+        "type": "integer",
+        "label": "Deal owner",
+        "description": "The sales rep accountable for follow-up and the forecast. Credit the pipeline to this user.",
+        "synonyms": [
+          "rep",
+          "owner",
+          "salesperson"
+        ]
+      },
+      {
+        "key": "reviewer",
+        "name": "opp_usr_reviewer_fk",
+        "type": "integer",
+        "label": "Reviewer",
+        "description": "The user assigned to review exceptions. This assignment alone does not grant approval rights.",
+        "optional": true,
+        "synonyms": [
+          "reviewer",
+          "approver"
+        ]
+      },
+      {
+        "key": "stage",
+        "name": "opp_stage",
+        "type": "string",
+        "label": "Sales stage",
+        "description": "Where the deal is in the sales process. Open until closedWon or closedLost.",
+        "limit": 160,
+        "enum": [
+          "discovery",
+          "qualification",
+          "proposal",
+          "negotiation",
+          "closedWon",
+          "closedLost"
+        ],
+        "probabilities": [
+          10,
+          25,
+          50,
+          80,
+          100,
+          0
+        ],
+        "synonyms": [
+          "status",
+          "phase",
+          "pipeline stage"
+        ]
+      },
+      {
+        "key": "value",
+        "name": "opp_amount",
+        "type": "number",
+        "label": "Deal value",
+        "description": "Expected contract value before close. Excludes payments received.",
+        "unit": "USD",
+        "synonyms": [
+          "amount",
+          "size",
+          "value"
+        ]
+      },
+      {
+        "key": "close",
+        "name": "opp_closeDate",
+        "type": "date",
+        "label": "Target close date",
+        "description": "The date the rep expects a signed agreement. Use this date to group the forecast by quarter.",
+        "synonyms": [
+          "expected close",
+          "target date"
+        ]
+      },
+      {
+        "key": "next",
+        "name": "opp_nextStep",
+        "type": "string",
+        "label": "Next step",
+        "description": "Next open task or a manual action when no linked task exists. Edit the linked task to change the action.",
+        "limit": 160,
+        "synonyms": [
+          "follow-up",
+          "next action"
+        ],
+        "optional": true,
+        "privacy": {
+          "class": "text",
+          "subject": "account",
+          "purpose": "sales"
+        }
+      },
+      {
+        "key": "nextDate",
+        "name": "opp_nextStepDate",
+        "type": "date",
+        "label": "Next step due",
+        "description": "The linked open task supplies the due date. Completing it selects the earliest remaining task or clears both fields.",
+        "optional": true,
+        "synonyms": [
+          "follow-up date",
+          "due date"
+        ]
+      },
+      {
+        "name": "opp_forecast",
+        "key": "category",
+        "type": "string",
+        "label": "Forecast category",
+        "description": "Rep judgment independent of stage probability. Commit and upside are separate, unweighted amounts.",
+        "optional": true,
+        "enum": [
+          "commit",
+          "upside",
+          "excluded"
+        ]
+      },
+      {
+        "name": "opp_wonAt",
+        "key": "wonAt",
+        "type": "string",
+        "label": "Actual win time",
+        "description": "UTC timestamp of the current win. Cleared on reopen. Historical wins without a recorded transition are undated.",
+        "optional": true,
+        "managed": true
+      },
+      {
+        "name": "opp_tsk_next_fk",
+        "key": "nextTask",
+        "type": "integer",
+        "label": "Linked next task",
+        "description": "Earliest open task by due date and ID. Editing the linked task changes the next action.",
+        "optional": true,
+        "managed": true
+      },
+      {
+        "key": "version",
+        "name": "opp_version",
+        "type": "integer",
+        "label": "Revision",
+        "description": "Counter advanced on each accepted change. Send the current revision when editing to avoid overwriting a teammate.",
+        "synonyms": [
+          "version",
+          "revision"
+        ]
+      }
+    ]
+  },
+  {
+    "route": "tasks",
+    "table": "task_tsk",
+    "alias": "tasks",
+    "fields": [
+      {
+        "key": "id",
+        "name": "tsk_id",
+        "type": "integer",
+        "label": "Id",
+        "description": "Stable record identifier."
+      },
+      {
+        "key": "name",
+        "name": "tsk_name",
+        "type": "string",
+        "label": "Name",
+        "description": "Action to complete.",
+        "limit": 160
+      },
+      {
+        "key": "deal",
+        "name": "tsk_opp_fk",
+        "type": "integer",
+        "label": "Deal",
+        "description": "Opportunity this action advances."
+      },
+      {
+        "key": "owner",
+        "name": "tsk_usr_owner_fk",
+        "type": "integer",
+        "label": "Owner",
+        "description": "Sales team member responsible for follow-up."
+      },
+      {
+        "key": "due",
+        "name": "tsk_dueDate",
+        "type": "date",
+        "label": "Due",
+        "description": "Calendar date the owner should complete this action."
+      },
+      {
+        "key": "priority",
+        "name": "tsk_priority",
+        "type": "string",
+        "label": "Priority",
+        "description": "Urgency of the follow-up.",
+        "limit": 160,
+        "enum": [
+          "High",
+          "Normal",
+          "Low"
+        ]
+      },
+      {
+        "key": "done",
+        "name": "tsk_done",
+        "type": "boolean",
+        "label": "Done",
+        "description": "True when the follow-up is complete."
+      },
+      {
+        "name": "tsk_handoff",
+        "key": "handoff",
+        "type": "string",
+        "label": "Onboarding handoff",
+        "description": "Mark a kickoff pending, then accept it once with a named handoff owner.",
+        "optional": true,
+        "enum": [
+          "pending",
+          "accepted"
+        ]
+      },
+      {
+        "name": "tsk_usr_success_fk",
+        "key": "success",
+        "type": "integer",
+        "label": "Handoff owner",
+        "description": "Success team member who accepts onboarding for this deal.",
+        "optional": true
+      },
+      {
+        "name": "tsk_acceptedAt",
+        "key": "acceptedAt",
+        "type": "string",
+        "label": "Handoff accepted at",
+        "description": "UTC timestamp when the success team accepted onboarding.",
+        "optional": true,
+        "managed": true
+      },
+      {
+        "key": "version",
+        "name": "tsk_version",
+        "type": "integer",
+        "label": "Version",
+        "description": "Send this revision when editing. A stale revision returns HTTP 409."
+      }
+    ]
+  },
+  {
+    "route": "quotas",
+    "table": "quota_qta",
+    "alias": "quotas",
+    "fields": [
+      {
+        "name": "qta_id",
+        "key": "id",
+        "type": "integer",
+        "label": "Quota ID",
+        "description": "Unique team quota identifier."
+      },
+      {
+        "name": "qta_name",
+        "key": "name",
+        "type": "string",
+        "label": "Quarter",
+        "description": "Calendar quarter in YYYY-QN format, for example 2026-Q4.",
+        "pattern": "^[0-9]{4}-Q[1-4]$",
+        "unique": true
+      },
+      {
+        "name": "qta_amount",
+        "key": "amount",
+        "type": "number",
+        "label": "Team quota",
+        "description": "Team target for won deal value in this quarter in USD.",
+        "unit": "USD"
+      },
+      {
+        "name": "qta_version",
+        "key": "version",
+        "type": "integer",
+        "label": "Revision",
+        "description": "Required for edits."
+      }
+    ]
+  }
+]

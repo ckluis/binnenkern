@@ -1,0 +1,1 @@
+<a data-item class="line" href="/orders/{{ord_id}}"><i class="{{.ord_priority}}"></i><div><small>WO-{{ord_id}} · {{.links.ord_ast_fk.ast_name}}</small><strong>{{ord_name}}</strong></div><span>{{.links.ord_tec_owner_fk.tec_name}}</span><em class="{{.ord_status}}">{{if .ord_alert}}Escalated{{else}}{{tr .ord_status (label .ord_status)}}{{end}}</em></a>

@@ -1,0 +1,11 @@
+button[data-commands][hidden]{display:none}button[data-commands]{display:inline-flex;align-items:center;gap:8px;font:500 12px/1.2 system-ui;color:inherit;border:1px solid #9396a842;background:transparent;border-radius:6px;padding:6px 9px;cursor:pointer}
+button[data-commands] kbd{opacity:.6;font:11px system-ui}
+dialog.bk-commands{position:fixed;inset:12vh 0 auto;margin:auto;width:min(540px,94vw);height:auto;max-height:76dvh;overflow:hidden;border:1px solid #d9dce4;background:white;border-radius:14px;color:#242832;box-shadow:0 20px 90px #1b20353d;padding:0;font:14px system-ui}
+dialog.bk-commands::backdrop{background:#181a293b;backdrop-filter:blur(2px)}
+dialog.bk-commands input{display:block;box-sizing:border-box;width:100%;border:0;border-bottom:1px solid #eee;background:white;font:16px system-ui;padding:19px 22px;color:inherit;border-radius:0;outline-offset:-3px}
+.bk-options{overflow:auto;max-height:50dvh;padding:8px}
+dialog.bk-commands button{display:block;width:100%;text-align:left;font:500 14px/1.35 system-ui;background:none;color:inherit;border:none;border-radius:7px;padding:10px 14px;white-space:nowrap;text-overflow:ellipsis;overflow:hidden;cursor:pointer}
+dialog.bk-commands button:is([data-current],:hover,:focus){color:#483ec2;background:#f1f0ff}
+dialog.bk-commands footer{display:block;padding:12px 20px;color:#676b7d;background:#fafafa;border-top:1px solid #eee;font-size:12px}
+@media(max-width:610px){button[data-commands] kbd{display:none}button[data-commands]{padding:5px;font-size:11px}}
+.bk-sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}

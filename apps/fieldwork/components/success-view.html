@@ -1,0 +1,44 @@
+<div class="pad portfolio">
+<h1>Customer success</h1>
+<p>Renewals through {{today 90}} · <a href="/guide?q=churn">How risk is assessed ↗</a></p>
+{{$all := rows "accounts"}}{{$owner := query "owner"}}{{$scope := query "scope"}}
+{{if eq $scope "handoffs"}}{{else if eq $owner "unassigned"}}{{$all = where $all "acc_usr_success_fk" "eq" nil}}{{else if $owner}}{{$all = where $all "acc_usr_success_fk" "eq" $owner}}{{end}}
+{{$due := scope $all "accounts" "renewals"}}
+{{$risk := scope $all "accounts" "atRisk"}}
+{{$unknown := where $all "acc_health" "eq" nil}}
+<div class="stats">
+<section><a href="{{url "scope" "renewals"}}">Renewals · 90 days<h2>{{len $due}}</h2><small>{{len (where $all "acc_renewalDate" "eq" nil)}} missing dates</small></a></section>
+<section><a href="{{url "scope" "atRisk"}}">At risk · 90 days<h2>{{len $risk}}</h2><small>{{if where $risk "acc_arr" "not" nil}}{{show "acc_arr" (total $risk "acc_arr")}} known ARR{{else}}No known ARR{{end}} · {{len (where $risk "acc_arr" "eq" nil)}} missing</small></a></section>
+<section><a href="{{url "scope" "unknown"}}">Unknown health<h2>{{len $unknown}}</h2><small>{{len (where $all "acc_usr_success_fk" "eq" nil)}} unassigned accounts</small></a></section>
+</div>
+<div class="arr-line">Portfolio ARR · {{if where $all "acc_arr" "not" nil}}{{show "acc_arr" (total $all "acc_arr")}} known{{else}}Unavailable{{end}} · {{len (where $all "acc_arr" "eq" nil)}} accounts without ARR</div>
+<div class="tabs">
+<a data-active="{{not $scope}}" href="{{url "scope" ""}}">Portfolio</a>
+<a data-active="{{eq $scope "renewals"}}" href="{{url "scope" "renewals"}}">Renewals</a>
+<a data-active="{{eq $scope "atRisk"}}" href="{{url "scope" "atRisk"}}">At risk</a>
+<a data-active="{{eq $scope "unknown"}}" href="{{url "scope" "unknown"}}">Unknown health</a>
+<a data-active="{{eq $scope "handoffs"}}" href="{{url "scope" "handoffs"}}">Handoffs</a>
+</div>
+<form class="mini"><input type="hidden" name="scope" value="{{$scope}}">
+<select data-submit name="owner" aria-label="{{if eq $scope "handoffs"}}Handoff owner{{else}}Success owner{{end}}"><option value="">All {{if eq $scope "handoffs"}}handoff{{else}}success{{end}} owners</option><option value="unassigned" {{if eq $scope "handoffs"}}{{else if eq $owner "unassigned"}}selected{{end}}>Unassigned</option>
+{{range rows "users"}}<option value="{{usr_id}}" {{if same .usr_id $owner}}selected{{end}}>{{usr_name}}</option>{{end}}</select><button class="outline">Apply</button>
+<a href="/accounts">Manage accounts ↗</a></form>
+{{if eq $scope "renewals"}}{{$all = $due}}{{else if eq $scope "atRisk"}}{{$all = $risk}}{{else if eq $scope "unknown"}}{{$all = $unknown}}{{end}}
+{{if eq $scope "handoffs"}}
+{{$seen := false}}
+{{range scope (rows "opportunities") "opportunities" "won"}}
+{{$tasks := where (rows "tasks") "tsk_opp_fk" "eq" .opp_id}}
+{{$handoffs := where $tasks "tsk_handoff" "eq" "pending" "accepted"}}
+{{if and (eq $owner "unassigned") (where $handoffs "tsk_handoff" "eq" "accepted")}}{{continue}}{{end}}
+{{if and $owner (ne $owner "unassigned") (not (where $handoffs "tsk_usr_success_fk" "eq" $owner))}}{{continue}}{{end}}
+{{$seen = true}}<section class="block">{{with .links.opp_acc_fk}}<a data-open href="/accounts/{{acc_id}}">{{acc_name}}</a>{{end}}<handoff-view></handoff-view></section>
+{{end}}{{if not $seen}}<p>No handoffs for this owner.</p>{{end}}
+{{else}}
+<div class="scroll"><table><thead><tr><th>Account</th><th>Health</th><th>Renewal</th><th>ARR</th><th>Success owner</th><th>Reviewed</th><th>Evidence</th></tr></thead><tbody>
+{{$result:=window (orderBy $all "acc_renewalDate")}}{{range $result.items}}<tr data-key="{{acc_id}}"><td><a class="rowtitle" data-open href="/accounts/{{acc_id}}">{{acc_name}}</a></td>
+<td><span class="health {{.acc_health}}">{{if .acc_health}}{{label .acc_health}}{{else}}Unknown{{end}}</span></td>
+<td>{{or .acc_renewalDate "Unknown"}}</td><td>{{if ne .acc_arr nil}}{{show "acc_arr" .acc_arr}}{{else}}Unknown{{end}}</td>
+<td>{{with .links.acc_usr_success_fk}}{{usr_name}}{{else}}Unassigned{{end}}</td><td>{{date .acc_reviewDate}}</td>
+<td title="{{coalesce .acc_healthReason}}">{{or .acc_healthReason "—"}}</td></tr>
+{{else}}<tr><td colspan="7">No matching accounts. Check missing renewal dates and health assessments.</td></tr>{{end}}</tbody></table></div>{{if $result.prev}}<a href="{{$result.prev}}">← Previous</a>{{end}}{{if $result.next}}<a href="{{$result.next}}">Next →</a>{{end}}
+{{end}}</div>

@@ -1,0 +1,10 @@
+<div class="handoff"><a data-open href="/opportunities/{{opp_id}}"><strong>{{opp_name}}</strong></a>
+{{$tasks := where (rows "tasks") "tsk_opp_fk" "eq" .opp_id}}
+{{range where $tasks "tsk_handoff" "eq" "pending" "accepted"}}
+<accept-task></accept-task>
+{{else}}
+<p>Handoff missing</p>
+{{range where $tasks "tsk_done" "eq" false}}<form class="mini" method="post" action="/actions/tasks/{{tsk_id}}">
+<input type="hidden" name="tsk_version" value="{{tsk_version}}"><button class="outline" name="tsk_handoff" value="pending">Link existing task · {{tsk_name}}</button></form>
+{{else}}<a class="outline" data-open href="/create?resource=tasks&amp;tsk_opp_fk={{opp_id}}&amp;tsk_handoff=pending&amp;tsk_name=Schedule+kickoff">Create kickoff</a>{{end}}
+{{end}}</div>

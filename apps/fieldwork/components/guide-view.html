@@ -1,0 +1,59 @@
+<div class="pad guide">
+<h1>Field guide</h1>
+<div class="tabs"><a href="/help">Guided help</a><a href="/guide">Fields</a><a href="/guide?review=yes">Review feedback</a><a href="/studio">Studio</a><a href="/review">Workflows &amp; checks</a><a href="/openapi.json">API contract ↗</a></div>
+{{if query "review"}}
+{{$targets := feedbackTargets}}
+<nav class="review-filter" aria-label="Feedback level">
+<a href="/guide?review=yes" data-active="{{not (query "level")}}">All</a>
+{{range $key,$items := $targets}}<a data-active="{{eq (query "level") $key}}" href="/guide?review=yes&amp;level={{$key}}">{{label $key}}</a>{{end}}
+</nav>
+{{range feedback}}
+
+<section><strong>#{{.ID}} · {{label .Level}} · {{.Target}}</strong> <span class="state">{{.Status}}</span>
+{{if .Reporter}}<small>From {{.Reporter}} · {{.Created}}</small>{{end}}{{if .Page}}<small>From {{.Page}}</small>{{end}}
+{{if and .Field (ne .Field .Target)}}<small>Originally filed on {{.Field}}</small>{{end}}<p>{{.Message}}</p><small>{{.Alias}}</small>
+{{if .Resolution}}<p class="example">{{.Resolution}}</p>{{end}}
+{{if or (eq .Status "open") (and (eq .Status "accepted") (not .Alias))}}
+<a href="/feedback#item-{{.ID}}">Review with regression check →</a>
+<form action="/feedback" method="post"><input type="hidden" name="id" value="{{.ID}}">
+{{if and (not .Alias) (ne .Target "unlisted")}}
+<details><summary>Review and resolve</summary>
+<label>Classify as<select name="subject">{{template "subjects" (dict "targets" $targets "level" .Level "target" .Target)}}</select></label>
+<label>Reply visible to the reporter<textarea name="resolution" maxlength="1000" placeholder="Describe the fix and how to verify it"></textarea></label>
+<button class="primary" name="status" value="resolved">Mark resolved</button></details>{{end}}
+{{if eq .Status "open"}}<button name="status" value="accepted">Accept</button><button name="status" value="rejected">Reject</button>{{end}}</form>
+{{end}}</section>
+{{else}}No feedback yet.{{end}}
+{{else}}
+<form class="tools"><label class="input"><input aria-label="Search fields" type="search" name="q" value="{{query "q"}}" placeholder="Ask about a workflow or field"></label><button>Search</button></form>
+{{$goal := goal (query "q")}}{{$ops := $goal.operations}}{{range $ops}}<section class="topic"><strong>{{.name}}</strong><p>{{.description}}</p><code>{{.path}}</code> · <code>{{.tool}}</code>
+{{if eq .kind "action"}}<p>Required {{range .input.required}}<code>{{.}}</code> {{end}}</p>{{else}}<a href="{{.path}}">Run report</a>{{end}}
+<a href="/feedback?subject={{.kind}}:{{.name}}">Give feedback</a></section>{{end}}
+{{$topics := $goal.topics}}
+{{with index $goal "explanation"}}<section><strong>{{label $goal.status}}</strong><p>{{.}}</p></section>{{end}}
+{{with index $goal "metric"}}<section><strong>{{if ne .value nil}}{{printf "%.1f" .value}}{{.definition.Unit}}{{else}}No decisions{{end}}</strong><p>{{.definition.Description}}</p></section>{{end}}
+{{if index $goal "ambiguous"}}<p>Several workflows match. Choose the one you mean.</p>{{end}}
+{{if index $goal "preview"}}<section><strong>{{$goal.count}} matching records · {{$goal.asOf}}</strong>{{range $goal.preview}}<p>{{.}}</p>{{end}}</section>{{end}}
+{{range $topics}}<section class="topic"><strong>{{.Title}}</strong><p>{{.Answer}}</p>
+<a href="{{.Link}}">Open workspace →</a> {{range .Fields}}<a href="/guide?q={{.}}"><code>{{.}}</code></a>{{end}}</section>{{end}}
+{{if query "q"}}
+<details class="missing-goal" {{if and (not $topics) (not $ops) (not (fields (query "q")))}}open{{end}}>
+<summary>{{if and (not $topics) (not $ops) (not (fields (query "q")))}}No matching workflow · {{end}}Suggest a workflow</summary>
+<form class="editor" method="post" action="/feedback">
+<input type="hidden" name="level" value="workflow"><input type="hidden" name="target" value="unlisted"><input type="hidden" name="page" value="/guide">
+<label>What are you trying to accomplish?<textarea name="message" minlength="5" maxlength="2000" required>{{query "q"}}</textarea></label>
+<small>Remove customer details before sending this for review.</small><button class="primary">Submit workflow request</button></form></details>{{end}}
+{{range fields (query "q")}}
+<section><strong>{{.Label}}</strong> <code>{{.Name}}</code>
+<p>{{.Description}}</p>
+{{if .Limit}}<small>Up to {{.Limit}} characters</small>{{end}}
+{{if .Enum}}<p>{{range .Enum}}<code>{{.}}</code> {{end}}</p>{{end}}
+{{if .Synonyms}}<p>Also called {{range .Synonyms}}<em>{{.}}</em> {{end}}</p>{{end}}
+<details><summary>Suggest a change</summary>
+<form class="editor" action="/feedback" method="post">
+<input type="hidden" name="field" value="{{.Name}}">
+<label>What was unclear?<input required name="message"></label>
+<label>Suggested synonym<input name="alias" maxlength="80"></label>
+<button class="primary">Submit feedback</button></form></details></section>
+{{else}}{{if and (not $topics) (not $ops)}}No matching fields.{{end}}{{end}}
+{{end}}</div>

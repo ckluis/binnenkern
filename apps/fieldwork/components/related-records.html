@@ -1,0 +1,19 @@
+{{if eq .route "accounts"}}
+<section class="block"><h4>Onboarding</h4>
+{{range where (rows "opportunities") "opp_acc_fk" "eq" .acc_id}}{{if eq .opp_stage "closedWon"}}<handoff-view></handoff-view>{{end}}{{end}}</section>
+<section class="block"><h4>Contacts<div class="spacer"></div><a data-open href="/create?resource=contacts&amp;con_acc_fk={{acc_id}}">+ Contact</a></h4>
+{{range where (rows "contacts") "con_acc_fk" "eq" .acc_id}}<a class="related" data-open href="/contacts/{{con_id}}">{{con_name}}<small>{{con_role}}</small></a>{{end}}</section>
+{{end}}
+{{if or (eq .route "accounts") (eq .route "contacts")}}
+<section class="block"><h4>Opportunities<div class="spacer"></div>
+<a data-open href="/create?resource=opportunities&amp;opp_acc_fk={{if eq .route "accounts"}}{{acc_id}}{{else}}{{con_acc_fk}}&amp;opp_con_fk={{con_id}}{{end}}">+ Opportunity</a></h4>
+{{$key := printf "opp_%s_fk" (prefix .route)}}
+{{range where (rows "opportunities") $key "eq" .id}}
+  <a data-open class="related" href="/opportunities/{{opp_id}}">{{opp_name}}<div class="spacer"></div><data>{{opp_amount}}</data></a>
+{{else}}<p>No deals yet</p>{{end}}</section>
+{{end}}
+{{if eq .route "opportunities"}}
+{{if eq .opp_stage "closedWon"}}<section class="block"><h4>Onboarding</h4><handoff-view></handoff-view></section>{{end}}
+<section class="block"><h4>Follow-ups</h4>
+{{range where (rows "tasks") "tsk_opp_fk" "eq" .id}}<task-row></task-row>{{else}}<p>No follow-ups yet</p>{{end}}
+</section>{{end}}

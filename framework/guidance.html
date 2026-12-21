@@ -1,0 +1,87 @@
+{{define "head"}}<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>{{.Name}} · Support</title><link rel="stylesheet" href="/static/guide.css"><link rel="stylesheet" href="/guide.css"><script src="/observe/capture.js" defer></script><main><a href="/">← {{.Name}}</a>{{end}}
+{{define "help"}}{{template "head" .}}{{if .CanSuggest}} · <a href="/feedback">Feedback</a>{{end}}
+{{if .CanSuggest}}{{if .Home}}<p class="eyebrow">{{.Goal.role}} · {{.Name}} / Guide</p><h1>What do you want to do?</h1>{{else}} · <a href="/help">All guidance</a><h1>Answers in {{.Name}}</h1>{{end}}{{else}}<h1>Field guide</h1>{{end}}
+<form><input aria-label="Search fields" type="search" name="q" value="{{.Query}}" placeholder="Ask a question or find a field"><button>Search</button></form>
+{{if .Home}}
+{{with .Goal.tasks}}<h2>Common tasks</h2><nav class="tasks">{{range .}}<a href="/help?q={{.query}}">{{.title}}<b>{{if ne .count nil}}{{.count}}{{else}}→{{end}}</b></a>{{end}}</nav>{{end}}
+<h2>Browse records</h2><nav class="tasks">{{range .Goal.resources}}<a href="/help?q={{.query}}">{{human .resource}}<small>{{.fields}} fields</small></a>{{end}}</nav>
+<form action="/help"><label>Check a record’s actions and blockers<select name="resource">{{range .Goal.resources}}<option>{{.resource}}</option>{{end}}</select></label><label>Record ID<input type="number" min="1" name="id" required></label><button>Inspect record</button></form>
+{{with .Goal.model}}<details><summary>Business definitions · {{len .}}</summary><nav class="tags">{{range .}}<a href="/help?q={{.}}">{{.}}</a>{{end}}</nav></details>{{end}}
+{{with .Goal.operationNames}}<h2>Actions and reports</h2><nav class="tags">{{range .}}<a href="/help?q={{.}}">{{human .}}</a>{{end}}</nav>{{end}}
+{{end}}
+{{with .Goal.build}}<details {{if not $.Home}}open{{end}}><summary>Build with Binnenkern</summary>{{range .}}<article><h2>{{.title}}</h2><p>{{.steps}}</p></article>{{end}}</details>{{end}}
+{{with .Goal.node}}<article><h2>{{.}}</h2>
+{{range $.Goal.relationships}}<p><a href="/help?q=entity:{{.Source}}">{{.Source}}</a> → <a href="/help?q={{.Field}}">{{.Field}}</a> → <a href="/help?q=entity:{{.Target}}">{{.Target}}</a></p>{{end}}
+{{with $.Goal.definition}}<pre>{{pretty .}}</pre>{{end}}
+{{with $.Goal.dependencies}}<details><summary>Depends on · {{len .}}</summary><nav class="tags">{{range .}}<a href="/help?q={{.}}">{{.}}</a>{{end}}</nav></details>{{end}}
+{{with $.Goal.impact}}<details><summary>What could change · {{len .}}</summary><nav class="tags">{{range .}}<a href="/help?q={{.}}">{{.}}</a>{{end}}</nav></details>{{end}}</article>{{end}}
+{{range .Goal.nodes}}<a href="/help?q={{.}}">{{.}}</a> {{end}}
+{{range .Goal.related}}<a href="/help?q=entity:{{.}}">Explore {{.}}</a> {{end}}
+{{with .Goal.records}}<h2>Inspect matching records</h2><nav class="tags">{{range .}}<a href="/help?resource={{.resource}}&amp;id={{.id}}">{{if .title}}{{.title}}{{else}}{{.resource}} #{{.id}}{{end}}</a>{{end}}</nav>{{end}}
+{{with .Goal.quality}}<h2>Data quality</h2>{{range .}}<article><h2>{{.label}} · {{.count}} of {{.population}}</h2><p>{{.remedy}}</p><a href="{{.link}}">Review records →</a></article>{{end}}{{end}}
+{{if .Goal.explanation}}<article><h2>{{.Goal.status}}</h2><p>{{.Goal.explanation}}</p></article>{{end}}{{if .Goal.choices}}<nav>{{range $choice,$term:=.Goal.choices}}<a href="/help?previous={{$.Query}}&q={{$choice}}">{{$choice}}</a> · {{end}}</nav>{{else if .Goal.ambiguous}}<p>Several workflows match. Choose the one you mean.</p>{{end}}
+{{if not .Goal.choices}}{{range .Goal.topics}}<article><h2>{{.Title}}</h2><p>{{.Answer}}</p>{{if .Link}}<a href="{{.Link}}">Open workspace →</a>{{end}}{{range .Fields}} · <a href="/help?q={{.}}">{{.}}</a>{{end}}</article>{{end}}
+{{end}}{{with .Goal.metric}}<article><h2>{{if ne .value nil}}{{printf "%.1f" .value}}{{.definition.Unit}}{{else}}Unavailable · {{.reason}}{{end}}</h2><p>{{.definition.Description}}</p><a href="{{.leftLink}}">{{.definition.Left}} · {{.left}}</a> / <a href="{{.rightLink}}">{{.definition.Right}} · {{.right}}</a></article>{{end}}
+{{if .Goal.unavailable}}<p>Live totals unavailable. Try again after refreshing.</p>{{end}}
+{{if .Goal.asOf}}{{if .Goal.measure}}<h2>{{.Goal.measure}} · {{.Goal.asOf}}</h2><p>Total {{.Goal.total}}{{if ne .Goal.weighted nil}} · Weighted {{.Goal.weighted}}{{end}}</p>{{range .Goal.groups}}<p><a href="{{.Link}}">{{.Label}}</a> · <strong>{{.Total}}</strong> ({{.Count}})</p>{{end}}{{end}}{{if .Goal.matches}}<p>{{.Goal.count}} matching records · {{.Goal.asOf}}</p>{{range .Goal.preview}}<div>{{.}}</div>{{end}}{{else if ne .Goal.count nil}}<p>No matching records</p>{{end}}{{end}}
+{{range .Goal.operations}}<article><h2>{{human .name}}</h2><p>{{.description}}</p>
+{{if eq .kind "report"}}<a href="{{.path}}">Run report</a>{{else}}<p><a href="/help?q=entity:{{.resource}}">Choose a record to inspect →</a></p><details><summary>Inputs and effects</summary><strong>Required inputs</strong>{{range .input.required}} <code>{{.}}</code>{{end}}
+{{range $key,$value:=.requires}}<p>Requires {{$key}} = {{$value}}</p>{{end}}{{range $key,$value:=.effects}}<p>Sets {{$key}} = {{$value}}</p>{{end}}</details>{{end}}
+<details><summary>Developer reference</summary><p><code>{{.path}}</code> · <code>{{.tool}}</code></p></details><a href="/feedback?subject={{.kind}}:{{.name}}">Give feedback on this {{.kind}}</a></article>{{end}}
+{{if .Home}}<details><summary>Field dictionary · {{len .Fields}}</summary>{{end}}{{range .Fields}}<article id="{{.Name}}"><h2>{{.Label}}</h2><code>{{.Name}}</code><p>{{.Description}}</p>{{with .Privacy}}<p>{{.Class}} · {{.Subject}} · {{.Purpose}}</p>{{end}}{{if .Limit}}<small>Maximum {{.Limit}} characters</small>{{end}}{{if .Unit}}<small> · {{.Unit}}</small>{{end}}{{if .Ref}}<p>Links to {{.Ref}}</p>{{end}}{{if .Enum}}<p>{{range .Enum}}<code>{{.}}</code> {{end}}</p>{{end}}{{if .Synonyms}}<p>Also called {{range .Synonyms}}<em>{{.}}</em> {{end}}</p>{{end}}{{if $.CanSuggest}}<p><a href="/feedback?subject=field:{{.Name}}">Suggest a change</a></p>{{end}}</article>{{end}}
+{{if .Home}}</details>{{end}}{{if .Goal.unanswered}}{{if not .Goal.explanation}}<h2>No matching guidance</h2>{{end}}<p>Request a workflow or explain what was missing. Remove customer and personal details before sending.</p>
+<form action="/feedback" method="post"><input type="hidden" name="subject" value="workflow:unlisted"><input type="hidden" name="page" value="/help"><label>What did you need?<textarea name="message" minlength="5" maxlength="2000" required>{{.Query}}</textarea></label><button>Submit feedback</button></form>{{end}}
+</main></html>{{end}}
+{{define "feedback"}}{{template "head" .}} · <a href="/help">Help</a>
+<h1>{{if .Admin}}Feedback inbox{{else}}My feedback{{end}}</h1>
+{{if .Admin}}<a href="/review">Workflows and regression checks →</a>{{end}}
+<form method="post" action="/feedback">
+<label>Subject <select name="subject">{{range $kind,$entries:=.Targets}}<optgroup label="{{$kind}}">{{range $id,$name:=$entries}}<option value="{{$kind}}:{{$id}}" {{if eq $.Subject (printf "%s:%s" $kind $id)}}selected{{end}}>{{$kind}} · {{$name}}</option>{{end}}</optgroup>{{end}}</select></label>
+<label>What did you expect?<textarea name="message" maxlength="2000" required></textarea></label>
+<label>Optional synonym for a field, action or report <input name="alias" maxlength="80"></label>
+<p>Leave out personal details and customer information.</p><button>Submit feedback</button></form>
+<h2>Requests</h2><nav><a href="/feedback">All</a> · <a href="/feedback?status=open">Open</a> · <a href="/feedback?status=accepted">Accepted</a> · <a href="/feedback?status=resolved">Resolved</a> · <a href="/feedback?status=rejected">Rejected</a></nav>
+{{range .Items}}<article id="item-{{.ID}}"><h2>#{{.ID}} · {{.Level}} · {{.Target}}</h2><strong>{{.Status}}</strong>{{if .Reopened}} · Reopened {{.Reopened}}×{{end}}{{if .Verified}} · Confirmed by reporter{{else if and $.Login (eq .Reporter $.Login) (eq .Status "resolved") .Review}}<form method="post" action="/feedback"><input type="hidden" name="retest" value="{{.ID}}"><input type="hidden" name="review" value="{{.Review}}"><button name="outcome" value="fixed">This fixed it</button> <button name="outcome" value="still_blocked">Still blocked · reopen</button></form>{{end}} {{if $.Admin}}{{.Reporter}} · <a href="/observe/sessions?feedback={{.ID}}">Session evidence</a>{{end}} {{.Created}}
+<p>{{.Message}}</p>{{if and (eq .Page "/help") (eq .Target "unlisted")}}<a href="/help?retry={{.ID}}">Try this question again</a>{{end}}{{if .Alias}}<p>Synonym · {{.Alias}}</p>{{end}}{{if .Resolution}}<p>{{.Resolution}}</p>{{end}}
+{{if and $.Admin (or (eq .Status "open") (and (eq .Status "accepted") (not .Alias)))}}
+<form method="post" action="/feedback"><input type="hidden" name="id" value="{{.ID}}"><label>Reply visible to the reporter<textarea name="resolution" maxlength="1000"></textarea></label>
+{{if not .Alias}}{{$check := index $.Checks .ID}}{{if $check.Question}}<p>Required check · {{$check.Role}} · {{$check.Question}} → {{$check.Expect}} {{$check.Tool}} {{$check.Shape}}{{with $check.Forbid}} · Exclude {{.}}{{end}}{{with $check.Topic}} · Only {{.}}{{end}}</p>{{else}}
+<details><summary>Attach a regression check{{if eq .Target "unlisted"}} (required for resolution){{end}}</summary><p>Use a redacted question. Accept to save a failing check. Resolution requires a passing replay.</p>
+{{with index $.Drafts .ID}}{{if .Question}}<p>Suggested test for {{.Role}} · {{.Question}} → {{.Expect}} {{.Tool}} {{.Shape}}</p><button name="status" value="draft">Accept with suggested test</button>{{end}}{{end}}
+<label>Outcome test (optional)<select name="example"><option value="">Guidance only</option>{{range $.Examples}}<option>{{.}}</option>{{end}}</select></label><label>Test question<input name="question" maxlength="300"></label><label>Role<select name="role"><option>admin</option>{{range $role,$policy:=$.Roles}}<option>{{$role}}</option>{{end}}</select></label>
+<label>Expected outcome<select name="expect"><option>available</option><option>restricted</option><option>unsupported</option><option>unknown</option><option>ambiguous</option><option>unavailable</option><option>blocked</option></select></label>
+<label>Expected tool (optional)<input name="tool" placeholder="act_log_call"></label><label>Forbidden tool (optional)<input name="forbid"></label><label>Only acceptable topic (optional)<input name="topic"></label><label>Expected result (optional)<select name="shape"><option value="">Any</option><option>input</option><option>matches</option><option>metric</option><option>weighted</option><option>groups</option><option>fields</option></select></label></details>{{end}}{{end}}
+{{if eq .Status "open"}}<button name="status" value="accepted">Accept</button> <button name="status" value="rejected">Reject</button>{{end}}
+{{if not .Alias}}<button name="status" value="resolved">Resolve with reply</button>{{end}}</form>{{end}}</article>{{else}}<p>No feedback in this view.</p>{{end}}</main></html>{{end}}
+{{define "review"}}{{template "head" .}}
+{{if .Improvements}}<h2>Open feedback by subject</h2>{{range .Improvements}}<article><h3>{{.subject}} · {{len .ids}} reports</h3><p>{{.suggestion}}</p>
+{{range .ids}}<a href="/feedback#item-{{.}}">Review #{{.}}</a> {{end}}
+{{range .drafts}}<p>{{.Name}} · {{.Check.Role}} · {{.Check.Question}} → {{.Check.Expect}} {{.Check.Tool}} {{.Check.Shape}} · {{if .Pass}}passing{{else}}needs review ({{.Actual}}){{end}}</p>{{end}}</article>{{end}}{{end}} · <a href="/feedback">Feedback</a>
+ · <a href="/studio">Binnenkern Studio</a> · <a href="/approvals">Approvals</a><h1>Workflow activity</h1>
+<p>{{len .Flows}} workflows · {{len .Runs}} runs · <a href="/api/workflows">Inspect definitions</a></p>
+{{range $name,$flow:=.Flows}}<article><h2>{{$name}}</h2>{{$flow.Resource}} · {{if $flow.On}}{{$flow.On}}{{else}}{{$flow.Field}} → {{$flow.Equals}}{{end}}
+<ol>{{range $flow.Steps}}<li>{{if .When}}If {{.When}} · {{end}}{{if .Create}}Create {{.Create.Create}}{{else if .Approve}}Approval by {{.Approve}}{{else if .WaitFor}}Wait for {{.WaitFor}}{{else if .After}}After {{.After}} seconds · {{.Action}}{{else}}{{.Emit}}{{end}}</li>{{end}}</ol></article>{{end}}
+{{range .Runs}}<p>#{{.ID}} · {{.Name}} · {{.Resource}} #{{.Record}} · <strong>{{.Status}}</strong> {{.Waiting}}{{range .History}} · {{.}}{{end}}</p>{{else}}<p>No runs recorded yet.</p>{{end}}
+{{range .Jobs}}<p>{{.Action}} · {{.Status}} · {{.Attempts}} attempts · {{.Due}} {{.Error}}</p>{{end}}
+<details><summary>Diagnostics · {{len .Diagnostics}} suggestions</summary><p>These are review prompts. They do not change application behavior.</p>{{range .Diagnostics}}<article><small>{{.kind}}</small><h2>{{.target}}</h2><p>{{.reason}} {{.suggestion}}</p></article>{{end}}</details>
+<h1>Regression checks</h1>
+<p>Checks use the selected role. Reporter checks use the matching identity when recorded. Other checks use the configured user or application default. Outcome examples run on isolated fixtures.</p>
+{{range .Checks}}<article><strong>{{if .Pass}}✓ Passed{{else}}✕ Failed{{end}}</strong> · {{.Name}} · {{.Check.Role}}<h2>{{.Check.Question}}</h2>Expected {{.Check.Expect}} <code>{{.Check.Tool}}</code> {{.Check.Shape}}<p>Result · {{.Actual}}</p></article>{{else}}<p>No checks yet.</p>{{end}}</main></html>{{end}}
+
+{{define "approvals"}}{{template "head" .}} · <a href="/">Workspace</a>
+<h1>Pending approvals</h1>
+<p>Only requests you can decide are listed. Check the current record before approving the next step.</p>
+{{range .Items}}<article><small>{{.workflow}} · Run #{{.run}} · Step {{.step}}</small><h2>{{.title}}</h2>
+<a href="/api/{{.resource}}/{{.record}}">Inspect current record · v{{.version}}</a>
+<form method="post" action="/approvals">
+<input type="hidden" name="run" value="{{.run}}"><input type="hidden" name="step" value="{{.step}}"><input type="hidden" name="version" value="{{.version}}">
+<button name="decision" value="approve">Approve</button> <button name="decision" value="reject">Reject</button></form></article>{{else}}<p>No requests await your approval.</p>{{end}}</main></html>{{end}}
+{{define "recordHelp"}}{{template "head" .}}
+<a href="/help">All guidance</a><p class="eyebrow">{{human .Record.resource}}</p><h1>{{.Record.title}}</h1>
+<nav class="tags">{{range .Record.highlights}}<span>{{.label}} · <strong>{{.value}}</strong></span>{{end}}</nav>
+<a href="/{{.Record.resource}}/{{.Record.id}}">Open record →</a>
+<details><summary>Access and revision</summary><p>{{.Record.access}} · Version {{.Record.version}}</p></details>
+{{range .Record.actions}}<article><h2>{{human .name}} · {{.status}}</h2><p>{{.description}}</p>
+{{with .reason}}<p>{{.}}</p>{{end}}{{range $name,$rule:=.unmet}}<p>{{$name}} is {{$rule.current}}. Required value is {{$rule.required}}.</p>{{end}}
+{{range .changes}}<p><a href="/help?q={{.field}}">{{.label}}</a> · {{.from}} → <strong>{{.to}}</strong></p>{{end}}{{range .workflowEffects}}<p>{{.}}</p>{{end}}
+<a href="/help?q=action:{{.name}}">Review inputs and effects</a> · <a href="/feedback?subject=action:{{.name}}">Give feedback</a> <details><summary>Technical details</summary><code>{{.tool}}</code></details></article>{{else}}<p>No actions are available for this record.</p>{{end}}</main></html>{{end}}

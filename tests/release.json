@@ -1,0 +1,30 @@
+{
+ "date": "2026-12-21",
+ "title": "Documents that cannot be quietly rewritten.",
+ "changes": [
+  [
+   "Protect a document",
+   "A lifecycle can freeze fields after creation, limit changes to named actions and let only a workflow create the record. OpenAPI and MCP omit the operations it blocks."
+  ],
+  [
+   "Record who asked",
+   "Name a Creator field and the server fills it from the signed-in identity. Pair it with DifferentFrom so someone else has to approve."
+  ],
+  [
+   "Balance two sides",
+   "A report can net two groups of the same amount, such as debits and credits, with exact decimal results."
+  ],
+  [
+   "Date from a workflow",
+   "A created record can use today, in 30 days or in 90 days for a date field."
+  ],
+  [
+   "Name the button",
+   "Give an action a Label. Workspaces and pages show it in place of the internal name."
+  ],
+  [
+   "See it in an ERP",
+   "Orders, invoices, purchases and a journal use these features in the separate binnenkern-erp project."
+  ]
+ ]
+}

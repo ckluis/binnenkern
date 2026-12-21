@@ -1,0 +1,1 @@
+<time datetime="{{opp_closeDate}}" {{if and (lt .opp_closeDate (today 0)) (ne .opp_stage "closedWon") (ne .opp_stage "closedLost")}}class="late"{{end}}>{{date .opp_closeDate}}</time>

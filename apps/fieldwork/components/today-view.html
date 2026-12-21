@@ -1,0 +1,20 @@
+<div class="pad">
+  {{$tasks := where (activeChildren (scope (rows "tasks") "tasks" "open")) "tsk_usr_owner_fk" "eq" (principal).User}}
+  {{$deals := where (scope (rows "opportunities") "opportunities" "open") "opp_usr_owner_fk" "eq" (principal).User}}
+  <p>{{date (today 0)}} · {{(record "users" (principal).User).usr_name}}</p>
+  <h1>My day</h1>
+  <div class="stats">
+    <section>Due by today<h2>{{len (where $tasks "tsk_dueDate" "lte" (today 0))}}</h2></section>
+    <section>Open deals<h2>{{len $deals}}</h2></section>
+    <section>My pipeline<h2>{{show "opp_amount" (total $deals "opp_amount")}}</h2></section>
+  </div>
+  <div class="split">
+    <section><h3>My follow-ups</h3>
+      {{$sorted := orderBy $tasks "tsk_dueDate"}}
+      {{with where $sorted "tsk_dueDate" "lt" (today 0)}}<h4 class="late">Overdue ({{len .}})</h4>{{range .}}<task-row></task-row>{{end}}{{end}}
+      {{with where $sorted "tsk_dueDate" "eq" (today 0)}}<h4>Today ({{len .}})</h4>{{range .}}<task-row></task-row>{{end}}{{end}}
+      {{with where $sorted "tsk_dueDate" "gte" (today 1)}}<h4>Upcoming ({{len .}})</h4>{{range .}}<task-row></task-row>{{end}}{{end}}
+      {{if not $tasks}}All caught up.{{end}}</section>
+    <section><h3>Open opportunities</h3>{{range $deals}}<a class="related" data-key="{{opp_id}}" data-open href="/opportunities/{{opp_id}}">{{opp_name}}<div class="spacer"></div><close-date></close-date></a>{{end}}</section>
+  </div>
+</div>

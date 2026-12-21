@@ -1,0 +1,179 @@
+package main
+
+import (
+	"context"
+	"fmt"
+	bk "github.com/ckluis/binnenkern/framework"
+	"log"
+	"net/http"
+	"sort"
+	"strings"
+	"sync"
+	"time"
+)
+
+// Each slot always belongs to exactly one host. Never repoint a live engine,
+// reuse a SQL session across tenants, or close an engine serving a request.
+type resident struct {
+	handler      http.Handler
+	close        func()
+	ready        chan struct{}
+	users        int
+	used, opened time.Time
+}
+
+type tenantPool struct {
+	mu    sync.Mutex
+	limit int
+	live  map[string]*resident
+	retry map[string]time.Time
+	hosts map[string]deployment
+	load  func(string, deployment) (http.Handler, func(), error)
+}
+
+func openHost(host string, d deployment) (http.Handler, func(), error) {
+	app, e := d.open(false)
+	if e != nil {
+		return nil, nil, e
+	}
+	h, e := bk.Fleet(map[string]*bk.Engine{host: app})
+	if e != nil {
+		app.Close()
+		return nil, nil, e
+	}
+	return h, app.Close, nil
+}
+
+func newPool(hosts map[string]deployment, limit int) (*tenantPool, error) {
+	if err := validateFleet(hosts); err != nil {
+		return nil, err
+	}
+	if limit < 1 {
+		return nil, fmt.Errorf("positive fleet limit required")
+	}
+	for host, d := range hosts {
+		if d.MaxResidentRows <= 0 {
+			return nil, fmt.Errorf("%s needs MaxResidentRows in bounded mode", host)
+		}
+	}
+	return &tenantPool{limit: limit, hosts: hosts, live: map[string]*resident{}, retry: map[string]time.Time{}, load: openHost}, nil
+}
+
+func (p *tenantPool) acquire(ctx context.Context, host string) *resident {
+	for ctx.Err() == nil {
+		p.mu.Lock()
+		if r := p.live[host]; r != nil {
+			if wait := r.ready; wait != nil {
+				p.mu.Unlock()
+				select {
+				case <-wait:
+					continue
+				case <-ctx.Done():
+					return nil
+				}
+			}
+			r.users++
+			p.mu.Unlock()
+			return r
+		}
+		if time.Now().Before(p.retry[host]) {
+			p.mu.Unlock()
+			return nil
+		}
+		var old *resident
+		if len(p.live) >= p.limit {
+			var victim string
+			for k, r := range p.live {
+				if r.ready == nil && r.users == 0 && (old == nil || r.used.Before(old.used)) {
+					victim, old = k, r
+				}
+			}
+			if old == nil {
+				p.mu.Unlock()
+				return nil
+			}
+			delete(p.live, victim)
+		}
+		r := &resident{ready: make(chan struct{}), users: 1}
+		p.live[host] = r
+		p.mu.Unlock()
+		if old != nil {
+			old.close()
+		}
+		h, stop, err := p.load(host, p.hosts[host])
+		p.mu.Lock()
+		close(r.ready)
+		r.ready = nil
+		if err != nil {
+			delete(p.live, host)
+			p.retry[host] = time.Now().Add(5 * time.Second)
+			p.mu.Unlock()
+			log.Printf("Fleet host %s unavailable", host)
+			return nil
+		}
+		delete(p.retry, host)
+		r.handler, r.close, r.opened = h, stop, time.Now()
+		p.mu.Unlock()
+		return r
+	}
+	return nil
+}
+
+func (p *tenantPool) ServeHTTP(w http.ResponseWriter, req *http.Request) {
+	host := strings.ToLower(strings.Split(req.Host, ":")[0])
+	if _, ok := p.hosts[host]; !ok {
+		http.NotFound(w, req)
+		return
+	}
+	r := p.acquire(req.Context(), host)
+	if r == nil {
+		w.Header().Set("Retry-After", "5")
+		http.Error(w, "Workspace unavailable", 503)
+		return
+	}
+	defer func() { p.mu.Lock(); r.users--; r.used = time.Now(); p.mu.Unlock() }()
+	r.handler.ServeHTTP(w, req)
+}
+
+// A separate, sequential maintenance slot prevents a busy tenant from
+// starving parked tenants. The sweep does not displace the request cache.
+func (p *tenantPool) sweep(ctx context.Context) {
+	names := make([]string, 0, len(p.hosts))
+	for k := range p.hosts {
+		names = append(names, k)
+	}
+	sort.Strings(names)
+	for _, host := range names {
+		if ctx.Err() != nil {
+			return
+		}
+		p.mu.Lock()
+		r := p.live[host]
+		warm := r != nil && r.ready == nil && time.Since(r.opened) >= time.Minute
+		p.mu.Unlock()
+		if warm {
+			continue
+		}
+		a, e := p.hosts[host].open(true)
+		if e == nil {
+			e = a.ServiceTenant(ctx)
+			a.Close()
+		}
+		if e != nil {
+			log.Printf("Fleet maintenance failed for %s", host)
+		}
+	}
+}
+
+func (p *tenantPool) run(ctx context.Context, interval time.Duration) {
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(interval):
+		}
+		start := time.Now()
+		p.sweep(ctx)
+		log.Printf("Fleet maintenance pass duration=%s hosts=%d", time.Since(start), len(p.hosts))
+	}
+}

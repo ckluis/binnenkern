@@ -1,0 +1,12 @@
+<table><thead><tr><th><input type="checkbox" data-all aria-label="Select all"></th><th>{{template "sort" "acc_name"}}</th><th>Industry</th><th>Segment</th><th>Open pipeline</th><th>Deals</th><th>Contacts</th><th>Owner</th></tr></thead>
+<tbody>
+<tr each="row" key="acc_id">
+  <td><input type="checkbox" form="bulk" name="_rows" value="{{acc_id}}:{{acc_version}}" aria-label="Select {{acc_name}}"></td>
+  <td><a class="rowtitle" href="/accounts/{{acc_id}}"><company-name></company-name></a></td>
+  <td>{{acc_industry}}</td><td>{{acc_segment}}</td>
+  {{$deals := where (rows "opportunities") "opp_acc_fk" "eq" .acc_id}}
+  <td>{{show "opp_amount" (total (scope $deals "opportunities" "open") "opp_amount")}}</td>
+  <td>{{len $deals}}</td><td>{{len (where (rows "contacts") "con_acc_fk" "eq" .acc_id)}}</td>
+  <td><owner-name via="acc_usr_owner_fk"></owner-name></td>
+</tr>
+</tbody></table>

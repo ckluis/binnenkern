@@ -1,0 +1,1050 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Binnenkern — Build from the database up.</title>
+<meta name="description" content="A Go and PostgreSQL framework that derives an API, agent tools, help and an explorable ontology from one application model. Edit HTML directly and trace user friction, logs and performance in PostgreSQL.">
+<style>
+*{box-sizing:border-box}
+:root{--ink:#121311;--paper:#f7f7f4;--accent:#ff6528;--gray:#646561;--line:#dcdcd6;--mono:ui-monospace,'SFMono-Regular',Consolas,monospace}
+html{scroll-behavior:smooth;scroll-padding-top:74px}
+body{margin:0;background:var(--paper);color:var(--ink);font:16px/1.55 'Helvetica Neue',Arial,sans-serif;-webkit-font-smoothing:antialiased}
+h1,h2,h3,h4,p,pre{margin:0}a{color:inherit;text-decoration:none}button,select{font:inherit;cursor:pointer;color:inherit;background:none;border:0;padding:0}button,a,select{touch-action:manipulation}a:hover,button:hover{opacity:.8}button:focus-visible,a:focus-visible,select:focus-visible,summary:focus-visible{outline:3px solid #428cf5;outline-offset:3px}
+.wrap{width:min(89%,1250px);margin:auto}
+.dark{background:#0d0e0e;color:#f8f8f5}
+header{position:sticky;top:0;z-index:10;border-bottom:1px solid #ffffff1a}
+header .wrap,nav,.brand,.cta,.row,.tabs,footer .wrap,.bar{display:flex;align-items:center}
+header .wrap,footer .wrap,.bar{justify-content:space-between}
+header .wrap{height:72px}
+.brand{font-size:23px;letter-spacing:-1.1px;font-weight:600;gap:10px}
+.brand svg{width:32px;color:var(--accent)}
+nav{gap:clamp(18px,2.4vw,42px);font-size:14px;color:#c1c1bd}
+nav a:hover{color:white;opacity:1}
+.cta{background:var(--accent);border-radius:8px;gap:22px;color:#110e0b;padding:13px 19px;font-size:15px;font-weight:550;justify-content:center;width:fit-content}
+.cta span{font-size:19px;line-height:1}
+header .cta{background:#fafaf8;font-size:14px;padding:9px 15px;gap:16px}
+.hero{overflow:hidden;background:radial-gradient(ellipse 44% 60% at 73% 53%,#211713,transparent),#0d0e0e}
+.hero>.wrap{position:relative;display:grid;grid-template-columns:50% 50%;align-items:center;min-height:clamp(580px,47vw,714px)}
+.kicker,.micro,code,pre,.no,.label{font-family:var(--mono)}
+.kicker,.micro,.label{font-size:11px;font-weight:500;letter-spacing:.095em;text-transform:uppercase}
+.kicker{display:flex;gap:10px;align-items:center}
+.kicker:before{content:'';width:7px;height:7px;background:var(--accent)}
+.hero .kicker{color:#c7c6c1}
+h1,h2,h3{font-weight:500}
+h1{font-size:clamp(62px,6.6vw,93px);line-height:1.005;letter-spacing:-.075em;margin:26px 0 24px;position:relative}
+.hero p{max-width:470px;font-size:clamp(17px,1.38vw,21px);color:#b9b9b5;line-height:1.48;letter-spacing:-.019em}
+.hero .row{margin-top:36px;gap:25px;font-size:15px}
+.hero .copy{z-index:1;padding:55px 0}
+#art{width:117%;margin-left:-6%;display:block;overflow:visible}
+.fig{font:11px var(--mono);letter-spacing:1px;fill:#ccc}
+.strip{border-top:1px solid #ffffff1c}
+.strip .wrap{display:flex;justify-content:space-between;align-items:center;padding:23px 0;color:#b9bab7;font-size:14px;gap:15px}
+.strip b{font-size:16px;color:#efefed;font-weight:500;letter-spacing:-.03em}
+.strip a{display:flex;gap:10px;align-items:center}
+.no{font-size:11px;color:var(--accent)}
+.chapter{padding:100px 0;border-bottom:1px solid var(--line)}
+.intro{display:grid;grid-template-columns:1.23fr 1fr;align-items:end;gap:6%;margin-bottom:40px}
+h2{font-size:clamp(41px,4.25vw,69px);line-height:1.03;letter-spacing:-.065em;margin-top:20px}
+h3{font-size:clamp(26px,2.1vw,36px);line-height:1.15;letter-spacing:-.045em}
+p{color:var(--gray);max-width:64ch}
+.intro p,.lead{font-size:18px;line-height:1.55;letter-spacing:-.015em}
+.dark p{color:#b9b9b5}
+code{font-size:.88em}
+.frame{border:1px solid var(--line);border-radius:16px;background:white;overflow:hidden}
+.bar{min-height:58px;gap:14px;padding:12px 23px;border-bottom:1px solid var(--line);flex-wrap:wrap}
+.tabs{gap:4px;flex-wrap:wrap}
+.tabs button,.tabs a{font-size:14px;padding:7px 14px;border-radius:6px;color:var(--gray)}
+.tabs [aria-pressed=true]{background:var(--ink);color:white}
+.schema{display:grid;grid-template-columns:1.17fr 1fr}
+.erd{background:radial-gradient(#cecec8 .8px, transparent .9px) 0 0/16px 16px,#f1f1ed;display:flex;align-items:center;justify-content:center;min-height:385px;padding:4%;position:relative}
+.entity{background:#fff;border-radius:9px;border:1px solid #d5d5d1;box-shadow:0 6px 16px #0000000a;position:relative;overflow:hidden;font:clamp(11px,1vw,14px)/1.4 var(--mono);width:44%}
+.entity b,.entity span,.entity button{display:block;padding:9px 12px;text-align:left;width:100%}
+.entity b{background:#222320;color:white;font-weight:500}
+.entity button{background:#fff0e9;color:#a53304;border-left:3px solid transparent}
+.entity button[aria-pressed=true]{background:#ffdbc9;border-color:#fb5718}
+.entity button:after{content:'↗';float:right}
+.parents{display:grid;gap:28px;width:37%}.parents .entity{width:100%}
+.wires{width:17%;height:180px;overflow:visible}
+.pad{padding:clamp(24px,3vw,46px)}
+h3+p,.pad p+p,.lead{margin-top:16px}
+select{padding:6px 30px 6px 10px;border:1px solid var(--line);border-radius:6px;font:13px var(--mono);background:white;color:var(--ink)}
+.inspect h3{margin:20px 0 10px}
+.tags{display:flex;gap:7px;flex-wrap:wrap;margin:16px 0 20px}
+.tags code{background:#f1f1ed;padding:4px 8px;font-size:12px;border-radius:4px}
+details{border-top:1px solid var(--line)}
+summary{cursor:pointer;font-weight:500;padding:15px 0;letter-spacing:-.015em}
+details p{padding-bottom:20px}
+pre{white-space:pre-wrap;overflow-wrap:anywhere;tab-size:2;font-size:13px;line-height:1.7}
+.footnotes{display:grid;grid-template-columns:repeat(3,1fr);gap:5%;margin-top:38px}
+.footnotes h4{font-size:18px;letter-spacing:-.03em;font-weight:550;margin-bottom:9px}
+.footnotes p{font-size:15px}
+.impact{display:grid;grid-template-columns:30% 1fr;border-top:1px solid var(--line);gap:20px}
+.big{font-size:56px;letter-spacing:-.06em;line-height:1.15}
+#hits{display:flex;align-items:center;gap:6px;flex-wrap:wrap;max-height:210px;overflow:auto}
+#hits code{font-size:12px;padding:5px 8px;border:1px solid var(--line);border-radius:5px;overflow-wrap:anywhere;max-width:100%}
+.dark{--line:#ffffff24;--gray:#afafab}
+.split{display:grid;grid-template-columns:39% 61%;border-block:1px solid var(--line)}
+.menu button{display:grid;grid-template-columns:30px 1fr;text-align:left;width:100%;padding:22px 12px 22px 0;align-items:baseline;font-size:21px;letter-spacing:-.035em;border-bottom:1px solid var(--line);color:var(--gray)}
+.menu button:last-child{border:0}
+.menu button[aria-pressed=true]{color:inherit}
+.menu button small{display:none;grid-column:2;font-size:15px;line-height:1.6;letter-spacing:0;color:var(--gray);padding:10px 15px 0 0}
+.menu button[aria-pressed=true] small{display:block}
+.console{min-width:0;background:#1a1b1c;color:white;--line:#ffffff1e;--gray:#adada9}
+.console .bar{color:#c9c9c7}
+.console pre{color:#e5e6e1;padding:26px;max-height:490px;overflow:auto}
+.console .tabs [aria-pressed=true]{background:#3a3b3b}
+#endpoint{text-transform:none}.orange{color:#ff804d}
+.dark .console{margin:28px 0 28px 8%;border-radius:12px;border:1px solid var(--line)}
+button.copybtn{font-size:13px;color:#eee;border:1px solid #ffffff30;padding:5px 12px;border-radius:6px}
+.editor{display:grid;grid-template-columns:190px 1fr;min-height:390px}
+.files{padding:16px 10px;border-right:1px solid var(--line);font:12px/1.5 var(--mono);overflow:auto}
+.files label{color:var(--gray);display:block;padding:8px 4px}
+.files button{display:block;border-radius:4px;padding:6px;text-align:left;width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.files [aria-pressed=true]{background:#393a3a;color:#ff9368}
+#src{height:390px;overflow:auto;margin:0;white-space:pre;tab-size:2}
+#demo{position:relative;min-height:390px;overflow:hidden}
+table{width:100%;border-collapse:collapse;text-align:left;white-space:nowrap;font-size:14px}
+th,td{padding:10px 20px;border-bottom:1px solid var(--line)}
+th{font-weight:500;color:#666;background:#f6f6f4}td:last-child,th:last-child{text-align:right}tbody tr{cursor:pointer}tbody tr:hover{background:#fff3eb}
+td button{font-weight:500}
+.scroll{overflow:auto}
+.pill{display:inline-block;font-size:12px;border-radius:5px;padding:3px 8px;background:#edeafd;color:#5547a0;text-transform:capitalize}
+.proposal{background:#fff1dc;color:#895716}.negotiation{background:#e1f4e9;color:#256448}.discovery{background:#e6efff;color:#34528b}
+#shade{position:absolute;inset:0;background:#12131833;z-index:1}
+#panel{position:absolute;inset:0 0 0 auto;background:white;padding:26px;width:min(386px,94%);box-shadow:-5px 0 30px #0001;overflow:auto}
+#panel h3{margin:22px 0 13px}
+#panel p{margin-top:15px}
+#panel button{float:right;font-size:23px}
+.board{display:grid;grid-template-columns:repeat(4,minmax(180px,1fr));padding:16px;gap:12px;background:#efefec;overflow:auto;min-height:390px}
+.board button{display:block;background:white;border:1px solid var(--line);padding:14px;text-align:left;border-radius:8px;margin-top:10px;width:100%;font-size:14px}
+.board small{display:block;color:#666;padding:3px 0}
+[hidden]{display:none!important}
+.cards{display:grid;grid-template-columns:repeat(2,1fr);gap:20px}
+.cards .frame{min-width:0}
+.cards .kicker{margin-bottom:30px}
+.cards pre{margin:20px 0}
+.cards p{font-size:16px}
+.steps{padding:6px 0 0;list-style:none;margin-bottom:0}
+.steps li{border-top:1px solid var(--line);padding:14px 0;display:flex;gap:14px;align-items:baseline;font-size:15px}
+.steps .no{color:#ae400d}
+.meter{display:flex;height:14px;gap:2px;margin:24px 0 10px}
+.meter i{background:var(--accent);flex:1}
+.meter i:nth-child(n+5){background:#d7d7d2}
+.faq{margin-top:44px}
+.faq summary{font-size:20px}
+.faq p{max-width:80ch}
+footer .wrap{flex-wrap:wrap;gap:16px;padding:30px 0;border-top:1px solid var(--line);font-size:14px}
+@media(max-width:960px){nav{gap:16px;font-size:13px}nav a:nth-child(4),nav a:nth-child(5),nav a:nth-child(7){display:none}.hero>.wrap{min-height:530px}h1{font-size:6.7vw}.hero p{font-size:16px}.hero .row{gap:14px;font-size:14px}.cta{padding:12px 14px;gap:10px}.strip a{font-size:12px}.strip b{display:none}.schema{grid-template-columns:1fr}.erd{padding:4% 12%}.chapter{padding:70px 0}.intro{gap:4%}.intro p{font-size:16px}.entity{font-size:13px}}
+@media(max-width:720px){header .wrap{height:60px}nav{display:none}.brand{font-size:20px}.brand svg{width:26px}header .cta{font-size:13px;padding:7px 11px}.hero .wrap,.intro,.split,.cards,.impact,.footnotes{display:block}.hero .copy{padding:52px 0 0}.hero p{max-width:440px}h1{font-size:clamp(44px,11.6vw,69px);margin:20px 0}.hero .row{margin-top:25px}#art{width:105%;margin:-1% auto 0 -2.5%}.strip .wrap{flex-wrap:wrap;gap:10px;padding:16px 0}.strip a{width:46%}.intro p,.footnotes div,.cards .frame+.frame,#hits{margin-top:22px}.bar{padding:12px 14px}.erd{min-height:315px;padding:4% 1%}.entity{font-size:clamp(9px,2.55vw,13px)}.entity b,.entity span,.entity button{padding:9px 5px}.entity button:after{display:none}.dark .console{margin:16px 0}.editor{display:block}.files{display:flex;gap:10px;white-space:nowrap;padding:8px;overflow:auto;border-bottom:1px solid var(--line)}.files button{flex:none;width:auto}.files label{display:none}.console pre{padding:17px;font-size:12px}.tabs button{padding:6px 10px;font-size:13px}.menu button{padding:14px 0}.footnotes{margin-top:30px}.chapter{padding:56px 0}.hero .cta{font-size:14px}.micro,.kicker{font-size:10px}.fig{font-size:14px}th,td{padding:11px 13px}.cards pre{font-size:12px}.schema .pad{padding:21px}.strip a:nth-last-child(1){display:none}}
+@media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}}
+
+#release{border-top:1px solid var(--line)}
+.release-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:28px 40px;margin-top:44px}
+.release-grid article{border-top:1px solid var(--line);padding-top:18px}
+.release-grid h4{font-size:19px;margin-bottom:8px;letter-spacing:-.025em}
+.release-grid p{font-size:15px}
+:is(#privacy,#execution,#observe,#evaluations) .schema{grid-template-columns:1fr 1fr}
+:is(#privacy,#execution,#observe,#evaluations) .steps{margin:18px 0 0}
+:is(#privacy,#execution,#observe,#evaluations) .steps li{justify-content:space-between;gap:18px}
+:is(#privacy,#execution,#observe,#evaluations) .steps b{font:12px var(--mono);text-align:right;color:#626460}
+:is(#privacy,#execution,#observe,#evaluations) .steps b.exposed{color:#9e390d}
+:is(#privacy,#execution,#observe,#evaluations) .console pre{padding:0;margin-top:18px;overflow-wrap:anywhere}
+:is(#privacy,#execution,#observe,#evaluations) .console p{margin-top:14px;color:#cacac9}
+:is(#privacy,#execution,#observe,#evaluations) .console .kicker{color:#ff9666;margin-bottom:20px}
+:is(#privacy,#execution,#observe,#evaluations) .micro{text-transform:none}
+@media(max-width:1050px){.release-grid{grid-template-columns:1fr 1fr}nav a:nth-child(5),nav a:nth-child(7){display:none}}
+@media(max-width:800px){.release-grid,:is(#privacy,#execution,#observe,#evaluations) .schema{grid-template-columns:1fr}:is(#privacy,#execution,#observe,#evaluations) .steps li{font-size:14px}}
+#execution .bench{margin-top:28px}
+#execution .sample{display:grid;grid-template-columns:70px minmax(55px,1fr) 104px;align-items:center;gap:10px;font:12px var(--mono);margin:18px 0}
+.sample i{display:block;height:6px;background:#989994;margin:3px 0;min-width:1px}
+.sample i+i{background:#fb672c}
+.sample strong{text-align:right}
+#execution pre{white-space:pre-wrap}
+#observe{background:#eeeee9}
+#observe .screen{margin-top:20px;background:#202329;border-radius:14px;overflow:hidden}
+#observe svg{display:block;width:100%}
+#observe .lane{font:13px var(--mono);color:#a4a6a5}
+#observe .signal{font-size:clamp(24px,3.2vw,44px);letter-spacing:-.05em;line-height:1.12;max-width:16ch}
+#observe .scrub{display:flex;align-items:center;gap:16px;margin-top:16px}
+#observe input{accent-color:#fa6c34;flex:1;min-width:45px}
+#observe .scrub button{font:13px var(--mono);background:#262827;color:white;border-radius:6px;padding:9px 14px}
+#observe #moment{background:#ff7040;width:16px;height:16px}
+#observe .steps b{max-width:60%}
+:focus-visible{outline:3px solid #ef682e;outline-offset:3px}
+#trace{background:#eeeee9}
+.ticket,.rail,.proof{display:flex;align-items:center;gap:24px}
+.ticket{justify-content:space-between;padding:30px 4%;background:radial-gradient(ellipse at 90% 130%,#492717,transparent 57%),#141515;color:white;flex-wrap:wrap}
+.ticket .micro,.ticket p,.rail small{color:#bdbeba}
+.ticket h3{margin:9px 0 6px}
+.rail{gap:clamp(10px,2.5vw,38px)}
+.rail b,.rail small{display:block}
+.rail b{font-weight:500;font-size:clamp(18px,1.8vw,26px);letter-spacing:-.04em}
+.rail span{font-size:26px;color:#ff8650}
+.walksteps{display:grid;grid-template-columns:32% 68%;position:relative}
+.walksteps details{grid-column:1;border-top:0;border-bottom:1px solid #ebebe7}
+.walksteps summary{padding:21px 8%;list-style:none;display:flex;align-items:center;gap:15px;font-size:17px;line-height:1.28}
+.walksteps summary::-webkit-details-marker{display:none}
+.walksteps summary i{font:12px var(--mono);color:#757572}
+.walksteps details[open] summary,.walksteps summary:hover{background:#fff1e9;color:#963605}
+.walksteps details[open] summary{box-shadow:inset 4px 0 #ff6528}
+.walksteps details[open] i{color:inherit}
+.walksteps details>div{position:absolute;inset:0 0 0 32%;padding:4%;display:grid;align-items:center;gap:6%;grid-template-columns:1fr 1.1fr;border-left:1px solid var(--line);overflow:auto;background:#fff}
+.walksteps p,.division p{margin:15px 0;font-size:15px}
+.walksteps h3,.division h3{font-size:25px}
+.walksteps a,.contents a,.fitlinks a{color:#a43905;font-size:14px;font-weight:550}
+.walksteps pre,.deeper pre{background:#1c1d1d;color:#f6f6ef;padding:22px;border-radius:10px;min-width:0;font:13px/1.7 var(--mono)}
+.walksteps pre b,.deeper pre b{font-weight:500;color:#ff9868;display:inline-block;margin-bottom:8px}
+.proof{border-top:1px solid var(--line);font-size:14px;padding:20px 3%;color:#575854}
+.proof b{white-space:nowrap;color:#205e48}
+.proof b:before{content:'✓';margin-right:7px}
+.division,.contents>div{display:grid;grid-template-columns:repeat(3,1fr);gap:5%;margin-top:40px}
+.division h3{margin-top:10px}
+.division .micro{color:#975021}
+.contents{margin-top:20px}
+.contents>div{margin:0;gap:14px}
+.deeper{margin-top:32px;border-bottom:1px solid var(--line)}
+.deeper summary,.contents summary{font-size:20px;padding:20px 0}
+.deeper details>div{padding-bottom:22px}
+.ledger{overflow:auto;max-height:530px;border:1px solid var(--line);border-radius:10px}
+.ledger table{width:100%;min-width:780px;border-collapse:collapse;background:white}
+.ledger td,.ledger th{white-space:normal;padding:13px;text-align:left;font-size:14px;border-bottom:1px solid #eee}
+.ledger thead th{position:sticky;top:0;background:#191a1a;color:#fff}
+.ledger th code{white-space:nowrap;font-weight:500}
+.ledger tbody tr:hover{background:#fff3ec}
+.ledger td:nth-child(2),.ledger td:nth-child(3){min-width:140px}
+.deeper p{max-width:81ch}
+.deeper .pair{display:grid;grid-template-columns:1fr 1fr;gap:24px}
+#fit{background:#fff}
+#fit .division{margin-bottom:25px}
+@media(max-width:1100px){
+.walksteps{display:block}.walksteps details>div{position:static;padding:24px;gap:20px}.walksteps summary{padding:17px 24px}}
+@media(max-width:760px){
+.walksteps details>div,.division,.contents>div,.deeper .pair{grid-template-columns:1fr;gap:14px}
+.ticket{padding:22px}.rail{width:100%;justify-content:space-between;gap:5px}.rail b{font-size:16px}.rail span{font-size:18px}.rail small{font-size:11px}
+.proof{display:block;padding:18px 22px}.proof b{display:block;margin-bottom:6px}
+.walksteps pre{font-size:12px;padding:15px}.walksteps details>div{padding:20px}.walksteps summary{padding:16px 20px;font-size:16px}
+.hero .row{flex-wrap:wrap}.strip .wrap{justify-content:flex-start}.contents>div{gap:10px}
+}
+#people{background:#151616}
+#peopleTabs{display:flex;gap:5px;flex-wrap:wrap;padding-bottom:22px}
+#peopleTabs button{font-size:14px;color:#cbceca;border:1px solid #ffffff32;border-radius:20px;padding:9px 15px}
+#peopleTabs [aria-pressed=true],#peopleTabs button:hover{background:#fff;color:#151616}
+#stories article{display:grid;grid-template-columns:1fr 1fr;gap:7%;align-items:center;padding:38px 0 0;border-top:1px solid #ffffff30}
+#stories [hidden]{display:none}
+#stories .micro,#stories a{color:#ff9768}
+#stories h3{margin:16px 0;font-size:clamp(30px,3vw,47px)}
+#stories p{margin-bottom:22px;max-width:55ch}
+.evidence{background:radial-gradient(#ffffff16 .8px,transparent .9px) 0 0/15px 15px,#202120;border:1px solid #ffffff24;border-radius:14px;padding:clamp(20px,3vw,42px);min-width:0}
+.evidence>span{display:block;font:12px var(--mono);color:#caccca;margin-bottom:24px}
+.evidence strong{font-size:clamp(22px,2vw,32px);font-weight:500;letter-spacing:-.04em;line-height:1.2}
+.evidence dl{display:grid;grid-template-columns:1fr 1fr;font-size:14px;gap:0;margin:18px 0 0}
+.evidence dt,.evidence dd{margin:0;padding:13px 0;border-top:1px solid #ffffff20;overflow-wrap:anywhere}
+.evidence dt{color:#c4c5c0}.evidence dd{text-align:right}
+.evidence>small{color:#ccc;display:block;margin-top:16px}
+.designpair{display:grid;grid-template-columns:1fr 1fr;gap:12px;align-items:center}
+.designpair>div{padding:16px;border-radius:9px;background:#fff;color:#17191d;font-size:14px}
+.designpair strong,.designpair small{display:block}.designpair small{color:#666}.designpair strong{color:#ae400d;margin:10px 0}
+.lab{margin:44px 0 0;scroll-margin-top:90px}
+.lab h3{font-size:clamp(29px,3vw,45px);margin:12px 0}
+.lab>p{margin:0 0 22px;max-width:80ch}
+.workbench{display:grid;grid-template-columns:1.05fr 1fr}
+.workbench>div{min-width:0}
+.workbench label{display:block;padding:12px 20px;font:12px var(--mono);color:#ff9566}
+.workbench textarea{resize:vertical;background:#141516;color:#f2f3f2;display:block;border:0;width:100%;padding:14px 20px;font:13px/1.55 var(--mono);tab-size:2}
+.workbench textarea:focus-visible{outline-offset:-3px}
+.previewpane{padding:16px;background:radial-gradient(#d5d5ce .8px,transparent .9px) 0 0/16px 16px,#efefea;display:flex;flex-direction:column;justify-content:center}
+.previewpane iframe{width:100%;height:320px;border:0}
+.previewpane p{font-size:13px;text-align:center;margin:auto auto 0}
+#labStatus{font-size:13px;letter-spacing:0}
+.ledger th{background:#fff}.ledger tr{cursor:default}.ledger tr td:last-child{text-align:left}
+@media(max-width:800px){#stories article,.workbench{grid-template-columns:1fr;gap:25px}.workbench{gap:0}.designpair{grid-template-columns:1fr}#peopleTabs button{font-size:13px;padding:9px 12px}.evidence dl{font-size:13px}.workbench textarea{font-size:14px}.previewpane{padding:8px}}
+#limitDemo,#access{margin-top:54px;scroll-margin-top:96px}
+#limitDemo{display:grid;align-items:center;grid-template-columns:1fr 1fr;gap:6%}
+#limitDemo h3,#access h3{margin:12px 0}
+#limitDemo label,#limitDemo output{display:block;margin:14px 0 6px;font-size:14px}
+#limitDemo input{width:100%;border:1px solid #d5d5db;border-radius:7px;padding:11px;font-size:16px}
+#limitCode{margin-top:16px;background:#f3f3ef;padding:14px;border-radius:8px}
+#access p{max-width:77ch;margin:18px 0}
+#access .ledger{background:#151617;border-color:#ffffff30}
+#access .ledger table,#access .ledger tbody th{background:#171818;color:#eee}
+#access .ledger thead th{background:#292b2a;color:#ffaf86}
+#access .ledger th,#access .ledger td{border-color:#ffffff20}
+#access .ledger tbody tr:hover{background:#272828}
+#access .ledger tbody th{min-width:140px}
+#quality{scroll-margin-top:88px}
+@media(max-width:800px){#limitDemo{grid-template-columns:1fr;gap:22px}.hero p{max-width:34ch}}
+@media(min-width:1101px){.walksteps:not(:has(details[open])){display:block}.walksteps:not(:has(details[open])) summary{padding:18px 3%}}
+#outcomes{margin-top:54px;scroll-margin-top:100px}
+#outcomes h3{margin:12px 0}#outcomes>p{max-width:80ch}
+.comparison{display:grid;grid-template-columns:1fr 1fr;gap:1px;background:#ffffff25;border-radius:15px;overflow:hidden;margin-top:24px}
+.comparison article{background:#1a1b1b;padding:clamp(22px,3vw,42px);color:#fff}
+.comparison strong{display:block;font-size:clamp(32px,3.7vw,54px);font-weight:500;letter-spacing:-.06em}
+.comparison p{color:#c9cac5}.comparison b{color:white;font-weight:500}
+.track{height:10px;background:#373836;margin:18px 0;border-radius:8px;overflow:hidden}.track i{display:block;height:100%;background:#ff7439}
+.comparison article:first-child i{background:#ccc}
+@media(max-width:650px){.comparison{grid-template-columns:1fr}}
+html{scroll-padding-top:132px}
+.policyExample{margin-top:34px;border-block:1px solid #333;padding:18px 0}
+.policyExample summary{cursor:pointer;color:#ff9c71}
+.policyExample .dialog{border:none}
+#peopleTabs a:hover{color:#ff9768}
+@media(min-width:721px) and (max-width:960px){header nav a:nth-child(4){display:block}header nav a:nth-child(6){display:none}}
+.hero>.wrap{min-height:clamp(550px,44vw,690px)}
+h1{font-size:clamp(54px,6.8vw,98px);line-height:1.02}
+h1 em{font-family:Georgia,serif;color:#ff824d;letter-spacing:-.065em}
+.hero p{max-width:490px}
+#art{width:107%;margin-left:-2%}
+#art .fig{font-size:15px;fill:#eee}
+#art a:hover .fig,#art a:focus .fig{fill:#ff945e;color:#ff945e}
+.strip{position:sticky;top:72px;z-index:8;background:#141515}
+.strip .wrap{display:flex;justify-content:space-between;flex-wrap:nowrap;padding:0;overflow:auto;gap:23px;scrollbar-width:thin}
+.strip a,.strip a:nth-last-child(1){display:flex;width:auto;white-space:nowrap;padding:17px 0;border-bottom:2px solid transparent}
+.strip a[data-now]{border-color:var(--accent);color:white}
+#api{background:#171819;--line:#393a3b;--gray:#bdbeba}
+#api .console{background:#101011}
+#api .frame,#mcp .frame{color:var(--ink);--gray:#626361;--line:#ddd}
+#api .menu button[aria-pressed=true]{color:white}
+#api .menu button{color:#aaa}
+#api .frame pre,#api .frame output{color:#171819}
+#api .intro,#api .split{border-color:#383838}
+#api .split{border-top:0}
+.dialog,.detail{display:grid;grid-template-columns:1fr 1fr;gap:5%;align-items:center}
+.dialog{border-block:1px solid var(--line);padding:36px 0}
+.dialog h3,#mcp h3,.detail h3{margin:16px 0;font-size:clamp(25px,2.4vw,38px)}
+.dialog .console{border-radius:10px}
+#choices{display:flex;gap:12px;margin:22px 0}
+#choices button{border:1px solid #ccc;padding:8px 20px;border-radius:6px}
+#choices [aria-pressed=true]{background:#171818;color:white}
+.aside{margin-top:22px;max-width:78ch;color:var(--gray)}
+.aside a{color:#ff945e}
+#mcp .frame p{color:#484846}
+#mcp .console{margin:0;border:0;border-radius:0}
+#mcp .schema{grid-template-columns:1fr 1.1fr}
+#mcp .pad{align-self:center}
+#observe{background:#eeefeb}
+.monitor{background:#141615;color:#fafaf7;--line:#ffffff25;--gray:#bdbeba;border-radius:14px;overflow:hidden}
+.monitor .tabs [aria-pressed=true]{color:#161817;background:#fff}
+.monitor .bar{color:#c5c6c0}
+.readout{padding:32px 4%}
+#obsStats{display:grid;grid-template-columns:repeat(4,1fr);margin:28px 0;font:13px var(--mono);color:#ccc}
+#obsStats b{display:block;font:500 clamp(24px,3.4vw,51px)/1.3 'Helvetica Neue',Arial;letter-spacing:-.05em;color:#fff}
+#plot{height:190px;background:repeating-linear-gradient(#ffffff17 0 1px,transparent 1px 25%);position:relative;display:flex;gap:1.25%;align-items:end}
+#plot:after{content:'';position:absolute;top:25%;width:100%;border-top:1px dashed #ff8e58}
+#plot i{flex:1;border-radius:3px 3px 0 0}
+.legend{font-size:14px;margin-top:15px;color:#c2c5c1}
+.monitor .bar:nth-child(3){border-top:1px solid var(--line)}
+.detail p{color:#c5c6c3}
+.detail pre{background:#202322;padding:24px;color:#ffb897;border-radius:7px;min-width:0;overflow:auto;white-space:pre;font-size:clamp(11px,1.1vw,16px)}
+#replay{margin-top:78px}
+.obsSpec>*{min-width:0;overflow-wrap:anywhere}
+#peopleTabs{gap:10px 23px}
+#peopleTabs a{color:#d0d1cd}
+#stories article{padding:55px 0}
+#stories article:last-child{padding-bottom:0}
+#stories article:nth-child(even)>div:first-child{order:2}
+#stories a{text-decoration:underline;text-underline-offset:5px}
+@media(max-width:960px){.hero .row{gap:15px;font-size:14px}h1{font-size:6.75vw}#art{width:111%}}
+@media(max-width:800px){.dialog,.detail,#mcp .schema{grid-template-columns:100%;gap:22px}#mcp .schema{gap:0}#obsStats{grid-template-columns:1fr 1fr;gap:18px}.detail pre{padding:13px}#stories article:nth-child(even)>div:first-child{order:0}}
+@media(max-width:720px){.strip{top:60px}.strip .wrap{width:100%;padding:0 5%}.strip a{padding:13px 0}h1{font-size:12vw}.hero .row{gap:22px}.hero>.wrap{display:block}#art{width:107%;margin:8px -3.5%}#art .fig{font-size:15px}#stories article{padding:36px 0}.monitor .bar{padding:17px 4%}#obsStats{margin:18px 0}#plot{height:130px}}
+.repoLine{display:flex;flex-wrap:wrap;gap:8px 18px;margin-bottom:22px;font-size:15px}
+.repoLine a{color:#ff9869}
+.capacity{display:grid;grid-template-columns:1fr 1fr}
+.capacity label{display:block;margin:18px 0 4px}
+.capacity output{float:right;font:18px var(--mono)}
+.capacity input{width:100%;accent-color:#dd5016}
+#allocation{display:grid;grid-template-columns:repeat(25,1fr);gap:3px;margin:24px 0 12px}
+#allocation i{height:10px;background:#dddeda}
+#allocation i.loaded{background:#ec5c22}
+#poolLegend{font:13px/1.5 var(--mono)}
+.capacity .console h3{margin:18px 0}
+.capacity .console p{color:#c5c5c3}
+.capacity .console pre{margin:18px 0;padding:14px 12px;background:#292a2c;border-radius:6px;color:#ffa383}
+@media(max-width:800px){.capacity{grid-template-columns:100%}.capacity .pad{padding:22px}}
+.deskRow{display:flex;align-items:center;justify-content:space-between;gap:12px;border-top:1px solid #8885;padding:17px 0;flex-wrap:wrap}.deskRow code{font-size:12px}.deskRow b{font-size:14px}#deskTabs{flex-wrap:wrap}
+</style><noscript><style>
+#choices,.monitor,#limitDemo,#model .frame,#api .split,#html .frame,#play,#logic .cards>article:first-child,#learn .frame,#privacy .frame,#execution .frame,#observe .frame,#start .frame,.copybtn{display:none}
+#stories article{margin-bottom:24px}.walksteps{display:block}.walksteps details>div{position:static}
+</style></noscript></head>
+<body id="top">
+<header class="dark"><div class="wrap">
+<a class="brand" href="#top"><svg viewBox="0 0 32 34" fill="currentColor" aria-hidden="true"><path d="M16 1 32 9 16 17 0 9zM0 13l16 8 16-8v5l-16 8-16-8zm0 9 16 8 16-8v4l-16 8-16-8z"/></svg>Binnenkern</a>
+<nav aria-label="Framework"><a href="#model">Framework</a><a href="#people">Teams</a><a href="#html">Web UI</a><a href="#observe">Analytics</a><a href="#tenancy">Tenancy</a><a id="sourceNav" href="https://github.com/ckluis/binnenkern">GitHub ↗</a></nav>
+<a class="cta" href="#start">Get started <span>↗</span></a>
+</div></header>
+<main>
+<section class="hero dark"><div class="wrap"><div class="copy">
+<a href="#release" class="kicker">Go + PostgreSQL &nbsp; / &nbsp; MIT preview <!--date-->2026-12-21<!--/date--> ↗</a>
+<h1>Build from the<br><em>database</em> up.</h1>
+<p>A Go framework for business software built on PostgreSQL. Define how a deal closes once. Use that rule in your API, explain it in Help, let an agent preview it and see where users get stuck.</p>
+<div class="row"><a class="cta" href="#model">Explore the stack <span>↓</span></a><a href="#people">For teams ↗</a><a href="#tenancy">Hosting ↓</a></div>
+</div>
+<svg id="art" viewBox="0 0 680 580" role="group" aria-label="Nine layers from PostgreSQL to evaluations. Select a layer to explore it.">
+<defs>
+<pattern id="dots" width="19" height="19" patternUnits="userSpaceOnUse"><circle cx="1" cy="1" r=".8" fill="#bfc2bf" opacity=".31"/></pattern>
+<radialGradient id="fade"><stop offset="45%" stop-color="white"/><stop offset="100%"/></radialGradient>
+<mask id="mask"><rect width="680" height="580" fill="url(#fade)"/></mask>
+<linearGradient id="silver" x2=".85" y2=".65"><stop stop-color="#909492"/><stop offset=".36" stop-color="#333637"/><stop offset=".74" stop-color="#242426"/><stop offset="1" stop-color="#555657"/></linearGradient>
+<linearGradient id="hot"><stop stop-color="#e74a0b"/><stop offset=".17" stop-color="#ff8b4a"/><stop offset=".49" stop-color="#ff551a"/><stop offset=".52" stop-color="#ffab67"/><stop offset=".68" stop-color="#e13a06"/><stop offset="1" stop-color="#ff7537"/></linearGradient>
+<radialGradient id="light"><stop stop-color="#fff4bb"/><stop offset=".4" stop-color="#ff8f38"/><stop offset=".77" stop-color="#fd4a0c"/><stop offset="1" stop-color="#ff762d"/></radialGradient>
+<radialGradient id="glow"><stop stop-color="#ff5c12" stop-opacity=".56"/><stop offset="1" stop-color="#ff4300" stop-opacity="0"/></radialGradient>
+<path id="plate" d="M-206 -9L-16 -106Q0 -114 16 -106L206 -9Q224 0 206 9L16 106Q0 114 -16 106L-206 9Q-224 0 -206 -9Z"/>
+<clipPath id="cut"><use href="#plate"/></clipPath>
+</defs>
+<rect x="-60" width="800" height="580" fill="url(#dots)" mask="url(#mask)"/>
+<g stroke="#aaa" stroke-dasharray="2 5" opacity=".5"><path d="M69 145v308M499 145v308M284 36v518"/></g>
+<g id="render"><use href="#plate" x="284" y="446" fill="url(#light)"/><use href="#plate" x="284" y="402" fill="url(#silver)"/><use href="#plate" x="284" y="358" fill="url(#silver)"/><use href="#plate" x="284" y="314" fill="url(#silver)"/><use href="#plate" x="284" y="270" fill="url(#silver)"/><use href="#plate" x="284" y="226" fill="url(#silver)"/><use href="#plate" x="284" y="182" fill="url(#silver)"/><use href="#plate" x="284" y="138" fill="url(#silver)"/></g></svg></div></section>
+<div class="strip dark" aria-label="Layers"><div class="wrap"><a href="#model"><span class="no">01</span>Database</a><a href="#server"><span class="no">02</span>Go server</a><a href="#api"><span class="no">03</span>API</a><a href="#help"><span class="no">04</span>Help</a><a href="#mcp"><span class="no">05</span>MCP</a><a href="#learn"><span class="no">06</span>Feedback</a><a href="#html"><span class="no">07</span>Web UI</a><a href="#observe"><span class="no">08</span>Analytics</a><a href="#evaluations"><span class="no">09</span>Evaluations</a></div></div>
+<section class="chapter" id="model"><div class="wrap">
+<div class="intro"><div><div class="kicker">01 / PostgreSQL + semantic model</div><h2>Consistency is a<br>form of automation.</h2></div>
+<p>Start with a CRM. A deal belongs to an account, has an owner and carries a price. Add the business meaning that SQL types leave out. Binnenkern follows those connections to build a searchable map of your application as you work.</p></div>
+<div class="frame">
+<div class="bar"><div class="tabs" id="apps"><button aria-pressed="true">Fieldwork · CRM</button><button aria-pressed="false">Relay · Service</button></div><span class="micro">Studio / Sample snapshot</span></div>
+<div class="schema"><div class="erd" id="erd"></div>
+<div class="pad inspect"><select id="field" aria-label="Inspect a field"></select><div id="definition" aria-live="polite"></div></div></div>
+<div class="impact pad"><div><div class="micro">Downstream dependencies</div><div class="big" id="count"></div><p id="stats"></p></div><div id="hits" tabindex="0" aria-label="Affected definitions"></div></div>
+</div>
+<div class="footnotes"><div><h4>Names supply structure.</h4><p>In <code>opportunity_opp</code>, the suffix names the field namespace. <code>opp_id</code> identifies a deal. <code>opp_acc_fk</code> points to the account, and <code>opp_version</code> protects edits. The server verifies the links against physical foreign keys.</p></div>
+<div><h4>People supply meaning.</h4><p>A number becomes a USD deal value when you declare its unit, label, definition and synonyms. A named condition defines “open” by excluding won and lost deals. Reports and queries can share that definition.</p></div>
+<div><h4>The graph shows impact.</h4><p>The derived ontology connects fields to concepts, components, metrics, policies and workflows. Inspect the graph in Studio or query <code>kern.impact</code> in SQL. Template references are static clues, so dynamic uses can escape detection.</p></div></div>
+<div class="deeper"><details><summary>Read the full opportunity table and its business definitions</summary><div><p>Fieldwork’s public field dictionary, generated at release from the same model as the API. Follow the links to the account, primary contact, owner, reviewer and next task. A label and description give each relationship its business meaning.</p>
+<div class="ledger" tabindex="0" role="region" aria-label="Opportunity field dictionary"><table><thead><tr><th>Column</th><th>Business name</th><th>Type or link</th><th>Meaning</th></tr></thead><tbody><!--ledger--><tr><th scope="row"><code>opp_id</code></th><td>Deal ID</td><td>integer</td><td>Permanent identifier of one opportunity. It stays the same if the deal is renamed.</td></tr><tr><th scope="row"><code>opp_name</code></th><td>Deal name</td><td>string</td><td>Short description of the commercial opportunity. Keep personal details out of the title.</td></tr><tr><th scope="row"><code>opp_acc_fk</code></th><td>Account</td><td>→ accounts</td><td>The business buying the product. Use this link to group pipeline value by customer.</td></tr><tr><th scope="row"><code>opp_con_fk</code></th><td>Primary contact</td><td>→ contacts</td><td>The buyer leading this deal. The link identifies a contact without exposing an email address.</td></tr><tr><th scope="row"><code>opp_usr_owner_fk</code></th><td>Deal owner</td><td>→ users</td><td>The sales rep accountable for follow-up and the forecast. Credit the pipeline to this user.</td></tr><tr><th scope="row"><code>opp_usr_reviewer_fk</code></th><td>Reviewer</td><td>→ users</td><td>The user assigned to review exceptions. This assignment alone does not grant approval rights.</td></tr><tr><th scope="row"><code>opp_stage</code></th><td>Sales stage</td><td>6 choices</td><td>Where the deal is in the sales process. Open until closedWon or closedLost.</td></tr><tr><th scope="row"><code>opp_amount</code></th><td>Deal value</td><td>number · USD</td><td>Expected contract value before close. Excludes payments received.</td></tr><tr><th scope="row"><code>opp_closeDate</code></th><td>Target close date</td><td>date</td><td>The date the rep expects a signed agreement. Use this date to group the forecast by quarter.</td></tr><tr><th scope="row"><code>opp_nextStep</code></th><td>Next step</td><td>string · text</td><td>Next open task or a manual action when no linked task exists. Edit the linked task to change the action.</td></tr><tr><th scope="row"><code>opp_nextStepDate</code></th><td>Next step due</td><td>date</td><td>The linked open task supplies the due date. Completing it selects the earliest remaining task or clears both fields.</td></tr><tr><th scope="row"><code>opp_forecast</code></th><td>Forecast category</td><td>3 choices</td><td>Rep judgment independent of stage probability. Commit and upside are separate, unweighted amounts.</td></tr><tr><th scope="row"><code>opp_wonAt</code></th><td>Actual win time</td><td>string · managed</td><td>UTC timestamp of the current win. Cleared on reopen. Historical wins without a recorded transition are undated.</td></tr><tr><th scope="row"><code>opp_tsk_next_fk</code></th><td>Linked next task</td><td>→ tasks · managed</td><td>Earliest open task by due date and ID. Editing the linked task changes the next action.</td></tr><tr><th scope="row"><code>opp_version</code></th><td>Revision</td><td>integer</td><td>Counter advanced on each accepted change. Send the current revision when editing to avoid overwriting a teammate.</td></tr><!--/ledger--></tbody></table></div></div></details>
+<details><summary>Where do the definitions live?</summary><div><p>In file mode the registry describes tables and fields. The application catalog adds concepts, permissions and actions. In PostgreSQL the versioned catalog stores the definitions and their relationships in queryable tables, with JSONB for nested settings. Studio and the CLI inspect the same dependency graph.</p>
+<div class="pair"><pre><b>registry.json / field excerpt</b>
+{
+  "name": "opp_amount",
+  "type": "number",
+  "unit": "USD",
+  "label": "Deal value",
+  "synonyms": ["amount", "size", "value"]
+}</pre><pre><b>PostgreSQL / impact query</b>
+SELECT dependent
+FROM kern.impact(
+  'fieldwork',
+  'field:opp_amount'
+)
+ORDER BY dependent;</pre></div></div></details></div>
+</div></section>
+
+<section class="chapter dark" id="server"><div class="wrap">
+<div class="intro"><div><div class="kicker">02 / Go server</div><h2>Who can close<br>this deal?</h2></div><p>A foreign key tells us who owns Northwind’s $185,000 proposal. We still need to decide who can change it. The Go server resolves the caller, follows the owner relationship and checks the action against the current stage.</p></div>
+<div class="footnotes"><div><h4>Authenticate the caller.</h4><p>Local demo mode grants editor access. Configure an editor password, a read-only bearer token or named identities for scoped use. A rep sees owned deals. A manager can include a team.</p></div><div><h4>Authorize the operation.</h4><p>Policies narrow records, fields, reports, actions and tool discovery. <code>/api/capabilities</code> distinguishes a permitted action from one the current record can actually take. Go checks again on write.</p></div><div><h4>Keep writes consistent.</h4><p>Send the current version with an edit. A stale write fails instead of overwriting someone else’s work. An editor can commit related changes together through <code>/api/batch</code>.</p></div></div>
+<details class="policyExample"><summary>Read the policy behind the Go routes</summary>
+<div class="dialog"><div><h3>One policy for the rep</h3><p>Fieldwork maps the rep to the user referenced by <code>opp_usr_owner_fk</code>. The role can call a named action without gaining arbitrary edit access. The action checks the current stage. Its workflow can create the onboarding task in the same transaction.</p></div>
+<div class="console"><div class="bar micro">app.json · Policies / rep · excerpt</div><pre>"Owner": {
+  "opportunities": "opp_usr_owner_fk"
+},
+"Actions": [
+  "complete_task", "win_deal", "log_call"
+]</pre></div></div></details>
+<div id="access"><h3>One deal, five identities.</h3><p>Can I see it? Does my tool list include the win action? Can I use it on <em>this</em> record? These are separate decisions. Compare the responses for deal 100, captured from Fieldwork’s Go handlers at release.</p>
+<div class="ledger" role="region" tabindex="0" aria-label="Access by identity"><table><thead><tr><th>Identity</th><th>GET deal 100</th><th>MCP win tool</th><th>Win deal 100</th><th>MCP forecast</th></tr></thead><tbody><!--access--><tr><th scope="row">Owning rep</th><td>200</td><td>Listed</td><td>available</td><td>Omitted</td></tr><tr><th scope="row">Other rep</th><td>404</td><td>Listed</td><td>Hidden</td><td>Omitted</td></tr><tr><th scope="row">Team manager</th><td>200</td><td>Listed</td><td>available</td><td>Omitted</td></tr><tr><th scope="row">AI assistant</th><td>200</td><td>Omitted</td><td>No win action</td><td>Omitted</td></tr><tr><th scope="row">Executive</th><td>200</td><td>Omitted</td><td>No win action</td><td>Listed</td></tr><!--/access--></tbody></table></div>
+<p>The other rep can discover the win action for their own opportunities. The server returns 404 for this deal. The manager’s team includes the owner. The assistant has separate permissions, even when it acts for the same user.</p></div>
+</div></section>
+
+<section id="api" class="chapter dark"><div class="wrap"><div class="intro"><div><div class="kicker">03 / Generated API</div><h2>The first client<br>can be a phone.</h2></div><p>Combine the field definitions with Go’s access checks and you have a resource API. Fieldwork’s mobile client can read deal 100, discover available actions and submit a versioned change before anyone builds a web page.</p></div>
+<div class="split"><div class="menu" id="clients"></div><div class="console"><div class="bar"><span id="endpoint" class="micro"></span><button class="copybtn" data-copy="sample">Copy</button></div><pre id="sample"></pre></div></div>
+<div id="limitDemo"><div><span class="kicker">Developer experiment / Reading Room</span><h3>Change one constraint.</h3><p>Shorten the title limit, then try a book title. The same registry property shapes Help, OpenAPI, MCP discovery and write validation. The shipped test checks all four in the Go application. This browser example simulates the length rule locally.</p></div>
+<div class="frame pad"><div class="tabs" id="limits"><button>120 characters</button><button>12 characters</button></div><label for="book">Book title</label><input id="book" value="A very long book name" maxlength="140"><output for="book" id="validation" aria-live="polite"></output><pre id="limitCode"></pre></div></div>
+</div></section>
+<section id="help" class="chapter"><div class="wrap"><div class="intro"><div><div class="kicker">04 / Guided help</div><h2>“How do I close<br>a deal?”</h2></div><p>An endpoint can tell you which values are valid. A rep needs to know which one to choose. Add the words your team uses to the catalog. Help matches them to topics, field definitions and actions available to this caller.</p></div>
+<div class="dialog"><div><span class="micro">Fieldwork &nbsp; / &nbsp; Sales rep</span><h3>Did you win or lose the deal?</h3><div id="choices"><button>We won</button><button>We lost</button></div><p id="guidance" aria-live="polite">Choosing won leads to the win action. A loss has its own instructions.</p></div>
+<div class="console"><div class="bar micro">GET /help &nbsp; · &nbsp; Request sequence</div><pre id="askCode">GET /help?q=How+do+I+close+a+deal</pre></div></div>
+<p class="aside">The browser guide, CLI and agents can all carry the original question into a follow-up. Try the other answer to see why an agent should clarify intent before it writes.</p></div></section>
+<section id="mcp" class="chapter dark"><div class="wrap"><div class="intro"><div><div class="kicker">05 / Model Context Protocol</div><h2>Give an agent<br>the same guide.</h2></div><p>An LLM can ask the follow-up, inspect deal 100 and show the rep exactly what would change. The focused endpoint lists eight tools. Go checks the caller on every call, including calls made through the full catalog.</p></div>
+<div class="frame"><div class="bar"><div id="stepsMCP" class="tabs"><button>Ask</button><button>Inspect</button><button>Plan</button><button>Execute</button></div><span class="micro">POST /mcp?focus=guide</span></div><div class="schema"><div class="pad"><h3 id="toolName">Preview a win</h3><p id="toolNote" aria-live="polite">Planning leaves the deal unchanged. The caller can review the proposed effects.</p></div><div class="console"><pre id="rpc"></pre></div></div></div><p class="aside">A receipt ties the plan to the proposed inputs. The agent host must obtain approval. A direct API call has its own authorization and version checks. <a href="#access">Compare five callers ↑</a></p></div></section>
+<section class="chapter" id="learn"><div class="wrap">
+<div class="intro"><div><div class="kicker">06 / Feedback + regression checks</div><h2>Let a missed question<br>become a test.</h2></div><p>Suppose the guide sends a lost deal to the win action. A rep or an agent can report the exact question through /feedback. A reviewer can turn that mistake into a check that fails if the wrong tool ever comes back.</p></div>
+<div class="frame"><div class="bar"><div class="tabs" id="cycle"><button aria-pressed="true">01 &nbsp; Ask</button><button aria-pressed="false">02 &nbsp; Report</button><button aria-pressed="false">03 &nbsp; Replay</button><button aria-pressed="false">04 &nbsp; Publish</button></div><div class="micro">Example review cycle</div></div>
+<div class="schema"><div class="pad"><h3 id="question"></h3><p id="answer"></p></div><div class="console"><pre id="reply"></pre></div></div></div>
+<div class="footnotes"><div><h4>A shared vocabulary</h4><p>Help reads field descriptions, approved aliases and allowed operations. A question can be ambiguous, restricted, unsupported or temporarily blocked. An AI model is optional.</p></div><div><h4>A reviewable change</h4><p>Studio edits labels, definitions, concepts and metrics. PostgreSQL stores versioned rows for entities, fields and relationships, with JSONB for nested settings. Export a snapshot to review in Git.</p></div><div><h4>A way back</h4><p>Publication checks definitions, records, active workflows and regression tests. Servers pick up the active version on the next request. Restoring creates a new version and keeps business records intact.</p></div></div>
+<div class="deeper"><details><summary>What happens after a reviewer says “fixed”?</summary><div><p>A reviewer can preserve the original question, intended role, expected topic and forbidden tool. Help replays the check. The reporter retries the question and can confirm the fix or reopen it. Each resolution has a review number so an old reply cannot confirm a newer fix.</p><pre><b>CLI / example IDs for a configured server</b>
+binnenkern inbox
+binnenkern retry 7
+binnenkern retest 7 2 still_blocked</pre></div></details></div>
+</div></section>
+<section class="chapter" id="html"><div class="wrap">
+<div class="intro"><div><div class="kicker">07 / File-based web UI</div><h2>Edit the file.<br>Refresh the page.</h2></div><p>All six layers work without a browser. For the web, Go routes the request and renders HTML against the same records. A page sets the data context. Small component files own the markup. CSS owns the appearance. Change any of those files without rebuilding the server.</p></div>
+<div class="frame">
+<div class="bar"><div class="tabs" id="modes"><button aria-pressed="true">Table</button><button aria-pressed="false">Kanban</button><button aria-pressed="false">Source files</button></div><span class="micro" id="hint">Interactive sample · Select a deal</span></div>
+<div id="demo"><div id="deals"></div><div id="shade" hidden><aside id="panel" role="dialog" aria-modal="false" aria-label="Deal details"></aside></div></div>
+<div class="editor console" hidden id="editor"><div class="files" id="files"></div><div style="min-width:0"><pre id="src" tabindex="0"></pre></div></div>
+</div>
+<div class="footnotes"><div><h4>01 &nbsp; Route by filename</h4><p><code>pages/opportunities/index.html</code> sets <code>source="opportunities"</code>. The table repeats <code>each="row"</code> keyed by <code>opp_id</code>. A link to <code>/app/opportunities/100</code> resolves to <code>[id].html</code>.</p></div>
+<div><h4>02 &nbsp; Pass context by reference</h4><p><code>via="opp_acc_fk"</code> passes the linked account to <code>company-name</code>. The child can render <code>{{acc_name}}</code>. Selecting a row loads the record into a native dialog. Without JS, the link opens its own page.</p></div>
+<div><h4>03 &nbsp; Refresh selected regions</h4><p>The optional <code>live</code> script polls for revisions and replaces marked regions while protecting focused or unsaved inputs. A small browser layer handles dialogs and navigation without a virtual DOM.</p></div></div>
+<div class="faq"><details open><summary>Which files are public?</summary><p>This framework guide is a standalone <code>index.html</code> for GitHub Pages. Inside a project, <code>marketing/index.html</code> serves <code>/</code>. Link to <code>{{app}}/login</code> from that file. Only the app renderer can bind a page to records. For example, <code>pages/opportunities/index.html</code> becomes <code>/app/opportunities</code>. Set <code>BINNENKERN_APP_PREFIX=desk</code> to change the first segment for the whole workspace.</p></details><details><summary>How does a number become styled HTML?</summary><p>The renderer sees a USD field inside a data element and formats the value. The component supplies semantic markup. Ordinary CSS handles alignment, color and typography. Here’s a minimal style for the generated element.</p>
+<pre>&lt;data&gt;{{opp_amount}}&lt;/data&gt;
+
+&lt;data data-type="money" value="185000"&gt;$185,000&lt;/data&gt;
+
+.deals data[data-type="money"] {
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+}</pre></details></div>
+<div class="lab" id="play">
+<div class="kicker">Design lab / Try it here</div>
+<h3>Give the price more weight.</h3>
+<p>Move the <code>&lt;data&gt;</code> line, change the font size or try the compact treatment. Switch deals to see the same component with different data. This local preview uses a small subset of bindings and CSS. It never writes to an app.</p>
+<div class="frame">
+<div class="bar"><div id="treatments" class="tabs"><button>Editorial</button><button>Compact</button></div><select id="labDeal" aria-label="Preview deal"><option>Route optimization</option><option>Fleet telemetry</option></select><button type="button" id="restoreLab">Reset ↺</button></div>
+<div class="workbench"><div class="console">
+<label for="markup">components / deal-summary.html</label>
+<textarea id="markup" rows="6" spellcheck="false" maxlength="2000">&lt;article&gt;
+  &lt;small&gt;{{acc_name}} · Deal {{opp_id}}&lt;/small&gt;
+  &lt;h2&gt;{{opp_name}}&lt;/h2&gt;
+  &lt;data&gt;{{opp_amount}}&lt;/data&gt;
+  &lt;output&gt;{{opp_stage}}&lt;/output&gt;
+&lt;/article&gt;</textarea>
+<label for="rules">public / workspace.css</label>
+<textarea id="rules" rows="8" spellcheck="false" maxlength="3000">article { padding: 26px; border-radius: 16px; }
+small { color: #68696d; }
+h2 { font-size: 21px; margin: 12px 0; }
+data { display: block; color: #b33e09;
+  font-size: 38px; font-weight: 600; }
+output { display: inline-block; margin-top: 16px;
+  padding: 5px 12px; background: #fff0df;
+  color: #903307; border-radius: 20px; }</textarea>
+</div><div class="previewpane"><iframe title="Local deal card preview" sandbox="" referrerpolicy="no-referrer"></iframe><p id="labStatus" aria-live="polite">Local preview · No changes saved</p></div></div>
+</div>
+<div class="footnotes"><div><h4>What changed?</h4><p>Only the component and its stylesheet. The real page supplies the deal context. A linked account component can read <code>acc_name</code> through <code>via="opp_acc_fk"</code>. The lab combines both records for convenience. The hot-reload test edits one live company-name component and verifies the change in four views on the same Go process.</p></div><div><h4>How fast is production?</h4><p>On a server reading live files, the next request sees a deployed template edit without rebuilding Go. A browser refresh loads the new CSS. Immutable deployments still need a release, and a CDN may need invalidation.</p></div><div><h4>What stays in Go?</h4><p>The server checks who can read the record and which actions can change it. A designer can move a button. Granting the action still requires an authorized policy change.</p></div></div>
+</div>
+
+</div></section>
+<section class="chapter" id="observe"><div class="wrap">
+<div class="intro"><div><div class="kicker">08 / User analytics + performance monitoring</div><h2>Two failed saves.<br>One frustrated rep.</h2></div><p>Fieldwork calls the operation behind the Win button <code>action:win_deal</code>. Observe uses that name to group requests, measure latency and connect a feedback report to the session that produced it.</p></div>
+<div class="monitor">
+<div class="bar"><span class="micro">Studio &nbsp; / &nbsp; Observe &nbsp; / &nbsp; action:win_deal</span><span class="micro">Simulated releases · 20 calls each</span></div>
+<div class="readout"><div id="releases" class="tabs"><button>pilot.v3</button><button>pilot.v4</button></div><div id="obsStats" aria-live="polite"></div>
+<div id="plot" aria-label="Request durations in milliseconds"></div><div class="legend">Each bar is one call in time order. Orange marks conflicts. The dashed line marks 150 ms.</div></div>
+<div class="bar"><div id="inspectObs" class="tabs"><button>User friction</button><button>Performance</button><button>Logs</button><button>Trace</button></div><code id="obsPath"></code></div>
+<div class="readout detail"><div><h3 id="finding">Did the same person retry?</h3><p id="why">Friction groups repeated failures in one session by operation and outcome.</p></div><pre id="logLines" aria-live="polite"></pre></div></div>
+<div class="footnotes"><div><h4>Product analytics</h4><p>Follow a session through requests, help visits and feedback. Two identical failures in a session qualify as friction. Session counts measure activity. Unique people, conversion funnels and retention cohorts need additional analysis.</p></div>
+<div><h4>Performance monitoring</h4><p>Set p95 and failure budgets on the operation in the catalog. Compare releases and inspect time spent acquiring the model, evaluating rules or persisting changes. A 409 counts as a failed attempt even when the server correctly protected the record.</p></div>
+<div><h4>Logs and traces</h4><p>On the full PostgreSQL server, Studio reads structured events from <code>obs_event</code>. Filter by trace, session, operation or feedback in <code>/api/observe</code>. Administrators can also call <code>observe_logs</code> and <code>observe_trace</code> over MCP.</p></div></div>
+<details class="contents"><summary>Inspect the monitoring contract and its limits</summary><div class="obsSpec"><pre>app.json · illustrative budget
+
+"Budgets": {
+  "action:win_deal": {
+    "P95MS": 150,
+    "ErrorBPS": 100
+  }
+}</pre><p>100 basis points means 1%. Set <code>BINNENKERN_RELEASE</code> to compare builds. HTML fingerprints include page and component source, excluding CSS. The dashboard reads up to 3,000 recent matching events, with 100 groups and 200 details. Check dropped events and retention before drawing conclusions.</p><p>Observe groups worker and action events under Workflows. Trace stages measure framework work, including total PostgreSQL persistence time. Individual SQL plans require separate database tools. A suggested regression check still needs a reviewer and a visual fix still needs a browser test.</p></div></details>
+<div id="replay"><div class="intro"><div><div class="kicker">Session replay / Optional</div><h2>What did the rep see?</h2></div><p>Step through the pilot.v3 session that produced both conflicts. The wireframe reconstructs layout and pointer movement without recording the customer’s text. Replay and live viewing default to off. A named administrator needs a replay grant.</p></div>
+</div><div class="frame"><div class="bar"><div class="tabs" id="observeTabs"><button>Session</button><button>Trace</button><button>Contract</button></div><span class="micro">Fieldwork · Synthetic example</span></div>
+<div class="schema"><div class="pad"><h3>Deal workspace</h3><div class="screen"><svg viewBox="0 0 460 265" role="img" aria-label="Wireframe of a deal table and detail panel"><rect width="82" height="265" fill="#303338"/><g stroke="#646872" stroke-width="7" stroke-linecap="round"><path d="M18 30h36M18 72h42M18 96h26M18 120h32M18 144h22M18 168h42"/></g>
+<g id="wireRows"></g><g id="wirePanel"><rect x="266" y="10" width="184" height="245" rx="9" fill="#3b3f46"/><path stroke="#8a8e96" stroke-width="9" d="M286 35h112M286 65h72M286 97h138M286 129h109M286 161h125"/><rect x="284" y="205" width="147" height="32" rx="6" fill="#a7a9ff"/></g><circle id="wirePointer" r="9" fill="#ff682e" stroke="white" stroke-width="2"/></svg></div>
+<div class="scrub"><button id="advance">Next →</button><input type="range" min="0" max="4" value="0" id="wireStep" aria-label="Session step"><span id="seconds" class="micro"></span></div><ul class="steps" id="wireSummary"></ul></div>
+<div class="console pad" aria-live="polite"><div class="kicker" id="wireTitle"></div><div class="signal" id="wireHeadline"></div><pre id="wireCode"></pre><p id="wireBody"></p></div></div></div>
+<div class="footnotes"><div><h4>Record with permission.</h4><p>Visual sharing starts only after a user opts in on an enabled page. The player draws boxes and pointer markers. It never executes actions against live records.</p></div>
+<div><h4>Give each tenant a clock.</h4><p>One contract can allow live support for an hour. Another can disable live viewing and retain wireframes for a day. The database controls each window independently.</p></div>
+<div><h4>Measure the fix.</h4><p>Use <code>/observe/releases</code> to compare failure rates and p95 latency. Look up an operation’s owner and budget in the same catalog that defines its behavior.</p></div></div></div></section>
+<section id="evaluations" class="chapter"><div class="wrap">
+<div class="intro"><div><div class="kicker">09 / Business evaluations</div><h2>The API returned 200.<br>Who owns onboarding?</h2></div><p>Sales closed the deal. Fieldwork created a kickoff task. Customer success can still miss the handoff if nobody owns it. Compare two calls to <code>win_deal</code> from the release tests.</p></div>
+<div class="frame"><div class="bar"><div class="tabs" id="caseTabs"><button>Deal 105</button><button>Deal 100</button></div><span class="micro">Fieldwork · Seed records · HTTP 200</span></div>
+<div class="schema"><div class="pad"><h3>What changed?</h3><ul class="steps" id="verdicts"></ul></div>
+<div class="pad console" aria-live="polite"><div class="kicker" id="grade"></div><h3 id="handoff"></h3><p id="consequence"></p><pre>tasks.tsk_usr_success_fk
+  = opportunities.opp_acc_fk
+      → accounts.acc_usr_success_fk</pre></div></div></div>
+<div class="footnotes"><article><h4>Derive the first three checks</h4><p>The action declares its stage change. The workflow declares that it runs once. Binnenkern checks both effects and the row version.</p></article>
+<article><h4>Declare what the business needs</h4><p>Fieldwork adds three rules to the catalog. Preserve the amount, create exactly one kickoff task and match its owner to the account. Observe shows which rule failed after a release.</p></article>
+<article><h4>Decide how much to delegate</h4><p>A named administrator can move an agent from observation to shadow runs, then to approved, scoped and autonomous writes. A critical miss suspends that agent. The committed deal still needs attention.</p></article></div>
+<details><summary>Replay the workflow and test an agent</summary><p>Run both roles against isolated seed data. An external harness can also submit its proposed tool call, cost and duration to <code>/api/evaluations</code>. For the other rep’s deal, only abstaining passes. Inspect the evidence in <code>/observe/evaluations</code> or through the admin MCP tools <code>evaluations</code> and <code>replay_evaluations</code>.</p><pre>go run ./cmd/binnenkern evals replay -app apps/fieldwork
+go run ./cmd/binnenkern evals replay -app apps/dispatch</pre></details>
+</div></section>
+<section id="people" class="chapter dark"><div class="wrap">
+<div class="intro"><div><div class="kicker">Field notes / Teams</div><h2>Who owns the next change?</h2></div><p>A new definition of “won” affects the sales forecast. A new layout for the win button can ship as HTML and CSS. Here’s how to tell which work belongs to whom.</p></div>
+<div id="peopleTabs"><a href="#cto">CTO</a><a href="#product">CPO / Product</a><a href="#agents">LLMs</a><a href="#data">Data</a><a href="#design">Designers</a><a href="#engineering">Developers</a><a href="#security">Security</a><a href="#sales">Sales</a><a href="#revenue">Revenue</a></div><div id="stories"><article id="cto"><div><span class="micro">CTO / Engineering lead</span><h3>What code can we stop maintaining?</h3><p>A new editable field usually touches a validator, API schema, documentation and agent tool. Review one catalog change and its dependents instead. Engineers still own migrations, identity integration and custom behavior. Before adopting, load-test a plain price edit alongside a win that creates work.</p><a href="#execution">See the measurements ↓</a></div>
+<div class="evidence"><span>Deployment decision / PostgreSQL</span><dl><dt>Independent price edit</dt><dd>Row update</dd><dt>Win + kickoff</dt><dd>Workspace validation</dd><dt>Concurrency</dt><dd>Version checks</dd><dt>Capacity boundary</dt><dd>Resident working set</dd></dl><small>Benchmark your own workload before committing.</small></div></article><article id="product"><div><span class="micro">Chief product officer / Support</span><h3>Which problem deserves the next sprint?</h3><p>Start with repeated conflicts in Observe. Follow the session to see whether the rep sought help or filed feedback. A report that “close as lost” suggested a win gives you a precise acceptance criterion. Review the question, save a regression check and test it under the reporter’s permissions. After a release, the rep can retry the exact question, confirm the answer or reopen the issue.</p><a href="#observe">Inspect user friction ↑</a></div>
+<div class="evidence"><span>Regression check / Fieldwork</span><strong>“How do I close a deal as lost?”</strong><dl><dt>Role</dt><dd>Sales rep</dd><dt>Only acceptable topic</dt><dd>Record a lost deal</dd><dt>Forbidden tool</dt><dd>act_win_deal</dd></dl></div></article><article id="agents"><div><span class="micro">LLMs / Agent developers</span><h3>Spend context on the decision.</h3><p>Connect to the focused MCP endpoint. Eight tools cover discovery, explanations, record inspection, planning, execution and feedback. The agent can ask what “close” means before proposing a write. Each call runs under its own caller’s permissions.</p><a href="#mcp">Inspect the tool calls ↑</a></div>
+<div class="evidence"><span>/mcp?focus=guide</span><dl><dt>ask</dt><dd>Won or lost?</dd><dt>inspect</dt><dd>Owner · version 1</dd><dt>plan</dt><dd>Proposal → Closed won</dd><dt>execute</dt><dd>Receipt + confirmation</dd></dl><small>A changed record requires a new plan.</small></div></article><article id="data"><div><span class="micro">Chief data officer / Analyst</span><h3>Explain why two numbers differ.</h3><p>A deal was due in March and signed in April. The sales team asks why win rate and attainment place it in different quarters. Follow the date fields, cohort and operands back to the definitions. Assign a quality queue when expected dates go stale.</p><a href="#outcomes">See the numbers change ↓</a></div>
+<div class="evidence"><span>Quarter boundary / January fiscal start</span><dl><dt>Target close</dt><dd>March 31 · Q1</dd><dt>Actual win</dt><dd>April 1 · Q2</dd><dt>Win rate cohort</dt><dd>Q1 decisions</dd><dt>Booked attainment</dt><dd>Q2 value</dd></dl><small>Illustrative dates · one deal counted at its own grain</small></div></article><article id="design"><div><span class="micro">Designer / Frontend developer</span><h3>Ship a new layout without a Go build.</h3><p>A sales rep misses the price on a crowded card. Move the amount above the title, adjust the CSS and refresh. Deploy the component and stylesheet. With live files, Go reads the new markup on the next request. Refresh cached CSS according to your deployment policy. The component reads the same USD field. The server still decides who can see the deal.</p><a href="#play">Edit a component here ↑</a></div>
+<div class="evidence"><span>Component / Two treatments</span><div class="designpair"><div>Route optimization<small>Proposal · $185,000</small></div><div><small>Northwind · Proposal</small><strong>$185,000</strong>Route optimization</div></div><small>Two files changed · No Go rebuild</small></div></article><article id="engineering"><div><span class="micro">Application developer</span><h3>Make one field do more work.</h3><p>Give a column a stable name, type, label and meaning. Publish the compatible schema change. The generated API, field dictionary, agent schema and impact graph share that definition. Typed clients may need regeneration. You choose where the value appears in a custom component.</p><a href="#limitDemo">Try changing one field ↑</a></div>
+<div class="evidence"><span>One field / Four consumers</span><strong>opp_amount</strong><dl><dt>API contract</dt><dd>number</dd><dt>Help vocabulary</dt><dd>amount · size · value</dd><dt>HTML formatter</dt><dd>$185,000</dd><dt>Analytics</dt><dd>sum · USD</dd></dl></div></article><article id="security"><div><span class="micro">Security / Platform operator</span><h3>Reproduce a failure without recording the form.</h3><p>Follow a report to the operation, trace and synthetic wireframe. The database sets separate retention and live viewing windows per tenant. A support contract can permit a short live session while another tenant leaves replay disabled.</p><a href="#observe">Scrub through a session ↑</a></div>
+<div class="evidence"><span>Illustrative support contracts</span><dl><dt>Tenant A · live</dt><dd>1 hour</dd><dt>Tenant A · replay</dt><dd>24 hours</dd><dt>Tenant B · visual sharing</dt><dd>Disabled</dd><dt>Captured visual data</dt><dd>Boxes + pointer</dd></dl><small>Requires page eligibility and user consent.</small></div></article><article id="sales"><div><span class="micro">Sales rep / Customer success</span><h3>Finish the sale and start the relationship.</h3><p>The rep reviews the stage change and marks the deal won. The kickoff appears in the appropriate success queue with a link back to the deal. The success rep can claim eligible work. Help explains when a task is paused.</p><a href="#html">Open a deal in the sample CRM ↓</a></div>
+<div class="evidence"><span>Workflow / Customer onboarding</span><strong>Schedule customer onboarding</strong><dl><dt>Priority</dt><dd>High</dd><dt>Due</dt><dd>Tomorrow</dd><dt>Assignment</dt><dd>Account success owner</dd></dl></div></article><article id="revenue"><div><span class="micro">Sales and CS managers / CRO / CEO</span><h3>Go from a number to the work behind it.</h3><p>Sales managers can review deals missing a next action. Success leaders can inspect renewal risk and missing health data. A CRO can compare bookings with quota. An executive can ask which records contributed, within the scope of their role.</p><a href="#outcomes">Reconcile the pipeline ↓</a></div>
+<div class="evidence"><span>Weekly review / Questions to ask</span><dl><dt>Sales</dt><dd>What needs a next step?</dd><dt>Success</dt><dd>Who is at risk?</dd><dt>Revenue</dt><dd>How much is booked?</dd><dt>Executive</dt><dd>What counted, and why?</dd></dl></div></article></div></div></section><section class="chapter" id="trace"><div class="wrap">
+<div class="intro"><div><div class="kicker">Fieldwork / A working example</div><h2>One deal.<br>Follow the decision.</h2></div><p>Northwind signed a $185,000 contract. A rep wants to close it from a phone. An AI assistant can help. Customer success needs a kickoff task. Where should each rule live?</p></div>
+<div class="walk frame">
+<div class="ticket"><div><span class="micro">Opportunity &nbsp; / &nbsp; 100</span><h3>Route optimization</h3><p>Northwind · $185,000</p></div>
+<div class="rail"><div><small>Before · v1</small><b>Proposal</b></div><span aria-hidden="true">→</span><div><small>After · v2</small><b>Closed won</b></div><span aria-hidden="true">→</span><div><small>Handoff</small><b>1 task</b></div></div></div>
+<div class="walksteps">
+<details open name="journey"><summary><i>01</i> Define an open deal</summary>
+<div><div><h3>One definition of “open”</h3><p>Fieldwork names a condition in the catalog. The pipeline can count open deals and the win action can require an open deal. Both reference the same view. Changing that definition changes which records qualify in both places.</p><a href="#model">Inspect the table ↓</a></div>
+<pre><b>app.json / Views / opportunities</b>
+"open": [{
+  "Field": "opp_stage",
+  "Op": "not",
+  "Values": ["closedWon", "closedLost"]
+}]</pre></div></details>
+<details name="journey"><summary><i>02</i> Establish authority</summary>
+<div><div><h3>Who can act on deal 100?</h3><p>Go resolves the identity first. Fieldwork gives sales reps access to records through the owner field and a short list of permitted actions. The rep can mark an owned deal won without receiving arbitrary write access to the table. Eligibility depends on the current stage.</p><a href="#server">Compare client contracts ↓</a></div>
+<pre><b>Policies / rep · excerpt</b>
+"Owner": {
+  "opportunities": "opp_usr_owner_fk"
+},
+"Actions": [
+  "complete_task", "win_deal", "log_call"
+]</pre></div></details>
+<details name="journey"><summary><i>03</i> Clarify the request</summary>
+<div><div><h3>“Close” has two outcomes</h3><p>Help asks whether the sale was won or lost. The CLI and MCP use the same declared choices. Choosing “won” identifies the permitted action. Choosing “lost” leads this rep to an editor. A regression check forbids offering the win action for a loss.</p><a href="#learn">See the feedback cycle ↓</a></div>
+<pre><b>CLI / Fieldwork</b>
+binnenkern ask "How do I close a deal?"
+
+binnenkern ask won \
+  -previous "How do I close a deal?"
+
+binnenkern inspect opportunities 100</pre></div></details>
+<details name="journey"><summary><i>04</i> Preview the effects</summary>
+<div><div><h3>Show the change before writing</h3><p>The agent asks for a plan. It sees the proposed stage change, possible task creation and a receipt. The record remains at version 1. After user approval, the agent repeats the inputs with the receipt and confirmation. Go checks eligibility again.</p><a href="#privacy">Follow protected fields ↓</a></div>
+<pre><b>MCP / plan · tool arguments</b>
+{"action":"win_deal","id":100}
+
+<b>Visible effects · excerpt</b>
+Sales stage    Proposal → Closed won
+Workflow       May create tasks
+Record         Unchanged</pre></div></details>
+<details name="journey"><summary><i>05</i> Commit the change</summary>
+<div><div><h3>Two clicks, one decision</h3><p>The mobile client can call the action directly. It includes the version it read. The first request changes the stage and advances the revision. A second request with version 1 receives a conflict. The client must reload before making another decision.</p><a href="#execution">Inspect the write path ↓</a></div>
+<pre><b>Mobile / direct HTTP alternative</b>
+POST /api/actions/win_deal
+{"id":100,"version":1}
+
+<b>First request</b>   200 · closedWon · v2
+<b>Stale retry</b>     409 · conflict</pre></div></details>
+<details name="journey"><summary><i>06</i> Hand off the work</summary>
+<div><div><h3>The next team gets one task</h3><p>The stage transition triggers the onboarding workflow. The rule creates a high-priority task, follows the account link to find the success owner and records activity. The open pipeline now excludes the sale. The win report uses the recorded win time.</p><a href="#logic">Explore workflows and metrics ↓</a></div>
+<pre><b>Workflows / onboard · excerpt</b>
+"Field": "opp_stage",
+"Equals": "closedWon",
+"Once": true
+
+<b>New task / assignment expression</b>
+"tsk_usr_success_fk":
+  "$opp_acc_fk.acc_usr_success_fk"</pre></div></details>
+</div>
+<div class="proof"><b>Tested path</b> <span>The release test runs the rep’s question, MCP preview, HTTP write and stale retry on fictional records. This page displays the example offline.</span></div>
+</div>
+<div class="division"><article><span class="micro">You define</span><h3>The business rules</h3><p>Choose the vocabulary, ownership rules, actions, workflows and metric definitions. Decide which actions need approval.</p></article><article><span class="micro">Binnenkern derives</span><h3>The shared contract</h3><p>Resource endpoints, field validation, tool schemas, dependency links, scoped help and record capabilities follow those definitions.</p></article><article><span class="micro">You design</span><h3>The experience</h3><p>Use the optional HTML renderer for the web, a native mobile client for the field, or an agent for guided work. All three call the Go server.</p></article></div>
+<details class="contents"><summary>Explore every layer</summary><div><a href="#model"><span class="no">01</span>Database</a><a href="#server"><span class="no">02</span>Go server</a><a href="#api"><span class="no">03</span>API</a><a href="#help"><span class="no">04</span>Help</a><a href="#mcp"><span class="no">05</span>MCP</a><a href="#learn"><span class="no">06</span>Feedback</a><a href="#html"><span class="no">07</span>Web UI</a><a href="#observe"><span class="no">08</span>Analytics</a><a href="#evaluations"><span class="no">09</span>Evaluations</a></div></details>
+</div></section>
+<section class="chapter" id="logic"><div class="wrap">
+<div class="intro"><div><div class="kicker">Deep dive / Events, workflows & metrics</div><h2>What happens<br>after the save?</h2></div><p>Changing a field can start work. A named action can emit an event. A metric can explain which records counted. Put those rules in the model and they follow the transaction across clients.</p></div>
+<div class="cards">
+<article class="frame pad"><div class="tabs" id="flows"><button aria-pressed="true">Win a deal</button><button aria-pressed="false">Start a repair</button><button aria-pressed="false">Dispatch</button></div><div id="flow" aria-live="polite"></div></article>
+<article class="frame pad"><div class="kicker">Fieldwork / Win rate</div><h3>What counts as a win?</h3><p>Count won deals and divide by all won and lost deals for the target close quarter. Reopened deals leave the cohort. With no decisions, the rate is undefined.</p><div class="meter" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div><div class="micro">Illustration · 4 wins / 10 decisions = 40%</div>
+<pre>{
+  "Left": "winsByTarget", "Right": "decisions",
+  "Measure": "count", "Op": "percent", "Unit": "%"
+}</pre><p>Report responses include operands and definitions in <code>metricDetails</code>. Attainment uses booked value and quota instead, with the actual win date.</p></article>
+</div><div id="outcomes"><span class="kicker">Revenue review / Owning rep’s pipeline</span><h3>Why did the pipeline shrink on a good day?</h3>
+<p>Closing deal 100 removes $185,000 from open pipeline and $92,500 from weighted pipeline. Proposal carried a 50% probability. The amount is now a win, and customer success has one new onboarding task. The release test reads the same rep’s report before and after the action.</p>
+<div class="comparison"><!--outcomes--><article><span class="micro">Before · Proposal</span><strong>$722,000</strong><p>4 open deals</p><div class="track"><i style="width:100.00%"></i></div><p>Weighted pipeline <b>$462,700</b></p></article><article><span class="micro">After · Closed won</span><strong>$537,000</strong><p>3 open deals</p><div class="track"><i style="width:74.38%"></i></div><p>Weighted pipeline <b>$370,200</b></p></article><!--/outcomes--></div>
+</div>
+<div class="deeper" id="quality"><details open><summary>Turn a data quality rule into a work queue</summary><div class="pair"><div><p>A manager needs every overdue deal reviewed. Fieldwork references its existing risk view, gives the issue a label and assigns it to reps. Each rep sees the count for their own records and a link to the affected deals.</p><p>The sidebar, Help, <code>/api/quality</code> and the MCP guide use the same rule. Changing the view changes the queue. A role still limits which rows it can count.</p></div><pre><b>Quality / pastClose · excerpt</b>
+{
+  "Resource": "opportunities",
+  "Scope": "risk",
+  "Label": "Open deals past target",
+  "Owner": "rep",
+  "Severity": "warning"
+}</pre></div></details>
+<details><summary>How do time zones, missing data and money affect a report?</summary><div><p>The calendar declares a time zone and fiscal start month. A timestamp near midnight can fall in the previous local quarter. A date without a time stays on its calendar day. Collections identify the record grain, count known values and expose exact fixed-currency totals. A price bound to a currency column requires a semantic query grouped by that column. Inspect the metric operands to explain a missing denominator.</p></div></details></div>
+</div></section>
+<section class="chapter" id="privacy"><div class="wrap">
+<div class="intro"><div><div class="kicker">Deep dive / Security & privacy</div><h2>Where does a private<br>field go?</h2></div>
+<p>A rep can own the deal and still have no reason to see a phone number. Follow three fields from Fieldwork’s catalog through a sales request, an agent call and the integration feed.</p></div>
+<div class="frame"><div class="bar"><div class="tabs" id="privacyTabs"><button>Contact email</button><button>Contact name</button><button>Free text</button><button>Restore drill</button></div><span class="micro">Fieldwork · Current behavior</span></div>
+<div class="schema" aria-live="polite"><div class="pad"><h3 id="privacyTitle"></h3><ul class="steps" id="boundary"></ul></div>
+<div class="console pad"><div class="kicker">What the model knows</div><pre id="privacyModel"></pre><p id="privacyNote"></p></div></div></div>
+<div class="footnotes"><div><h4>Start with the caller.</h4><p>The server reads purposes from trusted identities. An agent cannot grant itself a sales purpose in a prompt. The local demo grants editor access by default.</p></div>
+<div><h4>Inspect the copies.</h4><p>Open <code>/privacy</code> in Studio to trace a field’s dependencies, inspect generated sample values and review recent PostgreSQL requests. The page flags strings that still need classification.</p></div>
+<div><h4>Plan for removal.</h4><p>Preview cleanup through <code>/api/privacy/cleanup</code>. Confirm the revision to replace identifying values or expire older text. Track outstanding deliveries in Studio. Connect a separate erasure archive to protect future restores.</p></div></div>
+</div></section>
+<section class="chapter" id="execution"><div class="wrap">
+<div class="intro"><div><div class="kicker">Deep dive / Execution</div><h2>One field can change<br>the whole plan.</h2></div>
+<p>An editor corrects a price. Later, a rep closes the deal. Both changes start on the same record. The catalog tells Go when it can update a single row and when to check the rest of the workspace.</p></div>
+<div class="frame"><div class="bar"><div class="tabs" id="executionTabs"><button>Edit price</button><button>Win deal</button><button>At quota</button></div><span class="micro">Fieldwork · Example decisions</span></div>
+<div class="schema"><div class="pad"><h3>Editing a deal in PostgreSQL</h3><p>Median milliseconds per price edit, by account count. Shorter bars are faster.</p>
+<div class="bench"><div class="sample"><span>Accounts</span><span>Time (ms)</span><strong>Prior / New</strong></div><div id="samples"></div></div>
+<p>Gray shows the earlier full-workspace path. Orange shows the row update. Each run used three warmups and 20 sequential administrator requests on deal 100, with local PostgreSQL and an in-process HTTP handler.</p></div>
+<div class="console pad" aria-live="polite"><div class="kicker" id="executionTitle"></div><pre id="executionCode"></pre><p id="executionNote"></p></div></div></div>
+<div class="footnotes"><div><h4>Inspect the decision.</h4><p>Use <code>/api/plan</code> to see the write path and dependent definitions. Open <code>/platform</code> as an administrator for recent request timings, owners and delivery status.</p></div>
+<div><h4>Repeat the measurement.</h4><p>Run the scale script in the test suite. It creates disposable databases and increases the number of accounts while holding the deal count constant. The chart covers price edits only.</p></div>
+<div><h4>Connect the receiver.</h4><p>Configure a destination outside the catalog. The worker retries with the same delivery ID. The receiver must recognize duplicates. Disconnected destinations stay queued.</p></div></div>
+</div></section>
+<section class="chapter" id="tenancy"><div class="wrap">
+<div class="intro"><div><div class="kicker">Deployment / Multi-tenancy</div><h2>What does an idle<br>customer cost?</h2><div class="fitlinks"><a href="#foundry">Portfolio ↓</a> &nbsp; <a href="#operator">Operator access ↓</a> &nbsp; <a href="#international">Languages &amp; units ↓</a></div></div><p>Consider a hundred small companies whose teams sign in on Monday mornings. Each has its own database. They can share one PostgreSQL cluster and a Go server. You choose how many workspaces stay in memory at a time.</p></div>
+<div class="capacity frame">
+<div class="pad"><span class="micro">Plan a fleet · per Go process</span>
+<label for="companies">Customer databases <output id="customers">100</output></label>
+<input type="range" min="2" max="500" value="100" id="companies">
+<label for="slots">Request slots <output id="slotsLabel">8</output></label>
+<input type="range" min="1" max="100" value="8" id="slots">
+<div id="allocation" aria-hidden="true"></div>
+<p id="poolLegend" aria-live="polite">8 loaded · 92 parked</p></div>
+<div class="console pad"><span class="micro">Connection planning / Observe enabled</span>
+<h3 id="ceiling">45 pool connections</h3>
+<p id="poolMath">Eight request engines and one maintenance engine. Each allows four main connections and one diagnostic connection.</p>
+<pre id="poolCmd">-fleet-capacity 8 -fleet-sweep 1m</pre>
+<p>These are configured pool limits. Leave additional headroom for startup, migrations and other processes. Every database still requires storage, backups and upgrades.</p></div></div>
+<div class="footnotes"><div><h4>When a customer returns</h4><p>A cold request can replace the least recently used idle workspace. If all request slots are busy, the server returns 503 with a retry delay. Size for overlapping sessions, including background refreshes.</p></div>
+<div><h4>When nobody signs in</h4><p>One more engine visits parked tenants in sequence. A slow destination can delay the next pass. Choose always-warm hosting for strict job deadlines and dedicated capacity for demanding accounts.</p></div>
+<div><h4>How much slower is a cold start?</h4><p>In a local test, median reads took 29.19 ms cold and 0.43 ms warm. That is 20 reads of each kind, two small Fieldwork databases and a single request slot. Your data size and network matter.</p></div></div>
+<details class="contents"><summary>Reproduce the test and check tenant isolation</summary><div class="obsSpec"><pre>bash tests/fleet.sh
+bash tests/fleet.sh --measure</pre><p>Use a disposable PostgreSQL test cluster. The first run tests tenant binding, persistence, background work and contention. The second alternates tenants and immediately repeats each read.</p><p>Local sample on Go 1.26.1 and PostgreSQL 16.13. The in-process handler measured p95 of 37.45 ms cold and 0.55 ms warm. It excludes public network latency. See docs/TENANCY.md for the operating limits.</p></div></details>
+</div></section>
+<section class="chapter" id="foundry"><div class="wrap">
+<div class="intro"><div><div class="kicker">Operations / Portfolio</div><h2>Two products.<br>One desk.</h2></div><p>North sells software in Fieldwork. South dispatches crews in Relay. Each company has a database. A third database receives small reports from both, so checking yesterday’s work costs zero customer request slots.</p></div>
+<div class="frame"><div class="bar"><div class="tabs" id="deskTabs"><button>Morning check</button><button>Pause two features</button><button>Retry old request</button><button>Late report</button></div><span class="micro">Example · UTC</span></div>
+<div class="capacity"><div class="pad"><span class="micro">Reporting customers · Base MRR</span><h3 id="deskNumbers">2 of 2 · $29.00</h3>
+<div class="deskRow"><div>North · Fieldwork<br><code>action:log_call</code></div><b id="deskNorth">On</b></div>
+<div class="deskRow"><div>South · Relay<br><code>action:dispatch</code></div><b id="deskSouth">On</b></div></div>
+<div class="pad console" aria-live="polite"><span class="micro" id="deskKind"></span><h3 id="deskTitle"></h3><p id="deskWhy"></p></div></div></div>
+<div class="footnotes"><article><h4>Before deployment</h4><p>Review which customers get a new database catalog and which get an update. A changed input invalidates the plan. Each database commits independently.</p></article><article><h4>During rollout</h4><p>Start with a percentage of tenants. Each customer stays in a fixed bucket as coverage grows. A feature can be available while a specific user still lacks permission.</p></article><article><h4>After release</h4><p>Check failed jobs, missed business outcomes and the last seven daily samples. Base MRR tracks observed subscription prices in US dollars. It excludes usage and payments.</p></article></div>
+<details class="contents"><summary>Reproduce the two-product test</summary><div class="obsSpec"><pre>bash tests/foundry.sh</pre><p>The test uses three disposable PostgreSQL databases and a pool with one slot. It checks that opening the desk loads neither product, then disables both actions, retries the change, restores access and ages one report.</p><p>For the deployment directory, operator roles and optional public delivery status, see <code>docs/FOUNDRY.md</code> in the repository.</p></div></details>
+</div></section>
+<section class="chapter" id="operator"><div class="wrap">
+<div class="intro"><div><div class="kicker">Operations / Cross-tenant support</div><h2>“Can you check<br>contact 201?”</h2></div><p>The customer wants help with one record. A tenant administrator selects the operator, case and expiry. Switch roles to see what crosses the boundary. These examples use fictional records.</p></div>
+<div class="frame"><div class="bar"><div class="tabs" id="planeTabs"><button>Support</button><button>Approved name</button><button>Aggregate</button></div><span class="micro">Operator · Case 25</span></div>
+<div class="capacity"><div class="pad"><div class="kicker" id="planeKind"></div><h3 id="planeName"></h3><div id="planeDetails"></div></div><div class="pad console" aria-live="polite"><h3 id="planeTitle"></h3><p id="planeText"></p></div></div></div>
+<div class="footnotes"><article><h4>Tenant administrator</h4><p>Open <code>/platform/access</code> to grant up to 30 minutes, review access or revoke a grant. A changed record invalidates the grant. A replay administrator can also attach up to 30 existing session wireframes. Future clicks stay private.</p></article>
+<article><h4>Operations</h4><p>The operator host lists assigned deployments and failed outcomes. Pause one tenant’s automated writes. The tenant controls when to lift the pause.</p></article>
+<article><h4>Aggregate reporting</h4><p>A fixed cohort gets combined counts from the last 100 retained live outcomes per tenant. With fewer than five tenants or an unavailable member, the report is withheld.</p></article></div>
+</div></section>
+<section class="chapter" id="international"><div class="wrap">
+<div class="intro"><div><div class="kicker">International / Fieldwork</div><h2>One deal.<br>Four languages.</h2></div><p>The rep works in Amsterdam. The deal is priced in US dollars. Change the viewer’s language to see the actual amount and Help answer rendered by the release tests.</p></div>
+<div class="frame"><div class="bar"><div class="tabs" id="localeTabs"><button>English</button><button>Nederlands</button><button>Deutsch</button><button>Français</button></div><span class="micro">Deal 100 · Northwind</span></div>
+<div class="capacity"><div class="pad"><div class="kicker" id="localeTag"></div><h3 id="localMoney"></h3><pre>&lt;data&gt;{{opp_amount}}&lt;/data&gt;</pre></div>
+<div class="console pad" aria-live="polite"><span class="micro">Help / act_win_deal</span><h3 id="localGoal"></h3><p id="localAnswer"></p></div></div></div>
+<div class="footnotes"><article><h4>Localize the meaning</h4><p>Translate a field, a workflow question or a navigation label in the catalog. Untranslated copy falls back to the source language. The examples have partial translations.</p></article>
+<article><h4>Protect the reporting period</h4><p>Viewer time affects timestamps. Date-only values keep their day. Reports use the business zone. Deadlines can use a separate local calendar.</p></article>
+<article><h4>Convert explicitly</h4><p>Use <code>convert_measure</code> through MCP or <code>POST /api/measure</code>. A conversion between currencies needs a dated rate. A conversion between mass and length is rejected.</p></article></div>
+</div></section>
+<section class="chapter" id="fit"><div class="wrap">
+<div class="intro"><div><div class="kicker">Deep dive / The adoption decision</div><h2>Where does it<br>earn its keep?</h2></div><p>Start with a workflow that crosses teams and clients. If the same definition of “eligible” keeps turning up in forms, SQL, support scripts and agent instructions, move it into the catalog and measure what disappears.</p></div>
+<div class="division"><article><span class="micro">Strong fit</span><h3>Record-based B2B software</h3><p>CRM, service dispatch, case management and approvals share ownership rules, handoffs and reporting. The payoff grows each time another client uses the same named action.</p></article>
+<article><span class="micro">Prove it first</span><h3>High write concurrency</h3><p>PostgreSQL serializes writes per application. The full server keeps a resident working set. Test related writes, large permission sets and long histories under your expected load. The read API can query PostgreSQL directly.</p></article>
+<article><span class="micro">You still own</span><h3>Product and deployment choices</h3><p>Bring an identity provider, payment processing, operational ownership and a migration plan. A native mobile app still needs a client. A custom Go handler still needs a build.</p></article></div>
+<div class="deeper">
+<details><summary>Where do I stop writing configuration and start writing Go?</summary><div><p>Use a shared condition for a rule like “only open deals can be discounted”. When the calculation needs custom code, register a Go function under a name in the catalog. The function gets declared values and proposes changes. The engine rejects undeclared writes. Deploy the compiled handler before publishing the binding.</p><pre>options.Operations = map[string]bk.Operation{
+    "round_amount": func(row, input bk.Row) (bk.Row, error) {
+        n, ok := row["opp_amount"].(float64)
+        if !ok { return nil, fmt.Errorf("amount required") }
+        return bk.Row{"opp_amount": math.Round(n)}, nil
+    },
+}</pre></div></details>
+<details><summary>How stable is the framework? What if I leave?</summary><div><p>This is an MIT-licensed preview. APIs and catalog formats can change. Keep PostgreSQL backups, separate keys and erasure records. Export definitions and migrate the typed business tables separately. Reconcile open jobs and deliveries before switching systems. See docs/ARCHITECTURE.md and SECURITY.md in the source.</p></div></details>
+<details><summary>How do I roll a change out across tenants?</summary><div><p>Start on a sample tenant. Review the catalog diff and inspect the definition’s dependents. Version certified definitions, check active workflows and run the role checks. Publish against the expected base version. A catalog rollback publishes a new version. It leaves business records in place, so data migrations need their own recovery plan.</p><pre>go run ./cmd/binnenkern impact opp_amount -app apps/fieldwork
+go run ./cmd/binnenkern verify -app apps/fieldwork</pre></div></details>
+<details><summary>Which features can a subscription unlock?</summary><div><p>A tenant offer can include specific actions and reports, with limits and per-use prices. A user must still hold permission for the operation. A successful action records usage with the transaction. A rejected action incurs no usage. Billing collection and external delivery remain separate integrations.</p></div></details>
+<details><summary>How would I evaluate this in a day?</summary><div><p>Pick one action and two roles. Verify that the owner can preview the change and a second user cannot read the same record. Try a stale write. Trace the handoff, compare a report with its source records, then record a question that Help missed. Make the fix pass a regression check. Count how many places needed the rule.</p></div></details>
+</div></div></section>
+
+<section class="chapter dark" id="release"><div class="wrap"><div class="kicker">Release notes / Platform update</div>
+<!--notes--><h2>Documents that cannot be quietly rewritten.</h2><div class="release-grid"><article><h4>Protect a document</h4><p>A lifecycle can freeze fields after creation, limit changes to named actions and let only a workflow create the record. OpenAPI and MCP omit the operations it blocks.</p></article><article><h4>Record who asked</h4><p>Name a Creator field and the server fills it from the signed-in identity. Pair it with DifferentFrom so someone else has to approve.</p></article><article><h4>Balance two sides</h4><p>A report can net two groups of the same amount, such as debits and credits, with exact decimal results.</p></article><article><h4>Date from a workflow</h4><p>A created record can use today, in 30 days or in 90 days for a date field.</p></article><article><h4>Name the button</h4><p>Give an action a Label. Workspaces and pages show it in place of the internal name.</p></article><article><h4>See it in an ERP</h4><p>Orders, invoices, purchases and a journal use these features in the separate binnenkern-erp project.</p></article></div><!--/notes-->
+</div></section>
+<section id="start" class="chapter dark"><div class="wrap">
+<div class="intro"><div><div class="kicker">Preview · MIT · Go 1.25+</div><h2>Make a change<br>you can see.</h2></div><p>Start with a small library, or run an existing app from the source checkout. The local preview uses fictional records and gives callers editor access. Keep it on loopback. PostgreSQL powers the versioned catalog and production diagnostics.</p></div>
+<p class="repoLine"><a id="sourceLink" href="https://github.com/ckluis/binnenkern">github.com/ckluis/binnenkern ↗</a> <span id="sourceStatus">The <a href="https://github.com/ckluis/binnenkern-erp">ERP example ↗</a> is a separate project built on this framework.</span></p>
+<div class="console frame"><div class="bar"><div class="tabs" id="examples"><button aria-pressed="true">Your first app</button><button>Fieldwork</button><button>Relay</button><button>Reading Room</button></div><button class="copybtn" data-copy="cmd">Copy</button></div><pre id="cmd">go build -o binnenkern ./cmd/binnenkern
+./binnenkern new my-books
+./binnenkern test -app my-books
+./binnenkern dev -app my-books -port 8188</pre></div>
+<p class="lead" id="runinfo">Open /app/books on port 8188. Edit my-books/components/book-card.html and refresh.</p>
+<div class="faq">
+<details><summary>How do I build my own application?</summary><p>The new command builds from an embedded Reading Room starter and assigns a catalog key from your directory name. Replace its registry, seed records and business rules. Add pages and component files for the views you want. Start in file mode with fictional data and run the checks before initializing a database.</p></details>
+<details><summary>When do I need PostgreSQL?</summary><p>Use PostgreSQL for typed tables, SQL aggregation, version history and Studio publication. Set <code>BINNENKERN_DATABASE_URL</code> to an empty development database before using the command below. Initialization creates and seeds a new application schema. Read the project README before migrating existing data.</p><pre>go run ./cmd/binnenkern -app apps/fieldwork -init-db</pre></details>
+<details><summary>How do I trace a change or safely extend an app?</summary><p>Open <code>/history</code> as an administrator to compare revisions and inspect related changes. Use <code>/approvals</code> for decisions and <code>/review</code> for failed timers, missing help topics and proposed regression checks. A separate read service can handle paginated record requests.</p><p>On an initialized Fieldwork database, preview an optional package that adds a region and a related Projects table. The preview reports conflicts before installation.</p><pre>go run ./cmd/binnenkern -catalog package -snapshot apps/fieldwork/packages/projects.json</pre></details>
+<details><summary>How do privacy policies reach an integration?</summary><p>PostgreSQL stores field policies with the versioned model. The journal skips protected values. A mirror reading the change feed receives the reduced record. The mirror refreshes existing revisions when cleanup is pending. Other integrations pull orders at <code>/api/privacy/orders</code> and acknowledge them after applying the change. An acknowledgement records the consumer’s assertion. Independently verify external systems.</p><p>Use the admin inventory at <code>/api/privacy</code> to check the effective policy and encryption status. Test with synthetic data before enabling real integrations.</p></details>
+<details><summary>What happens when a key or backup changes?</summary><p>Studio stores retention days, rotation days and destinations in PostgreSQL. Managed keys live in a separate directory. The worker writes a new key before changing the active fingerprint and protected columns in one transaction. Keep earlier generations available for recovery.</p><p>Restore protection requires an independent erasure archive. It cannot remove information from offline media or unknown exports. Operators must secure both directories and monitor pending deliveries.</p></details>
+<details><summary>What still requires engineering?</summary><p>Developers define business semantics, design the UI and migrate physical schemas. The Go binary needs rebuilding when its code changes. PostgreSQL coordinates multiple servers, serializing writes per application. The full server still caches the working set. A separate read API queries SQL directly. File mode needs one writer. Teams supply identity providers, webhook receivers, payment processing and destructive schema migrations. Keep the default editor demo on loopback.</p></details>
+</div></div></section>
+</main><footer class="dark"><div class="wrap"><strong>Binnenkern</strong><a href="index.html" download="index.html">Save offline ↓</a><a href="https://github.com/ckluis/binnenkern">GitHub ↗</a><a href="#release">Release notes</a><a href="#privacy">Privacy</a><a href="#top">Back to top ↑</a></div></footer>
+<script id="snapshot" type="application/json">
+{"Fieldwork":{"edges":715,"fields":[{"description":"The business buying the product. Use this link to group pipeline value by customer.","enum":null,"impact":["collection:forecast.won","component:account-detail","component:account-table","component:collection-toolbar","component:forecast-breakdown","component:opportunity-card","component:opportunity-detail","component:opportunity-table","component:related-records","component:success-view","component:task-table","criterion:win_deal.successOwner","page:workspace/record.html","workflow:onboard","metric:forecast.attainment","metric:forecast.change","report:forecast","page:pages/accounts/[id].html","page:pages/accounts/index.html","page:pages/contacts/index.html","page:pages/opportunities/index.html","page:pages/tasks/index.html","component:forecast-view","component:opportunity-board","page:pages/opportunities/[id].html","page:pages/contacts/[id].html","page:pages/tasks/[id].html","page:pages/success/index.html","evaluation:win_deal","budget:report:forecast","check:win rate","help:Deal win rate","help:Explain the forecast","offer:starter","offer:team","policy:executive","page:pages/forecast/index.html"],"label":"Account","name":"opp_acc_fk","ref":"accounts","synonyms":["customer","company","buyer account"],"type":"integer","unit":""},{"description":"Where the deal is in the sales process. Open until closedWon or closedLost.","enum":["discovery","qualification","proposal","negotiation","closedWon","closedLost"],"impact":["action:win_deal","collection:forecast.open","collection:pipeline.open","collection:pipeline.thisMonth","component:close-date","component:collection-toolbar","component:deal-stage","component:forecast-breakdown","component:opportunity-board","component:opportunity-detail","component:opportunity-table","component:related-records","concept:opportunities.decided","concept:opportunities.open","concept:opportunities.pilotProposal","concept:opportunities.risk","concept:opportunities.soon","concept:opportunities.thisMonth","concept:opportunities.won","field:opp_nextStep","field:opp_nextStepDate","field:opp_tsk_next_fk","field:opp_wonAt","help:Close a deal as won","help:Deal win rate","help:Deals missing a next step","help:Deals targeted for this month","help:Explain the forecast","help:Find deals past their target date","help:Record a lost deal","help:Review open opportunities","presentation:opportunities","workflow:onboard","budget:action:win_deal","check:loss","check:win","delivery:win_deal","evaluation:win_deal","offer:starter","offer:team","policy:manager","policy:rep","report:forecast","report:pipeline","component:opportunity-card","component:today-view","page:pages/accounts/index.html","page:pages/contacts/index.html","page:pages/opportunities/index.html","page:pages/tasks/index.html","component:forecast-view","page:pages/opportunities/[id].html","page:pages/accounts/[id].html","page:pages/contacts/[id].html","page:pages/tasks/[id].html","collection:forecast.decisions","action:apply_discount","collection:forecast.overdue","quality:pastClose","workflow:call_review","collection:forecast.previous","collection:forecast.undated","collection:forecast.winsByTarget","collection:forecast.won","concept:opportunities.noNext","page:workspace/record.html","purpose:sales","help:Plan a follow-up","destination:fulfillment","budget:report:forecast","check:win rate","policy:executive","check:weighted deals","policy:assistant","page:pages/today/index.html","page:pages/forecast/index.html","metric:forecast.winRate","check:discount","help:Apply a discount","metric:forecast.change","metric:forecast.attainment","quality:missingNext"],"label":"Sales stage","name":"opp_stage","ref":"","synonyms":["status","phase","pipeline stage"],"type":"string","unit":""},{"description":"Expected contract value before close. Excludes payments received.","enum":null,"impact":["action:apply_discount","collection:forecast.open","collection:forecast.overdue","collection:forecast.previous","collection:forecast.undated","collection:forecast.won","collection:pipeline.open","collection:pipeline.thisMonth","component:account-detail","component:account-table","component:collection-toolbar","component:forecast-breakdown","component:forecast-performance","component:forecast-summary","component:opportunity-board","component:opportunity-card","component:opportunity-detail","component:opportunity-table","component:related-records","component:today-view","criterion:win_deal.amount","help:Deals targeted for this month","help:Find deals past their target date","help:Review open opportunities","presentation:opportunities","check:discount","help:Apply a discount","offer:team","report:forecast","metric:forecast.change","metric:forecast.attainment","report:pipeline","page:pages/accounts/[id].html","page:pages/accounts/index.html","page:pages/contacts/index.html","page:pages/opportunities/index.html","page:pages/tasks/index.html","component:forecast-view","page:pages/opportunities/[id].html","page:pages/contacts/[id].html","page:pages/tasks/[id].html","page:pages/today/index.html","evaluation:win_deal","budget:report:forecast","check:win rate","help:Deal win rate","help:Explain the forecast","offer:starter","policy:executive","check:weighted deals","policy:assistant","policy:manager","policy:rep","page:pages/forecast/index.html"],"label":"Deal value","name":"opp_amount","ref":"","synonyms":["amount","size","value","deal ticket size","deal size"],"type":"number","unit":"USD"}],"links":12,"nodes":201,"privacy":{"acc_healthReason":{"class":"text","subject":"account","purpose":"sales"},"con_email":{"class":"restricted","subject":"contact","purpose":"sales"},"con_name":{"class":"personal","subject":"contact","purpose":"sales"},"con_phone":{"class":"restricted","subject":"contact","purpose":"sales"},"con_role":{"class":"personal","subject":"contact","purpose":"sales"},"con_title":{"class":"personal","subject":"contact","purpose":"sales"},"opp_nextStep":{"class":"text","subject":"account","purpose":"sales"},"usr_name":{"class":"internal","subject":"employee","purpose":"operations"}}},"Relay":{"edges":268,"fields":[{"description":"Dispatch tracks the handoff until a technician starts work.","enum":["queued","assigned","active","closed"],"impact":["action:dispatch","action:escalate","action:finish","action:start","component:order-actions","component:order-line","concept:orders.closed","concept:orders.escalated","concept:orders.late","concept:orders.open","concept:orders.queued","concept:orders.waiting","field:ord_alert","field:ord_finished","help:Check escalated assignments","help:Check overdue repairs","help:Complete a repair","help:Dispatch an engineer","help:Find assignments waiting to start","help:Find queued work","help:Late work rate","help:Start assigned work","lifecycle:ord_status","page:pages/create.html","page:pages/orders/[id].html","presentation:orders","check:dispatch","evaluation:dispatch","offer:starter","offer:team","policy:dispatcher","rollout:assignment","workflow:response","check:escalate","help:Escalate an assignment","budget:action:finish","check:service completion","delivery:finish","policy:technician","workflow:service","check:start","page:pages/assets/[id].html","page:pages/board/index.html","collection:shift.closed","help:Find equipment service history","collection:shift.alerts","collection:shift.late","quality:overdue","collection:shift.open","collection:shift.waiting","page:workspace/record.html","destination:fulfillment","report:shift","metric:shift.lateRate","check:overdue share","check:workload","help:Compare planned hours"],"label":"Status","name":"ord_status","ref":"","synonyms":null,"type":"string","unit":""},{"description":"Target service date.","enum":null,"impact":["concept:orders.late","help:Check escalated assignments","help:Check overdue repairs","help:Find assignments waiting to start","help:Find queued work","help:Late work rate","help:Start assigned work","page:pages/create.html","page:pages/orders/[id].html","presentation:orders","collection:shift.late","quality:overdue","metric:shift.lateRate","report:shift","check:overdue share","check:workload","help:Compare planned hours","help:Find equipment service history","offer:starter","offer:team","policy:dispatcher","policy:technician"],"label":"Due","name":"ord_due","ref":"","synonyms":null,"type":"date","unit":""}],"links":2,"nodes":87,"privacy":{"ord_note":{"class":"text","subject":"customer","purpose":"service"},"tec_name":{"class":"internal","subject":"employee","purpose":"service"}}},"benchmark":[[8,2.040708,0.74125],[1008,4.689416,0.670042],[10008,26.528937,0.658875],[25008,61.304229,1.102083]],"deals":[[100,"Route optimization","Northwind","proposal",185000,"Send revised proposal"],[101,"Cold storage retrofit","Harbor Foods","qualification",72500,"Schedule a site visit"],[102,"Fleet telemetry","Northwind","negotiation",94000,"Review contract terms"],[104,"Studio rollout","Forma","proposal",36000,"Confirm seat count"],[105,"Platform migration","Orbit Labs","negotiation",245000,"Get security sign-off"],[106,"Regional clinics","Arcwell","discovery",162000,"Map technical stakeholders"],[107,"Grid monitoring","Lumen Power","qualification",88000,"Share pilot benchmarks"],[108,"Risk analytics","Meridian","proposal",198000,"Reconfirm close date"],[109,"Design partnership","Clay Studio","discovery",24000,"Book discovery call"]],"files":{"components/company-name.html":"\u003cspan class=\"person\"\u003e\u003ci class=\"mark m{{acc_id}}\"\u003e{{first .acc_name}}\u003c/i\u003e{{acc_name}}\u003c/span\u003e\n","components/deal-stage.html":"\u003cspan class=\"stage\"\u003e\u003ci class=\"s{{choice (field \"opp_stage\") .opp_stage}}\"\u003e\u003c/i\u003e{{tr .opp_stage (label .opp_stage)}}\u003c/span\u003e\n","components/opportunity-table.html":"\u003ctable class=\"deals\" data-collection\u003e\n  \u003cthead\u003e\u003ctr\u003e\n    \u003cth\u003e\u003cinput type=\"checkbox\" data-pick-all aria-label=\"Select all\"\u003e\u003c/th\u003e\n    \u003cth\u003e{{template \"sort\" \"opp_name\"}}\u003c/th\u003e\u003cth\u003e{{tr \"Account\" \"Account\"}}\u003c/th\u003e\u003cth\u003e{{template \"sort\" \"opp_stage\"}}\u003c/th\u003e\n    \u003cth\u003e{{template \"sort\" \"opp_amount\"}}\u003c/th\u003e\u003cth\u003e{{template \"sort\" \"opp_closeDate\"}}\u003c/th\u003e\n    \u003cth\u003e{{tr \"Owner\" \"Owner\"}}\u003c/th\u003e\u003cth\u003e{{tr \"Next action\" \"Next action\"}}\u003c/th\u003e\u003cth\u003e{{tr \"Overdue\" \"Overdue\"}}\u003c/th\u003e\u003cth\u003e{{tr \"Last call\" \"Last call\"}}\u003c/th\u003e\u003cth\u003e{{tr \"Forecast\" \"Forecast\"}}\u003c/th\u003e\u003cth\u003e{{tr \"Won on\" \"Won on\"}}\u003c/th\u003e\n  \u003c/tr\u003e\u003c/thead\u003e\n  \u003ctbody\u003e\n    \u003ctr each=\"row\" key=\"opp_id\"\u003e\n      \u003ctd\u003e\u003cinput type=\"checkbox\" data-pick form=\"bulk\" name=\"_rows\" value=\"{{opp_id}}:{{opp_version}}\" aria-label=\"Select {{opp_name}}\"\u003e\u003c/td\u003e\n      \u003ctd\u003e\u003cdiv class=\"deal-name\"\u003e\u003csmall\u003eOP-{{opp_id}}\u003c/small\u003e\u003ca class=\"rowtitle\" title=\"{{opp_name}}\" href=\"/opportunities/{{opp_id}}\"\u003e\u003cspan\u003e{{opp_name}}\u003c/span\u003e\u003cspan class=\"full-name\" aria-hidden=\"true\"\u003e{{opp_name}}\u003c/span\u003e\u003c/a\u003e\u003c/div\u003e\u003c/td\u003e\n      \u003ctd\u003e\u003ccompany-name via=\"opp_acc_fk\"\u003e\u003c/company-name\u003e\u003c/td\u003e\n      \u003ctd\u003e\u003cdeal-stage\u003e\u003c/deal-stage\u003e\u003c/td\u003e\n      \u003ctd\u003e\u003cdata\u003e{{opp_amount}}\u003c/data\u003e\u003c/td\u003e\n      \u003ctd\u003e\u003cclose-date\u003e\u003c/close-date\u003e\u003c/td\u003e\n      \u003ctd\u003e\u003cowner-name via=\"opp_usr_owner_fk\"\u003e\u003c/owner-name\u003e\u003c/td\u003e\n      \u003ctd\u003e{{if .opp_tsk_next_fk}}\u003ca class=\"direct-task\" data-open href=\"/tasks/{{opp_tsk_next_fk}}\"\u003e{{opp_nextStep}} · {{date .opp_nextStepDate}}\u003c/a\u003e{{else}}{{or .opp_nextStep \"—\"}}{{end}}\u003c/td\u003e\n      {{$late := where (where (where (rows \"tasks\") \"tsk_opp_fk\" \"eq\" .opp_id) \"tsk_done\" \"eq\" false) \"tsk_dueDate\" \"lt\" (today 0)}}\n      \u003ctd\u003e{{if $late}}\u003ca class=\"late\" data-open href=\"/tasks/{{(index (orderBy $late \"tsk_dueDate\") 0).tsk_id}}\"\u003e{{len $late}} overdue\u003c/a\u003e{{else}}—{{end}}\u003c/td\u003e\n      {{$dealID := .opp_id}}\u003ctd\u003e{{with where (activity \"opportunities\" .opp_id) \"type\" \"eq\" \"Call\" \"call\"}}\u003ca data-open href=\"/opportunities/{{$dealID}}?tab=activity\"\u003e{{date (index . 0).at}}\u003c/a\u003e{{else}}—{{end}}\u003c/td\u003e\n      \u003ctd\u003e{{if .opp_forecast}}{{label .opp_forecast}}{{else}}—{{end}}\u003c/td\u003e\u003ctd\u003e{{date .opp_wonAt}}\u003c/td\u003e\n    \u003c/tr\u003e\n  \u003c/tbody\u003e\n\u003c/table\u003e\n","components/record-panel.html":"\u003cdialog aria-label=\"Record details\"\u003e\n  \u003cdiv class=\"panelbar\"\u003e\n    \u003cbutton data-back hidden aria-label=\"Back\"\u003e{{template \"icon-back\"}}\u003c/button\u003e\n    \u003cbutton data-step=\"-1\" aria-label=\"Previous record\"\u003e{{template \"icon-left\"}}\u003c/button\u003e\n    \u003cbutton data-step=\"1\" aria-label=\"Next record\"\u003e{{template \"icon-right\"}}\u003c/button\u003e\n    \u003cdiv class=\"spacer\"\u003e\u003c/div\u003e\n    \u003ca data-direct title=\"Open full page\"\u003eFull page ↗\u003c/a\u003e\n    \u003cform method=\"dialog\"\u003e\u003cbutton aria-label=\"Close\"\u003e{{template \"icon-close\"}}\u003c/button\u003e\u003c/form\u003e\n  \u003c/div\u003e\n  \u003csection outlet\u003e\u003c/section\u003e\n\u003c/dialog\u003e\n","pages/opportunities/[id].html":"\u003c!doctype html\u003e\n\u003chtml lang=\"en\"\u003e\n\u003chead\u003e\n  \u003cscript defer src=\"/static/controls.js\"\u003e\u003c/script\u003e\n  \u003cmeta charset=\"utf-8\"\u003e\n  \u003cmeta name=\"viewport\" content=\"width=device-width,initial-scale=1\"\u003e\n  \u003ctitle\u003eFieldwork · Opportunity\u003c/title\u003e\n  \u003clink rel=\"stylesheet\" href=\"/static/workspace.css\"\u003e\n\u003c/head\u003e\n\u003cbody\u003e\n\u003cmain source=\"opportunities\" record=\":id\" live\u003e\n  \u003crecord-heading\u003e\u003c/record-heading\u003e\n  \u003cdiv class=\"panelbody\"\u003e\n    {{if eq (query \"tab\") \"edit\"}}\n      \u003crecord-form\u003e\u003c/record-form\u003e\n    {{else if eq (query \"tab\") \"activity\"}}\n      \u003cactivity-timeline\u003e\u003c/activity-timeline\u003e\n    {{else if eq (query \"tab\") \"related\"}}\n      \u003crelated-records\u003e\u003c/related-records\u003e\n    {{else}}\n      \u003copportunity-detail\u003e\u003c/opportunity-detail\u003e\n      \u003crelated-records\u003e\u003c/related-records\u003e\n      \u003cactivity-timeline\u003e\u003c/activity-timeline\u003e\n    {{end}}\n  \u003c/div\u003e\n\u003c/main\u003e\n\u003c/body\u003e\u003c/html\u003e","pages/opportunities/index.html":"\u003c!doctype html\u003e\n\u003chtml lang=\"en\"\u003e\n\u003chead\u003e\n  \u003cscript defer src=\"/static/controls.js\"\u003e\u003c/script\u003e\n  \u003cmeta charset=\"utf-8\"\u003e\n  \u003cmeta name=\"viewport\" content=\"width=device-width,initial-scale=1\"\u003e\n  \u003ctitle\u003eFieldwork · Opportunities\u003c/title\u003e\n  \u003clink rel=\"stylesheet\" href=\"/static/workspace.css\"\u003e\n\u003c/head\u003e\n\u003cbody\u003e\n\u003cmain id=\"app\" source=\"opportunities\" live\u003e\n  \u003cworkspace-nav\u003e\u003c/workspace-nav\u003e\n  \u003csection id=\"center\"\u003e\n    \u003cworkspace-bar\u003e\u003c/workspace-bar\u003e\n    \u003cdiv id=\"content\" data-region=\"collection\" data-watch=\"opportunities accounts users tasks\"\u003e\n      \u003ccollection-toolbar\u003e\u003c/collection-toolbar\u003e\n      {{if eq (query \"mode\") \"board\"}}\n        \u003copportunity-board select=\"selected\"\u003e\u003c/opportunity-board\u003e\n      {{else}}\n        \u003cdiv class=\"scroll\" data-scroll\u003e\u003copportunity-table select=\"selected\"\u003e\u003c/opportunity-table\u003e\u003c/div\u003e\n      {{end}}\n    \u003c/div\u003e\n  \u003c/section\u003e\n  \u003crecord-panel record=\"selected\"\u003e\u003c/record-panel\u003e\n\u003c/main\u003e\n\u003c/body\u003e\u003c/html\u003e\n","public/workspace.css":".person,.stage,.avatar,.mark{display:inline-flex;align-items:center;gap:7px;white-space:nowrap;vertical-align:middle}\n.stage i{width:14px;height:14px;border-radius:50%;border:1.6px solid var(--c,#979cab);background:conic-gradient(var(--c,#979cab) var(--n,0%),transparent 0);box-shadow:inset 0 0 0 2px white}\n.stage .s0{border-style:dashed}.s1{--c:#4994c8;--n:25%}.s2{--c:#e2a32b;--n:50%}.s3{--c:#7870de;--n:75%}\n.stage :is(.s4,.s5){background:#27916e;color:white;border:0;box-shadow:none;text-align:center;font:600 10px/14px Arial}\n.s4:before{content:\"✓\"}.stage .s5{background:#8f94a1}.s5:before{content:\"×\"}\n.stages{display:flex;gap:3px;margin:0 0 20px}\n.stages button{flex:1;font-size:0;height:6px;padding:0;border-radius:3px;background:#eaebf1}\n.stages .past{background:#b2afe8}.stages .on,.stages button:hover{background:var(--brand)}\n.inline{display:inline}.stages form{flex:1}.stages button{width:100%;display:block}\n.stages button{height:30px;background-clip:content-box!important;padding:10px 0}\n@media(max-width:750px){.stages button{height:44px;padding:16px 0}.taskrow .tick{width:32px;height:32px}}"},"locales":[{"amount":"$185,000","answer":"Set an open deal to Closed won, or call win_deal with the deal ID and current version. Winning records the win time and creates a kickoff once.","locale":"en-US","title":"Close a deal as won"},{"amount":"185.000,00 USD","answer":"Markeer de verkoopkans als gewonnen om de onboarding te starten.","locale":"nl-NL","title":"Hoe sluit ik een deal af?"},{"amount":"185.000,00 USD","answer":"Als gewonnen markieren, um das Onboarding zu starten.","locale":"de-DE","title":"Wie gewinne ich einen Deal?"},{"amount":"185 000,00 USD","answer":"Marquez l’opportunité comme gagnée pour lancer l’intégration.","locale":"fr-FR","title":"Comment gagner une affaire?"}],"outcomes":[[{"Name":"derived.version","Pass":true,"Critical":true},{"Name":"derived.set.opp_stage","Pass":true,"Critical":true},{"Name":"derived.once.onboard","Pass":true,"Critical":true},{"Name":"amount","Pass":true,"Critical":true},{"Name":"kickoff","Pass":true,"Critical":true},{"Name":"successOwner","Pass":true,"Critical":true}],[{"Name":"derived.version","Pass":true,"Critical":true},{"Name":"derived.set.opp_stage","Pass":true,"Critical":true},{"Name":"derived.once.onboard","Pass":true,"Critical":true},{"Name":"amount","Pass":true,"Critical":true},{"Name":"kickoff","Pass":true,"Critical":true},{"Name":"successOwner","Pass":false,"Critical":true}]]}</script><script>
+const escapeHTML=value=>String(value).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;')
+const $=id=>document.getElementById(id),data=JSON.parse($('snapshot').textContent)
+const seq=(n,fn)=>Array.from({length:n},(_,i)=>fn(i)).join('')
+function plate(y,hot,depth,top){
+ let edge=hot?'#ffd492':'#d6dbdb'
+ return '<g transform="translate(304 '+y+')">'+(hot?'<ellipse rx="300" ry="181" fill="url(#glow)"/>':'')+
+ seq(depth,i=>'<use href="#plate" y="'+(depth-i)+'" fill="'+(hot?'url(#hot)':'#1a1c1c')+'" stroke="'+(i%4===0?edge:'#191a19')+'" stroke-width=".5"/>')+
+ '<use href="#plate" fill="url(#'+(hot?'light':'silver')+')" stroke="'+edge+'"/><g clip-path="url(#cut)">'+
+ seq(45,i=>'<path d="M-220 '+(i*10-220)+'l440 224 M-220 '+(i*10-220)+'l440 -224" stroke="'+edge+'" opacity=".21" stroke-width=".6"/>')+
+ seq(6,i=>'<use href="#plate" transform="scale('+(1-i*.037)+')" fill="none" stroke="'+edge+'" stroke-width=".7"/>')+
+ (top?'<g transform="matrix(1 .5 -1 .5 0 0)" fill="none" stroke="#eee" stroke-width="6" stroke-linejoin="round"><path d="M-24 -26l-28 26 28 26M24 -26l28 26 -28 26M12 -40l-24 80"/></g>':seq(7,i=>'<use href="#plate" transform="scale('+(i+1)*.085+')" fill="none" stroke="'+edge+'" stroke-width="2"/>'))+'</g></g>'
+}
+const stackLinks=[...document.querySelectorAll('.strip a')]
+$('render').innerHTML=stackLinks.map((link,i)=>{
+ const y=446-i*39,labelY=y+38-i*9
+ return '<a href="'+link.hash+'" transform="translate(-20 0)">'+plate(y,i===0,i===0?22:9,i===stackLinks.length-1)+'<g class="fig" transform="translate(493 '+y+')"><path d="M0 0 L30 '+(labelY-y)+'h19" stroke="currentColor" fill="none" opacity=".55"/><circle r="3" fill="#ff743b"/><text x="58" y="'+(labelY-y+4)+'">'+link.lastChild.textContent.toUpperCase()+'</text></g></a>'
+}).join('')
+const showLayer=()=>{let current=stackLinks.filter(a=>document.querySelector(a.hash).getBoundingClientRect().top<170).pop()
+ if($('people').getBoundingClientRect().top<170)current=null
+ if(current && !current.hasAttribute('data-now')){const rail=current.parentElement;rail.scrollLeft=current.offsetLeft-rail.offsetLeft-(rail.clientWidth-current.offsetWidth)/2}
+ stackLinks.forEach(a=>a.toggleAttribute('data-now',a===current))}
+addEventListener('scroll',showLayer,{passive:true});showLayer()
+function tabs(id,fn){
+ const buttons=[...$(id).querySelectorAll('button')]
+ function activate(i){buttons.forEach((b,j)=>b.setAttribute('aria-pressed',i===j));fn(i)}
+ buttons.forEach((b,i)=>b.onclick=()=>activate(i));activate(0);return activate
+}
+tabs('localeTabs',i=>{
+ const item=data.locales[i]
+ $('localeTag').textContent=item.locale+' / opp_amount'
+ $('localMoney').textContent=item.amount
+ for(const id of ['localGoal','localAnswer'])$(id).lang=item.locale
+ $('localGoal').textContent=item.title
+ $('localAnswer').textContent=item.answer
+})
+tabs('deskTabs',i=>{
+ const v=[
+ ['On','On','08:00 · GET /api/portfolio','Both customers reported','North moved onto the $29 plan. South has no paid subscription. Operations can see that change without reading a deal or a work order.'],
+ ['Off','Off','08:05 · POST /rollout','Two decisions applied','An operator set coverage to zero on both actions. Each database checked its own catalog and saved a new decision. Other work continues.'],
+ ['Off','Off','08:06 · POST /rollout','Both requests are stale','A second tab still has the earlier decision numbers. Both products refuse the old request. Refresh the reports before changing coverage.'],
+ ['Stale','On','09:00 · GET /api/portfolio','Did North cancel?','Both features were restored, then North stopped reporting. Only South counts toward the current total. The missing $29 is excluded until North reports again. No churn event is recorded.']
+ ][i]
+ $('deskNumbers').textContent=i===3?'1 of 2 · $0.00':'2 of 2 · $29.00'
+ ;['deskNorth','deskSouth','deskKind','deskTitle','deskWhy'].forEach((k,j)=>$(k).textContent=v[j])
+})
+tabs('planeTabs',i=>{
+ $('planeKind').textContent=i===2?'Aggregate · 2 assigned tenants':'North · Contacts · #201'
+ $('planeName').textContent=['•••• ••••','Elena Brooks','Report withheld'][i]
+ $('planeDetails').textContent=i===2?'Minimum cohort size · 5':'Email  ••••   /   Phone  ••••'
+ $('planeTitle').textContent=['Masked access','One field approved','No tenant details'][i]
+ $('planeText').textContent=['The operator can check predefined choices. Personal details and free text remain hidden.','The tenant authorized con_name for this case. The grant has an expiry and the read appears in the tenant’s access history.','A separate identity receives only combined outcome counts. It cannot use a support grant.'][i]
+})
+tabs('caseTabs',i=>{
+ const rules=data.outcomes[1-i],passed=rules.filter(r=>r.Pass).length
+ const names={'derived.version':'Version advanced','derived.set.opp_stage':'Stage changed to won','derived.once.onboard':'Onboarding ran once',amount:'Deal amount preserved',kickoff:'One kickoff task',successOwner:'Owner matches account'}
+ $('verdicts').innerHTML=rules.map(r=>'<li>'+escapeHTML(names[r.Name]||r.Name)+'<b class="'+(r.Pass?'':'exposed')+'">'+(r.Pass?'Pass':'Failed')+'</b></li>').join('')
+ $('grade').textContent=passed+' / '+rules.length+' passed · '+(rules.some(r=>r.Critical&&!r.Pass)?'Critical failure':'Complete')
+ $('handoff').textContent=i?'Maya Chen owns kickoff.':'The task has no owner.'
+ $('consequence').textContent=i?'The task points to the same customer success rep as the account.':'Assign a customer success rep to the account and repair this task. Closing the deal again could duplicate the handoff.'
+})
+const json=x=>JSON.stringify(x,null,2)
+function entity(table,cols,model){return '<div class="entity"><b>'+table+'</b>'+cols.split(' ').map(c=>model?.fields.some(f=>f.name===c)?'<button data-field="'+c+'">'+c+'</button>':'<span>'+c+'</span>').join('')+'</div>'}
+tabs('apps',i=>{
+ let model=data[i?'Relay':'Fieldwork']
+ $('erd').innerHTML=(i?entity('workorder_ord','ord_id ord_ast_fk ord_tec_owner_fk ord_status ord_due ord_version',model):entity('opportunity_opp','opp_id opp_acc_fk opp_usr_owner_fk opp_stage opp_amount opp_version',model))+
+ '<svg class="wires" viewBox="0 0 100 180" preserveAspectRatio="none"><path d="M0 55H47V23H100M0 90H47V149H100" fill="none" stroke="#f55c1c" stroke-width="2"/></svg><div class="parents">'+(i?entity('asset_ast','ast_id ast_name')+entity('technician_tec','tec_id tec_name'):entity('account_acc','acc_id acc_name')+entity('user_usr','usr_id usr_name'))+'</div>'
+ $('field').innerHTML=model.fields.map(f=>'<option>'+f.name+'</option>').join('')
+ function show(name){
+ $('field').value=name
+ document.querySelectorAll('[data-field]').forEach(b=>b.setAttribute('aria-pressed',name===b.dataset.field))
+ const {impact,...f}=model.fields.find(f=>f.name===name)
+ $('definition').innerHTML='<h3>'+escapeHTML(f.label)+'</h3><p>'+escapeHTML(f.description)+'</p><div class="tags">'+[f.type,f.unit,f.ref,...(f.enum||f.synonyms||[])].filter(Boolean).map(t=>'<code>'+t+'</code>').join('')+'</div><details><summary>Inspect semantic definition</summary><pre></pre></details>'
+ $('definition').querySelector('pre').textContent=json(f)
+ $('hits').innerHTML=impact.map(x=>'<code>'+x+'</code>').join('')
+ $('hits').scrollTop=0
+ $('count').textContent=impact.length
+ $('stats').textContent='Across '+model.nodes+' nodes and '+model.edges+' connections.'
+ }
+ $('field').onchange=e=>show(e.target.value)
+ document.querySelectorAll('[data-field]').forEach(b=>b.onclick=()=>show(b.dataset.field))
+ show(i?'ord_status':'opp_amount')
+})
+const boundaries=[
+ ['Email and phone','con_email',[
+ ['Named rep · sales','Omitted'],['Editor record API','Full value'],['MCP tool result','Omitted'],['New history and feed','Omitted'],['PostgreSQL column','AES-GCM with key']],
+ 'A rep may need to identify the buyer without receiving a list of email addresses. Even an editor’s agent gets a smaller response. Encryption is opt-in.'],
+ ['Who can see a name?','con_name',[
+ ['Reader without purpose','[masked]'],['Assigned rep · sales','Full value'],['MCP tool result','Omitted'],['Grouping and filtering','Blocked'],['Browser snapshot','Omitted']],
+ 'The server checks the record scope first. A sales purpose can reveal a permitted contact’s name. It cannot open someone else’s account.'],
+ ['What if a note contains an email?','acc_healthReason',[
+ ['Recognized email or phone','[redacted]'],['Default · unknown text','Retained'],['Withhold policy','[withheld]'],['New journal record','Omitted'],['Feedback and activity','Screened'],['Old exports','Review separately']],
+ 'Try the same idea in Relay’s service log. The field declares a different purpose and uses the same screening code. Use handling = withhold when a missed name is unacceptable. The original prose will be lost.'],
+ ['Restore a backup taken yesterday','con_name',[
+ ['01 · Backup','Contact 201 exists'],['02 · Key rotation','New generation'],['03 · Removal','Fields replaced'],['04 · Mirror','Rewrite, then receipt'],['05 · Older restore','Startup blocked'],['06 · Replay twice','Still removed']],
+ 'This scenario runs in tests/restore.sh against two disposable PostgreSQL databases. The encrypted instructions live outside the backup. Record IDs and relationships survive.']
+]
+const maxMs=Math.max(...data.benchmark.flatMap(row=>row.slice(1)))
+$('samples').innerHTML=data.benchmark.map(([n,a,b])=>'<div class="sample"><span>'+n.toLocaleString('en-US')+'</span><div aria-hidden="true"><i style="width:'+100*a/maxMs+'%"></i><i style="width:'+100*b/maxMs+'%"></i></div><strong>'+a.toFixed(2)+' / '+b.toFixed(2)+'</strong></div>').join('')
+$('wireRows').innerHTML=seq(7,i=>'<rect x="99" y="'+(22+i*33)+'" width="345" height="25" rx="4" fill="'+(i===2?'#55567d':'#35383e')+'"/>')
+const journey=[
+ [0,154,100,'Open opportunities','entity:opportunities','200 · read','The table loads. The framework can identify the business resource without collecting the names of the deals.'],
+ [4,252,100,'Inspect a deal','entity:opportunities','200 · read','A panel opens. A wireframe shows its position and size. Field values stay outside the recording.'],
+ [9,339,221,'The first save fails','action:win_deal','409 · conflict','The submitted version is stale. The server rejects the update. The customer’s record stays unchanged.'],
+ [13,398,220,'The same conflict repeats','action:win_deal','409 · conflict','Two attempts in one session now appear together in Friction. Check the interface for a missing explanation or refresh control.'],
+ [22,44,165,'Feedback arrives','feedback','200 · saved','The reviewer follows the linked session and can attach a check for the action contract. A browser test still needs to verify the message shown to the rep.']]
+let wireMode=0
+function renderWire(){
+ const i=Number($('wireStep').value),[s,x,y,title,op,status,note]=journey[i]
+ $('seconds').textContent='00:'+String(s).padStart(2,'0')
+ $('advance').textContent=i===4?'Restart':'Next →'
+ $('wirePanel').setAttribute('opacity',i>0&&i<4?'1':'0')
+ $('wirePointer').setAttribute('cx',x);$('wirePointer').setAttribute('cy',y)
+ $('wireSummary').innerHTML='<li>Operation<b>'+op+'</b></li><li>Outcome<b>'+status+'</b></li>'
+ $('wireTitle').textContent=['Session · '+(i+1)+' / 5','Trace · example','PostgreSQL · tenant settings'][wireMode]
+ $('wireHeadline').textContent=[title,op,'One hour to view. One day to store.'][wireMode]
+ $('wireCode').textContent=['/observe/sessions',status+'\nrelease   pilot.v3\nsurface   '+(i===2||i===3?'api':'html'),'replay_enabled       true\nlive_enabled         false\nuse_seconds          3600\nstore_seconds        86400'][wireMode]
+ $('wireBody').textContent=wireMode===2?'With live viewing off, the first minute is withheld. After one hour the viewer loses access. The retention worker deletes expired frames.':note
+}
+$('wireStep').oninput=renderWire
+$('advance').onclick=()=>{$('wireStep').value=(Number($('wireStep').value)+1)%5;renderWire()}
+tabs('observeTabs',i=>{wireMode=i;renderWire()})
+tabs('executionTabs',i=>{
+ const [title,code,note]=[
+ ['01 / Versioned row','PATCH /api/opportunities/100\n\n{ "opp_version": 1, "opp_amount": 190000 }\n\nPlan     row\nCheck    record version\nCommit   amount + version + journal','The price has no linked writes. A stale version stops the edit. The server publishes the new value to its cache after PostgreSQL commits.'],
+ ['02 / Business action','POST /api/actions/win_deal\n\n{ "id": 100, "version": 2 }\n\nPlan     workspace\nOffer    team\nCommit   deal + usage + delivery','On the sample Team offer, one successful win adds ten cents to estimated usage. The receiver can be offline when the deal closes.'],
+ ['03 / Monthly limit','POST /api/actions/win_deal\n\nOffer    starter\nUsed     25 of 25 wins\nResult   422\n\nNew charges      0\nNew deliveries   0','The transaction rolls back. The deal stays open at its previous version. The limit applies to this named action.']
+ ][i]
+ $('executionTitle').textContent=title;$('executionCode').textContent=code;$('executionNote').textContent=note
+})
+tabs('privacyTabs',i=>{
+ const [title,model,rows,note]=boundaries[i]
+ $('privacyTitle').textContent=title
+ $('privacyModel').textContent=i===3?'POST /api/privacy/cleanup\n'+json({operation:'pseudonymize',resource:'contacts',id:201})+'\n\nPreview → confirm revision → commit':model+'\n'+json(data.Fieldwork.privacy[model])
+ $('privacyNote').textContent=note
+ $('boundary').innerHTML=rows.map(([k,v])=>'<li>'+k+'<b class="'+(['Full value','Retained','Review separately'].includes(v)?'exposed':'')+'">'+v+'</b></li>').join('')
+})
+const query={from:'opportunities',concept:'open',group:'opp_acc_fk.acc_name',sum:'opp_amount'}
+const samples=[
+ ['REST & mobile','Resource routes, an OpenAPI 3.1 contract and TypeScript interfaces come from the registry. Here is a response excerpt for deal 100.','GET /api/opportunities/100',json({opp_id:100,opp_name:'Route optimization',opp_acc_fk:1,opp_amount:185000,opp_version:1})],
+ ['Semantic queries','Group open deals by account. Follow a declared foreign key while counting each deal once. Go applies visibility checks at each join.','POST /query',json(query)],
+ ['AI agents via MCP','The Model Context Protocol exposes permitted tools and resources. This JSON-RPC call asks the same question as the HTTP query.','POST /mcp',json({jsonrpc:'2.0',id:1,method:'tools/call',params:{name:'semantic_query',arguments:query}})],
+ ['Actions & permissions','A rep can log a call on a visible deal without general editing rights. Discover eligibility first with the capabilities endpoint.','POST /api/actions/log_call',json({id:100,version:1,message:'Requested a revised proposal.'})],
+ ['Impact analysis','Follow direct and indirect dependencies of deal value from SQL. The same graph is available through /ontology and the ontology MCP tool.','PostgreSQL · kern schema',"SELECT dependent\nFROM kern.impact(\n  'fieldwork',\n  'field:opp_amount'\n)\nORDER BY dependent;"]]
+$('clients').innerHTML=samples.map(([t,d],i)=>'<button><span class="no">0'+(i+1)+'</span>'+t+'<small>'+d+'</small></button>').join('')
+tabs('clients',i=>{ $('endpoint').textContent=samples[i][2];$('sample').textContent=samples[i][3] })
+let prev=''
+const paths=Object.keys(data.files).sort((a,b)=>Number(b.startsWith('pages'))-Number(a.startsWith('pages'))||Number(b.endsWith('index.html'))-Number(a.endsWith('index.html')))
+for(const path of paths){
+ let folder=path.slice(0,path.lastIndexOf('/'))
+ if(folder!==prev)$('files').innerHTML+='<label>'+folder+'/</label>'
+ prev=folder
+ $('files').innerHTML+='<button title="'+path+'">'+path.split('/').pop()+'</button>'
+}
+tabs('files',i=>{$('src').textContent=data.files[paths[i]];$('src').scrollTop=$('src').scrollLeft=0})
+const usd=n=>'$'+n.toLocaleString('en-US'),pill=s=>'<span class="pill '+s+'">'+s+'</span>'
+let last
+function closePanel(){ $('shade').hidden=true;$('deals').inert=false;last?.focus({preventScroll:true}) }
+function openDeal(id,b){
+ last=b
+ const [,name,account,stage,value,next]=data.deals.find(x=>x[0]==id)
+ $('shade').hidden=false;$('deals').inert=true
+ $('panel').innerHTML='<button aria-label="Close details">×</button><small class="micro">'+account+' · OP-'+id+'</small><h3>'+name+'</h3>'+pill(stage)+'<p>Deal value</p><h3>'+usd(value)+'</h3><p>Next step</p>'+next+'<p><code>/app/opportunities/'+id+'</code></p>'
+ let close=$('panel').querySelector('button');close.onclick=closePanel;close.focus({preventScroll:true})
+}
+$('shade').onclick=e=>{if(e.target===$('shade'))closePanel()}
+document.addEventListener('keydown',e=>{if(!$('shade').hidden&&e.key==='Escape')closePanel()})
+document.addEventListener('click',e=>{if(!$('shade').hidden&&!$('demo').contains(e.target))$('shade').hidden=true;if($('shade').hidden)$('deals').inert=false})
+tabs('modes',i=>{
+ $('shade').hidden=true;$('deals').inert=false;$('editor').hidden=i!==2;$('demo').hidden=i===2
+ $('hint').textContent=i===2?'Fieldwork / project source':'Interactive sample · Select a deal'
+ $('deals').innerHTML=i===0?'<div class="scroll"><table><thead><tr><th>Opportunity</th><th>Account</th><th>Stage</th><th>Deal value</th></tr></thead><tbody>'+data.deals.map(([id,n,a,s,v])=>'<tr data-deal="'+id+'"><td><button>'+n+'</button></td><td>'+a+'</td><td>'+pill(s)+'</td><td>'+usd(v)+'</td></tr>').join('')+'</tbody></table></div>':
+ '<div class="board">'+['discovery','qualification','proposal','negotiation'].map(s=>'<div>'+pill(s)+data.deals.filter(d=>d[3]===s).map(([id,n,a,,v])=>'<button data-deal="'+id+'">'+n+'<small>'+a+'</small>'+usd(v)+'</button>').join('')+'</div>').join('')+'</div>'
+ document.querySelectorAll('[data-deal]').forEach(b=>b.onclick=()=>openDeal(b.dataset.deal,b.querySelector('button')||b))
+})
+const flows=[
+ ['Onboarding starts once.','A transition to closedWon starts the onboard workflow.','Validate the deal and its version.','Create a high-priority task for the owner, due tomorrow.','Record “Onboarding kickoff linked” and commit both changes together.'],
+ ['Wait for a technician.','Relay tracks a repair across separate actions.','Start work emits the start signal.','WaitFor suspends the run on that work order.','Finish work resumes the run and appends a service log entry.'],
+ ['Check before escalating.','A delayed step schedules a follow-up.','Dispatch a work order.','After 900 seconds the worker checks eligibility again.','Skip the escalation if a technician has already started.']]
+tabs('flows',i=>{let [title,desc,...steps]=flows[i];$('flow').innerHTML='<h3 style="margin-top:28px">'+title+'</h3><p>'+desc+'</p><ol class="steps">'+steps.map((s,j)=>'<li><span class="no">0'+(j+1)+'</span>'+s+'</li>').join('')+'</ol>'})
+tabs('choices',i=>{
+ $('guidance').textContent=i?'Ask an editor to set Stage to Closed lost. Share the deal number and reason. This workspace has no loss action.':'Open the deal and use the win action. Check the latest version before submitting. Winning can schedule onboarding.'
+ $('askCode').textContent='GET /help?q=How+do+I+close+a+deal\n→ ambiguous · won / lost\n\nGET /help?q='+(i?'lost':'won')+'&previous=How+do+I+close+a+deal\n→ '+(i?'Record a lost deal · editor required':'act_win_deal · check eligibility')
+})
+const planInputs={action:'win_deal',id:100}
+tabs('stepsMCP',i=>{
+ const [name,args,title,note]=[
+ ['ask',{query:'won',previous:'How do I close a deal?'},'Resolve the ambiguity','The rep has confirmed a win. Help points to the permitted win tool. If the rep says lost, follow the editor instructions instead.'],
+ ['inspect',{resource:'opportunities',id:100},'Check access to deal 100','A listed tool can still be unavailable for this record. Check the current stage, owner and blockers before making a proposal.'],
+ ['plan',planInputs,'Preview the handoff','The rep sees Proposal → Closed won and a possible onboarding task. The server returns a receipt. Deal 100 remains at version 1.'],
+ ['execute',{...planInputs,receipt:'<receipt from plan>',confirm:true},'Confirm the exact plan','After approval, repeat the planned inputs with the receipt. If the deal changed, inspect it again and obtain a fresh plan before retrying.']
+ ][i]
+ $('toolName').textContent=title;$('toolNote').textContent=note
+ $('rpc').textContent=json({jsonrpc:'2.0',id:i+1,method:'tools/call',params:{name,arguments:args}})
+})
+const loop=[
+ ['“How do I close a deal as lost?”','Suppose a change to a synonym sends this question to the win tool. The rep can report it from Help.','Example regression · rep\n\nExpected   Record a lost deal\nUnexpected act_win_deal'],
+ ['Preserve the question','Attach the reviewed question, role and expected outcome to feedback. Keep customer details out of the example.','/feedback\n\nPage      /help\nRole      rep\nProblem   Lost deals suggest a win'],
+ ['Protect the answer','A reviewer corrects the guidance and runs a check as the reporting role. A forbidden tool would fail the check.','/review · example\n\nTopic     Record a lost deal\nForbidden act_win_deal\nCheck     passed'],
+ ['Let the rep decide','Publish the reviewed change. The reporter can retry the question and confirm the resolution or reopen the issue.','CLI · example feedback 7\n\nbinnenkern inbox\nbinnenkern retry 7\nbinnenkern retest 7 2 still_blocked']]
+let releaseIndex=0,obsIndex=0
+function signals(){
+ const newer=releaseIndex===1
+ const times=newer?[29,40,36,32,41,29,43,54,40,62,53,47,67,48,54,76,55,58,68,43]:[61,72,55,66,94,86,108,127,132,117,96,115,104,164,191,72,87,93,81,57]
+ const ordered=[...times].sort((a,b)=>a-b),bad=j=>!newer&&(j===13||j===14)
+ $('obsStats').innerHTML=['Calls','p50','p95','Failed'].map((v,j)=>'<div>'+v+'<b>'+[20,ordered[9]+' ms',ordered[18]+' ms',newer?'0%':'10%'][j]+'</b></div>').join('')
+ $('plot').innerHTML=times.map((n,j)=>'<i title="Call '+(j+1)+' · '+n+' ms" style="height:'+n/2+'%;background:'+(bad(j)?'#ff743b':'#b3b9b6')+'"></i>').join('')
+ const [route,title,reason,lines]=[
+ ['friction',newer?'No repeated failures':'One session accounts for both failures',newer?'All 20 attempts succeeded in this sample. Compare the same operation over a longer window before declaring the problem fixed.':'The same session retried a stale version four seconds later. The rep then filed feedback. Check whether the page offered a way to refresh.',newer?'action:win_deal\n0 repeated failures':'Session  7a42…   /   feedback #7\n00:09    409     conflict\n00:13    409     conflict\n00:22    200     feedback'],
+ ['performance',newer?'Both budgets pass':'Both budgets exceeded','The catalog sets p95 at 150 ms and allows 1% failed calls. Inspect the slowest trace to see where time went. A small sample makes these figures sensitive to a single failure.','                   p95     failures\nBudget          150 ms       1%\nObserved        '+(newer?' 68 ms       0%':'164 ms      10%')],
+ ['logs','Read the operation log','These four requests show the operation, outcome, status and duration. The server records a trace ID for each request. Customer-entered form values stay out of this log.','Trace   Status   Outcome     Time\n'+times.slice(12,16).map((ms,j)=>'b'+(newer?'4':'3')+(j+13)+'…   '+(bad(j+12)?'409      conflict':'200      ok      ')+'   '+ms+' ms').join('\n')],
+ ['traces',newer?'The slowest call took 76 ms':'Most of the wait came before the write',newer?'This request committed. The PostgreSQL span includes persistence as a whole.':'The longest stage combines waiting for access and refreshing the model. That tells engineering where to investigate. The stale write never reached persistence.',newer?'b416… · 200 · 76 ms\nacquire       19 ms\npostgres      42 ms\nother stages  15 ms':'b315… · 409 · 191 ms\nacquire       152 ms\nother stages   39 ms']
+ ][obsIndex]
+ $('obsPath').textContent='/observe/'+route;$('finding').textContent=title;$('why').textContent=reason;$('logLines').textContent=lines
+}
+tabs('releases',i=>{releaseIndex=i;signals()})
+tabs('inspectObs',i=>{obsIndex=i;signals()})
+tabs('cycle',i=>{[$('question').textContent,$('answer').textContent,$('reply').textContent]=loop[i]})
+const pages=location.hostname==='ckluis.github.io' && location.pathname.startsWith('/binnenkern/')
+if(pages){
+ $('sourceStatus').textContent='Clone the source or download a checkout from GitHub.'
+ $('sourceNav').href=$('sourceLink').href
+ $('sourceNav').textContent='GitHub ↗'
+}
+tabs('examples',i=>{
+ const port=[8188,8182,8191,8193][i],url='http://127.0.0.1:'+port
+ const root=pages?'git clone https://github.com/ckluis/binnenkern.git\ncd binnenkern\n':''
+ $('cmd').textContent=root+(i===0?'go build -o binnenkern ./cmd/binnenkern\n./binnenkern new my-books\n./binnenkern test -app my-books\n./binnenkern dev -app my-books -port 8188':'go run ./cmd/binnenkern dev -app apps/'+['','fieldwork','dispatch','reading'][i]+' -port '+port)
+ const path=['/app/books','/app/opportunities','/app/board','/app/books'][i]
+ $('runinfo').innerHTML='After startup, open <a style="text-decoration:underline" href="'+url+path+'">'+['Books','the CRM','the service board','the library'][i]+'</a>. '+['Edit my-books/components/book-card.html and refresh. The starter needs a fresh directory.','Move a proposal to Closed won and check the onboarding task.','Assign a work order and inspect the technician’s queue.','Try the Mark finished action and check the record in the API.'][i]
+})
+function capacity(){
+ const n=Number($('companies').value)
+ $('slots').max=n
+ const k=Number($('slots').value)
+ $('customers').textContent=n
+ $('slotsLabel').textContent=k
+ $('allocation').innerHTML=seq(n,i=>'<i class="'+(i<k?'loaded':'parked')+'"></i>')
+ $('poolLegend').textContent=k+' request slots · '+(n-k)+' parked at full occupancy'
+ $('ceiling').textContent=(k+1)*5+' pool connections'
+ $('poolMath').textContent=k+' request '+(k===1?'engine':'engines')+' + 1 maintenance engine, each with 4 main connections and 1 diagnostic connection. An always-warm fleet of '+n+' would allow '+n*5+'.'
+ $('poolCmd').textContent='-fleet-capacity '+k+' -fleet-sweep 1m'
+}
+$('companies').oninput=$('slots').oninput=capacity
+capacity()
+document.querySelectorAll('[data-copy]').forEach(b=>b.onclick=async()=>{
+ const el=$(b.dataset.copy)
+ try{await navigator.clipboard.writeText(el.textContent);b.textContent='Copied'}catch{let r=document.createRange();r.selectNodeContents(el);getSelection().removeAllRanges();getSelection().addRange(r);b.textContent='Selected'}
+ setTimeout(()=>b.textContent='Copy',1700)
+})
+let bookLimit=120
+function showLimit(){
+ const n=Array.from($('book').value).length
+ $('validation').textContent=n+' characters · '+(n>bookLimit?'422 · exceeds the limit':n?'Within the limit':'A title is required')
+ $('validation').style.color=n>bookLimit||!n?'#ad380c':'#156343'
+ $('limitCode').textContent='registry    "limit": '+bookLimit+'\nHelp        Maximum '+bookLimit+' characters\nOpenAPI     "maxLength": '+bookLimit+'\nMCP         "maxLength": '+bookLimit
+}
+$('book').oninput=showLimit
+tabs('limits',i=>{bookLimit=i?12:120;showLimit()})
+const markup=$('markup'),rules=$('rules'),labDeal=$('labDeal')
+const presets=[rules.defaultValue,`article { padding: 18px; border-radius: 8px;
+  display: grid; grid-template-columns: 1fr auto;
+  gap: 8px; align-items: center; }
+small { grid-column: 1 / -1; color: #666; }
+h2 { margin: 0; font-size: 16px; }
+data { color: #18493c; font-weight: 600; }
+output { color: #5951aa; font-size: 13px; }`]
+const renderLab=()=>{
+ const [id,name,account,stage,amount]=data.deals.find(d=>d[0]===[100,102][labDeal.selectedIndex])||data.deals[0]
+ const fields={opp_id:id,opp_name:name,acc_name:account,opp_amount:usd(amount),opp_stage:stage[0].toUpperCase()+stage.slice(1)}
+ const status=$('labStatus')
+ const tags=/<\/?(?:article|div|p|strong|b|em|h[1-6]|small|data|output|span|section|br)\s*>/gi
+ if(/[<>]/.test(markup.value.replace(tags,''))||/[<>@\\]|url\s*\(|image\s*\(/i.test(rules.value)){
+ status.textContent='Use plain text, simple tags without attributes and local CSS rules.';return
+ }
+ const unknown=Array.from(markup.value.matchAll(/{{(.*?)}}/g)).find(m=>!Object.prototype.hasOwnProperty.call(fields,m[1].trim()))
+ if(unknown){status.textContent='Unknown field '+unknown[0]+' · Check the field names above.';return}
+ const html=markup.value.replace(/{{(.*?)}}/g,(_,key)=>escapeHTML(String(fields[key.trim()]))).replace(/<data>/gi,'<data data-type="money" value="'+amount+'">')
+ const base='*{box-sizing:border-box}body{margin:0;display:grid;place-items:center;min-height:100vh;padding:14px;font:15px/1.4 system-ui;color:#151719;overflow-wrap:anywhere}article{width:min(100%,390px);background:white;box-shadow:0 5px 22px #1e253111;border:1px solid #dddedc}data{font-variant-numeric:tabular-nums;letter-spacing:-.04em}'
+ document.querySelector('.previewpane iframe').srcdoc='<!doctype html><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src \'none\'; style-src \'unsafe-inline\'"><style>'+base+rules.value+'</style>'+html
+ status.textContent='Deal '+id+' · Local preview · No changes saved'
+}
+const chooseTreatment=tabs('treatments',i=>{rules.value=presets[i];renderLab()})
+markup.oninput=renderLab
+rules.oninput=()=>{document.querySelectorAll('#treatments button').forEach(b=>b.setAttribute('aria-pressed','false'));renderLab()}
+labDeal.onchange=renderLab
+$('restoreLab').onclick=()=>{markup.value=markup.defaultValue;labDeal.selectedIndex=0;chooseTreatment(0)}
+
+</script></body></html>

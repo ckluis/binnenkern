@@ -1,0 +1,24 @@
+<table class="deals" data-collection>
+  <thead><tr>
+    <th><input type="checkbox" data-pick-all aria-label="Select all"></th>
+    <th>{{template "sort" "opp_name"}}</th><th>{{tr "Account" "Account"}}</th><th>{{template "sort" "opp_stage"}}</th>
+    <th>{{template "sort" "opp_amount"}}</th><th>{{template "sort" "opp_closeDate"}}</th>
+    <th>{{tr "Owner" "Owner"}}</th><th>{{tr "Next action" "Next action"}}</th><th>{{tr "Overdue" "Overdue"}}</th><th>{{tr "Last call" "Last call"}}</th><th>{{tr "Forecast" "Forecast"}}</th><th>{{tr "Won on" "Won on"}}</th>
+  </tr></thead>
+  <tbody>
+    <tr each="row" key="opp_id">
+      <td><input type="checkbox" data-pick form="bulk" name="_rows" value="{{opp_id}}:{{opp_version}}" aria-label="Select {{opp_name}}"></td>
+      <td><div class="deal-name"><small>OP-{{opp_id}}</small><a class="rowtitle" title="{{opp_name}}" href="/opportunities/{{opp_id}}"><span>{{opp_name}}</span><span class="full-name" aria-hidden="true">{{opp_name}}</span></a></div></td>
+      <td><company-name via="opp_acc_fk"></company-name></td>
+      <td><deal-stage></deal-stage></td>
+      <td><data>{{opp_amount}}</data></td>
+      <td><close-date></close-date></td>
+      <td><owner-name via="opp_usr_owner_fk"></owner-name></td>
+      <td>{{if .opp_tsk_next_fk}}<a class="direct-task" data-open href="/tasks/{{opp_tsk_next_fk}}">{{opp_nextStep}} · {{date .opp_nextStepDate}}</a>{{else}}{{or .opp_nextStep "—"}}{{end}}</td>
+      {{$late := where (where (where (rows "tasks") "tsk_opp_fk" "eq" .opp_id) "tsk_done" "eq" false) "tsk_dueDate" "lt" (today 0)}}
+      <td>{{if $late}}<a class="late" data-open href="/tasks/{{(index (orderBy $late "tsk_dueDate") 0).tsk_id}}">{{len $late}} overdue</a>{{else}}—{{end}}</td>
+      {{$dealID := .opp_id}}<td>{{with where (activity "opportunities" .opp_id) "type" "eq" "Call" "call"}}<a data-open href="/opportunities/{{$dealID}}?tab=activity">{{date (index . 0).at}}</a>{{else}}—{{end}}</td>
+      <td>{{if .opp_forecast}}{{label .opp_forecast}}{{else}}—{{end}}</td><td>{{date .opp_wonAt}}</td>
+    </tr>
+  </tbody>
+</table>

@@ -1,0 +1,117 @@
+{
+  "name": "Ledger",
+  "home": "/requests",
+  "IdentityResource": "users",
+  "DefaultUser": 1,
+  "Presentation": {
+    "requests": {
+      "Title": "req_name",
+      "State": "req_status",
+      "Value": "req_amount"
+    }
+  },
+  "Actions": {
+    "approve_request": {
+      "Description": "Approve as a different person.",
+      "Resource": "requests",
+      "Require": {
+        "req_status": "Requested"
+      },
+      "Set": {
+        "req_status": "Approved"
+      },
+      "DifferentFrom": "req_usr_fk",
+      "Label": "Approve spending"
+    }
+  },
+  "Workflows": {
+    "post_request": {
+      "Resource": "requests",
+      "On": "approve_request",
+      "Once": true,
+      "Steps": [
+        {
+          "Create": {
+            "Create": "entries",
+            "Values": {
+              "ent_status": "Posted",
+              "ent_amount": "$req_amount",
+              "ent_debit": "Expenses",
+              "ent_credit": "Payables",
+              "ent_date": "$today",
+              "ent_due": "$in30days",
+              "ent_req_fk": "$req_id"
+            }
+          }
+        }
+      ]
+    }
+  },
+  "Lifecycles": {
+    "req_status": {
+      "Resource": "requests",
+      "Allowed": {
+        "": [
+          "Requested"
+        ],
+        "Requested": [
+          "Approved"
+        ]
+      },
+      "Via": {
+        "Approved": "approve_request"
+      },
+      "ActionOnly": true,
+      "Frozen": [
+        "req_amount",
+        "req_name"
+      ],
+      "Creator": "req_usr_fk"
+    },
+    "ent_status": {
+      "Resource": "entries",
+      "Allowed": {
+        "": [
+          "Posted"
+        ]
+      },
+      "WorkflowOnly": true,
+      "ActionOnly": true
+    }
+  },
+  "Reports": {
+    "balances": {
+      "Description": "Debits less credits.",
+      "Collections": {
+        "journal": {
+          "Resource": "entries",
+          "Sum": "ent_amount",
+          "Groups": [
+            "ent_debit",
+            "ent_credit"
+          ],
+          "NetBy": [
+            "ent_debit",
+            "ent_credit"
+          ]
+        }
+      },
+      "Metrics": {}
+    }
+  },
+  "Policies": {
+    "staff": {
+      "Home": "requests",
+      "Shared": [
+        "requests",
+        "entries"
+      ],
+      "Actions": [
+        "approve_request"
+      ],
+      "Reports": [
+        "balances"
+      ]
+    }
+  }
+}

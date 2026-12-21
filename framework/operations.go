@@ -1,0 +1,233 @@
+package binnenkern
+
+import (
+	"errors"
+	"fmt"
+	"maps"
+	"slices"
+	"strings"
+	"time"
+)
+
+var conflict = errors.New("revision conflict, reload before retrying")
+var missing = errors.New("record not found")
+var forbidden = errors.New("access denied")
+
+func (r Resource) project(row Row, editor bool) Row {
+	result := Row{}
+	for _, f := range r.Fields {
+		if editor || !f.Private {
+			result[f.Name] = row[f.Key]
+		}
+	}
+	return result
+}
+func (a *Engine) catalog(editor bool) []Resource {
+	var out []Resource
+	for _, r := range a.model {
+		public := r
+		public.Fields = nil
+		for _, f := range r.Fields {
+			if f.Private && !editor {
+				continue
+			}
+			if a.policy == nil {
+				f.Synonyms = append(slices.Clone(f.Synonyms), a.config.FieldTerms[f.Name]...)
+			}
+			for _, p := range a.state.Feedback {
+				if p.Field == f.Name && p.Status == "accepted" && p.Alias != "" && !slices.Contains(f.Synonyms, p.Alias) {
+					f.Synonyms = append(f.Synonyms, p.Alias)
+				}
+			}
+			public.Fields = append(public.Fields, a.localized(f))
+		}
+		out = append(out, public)
+	}
+	return out
+}
+func (a *Engine) fields(editor bool, query string) []Field {
+	result := []Field{}
+	query = strings.ToLower(strings.TrimSpace(query))
+	// Strip question framing without matching arbitrary words inside unrelated goals.
+	if stripped, ok := strings.CutPrefix(normalize(query), "what is "); ok && stripped != "" {
+		query = stripped
+	}
+	if stripped, ok := strings.CutPrefix(normalize(query), "what does "); ok {
+		if key, ok := strings.CutSuffix(stripped, " mean"); ok && key != "" {
+			query = key
+		}
+	}
+	for _, r := range a.catalog(editor) {
+		for _, f := range r.Fields {
+			text := strings.ToLower(f.Label + " " + f.Name + " " + f.Description + " " + strings.Join(f.Synonyms, " "))
+			if strings.Contains(text, query) || termMatch(text, query) {
+				result = append(result, f)
+			}
+		}
+	}
+	return result
+}
+func (s *State) event(r Resource, id int, text, kind string) {
+	s.Events = append(s.Events, Row{"kind": r.Alias, "id": float64(id), "text": text, "type": kind, "at": time.Now().UTC().Format(time.RFC3339Nano), "owner": 0})
+}
+func (a *Engine) apply(s *State, r Resource, id int, input Row, runRule bool) (Row, error) {
+	return a.applyOperation(s, r, id, input, runRule, "")
+}
+func (a *Engine) applyOperation(s *State, r Resource, id int, input Row, runRule bool, action string) (Row, error) {
+	pk, rev := r.prefix()+"_id", r.prefix()+"_version"
+	create := id == 0
+	var x Row
+	if create {
+		id = 1
+		for _, row := range s.Rows[r.Route] {
+			id = max(id, num(row["id"])+1)
+		}
+		x = Row{"id": float64(id), "version": float64(1)}
+	} else {
+		x = s.find(r.Route, id)
+		if x == nil {
+			return nil, missing
+		}
+		if input[rev] != x["version"] {
+			return nil, conflict
+		}
+	}
+	if create {
+		for _, l := range a.config.Lifecycles {
+			if l.Resource == r.Route && l.Creator != "" {
+				if a.actor.User < 1 {
+					return nil, forbidden
+				}
+				x[r.field(l.Creator).Key] = float64(a.actor.User)
+			}
+		}
+	}
+	before := maps.Clone(x)
+	var changed []string
+	for k, v := range input {
+		if k == rev && !create {
+			continue
+		}
+		f := r.field(k)
+		if f == nil || f.Managed || k == pk || k == rev {
+			return nil, fmt.Errorf("unknown or reserved field %s", k)
+		}
+		if !f.check(v) {
+			return nil, fmt.Errorf("invalid %s", k)
+		}
+		if x[f.Key] == v {
+			continue
+		}
+		changed = append(changed, f.Label)
+		x[f.Key] = v
+	}
+	if c := a.config.Rollup; c != nil && c.Child == r.Route && c.Phase != nil && !create && len(changed) > 0 {
+		// An editor may classify an existing child into the active phase. Never combine
+		// that correction with completion or move a held record to another parent.
+		if c.held(s, x) || c.held(s, before) && (before[c.Foreign] != x[c.Foreign] || before[c.Done] != x[c.Done] || action != "" || before[c.Phase.Marker] != nil) {
+			return nil, fmt.Errorf("on hold until the parent returns to the matching phase")
+		}
+	}
+	if c := a.config.Rollup; c != nil && c.Child == r.Route && c.Phase != nil && c.Phase.Pending != "" && x[c.Phase.Marker] == c.Phase.Pending && x[c.Done] == true {
+		return nil, fmt.Errorf("accept the assignment before completing it")
+	}
+	if err := a.enforceState(r, before, x, true, action); err != nil {
+		return nil, err
+	}
+	if err := a.transitions(s, r, before, x); err != nil {
+		return nil, err
+	}
+	if create {
+		s.Rows[r.Route] = append(s.Rows[r.Route], x)
+		s.event(r, id, "Created "+r.Route+" #"+fmt.Sprint(id), "change")
+	} else if len(changed) > 0 {
+		x["version"] = float64(num(x["version"]) + 1)
+		slices.Sort(changed)
+		s.event(r, id, "Updated "+strings.Join(changed, ", "), "change")
+	} else {
+		return x, nil
+	}
+	if runRule {
+		if err := a.trigger(s, r, before, x, ""); err != nil {
+			return nil, err
+		}
+	}
+	return x, nil
+}
+func (a *Engine) write(r Resource, id int, in Row) (Row, error) {
+	if id > 0 && a.planEdit(r, in).Mode == "row" {
+		return a.patchOne(r, id, in)
+	}
+	s := a.state.clone()
+	x, e := a.apply(&s, r, id, in, true)
+	if e != nil {
+		return nil, e
+	}
+	if e = a.commit(s); e != nil {
+		return nil, e
+	}
+	return r.project(a.state.find(r.Route, num(x["id"])), true), nil
+}
+func (a *Engine) snapshot() Row {
+	rows := map[string][]Row{}
+	for _, r := range a.model {
+		for _, x := range a.state.Rows[r.Route] {
+			y := maps.Clone(x)
+			for _, f := range r.Fields {
+				if f.protected() {
+					delete(y, f.Key)
+				}
+			}
+			rows[r.Route] = append(rows[r.Route], y)
+		}
+	}
+	return Row{"revision": a.state.Revision, "model": a.catalog(true), "rows": rows, "events": a.state.Events}
+}
+
+// Browser batches use the short property names in the application manifest.
+// Every mutation still goes through the same canonical validator as HTTP and MCP.
+func (a *Engine) batch(in Row) error {
+	if in["revision"] != float64(a.state.Revision) {
+		return conflict
+	}
+	s := a.state.clone()
+	changes, _ := in["changes"].([]any)
+	if len(changes) == 0 || len(changes) > 500 {
+		return fmt.Errorf("expected 1 to 500 changes")
+	}
+	for _, raw := range changes {
+		item, _ := raw.(map[string]any)
+		name, _ := item["route"].(string)
+		r := a.resource(name)
+		if r == nil {
+			return missing
+		}
+		id := num(item["id"])
+		if val, ok := item["id"]; ok && (id < 0 || val != float64(id)) {
+			return fmt.Errorf("expected integer id")
+		}
+		if note, _ := item["note"].(string); note != "" {
+			if s.find(name, id) == nil || len(note) > 16000 {
+				return fmt.Errorf("invalid note")
+			}
+			kind := "Note"
+			if item["type"] == "Call" {
+				kind = "Call"
+			}
+			s.event(*r, id, note, kind)
+			s.Events[len(s.Events)-1]["actor"] = a.actor.User
+			if err := a.trigger(&s, *r, nil, s.find(name, id), kind); err != nil {
+				return err
+			}
+			continue
+		}
+		props, _ := item["values"].(map[string]any)
+		if props == nil {
+			return fmt.Errorf("missing values")
+		}
+		if _, e := a.apply(&s, *r, id, props, true); e != nil {
+			return e
+		}
+	}
+	return a.commit(s)
+}

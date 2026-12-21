@@ -1,0 +1,50 @@
+{
+  "Application": "relay",
+  "Name": "order_lifecycle",
+  "Lifecycles": {
+    "ord_status": {
+      "Resource": "orders",
+      "Allowed": {
+        "": [
+          "queued"
+        ],
+        "queued": [
+          "assigned"
+        ],
+        "assigned": [
+          "active"
+        ],
+        "active": [
+          "closed"
+        ]
+      },
+      "Required": {
+        "assigned": [
+          "ord_tec_owner_fk"
+        ],
+        "active": [
+          "ord_tec_owner_fk"
+        ],
+        "closed": [
+          "ord_note"
+        ]
+      },
+      "Via": {
+        "assigned": "dispatch",
+        "active": "start",
+        "closed": "finish"
+      },
+      "Fixed": {
+        "queued": {
+          "ord_alert": false
+        },
+        "active": {
+          "ord_alert": false
+        },
+        "closed": {
+          "ord_alert": false
+        }
+      }
+    }
+  }
+}

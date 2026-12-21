@@ -1,0 +1,24 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>{{.Name}} · Binnenkern Studio</title><link rel="stylesheet" href="/studio.css"></head>
+<body><header><a href="/" class="brand"><b>◈</b> Binnenkern <span>Studio</span></a><strong>{{.Name}}</strong><nav><a href="/observe">Observe</a><a href="/platform">Operations</a><a href="/privacy">Privacy</a>{{if .Graph.Version}}<a href="/history">Changes</a>{{end}}<a href="/review">Checks</a><a href="/help">Help</a><a href="/ontology">JSON ↗</a></nav></header>
+<main><aside><h3>Catalog · {{len .Nodes}}</h3><form><input aria-label="Filter catalog" name="q" value="{{.Search}}" type="search" placeholder="Find a name or type…"></form>
+<div class="tree">{{range .Nodes}}<a href="{{nodeURL .}}" {{if eq . $.Node}}aria-current="true"{{end}}><small>{{kind .}}</small> {{short .}}</a>{{else}}No matches{{end}}</div></aside>
+<section><div class="top"><span>{{if .Graph.Version}}PostgreSQL · v{{.Graph.Version}}{{else}}File preview · read only{{end}}</span><a href="#versions">Version history ↓</a></div>
+<h1>{{if .Field}}{{.Field.Label}}{{else}}{{short .Node}}{{end}}</h1><code>{{.Node}}</code>
+{{with .Field}}<p>{{.Description}}</p><p class="tags"><span>{{.Type}}</span>{{if .Unit}}<span>{{.Unit}}</span>{{end}}<span>{{if .Optional}}Optional{{else}}Required{{end}}</span><span>{{if .Private}}Private{{else}}Public field{{end}}</span></p>
+{{if $.Graph.Version}}<details><summary>Edit field definition</summary><form method="post" action="/studio">
+<input type="hidden" name="base" value="{{$.Graph.Version}}"><input type="hidden" name="operation" value="edit"><input type="hidden" name="field" value="{{.Name}}">
+<label>Label<input required name="label" value="{{.Label}}" maxlength="120"></label><label>Description<textarea name="description" required maxlength="2000">{{.Description}}</textarea></label><button>Check and publish</button></form></details>{{end}}{{end}}
+<div class="stats"><div>Entities<strong>{{len .Entities}}</strong></div><div>Relationships<strong>{{len .Graph.Relationships}}</strong></div><div>Connections<strong>{{len .Graph.Edges}}</strong></div></div>
+<h2>Direct dependencies</h2><div class="paths"><div>{{range .In}}<a href="{{nodeURL .Source}}">{{.Source}}<small>{{.Reason}} →</small></a>{{else}}No upstream references{{end}}</div>
+<strong>{{.Node}}</strong><div>{{range .Out}}<a href="{{nodeURL .Target}}"><small>→ {{.Reason}}</small>{{.Target}}</a>{{else}}No downstream references{{end}}</div></div>
+<h2>Change impact · {{len .Impact}}</h2><div class="pills">{{range .Impact}}<a href="{{nodeURL .}}">{{.}}</a>{{else}}No dependent definitions found.{{end}}</div>
+{{if ne .JSON "null"}}<details><summary>Inspect definition</summary><pre>{{.JSON}}</pre></details>{{end}}
+{{if and .Graph.Version (or (eq (kind .Node) "concept") (eq (kind .Node) "metric"))}}
+<details><summary>Edit {{kind .Node}} definition</summary><form action="/studio" method="post">
+<input type="hidden" name="operation" value="definition"><input type="hidden" name="base" value="{{.Graph.Version}}"><input type="hidden" name="node" value="{{.Node}}">
+<label>Definition · JSON<textarea name="body" rows="12" spellcheck="false" required>{{.JSON}}</textarea></label>
+<p>Publishing applies to everyone using {{.Name}}. Review the impact above before saving.</p><button>Check and publish</button></form></details>{{end}}
+<h2>Relationship directory</h2>{{range .Graph.Relationships}}<a class="rel" href="{{nodeURL (printf "field:%s" .Field)}}"><strong>{{.Source}}</strong><span>{{.Role}} → {{.Target}}</span><small>{{.Field}}</small></a>{{end}}
+<h2 id="versions">Version history</h2>{{range .History}}<div class="rel"><strong>v{{.id}}</strong><div>{{.message}}<small>{{.author}} · {{.created}}</small></div>
+{{if ne .id $.Graph.Version}}<details><summary>Restore</summary><form action="/studio" method="post"><input type="hidden" name="operation" value="restore"><input type="hidden" name="node" value="{{$.Node}}"><input type="hidden" name="base" value="{{$.Graph.Version}}"><input type="hidden" name="version" value="{{.id}}"><button>Publish v{{.id}} as new</button></form></details>{{else}}Active{{end}}</div>{{else}}Connect PostgreSQL to publish revisions.{{end}}
+</section></main></body></html>

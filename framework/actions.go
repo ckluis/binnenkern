@@ -1,0 +1,476 @@
+package binnenkern
+
+import (
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"slices"
+	"sort"
+	"strings"
+	"time"
+)
+
+type Action struct {
+	Label                              string     `json:"Label,omitempty"`
+	Percent                            *int       `json:"Percent,omitempty"`
+	Extension                          *Extension `json:"Extension,omitempty"`
+	DifferentFrom                      string     `json:"DifferentFrom,omitempty"`
+	Event                              string
+	Description, Resource, Scope, Self string
+	Inputs                             []string
+	Require, Set                       Row
+	After                              string
+	Delay                              int
+}
+
+func (d Action) caption(name string) string {
+	if d.Label != "" {
+		return d.Label
+	}
+	return strings.ReplaceAll(name, "_", " ")
+}
+func (d Action) signal(name string) string {
+	if d.Event != "" {
+		return d.Event
+	}
+	return name
+}
+
+type Job struct {
+	Run                   int
+	Action, Status, Error string
+	ID, Attempts          int
+	Due                   time.Time
+}
+
+func (a *Engine) blockedBy(name string, x Row) string {
+	if d := a.config.Actions[name]; d.DifferentFrom != "" {
+		source := a
+		if a.root != nil {
+			source = a.root
+		}
+		field := source.resource(d.Resource).field(d.DifferentFrom)
+		record := source.state.find(d.Resource, num(x["id"]))
+		if field == nil || record == nil || a.actor.User <= 0 || num(record[field.Key]) == a.actor.User {
+			return "A different user must perform this action."
+		}
+	}
+	if a.policy != nil {
+		if gate, ok := a.policy.Gates[name]; ok && !a.eligible(Action{Resource: a.config.Actions[name].Resource, Scope: gate.Scope}, x) {
+			return gate.Explanation
+		}
+	}
+	return ""
+}
+func (a *Engine) eligible(d Action, x Row) bool {
+	if x == nil {
+		return false
+	}
+	r := a.resource(d.Resource)
+	row := r.project(x, false)
+	for key, want := range d.Require {
+		if row[key] != want {
+			return false
+		}
+	}
+	return len((&view{a: a}).scope([]Row{row}, d.Resource, d.Scope)) > 0
+}
+func (a *Engine) actionSchema(d Action) Row {
+	id := Row{"type": "integer", "minimum": 1}
+	props := Row{"id": id, "version": id}
+	for _, name := range d.Inputs {
+		f := *a.resource(d.Resource).field(name)
+		f.Optional = false
+		props[name] = f.schema()
+		if name == d.Self && a.policy != nil {
+			props[name].(Row)["const"] = a.actor.User
+		}
+	}
+	required := append([]string{"id", "version"}, d.Inputs...)
+	if d.Event != "" {
+		props["message"] = Row{"type": "string", "minLength": 1, "maxLength": 4000}
+		required = append(required, "message")
+	}
+	return schema(props, required...)
+}
+func (a *Engine) actionValues(d Action, x, in Row) (Row, error) {
+	if len(in) != 2+len(d.Inputs) {
+		return nil, fmt.Errorf("expected id, version and %v", d.Inputs)
+	}
+	r := a.resource(d.Resource)
+	values := Row{r.prefix() + "_version": x["version"]}
+	for _, k := range d.Inputs {
+		f := *r.field(k)
+		f.Optional = false
+		v := in[k]
+		if k == d.Self && a.policy != nil && v != float64(a.actor.User) {
+			return nil, forbidden
+		}
+		if v == nil || !f.check(v) {
+			return nil, fmt.Errorf("invalid %s", k)
+		}
+		if f.Ref != "" && a.state.find(f.Ref, num(v)) == nil {
+			return nil, forbidden
+		}
+		values[k] = v
+	}
+	return values, nil
+}
+func (a *Engine) runAction(name string, in Row, editor bool) (Row, error) {
+	d, ok := a.config.Actions[name]
+	if !ok || !a.permits(name, true, editor) {
+		return nil, forbidden
+	}
+	observer := a
+	if a.root != nil {
+		observer = a.root
+	}
+	observer.lastOperation = "action:" + name
+	id := num(in["id"])
+	if id <= 0 || in["id"] != float64(id) {
+		return nil, missing
+	}
+	x := a.state.find(d.Resource, id)
+	if x == nil {
+		return nil, missing
+	}
+	if a.blockedBy(name, x) != "" {
+		return nil, forbidden
+	}
+	if x["version"] != in["version"] || a.unavailable(name, x, editor) != "" {
+		return nil, conflict
+	}
+	if d.Event != "" {
+		if len(in) != 3 {
+			return nil, fmt.Errorf("expected id, version and message")
+		}
+		return a.appendEvent(name, d, id, argString(in, "message"), editor)
+	}
+	values, e := a.actionValues(d, x, in)
+	if e != nil {
+		return nil, e
+	}
+	r := a.resource(d.Resource)
+	if e := a.compute(d, r, x, values); e != nil {
+		return nil, e
+	}
+	for k, v := range d.Set {
+		values[k] = v
+	}
+	root := a
+	if a.root != nil {
+		root = a.root
+	}
+	receipt := &actionReceipt{name, id}
+	full := *root.resource(d.Resource)
+	execute := func(state *State, _ Row) (Row, error) {
+		updated, err := a.writer().applyOperation(state, full, id, values, true, name)
+		if err != nil {
+			return nil, err
+		}
+		if err = a.writer().trigger(state, full, nil, updated, name); err != nil {
+			return nil, err
+		}
+		state.Events = append(state.Events, Row{"kind": r.Alias, "id": float64(id), "type": "action", "text": name, "actor": a.actor.User, "at": time.Now().UTC().Format(time.RFC3339Nano)})
+		return updated, nil
+	}
+	if root.actionPlan(name, values).Mode == "row" {
+		return a.rowDecision(full, id, receipt, execute)
+	}
+	state := root.state.clone()
+	state.receipt = receipt
+	updated, e := execute(&state, nil)
+	if e != nil {
+		return nil, e
+	}
+	if e = root.commit(state); e != nil {
+		return nil, e
+	}
+	return a.projection(*r, r.project(updated, editor), editor, false), nil
+}
+
+// The effects and the terminal job status commit together. No external side effects.
+func (a *Engine) startJobs() {
+	active := len(a.state.Jobs) > 0 || a.version != 0
+	for _, flow := range a.config.Workflows {
+		for _, step := range flow.Steps {
+			active = active || step.After > 0
+		}
+	}
+	for _, d := range a.config.Actions {
+		active = active || d.After != ""
+	}
+	if !active {
+		return
+	}
+	a.stop = make(chan struct{})
+	a.stopped = make(chan struct{})
+	go func() {
+		defer close(a.stopped)
+		t := time.NewTicker(time.Second)
+		defer t.Stop()
+		lastMaintenance := int64(-1)
+		for {
+			select {
+			case <-a.stop:
+				return
+			case now := <-t.C:
+				a.tick(now)
+				if a.db != nil && now.Unix()%5 == 0 {
+					a.backgroundEvaluations()
+				}
+				if a.db != nil && now.Unix()/60 != lastMaintenance {
+					lastMaintenance = now.Unix() / 60
+					a.maintain(now)
+				}
+			}
+		}
+	}()
+}
+func (a *Engine) tick(now time.Time) error {
+	release, e := a.acquire(true)
+	if e != nil {
+		return e
+	}
+	due := slices.ContainsFunc(a.state.Jobs, func(j Job) bool { return j.Status == "pending" && !now.Before(j.Due) })
+	release()
+	if !due {
+		return nil
+	}
+	done, e := a.beginDecision()
+	if e != nil {
+		return e
+	}
+	defer done()
+	a.principal = "worker"
+	a.origin = "timer"
+	if len(a.state.Jobs) == 0 {
+		return nil
+	}
+	for i, j := range a.state.Jobs {
+		if j.Status != "pending" || now.Before(j.Due) {
+			continue
+		}
+		started := time.Now()
+		a.origin = fmt.Sprintf("timer %s · run %d", j.Action, j.Run)
+		d, ok := a.config.Actions[j.Action]
+		s := a.state.clone()
+		j.Attempts++
+		if !ok || d.DifferentFrom != "" || d.Extension != nil || d.After != "" || d.Event != "" || len(d.Inputs) != 0 || !a.validTimer(&s, j) {
+			j.Status = "failed"
+			j.Error = "scheduled action unavailable or workflow definition changed"
+		} else if x := s.find(d.Resource, j.ID); a.held(d.Resource, x) || !a.eligible(d, x) {
+			j.Status = "skipped"
+		} else {
+			r := a.resource(d.Resource)
+			values := Row{r.prefix() + "_version": x["version"]}
+			for k, v := range d.Set {
+				values[k] = v
+			}
+			_, err := a.applyOperation(&s, *r, j.ID, values, j.Run == 0 || j.Run > 0 && strings.HasPrefix(s.Runs[j.Run-1].Name, "after/"), j.Action)
+			if err == nil && j.Run != 0 {
+				run := &s.Runs[j.Run-1]
+				run.History = append(run.History, "completed "+j.Action)
+				err = a.advance(&s, run, now)
+			}
+			if err == nil {
+				a.refreshLinks(&s, false)
+				err = a.validate(s)
+			}
+			if err != nil {
+				s = a.state.clone()
+				j.Error = err.Error()
+				if j.Attempts >= 4 {
+					j.Status = "failed"
+				} else {
+					j.Due = now.Add(time.Second << j.Attempts)
+				}
+			} else {
+				j.Status = "done"
+				j.Error = ""
+			}
+		}
+		if j.Run > 0 && j.Run <= len(s.Runs) && (j.Status == "failed" || j.Status == "skipped") {
+			s.Runs[j.Run-1].Status = j.Status
+			s.Runs[j.Run-1].Updated = now
+			s.Runs[j.Run-1].Waiting = ""
+		}
+		s.Jobs[i] = j
+		if err := a.commit(s); err != nil {
+			return err
+		}
+		outcome := "ok"
+		if j.Status == "failed" || j.Status == "pending" {
+			outcome = "job_" + j.Status
+		}
+		a.sendObservation(Observation{sample: sample{time.Now().UTC(), "worker", "action:" + j.Action, "timer", 200, time.Since(started).Microseconds(), a.version}, Revision: a.state.Revision, Release: a.releaseName(), Outcome: outcome})
+	}
+	return nil
+}
+func (a *Engine) describe(editor bool) []Row {
+	out := []Row{}
+	for k, d := range a.config.Reports {
+		if a.permits(k, false, editor) {
+			conditions := Row{}
+			for key, c := range d.Collections {
+				if c.Scope != "" {
+					conditions[key] = a.config.Views[c.Resource][c.Scope]
+				}
+			}
+			out = append(out, Row{"conditions": conditions, "kind": "report", "name": k, "path": "/api/reports/" + k, "tool": "report_" + k, "description": d.Description, "input": schema(Row{"period": Row{"type": "string", "description": "all, current, or YYYY-QN"}}), "definition": d})
+		}
+	}
+	for k, d := range a.config.Actions {
+		if a.permits(k, true, editor) {
+			out = append(out, Row{"kind": "action", "label": d.caption(k), "name": k, "path": "/api/actions/" + k, "tool": "act_" + k, "description": d.Description, "input": a.actionSchema(d), "resource": d.Resource, "requires": d.Require, "scope": d.Scope, "effects": d.Set, "extension": d.Extension, "percent": d.Percent, "differentFrom": d.DifferentFrom, "event": d.Event, "after": d.After, "delaySeconds": d.Delay, "self": d.Self, "conditions": a.config.Views[d.Resource][d.Scope]})
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i]["path"].(string) < out[j]["path"].(string) })
+	return out
+}
+func (a *Engine) searchOperations(editor bool, q string) []Row {
+	found := []Row{}
+	linked := map[string]bool{}
+	for _, topic := range a.topics(q) {
+		linked[topic.Tool] = true
+	}
+	for _, x := range a.describe(editor) {
+		if a.operationAlias(x, q) || linked[x["tool"].(string)] || termMatch(fmt.Sprint(x["name"], " ", x["description"]), q) {
+			found = append(found, x)
+		}
+	}
+	return found
+}
+func (a *Engine) operationTools(editor bool) []Row {
+	var tools []Row
+	for _, x := range a.describe(editor) {
+		tools = append(tools, tool(x["tool"].(string), x["description"].(string), x["input"].(Row)))
+	}
+	if len(tools) > 0 {
+		tools = append(tools, tool("describe_operations", "Discover available metrics, collections, actions and requirements.", schema(Row{})))
+	}
+	return tools
+}
+func (a *Engine) describeOperations(paths Row, editor bool) {
+	for _, x := range a.describe(editor) {
+		op := Row{"operationId": x["tool"], "description": x["description"], "responses": Row{"200": Row{"description": "Result"}}}
+		method := "get"
+		if x["kind"] == "action" {
+			method = "post"
+			op["requestBody"] = Row{"required": true, "content": Row{"application/json": Row{"schema": x["input"]}}}
+		} else {
+			op["parameters"] = []Row{{"in": "query", "name": "period", "schema": Row{"type": "string"}}}
+		}
+		paths[x["path"].(string)] = Row{method: op}
+	}
+}
+func (a *Engine) handleOperations(w http.ResponseWriter, r *http.Request, editor bool) bool {
+	path := r.URL.Path
+	if editor && a.reviewHTTP(w, r) {
+		return true
+	}
+	if path == "/api/capabilities" && r.Method == "GET" && (editor || a.policy != nil) {
+		q := r.URL.Query()
+		v, e := a.capabilities(q.Get("resource"), parseID(q.Get("id")), editor)
+		result(w, v, e)
+		return true
+	}
+	if path == "/api/operations" && r.Method == "GET" {
+		reply(w, a.describe(editor))
+		return true
+	}
+	if path == "/api/jobs" && r.Method == "GET" && editor {
+		reply(w, a.state.Jobs)
+		return true
+	}
+	if strings.HasPrefix(path, "/api/reports/") && r.Method == "GET" {
+		v, e := a.runReport(strings.TrimPrefix(path, "/api/reports/"), r.URL.Query().Get("period"), editor)
+		result(w, v, e)
+		return true
+	}
+	if !strings.HasPrefix(path, "/api/actions/") || r.Method != "POST" {
+		return false
+	}
+	name := strings.TrimPrefix(path, "/api/actions/")
+	d, ok := a.config.Actions[name]
+	if !ok || !a.permits(name, true, editor) {
+		result(w, nil, forbidden)
+		return true
+	}
+	var in Row
+	var err error
+	form := strings.HasPrefix(r.Header.Get("Content-Type"), "application/x-www-form-urlencoded")
+	if form {
+		if r.ParseForm() != nil {
+			http.Error(w, "Invalid form", 400)
+			return true
+		}
+		in = Row{}
+		for k, v := range r.PostForm {
+			if len(v) != 1 || k != "id" && k != "version" && !(d.Event != "" && k == "message") && !slices.Contains(d.Inputs, k) {
+				http.Error(w, "Unexpected input", 422)
+				return true
+			}
+			if f := a.resource(d.Resource).field(k); k == "message" || f != nil && (f.Type == "string" || f.Type == "date") {
+				in[k] = v[0]
+			} else {
+				var value any
+				if json.Unmarshal([]byte(v[0]), &value) != nil {
+					http.Error(w, "Invalid input", 422)
+					return true
+				}
+				in[k] = value
+			}
+		}
+	} else {
+		in, err = parse(r)
+	}
+	var out Row
+	if err == nil {
+		out, err = a.runAction(name, in, editor)
+	}
+	if err == nil && form && r.Header.Get("Accept") != "application/json" {
+		http.Redirect(w, r, a.formReturn(r), 303)
+		return true
+	}
+	result(w, out, err)
+	return true
+}
+
+func (a *Engine) registeredTool(tool string) bool {
+	for name := range a.config.Actions {
+		if tool == "act_"+name {
+			return true
+		}
+	}
+	for name := range a.config.Reports {
+		if tool == "report_"+name {
+			return true
+		}
+	}
+	return false
+}
+
+func (a *Engine) unavailable(name string, x Row, editor bool) string {
+	d, ok := a.config.Actions[name]
+	if !ok || !a.permits(name, true, editor) {
+		return "Not available for this role or subscription."
+	}
+	if c := a.config.Rollup; c != nil && c.Child == d.Resource && c.Phase != nil && c.Phase.Pending != "" && x[c.Phase.Marker] == c.Phase.Pending {
+		for key, value := range d.Set {
+			if f := a.resource(d.Resource).field(key); f != nil && f.Key == c.Done && value == true {
+				return "Accept the assignment before completing it."
+			}
+		}
+	}
+	if a.held(d.Resource, x) {
+		return "On hold until the parent returns to the matching phase."
+	}
+	if reason := a.blockedBy(name, x); reason != "" {
+		return reason
+	}
+	if !a.eligible(d, x) {
+		return "The current record does not meet the action conditions."
+	}
+	return ""
+}

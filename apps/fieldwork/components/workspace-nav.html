@@ -1,0 +1,22 @@
+<div class="brand"><i></i>Fieldwork</div>
+<a class="find" data-commands aria-haspopup="dialog" aria-keyshortcuts="Meta+k Control+k" href="/search">{{template "icon-search"}}{{tr "Search" "Search"}} <kbd>⌘ K</kbd></a>
+<a href="/today">{{template "icon-home"}}{{tr "My day" "My day"}}<b data-region="count">{{len (where (scope (rows "tasks") "tasks" "today") "tsk_usr_owner_fk" "eq" (principal).User)}}</b></a>
+<h5>{{tr "Workspace" "Workspace"}}</h5>
+<a href="/opportunities">{{template "icon-deals"}}{{tr "Opportunities" "Opportunities"}}</a>
+<a href="/accounts">{{template "icon-accounts"}}{{tr "Accounts" "Accounts"}}</a>
+<a href="/contacts">{{template "icon-people"}}{{tr "Contacts" "Contacts"}}</a>
+<a href="/tasks">{{template "icon-tasks"}}{{tr "Tasks" "Tasks"}}</a>
+<a href="/success">{{template "icon-people"}}{{tr "Customer success" "Customer success"}}</a>
+<a href="/forecast">{{template "icon-reports"}}{{tr "Forecast" "Forecast"}}</a>
+<h5>{{tr "Views" "Views"}}</h5>
+<a href="/opportunities?scope=open&amp;opp_usr_owner_fk={{(principal).User}}">{{template "icon-deals"}}{{tr "My open deals" "My open deals"}}</a>
+<a href="/opportunities?scope=risk">{{template "icon-clock"}}{{tr "Past close date" "Past close date"}}</a>
+<a href="/opportunities?scope=soon">{{template "icon-calendar"}}{{tr "Closing in 30 days" "Closing in 30 days"}}</a>
+<div data-saved="views"></div>
+<h5>{{tr "Favorites" "Favorites"}}</h5>
+<div data-saved="pins"></div>
+<footer>
+<a class="support" href="/help">{{template "icon-help"}}{{tr "Help" "Help"}}</a>
+<feedback-box></feedback-box>
+<div class="account"><i class="avatar">{{initials (record "users" (principal).User).usr_name}}</i><span>{{(record "users" (principal).User).usr_name}}<small>Fieldwork workspace</small></span></div></footer>
+<template id="saved-link"><div class="viewline"><a></a><button aria-label="Remove shortcut">×</button></div></template>

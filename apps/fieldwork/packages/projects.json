@@ -1,0 +1,15 @@
+{
+  "Application":"fieldwork",
+  "Name":"delivery_projects",
+  "Entities":[
+    {"route":"opportunities","table":"opportunity_opp","fields":[
+      {"name":"opp_region","type":"string","optional":true,"label":"Region","description":"Delivery territory for routing."}
+    ]},
+    {"route":"projects","table":"project_prj","fields":[
+      {"name":"prj_id","type":"integer","label":"Project ID","description":"Stable project identifier."},
+      {"name":"prj_version","type":"integer","label":"Version","description":"Current edit version."},
+      {"name":"prj_name","type":"string","label":"Project name","description":"Delivery project title."},
+      {"name":"prj_opp_fk","ref":"opportunities","type":"integer","label":"Deal","description":"Opportunity that originated the work."}
+    ]}
+  ]
+}

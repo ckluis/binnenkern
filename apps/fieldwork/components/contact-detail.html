@@ -1,0 +1,4 @@
+<dl><dt>Title</dt><dd>{{con_title}}</dd><dt>Buying role</dt><dd>{{con_role}}</dd>
+<dt>Account</dt><dd><a data-open href="/accounts/{{con_acc_fk}}"><company-name via="con_acc_fk"></company-name></a></dd>
+<dt>Email</dt><dd><a href="mailto:{{con_email}}">{{con_email}}</a></dd><dt>Phone</dt><dd>{{coalesce .con_phone}}</dd>
+<dt>Owner</dt><dd><owner-name via="con_usr_owner_fk"></owner-name></dd></dl>

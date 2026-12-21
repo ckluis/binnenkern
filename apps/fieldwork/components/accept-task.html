@@ -1,0 +1,9 @@
+{{if .onHold}}<span>On hold</span>{{else}}<div class="milestone">
+<a data-open class="related" href="/tasks/{{tsk_id}}">{{tsk_name}} · {{if .tsk_done}}Done{{else}}Due {{date .tsk_dueDate}}{{end}}</a>
+{{if eq .tsk_handoff "accepted"}}<p>Accepted by {{.links.tsk_usr_success_fk.usr_name}} · {{date .tsk_acceptedAt}}</p>
+{{else}}<form class="mini" method="post" action="/api/actions/accept_handoff">
+<input type="hidden" name="id" value="{{tsk_id}}"><input type="hidden" name="version" value="{{tsk_version}}">
+<select aria-label="Handoff owner" name="tsk_usr_success_fk" required><option value="">Choose owner</option>
+{{range rows "users"}}<option value="{{usr_id}}" {{if same .usr_id $.tsk_usr_success_fk}}selected{{end}}>{{usr_name}}</option>{{end}}</select>
+<button class="primary" >Accept handoff</button></form>{{end}}</div>
+{{end}}

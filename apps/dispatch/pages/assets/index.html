@@ -1,0 +1,4 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Relay · Maintenance</title><link rel="stylesheet" href="/static/relay.css"></head><body>
+<main source="assets" live><relay-nav></relay-nav><header><h1>Equipment</h1></header><section class="list">{{range .rows}}<a class="line" href="/assets/{{ast_id}}"><strong>{{ast_name}}</strong><span>{{ast_site}}</span><small>{{ast_serial}}</small></a>{{end}}</section>{{if .prev}}<a href="{{.prev}}">← Previous</a>{{end}}{{if .next}}<a href="{{.next}}">Next →</a>{{end}}</main>
+</body></html>

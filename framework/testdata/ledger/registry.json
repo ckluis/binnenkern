@@ -1,0 +1,142 @@
+[
+  {
+    "table": "user_usr",
+    "route": "users",
+    "fields": [
+      {
+        "name": "usr_id",
+        "label": "User ID",
+        "type": "integer",
+        "description": "User ID."
+      },
+      {
+        "name": "usr_version",
+        "label": "Version",
+        "type": "integer",
+        "description": "Version."
+      },
+      {
+        "name": "usr_name",
+        "label": "Name",
+        "type": "string",
+        "description": "Name."
+      }
+    ]
+  },
+  {
+    "table": "request_req",
+    "route": "requests",
+    "fields": [
+      {
+        "name": "req_id",
+        "label": "Request ID",
+        "type": "integer",
+        "description": "Request ID."
+      },
+      {
+        "name": "req_version",
+        "label": "Version",
+        "type": "integer",
+        "description": "Version."
+      },
+      {
+        "name": "req_name",
+        "label": "Description",
+        "type": "string",
+        "description": "Description."
+      },
+      {
+        "name": "req_status",
+        "label": "Status",
+        "type": "string",
+        "description": "Status.",
+        "enum": [
+          "Requested",
+          "Approved"
+        ]
+      },
+      {
+        "name": "req_amount",
+        "label": "Amount",
+        "type": "number",
+        "description": "Amount.",
+        "unit": "USD",
+        "minimum": 0
+      },
+      {
+        "name": "req_usr_fk",
+        "label": "Requested by",
+        "type": "integer",
+        "description": "Requested by.",
+        "key": "requester",
+        "managed": true
+      }
+    ]
+  },
+  {
+    "table": "entry_ent",
+    "route": "entries",
+    "fields": [
+      {
+        "name": "ent_id",
+        "label": "Entry ID",
+        "type": "integer",
+        "description": "Entry ID."
+      },
+      {
+        "name": "ent_version",
+        "label": "Version",
+        "type": "integer",
+        "description": "Version."
+      },
+      {
+        "name": "ent_status",
+        "label": "Status",
+        "type": "string",
+        "description": "Status.",
+        "enum": [
+          "Posted"
+        ]
+      },
+      {
+        "name": "ent_amount",
+        "label": "Amount",
+        "type": "number",
+        "description": "Amount.",
+        "unit": "USD",
+        "minimum": 0
+      },
+      {
+        "name": "ent_debit",
+        "label": "Debit",
+        "type": "string",
+        "description": "Debit."
+      },
+      {
+        "name": "ent_credit",
+        "label": "Credit",
+        "type": "string",
+        "description": "Credit."
+      },
+      {
+        "name": "ent_date",
+        "label": "Posted on",
+        "type": "date",
+        "description": "Posted on."
+      },
+      {
+        "name": "ent_due",
+        "label": "Due",
+        "type": "date",
+        "description": "Due."
+      },
+      {
+        "name": "ent_req_fk",
+        "label": "Request",
+        "type": "integer",
+        "description": "Request.",
+        "key": "request"
+      }
+    ]
+  }
+]

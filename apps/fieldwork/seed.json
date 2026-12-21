@@ -1,0 +1,695 @@
+{
+  "accounts": [
+    {
+      "id": 1,
+      "name": "Northwind",
+      "success": 2,
+      "industry": "Logistics",
+      "city": "Chicago",
+      "segment": "Enterprise",
+      "owner": 1,
+      "version": 1
+    },
+    {
+      "id": 2,
+      "name": "Harbor Foods",
+      "industry": "Food distribution",
+      "city": "Boston",
+      "segment": "Mid-market",
+      "owner": 2,
+      "version": 1
+    },
+    {
+      "id": 3,
+      "name": "Forma",
+      "industry": "Architecture",
+      "city": "New York",
+      "segment": "Mid-market",
+      "owner": 3,
+      "version": 1
+    },
+    {
+      "id": 4,
+      "name": "Orbit Labs",
+      "industry": "Software",
+      "city": "Austin",
+      "segment": "Enterprise",
+      "owner": 4,
+      "version": 1
+    },
+    {
+      "id": 5,
+      "name": "Arcwell",
+      "industry": "Healthcare",
+      "city": "Seattle",
+      "segment": "Enterprise",
+      "owner": 1,
+      "version": 1
+    },
+    {
+      "id": 6,
+      "name": "Lumen Power",
+      "industry": "Renewable energy",
+      "city": "Denver",
+      "segment": "Mid-market",
+      "owner": 2,
+      "version": 1
+    },
+    {
+      "id": 7,
+      "name": "Meridian",
+      "industry": "Financial services",
+      "city": "New York",
+      "segment": "Enterprise",
+      "owner": 3,
+      "version": 1
+    },
+    {
+      "id": 8,
+      "name": "Clay Studio",
+      "industry": "Design",
+      "city": "Portland",
+      "segment": "Small business",
+      "owner": 4,
+      "version": 1
+    }
+  ],
+  "people": [
+    {
+      "id": 201,
+      "account": 1,
+      "name": "Elena Brooks",
+      "title": "VP Operations",
+      "role": "Champion",
+      "email": "elena.brooks@northwind.example",
+      "owner": 1,
+      "phone": "202-555-0110",
+      "version": 1
+    },
+    {
+      "id": 202,
+      "account": 2,
+      "name": "Jon Bell",
+      "title": "Director of Supply",
+      "role": "Decision maker",
+      "email": "jon.bell@harborfoods.example",
+      "owner": 2,
+      "phone": "202-555-0111",
+      "version": 1
+    },
+    {
+      "id": 203,
+      "account": 3,
+      "name": "Clara Evans",
+      "title": "Principal",
+      "role": "Decision maker",
+      "email": "clara.evans@forma.example",
+      "owner": 3,
+      "phone": "202-555-0112",
+      "version": 1
+    },
+    {
+      "id": 204,
+      "account": 4,
+      "name": "Theo Kim",
+      "title": "Head of Platform",
+      "role": "Champion",
+      "email": "theo.kim@orbitlabs.example",
+      "owner": 4,
+      "phone": "202-555-0113",
+      "version": 1
+    },
+    {
+      "id": 205,
+      "account": 5,
+      "name": "Vera Stone",
+      "title": "CIO",
+      "role": "Decision maker",
+      "email": "vera.stone@arcwell.example",
+      "owner": 1,
+      "phone": "202-555-0114",
+      "version": 1
+    },
+    {
+      "id": 206,
+      "account": 6,
+      "name": "Leo Hayes",
+      "title": "Finance lead",
+      "role": "Evaluator",
+      "email": "leo.hayes@lumenpower.example",
+      "owner": 2,
+      "phone": "202-555-0115",
+      "version": 1
+    },
+    {
+      "id": 207,
+      "account": 7,
+      "name": "Ivy James",
+      "title": "VP Product",
+      "role": "Champion",
+      "email": "ivy.james@meridian.example",
+      "owner": 3,
+      "phone": "202-555-0116",
+      "version": 1
+    },
+    {
+      "id": 208,
+      "account": 8,
+      "name": "Jonas Park",
+      "title": "Founder",
+      "role": "Decision maker",
+      "email": "jonas.park@claystudio.example",
+      "owner": 4,
+      "phone": "202-555-0117",
+      "version": 1
+    },
+    {
+      "id": 209,
+      "account": 1,
+      "name": "Owen Davis",
+      "title": "Head of Procurement",
+      "role": "Evaluator",
+      "email": "owen.davis@northwind.example",
+      "owner": 1,
+      "phone": "202-555-0118",
+      "version": 1
+    },
+    {
+      "id": 210,
+      "account": 2,
+      "name": "Amelia Tran",
+      "title": "IT Director",
+      "role": "Champion",
+      "email": "amelia.tran@harborfoods.example",
+      "owner": 2,
+      "phone": "202-555-0119",
+      "version": 1
+    },
+    {
+      "id": 211,
+      "account": 3,
+      "name": "Lily Green",
+      "title": "Controller",
+      "role": "Evaluator",
+      "email": "lily.green@forma.example",
+      "owner": 3,
+      "phone": "202-555-0120",
+      "version": 1
+    },
+    {
+      "id": 212,
+      "account": 4,
+      "name": "Ben Thomas",
+      "title": "VP Engineering",
+      "role": "Decision maker",
+      "email": "ben.thomas@orbitlabs.example",
+      "owner": 4,
+      "phone": "202-555-0121",
+      "version": 1
+    }
+  ],
+  "deals": [
+    {
+      "id": 100,
+      "name": "Route optimization",
+      "account": 1,
+      "value": 185000,
+      "stage": "proposal",
+      "close": "2026-12-26",
+      "owner": 1,
+      "next": "Send revised proposal",
+      "person": 201,
+      "version": 1
+    },
+    {
+      "id": 101,
+      "name": "Cold storage retrofit",
+      "account": 2,
+      "value": 72500,
+      "stage": "qualification",
+      "close": "2027-01-09",
+      "owner": 2,
+      "next": "Schedule a site visit",
+      "person": 202,
+      "version": 1
+    },
+    {
+      "id": 102,
+      "name": "Fleet telemetry",
+      "account": 1,
+      "value": 94000,
+      "stage": "negotiation",
+      "close": "2026-12-18",
+      "owner": 1,
+      "next": "Review contract terms",
+      "person": 209,
+      "version": 1
+    },
+    {
+      "id": 103,
+      "name": "Warehouse expansion",
+      "account": 2,
+      "value": 128000,
+      "stage": "closedWon",
+      "close": "2026-12-08",
+      "owner": 2,
+      "next": "Schedule kickoff",
+      "person": 210,
+      "version": 1
+    },
+    {
+      "id": 104,
+      "name": "Studio rollout",
+      "account": 3,
+      "value": 36000,
+      "stage": "proposal",
+      "close": "2026-12-21",
+      "owner": 3,
+      "next": "Confirm seat count",
+      "person": 203,
+      "version": 1
+    },
+    {
+      "id": 105,
+      "name": "Platform migration",
+      "account": 4,
+      "value": 245000,
+      "stage": "negotiation",
+      "close": "2026-12-16",
+      "owner": 1,
+      "next": "Get security sign-off",
+      "person": 204,
+      "version": 1
+    },
+    {
+      "id": 106,
+      "name": "Regional clinics",
+      "account": 5,
+      "value": 162000,
+      "stage": "discovery",
+      "close": "2027-02-04",
+      "owner": 4,
+      "next": "Map technical stakeholders",
+      "person": 205,
+      "version": 1
+    },
+    {
+      "id": 107,
+      "name": "Grid monitoring",
+      "account": 6,
+      "value": 88000,
+      "stage": "qualification",
+      "close": "2027-01-14",
+      "owner": 2,
+      "next": "Share pilot benchmarks",
+      "person": 206,
+      "version": 1
+    },
+    {
+      "id": 108,
+      "name": "Risk analytics",
+      "account": 7,
+      "value": 198000,
+      "stage": "proposal",
+      "close": "2026-12-12",
+      "owner": 1,
+      "next": "Reconfirm close date",
+      "person": 207,
+      "version": 1
+    },
+    {
+      "id": 109,
+      "name": "Design partnership",
+      "account": 8,
+      "value": 24000,
+      "stage": "discovery",
+      "close": "2027-01-28",
+      "owner": 3,
+      "next": "Book discovery call",
+      "person": 208,
+      "version": 1
+    },
+    {
+      "id": 110,
+      "name": "Enterprise support",
+      "account": 4,
+      "value": 56000,
+      "stage": "closedWon",
+      "close": "2026-12-02",
+      "owner": 1,
+      "next": "Handoff to success",
+      "person": 212,
+      "version": 1
+    },
+    {
+      "id": 111,
+      "name": "Modeling toolkit",
+      "account": 3,
+      "value": 42000,
+      "stage": "closedLost",
+      "close": "2026-11-26",
+      "owner": 3,
+      "next": "Revisit next budget cycle",
+      "person": 211,
+      "version": 1
+    }
+  ],
+  "tasks": [
+    {
+      "id": 301,
+      "name": "Send revised proposal",
+      "deal": 100,
+      "owner": 1,
+      "due": "2026-12-14",
+      "priority": "High",
+      "done": false,
+      "version": 1
+    },
+    {
+      "id": 302,
+      "name": "Review contract terms",
+      "deal": 102,
+      "owner": 1,
+      "due": "2026-12-13",
+      "priority": "High",
+      "done": false,
+      "version": 1
+    },
+    {
+      "id": 303,
+      "name": "Get security sign-off",
+      "deal": 105,
+      "owner": 1,
+      "due": "2026-12-14",
+      "priority": "High",
+      "done": false,
+      "version": 1
+    },
+    {
+      "id": 304,
+      "name": "Reconfirm close date",
+      "deal": 108,
+      "owner": 1,
+      "due": "2026-12-11",
+      "priority": "High",
+      "done": false,
+      "version": 1
+    },
+    {
+      "id": 305,
+      "name": "Confirm seat count",
+      "deal": 104,
+      "owner": 3,
+      "due": "2026-12-15",
+      "priority": "Normal",
+      "done": false,
+      "version": 1
+    },
+    {
+      "id": 306,
+      "name": "Schedule a site visit",
+      "deal": 101,
+      "owner": 2,
+      "due": "2026-12-16",
+      "priority": "Normal",
+      "done": false,
+      "version": 1
+    },
+    {
+      "id": 307,
+      "name": "Schedule kickoff",
+      "deal": 103,
+      "owner": 2,
+      "due": "2026-12-18",
+      "priority": "Normal",
+      "done": false,
+      "version": 1
+    },
+    {
+      "id": 308,
+      "name": "Share pilot benchmarks",
+      "deal": 107,
+      "owner": 2,
+      "due": "2026-12-19",
+      "priority": "Normal",
+      "done": false,
+      "version": 1
+    },
+    {
+      "id": 309,
+      "name": "Map technical stakeholders",
+      "deal": 106,
+      "owner": 4,
+      "due": "2026-12-21",
+      "priority": "Normal",
+      "done": false,
+      "version": 1
+    },
+    {
+      "id": 310,
+      "name": "Book discovery call",
+      "deal": 109,
+      "owner": 3,
+      "due": "2026-12-17",
+      "priority": "Normal",
+      "done": false,
+      "version": 1
+    }
+  ],
+  "events": [
+    {
+      "kind": "deals",
+      "id": 100,
+      "text": "Opportunity created \u00b7 $185,000",
+      "at": "2026-11-22T10:00:00",
+      "owner": 0,
+      "type": "change"
+    },
+    {
+      "kind": "deals",
+      "id": 100,
+      "text": "Stage set to Proposal",
+      "at": "2026-12-09T12:45:00",
+      "owner": 0,
+      "type": "change"
+    },
+    {
+      "kind": "deals",
+      "id": 101,
+      "text": "Opportunity created \u00b7 $72,500",
+      "at": "2026-11-22T10:00:00",
+      "owner": 1,
+      "type": "change"
+    },
+    {
+      "kind": "deals",
+      "id": 101,
+      "text": "Stage set to Qualification",
+      "at": "2026-12-09T12:45:00",
+      "owner": 1,
+      "type": "change"
+    },
+    {
+      "kind": "deals",
+      "id": 102,
+      "text": "Opportunity created \u00b7 $94,000",
+      "at": "2026-11-22T10:00:00",
+      "owner": 0,
+      "type": "change"
+    },
+    {
+      "kind": "deals",
+      "id": 102,
+      "text": "Stage set to Negotiation",
+      "at": "2026-12-09T12:45:00",
+      "owner": 0,
+      "type": "change"
+    },
+    {
+      "kind": "deals",
+      "id": 103,
+      "text": "Opportunity created \u00b7 $128,000",
+      "at": "2026-11-22T10:00:00",
+      "owner": 1,
+      "type": "change"
+    },
+    {
+      "kind": "deals",
+      "id": 103,
+      "text": "Stage set to Closed won",
+      "at": "2026-12-09T12:45:00",
+      "owner": 1,
+      "type": "change"
+    },
+    {
+      "kind": "deals",
+      "id": 104,
+      "text": "Opportunity created \u00b7 $36,000",
+      "at": "2026-11-22T10:00:00",
+      "owner": 2,
+      "type": "change"
+    },
+    {
+      "kind": "deals",
+      "id": 104,
+      "text": "Stage set to Proposal",
+      "at": "2026-12-09T12:45:00",
+      "owner": 2,
+      "type": "change"
+    },
+    {
+      "kind": "deals",
+      "id": 105,
+      "text": "Opportunity created \u00b7 $245,000",
+      "at": "2026-11-22T10:00:00",
+      "owner": 0,
+      "type": "change"
+    },
+    {
+      "kind": "deals",
+      "id": 105,
+      "text": "Stage set to Negotiation",
+      "at": "2026-12-09T12:45:00",
+      "owner": 0,
+      "type": "change"
+    },
+    {
+      "kind": "deals",
+      "id": 106,
+      "text": "Opportunity created \u00b7 $162,000",
+      "at": "2026-11-22T10:00:00",
+      "owner": 3,
+      "type": "change"
+    },
+    {
+      "kind": "deals",
+      "id": 106,
+      "text": "Stage set to Discovery",
+      "at": "2026-12-09T12:45:00",
+      "owner": 3,
+      "type": "change"
+    },
+    {
+      "kind": "deals",
+      "id": 107,
+      "text": "Opportunity created \u00b7 $88,000",
+      "at": "2026-11-22T10:00:00",
+      "owner": 1,
+      "type": "change"
+    },
+    {
+      "kind": "deals",
+      "id": 107,
+      "text": "Stage set to Qualification",
+      "at": "2026-12-09T12:45:00",
+      "owner": 1,
+      "type": "change"
+    },
+    {
+      "kind": "deals",
+      "id": 108,
+      "text": "Opportunity created \u00b7 $198,000",
+      "at": "2026-11-22T10:00:00",
+      "owner": 0,
+      "type": "change"
+    },
+    {
+      "kind": "deals",
+      "id": 108,
+      "text": "Stage set to Proposal",
+      "at": "2026-12-09T12:45:00",
+      "owner": 0,
+      "type": "change"
+    },
+    {
+      "kind": "deals",
+      "id": 109,
+      "text": "Opportunity created \u00b7 $24,000",
+      "at": "2026-11-22T10:00:00",
+      "owner": 2,
+      "type": "change"
+    },
+    {
+      "kind": "deals",
+      "id": 109,
+      "text": "Stage set to Discovery",
+      "at": "2026-12-09T12:45:00",
+      "owner": 2,
+      "type": "change"
+    },
+    {
+      "kind": "deals",
+      "id": 110,
+      "text": "Opportunity created \u00b7 $56,000",
+      "at": "2026-11-22T10:00:00",
+      "owner": 0,
+      "type": "change"
+    },
+    {
+      "kind": "deals",
+      "id": 110,
+      "text": "Stage set to Closed won",
+      "at": "2026-12-09T12:45:00",
+      "owner": 0,
+      "type": "change"
+    },
+    {
+      "kind": "deals",
+      "id": 111,
+      "text": "Opportunity created \u00b7 $42,000",
+      "at": "2026-11-22T10:00:00",
+      "owner": 2,
+      "type": "change"
+    },
+    {
+      "kind": "deals",
+      "id": 111,
+      "text": "Stage set to Closed lost",
+      "at": "2026-12-09T12:45:00",
+      "owner": 2,
+      "type": "change"
+    },
+    {
+      "kind": "deals",
+      "id": 100,
+      "text": "Elena wants the Midwest routes included in phase one. Finance needs a three-year cost comparison before signing.",
+      "type": "Call",
+      "owner": 0,
+      "at": "2026-12-13T14:30:00"
+    }
+  ],
+  "views": [],
+  "pins": [
+    [
+      "accounts",
+      1
+    ],
+    [
+      "deals",
+      105
+    ]
+  ],
+  "users": [
+    {
+      "id": 1,
+      "name": "Alex Morgan",
+      "version": 1
+    },
+    {
+      "id": 2,
+      "name": "Maya Chen",
+      "version": 1
+    },
+    {
+      "id": 3,
+      "name": "Sam Rivera",
+      "version": 1
+    },
+    {
+      "id": 4,
+      "name": "Noah Patel",
+      "version": 1
+    }
+  ],
+  "revision": 1
+}

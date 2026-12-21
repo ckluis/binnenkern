@@ -1,0 +1,9 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Relay · Maintenance</title><link rel="stylesheet" href="/static/relay.css"></head><body>
+<main live><relay-nav></relay-nav><article><h1>New work order</h1><form data-create="yes" method="post" action="/actions/orders"><input type="hidden" name="ord_status" value="queued"><input type="hidden" name="ord_alert" value="false">
+<label>Request<input required name="ord_name" maxlength="180"></label>
+<label>Equipment{{template "reference" (picker "ord_ast_fk" (query "asset"))}}</label>
+<label>Technician{{template "reference" (picker "ord_tec_owner_fk" "")}}</label>
+<label>Priority<select name="ord_priority"><option value="normal">Normal</option><option value="urgent">Urgent</option></select></label>
+<label>Due<input name="ord_due" type="date" required value="{{today 1}}"></label><label>Hours<input type="number" required name="ord_hours" step="{{(field "ord_hours").MultipleOf}}" min="{{(field "ord_hours").Minimum}}" value="1"></label><button>Queue work</button></form></article></main>
+</body></html>

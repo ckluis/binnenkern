@@ -1,0 +1,58 @@
+{
+  "name": "Reading room",
+  "home": "/books",
+  "Views": {
+    "books": {
+      "reading": [
+        {
+          "Field": "bok_status",
+          "Op": "eq",
+          "Values": [
+            "Reading"
+          ]
+        }
+      ]
+    }
+  },
+  "Topics": [
+    {
+      "Title": "Reading now",
+      "Terms": [
+        "Which books am I reading",
+        "currently reading",
+        "what am i reading",
+        "my current books",
+        "current reading",
+        "books in progress",
+        "what books am i reading"
+      ],
+      "Resource": "books",
+      "Scope": "reading",
+      "Answer": "Books marked Reading.",
+      "Link": "/books?scope=reading",
+      "ResultFields": [
+        "bok_id",
+        "bok_title",
+        "bok_status"
+      ]
+    },
+    {
+      "Title": "Finish a book",
+      "Terms": [
+        "How do I finish a book",
+        "finish reading"
+      ],
+      "Answer": "Open Books and choose Mark finished. With update_books supply bok_id, current bok_version and bok_status Finished.",
+      "Link": "/books"
+    }
+  ],
+  "Presentation": {
+    "books": {
+      "Title": "bok_title",
+      "State": "bok_status",
+      "Views": [
+        "reading"
+      ]
+    }
+  }
+}

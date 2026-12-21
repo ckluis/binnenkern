@@ -1,0 +1,133 @@
+{
+  "A rep can win an owned deal": {
+    "Role": "rep",
+    "User": 1,
+    "Action": "win_deal",
+    "Input": {
+      "id": 100,
+      "version": 1
+    },
+    "Resource": "opportunities",
+    "ID": 100,
+    "Expect": {
+      "opp_stage": "closedWon",
+      "opp_version": 2
+    }
+  },
+  "Another rep cannot take that action": {
+    "Role": "rep",
+    "User": 2,
+    "Action": "win_deal",
+    "Input": {
+      "id": 100,
+      "version": 1
+    },
+    "Reject": true,
+    "Resource": "opportunities",
+    "ID": 100,
+    "Expect": {
+      "opp_stage": "proposal",
+      "opp_version": 1
+    }
+  },
+  "Open pipeline reconciles to the fixture": {
+    "Report": "pipeline",
+    "Collection": "open",
+    "Count": 9,
+    "Total": 1104500
+  },
+  "Win, pause, claim and complete": {
+    "Role": "rep",
+    "User": 1,
+    "Action": "win_deal",
+    "Input": {
+      "id": 100,
+      "version": 1
+    },
+    "Resource": "opportunities",
+    "ID": 100,
+    "Expect": {
+      "opp_stage": "closedWon",
+      "opp_version": 2
+    },
+    "Then": [
+      {
+        "Role": "rep",
+        "User": 1,
+        "Action": "complete_task",
+        "Input": {
+          "id": 301,
+          "version": 1
+        },
+        "Reject": true,
+        "Resource": "tasks",
+        "ID": 301,
+        "Expect": {
+          "tsk_done": false,
+          "tsk_version": 1
+        }
+      },
+      {
+        "Role": "success",
+        "User": 2,
+        "Action": "accept_handoff",
+        "Input": {
+          "id": 311,
+          "version": 1,
+          "tsk_usr_success_fk": 2
+        },
+        "Resource": "tasks",
+        "ID": 311,
+        "Expect": {
+          "tsk_handoff": "accepted",
+          "tsk_usr_owner_fk": 2
+        }
+      },
+      {
+        "Role": "success",
+        "User": 3,
+        "Action": "accept_handoff",
+        "Input": {
+          "id": 311,
+          "version": 1,
+          "tsk_usr_success_fk": 3
+        },
+        "Reject": true,
+        "Resource": "tasks",
+        "ID": 311,
+        "Expect": {
+          "tsk_usr_owner_fk": 2
+        }
+      },
+      {
+        "Role": "success",
+        "User": 2,
+        "Action": "complete_task",
+        "Input": {
+          "id": 311,
+          "version": 2
+        },
+        "Resource": "tasks",
+        "ID": 311,
+        "Expect": {
+          "tsk_done": true
+        }
+      }
+    ]
+  },
+  "Choose a loss without suggesting a win": {
+    "Role": "rep",
+    "User": 1,
+    "Question": "How do I close a deal?",
+    "Status": "ambiguous",
+    "Then": [
+      {
+        "Role": "rep",
+        "User": 1,
+        "Previous": "How do I close a deal?",
+        "Question": "lost",
+        "Status": "available"
+      }
+    ]
+  }
+}

@@ -1,0 +1,520 @@
+package binnenkern
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"fmt"
+	"math"
+	"math/big"
+	"net/url"
+	"regexp"
+	"sort"
+	"strings"
+	"time"
+)
+
+type Report struct {
+	Description string
+	Collections map[string]Collection
+	Metrics     map[string]Metric
+}
+type Collection struct {
+	NetBy                                         []string `json:"NetBy,omitempty"`
+	Resource, Scope, Date, PeriodKey, Sum, Weight string
+	Remaining, Undated, Items                     bool
+	Offset                                        int
+	Groups                                        []string
+}
+type Metric struct{ Left, Right, Op, Measure, Unit, Description string }
+
+func measure(c *collectionResult, kind string) float64 {
+	switch kind {
+	case "count":
+		return float64(c.Count)
+	case "known":
+		return float64(c.Known)
+	case "weighted":
+		return c.Weighted
+	}
+	return c.Total
+}
+
+type bucket struct {
+	cents, hundredths     big.Int
+	rawTotal, rawWeighted string
+	ExactTotal            json.Number `json:"exactTotal,omitempty"`
+	ExactWeighted         json.Number `json:"exactWeighted,omitempty"`
+	Count                 int         `json:"count"`
+	Known                 int         `json:"known"`
+	Total                 float64     `json:"total"`
+	Weighted              float64     `json:"weighted"`
+	Label                 string      `json:"label,omitempty"`
+	Value                 string      `json:"value,omitempty"`
+	Probability           int         `json:"probability,omitempty"`
+	Share                 float64     `json:"share"`
+	Link                  string      `json:"link"`
+}
+type collectionResult struct {
+	Balances []Balance `json:"balances,omitempty"`
+	Grain    string    `json:"grain"`
+	Unit     string    `json:"unit,omitempty"`
+	bucket
+	Groups map[string][]*bucket `json:"groups,omitempty"`
+	Items  []Row                `json:"items"`
+}
+
+func (b *bucket) add(v *view, c Collection, x Row) {
+	b.Count++
+	if n, ok := x[c.Sum].(float64); ok {
+		b.Known++
+		if unit := v.field(c.Sum).Unit; isMoney(unit) {
+			cents, _ := minorUnits(n, unit)
+			b.cents.Add(&b.cents, big.NewInt(cents))
+			if c.Weight != "" {
+				b.hundredths.Add(&b.hundredths, new(big.Int).Mul(big.NewInt(cents), big.NewInt(int64(v.probability(c.Weight, x[c.Weight])))))
+			}
+			return
+		}
+		b.Total += n
+		if c.Weight != "" {
+			b.Weighted += n * float64(v.probability(c.Weight, x[c.Weight])) / 100
+		}
+	}
+}
+func (b *bucket) parseNumbers() error {
+	if _, err := fmt.Sscan(b.rawTotal, &b.Total); err != nil {
+		return err
+	}
+	if _, err := fmt.Sscan(b.rawWeighted, &b.Weighted); err != nil {
+		return err
+	}
+	b.ExactTotal = ""
+	b.ExactWeighted = ""
+	return nil
+}
+func (b *bucket) finalizeMoney(sql bool, unit string) {
+	scale := moneyScale(unit)
+	exact := func(raw string, n *big.Int, places int) (json.Number, float64) {
+		var value big.Rat
+		if sql {
+			value.SetString(raw)
+		} else {
+			value.SetFrac(n, big.NewInt(int64(math.Pow10(places))))
+		}
+		f, _ := value.Float64()
+		return json.Number(value.FloatString(places)), f
+	}
+	b.ExactTotal, b.Total = exact(b.rawTotal, &b.cents, scale)
+	b.ExactWeighted, b.Weighted = exact(b.rawWeighted, &b.hundredths, scale+2)
+}
+func (c Collection) filters(period string) url.Values {
+	q := url.Values{}
+	if c.Scope != "" {
+		q.Set("scope", c.Scope)
+	}
+	if c.Offset == -1 && period != "" {
+		period = prior(period)
+	}
+	if c.Undated {
+		period = "unknown"
+	}
+	if c.Date != "" && period != "" {
+		q.Set("dateField", c.Date)
+		q.Set("period", period)
+		if c.Remaining {
+			q.Set("fromToday", c.Date)
+		}
+	}
+	if c.PeriodKey != "" {
+		q.Set(c.PeriodKey, period)
+	}
+	return q
+}
+
+func (a *Engine) reportLink(route string, args url.Values) string {
+	if a.policy != nil {
+		return "/work?resource=" + url.QueryEscape(route) + "&" + args.Encode()
+	}
+	if page := a.config.ReportPages[route]; page != "" {
+		return page + "?" + args.Encode()
+	}
+	return "/" + route + "?" + args.Encode()
+}
+
+var quarterPattern = regexp.MustCompile(`^[0-9]{4}-Q[1-4]$`)
+
+func (a *Engine) runReport(name, period string, editor bool) (Row, error) {
+	d, ok := a.config.Reports[name]
+	if !ok || !a.permits(name, false, editor) {
+		return nil, forbidden
+	}
+	switch period {
+	case "current":
+		period = a.quarter(0)
+	case "all":
+		period = ""
+	case "":
+	default:
+		if !quarterPattern.MatchString(period) {
+			return nil, fmt.Errorf("use YYYY-Q1 through YYYY-Q4")
+		}
+	}
+	var tx *sql.Tx
+	if a.db != nil {
+		var err error
+		tx, err = a.db.BeginTx(context.Background(), &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
+		if err != nil {
+			return nil, err
+		}
+		defer tx.Rollback()
+		var rev int
+		if err = tx.QueryRow("SELECT revision FROM " + a.db.schema + "registry WHERE id=1").Scan(&rev); err != nil {
+			return nil, err
+		}
+		if rev != a.state.Revision {
+			// Another process committed after admission. All groups must describe the
+			// same permission-filtered snapshot, including labels and totals.
+			if a.readTx != nil {
+				return nil, conflict
+			}
+			tx.Rollback()
+			tx = nil
+		}
+	}
+	v := view{a: a, cache: map[string][]Row{}}
+	sets := map[string]*collectionResult{}
+	for key, c := range d.Collections {
+		r := a.resource(c.Resource)
+		args := c.filters(period)
+		result := &collectionResult{Groups: map[string][]*bucket{}, Items: []Row{}}
+		result.Grain = c.Resource
+		if c.Sum != "" {
+			result.Unit = r.field(c.Sum).Unit
+		}
+		sets[key] = result
+		result.Link = a.reportLink(c.Resource, args)
+		groups := map[string]map[string]*bucket{}
+		for _, g := range c.Groups {
+			groups[g] = map[string]*bucket{}
+			result.Groups[g] = []*bucket{}
+		}
+		if c.PeriodKey != "" && period == "" || c.Offset == -1 && period == "" {
+			continue
+		}
+		if tx != nil {
+			if err := a.aggregateSQL(tx, c, args, result, groups); err != nil {
+				return nil, err
+			}
+		} else {
+			v.args = args
+			for _, x := range v.filtered(r) {
+				result.add(&v, c, x)
+				if c.Items {
+					deleteLinks := Row{}
+					for _, f := range r.Fields {
+						if !f.protected() {
+							deleteLinks[f.Name] = x[f.Name]
+						}
+					}
+					result.Items = append(result.Items, deleteLinks)
+				}
+				for g, m := range groups {
+					k := groupKey(x[g])
+					if m[k] == nil {
+						m[k] = &bucket{}
+					}
+					m[k].add(&v, c, x)
+				}
+			}
+		}
+		if isMoney(result.Unit) {
+			result.finalizeMoney(tx != nil, result.Unit)
+		}
+		for g, m := range groups {
+			f := r.field(g)
+			for _, k := range f.Enum {
+				if excluded(a.config.Views[r.Route][c.Scope], g, k) {
+					continue
+				}
+				if m[k] == nil {
+					m[k] = &bucket{}
+				}
+			}
+			if f.Optional && m["missing"] == nil {
+				m["missing"] = &bucket{}
+			}
+			for k, b := range m {
+				if isMoney(result.Unit) {
+					b.finalizeMoney(tx != nil && b.rawTotal != "", result.Unit)
+				}
+				b.Value = k
+				if b.Label == "" {
+					b.Label = label(k)
+				}
+				if k == "missing" {
+					b.Label = "Unclassified"
+				}
+				if f.Ref != "" && b.Label == label(k) && tx == nil {
+					if item := a.state.find(f.Ref, parseID(k)); item != nil && a.resource(f.Ref).field(a.resource(f.Ref).prefix()+"_name") != nil {
+						b.Label = fmt.Sprint(item["name"])
+					}
+				}
+				if b.Total != 0 && result.Total != 0 {
+					b.Share = b.Total * 100 / result.Total
+				}
+				b.Probability = v.probability(g, k)
+				link := c.filters(period)
+				link.Set(g, k)
+				b.Link = a.reportLink(c.Resource, link)
+				result.Groups[g] = append(result.Groups[g], b)
+			}
+			sort.Slice(result.Groups[g], func(i, j int) bool {
+				x, y := result.Groups[g][i], result.Groups[g][j]
+				if x.Total == y.Total {
+					return x.Value < y.Value
+				}
+				return x.Total > y.Total
+			})
+		}
+		if len(c.NetBy) == 2 {
+			result.Balances = result.netBy(c.NetBy)
+		}
+	}
+	metrics, details := Row{}, Row{}
+	for key, m := range d.Metrics {
+		if m.Measure == "" {
+			m.Measure = "total"
+		}
+		left, right := measure(sets[m.Left], m.Measure), measure(sets[m.Right], m.Measure)
+		reason := ""
+		switch m.Op {
+		case "difference":
+			metrics[key] = left - right
+		case "percent", "ratio":
+			metrics[key] = nil
+			if right == 0 {
+				reason = "zero denominator"
+			} else if m.Op == "percent" {
+				metrics[key] = left * 100 / right
+			} else {
+				metrics[key] = left / right
+			}
+		}
+		details[key] = Row{"leftGrain": sets[m.Left].Grain, "rightGrain": sets[m.Right].Grain, "definition": m, "left": left, "right": right, "value": metrics[key], "reason": reason, "leftLink": sets[m.Left].Link, "rightLink": sets[m.Right].Link}
+	}
+	return Row{"calendar": Row{"zone": a.location().String(), "fiscalStart": max(1, a.config.FiscalStart)}, "period": period, "asOf": a.day(0), "prior": prior(period), "collections": sets, "metrics": metrics, "metricDetails": details, "revision": a.state.Revision}, nil
+}
+func groupKey(val any) string {
+	if val == nil {
+		return "missing"
+	}
+	return fmt.Sprint(val)
+}
+func excluded(rules []Condition, g, k string) bool {
+	for _, rule := range rules {
+		if rule.Field == g && rule.Op == "not" {
+			for _, s := range rule.Values {
+				if s == k {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
+func (a *Engine) resolveDay(s string) string {
+	switch s {
+	case "monthStart", "nextMonthStart":
+		now := time.Now().In(a.location())
+		m := now.Month()
+		if s == "nextMonthStart" {
+			m++
+		}
+		return time.Date(now.Year(), m, 1, 0, 0, 0, 0, now.Location()).Format(time.DateOnly)
+	case "today":
+		return a.day(0)
+	case "in30days":
+		return a.day(30)
+	case "in90days":
+		return a.day(90)
+	}
+	return s
+}
+
+// Use only validated registry identifiers. Bind values, including period boundaries.
+func (a *Engine) aggregateSQL(tx *sql.Tx, c Collection, args url.Values, out *collectionResult, groups map[string]map[string]*bucket) error {
+	r := a.resource(c.Resource)
+	col := func(key string) string { return "x." + q(key) }
+	var params []any
+	bind := func(v any) string { params = append(params, v); return fmt.Sprintf("$%d", len(params)) }
+	conditions := a.conditionsSQL(c.Resource, c.Scope, col, bind)
+	if c.PeriodKey != "" {
+		conditions = append(conditions, col(c.PeriodKey)+"="+bind(args.Get(c.PeriodKey)))
+	}
+	if p := args.Get("period"); p != "" {
+		if p == "unknown" {
+			conditions = append(conditions, col(c.Date)+" IS NULL")
+		} else {
+			var year, quarterNo int
+			fmt.Sscanf(p, "%d-Q%d", &year, &quarterNo)
+			start := time.Date(year, time.Month(max(1, a.config.FiscalStart)+(quarterNo-1)*3), 1, 0, 0, 0, 0, time.UTC)
+			key := col(c.Date)
+			if r.field(c.Date).Type != "date" {
+				key = "CASE WHEN length(" + key + ")=10 THEN " + key + " ELSE to_char(" + key + "::timestamptz AT TIME ZONE " + bind(a.location().String()) + ",'YYYY-MM-DD') END"
+			}
+			conditions = append(conditions, key+">="+bind(start.Format(time.DateOnly)), key+"<"+bind(start.AddDate(0, 3, 0).Format(time.DateOnly)))
+			if c.Remaining {
+				conditions = append(conditions, key+">="+bind(a.day(0)))
+			}
+		}
+	}
+	if clause := a.ownerSQL(r, "x", bind); clause != "" {
+		conditions = append(conditions, clause)
+	}
+	where := " WHERE " + strings.Join(conditions, " AND ")
+	from := " FROM " + a.db.schema + q(r.Table) + " x"
+	sum := "NULL::numeric"
+	if c.Sum != "" {
+		sum = col(c.Sum) + "::numeric"
+	}
+	weighted := "0"
+	if c.Weight != "" {
+		f := r.field(c.Weight)
+		weighted = "CASE " + col(c.Weight)
+		for i, val := range f.Enum {
+			weighted += " WHEN " + bind(val) + " THEN " + fmt.Sprint(f.Probabilities[i])
+		}
+		weighted += " ELSE 0 END"
+	}
+	measures := "count(*),count(" + sum + "),coalesce(sum(" + sum + "),0),coalesce(sum(" + sum + "*(" + weighted + ")/100.0),0)"
+	if err := tx.QueryRow("SELECT "+measures+from+where, params...).Scan(&out.Count, &out.Known, &out.rawTotal, &out.rawWeighted); err != nil {
+		return err
+	}
+	for key, m := range groups {
+		f := r.field(key)
+		join := ""
+		title := "''::text"
+		if f.Ref != "" {
+			target := a.resource(f.Ref)
+			join = " LEFT JOIN " + a.db.schema + q(target.Table) + " y ON y." + q(target.prefix()+"_id") + "=" + col(key)
+			for _, field := range target.Fields {
+				if field.Key == "name" && !field.protected() {
+					title = "coalesce(max(y." + q(field.Name) + "),'')"
+				}
+			}
+		}
+		rows, err := tx.Query("SELECT coalesce("+col(key)+"::text,'missing'),"+title+","+measures+from+join+where+" GROUP BY "+col(key), params...)
+		if err != nil {
+			return err
+		}
+		for rows.Next() {
+			b := &bucket{}
+			var k string
+			if err = rows.Scan(&k, &b.Label, &b.Count, &b.Known, &b.rawTotal, &b.rawWeighted); err != nil {
+				rows.Close()
+				return err
+			}
+			if !isMoney(out.Unit) {
+				if err := b.parseNumbers(); err != nil {
+					rows.Close()
+					return err
+				}
+			}
+			m[k] = b
+		}
+		rows.Close()
+		if err = rows.Err(); err != nil {
+			return err
+		}
+	}
+	if c.Items {
+		var raw []byte
+		if err := tx.QueryRow("SELECT coalesce(jsonb_agg(to_jsonb(x) ORDER BY "+col(r.prefix()+"_id")+"),'[]'),"+measures+from+where, params...).Scan(&raw, &out.Count, &out.Known, &out.rawTotal, &out.rawWeighted); err != nil {
+			return err
+		}
+		if err := json.Unmarshal(raw, &out.Items); err != nil {
+			return err
+		}
+		for _, row := range out.Items {
+			for k := range row {
+				if f := r.field(k); f != nil && f.Privacy != nil && f.Privacy.Class == "text" {
+					if v, ok := row[k].(string); ok {
+						row[k] = a.fieldText(*f, v)
+					}
+				}
+				if f := r.field(k); f == nil || f.protected() {
+					delete(row, k)
+				}
+			}
+		}
+	}
+	if !isMoney(out.Unit) {
+		return out.parseNumbers()
+	}
+	return nil
+}
+
+func (a *Engine) conditionsSQL(route, scope string, col func(string) string, bind func(any) string) []string {
+	conditions := []string{"true"}
+	for _, rule := range a.config.Views[route][scope] {
+		if rule.Op == "missing" {
+			conditions = append(conditions, col(rule.Field)+" IS NULL")
+			continue
+		}
+		var anyOf []string
+		for _, val := range rule.Values {
+			op := map[string]string{"eq": "=", "not": "=", "lt": "<", "gt": ">", "gte": ">=", "lte": "<="}[rule.Op]
+			kind := a.resource(route).field(rule.Field).Type
+			if kind == "number" || kind == "integer" {
+				anyOf = append(anyOf, col(rule.Field)+" "+op+" "+bind(val)+"::text::numeric")
+			} else {
+				anyOf = append(anyOf, col(rule.Field)+"::text "+op+" "+bind(a.resolveDay(val)))
+			}
+		}
+		expr := "(" + strings.Join(anyOf, " OR ") + ")"
+		if rule.Op == "not" {
+			expr = "NOT COALESCE(" + expr + ",false)"
+		}
+		conditions = append(conditions, expr)
+	}
+	return conditions
+}
+
+// Match both sides by their underlying group value. Keep decimal strings
+// for reconciliation even when presentation rounds or localizes them.
+type Balance struct {
+	Value               string
+	Left, Right, Net    json.Number
+	LeftLink, RightLink string
+}
+
+func (c *collectionResult) netBy(keys []string) []Balance {
+	pairs := map[string]*Balance{}
+	for i, k := range keys {
+		for _, b := range c.Groups[k] {
+			x := pairs[b.Value]
+			if x == nil {
+				x = &Balance{Value: b.Value, Left: "0", Right: "0"}
+				pairs[b.Value] = x
+			}
+			if i == 0 {
+				x.Left = b.ExactTotal
+				x.LeftLink = b.Link
+			} else {
+				x.Right = b.ExactTotal
+				x.RightLink = b.Link
+			}
+		}
+	}
+	out := []Balance{}
+	for _, x := range pairs {
+		var l, r big.Rat
+		l.SetString(x.Left.String())
+		r.SetString(x.Right.String())
+		x.Net = json.Number(l.Sub(&l, &r).FloatString(moneyScale(c.Unit)))
+		out = append(out, *x)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Value < out[j].Value })
+	return out
+}

@@ -1,0 +1,93 @@
+{
+  "Assign once and schedule the deadline": {
+    "Role": "dispatcher",
+    "User": 1,
+    "Action": "dispatch",
+    "Input": {
+      "id": 401,
+      "version": 1,
+      "ord_tec_owner_fk": 2
+    },
+    "Resource": "orders",
+    "ID": 401,
+    "Expect": {
+      "ord_version": 2,
+      "ord_status": "assigned",
+      "ord_tec_owner_fk": 2
+    },
+    "Jobs": [
+      "escalate"
+    ]
+  },
+  "A technician cannot dispatch": {
+    "Role": "technician",
+    "User": 1,
+    "Action": "dispatch",
+    "Input": {
+      "id": 401,
+      "version": 1,
+      "ord_tec_owner_fk": 2
+    },
+    "Resource": "orders",
+    "ID": 401,
+    "Reject": true,
+    "Expect": {
+      "ord_version": 1,
+      "ord_status": "queued"
+    },
+    "Jobs": []
+  },
+  "Dispatcher to technician": {
+    "Role": "dispatcher",
+    "User": 1,
+    "Action": "dispatch",
+    "Input": {
+      "id": 401,
+      "version": 1,
+      "ord_tec_owner_fk": 2
+    },
+    "Resource": "orders",
+    "ID": 401,
+    "Expect": {
+      "ord_version": 2,
+      "ord_status": "assigned",
+      "ord_tec_owner_fk": 2
+    },
+    "Jobs": [
+      "escalate"
+    ],
+    "Then": [
+      {
+        "Role": "technician",
+        "User": 2,
+        "Action": "start",
+        "Input": {
+          "id": 401,
+          "version": 2
+        },
+        "Resource": "orders",
+        "ID": 401,
+        "Expect": {
+          "ord_status": "active",
+          "ord_alert": false
+        }
+      },
+      {
+        "Role": "technician",
+        "User": 2,
+        "Action": "finish",
+        "Input": {
+          "id": 401,
+          "version": 3,
+          "ord_note": "Service completed"
+        },
+        "Resource": "orders",
+        "ID": 401,
+        "Expect": {
+          "ord_status": "closed",
+          "ord_alert": false
+        }
+      }
+    ]
+  }
+}

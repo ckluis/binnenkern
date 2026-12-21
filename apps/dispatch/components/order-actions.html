@@ -1,0 +1,6 @@
+{{if eq .ord_status "closed"}}<h3>Service log</h3><p>{{ord_note}} · {{date .ord_finished}}</p>{{else}}
+<form method="post" action="/api/actions/{{if eq .ord_status "queued"}}dispatch{{else if eq .ord_status "assigned"}}start{{else}}finish{{end}}">
+<input type="hidden" name="id" value="{{ord_id}}"><input type="hidden" name="version" value="{{ord_version}}">
+{{if eq .ord_status "queued"}}<label>Technician{{template "reference" (picker "ord_tec_owner_fk" .ord_tec_owner_fk)}}</label><button>Dispatch</button>
+{{else if eq .ord_status "assigned"}}{{if .ord_alert}}<p>Escalated · Waiting for a start</p>{{end}}<button>Start work</button>
+{{else}}<label>Service log<textarea required maxlength="180" name="ord_note"></textarea></label><button>Finish work</button>{{end}}</form>{{end}}

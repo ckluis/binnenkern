@@ -1,0 +1,5 @@
+<button type="button" class="square" data-sidebar aria-label="Toggle sidebar">{{template "icon-sidebar"}}</button>
+<span>{{if eq (pageName) "/success"}}Success{{else}}Sales{{end}}</span>{{template "icon-right"}}
+<strong>{{if .route}}{{title .route}}{{else}}Workspace{{end}}</strong>
+<div class="spacer"></div>
+<a class="primary" data-open href="/create?resource={{if eq (pageName) "/success"}}accounts{{else if .route}}{{.route}}{{else}}opportunities{{end}}">{{template "icon-add"}}New {{if or (eq .route "accounts") (eq (pageName) "/success")}}account{{else if eq .route "tasks"}}task{{else if eq .route "contacts"}}contact{{else}}opportunity{{end}}</a>

@@ -1,0 +1,9 @@
+<div class="stats">
+  {{with .collections.open}}
+    <section><a href="{{.Link}}">Open pipeline<h2>{{show "opp_amount" .Total}}</h2><small>{{.Count}} deals ↗</small></a></section>
+    <section><a href="{{.Link}}">Weighted forecast<h2>{{show "opp_amount" .Weighted}}</h2><small>By stage probability ↗</small></a></section>
+  {{end}}
+  {{with .collections.won}}
+    <section><a href="{{.Link}}">Won deal value<h2>{{show "opp_amount" .Total}}</h2><small>{{.Count}} wins ↗</small></a></section>
+  {{end}}
+</div>

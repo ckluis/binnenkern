@@ -1,0 +1,180 @@
+package binnenkern
+
+import (
+	"bytes"
+	"fmt"
+	"net/http"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
+)
+
+var segment = regexp.MustCompile("^[a-z][a-z0-9-]{0,39}$")
+
+func reserved(s string) bool {
+	switch s {
+	case "api", "actions", "mcp", "query", "static", "help", "feedback", "activity", "observe", "work", "platform", "review", "privacy", "history", "studio", "approvals", "login", "marketing", "site":
+		return true
+	}
+	return false
+}
+func validatePrefix(o *Options) error {
+	if o.AppPrefix == "" {
+		o.AppPrefix = "app"
+	}
+	if !segment.MatchString(o.AppPrefix) || reserved(o.AppPrefix) {
+		return fmt.Errorf("invalid or reserved application prefix %q", o.AppPrefix)
+	}
+	for _, f := range []string{"marketing/" + o.AppPrefix + ".html", "pages/" + o.AppPrefix, "pages/" + o.AppPrefix + ".html", "pages/login", "pages/login.html"} {
+		if _, err := os.Stat(filepath.Join(o.Dir, f)); err == nil {
+			return fmt.Errorf("reserved page path %s", f)
+		}
+	}
+	return nil
+}
+
+// Public pages never execute the application's template functions or load a record.
+func (a *Engine) publicPage(w http.ResponseWriter, r *http.Request, base string, login bool) bool {
+	if r.Method != "GET" && r.Method != "HEAD" {
+		return false
+	}
+	name := strings.TrimPrefix(r.URL.Path, "/")
+	if login {
+		name = "login.html"
+	} else {
+		switch name {
+		case "":
+			name = "index.html"
+		case "site.css":
+
+		default:
+			if !segment.MatchString(name) || reserved(name) || name == a.opt.AppPrefix || name == "app" {
+				return false
+			}
+			name += ".html"
+		}
+	}
+	dir, e := os.OpenRoot(filepath.Join(a.opt.Dir, "marketing"))
+	if e != nil {
+		return false
+	}
+	defer dir.Close()
+	b, e := dir.ReadFile(name)
+	if e != nil {
+		return false
+	}
+	w.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'self'; img-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
+	if name == "site.css" {
+		w.Header().Set("Content-Type", "text/css; charset=utf-8")
+	} else {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		b = bytes.ReplaceAll(b, []byte("{{app}}"), []byte(base))
+		if a.opt.Password == "" && len(a.opt.Identities) == 0 {
+			b = bytes.ReplaceAll(b, []byte("{{enter}}"), []byte("Open demo"))
+			b = bytes.ReplaceAll(b, []byte("{{access}}"), []byte("This local demo opens with editor access. Use fictional data only."))
+		} else {
+			b = bytes.ReplaceAll(b, []byte("{{enter}}"), []byte("Sign in"))
+			note := "Continue to the browser sign-in prompt using your workspace credentials."
+			if a.opt.Federation != nil && a.opt.Password == "" {
+				note = "Use your organization’s authenticated gateway to open this workspace."
+			}
+			b = bytes.ReplaceAll(b, []byte("{{access}}"), []byte(note))
+		}
+	}
+	if r.Method == "GET" {
+		w.Write(b)
+	}
+	return true
+}
+
+// Application templates use logical paths. Mount only page links, keeping
+// stable service and asset URLs available to other clients.
+func mounted(base, path string) string {
+	if !strings.HasPrefix(path, "/") || strings.HasPrefix(path, "//") {
+		return path
+	}
+	head := strings.FieldsFunc(path, func(r rune) bool { return strings.ContainsRune("/?#", r) })
+	if len(head) > 0 {
+		switch head[0] {
+		case "api", "actions", "static", "mcp", "query":
+			return path
+		}
+		if "/"+head[0] == base || strings.Contains(head[0], ".") {
+			return path
+		}
+	}
+	return base + path
+}
+
+var pageLink = regexp.MustCompile(`(?i)[[:space:]](?:href|action)\s*=\s*["']/[^"'<>]*["']`)
+
+type mountedWriter struct {
+	http.ResponseWriter
+	base string
+	html bytes.Buffer
+}
+
+func (w *mountedWriter) WriteHeader(status int) {
+	if loc := w.Header().Get("Location"); loc != "" {
+		w.Header().Set("Location", mounted(w.base, loc))
+	}
+	w.ResponseWriter.WriteHeader(status)
+}
+func (w *mountedWriter) Write(b []byte) (int, error) {
+	if strings.HasPrefix(w.Header().Get("Content-Type"), "text/html") {
+		return w.html.Write(b)
+	}
+	return w.ResponseWriter.Write(b)
+}
+func (w *mountedWriter) flush() {
+	if w.html.Len() == 0 {
+		return
+	}
+	out := pageLink.ReplaceAllFunc(w.html.Bytes(), func(attr []byte) []byte {
+		i := bytes.IndexByte(attr, '/')
+		return []byte(string(attr[:i]) + mounted(w.base, string(attr[i:len(attr)-1])) + string(attr[len(attr)-1:]))
+	})
+	w.ResponseWriter.Write(out)
+}
+func (a *Engine) routePage(w http.ResponseWriter, r *http.Request) (*http.Request, bool, bool) {
+	base := "/" + a.opt.AppPrefix
+	p := r.URL.Path
+	inside := p == base || strings.HasPrefix(p, base+"/")
+	if !inside {
+		if a.publicPage(w, r, base, false) {
+			return r, false, true
+		}
+		if base != "/app" && (p == "/app" || strings.HasPrefix(p, "/app/")) {
+			http.NotFound(w, r)
+			return r, false, true
+		}
+		if r.Method == "GET" && p != "/" && r.Header.Get("Sec-Fetch-Mode") == "navigate" {
+			head, _, _ := strings.Cut(strings.TrimPrefix(p, "/"), "/")
+			if segment.MatchString(head) && !reserved(head) {
+				http.Redirect(w, r, base+r.URL.RequestURI(), http.StatusTemporaryRedirect)
+				return r, false, true
+			}
+		}
+		return r, false, false
+	}
+	path := strings.TrimPrefix(p, base)
+	if path == "" || path == "/index.html" {
+		path = "/"
+	}
+	head, _, _ := strings.Cut(strings.TrimPrefix(path, "/"), "/")
+	if strings.Contains(path, "//") || strings.Contains(path, "..") || strings.Contains(path, "\\") || head == "api" || head == "actions" || head == "mcp" || head == "query" || head == "static" || head == a.opt.AppPrefix || strings.Contains(head, ".") {
+		http.NotFound(w, r)
+		return r, true, true
+	}
+	r = r.Clone(r.Context())
+	r.URL.Path = path
+	r.URL.RawPath = ""
+	if path == "/login" {
+		if a.publicPage(w, r, base, true) {
+			return r, true, true
+		}
+		r.URL.Path = "/"
+	}
+	return r, true, false
+}

@@ -1,0 +1,70 @@
+[
+  {
+    "table": "author_aut",
+    "fields": [
+      {
+        "name": "aut_id",
+        "label": "Author ID",
+        "type": "integer",
+        "description": "Stable author identifier."
+      },
+      {
+        "name": "aut_name",
+        "label": "Author",
+        "type": "string",
+        "description": "Author's full name."
+      },
+      {
+        "name": "aut_version",
+        "label": "Revision",
+        "type": "integer",
+        "description": "Current author revision."
+      }
+    ]
+  },
+  {
+    "table": "book_bok",
+    "fields": [
+      {
+        "name": "bok_id",
+        "label": "Book ID",
+        "type": "integer",
+        "description": "Permanent catalog identifier."
+      },
+      {
+        "name": "bok_aut_fk",
+        "key": "author",
+        "type": "integer",
+        "label": "Author",
+        "description": "Writer of this book."
+      },
+      {
+        "name": "bok_title",
+        "label": "Title",
+        "type": "string",
+        "limit": 120,
+        "description": "Title on the cover.",
+        "synonyms": [
+          "book name"
+        ]
+      },
+      {
+        "name": "bok_status",
+        "type": "string",
+        "label": "Reading status",
+        "description": "Your place in the reading list.",
+        "enum": [
+          "Queued",
+          "Reading",
+          "Finished"
+        ]
+      },
+      {
+        "name": "bok_version",
+        "label": "Revision",
+        "type": "integer",
+        "description": "Current catalog revision."
+      }
+    ]
+  }
+]

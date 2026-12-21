@@ -1,0 +1,79 @@
+# Binnenkern
+
+**Consistency is a form of automation.**
+
+A Go framework for business applications. Describe what a record means, who owns it and which actions change it. The server uses those definitions for HTTP, Help, MCP, workflows and operational diagnostics. The optional web interface uses HTML components and CSS files.
+
+**Preview release** · [MIT](LICENSE) · [ERP example](https://github.com/ckluis/binnenkern-erp)
+
+Use fictional data for evaluation. Catalog formats, APIs and the Go embedding interface can change. No long-term support or compatibility window has been established. See [security boundaries](SECURITY.md) and [deployment choices](docs/TENANCY.md).
+
+## Operate across customers and countries
+
+[Run a portfolio](docs/FOUNDRY.md) walks through generating resources, reviewing deployments, reporting across products and rolling out catalog actions.
+
+[Operator access](docs/OPERATOR.md) covers the optional fleet desk, temporary support grants, aggregate outcome reporting and automation pauses. [International applications](docs/INTERNATIONAL.md) covers the multilingual catalog, viewer time zones, currency precision, measurement conversion and working calendars.
+
+## Test an outcome
+
+Closing a deal can succeed while the kickoff task has no owner. [Business evaluations](docs/EVALUATIONS.md) show how to catch that gap, compare releases and decide what an agent may do.
+
+```sh
+go run ./cmd/binnenkern evals replay -app apps/fieldwork
+go run ./cmd/binnenkern evals replay -app apps/dispatch
+```
+
+## Run a CRM
+
+From a source checkout with Go 1.25 or later and no Binnenkern environment overrides, run
+
+```sh
+go run ./cmd/binnenkern dev -app apps/fieldwork -port 8182
+```
+
+Open [the sales pipeline](http://127.0.0.1:8182/app/opportunities). The local demo gives callers editor access. Keep it on loopback. The first Go build may download modules. This preview needs neither PostgreSQL nor a frontend build.
+
+1. Look at [deal 100](http://127.0.0.1:8182/api/opportunities/100) and its stage.
+2. Ask [how to close a deal](http://127.0.0.1:8182/help?q=How+do+I+close+a+deal). Compare the win and loss instructions.
+3. Move Route optimization to Closed won on the board. Inspect the new onboarding task and the deal version.
+4. Edit [company-name.html](apps/fieldwork/components/company-name.html) and refresh. The component appears in multiple views.
+
+## Build your own app
+
+Build once in the source checkout. The resulting binary carries the starter and works outside the checkout. Choose a fresh directory name.
+
+```sh
+go build -o binnenkern ./cmd/binnenkern
+./binnenkern new my-books
+./binnenkern test -app my-books
+./binnenkern dev -app my-books -port 8188
+```
+
+Open [Books](http://127.0.0.1:8188/app/books). Change the markup in `my-books/components/book-card.html` and reload. For a model change, edit `registry.json`, restart file mode and compare the field guide with the API. The PostgreSQL version publishes definitions from a versioned catalog. Local preview data lives under the app’s ignored `.data` directory.
+
+## Decide whether it fits
+
+| Question | Start here |
+| --- | --- |
+| Which behavior comes from naming? | [Field conventions](docs/GUIDE.md#what-drives-what) and [minimal registry](apps/reading/registry.json) |
+| Can an agent preview changes? | [Guided discovery](docs/GUIDE.md#discover-a-running-application) |
+| Where do I write Go? | [Extension example and boundaries](docs/ARCHITECTURE.md) |
+| Can tenants share infrastructure? | [Capacity, timing and measurements](docs/TENANCY.md) |
+| How do I migrate or leave? | [Portability](docs/ARCHITECTURE.md#leaving-binnenkern) |
+| What does the server record? | [Observe](docs/GUIDE.md#observe) |
+| How do I contribute or reproduce tests? | [Contributing](CONTRIBUTING.md) and [test map](tests/VERIFICATION.md) |
+
+[Full developer and operations guide](docs/GUIDE.md) · [Standalone framework website](index.html) · [Release refresh](docs/GUIDE.md#release-checklist-for-the-project-index)
+
+## What is in this repository
+
+| Folder | Contents |
+| --- | --- |
+| `framework/` | The Go package: catalog, HTTP, HTML, Help, MCP, workflows, reports and PostgreSQL storage |
+| `cmd/` | The `binnenkern` command and the change-feed `mirror` |
+| `apps/` | Three example apps: Fieldwork (CRM), Relay in `dispatch` (field service) and Reading Room, the starter |
+| `docs/` | Guides for developers and operators |
+| `tests/` | Release checks and PostgreSQL suites |
+| `index.html` | The standalone framework website |
+
+A larger example lives in [binnenkern-erp](https://github.com/ckluis/binnenkern-erp). It exists to find what the framework still lacks.

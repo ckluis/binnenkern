@@ -1,0 +1,10 @@
+<article>
+  <h2>{{bok_title}}</h2>
+  <book-author via="bok_aut_fk"></book-author>
+  <p>{{bok_status}}</p>
+  <form method="post" action="/actions/books/{{bok_id}}">
+    <input type="hidden" name="bok_version" value="{{bok_version}}">
+    {{if ne .bok_status "Reading"}}<button name="bok_status" value="Reading">{{if eq .bok_status "Finished"}}Read again{{else}}Start reading{{end}}</button>{{end}}
+    {{if ne .bok_status "Finished"}}<button name="bok_status" value="Finished">Mark finished</button>{{end}}
+  </form>
+</article>

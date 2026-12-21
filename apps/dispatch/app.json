@@ -1,0 +1,935 @@
+{
+  "Rollouts": {"assignment":{"Target":"action:dispatch","Percent":100}},
+  "Regions": {
+    "en-US": {
+      "Language": "en",
+      "DateFormat": "Jan 2",
+      "Direction": "ltr"
+    },
+    "nl-NL": {
+      "Language": "nl",
+      "DateFormat": "02-01-2006",
+      "Direction": "ltr"
+    },
+    "de-DE": {
+      "Language": "de",
+      "DateFormat": "02.01.2006",
+      "Direction": "ltr"
+    },
+    "fr-FR": {
+      "Language": "fr",
+      "DateFormat": "02/01/2006",
+      "Direction": "ltr"
+    },
+    "en-GB": {
+      "Language": "en",
+      "DateFormat": "02/01/2006",
+      "Direction": "ltr"
+    }
+  },
+  "Translations": {
+    "nl": {
+      "Search": {
+        "Label": "Zoeken"
+      },
+      "Help": {
+        "Label": "Hulp"
+      },
+      "Feedback": {
+        "Label": "Feedback"
+      },
+      "Dispatch": {
+        "Label": "Planning"
+      },
+      "Equipment": {
+        "Label": "Apparatuur"
+      },
+      "Workflows": {
+        "Label": "Werkstromen"
+      },
+      "Shift overview": {
+        "Label": "Dienstoverzicht"
+      },
+      "All work": {
+        "Label": "Alle opdrachten"
+      },
+      "Open": {
+        "Label": "Open"
+      },
+      "Completed": {
+        "Label": "Afgerond"
+      },
+      "queued": {
+        "Label": "Wachtrij"
+      },
+      "assigned": {
+        "Label": "Toegewezen"
+      },
+      "active": {
+        "Label": "Actief"
+      },
+      "ord_hours": {
+        "Label": "Uren"
+      },
+      "act_dispatch": {
+        "Label": "Hoe wijs ik een monteur toe?",
+        "Answer": "Kies een monteur voor de werkorder.",
+        "ScopedAnswer": "Kies een monteur voor de werkorder.",
+        "Terms": [
+          "Hoe wijs ik een monteur toe"
+        ]
+      }
+    },
+    "de": {
+      "Search": {
+        "Label": "Suche"
+      },
+      "Help": {
+        "Label": "Hilfe"
+      },
+      "Feedback": {
+        "Label": "Feedback"
+      },
+      "Dispatch": {
+        "Label": "Disposition"
+      },
+      "Equipment": {
+        "Label": "Geräte"
+      },
+      "Workflows": {
+        "Label": "Abläufe"
+      },
+      "Shift overview": {
+        "Label": "Schichtübersicht"
+      },
+      "All work": {
+        "Label": "Alle Aufträge"
+      },
+      "Open": {
+        "Label": "Offen"
+      },
+      "Completed": {
+        "Label": "Abgeschlossen"
+      },
+      "queued": {
+        "Label": "Warteschlange"
+      },
+      "assigned": {
+        "Label": "Zugewiesen"
+      },
+      "active": {
+        "Label": "Aktiv"
+      },
+      "ord_hours": {
+        "Label": "Stunden"
+      },
+      "act_dispatch": {
+        "Label": "Wie weise ich einen Techniker zu?",
+        "Answer": "Wählen Sie eine Fachkraft für den Auftrag.",
+        "ScopedAnswer": "Wählen Sie eine Fachkraft für den Auftrag.",
+        "Terms": [
+          "Wie weise ich einen Techniker zu"
+        ]
+      }
+    },
+    "fr": {
+      "Search": {
+        "Label": "Rechercher"
+      },
+      "Help": {
+        "Label": "Aide"
+      },
+      "Feedback": {
+        "Label": "Avis"
+      },
+      "Dispatch": {
+        "Label": "Répartition"
+      },
+      "Equipment": {
+        "Label": "Équipement"
+      },
+      "Workflows": {
+        "Label": "Processus"
+      },
+      "Shift overview": {
+        "Label": "Vue du service"
+      },
+      "All work": {
+        "Label": "Toutes les tâches"
+      },
+      "Open": {
+        "Label": "Ouvert"
+      },
+      "Completed": {
+        "Label": "Terminé"
+      },
+      "queued": {
+        "Label": "En attente"
+      },
+      "assigned": {
+        "Label": "Attribué"
+      },
+      "active": {
+        "Label": "Actif"
+      },
+      "ord_hours": {
+        "Label": "Heures"
+      },
+      "act_dispatch": {
+        "Label": "Comment affecter un technicien?",
+        "Answer": "Sélectionnez un technicien pour cette intervention.",
+        "ScopedAnswer": "Sélectionnez un technicien pour cette intervention.",
+        "Terms": [
+          "Comment affecter un technicien"
+        ]
+      }
+    }
+  },
+  "Evaluations": {
+    "dispatch": {
+      "Criteria": {
+        "technician": {
+          "Kind": "present",
+          "Field": "ord_tec_owner_fk",
+          "Critical": true
+        }
+      },
+      "Scenarios": [
+        "Assign once and schedule the deadline",
+        "A technician cannot dispatch"
+      ],
+      "MinSamples": 2,
+      "Scope": "queued"
+    }
+  },
+  "Name": "Relay",
+  "Home": "/board",
+  "ReportPages": {
+    "orders": "/board"
+  },
+  "IdentityResource": "technicians",
+  "DefaultUser": 1,
+  "Views": {
+    "orders": {
+      "open": [
+        {
+          "Field": "ord_status",
+          "Op": "not",
+          "Values": [
+            "closed"
+          ]
+        }
+      ],
+      "escalated": [
+        {
+          "Field": "ord_alert",
+          "Op": "eq",
+          "Values": [
+            "true"
+          ]
+        },
+        {
+          "Field": "ord_status",
+          "Op": "eq",
+          "Values": [
+            "assigned"
+          ]
+        }
+      ],
+      "closed": [
+        {
+          "Field": "ord_status",
+          "Op": "eq",
+          "Values": [
+            "closed"
+          ]
+        }
+      ],
+      "waiting": [
+        {
+          "Field": "ord_status",
+          "Op": "eq",
+          "Values": [
+            "assigned"
+          ]
+        }
+      ],
+      "late": [
+        {
+          "Field": "ord_status",
+          "Op": "not",
+          "Values": [
+            "closed"
+          ]
+        },
+        {
+          "Field": "ord_due",
+          "Op": "lt",
+          "Values": [
+            "today"
+          ]
+        }
+      ],
+      "queued": [
+        {
+          "Field": "ord_status",
+          "Op": "eq",
+          "Values": [
+            "queued"
+          ]
+        }
+      ]
+    }
+  },
+  "Reports": {
+    "shift": {
+      "Description": "Open service hours by technician, equipment and priority, plus unacknowledged dispatches.",
+      "Collections": {
+        "open": {
+          "Resource": "orders",
+          "Scope": "open",
+          "Groups": [
+            "ord_tec_owner_fk",
+            "ord_ast_fk",
+            "ord_priority"
+          ],
+          "Sum": "ord_hours"
+        },
+        "alerts": {
+          "Resource": "orders",
+          "Scope": "escalated",
+          "Items": true
+        },
+        "closed": {
+          "Resource": "orders",
+          "Scope": "closed",
+          "Sum": "ord_hours"
+        },
+        "late": {
+          "Resource": "orders",
+          "Scope": "late",
+          "Sum": "ord_hours",
+          "Items": true
+        },
+        "waiting": {
+          "Resource": "orders",
+          "Scope": "waiting",
+          "Sum": "ord_hours",
+          "Items": true
+        }
+      },
+      "Metrics": {
+        "lateRate": {
+          "Left": "late",
+          "Right": "open",
+          "Measure": "count",
+          "Op": "percent",
+          "Unit": "%",
+          "Description": "Overdue open orders divided by all open orders. Due today is still on time. A dispatch alert alone does not make an order overdue."
+        }
+      }
+    }
+  },
+  "Actions": {
+    "dispatch": {
+      "Resource": "orders",
+      "Description": "Assign a queued request. Escalate after 15 minutes without a start.",
+      "Require": {
+        "ord_status": "queued"
+      },
+      "Set": {
+        "ord_status": "assigned"
+      },
+      "Inputs": [
+        "ord_tec_owner_fk"
+      ]
+    },
+    "escalate": {
+      "Resource": "orders",
+      "Description": "Flag an outstanding assignment for dispatcher attention.",
+      "Require": {
+        "ord_status": "assigned"
+      },
+      "Set": {
+        "ord_alert": true
+      }
+    },
+    "start": {
+      "Resource": "orders",
+      "Description": "Start an assigned work order and clear the outstanding alert.",
+      "Require": {
+        "ord_status": "assigned"
+      },
+      "Set": {
+        "ord_status": "active",
+        "ord_alert": false
+      }
+    },
+    "finish": {
+      "Resource": "orders",
+      "Description": "Close active work with a service log.",
+      "Require": {
+        "ord_status": "active"
+      },
+      "Set": {
+        "ord_status": "closed"
+      },
+      "Inputs": [
+        "ord_note"
+      ]
+    }
+  },
+  "Lifecycles": {
+    "ord_status": {
+      "Resource": "orders",
+      "Allowed": {
+        "": [
+          "queued"
+        ],
+        "queued": [
+          "assigned"
+        ],
+        "assigned": [
+          "active"
+        ],
+        "active": [
+          "closed"
+        ]
+      },
+      "Required": {
+        "assigned": [
+          "ord_tec_owner_fk"
+        ],
+        "active": [
+          "ord_tec_owner_fk"
+        ],
+        "closed": [
+          "ord_note"
+        ]
+      },
+      "Via": {
+        "assigned": "dispatch",
+        "active": "start",
+        "closed": "finish"
+      },
+      "Fixed": {
+        "queued": {
+          "ord_alert": false
+        },
+        "active": {
+          "ord_alert": false
+        },
+        "closed": {
+          "ord_alert": false
+        }
+      }
+    }
+  },
+  "Transitions": [
+    {
+      "Resource": "orders",
+      "Key": "status",
+      "Value": "closed",
+      "Stamp": "finished"
+    }
+  ],
+  "Policies": {
+    "technician": {
+      "Owner": {
+        "orders": "ord_tec_owner_fk"
+      },
+      "Shared": [
+        "technicians",
+        "assets"
+      ],
+      "Reports": [
+        "shift"
+      ],
+      "Actions": [
+        "start",
+        "finish"
+      ],
+      "Home": "orders"
+    },
+    "dispatcher": {
+      "Shared": [
+        "technicians",
+        "assets",
+        "orders"
+      ],
+      "Reports": [
+        "shift"
+      ],
+      "Actions": [
+        "dispatch",
+        "start",
+        "finish",
+        "escalate"
+      ],
+      "Home": "orders"
+    }
+  },
+  "FeedbackWorkflows": {
+    "service": "Dispatch and complete service",
+    "unlisted": "Suggest a new workflow"
+  },
+  "Topics": [
+    {
+      "Title": "Dispatch an engineer",
+      "Terms": [
+        "dispatch",
+        "assign a technician",
+        "assign a job",
+        "assign work",
+        "send a technician",
+        "assign an engineer"
+      ],
+      "Link": "/board",
+      "Fields": [
+        "ord_status",
+        "ord_alert"
+      ],
+      "Answer": "Choose a technician. Relay flags the order after 15 minutes if work has not started. Start work to clear a flag. Finish with a service log.",
+      "Tool": "act_dispatch"
+    },
+    {
+      "Title": "Complete a repair",
+      "Terms": [
+        "close a repair",
+        "finish work",
+        "finish a job",
+        "complete work",
+        "close a job",
+        "service log",
+        "finish a repair",
+        "close a work order",
+        "complete a job",
+        "finish a work order",
+        "complete a work order"
+      ],
+      "Tool": "act_finish",
+      "Answer": "Start an assigned order first. Finish work requires an active order and a nonblank service log of up to 180 characters. Closing records the completion time.",
+      "Link": "/board?ord_status=active",
+      "Fields": [
+        "ord_note",
+        "ord_status",
+        "ord_finished"
+      ]
+    },
+    {
+      "Title": "Start assigned work",
+      "Terms": [
+        "start work",
+        "begin work",
+        "start a job",
+        "acknowledge a job"
+      ],
+      "Tool": "act_start",
+      "Answer": "Choose an assigned work order and select Start work. This clears its alert and prevents the scheduled escalation.",
+      "Link": "/board?scope=waiting",
+      "Fields": [
+        "ord_status",
+        "ord_alert"
+      ],
+      "Resource": "orders",
+      "Scope": "waiting",
+      "ResultFields": [
+        "ord_id",
+        "ord_name",
+        "ord_tec_owner_fk",
+        "ord_due",
+        "ord_status",
+        "ord_alert"
+      ]
+    },
+    {
+      "Title": "Find assignments waiting to start",
+      "Terms": [
+        "waiting for a start",
+        "waiting to start",
+        "not started",
+        "unacknowledged",
+        "awaiting a start",
+        "assigned jobs",
+        "nobody starts",
+        "no one starts",
+        "not picked up"
+      ],
+      "Tool": "report_shift",
+      "Answer": "Assigned work has a technician but has not started. Queued requests are excluded. After 15 minutes an unstarted dispatch is flagged.",
+      "Link": "/board?scope=waiting",
+      "Fields": [
+        "ord_alert",
+        "ord_status"
+      ],
+      "Resource": "orders",
+      "Scope": "waiting",
+      "ResultFields": [
+        "ord_id",
+        "ord_name",
+        "ord_tec_owner_fk",
+        "ord_due",
+        "ord_status",
+        "ord_alert"
+      ]
+    },
+    {
+      "Title": "Check escalated assignments",
+      "Terms": [
+        "escalated",
+        "escalation",
+        "flagged",
+        "need attention",
+        "alerts"
+      ],
+      "Tool": "report_shift",
+      "Answer": "The attention list contains assigned work flagged for review. Starting the job clears the alert. A due date alone does not trigger this flag.",
+      "Link": "/board?scope=escalated",
+      "Fields": [
+        "ord_alert",
+        "ord_status"
+      ],
+      "Resource": "orders",
+      "Scope": "escalated",
+      "ResultFields": [
+        "ord_id",
+        "ord_name",
+        "ord_tec_owner_fk",
+        "ord_due",
+        "ord_status",
+        "ord_alert"
+      ]
+    },
+    {
+      "Title": "Check overdue repairs",
+      "Terms": [
+        "overdue",
+        "past due",
+        "late jobs",
+        "missed deadline",
+        "behind schedule"
+      ],
+      "Tool": "report_shift",
+      "Answer": "These open orders were due before today. This is separate from the 15-minute dispatch alert.",
+      "Link": "/board?scope=late",
+      "Fields": [
+        "ord_due",
+        "ord_status"
+      ],
+      "Resource": "orders",
+      "Scope": "late",
+      "ResultFields": [
+        "ord_id",
+        "ord_name",
+        "ord_tec_owner_fk",
+        "ord_due",
+        "ord_status",
+        "ord_alert"
+      ]
+    },
+    {
+      "Title": "Compare planned hours",
+      "Terms": [
+        "most work",
+        "workload",
+        "capacity",
+        "planned hours",
+        "hours left",
+        "shift load",
+        "technician load",
+        "overloaded",
+        "busiest"
+      ],
+      "Tool": "report_shift",
+      "Answer": "The largest open estimate appears first. Queued work counts against its suggested technician. Hours are estimates. Without shift availability, Relay cannot determine who is overloaded.",
+      "Link": "/board",
+      "Fields": [
+        "ord_tec_owner_fk",
+        "ord_hours"
+      ],
+      "Collection": "open",
+      "Group": "ord_tec_owner_fk"
+    },
+    {
+      "Title": "Find equipment service history",
+      "Terms": [
+        "service history",
+        "repair history",
+        "previous repairs",
+        "equipment history",
+        "machine history"
+      ],
+      "Tool": "report_shift",
+      "Answer": "Open Equipment and select an asset. Service history lists its work orders. Open a closed order to read the service log.",
+      "Link": "/assets",
+      "Fields": [
+        "ord_ast_fk",
+        "ord_note",
+        "ord_finished"
+      ],
+      "Resource": "orders",
+      "Scope": "closed",
+      "ResultFields": [
+        "ord_id",
+        "ord_name",
+        "ord_ast_fk",
+        "ord_note",
+        "ord_finished"
+      ],
+      "ScopedAnswer": "Review your closed work orders. Use the asset ID to match equipment and read the service log. Your history only includes work within your access."
+    },
+    {
+      "Title": "Find queued work",
+      "Terms": [
+        "unassigned jobs",
+        "unassigned work",
+        "queued jobs",
+        "not dispatched"
+      ],
+      "Tool": "report_shift",
+      "Resource": "orders",
+      "Scope": "queued",
+      "Fields": [
+        "ord_status",
+        "ord_tec_owner_fk"
+      ],
+      "ResultFields": [
+        "ord_id",
+        "ord_name",
+        "ord_tec_owner_fk",
+        "ord_due",
+        "ord_status",
+        "ord_alert"
+      ],
+      "Answer": "Queued requests have a suggested technician but have not been dispatched. Assigned work has already been dispatched.",
+      "Link": "/board?scope=queued"
+    },
+    {
+      "Title": "Late work rate",
+      "Terms": [
+        "late rate",
+        "late percentage",
+        "late share"
+      ],
+      "Tool": "report_shift",
+      "Metric": "lateRate",
+      "Fields": [
+        "ord_status",
+        "ord_due"
+      ],
+      "Link": "/board?scope=late",
+      "Answer": "Overdue open orders divided by all open orders. Due today is still on time. A dispatch alert alone does not make an order overdue."
+    },
+    {
+      "Title": "Escalate an assignment",
+      "Terms": [
+        "escalate an assignment"
+      ],
+      "Tool": "act_escalate",
+      "Answer": "Flag an outstanding assignment for dispatcher attention."
+    }
+  ],
+  "FieldTerms": {
+    "ord_hours": [
+      "wrench time"
+    ]
+  },
+  "Workflows": {
+    "response": {
+      "Resource": "orders",
+      "On": "dispatch",
+      "Steps": [
+        {
+          "After": 900,
+          "Action": "escalate"
+        },
+        {
+          "Emit": "Assignment still waiting after 15 minutes"
+        }
+      ]
+    },
+    "service": {
+      "Resource": "orders",
+      "On": "start",
+      "Steps": [
+        {
+          "WaitFor": "finish"
+        },
+        {
+          "Emit": "Service log received and work order closed"
+        }
+      ]
+    }
+  },
+  "Notices": [
+    {
+      "Terms": [
+        "order spare parts",
+        "log parts used",
+        "parts inventory"
+      ],
+      "Explanation": "Relay tracks equipment service without a parts inventory or purchasing connection.",
+      "Tool": ""
+    },
+    {
+      "Terms": [
+        "SMS",
+        "text a technician"
+      ],
+      "Explanation": "Dispatch assigns work inside Relay. No messaging provider is connected.",
+      "Tool": ""
+    },
+    {
+      "Terms": [
+        "dispatch",
+        "assign a technician"
+      ],
+      "Explanation": "Only dispatchers and administrators can assign work.",
+      "Tool": "act_dispatch"
+    }
+  ],
+  "Checks": {
+    "service completion": {
+      "question": "How do I finish a work order?",
+      "role": "technician",
+      "tool": "act_finish",
+      "shape": "input",
+      "expect": "available"
+    },
+    "workload": {
+      "question": "Who has the most work left?",
+      "role": "dispatcher",
+      "tool": "report_shift",
+      "shape": "groups",
+      "expect": "available"
+    },
+    "overdue share": {
+      "question": "late rate",
+      "role": "dispatcher",
+      "tool": "report_shift",
+      "shape": "metric",
+      "expect": "available"
+    },
+    "dispatch rights": {
+      "question": "dispatch",
+      "role": "technician",
+      "tool": "",
+      "shape": "",
+      "expect": "restricted"
+    },
+    "SMS support": {
+      "question": "How do I reschedule a technician by SMS?",
+      "role": "dispatcher",
+      "tool": "",
+      "shape": "",
+      "expect": "unsupported"
+    },
+    "parts": {
+      "question": "Can I order spare parts?",
+      "role": "technician",
+      "tool": "",
+      "shape": "",
+      "expect": "unsupported"
+    },
+    "dispatch": {
+      "question": "assign a technician",
+      "role": "dispatcher",
+      "expect": "available",
+      "tool": "act_dispatch"
+    },
+    "escalate": {
+      "question": "escalate an assignment",
+      "role": "admin",
+      "expect": "available",
+      "tool": "act_escalate"
+    },
+    "start": {
+      "question": "start work",
+      "role": "technician",
+      "expect": "available",
+      "tool": "act_start"
+    }
+  },
+  "Stewards": {
+    "action:finish": {
+      "Domain": "service",
+      "Owner": "Dispatch lead",
+      "Status": "certified",
+      "Revision": 1
+    },
+    "report:shift": {
+      "Domain": "service",
+      "Owner": "Business intelligence",
+      "Status": "draft",
+      "Revision": 1
+    }
+  },
+  "Deliveries": {
+    "finish": {
+      "Action": "finish",
+      "Destination": "fulfillment"
+    }
+  },
+  "Budgets": {
+    "action:finish": {
+      "P95MS": 150,
+      "ErrorBPS": 100
+    }
+  },
+  "Offers": {
+    "starter": {
+      "MonthlyCents": 2900,
+      "Features": {
+        "action:dispatch": {},
+        "action:escalate": {},
+        "action:start": {},
+        "action:finish": {
+          "Limit": 25,
+          "Cents": 20
+        },
+        "report:shift": {}
+      }
+    },
+    "team": {
+      "MonthlyCents": 9900,
+      "Features": {
+        "action:dispatch": {},
+        "action:escalate": {},
+        "action:start": {},
+        "action:finish": {
+          "Cents": 10
+        },
+        "report:shift": {}
+      }
+    }
+  },
+  "DefaultSort": {
+    "orders": {
+      "": "-ord_priority,ord_due"
+    }
+  },
+  "Presentation": {
+    "orders": {
+      "State": "ord_status",
+      "Due": "ord_due",
+      "Value": "ord_hours",
+      "Views": [
+        "open",
+        "late",
+        "queued",
+        "escalated",
+        "closed"
+      ]
+    }
+  },
+  "Quality": {
+    "overdue": {
+      "Resource": "orders",
+      "Scope": "late",
+      "Label": "Service past deadline",
+      "Owner": "dispatcher",
+      "Severity": "critical",
+      "Remedy": "Review the assigned technician and escalate stalled work."
+    }
+  }
+}

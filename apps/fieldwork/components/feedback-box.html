@@ -1,0 +1,20 @@
+{{define "subjects"}}
+{{range $level,$items := .targets}}
+<optgroup label="{{label $level}}">
+{{range $id,$name := $items}}
+<option value="{{$level}}:{{$id}}" {{if and (eq $level $.level) (eq $id $.target)}}selected{{end}}>{{label $level}} · {{$name}}</option>
+{{end}}</optgroup>{{end}}
+{{end}}
+{{$id := printf "report-%s" .route}}{{if or .id (eq .pagePath "/create")}}{{$id = "report-record"}}{{end}}
+<button type="button" popovertarget="{{$id}}" class="report-link">{{template "icon-note"}}Feedback</button>
+<div popover id="{{$id}}" class="report" role="dialog" aria-label="Give feedback">
+<header><strong>Give feedback</strong><button type="button" popovertarget="{{$id}}" popovertargetaction="hide" aria-label="Close feedback">×</button></header>
+<form data-report class="editor" method="post" action="/feedback">
+<input type="hidden" name="page" value="{{.pagePath}}">
+<label>What is this about?
+<select name="subject">{{template "subjects" (dict "targets" (feedbackTargets) "level" "page" "target" .pagePath)}}</select></label>
+<label>What happened, and what did you expect?
+<textarea name="message" maxlength="2000" required rows="5" placeholder="I was trying to…"></textarea></label>
+<small>Includes the page pattern {{.pagePath}}. Leave out customer details.</small>
+<button class="primary">Submit feedback</button>
+</form></div>

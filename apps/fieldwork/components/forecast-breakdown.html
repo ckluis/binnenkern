@@ -1,0 +1,17 @@
+<div class="split">
+  <section><h3>Pipeline by stage</h3>
+  {{range .collections.open.Groups.opp_stage}}
+    <a class="metric" href="{{.Link}}"><span class="stage"><i class="s{{choice (field "opp_stage") .Value}}"></i>{{.Label}}</span><small>{{.Probability}}%</small><div class="spacer"></div>{{show "opp_amount" .Total}}</a>
+    <progress max="100" value="{{.Share}}"></progress>
+  {{end}}</section>
+  <section><h3>Open by owner</h3>
+  {{range .collections.open.Groups.opp_usr_owner_fk}}
+    <a class="metric" href="{{.Link}}">{{.Label}}<div class="spacer"></div>{{show "opp_amount" .Total}}</a>
+  {{else}}No open pipeline.{{end}}</section>
+</div>
+<div class="split">
+  <section><h3>Won value by account</h3>
+  {{range .collections.won.Groups.opp_acc_fk}}<a class="metric" href="{{.Link}}">{{.Label}}<div class="spacer"></div>{{printf "%.1f%%" .Share}} · {{show "opp_amount" .Total}}</a>{{else}}No dated wins for this period.{{end}}</section>
+  <section><h3>Past close date · all periods</h3>
+  {{range .collections.overdue.Items}}<a data-open class="related" href="/opportunities/{{opp_id}}">{{opp_name}} <close-date></close-date></a>{{else}}No overdue deals{{end}}</section>
+</div>

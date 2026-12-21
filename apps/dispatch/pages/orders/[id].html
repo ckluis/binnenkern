@@ -1,0 +1,8 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Relay · Maintenance</title><link rel="stylesheet" href="/static/relay.css"></head><body>
+<main source="orders" record=":id" live><relay-nav></relay-nav><article><a href="/board">← Shift overview</a>
+<header><div><small>WO-{{ord_id}} · {{label .ord_priority}}</small><h1>{{ord_name}}</h1></div><em>{{label .ord_status}}</em></header>
+<p>{{.links.ord_tec_owner_fk.tec_name}} · Due {{ord_due}} · {{ord_hours}} hours</p>
+<a class="line" href="/assets/{{ord_ast_fk}}">{{.links.ord_ast_fk.ast_name}} · {{.links.ord_ast_fk.ast_site}} ↗</a>
+<order-actions></order-actions><h3>History</h3>{{if .database}}<a href="/history?resource=orders&amp;id={{ord_id}}">Compare revisions →</a>{{end}}{{range activity "orders" .ord_id}}<p>{{date .at}} · {{.text}}</p>{{else}}<p>No changes yet.</p>{{end}}</article></main>
+</body></html>

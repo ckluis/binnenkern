@@ -1,0 +1,14 @@
+<div class="pad">
+<h1>Search workspace</h1>
+<form class="tools"><label class="input"><input type="search" autofocus name="q" placeholder="Search all records" value="{{query "q"}}"></label><button class="primary">Search</button></form>
+{{range sequence}}
+ {{$route := .Route}}
+ {{if ne $route "users"}}
+ {{$result := window (search (rows $route))}}
+ <section class="block"><h4>{{title $route}} · {{$result.count}}</h4>
+ {{if $result.prev}}<a href="{{$result.prev}}">← Previous</a>{{end}}{{if $result.next}}<a href="{{$result.next}}">Next →</a>{{end}}
+ {{range $result.items}}<a data-open class="related" href="/{{$route}}/{{index . (fieldname $route "id")}}">{{index . (fieldname $route "name")}}</a>{{else}}<p>No results.</p>{{end}}
+ </section>
+ {{end}}
+{{end}}
+</div>

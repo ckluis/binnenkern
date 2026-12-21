@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <script defer src="/static/controls.js"></script>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Fieldwork · Customer success</title>
+  <link rel="stylesheet" href="/static/workspace.css">
+</head>
+<body>
+<main id="app" live>
+  <workspace-nav></workspace-nav>
+  <section id="center">
+    <workspace-bar></workspace-bar>
+    <div id="content" data-region="collection">
+      <success-view select="selected"></success-view>
+    </div>
+  </section>
+  <record-panel record="selected"></record-panel>
+</main>
+</body></html>

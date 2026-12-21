@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <script defer src="/static/controls.js"></script>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Fieldwork · Opportunities</title>
+  <link rel="stylesheet" href="/static/workspace.css">
+</head>
+<body>
+<main id="app" source="opportunities" live>
+  <workspace-nav></workspace-nav>
+  <section id="center">
+    <workspace-bar></workspace-bar>
+    <div id="content" data-region="collection" data-watch="opportunities accounts users tasks">
+      <collection-toolbar></collection-toolbar>
+      {{if eq (query "mode") "board"}}
+        <opportunity-board select="selected"></opportunity-board>
+      {{else}}
+        <div class="scroll" data-scroll><opportunity-table select="selected"></opportunity-table></div>
+      {{end}}
+    </div>
+  </section>
+  <record-panel record="selected"></record-panel>
+</main>
+</body></html>

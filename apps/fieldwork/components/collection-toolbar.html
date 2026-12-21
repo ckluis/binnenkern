@@ -1,0 +1,52 @@
+<div class="heading"><h1>{{title .route}}</h1><b>{{len .allRows}}</b>
+{{if eq .route "opportunities"}}
+  <div class="spacer"></div>
+  {{$open := scope .allRows .route "open"}}
+  <span class="summary">{{show "opp_amount" (total $open "opp_amount")}} open <em>·</em> {{show "opp_amount" (total $open "opp_amount" "opp_stage")}} weighted</span>
+{{end}}</div>
+{{if or .prev .next}}<nav class="tabs" aria-label="Pages">{{if .prev}}<a href="{{.prev}}">← Previous</a>{{end}}<span>Showing {{len .rows}} of {{len .allRows}}</span>{{if .next}}<a href="{{.next}}">Next →</a>{{end}}</nav>{{end}}
+<div class="tabs">
+  <a href="{{url "scope" ""}}" data-active="{{eq (query "scope") ""}}">All</a>
+  {{if or (eq .route "opportunities") (eq .route "tasks")}}
+  <a href="{{url "scope" "open"}}" data-active="{{eq (query "scope") "open"}}">Open</a>
+  {{end}}
+  {{if eq .route "opportunities"}}
+  <a href="{{url "scope" "soon"}}" data-active="{{eq (query "scope") "soon"}}">Closing soon</a>
+  <a href="{{url "scope" "risk"}}" data-active="{{eq (query "scope") "risk"}}">Past close</a>
+  <div class="spacer"></div>
+  <div class="seg">
+    <a href="{{url "mode" ""}}" data-active="{{ne (query "mode") "board"}}">{{template "icon-list"}}List</a>
+    <a href="{{url "mode" "board"}}" data-active="{{eq (query "mode") "board"}}">{{template "icon-board"}}Kanban</a>
+  </div>
+  {{else if eq .route "tasks"}}
+    <a href="{{url "scope" "today"}}" data-active="{{eq (query "scope") "today"}}">Due by today</a>
+    <a href="{{url "scope" "done"}}" data-active="{{eq (query "scope") "done"}}">Completed</a>
+  {{end}}
+</div>
+<form class="tools" method="get">
+  {{range $k := words "period dateField fromToday opp_forecast opp_acc_fk"}}<input type="hidden" name="{{$k}}" value="{{query $k}}">{{end}}
+  <input type="hidden" name="scope" value="{{query "scope"}}">
+  <input type="hidden" name="mode" value="{{query "mode"}}">
+  <input type="hidden" name="sort" value="{{query "sort"}}">
+  <label class="input">{{template "icon-search"}}<input type="search" name="q" value="{{query "q"}}" aria-label="Filter records" placeholder="Filter {{.route}}…"></label>
+  {{$owner := printf "%s_usr_owner_fk" (prefix .route)}}
+  <select name="{{$owner}}" aria-label="Owner" data-submit>
+     <option value="">All owners</option>
+     {{range rows "users"}}<option value="{{usr_id}}" {{if same .usr_id (query $owner)}}selected{{end}}>{{usr_name}}</option>{{end}}
+  </select>
+  {{if eq .route "opportunities"}}
+  <select name="opp_stage" aria-label="Stage" data-submit><option value="">All stages</option>
+    {{range (field "opp_stage").Enum}}<option value="{{.}}" {{if eq . (query "opp_stage")}}selected{{end}}>{{label .}}</option>{{end}}
+  </select>
+  {{end}}
+  <button class="outline">Apply</button><a href="{{url "scope" "" "q" "" $owner "" "opp_stage" "" "sort" "" "period" "" "fromToday" "" "dateField" "" "opp_forecast" "" "opp_acc_fk" ""}}">Reset</a>
+  <div class="spacer"></div><button type="button" class="outline" data-bookmark="views">{{template "icon-save"}}Save view</button>
+</form>
+<form id="bulk" class="bulk" action="/actions/{{.route}}" method="post">
+  <input type="hidden" name="_action" value="bulk">
+  <span>Assign selected to</span>
+  <select aria-label="New owner" name="{{$owner}}">{{range rows "users"}}<option value="{{usr_id}}">{{usr_name}}</option>{{end}}</select>
+  <button class="outline">Assign</button>
+</form>
+{{if and (eq .route "opportunities") (or (query "period") (query "opp_forecast") (query "fromToday") (eq (query "scope") "won"))}}<div class="slice"><a href="/forecast{{if and (query "period") (ne (query "period") "unknown")}}?period={{query "period"}}{{end}}">← Forecast</a> · {{if eq (query "period") "unknown"}}Undated wins{{else}}{{query "period"}}{{end}} {{if eq (query "opp_forecast") "missing"}}Unclassified{{else}}{{label (query "opp_forecast")}}{{end}} · {{len .allRows}} deals · {{show "opp_amount" (total .allRows "opp_amount")}} <a href="/opportunities">Clear forecast filters</a></div>{{end}}
+{{if not .rows}}<div class="empty">No records match this view.</div>{{end}}

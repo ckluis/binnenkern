@@ -1,0 +1,28 @@
+{{$route := .route}}{{if not $route}}{{$route = query "resource"}}{{end}}
+{{with resource $route}}
+<form id="edit-{{$route}}" class="editor" action="/actions/{{$route}}{{if $.id}}/{{$.id}}{{end}}" method="post" data-create="{{if $.id}}no{{else}}yes{{end}}">
+  <h3>{{title $route}}</h3>
+  {{range .Fields}}
+    {{if .Managed}}{{continue}}{{end}}
+    {{$field := .}}{{$value := defaultValue .}}{{if $.id}}{{$value = index $ .Name}}{{end}}
+    {{if eq .Key "version"}}
+      {{if $.id}}<input type="hidden" name="{{.Name}}" value="{{$value}}">{{end}}
+    {{else if ne .Key "id"}}
+    <label title="{{.Description}}">{{.Label}}
+    {{if .Ref}}
+      {{template "reference" (reference $route . $value (not .Optional))}}
+    {{else if .Enum}}
+      <select name="{{.Name}}">{{if .Optional}}<option value="">Not set</option>{{end}}{{range .Enum}}<option value="{{.}}" {{if same $value .}}selected{{end}}>{{label .}}</option>{{end}}</select>
+    {{else if eq .Type "boolean"}}
+      <select name="{{.Name}}"><option value="false">No</option><option value="true" {{if $value}}selected{{end}}>Yes</option></select>
+    {{else}}
+      <input name="{{.Name}}" type="{{if eq .Type "date"}}date{{else if eq .Type "number"}}number{{else if eq .Key "email"}}email{{else}}text{{end}}"
+        value="{{coalesce $value}}" {{if .Pattern}}pattern="{{.Pattern}}"{{end}} {{if .Limit}}maxlength="{{.Limit}}"{{end}} {{if not .Optional}}required{{end}}
+        {{if eq .Type "number"}}min="0" step="0.01"{{end}}>
+    {{end}}
+    </label>
+    {{end}}
+  {{end}}
+  <button class="primary">{{if $.id}}Save changes{{else}}Create record{{end}}</button>
+</form>
+{{else}}Choose a resource.{{end}}

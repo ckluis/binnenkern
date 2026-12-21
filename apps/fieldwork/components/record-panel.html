@@ -1,0 +1,11 @@
+<dialog aria-label="Record details">
+  <div class="panelbar">
+    <button data-back hidden aria-label="Back">{{template "icon-back"}}</button>
+    <button data-step="-1" aria-label="Previous record">{{template "icon-left"}}</button>
+    <button data-step="1" aria-label="Next record">{{template "icon-right"}}</button>
+    <div class="spacer"></div>
+    <a data-direct title="Open full page">Full page ↗</a>
+    <form method="dialog"><button aria-label="Close">{{template "icon-close"}}</button></form>
+  </div>
+  <section outlet></section>
+</dialog>

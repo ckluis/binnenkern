@@ -1,0 +1,14 @@
+{{if and .tsk_handoff (not .onHold)}}<accept-task></accept-task>{{end}}<dl>
+ <dt>Status</dt><dd><task-toggle></task-toggle>{{if not .onHold}}{{if .tsk_done}}Completed{{else if not (eq .tsk_handoff "pending")}}Open{{end}}{{end}}</dd>
+ <dt>Due</dt><dd><time>{{tsk_dueDate}}</time></dd>
+ <dt>Priority</dt><dd>{{tsk_priority}}</dd>
+ <dt>Owner</dt><dd><owner-name via="tsk_usr_owner_fk"></owner-name></dd>
+ <dt>Opportunity</dt><dd><a data-open href="/opportunities/{{tsk_opp_fk}}">{{.links.tsk_opp_fk.opp_name}}</a></dd>
+</dl>
+{{if not .onHold}}<form method="post" action="/actions/tasks/{{tsk_id}}">
+ <input type="hidden" name="tsk_version" value="{{tsk_version}}">
+ <input type="hidden" name="tsk_done" value="false">
+ <button class="outline" name="tsk_dueDate" value="{{today 1}}">{{if .tsk_done}}Reopen for tomorrow{{else}}Tomorrow{{end}}</button>
+ <button class="outline" name="tsk_dueDate" value="{{today 7}}">{{if .tsk_done}}Reopen for next week{{else}}In a week{{end}}</button>
+</form>
+{{end}}

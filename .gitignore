@@ -1,0 +1,10 @@
+.DS_Store
+.env
+/bin/
+/binnenkern
+*.log
+.data/
+/my-books/
+/.server
+.env.*
+!.env.example

@@ -1,0 +1,11 @@
+<!doctype html><title>Reading room</title>
+<main source="books" live>
+<h1>Reading room</h1>
+<details><summary>Add a book</summary>
+<form data-create="yes" method="post" action="/actions/books"><input type="hidden" name="_stay" value="yes"><label>Title <input required name="bok_title" maxlength="120"></label>
+<label>Author {{template "reference" (picker "bok_aut_fk" "")}}</label>
+<input type="hidden" name="bok_status" value="Queued"><button>Add to queue</button></form></details>
+<details><summary>Add an author</summary><form data-create="yes" method="post" action="/actions/authors"><input type="hidden" name="_stay" value="yes"><label>Name <input required name="aut_name"></label><button>Add author</button></form></details>
+<section each="row" key="bok_id"><book-card></book-card></section>
+<a href="/help">Field guide</a>
+{{if .prev}}<a href="{{.prev}}">← Previous</a>{{end}}{{if .next}}<a href="{{.next}}">Next →</a>{{end}}</main>

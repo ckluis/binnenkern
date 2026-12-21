@@ -1,0 +1,4 @@
+{{if .opp_id}}{{with .links.opp_acc_fk}}<p>{{acc_name}}</p>{{end}}
+<small>{{if .opp_nextStep}}{{opp_nextStep}}{{else}}No next step{{end}}</small>
+{{else if .tsk_id}}{{if and (not .onHold) (eq .tsk_handoff "pending")}}<p>{{if .tsk_usr_success_fk}}Assigned kickoff{{else}}Available to claim{{end}} · Deal #{{tsk_opp_fk}}</p>{{else if eq .tsk_handoff "accepted"}}<p>Accepted · Deal #{{tsk_opp_fk}}</p>{{end}}<p>{{if .onHold}}Paused{{else if .tsk_done}}Completed{{else}}{{label .tsk_priority}} priority{{end}}</p>
+{{else if .acc_id}}<p>{{acc_city}} · {{acc_industry}} · {{acc_segment}}</p>{{else if .con_id}}{{with .links.con_acc_fk}}<p>{{acc_name}}</p>{{end}}{{if and .con_title (ne .con_title "[masked]")}}<p>{{con_title}}</p>{{end}}{{end}}

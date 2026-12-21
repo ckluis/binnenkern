@@ -1,0 +1,47 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>{{.Name}} · Observe</title><link rel="stylesheet" href="/studio.css"></head>
+<body><header><a class="brand" href="/"><b>◈</b>{{.Name}}</a><strong>Observe</strong><nav><a href="/platform">Operations</a><a href="/studio">Studio</a><a href="/feedback">Feedback</a><a href="/review">Checks</a></nav></header>
+<main class="observe"><aside><h3>Application</h3><div class="tree">{{range .Tabs}}<a href="/observe/{{.}}" {{if eq . $.View}}aria-current="page"{{end}}>{{.}}</a>{{end}}</div>
+<h3>Tenant policy</h3>{{if .Durable}}<p>Replay · {{if .Policy.Enabled}}enabled{{else}}off{{end}}<br>Live · {{if .Policy.Live}}enabled{{else}}off{{end}}<br>Sample · {{.Policy.SamplePercent}}%<br>View · {{.Policy.UseSeconds}} s<br>Store · {{.Policy.StoreSeconds}} s<br>Diagnostics · {{.Policy.DiagnosticsSeconds}} s</p>{{else}}PostgreSQL recording inactive{{end}}</aside>
+<section><div class="top"><span>OBSERVE / {{.Name}}</span><a href="/api/observe?view={{.View}}&session={{.Session}}&trace={{.Trace}}&operation={{.Operation}}&feedback={{.Linked}}">JSON ↗</a></div>
+<h1>{{.View}}</h1>
+{{if .Linked}}<p><a href="/feedback#item-{{.Linked}}">Feedback #{{.Linked}}</a> · {{if .Session}}Linked session{{else}}No retained session evidence{{end}}</p>{{with .Draft}}<p>Suggested contract check · {{.Question}} → {{.Tool}} {{.Field}} · <a href="/feedback#item-{{$.Linked}}">Review before attaching</a></p>{{end}}{{end}}
+{{if .Session}}<p><code>{{.Session}}</code> · <a href="/observe/sessions">All sessions</a></p>{{end}}
+{{if .Operation}}<p><a href="/studio?node={{.Operation}}">{{.Operation}} ↗</a> · <a href="/review">{{.Checks}} checks</a> · <a href="/feedback?subject={{.Operation}}">{{.Reports}} open feedback items</a></p>
+{{if or .Dependencies .Impacts}}<details><summary>Current model · {{len .Dependencies}} dependencies · {{len .Impacts}} downstream references</summary>
+{{range .Dependencies}}<code>{{.}}</code> {{end}}<h3>Downstream</h3>{{range .Impacts}}<code>{{.}}</code> {{end}}</details>{{end}}{{end}}
+{{if .Evaluations}}{{with .Evaluations}}
+<p>A successful write can still miss a business goal. Check the individual criteria below. <a href="/api/evaluations?replay=1">Replay fictional scenarios ↗</a></p>
+<div class="stats"><div>Reviewed actions<strong>{{len .Definitions}}</strong></div><div>Derived only<strong>{{len .Gaps}}</strong></div><div>Recent runs<strong>{{len .Runs}}</strong></div></div>
+{{range $action,$d:=.Definitions}}<article><h3><a href="/studio?node=evaluation:{{$action}}">{{$action}}</a></h3>{{range $k,$v:=$d.Criteria}}<p><code>{{$k}}</code> · {{$v.Kind}} {{$v.Field}} {{$v.Child}} {{if $v.Critical}} · critical{{end}}</p>{{end}}{{range $d.Scenarios}}<p>{{.}}</p>{{end}}</article>{{end}}
+{{if .Gaps}}<p>Needs independent criteria · {{range .Gaps}}<code>{{.}}</code> {{end}}</p>{{end}}
+{{range $id,$example:=.Feedback}}<p><a href="/feedback#item-{{$id}}">Feedback #{{$id}}</a> · {{$example}}</p>{{end}}
+{{range $name,$gate:=.Agents}}<p>{{$name}} · {{$gate.Mode}} · baseline {{$gate.Baseline}}</p>{{end}}
+{{range .Baselines}}<article><b>{{.Action}} · baseline {{.Release}}</b><p>{{.Passed}} of {{.Samples}} passed through run #{{.Through}} · {{.NewFailures}} later failures indexed</p></article>{{end}}
+<h2>Compare the latest 100 runs</h2>
+{{range .Groups}}<article><b>{{.Action}} · {{.Source}} · {{.Release}}</b> {{.Model}} {{.Harness}}<p>{{.Passed}} of {{.Attempts}} passed{{if eq .Source "trial"}} · {{.DurationMS}} ms total · {{.CostMicros}} cost micros{{end}}</p></article>{{end}}
+{{range .Runs}}<details><summary>{{if .Pass}}Passed{{else}}Failed{{end}} · {{.Action}} · {{.Source}} · {{.At.Format "Jan 02 15:04:05"}} · #{{.ID}}</summary><p>{{.Scenario}} · catalog {{.Catalog}} · revision {{.Revision}} {{if .Trace}}<a href="/observe/traces?trace={{.Trace}}">Trace ↗</a>{{end}}</p>{{range $judge,$pass:=.Reviews}}<p>{{$judge}} review · {{if $pass}}passed{{else}}failed{{end}}</p>{{end}}{{range .Results}}<p>{{if .Pass}}✓{{else}}✕{{end}} {{.Name}} {{if .Critical}}· critical{{end}}</p>{{end}}</details>{{else}}<p>Run a named action to capture an outcome.</p>{{end}}
+{{end}}{{else if .Durable}}<div class="stats"><div>Events<strong>{{.Count}}</strong></div><div>Failures<strong>{{.Failures}}</strong></div><div>Sessions<strong>{{.Sessions}}</strong></div></div>
+<p><small>Latest 3,000 matching requests and jobs · Up to 200 details · {{.Dropped}} dropped on this instance</small></p>
+{{if .PruneFailed}}<p role="alert">Retention cleanup failed. Check the PostgreSQL connection.</p>{{end}}
+{{if .CanReplay}}<article id="player" data-session="{{.Session}}"><h2>Interaction replay</h2><p>Wireframe · Browser-reported positions only. {{if not .Policy.Live}}Playback is delayed by one minute.{{end}}</p>
+<canvas width="800" height="440" aria-label="Recorded layout and pointer"></canvas>
+<div class="top"><button id="play">Play</button><input type="range" min="0" max="0" value="0" id="seek" aria-label="Interaction">{{if .Policy.Live}}<button id="live">Watch live</button>{{end}}</div>
+<p id="caption" role="status">Loading interactions…</p></article><script src="/observe/player.js" defer></script>{{end}}
+{{if eq .View "friction"}}<p>Two or more failures for the same operation and outcome in a session. Review these sessions to identify possible causes.</p>{{end}}
+{{if not (eq .View "logs" "traces")}}
+<h2>{{if eq .View "sessions"}}Recent journeys{{else if eq .View "releases"}}Operation by release{{else if eq .View "errors"}}Failure groups{{else}}Operation summary{{end}}</h2>
+<div class="rel"><small>GROUP</small><small>CALLS · FAILURES</small><small>p50 / p95 ms</small></div>
+{{range .Groups}}<div class="rel"><div>{{if .Session}}<a href="/observe/sessions?session={{.Session}}">{{if eq $.View "sessions"}}{{short .Key}}{{else}}{{.Key}}{{end}}</a>{{else}}{{.Key}}{{end}}
+<small>{{.At.Format "Jan 02 · 15:04:05 UTC"}} {{if .Feedback}}<a href="/feedback#item-{{.Feedback}}">Feedback #{{.Feedback}}</a>{{end}}</small></div><span>{{.Calls}} · {{.Failures}}</span><div>{{ms .P50}} / {{ms .P95}}{{if .Breach}} <b>Over budget</b>{{end}}{{if and .Budget.P95MS (ne $.View "sessions")}}<small>Target {{.Budget.P95MS}} ms · {{.Budget.ErrorBPS}} bp errors</small>{{end}}</div></div>{{else}}<p>No matching groups yet.</p>{{end}}
+{{end}}
+<h2>Event timeline</h2>
+{{range .Logs}}<article class="event"><div class="top"><a href="/observe/traces?trace={{.Trace}}">{{.At.Format "15:04:05.000"}} · {{.Surface}}</a>
+{{if .Session}}<a href="/observe/sessions?session={{.Session}}">Session {{short .Session}}</a>{{end}}</div>
+<div class="rel"><a href="/observe/performance?operation={{.Operation}}">{{.Operation}}</a><span>{{.Status}} · {{.Outcome}}</span><span>{{ms .Micros}} ms</span></div>
+{{if .Feedback}}<a href="/feedback#item-{{.Feedback}}">Review feedback #{{.Feedback}} →</a>{{end}}
+<details {{if $.Trace}}open{{end}}><summary>{{.Release}} · {{.Mode}} · Revision {{.Revision}}</summary>
+<small>Trace {{.Trace}} {{if .Template}}· Template {{.Template}}{{end}}</small>
+{{$total:=.Micros}}{{range $name,$v:=.Spans}}<div class="span"><span>{{$name}}</span><meter min="0" max="{{$total}}" value="{{$v}}"></meter><code>{{ms $v}} ms</code></div>{{end}}
+<a href="/studio?node={{.Operation}}">Inspect definition →</a></details></article>{{else}}<p>No retained events match this view.</p>{{end}}
+{{else}}<p>Start the PostgreSQL application with observation enabled to collect session evidence. Recent in-memory requests remain in <a href="/platform">Operations</a>.</p>{{end}}
+</section></main></body></html>

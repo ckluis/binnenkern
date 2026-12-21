@@ -1,0 +1,4 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Relay · Maintenance</title><link rel="stylesheet" href="/static/relay.css"></head><body>
+<main source="assets" live><relay-nav></relay-nav><header><div><small>{{ast_site}} · {{ast_serial}}</small><h1>{{ast_name}}</h1></div><a class="cta" href="/create?asset={{ast_id}}">＋ Request service</a></header><p>{{ast_service}}</p><h3>Service history</h3><div class="list">{{range where (rows "orders") "ord_ast_fk" "eq" .ast_id}}<order-line></order-line>{{else}}No work orders.{{end}}</div></main>
+</body></html>

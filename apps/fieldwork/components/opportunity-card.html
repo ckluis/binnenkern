@@ -1,0 +1,9 @@
+<a class="card" draggable="true" data-key="{{opp_id}}" href="/opportunities/{{opp_id}}"
+   data-action="/actions/opportunities/{{opp_id}}" data-version="opp_version" data-revision="{{opp_version}}">
+  <company-name via="opp_acc_fk"></company-name>
+  <strong>{{opp_name}}</strong>
+  <data>{{opp_amount}}</data>
+  <footer>{{template "icon-calendar"}}<close-date></close-date><div class="spacer"></div>
+    <owner-name via="opp_usr_owner_fk"></owner-name>
+  </footer>
+</a>

@@ -1,0 +1,3 @@
+{{if .ord_id}}<p>WO-{{ord_id}} · {{if .ord_alert}}<em>Escalated</em> · {{end}}{{if eq .ord_priority "urgent"}}<em>Urgent</em>{{else}}{{label .ord_priority}} priority{{end}}</p>
+{{with .links.ord_ast_fk}}<small>{{ast_name}} · {{ast_site}}</small>{{end}}{{with .links.ord_tec_owner_fk}}<small>Assigned to {{tec_name}}</small>{{end}}
+{{else if .ast_id}}<p>{{ast_site}} · {{ast_service}}</p>{{else}}<p>{{tec_trade}}</p>{{end}}

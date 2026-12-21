@@ -1,0 +1,14 @@
+.eyebrow{font-size:.78rem;font-weight:650;letter-spacing:.07em;text-transform:uppercase;color:#62637a;margin:2.6rem 0 .3rem}
+.eyebrow+h1{margin:0;font-size:clamp(1.75rem,5vw,2.45rem)}
+.tasks,.tags{display:flex;gap:.5rem;flex-wrap:wrap;margin:.8rem 0 1.75rem}
+.tasks{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,18rem),1fr))}
+.tasks a,.tags a{background:#fff;border:1px solid #dedfea;border-radius:.65rem;text-decoration:none;font-size:.91rem;color:#333452;min-width:0}
+.tasks a{display:flex;align-items:center;justify-content:space-between;gap:.7rem;padding:.85rem 1rem;font-weight:550}
+.tags a{padding:.42rem .7rem}
+.tasks b,.tasks small{border-radius:.4rem;background:#f0effb;color:#514eb7;padding:.12rem .5rem;white-space:nowrap;font-variant-numeric:tabular-nums}
+.tasks a:hover,.tags a:hover{background:#f4f3ff;border-color:#817ecd}
+summary{font-weight:580;cursor:pointer;padding:.85rem 0;border-top:1px solid #dedfea}
+pre{white-space:pre-wrap;font-size:.84rem}
+.tags span{padding:.5rem .75rem;background:#fff;border:1px solid #dedfea;border-radius:.6rem;font-size:.87rem}
+:focus-visible{outline:3px solid #514eb7;outline-offset:3px}
+@media(max-width:560px){main{padding:10px;margin:1.25rem auto}main button,summary,.tags a{min-height:44px}main input[type=search]{width:100%;margin-bottom:.7rem}main form{padding:12px}.tags a{display:flex;align-items:center}}
