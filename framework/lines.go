@@ -182,6 +182,11 @@ func (a *Engine) applyDocument(s *State, r Resource, id int, input Row, runRule 
 	if len(lines) > 0 && !create && !a.editable(r, before) {
 		return nil, fmt.Errorf("the lines of %s #%d can no longer change", r.Route, id)
 	}
+	if len(lines) > 0 && !create {
+		if e = a.lockedRecord(s, r, before); e != nil {
+			return nil, e
+		}
+	}
 	changed := false
 	for _, route := range a.linesOf(r.Route) {
 		if list, ok := lines[route]; ok {

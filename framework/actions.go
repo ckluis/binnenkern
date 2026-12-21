@@ -386,7 +386,7 @@ func (a *Engine) describe(editor bool) []Row {
 					conditions[key] = a.config.Views[c.Resource][c.Scope]
 				}
 			}
-			out = append(out, Row{"conditions": conditions, "kind": "report", "name": k, "path": "/api/reports/" + k, "tool": "report_" + k, "description": d.Description, "input": schema(Row{"period": Row{"type": "string", "description": "all, current, or YYYY-QN"}}), "definition": d})
+			out = append(out, Row{"conditions": conditions, "kind": "report", "name": k, "path": "/api/reports/" + k, "tool": "report_" + k, "description": d.Description, "input": schema(Row{"period": Row{"type": "string", "description": "all, current, a month such as 2026-11, a quarter such as 2026-Q4, a year such as 2026, or two days such as 2026-11-01..2026-11-15"}}), "definition": d})
 		}
 	}
 	for k, d := range a.config.Actions {

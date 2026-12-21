@@ -216,32 +216,6 @@ func (a *Engine) periodOf(value any) string {
 	}
 	return a.quarterAt(d, 0)
 }
-func (a *Engine) periodRows(rows []Row, key, period string) []Row {
-	if period == "" || period == "all" {
-		return rows
-	}
-	if period == "current" {
-		period = a.quarter(0)
-	}
-	out := []Row{}
-	for _, x := range rows {
-		if a.periodOf(x[key]) == period {
-			out = append(out, x)
-		}
-	}
-	return out
-}
-func prior(period string) string {
-	var y, m int
-	if _, err := fmt.Sscanf(period, "%d-Q%d", &y, &m); err != nil {
-		return ""
-	}
-	if m == 1 {
-		y--
-		m = 5
-	}
-	return fmt.Sprintf("%04d-Q%d", y, m-1)
-}
 func groupTotals(rows []Row, key, value string) []Row {
 	totals := map[int]float64{}
 	for _, x := range rows {

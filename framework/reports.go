@@ -8,7 +8,6 @@ import (
 	"math"
 	"math/big"
 	"net/url"
-	"regexp"
 	"sort"
 	"strings"
 	"time"
@@ -24,8 +23,10 @@ type Collection struct {
 	Less                                          string   `json:"Less,omitempty"`
 	Resource, Scope, Date, PeriodKey, Sum, Weight string
 	Remaining, Undated, Items                     bool
-	Offset                                        int
-	Groups                                        []string
+	// Until counts everything up to the end of the period, such as a balance.
+	Until  bool `json:"Until,omitempty"`
+	Offset int
+	Groups []string
 }
 type Metric struct{ Left, Right, Op, Measure, Unit, Description string }
 
@@ -113,13 +114,16 @@ func (b *bucket) finalizeMoney(sql bool, unit string) {
 	b.ExactTotal, b.Total = exact(b.rawTotal, &b.cents, scale)
 	b.ExactWeighted, b.Weighted = exact(b.rawWeighted, &b.hundredths, scale+2)
 }
-func (c Collection) filters(period string) url.Values {
+func (a *Engine) filters(c Collection, period string) url.Values {
 	q := url.Values{}
 	if c.Scope != "" {
 		q.Set("scope", c.Scope)
 	}
 	if c.Offset == -1 && period != "" {
-		period = prior(period)
+		period = a.prior(period)
+	}
+	if c.Until && period != "" {
+		period = a.through(period)
 	}
 	if c.Undated {
 		period = "unknown"
@@ -147,8 +151,6 @@ func (a *Engine) reportLink(route string, args url.Values) string {
 	return "/" + route + "?" + args.Encode()
 }
 
-var quarterPattern = regexp.MustCompile(`^[0-9]{4}-Q[1-4]$`)
-
 func (a *Engine) runReport(name, period string, editor bool) (Row, error) {
 	d, ok := a.config.Reports[name]
 	if !ok || !a.permits(name, false, editor) {
@@ -161,8 +163,8 @@ func (a *Engine) runReport(name, period string, editor bool) (Row, error) {
 		period = ""
 	case "":
 	default:
-		if !quarterPattern.MatchString(period) {
-			return nil, fmt.Errorf("use YYYY-Q1 through YYYY-Q4")
+		if _, _, ok := a.span(period); !ok {
+			return nil, fmt.Errorf("use a period such as 2026-11, 2026-Q4, 2026 or 2026-11-01..2026-11-15")
 		}
 	}
 	var tx *sql.Tx
@@ -191,7 +193,7 @@ func (a *Engine) runReport(name, period string, editor bool) (Row, error) {
 	sets := map[string]*collectionResult{}
 	collect := func(c Collection) (*collectionResult, error) {
 		r := a.resource(c.Resource)
-		args := c.filters(period)
+		args := a.filters(c, period)
 		result := &collectionResult{Groups: map[string][]*bucket{}, Items: []Row{}}
 		result.Grain = c.Resource
 		if c.Sum != "" {
@@ -268,7 +270,7 @@ func (a *Engine) runReport(name, period string, editor bool) (Row, error) {
 					b.Share = b.Total * 100 / result.Total
 				}
 				b.Probability = v.probability(g, k)
-				link := c.filters(period)
+				link := a.filters(c, period)
 				link.Set(g, k)
 				b.Link = a.reportLink(c.Resource, link)
 				result.Groups[g] = append(result.Groups[g], b)
@@ -327,7 +329,8 @@ func (a *Engine) runReport(name, period string, editor bool) (Row, error) {
 		}
 		details[key] = Row{"leftGrain": sets[m.Left].Grain, "rightGrain": sets[m.Right].Grain, "definition": m, "left": left, "right": right, "value": metrics[key], "reason": reason, "leftLink": sets[m.Left].Link, "rightLink": sets[m.Right].Link}
 	}
-	return Row{"calendar": Row{"zone": a.location().String(), "fiscalStart": max(1, a.config.FiscalStart)}, "period": period, "asOf": a.day(0), "prior": prior(period), "collections": sets, "metrics": metrics, "metricDetails": details, "revision": a.state.Revision}, nil
+	from, until, _ := a.span(period)
+	return Row{"from": from, "until": until, "calendar": Row{"zone": a.location().String(), "fiscalStart": max(1, a.config.FiscalStart)}, "period": period, "asOf": a.day(0), "prior": a.prior(period), "collections": sets, "metrics": metrics, "metricDetails": details, "revision": a.state.Revision}, nil
 }
 func groupKey(val any) string {
 	if val == nil {
@@ -358,6 +361,9 @@ func (a *Engine) resolveDay(s string) string {
 		return time.Date(now.Year(), m, 1, 0, 0, 0, 0, now.Location()).Format(time.DateOnly)
 	case "today":
 		return a.day(0)
+	case "lastMonthEnd":
+		now := time.Now().In(a.location())
+		return time.Date(now.Year(), now.Month(), 0, 0, 0, 0, 0, time.UTC).Format(time.DateOnly)
 	case "in30days":
 		return a.day(30)
 	case "in90days":
@@ -376,18 +382,32 @@ func (a *Engine) aggregateSQL(tx *sql.Tx, c Collection, args url.Values, out *co
 	if c.PeriodKey != "" {
 		conditions = append(conditions, col(c.PeriodKey)+"="+bind(args.Get(c.PeriodKey)))
 	}
+	// The date can sit on a linked record, such as the entry of a journal line.
+	from, dateCol := " FROM "+a.db.schema+q(r.Table)+" x", col(c.Date)
+	if own, next, linked := strings.Cut(c.Date, "."); linked {
+		to := a.resource(r.field(own).Ref)
+		from += " LEFT JOIN " + a.db.schema + q(to.Table) + " d ON d." + q(to.prefix()+"_id") + "=" + col(own)
+		dateCol = "d." + q(next)
+	}
 	if p := args.Get("period"); p != "" {
 		if p == "unknown" {
-			conditions = append(conditions, col(c.Date)+" IS NULL")
+			conditions = append(conditions, dateCol+" IS NULL")
 		} else {
-			var year, quarterNo int
-			fmt.Sscanf(p, "%d-Q%d", &year, &quarterNo)
-			start := time.Date(year, time.Month(max(1, a.config.FiscalStart)+(quarterNo-1)*3), 1, 0, 0, 0, 0, time.UTC)
-			key := col(c.Date)
-			if r.field(c.Date).Type != "date" {
+			from, until, ok := a.span(p)
+			if !ok {
+				return fmt.Errorf("invalid period %s", p)
+			}
+			f, _ := a.path(r, c.Date)
+			key := dateCol
+			if f.Type != "date" {
 				key = "CASE WHEN length(" + key + ")=10 THEN " + key + " ELSE to_char(" + key + "::timestamptz AT TIME ZONE " + bind(a.location().String()) + ",'YYYY-MM-DD') END"
 			}
-			conditions = append(conditions, key+">="+bind(start.Format(time.DateOnly)), key+"<"+bind(start.AddDate(0, 3, 0).Format(time.DateOnly)))
+			if from != "" {
+				conditions = append(conditions, key+">="+bind(from))
+			}
+			if until != "" {
+				conditions = append(conditions, key+"<="+bind(until))
+			}
 			if c.Remaining {
 				conditions = append(conditions, key+">="+bind(a.day(0)))
 			}
@@ -397,7 +417,6 @@ func (a *Engine) aggregateSQL(tx *sql.Tx, c Collection, args url.Values, out *co
 		conditions = append(conditions, clause)
 	}
 	where := " WHERE " + strings.Join(conditions, " AND ")
-	from := " FROM " + a.db.schema + q(r.Table) + " x"
 	sum := "NULL::numeric"
 	if c.Sum != "" {
 		sum = col(c.Sum) + "::numeric"

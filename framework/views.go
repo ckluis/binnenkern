@@ -73,10 +73,15 @@ func reach(key string) func(Row) any {
 // orderBy sorts numbers by value and everything else as text. A key such as
 // "jln_jrn_fk.jrn_date" sorts by a field of the linked record.
 func orderBy(rows []Row, key string) []Row {
+	// A leading minus puts the highest value first.
+	key, down := strings.CutPrefix(key, "-")
 	value := reach(key)
 	out := slices.Clone(rows)
 	slices.SortStableFunc(out, func(x, y Row) int {
 		a, b := value(x), value(y)
+		if down {
+			a, b = b, a
+		}
 		n, first := a.(float64)
 		m, second := b.(float64)
 		if first && second {
@@ -181,7 +186,7 @@ func (v *view) filtered(r *Resource) []Row {
 			}
 		}
 	}
-	if key := v.args.Get("dateField"); r.field(key) != nil {
+	if key := v.args.Get("dateField"); key != "" && v.a.dateField(r, key) {
 		rows = v.a.periodRows(rows, key, v.args.Get("period"))
 	}
 	if key := v.args.Get("fromToday"); r.field(key) != nil {
@@ -212,6 +217,19 @@ func (v *view) filtered(r *Resource) []Row {
 		}
 	}
 	return rows
+}
+
+// closedThrough gives a page the last closed day of a lock, or nothing.
+func (v *view) closedThrough(name string) (string, error) {
+	a := v.a
+	if a.root != nil {
+		a = a.root
+	}
+	l, ok := a.config.Locks[name]
+	if !ok {
+		return "", fmt.Errorf("unknown lock %s", name)
+	}
+	return a.closedThrough(&a.state, l, 0), nil
 }
 func (v *view) field(name string) Field {
 	for _, r := range v.a.model {
@@ -355,7 +373,13 @@ func (v *view) functions(ctx Row) template.FuncMap {
 			f := v.a.feature(name)
 			k, n, _ := strings.Cut(f.Target, ":")
 			return f.Enabled && v.a.permits(n, k == "action", v.a.policy == nil)
-		}, "goal": v.a.objective, "topics": v.a.topics, "quarter": v.a.quarter, "prior": prior, "periodRows": v.a.periodRows, "groupTotals": func(rows []Row, group, key string) ([]Row, error) {
+		}, "goal": v.a.objective, "topics": v.a.topics, "quarter": v.a.quarter, "prior": v.a.prior, "periods": v.a.periods, "periodName": v.a.periodName, "closedThrough": v.closedThrough, "periodSpan": func(period string) (Row, error) {
+			from, until, ok := v.a.span(period)
+			if !ok {
+				return nil, fmt.Errorf("use a period such as 2026-11")
+			}
+			return Row{"from": from, "until": until}, nil
+		}, "periodRows": v.a.periodRows, "groupTotals": func(rows []Row, group, key string) ([]Row, error) {
 			if v.field(key).CurrencyField != "" {
 				return nil, fmt.Errorf("use a grouped currency query")
 			}
@@ -438,9 +462,14 @@ func (v *view) functions(ctx Row) template.FuncMap {
 		},
 		"sequence": func() []Resource { return v.a.model },
 		"words":    strings.Fields, "quarters": func() []string { return []string{v.a.quarter(-1), v.a.quarter(0), v.a.quarter(1), v.a.quarter(2)} },
-		"principal":       func() Identity { return v.a.actor },
-		"operations":      func(q string) []Row { return v.a.searchOperations(v.a.policy == nil, q) },
-		"report":          func(name string) (Row, error) { return v.a.runReport(name, v.args.Get("period"), v.a.policy == nil) },
+		"principal":  func() Identity { return v.a.actor },
+		"operations": func(q string) []Row { return v.a.searchOperations(v.a.policy == nil, q) },
+		"report": func(name string, period ...string) (Row, error) {
+			if len(period) == 0 {
+				period = []string{v.args.Get("period")}
+			}
+			return v.a.runReport(name, period[0], v.a.policy == nil)
+		},
 		"feedbackTargets": v.a.feedbackTargets,
 		"orderBy":         orderBy,
 		"sortKey": func() string {

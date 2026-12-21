@@ -138,6 +138,13 @@ func (a *Engine) applyOperation(s *State, r Resource, id int, input Row, runRule
 	if err := a.enforceState(r, before, x, true, action); err != nil {
 		return nil, err
 	}
+	was := before
+	if create {
+		was = nil
+	}
+	if err := a.enforceLocks(s, r, was, x); err != nil {
+		return nil, err
+	}
 	if err := a.transitions(s, r, before, x); err != nil {
 		return nil, err
 	}

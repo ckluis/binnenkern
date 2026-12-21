@@ -155,7 +155,7 @@ func (a *Engine) page(w http.ResponseWriter, r *http.Request, parts []string) {
 		return
 	}
 	src := string(b)
-	if period := r.URL.Query().Get("period"); strings.Contains(src, " live>") && period != "" && period != "unknown" && period != "all" && period != "current" && !quarterPattern.MatchString(period) {
+	if period := r.URL.Query().Get("period"); strings.Contains(src, " live>") && period != "" && period != "unknown" && period != "all" && period != "current" && !a.isPeriod(period) {
 		invalidView(w, r)
 		return
 	}
@@ -222,7 +222,7 @@ func (a *Engine) page(w http.ResponseWriter, r *http.Request, parts []string) {
 	}
 	var html bytes.Buffer
 	if e = t.Execute(&html, ctx); e != nil {
-		if strings.Contains(e.Error(), "use YYYY-Q1") {
+		if strings.Contains(e.Error(), "use a period such as") {
 			invalidView(w, r)
 			return
 		}

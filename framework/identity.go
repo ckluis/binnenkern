@@ -257,7 +257,10 @@ func (a *Engine) checkDefinitions() error {
 			if slices.Contains(c.Groups, "") {
 				return fmt.Errorf("empty group in %s", key)
 			}
-			for _, k := range append([]string{c.Date, c.PeriodKey, c.Sum, c.Weight}, c.Groups...) {
+			if f, to := a.path(r, c.Date); c.Until && c.Date == "" || c.Date != "" && (f == nil || f.protected() || to != r && f.Type != "date") {
+				return fmt.Errorf("invalid report date %s", c.Date)
+			}
+			for _, k := range append([]string{c.PeriodKey, c.Sum, c.Weight}, c.Groups...) {
 				if k != "" && (r.field(k) == nil || r.field(k).protected()) {
 					return fmt.Errorf("invalid report field %s", k)
 				}
@@ -431,6 +434,9 @@ func (a *Engine) checkDefinitions() error {
 			for _, c := range d.Collections {
 				if !visible(c.Resource) {
 					return fmt.Errorf("missing report permission %s", c.Resource)
+				}
+				if _, to := a.path(a.resource(c.Resource), c.Date); to != nil && !visible(to.Route) {
+					return fmt.Errorf("missing report permission %s", to.Route)
 				}
 				for _, key := range c.Groups {
 					if ref := a.resource(c.Resource).field(key).Ref; ref != "" && !slices.Contains(p.Shared, ref) {

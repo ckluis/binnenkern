@@ -202,6 +202,13 @@ func (a *Engine) graph(editor bool) Graph {
 			}
 		}
 	}
+	for _, l := range a.config.Locks {
+		for _, key := range l.Dates {
+			if allowed[l.Resource] && fields[key] {
+				add("entity:"+l.Resource, "field:"+key, "closes")
+			}
+		}
+	}
 	for name, report := range a.config.Reports {
 		if !a.permits(name, false, editor) {
 			continue

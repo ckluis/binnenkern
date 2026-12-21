@@ -266,8 +266,11 @@ func (a *Engine) checkFormulas() error {
 	}
 	return nil
 }
+
+var relativeDays = []string{"$today", "$tomorrow", "$in30days", "$in90days", "$lastMonthEnd"}
+
 func relativeDay(f Field, v any) bool {
-	return f.Type == "date" && slices.Contains([]any{"$today", "$tomorrow", "$in30days", "$in90days"}, v)
+	return f.Type == "date" && slices.Contains(relativeDays, fmt.Sprint(v))
 }
 
 // calculate refreshes every formula on one record and reports a change.

@@ -366,7 +366,45 @@ In each app, registry.json defines typed fields, references, validation and prob
 | Mark a deal won | POST /api/actions/win_deal | act_win_deal |
 | Dispatch workload | GET /api/reports/shift | report_shift |
 
-The Forecast page binds `{{with report "forecast"}}` once and passes its result to three components. The same named report accepts all, current or a calendar quarter. See /help in a browser, /help?mode=goal&q=win_deal as an editor, and /openapi.json for the permitted operations. JSON writes use the current record id and version, plus exactly the declared inputs. For example, dispatch takes `{"id":401,"version":1,"ord_tec_owner_fk":2}`. A stale version or ineligible record returns 409. Refresh before resubmitting.
+The Forecast page binds `{{with report "forecast"}}` once and passes its result to three components. The same named report accepts any period below. See /help in a browser, /help?mode=goal&q=win_deal as an editor, and /openapi.json for the permitted operations. JSON writes use the current record id and version, plus exactly the declared inputs. For example, dispatch takes `{"id":401,"version":1,"ord_tec_owner_fk":2}`. A stale version or ineligible record returns 409. Refresh before resubmitting.
+
+### Report on a period
+
+A period is one of these, in the API, in MCP and in the `period` parameter of a page:
+
+| Period | Covers |
+|---|---|
+| `2026-11` | A month |
+| `2026-Q4` | A quarter of the fiscal year that starts in `FiscalStart` |
+| `2026` | A fiscal year |
+| `2026-11-05..2026-12-04` | Any days, both included. Leave out one end to keep it open |
+| `current`, `all` | This quarter, or everything |
+
+`Date` in a collection names the date to filter on. It can sit on a linked record, such as `jln_jrn_fk.jrn_date` for the lines of a journal entry. A role then needs both resources. `"Offset": -1` reads the period before, and `"Until": true` reads everything up to the end of the period. Use the first for a comparison and the second for a balance:
+
+```json
+"balance": {"Description": "Balances on a date.", "Metrics": {}, "Collections": {
+  "stand": {"Resource": "posting_lines", "Date": "jln_jrn_fk.jrn_date", "Until": true, "Sum": "jln_debit", "Less": "jln_credit", "Groups": ["jln_lac_fk"], "NetBy": ["jln_lac_fk"]}
+}}
+```
+
+The answer has the first and last day in `from` and `until`. In a page, `report "balance" "2026-11"` asks for one period whatever the address says. `periods "month" 12` lists this month and the eleven before it, and also takes `quarter` or `year`. `prior`, `periodName` and `periodSpan` give the period before, its name and its days. `orderBy` sorts rows by a field, and a minus in front, as in `"-per_end"`, puts the highest first.
+
+### Close a period
+
+`Locks` in app.json closes a stretch of time for the whole app:
+
+```json
+"Locks": {"books": {
+  "Resource": "periods", "Scope": "closed", "Date": "per_end",
+  "Dates": ["jrn_date", "mov_date"],
+  "Message": "The books are closed through {date}. Use a later date."
+}}
+```
+
+Every `periods` record in the `closed` view closes all days through its `per_end`. A record with one of the `Dates` can then no longer be added on those days, moved into or out of them, or changed there. That holds for people, roles, actions, workflows and MCP alike, also for a role that cannot see the periods. If any step of an action is refused, nothing of the action is saved. Formulas still settle.
+
+Only days that are over can be closed, and closing goes forward. To undo it, let an action move the record out of the scope, starting with the last one. `closedThrough "books"` gives a page the last closed day. `$lastMonthEnd` is a default for the date of the next one.
 
 ### Named access
 
@@ -669,6 +707,7 @@ When you add fields, formulas or tables to an app, its saved records are brought
 
 - A new required field takes the value it copies with `from`, or else its `default`. If it has neither, the upgrade stops and names the field and the number of records.
 - Formulas are calculated again.
+- When a record in `Records` gives a value for the new field, that record takes it instead of the default.
 - `Records` in app.json lists reference records that the rules rely on, by resource, such as the accounts a workflow posts to. Each one needs its id. Missing ones are added to new and existing workspaces. Existing ones are never overwritten.
 - An existing field can become optional, stop being unique or allow longer text.
 - Each changed record gets a new version, so a form opened before the upgrade cannot overwrite it.

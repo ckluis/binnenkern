@@ -120,7 +120,7 @@ func (a *Engine) valueOf(s *State, value any, made map[string]int, from ...recor
 	if !ok || !strings.HasPrefix(ref, "$") {
 		return value
 	}
-	if slices.Contains([]string{"$today", "$tomorrow", "$in30days", "$in90days"}, ref) {
+	if slices.Contains(relativeDays, ref) {
 		return a.relative(ref)
 	}
 	if route, ok := strings.CutPrefix(ref, newRecord); ok {

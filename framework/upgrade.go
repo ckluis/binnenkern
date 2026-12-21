@@ -107,6 +107,14 @@ func (a *Engine) fillRequired(s *State) error {
 				}
 				for _, id := range ids {
 					v := a.inherited(*s, r, f, s.find(r.Route, id))
+					if v == nil {
+						// A listed record knows its own value better than the default does.
+						for _, given := range a.config.Records[r.Route] {
+							if num(given[r.prefix()+"_id"]) == id {
+								v = given[f.Name]
+							}
+						}
+					}
 					if v == nil && f.Default != nil && f.From == "" {
 						v = a.defaultFor(f)
 					}
