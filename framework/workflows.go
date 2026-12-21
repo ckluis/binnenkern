@@ -25,8 +25,9 @@ type Step struct {
 	After                       int
 	Create                      *Rule
 	Set                         Row `json:"Set,omitempty"`
-	// Of moves When and Set to the one record of this route that refers to the
-	// source, such as the bill of a returned receipt.
+	// Of moves When and Set to another record. A route means the one record that
+	// refers to the source, such as the bill of a returned receipt. A reference
+	// such as $new.payments.pay_inv_fk names the record itself.
 	Of string `json:"Of,omitempty"`
 }
 type Run struct {
@@ -76,7 +77,7 @@ func (a *Engine) digest(f Flow) string {
 		include(step.Action)
 		include(step.WaitFor)
 		if step.When != "" {
-			views[strings.TrimPrefix(step.Of+"."+step.When, ".")] = a.config.Views[step.on(f)][step.When]
+			views[strings.TrimPrefix(step.Of+"."+step.When, ".")] = a.config.Views[a.on(step, f)][step.When]
 		}
 	}
 	info := Row{"flow": f, "actions": actions, "views": views}
@@ -110,10 +111,10 @@ func (a *Engine) validateFlows() error {
 			if step.Calendar != "" && (step.After <= 0 || a.config.Calendars[step.Calendar].Zone == "") {
 				return fail
 			}
-			if step.Of != "" && (len(step.Set) == 0 || a.counterpart(step.Of, r) == nil) {
+			if step.Of != "" && (len(step.Set) == 0 || !a.checkOf(step, f, made)) {
 				return fail
 			}
-			if step.When != "" && a.config.Views[step.on(f)][step.When] == nil {
+			if step.When != "" && a.config.Views[a.on(step, f)][step.When] == nil {
 				return fail
 			}
 			if step.Approve != "" {
@@ -155,7 +156,7 @@ func (a *Engine) validateFlows() error {
 			if len(step.Set) > 0 {
 				n++
 				for key, value := range step.Set {
-					if f := a.resource(step.on(f)).field(key); f == nil || f.Ref != "" || !a.checkValue(f, value, made, r) {
+					if f := a.resource(a.on(step, f)).field(key); f == nil || f.Ref != "" || !a.checkValue(f, value, made, r) {
 						return fail
 					}
 				}
@@ -257,9 +258,9 @@ func (a *Engine) advance(s *State, run *Run, now time.Time) error {
 		run.Next++
 		to, target := r, x
 		if step.Of != "" {
-			to = a.resource(step.Of)
-			if target = a.matching(s, step.Of, record{r, x}); target == nil {
-				run.History = append(run.History, "no "+step.Of)
+			to = a.resource(a.on(step, f))
+			if target = a.target(s, step, run.Made, record{r, x}); target == nil {
+				run.History = append(run.History, "no "+to.Route)
 				continue
 			}
 		}

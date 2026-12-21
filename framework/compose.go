@@ -468,6 +468,61 @@ func (a *Engine) input(d Action, key string) *Field {
 	return root.resource(route).fieldOrNil(key)
 }
 
+// Choice limits a reference input to the records that fit, such as the open
+// invoices of one customer. Match compares fields of the offered record with
+// values of the source record, and Scope names a view it has to be in.
+type Choice struct {
+	Scope string `json:"Scope,omitempty"`
+	Match Row    `json:"Match,omitempty"`
+}
+
+// chosen lists the records an input accepts. The second result tells whether
+// the action limits this input at all.
+func (a *Engine) chosen(d Action, key string, x Row) ([]Row, bool) {
+	c, ok := d.Choices[key]
+	if !ok {
+		return nil, false
+	}
+	r := a.resource(a.input(d, key).Ref)
+	if r == nil {
+		return nil, true
+	}
+	source := record{a.resource(d.Resource), x}
+	var rows []Row
+	names := slices.Sorted(maps.Keys(c.Match))
+	for i, name := range names {
+		f, want := r.field(name), a.valueOf(&a.state, c.Match[name], nil, source)
+		if f == nil || want == nil {
+			return nil, true
+		}
+		if i == 0 {
+			rows = slices.Clone(a.state.where(r.Route, f.Key, want))
+			continue
+		}
+		rows = slices.DeleteFunc(rows, func(row Row) bool { return row[f.Key] != want })
+	}
+	if len(names) == 0 {
+		rows = slices.Clone(a.state.all(r.Route))
+	}
+	return slices.DeleteFunc(rows, func(row Row) bool { return !a.eligible(Action{Resource: r.Route, Scope: c.Scope}, row) }), true
+}
+func (a *Engine) checkChoices(name string, d Action) error {
+	for key, c := range d.Choices {
+		bad := fmt.Errorf("invalid choices for %s on action %s", key, name)
+		f := a.input(d, key)
+		if !slices.Contains(d.Inputs, key) || f == nil || f.Ref == "" || c.Scope == "" && len(c.Match) == 0 || c.Scope != "" && a.config.Views[f.Ref][c.Scope] == nil {
+			return bad
+		}
+		for field, value := range c.Match {
+			to := a.resource(f.Ref).field(field)
+			if to == nil || to.protected() || !a.checkValue(to, value, nil, a.resource(d.Resource)) {
+				return bad
+			}
+		}
+	}
+	return nil
+}
+
 // suggest offers a starting value for an input, such as the amount still due.
 func (a *Engine) suggest(d Action, key string, x Row) any {
 	if v, ok := d.Suggest[key]; ok {
@@ -475,6 +530,9 @@ func (a *Engine) suggest(d Action, key string, x Row) any {
 	}
 	if f := a.input(d, key); f != nil && f.Default != nil {
 		return a.defaultFor(*f)
+	}
+	if list, _ := a.chosen(d, key, x); len(list) == 1 {
+		return list[0]["id"]
 	}
 	return nil
 }
@@ -502,12 +560,45 @@ func (a *Engine) checkCreates(name string, d Action) error {
 	return nil
 }
 
-// on names the resource a step reads its condition from and changes.
-func (s Step) on(f Flow) string {
-	if s.Of != "" {
-		return s.Of
+// on names the resource a step reads its condition from and changes. Of is a
+// route that refers to the source, or a $reference to one record.
+func (a *Engine) on(s Step, f Flow) string {
+	ref, ok := strings.CutPrefix(s.Of, "$")
+	if !ok {
+		if s.Of != "" {
+			return s.Of
+		}
+		return f.Resource
 	}
-	return f.Resource
+	r := a.resource(f.Resource)
+	if made, field := strings.CutPrefix(s.Of, newRecord); field {
+		route, key, _ := strings.Cut(made, ".")
+		r, ref = a.resource(route), key
+	}
+	if link := r.fieldOrNil(ref); link != nil {
+		return link.Ref
+	}
+	return ""
+}
+
+// checkOf accepts a counterpart, or a link of the source or of a new record.
+func (a *Engine) checkOf(s Step, f Flow, made []string) bool {
+	source := a.resource(f.Resource)
+	if !strings.HasPrefix(s.Of, "$") {
+		return a.counterpart(s.Of, source) != nil
+	}
+	return a.checkValue(&Field{Type: "integer", Ref: a.on(s, f)}, s.Of, made, source) && a.resource(a.on(s, f)) != nil
+}
+
+// target finds the record a step reads and changes, or nil when there is none.
+func (a *Engine) target(s *State, step Step, made map[string]int, source record) Row {
+	switch {
+	case step.Of == "":
+		return source.row
+	case strings.HasPrefix(step.Of, "$"):
+		return s.find(a.on(step, Flow{Resource: source.resource.Route}), num(a.valueOf(s, step.Of, made, source)))
+	}
+	return a.matching(s, step.Of, source)
 }
 
 // flowSets lets a lifecycle name an action whose workflow moves the state.
@@ -517,7 +608,7 @@ func (a *Engine) flowSets(action, route, field, value string) bool {
 			continue
 		}
 		for _, step := range flow.Steps {
-			if step.Set[field] == value && step.on(flow) == route {
+			if step.Set[field] == value && a.on(step, flow) == route {
 				return true
 			}
 		}

@@ -277,6 +277,19 @@ func (a *Engine) capabilities(route string, id int, editor bool) (Row, error) {
 		if changes := a.declaredChanges(r, x, d, nil); len(changes) > 0 {
 			op["changes"] = changes
 		}
+		offered := Row{}
+		for _, k := range d.Inputs {
+			if list, limited := a.chosen(d, k, x); limited {
+				options := []Row{}
+				for _, row := range list[:min(len(list), 50)] {
+					options = append(options, Row{"id": row["id"], "title": a.recordTitle(*a.resource(a.input(d, k).Ref), row)})
+				}
+				offered[k] = options
+			}
+		}
+		if len(offered) > 0 {
+			op["options"] = offered
+		}
 		signal := d.signal(op["name"].(string))
 		var follow []string
 		for _, flow := range a.config.Workflows {

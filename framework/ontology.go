@@ -262,11 +262,11 @@ func (a *Engine) graph(editor bool) Graph {
 					add("action:"+step.WaitFor, id, "awaits")
 				}
 				if step.When != "" {
-					add("concept:"+step.on(f)+"."+step.When, id, "condition")
+					add("concept:"+a.on(step, f)+"."+step.When, id, "condition")
 				}
 				refs(id, step.Set)
 				if step.Of != "" {
-					add("entity:"+step.Of, id, "changes")
+					add("entity:"+a.on(step, f), id, "changes")
 				}
 				if step.Create != nil {
 					add("entity:"+step.Create.Create, id, "creates")

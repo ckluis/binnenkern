@@ -11,12 +11,13 @@ import (
 )
 
 type Action struct {
-	Label                              string     `json:"Label,omitempty"`
-	Creates                            *Rule      `json:"Creates,omitempty"`
-	Suggest                            Row        `json:"Suggest,omitempty"`
-	Percent                            *int       `json:"Percent,omitempty"`
-	Extension                          *Extension `json:"Extension,omitempty"`
-	DifferentFrom                      string     `json:"DifferentFrom,omitempty"`
+	Label                              string            `json:"Label,omitempty"`
+	Creates                            *Rule             `json:"Creates,omitempty"`
+	Suggest                            Row               `json:"Suggest,omitempty"`
+	Choices                            map[string]Choice `json:"Choices,omitempty"`
+	Percent                            *int              `json:"Percent,omitempty"`
+	Extension                          *Extension        `json:"Extension,omitempty"`
+	DifferentFrom                      string            `json:"DifferentFrom,omitempty"`
 	Event                              string
 	Description, Resource, Scope, Self string
 	Inputs                             []string
@@ -132,6 +133,9 @@ func (a *Engine) actionValues(d Action, x, in Row) (Row, error) {
 		}
 		if f.Ref != "" && a.state.find(f.Ref, num(v)) == nil {
 			return nil, forbidden
+		}
+		if list, limited := a.chosen(d, k, x); limited && !slices.ContainsFunc(list, func(c Row) bool { return c["id"] == v }) {
+			return nil, fmt.Errorf("%s does not fit this record", f.Label)
 		}
 		values[k] = v
 	}
@@ -387,7 +391,7 @@ func (a *Engine) describe(editor bool) []Row {
 	}
 	for k, d := range a.config.Actions {
 		if a.permits(k, true, editor) {
-			out = append(out, Row{"kind": "action", "label": d.caption(k), "name": k, "path": "/api/actions/" + k, "tool": "act_" + k, "description": d.Description, "input": a.actionSchema(d), "resource": d.Resource, "requires": d.Require, "creates": d.Creates, "scope": d.Scope, "effects": d.Set, "extension": d.Extension, "percent": d.Percent, "differentFrom": d.DifferentFrom, "event": d.Event, "after": d.After, "delaySeconds": d.Delay, "self": d.Self, "conditions": a.config.Views[d.Resource][d.Scope]})
+			out = append(out, Row{"kind": "action", "label": d.caption(k), "name": k, "path": "/api/actions/" + k, "tool": "act_" + k, "description": d.Description, "input": a.actionSchema(d), "resource": d.Resource, "requires": d.Require, "creates": d.Creates, "choices": d.Choices, "scope": d.Scope, "effects": d.Set, "extension": d.Extension, "percent": d.Percent, "differentFrom": d.DifferentFrom, "event": d.Event, "after": d.After, "delaySeconds": d.Delay, "self": d.Self, "conditions": a.config.Views[d.Resource][d.Scope]})
 		}
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i]["path"].(string) < out[j]["path"].(string) })
@@ -559,6 +563,11 @@ func (a *Engine) unavailable(name string, x Row, editor bool) string {
 	}
 	if !a.eligible(d, x) {
 		return "The current record does not meet the action conditions."
+	}
+	for _, k := range d.Inputs {
+		if list, limited := a.chosen(d, k, x); limited && len(list) == 0 {
+			return "There is no " + strings.ToLower(a.input(d, k).Label) + " to choose."
+		}
 	}
 	return ""
 }

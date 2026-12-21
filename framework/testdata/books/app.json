@@ -58,6 +58,15 @@
             "0"
           ]
         }
+      ],
+      "open": [
+        {
+          "Field": "inv_status",
+          "Op": "eq",
+          "Values": [
+            "Open"
+          ]
+        }
       ]
     },
     "orders": {
@@ -166,6 +175,28 @@
             }
           }
         ]
+      }
+    },
+    "pay_chosen": {
+      "Description": "Record a payment for a chosen invoice of an order.",
+      "Resource": "orders",
+      "Inputs": [
+        "pay_inv_fk",
+        "pay_amount",
+        "pay_date",
+        "pay_reference"
+      ],
+      "Choices": {
+        "pay_inv_fk": {
+          "Scope": "open",
+          "Match": {
+            "inv_sor_fk": "$sor_id"
+          }
+        }
+      },
+      "Creates": {
+        "Create": "payments",
+        "Values": {}
       }
     }
   },
@@ -343,6 +374,19 @@
           }
         }
       ]
+    },
+    "pay_chosen": {
+      "Resource": "orders",
+      "On": "pay_chosen",
+      "Steps": [
+        {
+          "Of": "$new.payments.pay_inv_fk",
+          "When": "settled",
+          "Set": {
+            "inv_status": "Paid"
+          }
+        }
+      ]
     }
   },
   "Lifecycles": {
@@ -386,7 +430,8 @@
       "Via": {
         "Paid": [
           "record_payment",
-          "pay_order"
+          "pay_order",
+          "pay_chosen"
         ]
       },
       "WorkflowOnly": true,

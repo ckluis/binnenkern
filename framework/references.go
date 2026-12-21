@@ -41,6 +41,15 @@ func (v *view) reference(route string, f Field, selected any, required bool) Row
 	return props
 }
 
+// offered draws only the records an action accepts.
+func (v *view) offered(f Field, list []Row, selected any) Row {
+	r, options := v.a.resource(f.Ref), []Row{}
+	for _, row := range list {
+		options = append(options, Row{"id": row["id"], "name": v.a.recordTitle(*r, row), "selected": row["id"] == selected})
+	}
+	return Row{"large": false, "name": f.Name, "from": "", "field": f, "required": true, "parent": nil, "options": options}
+}
+
 func (a *Engine) referenceOptions(w http.ResponseWriter, r *http.Request) {
 	if err := r.ParseForm(); err != nil {
 		http.Error(w, "Invalid search", 400)

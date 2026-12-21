@@ -191,6 +191,12 @@ func TestLineDefinitions(t *testing.T) {
 		{`"$invoices.inv_due"`, `"$invoices.inv_status"`},
 		{`"$invoices"`, `"$shipments"`},
 		{`"Of": "invoices"`, `"Of": "shipments"`},
+		{`"$new.payments.pay_inv_fk"`, `"$new.payments.pay_amount"`},
+		{`"$new.payments.pay_inv_fk"`, `"$new.invoices.inv_sor_fk"`},
+		{`"inv_sor_fk": "$sor_id"
+          }`, `"inv_sor_fk": "$sor_name"
+          }`},
+		{`"Scope": "open"`, `"Scope": "late"`},
 	} {
 		dir := t.TempDir()
 		if err := os.CopyFS(dir, os.DirFS("testdata/books")); err != nil {
@@ -325,6 +331,27 @@ func TestCounterpart(t *testing.T) {
 	has(t, a.get("/api/invoices/1"), `"inv_paid":1`, `"inv_status":"Open"`)
 	pay("4", "ACH-2", fmt.Sprint(invoice.Due-1), 200)
 	has(t, a.get("/api/invoices/1"), `"inv_due":0`, `"inv_status":"Paid"`)
+}
+
+// The caller picks one of the records that fit, and the workflow changes it.
+func TestChoices(t *testing.T) {
+	a := open(t, bk.Options{Dir: "testdata/books"})
+	pay := func(order, version, invoice, reference, amount string, status int) string {
+		return a.do("POST", "/api/actions/pay_chosen", `{"id":`+order+`,"version":`+version+`,"pay_inv_fk":`+invoice+`,"pay_date":"2026-02-01","pay_reference":"`+reference+`","pay_amount":`+amount+`}`, status)
+	}
+	has(t, a.get("/api/capabilities?resource=orders&id=1"), "There is no invoice to choose.")
+	a.do("POST", "/api/orders", `{"sor_name":"Second","sor_date":"2026-01-06","sor_usr_fk":2,"order_lines":[{"sol_prd_fk":2,"sol_quantity":1}]}`, 200)
+	for _, id := range []string{"1", "2"} {
+		a.do("POST", "/api/actions/confirm_order", `{"id":`+id+`,"version":1}`, 200)
+		a.do("POST", "/api/actions/invoice_order", `{"id":`+id+`,"version":2}`, 200)
+	}
+	has(t, a.get("/api/capabilities?resource=orders&id=2"), `"options":{"pay_inv_fk":[{"id":2,`)
+	has(t, pay("2", "3", "1", "ACH-1", "1", 422), "does not fit this record")
+	has(t, a.do("POST", "/api/actions/pay_chosen/preview", `{"id":2,"version":3,"pay_inv_fk":1,"pay_amount":1}`, 200), "does not fit this record")
+	pay("2", "3", "2", "ACH-1", "150", 200)
+	has(t, a.get("/api/invoices/2"), `"inv_due":0`, `"inv_status":"Paid"`)
+	has(t, a.get("/api/invoices/1"), `"inv_paid":0`, `"inv_status":"Open"`)
+	pay("2", "4", "2", "ACH-2", "1", 409)
 }
 
 // A state can be reached through more than one action.

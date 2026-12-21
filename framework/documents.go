@@ -36,6 +36,7 @@ func (v *view) commands(route string, id any) []Row {
 		}
 		var fields []Field
 		self := ""
+		choices := map[string][]Row{}
 		for _, k := range d.Inputs {
 			if k == d.Self && a.policy != nil {
 				self = k
@@ -43,9 +44,14 @@ func (v *view) commands(route string, id any) []Row {
 			}
 			f := *a.input(d, k)
 			f.Default = a.suggest(d, k, x)
+			if list, limited := a.chosen(d, k, x); limited {
+				for _, row := range list {
+					choices[k] = append(choices[k], a.context(*a.resource(f.Ref), row, 0))
+				}
+			}
 			fields = append(fields, f)
 		}
-		out = append(out, Row{"name": name, "label": d.caption(name), "description": d.Description, "fields": fields, "lines": a.choices(d, x), "event": d.Event, "self": self, "id": id, "version": x["version"]})
+		out = append(out, Row{"name": name, "label": d.caption(name), "description": d.Description, "fields": fields, "choices": choices, "lines": a.choices(d, x), "event": d.Event, "self": self, "id": id, "version": x["version"]})
 	}
 	return out
 }

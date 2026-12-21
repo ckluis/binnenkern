@@ -144,7 +144,24 @@ A workflow step with `Of` changes that record instead of the source. `When` then
 {"Of": "bills", "When": "settled", "Set": {"bil_status": "Paid"}}
 ```
 
-The step is skipped when no such record exists. The lifecycle of the bill still applies, and its `Via` can name the action on the receipt.
+`Of` can also name the record itself, through a link of the source or of a document made earlier in the run: `"Of": "$new.credit_uses.cru_inv_paid_fk"`. The step is skipped when no such record exists. The lifecycle of the bill still applies, and its `Via` can name the action on the receipt.
+
+### Offer only the records that fit
+
+An input that refers to another record normally accepts any record the caller may read. `Choices` limits it:
+
+```json
+"use_credit": {
+  "Resource": "credits",
+  "Inputs": ["cru_inv_paid_fk", "cru_date"],
+  "Choices": {"cru_inv_paid_fk": {"Scope": "open", "Match": {"inv_acc_fk": "$crd_acc_fk"}}},
+  "Creates": {"Create": "credit_uses", "Values": {"cru_crd_fk": "$crd_id"}}
+}
+```
+
+`Match` compares fields of the offered record with values of the source, and `Scope` names a view it has to be in. The server refuses any other record with 422. When nothing fits, the action is not available. When one record fits, it is the suggestion.
+
+In a page, each entry of `commands` has `choices` with the records for every limited input. Role workspaces draw the list on their own, and `/api/capabilities` returns the first 50 as `options`.
 
 ### Let people choose the lines
 

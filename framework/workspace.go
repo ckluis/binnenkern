@@ -153,7 +153,11 @@ func (a *Engine) workspace(w http.ResponseWriter, req *http.Request) bool {
 					}
 					input := Row{"field": f, "value": a.suggest(d, k, x)}
 					if f.Ref != "" {
-						input["reference"] = v.reference(r.Route, *f, nil, true)
+						reference := v.reference(r.Route, *f, nil, true)
+						if list, limited := a.chosen(d, k, x); limited {
+							reference = v.offered(*f, list, input["value"])
+						}
+						input["reference"] = reference
 					}
 					inputs = append(inputs, input)
 				}
