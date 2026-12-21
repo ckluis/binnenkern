@@ -1,0 +1,203 @@
+package binnenkern
+
+import (
+	"fmt"
+	"maps"
+	"path/filepath"
+	"slices"
+	"strings"
+)
+
+// An updated application opens the records an earlier version saved. A new
+// required field takes its value from the record it copies from, or from its
+// default. New formulas are calculated, and records the definitions rely on
+// are added. Nothing a person entered is changed.
+
+// upgrade returns the state as the current model needs it. Its touched records
+// are the ones that changed. With all set, every formula is calculated again,
+// because an earlier version may have used another one.
+func (a *Engine) upgrade(old State, all bool) (State, error) {
+	s := old.clone()
+	if s.index == nil {
+		s.index = &index{rows: old.Rows}
+	}
+	if e := a.addRecords(&s); e != nil {
+		return old, e
+	}
+	if e := a.fillRequired(&s); e != nil {
+		return old, e
+	}
+	all = all || len(s.touched) > 0
+	for _, r := range a.model {
+		for _, f := range r.Fields {
+			all = all || f.Formula != "" && slices.ContainsFunc(s.Rows[r.Route], func(x Row) bool { return x[f.Key] == nil })
+		}
+	}
+	if all {
+		if e := a.recalculate(&s); e != nil {
+			return old, e
+		}
+	}
+	for route, ids := range s.touched {
+		for id := range ids {
+			if x := old.find(route, id); x != nil {
+				s.edit(route, id)["version"] = float64(num(x["version"]) + 1)
+			}
+		}
+	}
+	return s, nil
+}
+
+// addRecords adds the records in the definitions that do not exist yet.
+func (a *Engine) addRecords(s *State) error {
+	for _, r := range a.model {
+		for _, given := range a.config.Records[r.Route] {
+			id := num(given[r.prefix()+"_id"])
+			if s.find(r.Route, id) != nil {
+				continue
+			}
+			x := Row{"version": 1.0}
+			for name, v := range given {
+				x[r.field(name).Key] = v
+			}
+			s.put(r.Route, x)
+		}
+	}
+	return nil
+}
+func (a *Engine) checkRecords() error {
+	for route, rows := range a.config.Records {
+		r := a.resource(route)
+		if r == nil {
+			return fmt.Errorf("Records names unknown resource %s", route)
+		}
+		seen := map[int]bool{}
+		for _, x := range rows {
+			id := num(x[r.prefix()+"_id"])
+			if id < 1 || seen[id] {
+				return fmt.Errorf("each record in Records.%s needs its own %s_id", route, r.prefix())
+			}
+			seen[id] = true
+			for name, v := range x {
+				f := r.field(name)
+				if f == nil || f.Name != name || f.Key == "version" || f.Formula != "" || f.protected() || !f.check(v) {
+					return fmt.Errorf("invalid %s in Records.%s", name, route)
+				}
+			}
+		}
+	}
+	return nil
+}
+
+// fillRequired repeats because a value can come from a record that is itself
+// missing it, such as a line that copies a new field of its product.
+func (a *Engine) fillRequired(s *State) error {
+	for {
+		filled, short := false, map[string]int{}
+		for _, r := range a.model {
+			for _, f := range r.Fields {
+				if f.Optional || f.Formula != "" {
+					continue
+				}
+				var ids []int
+				for _, x := range s.Rows[r.Route] {
+					if x[f.Key] == nil {
+						ids = append(ids, num(x["id"]))
+					}
+				}
+				for _, id := range ids {
+					v := a.inherited(*s, r, f, s.find(r.Route, id))
+					if v == nil && f.Default != nil && f.From == "" {
+						v = a.defaultFor(f)
+					}
+					if v == nil {
+						short[f.Name]++
+						continue
+					}
+					s.edit(r.Route, id)[f.Key] = v
+					filled = true
+				}
+			}
+		}
+		if len(short) == 0 {
+			return nil
+		}
+		if filled {
+			continue
+		}
+		// What is left copies from nothing. Use the default then.
+		for _, r := range a.model {
+			for _, f := range r.Fields {
+				if short[f.Name] == 0 {
+					continue
+				}
+				if f.Default == nil {
+					return fmt.Errorf("%d saved %s have no %s. Give the field a default, or make it optional", short[f.Name], r.Route, f.Name)
+				}
+				for _, x := range slices.Clone(s.Rows[r.Route]) {
+					if x[f.Key] == nil {
+						s.edit(r.Route, num(x["id"]))[f.Key] = a.defaultFor(f)
+					}
+				}
+			}
+		}
+	}
+}
+func (a *Engine) inherited(s State, r Resource, f Field, x Row) any {
+	link, key, ok := strings.Cut(f.From, ".")
+	if !ok {
+		return nil
+	}
+	via := r.field(link)
+	row := s.find(via.Ref, num(x[via.Key]))
+	if row == nil {
+		return nil
+	}
+	return row[a.resource(via.Ref).field(key).Key]
+}
+
+// recalculate is calculateAll for saved records. It copies the ones it changes.
+func (a *Engine) recalculate(s *State) error {
+	var last error
+	for range len(a.model) + 1 {
+		changed := false
+		last = nil
+		for _, r := range a.model {
+			if !slices.ContainsFunc(r.Fields, func(f Field) bool { return f.Formula != "" }) {
+				continue
+			}
+			for _, x := range slices.Clone(s.Rows[r.Route]) {
+				next := maps.Clone(x)
+				moved, e := a.calculate(s, r, next)
+				if e != nil {
+					last = fmt.Errorf("%s #%d: %w", r.Route, num(x["id"]), e)
+				}
+				if moved {
+					maps.Copy(s.edit(r.Route, num(x["id"])), next)
+					changed = true
+				}
+			}
+		}
+		if !changed {
+			break
+		}
+	}
+	return last
+}
+
+// definitions reads the model and configuration of an application folder.
+func definitions(dir string) (Snapshot, error) {
+	var s Snapshot
+	if e := load(filepath.Join(dir, "app.json"), &s.Config); e != nil {
+		return s, e
+	}
+	return s, load(filepath.Join(dir, "registry.json"), &s.Model)
+}
+func (c *Config) expand() {
+	if w := c.Workflow; w != nil {
+		if c.Workflows == nil {
+			c.Workflows = map[string]Flow{}
+		}
+		c.Workflows["legacy"] = Flow{Resource: w.Resource, Field: w.Field, Equals: w.Equals, Once: true, Steps: []Step{{Create: w}}}
+	}
+}

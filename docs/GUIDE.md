@@ -591,7 +591,28 @@ base=$(printf '%s' "$plan" | python3 -c 'import json,sys;print(json.load(sys.std
 go run ./cmd/binnenkern -catalog install -snapshot "$pkg" -base "$base"
 ```
 
-Installation adds compatible entities, fields, workflows and lifecycles. Conflicting definitions reject the package. Reinstalling identical definitions makes no change. For a complete exported snapshot use catalog plan and extend instead. Additions to existing tables must be nullable. DDL and the new version commit together. Renames, drops and rollback across physical additions require an explicit migration. Take a backup and allow for table locks.
+Installation adds compatible entities, fields, workflows and lifecycles. Conflicting definitions reject the package. Reinstalling identical definitions makes no change. For a complete exported snapshot use catalog plan and extend instead. DDL and the new version commit together. Renames, drops and rollback across physical additions require an explicit migration. Take a backup and allow for table locks.
+
+### Open older data with a new version
+
+When you add fields, formulas or tables to an app, its saved records are brought up to date.
+
+- A new required field takes the value it copies with `from`, or else its `default`. If it has neither, the upgrade stops and names the field and the number of records.
+- Formulas are calculated again.
+- `Records` in app.json lists reference records that the rules rely on, by resource, such as the accounts a workflow posts to. Each one needs its id. Missing ones are added to new and existing workspaces. Existing ones are never overwritten.
+- An existing field can become optional, stop being unique or allow longer text.
+- Each changed record gets a new version, so a form opened before the upgrade cannot overwrite it.
+
+A file workspace upgrades when it opens, and the file itself changes at the next save. Copy it first if you may need to go back. For PostgreSQL, compare the files of the app with the database, then apply the version that the plan prints:
+
+```bash
+go run ./cmd/binnenkern plan -app path/to/app
+go run ./cmd/binnenkern migrate -app path/to/app -base 4
+```
+
+The plan lists each changed definition and how many records it will write. The files replace the active definitions, so export any changes made in Studio first. The columns, records and new version commit in one transaction. Running servers follow without a restart, except for pages and components, which they read from disk.
+
+`bash tests/upgrade.sh` checks this on a disposable database.
 
 ### Interface and improvement cycle
 

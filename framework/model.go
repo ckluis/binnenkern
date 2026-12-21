@@ -81,20 +81,23 @@ type Config struct {
 	TimeZone     string                  `json:"TimeZone,omitempty"`
 	FiscalStart  int                     `json:"FiscalStart,omitempty"`
 
-	Budgets           map[string]Budget    `json:"Budgets,omitempty"`
-	Offers            map[string]Offer     `json:"Offers,omitempty"`
-	Stewards          map[string]Steward   `json:"Stewards,omitempty"`
-	Deliveries        map[string]Delivery  `json:"Deliveries,omitempty"`
-	Lifecycles        map[string]Lifecycle `json:"Lifecycles,omitempty"`
-	Lines             map[string]Lines     `json:"Lines,omitempty"`
-	Notices           []Notice
-	Checks            map[string]Check
-	Workflows         map[string]Flow
-	ReportPages       map[string]string
-	FieldTerms        map[string][]string
-	Reports           map[string]Report
-	Actions           map[string]Action
-	Policies          map[string]Policy
+	Budgets     map[string]Budget    `json:"Budgets,omitempty"`
+	Offers      map[string]Offer     `json:"Offers,omitempty"`
+	Stewards    map[string]Steward   `json:"Stewards,omitempty"`
+	Deliveries  map[string]Delivery  `json:"Deliveries,omitempty"`
+	Lifecycles  map[string]Lifecycle `json:"Lifecycles,omitempty"`
+	Lines       map[string]Lines     `json:"Lines,omitempty"`
+	Notices     []Notice
+	Checks      map[string]Check
+	Workflows   map[string]Flow
+	ReportPages map[string]string
+	FieldTerms  map[string][]string
+	Reports     map[string]Report
+	Actions     map[string]Action
+	Policies    map[string]Policy
+	// Records are reference records the rules rely on, such as the accounts a
+	// workflow posts to. They are added when missing and never overwritten.
+	Records           map[string][]Row `json:"Records,omitempty"`
 	DefaultUser       int
 	IdentityResource  string
 	Topics            []Topic
@@ -205,6 +208,8 @@ type Engine struct {
 	model                   []Resource
 	state                   State
 	db                      *database
+	// The records a planned extension has to write.
+	upgraded *State
 }
 
 func load(path string, out any) error {
@@ -289,19 +294,13 @@ func Open(o Options) (*Engine, error) {
 		return a, nil
 	}
 	if !loaded {
-		if e := load(filepath.Join(o.Dir, "app.json"), &a.config); e != nil {
+		files, e := definitions(o.Dir)
+		if e != nil {
 			return nil, e
 		}
-		if e := load(filepath.Join(o.Dir, "registry.json"), &a.model); e != nil {
-			return nil, e
-		}
+		a.config, a.model = files.Config, files.Model
 	}
-	if w := a.config.Workflow; w != nil {
-		if a.config.Workflows == nil {
-			a.config.Workflows = map[string]Flow{}
-		}
-		a.config.Workflows["legacy"] = Flow{Resource: w.Resource, Field: w.Field, Equals: w.Equals, Once: true, Steps: []Step{{Create: w}}}
-	}
+	a.config.expand()
 	if e := a.checkModel(); e != nil {
 		return nil, e
 	}
@@ -340,6 +339,13 @@ func Open(o Options) (*Engine, error) {
 	}
 	s.ready()
 	if len(raw) > 0 {
+		if e := a.addRecords(&s); e != nil {
+			return nil, e
+		}
+		if e := a.fillRequired(&s); e != nil {
+			return nil, e
+		}
+		s.ready()
 		if e := a.calculateAll(&s); e != nil {
 			return nil, e
 		}
@@ -360,6 +366,14 @@ func Open(o Options) (*Engine, error) {
 			s = State{}
 			if e = a.loadState(o.File, &s); e != nil {
 				return nil, e
+			}
+			// The file itself changes at the next save.
+			s.ready()
+			if s, e = a.upgrade(s, false); e != nil {
+				return nil, e
+			}
+			if len(s.touched) > 0 {
+				s.Revision++
 			}
 		} else if !os.IsNotExist(e) {
 			return nil, e
@@ -578,6 +592,9 @@ func (a *Engine) checkModel() error {
 				}
 			}
 		}
+	}
+	if err := a.checkRecords(); err != nil {
+		return err
 	}
 	if err := a.checkLifecycles(); err != nil {
 		return err

@@ -9,28 +9,47 @@ import (
 	"strings"
 )
 
-// An extension is additive. Ordering preserves identities in exported packages.
+// An extension adds tables and columns and can relax a constraint. A column
+// becomes required after the saved records have a value for it.
 // Build identifiers only from checked model fields, never raw DDL in snapshots.
 func (a *Engine) applyExtensions(ctx context.Context, tx *sql.Tx, b *Engine) error {
 	ns := a.db.schema
 	var refs []string
-	for i, r := range b.model {
+	run := func(stmt string) error { _, err := tx.ExecContext(ctx, stmt); return err }
+	for _, r := range b.model {
 		table := ns + q(r.Table)
-		fresh := i >= len(a.model)
-		if fresh {
-			if _, err := tx.ExecContext(ctx, "CREATE TABLE "+table+" ()"); err != nil {
+		before := a.resource(r.Route)
+		if before == nil {
+			if err := run("CREATE TABLE " + table + " ()"); err != nil {
 				return err
 			}
 		}
-		for j, f := range r.Fields {
-			if !fresh && j < len(a.model[i].Fields) {
-				continue
-			}
+		for _, f := range r.Fields {
 			typ := map[string]string{"integer": "bigint", "string": "text", "number": "numeric", "boolean": "boolean", "date": "date"}[f.Type]
 			if f.Limit > 0 && !(f.protected() && len(a.opt.PrivacyKey) > 0) {
 				typ = fmt.Sprintf("varchar(%d)", f.Limit)
 			}
-			if !f.Optional {
+			alter := "ALTER TABLE " + table + " ALTER COLUMN " + q(f.Name)
+			if before != nil && before.field(f.Name) != nil {
+				old := before.field(f.Name)
+				if f.Optional && !old.Optional {
+					if err := run(alter + " DROP NOT NULL"); err != nil {
+						return err
+					}
+				}
+				if f.Limit != old.Limit {
+					if err := run(alter + " TYPE " + typ); err != nil {
+						return err
+					}
+				}
+				if old.Unique && !f.Unique {
+					if err := dropUnique(ctx, tx, table, f.Name); err != nil {
+						return err
+					}
+				}
+				continue
+			}
+			if before == nil && !f.Optional {
 				typ += " NOT NULL"
 			}
 			if f.Key == "id" {
@@ -38,7 +57,7 @@ func (a *Engine) applyExtensions(ctx context.Context, tx *sql.Tx, b *Engine) err
 			} else if f.Unique {
 				typ += " UNIQUE"
 			}
-			if _, err := tx.ExecContext(ctx, "ALTER TABLE "+table+" ADD COLUMN "+q(f.Name)+" "+typ); err != nil {
+			if err := run("ALTER TABLE " + table + " ADD COLUMN " + q(f.Name) + " " + typ); err != nil {
 				return err
 			}
 			if f.Ref != "" {
@@ -47,8 +66,37 @@ func (a *Engine) applyExtensions(ctx context.Context, tx *sql.Tx, b *Engine) err
 		}
 	}
 	for _, stmt := range refs {
-		if _, err := tx.ExecContext(ctx, stmt); err != nil {
+		if err := run(stmt); err != nil {
 			return err
+		}
+	}
+	return nil
+}
+func dropUnique(ctx context.Context, tx *sql.Tx, table, column string) error {
+	var name string
+	if err := tx.QueryRowContext(ctx, `SELECT c.conname FROM pg_constraint c JOIN pg_attribute t ON t.attrelid=c.conrelid AND t.attnum=c.conkey[1]
+WHERE c.conrelid=$1::regclass AND c.contype='u' AND cardinality(c.conkey)=1 AND t.attname=$2`, table, column).Scan(&name); err != nil {
+		return err
+	}
+	_, err := tx.ExecContext(ctx, "ALTER TABLE "+table+" DROP CONSTRAINT "+q(name))
+	return err
+}
+
+// requireColumns runs after the records are written. PostgreSQL refuses to
+// alter a table that still has deferred checks waiting.
+func (a *Engine) requireColumns(ctx context.Context, tx *sql.Tx, b *Engine) error {
+	if _, err := tx.ExecContext(ctx, "SET CONSTRAINTS ALL IMMEDIATE"); err != nil {
+		return err
+	}
+	for _, r := range b.model {
+		before := a.resource(r.Route)
+		for _, f := range r.Fields {
+			if before == nil || f.Optional || before.field(f.Name) != nil {
+				continue
+			}
+			if _, err := tx.ExecContext(ctx, "ALTER TABLE "+a.db.schema+q(r.Table)+" ALTER COLUMN "+q(f.Name)+" SET NOT NULL"); err != nil {
+				return err
+			}
 		}
 	}
 	return nil

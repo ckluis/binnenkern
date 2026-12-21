@@ -396,7 +396,11 @@ func (a *Engine) guardVersion(ctx context.Context, tx *sql.Tx) error {
 }
 
 func (a *Engine) candidate(s Snapshot) (*Engine, error) { return a.plan(s, false) }
-func (a *Engine) plan(s Snapshot, extend bool) (*Engine, error) {
+
+// plan checks a new definition against the current records. An extension may
+// add tables and columns, and brings the saved records up to date with them.
+func (a *Engine) plan(s Snapshot, extend bool) (*Engine, error) { return a.compare(s, extend, extend) }
+func (a *Engine) compare(s Snapshot, extend, fill bool) (*Engine, error) {
 	b := &Engine{config: s.Config, model: s.Model, opt: a.opt, state: a.state, db: a.db, actor: a.actor, version: a.version}
 	if err := b.checkModel(); err != nil {
 		return nil, err
@@ -404,29 +408,35 @@ func (a *Engine) plan(s Snapshot, extend bool) (*Engine, error) {
 	if err := a.compatibility(b); err != nil {
 		return nil, err
 	}
-	if b.config.Name != a.config.Name || b.config.DefaultUser != a.config.DefaultUser || b.config.IdentityResource != a.config.IdentityResource || len(b.model) < len(a.model) || !extend && len(b.model) != len(a.model) {
+	if b.config.Name != a.config.Name || b.config.DefaultUser != a.config.DefaultUser || b.config.IdentityResource != a.config.IdentityResource || !extend && len(b.model) != len(a.model) {
 		return nil, fmt.Errorf("identity and physical changes require a migration")
 	}
-	for i, r := range b.model {
-		if i >= len(a.model) {
-
-			continue
+	for _, old := range a.model {
+		r := b.resource(old.Route)
+		if r == nil || old.Alias != r.Alias || old.Table != r.Table || !extend && len(old.Fields) != len(r.Fields) {
+			return nil, fmt.Errorf("physical changes require a migration: %s", old.Route)
 		}
-		old := a.model[i]
-		if old.Route != r.Route || old.Alias != r.Alias || old.Table != r.Table || len(old.Fields) > len(r.Fields) || !extend && len(old.Fields) != len(r.Fields) {
-			return nil, fmt.Errorf("physical changes require a migration")
-		}
-		for j, f := range r.Fields {
-			if j >= len(old.Fields) {
-				if !f.Optional {
-					return nil, fmt.Errorf("existing tables require nullable additions")
-				}
-				continue
+		for _, o := range old.Fields {
+			f := r.field(o.Name)
+			if f == nil || f.Name != o.Name {
+				return nil, fmt.Errorf("physical changes require a migration: %s was removed", o.Name)
 			}
-			o := old.Fields[j]
-			if o.Name != f.Name || o.Key != f.Key || o.Type != f.Type || o.Unique != f.Unique || o.Ref != f.Ref || o.Managed != f.Managed || o.Limit != f.Limit || o.Optional != f.Optional || o.Private != f.Private || string(encode(o.Privacy)) != string(encode(f.Privacy)) {
+			// An extension may relax a rule. The stored values still satisfy it.
+			relaxed := extend && (f.Optional || !o.Optional) && (o.Unique || !f.Unique) && (f.Limit == 0 || o.Limit != 0 && f.Limit >= o.Limit)
+			if o.Key != f.Key || o.Type != f.Type || o.Ref != f.Ref || o.Managed != f.Managed || o.Private != f.Private || string(encode(o.Privacy)) != string(encode(f.Privacy)) || !relaxed && (o.Unique != f.Unique || o.Limit != f.Limit || o.Optional != f.Optional) {
 				return nil, fmt.Errorf("physical changes require a migration: %s", f.Name)
 			}
+		}
+	}
+	if fill {
+		next, err := b.upgrade(a.state, true)
+		if err != nil {
+			return nil, err
+		}
+		if len(next.touched) > 0 {
+			b.upgraded = &next
+			b.state = next
+			b.state.ready()
 		}
 	}
 	if err := b.validate(b.state); err != nil {
@@ -505,7 +515,8 @@ func (a *Engine) refreshCatalog(ctx context.Context) error {
 		return err
 	}
 	previous := &Engine{config: a.config, model: a.model, state: staged.state, db: a.db, opt: a.opt, actor: a.actor, version: active}
-	b, err := previous.plan(s, true)
+	// The process that published it has already written the records.
+	b, err := previous.compare(s, true, false)
 	if err != nil {
 		return err
 	}
@@ -524,7 +535,11 @@ func (a *Engine) publishPlan(s Snapshot, base int64, author, message string, ext
 	if err != nil {
 		return 0, err
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	limit := 20 * time.Second
+	if b.upgraded != nil {
+		limit = 10 * time.Minute
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), limit)
 	defer cancel()
 	tx, err := a.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -540,7 +555,7 @@ func (a *Engine) publishPlan(s Snapshot, base int64, author, message string, ext
 		return 0, conflict
 	}
 	var rev int
-	if err = tx.QueryRowContext(ctx, "SELECT revision FROM "+a.db.schema+"registry WHERE id=1 FOR SHARE").Scan(&rev); err != nil {
+	if err = tx.QueryRowContext(ctx, "SELECT revision FROM "+a.db.schema+"registry WHERE id=1 FOR UPDATE").Scan(&rev); err != nil {
 		return 0, err
 	}
 	if rev != a.state.Revision {
@@ -551,15 +566,30 @@ func (a *Engine) publishPlan(s Snapshot, base int64, author, message string, ext
 			return 0, err
 		}
 	}
-	if err = b.verifyColumns(ctx, tx); err != nil {
-		return 0, err
-	}
 	id, err := storeVersion(ctx, tx, key, base, b.snapshotModel(), author, message, b.graph(true))
 	if err != nil {
 		return 0, err
 	}
+	if s := b.upgraded; s != nil {
+		s.Revision = rev + 1
+		w := &Engine{config: b.config, model: b.model, state: a.state, db: a.db, opt: a.opt, actor: a.actor, version: id, principal: author, origin: "upgrade"}
+		if err = w.persistSQL(ctx, tx, *s, false); err != nil {
+			return 0, err
+		}
+	}
+	if extend {
+		if err = a.requireColumns(ctx, tx, b); err != nil {
+			return 0, err
+		}
+	}
+	if err = b.verifyColumns(ctx, tx); err != nil {
+		return 0, err
+	}
 	if err = tx.Commit(); err != nil {
 		return 0, err
+	}
+	if b.upgraded != nil {
+		a.state = *b.upgraded
 	}
 	a.swap(b, id)
 	return id, nil
@@ -703,10 +733,17 @@ func (a *Engine) Catalog(op, path string, base, target int64) (any, error) {
 		return a.publish(s, base, "cli", fmt.Sprintf("Restore version %d", target))
 	case "publish", "diff", "validate", "extend", "plan":
 		var s Snapshot
-		if path == "" {
+		if path == "" && (op == "plan" || op == "extend") {
+			// Without an export, use the definitions in the application folder.
+			var e error
+			if s, e = definitions(a.opt.Dir); e != nil {
+				return nil, e
+			}
+			s.Config.expand()
+			path = "application files"
+		} else if path == "" {
 			return nil, fmt.Errorf("specify -snapshot")
-		}
-		if e := load(path, &s); e != nil {
+		} else if e := load(path, &s); e != nil {
 			return nil, e
 		}
 		if op == "extend" {
@@ -719,7 +756,15 @@ func (a *Engine) Catalog(op, path string, base, target int64) (any, error) {
 		if e != nil {
 			return nil, e
 		}
-		return Row{"version": a.version, "changes": changes(a.snapshotModel(), b.snapshotModel())}, nil
+		out := Row{"version": a.version, "changes": changes(a.snapshotModel(), b.snapshotModel())}
+		if b.upgraded != nil {
+			records := map[string]int{}
+			for route, ids := range b.upgraded.touched {
+				records[route] = len(ids)
+			}
+			out["records"] = records
+		}
+		return out, nil
 	default:
 		return nil, fmt.Errorf("unknown catalog operation")
 	}
