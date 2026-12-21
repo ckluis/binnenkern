@@ -1,0 +1,550 @@
+package binnenkern
+
+import (
+	"fmt"
+	"maps"
+	"math/big"
+	"net/http"
+	"net/url"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+)
+
+// Lines declares a resource that only exists inside a parent document. The
+// document and its lines are read, saved, versioned and authorized as one.
+type Lines struct {
+	Parent   string   `json:"Parent"`
+	Link     string   `json:"Link"`
+	Position string   `json:"Position,omitempty"`
+	Minimum  int      `json:"Minimum,omitempty"`
+	Maximum  int      `json:"Maximum,omitempty"`
+	Balance  []string `json:"Balance,omitempty"`
+}
+
+const maximumLines = 200
+
+func (l Lines) limit() int {
+	if l.Maximum > 0 {
+		return l.Maximum
+	}
+	return maximumLines
+}
+func (a *Engine) isLine(route string) bool { return a.config.Lines[route].Parent != "" }
+
+// linesOf names the line resources of a document, in a stable order.
+func (a *Engine) linesOf(route string) []string {
+	var out []string
+	for _, r := range a.model {
+		if a.config.Lines[r.Route].Parent == route {
+			out = append(out, r.Route)
+		}
+	}
+	return out
+}
+func (a *Engine) checkLines() error {
+	for route, l := range a.config.Lines {
+		r, parent := a.resource(route), a.resource(l.Parent)
+		if r == nil || parent == nil || a.isLine(l.Parent) || l.Minimum < 0 || l.Maximum < 0 || l.limit() > 500 || l.Minimum > l.limit() {
+			return fmt.Errorf("invalid lines %s", route)
+		}
+		if link := r.field(l.Link); link == nil || link.Ref != l.Parent || link.Optional || link.Managed {
+			return fmt.Errorf("lines %s require a reference to %s", route, l.Parent)
+		}
+		if f := r.field(l.Position); l.Position != "" && (f == nil || f.Type != "integer" || f.Ref != "" || f.Managed) {
+			return fmt.Errorf("invalid line position on %s", route)
+		}
+		if parent.field(route) != nil {
+			return fmt.Errorf("line name %s is also a field", route)
+		}
+		if len(l.Balance) != 0 {
+			if len(l.Balance) != 2 || l.Balance[0] == l.Balance[1] {
+				return fmt.Errorf("balance on %s requires two amounts", route)
+			}
+			x, y := r.field(l.Balance[0]), r.field(l.Balance[1])
+			if !numeric(x) || !numeric(y) || !isMoney(x.Unit) || x.Unit != y.Unit {
+				return fmt.Errorf("balance on %s requires two amounts in one currency", route)
+			}
+		}
+	}
+	return nil
+}
+
+func (a *Engine) lineRows(s State, route string, id int) []Row {
+	l := a.config.Lines[route]
+	r := a.resource(route)
+	if r == nil {
+		return nil
+	}
+	link := r.field(l.Link).Key
+	var out []Row
+	for _, x := range s.Rows[route] {
+		if num(x[link]) == id {
+			out = append(out, x)
+		}
+	}
+	if l.Position != "" {
+		key := r.field(l.Position).Key
+		slices.SortStableFunc(out, func(x, y Row) int { return num(x[key]) - num(y[key]) })
+	}
+	return out
+}
+
+// embed adds a document's lines to its projected record.
+func (a *Engine) embed(r Resource, id int, out Row, editor bool) Row {
+	for _, route := range a.linesOf(r.Route) {
+		child := *a.resource(route)
+		list := []Row{}
+		for _, x := range a.lineRows(a.state, route, id) {
+			list = append(list, a.projection(child, child.project(x, editor), editor, false))
+		}
+		out[route] = list
+	}
+	return out
+}
+
+// editable reports whether a record accepts direct edits. A lifecycle that
+// limits changes to actions can name the states in which drafting continues.
+func (a *Engine) editable(r Resource, x Row) bool {
+	for name, l := range a.config.Lifecycles {
+		if l.Resource != r.Route || !l.ActionOnly && len(l.Frozen) == 0 {
+			continue
+		}
+		if !slices.Contains(l.Editable, argString(x, r.field(name).Key)) {
+			return false
+		}
+		if l.Creator != "" && num(x[r.field(l.Creator).Key]) != a.actor.User {
+			return false
+		}
+	}
+	return true
+}
+
+// splitLines separates line collections from the document's own fields.
+func (a *Engine) splitLines(r Resource, in Row) (Row, map[string][]Row, error) {
+	out := maps.Clone(in)
+	var lines map[string][]Row
+	for _, route := range a.linesOf(r.Route) {
+		raw, ok := in[route]
+		if !ok {
+			continue
+		}
+		delete(out, route)
+		items := []Row{}
+		switch list := raw.(type) {
+		case []Row:
+			items = list
+		case []any:
+			for _, v := range list {
+				item, ok := v.(map[string]any)
+				if !ok {
+					return nil, nil, fmt.Errorf("invalid %s", route)
+				}
+				items = append(items, item)
+			}
+		default:
+			return nil, nil, fmt.Errorf("invalid %s", route)
+		}
+		if limit := a.config.Lines[route].limit(); len(items) > limit {
+			return nil, nil, fmt.Errorf("%s holds at most %d lines", route, limit)
+		}
+		if lines == nil {
+			lines = map[string][]Row{}
+		}
+		lines[route] = items
+	}
+	return out, lines, nil
+}
+
+// applyDocument saves a record and any lines sent with it. The given lines
+// replace the current ones: a line with an identifier is updated, a line
+// without one is added, and a line left out is removed.
+func (a *Engine) applyDocument(s *State, r Resource, id int, input Row, runRule bool, action string) (Row, error) {
+	input, lines, e := a.splitLines(r, input)
+	if e != nil {
+		return nil, e
+	}
+	if len(a.linesOf(r.Route)) == 0 {
+		return a.applyOperation(s, r, id, input, runRule, action)
+	}
+	create := id == 0
+	var before Row
+	if !create {
+		if x := s.find(r.Route, id); x != nil {
+			before = maps.Clone(x)
+		}
+	}
+	x, e := a.applyOperation(s, r, id, input, false, action)
+	if e != nil {
+		return nil, e
+	}
+	if len(lines) > 0 && !create && !a.editable(r, before) {
+		return nil, fmt.Errorf("the lines of %s #%d can no longer change", r.Route, id)
+	}
+	changed := false
+	for _, route := range a.linesOf(r.Route) {
+		if list, ok := lines[route]; ok {
+			moved, e := a.applyLines(s, route, x, list)
+			if e != nil {
+				return nil, e
+			}
+			changed = changed || moved
+		}
+	}
+	if changed && !create {
+		a.touch(r, x)
+		s.event(r, id, "Updated lines", "change")
+	}
+	if runRule {
+		if before == nil {
+			before = Row{"id": x["id"]}
+		}
+		if e = a.trigger(s, r, before, x, ""); e != nil {
+			return nil, e
+		}
+	}
+	return x, nil
+}
+func (a *Engine) applyLines(s *State, route string, parent Row, list []Row) (bool, error) {
+	l := a.config.Lines[route]
+	r := *a.resource(route)
+	pk, rev := r.prefix()+"_id", r.prefix()+"_version"
+	current := map[int]Row{}
+	for _, x := range a.lineRows(*s, route, num(parent["id"])) {
+		current[num(x["id"])] = x
+	}
+	keep := map[int]bool{}
+	for i, item := range list {
+		if v, ok := item[pk]; ok && v != nil {
+			id := num(v)
+			if current[id] == nil || keep[id] || v != float64(id) {
+				return false, fmt.Errorf("line %d does not belong to this document", i+1)
+			}
+			keep[id] = true
+		}
+	}
+	changed := false
+	// Totals settle once, after the last line. A half-replaced document could
+	// otherwise break a rule that the finished one satisfies.
+	s.held = []change{}
+	defer func() { s.held = nil }()
+	for id, x := range current {
+		if keep[id] {
+			continue
+		}
+		changed = true
+		if s.Sequences == nil {
+			s.Sequences = map[string]int{}
+		}
+		s.Sequences[route] = max(s.Sequences[route], id)
+		s.Rows[route] = slices.DeleteFunc(s.Rows[route], func(row Row) bool { return num(row["id"]) == id })
+		if e := a.carry(s, r, x, nil); e != nil {
+			return false, e
+		}
+	}
+	for i, item := range list {
+		values := maps.Clone(item)
+		id := num(values[pk])
+		delete(values, pk)
+		if v, ok := values[l.Link]; ok && v != parent["id"] {
+			return false, fmt.Errorf("line %d belongs to another document", i+1)
+		}
+		values[l.Link] = parent["id"]
+		if l.Position != "" {
+			values[l.Position] = float64(i + 1)
+		}
+		delete(values, rev)
+		version := any(nil)
+		if id > 0 {
+			version = current[id]["version"]
+			values[rev] = version
+		}
+		for k, v := range values {
+			// Name the line in a refusal. A form can then mark the exact cell.
+			if f := r.field(k); f != nil && k != rev && v != nil && !f.check(v) {
+				return false, fmt.Errorf("invalid %s on line %d", k, i+1)
+			}
+		}
+		x, e := a.applyOperation(s, r, id, values, false, "@lines")
+		if e != nil {
+			return false, fmt.Errorf("line %d: %w", i+1, e)
+		}
+		for _, f := range r.Fields {
+			if s.draft == "" && !f.check(x[f.Key]) {
+				return false, fmt.Errorf("line %d requires %s", i+1, f.Name)
+			}
+		}
+		changed = changed || x["version"] != version
+	}
+	held := s.held
+	s.held = nil
+	for _, c := range held {
+		if e := a.carry(s, c.resource, c.before, c.after); e != nil {
+			return false, e
+		}
+	}
+	return changed, nil
+}
+
+// checkDocuments holds at every commit, whichever path wrote the lines.
+func (a *Engine) checkDocuments(s State) error {
+	for _, r := range a.model {
+		if e := a.checkDocument(s, r); e != nil {
+			return e
+		}
+	}
+	return nil
+}
+func (a *Engine) checkDocument(s State, parent Resource) error {
+	for _, route := range a.linesOf(parent.Route) {
+		l := a.config.Lines[route]
+		r := a.resource(route)
+		link := r.field(l.Link).Key
+		type tally struct {
+			count int
+			left  *big.Rat
+			right *big.Rat
+		}
+		sums := map[int]*tally{}
+		for _, x := range s.Rows[route] {
+			id := num(x[link])
+			t := sums[id]
+			if t == nil {
+				t = &tally{left: new(big.Rat), right: new(big.Rat)}
+				sums[id] = t
+			}
+			t.count++
+			if len(l.Balance) == 2 {
+				t.left.Add(t.left, decimal(x[r.field(l.Balance[0]).Key]))
+				t.right.Add(t.right, decimal(x[r.field(l.Balance[1]).Key]))
+			}
+		}
+		for _, x := range s.Rows[l.Parent] {
+			t := sums[num(x["id"])]
+			if t == nil {
+				t = &tally{left: new(big.Rat), right: new(big.Rat)}
+			}
+			if t.count < l.Minimum {
+				return fmt.Errorf("%s needs at least %d %s", a.resource(l.Parent).noun(), l.Minimum, plural(l.Minimum, "line"))
+			}
+			if t.count > l.limit() {
+				return fmt.Errorf("%s holds at most %d lines", a.resource(l.Parent).noun(), l.limit())
+			}
+			if t.left.Cmp(t.right) != 0 {
+				x, y := r.field(l.Balance[0]), r.field(l.Balance[1])
+				places := moneyScale(x.Unit)
+				return fmt.Errorf("%s %s and %s %s must be equal", x.Label, t.left.FloatString(places), y.Label, t.right.FloatString(places))
+			}
+		}
+	}
+	return nil
+}
+func plural(n int, noun string) string {
+	if n == 1 {
+		return noun
+	}
+	return noun + "s"
+}
+
+// shape describes a record together with the lines saved inside it.
+func (a *Engine) shape(r Resource, op string) Row {
+	out := r.shape(op)
+	props := out["properties"].(Row)
+	for _, route := range a.linesOf(r.Route) {
+		l := a.config.Lines[route]
+		child := *a.resource(route)
+		for _, public := range a.catalog(a.policy == nil) {
+			if public.Route == route {
+				child = public
+			}
+		}
+		item := child.shape(map[string]string{"read": "read"}[op])
+		fields := item["properties"].(Row)
+		text := "The lines of this record in order."
+		if op != "read" {
+			item = child.shape("create")
+			fields = item["properties"].(Row)
+			delete(fields, l.Link)
+			delete(fields, l.Position)
+			fields[child.prefix()+"_id"] = Row{"type": "integer", "minimum": 1, "description": "Identifies a line to keep. Leave it out to add a line."}
+			required := []string{}
+			for _, k := range item["required"].([]string) {
+				if k != l.Link && k != l.Position {
+					required = append(required, k)
+				}
+			}
+			item["required"] = required
+			if op != "create" {
+				delete(item, "required")
+			}
+			text = "The complete lines in order. On an update a line left out is removed. Leave the property out to keep the current lines."
+		}
+		props[route] = Row{"type": "array", "description": text, "items": item, "minItems": l.Minimum, "maxItems": l.limit()}
+		if op == "create" && l.Minimum > 0 || op == "read" {
+			req, _ := out["required"].([]string)
+			out["required"] = append(req, route)
+		}
+	}
+	return out
+}
+
+var lineInput = regexp.MustCompile(`^([a-z][a-zA-Z0-9_]*)\[([0-9]{1,6})\]\[([a-z][a-zA-Z0-9_]*)\]$`)
+
+// lineValues reads repeated form rows named lines[0][field]. An empty input
+// named after the collection marks it as present, so a form can clear it.
+// A new row that holds nothing beyond its defaults is ignored.
+func (a *Engine) lineValues(res *Resource, form url.Values) (Row, error) {
+	out := Row{}
+	for _, route := range a.linesOf(res.Route) {
+		if !form.Has(route) {
+			continue
+		}
+		form.Del(route)
+		child := a.resource(route)
+		rows := map[int]url.Values{}
+		for name, v := range form {
+			if m := lineInput.FindStringSubmatch(name); m != nil && m[1] == route {
+				i, _ := strconv.Atoi(m[2])
+				if rows[i] == nil {
+					rows[i] = url.Values{}
+				}
+				rows[i][m[3]] = v
+				delete(form, name)
+			}
+		}
+		list := []Row{}
+		for _, i := range slices.Sorted(maps.Keys(rows)) {
+			row := rows[i]
+			blank := true
+			for k := range row {
+				f := child.field(k)
+				if f == nil {
+					return nil, fmt.Errorf("unknown field %s", k)
+				}
+				v := strings.TrimSpace(row.Get(k))
+				if v == "" {
+					if !f.Optional {
+						delete(row, k)
+					}
+				} else if f.Key != "id" && (f.Default == nil || v != plain(f.Default)) {
+					blank = false
+				}
+			}
+			if blank && !row.Has(child.prefix()+"_id") {
+				continue
+			}
+			values, e := valuesFor(child, row)
+			if e != nil {
+				return nil, fmt.Errorf("%w on line %d", e, len(list)+1)
+			}
+			list = append(list, values)
+		}
+		out[route] = list
+	}
+	return out, nil
+}
+
+// calculateHTTP previews a form with the server's own rules. Nothing is
+// stored, and the browser never needs a second copy of the arithmetic.
+func (a *Engine) calculateHTTP(w http.ResponseWriter, req *http.Request) {
+	if req.ParseForm() != nil {
+		http.Error(w, "Invalid form", 400)
+		return
+	}
+	form := req.PostForm
+	r := a.resource(form.Get("_resource"))
+	id := parseID(form.Get("_id"))
+	if r == nil || a.isLine(r.Route) || form.Get("_id") != "" && a.state.find(r.Route, id) == nil {
+		http.NotFound(w, req)
+		return
+	}
+	for name := range form {
+		if strings.HasPrefix(name, "_") {
+			form.Del(name)
+		}
+	}
+	lines, e := a.lineValues(r, form)
+	for name := range form {
+		if strings.TrimSpace(form.Get(name)) == "" {
+			form.Del(name)
+		}
+	}
+	var in Row
+	if e == nil {
+		in, e = valuesFor(r, form)
+	}
+	if e != nil {
+		reply(w, Row{"problem": e.Error()})
+		return
+	}
+	maps.Copy(in, lines)
+	s := a.state
+	s.draft = r.Route
+	s.Events = slices.Clip(s.Events)
+	s.Sequences = maps.Clone(s.Sequences)
+	s.Rows = maps.Clone(s.Rows)
+	for _, route := range append(a.linesOf(r.Route), r.Route) {
+		rows := slices.Clone(s.Rows[route])
+		for i := range rows {
+			rows[i] = maps.Clone(rows[i])
+		}
+		s.Rows[route] = rows
+	}
+	x, e := a.applyDocument(&s, *r, id, in, false, "")
+	if e != nil {
+		reply(w, Row{"problem": e.Error()})
+		return
+	}
+	text := func(r Resource, x Row) Row {
+		out := Row{}
+		for _, f := range r.Fields {
+			v := x[f.Key]
+			if f.protected() || f.Key == "id" || f.Key == "version" {
+				continue
+			}
+			if n, ok := v.(float64); ok && f.Unit != "" && f.Ref == "" {
+				out[f.Name] = Row{"value": v, "text": a.display(f.Unit, n)}
+			} else if v != nil {
+				out[f.Name] = Row{"value": v, "text": plain(v)}
+			}
+		}
+		return out
+	}
+	out := Row{"record": text(*r, x), "problem": ""}
+	sets := Row{}
+	for _, route := range a.linesOf(r.Route) {
+		list := []Row{}
+		for _, line := range a.lineRows(s, route, num(x["id"])) {
+			list = append(list, text(*a.resource(route), line))
+		}
+		sets[route] = list
+	}
+	out["lines"] = sets
+	s.Rows[r.Route] = []Row{x}
+	if e := a.checkDocument(s, *r); e != nil {
+		out["problem"] = e.Error()
+	}
+	reply(w, out)
+}
+
+// lines gives a template the ordered lines of one document.
+func (v *view) lines(route string, id any) ([]Row, error) {
+	if !v.a.isLine(route) {
+		return nil, fmt.Errorf("%s are not document lines", route)
+	}
+	r := *v.a.resource(route)
+	out := []Row{}
+	for _, x := range v.a.lineRows(v.a.state, route, num(id)) {
+		out = append(out, v.a.context(r, x, 0))
+	}
+	return out, nil
+}
+func (v *view) editable(route string, id any) bool {
+	r := v.a.resource(route)
+	if r == nil || v.a.policy != nil || !v.a.directWrite(route, true) {
+		return false
+	}
+	x := v.a.state.find(route, num(id))
+	return x != nil && v.a.editable(*r, x)
+}

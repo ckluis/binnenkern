@@ -1,0 +1,310 @@
+{
+  "name": "Books",
+  "home": "/orders",
+  "IdentityResource": "users",
+  "DefaultUser": 1,
+  "Lines": {
+    "order_lines": {
+      "Parent": "orders",
+      "Link": "sol_sor_fk",
+      "Position": "sol_position",
+      "Minimum": 1,
+      "Maximum": 50
+    },
+    "invoice_lines": {
+      "Parent": "invoices",
+      "Link": "ivl_inv_fk"
+    },
+    "entry_lines": {
+      "Parent": "entries",
+      "Link": "jln_jrn_fk",
+      "Minimum": 2,
+      "Balance": [
+        "jln_debit",
+        "jln_credit"
+      ]
+    }
+  },
+  "Presentation": {
+    "orders": {
+      "Title": "sor_name",
+      "State": "sor_status",
+      "Value": "sor_total"
+    },
+    "invoices": {
+      "State": "inv_status",
+      "Value": "inv_total"
+    },
+    "entries": {
+      "Title": "jrn_name",
+      "Value": "jrn_total"
+    }
+  },
+  "Views": {
+    "invoices": {
+      "settled": [
+        {
+          "Field": "inv_due",
+          "Op": "eq",
+          "Values": [
+            "0"
+          ]
+        }
+      ]
+    }
+  },
+  "Actions": {
+    "confirm_order": {
+      "Description": "Confirm a draft order.",
+      "Resource": "orders",
+      "Require": {
+        "sor_status": "Draft"
+      },
+      "Set": {
+        "sor_status": "Confirmed"
+      }
+    },
+    "invoice_order": {
+      "Description": "Invoice a confirmed order.",
+      "Resource": "orders",
+      "Require": {
+        "sor_status": "Confirmed"
+      },
+      "Set": {
+        "sor_status": "Invoiced"
+      }
+    },
+    "record_payment": {
+      "Description": "Record a received payment.",
+      "Resource": "invoices",
+      "Require": {
+        "inv_status": "Open"
+      },
+      "Inputs": [
+        "pay_amount",
+        "pay_date",
+        "pay_reference"
+      ],
+      "Suggest": {
+        "pay_amount": "$inv_due",
+        "pay_date": "$today"
+      },
+      "Creates": {
+        "Create": "payments",
+        "Values": {
+          "pay_inv_fk": "$inv_id"
+        }
+      }
+    }
+  },
+  "Workflows": {
+    "invoice": {
+      "Resource": "orders",
+      "On": "invoice_order",
+      "Once": true,
+      "Steps": [
+        {
+          "Create": {
+            "Create": "invoices",
+            "Values": {
+              "inv_status": "Open",
+              "inv_sor_fk": "$sor_id"
+            },
+            "Lines": [
+              {
+                "Into": "invoice_lines",
+                "Each": "order_lines",
+                "Values": {
+                  "ivl_name": "$sol_name",
+                  "ivl_amount": "$sol_net"
+                }
+              },
+              {
+                "Into": "invoice_lines",
+                "Nonzero": "ivl_amount",
+                "Values": {
+                  "ivl_name": "Sales tax",
+                  "ivl_amount": "$sor_tax"
+                }
+              }
+            ]
+          }
+        },
+        {
+          "Create": {
+            "Create": "entries",
+            "Values": {
+              "jrn_name": "$sor_name",
+              "jrn_status": "Posted",
+              "jrn_inv_fk": "$new.invoices"
+            },
+            "Lines": [
+              {
+                "Into": "entry_lines",
+                "Values": {
+                  "jln_lac_fk": 1100,
+                  "jln_debit": "$new.invoices.inv_total"
+                }
+              },
+              {
+                "Into": "entry_lines",
+                "Each": "order_lines",
+                "Merge": true,
+                "Values": {
+                  "jln_lac_fk": "$sol_lac_fk",
+                  "jln_credit": "$sol_net"
+                }
+              },
+              {
+                "Into": "entry_lines",
+                "Nonzero": "jln_credit",
+                "Values": {
+                  "jln_lac_fk": 2200,
+                  "jln_credit": "$sor_tax"
+                }
+              }
+            ]
+          }
+        }
+      ]
+    },
+    "payment": {
+      "Resource": "invoices",
+      "On": "record_payment",
+      "Steps": [
+        {
+          "Create": {
+            "Create": "entries",
+            "Values": {
+              "jrn_name": "Payment",
+              "jrn_status": "Posted",
+              "jrn_inv_fk": "$inv_id"
+            },
+            "Lines": [
+              {
+                "Into": "entry_lines",
+                "Values": {
+                  "jln_lac_fk": 1000,
+                  "jln_debit": "$new.payments.pay_amount"
+                }
+              },
+              {
+                "Into": "entry_lines",
+                "Values": {
+                  "jln_lac_fk": 1100,
+                  "jln_credit": "$new.payments.pay_amount"
+                }
+              }
+            ]
+          }
+        },
+        {
+          "When": "settled",
+          "Set": {
+            "inv_status": "Paid"
+          }
+        }
+      ]
+    }
+  },
+  "Lifecycles": {
+    "sor_status": {
+      "Resource": "orders",
+      "Allowed": {
+        "": [
+          "Draft"
+        ],
+        "Draft": [
+          "Confirmed"
+        ],
+        "Confirmed": [
+          "Invoiced"
+        ]
+      },
+      "Via": {
+        "Confirmed": "confirm_order",
+        "Invoiced": "invoice_order"
+      },
+      "ActionOnly": true,
+      "Editable": [
+        "Draft"
+      ],
+      "Frozen": [
+        "sor_name"
+      ]
+    },
+    "inv_status": {
+      "Resource": "invoices",
+      "Allowed": {
+        "": [
+          "Open"
+        ],
+        "Open": [
+          "Paid"
+        ]
+      },
+      "Via": {
+        "Paid": "record_payment"
+      },
+      "WorkflowOnly": true,
+      "ActionOnly": true
+    },
+    "jrn_status": {
+      "Resource": "entries",
+      "Allowed": {
+        "": [
+          "Posted"
+        ]
+      },
+      "ActionOnly": true
+    }
+  },
+  "Reports": {
+    "balances": {
+      "Description": "Debits less credits by account.",
+      "Collections": {
+        "ledger": {
+          "Resource": "entry_lines",
+          "Sum": "jln_debit",
+          "Less": "jln_credit",
+          "Groups": [
+            "jln_lac_fk"
+          ],
+          "NetBy": [
+            "jln_lac_fk"
+          ]
+        }
+      },
+      "Metrics": {}
+    }
+  },
+  "Policies": {
+    "seller": {
+      "Home": "orders",
+      "Owner": {
+        "orders": "sor_usr_fk"
+      },
+      "Shared": [
+        "users"
+      ],
+      "Actions": [
+        "confirm_order"
+      ],
+      "Reports": []
+    },
+    "books": {
+      "Home": "entries",
+      "Shared": [
+        "accounts",
+        "entries",
+        "invoices"
+      ],
+      "Actions": [
+        "record_payment"
+      ],
+      "Reports": [
+        "balances"
+      ]
+    }
+  }
+}

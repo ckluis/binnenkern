@@ -1,0 +1,519 @@
+[
+  {
+    "route": "users",
+    "table": "user_usr",
+    "fields": [
+      {
+        "name": "usr_id",
+        "label": "User ID",
+        "type": "integer",
+        "description": "User ID."
+      },
+      {
+        "name": "usr_version",
+        "label": "Version",
+        "type": "integer",
+        "description": "Version."
+      },
+      {
+        "name": "usr_name",
+        "label": "Name",
+        "type": "string",
+        "description": "Name."
+      }
+    ]
+  },
+  {
+    "route": "accounts",
+    "table": "ledger_lac",
+    "fields": [
+      {
+        "name": "lac_id",
+        "label": "Account ID",
+        "type": "integer",
+        "description": "Account ID."
+      },
+      {
+        "name": "lac_version",
+        "label": "Version",
+        "type": "integer",
+        "description": "Version."
+      },
+      {
+        "name": "lac_name",
+        "label": "Name",
+        "type": "string",
+        "description": "Name."
+      }
+    ]
+  },
+  {
+    "route": "products",
+    "table": "product_prd",
+    "fields": [
+      {
+        "name": "prd_id",
+        "label": "Product ID",
+        "type": "integer",
+        "description": "Product ID."
+      },
+      {
+        "name": "prd_version",
+        "label": "Version",
+        "type": "integer",
+        "description": "Version."
+      },
+      {
+        "name": "prd_name",
+        "label": "Name",
+        "type": "string",
+        "description": "Name."
+      },
+      {
+        "name": "prd_price",
+        "label": "Price",
+        "type": "number",
+        "description": "Price.",
+        "unit": "USD",
+        "minimum": 0
+      },
+      {
+        "name": "prd_tax",
+        "label": "Tax",
+        "type": "number",
+        "description": "Tax.",
+        "default": 0
+      },
+      {
+        "name": "prd_lac_fk",
+        "label": "Income account",
+        "type": "integer",
+        "description": "Income account."
+      }
+    ]
+  },
+  {
+    "route": "orders",
+    "table": "order_sor",
+    "fields": [
+      {
+        "name": "sor_id",
+        "label": "Order ID",
+        "type": "integer",
+        "description": "Order ID."
+      },
+      {
+        "name": "sor_version",
+        "label": "Version",
+        "type": "integer",
+        "description": "Version."
+      },
+      {
+        "name": "sor_name",
+        "label": "Name",
+        "type": "string",
+        "description": "Name."
+      },
+      {
+        "name": "sor_status",
+        "label": "Status",
+        "type": "string",
+        "description": "Status.",
+        "enum": [
+          "Draft",
+          "Confirmed",
+          "Invoiced"
+        ],
+        "default": "Draft"
+      },
+      {
+        "name": "sor_date",
+        "label": "Date",
+        "type": "date",
+        "description": "Date.",
+        "default": "$today"
+      },
+      {
+        "name": "sor_usr_fk",
+        "label": "Owner",
+        "type": "integer",
+        "description": "Owner."
+      },
+      {
+        "name": "sor_net",
+        "label": "Net",
+        "type": "number",
+        "description": "Net.",
+        "unit": "USD",
+        "minimum": 0,
+        "formula": "sum(sol_net)"
+      },
+      {
+        "name": "sor_tax",
+        "label": "Tax",
+        "type": "number",
+        "description": "Tax.",
+        "unit": "USD",
+        "minimum": 0,
+        "formula": "sum(sol_tax)"
+      },
+      {
+        "name": "sor_total",
+        "label": "Total",
+        "type": "number",
+        "description": "Total.",
+        "unit": "USD",
+        "minimum": 0,
+        "formula": "sor_net + sor_tax"
+      }
+    ]
+  },
+  {
+    "route": "order_lines",
+    "table": "order_line_sol",
+    "fields": [
+      {
+        "name": "sol_id",
+        "label": "Order line ID",
+        "type": "integer",
+        "description": "Order line ID."
+      },
+      {
+        "name": "sol_version",
+        "label": "Version",
+        "type": "integer",
+        "description": "Version."
+      },
+      {
+        "name": "sol_sor_fk",
+        "label": "Order",
+        "type": "integer",
+        "description": "Order."
+      },
+      {
+        "name": "sol_position",
+        "label": "Position",
+        "type": "integer",
+        "description": "Position."
+      },
+      {
+        "name": "sol_prd_fk",
+        "label": "Product",
+        "type": "integer",
+        "description": "Product.",
+        "optional": true
+      },
+      {
+        "name": "sol_name",
+        "label": "Name",
+        "type": "string",
+        "description": "Name.",
+        "from": "sol_prd_fk.prd_name"
+      },
+      {
+        "name": "sol_quantity",
+        "label": "Quantity",
+        "type": "number",
+        "description": "Quantity.",
+        "default": 1,
+        "minimum": 0
+      },
+      {
+        "name": "sol_price",
+        "label": "Price",
+        "type": "number",
+        "description": "Price.",
+        "unit": "USD",
+        "minimum": 0,
+        "from": "sol_prd_fk.prd_price"
+      },
+      {
+        "name": "sol_discount",
+        "label": "Discount",
+        "type": "number",
+        "description": "Discount.",
+        "default": 0,
+        "minimum": 0,
+        "maximum": 100
+      },
+      {
+        "name": "sol_rate",
+        "label": "Rate",
+        "type": "number",
+        "description": "Rate.",
+        "default": 0,
+        "from": "sol_prd_fk.prd_tax"
+      },
+      {
+        "name": "sol_lac_fk",
+        "label": "Income account",
+        "type": "integer",
+        "description": "Income account.",
+        "default": 4000,
+        "from": "sol_prd_fk.prd_lac_fk"
+      },
+      {
+        "name": "sol_net",
+        "label": "Net",
+        "type": "number",
+        "description": "Net.",
+        "unit": "USD",
+        "minimum": 0,
+        "formula": "sol_quantity * sol_price * (100 - sol_discount) / 100"
+      },
+      {
+        "name": "sol_tax",
+        "label": "Tax",
+        "type": "number",
+        "description": "Tax.",
+        "unit": "USD",
+        "minimum": 0,
+        "formula": "sol_net * sol_rate / 100"
+      }
+    ]
+  },
+  {
+    "route": "invoices",
+    "table": "invoice_inv",
+    "fields": [
+      {
+        "name": "inv_id",
+        "label": "Invoice ID",
+        "type": "integer",
+        "description": "Invoice ID."
+      },
+      {
+        "name": "inv_version",
+        "label": "Version",
+        "type": "integer",
+        "description": "Version."
+      },
+      {
+        "name": "inv_status",
+        "label": "Status",
+        "type": "string",
+        "description": "Status.",
+        "enum": [
+          "Open",
+          "Paid"
+        ]
+      },
+      {
+        "name": "inv_sor_fk",
+        "label": "Order",
+        "type": "integer",
+        "description": "Order.",
+        "unique": true
+      },
+      {
+        "name": "inv_total",
+        "label": "Total",
+        "type": "number",
+        "description": "Total.",
+        "unit": "USD",
+        "minimum": 0,
+        "formula": "sum(ivl_amount)"
+      },
+      {
+        "name": "inv_paid",
+        "label": "Paid",
+        "type": "number",
+        "description": "Paid.",
+        "unit": "USD",
+        "minimum": 0,
+        "formula": "sum(pay_amount)"
+      },
+      {
+        "name": "inv_due",
+        "label": "Balance due",
+        "type": "number",
+        "description": "Balance due.",
+        "unit": "USD",
+        "minimum": 0,
+        "formula": "inv_total - inv_paid"
+      }
+    ]
+  },
+  {
+    "route": "invoice_lines",
+    "table": "invoice_line_ivl",
+    "fields": [
+      {
+        "name": "ivl_id",
+        "label": "Invoice line ID",
+        "type": "integer",
+        "description": "Invoice line ID."
+      },
+      {
+        "name": "ivl_version",
+        "label": "Version",
+        "type": "integer",
+        "description": "Version."
+      },
+      {
+        "name": "ivl_inv_fk",
+        "label": "Invoice",
+        "type": "integer",
+        "description": "Invoice."
+      },
+      {
+        "name": "ivl_name",
+        "label": "Name",
+        "type": "string",
+        "description": "Name."
+      },
+      {
+        "name": "ivl_amount",
+        "label": "Amount",
+        "type": "number",
+        "description": "Amount.",
+        "unit": "USD",
+        "minimum": 0
+      }
+    ]
+  },
+  {
+    "route": "payments",
+    "table": "payment_pay",
+    "fields": [
+      {
+        "name": "pay_id",
+        "label": "Payment ID",
+        "type": "integer",
+        "description": "Payment ID."
+      },
+      {
+        "name": "pay_version",
+        "label": "Version",
+        "type": "integer",
+        "description": "Version."
+      },
+      {
+        "name": "pay_inv_fk",
+        "label": "Invoice",
+        "type": "integer",
+        "description": "Invoice."
+      },
+      {
+        "name": "pay_amount",
+        "label": "Amount",
+        "type": "number",
+        "description": "Amount.",
+        "unit": "USD",
+        "minimum": 0
+      },
+      {
+        "name": "pay_date",
+        "label": "Date",
+        "type": "date",
+        "description": "Date.",
+        "default": "$today"
+      },
+      {
+        "name": "pay_reference",
+        "label": "Reference",
+        "type": "string",
+        "description": "Reference.",
+        "unique": true
+      }
+    ]
+  },
+  {
+    "route": "entries",
+    "table": "entry_jrn",
+    "fields": [
+      {
+        "name": "jrn_id",
+        "label": "Entrie ID",
+        "type": "integer",
+        "description": "Entrie ID."
+      },
+      {
+        "name": "jrn_version",
+        "label": "Version",
+        "type": "integer",
+        "description": "Version."
+      },
+      {
+        "name": "jrn_name",
+        "label": "Name",
+        "type": "string",
+        "description": "Name."
+      },
+      {
+        "name": "jrn_status",
+        "label": "Status",
+        "type": "string",
+        "description": "Status.",
+        "enum": [
+          "Posted"
+        ],
+        "default": "Posted"
+      },
+      {
+        "name": "jrn_inv_fk",
+        "label": "Invoice",
+        "type": "integer",
+        "description": "Invoice.",
+        "optional": true
+      },
+      {
+        "name": "jrn_total",
+        "label": "Total",
+        "type": "number",
+        "description": "Total.",
+        "unit": "USD",
+        "minimum": 0,
+        "formula": "sum(jln_debit)"
+      }
+    ]
+  },
+  {
+    "route": "entry_lines",
+    "table": "entry_line_jln",
+    "fields": [
+      {
+        "name": "jln_id",
+        "label": "Entry line ID",
+        "type": "integer",
+        "description": "Entry line ID."
+      },
+      {
+        "name": "jln_version",
+        "label": "Version",
+        "type": "integer",
+        "description": "Version."
+      },
+      {
+        "name": "jln_jrn_fk",
+        "label": "Entry",
+        "type": "integer",
+        "description": "Entry."
+      },
+      {
+        "name": "jln_lac_fk",
+        "label": "Account",
+        "type": "integer",
+        "description": "Account."
+      },
+      {
+        "name": "jln_debit",
+        "label": "Debit",
+        "type": "number",
+        "description": "Debit.",
+        "unit": "USD",
+        "minimum": 0,
+        "default": 0
+      },
+      {
+        "name": "jln_credit",
+        "label": "Credit",
+        "type": "number",
+        "description": "Credit.",
+        "unit": "USD",
+        "minimum": 0,
+        "default": 0
+      }
+    ]
+  }
+]

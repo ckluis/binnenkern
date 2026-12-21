@@ -66,6 +66,26 @@ func validateArguments(spec, in Row) error {
 			}
 		case "boolean":
 			_, valid = value.(bool)
+		case "array":
+			list, ok := value.([]any)
+			item, _ := rule["items"].(Row)
+			valid = ok
+			if min, ok := rule["minItems"].(int); ok {
+				valid = valid && len(list) >= min
+			}
+			if max, ok := rule["maxItems"].(int); ok {
+				valid = valid && len(list) <= max
+			}
+			for i, v := range list {
+				entry, ok := v.(map[string]any)
+				if !ok {
+					valid = false
+					break
+				}
+				if err := validateArguments(item, entry); err != nil {
+					return fmt.Errorf("%s line %d: %w", name, i+1, err)
+				}
+			}
 		case "object":
 			_, valid = value.(map[string]any)
 			if !valid {

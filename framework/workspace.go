@@ -144,11 +144,11 @@ func (a *Engine) workspace(w http.ResponseWriter, req *http.Request) bool {
 					if k == d.Self {
 						continue
 					}
-					f := r.field(k)
+					f := a.input(d, k)
 					if f == nil {
 						continue
 					}
-					input := Row{"field": f}
+					input := Row{"field": f, "value": a.suggest(d, k, x)}
 					if f.Ref != "" {
 						input["reference"] = v.reference(r.Route, *f, nil, true)
 					}
@@ -262,7 +262,7 @@ func (a *Engine) workspace(w http.ResponseWriter, req *http.Request) bool {
 		http.NotFound(w, req)
 		return true
 	}
-	t, err := template.New("work").Funcs(template.FuncMap{"label": label, "show": a.fieldMeasure, "usd": a.usd, "tr": a.tr, "measure": a.display, "lang": func(any) string { return a.execution().Language }, "direction": func(any) string { return a.execution().Direction }}).Parse(referenceTemplate + strings.ReplaceAll(workPage, `<html lang="en">`, `<html lang="{{lang .}}" dir="{{direction .}}">`))
+	t, err := template.New("work").Funcs(template.FuncMap{"label": label, "plain": plain, "show": a.fieldMeasure, "usd": a.usd, "tr": a.tr, "measure": a.display, "lang": func(any) string { return a.execution().Language }, "direction": func(any) string { return a.execution().Direction }}).Parse(referenceTemplate + strings.ReplaceAll(workPage, `<html lang="en">`, `<html lang="{{lang .}}" dir="{{direction .}}">`))
 	if err == nil {
 		if data, e := os.ReadFile(filepath.Join(a.opt.Dir, "workspace", "record.html")); e == nil {
 			_, err = t.New("summary").Parse(a.expand(string(data)))

@@ -134,6 +134,30 @@ func (a *Engine) syncRecords(ctx context.Context) error {
 			return err
 		}
 	}
+	// Only lines are ever removed. Drop those a journal entry names but the
+	// table no longer holds.
+	for route := range a.config.Lines {
+		r := a.resource(route)
+		pk := q(r.prefix() + "_id")
+		rows, err := tx.QueryContext(ctx, "SELECT DISTINCT record_id FROM "+ns+"record_changes d WHERE revision>$1 AND resource=$2 AND NOT EXISTS(SELECT FROM "+ns+q(r.Table)+" WHERE "+pk+"=d.record_id)", a.state.Revision, route)
+		if err != nil {
+			return err
+		}
+		gone := map[int]bool{}
+		for rows.Next() {
+			var id int
+			if err = rows.Scan(&id); err != nil {
+				rows.Close()
+				return err
+			}
+			gone[id] = true
+		}
+		rows.Close()
+		if err = rows.Err(); err != nil {
+			return err
+		}
+		next.Rows[route] = slices.DeleteFunc(next.Rows[route], func(x Row) bool { return gone[num(x["id"])] })
+	}
 	// Never mutate shared rows from the preceding snapshot.
 	for _, r := range a.model {
 		for _, f := range r.Fields {
@@ -290,6 +314,11 @@ func (a *Engine) recordPage(r Resource, id int, editor bool, after, limit int) (
 		if len(out) == 0 {
 			return nil, missing
 		}
+		for _, route := range a.linesOf(r.Route) {
+			if out[0][route], e = a.linePage(ctx, *a.resource(route), id, editor); e != nil {
+				return nil, e
+			}
+		}
 		return out[0], nil
 	}
 	return out, nil
@@ -325,4 +354,50 @@ func (a *Engine) collectionHTTP(w http.ResponseWriter, req *http.Request, res Re
 		w.Header().Set("X-Next-After", fmt.Sprint(list[len(list)-1][res.prefix()+"_id"]))
 	}
 	result(w, v, e)
+}
+
+// linePage reads the lines of one document in the same scope as the document.
+func (a *Engine) linePage(ctx context.Context, r Resource, parent int, editor bool) ([]Row, error) {
+	l := a.config.Lines[r.Route]
+	args := []any{parent}
+	bind := func(x any) string { args = append(args, x); return fmt.Sprintf("$%d", len(args)) }
+	cols := []string{}
+	for _, f := range r.Fields {
+		if editor || !f.Private {
+			cols = append(cols, "t."+q(f.Name))
+		}
+	}
+	cond := "t." + q(l.Link) + "=$1"
+	if scope := a.ownerSQL(&r, "t", bind); scope != "" {
+		cond += " AND (" + scope + ")"
+	}
+	order := "t." + q(r.prefix()+"_id")
+	if l.Position != "" {
+		order = "t." + q(l.Position) + "," + order
+	}
+	run := a.db.QueryContext
+	if a.readTx != nil {
+		run = a.readTx.QueryContext
+	}
+	rows, e := run(ctx, "SELECT row_to_json(p) FROM (SELECT "+strings.Join(cols, ",")+" FROM "+a.db.schema+q(r.Table)+" t WHERE "+cond+" ORDER BY "+order+") p", args...)
+	if e != nil {
+		return nil, e
+	}
+	defer rows.Close()
+	out := []Row{}
+	for rows.Next() {
+		var b []byte
+		var x Row
+		if e = rows.Scan(&b); e != nil {
+			return nil, e
+		}
+		if e = json.Unmarshal(b, &x); e != nil {
+			return nil, e
+		}
+		if e = a.protectRow(r, x, false); e != nil {
+			return nil, e
+		}
+		out = append(out, a.projection(r, x, editor, false))
+	}
+	return out, rows.Err()
 }

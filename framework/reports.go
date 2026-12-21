@@ -21,6 +21,7 @@ type Report struct {
 }
 type Collection struct {
 	NetBy                                         []string `json:"NetBy,omitempty"`
+	Less                                          string   `json:"Less,omitempty"`
 	Resource, Scope, Date, PeriodKey, Sum, Weight string
 	Remaining, Undated, Items                     bool
 	Offset                                        int
@@ -55,10 +56,14 @@ type bucket struct {
 	Share                 float64     `json:"share"`
 	Link                  string      `json:"link"`
 }
+
+const lessGroup = "less"
+
 type collectionResult struct {
-	Balances []Balance `json:"balances,omitempty"`
-	Grain    string    `json:"grain"`
-	Unit     string    `json:"unit,omitempty"`
+	Balances []Balance   `json:"balances,omitempty"`
+	Less     json.Number `json:"less,omitempty"`
+	Grain    string      `json:"grain"`
+	Unit     string      `json:"unit,omitempty"`
 	bucket
 	Groups map[string][]*bucket `json:"groups,omitempty"`
 	Items  []Row                `json:"items"`
@@ -184,7 +189,7 @@ func (a *Engine) runReport(name, period string, editor bool) (Row, error) {
 	}
 	v := view{a: a, cache: map[string][]Row{}}
 	sets := map[string]*collectionResult{}
-	for key, c := range d.Collections {
+	collect := func(c Collection) (*collectionResult, error) {
 		r := a.resource(c.Resource)
 		args := c.filters(period)
 		result := &collectionResult{Groups: map[string][]*bucket{}, Items: []Row{}}
@@ -192,7 +197,6 @@ func (a *Engine) runReport(name, period string, editor bool) (Row, error) {
 		if c.Sum != "" {
 			result.Unit = r.field(c.Sum).Unit
 		}
-		sets[key] = result
 		result.Link = a.reportLink(c.Resource, args)
 		groups := map[string]map[string]*bucket{}
 		for _, g := range c.Groups {
@@ -200,7 +204,7 @@ func (a *Engine) runReport(name, period string, editor bool) (Row, error) {
 			result.Groups[g] = []*bucket{}
 		}
 		if c.PeriodKey != "" && period == "" || c.Offset == -1 && period == "" {
-			continue
+			return result, nil
 		}
 		if tx != nil {
 			if err := a.aggregateSQL(tx, c, args, result, groups); err != nil {
@@ -277,7 +281,27 @@ func (a *Engine) runReport(name, period string, editor bool) (Row, error) {
 				return x.Total > y.Total
 			})
 		}
-		if len(c.NetBy) == 2 {
+		return result, nil
+	}
+	for key, c := range d.Collections {
+		result, err := collect(c)
+		if err != nil {
+			return nil, err
+		}
+		sets[key] = result
+		if c.Less != "" {
+			// Debits and credits sit in two columns of the same lines.
+			other := c
+			other.Sum = c.Less
+			less, err := collect(other)
+			if err != nil {
+				return nil, err
+			}
+			result.Groups[lessGroup] = less.Groups[c.NetBy[0]]
+			result.Balances = result.netBy([]string{c.NetBy[0], lessGroup})
+			delete(result.Groups, lessGroup)
+			result.Less = less.ExactTotal
+		} else if len(c.NetBy) == 2 {
 			result.Balances = result.netBy(c.NetBy)
 		}
 	}
@@ -484,7 +508,7 @@ func (a *Engine) conditionsSQL(route, scope string, col func(string) string, bin
 // Match both sides by their underlying group value. Keep decimal strings
 // for reconciliation even when presentation rounds or localizes them.
 type Balance struct {
-	Value               string
+	Value, Label        string
 	Left, Right, Net    json.Number
 	LeftLink, RightLink string
 }
@@ -495,7 +519,7 @@ func (c *collectionResult) netBy(keys []string) []Balance {
 		for _, b := range c.Groups[k] {
 			x := pairs[b.Value]
 			if x == nil {
-				x = &Balance{Value: b.Value, Left: "0", Right: "0"}
+				x = &Balance{Value: b.Value, Label: b.Label, Left: "0", Right: "0"}
 				pairs[b.Value] = x
 			}
 			if i == 0 {

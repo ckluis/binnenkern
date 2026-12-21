@@ -57,6 +57,7 @@ func (a *Engine) applyExtensions(ctx context.Context, tx *sql.Tx, b *Engine) err
 // Lifecycle keys use canonical field names. The empty source is creation.
 type Lifecycle struct {
 	Creator      string            `json:"Creator,omitempty"`
+	Editable     []string          `json:"Editable,omitempty"`
 	WorkflowOnly bool              `json:"WorkflowOnly,omitempty"`
 	Frozen       []string          `json:"Frozen,omitempty"`
 	ActionOnly   bool              `json:"ActionOnly,omitempty"`
@@ -83,6 +84,11 @@ func (a *Engine) checkLifecycles() error {
 				return fmt.Errorf("creator must be a managed required identity reference on %s", r.Route)
 			}
 		}
+		for _, state := range l.Editable {
+			if !slices.Contains(f.Enum, state) {
+				return fmt.Errorf("unknown editable state %s", state)
+			}
+		}
 		for _, key := range l.Frozen {
 			if r.field(key) == nil || key == name {
 				return fmt.Errorf("invalid frozen field %s on %s", key, r.Route)
@@ -101,7 +107,7 @@ func (a *Engine) checkLifecycles() error {
 		}
 		for target, action := range l.Via {
 			d, ok := a.config.Actions[action]
-			if !ok || d.Resource != l.Resource || d.Set[name] != target || !slices.Contains(f.Enum, target) {
+			if !ok || d.Resource != l.Resource || d.Set[name] != target && !a.flowSets(action, name, target) || !slices.Contains(f.Enum, target) {
 				return fmt.Errorf("invalid action %s for %s", action, name)
 			}
 		}
@@ -139,10 +145,16 @@ func (a *Engine) enforceState(r Resource, old, x Row, transition bool, action st
 			if from == "" && l.WorkflowOnly && action != "@workflow" {
 				return fmt.Errorf("%s is created by a workflow", r.Route)
 			}
+			draft := slices.Contains(l.Editable, from)
 			if from != "" && l.ActionOnly && action == "" {
-				return fmt.Errorf("use a named action to change %s", r.Route)
+				if !draft || from != to {
+					return fmt.Errorf("use a named action to change %s", r.Route)
+				}
+				if l.Creator != "" && num(old[r.field(l.Creator).Key]) != a.actor.User {
+					return fmt.Errorf("only the person who created this record can edit it")
+				}
 			}
-			if from != "" {
+			if from != "" && !draft {
 				if l.Creator != "" {
 					c := r.field(l.Creator)
 					if c == nil || !c.Managed || c.Ref == "" || c.Ref != a.config.IdentityResource || c.Optional || c.protected() {

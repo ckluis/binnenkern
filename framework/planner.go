@@ -70,6 +70,9 @@ func (a *Engine) planEdit(r Resource, in Row) ExecutionPlan {
 	if c := a.config.Rollup; c != nil && c.Child == r.Route && c.Phase != nil {
 		return full("Parent phase")
 	}
+	if a.calculated(r) {
+		return full("Calculated amounts")
+	}
 	for _, key := range p.Fields {
 		f := r.field(key)
 		if f == nil || f.Name != key || f.Managed || f.Key == "id" {
@@ -124,9 +127,12 @@ func (a *Engine) actionPlan(name string, values Row) ExecutionPlan {
 			continue
 		}
 		listens := flow.On == signal || slices.ContainsFunc(flow.Steps, func(s Step) bool { return s.WaitFor == signal })
-		if listens && slices.ContainsFunc(flow.Steps, func(s Step) bool { return s.Create != nil }) {
+		if listens && slices.ContainsFunc(flow.Steps, func(s Step) bool { return s.Create != nil || len(s.Set) > 0 }) {
 			return full("Workflow writes related records")
 		}
+	}
+	if d.Creates != nil || a.calculated(*a.resource(d.Resource)) {
+		return full("Related documents")
 	}
 	if d.Event != "" {
 		return ExecutionPlan{"row", "Record event and workflow metadata together", []string{a.resource(d.Resource).prefix() + "_version"}}

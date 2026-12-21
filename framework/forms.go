@@ -3,6 +3,7 @@ package binnenkern
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -90,9 +91,13 @@ func (a *Engine) form(w http.ResponseWriter, r *http.Request, res *Resource, id 
 			}
 		}
 	default:
-		var vals Row
-		vals, e = valuesFor(res, form)
+		var vals, lines Row
+		lines, e = a.lineValues(res, form)
 		if e == nil {
+			vals, e = valuesFor(res, form)
+		}
+		if e == nil {
+			maps.Copy(vals, lines)
 			row, e = a.write(*res, id, vals)
 		}
 	}

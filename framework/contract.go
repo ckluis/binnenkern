@@ -29,6 +29,15 @@ func (f Field) schema() Row {
 	if f.Managed {
 		v["readOnly"] = true
 	}
+	if f.Formula != "" {
+		v["x-formula"] = f.Formula
+	}
+	if f.From != "" {
+		v["x-copied-from"] = f.From
+	}
+	if f.Default != nil {
+		v["default"] = f.Default
+	}
 	if f.Pattern != "" {
 		v["pattern"] = f.Pattern
 	}
@@ -75,7 +84,7 @@ func (r Resource) shape(op string) Row {
 		if f.Key == "version" && op == "create" {
 			continue
 		}
-		if !f.Optional && (op == "read" || op == "create" || f.Key == "version" || f.Key == "id") {
+		if !f.Optional && (op == "read" || op == "create" && f.Default == nil && f.From == "" || f.Key == "version" || f.Key == "id") {
 			req = append(req, f.Name)
 		}
 		props[f.Name] = f.schema()
@@ -91,7 +100,7 @@ func (a *Engine) openapi(editor bool) Row {
 		paths["/api/evaluations"] = Row{"get": Row{"operationId": "evaluations", "responses": Row{"200": Row{"description": "Business outcomes and coverage"}}}, "post": Row{"operationId": "manage_evaluations", "responses": Row{"200": Row{"description": "Reviewed change by named administrator"}}}}
 	}
 	for _, r := range a.catalog(editor) {
-		defs[r.Route] = r.shape("read")
+		defs[r.Route] = a.shape(r, "read")
 		item := Row{"$ref": "#/components/schemas/" + r.Route}
 		p := "/api/" + r.Route
 		for _, single := range []bool{false, true} {
@@ -113,7 +122,7 @@ func (a *Engine) openapi(editor bool) Row {
 				if single {
 					method, action = "patch", "update"
 				}
-				ops[method] = Row{"operationId": action + "_" + r.Route, "requestBody": Row{"required": true, "content": Row{"application/json": Row{"schema": r.shape(action)}}}, "responses": Row{"200": Row{"description": "Saved record", "content": Row{"application/json": Row{"schema": item}}}, "409": Row{"description": "Stale revision"}, "422": Row{"description": "Invalid value"}}}
+				ops[method] = Row{"operationId": action + "_" + r.Route, "requestBody": Row{"required": true, "content": Row{"application/json": Row{"schema": a.shape(r, action)}}}, "responses": Row{"200": Row{"description": "Saved record", "content": Row{"application/json": Row{"schema": item}}}, "409": Row{"description": "Stale revision"}, "422": Row{"description": "Invalid value"}}}
 			}
 			paths[url] = ops
 		}
@@ -167,10 +176,10 @@ func (a *Engine) tools(editor bool) []Row {
 	for _, r := range a.catalog(editor) {
 		tools = append(tools, tool("list_"+r.Route, "List visible "+r.Route, schema(Row{"after": Row{"type": "integer", "minimum": 0}, "limit": Row{"type": "integer", "minimum": 1, "maximum": 500}})), tool("get_"+r.Route, "Read one "+r.Route+" record.", schema(Row{"id": Row{"type": "integer"}}, "id")))
 		if editor && a.directWrite(r.Route, false) {
-			tools = append(tools, tool("create_"+r.Route, "Create a record in "+r.Route, r.shape("create")))
+			tools = append(tools, tool("create_"+r.Route, "Create a record in "+r.Route, a.shape(r, "create")))
 		}
 		if editor && a.directWrite(r.Route, true) {
-			tools = append(tools, tool("update_"+r.Route, "Update one record with its ID and latest revision.", r.shape("tool")))
+			tools = append(tools, tool("update_"+r.Route, "Update one record with its ID and latest revision.", a.shape(r, "tool")))
 		}
 	}
 	if editor {
@@ -507,7 +516,7 @@ func (a *Engine) read(r Resource, id int, editor bool) (any, error) {
 			continue
 		}
 		if id > 0 && num(x["id"]) == id {
-			return a.projection(r, r.project(x, editor), editor, false), nil
+			return a.embed(r, id, a.projection(r, r.project(x, editor), editor, false), editor), nil
 		}
 		if id == 0 {
 			list = append(list, a.projection(r, r.project(x, editor), editor, false))

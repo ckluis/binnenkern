@@ -171,7 +171,7 @@ func (a *Engine) page(w http.ResponseWriter, r *http.Request, parts []string) {
 	if id > 0 {
 		ctx["pagePath"] = "/" + parts[0] + "/:id"
 	}
-	t := template.New("page").Funcs(v.functions(ctx)).Funcs(template.FuncMap{"show": a.fieldMeasure, "usd": a.usd, "tr": a.tr, "measure": a.display, "lang": func(any) string { return a.execution().Language }, "direction": func(any) string { return a.execution().Direction }}).Option("missingkey=error")
+	t := template.New("page").Funcs(v.functions(ctx)).Funcs(template.FuncMap{"plain": plain, "show": a.fieldMeasure, "usd": a.usd, "tr": a.tr, "measure": a.display, "lang": func(any) string { return a.execution().Language }, "direction": func(any) string { return a.execution().Direction }}).Option("missingkey=error")
 	if _, err := t.Parse(referenceTemplate); err != nil {
 		http.Error(w, "Reference template error", 500)
 		return

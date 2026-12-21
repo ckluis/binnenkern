@@ -281,7 +281,7 @@ func (v *view) activity(route string, id any) []Row {
 func (v *view) functions(ctx Row) template.FuncMap {
 	return template.FuncMap{
 		"decimal":  func(n json.Number) (float64, error) { return n.Float64() },
-		"commands": v.commands, "related": v.related, "human": humanName,
+		"commands": v.commands, "related": v.related, "lines": v.lines, "editable": v.editable, "human": humanName,
 		"recordTitle": func(route string, id any) string {
 			r := v.a.resource(route)
 			if x := v.a.state.find(route, num(id)); r != nil && x != nil {
@@ -362,6 +362,9 @@ func (v *view) functions(ctx Row) template.FuncMap {
 		"defaultValue": func(f Field) any {
 			if val := v.args.Get(f.Name); val != "" {
 				return val
+			}
+			if f.Default != nil {
+				return v.a.defaultFor(f)
 			}
 			if f.Type == "date" && !f.Optional {
 				return v.a.day(0)

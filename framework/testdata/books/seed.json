@@ -1,0 +1,84 @@
+{
+  "users": [
+    {
+      "id": 1,
+      "version": 1,
+      "name": "Ada"
+    },
+    {
+      "id": 2,
+      "version": 1,
+      "name": "Ben"
+    }
+  ],
+  "accounts": [
+    {
+      "id": 1000,
+      "version": 1,
+      "name": "Cash"
+    },
+    {
+      "id": 1100,
+      "version": 1,
+      "name": "Receivables"
+    },
+    {
+      "id": 2200,
+      "version": 1,
+      "name": "Tax payable"
+    },
+    {
+      "id": 4000,
+      "version": 1,
+      "name": "Sales"
+    },
+    {
+      "id": 4100,
+      "version": 1,
+      "name": "Services"
+    }
+  ],
+  "products": [
+    {
+      "id": 1,
+      "version": 1,
+      "name": "Rack",
+      "price": 19.99,
+      "tax": 8.875,
+      "lac_fk": 4000
+    },
+    {
+      "id": 2,
+      "version": 1,
+      "name": "Setup",
+      "price": 150,
+      "tax": 0,
+      "lac_fk": 4100
+    }
+  ],
+  "orders": [
+    {
+      "id": 1,
+      "version": 1,
+      "name": "Opening order",
+      "status": "Draft",
+      "date": "2026-01-05",
+      "usr_fk": 2
+    }
+  ],
+  "order_lines": [
+    {
+      "id": 1,
+      "version": 1,
+      "sor_fk": 1,
+      "position": 1,
+      "prd_fk": 2,
+      "name": "Setup",
+      "quantity": 2,
+      "price": 150,
+      "discount": 0,
+      "rate": 0,
+      "lac_fk": 4100
+    }
+  ]
+}

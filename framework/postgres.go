@@ -198,6 +198,11 @@ func (a *Engine) persistSQL(ctx context.Context, tx *sql.Tx, s State, init bool)
 		for _, row := range a.state.Rows[r.Route] {
 			prior[num(row["id"])] = row
 		}
+		if a.isLine(r.Route) && !init {
+			if e := a.removeLines(ctx, tx, s, r, prior); e != nil {
+				return e
+			}
+		}
 		for _, x := range s.Rows[r.Route] {
 			old := prior[num(x["id"])]
 			if old != nil && old["version"] == x["version"] {
@@ -223,6 +228,28 @@ func (a *Engine) persistSQL(ctx context.Context, tx *sql.Tx, s State, init bool)
 			if _, e := tx.ExecContext(ctx, query, raw); e != nil {
 				return e
 			}
+		}
+	}
+	return nil
+}
+
+// removeLines deletes lines the document dropped. Their last image is already
+// in the journal, so the entry written here only marks the removal.
+func (a *Engine) removeLines(ctx context.Context, tx *sql.Tx, s State, r Resource, prior map[int]Row) error {
+	kept := map[int]bool{}
+	for _, x := range s.Rows[r.Route] {
+		kept[num(x["id"])] = true
+	}
+	ns, pk := a.db.schema, r.prefix()+"_id"
+	for id := range prior {
+		if kept[id] {
+			continue
+		}
+		if _, e := tx.ExecContext(ctx, "DELETE FROM "+ns+q(r.Table)+" WHERE "+q(pk)+"=$1", id); e != nil {
+			return e
+		}
+		if _, e := tx.ExecContext(ctx, "INSERT INTO "+ns+"record_changes VALUES($1,$2,$3,$4)", s.Revision, r.Route, id, encode(Row{pk: id, "removed": true})); e != nil {
+			return e
 		}
 	}
 	return nil

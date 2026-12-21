@@ -76,9 +76,12 @@ func (a *Engine) apply(s *State, r Resource, id int, input Row, runRule bool) (R
 func (a *Engine) applyOperation(s *State, r Resource, id int, input Row, runRule bool, action string) (Row, error) {
 	pk, rev := r.prefix()+"_id", r.prefix()+"_version"
 	create := id == 0
+	if a.isLine(r.Route) && action != "@lines" {
+		return nil, fmt.Errorf("save %s together with their %s", r.Route, a.config.Lines[r.Route].Parent)
+	}
 	var x Row
 	if create {
-		id = 1
+		id = s.Sequences[r.Route] + 1
 		for _, row := range s.Rows[r.Route] {
 			id = max(id, num(row["id"])+1)
 		}
@@ -121,6 +124,10 @@ func (a *Engine) applyOperation(s *State, r Resource, id int, input Row, runRule
 		changed = append(changed, f.Label)
 		x[f.Key] = v
 	}
+	a.fill(s, r, before, x, input, create)
+	if _, err := a.calculate(s, r, x); err != nil {
+		return nil, err
+	}
 	if c := a.config.Rollup; c != nil && c.Child == r.Route && c.Phase != nil && !create && len(changed) > 0 {
 		// An editor may classify an existing child into the active phase. Never combine
 		// that correction with completion or move a held record to another parent.
@@ -139,13 +146,20 @@ func (a *Engine) applyOperation(s *State, r Resource, id int, input Row, runRule
 	}
 	if create {
 		s.Rows[r.Route] = append(s.Rows[r.Route], x)
-		s.event(r, id, "Created "+r.Route+" #"+fmt.Sprint(id), "change")
+		if !a.isLine(r.Route) {
+			s.event(r, id, "Created "+r.Route+" #"+fmt.Sprint(id), "change")
+		}
 	} else if len(changed) > 0 {
 		x["version"] = float64(num(x["version"]) + 1)
 		slices.Sort(changed)
-		s.event(r, id, "Updated "+strings.Join(changed, ", "), "change")
+		if !a.isLine(r.Route) {
+			s.event(r, id, "Updated "+strings.Join(changed, ", "), "change")
+		}
 	} else {
 		return x, nil
+	}
+	if err := a.carry(s, r, before, x); err != nil {
+		return nil, err
 	}
 	if runRule {
 		if err := a.trigger(s, r, before, x, ""); err != nil {
@@ -159,14 +173,15 @@ func (a *Engine) write(r Resource, id int, in Row) (Row, error) {
 		return a.patchOne(r, id, in)
 	}
 	s := a.state.clone()
-	x, e := a.apply(&s, r, id, in, true)
+	x, e := a.applyDocument(&s, r, id, in, true, "")
 	if e != nil {
 		return nil, e
 	}
 	if e = a.commit(s); e != nil {
 		return nil, e
 	}
-	return r.project(a.state.find(r.Route, num(x["id"])), true), nil
+	id = num(x["id"])
+	return a.embed(r, id, r.project(a.state.find(r.Route, id), true), true), nil
 }
 func (a *Engine) snapshot() Row {
 	rows := map[string][]Row{}
@@ -225,7 +240,7 @@ func (a *Engine) batch(in Row) error {
 		if props == nil {
 			return fmt.Errorf("missing values")
 		}
-		if _, e := a.apply(&s, *r, id, props, true); e != nil {
+		if _, e := a.applyDocument(&s, *r, id, props, true, ""); e != nil {
 			return e
 		}
 	}

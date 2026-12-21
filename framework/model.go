@@ -27,6 +27,9 @@ type Field struct {
 	MultipleOf    *float64    `json:"multipleOf,omitempty"`
 	Privacy       *DataPolicy `json:"privacy,omitempty"`
 	Managed       bool        `json:"managed,omitempty"`
+	Formula       string      `json:"formula,omitempty"`
+	From          string      `json:"from,omitempty"`
+	Default       any         `json:"default,omitempty"`
 	Unique        bool        `json:"unique,omitempty"`
 	Pattern       string      `json:"pattern,omitempty"`
 	Name          string      `json:"name"`
@@ -53,6 +56,7 @@ type Rule struct {
 	ChildParent, Marker             string
 	Resource, Field, Equals, Create string
 	Values                          Row
+	Lines                           []LineRule `json:"Lines,omitempty"`
 }
 type Condition struct {
 	Field, Op string
@@ -78,6 +82,7 @@ type Config struct {
 	Stewards          map[string]Steward   `json:"Stewards,omitempty"`
 	Deliveries        map[string]Delivery  `json:"Deliveries,omitempty"`
 	Lifecycles        map[string]Lifecycle `json:"Lifecycles,omitempty"`
+	Lines             map[string]Lines     `json:"Lines,omitempty"`
 	Notices           []Notice
 	Checks            map[string]Check
 	Workflows         map[string]Flow
@@ -119,7 +124,11 @@ type Feedback struct {
 type State struct {
 	Rollouts       map[string]RolloutDecision `json:"rollouts,omitempty"`
 	receipt        *actionReceipt
-	Subscription   *Subscription `json:"subscription,omitempty"`
+	held           []change
+	made           map[string]int
+	draft          string
+	Sequences      map[string]int `json:"sequences,omitempty"`
+	Subscription   *Subscription  `json:"subscription,omitempty"`
 	delta          *change
 	pendingCleanup *cleanup
 	Checks         map[int]Check    `json:"checks,omitempty"`
@@ -318,6 +327,11 @@ func Open(o Options) (*Engine, error) {
 	}
 	if raw["events"] != nil {
 		if e := json.Unmarshal(raw["events"], &s.Events); e != nil {
+			return nil, e
+		}
+	}
+	if len(raw) > 0 {
+		if e := a.calculateAll(&s); e != nil {
 			return nil, e
 		}
 	}
@@ -554,6 +568,12 @@ func (a *Engine) checkModel() error {
 	if err := a.checkLifecycles(); err != nil {
 		return err
 	}
+	if err := a.checkFormulas(); err != nil {
+		return err
+	}
+	if err := a.checkLines(); err != nil {
+		return err
+	}
 	if err := a.validateFlows(); err != nil {
 		return err
 	}
@@ -614,6 +634,7 @@ func (s State) clone() State {
 	c.Rollouts = maps.Clone(s.Rollouts)
 	c.Checks = maps.Clone(s.Checks)
 	c.Fired = maps.Clone(s.Fired)
+	c.Sequences = maps.Clone(s.Sequences)
 	c.Feedback = slices.Clone(s.Feedback)
 	c.Jobs = slices.Clone(s.Jobs)
 	c.Runs = slices.Clone(s.Runs)
@@ -752,7 +773,7 @@ func (a *Engine) validate(s State) error {
 			}
 		}
 	}
-	return nil
+	return a.checkDocuments(s)
 }
 func (a *Engine) commit(s State) error {
 	if a.root != nil {

@@ -1,0 +1,500 @@
+package binnenkern
+
+import (
+	"fmt"
+	"maps"
+	"math"
+	"math/big"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+)
+
+// A formula is arithmetic over fields of one record, plus sum() over records
+// that reference it. It holds no functions, no conditions and no side effects,
+// so the catalog can publish it and every surface shows the same amount.
+type formula struct {
+	op          byte // n number, f field, s sum, or one of + - * /
+	value       *big.Rat
+	name        string
+	left, right *formula
+}
+
+var formulas sync.Map
+
+func parseFormula(src string) (*formula, error) {
+	if v, ok := formulas.Load(src); ok {
+		return v.(*formula), nil
+	}
+	p := &formulaParser{src: src}
+	x, e := p.sum(0)
+	if e == nil && p.peek() != 0 {
+		e = fmt.Errorf("unexpected %q", p.src[p.at:])
+	}
+	if e != nil {
+		return nil, fmt.Errorf("invalid formula %q: %w", src, e)
+	}
+	formulas.Store(src, x)
+	return x, nil
+}
+
+type formulaParser struct {
+	src string
+	at  int
+}
+
+func (p *formulaParser) peek() byte {
+	for p.at < len(p.src) && p.src[p.at] == ' ' {
+		p.at++
+	}
+	if p.at == len(p.src) {
+		return 0
+	}
+	return p.src[p.at]
+}
+func (p *formulaParser) chain(depth int, ops string, next func(int) (*formula, error)) (*formula, error) {
+	x, e := next(depth)
+	for e == nil {
+		c := p.peek()
+		if c == 0 || !strings.ContainsRune(ops, rune(c)) {
+			return x, nil
+		}
+		p.at++
+		var y *formula
+		if y, e = next(depth); e == nil {
+			x = &formula{op: c, left: x, right: y}
+		}
+	}
+	return nil, e
+}
+func (p *formulaParser) sum(depth int) (*formula, error)     { return p.chain(depth, "+-", p.product) }
+func (p *formulaParser) product(depth int) (*formula, error) { return p.chain(depth, "*/", p.term) }
+func (p *formulaParser) term(depth int) (*formula, error) {
+	if depth > 20 {
+		return nil, fmt.Errorf("nested too deeply")
+	}
+	c := p.peek()
+	if c == '(' {
+		p.at++
+		x, e := p.sum(depth + 1)
+		if e == nil && p.peek() != ')' {
+			e = fmt.Errorf("missing )")
+		}
+		p.at++
+		return x, e
+	}
+	start := p.at
+	for p.at < len(p.src) && strings.ContainsRune("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_.", rune(p.src[p.at])) {
+		p.at++
+	}
+	word := p.src[start:p.at]
+	if word == "" {
+		return nil, fmt.Errorf("expected a field, number or sum()")
+	}
+	if word[0] >= '0' && word[0] <= '9' {
+		n, ok := new(big.Rat).SetString(word)
+		if !ok || len(word) > 20 {
+			return nil, fmt.Errorf("invalid number %s", word)
+		}
+		return &formula{op: 'n', value: n}, nil
+	}
+	if word == "sum" && p.peek() == '(' {
+		p.at++
+		x, e := p.term(depth + 1)
+		if e == nil && (x.op != 'f' || p.peek() != ')') {
+			e = fmt.Errorf("sum takes one field")
+		}
+		if e != nil {
+			return nil, e
+		}
+		p.at++
+		return &formula{op: 's', name: x.name}, nil
+	}
+	return &formula{op: 'f', name: word}, nil
+}
+func (x *formula) walk(visit func(*formula)) {
+	if x != nil {
+		visit(x)
+		x.left.walk(visit)
+		x.right.walk(visit)
+	}
+}
+
+func decimal(v any) *big.Rat {
+	n, _ := v.(float64)
+	r, _ := new(big.Rat).SetString(strconv.FormatFloat(n, 'f', -1, 64))
+	return r
+}
+
+// A result is rounded once, half away from zero, to what its field can hold.
+func (f Field) round(v *big.Rat) float64 {
+	places := 6
+	if f.Type == "integer" {
+		places = 0
+	} else if isMoney(f.Unit) {
+		places = moneyScale(f.Unit)
+	}
+	n, _ := strconv.ParseFloat(v.FloatString(places), 64)
+	return n
+}
+
+// summed finds the child field a sum() reads and the reference that ties the
+// child to its parent.
+func (a *Engine) summed(parent, name string) (*Resource, *Field, *Field) {
+	for i := range a.model {
+		f := a.model[i].field(name)
+		if f == nil {
+			continue
+		}
+		var link *Field
+		for j := range a.model[i].Fields {
+			if own := &a.model[i].Fields[j]; own.Ref == parent {
+				if link != nil {
+					return nil, nil, nil
+				}
+				link = own
+			}
+		}
+		if link != nil {
+			return &a.model[i], f, link
+		}
+	}
+	return nil, nil, nil
+}
+func numeric(f *Field) bool {
+	return f != nil && (f.Type == "number" || f.Type == "integer") && f.Ref == ""
+}
+
+func (a *Engine) checkFormulas() error {
+	needs := map[string][]string{}
+	for i := range a.model {
+		r := &a.model[i]
+		for j := range r.Fields {
+			f := &r.Fields[j]
+			if f.From != "" {
+				link, key, ok := strings.Cut(f.From, ".")
+				via := r.field(link)
+				if !ok || via == nil || via.Ref == "" || f.Managed || f.Formula != "" || f.protected() {
+					return fmt.Errorf("invalid source %q for %s", f.From, f.Name)
+				}
+				src := a.resource(via.Ref).field(key)
+				if src == nil || src.protected() || src.Type != f.Type || src.Ref != f.Ref || src.Unit != f.Unit {
+					return fmt.Errorf("invalid source %q for %s", f.From, f.Name)
+				}
+			}
+			if f.Default != nil && (f.Managed || f.Formula != "" || f.Ref != "" && f.Type != "integer" || !relativeDay(*f, f.Default) && !f.check(f.Default)) {
+				return fmt.Errorf("invalid default for %s", f.Name)
+			}
+			if f.Formula == "" {
+				continue
+			}
+			x, e := parseFormula(f.Formula)
+			if e != nil {
+				return fmt.Errorf("%s: %w", f.Name, e)
+			}
+			if !numeric(f) || f.Key == "id" || f.Key == "version" || f.CurrencyField != "" || f.Unique {
+				return fmt.Errorf("%s cannot be calculated", f.Name)
+			}
+			f.Managed = true
+			x.walk(func(n *formula) {
+				var src *Field
+				switch n.op {
+				case 'f':
+					src = r.field(n.name)
+				case 's':
+					_, src, _ = a.summed(r.Route, n.name)
+				default:
+					return
+				}
+				if !numeric(src) || src.protected() || src.CurrencyField != "" {
+					e = fmt.Errorf("%s cannot use %s", f.Name, n.name)
+					return
+				}
+				needs[f.Name] = append(needs[f.Name], n.name)
+			})
+			if e != nil {
+				return e
+			}
+		}
+	}
+	state := map[string]int{}
+	var visit func(string) error
+	visit = func(k string) error {
+		if state[k] == 1 {
+			return fmt.Errorf("%s depends on itself", k)
+		}
+		if state[k] == 2 {
+			return nil
+		}
+		state[k] = 1
+		for _, next := range needs[k] {
+			if e := visit(next); e != nil {
+				return e
+			}
+		}
+		state[k] = 2
+		return nil
+	}
+	for _, k := range slices.Sorted(maps.Keys(needs)) {
+		if e := visit(k); e != nil {
+			return e
+		}
+	}
+	return nil
+}
+func relativeDay(f Field, v any) bool {
+	return f.Type == "date" && slices.Contains([]any{"$today", "$tomorrow", "$in30days", "$in90days"}, v)
+}
+
+// calculate refreshes every formula on one record and reports a change.
+func (a *Engine) calculate(s *State, r Resource, x Row) (bool, error) {
+	done := map[string]*big.Rat{}
+	var field func(Field) (*big.Rat, error)
+	var eval func(*formula) (*big.Rat, error)
+	eval = func(n *formula) (*big.Rat, error) {
+		switch n.op {
+		case 'n':
+			return n.value, nil
+		case 'f':
+			return field(*r.field(n.name))
+		case 's':
+			total := new(big.Rat)
+			child, f, link := a.summed(r.Route, n.name)
+			for _, row := range s.Rows[child.Route] {
+				if row[link.Key] == x["id"] {
+					total.Add(total, decimal(row[f.Key]))
+				}
+			}
+			return total, nil
+		}
+		left, e := eval(n.left)
+		if e != nil {
+			return nil, e
+		}
+		right, e := eval(n.right)
+		if e != nil {
+			return nil, e
+		}
+		out := new(big.Rat)
+		switch n.op {
+		case '+':
+			return out.Add(left, right), nil
+		case '-':
+			return out.Sub(left, right), nil
+		case '*':
+			return out.Mul(left, right), nil
+		}
+		if right.Sign() == 0 {
+			return nil, fmt.Errorf("cannot divide by zero")
+		}
+		return out.Quo(left, right), nil
+	}
+	field = func(f Field) (*big.Rat, error) {
+		if f.Formula == "" {
+			return decimal(x[f.Key]), nil
+		}
+		if v := done[f.Name]; v != nil {
+			return v, nil
+		}
+		n, e := parseFormula(f.Formula)
+		if e != nil {
+			return nil, e
+		}
+		v, e := eval(n)
+		if e != nil {
+			return nil, fmt.Errorf("%s: %w", f.Label, e)
+		}
+		done[f.Name] = decimal(f.round(v))
+		return done[f.Name], nil
+	}
+	changed := false
+	for _, f := range r.Fields {
+		if f.Formula == "" {
+			continue
+		}
+		v, e := field(f)
+		if e != nil {
+			return changed, e
+		}
+		n, _ := v.Float64()
+		if !f.check(n) {
+			if n < 0 {
+				return changed, fmt.Errorf("%s would be %s, it cannot be negative", f.Label, strconv.FormatFloat(n, 'f', -1, 64))
+			}
+			return changed, fmt.Errorf("invalid %s", f.Name)
+		}
+		if x[f.Key] != n {
+			x[f.Key] = n
+			changed = true
+		}
+	}
+	return changed, nil
+}
+
+// carry recalculates the records whose totals include this one. Each touched
+// record gets one new version per commit, so an old form cannot overwrite it.
+func (a *Engine) carry(s *State, r Resource, before, after Row) error {
+	if s.held != nil {
+		s.held = append(s.held, change{r, before, after})
+		return nil
+	}
+	for _, parent := range a.model {
+		var link *Field
+		for _, f := range parent.Fields {
+			if f.Formula == "" {
+				continue
+			}
+			n, e := parseFormula(f.Formula)
+			if e != nil {
+				return e
+			}
+			n.walk(func(n *formula) {
+				if n.op == 's' && r.field(n.name) != nil {
+					_, _, link = a.summed(parent.Route, n.name)
+				}
+			})
+		}
+		if link == nil || s.draft != "" && s.draft != parent.Route {
+			continue
+		}
+		targets := []any{before[link.Key]}
+		if after[link.Key] != before[link.Key] {
+			targets = append(targets, after[link.Key])
+		}
+		for _, id := range targets {
+			x := s.find(parent.Route, num(id))
+			if x == nil {
+				continue
+			}
+			old := maps.Clone(x)
+			changed, e := a.calculate(s, parent, x)
+			if e != nil {
+				return e
+			}
+			if changed {
+				a.touch(parent, x)
+				if e = a.carry(s, parent, old, x); e != nil {
+					return e
+				}
+			}
+		}
+	}
+	return nil
+}
+
+// touch raises the version unless this commit already did.
+func (a *Engine) touch(r Resource, x Row) {
+	if old := a.state.find(r.Route, num(x["id"])); old != nil && old["version"] == x["version"] {
+		x["version"] = float64(num(x["version"]) + 1)
+	}
+}
+
+// Seed files leave calculated fields out. Children settle before the parents
+// that total them because a pass repeats until nothing changes.
+func (a *Engine) calculateAll(s *State) error {
+	for range len(a.model) + 1 {
+		changed := false
+		for _, r := range a.model {
+			if !slices.ContainsFunc(r.Fields, func(f Field) bool { return f.Formula != "" }) {
+				continue
+			}
+			for _, x := range s.Rows[r.Route] {
+				moved, e := a.calculate(s, r, x)
+				if e != nil {
+					return fmt.Errorf("%s #%d: %w", r.Route, num(x["id"]), e)
+				}
+				changed = changed || moved
+			}
+		}
+		if !changed {
+			return nil
+		}
+	}
+	return nil
+}
+
+// fill supplies declared defaults for values the writer left out. A copied
+// value stays with the record, so later price changes do not alter it.
+func (a *Engine) fill(s *State, r Resource, before, x, input Row, create bool) {
+	for _, f := range r.Fields {
+		if v, given := input[f.Name]; given && v != nil {
+			continue
+		}
+		if link, key, ok := strings.Cut(f.From, "."); ok {
+			via := r.field(link)
+			if create || before[via.Key] != x[via.Key] {
+				target := a.resource(via.Ref)
+				if row := s.find(via.Ref, num(x[via.Key])); row != nil {
+					if v := row[target.field(key).Key]; v != nil {
+						x[f.Key] = v
+					}
+				}
+			}
+		}
+		if create && f.Default != nil && x[f.Key] == nil {
+			x[f.Key] = a.defaultFor(f)
+		}
+	}
+}
+func (a *Engine) defaultFor(f Field) any {
+	if relativeDay(f, f.Default) {
+		return a.relative(f.Default.(string))
+	}
+	return f.Default
+}
+func (a *Engine) relative(v string) string {
+	if v == "$tomorrow" {
+		return a.day(1)
+	}
+	return a.resolveDay(v[1:])
+}
+
+// calculated reports whether editing a record can move an amount elsewhere.
+func (a *Engine) calculated(r Resource) bool {
+	if a.isLine(r.Route) || len(a.linesOf(r.Route)) > 0 {
+		return true
+	}
+	for _, other := range a.model {
+		for _, f := range other.Fields {
+			if f.Formula == "" {
+				continue
+			}
+			if other.Route == r.Route {
+				return true
+			}
+			n, e := parseFormula(f.Formula)
+			found := e != nil
+			n.walk(func(n *formula) { found = found || n.op == 's' && r.field(n.name) != nil })
+			if found {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// plain writes a value the way an input expects it, never as 1e+06.
+func plain(v any) string {
+	switch n := v.(type) {
+	case nil:
+		return ""
+	case float64:
+		return strconv.FormatFloat(n, 'f', -1, 64)
+	}
+	return fmt.Sprint(v)
+}
+
+// Step is the smallest amount a number input should accept.
+func (f Field) Step() string {
+	if f.MultipleOf != nil {
+		return plain(*f.MultipleOf)
+	}
+	if f.Type == "integer" {
+		return "1"
+	}
+	if isMoney(f.Unit) {
+		return new(big.Rat).SetFrac64(1, int64(math.Pow10(moneyScale(f.Unit)))).FloatString(moneyScale(f.Unit))
+	}
+	return "any"
+}

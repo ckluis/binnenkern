@@ -8,8 +8,11 @@ import (
 
 // Keep advertised operations consistent with the lifecycle enforced at commit.
 func (a *Engine) directWrite(route string, update bool) bool {
+	if a.isLine(route) {
+		return false
+	}
 	for _, l := range a.config.Lifecycles {
-		if l.Resource == route && (update && l.ActionOnly || !update && l.WorkflowOnly) {
+		if l.Resource == route && (update && l.ActionOnly && len(l.Editable) == 0 || !update && l.WorkflowOnly) {
 			return false
 		}
 	}
@@ -19,6 +22,7 @@ func (a *Engine) directWrite(route string, update bool) bool {
 // Select commands against the actual visible record, never a template's
 // copy of its fields. The action handler checks again on submission.
 func (v *view) commands(route string, id any) []Row {
+	a := v.a
 	r := v.a.resource(route)
 	x := v.a.state.find(route, num(id))
 	if x == nil || r == nil {
@@ -32,7 +36,9 @@ func (v *view) commands(route string, id any) []Row {
 		}
 		var fields []Field
 		for _, k := range d.Inputs {
-			fields = append(fields, *r.field(k))
+			f := *a.input(d, k)
+			f.Default = a.suggest(d, k, x)
+			fields = append(fields, f)
 		}
 		out = append(out, Row{"name": name, "label": d.caption(name), "description": d.Description, "fields": fields, "event": d.Event, "id": id, "version": x["version"]})
 	}

@@ -24,12 +24,14 @@ type Step struct {
 	When, Emit, WaitFor, Action string
 	After                       int
 	Create                      *Rule
+	Set                         Row `json:"Set,omitempty"`
 }
 type Run struct {
 	ID, Record, Next, Actor                     int
 	Name, Resource, Status, Waiting, Definition string
 	Started, Updated                            time.Time
 	History                                     []string
+	Made                                        map[string]int `json:",omitempty"`
 }
 
 func (a *Engine) writer() *Engine {
@@ -96,6 +98,10 @@ func (a *Engine) validateFlows() error {
 		if f.On != "" && !a.hasSignal(r.Route, f.On) {
 			return fail
 		}
+		made := []string{}
+		if c := a.config.Actions[f.On].Creates; c != nil {
+			made = append(made, c.Create)
+		}
 		for _, step := range f.Steps {
 			n := 0
 			if step.Calendar != "" && (step.After <= 0 || a.config.Calendars[step.Calendar].Zone == "") {
@@ -132,31 +138,15 @@ func (a *Engine) validateFlows() error {
 			}
 			if w := step.Create; w != nil {
 				n++
-				dest := a.resource(w.Create)
-				if dest == nil || w.Marker != "" && (!dest.hasKey(w.Marker) || !dest.hasKey(w.ChildParent)) {
+				if !a.checkCreate(r, w, made) {
 					return fail
 				}
-				for name, value := range w.Values {
-					target := dest.field(name)
-					if target == nil || target.Managed || target.Key == "id" || target.Key == "version" {
-						return fail
-					}
-					if ref, ok := value.(string); ok && strings.HasPrefix(ref, "$") {
-						if (ref == "$tomorrow" || ref == "$today" || ref == "$in30days" || ref == "$in90days") && target.Type == "date" {
-							continue
-						}
-						first, next, related := strings.Cut(ref[1:], ".")
-						src := r.field(first)
-						if related {
-							if src == nil || src.protected() || a.resource(src.Ref) == nil {
-								return fail
-							}
-							src = a.resource(src.Ref).field(next)
-						}
-						if src == nil || src.protected() || src.Type != target.Type || related && src.Ref != target.Ref {
-							return fail
-						}
-					} else if !target.check(value) {
+				made = append(made, w.Create)
+			}
+			if len(step.Set) > 0 {
+				n++
+				for key, value := range step.Set {
+					if f := r.field(key); f == nil || f.Ref != "" || !a.checkValue(f, value, made, r) {
 						return fail
 					}
 				}
@@ -222,7 +212,7 @@ func (a *Engine) trigger(s *State, r Resource, before, x Row, signal string) err
 			}
 			s.Fired[key] = true
 		}
-		run := Run{ID: len(s.Runs) + 1, Name: name, Resource: r.Route, Record: id, Actor: a.actor.User, Definition: a.digest(f), Started: now}
+		run := Run{ID: len(s.Runs) + 1, Name: name, Resource: r.Route, Record: id, Actor: a.actor.User, Definition: a.digest(f), Started: now, Made: s.made}
 		if err := a.advance(s, &run, now); err != nil {
 			return err
 		}
@@ -262,6 +252,19 @@ func (a *Engine) advance(s *State, run *Run, now time.Time) error {
 		case step.Emit != "":
 			s.event(*r, run.Record, step.Emit, "workflow")
 			run.History = append(run.History, step.Emit)
+		case len(step.Set) > 0:
+			values := Row{r.prefix() + "_version": x["version"]}
+			for k, v := range step.Set {
+				values[k] = a.valueOf(s, v, run.Made, record{r, x})
+			}
+			by := f.On
+			if by == "" {
+				by = "@workflow"
+			}
+			if _, err := a.applyOperation(s, *r, run.Record, values, false, by); err != nil {
+				return err
+			}
+			run.History = append(run.History, "updated "+r.Route)
 		case step.Create != nil:
 			w := step.Create
 			exists := false
@@ -277,28 +280,15 @@ func (a *Engine) advance(s *State, run *Run, now time.Time) error {
 				run.History = append(run.History, "reused "+w.Create)
 				continue
 			}
-			vals := maps.Clone(w.Values)
-			for key, value := range vals {
-				if ref, ok := value.(string); ok && strings.HasPrefix(ref, "$") {
-					if ref == "$today" || ref == "$in30days" || ref == "$in90days" {
-						vals[key] = a.resolveDay(ref[1:])
-					} else if ref == "$tomorrow" {
-						vals[key] = a.day(1)
-					} else {
-						first, next, related := strings.Cut(ref[1:], ".")
-						f := r.field(first)
-						vals[key] = x[f.Key]
-						if related {
-							row := s.find(f.Ref, num(vals[key]))
-							vals[key] = row[a.resource(f.Ref).field(next).Key]
-						}
-					}
-				}
-			}
-			created, err := a.applyOperation(s, *a.resource(w.Create), 0, vals, false, "@workflow")
+			created, err := a.create(s, w, r, x, run.Made, nil)
 			if err != nil {
 				return err
 			}
+			run.Made = maps.Clone(run.Made)
+			if run.Made == nil {
+				run.Made = map[string]int{}
+			}
+			run.Made[w.Create] = num(created["id"])
 			run.History = append(run.History, fmt.Sprintf("created %s #%d", w.Create, num(created["id"])))
 		case step.Approve != "":
 			run.Status = "approval"

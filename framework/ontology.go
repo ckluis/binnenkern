@@ -108,6 +108,24 @@ func (a *Engine) graph(editor bool) Graph {
 			add("field:"+dep.source, "field:"+dep.target, dep.kind)
 		}
 	}
+	for route, l := range a.config.Lines {
+		if allowed[route] && allowed[l.Parent] {
+			add("entity:"+l.Parent, "entity:"+route, "contains lines")
+			for _, key := range l.Balance {
+				add("field:"+key, "entity:"+l.Parent, "must balance")
+			}
+		}
+	}
+	for _, r := range a.catalog(editor) {
+		for _, f := range r.Fields {
+			if f.Formula != "" {
+				refs("field:"+f.Name, f.Formula)
+			}
+			if f.From != "" {
+				refs("field:"+f.Name, f.From)
+			}
+		}
+	}
 	for field, l := range a.config.Lifecycles {
 		if editor && fields[field] {
 			node := "lifecycle:" + field
@@ -212,6 +230,9 @@ func (a *Engine) graph(editor bool) Graph {
 		if d.Scope != "" && visibleConcept(d.Resource, d.Scope) {
 			add("concept:"+d.Resource+"."+d.Scope, id, "requires")
 		}
+		if d.Creates != nil && allowed[d.Creates.Create] {
+			add("entity:"+d.Creates.Create, id, "creates")
+		}
 		if d.Event != "" {
 			add(id, "event:"+d.Event, "emits")
 		}
@@ -241,8 +262,10 @@ func (a *Engine) graph(editor bool) Graph {
 				if step.When != "" {
 					add("concept:"+f.Resource+"."+step.When, id, "condition")
 				}
+				refs(id, step.Set)
 				if step.Create != nil {
 					add("entity:"+step.Create.Create, id, "creates")
+					refs(id, step.Create.Lines)
 					refs(id, step.Create.Values)
 				}
 			}

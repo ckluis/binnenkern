@@ -12,6 +12,8 @@ import (
 
 type Action struct {
 	Label                              string     `json:"Label,omitempty"`
+	Creates                            *Rule      `json:"Creates,omitempty"`
+	Suggest                            Row        `json:"Suggest,omitempty"`
 	Percent                            *int       `json:"Percent,omitempty"`
 	Extension                          *Extension `json:"Extension,omitempty"`
 	DifferentFrom                      string     `json:"DifferentFrom,omitempty"`
@@ -79,7 +81,7 @@ func (a *Engine) actionSchema(d Action) Row {
 	id := Row{"type": "integer", "minimum": 1}
 	props := Row{"id": id, "version": id}
 	for _, name := range d.Inputs {
-		f := *a.resource(d.Resource).field(name)
+		f := *a.input(d, name)
 		f.Optional = false
 		props[name] = f.schema()
 		if name == d.Self && a.policy != nil {
@@ -100,7 +102,7 @@ func (a *Engine) actionValues(d Action, x, in Row) (Row, error) {
 	r := a.resource(d.Resource)
 	values := Row{r.prefix() + "_version": x["version"]}
 	for _, k := range d.Inputs {
-		f := *r.field(k)
+		f := *a.input(d, k)
 		f.Optional = false
 		v := in[k]
 		if k == d.Self && a.policy != nil && v != float64(a.actor.User) {
@@ -154,6 +156,14 @@ func (a *Engine) runAction(name string, in Row, editor bool) (Row, error) {
 	if e := a.compute(d, r, x, values); e != nil {
 		return nil, e
 	}
+	var inputs Row
+	if d.Creates != nil {
+		inputs = Row{}
+		for _, k := range d.Inputs {
+			inputs[k] = values[k]
+			delete(values, k)
+		}
+	}
 	for k, v := range d.Set {
 		values[k] = v
 	}
@@ -167,6 +177,16 @@ func (a *Engine) runAction(name string, in Row, editor bool) (Row, error) {
 		updated, err := a.writer().applyOperation(state, full, id, values, true, name)
 		if err != nil {
 			return nil, err
+		}
+		if d.Creates != nil {
+			made, err := a.writer().create(state, d.Creates, &full, updated, nil, inputs)
+			if err != nil {
+				return nil, err
+			}
+			// A repeated submission must meet a newer version.
+			root.touch(full, updated)
+			state.made = map[string]int{d.Creates.Create: num(made["id"])}
+			defer func() { state.made = nil }()
 		}
 		if err = a.writer().trigger(state, full, nil, updated, name); err != nil {
 			return nil, err
@@ -322,7 +342,7 @@ func (a *Engine) describe(editor bool) []Row {
 	}
 	for k, d := range a.config.Actions {
 		if a.permits(k, true, editor) {
-			out = append(out, Row{"kind": "action", "label": d.caption(k), "name": k, "path": "/api/actions/" + k, "tool": "act_" + k, "description": d.Description, "input": a.actionSchema(d), "resource": d.Resource, "requires": d.Require, "scope": d.Scope, "effects": d.Set, "extension": d.Extension, "percent": d.Percent, "differentFrom": d.DifferentFrom, "event": d.Event, "after": d.After, "delaySeconds": d.Delay, "self": d.Self, "conditions": a.config.Views[d.Resource][d.Scope]})
+			out = append(out, Row{"kind": "action", "label": d.caption(k), "name": k, "path": "/api/actions/" + k, "tool": "act_" + k, "description": d.Description, "input": a.actionSchema(d), "resource": d.Resource, "requires": d.Require, "creates": d.Creates, "scope": d.Scope, "effects": d.Set, "extension": d.Extension, "percent": d.Percent, "differentFrom": d.DifferentFrom, "event": d.Event, "after": d.After, "delaySeconds": d.Delay, "self": d.Self, "conditions": a.config.Views[d.Resource][d.Scope]})
 		}
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i]["path"].(string) < out[j]["path"].(string) })
@@ -411,7 +431,7 @@ func (a *Engine) handleOperations(w http.ResponseWriter, r *http.Request, editor
 				http.Error(w, "Unexpected input", 422)
 				return true
 			}
-			if f := a.resource(d.Resource).field(k); k == "message" || f != nil && (f.Type == "string" || f.Type == "date") {
+			if f := a.input(d, k); k == "message" || f != nil && (f.Type == "string" || f.Type == "date") {
 				in[k] = v[0]
 			} else {
 				var value any

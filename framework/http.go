@@ -87,7 +87,7 @@ func (root *Engine) Handler() http.Handler {
 		// Bound request size and receive write payloads before taking a database
 		// decision lock, so a slow upload cannot stall other application writers.
 		r.Body = http.MaxBytesReader(w, r.Body, 1024*1024)
-		readOnly := r.Method == "GET" || r.Method == "HEAD" || r.Method == "POST" && (r.URL.Path == "/query" || r.URL.Path == "/query/references" || r.URL.Path == "/observe/capture")
+		readOnly := r.Method == "GET" || r.Method == "HEAD" || r.Method == "POST" && (r.URL.Path == "/query" || r.URL.Path == "/query/calculate" || r.URL.Path == "/query/references" || r.URL.Path == "/observe/capture")
 		if !readOnly {
 			payload, e := io.ReadAll(r.Body)
 			if e != nil {
@@ -232,6 +232,10 @@ func (root *Engine) Handler() http.Handler {
 		}
 		if path == "/query/references" && r.Method == "POST" && (!reader || a.policy != nil) {
 			a.referenceOptions(w, r)
+			return
+		}
+		if path == "/query/calculate" && r.Method == "POST" && !reader {
+			a.calculateHTTP(w, r)
 			return
 		}
 		if a.policy != nil && r.Method == "GET" && a.workspace(w, r) {

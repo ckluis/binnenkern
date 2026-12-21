@@ -7,7 +7,7 @@
 {{range .inputs}}<label>{{.field.Label}}
 {{if .field.Ref}}{{template "reference" .reference}}
 {{else if .field.Enum}}<select name="{{.field.Name}}">{{range .field.Enum}}<option>{{.}}</option>{{end}}</select>
-{{else}}<input name="{{.field.Name}}" required {{with .field.Minimum}}min="{{.}}"{{end}} {{with .field.Maximum}}max="{{.}}"{{end}} {{with .field.MultipleOf}}step="{{.}}"{{end}} {{if .field.Limit}}maxlength="{{.field.Limit}}"{{end}} type="{{if eq .field.Type "date"}}date{{else if eq .field.Type "number"}}number{{else}}text{{end}}">{{end}}</label>{{end}}
+{{else}}<input name="{{.field.Name}}" value="{{plain .value}}" required {{with .field.Minimum}}min="{{.}}"{{end}} {{with .field.Maximum}}max="{{.}}"{{end}} {{if eq .field.Type "number"}}step="{{.field.Step}}"{{end}} {{if .field.Limit}}maxlength="{{.field.Limit}}"{{end}} type="{{if eq .field.Type "date"}}date{{else if eq .field.Type "number"}}number{{else}}text{{end}}">{{end}}</label>{{end}}
 <button>{{.name}}</button></form></details>{{end}}{{end}}</div></article>{{end}}
 {{define "summary"}}{{end}}
 <!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>{{.Name}} · My workspace</title>

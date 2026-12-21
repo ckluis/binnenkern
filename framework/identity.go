@@ -95,6 +95,18 @@ func (a *Engine) ownerSQL(r *Resource, alias string, bind func(any) string) stri
 	if a.policy == nil || slices.Contains(a.policy.Shared, r.Route) {
 		return ""
 	}
+	if l := a.config.Lines[r.Route]; l.Parent != "" {
+		root := a
+		if a.root != nil {
+			root = a.root
+		}
+		parent := root.resource(l.Parent)
+		scope := a.ownerSQL(parent, "d", bind)
+		if scope == "" {
+			return ""
+		}
+		return alias + "." + q(l.Link) + " IN (SELECT d." + q(parent.prefix()+"_id") + " FROM " + a.db.schema + q(parent.Table) + " d WHERE " + scope + ")"
+	}
 	k := a.policy.Owner[r.Route]
 	if k == "" {
 		return "false"
@@ -145,6 +157,9 @@ func (a *Engine) as(id Identity) *Engine {
 		return b
 	}
 	for _, res := range a.catalog(false) {
+		if a.isLine(res.Route) {
+			continue
+		}
 		shared := slices.Contains(policy.Shared, res.Route)
 		owner := res.field(policy.Owner[res.Route])
 		if !shared && owner == nil {
@@ -165,6 +180,24 @@ func (a *Engine) as(id Identity) *Engine {
 				continue
 			}
 			b.state.Rows[res.Route] = append(b.state.Rows[res.Route], b.projection(*a.resource(res.Route), x, false, true))
+		}
+	}
+	// Lines carry no permission of their own. They follow their document.
+	for _, res := range a.catalog(false) {
+		l := a.config.Lines[res.Route]
+		if l.Parent == "" || b.resource(l.Parent) == nil {
+			continue
+		}
+		b.model = append(b.model, res)
+		visible := map[int]bool{}
+		for _, x := range b.state.Rows[l.Parent] {
+			visible[num(x["id"])] = true
+		}
+		full := *a.resource(res.Route)
+		for _, x := range a.state.Rows[res.Route] {
+			if visible[num(x[full.field(l.Link).Key])] {
+				b.state.Rows[res.Route] = append(b.state.Rows[res.Route], b.projection(full, x, false, true))
+			}
 		}
 	}
 	return b
@@ -231,7 +264,12 @@ func (a *Engine) checkDefinitions() error {
 					}
 				}
 			}
-			if len(c.NetBy) > 0 {
+			if c.Less != "" {
+				less := r.field(c.Less)
+				if c.Sum == "" || c.Less == c.Sum || c.Weight != "" || c.Items || less == nil || less.protected() || !isMoney(less.Unit) || less.Unit != r.field(c.Sum).Unit || len(c.NetBy) != 1 || !slices.Contains(c.Groups, c.NetBy[0]) || r.field(c.NetBy[0]).Optional {
+					return fmt.Errorf("expected two amounts and one required group in %s", key)
+				}
+			} else if len(c.NetBy) > 0 {
 				if len(c.NetBy) != 2 || c.NetBy[0] == c.NetBy[1] || c.Sum == "" || !isMoney(r.field(c.Sum).Unit) {
 					return fmt.Errorf("expected a monetary sum and two distinct groups in %s", key)
 				}
@@ -287,11 +325,14 @@ func (a *Engine) checkDefinitions() error {
 		if d.DifferentFrom != "" && (a.config.IdentityResource == "" || r.field(d.DifferentFrom) == nil || r.field(d.DifferentFrom).Ref != a.config.IdentityResource || r.field(d.DifferentFrom).protected()) {
 			return fmt.Errorf("invalid separation rule")
 		}
+		if e := a.checkCreates(k, d); e != nil {
+			return e
+		}
 		if d.Self != "" && (!slices.Contains(d.Inputs, d.Self) || r.field(d.Self) == nil || r.field(d.Self).Ref != a.config.IdentityResource) {
 			return fmt.Errorf("invalid identity binding %s", k)
 		}
 		for _, key := range d.Inputs {
-			f := r.field(key)
+			f := a.input(d, key)
 			if f == nil || f.protected() || f.Managed || f.Key == "id" || f.Key == "version" {
 				return fmt.Errorf("invalid action input %s", key)
 			}
@@ -312,7 +353,12 @@ func (a *Engine) checkDefinitions() error {
 		}
 	}
 	for role, p := range a.config.Policies {
-		visible := func(route string) bool { return slices.Contains(p.Shared, route) || p.Owner[route] != "" }
+		visible := func(route string) bool {
+			if l := a.config.Lines[route]; l.Parent != "" {
+				route = l.Parent
+			}
+			return slices.Contains(p.Shared, route) || p.Owner[route] != ""
+		}
 		if p.Home != "" && !visible(p.Home) {
 			return fmt.Errorf("role %s cannot see its home", role)
 		}
@@ -330,7 +376,7 @@ func (a *Engine) checkDefinitions() error {
 		}
 		for route, key := range p.Owner {
 			r := a.resource(route)
-			if r == nil || r.field(key) == nil || r.field(key).Type != "integer" || r.field(key).protected() || slices.Contains(p.Shared, route) {
+			if r == nil || a.isLine(route) || r.field(key) == nil || r.field(key).Type != "integer" || r.field(key).protected() || slices.Contains(p.Shared, route) {
 				return fmt.Errorf("invalid owner for %s", role)
 			}
 		}
@@ -352,6 +398,9 @@ func (a *Engine) checkDefinitions() error {
 		for _, route := range p.Shared {
 			if a.resource(route) == nil {
 				return fmt.Errorf("unknown resource %s", route)
+			}
+			if a.isLine(route) {
+				return fmt.Errorf("role %s sees %s through %s", role, route, a.config.Lines[route].Parent)
 			}
 		}
 		for _, name := range p.Actions {

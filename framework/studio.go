@@ -99,7 +99,7 @@ func (a *Engine) studioHTTP(w http.ResponseWriter, r *http.Request, editor bool)
 		}
 		var definition any
 		for _, d := range splitConfig(a.config) {
-			kind := map[string]string{"Actions": "action", "Reports": "report", "Metrics": "metric", "Collections": "collection", "Workflows": "workflow", "Views": "concept", "Policies": "policy", "Checks": "check", "Lifecycles": "lifecycle"}[d.Kind]
+			kind := map[string]string{"Actions": "action", "Reports": "report", "Metrics": "metric", "Collections": "collection", "Workflows": "workflow", "Views": "concept", "Policies": "policy", "Checks": "check", "Lifecycles": "lifecycle", "Lines": "entity"}[d.Kind]
 			key := d.Name
 			if d.Owner != "" {
 				key = d.Owner + "." + key
