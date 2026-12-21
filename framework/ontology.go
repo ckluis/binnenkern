@@ -275,6 +275,9 @@ func (a *Engine) graph(editor bool) Graph {
 				if step.Of != "" {
 					add("entity:"+a.on(step, f), id, "changes")
 				}
+				if step.Do != "" {
+					add("action:"+step.Do, id, "runs")
+				}
 				if step.Create != nil {
 					add("entity:"+step.Create.Create, id, "creates")
 					refs(id, step.Create.Lines)

@@ -63,6 +63,11 @@
    }
   }
   for(const cell of all('[data-show]',form))if(!cell.closest('[data-line]'))cell.textContent=data.record[cell.dataset.show]?.text||''
+  // A field of the document can copy from a record it links to as well.
+  for(const input of all('[data-from]',form)){
+   const field=!input.closest('[data-line]')&&data.record[input.name]
+   if(field&&input.value===''&&input!==document.activeElement)input.value=field.input
+  }
  }
  function fill(row,line){
   for(const cell of all('[data-show]',row))cell.textContent=line[cell.dataset.show]?.text||''
@@ -96,6 +101,11 @@
  },true)
  document.addEventListener('change',e=>{
   const input=e.target,row=input.closest?.('[data-line]')
+  if(!row&&input.form?.dataset.calculate&&input.value){
+   for(const other of all('[data-from="'+input.name+'"]',input.form))if(!other.closest('[data-line]'))other.value=''
+   changed(input.form)
+   return
+  }
   const key=/\[(\w+)\]$/.exec(input.name||'')?.[1]
   if(!row||!key)return
   // A new product brings its own name and price. The server supplies them.

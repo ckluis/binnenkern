@@ -187,6 +187,21 @@ func (a *Engine) viewerDate(s any) string {
 	}
 	return d.Format(layout)
 }
+
+// fullDate always names the year, as a document on paper has to.
+func (a *Engine) fullDate(s any) string {
+	layout := a.config.Regions[a.execution().Locale].DateFormat
+	d, e := time.Parse(time.DateOnly, fmt.Sprint(s))
+	switch {
+	case e != nil:
+		return a.viewerDate(s)
+	case layout == "" || layout == "Jan 2":
+		layout = "Jan 2, 2006"
+	case !strings.Contains(layout, "06"):
+		layout += " 2006"
+	}
+	return d.Format(layout)
+}
 func (a *Engine) display(unit string, n float64) string {
 	ctx := a.execution()
 	if unit == "USD" && ctx.Locale == "en-US" {

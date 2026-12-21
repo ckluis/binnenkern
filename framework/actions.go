@@ -340,9 +340,10 @@ func (a *Engine) tick(now time.Time) error {
 			}
 			_, err := a.applyOperation(&s, *r, j.ID, values, j.Run == 0 || j.Run > 0 && strings.HasPrefix(s.Runs[j.Run-1].Name, "after/"), j.Action)
 			if err == nil && j.Run != 0 {
-				run := &s.Runs[j.Run-1]
+				run := s.Runs[j.Run-1]
 				run.History = append(run.History, "completed "+j.Action)
-				err = a.advance(&s, run, now)
+				err = a.advance(&s, &run, now)
+				s.Runs[j.Run-1] = run
 			}
 			if err == nil {
 				a.refreshLinks(&s, false)

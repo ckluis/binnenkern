@@ -92,6 +92,9 @@ func (a *Engine) applyOperation(s *State, r Resource, id int, input Row, runRule
 			return nil, conflict
 		}
 	}
+	if create && slices.Contains(a.config.Singles, r.Route) && s.last(r.Route) > 0 {
+		return nil, fmt.Errorf("there is one %s already. Change that one", strings.ToLower(r.noun()))
+	}
 	if create {
 		for _, l := range a.config.Lifecycles {
 			if l.Resource == r.Route && l.Creator != "" {

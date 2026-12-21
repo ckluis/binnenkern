@@ -309,6 +309,10 @@ func (a *Engine) capabilities(route string, id int, editor bool) (Row, error) {
 					follow = append(follow, "Wait for "+step.WaitFor)
 				case step.After > 0 || step.WaitFor != "":
 					follow = append(follow, "A follow-up may run when eligible")
+				case step.Do != "" && a.permits(step.Do, true, editor):
+					follow = append(follow, "Also runs "+step.Do+" if eligible")
+				case step.Do != "":
+					follow = append(follow, "A follow-up may run when eligible")
 				case step.Create != nil && a.resource(step.Create.Create) != nil:
 					follow = append(follow, "May create "+step.Create.Create)
 				}

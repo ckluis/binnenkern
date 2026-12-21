@@ -439,6 +439,28 @@ Each record is its own decision with its own version check, so one that no longe
 
 In a page, put the rows in `data-collection`, give each checkbox `data-pick`, `value="ID:VERSION"` and `data-runs="{{runs .route .id}}"`, and add a form with `data-each="NAME"` for each entry of `batches`. An element with `data-when="NAME"` shows when that action fits a selected row.
 
+### Print documents
+
+`Prints` in app.json gives a record a page on paper. The component gets the record, and also `.route`, `.id` and `.number`.
+
+```json
+"Prints": {"invoices": {"Component": "print-document", "Paper": "Letter", "Name": "inv_acc_fk"}}
+```
+
+`Name` is the field that joins the number in the title, which the browser suggests as the file name: `INV-7 Northwind`.
+
+| Address | Result |
+| --- | --- |
+| `/print/invoices/7` | One document |
+| `/print/invoices?scope=open` | Every record of that list, up to 100, each on a new page. It takes the same address as the list. |
+| `?paper=A4` | Another paper size. `Paper` sets the default, `A4` or `Letter`. |
+
+The reader prints it or saves it as a PDF from the browser. The framework sets the page size, repeats table headings on the next page and keeps rows whole. A single document gets page numbers. Put the look of the document itself in `public/print.css`. A role can print exactly what it can read. `printable "invoices"` tells a template whether to offer the button.
+
+Three template functions help. `fullDate` always shows the year. `subtotals $rows "sil_rate" "sil_net" "sil_tax"` adds up rows per value, such as the tax per rate. `single` reads a one-record resource.
+
+**One record for the whole app.** List a resource in `Singles` when there can only be one, such as the company at the top of an invoice. A second one is refused, and `single "company"` returns the record or nothing.
+
 ### Named access
 
 Set BINNENKERN_IDENTITIES to the absolute path of an app-specific JSON file outside the project. Keep it readable only by the server account. Replace each placeholder with a unique random secret. Each user number must exist in the app's identity resource.
@@ -531,11 +553,12 @@ Each entry in Workflows in app.json has a Resource and either an On signal or a 
 ```
 
 - Create writes a related record with validated constants, source fields such as $opp_id or $tomorrow. Once limits a named flow to one run per record. Preserve its name across releases. Existing onboarding markers and legacy fired keys still prevent duplicate kickoffs.
+- Do runs a named action on the source, or on the record named by Of, with everything that action starts: `{"Do": "win_deal", "Of": "$quo_opp_fk"}`. The action takes no input. When the record does not meet its conditions the step is skipped, and the run says so. The app refuses to start when a workflow would start itself again.
 - Emit appends a timeline entry. When applies a named view as a step condition.
 - WaitFor suspends until the same source record receives that signal. In Relay use Start work and Finish work. A raw status edit does not emit a named action signal.
 - After schedules an input-free Action in seconds. Relay dispatch schedules escalation after 900 seconds. The worker rechecks eligibility and skips a repair already started. Changed definitions fail closed on resume. Review a failed run before manually correcting the underlying record.
 
-Synchronous writes and workflow progress commit together. A timer commits its effects and continuation together. Internal effects cannot recursively trigger new flows. Runs, pending steps, checks and jobs use the existing state metadata in both stores. File mode requires one writer. PostgreSQL workers synchronize through the application lock and journal. The worker does not send external messages or migrate in-flight workflows.
+Synchronous writes and workflow progress commit together. A timer commits its effects and continuation together. Apart from Do, internal effects cannot trigger new flows. Runs, pending steps, checks and jobs use the existing state metadata in both stores. File mode requires one writer. PostgreSQL workers synchronize through the application lock and journal. The worker does not send external messages or migrate in-flight workflows.
 
 The event action log_call is available to reps and managers on visible opportunities through /work, POST /api/actions/log_call and act_log_call. Send the current id, version and a message of 1–4000 characters. An append advances the version. Replaying an old version fails. The editor Activity form and batch Call entries feed the same Call trigger. Activity text stays editor-only.
 

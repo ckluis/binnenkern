@@ -6,6 +6,7 @@ import (
 	_ "embed"
 	"fmt"
 	"html/template"
+	"io"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -121,6 +122,27 @@ func (a *Engine) context(r Resource, x Row, depth int) Row {
 	}}
 	return out
 }
+
+// templates loads the components a page can use. The fingerprint names the
+// exact text that was used.
+func (a *Engine) templates(v *view, ctx Row, fingerprint io.Writer) (*template.Template, error) {
+	t := template.New("page").Funcs(v.functions(ctx)).Funcs(template.FuncMap{"plain": plain, "show": a.fieldMeasure, "usd": a.usd, "tr": a.tr, "measure": a.display, "lang": func(any) string { return a.execution().Language }, "direction": func(any) string { return a.execution().Direction }}).Option("missingkey=error")
+	if _, err := t.Parse(referenceTemplate); err != nil {
+		return nil, fmt.Errorf("reference template error")
+	}
+	files, _ := filepath.Glob(filepath.Join(a.opt.Dir, "components", "*.html"))
+	for _, path := range files {
+		data, err := os.ReadFile(path)
+		if err != nil {
+			return nil, fmt.Errorf("template unavailable")
+		}
+		fingerprint.Write(data)
+		if _, err = t.New(strings.TrimSuffix(filepath.Base(path), ".html")).Parse(a.expand(string(data))); err != nil {
+			return nil, err
+		}
+	}
+	return t, nil
+}
 func (a *Engine) page(w http.ResponseWriter, r *http.Request, parts []string) {
 	if len(parts) > 2 || !ident.MatchString(parts[0]) {
 		http.NotFound(w, r)
@@ -201,23 +223,10 @@ func (a *Engine) page(w http.ResponseWriter, r *http.Request, parts []string) {
 	if id > 0 {
 		ctx["pagePath"] = "/" + parts[0] + "/:id"
 	}
-	t := template.New("page").Funcs(v.functions(ctx)).Funcs(template.FuncMap{"plain": plain, "show": a.fieldMeasure, "usd": a.usd, "tr": a.tr, "measure": a.display, "lang": func(any) string { return a.execution().Language }, "direction": func(any) string { return a.execution().Direction }}).Option("missingkey=error")
-	if _, err := t.Parse(referenceTemplate); err != nil {
-		http.Error(w, "Reference template error", 500)
+	t, e := a.templates(v, ctx, fingerprint)
+	if e != nil {
+		http.Error(w, e.Error(), 500)
 		return
-	}
-	files, _ := filepath.Glob(filepath.Join(a.opt.Dir, "components", "*.html"))
-	for _, path := range files {
-		data, err := os.ReadFile(path)
-		if err != nil {
-			http.Error(w, "Template unavailable", 500)
-			return
-		}
-		fingerprint.Write(data)
-		if _, err = t.New(strings.TrimSuffix(filepath.Base(path), ".html")).Parse(a.expand(string(data))); err != nil {
-			http.Error(w, err.Error(), 500)
-			return
-		}
 	}
 	if _, e = t.Parse(a.expand(src)); e != nil {
 		http.Error(w, e.Error(), 500)

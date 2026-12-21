@@ -229,3 +229,24 @@ func groupTotals(rows []Row, key, value string) []Row {
 	sort.Slice(result, func(i, j int) bool { return result[i]["amount"].(float64) > result[j]["amount"].(float64) })
 	return result
 }
+
+// subtotals adds up a field for each different value of another, in the order
+// the values first appear. A tax summary per rate is one.
+func subtotals(rows []Row, key string, values ...string) []Row {
+	var out []Row
+	at := map[any]int{}
+	for _, x := range rows {
+		i, known := at[x[key]]
+		if !known {
+			i = len(out)
+			at[x[key]] = i
+			out = append(out, Row{key: x[key]})
+		}
+		for _, k := range values {
+			sum, _ := out[i][k].(float64)
+			n, _ := x[k].(float64)
+			out[i][k] = sum + n
+		}
+	}
+	return out
+}

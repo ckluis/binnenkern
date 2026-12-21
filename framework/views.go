@@ -382,6 +382,7 @@ func (v *view) functions(ctx Row) template.FuncMap {
 		},
 		"may":     v.a.may,
 		"columns": v.columns, "listFields": v.listFields, "activeFilters": v.activeFilters, "keep": v.keep, "cell": func(field Field, row Row) string { return v.cell(field, row) },
+		"subtotals": subtotals, "single": v.single, "printable": func(route string) bool { return v.a.config.Prints[route].Component != "" },
 		"batches": v.batches, "runs": v.runs, "savedViews": v.savedViews, "spans": func() [][2]string { return spans },
 		"address":      func(path string) string { return address(path, maps.Clone(v.args)) },
 		"presentation": func(route string) Presentation { return v.a.config.Presentation[route] },
@@ -538,7 +539,7 @@ func (v *view) functions(ctx Row) template.FuncMap {
 			}
 			return strings.ToUpper(out)
 		},
-		"date": v.a.viewerDate, "choice": func(f Field, value any) int { return slices.Index(f.Enum, fmt.Sprint(value)) },
+		"date": v.a.viewerDate, "fullDate": v.a.fullDate, "choice": func(f Field, value any) int { return slices.Index(f.Enum, fmt.Sprint(value)) },
 		"dict": func(pairs ...any) Row {
 			r := Row{}
 			for i := 0; i+1 < len(pairs); i += 2 {

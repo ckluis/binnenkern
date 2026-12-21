@@ -12,7 +12,8 @@ import (
 )
 
 // A trigger starts a transaction-local sequence. WaitFor and After persist the
-// next instruction. Internal writes never recursively start another sequence.
+// next instruction. Internal writes never start another sequence. Only Do does,
+// and the definitions may not form a loop.
 type Flow struct {
 	Resource, Field, Equals, On string
 	Once                        bool
@@ -29,6 +30,9 @@ type Step struct {
 	// refers to the source, such as the bill of a returned receipt. A reference
 	// such as $new.payments.pay_inv_fk names the record itself.
 	Of string `json:"Of,omitempty"`
+	// Do runs a named action on the record, with the sequences that action
+	// starts. A record the action does not fit is left alone.
+	Do string `json:"Do,omitempty"`
 }
 type Run struct {
 	ID, Record, Next, Actor                     int
@@ -76,6 +80,13 @@ func (a *Engine) digest(f Flow) string {
 	for _, step := range f.Steps {
 		include(step.Action)
 		include(step.WaitFor)
+		if step.Do != "" {
+			d := a.config.Actions[step.Do]
+			actions[step.Do] = d
+			if d.Scope != "" {
+				views["do:"+step.Do] = a.config.Views[d.Resource][d.Scope]
+			}
+		}
 		if step.When != "" {
 			views[strings.TrimPrefix(step.Of+"."+step.When, ".")] = a.config.Views[a.on(step, f)][step.When]
 		}
@@ -111,7 +122,7 @@ func (a *Engine) validateFlows() error {
 			if step.Calendar != "" && (step.After <= 0 || a.config.Calendars[step.Calendar].Zone == "") {
 				return fail
 			}
-			if step.Of != "" && (len(step.Set) == 0 || !a.checkOf(step, f, made)) {
+			if step.Of != "" && (len(step.Set) == 0 && step.Do == "" || !a.checkOf(step, f, made)) {
 				return fail
 			}
 			if step.When != "" && a.config.Views[a.on(step, f)][step.When] == nil {
@@ -161,12 +172,51 @@ func (a *Engine) validateFlows() error {
 					}
 				}
 			}
+			if step.Do != "" {
+				n++
+				if d, ok := a.config.Actions[step.Do]; !ok || !d.unattended() || d.Resource != a.on(step, f) {
+					return fail
+				}
+			}
 			if n != 1 {
 				return fail
 			}
 		}
+		if a.loops(name, name, map[string]bool{}) {
+			return fmt.Errorf("workflow %s starts itself again", name)
+		}
 	}
 	return nil
+}
+
+// unattended reports whether an action needs nothing from a person.
+func (d Action) unattended() bool {
+	return d.Event == "" && d.Extension == nil && d.DifferentFrom == "" && d.Creates == nil && len(d.Inputs) == 0
+}
+
+// loops follows the actions a sequence runs into the sequences they start.
+func (a *Engine) loops(name, start string, seen map[string]bool) bool {
+	for _, step := range a.config.Workflows[name].Steps {
+		if step.Do == "" {
+			continue
+		}
+		d := a.config.Actions[step.Do]
+		for next, f := range a.config.Workflows {
+			if f.Resource != d.Resource || f.On != step.Do && (f.Field == "" || d.Set[f.Field] != f.Equals) {
+				continue
+			}
+			if next == start {
+				return true
+			}
+			if !seen[next] {
+				seen[next] = true
+				if a.loops(next, start, seen) {
+					return true
+				}
+			}
+		}
+	}
+	return false
 }
 func (a *Engine) hasSignal(resource, name string) bool {
 	for key, d := range a.config.Actions {
@@ -181,14 +231,16 @@ func (a *Engine) trigger(s *State, r Resource, before, x Row, signal string) err
 	id := num(x["id"])
 	if signal != "" {
 		for i := range s.Runs {
-			run := &s.Runs[i]
+			// A step may add runs, so work on a copy and put it back.
+			run := s.Runs[i]
 			if run.Resource != r.Route || run.Record != id || run.Status != "waiting" || run.Waiting != signal {
 				continue
 			}
 			run.History = append(run.History, "received "+signal)
-			if err := a.advance(s, run, now); err != nil {
+			if err := a.advance(s, &run, now); err != nil {
 				return err
 			}
+			s.Runs[i] = run
 		}
 	}
 	flows := a.config.Workflows
@@ -223,10 +275,12 @@ func (a *Engine) trigger(s *State, r Resource, before, x Row, signal string) err
 			s.Fired[key] = true
 		}
 		run := Run{ID: len(s.Runs) + 1, Name: name, Resource: r.Route, Record: id, Actor: a.actor.User, Definition: a.digest(f), Started: now, Made: s.made}
+		// Keep the place. A step may start runs of its own.
+		s.Runs = append(s.Runs, run)
 		if err := a.advance(s, &run, now); err != nil {
 			return err
 		}
-		s.Runs = append(s.Runs, run)
+		s.Runs[run.ID-1] = run
 	}
 	return nil
 }
@@ -285,6 +339,27 @@ func (a *Engine) advance(s *State, run *Run, now time.Time) error {
 				return err
 			}
 			run.History = append(run.History, "updated "+to.Route)
+		case step.Do != "":
+			d := a.config.Actions[step.Do]
+			if !a.eligible(d, target) || a.held(to.Route, target) {
+				run.History = append(run.History, "skipped "+step.Do)
+				continue
+			}
+			values := Row{to.prefix() + "_version": target["version"]}
+			maps.Copy(values, d.Set)
+			// The action starts its own runs. What this one made stays here.
+			made := s.made
+			s.made = nil
+			updated, err := a.applyOperation(s, *to, num(target["id"]), values, true, step.Do)
+			if err == nil {
+				err = a.trigger(s, *to, nil, updated, step.Do)
+			}
+			s.made = made
+			if err != nil {
+				return err
+			}
+			s.Events = append(s.Events, Row{"kind": to.Alias, "id": target["id"], "type": "action", "text": step.Do, "actor": a.actor.User, "at": now.Format(time.RFC3339Nano)})
+			run.History = append(run.History, "ran "+step.Do)
 		case step.Create != nil:
 			w := step.Create
 			exists := false
@@ -337,6 +412,9 @@ func (a *Engine) advance(s *State, run *Run, now time.Time) error {
 			return nil
 		}
 		for _, event := range s.Events[firstEvent:] {
+			if event["workflow"] != nil {
+				continue
+			}
 			event["workflow"] = run.Name
 			event["run"] = run.ID
 			event["step"] = run.Next

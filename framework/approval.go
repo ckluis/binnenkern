@@ -42,7 +42,7 @@ func (a *Engine) decide(in Row) error {
 		return missing
 	}
 	state := root.state.clone()
-	run := &state.Runs[id-1]
+	run := state.Runs[id-1]
 	if run.Status != "approval" || run.Waiting != a.actor.Role || run.Actor == a.actor.User {
 		return forbidden
 	}
@@ -64,12 +64,13 @@ func (a *Engine) decide(in Row) error {
 	run.Waiting = ""
 	state.event(*root.resource(run.Resource), run.Record, detail, "approval")
 	if decision == "approve" {
-		if err := a.writer().advance(&state, run, now); err != nil {
+		if err := a.writer().advance(&state, &run, now); err != nil {
 			return err
 		}
 	} else {
 		run.Status = "rejected"
 	}
+	state.Runs[id-1] = run
 	return root.commit(state)
 }
 func (a *Engine) approvalHTTP(w http.ResponseWriter, r *http.Request, editor bool) bool {

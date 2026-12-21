@@ -127,7 +127,7 @@ func (a *Engine) actionPlan(name string, values Row) ExecutionPlan {
 			continue
 		}
 		listens := flow.On == signal || slices.ContainsFunc(flow.Steps, func(s Step) bool { return s.WaitFor == signal })
-		if listens && slices.ContainsFunc(flow.Steps, func(s Step) bool { return s.Create != nil || len(s.Set) > 0 }) {
+		if listens && slices.ContainsFunc(flow.Steps, func(s Step) bool { return s.Create != nil || len(s.Set) > 0 || s.Do != "" }) {
 			return full("Workflow writes related records")
 		}
 	}

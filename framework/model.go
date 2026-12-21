@@ -81,14 +81,17 @@ type Config struct {
 	TimeZone     string                  `json:"TimeZone,omitempty"`
 	FiscalStart  int                     `json:"FiscalStart,omitempty"`
 
-	Budgets     map[string]Budget    `json:"Budgets,omitempty"`
-	Offers      map[string]Offer     `json:"Offers,omitempty"`
-	Stewards    map[string]Steward   `json:"Stewards,omitempty"`
-	Deliveries  map[string]Delivery  `json:"Deliveries,omitempty"`
-	Lifecycles  map[string]Lifecycle `json:"Lifecycles,omitempty"`
-	Lines       map[string]Lines     `json:"Lines,omitempty"`
-	Locks       map[string]Lock      `json:"Locks,omitempty"`
-	SavedViews  *SavedViews          `json:"SavedViews,omitempty"`
+	Budgets    map[string]Budget    `json:"Budgets,omitempty"`
+	Offers     map[string]Offer     `json:"Offers,omitempty"`
+	Stewards   map[string]Steward   `json:"Stewards,omitempty"`
+	Deliveries map[string]Delivery  `json:"Deliveries,omitempty"`
+	Lifecycles map[string]Lifecycle `json:"Lifecycles,omitempty"`
+	Lines      map[string]Lines     `json:"Lines,omitempty"`
+	Locks      map[string]Lock      `json:"Locks,omitempty"`
+	SavedViews *SavedViews          `json:"SavedViews,omitempty"`
+	Prints     map[string]Print     `json:"Prints,omitempty"`
+	// Singles are resources with one record at most, such as the company.
+	Singles     []string `json:"Singles,omitempty"`
 	Notices     []Notice
 	Checks      map[string]Check
 	Workflows   map[string]Flow
@@ -614,6 +617,9 @@ func (a *Engine) checkModel() error {
 	if err := a.checkLines(); err != nil {
 		return err
 	}
+	if err := a.checkPrints(); err != nil {
+		return err
+	}
 	if err := a.validateFlows(); err != nil {
 		return err
 	}
@@ -823,7 +829,13 @@ func (a *Engine) validateRecords(s State, r *Resource, pick map[string]map[int]b
 				continue
 			}
 			if repeated("marker:"+w.Marker, w.ChildParent, x[w.ChildParent], func(x Row) bool { return x[w.Marker] != nil }) {
-				return fmt.Errorf("%s already exist for this record", r.Route)
+				link := strings.ToLower(w.ChildParent)
+				for i := range r.Fields {
+					if r.Fields[i].Key == w.ChildParent {
+						link = strings.ToLower(r.Fields[i].Label)
+					}
+				}
+				return fmt.Errorf("this %s already has a %s", link, strings.ToLower(r.noun()))
 			}
 		}
 		for k := range x {
@@ -842,7 +854,7 @@ func (a *Engine) validateRecords(s State, r *Resource, pick map[string]map[int]b
 				return fmt.Errorf("invalid %s on %s #%d", f.Name, r.Route, id)
 			}
 			if f.Unique && v != nil && repeated(f.Name, f.Key, v, func(Row) bool { return true }) {
-				return fmt.Errorf("duplicate %s", f.Label)
+				return fmt.Errorf("another %s has the same %s", strings.ToLower(r.noun()), f.Label)
 			}
 			if f.Ref == "" || v == nil {
 				continue

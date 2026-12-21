@@ -205,7 +205,7 @@ func (root *Engine) Handler() http.Handler {
 			root.observeHTTP(meter, r, id, !reader)
 			return
 		}
-		if path != "/api/revision" && path != "/live.js" && path != "/commands.css" && path != "/studio.css" {
+		if path != "/api/revision" && path != "/live.js" && path != "/commands.css" && path != "/print.css" && path != "/print.js" && path != "/studio.css" {
 			root.beginObservation(meter, r, id)
 		}
 		if !readOnly && root.replayCommand(w, r) {
@@ -238,7 +238,7 @@ func (root *Engine) Handler() http.Handler {
 			a.calculateHTTP(w, r)
 			return
 		}
-		if a.exportHTTP(w, r, !reader) || a.viewsHTTP(w, r, !reader) {
+		if a.exportHTTP(w, r, !reader) || a.printHTTP(w, r, !reader) || a.viewsHTTP(w, r, !reader) {
 			return
 		}
 		if a.policy != nil && r.Method == "GET" && a.rolePage(w, r) {
@@ -305,6 +305,14 @@ func (root *Engine) Handler() http.Handler {
 			case "/client.ts":
 				w.Header().Set("Content-Type", "text/plain")
 				fmt.Fprint(w, a.client(!reader))
+				return
+			case "/print.css":
+				w.Header().Set("Content-Type", "text/css; charset=utf-8")
+				fmt.Fprint(w, printStyle(r.URL.Query().Get("paper"), r.URL.Query().Has("several")))
+				return
+			case "/print.js":
+				w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
+				fmt.Fprint(w, printScript)
 				return
 			case "/commands.css":
 				w.Header().Set("Content-Type", "text/css")
