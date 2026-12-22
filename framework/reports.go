@@ -273,6 +273,9 @@ func (a *Engine) runReport(name, period string, editor bool) (Row, error) {
 				b.Value = k
 				if b.Label == "" {
 					b.Label = label(k)
+					if f.Type == "string" && len(f.Enum) == 0 && k != "" {
+						b.Label = k
+					}
 				}
 				if k == "missing" {
 					b.Label = "Unclassified"

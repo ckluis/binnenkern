@@ -58,7 +58,7 @@ async function page(url,signal){
 }
 function records(){return all('[select] [data-key]').map(x=>x.matches('a')?x:one('a[href]',x)).filter(Boolean)}
 // Keep independent drafts for forms that share a record action. Scoped to this tab and document.
-const draftKey=form=>(form.id||Array.from(form.elements,e=>e.name).join('/'))+'@'+form.action
+const draftKey=form=>(form.getAttribute('id')||Array.from(form.elements,e=>e.name).join('/'))+'@'+form.action
 document.addEventListener('reset',e=>{
  const form=e.target
  if(form.querySelector)one("[data-compare]",form)?.remove()
@@ -105,6 +105,14 @@ function remember(){
   drafts.set(key,data)
  }
 }
+// A link can end at a part of the page, or at the form of an action.
+function arrive(root,hash){
+ let target
+ try{target=one(hash,root)}catch{return}
+ if(target?.matches('[popover]'))one('[popovertarget="'+target.getAttribute('id')+'"]',root)?.click()
+ else target?.scrollIntoView()
+}
+document.addEventListener('DOMContentLoaded',()=>{if(/^#[a-z]\w*-\d+$/.test(location.hash))arrive(document,location.hash)})
 async function show(url,push=true){
  pending?.abort()
  const controller=pending=new AbortController()
@@ -128,6 +136,9 @@ async function show(url,push=true){
   }
   if(!dialog.open)dialog.showModal()
   dialog.scrollTop=0
+  if(detail.hash)arrive(outlet,detail.hash)
+  shownRevision=revision
+  document.dispatchEvent(new Event('bk-refresh'))
  }catch(error){if(!controller.signal.aborted)notice(error.message)}
 }
 function step(delta){
@@ -168,16 +179,40 @@ document.addEventListener('keydown',e=>{
 })
 // A standalone record uses native navigation, so warn before leaving an unfinished note.
 window.addEventListener('beforeunload',event=>{
- if(one('body > main[record] .note[data-dirty] textarea')?.value||one('form[data-calculate][data-dirty]')){
+ if(one('body > main[record] .note[data-dirty] textarea,form[data-dirty] textarea[data-mentions]')?.value||one('form[data-calculate][data-dirty]')){
   event.preventDefault()
   event.returnValue=true
  }
 })
 document.addEventListener('input',e=>e.target.closest('form')?.setAttribute('data-dirty',''))
-document.addEventListener('change',e=>{if(e.target.matches('[data-submit]'))e.target.form.requestSubmit()})
+// A choice that needs more than itself, such as a reason, opens the form that asks for it.
+document.addEventListener('change',e=>{
+ if(!e.target.matches('[data-submit]'))return
+ const ask=e.target.selectedOptions?.[0]?.dataset.ask
+ if(!ask)return e.target.form.requestSubmit()
+ e.target.form.reset();e.target.form.removeAttribute('data-dirty')
+ arrive(e.target.closest('main'),'#'+ask)
+})
 
 // A row link that has the focus gets it back after a refresh. Anything else waits.
 const focused=node=>{const el=document.activeElement;return node.contains(el)&&!(el.matches('a[href]')&&el.closest('[data-key]')&&el===linkIn(el.closest('[data-key]')))}
+// Parts marked data-fresh hold nothing a person edits, such as the messages above
+// a draft. They change while the rest of the page waits, also in the side panel.
+let shownRevision=0
+function renew(root,next){
+ for(const old of all('[data-fresh]',root)){
+  const fresh=one('[data-fresh="'+old.dataset.fresh+'"]',next)
+  if(fresh&&!old.isEqualNode(fresh)&&!one(':popover-open,:focus',old)){old.replaceWith(fresh);document.dispatchEvent(new Event('bk-refresh'))}
+ }
+}
+async function refreshPanel(){
+ if(!one('[data-fresh]',outlet))return
+ const response=await fetch('/api/revision?since='+shownRevision),rev=response.ok&&await response.json(),url=stack.at(-1)
+ if(!rev||rev===shownRevision)return
+ shownRevision=rev
+ const next=await page(url)
+ if(dialog.open&&stack.at(-1)===url)renew(outlet,next)
+}
 // Refresh server-rendered regions. Leave focused or unsaved controls alone.
 async function refresh(force=false){
  const response=await fetch('/api/revision?since='+revision)
@@ -199,7 +234,7 @@ async function refresh(force=false){
   if(!affected(current,changed))continue
   const fresh=current===root?next:one('[data-region="'+current.dataset.region+'"]',outside.includes(current)?doc:next)
   if(!fresh||current.isEqualNode(fresh))continue
-  if(!force&&(one('[data-dirty],:popover-open',current)||focused(current)||all('input[type=checkbox]:checked',current).some(b=>!b.defaultChecked)||one('[data-filter]',current)?.value)){defer=true;continue}
+  if(!force&&(one('[data-dirty],:popover-open',current)||focused(current)||all('input[type=checkbox]:checked',current).some(b=>!b.defaultChecked)||one('[data-filter]',current)?.value)){defer=true;renew(current,fresh);continue}
   const x=current.scrollLeft,y=current.scrollTop
   const scroll=one('[data-scroll]',current)
   const offsets=scroll?[scroll.scrollLeft,scroll.scrollTop]:null
@@ -257,10 +292,13 @@ async function submit(url,body,form){
   if(dialog?.open&&stack.length){
    const current=new URL(stack.at(-1))
    if(current.searchParams.get('tab')==='edit'){current.searchParams.delete('tab');stack[stack.length-1]=current.href}
+   const top=dialog.scrollTop
    await show(stack.at(-1),false)
+   dialog.scrollTop=top
   }
   await refresh(true)
-  notice('Saved')
+  if(form?.dataset.again)one('#'+CSS.escape(form.dataset.again)+' textarea',dialog?.open?dialog:document)?.focus({preventScroll:true})
+  notice(form?.dataset.said||'Saved')
  }catch(error){
   if(form?.querySelector){
    const name=error.message.match(/\b[a-z]{3}_[a-zA-Z0-9_]+\b/)?.[0]
@@ -302,12 +340,17 @@ document.addEventListener('drop',e=>{
  const lane=e.target.closest('[data-lane]')
  if(!drag||!lane)return
  e.preventDefault()
- if(!lane.contains(drag))submit(drag.dataset.action,new URLSearchParams({
+ if(lane.contains(drag))return
+ if(lane.dataset.ask){
+  const form='#'+lane.dataset.ask+'-'+drag.dataset.key
+  show(linkIn(drag).href+form).then(()=>{if(!one(form,outlet))notice('This is not possible for this record now.')})
+ }
+ else submit(drag.dataset.action,new URLSearchParams({
   [drag.dataset.version]:drag.dataset.revision,[lane.dataset.field]:lane.dataset.lane
  }))
 })
 document.addEventListener('dragend',()=>{drag=null;for(const el of all('.over'))el.classList.remove('over')})
-setInterval(()=>{if(!busy&&!drag&&!document.hidden&&!dialog?.open)refresh().catch(()=>{})},3000)
+setInterval(()=>{if(!busy&&!drag&&!document.hidden)(dialog?.open?refreshPanel():refresh()).catch(()=>{})},3000)
 
 // Progressive collection controls. Each instance owns its filter and counts.
 function syncCollection(root) {
@@ -653,6 +696,8 @@ document.addEventListener('click',async e=>{
 document.addEventListener('click',e=>{
  const row=e.target.closest('[data-unread]')
  if(!row||e.target.closest('button,form,[popover]')||!e.target.closest('a[href],[data-key]'))return
+ // A discussion is read when its messages were on screen.
+ if(row.dataset.key.startsWith('discussions/'))return
  row.removeAttribute('data-unread')
  fetch('/api/inbox',{method:'POST',keepalive:true,headers:{Accept:'application/json'},body:new URLSearchParams({do:'read',item:row.dataset.key})}).catch(()=>{})
 },true)

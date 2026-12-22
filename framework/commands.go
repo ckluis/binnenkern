@@ -131,13 +131,7 @@ func (a *Engine) creates() []Row {
 	if !a.opens("create") {
 		return out
 	}
-	hidden := slices.Clone(a.config.Singles)
-	if a.config.SavedViews != nil {
-		hidden = append(hidden, a.config.SavedViews.Resource)
-	}
-	if a.config.Inbox != nil && a.config.Inbox.Marks != nil {
-		hidden = append(hidden, a.config.Inbox.Marks.Resource)
-	}
+	hidden := append(slices.Clone(a.config.Singles), a.internal()...)
 	for _, r := range a.model {
 		if a.mayWrite(r.Route, false, a.policy == nil) && a.opens(r.Route) && !slices.Contains(hidden, r.Route) {
 			out = append(out, Row{"resource": r.Route, "label": "New " + strings.ToLower(r.noun()), "href": "/create?resource=" + r.Route})

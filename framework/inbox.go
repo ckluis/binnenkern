@@ -89,7 +89,7 @@ func (a *Engine) checkInbox() error {
 	seen := map[string]bool{}
 	for _, s := range a.config.Inbox.Sources {
 		r := a.resource(s.Resource)
-		if !ident.MatchString(s.Name) || seen[s.Name] || s.Name == "approvals" || s.Name == "queue" || s.Label == "" || r == nil || a.isLine(s.Resource) || !view(s.Resource, s.Scope) {
+		if !ident.MatchString(s.Name) || seen[s.Name] || s.Name == "approvals" || s.Name == "queue" || s.Name == "discussions" || s.Label == "" || r == nil || a.isLine(s.Resource) || !view(s.Resource, s.Scope) {
 			return fmt.Errorf("invalid inbox source %q", s.Name)
 		}
 		seen[s.Name] = true
@@ -351,6 +351,13 @@ func (a *Engine) inbox() Row {
 			sources = append(sources, source)
 		}
 	}
+	talks := begin("discussions", "Discussions", "/inbox?source=discussions")
+	for _, x := range a.unheard() {
+		if add(talks, x); x["until"] == "" {
+			x["when"] = "talk"
+		}
+	}
+	finish(talks)
 	approvals := begin("approvals", "Approvals", "/approvals")
 	for _, x := range a.approvalList() {
 		add(approvals, Row{"key": fmt.Sprintf("approvals/%v-%v", x["run"], x["step"]), "resource": x["resource"], "id": x["record"], "title": x["title"], "number": "", "detail": label(argString(x, "workflow")), "value": "", "due": "", "href": "/approvals", "actions": []Row{}})
@@ -422,7 +429,16 @@ func (a *Engine) inbox() Row {
 			finish(source)
 		}
 	}
-	slices.SortStableFunc(items, func(x, y Row) int { return cmp.Compare(day(x["due"]), day(y["due"])) })
+	// People come before paper: what someone wrote is at the top.
+	slices.SortStableFunc(items, func(x, y Row) int {
+		if talk := x["when"] == "talk"; talk != (y["when"] == "talk") {
+			if talk {
+				return -1
+			}
+			return 1
+		}
+		return cmp.Compare(day(x["due"]), day(y["due"]))
+	})
 	slices.SortStableFunc(later, func(x, y Row) int { return cmp.Compare(x["until"].(string), y["until"].(string)) })
 	return Row{"count": count, "unread": unread, "late": late, "items": items, "snoozed": later, "sources": sources, "marks": a.config.Inbox != nil && a.config.Inbox.Marks != nil && a.actor.User > 0}
 }
@@ -544,6 +560,16 @@ func (a *Engine) markItems(keys []string, do, until string) (Row, error) {
 	marks, s, done := a.marks(), full.state.clone(), 0
 	slices.Sort(keys)
 	for _, key := range slices.Compact(keys) {
+		if about, ok := strings.CutPrefix(key, discussionTag); ok && do == "read" && waits[key] {
+			// Reading a conversation is all it asks for, so it leaves the inbox.
+			t := a.talk()
+			said := t.said(&s, about)
+			if e := t.hear(&s, a.actor.User, about, num(said[len(said)-1]["id"]), true); e != nil {
+				return nil, e
+			}
+			done++
+			continue
+		}
 		old, known := marks[key]
 		if !waits[key] || do == "read" && old.read || do == "unread" && !old.read {
 			continue

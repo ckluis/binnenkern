@@ -263,13 +263,18 @@ func (a *Engine) act(name string, in Row, editor bool, trial *State) (Row, error
 			return nil, err
 		}
 		if d.Creates != nil {
-			made, err := a.writer().create(state, d.Creates, &full, updated, nil, inputs, picks)
+			before, err := a.writer().createFirst(state, d.Creates, &full, updated, inputs)
+			if err != nil {
+				return nil, err
+			}
+			made, err := a.writer().create(state, d.Creates, &full, updated, before, inputs, picks)
 			if err != nil {
 				return nil, err
 			}
 			// A repeated submission must meet a newer version.
 			root.touch(full, updated)
-			state.made = map[string]int{d.Creates.Create: num(made["id"])}
+			before[d.Creates.Create] = num(made["id"])
+			state.made = before
 			if trial == nil {
 				defer func() { state.made = nil }()
 			}

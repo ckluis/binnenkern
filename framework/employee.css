@@ -54,3 +54,4 @@ section:has(.empty-toggle input:not(:checked)) .kanban .empty{display:none}
 .sheet caption{text-align:left;font-weight:600;padding-bottom:6px}
 .sheet :is(th,td){padding:7px 12px 7px 0;text-align:left;border-bottom:1px solid #e7e8ec;font-variant-numeric:tabular-nums}
 .sheet th{font-weight:500;color:#696d7b}
+.talk{max-width:760px}.talk p{white-space:pre-line}.talk article[data-new]{box-shadow:inset 3px 0 var(--brand);padding-left:12px}.talk .bk-person{color:var(--brand);font-weight:600}.talk .bk-record{color:var(--brand);text-decoration:underline;text-underline-offset:2px}.talk textarea{min-height:76px;margin-top:4px}.talk form{margin-top:14px}.talk button{padding-inline:18px}

@@ -9,7 +9,7 @@ import (
 
 // Keep advertised operations consistent with the lifecycle enforced at commit.
 func (a *Engine) directWrite(route string, update bool) bool {
-	if a.isLine(route) {
+	if a.isLine(route) || slices.Contains(a.config.Discussions.resources(), route) {
 		return false
 	}
 	for _, l := range a.config.Lifecycles {
@@ -46,6 +46,7 @@ func (v *view) commands(route string, id any) []Row {
 				continue
 			}
 			f := *a.input(d, k)
+			f.Optional = slices.Contains(d.Optional, k)
 			f.Default = a.suggest(d, k, x)
 			if value, ok := v.given(f); ok {
 				f.Default, given[k] = value, value

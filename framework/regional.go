@@ -424,3 +424,21 @@ func inputAmount(f Field, v any) string {
 	}
 	return plain(v)
 }
+
+// moment is a point in time as short as it can be: the time for today, the day
+// and the time for anything else.
+func (a *Engine) moment(s any) string {
+	t, e := time.Parse(time.RFC3339Nano, fmt.Sprint(s))
+	if e != nil {
+		return a.viewerDate(s)
+	}
+	z, e := time.LoadLocation(a.execution().ViewerZone)
+	if e != nil {
+		z = time.UTC
+	}
+	t = t.In(z)
+	if t.Format(time.DateOnly) == time.Now().In(z).Format(time.DateOnly) {
+		return t.Format("15:04")
+	}
+	return a.viewerDate(s) + " " + t.Format("15:04")
+}

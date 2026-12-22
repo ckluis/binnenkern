@@ -242,7 +242,7 @@ func (a *Engine) checkFormulas() error {
 					return fmt.Errorf("invalid source %q for %s", from, f.Name)
 				}
 			}
-			if f.Default != nil && (f.Managed || f.Formula != "" || f.Ref != "" && f.Type != "integer" || !relativeDay(*f, f.Default) && !f.check(f.Default)) {
+			if f.Default != nil && (f.Managed || f.Formula != "" || f.Ref != "" && f.Type != "integer" || !relativeDay(*f, f.Default) && !a.isMe(*f) && !f.check(f.Default)) {
 				return fmt.Errorf("invalid default for %s", f.Name)
 			}
 			if f.Formula == "" {
@@ -661,7 +661,18 @@ func (a *Engine) defaultFor(f Field) any {
 	if relativeDay(f, f.Default) {
 		return a.relative(f.Default.(string))
 	}
+	if a.isMe(f) {
+		if a.actor.User <= 0 {
+			return nil
+		}
+		return float64(a.actor.User)
+	}
 	return f.Default
+}
+
+// isMe tells whether a new record belongs to whoever adds it.
+func (a *Engine) isMe(f Field) bool {
+	return f.Default == "$me" && f.Ref != "" && f.Ref == a.config.IdentityResource
 }
 func (a *Engine) relative(v string) string {
 	if v == "$tomorrow" {

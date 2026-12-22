@@ -1,0 +1,100 @@
+// Discussions. Without this script a message is an ordinary form.
+document.addEventListener('keydown',e=>{
+ if(e.key==='Enter'&&(e.metaKey||e.ctrlKey)&&e.target.matches?.('textarea[data-mentions]')){e.preventDefault();e.target.form.requestSubmit()}
+})
+// Typing @ lists colleagues and # lists records. Choosing one writes the name or
+// the number, so the text stays readable everywhere.
+const suggest={box:null,field:null,items:[],at:0,turn:0,ask:null}
+function closeSuggestions(){
+ suggest.turn++;suggest.ask?.abort();suggest.box?.remove()
+ suggest.field?.removeAttribute('aria-activedescendant');suggest.field?.setAttribute('aria-expanded','false')
+ suggest.box=null;suggest.items=[]
+}
+function typedWord(field){
+ const m=/(?:^|[\s(])([@#])([^@#\n]{0,40})$/.exec(field.value.slice(0,field.selectionStart))
+ return m&&field.selectionStart===field.selectionEnd&&{sign:m[1],text:m[2]}
+}
+async function suggestFor(field){
+ const word=typedWord(field)
+ if(!word||word.sign==='#'&&!word.text.trim()||word.text.split(' ').length>4)return closeSuggestions()
+ suggest.ask?.abort()
+ const turn=++suggest.turn,ask=suggest.ask=new AbortController(),q=encodeURIComponent(word.text.trim())
+ const url=word.sign==='@'?'/api/discussions?about='+encodeURIComponent(field.dataset.mentions)+'&people='+q:'/api/commands?q='+q
+ try{
+  await new Promise(done=>setTimeout(done,word.sign==='@'?40:140))
+  if(turn!==suggest.turn)return
+  const response=await fetch(url,{signal:ask.signal,headers:{Accept:'application/json'}})
+  if(!response.ok||turn!==suggest.turn)return
+  const found=await response.json()
+  if(turn!==suggest.turn)return
+  const items=word.sign==='@'?found.map(x=>({text:'@'+x.name,label:x.name,hint:x.reads?'':'Cannot open this record',off:!x.reads})):found.records.map(x=>({text:x.number,label:x.title,hint:x.number+' · '+x.noun}))
+  if(!items.length)return closeSuggestions()
+  showSuggestions(field,items,word)
+ }catch{/* The text can be typed in full. */}
+}
+function showSuggestions(field,items,word){
+ suggest.box?.remove()
+ const box=document.createElement('div')
+ box.className='bk-suggest';box.id='bk-suggest';box.setAttribute('role','listbox');box.setAttribute('aria-label',word.sign==='@'?'Colleagues':'Records')
+ items.forEach((item,i)=>{
+  const row=document.createElement('button'),name=document.createElement('span'),hint=document.createElement('small')
+  row.type='button';row.tabIndex=-1;row.id='bk-suggest-'+i;row.setAttribute('role','option')
+  name.textContent=item.label;hint.textContent=item.hint;row.append(name,hint)
+  if(item.off)row.dataset.off=''
+  row.onmousedown=e=>{e.preventDefault();choose(i)}
+  box.append(row)
+ })
+ field.after(box)
+ Object.assign(suggest,{box,field,items,at:0,word})
+ field.setAttribute('aria-controls','bk-suggest');field.setAttribute('aria-expanded','true')
+ point(0)
+}
+function point(i){
+ suggest.at=(i+suggest.items.length)%suggest.items.length
+ all('button',suggest.box).forEach((b,j)=>b.setAttribute('aria-selected',String(j===suggest.at)))
+ suggest.field.setAttribute('aria-activedescendant','bk-suggest-'+suggest.at)
+ suggest.box.children[suggest.at].scrollIntoView({block:'nearest'})
+}
+function choose(i){
+ const {field,items,word}=suggest,end=field.selectionStart,start=end-word.text.length-1,text=items[i].text+' '
+ field.setRangeText(text,start,end,'end')
+ closeSuggestions()
+ field.dispatchEvent(new Event('input',{bubbles:true}))
+ if(items[i].off)notice(items[i].label+' cannot open this record and will not be told.')
+}
+document.addEventListener('input',e=>{
+ if(!e.target.matches('textarea[data-mentions]'))return
+ suggestFor(e.target)
+})
+document.addEventListener('keydown',e=>{
+ if(!suggest.box||e.target!==suggest.field||e.isComposing)return
+ if(e.key==='ArrowDown'||e.key==='ArrowUp'){e.preventDefault();point(suggest.at+(e.key==='ArrowDown'?1:-1))}
+ else if((e.key==='Enter'||e.key==='Tab')&&!e.metaKey&&!e.ctrlKey){e.preventDefault();choose(suggest.at)}
+ else if(e.key==='Escape'){e.preventDefault();e.stopPropagation();closeSuggestions()}
+},true)
+document.addEventListener('focusout',e=>{if(e.target===suggest.field)closeSuggestions()})
+// The buttons under a message type the sign for people who do not know it.
+document.addEventListener('click',e=>{
+ const button=e.target.closest('[data-type]'),field=button&&one('textarea',button.form)
+ if(!field)return
+ const before=field.value.slice(0,field.selectionStart)
+ field.setRangeText((before&&!/\s$/.test(before)?' ':'')+button.dataset.type,field.selectionStart,field.selectionEnd,'end')
+ field.focus();field.dispatchEvent(new Event('input',{bubbles:true}))
+})
+
+// New messages count as read once they were on screen for a moment.
+const readTimers=new WeakMap()
+const watcher=new IntersectionObserver(list=>{
+ for(const {target,isIntersecting} of list){
+  clearTimeout(readTimers.get(target))
+  if(!isIntersecting)continue
+  readTimers.set(target,setTimeout(()=>{
+   if(document.hidden||!target.isConnected)return
+   watcher.unobserve(target)
+   fetch('/api/discussions',{method:'POST',headers:{Accept:'application/json'},body:new URLSearchParams({do:'seen',about:target.dataset.seen,id:target.dataset.last})}).catch(()=>{})
+  },2000))
+ }
+},{threshold:.2})
+const watchRead=()=>all('[data-seen]').forEach(x=>watcher.observe(x))
+document.addEventListener('bk-refresh',watchRead)
+document.addEventListener('DOMContentLoaded',watchRead)

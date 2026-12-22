@@ -79,6 +79,9 @@ func (a *Engine) applyOperation(s *State, r Resource, id int, input Row, runRule
 	if a.isLine(r.Route) && action != "@lines" {
 		return nil, fmt.Errorf("save %s together with their %s", r.Route, a.config.Lines[r.Route].Parent)
 	}
+	if action != "@discussion" && slices.Contains(a.config.Discussions.resources(), r.Route) {
+		return nil, fmt.Errorf("%s are written in the discussion of a record", r.Route)
+	}
 	if _, kept := a.config.Instalments[r.Route]; kept {
 		return nil, fmt.Errorf("%s follow from their document", r.Route)
 	}
@@ -125,6 +128,9 @@ func (a *Engine) applyOperation(s *State, r Resource, id int, input Row, runRule
 		f := r.field(k)
 		if f == nil || f.Managed || k == pk || k == rev {
 			return nil, fmt.Errorf("unknown or reserved field %s", k)
+		}
+		if f.Any {
+			v = a.recordLink(v)
 		}
 		if !f.check(v) && !(s.trial && v == unanswered) {
 			return nil, fmt.Errorf("invalid %s", k)

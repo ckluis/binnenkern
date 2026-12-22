@@ -20,7 +20,7 @@ test('activity and next-step drafts are independent across forms and records',as
  vm.runInContext(source+'\nrefresh=async()=>{};notice=()=>{}',ctx)
  function form(id,record,name,value=''){
   const control={name,value}
-  return {id,action:'/actions/opportunities/'+record,control,dataset:value?{dirty:''}:{},
+  return {id,getAttribute:n=>n==='id'?id:null,action:'/actions/opportunities/'+record,control,dataset:value?{dirty:''}:{},
     matches:()=>false,querySelectorAll:q=>q.includes('textarea')?[control]:[]}
  }
  function restore(f){ctx.restoreDrafts({querySelectorAll:()=>[f]});return f.control.value}
@@ -49,4 +49,13 @@ test('activity and next-step drafts are independent across forms and records',as
  assert.equal(restore(latest),'Original draft')
  assert.equal(fields.length,1)
  assert.equal(fields[0].dataset.compare,'')
+ // In a form with a field named id, form.id is that field and not the id.
+ const action=(record,text)=>{
+  const f=form('lose_deal-'+record,0,'opp_lossNote',text)
+  f.id={name:'id',value:record};f.action='/api/actions/lose_deal'
+  return f
+ }
+ forms=[action(1,'Too expensive')];ctx.remember()
+ assert.equal(restore(action(2)),'')
+ assert.equal(restore(action(1)),'Too expensive')
 })

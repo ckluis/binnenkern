@@ -112,7 +112,7 @@ func (a *Engine) checkValue(target *Field, value any, made []string, from ...*Re
 			continue
 		}
 		if src.protected() {
-			return false
+			return !related && target.keeps(*src) && src.Type == target.Type
 		}
 		if related {
 			next := a.resource(src.Ref).fieldOrNil(next)
@@ -131,6 +131,12 @@ func (a *Engine) checkValue(target *Field, value any, made []string, from ...*Re
 		return src != nil && !src.protected() && src.Type == target.Type && src.Ref == target.Ref
 	}
 	return false
+}
+
+// keeps tells whether a personal value stays as closely guarded in this field
+// as it was in the one it comes from.
+func (f *Field) keeps(src Field) bool {
+	return f.Privacy != nil && src.Privacy != nil && f.Privacy.Purpose == src.Privacy.Purpose && f.protected() && (src.Privacy.Class == "personal" || f.Privacy.Class == "restricted")
 }
 func (r *Resource) fieldOrNil(name string) *Field {
 	if r == nil {
@@ -454,6 +460,87 @@ func (a *Engine) create(s *State, w *Rule, r *Resource, x Row, made map[string]i
 		values[route] = list
 	}
 	return a.applyDocument(s, *a.resource(w.Create), 0, values, false, "@workflow")
+}
+
+// createFirst makes or finds the records that a new document needs. It fills
+// them in and returns them, so later rules can refer to them.
+func (a *Engine) createFirst(s *State, w *Rule, r *Resource, x Row, inputs Row) (map[string]int, error) {
+	made := map[string]int{}
+	for i := range w.First {
+		rule := &w.First[i]
+		if id := num(inputs[rule.Fills]); id > 0 {
+			made[rule.Create] = id
+			continue
+		}
+		if rule.If != "" && !present(a.valueOf(s, rule.If, made, record{r, x})) {
+			continue
+		}
+		found := a.sameRecord(s, rule, record{r, x}, made)
+		if found == nil {
+			var e error
+			if found, e = a.create(s, rule, r, x, made, nil, nil); e != nil {
+				return nil, e
+			}
+		}
+		made[rule.Create] = num(found["id"])
+		inputs[rule.Fills] = found["id"]
+	}
+	return made, nil
+}
+
+// sameRecord finds the oldest record that a rule would only repeat. Case and
+// punctuation do not make a difference.
+func (a *Engine) sameRecord(s *State, w *Rule, source record, made map[string]int) Row {
+	to := a.resource(w.Create)
+	want := map[string]string{}
+	for _, name := range w.Same {
+		v := a.valueOf(s, w.Values[name], made, source)
+		if !present(v) {
+			return nil
+		}
+		want[to.field(name).Key] = normalize(plain(v))
+	}
+	if len(want) == 0 {
+		return nil
+	}
+	var rows []Row
+	if f := to.field(w.Same[0]); f.Ref != "" {
+		rows = s.where(to.Route, f.Key, a.valueOf(s, w.Values[f.Name], made, source))
+	} else {
+		rows = s.all(to.Route)
+	}
+	var found Row
+	for _, x := range rows {
+		same := true
+		for key, value := range want {
+			same = same && x[key] != nil && normalize(plain(x[key])) == value
+		}
+		if same && (found == nil || num(x["id"]) < num(found["id"])) {
+			found = x
+		}
+	}
+	return found
+}
+
+// checkFirst verifies those rules and returns what they make.
+func (a *Engine) checkFirst(r *Resource, w *Rule) ([]string, bool) {
+	var made []string
+	dest := a.resource(w.Create)
+	for i := range w.First {
+		rule := &w.First[i]
+		f := dest.fieldOrNil(rule.Fills)
+		_, fixed := w.Values[rule.Fills]
+		if f == nil || f.Ref != rule.Create || fixed || slices.Contains(made, rule.Create) || rule.Create == w.Create || len(rule.First)+len(rule.Lines) != 0 || rule.Each+rule.Marker != "" || rule.Filled || !a.checkCreate(r, rule, made) {
+			return nil, false
+		}
+		for _, name := range rule.Same {
+			if rule.Values[name] == nil {
+				return nil, false
+			}
+		}
+		made = append(made, rule.Create)
+	}
+	return made, true
 }
 
 // upto lowers a suggestion to what is there. An amount of the line itself goes
@@ -848,8 +935,11 @@ func (a *Engine) checkCreates(name string, d Action) error {
 		if len(d.Suggest) > 0 && len(d.Inputs) == 0 {
 			return bad
 		}
-	} else if d.Event != "" || d.Extension != nil || d.After != "" || d.Self != "" || d.Creates.Each+d.Creates.If != "" || d.Creates.Filled || !a.checkCreate(a.resource(d.Resource), d.Creates, nil) {
-		return bad
+	} else {
+		made, ok := a.checkFirst(a.resource(d.Resource), d.Creates)
+		if !ok || d.Event != "" || d.Extension != nil || d.After != "" || d.Self != "" || d.Creates.Each+d.Creates.If+d.Creates.Fills != "" || len(d.Creates.Same) != 0 || d.Creates.Filled || !a.checkCreate(a.resource(d.Resource), d.Creates, made) {
+			return bad
+		}
 	}
 	for key, value := range d.Suggest {
 		if !slices.Contains(d.Inputs, key) || !a.checkValue(a.input(d, key), value, nil, a.resource(d.Resource)) {

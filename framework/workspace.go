@@ -180,6 +180,9 @@ func (a *Engine) workspace(w http.ResponseWriter, req *http.Request) bool {
 		}
 		list := Row{"route": label(r.Route), "items": items, "count": count, "prev": prev, "next": next}
 		list["url"] = "/" + r.Route
+		if id > 0 {
+			list["talk"], list["mentions"] = a.discussion(r.Route, id, 0), a.mentionedIn(r.Route, id)
+		}
 		if id == 0 && route != "" {
 			p := a.config.Presentation[r.Route]
 			views := []Row{}

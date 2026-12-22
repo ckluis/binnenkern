@@ -38,6 +38,12 @@ func (a *Engine) roleWritePath(r *http.Request) bool {
 	return len(parts) >= 2 && len(parts) <= 3 && (parts[0] == "api" || parts[0] == "actions") && a.resource(parts[1]) != nil
 }
 
+// conceals tells whether a value is hidden from the caller. A role with the
+// purpose of a personal field reads it, and so may write it.
+func (a *Engine) conceals(f Field) bool {
+	return f.protected() && (f.Private || !f.personal() || !slices.Contains(a.actor.Purposes, f.Privacy.Purpose))
+}
+
 // checkRoleInput refuses anything the caller could not have read: a hidden or
 // masked field, and a link to a record outside the role's own view. The
 // current value of a link may stay.
@@ -51,8 +57,13 @@ func (a *Engine) checkRoleInput(r Resource, id int, in Row) error {
 	check := func(r Resource, old, values Row) error {
 		for k, v := range values {
 			f := r.field(k)
-			if f == nil || f.protected() {
+			if f == nil || a.conceals(*f) {
 				return fmt.Errorf("unknown or reserved field %s", k)
+			}
+			if f.Any && v != nil {
+				if route, id := splitRecord(a.recordLink(v)); (old == nil || old[f.Key] != v) && a.state.find(route, id) == nil {
+					return fmt.Errorf("%s: %w", f.Label, missing)
+				}
 			}
 			if f.Ref == "" || v == nil || old != nil && old[f.Key] == v {
 				continue

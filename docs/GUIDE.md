@@ -118,7 +118,7 @@ Three registry properties fill in the numbers.
 | --- | --- | --- |
 | `formula` | `sol_quantity * sol_price * (100 - sol_discount) / 100` | Calculated on every write and rounded once to the unit. `sum(sol_amount)` adds up child records. `highest(rml_level)` takes the largest value among them. A view as the second argument, as in `sum(sol_remaining, needed)`, counts only the records in that view. Callers cannot write it. |
 | `from` | `sol_prd_fk.prd_price` | Copied from the linked record when the line is added or the link changes. A later price change leaves existing lines alone. |
-| `default` | `$today`, `$in30days` or a constant | Used when a create leaves the field out |
+| `default` | `$today`, `$in30days`, a constant, or `$me` on a link to the people who sign in | Used when a create leaves the field out |
 
 Formulas also accept `min(a, b)`, `max(a, b)` and `ratio(a, b)`, which is a divided by b, or zero when b is zero. A yes/no field counts as 1 or 0, so `dll_quantity * dll_stocked` is the part of a delivery that leaves stock.
 
@@ -153,6 +153,24 @@ Add `Each` to repeat the change for every line of a document. `Of` then names a 
 ```json
 {"Each": "payment_lines", "Of": "$pml_inv_paid_fk", "When": "settled", "Set": {"inv_status": "Paid"}}
 ```
+
+### Make the records a new one needs
+
+An inquiry becomes a deal, and the deal needs an account and a contact. List those in `First`. They are made in order, before the record itself, and all of it is saved together or not at all.
+
+```json
+"convert_lead": {"Resource": "leads", "Scope": "open", "Inputs": ["opp_name", "opp_acc_fk"], "Optional": ["opp_acc_fk"],
+  "Creates": {"Create": "opportunities", "Values": {"opp_led_fk": "$led_id"}, "First": [
+    {"Create": "accounts", "Fills": "opp_acc_fk", "Same": ["acc_name"], "Values": {"acc_name": "$led_company"}},
+    {"Create": "contacts", "Fills": "opp_con_fk", "If": "$led_person", "Same": ["con_acc_fk", "con_email"],
+     "Values": {"con_name": "$led_person", "con_email": "$led_email", "con_acc_fk": "$new.accounts"}}]}}
+```
+
+- `Fills` names the link of the new record that gets the result. When the caller chose a record for that link, nothing is made.
+- `Same` lists fields to compare first. A record with the same values is used again. Capitals and punctuation make no difference.
+- A personal value can be copied only into a field with the same purpose that is guarded at least as well.
+
+`alike "accounts" "acc_name" .led_company` returns the records with nearly the same name, so a page can show them before anyone converts. It also ignores legal forms such as *Inc.* and *Ltd*. `reference` takes a last argument with the words for the empty choice, such as *New account*.
 
 ### Offer only the records that fit
 
@@ -323,7 +341,18 @@ With `always`, every write finds the record that matches and adds it when there 
 
 `Via` in a lifecycle names the action that may move a record to a state. Give it a list when several may: `"Via": {"Paid": ["collect_invoice", "credit_invoice"]}`.
 
-[The ERP](https://github.com/ckluis/binnenkern-erp) uses this for orders, invoices, credit notes, bills, payments and its journal.
+### Ask why before a record changes state
+
+A transition can require a value, note when it happened, and clean up when the record leaves the state again:
+
+```json
+"Transitions": [{"Resource": "opportunities", "Key": "stage", "Value": "closedLost",
+  "Stamp": "lostAt", "Require": "lossReason", "Clears": ["lossReason", "lostTo"]}]
+```
+
+The rule holds for every client. To ask for the reason in a page, put `data-ask="lose_deal-12"` on the option of a `data-submit` list. Choosing it then opens the form with that id instead of saving. On a board, `data-ask="lose_deal"` on a `data-lane` opens the dropped record with its own form.
+
+[The ERP](https://github.com/ckluis/binnenkern-erp) uses `Via` for orders, invoices, credit notes, bills, payments and its journal.
 
 ## Template data
 
@@ -606,6 +635,37 @@ Pages read `inbox`, which holds `items`, `snoozed`, `sources` and the numbers `c
 ```
 
 **Counts in a menu.** Use `tally "invoices" "overdue"` for the number of records in a view, and `tallied "invoices" "overdue" "inv_balance"` for a sum. Both remember their answer until a record changes, so a badge on every page costs nothing. `len (scope (rows "invoices") "invoices" "overdue")` prepares every record first, which is slow with many of them.
+
+### Let people talk about a record
+
+`Discussions` gives every record a conversation. Messages, mentions and who follows are ordinary resources that you define, so they are stored and backed up with the rest.
+
+```json
+"Discussions": {
+  "Messages": {"Resource": "messages", "About": "msg_about", "Text": "msg_text", "Author": "msg_usr_fk",
+    "At": "msg_at", "Edited": "msg_edited", "Removed": "msg_removed"},
+  "Mentions": {"Resource": "mentions", "Message": "mnt_msg_fk", "Target": "mnt_target"},
+  "Follows": {"Resource": "follows", "Person": "flw_usr_fk", "About": "flw_about", "Seen": "flw_seen", "Muted": "flw_muted"},
+  "Owners": {"orders": "sor_usr_fk"}}
+```
+
+`msg_about`, `mnt_target` and `flw_about` are texts with `"any": true` in the registry. Such a field links to a record of any kind, written as `orders/9`, and the app refuses one that does not exist. Give no role access to these three resources.
+
+Who can read a record can read and join its discussion. A mention never opens anything: when someone cannot open the record, the mention stays silent, and the suggestions say so while you type. A record named as `SOR-9` becomes a link for those who can open it and stays plain text for others.
+
+People hear about new messages in their inbox when they wrote there, were mentioned, or are the owner in `Owners`. They can also follow a record or mute it. A muted record still reports a mention. Only the author changes a message, and an administrator can remove it. Replacing the personal fields of a record also clears what was said about it.
+
+In a page, `discussion "orders" .sor_id` returns the last 50 messages with `count`, `older`, `new`, `may` and `following`, and `mentionedIn "orders" .sor_id` returns the messages elsewhere that name the record. Only that record's messages are read. Put `?messages=N` in the address for more. `data-mentions="orders/9"` on a text area suggests people after `@` and records after `#`, and Command Enter or Ctrl Enter sends. `moment` writes a time as `14:05` today and with the day before that.
+
+Programs use `GET /api/discussions?about=orders/9`. `POST` takes `do` (`post`, `edit`, `remove`, `seen`, `follow` or `mute`) with `about` and `text`, or the `id` of a message. Agents have the tools `discussion` and `post_message`.
+
+These attributes work on any form in a live page:
+
+| Attribute | Effect |
+| --- | --- |
+| `data-said="Sent"` | The words shown after saving |
+| `data-again="FORM-ID"` | Puts the cursor back in that form, for the next message |
+| `data-fresh="KEY"` | Keeps this part of the page up to date while the rest waits for an unsent draft |
 
 ### Commands and keys
 

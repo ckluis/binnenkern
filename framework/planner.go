@@ -58,6 +58,9 @@ func (a *Engine) dependencies() []dependency {
 			result = append(result, dependency{field(tr.Resource, tr.Require), field(tr.Resource, tr.Assign), "Transition assignment"})
 		}
 		result = append(result, dependency{field(tr.Resource, tr.Key), field(tr.Resource, tr.Stamp), "Transition effects"})
+		for _, key := range tr.Clears {
+			result = append(result, dependency{field(tr.Resource, tr.Key), field(tr.Resource, key), "Transition effects"})
+		}
 	}
 	return result
 }

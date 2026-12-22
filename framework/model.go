@@ -41,6 +41,8 @@ type Field struct {
 	Within []string `json:"within,omitempty"`
 	// Infer fills this link in records from before it existed.
 	Infer *Infer `json:"infer,omitempty"`
+	// Any makes a text a link to a record of any kind, written as orders/9.
+	Any bool `json:"any,omitempty"`
 	// Fits names a view that a linked record has to be in when it is chosen,
 	// such as the products that are kept in stock.
 	Fits string `json:"fits,omitempty"`
@@ -82,6 +84,13 @@ type Rule struct {
 	If   string `json:"If,omitempty"`
 	// Filled leaves the document out when none of its lines remain.
 	Filled bool `json:"Filled,omitempty"`
+	// First makes the records this one needs, such as the account of a new
+	// deal. Fills names the field that takes the new record. When the caller
+	// gives that field a record, it is used and nothing is made. Same names
+	// fields that identify a record: one with equal values is used again.
+	First []Rule   `json:"First,omitempty"`
+	Fills string   `json:"Fills,omitempty"`
+	Same  []string `json:"Same,omitempty"`
 }
 type Condition struct {
 	Field, Op string
@@ -112,6 +121,8 @@ type Config struct {
 	Instalments map[string]Instalments `json:"Instalments,omitempty"`
 	Locks       map[string]Lock        `json:"Locks,omitempty"`
 	SavedViews  *SavedViews            `json:"SavedViews,omitempty"`
+	// Discussions gives every record a conversation with mentions.
+	Discussions *Discussions `json:"Discussions,omitempty"`
 	// Inbox lists what waits for a person. Homes has the numbers on the home
 	// page of each role, and of the administrator under "admin".
 	Inbox  *Inbox              `json:"Inbox,omitempty"`
@@ -570,6 +581,9 @@ func (a *Engine) checkModel() error {
 					return fmt.Errorf("invalid numeric constraints on %s", f.Name)
 				}
 			}
+			if f.Any && (f.Type != "string" || len(f.Enum) > 0 || f.Pattern != "" || f.Formula != "" || f.protected() || f.Unique) {
+				return fmt.Errorf("invalid link to any record %s", f.Name)
+			}
 			if f.Limit < 0 || f.Limit > 0 && f.Type != "string" {
 				return fmt.Errorf("invalid length on %s", f.Name)
 			}
@@ -619,7 +633,7 @@ func (a *Engine) checkModel() error {
 	}
 	for _, t := range a.config.Transitions {
 		r := a.resource(t.Resource)
-		if r == nil || !r.hasKey(t.Key) || !r.hasKey(t.Stamp) || t.Require != "" && !r.hasKey(t.Require) {
+		if r == nil || !r.hasKey(t.Key) || !r.hasKey(t.Stamp) || t.Require != "" && !r.hasKey(t.Require) || slices.ContainsFunc(t.Clears, func(k string) bool { return !r.hasKey(k) || !r.byKey(k).Optional }) {
 			return fmt.Errorf("invalid transition on %s", t.Resource)
 		}
 		if t.Assign != "" {
@@ -660,6 +674,9 @@ func (a *Engine) checkModel() error {
 		return err
 	}
 	if err := a.checkSavedViews(); err != nil {
+		return err
+	}
+	if err := a.checkDiscussions(); err != nil {
 		return err
 	}
 	if err := a.checkInbox(); err != nil {
@@ -955,6 +972,11 @@ func (a *Engine) validateRecords(s State, r *Resource, pick map[string]map[int]b
 			}
 			if f.Unique && v != nil && repeated(f.Name, f.Key, v, func(Row) bool { return true }) {
 				return fmt.Errorf("another %s has the same %s", strings.ToLower(r.noun()), f.Label)
+			}
+			if f.Any && v != nil {
+				if route, to := splitRecord(v); a.resource(route) == nil || s.find(route, to) == nil {
+					return fmt.Errorf("missing record for %s", f.Name)
+				}
 			}
 			if f.Ref == "" || v == nil {
 				continue

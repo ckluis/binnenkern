@@ -235,6 +235,7 @@ func (a *Engine) runCleanup(in Row, now time.Time, automatic bool) (Row, error) 
 				s.retext(i, "[removed]")
 			}
 		}
+		a.forget(&s, c.resource, c.id)
 		s.event(*r, c.id, "Protected fields removed", "privacy")
 		affected = 1
 		confirm += fmt.Sprintf(" %s/%d", c.resource, c.id)

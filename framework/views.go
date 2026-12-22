@@ -418,8 +418,9 @@ func (v *view) activity(route string, id any) []Row {
 }
 func (v *view) functions(ctx Row) template.FuncMap {
 	return template.FuncMap{
+		"float":    func(n any) (float64, error) { return strconv.ParseFloat(fmt.Sprint(n), 64) },
 		"decimal":  func(n json.Number) (float64, error) { return n.Float64() },
-		"commands": v.commands, "related": v.related, "lines": v.lines, "editable": v.editable, "lineName": lineName, "lineReference": v.lineReference, "running": running, "exact": v.exact, "inputAmount": inputAmount, "lineRoutes": v.a.linesOf,
+		"commands": v.commands, "related": v.related, "alike": v.alike, "lines": v.lines, "editable": v.editable, "lineName": lineName, "lineReference": v.lineReference, "running": running, "exact": v.exact, "inputAmount": inputAmount, "lineRoutes": v.a.linesOf,
 		"position": func(i int) int { return i + 1 },
 		"latest":   v.latest,
 		"sourceOf": sourceLinks,
@@ -437,8 +438,10 @@ func (v *view) functions(ctx Row) template.FuncMap {
 			}
 			return ""
 		},
-		"may":   v.a.may,
-		"inbox": v.inbox, "figures": v.a.figures, "tally": v.a.tally, "tallied": v.a.tallied,
+		"may":         v.a.may,
+		"discussion":  func(route string, id any) Row { return v.a.discussion(route, num(id), parseID(v.args.Get("messages"))) },
+		"mentionedIn": func(route string, id any) []Row { return v.a.mentionedIn(route, num(id)) },
+		"inbox":       v.inbox, "figures": v.a.figures, "tally": v.a.tally, "tallied": v.a.tallied,
 		"columns": v.columns, "listFields": v.listFields, "activeFilters": v.activeFilters, "keep": v.keep, "cell": func(field Field, row Row) string { return v.cell(field, row) },
 		"subtotals": subtotals, "daysSince": func(date any, on ...any) int {
 			n, _ := v.a.daysSince(date)
@@ -634,7 +637,7 @@ func (v *view) functions(ctx Row) template.FuncMap {
 			}
 			return strings.ToUpper(out)
 		},
-		"date": v.a.viewerDate, "fullDate": v.a.fullDate, "choice": func(f Field, value any) int { return slices.Index(f.Enum, fmt.Sprint(value)) },
+		"date": v.a.viewerDate, "fullDate": v.a.fullDate, "moment": v.a.moment, "choice": func(f Field, value any) int { return slices.Index(f.Enum, fmt.Sprint(value)) },
 		"list": func(values ...string) []string { return values },
 		"dict": func(pairs ...any) Row {
 			r := Row{}

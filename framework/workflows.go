@@ -118,6 +118,11 @@ func (a *Engine) validateFlows() error {
 		}
 		made := []string{}
 		if c := a.config.Actions[f.On].Creates; c != nil {
+			for _, rule := range c.First {
+				if rule.If == "" {
+					made = append(made, rule.Create)
+				}
+			}
 			made = append(made, c.Create)
 		}
 		for _, step := range f.Steps {
@@ -162,7 +167,7 @@ func (a *Engine) validateFlows() error {
 			}
 			if w := step.Create; w != nil {
 				n++
-				if !a.checkCreate(r, w, made) || slices.ContainsFunc(w.Lines, func(x LineRule) bool { return len(x.Inputs) != 0 }) {
+				if len(w.First)+len(w.Same) != 0 || w.Fills != "" || !a.checkCreate(r, w, made) || slices.ContainsFunc(w.Lines, func(x LineRule) bool { return len(x.Inputs) != 0 }) {
 					return fail
 				}
 				// A later step can only refer to a record that always exists.

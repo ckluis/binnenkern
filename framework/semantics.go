@@ -43,6 +43,9 @@ type Transition struct {
 	Assign                               string `json:"Assign,omitempty"`
 	Resource, Key, Value, Stamp, Require string
 	Final                                bool
+	// Clears empties more fields when the record leaves the value again, such
+	// as the reason of a loss.
+	Clears []string `json:"Clears,omitempty"`
 }
 type Topic struct {
 	Choices                                 map[string]string `json:"Choices,omitempty"`
@@ -68,7 +71,7 @@ func (a *Engine) transitions(s *State, r Resource, old, x Row) error {
 		}
 		if x[t.Key] == t.Value {
 			if t.Require != "" && x[t.Require] == nil {
-				return fmt.Errorf("provide the required reference before this transition")
+				return fmt.Errorf("enter %s first", r.byKey(t.Require).Label)
 			}
 			if t.Assign != "" {
 				x[t.Assign] = x[t.Require]
@@ -76,6 +79,11 @@ func (a *Engine) transitions(s *State, r Resource, old, x Row) error {
 			x[t.Stamp] = time.Now().UTC().Format(time.RFC3339Nano)
 		} else {
 			delete(x, t.Stamp)
+			if old[t.Key] == t.Value {
+				for _, key := range t.Clears {
+					delete(x, key)
+				}
+			}
 		}
 	}
 	for _, w := range a.creationRules(r.Route) {
