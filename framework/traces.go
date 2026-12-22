@@ -1251,7 +1251,7 @@ func (a *Engine) scanned(code string) []Row {
 		row := Row{"route": r.Route, "id": x["id"], "title": a.recordTitle(*r, x), "href": a.recordPath(r.Route, num(x["id"])), "noun": r.noun(), "about": ""}
 		if f := r.field(about); f != nil {
 			if to := a.state.find(f.Ref, num(x[f.Key])); to != nil {
-				row["about"] = a.recordTitle(*a.resource(f.Ref), to)
+				row["about"], row["of"], row["ofRoute"] = a.recordTitle(*a.resource(f.Ref), to), to["id"], f.Ref
 			}
 		}
 		out = append(out, row)

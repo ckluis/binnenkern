@@ -333,17 +333,21 @@ async function submit(url,body,form,by){
   if(form?.dataset.again)one('#'+CSS.escape(form.dataset.again)+' textarea',dialog?.open?dialog:document)?.focus({preventScroll:true})
   notice(form?.dataset.said||'Saved')
  }catch(error){
+  const said=/^[a-z]{3}_/.test(error.message)?error.message:error.message.replace(/^./,x=>x.toUpperCase())
   if(form?.querySelector){
    const name=error.message.match(/\b[a-z]{3}_[a-zA-Z0-9_]+\b/)?.[0]
    const line=error.message.match(/\bline (\d+)\b/)?.[1]
    const control=name&&(line?one('[name$="['+(line-1)+']['+name+']"]',form):form.elements.namedItem(name))
    if(control?.focus){control.setAttribute('aria-invalid','true');control.addEventListener('input',()=>control.removeAttribute('aria-invalid'),{once:true})}
    const errorBox=one('[data-error]',form)||document.createElement('p')
-   errorBox.dataset.error='';errorBox.setAttribute('role','alert');errorBox.textContent=error.message
-   if(control?.closest('label'))control.closest('label').after(errorBox)
+   errorBox.dataset.error='';errorBox.setAttribute('role','alert');errorBox.textContent=said
+   // In an open dialog the message belongs there, and not behind it.
+   const place=one('dialog[open] [data-problem]',form)
+   if(place){place.textContent=said;place.hidden=false}
+   else if(control?.closest('label'))control.closest('label').after(errorBox)
    else form.prepend(errorBox)
   }
-  notice(error.message)
+  notice(said)
  }
  finally{if(form)form.inert=false;busy=false}
 }

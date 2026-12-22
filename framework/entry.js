@@ -20,10 +20,12 @@
  }
  // The same item counts up, unless its line was given something of its own.
  const plain=row=>all('[data-own]',row).every(x=>!x.value||x.value==='0')
- function put(id,title,count=1){
+ // With a number, such as a serial number, the line is for exactly that one.
+ function put(id,title,count=1,number=''){
   const form=entry(),name=form?.dataset.entry,lines=form&&table(form,name)
   if(!lines||!id)return
-  let row=all('[data-line]',lines).find(x=>cell(x,form.dataset.item)?.value===String(id)&&plain(x))
+  let row=all('[data-line]',lines).find(x=>cell(x,form.dataset.item)?.value===String(id)&&(number?cell(x,form.dataset.numbered)?.value===number:plain(x)))
+  if(row&&number&&row.dataset.mark==='Serial')return notice(number+' is in the list already.')
   if(row){
    const amount=cell(row,form.dataset.amount)
    amount.value=round(Number(amount.value||0)+count)
@@ -31,12 +33,14 @@
    row=all('[data-line]',lines).find(x=>!cell(x,form.dataset.item)?.value)||addLine(lines)
    cell(row,form.dataset.item).value=id
    cell(row,form.dataset.amount).value=round(count)
+   if(number)cell(row,form.dataset.numbered).value=number
    const text=one('[data-title]',row);if(text)text.textContent=title||''
   }
   mark(row);told(form)
  }
  function step(row,by){
   const form=row.closest('form'),amount=cell(row,form.dataset.amount),next=round(Number(amount.value||0)+by)
+  if(by>0&&row.dataset.mark==='Serial'&&cell(row,form.dataset.numbered)?.value)return notice('Scan the next one.')
   if(next<=0){dropLine(row);return told(form)}
   amount.value=next;mark(row);told(form)
  }
@@ -51,10 +55,15 @@
    const form=entry(),from=form?.dataset.from
    try{
     const response=await fetch('/api/codes?code='+encodeURIComponent(code))
-    const found=response.ok?(await response.json()).filter(x=>x.route===from):[]
+    const all=response.ok?await response.json():[],found=all.filter(x=>x.route===from)
+    const number=!found.length&&form.dataset.numbered&&all.filter(x=>x.ofRoute===from)
+    if(number&&number.length===1){beep(true);return put(number[0].of,number[0].about,count,number[0].title)}
+    // A code of another document, such as a receipt, opens that document.
+    const other=!found.length&&all.find(x=>(' '+(form.dataset.opens||'')+' ').includes(' '+x.route+' '))
+    if(other){beep(true);return location.assign(pageBase+other.href)}
     if(found.length===1){beep(true);return put(found[0].id,found[0].title,count)}
     const tiles=await search(code)
-    if(tiles.length===1){beep(true);put(tiles[0].dataset.put,tiles[0].dataset.title,count);return search('')}
+    if(tiles.length===1){beep(true);put(tiles[0].dataset.take,tiles[0].dataset.title,count);return search('')}
     beep(false)
     if(field()&&tiles.length)field().value=text
     notice(tiles.length?tiles.length+' items fit. Choose one.':'Nothing found for '+code+'.')
@@ -85,15 +94,20 @@
    one('[data-results]').replaceWith(one('[data-results]',doc))
    for(const old of all('[data-groups]')){const next=one('[data-groups]',doc);if(next)old.replaceWith(next)}
   }
-  return all('[data-put]',one('[data-results]',doc)||doc).concat(all('[data-results] [data-put]')).filter((x,i,list)=>list.findIndex(y=>y.dataset.put===x.dataset.put)===i&&x.isConnected)
+  return all('[data-take]',one('[data-results]',doc)||doc).concat(all('[data-results] [data-take]')).filter((x,i,list)=>list.findIndex(y=>y.dataset.take===x.dataset.take)===i&&x.isConnected)
  }
 
  const due=form=>Number(one('[data-due]',form)?.dataset.value||0)
  const paying=form=>form.dataset.payments&&table(form,form.dataset.payments)
  // Pay with one way, for what is still open or for a given amount.
  function pay(form,id,title,amount){
-  const lines=paying(form),row=all('[data-line]',lines).find(x=>cell(x,form.dataset.tender).value===String(id))
-  const mine=row?Number(cell(row,form.dataset.paid).value||0):0,open=round(due(form)+mine)
+  const lines=paying(form)
+  // The usual way was only a suggestion, so another way takes its place.
+  for(const old of all('[data-line][data-suggested]',lines))if(cell(old,form.dataset.tender).value!==String(id))dropLine(old)
+  const row=all('[data-line]',lines).find(x=>cell(x,form.dataset.tender).value===String(id))
+  const others=all('[data-line]',lines).filter(x=>x!==row).reduce((n,x)=>n+Number(cell(x,form.dataset.paid).value||0),0)
+  const open=Math.max(0,round(Number(one('[data-total]',form)?.dataset.value||0)-others))
+  delete row?.dataset.suggested
   const line=row||all('[data-line]',lines).find(x=>!cell(x,form.dataset.tender).value)||addLine(lines)
   cell(line,form.dataset.tender).value=id
   const input=cell(line,form.dataset.paid)
@@ -127,10 +141,19 @@
   }):[])
   shownFor=open+'/'+box.childElementCount
  }
+ const fresh=box=>{for(const x of all('dialog [data-problem]',box))x.hidden=true}
  document.addEventListener('bk-calculated',e=>{
   const form=e.target
   if(!form.matches('[data-entry]'))return
+  fresh(form)
   const left=due(form),lines=all('[data-line]',table(form,form.dataset.entry)).length
+  // An empty field of a line says what the document gives it.
+  all('[data-line]',table(form,form.dataset.entry)).forEach((row,i)=>{
+   const line=e.detail?.lines?.[form.dataset.entry]?.find(x=>x._row===i)
+   for(const x of all('[data-own]',row)){const v=line?.[/\[(\w+)\]$/.exec(x.name)?.[1]];if(v)x.placeholder=v.input}
+   const kind=form.dataset.mark&&line?.[form.dataset.mark]?.input
+   if(kind)row.dataset.mark=kind
+  })
   form.dataset.state=!lines?'empty':left>0?'open':'covered'
   for(const b of all('[data-needs]')){
    const on=b.dataset.needs==='lines'?lines>0:b.dataset.needs==='paid'?lines>0&&left<=0:true
@@ -144,7 +167,7 @@
   const form=entry(),at=x=>e.target.closest?.(x)
   if(!form)return
   let b
-  if(b=at('[data-put]')){put(b.dataset.put,b.dataset.title);back()}
+  if(b=at('[data-take]')){put(b.dataset.take,b.dataset.title);back()}
   else if(b=at('[data-by]')){step(b.closest('[data-line]'),Number(b.dataset.by));back()}
   else if(b=at('[data-group]')){
    e.preventDefault()
@@ -169,13 +192,15 @@
  // Opening the payment suggests the usual way for the whole amount.
  document.addEventListener('bk-open',e=>{
   const form=entry(),first=one('[data-first]',e.target)
+  if(form)fresh(form)
   if(!form||!first||!paying(form))return
   const input=all('[data-line]',paying(form)).length?null:pay(form,first.dataset.tender,first.dataset.title)
-  if(input&&fine){input.focus();input.select()}
+  if(input){input.closest('[data-line]').dataset.suggested='';if(fine){input.focus();input.select()}}
   offer(form)
  })
  document.addEventListener('close',e=>{if(e.target.matches?.('dialog'))back()},true)
  document.addEventListener('input',e=>{
+  if(e.isTrusted)delete e.target.closest?.('[data-suggested]')?.dataset.suggested
   if(!e.target.matches?.('[data-enter]'))return
   clearTimeout(wait)
   // A code from a scanner is complete before this runs.
@@ -207,6 +232,19 @@
   if(e.key==='Enter'&&!one('dialog[open]')&&e.target===document.body)one('[data-pay]:not(:disabled)')?.click()
  },true)
 
+ // A page after the sale, with data-then="/till", takes the next code as well.
+ let typed='',last=0
+ document.addEventListener('keydown',e=>{
+  const next=one('[data-then]')
+  if(entry()||!next||e.ctrlKey||e.metaKey||e.altKey||e.target.closest('input,select,textarea'))return
+  if(e.timeStamp-last>300)typed=''
+  last=e.timeStamp
+  if(e.key.length===1&&e.key!==' ')typed+=e.key
+  else if(e.key==='Enter'&&typed.length>2){
+   e.preventDefault();location.assign(pageBase+next.dataset.then+'?enter='+encodeURIComponent(typed))
+  }
+ },true)
+
  // Count notes and coins: the pieces add up to the amount.
  document.addEventListener('input',e=>{
   const box=e.target.closest?.('[data-pieces]')
@@ -218,7 +256,15 @@
   total.dispatchEvent(new Event('input',{bubbles:true}))
  })
  document.addEventListener('DOMContentLoaded',()=>{
-  if(entry())back()
+  const form=entry()
+  if(form){
+   // Lines that are there already, from a saved document, count from the start.
+   const clean=!('dirty' in form.dataset)
+   if(one('[data-line]',form)){told(form);if(clean)delete form.dataset.dirty}
+   back()
+   const url=new URL(location.href),code=url.searchParams.get('enter')
+   if(code){url.searchParams.delete('enter');history.replaceState(null,'',url);enterCode(code)}
+  }
   one('[data-focus]')?.focus()
  })
 })()

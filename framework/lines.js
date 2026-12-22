@@ -37,7 +37,7 @@
    data=await response.json()
   }catch{return}
   if(call.signal.aborted||!form.isConnected)return
-  const problem=one('[data-problem]',form)
+  const problem=one('[data-problem]:not(dialog *)',form)||one('[data-problem]',form)
   // Nothing is wrong yet while a required field is still empty.
   const waiting='preview' in form.dataset&&all('input[required],select[required]',form).some(x=>!x.value)
   if(problem){problem.textContent=waiting?'':data.problem||'';problem.hidden=waiting||!data.problem}

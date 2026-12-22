@@ -16,12 +16,8 @@ func (a *Engine) thenRun(s *State, r Resource, id int, then string) error {
 	}
 	root := a.main()
 	d, ok := a.config.Actions[then]
-	if !ok || d.Resource != r.Route {
+	if !ok || d.Resource != r.Route || !d.follows() {
 		return forbidden
-	}
-	// The caller has not seen the saved record yet, so there is nothing to ask.
-	if d.Event != "" || d.Attach.asks() || slices.ContainsFunc(d.Inputs, func(k string) bool { return !slices.Contains(d.Optional, k) }) {
-		return fmt.Errorf("%s asks for more. Save first, then run it", d.Label)
 	}
 	saved := root.state
 	root.state = *s
@@ -41,7 +37,15 @@ func (a *Engine) thenRun(s *State, r Resource, id int, then string) error {
 	if reason := b.unavailable(then, x, editor); reason != "" {
 		return errors.New(d.Label + ": " + reason)
 	}
-	_, e := b.act(then, Row{"id": float64(id), "version": x["version"]}, editor, s)
+	in := Row{"id": float64(id), "version": x["version"]}
+	for _, k := range d.Inputs {
+		if v := b.suggest(d, k, x); v != nil {
+			in[k] = v
+		} else if !slices.Contains(d.Optional, k) {
+			return fmt.Errorf("%s asks for %s. Save first, then run it", d.Label, b.input(d, k).Label)
+		}
+	}
+	_, e := b.act(then, in, editor, s)
 	s.made = nil
 	s.receipt = &actionReceipt{then, id}
 	return e
@@ -61,11 +65,21 @@ func takeThen(in Row) (string, error) {
 	return then, nil
 }
 
+// follows tells whether an action can come right after a save. The caller has
+// not seen the record yet, so each input needs a value the rules can suggest.
+func (d Action) follows() bool {
+	return d.Event == "" && d.Extension == nil && !d.Attach.asks() && !slices.ContainsFunc(d.Inputs, func(k string) bool {
+		_, suggested := d.Suggest[k]
+		_, chosen := d.Choices[k]
+		return !suggested && !chosen && !slices.Contains(d.Optional, k)
+	})
+}
+
 // afterSave lists the actions a caller can have follow a save of a resource.
 func (a *Engine) afterSave(route string, editor bool) []string {
 	var out []string
 	for name, d := range a.config.Actions {
-		if d.Resource == route && d.Event == "" && !d.Attach.asks() && a.permits(name, true, editor) && !slices.ContainsFunc(d.Inputs, func(k string) bool { return !slices.Contains(d.Optional, k) }) {
+		if d.Resource == route && d.follows() && a.permits(name, true, editor) {
 			out = append(out, name)
 		}
 	}

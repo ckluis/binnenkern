@@ -976,6 +976,56 @@ A form offers numbers with this markup. It works as a plain text field without J
 
 `data-with="mov_crd_fk:7"` offers what that document can move, and `data-among` limits the offer to the numbers in a text. A hand scanner types a code and presses Enter, which adds it to the list and does not save the form.
 
+### Enter lines fast
+
+A shop, a goods desk or a phone order needs lines faster than a table lets you type them. Give an ordinary document form `data-entry`, and lines come from a scanner, the keyboard or a touch. The server still makes every calculation and checks every rule, so the form is a view and not a second implementation.
+
+```html
+<form action="/actions/sales" method="post" data-calculate="sales" data-once data-keep="till"
+ data-entry="sale_lines" data-item="tsn_prd_fk" data-amount="tsn_quantity" data-from="products">
+ <input data-enter type="search">
+ <div data-results>{{range top 60 (search (rows "products"))}}<button type="button" data-take="{{prd_id}}" data-title="{{prd_name}}">{{prd_name}}</button>{{end}}</div>
+ <table data-lines="sale_lines" data-start="0">…</table>
+ <strong data-show="tsl_amount" data-total></strong>
+ <button name="_then" value="pay_sale" data-next="/till?sale={id}" data-needs="paid">Complete the sale</button>
+</form>
+```
+
+| Attribute | Meaning |
+| --- | --- |
+| `data-entry`, `data-item`, `data-amount` | The line resource, its link to the item and its quantity |
+| `data-from` | The resource that a scanned code has to name. `Codes` says which fields count. |
+| `data-opens` | Other resources whose code opens the document, such as a receipt that comes back |
+| `data-enter` | The entry field. A key pressed anywhere on the page goes there. `3*code` adds three, `+` and `-` change the last line, and Enter on an empty field presses the button with `data-pay`. |
+| `data-results`, `data-take` | The items to touch. Typing asks the server for this part of the page again with `?q=`, so the list can be of any length. |
+| `data-own` | A field that makes a line different, such as a discount. The same item then starts a new line. |
+| `data-numbered`, `data-mark` | On the form: the field for batches or serial numbers, and the field that says how the item is counted. A scanned serial number then sells exactly that unit, and each number gets a line. |
+| `data-by="1"`, `data-by="-1"` | Buttons in a line that count up and down |
+| `data-payments`, `data-tender`, `data-paid` | On the form: the lines that hold payments, their way to pay and their amount |
+| `data-tender`, `data-notes`, `data-note` | A button for one way to pay, and the box that offers the notes a customer is likely to hand over |
+| `data-needs="lines"`, `data-needs="paid"` | A button that waits for lines, or until `data-due` shows nothing left to pay |
+| `data-pieces="shf_counted"`, `data-worth="20"` | Fields that count notes and coins and add up to an amount |
+
+`data-then="/till"` on the page that follows takes the next scan too, and starts a new document with it. `data-scan="enter"` on a button lets the camera of a phone fill the same field.
+
+### Save a record and act on it
+
+A sale is one decision, not a save followed by an action. Add `then` to a write and both happen in one transaction:
+
+```text
+POST /api/sales?then=pay_sale
+```
+
+In a form, a button with `name="_then"` and the action as its value does the same. The record is saved, the action checks its rules on the saved record, and its workflows run. If anything is refused, nothing was saved. The person needs the right to both steps. The inputs of the action take their suggestions. When a required one has none, the call is refused and says which.
+
+| On the form or button | Effect |
+| --- | --- |
+| `data-once` | The browser sends an `Idempotency-Key`. When the answer is lost, the same form can be sent again, and the server gives back the first result instead of saving twice. |
+| `data-keep="till"` | What was typed survives a reload and a visit to another page, on this device, until it is saved |
+| `data-next="/till?sale={id}"` | The page after saving, with the number of the new record |
+
+An action can say in `Refusal` why a record cannot have it, such as `Open a till first`. Without it, the message names the condition.
+
 ### Scan codes
 
 `Codes` lists the fields a scanned code can stand for. `{"Resource": "lots", "Field": "lot_name", "About": "lot_prd_fk"}` finds a number and names its product. Document numbers such as `DLV-12` always work.
@@ -1202,7 +1252,7 @@ An entry can also be a line, such as a journal line of a ledger account. Its row
 | `/print/invoices/7` | One document |
 | `/print/invoices?scope=open` | Every record of that list, up to 100, each on a new page. It takes the same address as the list. |
 | `/print/invoices/7?pdf=1` | The document as a PDF. Add `&view=1` to show it in the browser. |
-| `?paper=A4` | Another paper size. `Paper` sets the default, `A4` or `Letter`. |
+| `?paper=A4` | Another paper size. `Paper` sets the default: `A4`, `Letter`, or `80mm` and `58mm` for a receipt printer. A receipt is one page, as long as its text. |
 
 The reader prints it from the browser, or downloads the PDF that the server makes. The framework sets the page size, repeats table headings on the next page and keeps rows whole. A single document gets page numbers. Put the look of the document itself in `public/print.css`. A role can print exactly what it can read. `printable "invoices"` tells a template whether to offer the button.
 
@@ -1223,7 +1273,7 @@ The PDF uses Helvetica and has the letters of Western European languages. It ref
 
 A print can belong to another page. With `"Page": "aging"`, a role that opens `/aging` can print a customer statement at `/print/accounts/7`, even without a page for accounts. The component can read `period` from the address.
 
-Three template functions help. `fullDate` always shows the year. `subtotals $rows "sil_rate" "sil_net" "sil_tax"` adds up rows per value, such as the tax per rate. `single` reads a one-record resource.
+Some template functions help. `fullDate` always shows the year, and `stamp` adds the time. `subtotals $rows "sil_rate" "sil_net" "sil_tax"` adds up rows per value, such as the tax per rate. `single` reads a one-record resource.
 
 **One record for the whole app.** List a resource in `Singles` when there can only be one, such as the company at the top of an invoice. A second one is refused, and `single "company"` returns the record or nothing.
 
@@ -1505,7 +1555,7 @@ Use /approvals to inspect pending decisions. The approver must see the source re
 - /history displays transaction groups and before-and-after values. History begins at the migration baseline. Timestamps reflect journal insertion. Revisions order changes.
 - /api/history?resource=opportunities&id=100&at=10 selects the last image at or before revision 10. Omit at for the last 100 images.
 - /api/changes?consumer=warehouse returns up to 50 envelopes and X-Checkpoint. Persist the batch, then POST previous and revision to /api/changes/ack?consumer=warehouse. A stale checkpoint conflicts. Consumers must tolerate replay and use dedicated checkpoints. Use after instead of consumer for stateless inspection.
-- For PostgreSQL business writes under /api/, /actions/, /feedback or /mcp, clients can supply a unique Idempotency-Key. For MCP, preserve the original JSON-RPC ID and exact bytes on retry. Native browsers do not send this header automatically. The same principal, method, path, query, content type and identical body receive a minimal committed revision receipt on retry. A different payload under that key conflicts. This applies to writes that commit a business revision. The feed checkpoint has its own concurrency check.
+- For business writes under /api/, /actions/, /feedback or /mcp, clients can supply a unique Idempotency-Key. For MCP, preserve the original JSON-RPC ID and exact bytes on retry. Native browsers do not send this header automatically. The same principal, method, path, query, content type and identical body receive a minimal committed revision receipt on retry. A different payload under that key conflicts. This applies to writes that commit a business revision. The feed checkpoint has its own concurrency check.
 - The local example below drains the feed into a dedicated private directory. Run it again to resume. It reads BINNENKERN_PASSWORD for editor authentication. Keep the files out of source control. Use a new directory and consumer per database. The journal, receipts and mirror contain retained data. Operators should establish retention and backup policy before using real customer records.
 
 ```bash

@@ -427,9 +427,16 @@ func inputAmount(f Field, v any) string {
 
 // moment is a point in time as short as it can be: the time for today, the day
 // and the time for anything else.
-func (a *Engine) moment(s any) string {
+func (a *Engine) moment(s any) string { return a.clock(s, false) }
+
+// stamp is a point in time in full, for paper that is read on another day.
+func (a *Engine) stamp(s any) string { return a.clock(s, true) }
+func (a *Engine) clock(s any, full bool) string {
 	t, e := time.Parse(time.RFC3339Nano, fmt.Sprint(s))
 	if e != nil {
+		if full {
+			return a.fullDate(s)
+		}
 		return a.viewerDate(s)
 	}
 	z, e := time.LoadLocation(a.execution().ViewerZone)
@@ -437,7 +444,10 @@ func (a *Engine) moment(s any) string {
 		z = time.UTC
 	}
 	t = t.In(z)
-	if t.Format(time.DateOnly) == a.now().In(z).Format(time.DateOnly) {
+	switch {
+	case full:
+		return a.fullDate(t.Format(time.DateOnly)) + " " + t.Format("15:04")
+	case t.Format(time.DateOnly) == a.now().In(z).Format(time.DateOnly):
 		return t.Format("15:04")
 	}
 	return a.viewerDate(s) + " " + t.Format("15:04")

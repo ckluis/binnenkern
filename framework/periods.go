@@ -82,6 +82,8 @@ func (a *Engine) periodName(period string) string {
 		return "Through " + readableDay(until)
 	case until == "":
 		return "From " + readableDay(from)
+	case from == until:
+		return readableDay(from)
 	}
 	return readableDay(from) + " to " + readableDay(until)
 }

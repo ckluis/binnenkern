@@ -783,7 +783,7 @@ func (v *view) functions(ctx Row) template.FuncMap {
 			}
 			return strings.ToUpper(out)
 		},
-		"date": v.a.viewerDate, "fullDate": v.a.fullDate, "moment": v.a.moment, "choice": func(f Field, value any) int { return slices.Index(f.Enum, fmt.Sprint(value)) },
+		"date": v.a.viewerDate, "fullDate": v.a.fullDate, "moment": v.a.moment, "stamp": v.a.stamp, "choice": func(f Field, value any) int { return slices.Index(f.Enum, fmt.Sprint(value)) },
 		"list": func(values ...string) []string { return values },
 		"dict": func(pairs ...any) Row {
 			r := Row{}

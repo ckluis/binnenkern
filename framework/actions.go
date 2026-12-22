@@ -1,6 +1,7 @@
 package binnenkern
 
 import (
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -11,8 +12,11 @@ import (
 )
 
 type Action struct {
-	Label                              string            `json:"Label,omitempty"`
-	Creates                            *Rule             `json:"Creates,omitempty"`
+	Label   string `json:"Label,omitempty"`
+	Creates *Rule  `json:"Creates,omitempty"`
+	// Refusal says why a record outside Scope or Require cannot have this action,
+	// in words a person can act on.
+	Refusal                            string            `json:"Refusal,omitempty"`
 	Suggest                            Row               `json:"Suggest,omitempty"`
 	Choices                            map[string]Choice `json:"Choices,omitempty"`
 	Percent                            *int              `json:"Percent,omitempty"`
@@ -714,7 +718,7 @@ func (a *Engine) unavailable(name string, x Row, editor bool) string {
 		return reason
 	}
 	if !a.eligible(d, x) {
-		return "The current record does not meet the action conditions."
+		return cmp.Or(d.Refusal, "The current record does not meet the action conditions.")
 	}
 	for _, k := range d.Inputs {
 		if list, limited := a.chosen(d, k, x); limited && len(list) == 0 && !slices.Contains(d.Optional, k) {

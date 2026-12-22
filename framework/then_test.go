@@ -41,7 +41,7 @@ func TestSaveAndRun(t *testing.T) {
 	a.do("POST", "/api/orders?then=invoice_order", order, 403)
 	a.do("POST", "/api/orders?then=record_payment", order, 403)
 	a.do("POST", "/api/orders?then=nothing", order, 403)
-	has(t, a.do("POST", "/api/orders?then=ship_order", order, 422), "asks for more")
+	a.do("POST", "/api/orders?then=ship_order", order, 403)
 	has(t, a.do("PATCH", "/api/orders/2?then=confirm_order", `{"sor_version":2}`, 422), "named action")
 	a.do("GET", "/api/orders/3", "", 404)
 	has(t, a.get("/api/orders/2"), `"sor_name":"Chair"`)
