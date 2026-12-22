@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -261,11 +262,12 @@ func (a *Engine) facts(s *State, src Source, q question) []*fact {
 		for _, x := range a.narrowed(s, src.Resource, src.Scope) {
 			add(c.of(x), 1)
 		}
-	} else if len(s.over[src.Resource]) > 0 {
+	} else if s.over != nil || s.touched != nil {
+		// A line can move with its document, without a change of its own.
 		was, is := a.counting(src, q, s.before), a.counting(src, q, s.find)
-		for _, x := range s.over[src.Resource] {
-			add(was.of(x.before), -1)
-			add(is.of(x.after), 1)
+		for id := range a.moved(s, src) {
+			add(was.of(s.before(src.Resource, id)), -1)
+			add(is.of(s.find(src.Resource, id)), 1)
 		}
 	}
 	out := make([]*fact, len(order))
@@ -316,7 +318,8 @@ func (a *Engine) factsSQL(src Source, ask question, add func(*fact)) bool {
 	paths := map[string]string{}
 	names := sortedKeys(src.Sums)
 	if d := a.keptFacts(src, ask); d != nil {
-		from, day = a.db.schema+q(d.name)+" x", "x.d"
+		// What has no day has none here either.
+		from, day, loose = a.db.schema+q(d.name)+" x", "x.d", true
 		where = append(where, "x.n<>0")
 		for _, name := range slices.Concat(ask.by, sortedKeys(ask.only)) {
 			paths[name] = "x.k"
@@ -378,9 +381,10 @@ func (a *Engine) factsSQL(src Source, ask question, add func(*fact)) bool {
 			return false
 		}
 	}
-	today := bind(a.day(0)) + "::text::date"
+	// PostgreSQL refuses a value that no part of the question uses.
+	today := sync.OnceValue(func() string { return bind(a.day(0)) + "::text::date" })
 	if day == "" {
-		day = today
+		day = today()
 	}
 	// An index on the day serves this, and what has none counts today.
 	reach := []string{}
@@ -422,8 +426,8 @@ func (a *Engine) factsSQL(src Source, ask question, add func(*fact)) bool {
 	}
 	when := "NULL::text"
 	if ask.daily {
-		when = "coalesce(" + day + "," + today + ")::text"
-		group = append(group, "coalesce("+day+","+today+")")
+		when = "coalesce(" + day + "," + today() + ")::text"
+		group = append(group, "coalesce("+day+","+today()+")")
 	}
 	query := "SELECT json_build_array(json_build_array(" + strings.Join(keys, ",") + ")," + when + ",json_build_array(" + strings.Join(fields, ",") + "))::text AS body FROM " + from
 	if len(where) > 0 {

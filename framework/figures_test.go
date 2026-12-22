@@ -109,8 +109,9 @@ func countingHouse(t testing.TB, change ...string) string {
 	return dir
 }
 
-// house opens it. On PostgreSQL there is a second server that leaves every
-// list in the database, and check compares the two.
+// house opens it. On PostgreSQL there is a second server that keeps every list
+// in memory, and check compares it with one that leaves them in the database.
+// What a test does after a check goes to the last one.
 func house(t *testing.T, change ...string) (a *suite, check func(paths ...string)) {
 	t.Helper()
 	o := bk.Options{Dir: countingHouse(t, change...), DatabaseURL: os.Getenv("BK_FIGURES_TEST_DATABASE"), HoldSchedules: true, Now: func() time.Time { return time.Date(2026, 7, 15, 12, 0, 0, 0, time.UTC) }}
@@ -133,11 +134,15 @@ func house(t *testing.T, change ...string) (a *suite, check func(paths ...string
 	o.KeepRows = -1
 	far := open(t, o)
 	far.token = "admin"
-	o.KeepRows = 1 << 30
-	near := open(t, o)
+	more := o
+	more.KeepRows = 1 << 30
+	near := open(t, more)
 	near.token = "admin"
 	return far, func(paths ...string) {
 		t.Helper()
+		// A list without records stays in memory until the next start, so what
+		// the database answers shows on a server that starts with records.
+		far.h = open(t, o).h
 		for _, path := range paths {
 			near.token = far.token
 			if x, y := near.get(path), far.get(path); x != y {
