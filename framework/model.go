@@ -58,6 +58,8 @@ type Field struct {
 	// Unless names another field. This one may only stay empty when that one
 	// is filled in.
 	Unless string `json:"unless,omitempty"`
+	// Share takes a part of an amount that the lines of a document divide.
+	Share *Share `json:"share,omitempty"`
 	// Ends is a date that lies some months after another one.
 	Ends *Span `json:"ends,omitempty"`
 	// Starts is the first day of the week or month another date falls in.
@@ -181,6 +183,11 @@ type Config struct {
 	Structures map[string]Structure `json:"Structures,omitempty"`
 	Supply     map[string]Supply    `json:"Supply,omitempty"`
 	Capacity   map[string]Capacity  `json:"Capacity,omitempty"`
+	// Analyses compare figures by any subject. Outlooks say what is expected per
+	// week, and Envelopes how much of an amount is used.
+	Analyses  map[string]Analysis `json:"Analyses,omitempty"`
+	Outlooks  map[string]Outlook  `json:"Outlooks,omitempty"`
+	Envelopes map[string]Envelope `json:"Envelopes,omitempty"`
 	// Traces give goods batches and serial numbers that follow every move.
 	// Codes are the fields a scanner finds records by.
 	Traces map[string]Traces `json:"Traces,omitempty"`
@@ -870,6 +877,18 @@ func (a *Engine) checkModel() error {
 		return err
 	}
 	if err := a.checkCapacity(); err != nil {
+		return err
+	}
+	if err := a.checkShares(); err != nil {
+		return err
+	}
+	if err := a.checkAnalyses(); err != nil {
+		return err
+	}
+	if err := a.checkOutlooks(); err != nil {
+		return err
+	}
+	if err := a.checkEnvelopes(); err != nil {
 		return err
 	}
 	if err := a.checkTraces(); err != nil {

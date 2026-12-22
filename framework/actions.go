@@ -587,6 +587,9 @@ func (a *Engine) handleOperations(w http.ResponseWriter, r *http.Request, editor
 		result(w, a.scanned(r.URL.Query().Get("code")), nil)
 		return true
 	}
+	if a.figuresHTTP(w, r, editor) {
+		return true
+	}
 	if kind, name, ok := planningPath(path); ok && r.Method == "GET" {
 		q := r.URL.Query()
 		v, e := a.planning(kind, name, parseID(q.Get("id")), parseID(q.Get("days")), quantityOf(q.Get("quantity")))

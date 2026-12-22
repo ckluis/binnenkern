@@ -76,8 +76,11 @@ func (a *Engine) planEdit(r Resource, in Row) ExecutionPlan {
 	if a.spreadOn(r.Route) {
 		return full("Amounts spread over time")
 	}
-	if a.calculated(r) {
+	if a.calculated(r) || a.shares(r.Route) {
 		return full("Calculated amounts")
+	}
+	if a.weighed(r.Route) {
+		return full("Amounts that a limit counts")
 	}
 	if _, planned := a.config.Plans[r.Route]; planned {
 		return full("Dates that depend on each other")

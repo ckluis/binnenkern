@@ -252,6 +252,7 @@ func (c *Config) everyone() {
 		grant(&p.Hidden, e.Hidden, own)
 		grant(&p.Only, e.Only, own)
 		grant(&p.Gates, e.Gates, nil)
+		grant(&p.Figures, e.Figures, nil)
 		add(&p.Actions, e.Actions)
 		add(&p.Reports, e.Reports)
 		if len(p.Pages) > 0 {

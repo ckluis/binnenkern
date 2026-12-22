@@ -85,6 +85,13 @@ func (a *Engine) Rights() []string {
 				say("role %s reads the report %s", role, name)
 			}
 		}
+		for _, name := range slices.Sorted(maps.Keys(p.Figures)) {
+			if own := p.Figures[name]; own != "" {
+				say("role %s reads its own %s", role, name)
+			} else {
+				say("role %s reads the figures of %s", role, name)
+			}
+		}
 	}
 	for _, name := range slices.Sorted(maps.Keys(a.config.Actions)) {
 		d := a.config.Actions[name]

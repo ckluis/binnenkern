@@ -75,6 +75,15 @@ func (a *Engine) dailies() []*daily {
 			}
 		}
 	}
+	for _, src := range a.addedUp() {
+		var sums []string
+		for _, key := range src.Sums {
+			sums = append(sums, strings.TrimPrefix(key, "-"))
+		}
+		for _, name := range sortedKeys(src.By) {
+			add(src.Resource, src.Scope, src.By[name], src.Date, nil, sums)
+		}
+	}
 	for _, name := range sortedKeys(a.config.Statements) {
 		for _, e := range a.config.Statements[name].Entries {
 			for i, path := range e.Party {

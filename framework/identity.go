@@ -53,6 +53,10 @@ type Policy struct {
 	Only   map[string]string   `json:"Only,omitempty"`
 	// Near lists records this role sees because of the person they are about.
 	Near map[string]Near `json:"Near,omitempty"`
+	// Figures lists the analyses and outlooks this role reads. They add up all
+	// records, also those the role cannot open. A subject that links to a user
+	// keeps the role to its own figures and those of its team.
+	Figures map[string]string `json:"Figures,omitempty"`
 }
 
 func parseID(s string) int                { n, _ := strconv.Atoi(s); return n }
@@ -606,6 +610,9 @@ func (a *Engine) checkDefinitions() error {
 			if !visible(a.config.Actions[name].Resource) {
 				return fmt.Errorf("invalid action permission %s", name)
 			}
+		}
+		if e := a.checkFigures(p); e != nil {
+			return fmt.Errorf("role %s %w", role, e)
 		}
 		for _, name := range p.Reports {
 			d, ok := a.config.Reports[name]

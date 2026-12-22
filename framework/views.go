@@ -541,6 +541,11 @@ func (v *view) functions(ctx Row) template.FuncMap {
 			return v.a.away(route, month, nil)
 		},
 		"deciders":  v.deciders,
+		"analysis":  func(name string) (Row, error) { return v.a.analysis(name, v.args, v.a.policy == nil) },
+		"outlook":   func(name string) (Row, error) { return v.a.outlook(name, v.args, v.a.policy == nil) },
+		"envelopes": func(name string, ids ...any) ([]Row, error) { return v.a.envelopesOf(name, ids...) },
+		"affects":   v.a.affects,
+		"canFigure": func(name string) bool { return v.a.mayFigure(name, v.a.policy == nil) },
 		"allowance": v.a.allowance, "openDays": v.a.openDays, "daysOff": v.a.daysOff,
 		"tryRules": func(name string) (Row, error) { return v.a.ruleTrial(name, v.args.Get) },
 		"below": func(reach string) []Row {

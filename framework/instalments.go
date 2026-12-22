@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"math/big"
 	"slices"
+	"strings"
 	"time"
 )
 
@@ -87,39 +88,41 @@ type part struct {
 // that rounding never loses a cent.
 func (a *Engine) parts(s *State, p Instalments, doc *Resource, x Row) []part {
 	d := p.Document
-	total := decimal(x[doc.field(d.Amount).Key])
+	amount := doc.field(d.Amount)
+	total := decimal(x[amount.Key])
 	if plan := p.Plan; plan != nil && x[doc.field(plan.Link).Key] != nil {
-		steps := a.resource(plan.Steps)
-		rows := a.lineRows(*s, plan.Steps, num(x[doc.field(plan.Link).Key]))
-		start, e := time.Parse(time.DateOnly, plain(x[doc.field(d.Date).Key]))
-		if len(rows) > 0 && e == nil {
-			out := make([]part, len(rows))
-			left := new(big.Rat).Set(total)
-			for i, step := range rows {
-				day := start.AddDate(0, 0, num(step[steps.field(plan.Days).Key]))
-				if plan.MonthEnd != "" && step[steps.field(plan.MonthEnd).Key] == true {
-					day = time.Date(day.Year(), day.Month()+1, 0, 0, 0, 0, 0, time.UTC)
-				}
-				share := new(big.Rat).Mul(total, decimal(step[steps.field(plan.Share).Key]))
-				amount := decimal(doc.field(d.Amount).round(share.Quo(share, big.NewRat(100, 1))))
-				if i == len(rows)-1 || amount.Cmp(left) > 0 {
-					amount = new(big.Rat).Set(left)
-				}
-				left.Sub(left, amount)
-				out[i] = part{amount, day.Format(time.DateOnly)}
-			}
-			slices.SortStableFunc(out, func(x, y part) int {
-				if x.due < y.due {
-					return -1
-				} else if x.due > y.due {
-					return 1
-				}
-				return 0
-			})
+		if out := a.byPlan(s, plan, amount, num(x[doc.field(plan.Link).Key]), total, plain(x[doc.field(d.Date).Key])); out != nil {
 			return out
 		}
 	}
 	return []part{{total, plain(x[doc.field(d.Due).Key])}}
+}
+
+// byPlan lays an amount out over the steps of a plan, from a day on.
+func (a *Engine) byPlan(s *State, plan *InstalmentPlan, f *Field, id int, total *big.Rat, from string) []part {
+	steps := a.resource(plan.Steps)
+	rows := a.lineRows(*s, plan.Steps, id)
+	start, e := time.Parse(time.DateOnly, from)
+	if len(rows) == 0 || e != nil {
+		return nil
+	}
+	out := make([]part, len(rows))
+	left := new(big.Rat).Set(total)
+	for i, step := range rows {
+		day := start.AddDate(0, 0, num(step[steps.field(plan.Days).Key]))
+		if plan.MonthEnd != "" && step[steps.field(plan.MonthEnd).Key] == true {
+			day = time.Date(day.Year(), day.Month()+1, 0, 0, 0, 0, 0, time.UTC)
+		}
+		share := new(big.Rat).Mul(total, decimal(step[steps.field(plan.Share).Key]))
+		amount := decimal(f.round(share.Quo(share, big.NewRat(100, 1))))
+		if i == len(rows)-1 || amount.Cmp(left) > 0 {
+			amount = new(big.Rat).Set(left)
+		}
+		left.Sub(left, amount)
+		out[i] = part{amount, day.Format(time.DateOnly)}
+	}
+	slices.SortStableFunc(out, func(x, y part) int { return strings.Compare(x.due, y.due) })
+	return out
 }
 
 // settle brings the parts of every changed document up to date. A plan that
@@ -161,10 +164,16 @@ func (a *Engine) settle(s *State, all, saved bool) error {
 	if e := a.spread(s, all); e != nil {
 		return e
 	}
+	if e := a.shareOut(s, all); e != nil {
+		return e
+	}
 	if e := a.carryRights(s, all); e != nil {
 		return e
 	}
-	return a.workOut(s, all)
+	if e := a.workOut(s, all); e != nil || all || saved {
+		return e
+	}
+	return a.within(s)
 }
 func (a *Engine) settleOne(s *State, r *Resource, p Instalments, doc *Resource, id int, current []Row, saved bool) error {
 	x, d := s.find(doc.Route, id), p.Document
