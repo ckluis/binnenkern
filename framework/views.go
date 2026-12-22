@@ -396,6 +396,20 @@ func (v *view) pageAt(count, size int) (start int, prev, next string) {
 	}
 	return start, prev, next
 }
+
+// newestLinks is how many records of a list an activity feed looks at.
+const newestLinks = 200
+
+// newestOf gives the records that link to another, and only the newest ones
+// when a long list has many.
+func (a *Engine) newestOf(r *Resource, f Field, id any) []Row {
+	if h := a.state.distant(r.Route); h != nil && !h.few(f.Key, id) {
+		if test, arg, ok := sameSQL(f, "t."+q(f.Name), id, "$1"); ok {
+			return h.read(test+" ORDER BY "+h.id()+" DESC LIMIT "+strconv.Itoa(newestLinks), arg)
+		}
+	}
+	return a.state.where(r.Route, f.Key, id)
+}
 func (v *view) activity(route string, id any) []Row {
 	r := v.a.resource(route)
 	var items []Row
@@ -403,7 +417,6 @@ func (v *view) activity(route string, id any) []Row {
 		return items
 	}
 	// Only administrators see events, and their state lists all of them.
-	s := v.a.state
 	var subjects []subject
 	seen := map[subject]bool{}
 	include := func(alias string, id int) {
@@ -417,7 +430,7 @@ func (v *view) activity(route string, id any) []Row {
 		other := &v.a.model[i]
 		for j := range other.Fields {
 			if f := &other.Fields[j]; !f.Managed && f.Ref == route {
-				for _, x := range s.where(other.Route, f.Key, id) {
+				for _, x := range v.a.newestOf(other, *f, id) {
 					include(other.Alias, num(x["id"]))
 				}
 			}
@@ -513,7 +526,7 @@ func (v *view) functions(ctx Row) template.FuncMap {
 		"mentionedIn": func(route string, id any) []Row { return v.a.mentionedIn(route, num(id)) },
 		"inbox":       v.inbox, "figures": v.a.figures, "tally": v.a.tally, "tallied": v.a.tallied,
 		"columns": v.columns, "listFields": v.listFields, "activeFilters": v.activeFilters, "keep": v.keep, "cell": func(field Field, row Row) string { return v.cell(field, row) },
-		"subtotals": subtotals, "daysSince": func(date any, on ...any) int {
+		"subtotals": v.subtotals, "top": top, "daysSince": func(date any, on ...any) int {
 			n, _ := v.a.daysSince(date)
 			if len(on) == 1 {
 				m, _ := v.a.daysSince(on[0])
@@ -539,11 +552,17 @@ func (v *view) functions(ctx Row) template.FuncMap {
 			return out
 		},
 		"canState": func(name string) bool { return v.a.canState(name, v.a.policy == nil) },
-		"statement": func(name string, id any, period ...string) (Row, error) {
-			if len(period) == 0 {
-				period = []string{v.args.Get("period")}
+		"statement": func(name string, id any, rest ...any) (Row, error) {
+			// The period and how many of the newest documents to list.
+			period, newest := v.args.Get("period"), 0
+			for _, x := range rest {
+				if text, ok := x.(string); ok {
+					period = text
+				} else {
+					newest = parseID(fmt.Sprint(x))
+				}
 			}
-			return v.a.statement(name, num(id), period[0], v.a.policy == nil)
+			return v.a.statement(name, num(id), period, v.a.policy == nil, newest)
 		}, "single": v.single, "printable": func(route string) bool { return v.a.config.Prints[route].Component != "" },
 		"importable": v.importable, "suggestions": v.suggestions, "batches": v.batches, "runs": v.runs, "savedViews": v.savedViews, "spans": func() [][2]string { return spans },
 		"address":      func(path string) string { return address(path, maps.Clone(v.args)) },
@@ -726,7 +745,7 @@ func (v *view) functions(ctx Row) template.FuncMap {
 		},
 		"feedbackTargets": v.a.feedbackTargets,
 		"orderBy":         orderOf,
-		"len":             length, "forced": forced,
+		"len":             length, "forced": forced, "anyOf": anyOf,
 		"sortKey": func() string {
 			if key := v.args.Get("sort"); key != "" {
 				return key

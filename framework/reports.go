@@ -468,6 +468,9 @@ func (a *Engine) resolveDay(s string) string {
 
 // Use only validated registry identifiers. Bind values, including period boundaries.
 func (a *Engine) aggregateSQL(tx *sql.Tx, c Collection, args url.Values, out *collectionResult, groups map[string]map[string]*bucket) error {
+	if done, e := a.dailySQL(tx, c, args.Get("period"), out, groups); e != nil || done {
+		return e
+	}
 	r := a.resource(c.Resource)
 	col := func(key string) string { return "x." + q(key) }
 	var params []any

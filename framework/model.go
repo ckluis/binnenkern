@@ -340,6 +340,7 @@ type Engine struct {
 	// unicode tells that PostgreSQL knows small letters in every language.
 	unicode                 bool
 	fresh                   []string
+	adds                    []*daily
 	cancelDelivery          func()
 	deliveryDone            chan struct{}
 	lastMode                string

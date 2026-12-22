@@ -544,7 +544,7 @@ func (a *Engine) handleOperations(w http.ResponseWriter, r *http.Request, editor
 	}
 	if rest, ok := strings.CutPrefix(path, "/api/statements/"); ok && r.Method == "GET" {
 		name, id, _ := strings.Cut(rest, "/")
-		v, e := a.statement(name, parseID(id), r.URL.Query().Get("period"), editor)
+		v, e := a.statement(name, parseID(id), r.URL.Query().Get("period"), editor, parseID(r.URL.Query().Get("newest")))
 		result(w, v, e)
 		return true
 	}

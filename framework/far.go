@@ -487,7 +487,16 @@ func (a *Engine) setFar(ctx context.Context, tx *sql.Tx, r Resource) (*far, erro
 				// Lists sort by day, and by number within a day.
 				on = "(" + q(f.Name) + "," + q(r.prefix()+"_id") + ")"
 			}
-			if e = a.index(ctx, tx, r.Table, "far_"+r.Table+"_"+f.Name, on); e != nil {
+			name := "far_" + r.Table + "_" + f.Name
+			if len(f.Enum) > 0 {
+				// The first ones in a rare state are found without a walk
+				// through all the others.
+				on, name = "("+q(f.Name)+","+q(r.prefix()+"_id")+")", "state_"+r.Table+"_"+f.Name
+				if _, e = tx.ExecContext(ctx, "DROP INDEX IF EXISTS "+a.db.schema+q(fitName("far_"+r.Table+"_"+f.Name))); e != nil {
+					return nil, e
+				}
+			}
+			if e = a.index(ctx, tx, r.Table, name, on); e != nil {
 				return nil, e
 			}
 		}
@@ -500,11 +509,14 @@ func (a *Engine) setFar(ctx context.Context, tx *sql.Tx, r Resource) (*far, erro
 			}
 		}
 		text := f.Privacy != nil && f.Privacy.Class == "text"
-		if text || slices.ContainsFunc(names, func(g Field) bool { return g.Name == f.Name }) {
+		if text || len(f.Enum) == 0 && f.Ref == "" && !f.Managed || slices.ContainsFunc(names, func(g Field) bool { return g.Name == f.Name }) {
 			if e = a.partIndex(ctx, tx, r.Table, "part_"+r.Table+"_"+f.Name, lowered(q(f.Name)), ""); e != nil {
 				return nil, e
 			}
 		}
+	}
+	if e = a.viewIndexes(ctx, tx, r); e != nil {
+		return nil, e
 	}
 	if slices.Contains(a.fresh, r.Table) {
 		a.fresh = nil
@@ -517,10 +529,7 @@ func (a *Engine) setFar(ctx context.Context, tx *sql.Tx, r Resource) (*far, erro
 
 // index adds an index that is not there yet.
 func (a *Engine) index(ctx context.Context, tx *sql.Tx, table, name, on string) error {
-	// PostgreSQL cuts longer names, and two could then be the same.
-	if len(name) > 63 {
-		name = fmt.Sprintf("%.50s_%x", name, sha256.Sum256([]byte(name)))[:63]
-	}
+	name = fitName(name)
 	var there bool
 	if e := tx.QueryRowContext(ctx, "SELECT to_regclass($1) IS NOT NULL", a.db.schema+q(name)).Scan(&there); e != nil || there {
 		return e
@@ -531,6 +540,113 @@ func (a *Engine) index(ctx context.Context, tx *sql.Tx, table, name, on string) 
 	// PostgreSQL knows how common a value is only after it looked.
 	a.fresh = append(a.fresh, table)
 	return nil
+}
+
+// viewIndexes keep the few records of a view apart, such as open invoices
+// among millions of paid ones. Only views that every page or a report counts
+// get one. What depends on the day of today is left to the query.
+func (a *Engine) viewIndexes(ctx context.Context, tx *sql.Tx, r Resource) error {
+	used := map[string]bool{}
+	if a.config.Inbox != nil {
+		for _, s := range a.config.Inbox.Sources {
+			used[s.Scope] = used[s.Scope] || s.Resource == r.Route
+		}
+	}
+	for _, report := range a.config.Reports {
+		for _, c := range report.Collections {
+			used[c.Scope] = used[c.Scope] || c.Resource == r.Route
+		}
+	}
+	want := map[string]string{}
+	keep := func(columns string, rules []string) {
+		on := "(" + columns + ")"
+		if len(rules) > 0 {
+			on += " WHERE " + strings.Join(rules, " AND ")
+		}
+		want[fitName(fmt.Sprintf("view_%s_%.8x", r.Table, sha256.Sum256([]byte(on))))] = on
+	}
+	// steady gives the rules of a view that do not depend on the day of today,
+	// and whether they need more than the index on one field.
+	steady := func(scope string) (rules []string, apart bool) {
+		for _, rule := range a.config.Views[r.Route][scope] {
+			f := r.field(rule.Field)
+			if f == nil || a.sealedField(*f) || slices.ContainsFunc(rule.Values, func(v string) bool { return a.resolveDay(v) != v }) {
+				continue
+			}
+			// The index on the field itself finds these.
+			apart = apart || !(rule.Op == "eq" && len(rule.Values) == 1)
+			values := make([]any, len(rule.Values))
+			for i, v := range rule.Values {
+				values[i] = v
+			}
+			if text, ok := testSQL(*f, q(f.Name), rule.Op, values, func(v any) string { return literal(v) }); ok && !strings.Contains(text, "to_char") {
+				rules = append(rules, text)
+			}
+		}
+		return rules, apart
+	}
+	pk := q(r.prefix() + "_id")
+	for _, scope := range sortedKeys(used) {
+		if rules, apart := steady(scope); used[scope] && apart && len(rules) > 0 {
+			keep(pk, rules)
+		}
+	}
+	// A suggestion looks among the free records of one owner, such as the
+	// lines of one bank account that no statement confirmed yet.
+	for _, name := range sortedKeys(a.config.Suggestions) {
+		for _, c := range a.config.Suggestions[name].From {
+			if c.Resource != r.Route || len(c.Match) == 0 {
+				continue
+			}
+			var columns []string
+			for _, key := range sortedKeys(c.Match) {
+				if f := r.field(key); f != nil && !a.sealedField(*f) {
+					columns = append(columns, q(f.Name))
+				}
+			}
+			if rules, _ := steady(c.Scope); len(columns) > 0 {
+				keep(strings.Join(append(columns, pk), ","), rules)
+			}
+		}
+	}
+	rows, e := tx.QueryContext(ctx, "SELECT indexname FROM pg_indexes WHERE '\"'||schemaname||'\".'=$1 AND tablename=$2 AND indexname LIKE 'view\\_%'", a.db.schema, r.Table)
+	if e != nil {
+		return e
+	}
+	var old []string
+	for rows.Next() {
+		var name string
+		if e = rows.Scan(&name); e != nil {
+			rows.Close()
+			return e
+		}
+		if want[name] == "" {
+			old = append(old, name)
+		}
+	}
+	rows.Close()
+	if e = rows.Err(); e != nil {
+		return e
+	}
+	for _, name := range old {
+		if _, e = tx.ExecContext(ctx, "DROP INDEX "+a.db.schema+q(name)); e != nil {
+			return e
+		}
+	}
+	for _, name := range sortedKeys(want) {
+		if e = a.index(ctx, tx, r.Table, name, want[name]); e != nil {
+			return e
+		}
+	}
+	return nil
+}
+
+// fitName shortens a name. PostgreSQL would do so too, and two could then be the same.
+func fitName(name string) string {
+	if len(name) > 63 {
+		name = fmt.Sprintf("%.50s_%x", name, sha256.Sum256([]byte(name)))[:63]
+	}
+	return name
 }
 
 // partIndex finds a part of a text, when PostgreSQL has what that needs.
@@ -601,7 +717,10 @@ func (a *Engine) scatter(ctx context.Context) error {
 			return e
 		}
 	}
-	if len(distant) == 0 && past.past == a.state.past {
+	if e = a.keepDaily(ctx, tx, distant); e != nil {
+		return e
+	}
+	if len(distant) == 0 && past.past == a.state.past && len(a.adds) == 0 {
 		return nil
 	}
 	if e = tx.Commit(); e != nil {

@@ -211,7 +211,7 @@ func (a *Engine) tools(editor bool) []Row {
 		}
 	}
 	if len(statements) > 0 {
-		tools = append(tools, tool("statement", "Read the running account of one customer or supplier: opening balance, each document and closing balance.", schema(Row{"name": Row{"type": "string", "enum": statements}, "id": Row{"type": "integer", "minimum": 1}, "period": Row{"type": "string", "description": "all, current, 2026-11, 2026-Q4, 2026 or two days such as 2026-11-01..2026-11-15"}}, "name", "id")))
+		tools = append(tools, tool("statement", "Read the running account of one customer or supplier: opening balance, each document and closing balance.", schema(Row{"name": Row{"type": "string", "enum": statements}, "id": Row{"type": "integer", "minimum": 1}, "period": Row{"type": "string", "description": "all, current, 2026-11, 2026-Q4, 2026 or two days such as 2026-11-01..2026-11-15"}, "newest": Row{"type": "integer", "minimum": 0, "description": "List only about this many of the newest documents. The ones before are counted in earlier."}}, "name", "id")))
 	}
 	if a.config.Inbox != nil && (editor || a.policy != nil) {
 		tools = append(tools, tool("inbox", "List what waits for you: each record with the actions that clear it, the most urgent first.", schema(Row{})))
@@ -334,7 +334,7 @@ func (a *Engine) call(editor bool, name string, in Row) (any, error) {
 		return a.inbox(), nil
 	}
 	if name == "statement" {
-		return a.statement(argString(in, "name"), num(in["id"]), argString(in, "period"), editor)
+		return a.statement(argString(in, "name"), num(in["id"]), argString(in, "period"), editor, num(in["newest"]))
 	}
 	if strings.HasPrefix(name, "report_") {
 		return a.runReport(strings.TrimPrefix(name, "report_"), argString(in, "period"), editor)

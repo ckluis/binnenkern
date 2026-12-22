@@ -6,7 +6,8 @@ import (
 	"encoding/json"
 
 	"fmt"
-	_ "github.com/jackc/pgx/v5/stdlib"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/stdlib"
 	"maps"
 	"slices"
 	"strings"
@@ -19,8 +20,23 @@ type database struct {
 }
 
 func q(v string) string { return `"` + strings.ReplaceAll(v, `"`, `""`) + `"` }
+
+// openPostgres asks PostgreSQL to plan each query for its values. A plan for
+// any value takes a rare state for a common one, and walks through millions of
+// records to find the few that are in it.
+func openPostgres(url string) (*sql.DB, error) {
+	c, e := pgx.ParseConfig(url)
+	if e != nil {
+		return nil, e
+	}
+	return stdlib.OpenDB(*c, stdlib.OptionAfterConnect(func(ctx context.Context, conn *pgx.Conn) error {
+		_, e := conn.Exec(ctx, "SET plan_cache_mode=force_custom_plan")
+		return e
+	})), nil
+}
+
 func (a *Engine) connect(s *State) error {
-	db, e := sql.Open("pgx", a.opt.DatabaseURL)
+	db, e := openPostgres(a.opt.DatabaseURL)
 	if e != nil {
 		return e
 	}
@@ -29,13 +45,28 @@ func (a *Engine) connect(s *State) error {
 	// Installing or loading a large workspace takes longer than a request may.
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
 	defer cancel()
-	tx, e := db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelRepeatableRead})
+	conn, e := db.Conn(ctx)
+	if e != nil {
+		db.Close()
+		return e
+	}
+	defer conn.Close()
+	ns := a.db.schema
+	if !a.opt.InitDatabase && !a.opt.CheckOnly {
+		// Every save passes this gate first. Whoever holds it can build the
+		// indexes and totals of long lists from records that stay as they are.
+		if _, e = conn.ExecContext(ctx, "SELECT pg_advisory_lock(hashtext($1))", ns); e != nil {
+			db.Close()
+			return e
+		}
+		defer conn.ExecContext(context.Background(), "SELECT pg_advisory_unlock(hashtext($1))", ns)
+	}
+	tx, e := conn.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelRepeatableRead})
 	if e != nil {
 		db.Close()
 		return e
 	}
 	defer tx.Rollback()
-	ns := a.db.schema
 	if a.opt.InitDatabase {
 		s.ready()
 		a.refreshLinks(s, true)
@@ -155,6 +186,9 @@ func (a *Engine) connect(s *State) error {
 			if err := rows.Err(); err != nil {
 				return err
 			}
+		}
+		if e = a.keepDaily(ctx, tx, distant); e != nil {
+			return e
 		}
 		if len(distant) > 0 || s.past > 0 {
 			s.index = &index{far: distant}

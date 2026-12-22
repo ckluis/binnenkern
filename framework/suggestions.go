@@ -3,9 +3,11 @@ package binnenkern
 import (
 	"cmp"
 	"fmt"
+	"maps"
 	"math"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -179,6 +181,9 @@ func (a *Engine) suggestions(name string) map[int][]Row {
 		}
 	}
 	out := map[int][]Row{}
+	if len(open) == 0 {
+		return out
+	}
 	rivals := map[[2]int]int{}
 	texts := map[int][]string{}
 	for _, x := range open {
@@ -194,7 +199,18 @@ func (a *Engine) suggestions(name string) map[int][]Row {
 		d := a.config.Actions[c.Action]
 		attaches := d.Attach != nil && d.Attach.Each == c.Resource
 		var clues []clue
-		for _, y := range a.narrowed(&a.state, to.Route, c.Scope) {
+		free := ""
+		if attaches {
+			free = d.Attach.Link
+		}
+		rows := a.candidates(s, c, open, free)
+		for i, y := range rows {
+			if i%aheadRows == 0 {
+				part := rows[i:min(i+aheadRows, len(rows))]
+				for _, path := range slices.Concat([]string{c.Date}, c.Codes, c.Names) {
+					a.aheadOf(to, part, path)
+				}
+			}
 			if attaches && y[to.field(d.Attach.Link).Key] != nil || !a.eligible(Action{Resource: to.Route, Scope: c.Scope}, y) {
 				continue
 			}
@@ -325,6 +341,99 @@ func (a *Engine) suggestions(name string) map[int][]Row {
 		out[id] = list[:min(len(list), 8)]
 	}
 	return out
+}
+
+const (
+	// maxClues is how many records of a list are compared one by one.
+	maxClues  = 20000
+	aheadRows = 1000
+)
+
+// candidates reads the records that a lead can mean. Of a long list only those
+// that match an open record are read. When these are still too many, the
+// amount and the day have to fit as well.
+func (a *Engine) candidates(s Suggestion, c Lead, open []Row, free string) []Row {
+	r, to := a.resource(s.Resource), a.resource(c.Resource)
+	v := view{a: a}
+	l := v.lazily(to.Route)
+	if l != nil {
+		l = l.scoped(to.Route, c.Scope)
+	}
+	if l != nil && free != "" {
+		l = l.filter(free, "missing")
+	}
+	for _, key := range slices.Sorted(maps.Keys(c.Match)) {
+		var values []any
+		for _, x := range open {
+			if value := a.valueOf(&a.state, c.Match[key], nil, record{r, x}); !slices.Contains(values, value) {
+				values = append(values, value)
+			}
+		}
+		if l != nil {
+			l = l.filter(key, "eq", values...)
+		}
+	}
+	if l == nil {
+		return a.narrowed(&a.state, to.Route, c.Scope)
+	}
+	if l.count() > maxClues {
+		var amounts []any
+		first, last := "9999-12-31", "0001-01-01"
+		for _, x := range open {
+			amount, _ := x[r.field(s.Amount).Key].(float64)
+			if c.Less {
+				amount = -amount
+			}
+			if !slices.Contains(amounts, any(amount)) {
+				amounts = append(amounts, amount)
+			}
+			if day := plain(x[r.field(s.Date).Key]); day != "" {
+				first, last = min(first, day), max(last, day)
+			}
+		}
+		near := l.filter(c.Amount, "eq", amounts...)
+		for _, end := range []struct {
+			op, day string
+			by      int
+		}{{"gte", first, -s.Days}, {"lte", last, s.Days}} {
+			if day, e := time.Parse(time.DateOnly, end.day); e == nil && near != nil {
+				near = near.filter(c.Date, end.op, day.AddDate(0, 0, end.by).Format(time.DateOnly))
+			}
+		}
+		if near != nil {
+			l = near
+		}
+	}
+	text := l.where()
+	if l.count() > maxClues {
+		// The newest ones are the likely ones. PostgreSQL would also walk the
+		// list from its end for a few, so they are only put in order here.
+		text += " ORDER BY " + l.h.id() + " DESC LIMIT " + strconv.Itoa(maxClues)
+	}
+	rows := l.stored(l.h.read(text, l.args...))
+	inOrder(rows)
+	return rows
+}
+
+// aheadOf reads the records along a path at once.
+func (a *Engine) aheadOf(r *Resource, rows []Row, path string) {
+	own, next, linked := strings.Cut(path, ".")
+	f := r.fieldOrNil(own)
+	if !linked || f == nil || a.resource(f.Ref) == nil {
+		return
+	}
+	a.ahead(r, rows)
+	var found []Row
+	seen := map[int]bool{}
+	for _, x := range rows {
+		if id := num(x[f.Key]); id > 0 && !seen[id] {
+			seen[id] = true
+			if y := a.state.find(f.Ref, id); y != nil {
+				found = append(found, y)
+			}
+		}
+	}
+	a.aheadOf(a.resource(f.Ref), found, next)
 }
 
 // sure is the record an action may take on its own, or zero.

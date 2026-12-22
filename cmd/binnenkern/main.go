@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/base64"
 	"encoding/json"
 	"flag"
@@ -46,6 +47,7 @@ func main() {
 	ready := flag.Bool("ready", false, "verify and require an authenticated tenant, database, row limit and healthy delivery")
 	limit := flag.Int("max-resident-rows", 0, "reject a workspace above this resident row count (zero disables)")
 	check := flag.Bool("check", false, "replay guidance checks without starting HTTP or jobs")
+	totals := flag.String("totals", "", "check counts the stored daily totals again, repair also corrects them")
 	files := flag.String("files", "", "check compares the files of records with their directory, clean also removes contents without a record")
 	catalog := flag.String("catalog", "", "export, history, diff, validate, plan, extend, package, install, publish or rollback")
 	snapshot := flag.String("snapshot", "", "path to a reviewed export")
@@ -131,7 +133,7 @@ func main() {
 	if e != nil {
 		log.Fatal(e)
 	}
-	o := bk.Options{KeepRows: keep, MaxResidentRows: *limit, AppPrefix: *prefix, Release: os.Getenv("BINNENKERN_RELEASE"), HoldSchedules: os.Getenv("BINNENKERN_SCHEDULES") == "off", FixedPages: os.Getenv("BINNENKERN_FIXED_PAGES") == "1", DisableObservation: os.Getenv("BINNENKERN_DISABLE_OBSERVATION") == "1", StrictText: os.Getenv("BINNENKERN_STRICT_TEXT") == "1", ErasureDirectory: os.Getenv("BINNENKERN_ERASURE_DIRECTORY"), KeyDirectory: os.Getenv("BINNENKERN_KEY_DIRECTORY"), FileDirectory: os.Getenv("BINNENKERN_FILES"), PrivacyKey: keyBytes, Protect: *protect, ReadAPI: *readAPI, Tenant: os.Getenv("BINNENKERN_TENANT"), CatalogKey: *key, Adopt: *adopt, ImportState: *migrate, ReplayPrivacy: *replay, CheckOnly: *replay || *protect || *check || *files != "" || *catalog != "" || *adopt, Dir: *dir, File: filepath.Join(*dir, ".data", "state.json"), DatabaseURL: os.Getenv("BINNENKERN_DATABASE_URL"), InitDatabase: *initDB, Password: os.Getenv("BINNENKERN_PASSWORD"), ReaderToken: os.Getenv("BINNENKERN_READER_TOKEN"), ReaderOwner: owner}
+	o := bk.Options{KeepRows: keep, MaxResidentRows: *limit, AppPrefix: *prefix, Release: os.Getenv("BINNENKERN_RELEASE"), HoldSchedules: os.Getenv("BINNENKERN_SCHEDULES") == "off", FixedPages: os.Getenv("BINNENKERN_FIXED_PAGES") == "1", DisableObservation: os.Getenv("BINNENKERN_DISABLE_OBSERVATION") == "1", StrictText: os.Getenv("BINNENKERN_STRICT_TEXT") == "1", ErasureDirectory: os.Getenv("BINNENKERN_ERASURE_DIRECTORY"), KeyDirectory: os.Getenv("BINNENKERN_KEY_DIRECTORY"), FileDirectory: os.Getenv("BINNENKERN_FILES"), PrivacyKey: keyBytes, Protect: *protect, ReadAPI: *readAPI, Tenant: os.Getenv("BINNENKERN_TENANT"), CatalogKey: *key, Adopt: *adopt, ImportState: *migrate, ReplayPrivacy: *replay, CheckOnly: *replay || *protect || *check || *totals != "" || *files != "" || *catalog != "" || *adopt, Dir: *dir, File: filepath.Join(*dir, ".data", "state.json"), DatabaseURL: os.Getenv("BINNENKERN_DATABASE_URL"), InitDatabase: *initDB, Password: os.Getenv("BINNENKERN_PASSWORD"), ReaderToken: os.Getenv("BINNENKERN_READER_TOKEN"), ReaderOwner: owner}
 	if name != "" || *inspect || *offer != "" {
 		o.CheckOnly = true
 	}
@@ -176,6 +178,21 @@ func main() {
 	defer app.Close()
 	if name != "" {
 		readGuide(app.Handler(), "", payload, *raw)
+		return
+	}
+	if *totals != "" {
+		if *totals != "check" && *totals != "repair" {
+			log.Fatal("choose -totals check or -totals repair")
+		}
+		checked, wrong, e := app.CheckTotals(context.Background(), *totals == "repair")
+		if e != nil {
+			log.Fatal(e)
+		}
+		json.NewEncoder(os.Stdout).Encode(map[string]any{"checked": checked, "wrong": append([]string{}, wrong...), "repaired": *totals == "repair" && len(wrong) > 0})
+		if len(wrong) > 0 && *totals == "check" {
+			app.Close()
+			os.Exit(1)
+		}
 		return
 	}
 	if *files != "" {

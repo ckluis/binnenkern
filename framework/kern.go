@@ -579,6 +579,9 @@ func (a *Engine) publishPlan(s Snapshot, base int64, author, message string, ext
 	if rev != a.state.Revision {
 		return 0, conflict
 	}
+	if err = b.trimDaily(ctx, tx); err != nil {
+		return 0, err
+	}
 	if extend {
 		if err = a.applyExtensions(ctx, tx, b); err != nil {
 			return 0, err

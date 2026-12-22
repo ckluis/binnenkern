@@ -158,6 +158,9 @@ func (a *Engine) preparePrivacy(ctx context.Context, tx *sql.Tx) error {
 		if current != "" {
 			return fmt.Errorf("database is already protected")
 		}
+		if e := a.trimDaily(ctx, tx); e != nil {
+			return e
+		}
 		for _, r := range a.model {
 			for _, f := range r.Fields {
 				if !f.protected() {

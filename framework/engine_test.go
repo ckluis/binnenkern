@@ -2,6 +2,7 @@ package binnenkern_test
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	bk "github.com/ckluis/binnenkern/framework"
@@ -25,7 +26,15 @@ func open(t *testing.T, o bk.Options) *suite {
 	if e != nil {
 		t.Fatal(e)
 	}
-	t.Cleanup(a.Close)
+	t.Cleanup(func() {
+		defer a.Close()
+		if o.DatabaseURL != "" && !o.CheckOnly {
+			// Whatever a test did, the stored totals have to match the records.
+			if _, wrong, e := a.CheckTotals(context.Background(), false); e == nil && len(wrong) > 0 {
+				t.Errorf("stored totals differ: %v", wrong)
+			}
+		}
+	})
 	return &suite{t, a.Handler(), ""}
 }
 func (a *suite) do(method, path, body string, status int) string {

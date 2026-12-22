@@ -97,12 +97,13 @@ func (l *list) shown(rows []Row) []Row {
 
 // linked reads the records that these ones link to at once, because a page
 // shows their names.
-func (l *list) linked(rows []Row) {
+func (l *list) linked(rows []Row) { l.v.a.ahead(l.r, rows) }
+func (a *Engine) ahead(r *Resource, rows []Row) {
 	if len(rows) < 2 {
 		return
 	}
-	for _, f := range l.r.Fields {
-		h := l.v.a.main().state.distant(f.Ref)
+	for _, f := range r.Fields {
+		h := a.main().state.distant(f.Ref)
 		if h == nil {
 			continue
 		}
@@ -136,8 +137,12 @@ func bound(text string, args []any) (string, []any) {
 }
 
 // answer reads one value. It stays right until something is saved.
-func (l *list) answer(expr string) string {
-	text := "SELECT coalesce((" + expr + ")::text,'') AS body" + l.from()
+func (l *list) answer(expr string, from ...string) string {
+	rest := l.from()
+	if len(from) > 0 {
+		rest = from[0]
+	}
+	text := "SELECT coalesce((" + expr + ")::text,'') AS body" + rest
 	text, args := bound(text, l.args)
 	key := text + "\x00" + string(encode(args))
 	h := l.h
@@ -420,6 +425,14 @@ func (l *list) mentions(r *Resource, alias, word string, depth int) string {
 			if to == nil {
 				continue
 			}
+			if depth == 0 {
+				if ids, few := l.means(to, word); few {
+					if len(ids) > 0 {
+						either = append(either, col+"=ANY("+l.bind("{"+strings.Join(ids, ",")+"}")+"::text::bigint[])")
+					}
+					continue
+				}
+			}
 			o, visible := "o"+strconv.Itoa(depth), ""
 			if l.v.a.policy != nil {
 				if owner := l.v.a.ownerSQL(to, o, l.bind); owner != "" {
@@ -427,8 +440,17 @@ func (l *list) mentions(r *Resource, alias, word string, depth int) string {
 				}
 			}
 			either = append(either, col+" IN (SELECT "+o+"."+q(to.prefix()+"_id")+" FROM "+l.h.a.db.schema+q(to.Table)+" "+o+" WHERE "+visible+l.mentions(to, o, word, depth+1)+")")
+		case len(f.Enum) > 0:
+			// The few values are compared here, so an index can find them.
+			for _, value := range f.Enum {
+				if strings.Contains(strings.ToLower(value), word) {
+					either = append(either, col+"="+l.bind(value))
+				}
+			}
 		case f.Type == "string":
 			either = append(either, partOf(lowered(col), word, bind))
+		case strings.Trim(word, "0123456789.-") != "":
+			// Dates and numbers have no letters.
 		case f.Type == "date":
 			either = append(either, partOf("to_char("+col+",'YYYY-MM-DD')", word, bind))
 		case numeric(&f):
@@ -440,6 +462,27 @@ func (l *list) mentions(r *Resource, alias, word string, depth int) string {
 	}
 	return "(" + strings.Join(either, " OR ") + ")"
 }
+
+// means finds the records of another list that a search means. A few can be
+// looked up by their numbers, which is faster than comparing every record.
+func (l *list) means(to *Resource, word string) ([]string, bool) {
+	c, where := l.with(), ""
+	c.args = nil
+	if l.v.a.policy != nil {
+		if owner := l.v.a.ownerSQL(to, "o0", c.bind); owner != "" {
+			where = "(" + owner + ") AND "
+		}
+	}
+	where += c.mentions(to, "o0", word, 1)
+	var ids []string
+	l.h.a.query("SELECT o0."+q(to.prefix()+"_id")+"::text AS body FROM "+l.h.a.db.schema+q(to.Table)+" o0 WHERE "+where+" LIMIT "+strconv.Itoa(maxLinked+1), c.args, func(raw []byte) error {
+		ids = append(ids, string(raw))
+		return nil
+	})
+	return ids, len(ids) <= maxLinked
+}
+
+const maxLinked = 1000
 
 // searched lists the fields that a search looks at: all values of the record,
 // and what gives a linked record its name.
@@ -865,7 +908,7 @@ func call(name string) *syntax.CommandNode {
 }
 
 // neededArgs are the functions of the language that look into a list.
-var neededArgs = map[string]string{"and": "forced", "or": "forced", "not": "forced", "index": "forced", "slice": "forced"}
+var neededArgs = map[string]string{"and": "forced", "or": "forced", "not": "anyOf", "index": "forced", "slice": "forced"}
 
 func needed(n syntax.Node) {
 	pipe := func(p *syntax.PipeNode, last string) {
@@ -892,7 +935,7 @@ func needed(n syntax.Node) {
 	case *syntax.TemplateNode:
 		pipe(n.Pipe, "")
 	case *syntax.IfNode:
-		pipe(n.Pipe, "forced")
+		pipe(n.Pipe, "anyOf")
 		list(n.List)
 		list(n.ElseList)
 	case *syntax.WithNode:
@@ -914,7 +957,7 @@ func needed(n syntax.Node) {
 					needed(p)
 				}
 				if ok && i > 0 && neededArgs[name.Ident] != "" && couldBeList(x) {
-					c.Args[i] = &syntax.PipeNode{NodeType: syntax.NodePipe, Cmds: []*syntax.CommandNode{{NodeType: syntax.NodeCommand, Args: []syntax.Node{x}}, call("forced")}}
+					c.Args[i] = &syntax.PipeNode{NodeType: syntax.NodePipe, Cmds: []*syntax.CommandNode{{NodeType: syntax.NodeCommand, Args: []syntax.Node{x}}, call(neededArgs[name.Ident])}}
 				}
 			}
 		}
@@ -997,6 +1040,78 @@ func takeLists(funcs template.FuncMap) {
 }
 
 // length is len for both kinds of lists.
+
+// anyOf tells an if whether a list has a record, without reading it.
+func anyOf(value reflect.Value) reflect.Value {
+	x := value
+	if x.IsValid() && x.Kind() == reflect.Interface {
+		x = x.Elem()
+	}
+	if x.IsValid() && x.Type() == lazyType {
+		l := x.Interface().(*list)
+		if l.read {
+			return reflect.ValueOf(l.rows)
+		}
+		return reflect.ValueOf(l.answer("true", l.from()+" LIMIT 1") != "")
+	}
+	return value
+}
+
+// top gives the first records in the order of a list.
+func top(n int, rows any) ([]Row, error) {
+	switch rows := rows.(type) {
+	case *list:
+		if !rows.read && n > 0 {
+			return rows.some(n, 0), nil
+		}
+		return firstOf(rows.all(), n), nil
+	case []Row:
+		return firstOf(rows, n), nil
+	case nil:
+		return nil, nil
+	}
+	return nil, fmt.Errorf("top of type %T", rows)
+}
+func firstOf(rows []Row, n int) []Row { return rows[:max(0, min(n, len(rows)))] }
+
+// subtotals adds up fields for each value of another. PostgreSQL does so for a
+// long list.
+func (v *view) subtotals(rows any, key string, values ...string) ([]Row, error) {
+	l, ok := rows.(*list)
+	if !ok {
+		list, _ := rows.([]Row)
+		return subtotals(list, key, values...), nil
+	}
+	by := l.r.field(key)
+	able := !l.read && by != nil && l.plain(*by)
+	fields, sums := "", ""
+	for i, name := range values {
+		f := l.r.field(name)
+		if able = able && numeric(f) && l.plain(*f); able {
+			fields += fmt.Sprintf(",t.%s AS s%d", q(f.Name), i)
+			sums += fmt.Sprintf(",coalesce(sum(s%d),0)", i)
+		}
+	}
+	if !able {
+		return subtotals(l.all(), key, values...), nil
+	}
+	// The groups come in the order in which the list first has them.
+	order := strings.Join(append(slices.Clone(l.order), l.h.id()), ",")
+	var out []Row
+	l.h.ask("SELECT json_build_array(k"+sums+")::text AS body FROM (SELECT t."+q(by.Name)+" AS k"+fields+",row_number() OVER (ORDER BY "+order+") AS at"+l.from()+") y GROUP BY k ORDER BY min(at)", l.args, func(raw []byte) error {
+		var got []any
+		if e := json.Unmarshal(raw, &got); e != nil {
+			return e
+		}
+		row := Row{key: got[0]}
+		for i, name := range values {
+			row[name] = got[i+1]
+		}
+		out = append(out, row)
+		return nil
+	})
+	return out, nil
+}
 func length(value any) (int, error) {
 	if l, ok := value.(*list); ok {
 		return l.count(), nil

@@ -120,7 +120,7 @@ func (a *Engine) loose(d Action, x Row) []Row {
 			return nil
 		}
 	}
-	rows := a.sameValues(&a.state, each, want)
+	rows := a.sameValues(&a.state, each, want, a.config.Views[t.Each][t.Scope]...)
 	if len(want) == 0 {
 		rows = slices.Clone(a.narrowed(&a.state, each.Route, t.Scope))
 	}
@@ -136,9 +136,13 @@ func (a *Engine) loose(d Action, x Row) []Row {
 	})
 }
 
-// attachable gives a template those records.
+// attachable gives a template those records. An action that takes all of them
+// leaves nothing to choose.
 func (a *Engine) attachable(d Action, x Row) []Row {
 	out := []Row{}
+	if d.Attach != nil && d.Attach.All {
+		return out
+	}
 	for _, row := range a.loose(d, x) {
 		out = append(out, a.context(*a.resource(d.Attach.Each), row, 0))
 	}

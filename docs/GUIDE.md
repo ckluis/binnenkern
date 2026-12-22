@@ -1183,6 +1183,10 @@ The collection and each of its groups then have `Ages`, a list with `Label`, `To
 
 `Party` lists the links that lead to the party, also through another document. `Less` takes the amount off. All amounts need the same unit. Read an account with `GET /api/statements/receivable/7?period=2026-11`, with the MCP tool `statement`, or with `statement "receivable" 7 "2026-11"` in a template. The answer has the opening balance, each document with the balance after it, and the closing balance. It takes the periods above. A caller who cannot read one of the resources gets no statement, and `canState "receivable"` tells a template in advance.
 
+A long account can show its newest documents first of all: `statement "receivable" 7 "2026" 200`, or `newest=200` in the API. `rows` then has the last 200, and `earlier` has the `count` and the `balance` of the ones before. `count` is the number of all documents in the period.
+
+An entry can also be a line, such as a journal line of a ledger account. Its row then names the document of the line, and `Note` adds a text of the line, such as a memo.
+
 ### Print documents
 
 `Prints` in app.json gives a record a page on paper. The component gets the record, and also `.route`, `.id` and `.number`.
@@ -1934,9 +1938,14 @@ go run ./cmd/binnenkern doctor -app apps/dispatch
 With PostgreSQL, a list of up to 20,000 records stays in memory. A longer one stays in the database. A page, a filter, a sort, a search, a count or a sum over it becomes one query with the access rules of the person who asks, and recently used records are cached. Memory and startup time therefore do not grow with the number of records. Long histories of events stay in the database as well.
 
 - `BINNENKERN_KEEP_ROWS`, or `KeepRows` in a deployment, sets the limit per list. `0` keeps nothing in memory. The server decides at each start, so a list that grows past the limit moves out at the next one.
-- The first start after a list passes the limit creates its indexes: for links, days, the fields of `Views`, and the texts people search. With ten million records that took about a minute.
+- The first start after a list passes the limit creates its indexes: for links, days, the fields of `Views`, the records of views that the inbox and the reports count, and the texts people search. It also adds up the totals below. With ten million records that took about a minute, and saves on other servers wait or time out in the meantime. Plan that start for a quiet moment.
+- Reports and statements over a long list read totals per day. Declare nothing for it: the server finds the sums, groups and dates in `Reports` and `Statements` and keeps a table for each. Triggers in PostgreSQL update it in the same transaction as the record, also when the date sits on a linked record such as the entry of a journal line. Changes in the past, corrections and removed lines are therefore right at once.
+- The totals cover every record. A role that sees only some records gets a sum over those records instead, which takes as long as reading them.
+- Reports with `Items`, `Ages`, `Weight` or `Remaining`, and views that depend on the day of today, still add up the records themselves.
+- `binnenkern -totals check` counts all stored totals again and names what differs. `-totals repair` also corrects them.
 - Searching for a part of a word needs the extension `pg_trgm` to be fast. Run `CREATE EXTENSION pg_trgm` in the database before that first start. Without it the results are the same, and each search reads the whole list.
-- Templates need no change. `scope`, `where`, `orderBy`, `related`, `len` and `total` work on both kinds of lists. A list that a template walks over is read completely, so narrow it first and show long ones page by page.
+- Templates need no change. `scope`, `where`, `orderBy`, `related`, `len`, `total` and `subtotals` work on both kinds of lists. `top 20 $orders` reads only the first ones. A list that a template walks over is read completely, so narrow it first and show long ones page by page.
+- `Suggestions` compare open records only with those that match them. When more than 20,000 do, the amount and the day have to fit as well.
 - `Options.WholeReads` is told about every read of a whole long list and who asked for it. Use it in a test to find the pages that would get slow.
 - Changing the definitions and `verify` still read every record, and need memory for them.
 - File mode holds everything in memory.
@@ -1945,19 +1954,23 @@ These are medians from one run of the ERP application on a laptop with a local P
 
 | | 1 million records | 10.8 million records |
 | --- | --- | --- |
-| Startup | 0.3 s | 0.7 s |
-| Go heap after startup | 13 MB | 8 MB |
-| Database | 1.1 GB | 3.7 GB |
-| Edit a field | 3 ms | 3 ms |
+| Startup | 0.3 s | 0.4 s |
+| Go heap after startup | 12 MB | 8 MB |
+| Database | 1.1 GB | 4.0 GB |
+| Edit a field | 2 ms | 2 ms |
 | Create an order | 6 ms | 7 ms |
-| Order page | 33 ms | 38 ms |
-| Order list | 59 ms | 123 ms |
-| Find a record by a part of its name | 4 ms | 13 ms |
-| Search all fields of a list | 75 ms | 0.9 s |
-| Trial balance | 0.16 s | 1.9 s |
-| Statement of a customer with 50,000 invoices | 0.4 s (5,000 invoices) | 11.5 s |
+| Order page | 28 ms | 30 ms |
+| Order list | 45 ms | 46 ms |
+| Find a record by a part of its name | 12 ms | 15 ms |
+| Search all fields of a list | 28 ms | 31 ms |
+| Trial balance, income statement, balance sheet | 28 ms | 27 ms |
+| Stock on a day | 28 ms | 25 ms |
+| Asset register | 35 ms | 37 ms |
+| Statement of a customer with 50,000 invoices | 63 ms (5,000 invoices) | 0.33 s |
+| Ledger account with 800,000 lines | 82 ms (80,000 lines) | 0.38 s |
+| Tax return over 800,000 lines | 0.5 s (80,000 lines) | 4.4 s |
 
-The last three read every record they add up or search. Reports over many records are the part that still grows with the data.
+The same run opens the list and the first record of every page. The tax return was the only one above half a second. The orders in this data fall on a few days, so the tables of totals are small. With years of trade they have a row per day and group, such as a ledger account.
 
 File mode writes its complete state file on every save. Use PostgreSQL for more than a few thousand records.
 
