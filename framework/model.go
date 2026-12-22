@@ -49,8 +49,14 @@ type Field struct {
 	// Fits names a view that a linked record has to be in when it is chosen,
 	// such as the products that are kept in stock.
 	Fits string `json:"fits,omitempty"`
-	// Differs names another link that cannot hold the same record.
+	// Differs names another link that cannot hold the same record, or the id of
+	// this record, so that it cannot name itself.
 	Differs string `json:"differs,omitempty"`
+	// Unless names another field. This one may only stay empty when that one
+	// is filled in.
+	Unless string `json:"unless,omitempty"`
+	// Ends is a date that lies some months after another one.
+	Ends *Span `json:"ends,omitempty"`
 	// Agrees compares the linked record with this one. A task that hours are
 	// written on has to belong to the project of those hours.
 	Agrees map[string]string `json:"agrees,omitempty"`
@@ -146,6 +152,8 @@ type Config struct {
 	// Plans put records on a timeline. Weeks let people enter a week at once.
 	Plans map[string]Plan `json:"Plans,omitempty"`
 	Weeks map[string]Week `json:"Weeks,omitempty"`
+	// Clocks measure how long something takes against a target.
+	Clocks *Clocks `json:"Clocks,omitempty"`
 	// Statements are the running accounts of a customer or supplier.
 	Statements  map[string]Statement  `json:"Statements,omitempty"`
 	Imports     map[string]Import     `json:"Imports,omitempty"`
@@ -238,6 +246,8 @@ type Options struct {
 	// FixedPages reads pages and components once. Without it, an edited file
 	// shows on the next request.
 	FixedPages bool
+	// Now replaces the clock of this computer in tests.
+	Now func() time.Time `json:"-"`
 	// Mailer sends email. Without it, an email is written and kept.
 	Mailer                                        *Mailer
 	StrictText, ReplayPrivacy                     bool
@@ -767,6 +777,9 @@ func (a *Engine) checkModel() error {
 	if err := a.checkPlans(); err != nil {
 		return err
 	}
+	if err := a.checkClocks(); err != nil {
+		return err
+	}
 	if err := a.checkWeeks(); err != nil {
 		return err
 	}
@@ -1062,7 +1075,9 @@ func (a *Engine) validateRecords(s State, r *Resource, pick map[string]map[int]b
 			target := a.resource(f.Ref)
 			for j := range target.Fields {
 				parent := &target.Fields[j]
-				if parent.Ref == "" || parent.Ref == f.Ref {
+				// Two records can well belong to different people, such as the hours of
+				// one person on an issue that another looks after.
+				if parent.Ref == "" || parent.Ref == f.Ref || parent.Ref == a.config.IdentityResource {
 					continue
 				}
 				for k := range r.Fields {

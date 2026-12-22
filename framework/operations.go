@@ -145,6 +145,9 @@ func (a *Engine) applyOperation(s *State, r Resource, id int, input Row, runRule
 	if err := a.fitting(s, r, before, x); err != nil {
 		return nil, err
 	}
+	if create || len(changed) > 0 {
+		a.retime(s, r, before, x)
+	}
 	if _, err := a.calculate(s, r, x); err != nil {
 		return nil, err
 	}

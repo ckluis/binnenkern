@@ -92,6 +92,14 @@ func (v *view) related(key string, id any) ([]Row, error) {
 	for i := range v.a.model {
 		r := &v.a.model[i]
 		f := r.field(key)
+		if f != nil && f.Any && !f.protected() {
+			// A link to a record of any kind is a text such as orders/9.
+			var out []Row
+			for _, x := range v.a.state.where(r.Route, f.Key, id) {
+				out = append(out, v.a.context(*r, x, 0))
+			}
+			return out, nil
+		}
 		if f == nil || f.Ref == "" || f.protected() {
 			continue
 		}
@@ -112,7 +120,7 @@ func (v *view) related(key string, id any) ([]Row, error) {
 	// Records this role cannot see count as none.
 	if v.a.policy != nil {
 		for _, r := range v.a.root.model {
-			if f := r.field(key); f != nil && f.Ref != "" {
+			if f := r.field(key); f != nil && (f.Ref != "" || f.Any) {
 				return nil, nil
 			}
 		}

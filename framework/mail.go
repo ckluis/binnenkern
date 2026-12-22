@@ -47,10 +47,15 @@ type Mail struct {
 	People    *MailPeople       `json:"People,omitempty"`
 	// Company is a field of a single record with the name of the sender.
 	Company string `json:"Company,omitempty"`
+	// Incoming takes answers and new emails from outside.
+	Incoming *Incoming `json:"Incoming,omitempty"`
 }
 
+// EmailFields names the fields of an email. From and Key are for email from
+// outside: who wrote it, and the name it has in every mail program.
 type EmailFields struct {
 	Resource, About, Author, At, To, Copy, Subject, Body, Files, Status, Detail, Tries, Next string
+	From, Key                                                                                string `json:",omitempty"`
 }
 
 // TemplateFields describes texts that people keep for the emails they write
@@ -62,6 +67,8 @@ type MailRecord struct {
 	// Party is the field with the customer or supplier. Without it, the record
 	// is one itself, or a person.
 	Party string `json:"Party,omitempty"`
+	// Person is the field with the person at the party who gets the emails.
+	Person string `json:"Person,omitempty"`
 	// Words are the names a template uses for fields, such as {due}.
 	Words map[string]string `json:"Words,omitempty"`
 	// Then is an action that belongs to sending the document, such as marking
@@ -93,6 +100,9 @@ type Mailer struct {
 	Security string `json:"security,omitempty"`
 	// Folder writes each email to a file instead of sending it, for tests.
 	Folder string `json:"folder,omitempty"`
+	// Incoming is the secret of at least 32 letters that signs email from
+	// outside.
+	Incoming string `json:"incoming,omitempty"`
 }
 
 const (
@@ -130,6 +140,9 @@ func (m *Mailer) check() error {
 			return fmt.Errorf("use starttls or tls for a mail server on another computer")
 		}
 	}
+	if m.Incoming != "" && len(m.Incoming) < 32 {
+		return fmt.Errorf("the secret for incoming email needs at least 32 letters")
+	}
 	if _, e := mail.ParseAddress(m.From); e != nil {
 		return fmt.Errorf("the mail settings need a from address")
 	}
@@ -151,15 +164,20 @@ func (a *Engine) checkMail() error {
 		return fmt.Errorf("mail needs people and files")
 	}
 	e := m.Emails
+	author := a.resource(e.Resource).fieldOrNil(e.Author)
 	if err := a.checkKept("mail", e.Resource, []wantedField{
-		{e.About, "string", "", true, false, ""}, {e.Author, "integer", a.config.IdentityResource, false, false, ""}, {e.At, "string", "", false, false, ""},
+		{e.About, "string", "", true, false, ""}, {e.Author, "integer", a.config.IdentityResource, false, author != nil && author.Optional, ""}, {e.At, "string", "", false, false, ""},
 		{e.To, "string", "", false, false, "personal"}, {e.Copy, "string", "", false, true, "personal"}, {e.Subject, "string", "", false, false, "personal"}, {e.Body, "string", "", false, false, "personal"},
 		{e.Files, "string", "", false, true, ""}, {e.Status, "string", "", false, false, ""}, {e.Detail, "string", "", false, true, "personal"}, {e.Tries, "integer", "", false, false, ""}, {e.Next, "string", "", false, true, ""},
 	}); err != nil {
 		return err
 	}
-	if f := a.resource(e.Resource).field(e.Status); !slices.Equal(f.Enum, mailStates) {
-		return fmt.Errorf("%s needs the values %s", e.Status, strings.Join(mailStates, ", "))
+	states := mailStates
+	if m.Incoming != nil {
+		states = append(slices.Clone(states), mailReceived, mailRead)
+	}
+	if f := a.resource(e.Resource).field(e.Status); !slices.Equal(f.Enum, states) {
+		return fmt.Errorf("%s needs the values %s", e.Status, strings.Join(states, ", "))
 	}
 	t := m.Templates
 	r := a.resource(t.Resource)
@@ -204,6 +222,9 @@ func (a *Engine) checkMail() error {
 		if f := r.fieldOrNil(x.Party); x.Party != "" && (f == nil || f.Ref == "") {
 			return fmt.Errorf("invalid party %q of %s for mail", x.Party, route)
 		}
+		if f := r.fieldOrNil(x.Person); x.Person != "" && (f == nil || m.People == nil || f.Ref != m.People.Resource) {
+			return fmt.Errorf("invalid person %q of %s for mail", x.Person, route)
+		}
 		if d, ok := a.config.Actions[x.Then]; x.Then != "" && (!ok || d.Resource != route || len(d.Inputs) > 0) {
 			return fmt.Errorf("invalid action %q after an email about %s", x.Then, route)
 		}
@@ -222,6 +243,9 @@ func (a *Engine) checkMail() error {
 				return fmt.Errorf("invalid word %q for mail about %s", word, route)
 			}
 		}
+	}
+	if e := a.checkIncoming(); e != nil {
+		return e
 	}
 	for role, p := range a.config.Policies {
 		for _, route := range p.Email {
@@ -242,6 +266,8 @@ type mailing struct {
 	full                                                                           *Engine
 	r                                                                              *Resource
 	about, author, at, to, copy, subject, body, files, status, detail, tries, next string
+	// from and key are empty in an application that takes no email.
+	from, key string
 }
 
 func (a *Engine) mailing() *mailing {
@@ -252,7 +278,11 @@ func (a *Engine) mailing() *mailing {
 	full := a.writer()
 	r, e := full.resource(m.Emails.Resource), m.Emails
 	k := func(name string) string { return r.field(name).Key }
-	return &mailing{Mail: m, full: full, r: r, about: k(e.About), author: k(e.Author), at: k(e.At), to: k(e.To), copy: k(e.Copy), subject: k(e.Subject), body: k(e.Body), files: k(e.Files), status: k(e.Status), detail: k(e.Detail), tries: k(e.Tries), next: k(e.Next)}
+	out := &mailing{Mail: m, full: full, r: r, about: k(e.About), author: k(e.Author), at: k(e.At), to: k(e.To), copy: k(e.Copy), subject: k(e.Subject), body: k(e.Body), files: k(e.Files), status: k(e.Status), detail: k(e.Detail), tries: k(e.Tries), next: k(e.Next)}
+	if m.Incoming != nil {
+		out.from, out.key = k(e.From), k(e.Key)
+	}
+	return out
 }
 
 // mayMail tells whether the caller writes emails about a kind of record.
@@ -327,6 +357,22 @@ func (a *Engine) recipients(route string, id int) []recipient {
 	}
 	if m.People != nil && route == m.People.Resource && r.field(m.People.Address) != nil {
 		person(x, r)
+	}
+	if b := a.mailing(); b.Incoming != nil && (a.policy == nil || slices.Contains(a.actor.Purposes, b.r.field(m.Emails.From).Privacy.Purpose)) {
+		// An answer goes to whoever wrote last.
+		for _, y := range slices.Backward(b.full.state.where(b.r.Route, b.about, joinRecord(route, id))) {
+			if from, e := mail.ParseAddress(argString(y, b.from)); e == nil {
+				add(from.Name, from.Address)
+				break
+			}
+		}
+	}
+	if f := r.fieldOrNil(m.Records[route].Person); f != nil && m.People != nil {
+		if of := a.resource(f.Ref); of != nil && of.field(m.People.Address) != nil {
+			if y := a.state.find(f.Ref, num(x[f.Key])); y != nil {
+				person(y, of)
+			}
+		}
 	}
 	party, who := route, id
 	if name := m.Records[route].Party; name != "" {
@@ -590,7 +636,7 @@ func (a *Engine) email(form url.Values) (Row, error) {
 	if !a.reads(route, record) {
 		return nil, missing
 	}
-	if !a.mayMail(route) || a.policy != nil && num(x[m.author]) != a.actor.User {
+	if !a.mayMail(route) || a.policy != nil && num(x[m.author]) != a.actor.User && do != "read" {
 		return nil, forbidden
 	}
 	s := m.full.state.clone()
@@ -607,6 +653,8 @@ func (a *Engine) email(form url.Values) (Row, error) {
 		}
 		y[m.status], y[m.tries], y[m.next] = mailQueued, 0.0, time.Now().UTC().Format(time.RFC3339Nano)
 		delete(y, m.detail)
+	case do == "read" && status == mailReceived:
+		y[m.status] = mailRead
 	case do == "cancel":
 		return nil, fmt.Errorf("this email can no longer be taken back")
 	default:
@@ -694,6 +742,15 @@ func (a *Engine) sendMail(m *mailing, form url.Values) (Row, error) {
 		return nil, e
 	}
 	mailID := num(x["id"])
+	if m.Incoming != nil {
+		// Whoever writes back has read what came before.
+		for _, y := range slices.Clone(s.where(m.r.Route, m.about, about)) {
+			if y[m.status] == mailReceived {
+				z := s.edit(m.r.Route, num(y["id"]))
+				z[m.status], z["version"] = mailRead, float64(num(z["version"])+1)
+			}
+		}
+	}
 	if document {
 		// The customer has exactly these pages, whatever happens to the record.
 		name, raw, e := now.printPDF(route, id)
@@ -880,7 +937,8 @@ func (a *Engine) emails(route string, id int) Row {
 	about, items := joinRecord(route, id), []Row{}
 	for _, x := range m.full.state.where(m.r.Route, m.about, about) {
 		status, author := argString(x, m.status), num(x[m.author])
-		mine := a.mayMail(route) && (a.policy == nil || author == a.actor.User)
+		inside := status != mailReceived && status != mailRead
+		mine := inside && a.mayMail(route) && (a.policy == nil || author == a.actor.User)
 		files := []Row{}
 		for text := range strings.SplitSeq(argString(x, m.files), ",") {
 			if y := k.full.state.find(k.r.Route, parseID(text)); y != nil {
@@ -890,16 +948,48 @@ func (a *Engine) emails(route string, id int) Row {
 			}
 		}
 		erased := argString(x, m.to) == erasedMail
+		open := a.mayOpen(m, x)
 		show := func(v string) string {
-			if erased || a.policy == nil || author == a.actor.User || slices.Contains(a.actor.Purposes, m.r.field(m.Emails.To).Privacy.Purpose) {
+			if erased || open {
 				return v
 			}
 			return m.discreet(v)
 		}
-		items = append(items, Row{"id": x["id"], "to": show(argString(x, m.to)), "copy": show(argString(x, m.copy)), "subject": argString(x, m.subject), "body": argString(x, m.body), "files": files, "status": status, "detail": argString(x, m.detail), "at": argString(x, m.at), "author": author, "by": a.named(author), "href": fmt.Sprintf("/api/emails/%v", x["id"]), "erased": erased, "cancel": mine && (status == mailQueued || status == mailFailed), "retry": mine && !erased && a.main().opt.Mailer != nil && slices.Contains([]string{mailFailed, mailKept, mailCanceled}, status)})
+		by := a.named(author)
+		if author == 0 {
+			by = cmpOr(a.companyName(), "This application")
+		}
+		if !inside {
+			from := argString(x, m.from)
+			if by = show(from); by == from && !erased {
+				if y, e := mail.ParseAddress(from); e == nil {
+					by = cmpOr(y.Name, y.Address)
+				}
+			}
+			author = 0
+		}
+		// What people outside write is theirs. It needs the purpose, like their
+		// address. Our own emails are open to whoever sees the record.
+		body, closed := argString(x, m.body), !inside && !erased && !open
+		if closed {
+			body = ""
+		}
+		href := ""
+		if open {
+			href = fmt.Sprintf("/api/emails/%v", x["id"])
+		}
+		items = append(items, Row{"id": x["id"], "closed": closed, "from": show(argString(x, m.from)), "incoming": !inside, "fresh": status == mailReceived && a.mayMail(route), "to": show(argString(x, m.to)), "copy": show(argString(x, m.copy)), "subject": argString(x, m.subject), "body": body, "files": files, "status": status, "detail": argString(x, m.detail), "at": argString(x, m.at), "author": author, "by": by, "href": href, "erased": erased, "cancel": mine && (status == mailQueued || status == mailFailed), "retry": mine && !erased && a.main().opt.Mailer != nil && slices.Contains([]string{mailFailed, mailKept, mailCanceled}, status)})
 	}
 	slices.Reverse(items)
 	return Row{"about": about, "count": len(items), "items": items, "may": a.goesOut(route, id), "ready": a.main().opt.Mailer != nil}
+}
+
+// mayOpen tells whether the caller sees an email with its addresses. That
+// takes the purpose of the addresses, or having written it.
+func (a *Engine) mayOpen(m *mailing, x Row) bool {
+	status := argString(x, m.status)
+	inside := status != mailReceived && status != mailRead
+	return a.policy == nil || inside && num(x[m.author]) == a.actor.User || slices.Contains(a.actor.Purposes, m.r.field(m.Emails.To).Privacy.Purpose)
 }
 
 // discreet names the company of a person whose address the caller may not see.
@@ -963,7 +1053,7 @@ func (m *mailing) forget(a *Engine, s *State, route string, id int) {
 		if address == "" {
 			return false
 		}
-		list, _ := addresses(argString(x, m.to) + "," + argString(x, m.copy))
+		list, _ := addresses(argString(x, m.to) + "," + argString(x, m.copy) + "," + argString(x, m.from))
 		return slices.ContainsFunc(list, func(y *mail.Address) bool { return strings.ToLower(y.Address) == address })
 	}
 	k := a.filing()
@@ -974,6 +1064,7 @@ func (m *mailing) forget(a *Engine, s *State, route string, id int) {
 		y := s.edit(m.r.Route, num(x["id"]))
 		y[m.to], y[m.subject], y[m.body] = erasedMail, erasedMail, erasedMail
 		delete(y, m.copy)
+		delete(y, m.from)
 		delete(y, m.detail)
 		if status := argString(y, m.status); status == mailQueued || status == mailFailed {
 			y[m.status] = mailCanceled
@@ -1017,7 +1108,10 @@ func (a *Engine) writeLetter(m *mailing, x Row) (*letter, error) {
 	}
 	domain := "localhost"
 	set := a.main().opt.Mailer
-	if set != nil {
+	outside := argString(x, m.from)
+	if outside != "" {
+		header("From", outside)
+	} else if set != nil {
 		from, e := mail.ParseAddress(set.From)
 		if e != nil {
 			return nil, e
@@ -1046,7 +1140,26 @@ func (a *Engine) writeLetter(m *mailing, x Row) (*letter, error) {
 	rand.Read(random)
 	// The same email has the same name on every try, so a mail server that got
 	// it twice can show it once.
-	fmt.Fprintf(&b, "Message-ID: <%d.%d@%s>\r\n", at.UnixNano(), out.id, domain)
+	if outside == "" {
+		fmt.Fprintf(&b, "Message-ID: <%d.%d@%s>\r\n", at.UnixNano(), out.id, domain)
+		if x[m.author] == nil {
+			// No program answers this one, so two of them never write in turns.
+			header("Auto-Submitted", "auto-replied")
+		}
+		if m.Incoming != nil {
+			// The email joins the conversation in the mail program of the customer.
+			before := ""
+			for _, y := range m.full.state.where(m.r.Route, m.about, argString(x, m.about)) {
+				if key := argString(y, m.key); strings.Contains(key, "@") && num(y["id"]) < out.id {
+					before = key
+				}
+			}
+			if before != "" {
+				header("In-Reply-To", "<"+before+">")
+				header("References", "<"+before+">")
+			}
+		}
+	}
 	header("MIME-Version", "1.0")
 	text := func() {
 		b.WriteString("Content-Type: text/plain; charset=utf-8\r\nContent-Transfer-Encoding: quoted-printable\r\n\r\n")
@@ -1093,7 +1206,7 @@ func (a *Engine) mailHTTP(w http.ResponseWriter, r *http.Request, editor bool) b
 	if text, ok := strings.CutPrefix(r.URL.Path, "/api/emails/"); ok && r.Method == "GET" {
 		m := a.mailing()
 		x := m.full.state.find(m.r.Route, parseID(text))
-		if x == nil || !a.reads(splitRecord(x[m.about])) || argString(x, m.to) == erasedMail {
+		if x == nil || !a.reads(splitRecord(x[m.about])) || argString(x, m.to) == erasedMail || !a.mayOpen(m, x) {
 			http.NotFound(w, r)
 			return true
 		}

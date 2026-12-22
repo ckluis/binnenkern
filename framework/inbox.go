@@ -90,14 +90,14 @@ func (a *Engine) checkInbox() error {
 	seen := map[string]bool{}
 	for _, s := range a.config.Inbox.Sources {
 		r := a.resource(s.Resource)
-		if !ident.MatchString(s.Name) || seen[s.Name] || s.Name == "approvals" || s.Name == "queue" || s.Name == "discussions" || s.Name == "mail" || s.Name == "schedules" || s.Label == "" || r == nil || a.isLine(s.Resource) || !view(s.Resource, s.Scope) {
+		if !ident.MatchString(s.Name) || seen[s.Name] || s.Name == "approvals" || s.Name == "queue" || s.Name == "discussions" || s.Name == "mail" || s.Name == "answers" || s.Name == "schedules" || s.Label == "" || r == nil || a.isLine(s.Resource) || !view(s.Resource, s.Scope) {
 			return fmt.Errorf("invalid inbox source %q", s.Name)
 		}
 		seen[s.Name] = true
 		if s.Ahead != nil && (*s.Ahead < 0 || r.field(cmp.Or(s.Due, a.config.Presentation[s.Resource].Due)) == nil) {
 			return fmt.Errorf("inbox source %s needs a due date to look ahead", s.Name)
 		}
-		if !person(r, s.Owner) || !open(r, s.Due, "date") || !open(r, s.Value, "number") || slices.ContainsFunc(strings.Fields(s.Detail), func(name string) bool { return !open(r, name) }) || len(s.Actions)+len(s.Roles) == 0 && s.Owner == "" {
+		if !person(r, s.Owner) || (!open(r, s.Due, "date") && !a.isTarget(s.Resource, s.Due)) || !open(r, s.Value, "number") || slices.ContainsFunc(strings.Fields(s.Detail), func(name string) bool { return !open(r, name) }) || len(s.Actions)+len(s.Roles) == 0 && s.Owner == "" {
 			return fmt.Errorf("invalid field or audience in inbox source %s", s.Name)
 		}
 		for _, name := range s.Actions {
@@ -161,6 +161,11 @@ func (a *Engine) inScope(route, scope string) []Row {
 	for _, rule := range a.config.Views[route][scope] {
 		if r.field(rule.Field) == nil {
 			return nil
+		}
+	}
+	for _, rule := range a.config.Views[route][scope] {
+		if slices.ContainsFunc(rule.Values, timed) {
+			return a.filtered(a.state.all(route), r, scope)
 		}
 	}
 	if !a.policy.whole(route) {
@@ -359,6 +364,13 @@ func (a *Engine) inbox() Row {
 		}
 	}
 	finish(talks)
+	heard := begin("answers", "Answers by email", "/inbox?source=answers")
+	for _, x := range a.answers() {
+		if add(heard, x); x["until"] == "" {
+			x["when"] = "talk"
+		}
+	}
+	finish(heard)
 	unsent := begin("mail", "Emails that did not go out", "/inbox?source=mail")
 	for _, x := range a.undelivered() {
 		add(unsent, x)
@@ -501,6 +513,11 @@ func (a *Engine) waiting(s InboxSource, r *Resource, x Row, actions []Row) Row {
 	out := Row{"key": fmt.Sprintf("%s/%d", s.Name, id), "resource": s.Resource, "id": id, "version": x["version"], "title": a.recordTitle(*r, x), "number": fmt.Sprintf("%s-%d", strings.ToUpper(r.prefix()), id), "detail": detail, "value": text(cmp.Or(s.Value, p.Value)), "due": "", "href": a.recordPath(s.Resource, id), "actions": actions}
 	if f := r.field(cmp.Or(s.Due, p.Due)); f != nil && f.Type == "date" && !f.protected() {
 		out["due"] = argString(x, f.Key)
+	} else if f != nil && a.main().isTarget(s.Resource, f.Name) {
+		// People see the day in their own list, and the time next to it.
+		if at, ok := momentOf(x[f.Key]); ok {
+			out["due"], out["time"] = at.In(a.location()).Format(time.DateOnly), a.moment(x[f.Key])
+		}
 	}
 	if s.Link != "" {
 		out["href"] = namedField.ReplaceAllStringFunc(s.Link, func(m string) string {

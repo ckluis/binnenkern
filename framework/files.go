@@ -106,8 +106,9 @@ func (a *Engine) checkFiles() error {
 	if f.MaxMegabytes < 0 || f.MaxMegabytes > mostFileMegabytes {
 		return fmt.Errorf("allow files of 1 to %d megabytes", mostFileMegabytes)
 	}
+	author := a.resource(f.Resource).fieldOrNil(f.Author)
 	return a.checkKept("files", f.Resource, []wantedField{
-		{f.About, "string", "", true, false, ""}, {f.Author, "integer", a.config.IdentityResource, false, false, ""}, {f.At, "string", "", false, false, ""},
+		{f.About, "string", "", true, false, ""}, {f.Author, "integer", a.config.IdentityResource, false, author != nil && author.Optional, ""}, {f.At, "string", "", false, false, ""},
 		{f.Title, "string", "", false, false, "personal"}, {f.Type, "string", "", false, false, ""}, {f.Size, "integer", "", false, false, ""},
 		{f.Store, "string", "", false, true, ""}, {f.Key, "string", "", false, true, "personal"}, {f.Removed, "boolean", "", false, false, ""},
 	})
@@ -344,7 +345,11 @@ func (k *filing) add(a *Engine, s *State, about, name string, raw []byte) (int, 
 	if e != nil {
 		return 0, e
 	}
-	x, e := k.full.applyDocument(s, *k.r, 0, Row{k.About: about, k.Author: float64(a.actor.User), k.At: time.Now().UTC().Format(time.RFC3339Nano), k.Title: name, k.Type: fileType(name, raw), k.Size: float64(len(raw)), k.Store: store, k.Key: key, k.Removed: false}, true, keptAction)
+	in := Row{k.About: about, k.At: time.Now().UTC().Format(time.RFC3339Nano), k.Title: name, k.Type: fileType(name, raw), k.Size: float64(len(raw)), k.Store: store, k.Key: key, k.Removed: false}
+	if a.actor.User > 0 {
+		in[k.Author] = float64(a.actor.User)
+	}
+	x, e := k.full.applyDocument(s, *k.r, 0, in, true, keptAction)
 	if e != nil {
 		a.dropBlobs([]string{store})
 		return 0, e

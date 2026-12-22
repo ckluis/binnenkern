@@ -79,6 +79,9 @@ func (a *Engine) planEdit(r Resource, in Row) ExecutionPlan {
 	if _, planned := a.config.Plans[r.Route]; planned {
 		return full("Dates that depend on each other")
 	}
+	if len(a.clocks(r.Route)) > 0 {
+		return full("Clocks that follow the record")
+	}
 	for _, key := range p.Fields {
 		f := r.field(key)
 		if f == nil || f.Name != key || f.Managed || f.Key == "id" {

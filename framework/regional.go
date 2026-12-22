@@ -437,7 +437,7 @@ func (a *Engine) moment(s any) string {
 		z = time.UTC
 	}
 	t = t.In(z)
-	if t.Format(time.DateOnly) == time.Now().In(z).Format(time.DateOnly) {
+	if t.Format(time.DateOnly) == a.now().In(z).Format(time.DateOnly) {
 		return t.Format("15:04")
 	}
 	return a.viewerDate(s) + " " + t.Format("15:04")

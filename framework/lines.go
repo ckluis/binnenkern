@@ -230,6 +230,7 @@ func (a *Engine) applyDocument(s *State, r Resource, id int, input Row, runRule 
 		}
 		changed = changed || moved
 	}
+	a.reset(s, r, num(x["id"]))
 	if changed && !create {
 		a.touch(r, x)
 		s.event(r, id, "Updated lines", "change")

@@ -172,6 +172,10 @@ An inquiry becomes a deal, and the deal needs an account and a contact. List tho
 
 `alike "accounts" "acc_name" .led_company` returns the records with nearly the same name, so a page can show them before anyone converts. It also ignores legal forms such as *Inc.* and *Ltd*. `reference` takes a last argument with the words for the empty choice, such as *New account*.
 
+### Put the caller or a text into a value
+
+`"$me"` in `Set`, `Values` or a workflow step is the person who runs the action, so `"Set": {"iss_usr_fk": "$me"}` lets people take a record. It fits fields that refer to the identity resource. A text can name fields of the source in braces, such as `"iss_name": "Maintenance of {eqp_name}"`. Personal fields are not allowed there.
+
 ### Offer only the records that fit
 
 An input that refers to another record normally accepts any record the caller may read. `Choices` limits it:
@@ -324,7 +328,8 @@ In the lines of a `Create`, `"Net": ["jln_debit", "jln_credit"]` keeps only the 
 These settings belong to a field that refers to another record.
 
 - `"fits": "places"` accepts only records in that view of the other resource, and offers only those in forms and searches. Links that were saved before keep working.
-- `"differs": "trf_whs_from_fk"` refuses the record that the other field already names, such as a transfer to the warehouse it starts from.
+- `"differs": "trf_whs_from_fk"` refuses the record that the other field already names, such as a transfer to the warehouse it starts from. With the id of the record itself, such as `"differs": "iss_id"`, a record cannot name itself. An action that offers `Choices` leaves it out.
+- `"unless": "tim_iss_fk"` asks for this optional field or the other one, such as hours on a project or on an issue. Without either, the server refuses the record.
 - `"cleared": true` lets people remove a document line that this optional link refers to. The link becomes empty and the record stays.
 
 A link can also follow other fields. This one names the stock record of a product in a warehouse:
@@ -334,6 +339,14 @@ A link can also follow other fields. This one names the stock record of a produc
 ```
 
 With `always`, every write finds the record that matches and adds it when there is none. Totals such as `sum(mov_in)` then work per product and warehouse. `"if": "sol_stocked"` names a yes/no field, and an optional link stays empty while that is no.
+
+`"look": true` next to `always` looks for a match and adds nothing. The link stays empty when there is none. This finds the promise of a service level for a priority:
+
+```json
+{"name": "iss_svt_fk", "derived": true, "optional": true, "infer": {"match": {"svt_svl_fk": "iss_svl_fk", "svt_priority": "iss_priority"}, "always": true, "look": true}}
+```
+
+A date can end after a number of months, such as a warranty: `"ends": {"from": "eqp_sold", "months": "eqp_months"}`.
 
 `"Named": "{bin_prd_fk} in {bin_whs_fk}"` in `Presentation` puts a title together from fields for records without a name of their own.
 
@@ -356,7 +369,7 @@ The rule holds for every client. To ask for the reason in a page, put `data-ask=
 
 ## Template data
 
-The framework loads URL parameters into each view and resolves schema links before rendering. Request helpers include `rows`, `where`, `scope`, `field`, `activity`, `query`, `total` and `probability`. Fieldwork defines its filters in app.json. The generic record-form component derives its inputs from the registry. Collection routes may use either pages/books.html or pages/books/index.html. A detail page uses pages/books/[id].html. Set data-region on a container to make it a refresh boundary. A region outside the live part of the page, such as a count in the navigation, is refreshed with it. `sum` adds up amounts and `difference` subtracts them, both without rounding noise, so a page can compare the result. Unknown writes, invalid relationships and stale revisions fail on the server.
+The framework loads URL parameters into each view and resolves schema links before rendering. Request helpers include `rows`, `where`, `scope`, `field`, `activity`, `query`, `total` and `probability`. Fieldwork defines its filters in app.json. The generic record-form component derives its inputs from the registry. Collection routes may use either pages/books.html or pages/books/index.html. A detail page uses pages/books/[id].html. Set data-region on a container to make it a refresh boundary. A region outside the live part of the page, such as a count in the navigation, is refreshed with it. `sum` adds up amounts and `difference` subtracts them, both without rounding noise, so a page can compare the result. `average` leaves out records without a value, and `share 3 5` gives 3 of 8 as a whole percentage. `linked "issues/12"` returns the title, number and address of any record, or nothing when the caller may not read it. A form that leaves a choice empty gets the usual value of a new record, from the linked record or the default. Unknown writes, invalid relationships and stale revisions fail on the server.
 
 ## What drives what
 
@@ -719,7 +732,7 @@ go run ./cmd/binnenkern -app path/to/app -files clean
     "Subject": "Quotation {number}", "Body": "Hello {first name},\n\nOur offer for {amount} is attached.\n\n{me}"}}}
 ```
 
-- `Records` lists what people can write about. `Party` is the link to the customer or supplier, and its addresses are offered first. `Subject` and `Body` are the text to start from. `Not` names views of records that must not go out yet.
+- `Records` lists what people can write about. `Party` is the link to the customer or supplier, and its addresses are offered. `Person` is the link to one of its people, who comes first. `Subject` and `Body` are the text to start from. `Not` names views of records that must not go out yet.
 - Words in braces are filled in. Every record has `{number}`, `{title}`, `{first name}`, `{me}`, `{company}` and `{today}`, and `Words` adds fields. A word without a value disappears together with the space before it. An email with a word that nobody filled in is not sent.
 - `Then` is an action that belongs to sending, such as marking a quotation as sent. The person can leave it out.
 - `Email` in a role's policy lists the records it writes about. A role without the purpose of a personal address never sees it, neither as a suggestion nor in an email that a colleague wrote. It reads *someone at acme.example* instead.
@@ -738,6 +751,34 @@ In a page, `compose "quotes/5" ""` returns everything the form needs, `emails "q
 The connection has to be encrypted, with `"security": "starttls"`, which is the default, or `"tls"`. Only a server on the same computer may use `"none"`. For tests, `{"folder": "/full/path", "from": "test@example.com"}` writes each email to a file and sends nothing. Without a mail server, emails are kept with the record, and people can open them in their own mail program. Start a copy of a database without `BINNENKERN_MAIL`, or it sends what still waits there.
 
 **One email for each of several records.** Link to `/email?about=invoices` with the attribute `data-rows` inside a list, and the numbers of the ticked rows follow as `rows=1,2,3`. The page asks `letters "invoices" "1,2,3" ""` for one ready email per record, each with its own address, words and PDF, and a reason for every record that cannot be written to. A form that posts `do=each`, `about` and `rows` to `/api/emails` sends them, up to 100 at once. The reply names what went out and what did not, and `sentMails` lists both on the page after it. `do=cancel` with the numbers of the emails in `id` takes back every email that has not left yet.
+
+### Take in email
+
+An email from outside can answer a record or open a new one. Add `From` and `Key` to `Emails`, the values `received` and `read` to its status, and `Incoming`:
+
+```json
+"Incoming": {
+  "Opens": "issues",
+  "Values": {"iss_name": "{subject}", "iss_text": "{text}", "iss_address": "{address}", "iss_source": "Email"},
+  "Party": "iss_acc_fk", "Person": "iss_con_fk",
+  "Then": {"issues": "reopen_issue"},
+  "Subject": "We have your message [{number}]",
+  "Body": "Thank you. Your number is {number}."}
+```
+
+- An answer joins the record of the email it answers, whatever kind of record that is. A number in the subject counts only from an address that took part or belongs to the same customer. A stranger who guesses a number opens a record of their own.
+- `Opens` gets everything else. The address finds the person and the customer, and `Subject` and `Body` confirm it once. Automatic replies get no confirmation.
+- `Then` is an action for the record that was answered. It runs when its conditions allow it.
+- Files in the email join the record under the rules of `Files`. The text of the email before is left out. The same email twice changes nothing.
+- An answer waits in the inbox of the people who write about that record, until somebody reads or answers it. A role needs the purpose of the addresses to see who wrote and what.
+
+The mail server hands over each email with a signed call, so the application needs no password of a mailbox. Add a secret of at least 32 letters to the mail settings as `"incoming"`, and let the mail server run this command for the address:
+
+```sh
+binnenkern receive -server http://127.0.0.1:8181 < email
+```
+
+It reads `BINNENKERN_MAIL`, and it asks the mail server to try again when the application cannot be reached. In Postfix or Exim that is a line in `/etc/aliases`, such as `support: "|/usr/local/bin/binnenkern receive -server http://127.0.0.1:8181"`. A mail service can post the whole email to `/api/mail/incoming` itself. `X-BK-Time` holds the time in seconds and `X-BK-Signature` the HMAC-SHA256 of that time, a dot and the body, in hexadecimal. A call older than five minutes is refused.
 
 ### Run work on a date or a schedule
 
@@ -790,12 +831,36 @@ Set `BINNENKERN_SCHEDULES=off`, or `HoldSchedules` in the Go options, for a copy
 
 In a page, `timeline "tasks" .rows .args.zoom` returns bars with their place in pixels, the paths between them, the marks for days, weeks and months, and the rows without dates. Records that wait for each other stay together. Draw each bar as a `<g data-span data-key="…">` with a `data-bar` inside a `data-plan` element. People then drag a bar or its end, or use the arrow keys, Shift for the end, Enter to save and Escape to leave it. The ERP has a complete example in `app/components/plan-view.html`.
 
+### Measure time against a promise
+
+`Clocks` measures how long something takes against a number of hours, such as the first answer to a customer. A clock starts when the record is added. It counts opening hours only, stands still while the record waits for somebody else, and stops at the goal.
+
+```json
+"Clocks": {
+  "Hours": {"Resource": "calendars",
+    "Days": {"Resource": "calendar_days", "Day": "cdy_day", "From": "cdy_from", "To": "cdy_to"},
+    "Closed": {"Resource": "calendar_closings", "Date": "ccl_date"}},
+  "Items": {
+    "solve": {"Label": "Solution", "Resource": "issues", "Done": "finished", "Paused": "waiting",
+      "Target": "iss_solve_hours", "Calendar": "iss_cal_fk", "Since": "iss_solve_since", "Spent": "iss_solve_spent",
+      "Due": "iss_solve_due", "Stopped": "iss_solve_stopped", "State": "iss_solve_state"}}}
+```
+
+- `Done` and `Paused` are views of the record. A record that leaves `Done` again, such as a question that was opened again, goes on counting where it stopped.
+- `Target` is the number of hours allowed. It usually follows a promise by priority with `infer` and `from`, so a higher priority moves the target at once. Without a target the time is measured and nothing is due.
+- `Calendar` links to the opening hours, which people keep as records with a line for each opening and each closed day. Without one, every hour counts. Changed hours move the targets of the clocks that run. The time zone is the one of the application.
+- The application keeps `Since`, `Spent`, `Due`, `Stopped` and `State`. They have to be derived fields. `State` needs the values `Running`, `Paused`, `Met`, `Missed` and `Done`.
+
+`Due` works like a date in other places. A schedule with `"Date": "iss_answer_due"` runs its action in the minute the target passes, an inbox source with `"Due": "iss_answer_due"` shows the time, and views compare it with `now` and `in4hours`.
+
+In a page, `clocks "issues" .` returns each clock with its state, the time spent and left as text, when it is due, how full it is and a `tone`, which is `met`, `paused`, `close`, `late` or empty.
+
 ### Enter a week at once
 
 `Weeks` turns a sheet of cells into records, such as the hours of a timesheet.
 
 ```json
-"Weeks": {"time": {"Day": "tim_date", "Value": "tim_hours", "Person": "tim_usr_fk", "Rows": ["tim_prj_fk", "tim_tsk_fk", "tim_prd_fk"]}}
+"Weeks": {"time": {"Day": "tim_date", "Value": "tim_hours", "Person": "tim_usr_fk", "Rows": ["tim_prj_fk", "tim_tsk_fk", "tim_prd_fk", "tim_iss_fk"]}}
 ```
 
 `week "time"` returns the lines and days of the week in the address, with `start`, `person`, `add` for a new line and `copy=1` for the lines of the week before. Post the cells to `/api/week/time`. Each cell carries what it held when the page was opened, so nobody overwrites a change they have not seen, and one bad cell saves nothing. An empty cell removes its record. People may write `7.5`, `7,5` or `7:30`. A cell with several records is shown and not changed.

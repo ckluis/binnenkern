@@ -34,6 +34,17 @@ func valuesFor(res *Resource, form url.Values) (Row, error) {
 	}
 	return vals, nil
 }
+
+// leaveUsual takes out the choices a new record's form left empty although the
+// field needs a value. The usual one then applies, such as the price of the
+// product or the terms of the customer.
+func leaveUsual(res *Resource, form url.Values) {
+	for name := range form {
+		if f := res.field(name); f != nil && !f.Optional && (f.From != "" || f.Default != nil) && strings.TrimSpace(form.Get(name)) == "" {
+			form.Del(name)
+		}
+	}
+}
 func (a *Engine) form(w http.ResponseWriter, r *http.Request, res *Resource, id int) {
 	if r.ParseForm() != nil {
 		http.Error(w, "Invalid form", 400)
@@ -95,6 +106,9 @@ func (a *Engine) form(w http.ResponseWriter, r *http.Request, res *Resource, id 
 			}
 		}
 	default:
+		if id == 0 {
+			leaveUsual(res, form)
+		}
 		var vals, lines Row
 		lines, _, e = a.lineValues(res, form)
 		if e == nil {

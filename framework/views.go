@@ -449,6 +449,7 @@ func (v *view) functions(ctx Row) template.FuncMap {
 			return v.a.compose(route, id, parseID(template))
 		},
 		"timeline":  v.a.laidOut,
+		"clocks":    v.a.clocksOf,
 		"week":      v.weekPage,
 		"schedules": func() []Row { return v.a.schedules() },
 		"upcoming":  func(name string, id any, n int) []string { return v.a.upcoming(name, num(id), n) },
@@ -459,8 +460,18 @@ func (v *view) functions(ctx Row) template.FuncMap {
 			}
 			return v.a.letters(route, ids, parseID(template))
 		},
-		"sentMails":   func(list string) Row { return v.a.sentMails(list) },
-		"mailWords":   func() []Row { return v.a.mailWords() },
+		"sentMails": func(list string) Row { return v.a.sentMails(list) },
+		"mailWords": func() []Row { return v.a.mailWords() },
+		// linked names the record that a link to any record points at. It is
+		// empty when the caller can't read that record.
+		"linked": func(link any) Row {
+			route, id := splitRecord(link)
+			if !v.a.reads(route, id) {
+				return nil
+			}
+			r := v.a.resource(route)
+			return Row{"route": route, "id": id, "number": numberOf(r, id), "title": v.a.recordTitle(*r, v.a.state.find(route, id)), "href": v.a.recordPath(route, id)}
+		},
 		"mentionedIn": func(route string, id any) []Row { return v.a.mentionedIn(route, num(id)) },
 		"inbox":       v.inbox, "figures": v.a.figures, "tally": v.a.tally, "tallied": v.a.tallied,
 		"columns": v.columns, "listFields": v.listFields, "activeFilters": v.activeFilters, "keep": v.keep, "cell": func(field Field, row Row) string { return v.cell(field, row) },
@@ -529,6 +540,33 @@ func (v *view) functions(ctx Row) template.FuncMap {
 			return fmt.Sprintf("%.1f%%", 100*x/y)
 		},
 		"difference": func(x, y float64) float64 { return tidy(x - y) },
+		"lower":      func(s string) string { return strings.ToLower(s) },
+		// average leaves out the records without a value. It is nothing when
+		// none has one.
+		"average": func(rows []Row, key string) any {
+			value, sum, n := reach(key), 0.0, 0
+			for _, x := range rows {
+				if v, ok := value(x).(float64); ok {
+					sum, n = sum+v, n+1
+				}
+			}
+			if n == 0 {
+				return nil
+			}
+			return tidy(sum / float64(n))
+		},
+		// share is a part of several counts in whole percent, or nothing when
+		// there is nothing to compare.
+		"share": func(part int, others ...int) any {
+			all := part
+			for _, n := range others {
+				all += n
+			}
+			if all == 0 {
+				return nil
+			}
+			return int(math.Round(100 * float64(part) / float64(all)))
+		},
 		"sum": func(list ...float64) float64 {
 			total := 0.0
 			for _, x := range list {
@@ -698,14 +736,24 @@ func (a *Engine) newView(r *http.Request) *view {
 	return &view{a: a, path: r.URL.Path, args: r.URL.Query(), cache: map[string][]Row{}}
 }
 
-func (v *view) parentRef(route, ref string) Row {
-	r := v.a.resource(route)
-	target := v.a.resource(ref)
+// dependsOn names the field of a record that decides which linked records a
+// form offers. A field that has to agree with another one offers what agrees,
+// such as the equipment of the chosen customer. Otherwise both records belong
+// to the same third one, such as a contact and a deal of an account. People
+// who look after both do not count.
+func (v *view) dependsOn(route string, f Field) Row {
+	r, target := v.a.resource(route), v.a.resource(f.Ref)
 	if r == nil || target == nil {
 		return nil
 	}
+	for _, own := range slices.Sorted(maps.Keys(f.Agrees)) {
+		x, y := r.field(own), target.field(f.Agrees[own])
+		if x != nil && y != nil && x.Ref != "" && x.Ref == y.Ref {
+			return Row{"own": own, "ref": f.Agrees[own]}
+		}
+	}
 	for _, p := range target.Fields {
-		if parent := v.a.resource(p.Ref); parent != nil && p.Ref != ref {
+		if parent := v.a.resource(p.Ref); parent != nil && p.Ref != f.Ref && !p.Optional && p.Ref != v.a.config.IdentityResource {
 			key := r.prefix() + "_" + parent.prefix() + "_fk"
 			if own := r.field(key); own != nil && own.From == "" && own.Ref == p.Ref {
 				return Row{"own": key, "ref": p.Name}

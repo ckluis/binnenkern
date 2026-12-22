@@ -198,7 +198,7 @@ func (a *Engine) location() *time.Location {
 	return loc
 }
 func (a *Engine) day(delta int) string {
-	return time.Now().In(a.location()).AddDate(0, 0, delta).Format(time.DateOnly)
+	return a.now().In(a.location()).AddDate(0, 0, delta).Format(time.DateOnly)
 }
 
 // Fiscal years are named for the year in which they begin.
@@ -206,7 +206,7 @@ func (a *Engine) quarterAt(d time.Time, offset int) string {
 	m := time.Date(d.Year(), d.Month(), 1, 0, 0, 0, 0, time.UTC).AddDate(0, 1-max(1, a.config.FiscalStart)+3*offset, 0)
 	return fmt.Sprintf("%04d-Q%d", m.Year(), int(m.Month()-1)/3+1)
 }
-func (a *Engine) quarter(offset int) string { return a.quarterAt(time.Now().In(a.location()), offset) }
+func (a *Engine) quarter(offset int) string { return a.quarterAt(a.now().In(a.location()), offset) }
 func (a *Engine) localDate(value any) string {
 	s := fmt.Sprint(value)
 	if len(s) < 10 {

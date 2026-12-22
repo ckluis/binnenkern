@@ -99,9 +99,15 @@ func (a *Engine) checkValue(target *Field, value any, made []string, from ...*Re
 		return numeric(target) && (target.Signed || target.Unit == "" && (target.Minimum == nil || *target.Minimum < 0)) && a.checkValue(target, ref[1:], made, from...)
 	}
 	if !ok || !strings.HasPrefix(ref, "$") {
+		// A text can name fields of the source, such as "Visit for {eqp_name}".
+		for _, m := range namedField.FindAllStringSubmatch(ref, -1) {
+			if target.Type != "string" || len(target.Enum) > 0 || !slices.ContainsFunc(from, func(r *Resource) bool { f := r.field(m[1]); return f != nil && !f.protected() }) {
+				return false
+			}
+		}
 		return target.check(value)
 	}
-	if relativeDay(*target, ref) {
+	if relativeDay(*target, ref) || a.isWho(*target, ref) {
 		return true
 	}
 	if route, ok := strings.CutPrefix(ref, newRecord); ok {
@@ -163,11 +169,24 @@ func (a *Engine) valueOf(s *State, value any, made map[string]int, from ...recor
 		}
 		return 0.0
 	}
-	if !ok || !strings.HasPrefix(ref, "$") {
+	if ok && !strings.HasPrefix(ref, "$") {
+		return namedField.ReplaceAllStringFunc(ref, func(m string) string {
+			for _, src := range from {
+				if f := src.resource.field(m[1 : len(m)-1]); f != nil {
+					return plain(src.row[f.Key])
+				}
+			}
+			return m
+		})
+	}
+	if !ok {
 		return value
 	}
 	if isRelativeDay(ref) {
 		return a.relative(ref)
+	}
+	if ref == "$me" {
+		return a.whoever()
 	}
 	if route, ok := strings.CutPrefix(ref, newRecord); ok {
 		route, key, field := strings.Cut(route, ".")
@@ -953,7 +972,13 @@ func (a *Engine) chosen(d Action, key string, x Row) ([]Row, bool) {
 	if len(want) == 0 {
 		rows = slices.Clone(a.state.all(r.Route))
 	}
-	return slices.DeleteFunc(rows, func(row Row) bool { return !a.eligible(Action{Resource: r.Route, Scope: c.Scope}, row) }), true
+	var other any
+	if g := source.resource.fieldOrNil(a.input(d, key).Differs); g != nil {
+		other = x[g.Key]
+	}
+	return slices.DeleteFunc(rows, func(row Row) bool {
+		return row["id"] == other || !a.eligible(Action{Resource: r.Route, Scope: c.Scope}, row)
+	}), true
 }
 func (a *Engine) checkChoices(name string, d Action) error {
 	for key, c := range d.Choices {

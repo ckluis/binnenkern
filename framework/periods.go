@@ -88,7 +88,7 @@ func (a *Engine) periodName(period string) string {
 
 // periods lists the current month, quarter or year and those before it.
 func (a *Engine) periods(kind string, count int) ([]string, error) {
-	now := time.Now().In(a.location())
+	now := a.now().In(a.location())
 	period := now.Format("2006-01")
 	switch kind {
 	case "month":

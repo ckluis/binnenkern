@@ -45,7 +45,9 @@ type Routine struct {
 	Having  map[string]string `json:"Having,omitempty"`
 	Without map[string]string `json:"Without,omitempty"`
 	Of      string            `json:"Of,omitempty"`
-	// Date names the field to follow. Days moves the run away from that day:
+	// Date names the field to follow. It can also be the end of a clock, and
+	// the action runs once that moment has passed.
+	// Days moves the run away from that day:
 	// -3 is three days before it.
 	Date string `json:"Date,omitempty"`
 	Days int    `json:"Days,omitempty"`
@@ -176,6 +178,9 @@ func (a *Engine) checkSchedules() error {
 			}
 			return nil
 		}
+		if a.isTarget(x.Resource, x.Date) && x.Days == 0 && x.Repeat == nil {
+			continue
+		}
 		date := plain(x.Date, "date")
 		if date == nil || x.Days < -365 || x.Days > 365 {
 			return bad("follows no date of " + x.Resource)
@@ -250,6 +255,23 @@ func (a *Engine) chosenBy(x Routine) []Row {
 	keep(x.Having, true)
 	keep(x.Without, false)
 	return rows
+}
+
+// isTarget tells whether a field is the moment at which a clock runs out.
+func (a *Engine) isTarget(route, name string) bool {
+	return slices.ContainsFunc(a.clocks(route), func(c clockKeys) bool { return c.Due == name })
+}
+
+// quiet names the state in which nothing was due. Schedules that follow a
+// clock look again every minute.
+func (a *Engine) quiet() string {
+	at := a.day(0)
+	for _, x := range a.config.Schedules.Items {
+		if a.isTarget(x.Resource, x.Date) {
+			at = a.now().Format("2006-01-02T15:04")
+		}
+	}
+	return fmt.Sprintf("%d %d %s", a.version, a.state.Revision, at)
 }
 
 func dated(v any) (time.Time, bool) {
@@ -427,6 +449,9 @@ func (a *Engine) due(c *scheduling, name string, x Routine) (rows []Row, on stri
 	first := ""
 	if t, ok := dated(since); ok && x.Repeat == nil {
 		first = dayText(t.AddDate(0, 0, -x.Days))
+	}
+	if a.isTarget(x.Resource, x.Date) {
+		last = a.now().Format(momentText)
 	}
 	for _, y := range all {
 		if at := argString(y, key); at != "" && at <= last && at >= first && (x.Repeat != nil || !a.state.Fired[firedKey(name, num(y["id"]), at)]) {
@@ -614,7 +639,7 @@ func (a *Engine) runSchedules() (bool, error) {
 	if e != nil {
 		return false, e
 	}
-	idle := a.config.Schedules == nil || a.quietAt == fmt.Sprintf("%d %d %s", a.version, a.state.Revision, a.day(0))
+	idle := a.config.Schedules == nil || a.quietAt == a.quiet()
 	release()
 	if idle {
 		return false, nil
@@ -694,7 +719,7 @@ func (a *Engine) runSchedules() (bool, error) {
 			}
 		}
 	}
-	a.quietAt = fmt.Sprintf("%d %d %s", a.version, a.state.Revision, today)
+	a.quietAt = a.quiet()
 	return false, nil
 }
 
@@ -797,6 +822,15 @@ func (a *Engine) schedules() []Row {
 		} else {
 			key := full.resource(x.Resource).field(x.Date).Key
 			for _, row := range full.chosenBy(x) {
+				if text := argString(row, key); full.isTarget(x.Resource, x.Date) {
+					if text > a.now().Format(momentText) {
+						count++
+						if next == "" || text < next {
+							next = text
+						}
+					}
+					continue
+				}
 				t, ok := dated(row[key])
 				if !ok {
 					continue
@@ -810,6 +844,9 @@ func (a *Engine) schedules() []Row {
 					next = at
 				}
 			}
+		}
+		if full.isTarget(x.Resource, x.Date) && next != "" {
+			next = a.moment(next)
 		}
 		runs := []Row{}
 		for _, y := range slices.Backward(c.entries(&full.state, name)) {

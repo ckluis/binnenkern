@@ -650,6 +650,13 @@ func (a *Engine) fill(s *State, r Resource, before, x, input Row, create bool) {
 		if v, given := input[f.Name]; given && v != nil {
 			continue
 		}
+		if f.Ends != nil {
+			delete(x, f.Key)
+			if from, ok := dated(x[r.field(f.Ends.From).Key]); ok && x[r.field(f.Ends.Months).Key] != nil {
+				x[f.Key] = f.Ends.of(from, num(x[r.field(f.Ends.Months).Key]))
+			}
+			continue
+		}
 		sources, moved := f.sources(), create
 		for _, from := range sources {
 			link, _, _ := strings.Cut(from, ".")
@@ -657,6 +664,10 @@ func (a *Engine) fill(s *State, r Resource, before, x, input Row, create bool) {
 			moved = moved || before[via.Key] != x[via.Key]
 		}
 		if moved {
+			if f.Derived && f.Optional && len(sources) > 0 {
+				// What the application copied does not outlive its source.
+				delete(x, f.Key)
+			}
 			for _, from := range sources {
 				if v := a.copied(*s, r, from, x); v != nil {
 					x[f.Key] = v
@@ -676,6 +687,8 @@ func (a *Engine) effects(d Action) Row {
 	for k, v := range out {
 		if f := r.fieldOrNil(k); f != nil && relativeDay(*f, v) {
 			out[k] = a.relative(fmt.Sprint(v))
+		} else if f != nil && a.isWho(*f, v) {
+			out[k] = a.whoever()
 		}
 	}
 	return out
@@ -685,17 +698,27 @@ func (a *Engine) defaultFor(f Field) any {
 		return a.relative(f.Default.(string))
 	}
 	if a.isMe(f) {
-		if a.actor.User <= 0 {
-			return nil
-		}
-		return float64(a.actor.User)
+		return a.whoever()
 	}
 	return f.Default
 }
 
+// whoever is the person at work, or nil when the application acts alone.
+func (a *Engine) whoever() any {
+	if a.actor.User <= 0 {
+		return nil
+	}
+	return float64(a.actor.User)
+}
+
+// isWho tells whether a value stands for whoever runs an action.
+func (a *Engine) isWho(f Field, v any) bool {
+	return v == "$me" && f.Ref != "" && f.Ref == a.config.IdentityResource
+}
+
 // isMe tells whether a new record belongs to whoever adds it.
 func (a *Engine) isMe(f Field) bool {
-	return f.Default == "$me" && f.Ref != "" && f.Ref == a.config.IdentityResource
+	return a.isWho(f, f.Default)
 }
 func (a *Engine) relative(v string) string {
 	if v == "$tomorrow" {

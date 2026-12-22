@@ -1,6 +1,8 @@
 package binnenkern
 
 import (
+	"cmp"
+	"errors"
 	"fmt"
 	"maps"
 	"path/filepath"
@@ -102,7 +104,10 @@ func (a *Engine) checkRecords() error {
 // fillRequired repeats because a value can come from a record that is itself
 // missing it, such as a line that copies a new field of its product.
 func (a *Engine) fillRequired(s *State) error {
-	for {
+	for round := 0; ; round++ {
+		if round == 100 {
+			return cmp.Or(a.repeated(s), errors.New("saved records do not settle"))
+		}
 		filled, short := false, map[string]int{}
 		for _, r := range a.model {
 			for _, f := range r.Fields {
@@ -139,6 +144,7 @@ func (a *Engine) fillRequired(s *State) error {
 		}
 		if len(short) == 0 {
 			a.catchUp(s)
+			a.wind(s)
 			return nil
 		}
 		if filled {
@@ -150,7 +156,7 @@ func (a *Engine) fillRequired(s *State) error {
 				if short[f.Name] == 0 {
 					continue
 				}
-				if f.Default == nil {
+				if a.defaultFor(f) == nil {
 					return fmt.Errorf("%d saved %s have no %s. Give the field a default, or make it optional", short[f.Name], r.Route, f.Name)
 				}
 				for _, x := range slices.Clone(s.Rows[r.Route]) {
@@ -163,12 +169,34 @@ func (a *Engine) fillRequired(s *State) error {
 	}
 }
 
+// repeated finds two records with the same number, such as in seed.json.
+func (a *Engine) repeated(s *State) error {
+	for _, r := range a.model {
+		seen := map[int]bool{}
+		for _, x := range s.Rows[r.Route] {
+			id := num(x["id"])
+			if seen[id] {
+				return fmt.Errorf("two %s have the id %d", r.Route, id)
+			}
+			seen[id] = true
+		}
+	}
+	return nil
+}
+
 // catchUp gives records the values they follow. One can follow another.
 func (a *Engine) catchUp(s *State) {
 	for moved := true; moved; {
 		moved = false
 		for _, r := range a.model {
 			for _, f := range r.Fields {
+				if f.Ends != nil {
+					for _, x := range slices.Clone(s.Rows[r.Route]) {
+						if from, ok := dated(x[r.field(f.Ends.From).Key]); ok && x[f.Key] == nil && x[r.field(f.Ends.Months).Key] != nil {
+							s.edit(r.Route, num(x["id"]))[f.Key] = f.Ends.of(from, num(x[r.field(f.Ends.Months).Key]))
+						}
+					}
+				}
 				if f.Follows == "" {
 					continue
 				}

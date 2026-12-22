@@ -22,7 +22,7 @@ func (v *view) reference(route string, f Field, selected any, required bool, non
 	if selected == nil {
 		id = ""
 	}
-	parent := v.parentRef(route, f.Ref)
+	parent := v.dependsOn(route, f)
 	props := Row{"large": false, "name": f.Name, "from": "", "route": route, "field": f, "value": id, "required": required, "parent": parent, "current": "", "blank": "", "none": "Select…"}
 	if len(none) > 0 {
 		props["none"], props["blank"] = none[0], none[0]
@@ -81,7 +81,7 @@ func (a *Engine) referenceOptions(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	v := view{a: a}
-	parent := v.parentRef(route, f.Ref)
+	parent := v.dependsOn(route, *f)
 	var parentKey string
 	if parent != nil && args.Get("parent") != "" {
 		parentKey = a.resource(f.Ref).field(parent["ref"].(string)).Key

@@ -25,6 +25,8 @@ func commands() {
 	command := os.Args[1]
 	args := os.Args[2:]
 	switch command {
+	case "receive":
+		os.Exit(receiveCommand(args, os.Stdin, os.Stderr))
 	case "fleet":
 		fleetCommand(args)
 		os.Exit(0)

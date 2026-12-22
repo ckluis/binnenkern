@@ -5,6 +5,7 @@ import (
 	"maps"
 	"slices"
 	"strings"
+	"time"
 )
 
 // Infer gives a new required link a value in the records an earlier version
@@ -20,6 +21,20 @@ type Infer struct {
 	Add    Row               `json:"add,omitempty"`
 	Always bool              `json:"always,omitempty"`
 	If     string            `json:"if,omitempty"`
+	// Look only finds a record, and leaves the link empty when there is none.
+	// It can find a line, such as the hours a service level allows.
+	Look bool `json:"look,omitempty"`
+}
+
+// Span is the distance between two dates of a record, in whole months that
+// another field gives. Without them there is no end.
+type Span struct {
+	From   string `json:"from"`
+	Months string `json:"months"`
+}
+
+func (p *Span) of(from time.Time, months int) string {
+	return dayText(monthDay(from.Year(), from.Month()+time.Month(months), from.Day()))
 }
 
 func (a *Engine) checkInfer() error {
@@ -41,11 +56,11 @@ func (a *Engine) checkInfer() error {
 				continue
 			}
 			to := a.resource(f.Ref)
-			if to == nil || f.Optional && !f.Infer.Always || len(f.Infer.Match) == 0 {
+			if to == nil || f.Optional && !f.Infer.Always || len(f.Infer.Match) == 0 || f.Infer.Look && (!f.Infer.Always || !f.Optional || len(f.Infer.Add) > 0) {
 				return fmt.Errorf("invalid inference for %s", f.Name)
 			}
 			if f.Infer.Always {
-				if !f.Derived || f.From != "" || f.Default != nil || a.isLine(to.Route) || slices.ContainsFunc(to.Fields, func(f Field) bool { return f.Infer != nil && f.Infer.Always }) {
+				if !f.Derived || f.From != "" || f.Default != nil || a.isLine(to.Route) && !f.Infer.Look || slices.ContainsFunc(to.Fields, func(f Field) bool { return f.Infer != nil && f.Infer.Always }) {
 					return fmt.Errorf("invalid inference for %s", f.Name)
 				}
 				for _, own := range f.Infer.Match {
@@ -81,8 +96,19 @@ func (a *Engine) checkLinks(r *Resource, f Field) error {
 		return fmt.Errorf("%s names unknown view %s", f.Name, f.Fits)
 	}
 	if f.Differs != "" {
-		if g := r.field(f.Differs); f.Ref == "" || g == nil || g.Ref != f.Ref || g.Name == f.Name {
+		if g := r.field(f.Differs); f.Ref == "" || g == nil || g.Ref != f.Ref && !(g.Key == "id" && f.Ref == r.Route) || g.Name == f.Name {
 			return fmt.Errorf("%s cannot differ from %s", f.Name, f.Differs)
+		}
+	}
+	if f.Unless != "" {
+		if g := r.field(f.Unless); g == nil || g.Name == f.Name || !f.Optional || !g.Optional || f.Derived || g.protected() {
+			return fmt.Errorf("%s cannot depend on %s", f.Name, f.Unless)
+		}
+	}
+	if f.Ends != nil {
+		from, months := r.field(f.Ends.From), r.field(f.Ends.Months)
+		if f.Type != "date" || !f.Derived || !f.Optional || f.From != "" || f.Follows != "" || from == nil || from.Type != "date" || from.protected() || months == nil || months.Type != "integer" || months.Ref != "" || months.protected() {
+			return fmt.Errorf("%s needs a date and a number of months to end after", f.Name)
 		}
 	}
 	if f.Follows != "" {
@@ -156,6 +182,7 @@ func (a *Engine) settleRow(s *State, r Resource, id int, values Row) (Row, error
 	}
 	maps.Copy(x, values)
 	a.fill(s, r, old, x, Row{}, false)
+	a.retime(s, r, old, x)
 	if _, e := a.calculate(s, r, x); e != nil {
 		return nil, e
 	}
@@ -169,9 +196,19 @@ func (a *Engine) settleRow(s *State, r Resource, id int, values Row) (Row, error
 // fitting refuses a link to a record that its field is not meant for. Values
 // from before a rule existed stay.
 func (a *Engine) fitting(s *State, r Resource, before, x Row) error {
+	if c := a.config.Clocks; c != nil && c.Hours != nil && c.Hours.Days.Resource == r.Route {
+		if from, to := r.field(c.Hours.Days.From), r.field(c.Hours.Days.To); argString(x, from.Key) >= argString(x, to.Key) {
+			return fmt.Errorf("%s has to be later than %s", to.Label, strings.ToLower(from.Label))
+		}
+	}
 	for _, f := range r.Fields {
+		if f.Unless != "" && x[f.Key] == nil && x[r.field(f.Unless).Key] == nil && !(s.trial || s.draft != "") {
+			return fmt.Errorf("fill in %s or %s", strings.ToLower(f.Label), strings.ToLower(r.field(f.Unless).Label))
+		}
 		if f.Differs != "" && x[f.Key] != nil {
-			if g := r.field(f.Differs); x[f.Key] == x[g.Key] {
+			if g := r.field(f.Differs); x[f.Key] == x[g.Key] && g.Key == "id" {
+				return fmt.Errorf("%s cannot be this record itself", f.Label)
+			} else if x[f.Key] == x[g.Key] {
 				return fmt.Errorf("%s and %s have to be different", g.Label, strings.ToLower(f.Label))
 			}
 		}
@@ -243,7 +280,7 @@ func (a *Engine) kept(s *State, r Resource, f Field, x Row) Row {
 	if found := a.sameValues(s, to, want); len(found) > 0 {
 		return found[0]
 	}
-	if len(f.Infer.Add) == 0 && !f.Infer.Always {
+	if f.Infer.Look || len(f.Infer.Add) == 0 && !f.Infer.Always {
 		return nil
 	}
 	made := Row{"id": float64(max(s.Sequences[to.Route], s.last(to.Route)) + 1), "version": 1.0}

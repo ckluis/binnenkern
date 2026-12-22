@@ -74,6 +74,9 @@ func (root *Engine) Handler() http.Handler {
 			defer output.flush()
 			w = output
 		}
+		if root.receiveHTTP(w, r) {
+			return
+		}
 		var authErr error
 		r, authErr = root.federate(r)
 		if authErr != nil {

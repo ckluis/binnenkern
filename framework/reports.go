@@ -438,22 +438,27 @@ func excluded(rules []Condition, g, k string) bool {
 func (a *Engine) resolveDay(s string) string {
 	switch s {
 	case "monthStart", "nextMonthStart":
-		now := time.Now().In(a.location())
+		now := a.now().In(a.location())
 		m := now.Month()
 		if s == "nextMonthStart" {
 			m++
 		}
 		return time.Date(now.Year(), m, 1, 0, 0, 0, 0, now.Location()).Format(time.DateOnly)
+	case "now":
+		return a.now().Format(momentText)
 	case "today":
 		return a.day(0)
 	case "weekStart":
 		return weekOf(a.day(0))
 	case "lastMonthEnd":
-		now := time.Now().In(a.location())
+		now := a.now().In(a.location())
 		return time.Date(now.Year(), now.Month(), 0, 0, 0, 0, 0, time.UTC).Format(time.DateOnly)
 	}
 	if m := daysAhead.FindStringSubmatch(s); m != nil {
 		return a.day(parseID(m[1]))
+	}
+	if m := hoursAhead.FindStringSubmatch(s); m != nil {
+		return a.now().Add(time.Duration(parseID(m[1])) * time.Hour).Format(momentText)
 	}
 	if m := daysBack.FindStringSubmatch(s); m != nil {
 		return a.day(-parseID(m[1]))

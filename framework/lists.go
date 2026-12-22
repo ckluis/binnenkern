@@ -249,6 +249,11 @@ func (v *view) cell(f Field, x Row) string {
 			return v.a.exact(f.Unit, n)
 		}
 	}
+	if text, ok := value.(string); ok && f.Type == "string" && len(text) >= 20 && text[4] == '-' && text[10] == 'T' {
+		if _, e := time.Parse(time.RFC3339Nano, text); e == nil {
+			return v.a.moment(text)
+		}
+	}
 	return plain(value)
 }
 

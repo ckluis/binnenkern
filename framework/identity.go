@@ -438,10 +438,10 @@ func (a *Engine) checkDefinitions() error {
 		if slices.ContainsFunc(slices.Collect(maps.Values(d.Require)), func(v any) bool { return isRelativeDay(fmt.Sprint(v)) }) {
 			return fmt.Errorf("invalid action requirement %s", k)
 		}
-		for _, values := range []Row{d.Require, d.Set} {
+		for i, values := range []Row{d.Require, d.Set} {
 			for key, v := range values {
 				f := r.field(key)
-				if f == nil || f.protected() || f.Managed || !f.check(v) && !relativeDay(*f, v) || f.Key == "id" || f.Key == "version" {
+				if f == nil || f.protected() || f.Managed || !f.check(v) && !relativeDay(*f, v) && !(i == 1 && a.isWho(*f, v)) || f.Key == "id" || f.Key == "version" {
 					return fmt.Errorf("invalid action value %s", key)
 				}
 			}
