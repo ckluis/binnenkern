@@ -7,6 +7,7 @@ import (
 	"html/template"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
@@ -141,16 +142,13 @@ func (a *Engine) printHTTP(w http.ResponseWriter, r *http.Request, editor bool) 
 	if e == nil {
 		followLinks(t)
 	}
-	number := func(id int) string { return fmt.Sprintf("%s-%d", strings.ToUpper(res.prefix()), id) }
 	var sheets bytes.Buffer
 	for _, id := range ids {
 		if e != nil {
 			break
 		}
-		row := a.context(*res, a.state.find(route, id), 0)
-		row["route"], row["id"], row["number"] = route, float64(id), number(id)
 		sheets.WriteString(`<article class="bk-sheet">`)
-		e = t.ExecuteTemplate(&sheets, p.Component, row)
+		e = t.ExecuteTemplate(&sheets, p.Component, a.printRow(res, id))
 		sheets.WriteString("</article>\n")
 	}
 	if e != nil {
@@ -160,31 +158,28 @@ func (a *Engine) printHTTP(w http.ResponseWriter, r *http.Request, editor bool) 
 	// Browsers offer the title as the name of the file.
 	title := fmt.Sprintf("%s %s", label(route), a.day(0))
 	if one {
-		title = number(ids[0])
-		if p.Name != "" {
-			x := a.state.find(route, ids[0])
-			f := res.fieldOrNil(p.Name)
-			if f != nil && f.Ref != "" {
-				if to := a.resource(f.Ref); to != nil && x[f.Key] != nil {
-					if y := a.state.find(f.Ref, num(x[f.Key])); y != nil {
-						title += " " + a.recordTitle(*to, y)
-					}
-				}
-			} else if f != nil {
-				title += " " + plain(x[f.Key])
-			}
-		}
+		title = a.printTitle(res, ids[0])
 	}
 	paper := r.URL.Query().Get("paper")
 	if papers[paper] == "" {
-		if paper = p.Paper; paper == "" {
-			paper = "A4"
+		paper = cmpOr(p.Paper, "A4")
+	}
+	if r.URL.Query().Has("pdf") {
+		raw, e := makePDF(title, paper, sheets.Bytes())
+		if e != nil {
+			http.Error(w, e.Error(), 422)
+			return true
 		}
+		a.sendFile(w, r, fileName(title+".pdf"), "application/pdf", raw)
+		return true
 	}
 	back := "/" + p.page(route)
 	if one {
 		back += "/" + text
 	}
+	with := r.URL.Query()
+	with.Set("pdf", "1")
+	pdf := "/print/" + path + "?" + with.Encode()
 	var choices []Row
 	for _, name := range []string{"A4", "Letter"} {
 		q := r.URL.Query()
@@ -196,10 +191,57 @@ func (a *Engine) printHTTP(w http.ResponseWriter, r *http.Request, editor bool) 
 	_, e = os.Stat(filepath.Join(a.opt.Dir, "public", "print.css"))
 	own := e == nil
 	html := a.printed(sheets.Bytes())
-	if e = printShell.Execute(w, Row{"Title": title, "Paper": paper, "Papers": choices, "Back": back, "Count": len(ids), "More": more, "Own": own, "Sheets": template.HTML(html), "Lang": a.execution().Language, "Dir": a.execution().Direction}); e != nil {
+	if e = printShell.Execute(w, Row{"PDF": pdf, "Title": title, "Paper": paper, "Papers": choices, "Back": back, "Count": len(ids), "More": more, "Own": own, "Sheets": template.HTML(html), "Lang": a.execution().Language, "Dir": a.execution().Direction}); e != nil {
 		http.Error(w, e.Error(), 500)
 	}
 	return true
+}
+
+func (a *Engine) printRow(r *Resource, id int) Row {
+	row := a.context(*r, a.state.find(r.Route, id), 0)
+	row["route"], row["id"], row["number"] = r.Route, float64(id), numberOf(r, id)
+	return row
+}
+
+// printTitle is the name of a printed record: its number, and the field that
+// closes the name.
+func (a *Engine) printTitle(r *Resource, id int) string {
+	title, name := numberOf(r, id), a.config.Prints[r.Route].Name
+	x, f := a.state.find(r.Route, id), r.fieldOrNil(name)
+	if name == "" || f == nil || x[f.Key] == nil {
+		return title
+	}
+	if f.Ref == "" {
+		return title + " " + plain(x[f.Key])
+	}
+	if to := a.resource(f.Ref); to != nil {
+		if y := a.state.find(f.Ref, num(x[f.Key])); y != nil {
+			return title + " " + a.recordTitle(*to, y)
+		}
+	}
+	return title
+}
+
+// printPDF is the document of one record as the caller sees it, for an email.
+func (a *Engine) printPDF(route string, id int) (name string, raw []byte, e error) {
+	p, known := a.config.Prints[route]
+	r := a.resource(route)
+	if !known || r == nil || !a.opens(p.page(route)) || a.state.find(route, id) == nil {
+		return "", nil, missing
+	}
+	v := &view{a: a, path: "/print/" + joinRecord(route, id), args: url.Values{}, cache: map[string][]Row{}}
+	t, e := a.templates(v, Row{"route": route, "id": id}, io.Discard)
+	if e != nil {
+		return "", nil, e
+	}
+	followLinks(t)
+	var sheet bytes.Buffer
+	if e = t.ExecuteTemplate(&sheet, p.Component, a.printRow(r, id)); e != nil {
+		return "", nil, e
+	}
+	title := a.printTitle(r, id)
+	raw, e = makePDF(title, cmpOr(p.Paper, "A4"), sheet.Bytes())
+	return fileName(title + ".pdf"), raw, e
 }
 
 // printed leaves out the links a role may not follow.
@@ -215,7 +257,7 @@ var printShell = template.Must(template.New("print").Parse(`<!doctype html>
 <title>{{.Title}}</title><link rel="stylesheet" href="/print.css?paper={{.Paper}}{{if gt .Count 1}}&amp;several=yes{{end}}">{{if .Own}}<link rel="stylesheet" href="/static/print.css">{{end}}<script defer src="/print.js"></script></head><body class="bk-print">
 <nav class="bk-printbar"><a href="{{.Back}}">Back</a><strong>{{.Title}}{{if gt .Count 1}} · {{.Count}} documents{{end}}</strong>
 <span>{{range .Papers}}<a href="{{.href}}" {{if .on}}aria-current="true"{{end}}>{{.name}}</a>{{end}}</span>
-<button type="button" data-print>Print or save as PDF</button></nav>
+{{if .Count}}<a href="{{.PDF}}" download>Download PDF</a>{{end}}<button type="button" data-print>Print</button></nav>
 {{if .More}}<p class="bk-printnote">Only the first {{.Count}} are here. Narrow the list to print the other {{.More}}.</p>{{end}}
 {{if not .Count}}<p class="bk-printnote">Nothing to print. No record fits these filters.</p>{{end}}
 {{.Sheets}}</body></html>`))

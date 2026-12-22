@@ -425,7 +425,11 @@ func (a *Engine) compare(s Snapshot, extend, fill bool) (*Engine, error) {
 			relaxed := extend && (f.Optional || !o.Optional) && (o.Unique || !f.Unique) && (f.Limit == 0 || o.Limit != 0 && f.Limit >= o.Limit)
 			// A stored value may become a calculated one, in the same column.
 			managed := o.Managed == f.Managed || extend && f.Formula != ""
-			if o.Key != f.Key || o.Type != f.Type || o.Ref != f.Ref || !managed || o.Private != f.Private || string(encode(o.Privacy)) != string(encode(f.Privacy)) || !relaxed && (o.Unique != f.Unique || o.Limit != f.Limit || o.Optional != f.Optional) {
+			// A restricted value may open up to the people who work with it. It
+			// is stored the same way, and still belongs to the same person.
+			private := o.Private == f.Private && string(encode(o.Privacy)) == string(encode(f.Privacy)) ||
+				extend && o.Privacy != nil && f.Privacy != nil && o.Privacy.Class == "restricted" && f.Privacy.Class == "personal" && !f.Private && o.Privacy.Subject == f.Privacy.Subject && o.Privacy.Purpose == f.Privacy.Purpose
+			if o.Key != f.Key || o.Type != f.Type || o.Ref != f.Ref || !managed || !private || !relaxed && (o.Unique != f.Unique || o.Limit != f.Limit || o.Optional != f.Optional) {
 				return nil, fmt.Errorf("physical changes require a migration: %s", f.Name)
 			}
 		}

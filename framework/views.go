@@ -440,6 +440,14 @@ func (v *view) functions(ctx Row) template.FuncMap {
 		},
 		"may":         v.a.may,
 		"discussion":  func(route string, id any) Row { return v.a.discussion(route, num(id), parseID(v.args.Get("messages"))) },
+		"attachments": func(route string, id any) Row { return v.a.attachments(route, num(id)) },
+		"emails":      func(route string, id any) Row { return v.a.emails(route, num(id)) },
+		"writes":      func(route string, id any) bool { return v.a.goesOut(route, num(id)) },
+		"compose": func(about, template string) Row {
+			route, id := splitRecord(v.a.recordLink(about))
+			return v.a.compose(route, id, parseID(template))
+		},
+		"mailWords":   func() []Row { return v.a.mailWords() },
 		"mentionedIn": func(route string, id any) []Row { return v.a.mentionedIn(route, num(id)) },
 		"inbox":       v.inbox, "figures": v.a.figures, "tally": v.a.tally, "tallied": v.a.tallied,
 		"columns": v.columns, "listFields": v.listFields, "activeFilters": v.activeFilters, "keep": v.keep, "cell": func(field Field, row Row) string { return v.cell(field, row) },

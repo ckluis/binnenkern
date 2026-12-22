@@ -179,7 +179,7 @@ document.addEventListener('keydown',e=>{
 })
 // A standalone record uses native navigation, so warn before leaving an unfinished note.
 window.addEventListener('beforeunload',event=>{
- if(one('body > main[record] .note[data-dirty] textarea,form[data-dirty] textarea[data-mentions]')?.value||one('form[data-calculate][data-dirty]')){
+ if(one('body > main[record] .note[data-dirty] textarea,form[data-dirty] textarea[data-mentions]')?.value||one('form:is([data-calculate],[data-letter])[data-dirty]')){
   event.preventDefault()
   event.returnValue=true
  }
@@ -278,6 +278,13 @@ async function submit(url,body,form){
    form.closest('[popover]')?.hidePopover()
    await refresh(true)
    outcome(run)
+   return
+  }
+  if(form&&'leave' in form.dataset){
+   const saved=await response.json()
+   sessionStorage.setItem('bk-said',form.dataset.said||'Saved')
+   form.removeAttribute('data-dirty')
+   location.assign(pageBase+saved.href+(form.dataset.leave||''))
    return
   }
   if(form?.dataset.create==='yes'&&('then' in form.dataset||!dialog?.open)){

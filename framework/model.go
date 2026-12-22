@@ -123,6 +123,9 @@ type Config struct {
 	SavedViews  *SavedViews            `json:"SavedViews,omitempty"`
 	// Discussions gives every record a conversation with mentions.
 	Discussions *Discussions `json:"Discussions,omitempty"`
+	// Files keeps files with any record. Mail sends email about one.
+	Files *Files `json:"Files,omitempty"`
+	Mail  *Mail  `json:"Mail,omitempty"`
 	// Inbox lists what waits for a person. Homes has the numbers on the home
 	// page of each role, and of the administrator under "admin".
 	Inbox  *Inbox              `json:"Inbox,omitempty"`
@@ -191,26 +194,33 @@ type State struct {
 	Subscription   *Subscription  `json:"subscription,omitempty"`
 	delta          *change
 	pendingCleanup *cleanup
-	Checks         map[int]Check    `json:"checks,omitempty"`
-	Runs           []Run            `json:"runs,omitempty"`
-	Jobs           []Job            `json:"jobs,omitempty"`
-	Rows           map[string][]Row `json:"rows"`
-	Revision       int              `json:"revision"`
-	Events         []Row            `json:"events"`
-	Feedback       []Feedback       `json:"feedback"`
-	Fired          map[string]bool  `json:"fired"`
+	// dropped names the contents of files to delete once this is committed.
+	dropped  []string
+	Checks   map[int]Check    `json:"checks,omitempty"`
+	Runs     []Run            `json:"runs,omitempty"`
+	Jobs     []Job            `json:"jobs,omitempty"`
+	Rows     map[string][]Row `json:"rows"`
+	Revision int              `json:"revision"`
+	Events   []Row            `json:"events"`
+	Feedback []Feedback       `json:"feedback"`
+	Fired    map[string]bool  `json:"fired"`
 }
 type Options struct {
-	BootstrapFile                                 string
-	Portfolio                                     *Portfolio
-	MaxResidentRows                               int
-	AppPrefix                                     string
-	Release                                       string
-	DisableObservation                            bool
-	Destinations                                  map[string]Destination
-	Federation                                    *Federation
-	Operations                                    map[string]Operation
-	KeyDirectory, ErasureDirectory                string
+	BootstrapFile                  string
+	Portfolio                      *Portfolio
+	MaxResidentRows                int
+	AppPrefix                      string
+	Release                        string
+	DisableObservation             bool
+	Destinations                   map[string]Destination
+	Federation                     *Federation
+	Operations                     map[string]Operation
+	KeyDirectory, ErasureDirectory string
+	// FileDirectory holds the contents of files. Several processes of one
+	// application share it, and a backup copies it with the database.
+	FileDirectory string
+	// Mailer sends email. Without it, an email is written and kept.
+	Mailer                                        *Mailer
 	StrictText, ReplayPrivacy                     bool
 	PrivacyKey                                    []byte
 	Protect                                       bool
@@ -227,6 +237,8 @@ type Options struct {
 type Engine struct {
 	matched                 matched
 	stopReports             context.CancelFunc
+	stopMail                context.CancelFunc
+	mailDone                chan struct{}
 	reportsDone             chan struct{}
 	recent                  []Outcome
 	machine                 *Automation
@@ -323,6 +335,9 @@ func Open(o Options) (*Engine, error) {
 		}
 	}
 	if err := a.checkDestinations(); err != nil {
+		return nil, err
+	}
+	if err := o.Mailer.check(); err != nil {
 		return nil, err
 	}
 	if err := a.checkDirectory(); err != nil {
@@ -483,6 +498,7 @@ func Open(o Options) (*Engine, error) {
 		a.startObservation()
 		a.startJobs()
 		a.startDelivery()
+		a.startMail()
 		if o.Portfolio != nil {
 			ctx, cancel := context.WithCancel(context.Background())
 			a.stopReports = cancel
@@ -497,6 +513,11 @@ func (a *Engine) Close() {
 		a.stopReports()
 		<-a.reportsDone
 		a.stopReports = nil
+	}
+	if a.stopMail != nil {
+		a.stopMail()
+		<-a.mailDone
+		a.stopMail = nil
 	}
 	if a.cancelDelivery != nil {
 		a.cancelDelivery()
@@ -679,6 +700,12 @@ func (a *Engine) checkModel() error {
 	if err := a.checkDiscussions(); err != nil {
 		return err
 	}
+	if err := a.checkFiles(); err != nil {
+		return err
+	}
+	if err := a.checkMail(); err != nil {
+		return err
+	}
 	if err := a.checkInbox(); err != nil {
 		return err
 	}
@@ -763,7 +790,7 @@ func (s State) clone() State {
 		c.Rows = maps.Clone(s.scope.everything())
 		c.scope, c.index = nil, nil
 	}
-	c.delta, c.receipt, c.pendingCleanup = nil, nil, nil
+	c.delta, c.receipt, c.pendingCleanup, c.dropped = nil, nil, nil, nil
 	if s.Subscription != nil {
 		v := *s.Subscription
 		c.Subscription = &v
@@ -1092,7 +1119,10 @@ func (a *Engine) commit(s State) error {
 	s.pendingCleanup = nil
 	s.receipt = nil
 	s.retold = nil
+	dropped := s.dropped
+	s.dropped = nil
 	a.adopt(s)
+	a.dropBlobs(dropped)
 	return nil
 }
 

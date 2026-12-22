@@ -42,6 +42,8 @@ type Policy struct {
 	Pages  []string `json:"Pages,omitempty"`
 	Create []string `json:"Create,omitempty"`
 	Edit   []string `json:"Edit,omitempty"`
+	// Email lists the records this role may write emails about.
+	Email []string `json:"Email,omitempty"`
 }
 
 func parseID(s string) int                { n, _ := strconv.Atoi(s); return n }
@@ -154,6 +156,7 @@ func (a *Engine) as(id Identity) *Engine {
 	b.opt.ErasureDirectory = a.opt.ErasureDirectory
 	b.opt.PrivacyKey = a.opt.PrivacyKey
 	b.opt.Tenant = a.opt.Tenant
+	b.opt.Mailer = a.opt.Mailer
 	if id.Role == "admin" {
 		b.policy = nil
 		b.compiled = a.compiled

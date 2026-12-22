@@ -146,12 +146,12 @@ func numberOf(r *Resource, id int) string {
 // talks tells whether the caller can read a record, and so its discussion.
 func (a *Engine) talks(route string, id int) bool {
 	d := a.config.Discussions
-	return d != nil && a.resource(route) != nil && !a.isLine(route) && !slices.Contains(a.internal(), route) && id > 0 && a.state.find(route, id) != nil
+	return d != nil && a.reads(route, id)
 }
 
 // internal lists the resources that keep what the framework itself needs.
 func (a *Engine) internal() []string {
-	out := a.config.Discussions.resources()
+	out := a.guarded()
 	if a.config.SavedViews != nil {
 		out = append(out, a.config.SavedViews.Resource)
 	}
@@ -351,7 +351,7 @@ func (t *talk) save(s *State, r *Resource, id int, in Row) (Row, error) {
 	if id > 0 {
 		in[r.prefix()+"_version"] = s.find(r.Route, id)["version"]
 	}
-	return t.full.applyDocument(s, *r, id, in, true, "@discussion")
+	return t.full.applyDocument(s, *r, id, in, true, keptAction)
 }
 
 // hear makes a person follow a record. They have seen everything up to seen.
@@ -711,14 +711,24 @@ func (a *Engine) readDiscussion(route string, id int) (Row, error) {
 	return x, nil
 }
 
-// forget clears what was said about a record whose private values are erased.
-// The journal of changes never holds the text of a message.
+// forget clears what was said about a record whose private values are erased,
+// its files and its emails. The journal of changes never holds the text of a
+// message, the name of a file or the content of an email.
 func (a *Engine) forget(s *State, route string, id int) {
+	about := joinRecord(route, id)
+	if k := a.filing(); k != nil {
+		for _, x := range k.ofRecord(s, about) {
+			k.take(s, num(x["id"]), "[removed]")
+		}
+	}
+	if m := a.mailing(); m != nil {
+		m.forget(a, s, route, id)
+	}
 	t := a.talk()
 	if t == nil {
 		return
 	}
-	for _, x := range t.said(s, joinRecord(route, id)) {
+	for _, x := range t.said(s, about) {
 		n := num(x["id"])
 		for _, m := range s.where(t.mentions.Route, t.message, float64(n)) {
 			s.remove(t.mentions.Route, num(m["id"]))

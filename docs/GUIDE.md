@@ -667,6 +667,75 @@ These attributes work on any form in a live page:
 | `data-again="FORM-ID"` | Puts the cursor back in that form, for the next message |
 | `data-fresh="KEY"` | Keeps this part of the page up to date while the rest waits for an unsent draft |
 
+### Keep files with a record
+
+`Files` lets people add files to any record they can open. What describes a file is an ordinary resource that you define.
+
+```json
+"Files": {"Resource": "files", "About": "fil_about", "Author": "fil_usr_fk", "At": "fil_at", "Title": "fil_title",
+  "Type": "fil_type", "Size": "fil_size", "Store": "fil_store", "Key": "fil_key", "Removed": "fil_removed", "MaxMegabytes": 25}
+```
+
+`fil_about` is a text with `"any": true`. `fil_title` and `fil_key` need the privacy class `personal`, and `fil_store` and `fil_key` are optional. Give no role access to the resource. `MaxMegabytes` limits one file, up to 100.
+
+The contents lie in a directory of their own, outside the database. Each file is encrypted with its own key, and the key is in the record. Someone who has only the directory can read nothing. When a file is removed, or its record is cleaned up under the privacy rules, the key goes too, so older copies of the directory cannot bring the file back. An older copy of the database still has the key.
+
+Whoever can read the record can open its files. Only the person who added a file, or an administrator, can remove it. The type comes from the contents, never from the sender. The browser shows pictures, PDFs and plain text, and downloads everything else.
+
+In a page, `attachments "orders" .sor_id` returns `items`, `count` and `may`. These attributes do the rest:
+
+| Attribute | Effect |
+| --- | --- |
+| `data-files="26214400"` | On a form for `/api/attachments` with a hidden `about` and a file input. Takes files dropped anywhere on the record and pictures from the clipboard. The value is the limit in bytes. |
+| `data-uploads` | The place in that form for the progress of each upload |
+| `data-pictures` and `data-look="NAME"` | A list, and the links in it that open as pictures one after the other |
+
+Programs use `GET /api/attachments?about=orders/9`, `POST` with `about` and `file` as a form with files, and `GET /attachment/7` for the contents. Agents have the tool `record_files`.
+
+**Where the files are.** Without a setting they lie in `.data/files` of the app. Set `BINNENKERN_FILES`, or `FileDirectory` in a deployment, to another directory that only the server can read. Several servers of one database need the same directory, and every other database needs its own. Back it up together with the database: first the database, then the directory. A restored database needs its own copy of the directory, because removing a file there would remove it for the original as well. This compares the two:
+
+```bash
+go run ./cmd/binnenkern -app path/to/app -files check
+go run ./cmd/binnenkern -app path/to/app -files clean
+```
+
+`clean` also deletes contents without a record that are older than a day, such as those of an upload that broke off.
+
+### Send emails about a record
+
+`Mail` lets people email a document from its record, with a text from a template and the document as a PDF.
+
+```json
+"Mail": {
+  "Emails": {"Resource": "emails", "About": "eml_about", "Author": "eml_usr_fk", "At": "eml_at", "To": "eml_to", "Copy": "eml_copy",
+    "Subject": "eml_subject", "Body": "eml_body", "Files": "eml_files", "Status": "eml_status", "Detail": "eml_detail",
+    "Tries": "eml_tries", "Next": "eml_next"},
+  "Templates": {"Resource": "email_templates", "Name": "etm_name", "For": "etm_for", "Subject": "etm_subject", "Body": "etm_body"},
+  "Company": "cpy_name",
+  "Addresses": {"accounts": "acc_email"},
+  "People": {"Resource": "contacts", "Address": "con_email", "Parties": {"accounts": "con_acc_fk"}},
+  "Records": {"quotes": {"Party": "quo_acc_fk", "Words": {"amount": "quo_amount"}, "Then": "send_quote", "Not": [],
+    "Subject": "Quotation {number}", "Body": "Hello {first name},\n\nOur offer for {amount} is attached.\n\n{me}"}}}
+```
+
+- `Records` lists what people can write about. `Party` is the link to the customer or supplier, and its addresses are offered first. `Subject` and `Body` are the text to start from. `Not` names views of records that must not go out yet.
+- Words in braces are filled in. Every record has `{number}`, `{title}`, `{first name}`, `{me}`, `{company}` and `{today}`, and `Words` adds fields. A word without a value disappears together with the space before it. An email with a word that nobody filled in is not sent.
+- `Then` is an action that belongs to sending, such as marking a quotation as sent. The person can leave it out.
+- `Email` in a role's policy lists the records it writes about. A role without the purpose of a personal address never sees it, neither as a suggestion nor in an email that a colleague wrote. It reads *someone at acme.example* instead.
+- `eml_to`, `eml_copy`, `eml_subject`, `eml_body` and `eml_detail` need the privacy class `personal`. `eml_status` needs the values `queued`, `sending`, `sent`, `kept`, `failed` and `canceled`.
+
+An email waits ten seconds, and its author can take it back until then. If the mail server is busy, the app tries again after 1, 4, 16, 64 and 256 minutes. A refusal goes to the author's inbox. If a server stops in the middle of sending, nobody knows whether the email arrived, so the app asks a person instead of sending it twice. The PDF that went out stays with the email, whatever happens to the record later. Cleaning up a person under the privacy rules also clears the emails to them.
+
+In a page, `compose "quotes/5" ""` returns everything the form needs, `emails "quotes" .quo_id` lists what was written, and `writes "quotes" .quo_id` tells whether to offer the button. A form with `data-letter` shows what is typed in elements with `data-mirror="FIELD"`. Programs use `/api/emails`, and agents read emails with `record_emails`.
+
+**The mail server** is a setting of the installation. Put it in a file that only the server can read, outside the project, and set `BINNENKERN_MAIL` to its path, or `MailFile` in a deployment:
+
+```json
+{"server": "smtp.example.com:587", "user": "office", "password": "...", "from": "Example Shop <office@example.com>", "replyTo": "sales@example.com"}
+```
+
+The connection has to be encrypted, with `"security": "starttls"`, which is the default, or `"tls"`. Only a server on the same computer may use `"none"`. For tests, `{"folder": "/full/path", "from": "test@example.com"}` writes each email to a file and sends nothing. Without a mail server, emails are kept with the record, and people can open them in their own mail program. Start a copy of a database without `BINNENKERN_MAIL`, or it sends what still waits there.
+
 ### Commands and keys
 
 Every live page with a `data-commands` button has the command menu. It opens with Command K or Ctrl K and offers the actions of the record at hand, a new record, the pages in the navigation, and records by number or name. The record at hand is the one in the side panel, on the page, or in the row the keys are on.
@@ -744,9 +813,25 @@ The collection and each of its groups then have `Ages`, a list with `Label`, `To
 | --- | --- |
 | `/print/invoices/7` | One document |
 | `/print/invoices?scope=open` | Every record of that list, up to 100, each on a new page. It takes the same address as the list. |
+| `/print/invoices/7?pdf=1` | The document as a PDF. Add `&view=1` to show it in the browser. |
 | `?paper=A4` | Another paper size. `Paper` sets the default, `A4` or `Letter`. |
 
-The reader prints it or saves it as a PDF from the browser. The framework sets the page size, repeats table headings on the next page and keeps rows whole. A single document gets page numbers. Put the look of the document itself in `public/print.css`. A role can print exactly what it can read. `printable "invoices"` tells a template whether to offer the button.
+The reader prints it from the browser, or downloads the PDF that the server makes. The framework sets the page size, repeats table headings on the next page and keeps rows whole. A single document gets page numbers. Put the look of the document itself in `public/print.css`. A role can print exactly what it can read. `printable "invoices"` tells a template whether to offer the button.
+
+**PDFs without a browser.** The server makes the PDF from the same component, so there is one document to maintain. It knows headings, paragraphs, tables with `class="num"` for numbers, and lists of terms. It does not read your stylesheet, so a few attributes describe the layout:
+
+| Attribute | Effect |
+| --- | --- |
+| `data-columns="3 2"` | The children stand side by side with these widths |
+| `data-align="right"` | Right-aligned text |
+| `data-rule` | A line below |
+| `data-tint` | A shaded box |
+| `data-sums` and `data-total` | A list of totals on the right, and the line that stands out |
+| `data-mark` | A large word across the page, such as Draft |
+| `data-sign="1 1 1"` | Lines to sign on |
+| `data-paper="no"` | Left out of the PDF |
+
+The PDF uses Helvetica and has the letters of Western European languages. It refuses a text with other letters instead of leaving gaps. Print those from the browser.
 
 A print can belong to another page. With `"Page": "aging"`, a role that opens `/aging` can print a customer statement at `/print/accounts/7`, even without a page for accounts. The component can read `period` from the address.
 
@@ -1061,6 +1146,7 @@ When you add fields, formulas or tables to an app, its saved records are brought
 - When a record in `Records` gives a value for the new field, that record takes it instead of the default.
 - `Records` in app.json lists reference records that the rules rely on, by resource, such as the accounts a workflow posts to. Each one needs its id. Missing ones are added to new and existing workspaces. Existing ones are never overwritten.
 - An existing field can become a calculated one, become optional, stop being unique or allow longer text.
+- A restricted field can become personal when its subject and purpose stay the same. From then on, roles with that purpose see it.
 - Each changed record gets a new version, so a form opened before the upgrade cannot overwrite it.
 
 A file workspace upgrades when it opens, and the file itself changes at the next save. Copy it first if you may need to go back. For PostgreSQL, compare the files of the app with the database, then apply the version that the plan prints:

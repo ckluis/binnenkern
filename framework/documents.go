@@ -9,7 +9,7 @@ import (
 
 // Keep advertised operations consistent with the lifecycle enforced at commit.
 func (a *Engine) directWrite(route string, update bool) bool {
-	if a.isLine(route) || slices.Contains(a.config.Discussions.resources(), route) {
+	if a.isLine(route) || slices.Contains(a.guarded(), route) {
 		return false
 	}
 	for _, l := range a.config.Lifecycles {

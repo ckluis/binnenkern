@@ -135,11 +135,11 @@ func configError(file string, out any) error {
 }
 
 type deployment struct {
-	Bootstrap, Snapshot                                                                                              string
-	portfolio                                                                                                        *bk.Portfolio
-	MaxResidentRows                                                                                                  int
-	AppPrefix, Tenant, Dir, DatabaseEnv, IdentityFile, ProviderFile, DestinationFile, KeyDirectory, ErasureDirectory string
-	StrictText                                                                                                       bool
+	Bootstrap, Snapshot                                                                                                                       string
+	portfolio                                                                                                                                 *bk.Portfolio
+	MaxResidentRows                                                                                                                           int
+	AppPrefix, Tenant, Dir, DatabaseEnv, IdentityFile, ProviderFile, DestinationFile, KeyDirectory, ErasureDirectory, FileDirectory, MailFile string
+	StrictText                                                                                                                                bool
 }
 
 func (d deployment) open(offline bool) (*bk.Engine, error) {
@@ -150,7 +150,7 @@ func (d deployment) open(offline bool) (*bk.Engine, error) {
 	return bk.Open(o)
 }
 func (d deployment) options(offline bool) (bk.Options, error) {
-	o := bk.Options{Portfolio: d.portfolio, CheckOnly: offline, MaxResidentRows: d.MaxResidentRows, AppPrefix: d.AppPrefix, Release: os.Getenv("BINNENKERN_RELEASE"), DisableObservation: os.Getenv("BINNENKERN_DISABLE_OBSERVATION") == "1", Dir: d.Dir, Tenant: d.Tenant, DatabaseURL: os.Getenv(d.DatabaseEnv), KeyDirectory: d.KeyDirectory, ErasureDirectory: d.ErasureDirectory, StrictText: d.StrictText, Operations: sampleOperations()}
+	o := bk.Options{Portfolio: d.portfolio, CheckOnly: offline, MaxResidentRows: d.MaxResidentRows, AppPrefix: d.AppPrefix, Release: os.Getenv("BINNENKERN_RELEASE"), DisableObservation: os.Getenv("BINNENKERN_DISABLE_OBSERVATION") == "1", Dir: d.Dir, Tenant: d.Tenant, DatabaseURL: os.Getenv(d.DatabaseEnv), KeyDirectory: d.KeyDirectory, ErasureDirectory: d.ErasureDirectory, FileDirectory: d.FileDirectory, StrictText: d.StrictText, Operations: sampleOperations()}
 	if o.DatabaseURL == "" || d.IdentityFile == "" {
 		return o, fmt.Errorf("database and identity file required")
 	}
@@ -164,6 +164,11 @@ func (d deployment) options(offline bool) (bk.Options, error) {
 	}
 	if d.DestinationFile != "" {
 		if e := configError(d.DestinationFile, &o.Destinations); e != nil {
+			return o, e
+		}
+	}
+	if d.MailFile != "" {
+		if e := configError(d.MailFile, &o.Mailer); e != nil {
 			return o, e
 		}
 	}

@@ -1,0 +1,1200 @@
+package binnenkern
+
+import (
+	"bytes"
+	"cmp"
+	"context"
+	"crypto/rand"
+	"crypto/tls"
+	"encoding/base64"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"maps"
+	"mime"
+	"mime/quotedprintable"
+	"net"
+	"net/http"
+	"net/mail"
+	"net/smtp"
+	"net/textproto"
+	"net/url"
+	"os"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+	"unicode/utf8"
+)
+
+// Mail sends email about a record, such as a quotation to a customer. The
+// email is an ordinary record, written in the same commit as what it needs, and
+// a worker sends it afterwards. So a page never waits for a mail server, and an
+// email is never sent for something that was not saved.
+//
+// Everyone who can read the record reads its emails. Who may write one is a
+// list in the policy of the role.
+type Mail struct {
+	Emails    EmailFields
+	Templates TemplateFields
+	// Records lists what people write emails about.
+	Records map[string]MailRecord
+	// Addresses names the field with the general address of a customer or a
+	// supplier. People are the persons who work there.
+	Addresses map[string]string `json:"Addresses,omitempty"`
+	People    *MailPeople       `json:"People,omitempty"`
+	// Company is a field of a single record with the name of the sender.
+	Company string `json:"Company,omitempty"`
+}
+
+type EmailFields struct {
+	Resource, About, Author, At, To, Copy, Subject, Body, Files, Status, Detail, Tries, Next string
+}
+
+// TemplateFields describes texts that people keep for the emails they write
+// often. A template belongs to one kind of record.
+type TemplateFields struct {
+	Resource, Name, For, Subject, Body string
+}
+type MailRecord struct {
+	// Party is the field with the customer or supplier. Without it, the record
+	// is one itself, or a person.
+	Party string `json:"Party,omitempty"`
+	// Words are the names a template uses for fields, such as {due}.
+	Words map[string]string `json:"Words,omitempty"`
+	// Then is an action that belongs to sending the document, such as marking
+	// a quotation as sent.
+	Then string `json:"Then,omitempty"`
+	// Not names views of records that never go out, such as unapproved orders.
+	Not []string `json:"Not,omitempty"`
+	// Subject and Body are the text to start from before anyone writes a
+	// template, and the first choice after that.
+	Subject, Body string
+}
+type MailPeople struct {
+	Resource, Address string
+	// Parties names the field that links a person to a customer or supplier.
+	Parties map[string]string
+}
+
+// Mailer is the mail server of an installation. It is a setting of the server
+// and never part of an application.
+type Mailer struct {
+	// Server is the host and port of an SMTP server.
+	Server         string `json:"server,omitempty"`
+	User, Password string
+	// From is the address emails come from. ReplyTo is where answers go.
+	From    string `json:"from"`
+	ReplyTo string `json:"replyTo,omitempty"`
+	// Security is starttls, which is the default, or tls. A server on this
+	// computer may use none.
+	Security string `json:"security,omitempty"`
+	// Folder writes each email to a file instead of sending it, for tests.
+	Folder string `json:"folder,omitempty"`
+}
+
+const (
+	mailQueued   = "queued"
+	mailSending  = "sending"
+	mailSent     = "sent"
+	mailKept     = "kept"
+	mailFailed   = "failed"
+	mailCanceled = "canceled"
+
+	maxRecipients = 20
+	maxMailBytes  = 20 << 20
+	mailTries     = 6
+)
+
+var mailStates = []string{mailQueued, mailSending, mailSent, mailKept, mailFailed, mailCanceled}
+
+// Whoever sends an email can take it back for this long.
+var mailHold = 10 * time.Second
+
+func (m *Mailer) check() error {
+	if m == nil {
+		return nil
+	}
+	if m.Folder != "" {
+		if m.Server != "" || !filepath.IsAbs(m.Folder) {
+			return fmt.Errorf("the mail folder needs a full path and no server")
+		}
+	} else {
+		host, port, e := net.SplitHostPort(m.Server)
+		if e != nil || host == "" || port == "" {
+			return fmt.Errorf("the mail server needs a host and a port, such as smtp.example.com:587")
+		}
+		if !slices.Contains([]string{"", "starttls", "tls", "none"}, m.Security) || m.Security == "none" && !localHost(host) {
+			return fmt.Errorf("use starttls or tls for a mail server on another computer")
+		}
+	}
+	if _, e := mail.ParseAddress(m.From); e != nil {
+		return fmt.Errorf("the mail settings need a from address")
+	}
+	if _, e := mail.ParseAddress(m.ReplyTo); m.ReplyTo != "" && e != nil {
+		return fmt.Errorf("invalid replyTo address in the mail settings")
+	}
+	return nil
+}
+func localHost(host string) bool {
+	return host == "localhost" || host == "127.0.0.1" || host == "::1"
+}
+
+func (a *Engine) checkMail() error {
+	m := a.config.Mail
+	if m == nil {
+		return nil
+	}
+	if a.config.IdentityResource == "" || a.config.Files == nil {
+		return fmt.Errorf("mail needs people and files")
+	}
+	e := m.Emails
+	if err := a.checkKept("mail", e.Resource, []wantedField{
+		{e.About, "string", "", true, false, ""}, {e.Author, "integer", a.config.IdentityResource, false, false, ""}, {e.At, "string", "", false, false, ""},
+		{e.To, "string", "", false, false, "personal"}, {e.Copy, "string", "", false, true, "personal"}, {e.Subject, "string", "", false, false, "personal"}, {e.Body, "string", "", false, false, "personal"},
+		{e.Files, "string", "", false, true, ""}, {e.Status, "string", "", false, false, ""}, {e.Detail, "string", "", false, true, "personal"}, {e.Tries, "integer", "", false, false, ""}, {e.Next, "string", "", false, true, ""},
+	}); err != nil {
+		return err
+	}
+	if f := a.resource(e.Resource).field(e.Status); !slices.Equal(f.Enum, mailStates) {
+		return fmt.Errorf("%s needs the values %s", e.Status, strings.Join(mailStates, ", "))
+	}
+	t := m.Templates
+	r := a.resource(t.Resource)
+	if r == nil {
+		return fmt.Errorf("mail names unknown resource %q", t.Resource)
+	}
+	for _, name := range []string{t.Name, t.For, t.Subject, t.Body} {
+		if f := r.field(name); f == nil || f.Type != "string" || f.Optional || f.historyExcluded() {
+			return fmt.Errorf("invalid field %q for mail templates", name)
+		}
+	}
+	for _, route := range r.field(t.For).Enum {
+		if _, ok := m.Records[route]; !ok {
+			return fmt.Errorf("templates for %s need them in Mail.Records", route)
+		}
+	}
+	text := func(route, name string) bool {
+		r := a.resource(route)
+		f := r.fieldOrNil(name)
+		return f != nil && f.Type == "string" && !f.Private
+	}
+	for route, name := range m.Addresses {
+		if !text(route, name) {
+			return fmt.Errorf("invalid address %q of %s for mail", name, route)
+		}
+	}
+	if p := m.People; p != nil {
+		if !text(p.Resource, p.Address) {
+			return fmt.Errorf("invalid address %q of people for mail", p.Address)
+		}
+		for route, name := range p.Parties {
+			if f := a.resource(p.Resource).field(name); f == nil || f.Ref != route {
+				return fmt.Errorf("invalid link %q from people for mail", name)
+			}
+		}
+	}
+	for route, x := range m.Records {
+		r := a.resource(route)
+		if r == nil || a.isLine(route) || slices.Contains(a.internal(), route) {
+			return fmt.Errorf("invalid resource %s for mail", route)
+		}
+		if f := r.fieldOrNil(x.Party); x.Party != "" && (f == nil || f.Ref == "") {
+			return fmt.Errorf("invalid party %q of %s for mail", x.Party, route)
+		}
+		if d, ok := a.config.Actions[x.Then]; x.Then != "" && (!ok || d.Resource != route || len(d.Inputs) > 0) {
+			return fmt.Errorf("invalid action %q after an email about %s", x.Then, route)
+		}
+		for _, view := range x.Not {
+			if _, ok := a.config.Views[route][view]; !ok {
+				return fmt.Errorf("unknown view %s of %s for mail", view, route)
+			}
+		}
+		for _, m := range mailWord.FindAllStringSubmatch(x.Subject+" "+x.Body, -1) {
+			if x.Words[m[1]] == "" && !slices.Contains(ownWords, m[1]) {
+				return fmt.Errorf("unknown word %q in the mail text for %s", m[1], route)
+			}
+		}
+		for word, name := range x.Words {
+			if f := r.field(name); !mailWord.MatchString("{"+word+"}") || slices.Contains(ownWords, word) || f == nil || f.protected() {
+				return fmt.Errorf("invalid word %q for mail about %s", word, route)
+			}
+		}
+	}
+	for role, p := range a.config.Policies {
+		for _, route := range p.Email {
+			if _, ok := m.Records[route]; !ok || !slices.Contains(p.Shared, route) && p.Owner[route] == "" {
+				return fmt.Errorf("role %s cannot write emails about %s", role, route)
+			}
+		}
+	}
+	return nil
+}
+
+// A word in braces stands for something of the record.
+var mailWord = regexp.MustCompile(`\{([a-z][a-z ]{0,30})\}`)
+var ownWords = []string{"number", "title", "first name", "me", "company", "today"}
+
+type mailing struct {
+	*Mail
+	full                                                                           *Engine
+	r                                                                              *Resource
+	about, author, at, to, copy, subject, body, files, status, detail, tries, next string
+}
+
+func (a *Engine) mailing() *mailing {
+	m := a.config.Mail
+	if m == nil {
+		return nil
+	}
+	full := a.writer()
+	r, e := full.resource(m.Emails.Resource), m.Emails
+	k := func(name string) string { return r.field(name).Key }
+	return &mailing{Mail: m, full: full, r: r, about: k(e.About), author: k(e.Author), at: k(e.At), to: k(e.To), copy: k(e.Copy), subject: k(e.Subject), body: k(e.Body), files: k(e.Files), status: k(e.Status), detail: k(e.Detail), tries: k(e.Tries), next: k(e.Next)}
+}
+
+// mayMail tells whether the caller writes emails about a kind of record.
+func (a *Engine) mayMail(route string) bool {
+	m := a.config.Mail
+	if m == nil || a.actor.User <= 0 {
+		return false
+	}
+	_, ok := m.Records[route]
+	return ok && (a.policy == nil || slices.Contains(a.policy.Email, route))
+}
+
+// goesOut tells whether the caller can write an email about a record now.
+func (a *Engine) goesOut(route string, id int) bool {
+	if !a.reads(route, id) || !a.mayMail(route) {
+		return false
+	}
+	x := a.main().state.find(route, id)
+	return !slices.ContainsFunc(a.config.Mail.Records[route].Not, func(view string) bool {
+		return a.main().eligible(Action{Resource: route, Scope: view}, x)
+	})
+}
+
+// mailPath is where the caller sees the record of an email. A customer can
+// have a page of their own for each role.
+func (a *Engine) mailPath(route string, id int) string {
+	if path := a.recordPath(route, id); path != "" {
+		return path
+	}
+	page := a.config.Prints[route].Page
+	if _, e := os.Stat(filepath.Join(a.opt.Dir, "pages", page, "[id].html")); page != "" && e == nil && a.opens(page) {
+		return fmt.Sprintf("/%s/%d", page, id)
+	}
+	return ""
+}
+
+// recipient is somebody an email about a record can go to.
+type recipient struct{ name, address string }
+
+func (r recipient) String() string {
+	if r.name == "" {
+		return r.address
+	}
+	return (&mail.Address{Name: r.name, Address: r.address}).String()
+}
+
+// recipients lists the addresses the caller may see: those of the customer or
+// supplier first, then the people there.
+func (a *Engine) recipients(route string, id int) []recipient {
+	m := a.config.Mail
+	x := a.state.find(route, id)
+	r := a.resource(route)
+	if x == nil || r == nil {
+		return nil
+	}
+	var out []recipient
+	add := func(name, address string) {
+		if _, e := mail.ParseAddress(address); e == nil && !slices.ContainsFunc(out, func(y recipient) bool { return strings.EqualFold(y.address, address) }) {
+			out = append(out, recipient{name, address})
+		}
+	}
+	person := func(x Row, r *Resource) {
+		// Titles leave out what is personal. An email does not have to.
+		title := ""
+		if f := r.fieldOrNil(cmpOr(a.config.Presentation[r.Route].Title, r.prefix()+"_name")); f != nil {
+			title = strings.TrimSpace(argString(x, f.Key))
+		}
+		if strings.HasPrefix(title, "[") {
+			title = ""
+		}
+		add(title, argString(x, r.field(m.People.Address).Key))
+	}
+	if m.People != nil && route == m.People.Resource && r.field(m.People.Address) != nil {
+		person(x, r)
+	}
+	party, who := route, id
+	if name := m.Records[route].Party; name != "" {
+		f := r.field(name)
+		if f == nil {
+			return out
+		}
+		party, who = f.Ref, num(x[f.Key])
+	}
+	of := a.resource(party)
+	y := a.state.find(party, who)
+	if of == nil || y == nil {
+		return out
+	}
+	if f := of.fieldOrNil(m.Addresses[party]); f != nil {
+		add(a.recordTitle(*of, y), argString(y, f.Key))
+	}
+	if m.People != nil && m.People.Parties[party] != "" {
+		if of := a.resource(m.People.Resource); of != nil && of.field(m.People.Address) != nil {
+			for _, x := range a.state.where(of.Route, of.field(m.People.Parties[party]).Key, float64(who)) {
+				person(x, of)
+			}
+		}
+	}
+	return out
+}
+
+// mailValue writes a field the way a person would in a letter.
+func (a *Engine) mailValue(r *Resource, x Row, name string) string {
+	f := r.field(name)
+	if f == nil || x[f.Key] == nil {
+		return ""
+	}
+	v := x[f.Key]
+	switch n, number := v.(float64); {
+	case f.Ref != "":
+		if to := a.resource(f.Ref); to != nil {
+			if y := a.state.find(f.Ref, num(v)); y != nil {
+				return a.recordTitle(*to, y)
+			}
+		}
+		return ""
+	case f.Type == "date":
+		return a.fullDate(v)
+	case number && f.Unit != "":
+		return a.exact(f.Unit, n)
+	}
+	return plain(v)
+}
+func (a *Engine) companyName() string {
+	m, full := a.config.Mail, a.writer()
+	if m == nil || m.Company == "" {
+		return ""
+	}
+	for i := range full.model {
+		r := &full.model[i]
+		if f := r.field(m.Company); f != nil {
+			for _, x := range full.state.all(r.Route) {
+				return argString(x, f.Key)
+			}
+		}
+	}
+	return ""
+}
+
+// mailText puts the words of a template in. A word without a value goes together
+// with the space before it, so that "Hello {first name}," becomes "Hello,".
+// A word nobody knows stays, and stops the email later.
+func (a *Engine) mailText(text, route string, id int, first string) string {
+	r, x := a.resource(route), a.state.find(route, id)
+	words := a.config.Mail.Records[route].Words
+	var b strings.Builder
+	at := 0
+	for _, m := range mailWord.FindAllStringSubmatchIndex(text, -1) {
+		word, value, known := text[m[2]:m[3]], "", true
+		switch word {
+		case "number":
+			value = numberOf(r, id)
+		case "title":
+			value = a.recordTitle(*r, x)
+		case "first name":
+			value = first
+		case "me":
+			value = a.named(a.actor.User)
+		case "company":
+			value = a.companyName()
+		case "today":
+			value = a.fullDate(a.day(0))
+		default:
+			var name string
+			if name, known = words[word]; known {
+				value = a.mailValue(r, x, name)
+			}
+		}
+		if !known {
+			continue
+		}
+		before := text[at:m[0]]
+		if value == "" {
+			before = strings.TrimSuffix(before, " ")
+		}
+		b.WriteString(before)
+		b.WriteString(value)
+		at = m[1]
+	}
+	b.WriteString(text[at:])
+	return b.String()
+}
+
+// mailWords lists the words templates can use, for the page that explains them.
+func (a *Engine) mailWords() []Row {
+	out := []Row{}
+	if a.config.Mail == nil {
+		return out
+	}
+	for _, route := range slices.Sorted(maps.Keys(a.config.Mail.Records)) {
+		if r := a.resource(route); r != nil {
+			out = append(out, Row{"route": route, "noun": strings.ToLower(r.noun()), "words": append(slices.Sorted(maps.Keys(a.config.Mail.Records[route].Words)), ownWords...)})
+		}
+	}
+	return out
+}
+
+// compose is what the page to write an email needs. It is empty when the
+// caller may not write one about this record.
+func (a *Engine) compose(route string, id, template int) Row {
+	if !a.goesOut(route, id) {
+		return nil
+	}
+	m := a.config.Mail
+	r, x := a.resource(route), a.state.find(route, id)
+	who := a.recipients(route, id)
+	people := []Row{}
+	first := ""
+	for _, p := range who {
+		people = append(people, Row{"name": p.name, "address": p.address, "value": p.String()})
+	}
+	out := Row{"about": joinRecord(route, id), "route": route, "id": id, "number": numberOf(r, id), "title": a.recordTitle(*r, x), "href": a.mailPath(route, id), "people": people, "to": "", "copy": "", "subject": "", "body": "", "template": 0, "templates": []Row{}, "document": nil, "then": nil, "files": []Row{}, "from": a.sender(), "ready": a.main().opt.Mailer != nil, "hold": int(mailHold / time.Second)}
+	if len(who) > 0 {
+		out["to"] = who[0].String()
+		// Only a person has a first name. A company is greeted without one.
+		if m.People != nil && a.resource(m.People.Resource) != nil {
+			for _, p := range a.state.all(m.People.Resource) {
+				if f := a.resource(m.People.Resource).field(m.People.Address); f != nil && p[f.Key] == who[0].address {
+					first, _, _ = strings.Cut(who[0].name, " ")
+					break
+				}
+			}
+		}
+	}
+	full := a.writer()
+	t := full.resource(m.Templates.Resource)
+	of := t.field(m.Templates.For).Key
+	var chosen Row
+	list := []Row{}
+	standard := m.Records[route].Subject != "" || m.Records[route].Body != ""
+	if standard {
+		list = append(list, Row{"id": 0.0, "name": "Standard"})
+	}
+	for _, x := range full.state.all(t.Route) {
+		if x[of] != route {
+			continue
+		}
+		if chosen == nil && template == 0 && !standard || num(x["id"]) == template {
+			chosen = x
+		}
+		list = append(list, Row{"id": x["id"], "name": argString(x, t.field(m.Templates.Name).Key)})
+	}
+	if chosen != nil {
+		out["template"] = chosen["id"]
+		out["subject"] = a.mailText(argString(chosen, t.field(m.Templates.Subject).Key), route, id, first)
+		out["body"] = a.mailText(argString(chosen, t.field(m.Templates.Body).Key), route, id, first)
+	}
+	if chosen == nil && standard {
+		out["subject"] = a.mailText(m.Records[route].Subject, route, id, first)
+		out["body"] = a.mailText(m.Records[route].Body, route, id, first)
+	}
+	out["templates"] = list
+	if p, ok := a.config.Prints[route]; ok && a.opens(p.page(route)) {
+		out["document"] = Row{"name": fileName(a.printTitle(r, id) + ".pdf"), "href": "/print/" + joinRecord(route, id) + "?pdf=1&view=1"}
+	}
+	if then := m.Records[route].Then; then != "" && a.unavailable(then, x, a.policy == nil) == "" && a.permits(then, true, a.policy == nil) {
+		out["then"] = Row{"name": then, "label": a.config.Actions[then].heading(then)}
+	}
+	if files := a.attachments(route, id); files != nil {
+		out["files"] = files["items"]
+	}
+	return out
+}
+
+// sender is the name and address emails come from.
+func (a *Engine) sender() string {
+	set := a.main().opt.Mailer
+	if set == nil {
+		return a.companyName()
+	}
+	from, e := mail.ParseAddress(set.From)
+	if e != nil {
+		return ""
+	}
+	if from.Name == "" {
+		from.Name = a.companyName()
+	}
+	return (&recipient{name: from.Name, address: from.Address}).String()
+}
+
+// addresses reads what a person typed: addresses with or without names,
+// separated by commas, semicolons or lines.
+func addresses(text string) ([]*mail.Address, error) {
+	text = strings.Trim(strings.NewReplacer(";", ",", "\r", "", "\n", ",").Replace(text), " ,")
+	if text == "" {
+		return nil, nil
+	}
+	list, e := mail.ParseAddressList(text)
+	if e != nil {
+		for part := range strings.SplitSeq(text, ",") {
+			if _, e := mail.ParseAddress(part); e != nil {
+				return nil, fmt.Errorf("%q is not an email address", strings.TrimSpace(part))
+			}
+		}
+		return nil, fmt.Errorf("check the email addresses")
+	}
+	for _, x := range list {
+		_, domain, _ := strings.Cut(x.Address, "@")
+		if !strings.Contains(domain, ".") && domain != "localhost" || strings.ContainsFunc(x.Address, func(r rune) bool { return r <= ' ' || r > '~' }) {
+			return nil, fmt.Errorf("%q is not an email address", x.Address)
+		}
+	}
+	return list, nil
+}
+func joinAddresses(list []*mail.Address) string {
+	out := make([]string, len(list))
+	for i, x := range list {
+		out[i] = recipient{x.Name, x.Address}.String()
+	}
+	return strings.Join(out, ", ")
+}
+
+// email writes, takes back and repeats emails for the caller.
+func (a *Engine) email(form url.Values) (Row, error) {
+	m := a.mailing()
+	if m == nil || a.actor.User <= 0 {
+		return nil, forbidden
+	}
+	do := form.Get("do")
+	if do == "" || do == "send" {
+		return a.sendMail(m, form)
+	}
+	id := parseID(form.Get("id"))
+	x := m.full.state.find(m.r.Route, id)
+	if x == nil {
+		return nil, missing
+	}
+	route, record := splitRecord(x[m.about])
+	if !a.reads(route, record) {
+		return nil, missing
+	}
+	if !a.mayMail(route) || a.policy != nil && num(x[m.author]) != a.actor.User {
+		return nil, forbidden
+	}
+	s := m.full.state.clone()
+	status := argString(x, m.status)
+	y := s.edit(m.r.Route, id)
+	switch {
+	case do == "cancel" && slices.Contains([]string{mailQueued, mailFailed}, status):
+		y[m.status] = mailCanceled
+		delete(y, m.next)
+		delete(y, m.detail)
+	case do == "retry" && slices.Contains([]string{mailFailed, mailKept, mailCanceled}, status) && argString(x, m.to) != erasedMail:
+		if a.main().opt.Mailer == nil {
+			return nil, fmt.Errorf("no mail server is set up yet")
+		}
+		y[m.status], y[m.tries], y[m.next] = mailQueued, 0.0, time.Now().UTC().Format(time.RFC3339Nano)
+		delete(y, m.detail)
+	case do == "cancel":
+		return nil, fmt.Errorf("this email can no longer be taken back")
+	default:
+		return nil, conflict
+	}
+	y["version"] = float64(num(y["version"]) + 1)
+	if e := a.main().commit(s); e != nil {
+		return nil, e
+	}
+	return Row{"id": id, "about": x[m.about], "status": y[m.status]}, nil
+}
+
+func (a *Engine) sendMail(m *mailing, form url.Values) (Row, error) {
+	about := argString(Row{"about": a.recordLink(form.Get("about"))}, "about")
+	route, id := splitRecord(about)
+	if !a.reads(route, id) {
+		return nil, missing
+	}
+	if !a.goesOut(route, id) {
+		return nil, forbidden
+	}
+	to, e := addresses(form.Get("to"))
+	if e != nil {
+		return nil, e
+	}
+	cc, e := addresses(form.Get("copy"))
+	if e != nil {
+		return nil, e
+	}
+	if len(to) == 0 || len(to)+len(cc) > maxRecipients {
+		return nil, fmt.Errorf("write to 1 to %d addresses", maxRecipients)
+	}
+	subject := strings.Join(strings.Fields(form.Get("subject")), " ")
+	body := strings.TrimSpace(strings.ReplaceAll(form.Get("body"), "\r\n", "\n"))
+	for _, x := range []struct{ field, label, text string }{{m.Emails.Subject, "a subject", subject}, {m.Emails.Body, "a text", body}, {m.Emails.To, "addresses", joinAddresses(to)}} {
+		if limit := cmp.Or(m.r.field(x.field).Limit, 10000); x.text == "" || utf8.RuneCountInString(x.text) > limit {
+			return nil, fmt.Errorf("the email needs %s of up to %d characters", x.label, limit)
+		}
+		if left := mailWord.FindString(x.text); left != "" {
+			return nil, fmt.Errorf("replace %s before you send the email", left)
+		}
+	}
+	k := a.filing()
+	var files []string
+	size := 0
+	for _, text := range form["files"] {
+		x := a.opened(parseID(text))
+		if x == nil || x[k.about] != about {
+			return nil, fmt.Errorf("a file was removed. Choose the files again")
+		}
+		size += num(x[k.size])
+		files = append(files, strconv.Itoa(num(x["id"])))
+	}
+	// The document is made after the action, so a quotation is no longer a
+	// draft. Whatever could stop the email comes before the action.
+	document := form.Get("document") != ""
+	if document {
+		if _, raw, e := a.printPDF(route, id); e != nil {
+			return nil, e
+		} else {
+			size += len(raw)
+		}
+	}
+	if size > maxMailBytes {
+		return nil, fmt.Errorf("an email holds up to %d MB of files", maxMailBytes>>20)
+	}
+	now := a
+	if then := m.Records[route].Then; then != "" && form.Get("then") == then {
+		if _, e = a.act(then, Row{"id": float64(id), "version": a.state.find(route, id)["version"]}, a.policy == nil, nil); e != nil {
+			return nil, e
+		}
+		if a.root != nil {
+			now = a.root.as(a.actor)
+		}
+		m, k = now.mailing(), now.filing()
+	}
+	s := m.full.state.clone()
+	at := time.Now().UTC()
+	in := Row{m.Emails.About: about, m.Emails.Author: float64(a.actor.User), m.Emails.At: at.Format(time.RFC3339Nano), m.Emails.To: joinAddresses(to), m.Emails.Subject: subject, m.Emails.Body: body, m.Emails.Status: mailQueued, m.Emails.Tries: 0.0, m.Emails.Next: at.Add(mailHold).Format(time.RFC3339Nano)}
+	if len(cc) > 0 {
+		in[m.Emails.Copy] = joinAddresses(cc)
+	}
+	x, e := m.full.applyDocument(&s, *m.r, 0, in, true, keptAction)
+	if e != nil {
+		return nil, e
+	}
+	mailID := num(x["id"])
+	if document {
+		// The customer has exactly these pages, whatever happens to the record.
+		name, raw, e := now.printPDF(route, id)
+		if e != nil {
+			return nil, e
+		}
+		file, e := k.add(now, &s, joinRecord(m.r.Route, mailID), name, raw)
+		if e != nil {
+			return nil, e
+		}
+		files = append([]string{strconv.Itoa(file)}, files...)
+	}
+	if len(files) > 0 {
+		s.edit(m.r.Route, mailID)[m.files] = strings.Join(files, ",")
+	}
+	if e = now.main().commit(s); e != nil {
+		return nil, e
+	}
+	return Row{"id": mailID, "about": about, "status": mailQueued, "href": cmpOr(a.mailPath(route, id), a.home())}, nil
+}
+
+// emails is what a page shows of the emails about one record, the latest first.
+func (a *Engine) emails(route string, id int) Row {
+	m := a.mailing()
+	if m == nil || !a.reads(route, id) {
+		return nil
+	}
+	k := a.filing()
+	about, items := joinRecord(route, id), []Row{}
+	for _, x := range m.full.state.where(m.r.Route, m.about, about) {
+		status, author := argString(x, m.status), num(x[m.author])
+		mine := a.mayMail(route) && (a.policy == nil || author == a.actor.User)
+		files := []Row{}
+		for text := range strings.SplitSeq(argString(x, m.files), ",") {
+			if y := k.full.state.find(k.r.Route, parseID(text)); y != nil {
+				row := a.fileRow(k, y)
+				row["removed"] = y[k.removed] == true
+				files = append(files, row)
+			}
+		}
+		erased := argString(x, m.to) == erasedMail
+		show := func(v string) string {
+			if erased || a.policy == nil || author == a.actor.User || slices.Contains(a.actor.Purposes, m.r.field(m.Emails.To).Privacy.Purpose) {
+				return v
+			}
+			return m.discreet(v)
+		}
+		items = append(items, Row{"id": x["id"], "to": show(argString(x, m.to)), "copy": show(argString(x, m.copy)), "subject": argString(x, m.subject), "body": argString(x, m.body), "files": files, "status": status, "detail": argString(x, m.detail), "at": argString(x, m.at), "author": author, "by": a.named(author), "href": fmt.Sprintf("/api/emails/%v", x["id"]), "erased": erased, "cancel": mine && (status == mailQueued || status == mailFailed), "retry": mine && !erased && a.main().opt.Mailer != nil && slices.Contains([]string{mailFailed, mailKept, mailCanceled}, status)})
+	}
+	slices.Reverse(items)
+	return Row{"about": about, "count": len(items), "items": items, "may": a.goesOut(route, id), "ready": a.main().opt.Mailer != nil}
+}
+
+// discreet names the company of a person whose address the caller may not see.
+// The general address of a company is no secret.
+func (m *mailing) discreet(text string) string {
+	list, _ := addresses(text)
+	out := []string{}
+	for _, x := range list {
+		general := false
+		for route, name := range m.Addresses {
+			if m.full.resource(route).field(name).protected() {
+				continue
+			}
+			general = general || len(m.full.state.where(route, m.full.resource(route).field(name).Key, x.Address)) > 0
+		}
+		if general {
+			out = append(out, recipient{x.Name, x.Address}.String())
+			continue
+		}
+		_, domain, _ := strings.Cut(x.Address, "@")
+		out = append(out, "someone at "+domain)
+	}
+	return strings.Join(out, ", ")
+}
+
+// undelivered lists the emails of the caller that did not go out.
+func (a *Engine) undelivered() []Row {
+	m := a.mailing()
+	if m == nil || a.actor.User <= 0 {
+		return nil
+	}
+	var out []Row
+	for _, x := range m.full.state.where(m.r.Route, m.status, mailFailed) {
+		route, id := splitRecord(x[m.about])
+		if num(x[m.author]) != a.actor.User || !a.reads(route, id) {
+			continue
+		}
+		path := a.mailPath(route, id)
+		if path != "" {
+			path += "#emails"
+		}
+		out = append(out, Row{"key": joinRecord(m.r.Route, num(x["id"])), "resource": route, "id": id, "title": argString(x, m.subject), "number": numberOf(a.resource(route), id), "detail": argString(x, m.detail), "value": "", "due": "", "href": path, "actions": []Row{}})
+	}
+	return out
+}
+
+const erasedMail = "[removed]"
+
+// forget clears the emails about a record and those to the person or company
+// it holds the address of.
+func (m *mailing) forget(a *Engine, s *State, route string, id int) {
+	about, address := joinRecord(route, id), ""
+	name := m.Addresses[route]
+	if m.People != nil && route == m.People.Resource {
+		name = m.People.Address
+	}
+	if r := m.full.resource(route); name != "" {
+		address = strings.ToLower(argString(m.full.state.find(route, id), r.field(name).Key))
+	}
+	sentTo := func(x Row) bool {
+		if address == "" {
+			return false
+		}
+		list, _ := addresses(argString(x, m.to) + "," + argString(x, m.copy))
+		return slices.ContainsFunc(list, func(y *mail.Address) bool { return strings.ToLower(y.Address) == address })
+	}
+	k := a.filing()
+	for _, x := range slices.Clone(s.all(m.r.Route)) {
+		if x[m.about] != about && !sentTo(x) {
+			continue
+		}
+		y := s.edit(m.r.Route, num(x["id"]))
+		y[m.to], y[m.subject], y[m.body] = erasedMail, erasedMail, erasedMail
+		delete(y, m.copy)
+		delete(y, m.detail)
+		if status := argString(y, m.status); status == mailQueued || status == mailFailed {
+			y[m.status] = mailCanceled
+			delete(y, m.next)
+		}
+		y["version"] = float64(num(y["version"]) + 1)
+		for _, f := range k.ofRecord(s, joinRecord(m.r.Route, num(x["id"]))) {
+			k.take(s, num(f["id"]), erasedMail)
+		}
+	}
+}
+
+// letter is an email ready to leave. It holds no part of the state.
+type letter struct {
+	id       int
+	from, to []string
+	raw      []byte
+}
+
+// writeLetter builds the message of an email.
+func (a *Engine) writeLetter(m *mailing, x Row) (*letter, error) {
+	k := a.filing()
+	to, e := addresses(argString(x, m.to))
+	if e != nil {
+		return nil, e
+	}
+	cc, e := addresses(argString(x, m.copy))
+	if e != nil {
+		return nil, e
+	}
+	out := &letter{id: num(x["id"])}
+	for _, y := range slices.Concat(to, cc) {
+		out.to = append(out.to, y.Address)
+	}
+	var b bytes.Buffer
+	header := func(name, value string) {
+		if value != "" {
+			// Long lists of addresses continue on the next line.
+			fmt.Fprintf(&b, "%s: %s\r\n", name, strings.ReplaceAll(value, ", ", ",\r\n "))
+		}
+	}
+	domain := "localhost"
+	set := a.main().opt.Mailer
+	if set != nil {
+		from, e := mail.ParseAddress(set.From)
+		if e != nil {
+			return nil, e
+		}
+		out.from = []string{from.Address}
+		_, domain, _ = strings.Cut(from.Address, "@")
+		from.Name = cmpOr(from.Name, a.companyName())
+		fmt.Fprintf(&b, "From: %s\r\n", from.String())
+		if set.ReplyTo != "" {
+			header("Reply-To", set.ReplyTo)
+		}
+	} else {
+		// Mail programs open such a file as a draft.
+		header("X-Unsent", "1")
+	}
+	header("To", joinAddresses(to))
+	header("Cc", joinAddresses(cc))
+	// A line of an email holds up to 998 letters.
+	fmt.Fprintf(&b, "Subject: %s\r\n", strings.ReplaceAll(mime.QEncoding.Encode("utf-8", argString(x, m.subject)), "?= =?", "?=\r\n =?"))
+	at, e := time.Parse(time.RFC3339Nano, argString(x, m.at))
+	if e != nil {
+		at = time.Now().UTC()
+	}
+	fmt.Fprintf(&b, "Date: %s\r\n", at.Format(time.RFC1123Z))
+	random := make([]byte, 12)
+	rand.Read(random)
+	// The same email has the same name on every try, so a mail server that got
+	// it twice can show it once.
+	fmt.Fprintf(&b, "Message-ID: <%d.%d@%s>\r\n", at.UnixNano(), out.id, domain)
+	header("MIME-Version", "1.0")
+	text := func() {
+		b.WriteString("Content-Type: text/plain; charset=utf-8\r\nContent-Transfer-Encoding: quoted-printable\r\n\r\n")
+		q := quotedprintable.NewWriter(&b)
+		q.Write([]byte(strings.ReplaceAll(argString(x, m.body), "\n", "\r\n") + "\r\n"))
+		q.Close()
+	}
+	names := strings.FieldsFunc(argString(x, m.files), func(r rune) bool { return r == ',' })
+	if len(names) == 0 {
+		text()
+		out.raw = b.Bytes()
+		return out, nil
+	}
+	edge := "bk-" + hex.EncodeToString(random)
+	fmt.Fprintf(&b, "Content-Type: multipart/mixed; boundary=%q\r\n\r\n--%s\r\n", edge, edge)
+	text()
+	for _, name := range names {
+		f := k.full.state.find(k.r.Route, parseID(name))
+		if f == nil || f[k.removed] == true {
+			return nil, fmt.Errorf("a file of this email was removed")
+		}
+		raw, e := a.readBlob(argString(f, k.store), argString(f, k.key))
+		if e != nil {
+			return nil, e
+		}
+		title := argString(f, k.title)
+		fmt.Fprintf(&b, "\r\n--%s\r\nContent-Type: %s\r\nContent-Transfer-Encoding: base64\r\nContent-Disposition: %s\r\n\r\n", edge, argString(f, k.kind), cmpOr(mime.FormatMediaType("attachment", map[string]string{"filename": title}), "attachment"))
+		coded := base64.StdEncoding.EncodeToString(raw)
+		for len(coded) > 76 {
+			b.WriteString(coded[:76] + "\r\n")
+			coded = coded[76:]
+		}
+		b.WriteString(coded)
+	}
+	fmt.Fprintf(&b, "\r\n--%s--\r\n", edge)
+	out.raw = b.Bytes()
+	return out, nil
+}
+
+func (a *Engine) mailHTTP(w http.ResponseWriter, r *http.Request, editor bool) bool {
+	if a.config.Mail == nil || !editor && a.policy == nil {
+		return false
+	}
+	if text, ok := strings.CutPrefix(r.URL.Path, "/api/emails/"); ok && r.Method == "GET" {
+		m := a.mailing()
+		x := m.full.state.find(m.r.Route, parseID(text))
+		if x == nil || !a.reads(splitRecord(x[m.about])) || argString(x, m.to) == erasedMail {
+			http.NotFound(w, r)
+			return true
+		}
+		l, e := a.writeLetter(m, x)
+		if e != nil {
+			http.Error(w, e.Error(), 410)
+			return true
+		}
+		a.sendFile(w, r, fileName(argString(x, m.subject)+".eml"), "message/rfc822", l.raw)
+		return true
+	}
+	if r.URL.Path != "/api/emails" {
+		return false
+	}
+	switch r.Method {
+	case "GET":
+		out := a.emails(splitRecord(a.recordLink(r.URL.Query().Get("about"))))
+		if out == nil {
+			result(w, nil, missing)
+			return true
+		}
+		reply(w, out)
+	case "POST":
+		if r.ParseForm() != nil {
+			http.Error(w, "Invalid form", 400)
+			return true
+		}
+		x, e := a.email(r.PostForm)
+		if e == nil && r.Header.Get("Accept") != "application/json" {
+			back := a.formReturn(r)
+			if to := argString(x, "href"); to != "" {
+				back = to + "#emails"
+			}
+			http.Redirect(w, r, back, 303)
+			return true
+		}
+		result(w, x, e)
+	default:
+		w.Header().Set("Allow", "GET, POST")
+		w.WriteHeader(405)
+	}
+	return true
+}
+
+// startMail sends what waits, one email after the other.
+func (a *Engine) startMail() {
+	if a.config.Mail == nil || a.opt.ReadAPI {
+		return
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	a.stopMail, a.mailDone = cancel, make(chan struct{})
+	go func() {
+		defer close(a.mailDone)
+		tick := time.NewTicker(time.Second)
+		defer tick.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-tick.C:
+			}
+			for ctx.Err() == nil {
+				if sent, e := a.mailNext(ctx, time.Now()); !sent || e != nil {
+					break
+				}
+			}
+		}
+	}()
+}
+
+// mailNext sends one email that is due, and tells whether there was one. An
+// email is marked before it leaves. If the server stops in between, nobody
+// knows whether it arrived, so it is never sent again without a person.
+func (a *Engine) mailNext(ctx context.Context, now time.Time) (bool, error) {
+	release, e := a.acquire(true)
+	if e != nil {
+		return false, e
+	}
+	due := a.dueMail(now) != nil
+	release()
+	if !due {
+		return false, nil
+	}
+	l, e := a.claimMail(now)
+	if e != nil || l == nil {
+		return e == nil, e
+	}
+	sent := a.opt.Mailer.send(ctx, l)
+	return true, a.settleMail(l.id, sent, time.Now())
+}
+func (a *Engine) dueMail(now time.Time) Row {
+	m := a.mailing()
+	if m == nil {
+		return nil
+	}
+	for _, status := range []string{mailQueued, mailSending} {
+		for _, x := range a.state.where(m.r.Route, m.status, status) {
+			if at, e := time.Parse(time.RFC3339Nano, argString(x, m.next)); e != nil || !now.Before(at) {
+				return x
+			}
+		}
+	}
+	return nil
+}
+func (a *Engine) mailChange(id int, change func(m *mailing, y Row)) error {
+	m := a.mailing()
+	s := a.state.clone()
+	y := s.edit(m.r.Route, id)
+	if y == nil {
+		return missing
+	}
+	change(m, y)
+	y["version"] = float64(num(y["version"]) + 1)
+	return a.commit(s)
+}
+func (a *Engine) claimMail(now time.Time) (*letter, error) {
+	done, e := a.beginDecision()
+	if e != nil {
+		return nil, e
+	}
+	defer done()
+	a.principal, a.origin = "worker", "mail"
+	x := a.dueMail(now)
+	if x == nil {
+		return nil, nil
+	}
+	m, id := a.mailing(), num(x["id"])
+	stop := func(status, detail string) (*letter, error) {
+		return nil, a.mailChange(id, func(m *mailing, y Row) {
+			y[m.status] = status
+			delete(y, m.next)
+			delete(y, m.detail)
+			if detail != "" {
+				y[m.detail] = detail
+			}
+		})
+	}
+	if x[m.status] == mailSending {
+		return stop(mailFailed, "Sending was interrupted. The email may have arrived, so ask before you send it again.")
+	}
+	if a.opt.Mailer == nil {
+		return stop(mailKept, "")
+	}
+	l, e := a.writeLetter(m, x)
+	if e != nil {
+		return stop(mailFailed, e.Error())
+	}
+	return l, a.mailChange(id, func(m *mailing, y Row) {
+		y[m.status], y[m.tries], y[m.next] = mailSending, float64(num(y[m.tries])+1), now.UTC().Add(10*time.Minute).Format(time.RFC3339Nano)
+	})
+}
+
+// mailFault says whether another try can help.
+type mailFault struct {
+	text  string
+	again bool
+}
+
+func (f *mailFault) Error() string { return f.text }
+
+func (a *Engine) settleMail(id int, sent error, now time.Time) error {
+	done, e := a.beginDecision()
+	if e != nil {
+		return e
+	}
+	defer done()
+	a.principal, a.origin = "worker", "mail"
+	return a.mailChange(id, func(m *mailing, y Row) {
+		delete(y, m.next)
+		delete(y, m.detail)
+		if sent == nil {
+			y[m.status] = mailSent
+			return
+		}
+		detail := []rune(sent.Error())
+		y[m.detail] = string(detail[:min(len(detail), cmp.Or(m.r.field(m.Emails.Detail).Limit, 300))])
+		fault := &mailFault{}
+		if tries := num(y[m.tries]); errors.As(sent, &fault) && fault.again && tries < mailTries && argString(y, m.to) != erasedMail {
+			// After 1, 4, 16, 64 and 256 minutes.
+			y[m.status], y[m.next] = mailQueued, now.UTC().Add(time.Minute<<(2*(tries-1))).Format(time.RFC3339Nano)
+			return
+		}
+		y[m.status] = mailFailed
+	})
+}
+
+// send hands a letter to the mail server.
+func (m *Mailer) send(ctx context.Context, l *letter) error {
+	if m.Folder != "" {
+		if e := os.MkdirAll(m.Folder, 0700); e != nil {
+			return &mailFault{"The mail folder cannot be written.", true}
+		}
+		if e := writePrivate(filepath.Join(m.Folder, fmt.Sprintf("%d-%d.eml", l.id, time.Now().UnixNano())), l.raw); e != nil {
+			return &mailFault{"The mail folder cannot be written.", true}
+		}
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+	defer cancel()
+	host, _, _ := net.SplitHostPort(m.Server)
+	secure := &tls.Config{ServerName: host, MinVersion: tls.VersionTLS12}
+	var conn net.Conn
+	var e error
+	if m.Security == "tls" {
+		conn, e = (&tls.Dialer{Config: secure}).DialContext(ctx, "tcp", m.Server)
+	} else {
+		conn, e = (&net.Dialer{}).DialContext(ctx, "tcp", m.Server)
+	}
+	if e != nil {
+		return &mailFault{"The mail server cannot be reached.", true}
+	}
+	defer conn.Close()
+	if at, ok := ctx.Deadline(); ok {
+		conn.SetDeadline(at)
+	}
+	// Whatever the server answers before the letter is complete, nothing left.
+	answer := func(what string, e error) error {
+		reply := &textproto.Error{}
+		if errors.As(e, &reply) {
+			return &mailFault{fmt.Sprintf("The mail server %s: %d %s", what, reply.Code, strings.Join(strings.Fields(reply.Msg), " ")), reply.Code < 500}
+		}
+		return &mailFault{"The connection to the mail server broke off.", true}
+	}
+	c, e := smtp.NewClient(conn, host)
+	if e != nil {
+		return answer("did not answer", e)
+	}
+	defer c.Close()
+	if m.Security == "" || m.Security == "starttls" {
+		if ok, _ := c.Extension("STARTTLS"); !ok {
+			return &mailFault{"The mail server offers no secure connection.", false}
+		}
+		if e = c.StartTLS(secure); e != nil {
+			return &mailFault{"The connection to the mail server could not be secured.", false}
+		}
+	}
+	if m.User != "" {
+		if e = c.Auth(smtp.PlainAuth("", m.User, m.Password, host)); e != nil {
+			return answer("refused the sign-in", e)
+		}
+	}
+	if e = c.Mail(l.from[0]); e != nil {
+		return answer("refused the sender", e)
+	}
+	for _, to := range l.to {
+		if e = c.Rcpt(to); e != nil {
+			return answer("refused "+to, e)
+		}
+	}
+	w, e := c.Data()
+	if e != nil {
+		return answer("refused the email", e)
+	}
+	if _, e = w.Write(l.raw); e != nil {
+		return answer("refused the email", e)
+	}
+	if e = w.Close(); e != nil {
+		if reply := (&textproto.Error{}); errors.As(e, &reply) {
+			return answer("refused the email", e)
+		}
+		return &mailFault{"The mail server did not confirm the email. It may have arrived, so ask before you send it again.", false}
+	}
+	c.Quit()
+	return nil
+}

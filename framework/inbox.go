@@ -358,6 +358,11 @@ func (a *Engine) inbox() Row {
 		}
 	}
 	finish(talks)
+	unsent := begin("mail", "Emails that did not go out", "/inbox?source=mail")
+	for _, x := range a.undelivered() {
+		add(unsent, x)
+	}
+	finish(unsent)
 	approvals := begin("approvals", "Approvals", "/approvals")
 	for _, x := range a.approvalList() {
 		add(approvals, Row{"key": fmt.Sprintf("approvals/%v-%v", x["run"], x["step"]), "resource": x["resource"], "id": x["record"], "title": x["title"], "number": "", "detail": label(argString(x, "workflow")), "value": "", "due": "", "href": "/approvals", "actions": []Row{}})

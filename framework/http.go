@@ -89,6 +89,8 @@ func (root *Engine) Handler() http.Handler {
 		limit := int64(1024 * 1024)
 		if strings.HasPrefix(r.URL.Path, "/import/") {
 			limit = maxImportBytes
+		} else if f := root.config.Files; f != nil && r.URL.Path == "/api/attachments" {
+			limit = f.limit() + formRoom
 		}
 		r.Body = http.MaxBytesReader(w, r.Body, limit)
 		readOnly := r.Method == "GET" || r.Method == "HEAD" || r.Method == "POST" && (r.URL.Path == "/query" || r.URL.Path == "/query/calculate" || r.URL.Path == "/query/references" || r.URL.Path == "/observe/capture" || isPreview(r.URL.Path) || isImportPreview(r.URL.Path))
@@ -242,7 +244,7 @@ func (root *Engine) Handler() http.Handler {
 			a.calculateHTTP(w, r)
 			return
 		}
-		if a.exportHTTP(w, r, !reader) || a.importHTTP(w, r, !reader) || a.printHTTP(w, r, !reader) || a.viewsHTTP(w, r, !reader) || a.inboxHTTP(w, r, !reader) || a.discussionsHTTP(w, r, !reader) || a.commandsHTTP(w, r, !reader) {
+		if a.exportHTTP(w, r, !reader) || a.importHTTP(w, r, !reader) || a.printHTTP(w, r, !reader) || a.viewsHTTP(w, r, !reader) || a.inboxHTTP(w, r, !reader) || a.discussionsHTTP(w, r, !reader) || a.filesHTTP(w, r, !reader) || a.mailHTTP(w, r, !reader) || a.commandsHTTP(w, r, !reader) {
 			return
 		}
 		if a.policy != nil && r.Method == "GET" && a.rolePage(w, r) {
@@ -324,7 +326,7 @@ func (root *Engine) Handler() http.Handler {
 				return
 			case "/live.js":
 				w.Header().Set("Content-Type", "application/javascript")
-				fmt.Fprint(w, live, "\n", linesJS, "\n", referencesJS, "\n", importJS, "\n", talkJS)
+				fmt.Fprint(w, live, "\n", linesJS, "\n", referencesJS, "\n", importJS, "\n", talkJS, "\n", filesJS)
 				return
 			}
 		}
