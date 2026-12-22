@@ -273,8 +273,9 @@ func (l *list) sorted(key, empty string) *list {
 	expr, first := at.expr, true
 	switch {
 	case at.Type == "number" || at.Type == "integer" || at.Type == "date":
-		// The page of a list puts what is empty behind the numbers.
-		first = empty == ""
+		// The page of a list puts what is empty behind the numbers. An index
+		// serves a field that is never empty in its own order.
+		first = empty == "" && (at.Optional || at.in != nil)
 	case at.Type == "boolean":
 		expr = "(" + expr + `::text COLLATE "C")`
 	default:
@@ -488,9 +489,43 @@ func (a *Engine) titled(r Resource, f Field, text string) []Row {
 	return out
 }
 
-// newest gives the last records of a selection as they are stored.
+// newest gives the last records of a selection as they are stored. What many
+// records have is found among the last ones, and what few have by its index.
+// PostgreSQL would have to guess which of the two it is.
 func (l *list) newest(limit int) []Row {
-	return l.stored(l.h.read(l.where()+" ORDER BY "+l.h.id()+" DESC LIMIT "+strconv.Itoa(limit), l.args...))
+	id := q(l.r.prefix() + "_id")
+	end := " DESC LIMIT " + strconv.Itoa(limit)
+	since := "coalesce((SELECT " + id + " FROM " + l.h.a.db.schema + q(l.r.Table) + " ORDER BY " + id + " DESC OFFSET 10000 LIMIT 1),0)"
+	rows := l.h.read(l.where()+" AND "+l.h.id()+">="+since+" ORDER BY "+l.h.id()+end, l.args...)
+	if len(rows) < limit && l.h.count() > 10000 {
+		rows = l.h.read(l.where()+" ORDER BY "+l.h.id()+"+0"+end, l.args...)
+	}
+	return l.stored(rows)
+}
+
+// latest is view.latest for a list with many records.
+func (l *list) latest(n int, day, in, out Field) (Row, bool) {
+	if !l.plain(day) || !l.plain(in) || !l.plain(out) || day.Type != "date" || !numeric(&in) || !numeric(&out) {
+		return nil, false
+	}
+	balance, ok := new(big.Rat).SetString(l.answer("coalesce(sum(t." + q(in.Name) + "),0)-coalesce(sum(t." + q(out.Name) + "),0)"))
+	if !ok {
+		return nil, false
+	}
+	order := " DESC NULLS LAST,"
+	if !day.Optional {
+		order = " DESC,"
+	}
+	rows := l.stored(l.h.read(l.where()+" ORDER BY t."+q(day.Name)+order+l.h.id()+" DESC LIMIT "+strconv.Itoa(n), l.args...))
+	var shown []Row
+	for _, x := range rows {
+		row := l.v.a.context(*l.r, x, 0)
+		row["balance"], _ = balance.Float64()
+		balance.Sub(balance, decimal(x[in.Key]))
+		balance.Add(balance, decimal(x[out.Key]))
+		shown = append(shown, row)
+	}
+	return Row{"rows": shown, "count": l.count()}, true
 }
 func (l *list) stored(rows []Row) []Row {
 	scope := l.v.a.state.scope
@@ -853,7 +888,10 @@ func needed(n syntax.Node) {
 		for _, c := range n.Cmds {
 			name, ok := c.Args[0].(*syntax.IdentifierNode)
 			for i, x := range c.Args {
-				if p, inner := x.(*syntax.PipeNode); inner {
+				if chain, inner := x.(*syntax.ChainNode); inner {
+					// The parentheses of (index $rows 0).name.
+					needed(chain.Node)
+				} else if p, inner := x.(*syntax.PipeNode); inner {
 					needed(p)
 				}
 				if ok && i > 0 && neededArgs[name.Ident] != "" && couldBeList(x) {

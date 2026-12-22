@@ -9,6 +9,7 @@ import (
 	"io"
 	"log"
 	"maps"
+	"math"
 	"math/big"
 	"net/http"
 	"runtime"
@@ -34,6 +35,17 @@ var keepRows = 20000
 // How many records and links of one list stay in memory after they were read.
 const keptRows, keptLinks = 20000, 200000
 
+// fewRows is how many records with one value are read without narrowing them.
+const fewRows = 200
+
+func (h *far) fewest() int {
+	// Without rows in memory every value counts as common.
+	if h.a.keeps() == 0 {
+		return 0
+	}
+	return fewRows
+}
+
 // far is a list that stays in PostgreSQL.
 type far struct {
 	a     *Engine
@@ -43,6 +55,7 @@ type far struct {
 	young, old map[int]Row
 	// links holds the records that share a value.
 	links map[linked][]int
+	wide  map[linked]bool
 	held  int
 	// size and top are the number of records and the highest identifier. The
 	// size is -1 until somebody asks.
@@ -241,20 +254,60 @@ func (h *far) where(key string, value any) []Row {
 		return nil
 	}
 	rows := h.read(test+" ORDER BY "+h.id(), arg)
-	ids = make([]int, len(rows))
+	h.link(at, rows)
+	return rows
+}
+
+// few tells whether only some records have a value. It reads and remembers
+// those, so where costs nothing after it. More are better narrowed or counted
+// by PostgreSQL.
+func (h *far) few(key string, value any) bool {
+	f, at := h.byKey(key), linked{key, value}
+	if value == nil || f == nil || h.sealed(*f) {
+		return true
+	}
+	h.mu.Lock()
+	_, known := h.links[at]
+	wide := h.wide[at]
+	h.mu.Unlock()
+	if known || wide {
+		return known
+	}
+	test, arg, ok := sameSQL(*f, "t."+q(f.Name), value, "$1")
+	if !ok {
+		return true
+	}
+	rows := h.read(test+" LIMIT "+strconv.Itoa(h.fewest()+1), arg)
+	if len(rows) > h.fewest() {
+		h.mu.Lock()
+		if h.wide == nil || len(h.wide) > keptLinks/10 {
+			h.wide = map[linked]bool{}
+		}
+		h.wide[at] = true
+		h.mu.Unlock()
+		return false
+	}
+	inOrder(rows)
+	h.link(at, rows)
+	return true
+}
+
+// link remembers which records have a value.
+func (h *far) link(at linked, rows []Row) {
+	ids := make([]int, len(rows))
 	for i, x := range rows {
 		ids[i] = num(x["id"])
 	}
 	h.remember(rows)
-	if len(ids) < keptLinks/10 {
-		h.mu.Lock()
-		if h.held += len(ids) + 1; h.held > keptLinks || h.links == nil {
-			h.links, h.held = map[linked][]int{}, len(ids)+1
-		}
-		h.links[at] = ids
-		h.mu.Unlock()
+	if len(ids) >= keptLinks/10 {
+		return
 	}
-	return rows
+	h.mu.Lock()
+	if h.held += len(ids) + 1; h.held > keptLinks || h.links == nil {
+		h.links, h.held = map[linked][]int{}, len(ids)+1
+	}
+	h.links[at] = ids
+	h.mu.Unlock()
 }
 func (h *far) byKey(key string) *Field {
 	r := h.a.resource(h.route)
@@ -379,7 +432,7 @@ func (h *far) forget(ids []int, top int) {
 		delete(h.young, id)
 		delete(h.old, id)
 	}
-	h.links, h.held = nil, 0
+	h.links, h.wide, h.held = nil, nil, 0
 	h.size, h.top = -1, top
 }
 
@@ -429,7 +482,12 @@ func (a *Engine) setFar(ctx context.Context, tx *sql.Tx, r Resource) (*far, erro
 			continue
 		}
 		if !f.Unique && f.lookedUp(a.config.Views[r.Route]) {
-			if e = a.index(ctx, tx, r.Table, "far_"+r.Table+"_"+f.Name, "("+q(f.Name)+")"); e != nil {
+			on := "(" + q(f.Name) + ")"
+			if f.Type == "date" {
+				// Lists sort by day, and by number within a day.
+				on = "(" + q(f.Name) + "," + q(r.prefix()+"_id") + ")"
+			}
+			if e = a.index(ctx, tx, r.Table, "far_"+r.Table+"_"+f.Name, on); e != nil {
 				return nil, e
 			}
 		}
@@ -448,6 +506,12 @@ func (a *Engine) setFar(ctx context.Context, tx *sql.Tx, r Resource) (*far, erro
 			}
 		}
 	}
+	if slices.Contains(a.fresh, r.Table) {
+		a.fresh = nil
+		if _, e = tx.ExecContext(ctx, "ANALYZE "+a.db.schema+q(r.Table)); e != nil {
+			return nil, e
+		}
+	}
 	return h, nil
 }
 
@@ -457,8 +521,16 @@ func (a *Engine) index(ctx context.Context, tx *sql.Tx, table, name, on string) 
 	if len(name) > 63 {
 		name = fmt.Sprintf("%.50s_%x", name, sha256.Sum256([]byte(name)))[:63]
 	}
-	_, e := tx.ExecContext(ctx, "CREATE INDEX IF NOT EXISTS "+q(name)+" ON "+a.db.schema+q(table)+on)
-	return e
+	var there bool
+	if e := tx.QueryRowContext(ctx, "SELECT to_regclass($1) IS NOT NULL", a.db.schema+q(name)).Scan(&there); e != nil || there {
+		return e
+	}
+	if _, e := tx.ExecContext(ctx, "CREATE INDEX "+q(name)+" ON "+a.db.schema+q(table)+on); e != nil {
+		return e
+	}
+	// PostgreSQL knows how common a value is only after it looked.
+	a.fresh = append(a.fresh, table)
+	return nil
 }
 
 // partIndex finds a part of a text, when PostgreSQL has what that needs.
@@ -626,7 +698,12 @@ func testSQL(f Field, col, op string, values []any, bind func(any) string) (stri
 		switch f.Type {
 		case "number", "integer":
 			if n, e := strconv.ParseFloat(text, 64); e == nil {
-				either = append(either, col+sign+bind(strconv.FormatFloat(n, 'f', -1, 64))+"::text::numeric")
+				// An index on whole numbers serves only whole numbers.
+				kind := "::text::numeric"
+				if f.Type == "integer" && n == math.Trunc(n) && math.Abs(n) < 1<<53 {
+					kind = "::text::bigint"
+				}
+				either = append(either, col+sign+bind(strconv.FormatFloat(n, 'f', -1, 64))+kind)
 			}
 		case "date":
 			if _, e := time.Parse(time.DateOnly, text); e == nil {
@@ -659,7 +736,7 @@ func testSQL(f Field, col, op string, values []any, bind func(any) string) (stri
 func (a *Engine) narrowed(s *State, route, scope string) []Row {
 	return a.narrowedBy(s, route, a.config.Views[route][scope])
 }
-func (a *Engine) narrowedBy(s *State, route string, rules []Condition) []Row {
+func (a *Engine) narrowedBy(s *State, route string, rules []Condition, same ...linked) []Row {
 	root := *s
 	if s.scope != nil {
 		if rows, ok := s.scope.list[route]; ok {
@@ -668,10 +745,22 @@ func (a *Engine) narrowedBy(s *State, route string, rules []Condition) []Row {
 		root = s.scope.root
 	}
 	h, r := root.far(route), a.resource(route)
-	if h == nil || r == nil || len(rules) == 0 && a.policy == nil {
+	if h == nil || r == nil || len(rules)+len(same) == 0 && a.policy == nil {
 		return s.all(route)
 	}
 	c := clauses{h: h, r: r}
+	for _, x := range same {
+		f := h.byKey(x.key)
+		if f == nil || h.sealed(*f) {
+			continue
+		}
+		test, arg, ok := sameSQL(*f, "t."+q(f.Name), x.value, "$"+strconv.Itoa(len(c.args)+1))
+		if !ok {
+			return nil
+		}
+		c.args = append(c.args, arg)
+		c.add(test)
+	}
 	for _, rule := range rules {
 		// What a role cannot read as it is must not decide in its place.
 		if f := r.field(rule.Field); f != nil && (a.policy == nil || !f.protected()) {

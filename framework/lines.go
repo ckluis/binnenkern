@@ -837,6 +837,15 @@ func (v *view) latest(n int, key string, id any, date, plus, minus string) (Row,
 				return nil, fmt.Errorf("expected visible fields of %s", r.Route)
 			}
 		}
+		if h := v.a.state.distant(r.Route); h != nil && !h.few(f.Key, float64(num(id))) {
+			if l := v.lazily(r.Route); l != nil {
+				if l = l.filter(f.Name, "eq", num(id)); l != nil {
+					if out, ok := l.latest(n, *day, *in, *out); ok {
+						return out, nil
+					}
+				}
+			}
+		}
 		rows := slices.Clone(v.a.state.where(r.Route, f.Key, float64(num(id))))
 		slices.SortStableFunc(rows, func(x, y Row) int { return strings.Compare(plain(x[day.Key]), plain(y[day.Key])) })
 		balance := new(big.Rat)

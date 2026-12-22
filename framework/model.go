@@ -339,6 +339,7 @@ type Engine struct {
 	offsite           atomic.Bool
 	// unicode tells that PostgreSQL knows small letters in every language.
 	unicode                 bool
+	fresh                   []string
 	cancelDelivery          func()
 	deliveryDone            chan struct{}
 	lastMode                string

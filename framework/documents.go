@@ -95,7 +95,7 @@ func idIn(id any) int {
 // Read each reverse link once per render from the viewer's projected rows.
 // Keys use the catalog column name, so a second reference to the same entity
 // (such as bill-to and ship-to) remains unambiguous.
-func (v *view) related(key string, id any) ([]Row, error) {
+func (v *view) related(key string, id any) (any, error) {
 	for i := range v.a.model {
 		r := &v.a.model[i]
 		f := r.field(key)
@@ -114,6 +114,13 @@ func (v *view) related(key string, id any) ([]Row, error) {
 		if rows, ok := v.byReference[k]; ok {
 			return rows, nil
 		}
+		if h := v.a.state.distant(r.Route); h != nil && !h.few(f.Key, float64(k.id)) {
+			if l := v.lazily(r.Route); l != nil {
+				if l = l.filter(f.Name, "eq", k.id); l != nil {
+					return l, nil
+				}
+			}
+		}
 		var out []Row
 		for _, x := range v.a.state.where(r.Route, f.Key, float64(k.id)) {
 			out = append(out, v.a.context(*r, x, 0))
@@ -128,7 +135,7 @@ func (v *view) related(key string, id any) ([]Row, error) {
 	if v.a.policy != nil {
 		for _, r := range v.a.root.model {
 			if f := r.field(key); f != nil && (f.Ref != "" || f.Any) {
-				return nil, nil
+				return []Row(nil), nil
 			}
 		}
 	}

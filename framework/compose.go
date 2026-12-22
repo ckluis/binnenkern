@@ -292,7 +292,7 @@ func (a *Engine) lineRecords(s *State, source record, rule LineRule, made map[st
 	each := a.resource(rule.Each)
 	var rows []Row
 	if len(rule.Match) == 0 {
-		rows = slices.Clone(s.where(rule.Each, each.field(rule.Link).Key, source.row["id"]))
+		rows = a.sameValues(s, each, Row{rule.Link: source.row["id"]}, a.config.Views[rule.Each][rule.Scope]...)
 	} else {
 		document := record{a.resource(a.config.Lines[rule.Into].Parent), Row{}}
 		for k, v := range values {
@@ -309,7 +309,7 @@ func (a *Engine) lineRecords(s *State, source record, rule LineRule, made map[st
 		if rule.Link != "" {
 			match[rule.Link] = source.row["id"]
 		}
-		rows = a.sameValues(s, each, match)
+		rows = a.sameValues(s, each, match, a.config.Views[rule.Each][rule.Scope]...)
 	}
 	if rule.Sort != "" {
 		rows = orderBy(rows, each.field(rule.Sort).Key)
@@ -332,9 +332,28 @@ func (rule LineRule) covers(each *Resource, x, values Row) bool {
 	return true
 }
 
-// sameValues lists the records that hold every given value.
-func (a *Engine) sameValues(s *State, r *Resource, want Row) []Row {
+// sameValues lists the records that hold every given value. When there are
+// many, those that cannot pass the rules may be left out.
+func (a *Engine) sameValues(s *State, r *Resource, want Row, rules ...Condition) []Row {
 	var rows []Row
+	root := *s
+	if s.scope != nil {
+		root = s.scope.root
+	}
+	if h := root.far(r.Route); h != nil && len(want)+len(rules) > 1 {
+		var same []linked
+		few := false
+		for _, name := range slices.Sorted(maps.Keys(want)) {
+			at := linked{r.field(name).Key, want[name]}
+			same = append(same, at)
+			few = few || at.value == nil
+		}
+		if len(same) > 0 && !few && !h.few(same[0].key, same[0].value) {
+			return slices.DeleteFunc(slices.Clone(a.narrowedBy(s, r.Route, rules, same...)), func(x Row) bool {
+				return slices.ContainsFunc(same, func(at linked) bool { return x[at.key] != at.value })
+			})
+		}
+	}
 	for i, name := range slices.Sorted(maps.Keys(want)) {
 		key := r.field(name).Key
 		if i == 0 {
@@ -1081,7 +1100,7 @@ func (a *Engine) chosen(d Action, key string, x Row) ([]Row, bool) {
 			return nil, true
 		}
 	}
-	rows = a.sameValues(&a.state, r, want)
+	rows = a.sameValues(&a.state, r, want, a.config.Views[r.Route][c.Scope]...)
 	if len(want) == 0 {
 		rows = slices.Clone(a.narrowed(&a.state, r.Route, c.Scope))
 	}
