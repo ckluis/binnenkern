@@ -310,6 +310,9 @@ func main() {
 	}
 	addr := fmt.Sprintf("127.0.0.1:%d", *port)
 	s := http.Server{Addr: addr, Handler: app.Handler(), ReadTimeout: 10 * time.Second, WriteTimeout: 60 * time.Second, IdleTimeout: 60 * time.Second}
+	if missing := app.Behind(); len(missing) > 0 {
+		log.Printf("The database lacks %d definitions of %s, such as %s. Some pages will fail. Run plan and migrate first.", len(missing), *dir, missing[0])
+	}
 	log.Printf("%s at http://%s", *dir, addr)
 	log.Fatal(s.ListenAndServe())
 }

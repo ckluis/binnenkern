@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -197,6 +198,9 @@ func TestUpgradeDatabase(t *testing.T) {
 	if a.get("/api/revision") != revision {
 		t.Fatal("a plan changed the database")
 	}
+	if missing := engine.Behind(); !slices.Contains(missing, "prd_weight") {
+		t.Fatal(missing)
+	}
 	if _, e = plan("extend", int64(p["version"].(float64))); e != nil {
 		t.Fatal(e)
 	}
@@ -204,7 +208,10 @@ func TestUpgradeDatabase(t *testing.T) {
 	has(t, running.get("/api/orders/2"), `"sor_load":7.5`)
 	upgradedBooks(t, running)
 	has(t, a.get("/api/orders/2"), `"sor_name":"After"`)
-	_, again := start()
+	follower, again := start()
+	if missing := follower.Behind(); len(missing) != 0 {
+		t.Fatal(missing)
+	}
 	has(t, again.get("/api/orders/2"), `"sor_load":7.5`, `"sor_name":"After"`)
 	if p, e = plan("plan", 0); e != nil || len(p["changes"].([]any)) != 0 || p["records"] != nil {
 		t.Fatalf("nothing should be left to upgrade: %v %v", p, e)
