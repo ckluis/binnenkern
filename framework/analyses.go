@@ -107,7 +107,7 @@ func (a *Engine) checkAnalyses() error {
 				if src.By[x.Name] == "" {
 					continue
 				}
-				_, f, _ := a.way(a.resource(src.Resource), src.By[x.Name])
+				_, f, _ := a.way(a.resource(src.Resource), choices(src.By[x.Name])[0])
 				if first != nil && (f.Ref != first.Ref || f.Type != first.Type) {
 					return bad("means different things by " + x.Name)
 				}
@@ -135,7 +135,7 @@ func (d Analysis) subject(name string) *Subject {
 func (a *Engine) about(d Analysis, name string) *Field {
 	for _, src := range d.Sources {
 		if path := src.By[name]; path != "" {
-			_, f, _ := a.way(a.resource(src.Resource), path)
+			_, f, _ := a.way(a.resource(src.Resource), choices(path)[0])
 			return f
 		}
 	}

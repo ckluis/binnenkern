@@ -86,6 +86,9 @@ func (a *Engine) checkEnvelopes() error {
 				if src.By[key] == "" {
 					continue
 				}
+				if len(choices(src.By[key])) > 1 {
+					return bad("needs one path for " + key)
+				}
 				if _, g, _ := a.way(a.resource(src.Resource), src.By[key]); g.Ref != f.Ref || g.Type != f.Type {
 					return bad("means different things by " + key)
 				}

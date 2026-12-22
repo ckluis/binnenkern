@@ -42,6 +42,9 @@ type Field struct {
 	// While names a view of this resource. The value is kept only for records in
 	// it, such as orders that still wait, and is empty for the others.
 	While string `json:"while,omitempty"`
+	// Keep leaves the last value on a record that is no longer in that view, such
+	// as the stock at the moment that something was booked.
+	Keep bool `json:"keep,omitempty"`
 	// Within limits Unique to the records that share these values, such as an
 	// invoice number per supplier.
 	Within []string `json:"within,omitempty"`

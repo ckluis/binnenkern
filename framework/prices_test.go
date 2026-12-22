@@ -160,6 +160,7 @@ func TestTradingRules(t *testing.T) {
 		{`"always":true,"look":true`, `"always":true`, "inference"},
 		{`"while":"booked"`, `"while":"nowhere"`, "unknown view nowhere"},
 		{`"formula":"ord_over"`, `"formula":"ord_amount","while":"booked"`, "unknown view booked"},
+		{`"follows":"ord_cus_fk.cus_excess","while":"booked"`, `"follows":"ord_cus_fk.cus_excess","keep":true`, "needs a view that ends it"},
 		// The amount of an order cannot count what the customer owes for it.
 		{`"formula":"sum(oln_amount)"`, `"formula":"sum(oln_amount) + ord_over"`, "depends on it"},
 		{`"Inputs":["byl_count"],"Nonzero":"byl_count",`, `"Merge":true,"Inputs":["byl_count"],"Nonzero":"byl_count",`, "take"},
@@ -310,6 +311,35 @@ func TestCreditHolds(t *testing.T) {
 	// Zero is a limit, and no limit is not.
 	held(order(4, "5"), 5.0)
 	held(order(3, "999999"), 0.0)
+}
+
+// TestKeptValues follows a value until the order ships, and leaves the last one.
+func TestKeptValues(t *testing.T) {
+	a, _ := bazaar(t, `"while":"booked"`, `"while":"booked","keep":true`, `"Scope":"free","Refusal":"This customer owes too much.",`, "")
+	id := a.made("orders", "ord", `{"ord_name":"P","ord_cus_fk":2,"order_lines":[{"oln_count":1,"oln_price":1500}]}`)
+	over := func(id int, want any) {
+		t.Helper()
+		if x := a.one(fmt.Sprint("orders/", id)); x["ord_over"] != want {
+			t.Fatalf("over by %v, wanted %v", x["ord_over"], want)
+		}
+	}
+	over(id, nil)
+	act := func(name string) {
+		t.Helper()
+		a.do("POST", "/api/actions/"+name, fmt.Sprintf(`{"id":%d,"version":%v}`, id, a.one(fmt.Sprint("orders/", id))["ord_version"]), 200)
+	}
+	act("book")
+	over(id, 500.0)
+	limit := func(n int) {
+		t.Helper()
+		a.do("PATCH", "/api/customers/2", fmt.Sprintf(`{"cus_version":%v,"cus_limit":%d}`, a.one("customers/2")["cus_version"], n), 200)
+	}
+	limit(1400)
+	over(id, 100.0)
+	act("ship")
+	over(id, 100.0)
+	limit(100)
+	over(id, 100.0)
 }
 
 func TestAskSuppliers(t *testing.T) {

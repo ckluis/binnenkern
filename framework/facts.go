@@ -25,7 +25,8 @@ type Source struct {
 	// Sums name what is added up. A minus in front takes it away.
 	Sums map[string]string
 	// By says how the records can be told apart. A path can go through several
-	// links: ivl_inv_fk.inv_acc_fk.acc_cgr_fk.
+	// links: ivl_inv_fk.inv_acc_fk.acc_cgr_fk. With several paths the first one
+	// that leads somewhere counts: ivl_dll_fk.dll_prd_fk, ivl_prd_fk.
 	By map[string]string `json:"By,omitempty"`
 	// Planned records show what is coming and do not count yet.
 	Planned bool `json:"Planned,omitempty"`
@@ -71,6 +72,15 @@ func (a *Engine) way(r *Resource, path string) (links []*Field, last *Field, own
 	return nil, nil, nil
 }
 
+// choices splits a subject into the paths that can lead to it.
+func choices(path string) []string {
+	out := strings.Split(path, ",")
+	for i := range out {
+		out[i] = strings.TrimSpace(out[i])
+	}
+	return out
+}
+
 // checkSource gives the first thing that is wrong with a source.
 func (a *Engine) checkSource(s Source) error {
 	r := a.resource(s.Resource)
@@ -91,8 +101,15 @@ func (a *Engine) checkSource(s Source) error {
 		}
 	}
 	for _, name := range sortedKeys(s.By) {
-		if _, f, _ := a.way(r, s.By[name]); !ident.MatchString(name) || f == nil || f.Type != "string" && f.Type != "integer" || f.Any {
-			return fmt.Errorf("cannot tell records apart by %s", s.By[name])
+		var first *Field
+		for _, path := range choices(s.By[name]) {
+			_, f, _ := a.way(r, path)
+			if first == nil {
+				first = f
+			}
+			if !ident.MatchString(name) || f == nil || f.Type != "string" && f.Type != "integer" || f.Any || f.Ref != first.Ref || f.Type != first.Type {
+				return fmt.Errorf("cannot tell records apart by %s", s.By[name])
+			}
 		}
 	}
 	return nil
@@ -160,7 +177,18 @@ func (a *Engine) telling(r *Resource, path string, find func(route string, id in
 	if path == "" {
 		return func(Row) any { return nil }
 	}
-	return a.reader(r, path, find)
+	var reads []func(Row) any
+	for _, path := range choices(path) {
+		reads = append(reads, a.reader(r, path, find))
+	}
+	return func(x Row) any {
+		for _, read := range reads {
+			if v := read(x); v != nil {
+				return v
+			}
+		}
+		return nil
+	}
 }
 
 func (c *counting) day(x Row) string {
@@ -318,7 +346,13 @@ func (a *Engine) factsSQL(src Source, ask question, add func(*fact)) bool {
 		}
 		for _, name := range slices.Concat(ask.by, sortedKeys(ask.only)) {
 			if paths[name] = "NULL"; src.By[name] != "" {
-				paths[name] = col(src.By[name])
+				var from []string
+				for _, path := range choices(src.By[name]) {
+					from = append(from, col(path))
+				}
+				if paths[name] = from[0]; len(from) > 1 {
+					paths[name] = "coalesce(" + strings.Join(from, ",") + ")"
+				}
 			}
 		}
 		if src.Date != "" {

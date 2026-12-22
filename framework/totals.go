@@ -81,6 +81,9 @@ func (a *Engine) dailies() []*daily {
 			sums = append(sums, strings.TrimPrefix(key, "-"))
 		}
 		for _, name := range sortedKeys(src.By) {
+			if strings.Contains(src.By[name], ",") {
+				continue
+			}
 			add(src.Resource, src.Scope, src.By[name], src.Date, nil, sums)
 		}
 	}

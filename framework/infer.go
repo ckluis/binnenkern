@@ -314,6 +314,9 @@ func (a *Engine) checkLinks(r *Resource, f Field) error {
 	if f.While != "" && (f.Follows == "" || !a.steady(r.Route, f.While)) {
 		return fmt.Errorf("%s names unknown view %s", f.Name, f.While)
 	}
+	if f.Keep && f.While == "" {
+		return fmt.Errorf("%s keeps a value and needs a view that ends it", f.Name)
+	}
 	for own, theirs := range f.Agrees {
 		x, y := r.field(own), a.resource(f.Ref).fieldOrNil(theirs)
 		if f.Ref == "" || own == f.Name || x == nil || y == nil || x.protected() || y.protected() || x.Type != y.Type || x.Ref != y.Ref {

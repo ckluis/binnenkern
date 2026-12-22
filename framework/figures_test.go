@@ -31,7 +31,7 @@ func countingHouse(t testing.TB, change ...string) string {
 		table("customers", "customer_cus", "cus", field("cus_name", "string", ""), field("cus_grp_fk", "integer", optional)),
 		table("goods", "good_god", "god", field("god_name", "string", ""), field("god_kind", "string", `,"enum":["Tool","Rope"],"default":"Tool"`)),
 		table("sales", "sale_sal", "sal", field("sal_cus_fk", "integer", ""), field("sal_usr_fk", "integer", optional), field("sal_day", "date", optional), field("sal_status", "string", `,"enum":["Draft","Sent"],"default":"Sent"`)),
-		table("sale_lines", "sale_line_sln", "sln", field("sln_sal_fk", "integer", ""), field("sln_position", "integer", ""), field("sln_god_fk", "integer", optional), field("sln_status", "string", `,"enum":["Draft","Sent"],"follows":"sln_sal_fk.sal_status"`+derived),
+		table("sale_lines", "sale_line_sln", "sln", field("sln_sal_fk", "integer", ""), field("sln_position", "integer", ""), field("sln_god_fk", "integer", optional), field("sln_god_other_fk", "integer", optional), field("sln_status", "string", `,"enum":["Draft","Sent"],"follows":"sln_sal_fk.sal_status"`+derived),
 			field("sln_count", "number", ""), field("sln_amount", "number", usd), field("sln_cost", "number", `,"default":0`+usd)),
 		table("backs", "back_bak", "bak", field("bak_cus_fk", "integer", ""), field("bak_god_fk", "integer", optional), field("bak_day", "date", ""), field("bak_count", "number", ""), field("bak_amount", "number", usd), field("bak_cost", "number", `,"default":0`+usd)),
 		table("ledger", "account_act", "act", field("act_name", "string", "")),
@@ -67,7 +67,7 @@ func countingHouse(t testing.TB, change ...string) string {
 	"Instalments":{"bill_parts":{"Link":"bpt_bil_fk","Position":"bpt_position","Amount":"bpt_amount","Open":"bpt_open","Due":"bpt_due","Document":{"Amount":"bil_amount","Open":"bil_open","Date":"bil_day","Due":"bil_due"},"Plan":{"Link":"bil_pln_fk","Steps":"plan_steps","Share":"stp_share","Days":"stp_days"}}},
 	"Actions":{"approve":{"Description":"Approve it.","Resource":"buys","Require":{"buy_status":"Asked"},"Set":{"buy_status":"Approved"}}},
 	"Analyses":{"sales":{"Label":"Sales","Sources":[
-		{"Resource":"sale_lines","Scope":"sent","Date":"sln_sal_fk.sal_day",` + sums("sln") + `,"By":{"customer":"sln_sal_fk.sal_cus_fk","group":"sln_sal_fk.sal_cus_fk.cus_grp_fk","good":"sln_god_fk","kind":"sln_god_fk.god_kind","person":"sln_sal_fk.sal_usr_fk"}},
+		{"Resource":"sale_lines","Scope":"sent","Date":"sln_sal_fk.sal_day",` + sums("sln") + `,"By":{"customer":"sln_sal_fk.sal_cus_fk","group":"sln_sal_fk.sal_cus_fk.cus_grp_fk","good":"sln_god_other_fk, sln_god_fk","kind":"sln_god_other_fk.god_kind, sln_god_fk.god_kind","person":"sln_sal_fk.sal_usr_fk"}},
 		{"Resource":"backs","Date":"bak_day",` + strings.ReplaceAll(sums("bak"), `:"bak`, `:"-bak`) + `,"By":{"customer":"bak_cus_fk","group":"bak_cus_fk.cus_grp_fk","good":"bak_god_fk","kind":"bak_god_fk.god_kind"}}],
 		"Measures":[{"Name":"net","Label":"Net"},{"Name":"count","Label":"Units"},{"Name":"cost","Label":"Cost"},{"Name":"margin","Label":"Margin","Left":"net","Right":"cost","Op":"difference"},{"Name":"rate","Label":"Margin %","Left":"margin","Right":"net","Op":"percent"}],
 		"Subjects":[{"Name":"customer","Label":"Customer"},{"Name":"group","Label":"Group"},{"Name":"good","Label":"Good","None":"Something else"},{"Name":"kind","Label":"Kind"},{"Name":"person","Label":"Person","None":"Nobody"}]}},
@@ -193,8 +193,10 @@ func TestFigureDefinitions(t *testing.T) {
 		{`"Date":"sln_sal_fk.sal_day","Sums"`, `"Sums"`, "needs a day for sale_lines"},
 		{`"Scope":"sent","Date"`, `"Scope":"gone","Date"`, "one of their views"},
 		{`"amount":"bok_amount"},"By":{"account":"bok_act_fk"}},"Account"`, `"amount":"bok_act_fk"},"By":{"account":"bok_act_fk"}},"Account"`, "cannot add up"},
-		{`"good":"sln_god_fk"`, `"good":"sln_god_fk.god_size"`, "cannot tell records apart"},
-		{`"good":"sln_god_fk"`, `"good":"sln_sal_fk"`, "different things by good"},
+		{`"good":"sln_god_other_fk, sln_god_fk"`, `"good":"sln_god_other_fk, sln_sal_fk"`, "cannot tell records apart"},
+		{`{"account":"byl_act_fk"`, `{"account":"byl_act_fk, byl_act_fk"`, "needs one path for account"},
+		{`"good":"sln_god_other_fk, sln_god_fk"`, `"good":"sln_god_fk.god_size"`, "cannot tell records apart"},
+		{`"good":"sln_god_other_fk, sln_god_fk"`, `"good":"sln_sal_fk"`, "different things by good"},
 		{`,{"Name":"person","Label":"Person","None":"Nobody"}`, ``, "no subject person"},
 		{`{"Name":"person","Label":"Person","None":"Nobody"}`, `{"Name":"person","Label":"Person"},{"Name":"day","Label":"Day"}`, "apart by day"},
 		{`{"Name":"kind","Label":"Kind"}`, `{"Name":"kind","Label":""}`, "every subject"},
@@ -238,6 +240,14 @@ func TestFigureDefinitions(t *testing.T) {
 			t.Errorf("%s: %v", x[1], e)
 		}
 	}
+}
+
+// instead says that another good was handed over than the one asked for.
+func instead(good int, line string) string {
+	if good < 1 || good > 3 {
+		return line
+	}
+	return strings.Replace(line, "{", fmt.Sprintf(`{"sln_god_other_fk":%d,`, good), 1)
 }
 
 func TestSalesFigures(t *testing.T) {
@@ -338,7 +348,19 @@ func TestSalesFigures(t *testing.T) {
 		if r.IntN(9) == 0 {
 			day = ""
 		}
-		a.sale(1+r.IntN(3), r.IntN(4), day, []string{"Sent", "Sent", "Draft"}[r.IntN(3)], sold(r.IntN(4), r.IntN(9), float64(r.IntN(90000))/100, float64(r.IntN(9000))/100))
+		a.sale(1+r.IntN(3), r.IntN(4), day, []string{"Sent", "Sent", "Draft"}[r.IntN(3)], instead(r.IntN(8), sold(r.IntN(4), r.IntN(9), float64(r.IntN(90000))/100, float64(r.IntN(9000))/100)))
+	}
+	// The first path that leads somewhere says what was sold.
+	a.sale(1, 1, "2020-03-01", "Sent", instead(3, sold(1, 1, 5, 1)), instead(2, sold(0, 1, 7, 1)), sold(3, 1, 11, 1))
+	for by, answer := range map[string]string{"good": "Line 16, Drill 7", "kind": "Rope 16, Tool 7"} {
+		var got []string
+		for _, x := range a.one("analyses/sales?period=2020&by=" + by)["Rows"].([]any) {
+			row := x.(map[string]any)
+			got = append(got, fmt.Sprint(row["Title"], " ", row["Values"].(map[string]any)["net"]))
+		}
+		if strings.Join(got, ", ") != answer {
+			t.Errorf("by %s: %v", by, got)
+		}
 	}
 	var paths []string
 	for _, by := range []string{"customer", "group", "good", "kind", "person"} {

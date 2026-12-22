@@ -3,6 +3,7 @@ package binnenkern
 import (
 	"fmt"
 	"maps"
+	"math"
 	"math/big"
 	"net/http"
 	"regexp"
@@ -414,6 +415,9 @@ func (a *Engine) exact(unit string, n float64) string {
 		return text + ".00"
 	}
 	return text
+}
+func (a *Engine) whole(n float64) string {
+	return message.NewPrinter(language.Make(a.execution().Locale)).Sprintf("%v", number.Decimal(math.Round(n), number.Scale(0)))
 }
 func (v *view) exact(key string, n float64) string { return v.a.exact(v.field(key).Unit, n) }
 

@@ -620,6 +620,10 @@ func (v *view) functions(ctx Row) template.FuncMap {
 			return fmt.Sprintf("%.1f%%", 100*x/y)
 		},
 		"times": func(x, y float64) float64 { return tidy(x * y) },
+		// whole leaves out the cents, for a table with many columns.
+		"whole": func(n float64) string {
+			return v.a.whole(n)
+		},
 		// ratio is zero when there is nothing to divide by, as in a formula.
 		"ratio": func(x, y float64) float64 {
 			if y == 0 {

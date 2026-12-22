@@ -630,6 +630,9 @@ func (a *Engine) followsTotal(r *Resource, f Field) *Resource {
 // trailing reads the value that a field follows, or nothing outside its view.
 func (a *Engine) trailing(s *State, r Resource, f Field, x Row) any {
 	if f.While != "" && !a.inView(&r, f.While)(x) {
+		if f.Keep {
+			return x[f.Key]
+		}
 		return nil
 	}
 	return a.copied(*s, r, f.Follows, x)
