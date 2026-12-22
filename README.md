@@ -62,6 +62,7 @@ Open [Books](http://127.0.0.1:8188/app/books). Change the markup in `my-books/co
 | Can tenants share infrastructure? | [Capacity, timing and measurements](docs/TENANCY.md) |
 | How do I migrate or leave? | [Portability](docs/ARCHITECTURE.md#leaving-binnenkern) |
 | How do I print an invoice? | [Print documents](docs/GUIDE.md#print-documents) |
+| How do I import a CSV file? | [Import CSV files](docs/GUIDE.md#import-csv-files) |
 | What does the server record? | [Observe](docs/GUIDE.md#observe) |
 | How do I contribute or reproduce tests? | [Contributing](CONTRIBUTING.md) and [test map](tests/VERIFICATION.md) |
 

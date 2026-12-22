@@ -204,7 +204,37 @@ The lines can also come from records that refer to the source, such as the open 
 
 `Spread` names an amount of the new document that the lines have to add up to. Without a choice, the amount covers the lines in order until it is used up, so the oldest invoice is paid first. Lines the caller sends must add up to exactly that amount, or the server refuses the action. The action is not available when there is nothing to include.
 
-In a form, put `data-spread` on the amount and `data-part` on the input of each line. `lines.js` divides a new amount over the lines, and adds up the lines when one of them changes.
+An amount that equals exactly one document pays that document, whatever its age. `Rest` names an amount of the new document that takes what the lines leave, such as a deposit. The lines may then add up to less than the amount, and there may be no lines at all. `Match` limits the lines to records with the same value, for example `{"inv_acc_fk": "$pay_acc_fk"}`.
+
+In a form, put `data-spread` on the amount and `data-part` on the input of each line. `lines.js` divides a new amount over the lines, and adds up the lines when one of them changes. With `Rest`, add `data-rest` to the amount too, so that it stays when a line gets less.
+
+### Tie records that exist already
+
+An action can also link records instead of creating them. `Attach` names the records, their field that points at the source, and what has to be equal.
+
+```json
+"match_line": {
+  "Resource": "bank_lines", "Batch": true,
+  "Require": {"bkl_status": "Open"}, "Set": {"bkl_status": "Matched"},
+  "Attach": {"Each": "posting_lines", "Link": "jln_bkl_cleared_fk", "Scope": "uncleared",
+    "Match": {"jln_lac_fk": "$bkl_bnk_fk.bnk_lac_fk"},
+    "Amount": "jln_change", "Equals": "bkl_amount", "Suggest": "bank"}
+}
+```
+
+The caller sends the numbers, such as `"posting_lines": [41, 58]`. Only records without a link can be chosen, inside `Scope` and with the values of `Match`, and their amounts must add up to `Equals`. After that, only an action can change the link. An action with `"Detach": true` clears it again. `Suggest` lets the caller send nothing: the server then takes the suggestion, but only when it leaves no doubt.
+
+### Rank likely matches
+
+`Suggestions` looks for records that probably belong to an open one. It compares amounts, dates and the words of a text, and says why in plain words.
+
+```json
+"Suggestions": {"bank": {"Resource": "bank_lines", "Scope": "open", "Amount": "bkl_amount", "Date": "bkl_date", "Text": ["bkl_text", "bkl_reference"], "Days": 10, "From": [
+  {"Resource": "invoices", "Scope": "open", "Amount": "inv_balance", "Date": "inv_due", "Names": ["inv_acc_fk.acc_name"], "Number": true, "Label": "Open invoice", "Action": "receive_line", "Inputs": {"pay_acc_fk": "$inv_acc_fk"}}
+]}}
+```
+
+`Codes` are unique texts such as a payment reference, `Names` are a customer or a title, and `Number` looks for the number of the record, such as INV-12. `Less` turns the sign, because a bill is money that leaves. Read them with `GET /api/suggestions/bank/7`, with the MCP tool `suggestions`, or with `suggestions "bank" 7` in a template. Each has `reasons`, and `sure` when the amount fits, something else agrees and no other record fits as well. A caller sees only records it may read. In a template, `ready "match_line" ROWS` keeps the rows the action can run on with nothing left to choose.
 
 ### Show the outcome first
 
@@ -216,7 +246,7 @@ Send the same body to `POST /api/actions/NAME/preview` and the server runs the a
 
 `record` is the record after the action. `made` holds the documents the action would create, as far as the caller may read them. `problem` is the refusal the caller would get. A text or date that is still empty does not count as a problem, so a half filled form already shows its amounts. Because of that, a preview without a problem is not a promise that the action will be accepted.
 
-In a page, add `data-preview` to the action form. `lines.js` asks for a preview when the form opens and after each change. It fills `data-show="credits.crd_amount"` from a new document, `data-show="inv_balance"` from the record, and `data-problem` with the refusal.
+In a page, add `data-preview` to the action form. `lines.js` asks for a preview when the form opens and after each change. A form that is always visible gets its first preview when the page loads. `lines.js` fills `data-show="credits.crd_amount"` from a new document, `data-show="inv_balance"` from the record, and `data-problem` with the refusal.
 
 ### Reach a state in more than one way
 
@@ -226,7 +256,7 @@ In a page, add `data-preview` to the action form. `lines.js` asks for a preview 
 
 ## Template data
 
-The framework loads URL parameters into each view and resolves schema links before rendering. Request helpers include `rows`, `where`, `scope`, `field`, `activity`, `query`, `total` and `probability`. Fieldwork defines its filters in app.json. The generic record-form component derives its inputs from the registry. Collection routes may use either pages/books.html or pages/books/index.html. A detail page uses pages/books/[id].html. Set data-region on a container to make it a refresh boundary. A region outside the live part of the page, such as a count in the navigation, is refreshed with it. Unknown writes, invalid relationships and stale revisions fail on the server.
+The framework loads URL parameters into each view and resolves schema links before rendering. Request helpers include `rows`, `where`, `scope`, `field`, `activity`, `query`, `total` and `probability`. Fieldwork defines its filters in app.json. The generic record-form component derives its inputs from the registry. Collection routes may use either pages/books.html or pages/books/index.html. A detail page uses pages/books/[id].html. Set data-region on a container to make it a refresh boundary. A region outside the live part of the page, such as a count in the navigation, is refreshed with it. `sum` adds up amounts and `difference` subtracts them, both without rounding noise, so a page can compare the result. Unknown writes, invalid relationships and stale revisions fail on the server.
 
 ## What drives what
 
@@ -464,6 +494,35 @@ Templates build the controls from `listFields`, `activeFilters`, `columns`, `cel
 Each record is its own decision with its own version check, so one that no longer fits does not stop the rest. The answer lists `done` and `failed`, with a reason for each refusal. An input with a `Suggest` that you leave out gets the suggestion of each record, such as its own balance. Lines go in full. A text that must be unique ends with the number of its record. Because of the versions, sending the same request again does nothing twice, also without an idempotency key.
 
 In a page, put the rows in `data-collection`, give each checkbox `data-pick`, `value="ID:VERSION"` and `data-runs="{{runs .route .id}}"`, and add a form with `data-each="NAME"` for each entry of `batches`. An element with `data-when="NAME"` shows when that action fits a selected row.
+
+### Import CSV files
+
+`Imports` lets people add records from a file. They see what happens to every row before anything is saved.
+
+```json
+"Imports": {"bank_lines": {
+  "Label": "Import a bank statement", "Fixed": ["bkl_bnk_fk"],
+  "Fields": ["bkl_date", "bkl_text", "bkl_reference", "bkl_amount"], "Split": ["bkl_amount"],
+  "Key": ["bkl_bnk_fk", "bkl_date", "bkl_amount", "bkl_text"], "Repeat": true, "Batch": "bkl_batch",
+  "Names": {"bkl_date": ["Posting date"], "bkl_amount-": ["Debit"], "bkl_amount+": ["Credit"]}
+}}
+```
+
+- `Fixed` values are chosen once for the whole file.
+- `Key` tells whether a row is there already. Such rows are left out, so files may overlap. With `Repeat`, equal rows can occur more than once, such as two card payments on one day, and a file adds only as many as are missing.
+- `Split` amounts can come as one column, or as money in and money out.
+- `Names` lists more headers a field is known by, next to its own name and label.
+- `Batch` is a text field that names the import. It makes undo possible until someone uses one of the rows.
+
+The server finds the header, the separator, the decimal sign and the order of day and month, and says when the file leaves the last two open. Links match by number or by title. A row with a problem is left out and named with its line in the file. The others are saved together, with the same checks as any new record. A file holds at most 5000 rows and 4 MB.
+
+`POST /import/bank_lines/preview` takes `name`, `text` and optionally `columns`, `fixed`, `order` (`dmy` or `mdy`) and `decimal`. `POST /import/bank_lines` saves, and `POST /import/bank_lines/undo` takes back a `batch`. A caller needs the right to create the record. Fields that are private for the caller are not part of its import.
+
+In a page, `importable "bank_lines"` returns the settings and the earlier imports, or nothing when the caller may not import. Mark the form with `data-import="bank_lines"` and the file input with `data-import-file`. `import.js` fills `data-import-preview` and `data-import-problem`, and remembers the columns that were chosen for a file with the same header.
+
+### Amounts below zero
+
+Money fields refuse amounts below zero. Set `"signed": true` on a field that needs them, such as a line of a bank statement.
 
 ### Report by age
 
