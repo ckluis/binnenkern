@@ -211,7 +211,7 @@ func (a *Engine) rowDecision(r Resource, id int, receipt *actionReceipt, apply f
 	if e = root.storeSQL(s); e != nil {
 		return nil, e
 	}
-	s.delta, s.receipt, s.retold = nil, nil, nil
+	s.delta, s.receipt, s.retold, s.recast = nil, nil, nil, nil
 	root.adopt(s)
 	if a.policy == nil {
 		a.state = root.state

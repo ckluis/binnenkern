@@ -8,6 +8,7 @@ import (
 	"maps"
 	"slices"
 	"strconv"
+	"strings"
 )
 
 // Events, workflow runs, timers and once-only markers grow for as long as a
@@ -42,8 +43,11 @@ func (s State) historySince(old State) []historyEntry {
 			add("event", i, s.Events[i])
 		}
 	}
+	for _, i := range slices.Sorted(maps.Keys(s.recast)) {
+		add("event", i, s.recast[i])
+	}
 	for i := len(old.Events); i < len(s.Events); i++ {
-		add("event", i, s.Events[i])
+		add("event", s.past+i, s.Events[i])
 	}
 	for i, x := range s.Runs {
 		if i < len(old.Runs) {
@@ -80,7 +84,13 @@ func (a *Engine) saveHistory(ctx context.Context, tx *sql.Tx, s, old State) erro
 
 // loadHistory applies the entries written after a revision.
 func (a *Engine) loadHistory(ctx context.Context, tx *sql.Tx, s *State, after int) error {
-	rows, e := tx.QueryContext(ctx, "SELECT kind,key,body FROM "+a.db.schema+"history WHERE revision>$1 ORDER BY kind,length(key),key", after)
+	if s.past > 0 {
+		// Texts of old events may be new as well. Nobody here holds them.
+		if e := tx.QueryRowContext(ctx, "SELECT greatest($2::bigint,coalesce(max(key::bigint)+1,0)) FROM "+a.db.schema+"history WHERE revision>$1 AND kind='event'", after, s.past).Scan(&s.past); e != nil {
+			return e
+		}
+	}
+	rows, e := tx.QueryContext(ctx, "SELECT kind,key,body FROM "+a.db.schema+"history WHERE revision>$1 AND NOT ($2 AND kind='event') ORDER BY kind,length(key),key", after, s.past > 0)
 	if e != nil {
 		return e
 	}
@@ -157,4 +167,109 @@ func (a *Engine) separateHistory(ctx context.Context, tx *sql.Tx, s *State) erro
 		return conflict
 	}
 	return nil
+}
+
+// The events of a long history stay in PostgreSQL. What follows reads the ones
+// that a page or a cleanup needs.
+
+// remote decides whether the events stay there.
+func (a *Engine) remote(ctx context.Context, tx *sql.Tx, s *State) error {
+	if a.opt.CheckOnly {
+		return nil
+	}
+	var n int
+	if e := tx.QueryRowContext(ctx, "SELECT count(*) FROM "+a.db.schema+"history WHERE kind='event'").Scan(&n); e != nil || n <= a.keeps() {
+		return e
+	}
+	s.past = n
+	if e := a.index(ctx, tx, "history", "history_subject", "((body->>'kind'),(body->>'id')) WHERE kind='event'"); e != nil {
+		return e
+	}
+	if e := tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT FROM pg_collation WHERE collname='und-x-icu')").Scan(&a.unicode); e != nil || !a.unicode {
+		return e
+	}
+	return a.partIndex(ctx, tx, "history", "history_text", lowered("(body->>'text')"), " WHERE kind='event'")
+}
+
+type pastEvent struct {
+	at   int
+	body Row
+}
+
+// pastEvents reads events in their order. The condition follows AND.
+func (a *Engine) pastEvents(s *State, condition string, args ...any) []pastEvent {
+	var out []pastEvent
+	if s.past == 0 {
+		return out
+	}
+	a.query("SELECT json_build_array(key::bigint,body)::text AS body FROM "+a.db.schema+"history WHERE kind='event' AND "+condition+" ORDER BY key::bigint", args, func(raw []byte) error {
+		var x struct {
+			at   int
+			body Row
+		}
+		if e := json.Unmarshal(raw, &[]any{&x.at, &x.body}); e != nil {
+			return e
+		}
+		if y, ok := s.recast[x.at]; ok {
+			x.body = y
+		}
+		out = append(out, pastEvent(x))
+		return nil
+	})
+	return out
+}
+
+// retell replaces the text of an event that stays in PostgreSQL.
+func (s *State) retell(x pastEvent, text string) {
+	y := maps.Clone(x.body)
+	y["text"] = text
+	if s.recast == nil {
+		s.recast = map[int]Row{}
+	}
+	s.recast[x.at] = y
+}
+
+// eventsOf lists the events of some records in the order they happened.
+func (a *Engine) eventsOf(subjects []subject) []Row {
+	s := a.state
+	var out []Row
+	if s.past > 0 {
+		byKind := map[string][]string{}
+		for _, x := range subjects {
+			byKind[x.alias] = append(byKind[x.alias], strconv.Itoa(x.id))
+		}
+		var args []any
+		var either []string
+		for _, kind := range slices.Sorted(maps.Keys(byKind)) {
+			args = append(args, kind, strings.Join(byKind[kind], ","))
+			either = append(either, fmt.Sprintf("body->>'kind'=$%d AND body->>'id'=ANY(string_to_array($%d,','))", len(args)-1, len(args)))
+		}
+		if len(either) == 0 {
+			return nil
+		}
+		for _, x := range a.pastEvents(&s, "("+strings.Join(either, " OR ")+")", args...) {
+			out = append(out, x.body)
+		}
+	}
+	var places []int
+	for _, x := range subjects {
+		places = append(places, s.about(x.alias, x.id)...)
+	}
+	slices.Sort(places)
+	for _, n := range places {
+		out = append(out, s.Events[n])
+	}
+	return out
+}
+
+// everyEvent reads the whole history of events.
+func (a *Engine) everyEvent() []Row {
+	if a.state.past == 0 {
+		return a.state.Events
+	}
+	var out []Row
+	for _, x := range a.pastEvents(&a.state, "true") {
+		out = append(out, x.body)
+	}
+	return append(out, a.state.Events...)
 }

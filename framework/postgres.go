@@ -114,6 +114,9 @@ func (a *Engine) connect(s *State) error {
 		}
 		if separate {
 			s.Revision = revision
+			if e = a.remote(ctx, tx, s); e != nil {
+				return e
+			}
 			if e = a.loadHistory(ctx, tx, s, 0); e != nil {
 				return e
 			}
@@ -153,7 +156,7 @@ func (a *Engine) connect(s *State) error {
 				return err
 			}
 		}
-		if len(distant) > 0 {
+		if len(distant) > 0 || s.past > 0 {
 			s.index = &index{far: distant}
 			a.offsite.Store(true)
 			db.SetMaxOpenConns(12)

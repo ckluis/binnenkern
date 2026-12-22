@@ -404,12 +404,12 @@ func (v *view) activity(route string, id any) []Row {
 	}
 	// Only administrators see events, and their state lists all of them.
 	s := v.a.state
-	var places []int
+	var subjects []subject
 	seen := map[subject]bool{}
 	include := func(alias string, id int) {
 		if k := (subject{alias, id}); !seen[k] {
 			seen[k] = true
-			places = append(places, s.about(alias, id)...)
+			subjects = append(subjects, k)
 		}
 	}
 	include(r.Alias, num(id))
@@ -423,10 +423,7 @@ func (v *view) activity(route string, id any) []Row {
 			}
 		}
 	}
-	slices.Sort(places)
-	for _, n := range places {
-		items = append(items, s.Events[n])
-	}
+	items = v.a.eventsOf(subjects)
 	sort.SliceStable(items, func(i, j int) bool { return fmt.Sprint(items[i]["at"]) > fmt.Sprint(items[j]["at"]) })
 	return items
 }

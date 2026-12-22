@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 	syntax "text/template/parse"
+	"unicode"
 )
 
 // list is a selection of records that stay in PostgreSQL. A template narrows,
@@ -377,12 +378,19 @@ func (l *list) found(text string) *list {
 		return nil
 	}
 	c := l.with()
-	word := c.bind(text) + "::text"
-	c.add(c.mentions(l.r, "t", word, 0))
+	c.add(c.mentions(l.r, "t", text, 0))
 	return c
 }
 func (l *list) mentions(r *Resource, alias, word string, depth int) string {
 	var either []string
+	pattern := ""
+	// Every field looks for the same text, so it is bound once.
+	bind := func(v any) string {
+		if pattern == "" {
+			pattern = l.bind(v)
+		}
+		return pattern
+	}
 	for _, f := range l.v.a.searched(r, depth) {
 		col := alias + "." + q(f.Name)
 		switch {
@@ -400,11 +408,11 @@ func (l *list) mentions(r *Resource, alias, word string, depth int) string {
 			}
 			either = append(either, col+" IN (SELECT "+o+"."+q(to.prefix()+"_id")+" FROM "+l.h.a.db.schema+q(to.Table)+" "+o+" WHERE "+visible+l.mentions(to, o, word, depth+1)+")")
 		case f.Type == "string":
-			either = append(either, "strpos("+lowered(col)+","+word+")>0")
+			either = append(either, partOf(lowered(col), word, bind))
 		case f.Type == "date":
-			either = append(either, "strpos(to_char("+col+",'YYYY-MM-DD'),"+word+")>0")
+			either = append(either, partOf("to_char("+col+",'YYYY-MM-DD')", word, bind))
 		case numeric(&f):
-			either = append(either, "strpos(trim_scale("+col+"::numeric)::text,"+word+")>0")
+			either = append(either, partOf("trim_scale("+col+"::numeric)::text", word, bind))
 		}
 	}
 	if len(either) == 0 {
@@ -473,9 +481,8 @@ func (a *Engine) titled(r Resource, f Field, text string) []Row {
 	}
 	title := lowered("t." + q(f.Name))
 	begins, inside := l.with(), l.with()
-	begins.add("strpos(' '||" + title + "," + begins.bind(" "+text) + "::text)>0")
-	word := inside.bind(text) + "::text"
-	inside.add("strpos(" + title + "," + word + ")>0 AND strpos(' '||" + title + ",' '||" + word + ")=0")
+	begins.add(partOf(title, text, begins.bind) + " AND " + partOf("(' '||"+title+")", " "+text, begins.bind))
+	inside.add(partOf(title, text, inside.bind) + " AND NOT " + partOf("(' '||"+title+")", " "+text, inside.bind))
 	out := slices.Concat(begins.newest(maxFoundEach), inside.newest(maxFoundEach))
 	inOrder(out)
 	return out
@@ -527,8 +534,11 @@ func (v *view) named(f Field, text, parent string, depends Row) []Row {
 	}
 	if text != "" {
 		l = l.with()
-		number := l.bind(text) + "::text"
-		l.add("(" + l.mentions(l.r, "t", number, 1) + " OR " + l.h.id() + "::text=" + number + ")")
+		found := l.mentions(l.r, "t", text, 1)
+		if id := parseID(text); id > 0 {
+			found = "(" + found + " OR " + l.h.id() + "=" + l.bind(id) + ")"
+		}
+		l.add(found)
 	}
 	return l.stored(l.h.read(l.where()+" ORDER BY "+l.h.id()+" LIMIT "+strconv.Itoa(firstMatches), l.args...))
 }
@@ -554,19 +564,34 @@ func (h *far) values(f Field, use func(string)) {
 // a transaction adds.
 func (a *Engine) holding(s *State, route string, f Field, added *vocabulary, recheck bool) []Row {
 	h := s.far(route)
-	if h == nil || !recheck || !a.unicode || h.sealed(f) || len(added.count) > 50 {
+	if h == nil || !recheck || h.sealed(f) {
 		return s.all(route)
 	}
 	c := clauses{h: h}
-	var either []string
-	text := lowered("t." + q(f.Name))
-	for _, word := range slices.Sorted(maps.Keys(added.count)) {
-		if strings.ContainsRune(word, 0) {
-			return s.all(route)
-		}
-		either = append(either, "strpos("+text+","+lowered(c.bind(word)+"::text")+")>0")
+	text, ok := a.holds("t."+q(f.Name), added, c.bind)
+	if !ok {
+		return s.all(route)
 	}
-	return s.corrected(route, h.read(strings.Join(either, " OR ")+" ORDER BY "+h.id(), c.args...), func(Row) bool { return true })
+	return s.corrected(route, h.read("("+text+") ORDER BY "+h.id(), c.args...), func(Row) bool { return true })
+}
+
+// holds is the condition that a text can have one of some private values.
+func (a *Engine) holds(col string, words *vocabulary, bind func(any) string) (string, bool) {
+	if !a.unicode || len(words.count) > 50 {
+		return "", false
+	}
+	var either []string
+	for _, word := range slices.Sorted(maps.Keys(words.count)) {
+		// These letters have more than one small form.
+		if strings.ContainsRune(word, 0) || strings.ContainsAny(word, "ΣſKİİẞ") && !ascii(word) {
+			return "", false
+		}
+		either = append(either, partOf(lowered(col), strings.ToLower(word), bind))
+	}
+	return strings.Join(either, " OR "), len(either) > 0
+}
+func ascii(v string) bool {
+	return strings.IndexFunc(v, func(r rune) bool { return r > unicode.MaxASCII }) < 0
 }
 
 // each goes over the records of a list without holding them all.
@@ -747,7 +772,7 @@ func (l *list) has(f Field, text string) *list {
 	switch f.kind() {
 	case "text":
 		// A moment is searched as it is shown.
-		c.add("strpos(" + lowered(col) + "," + c.bind(text) + "::text)>0 AND " + col + ` !~ '^\d{4}-\d\d-\d\dT'`)
+		c.add(partOf(lowered(col), text, c.bind) + " AND " + col + ` !~ '^\d{4}-\d\d-\d\dT'`)
 		if l.moments(f) {
 			return nil
 		}
@@ -758,7 +783,7 @@ func (l *list) has(f Field, text string) *list {
 		}
 		name := strings.TrimSuffix(strings.TrimSuffix(c.order[0], " NULLS FIRST"), ` COLLATE "C"`)
 		c.order = c.order[1:]
-		c.add(col + " IS NOT NULL AND strpos(" + name + "," + c.bind(text) + "::text)>0")
+		c.add(col + " IS NOT NULL AND " + partOf(name, text, c.bind))
 	default:
 		return nil
 	}

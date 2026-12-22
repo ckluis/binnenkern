@@ -444,6 +444,9 @@ func (a *Engine) adopt(s State) {
 	i.rows, i.revision = s.Rows, s.Revision
 	i.mu.Unlock()
 	s.touched, s.owned, s.over = nil, nil, nil
+	if s.past > 0 {
+		s.past, s.Events = s.past+len(s.Events), nil
+	}
 	a.state = s
 }
 

@@ -238,13 +238,17 @@ type Feedback struct {
 	Status     string `json:"status"`
 }
 type State struct {
-	Rollouts       map[string]RolloutDecision `json:"rollouts,omitempty"`
-	index          *index
-	scope          *scoped
-	touched        map[string]map[int]bool
-	over           map[string]map[int]spot
-	owned          map[string]bool
-	retold         map[int]bool
+	Rollouts map[string]RolloutDecision `json:"rollouts,omitempty"`
+	index    *index
+	scope    *scoped
+	touched  map[string]map[int]bool
+	over     map[string]map[int]spot
+	owned    map[string]bool
+	retold   map[int]bool
+	// past counts the events that stay in PostgreSQL, and recast holds the ones
+	// among them that this transaction rewrites.
+	past           int
+	recast         map[int]Row
 	receipt        *actionReceipt
 	held           []change
 	made           map[string]int
@@ -947,7 +951,7 @@ func (s State) clone() State {
 		c.Runs[i].History = slices.Clip(c.Runs[i].History)
 	}
 	c.Events = slices.Clone(s.Events)
-	c.retold = maps.Clone(s.retold)
+	c.retold, c.recast = maps.Clone(s.retold), maps.Clone(s.recast)
 	return c
 }
 func (f Field) check(v any) bool {
@@ -1270,7 +1274,7 @@ func (a *Engine) commit(s State) error {
 	}
 	s.pendingCleanup = nil
 	s.receipt = nil
-	s.retold = nil
+	s.retold, s.recast = nil, nil
 	dropped := s.dropped
 	s.dropped = nil
 	a.adopt(s)

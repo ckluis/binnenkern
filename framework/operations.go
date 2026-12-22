@@ -282,7 +282,7 @@ func (a *Engine) snapshot() Row {
 			rows[r.Route] = append(rows[r.Route], y)
 		}
 	}
-	return Row{"revision": a.state.Revision, "model": a.catalog(true), "rows": rows, "events": a.state.Events}
+	return Row{"revision": a.state.Revision, "model": a.catalog(true), "rows": rows, "events": a.everyEvent()}
 }
 
 // Browser batches use the short property names in the application manifest.

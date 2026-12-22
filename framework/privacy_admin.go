@@ -235,6 +235,9 @@ func (a *Engine) runCleanup(in Row, now time.Time, automatic bool) (Row, error) 
 				s.retext(i, "[removed]")
 			}
 		}
+		for _, x := range a.main().pastEvents(&s, "body->>'kind'=$1 AND body->>'id'=$2", r.Alias, strconv.Itoa(c.id)) {
+			s.retell(x, "[removed]")
+		}
 		a.forget(&s, c.resource, c.id)
 		s.event(*r, c.id, "Protected fields removed", "privacy")
 		affected = 1
@@ -257,6 +260,12 @@ func (a *Engine) runCleanup(in Row, now time.Time, automatic bool) (Row, error) 
 		for i, x := range s.Events {
 			if older(argString(x, "at")) && x["text"] != "[expired]" {
 				s.retext(i, "[expired]")
+				affected++
+			}
+		}
+		for _, x := range a.main().pastEvents(&s, "body->>'text'<>'[expired]' AND left(body->>'at',10)<=$1", c.cutoff.Format(time.DateOnly)) {
+			if older(argString(x.body, "at")) {
+				s.retell(x, "[expired]")
 				affected++
 			}
 		}

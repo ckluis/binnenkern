@@ -3,6 +3,7 @@ package binnenkern
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"database/sql"
 	"fmt"
 	"io"
@@ -100,10 +101,12 @@ func (h *far) stream(text string, args []any, use func(Row)) {
 
 // ask passes on the column body of every row of a query. The query sees one
 // moment, and that has to be the revision this process works from.
-func (h *far) ask(query string, args []any, row func([]byte) error) {
+func (h *far) ask(query string, args []any, row func([]byte) error) { h.a.query(query, args, row) }
+func (a *Engine) query(query string, args []any, row func([]byte) error) {
+	a = a.main()
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()
-	rows, e := h.a.db.QueryContext(ctx, "SELECT g.revision,x.body FROM "+h.a.db.schema+"registry g LEFT JOIN LATERAL ("+query+") x ON true WHERE g.id=1", args...)
+	rows, e := a.db.QueryContext(ctx, "SELECT g.revision,x.body FROM "+a.db.schema+"registry g LEFT JOIN LATERAL ("+query+") x ON true WHERE g.id=1", args...)
 	if e != nil {
 		panic(unreachable{e})
 	}
@@ -114,7 +117,7 @@ func (h *far) ask(query string, args []any, row func([]byte) error) {
 		if e = rows.Scan(&revision, &body); e != nil {
 			panic(unreachable{e})
 		}
-		if revision != h.a.state.index.revision {
+		if revision != a.state.index.revision {
 			panic(overtaken{})
 		}
 		if body != nil {
@@ -417,25 +420,60 @@ func (a *Engine) setFar(ctx context.Context, tx *sql.Tx, r Resource) (*far, erro
 	if h.top, e = a.highest(ctx, tx, r); e != nil {
 		return nil, e
 	}
-	var have string
-	if e = tx.QueryRowContext(ctx, "SELECT coalesce(string_agg(indexname,','),'') FROM pg_indexes WHERE schemaname=$1 AND tablename=$2", strings.Trim(a.db.schema, `".`), r.Table).Scan(&have); e != nil {
-		return nil, e
-	}
 	if e = tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT FROM pg_collation WHERE collname='und-x-icu')").Scan(&a.unicode); e != nil {
 		return nil, e
 	}
-	names := strings.Split(have, ",")
+	names := a.searched(&r, 1)
 	for _, f := range r.Fields {
-		if f.Unique || f.Key == "id" || !f.lookedUp(a.config.Views[r.Route]) || h.sealed(f) {
+		if h.sealed(f) || f.Key == "id" {
 			continue
 		}
-		if name := "far_" + r.Table + "_" + f.Name; !slices.Contains(names, name) {
-			if _, e = tx.ExecContext(ctx, "CREATE INDEX "+q(name)+" ON "+a.db.schema+q(r.Table)+"("+q(f.Name)+")"); e != nil {
+		if !f.Unique && f.lookedUp(a.config.Views[r.Route]) {
+			if e = a.index(ctx, tx, r.Table, "far_"+r.Table+"_"+f.Name, "("+q(f.Name)+")"); e != nil {
+				return nil, e
+			}
+		}
+		if f.Type != "string" || !a.unicode {
+			continue
+		}
+		if slices.ContainsFunc(a.config.Codes, func(c Code) bool { return c.Resource == r.Route && c.Field == f.Name }) {
+			if e = a.index(ctx, tx, r.Table, "same_"+r.Table+"_"+f.Name, "(("+lowered(q(f.Name))+"))"); e != nil {
+				return nil, e
+			}
+		}
+		text := f.Privacy != nil && f.Privacy.Class == "text"
+		if text || slices.ContainsFunc(names, func(g Field) bool { return g.Name == f.Name }) {
+			if e = a.partIndex(ctx, tx, r.Table, "part_"+r.Table+"_"+f.Name, lowered(q(f.Name)), ""); e != nil {
 				return nil, e
 			}
 		}
 	}
 	return h, nil
+}
+
+// index adds an index that is not there yet.
+func (a *Engine) index(ctx context.Context, tx *sql.Tx, table, name, on string) error {
+	// PostgreSQL cuts longer names, and two could then be the same.
+	if len(name) > 63 {
+		name = fmt.Sprintf("%.50s_%x", name, sha256.Sum256([]byte(name)))[:63]
+	}
+	_, e := tx.ExecContext(ctx, "CREATE INDEX IF NOT EXISTS "+q(name)+" ON "+a.db.schema+q(table)+on)
+	return e
+}
+
+// partIndex finds a part of a text, when PostgreSQL has what that needs.
+func (a *Engine) partIndex(ctx context.Context, tx *sql.Tx, table, name, expr, only string) error {
+	var at string
+	e := tx.QueryRowContext(ctx, "SELECT coalesce((SELECT quote_ident(nspname) FROM pg_extension e JOIN pg_namespace n ON n.oid=extnamespace WHERE extname='pg_trgm'),'')").Scan(&at)
+	if e != nil || at == "" {
+		return e
+	}
+	return a.index(ctx, tx, table, name, " USING gin(("+expr+") "+at+".gin_trgm_ops)"+only)
+}
+
+// partOf finds a text in small letters inside another.
+func partOf(expr, word string, bind func(any) string) string {
+	return expr + " LIKE " + bind("%"+strings.NewReplacer(`\`, `\\`, "%", `\%`, "_", `\_`).Replace(word)+"%") + "::text"
 }
 func (f Field) lookedUp(views map[string][]Condition) bool {
 	if f.Ref != "" || f.Any || f.Type == "date" {
@@ -485,7 +523,13 @@ func (a *Engine) scatter(ctx context.Context) error {
 			}
 		}
 	}
-	if len(distant) == 0 {
+	past := State{past: a.state.past}
+	if past.past == 0 && len(a.state.Events) > a.keeps() {
+		if e = a.remote(ctx, tx, &past); e != nil {
+			return e
+		}
+	}
+	if len(distant) == 0 && past.past == a.state.past {
 		return nil
 	}
 	if e = tx.Commit(); e != nil {
@@ -493,6 +537,9 @@ func (a *Engine) scatter(ctx context.Context) error {
 	}
 	for route := range distant {
 		delete(a.state.Rows, route)
+	}
+	if past.past != a.state.past {
+		a.state.past, a.state.Events = past.past, nil
 	}
 	a.state.index = &index{far: distant}
 	a.state.ready()

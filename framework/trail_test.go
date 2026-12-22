@@ -48,10 +48,14 @@ func TestHistoryRows(t *testing.T) {
 		t.Helper()
 		do(x, func() error { return nil })
 		do(y, func() error { return nil })
-		part := func(s State) string {
-			return string(encode([]any{s.Events, s.Runs, s.Jobs, s.Fired, s.Revision, s.Rows}))
+		part := func(x *Engine) string {
+			s, rows := x.state, map[string][]Row{}
+			for _, r := range x.model {
+				rows[r.Route] = s.all(r.Route)
+			}
+			return string(encode([]any{x.everyEvent(), s.Runs, s.Jobs, s.Fired, s.Revision, rows}))
 		}
-		if l, r := part(x.state), part(y.state); l != r {
+		if l, r := part(x), part(y); l != r {
 			t.Fatalf("processes differ\n%.600s\n%.600s", l, r)
 		}
 	}
@@ -108,9 +112,10 @@ func TestHistoryRows(t *testing.T) {
 	b.Close()
 
 	// Put the database back into the layout of the earlier release.
-	want := string(encode([]any{a.state.Events, a.state.Runs, a.state.Jobs, a.state.Fired}))
+	want := string(encode([]any{a.everyEvent(), a.state.Runs, a.state.Jobs, a.state.Fired}))
 	revision := a.state.Revision
 	old := a.state
+	old.Events = a.everyEvent()
 	old.Rows = nil
 	ns := a.db.schema
 	for _, step := range []struct {
@@ -138,7 +143,7 @@ func TestHistoryRows(t *testing.T) {
 	o.CheckOnly = false
 	a = open()
 	defer a.Close()
-	if got := string(encode([]any{a.state.Events, a.state.Runs, a.state.Jobs, a.state.Fired})); got != want {
+	if got := string(encode([]any{a.everyEvent(), a.state.Runs, a.state.Jobs, a.state.Fired})); got != want {
 		t.Fatalf("the upgrade changed the history\n%.600s\n%.600s", got, want)
 	}
 	if a.state.Revision != revision+1 {

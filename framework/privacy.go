@@ -6,6 +6,7 @@ import (
 	"maps"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 )
 
@@ -137,6 +138,19 @@ func (a *Engine) clean(s *State) {
 		}
 		if text := clean(v); text != v {
 			s.retext(i, text)
+		}
+	}
+	if recheck && s.past > 0 {
+		condition, args := "true", []any{}
+		if texts, ok := a.holds("(body->>'text')", added, func(v any) string { args = append(args, v); return "$" + strconv.Itoa(len(args)) }); ok {
+			condition = texts
+		} else {
+			args = nil
+		}
+		for _, x := range a.pastEvents(s, condition, args...) {
+			if v := argString(x.body, "text"); added.redact(v) != v {
+				s.retell(x, added.redact(v))
+			}
 		}
 	}
 	for i, x := range s.Checks {
