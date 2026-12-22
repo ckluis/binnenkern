@@ -101,7 +101,7 @@ func (a *Engine) workspace(w http.ResponseWriter, req *http.Request) bool {
 		if queue, ok := a.policy.Queue[r.Route]; ok {
 			n := 0
 			f := r.field(queue.Field)
-			for _, x := range a.state.all(r.Route) {
+			for _, x := range a.queued(r, queue) {
 				if x[f.Key] == queue.Value && !a.held(r.Route, x) {
 					n++
 				}

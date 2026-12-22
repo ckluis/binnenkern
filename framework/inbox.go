@@ -165,11 +165,11 @@ func (a *Engine) inScope(route, scope string) []Row {
 	}
 	for _, rule := range a.config.Views[route][scope] {
 		if slices.ContainsFunc(rule.Values, timed) {
-			return a.filtered(a.state.all(route), r, scope)
+			return a.filtered(a.narrowed(&a.state, route, scope), r, scope)
 		}
 	}
 	if !a.policy.whole(route) {
-		return a.filtered(a.state.all(route), r, scope)
+		return a.filtered(a.narrowed(&a.state, route, scope), r, scope)
 	}
 	root := a
 	if a.root != nil {
@@ -184,7 +184,7 @@ func (a *Engine) inScope(route, scope string) []Row {
 	key := route + "/" + scope
 	rows, ok := c.views[key]
 	if !ok {
-		rows = a.filtered(root.state.all(route), root.resource(route), scope)
+		rows = a.filtered(root.narrowed(&root.state, route, scope), root.resource(route), scope)
 		c.views[key] = rows
 	}
 	return rows
@@ -393,7 +393,7 @@ func (a *Engine) inbox() Row {
 				continue
 			}
 			source := begin("queue", "To claim", "/"+r.Route+"?queue=1")
-			for _, x := range a.state.all(r.Route) {
+			for _, x := range a.queued(r, queue) {
 				if x[r.field(queue.Field).Key] == queue.Value && !a.held(r.Route, x) {
 					if source["count"].(int) >= maxWaiting {
 						source["more"] = source["more"].(int) + 1

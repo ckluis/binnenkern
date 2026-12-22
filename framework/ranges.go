@@ -377,7 +377,7 @@ func (a *Engine) carryRights(s *State, all bool) error {
 			if g.Calendar == "" {
 				continue
 			}
-			for _, x := range slices.Clone(s.all(route)) {
+			for _, x := range slices.Clone(a.narrowed(s, route, g.Open)) {
 				first, ok1 := dated(x[r.field(g.From).Key])
 				last, ok2 := dated(x[r.field(g.Until).Key])
 				if !ok1 || !ok2 || dayText(last) < today || !a.inView(r, g.Open)(x) {
@@ -539,7 +539,7 @@ func (a *Engine) complete(s *State) error {
 			if f.Starts == nil {
 				continue
 			}
-			for _, x := range slices.Clone(s.all(r.Route)) {
+			for _, x := range slices.Clone(a.narrowedBy(s, r.Route, []Condition{{Field: f.Name, Op: "missing"}})) {
 				if day, ok := dated(x[r.field(f.Starts.Of).Key]); ok && x[f.Key] == nil {
 					s.edit(r.Route, num(x["id"]))[f.Key] = f.Starts.on(day)
 				}

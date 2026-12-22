@@ -595,29 +595,15 @@ func (a *Engine) aggregateSQL(tx *sql.Tx, c Collection, args url.Values, out *co
 func (a *Engine) conditionsSQL(route, scope string, col func(string) string, bind func(any) string) []string {
 	conditions := []string{"true"}
 	for _, rule := range a.config.Views[route][scope] {
-		if rule.Op == "missing" {
-			conditions = append(conditions, col(rule.Field)+" IS NULL")
-			continue
+		values := make([]any, len(rule.Values))
+		for i, v := range rule.Values {
+			values[i] = a.resolveDay(v)
 		}
-		if rule.Op == "present" {
-			conditions = append(conditions, col(rule.Field)+" IS NOT NULL")
-			continue
+		text, ok := testSQL(*a.resource(route).field(rule.Field), col(rule.Field), rule.Op, values, bind)
+		if !ok {
+			text = "false"
 		}
-		var anyOf []string
-		for _, val := range rule.Values {
-			op := map[string]string{"eq": "=", "not": "=", "lt": "<", "gt": ">", "gte": ">=", "lte": "<="}[rule.Op]
-			kind := a.resource(route).field(rule.Field).Type
-			if kind == "number" || kind == "integer" {
-				anyOf = append(anyOf, col(rule.Field)+" "+op+" "+bind(val)+"::text::numeric")
-			} else {
-				anyOf = append(anyOf, col(rule.Field)+"::text "+op+" "+bind(a.resolveDay(val)))
-			}
-		}
-		expr := "(" + strings.Join(anyOf, " OR ") + ")"
-		if rule.Op == "not" {
-			expr = "NOT COALESCE(" + expr + ",false)"
-		}
-		conditions = append(conditions, expr)
+		conditions = append(conditions, text)
 	}
 	return conditions
 }

@@ -322,17 +322,19 @@ type Engine struct {
 	quietAt string
 	tried   map[string]bool
 	// also joins the commit of the next action.
-	also                    func(*State) error
-	reportsDone             chan struct{}
-	recent                  []Outcome
-	machine                 *Automation
-	machineReceipt          string
-	rec                     *recorder
-	activeObservation       *meterWriter
-	probes                  probes
-	lastOperation           string
-	deliveryFault           atomic.Bool
-	offsite                 atomic.Bool
+	also              func(*State) error
+	reportsDone       chan struct{}
+	recent            []Outcome
+	machine           *Automation
+	machineReceipt    string
+	rec               *recorder
+	activeObservation *meterWriter
+	probes            probes
+	lastOperation     string
+	deliveryFault     atomic.Bool
+	offsite           atomic.Bool
+	// unicode tells that PostgreSQL knows small letters in every language.
+	unicode                 bool
 	cancelDelivery          func()
 	deliveryDone            chan struct{}
 	lastMode                string

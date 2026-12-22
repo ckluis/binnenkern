@@ -130,7 +130,7 @@ func (a *Engine) capacity(name string) ([]plannedJob, map[int]openings, error) {
 	start, due := jobs.field(c.Start).Key, jobs.field(c.Due).Key
 	counts := a.inView(work, c.Scope)
 	steps := map[int][]Row{}
-	for _, x := range s.all(c.Work) {
+	for _, x := range a.narrowed(s, c.Work, c.Scope) {
 		if left, _ := x[hours].(float64); left > 0 && (counts == nil || counts(x)) {
 			steps[num(x[job])] = append(steps[num(x[job])], x)
 		}

@@ -17,6 +17,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 )
 
 // Small lists stay in memory. A list with more than keepRows records stays in
@@ -46,6 +47,9 @@ type far struct {
 	// size and top are the number of records and the highest identifier. The
 	// size is -1 until somebody asks.
 	size, top int
+	// told holds answers about the list at one revision.
+	told   map[string]string
+	toldAt int
 }
 type linked struct {
 	key   string
@@ -286,6 +290,10 @@ func sameSQL(f Field, col string, value any, place string) (string, any, bool) {
 // all reads the whole list. Whatever asks for it on a large list is slow, so
 // tests can count who does.
 func (h *far) all() []Row {
+	h.noticed()
+	return h.read("true ORDER BY " + h.id())
+}
+func (h *far) noticed() {
 	watch := h.a.opt.WholeReads
 	if watch == nil {
 		watch = watchScans
@@ -304,7 +312,6 @@ func (h *far) all() []Row {
 		}
 		watch(h.route, strings.Join(names, " < "))
 	}
-	return h.read("true ORDER BY " + h.id())
 }
 
 var watchScans func(route, who string)
@@ -323,9 +330,9 @@ func (h *far) sum(t total, counts func(Row) bool) *big.Rat {
 		}
 		return out
 	}
-	c.list = append(c.list, "t."+q(link.Name)+"="+c.bind(int64(t.id)))
+	c.add("t." + q(link.Name) + "=" + c.bind(int64(t.id)))
 	out := new(big.Rat)
-	h.ask("SELECT coalesce(sum(t."+q(f.Name)+"),0)::text AS body FROM "+h.a.db.schema+q(r.Table)+" t WHERE "+strings.Join(c.list, " AND "), c.args, func(raw []byte) error {
+	h.ask("SELECT coalesce(sum(t."+q(f.Name)+"),0)::text AS body FROM "+h.a.db.schema+q(r.Table)+" t WHERE "+c.where(), c.args, func(raw []byte) error {
 		if _, ok := out.SetString(string(raw)); !ok {
 			return fmt.Errorf("invalid sum")
 		}
@@ -412,6 +419,9 @@ func (a *Engine) setFar(ctx context.Context, tx *sql.Tx, r Resource) (*far, erro
 	}
 	var have string
 	if e = tx.QueryRowContext(ctx, "SELECT coalesce(string_agg(indexname,','),'') FROM pg_indexes WHERE schemaname=$1 AND tablename=$2", strings.Trim(a.db.schema, `".`), r.Table).Scan(&have); e != nil {
+		return nil, e
+	}
+	if e = tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT FROM pg_collation WHERE collname='und-x-icu')").Scan(&a.unicode); e != nil {
 		return nil, e
 	}
 	names := strings.Split(have, ",")
@@ -505,83 +515,146 @@ func (c *clauses) bind(v any) string {
 	c.args = append(c.args, v)
 	return "$" + strconv.Itoa(len(c.args))
 }
+func (c *clauses) add(text string) { c.list = append(c.list, text) }
+
+// where is the text that follows WHERE.
+func (c *clauses) where() string {
+	if len(c.list) == 0 {
+		return "true"
+	}
+	return strings.Join(c.list, " AND ")
+}
 
 // view adds the conditions of a view, or tells that PostgreSQL cannot apply
 // them as they are meant.
 func (c *clauses) view(rules []Condition, day func(string) string) bool {
 	for _, rule := range rules {
 		f := c.r.field(rule.Field)
-		if f == nil {
+		if f == nil || c.h.sealed(*f) {
 			return false
 		}
 		values := make([]any, len(rule.Values))
 		for i, v := range rule.Values {
 			values[i] = day(v)
 		}
-		if !c.test(*f, rule.Op, values) {
+		text, ok := testSQL(*f, "t."+q(f.Name), rule.Op, values, c.bind)
+		if !ok {
 			return false
 		}
+		c.add(text)
 	}
 	return true
 }
 
 var orders = map[string]string{"eq": "=", "not": "=", "gt": ">", "lt": "<", "gte": ">=", "lte": "<="}
 
-// test adds one condition with the outcome of Condition.holds.
-func (c *clauses) test(f Field, op string, values []any) bool {
-	if c.h.sealed(f) {
-		return false
-	}
-	col := "t." + q(f.Name)
-	if op == "missing" || op == "present" {
-		c.list = append(c.list, col+map[string]string{"missing": " IS NULL", "present": " IS NOT NULL"}[op])
-		return true
+// testSQL is a condition with the outcome of Condition.holds and filterRows.
+// It binds nothing when it cannot be told in SQL.
+func testSQL(f Field, col, op string, values []any, bind func(any) string) (string, bool) {
+	switch op {
+	case "missing":
+		return col + " IS NULL", true
+	case "present":
+		return col + " IS NOT NULL", true
 	}
 	sign := orders[op]
 	if sign == "" {
-		return false
+		return "", false
+	}
+	for _, value := range values {
+		text := fmt.Sprint(value)
+		if n, e := strconv.ParseFloat(text, 64); strings.ContainsRune(text, 0) || !utf8.ValidString(text) || numeric(&f) && e == nil && n-n != 0 {
+			return "", false
+		}
 	}
 	var either []string
 	for _, value := range values {
-		text := fmt.Sprint(value)
-		if strings.ContainsRune(text, 0) {
-			return false
+		if value == nil {
+			if sign == "=" {
+				either = append(either, col+" IS NULL")
+			}
+			continue
 		}
+		text := fmt.Sprint(value)
 		switch f.Type {
 		case "number", "integer":
-			n, e := strconv.ParseFloat(text, 64)
-			if e != nil {
-				continue
+			if n, e := strconv.ParseFloat(text, 64); e == nil {
+				either = append(either, col+sign+bind(strconv.FormatFloat(n, 'f', -1, 64))+"::text::numeric")
 			}
-			if n-n != 0 {
-				return false
-			}
-			either = append(either, col+sign+c.bind(strconv.FormatFloat(n, 'f', -1, 64))+"::text::numeric")
 		case "date":
 			if _, e := time.Parse(time.DateOnly, text); e == nil {
-				either = append(either, col+sign+c.bind(text)+"::text::date")
+				either = append(either, col+sign+bind(text)+"::text::date")
 			} else {
-				either = append(either, "to_char("+col+",'YYYY-MM-DD')"+` COLLATE "C"`+sign+c.bind(text))
+				either = append(either, "to_char("+col+",'YYYY-MM-DD')"+` COLLATE "C"`+sign+bind(text))
 			}
 		case "boolean":
-			either = append(either, "("+col+`::text COLLATE "C")`+sign+c.bind(text))
+			either = append(either, "("+col+`::text COLLATE "C")`+sign+bind(text))
 		default:
 			if sign == "=" {
-				either = append(either, col+sign+c.bind(text))
+				either = append(either, col+sign+bind(text))
 			} else {
-				either = append(either, "("+col+` COLLATE "C")`+sign+c.bind(text))
+				either = append(either, "("+col+` COLLATE "C")`+sign+bind(text))
 			}
 		}
 	}
-	expr := "false"
+	text := "false"
 	if len(either) > 0 {
-		expr = "(" + strings.Join(either, " OR ") + ")"
+		text = "(" + strings.Join(either, " OR ") + ")"
 	}
 	if op == "not" {
-		expr = "NOT coalesce(" + expr + ",false)"
+		text = "NOT coalesce(" + text + ",false)"
 	}
-	c.list = append(c.list, expr)
-	return true
+	return text, true
+}
+
+// narrowed lists the records that can pass the rules of a view, in order. What
+// PostgreSQL cannot decide stays in, so the caller still tests each record.
+func (a *Engine) narrowed(s *State, route, scope string) []Row {
+	return a.narrowedBy(s, route, a.config.Views[route][scope])
+}
+func (a *Engine) narrowedBy(s *State, route string, rules []Condition) []Row {
+	root := *s
+	if s.scope != nil {
+		if rows, ok := s.scope.list[route]; ok {
+			return rows
+		}
+		root = s.scope.root
+	}
+	h, r := root.far(route), a.resource(route)
+	if h == nil || r == nil || len(rules) == 0 && a.policy == nil {
+		return s.all(route)
+	}
+	c := clauses{h: h, r: r}
+	for _, rule := range rules {
+		// What a role cannot read as it is must not decide in its place.
+		if f := r.field(rule.Field); f != nil && (a.policy == nil || !f.protected()) {
+			c.view([]Condition{rule}, a.resolveDay)
+		}
+	}
+	if a.policy != nil {
+		if owner := a.ownerSQL(r, "t", c.bind); owner != "" {
+			c.add(owner)
+		}
+	}
+	if len(c.list) == 0 {
+		return s.all(route)
+	}
+	rows := root.corrected(route, h.read(c.where()+" ORDER BY "+h.id(), c.args...), func(Row) bool { return true })
+	if s.scope == nil {
+		return rows
+	}
+	out := make([]Row, 0, len(rows))
+	for _, x := range rows {
+		if y := s.scope.project(route, x); y != nil {
+			out = append(out, y)
+		}
+	}
+	return out
+}
+
+// queued lists the records that wait to be claimed.
+func (a *Engine) queued(r Resource, queue ClaimQueue) []Row {
+	return a.narrowedBy(&a.state, r.Route, []Condition{{Field: queue.Field, Op: "eq", Values: []string{fmt.Sprint(queue.Value)}}})
 }
 
 // steady keeps a background job alive when a read stops. The next turn tries

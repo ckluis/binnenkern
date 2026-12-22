@@ -173,7 +173,7 @@ func (a *Engine) suggestions(name string) map[int][]Row {
 		return nil
 	}
 	var open []Row
-	for _, x := range a.state.all(r.Route) {
+	for _, x := range a.narrowed(&a.state, r.Route, s.Scope) {
 		if a.eligible(Action{Resource: r.Route, Scope: s.Scope}, x) {
 			open = append(open, x)
 		}
@@ -194,7 +194,7 @@ func (a *Engine) suggestions(name string) map[int][]Row {
 		d := a.config.Actions[c.Action]
 		attaches := d.Attach != nil && d.Attach.Each == c.Resource
 		var clues []clue
-		for _, y := range a.state.all(to.Route) {
+		for _, y := range a.narrowed(&a.state, to.Route, c.Scope) {
 			if attaches && y[to.field(d.Attach.Link).Key] != nil || !a.eligible(Action{Resource: to.Route, Scope: c.Scope}, y) {
 				continue
 			}

@@ -532,7 +532,7 @@ func (a *Engine) compose(route string, id, template int) Row {
 	if standard {
 		list = append(list, Row{"id": 0.0, "name": "Standard"})
 	}
-	for _, x := range full.state.all(t.Route) {
+	for _, x := range full.state.where(t.Route, of, route) {
 		if x[of] != route {
 			continue
 		}

@@ -213,7 +213,7 @@ func (a *Engine) supply(name string) ([]proposal, []sooner, error) {
 			r := a.resource(x.Resource)
 			item, quantity := r.field(x.Item).Key, r.field(x.Quantity).Key
 			counts := a.inView(r, x.Scope)
-			for _, row := range s.all(x.Resource) {
+			for _, row := range a.narrowed(s, x.Resource, x.Scope) {
 				if n, _ := row[quantity].(float64); n <= 0 || counts != nil && !counts(row) || row[item] == nil {
 					continue
 				}
@@ -244,7 +244,7 @@ func (a *Engine) supply(name string) ([]proposal, []sooner, error) {
 	levels := t.depths()
 	counts := a.inView(t.things, c.Scope)
 	var items []Row
-	for _, x := range s.all(t.things.Route) {
+	for _, x := range a.narrowed(s, t.things.Route, c.Scope) {
 		if counts == nil || counts(x) {
 			items = append(items, x)
 		}

@@ -369,7 +369,7 @@ func (a *Engine) eachOf(s *State, w *Rule, source record, made map[string]int) [
 	}
 	each := a.resource(w.Each)
 	in := a.inView(each, w.Scope)
-	rows := s.all(w.Each)
+	rows := []Row(nil)
 	if len(w.Match) > 0 {
 		match := Row{}
 		for name, value := range w.Match {
@@ -378,6 +378,8 @@ func (a *Engine) eachOf(s *State, w *Rule, source record, made map[string]int) [
 			}
 		}
 		rows = a.sameValues(s, each, match)
+	} else {
+		rows = a.narrowed(s, w.Each, w.Scope)
 	}
 	if l := a.config.Lines[w.Each]; l.Position != "" {
 		rows = orderBy(rows, each.field(l.Position).Key)
@@ -1081,7 +1083,7 @@ func (a *Engine) chosen(d Action, key string, x Row) ([]Row, bool) {
 	}
 	rows = a.sameValues(&a.state, r, want)
 	if len(want) == 0 {
-		rows = slices.Clone(a.state.all(r.Route))
+		rows = slices.Clone(a.narrowed(&a.state, r.Route, c.Scope))
 	}
 	var other any
 	if g := source.resource.fieldOrNil(a.input(d, key).Differs); g != nil {

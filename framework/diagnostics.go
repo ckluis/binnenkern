@@ -54,7 +54,7 @@ func (a *Engine) diagnostics() []Row {
 			}
 			r := a.resource(route)
 			late := 0
-			for _, x := range a.state.all(route) {
+			for _, x := range a.queued(*r, queue) {
 				due := argString(x, r.field(queue.Due).Key)
 				if x[r.field(queue.Field).Key] == queue.Value && due != "" && due < a.day(0) && !a.held(route, x) {
 					late++

@@ -224,6 +224,7 @@ func (a *Engine) addTo(t *template.Template, funcs template.FuncMap, name, text 
 			return nil, e
 		}
 		followLinks(one)
+		whenNeeded(one)
 		p = parsedText{trees: map[string]*syntax.Tree{}}
 		for _, part := range one.Templates() {
 			if part.Tree != nil {
@@ -249,6 +250,7 @@ func (a *Engine) addTo(t *template.Template, funcs template.FuncMap, name, text 
 // templates returns a set with every component, to which the caller adds more.
 func (a *Engine) templates(v *view, ctx Row, fingerprint io.Writer) (*template.Template, template.FuncMap, error) {
 	funcs := v.functions(ctx)
+	takeLists(funcs)
 	maps.Copy(funcs, template.FuncMap{"plain": plain, "show": a.fieldMeasure, "usd": a.usd, "tr": a.tr, "measure": a.display, "lang": func(any) string { return a.execution().Language }, "direction": func(any) string { return a.execution().Direction }})
 	t := template.New("page").Funcs(funcs).Option("missingkey=error")
 	if _, e := a.addTo(t, funcs, "reference", referenceTemplate); e != nil {
@@ -330,13 +332,13 @@ func (a *Engine) page(w http.ResponseWriter, r *http.Request, parts []string) {
 				http.Redirect(w, r, address(v.path, next), 303)
 				return
 			}
-			rows, e := v.selected(res)
+			rows, e := v.chosen(res)
 			if e != nil {
 				invalidList(w, r)
 				return
 			}
 			ctx["allRows"] = rows
-			ctx["rows"], ctx["prev"], ctx["next"] = v.window(rows, 100)
+			ctx["rows"], ctx["prev"], ctx["next"] = v.windowed(rows, 100)
 		}
 		ctx["route"] = res.Route
 		ctx["id"] = float64(id)

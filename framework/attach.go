@@ -122,7 +122,7 @@ func (a *Engine) loose(d Action, x Row) []Row {
 	}
 	rows := a.sameValues(&a.state, each, want)
 	if len(want) == 0 {
-		rows = slices.Clone(a.state.all(each.Route))
+		rows = slices.Clone(a.narrowed(&a.state, each.Route, t.Scope))
 	}
 	key := each.field(t.Link).Key
 	last := ""

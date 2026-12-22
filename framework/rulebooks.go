@@ -451,7 +451,7 @@ func (a *Engine) workOutOne(s *State, b Rulebook, doc, child Resource, x Row) er
 func (a *Engine) rulesIn(s *State, b Rulebook, view string) []Row {
 	r := a.resource(b.Rules.Resource)
 	in, out := a.inView(r, view), []Row{}
-	for _, x := range s.all(r.Route) {
+	for _, x := range a.narrowed(s, r.Route, view) {
 		if in(x) {
 			out = append(out, x)
 		}

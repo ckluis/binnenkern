@@ -54,7 +54,7 @@ func (a *Engine) closes(l Lock, x Row) bool {
 // closedThrough is the last closed day, or empty. It can leave one record out.
 func (a *Engine) closedThrough(s *State, l Lock, except int) string {
 	key, last := a.resource(l.Resource).field(l.Date).Key, ""
-	for _, x := range s.all(l.Resource) {
+	for _, x := range a.narrowed(s, l.Resource, l.Scope) {
 		if num(x["id"]) != except && a.closes(l, x) {
 			last = max(last, argString(x, key))
 		}

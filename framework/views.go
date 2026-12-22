@@ -25,6 +25,7 @@ type view struct {
 	path        string
 	args        url.Values
 	cache       map[string][]Row
+	lists       map[string]*list
 	byReference map[reference][]Row
 }
 type reference struct {
@@ -218,9 +219,17 @@ func (v *view) search(rows []Row) []Row {
 		return rows
 	}
 	var found []Row
-	for _, r := range rows {
-		if matches(r, q) {
-			found = append(found, r)
+	var r *Resource
+	if len(rows) > 0 {
+		r = v.rowOf(rows[0])
+	}
+	for _, x := range rows {
+		if r != nil {
+			if v.a.mentions(r, v.a.state.find(r.Route, num(x[r.prefix()+"_id"])), q, 0) {
+				found = append(found, x)
+			}
+		} else if matches(x, q) {
+			found = append(found, x)
 		}
 	}
 	return found
@@ -371,16 +380,21 @@ func (v *view) url(pairs ...string) string {
 	return v.path + "?" + q.Encode()
 }
 func (v *view) window(rows []Row, size int) ([]Row, string, string) {
-	n := min(max(1, parseID(v.args.Get("page"))), max(1, (len(rows)+size-1)/size))
-	start := (n - 1) * size
-	var prev, next string
+	start, prev, next := v.pageAt(len(rows), size)
+	return rows[start:min(start+size, len(rows))], prev, next
+}
+
+// pageAt finds where the page of the address starts, and its neighbors.
+func (v *view) pageAt(count, size int) (start int, prev, next string) {
+	n := min(max(1, parseID(v.args.Get("page"))), max(1, (count+size-1)/size))
+	start = (n - 1) * size
 	if n > 1 {
 		prev = v.url("page", strconv.Itoa(n-1))
 	}
-	if start+size < len(rows) {
+	if start+size < count {
 		next = v.url("page", strconv.Itoa(n+1))
 	}
-	return rows[start:min(start+size, len(rows))], prev, next
+	return start, prev, next
 }
 func (v *view) activity(route string, id any) []Row {
 	r := v.a.resource(route)
@@ -571,7 +585,7 @@ func (v *view) functions(ctx Row) template.FuncMap {
 				return nil, fmt.Errorf("use a period such as 2026-11")
 			}
 			return Row{"from": from, "until": until}, nil
-		}, "periodRows": v.a.periodRows, "groupTotals": func(rows []Row, group, key string) ([]Row, error) {
+		}, "periodRows": v.periodOf, "groupTotals": func(rows []Row, group, key string) ([]Row, error) {
 			if v.field(key).CurrencyField != "" {
 				return nil, fmt.Errorf("use a grouped currency query")
 			}
@@ -638,9 +652,10 @@ func (v *view) functions(ctx Row) template.FuncMap {
 			}
 			return ""
 		},
-		"window": func(rows []Row) Row {
-			items, prev, next := v.window(rows, 40)
-			return Row{"items": items, "prev": prev, "next": next, "count": len(rows)}
+		"window": func(rows any) (Row, error) {
+			items, prev, next := v.windowed(rows, 40)
+			count, e := length(rows)
+			return Row{"items": items, "prev": prev, "next": next, "count": count}, e
 		},
 		"reference": v.reference,
 		"picker": func(key string, value any) (Row, error) {
@@ -713,20 +728,16 @@ func (v *view) functions(ctx Row) template.FuncMap {
 			return v.a.runReport(name, period[0], v.a.policy == nil)
 		},
 		"feedbackTargets": v.a.feedbackTargets,
-		"orderBy":         orderBy,
+		"orderBy":         orderOf,
+		"len":             length, "forced": forced,
 		"sortKey": func() string {
 			if key := v.args.Get("sort"); key != "" {
 				return key
 			}
 			return v.a.config.DefaultSort[fmt.Sprint(ctx["route"])][v.args.Get("scope")]
 		},
-		"query": v.args.Get, "url": v.url, "rows": v.rows, "scope": v.scope, "where": filterRows, "search": v.search,
-		"resource": v.a.resource, "field": v.field, "total": func(rows []Row, key string, weights ...string) (float64, error) {
-			if v.field(key).CurrencyField != "" {
-				return 0, fmt.Errorf("use a grouped currency query")
-			}
-			return v.total(rows, key, weights...), nil
-		}, "probability": v.probability,
+		"query": v.args.Get, "url": v.url, "rows": v.listOf, "scope": v.scopeOf, "where": whereOf, "search": v.searchIn,
+		"resource": v.a.resource, "field": v.field, "total": v.totalOf, "probability": v.probability,
 		"today": v.a.day, "label": label, "activity": v.activity, "page": func() Row { return ctx },
 		"feedback": func() []Feedback {
 			level := v.args.Get("level")

@@ -69,7 +69,10 @@ func (v *view) savedViews(page ...string) []Row {
 	r := full.resource(c.Resource)
 	key := func(name string) string { return r.field(name).Key }
 	here, _ := a.tidyQuery(strings.Trim(v.path, "/"), v.args.Encode())
-	for _, x := range full.state.all(c.Resource) {
+	// What the caller owns and what is shared, in the order it was saved.
+	saved := slices.Concat(full.state.where(c.Resource, key(c.Owner), float64(a.actor.User)), full.state.where(c.Resource, key(c.Shared), true))
+	inOrder(saved)
+	for _, x := range slices.CompactFunc(saved, func(x, y Row) bool { return x["id"] == y["id"] }) {
 		at := argString(x, key(c.Page))
 		mine := num(x[key(c.Owner)]) == a.actor.User
 		if x[key(c.Removed)] == true || !mine && x[key(c.Shared)] != true || len(page) > 0 && page[0] != at {
@@ -156,7 +159,7 @@ func (a *Engine) saveView(id int, existing bool, form url.Values) (Row, error) {
 		}
 		in[c.Query] = query
 		// The same name on the same page replaces the view the caller had.
-		for _, x := range full.state.all(c.Resource) {
+		for _, x := range full.state.where(c.Resource, key(c.Owner), float64(a.actor.User)) {
 			if num(x[key(c.Owner)]) == a.actor.User && x[key(c.Removed)] != true && argString(x, key(c.Page)) == page && strings.EqualFold(argString(x, key(c.Name)), in[c.Name].(string)) {
 				id = num(x["id"])
 			}
