@@ -342,3 +342,36 @@ func TestPagesFollowTheirFiles(t *testing.T) {
 		a.Close()
 	}
 }
+
+// The head of a timeline shows days, weeks or months, and where weekends are.
+func TestTimelineScales(t *testing.T) {
+	a, e := Open(Options{Dir: workshop(t, ""), File: filepath.Join(t.TempDir(), "s.json")})
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer a.Close()
+	for _, x := range []struct {
+		scale       string
+		day, breaks int
+	}{{"days", 30, 1}, {"weeks", 14, 1}, {"months", 5, 0}} {
+		l, e := a.laidOut("steps", nil, x.scale)
+		if e != nil {
+			t.Fatal(e)
+		}
+		from, _ := dated(l.From)
+		until, _ := dated(l.Until)
+		days := int(until.Sub(from).Hours()/24) + 1
+		if l.Scale != x.scale || l.Day != x.day || l.Width != days*x.day || from.Weekday() != time.Monday || until.Weekday() != time.Sunday {
+			t.Fatal(x.scale, l.Scale, l.Day, l.Width, l.From, l.Until)
+		}
+		ticks := map[string]int{"days": days, "weeks": days / 7}[x.scale]
+		if len(l.Ticks) != ticks || len(l.Breaks) != x.breaks*days/7 || len(l.Months) == 0 {
+			t.Fatal(x.scale, days, len(l.Ticks), len(l.Breaks), len(l.Months))
+		}
+		for n, b := range l.Breaks {
+			if b.X != (5+7*n)*x.day || b.Width != 2*x.day {
+				t.Fatal(x.scale, n, b)
+			}
+		}
+	}
+}

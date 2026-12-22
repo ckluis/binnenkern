@@ -1269,6 +1269,95 @@ Every booked order of a customer over the limit has a value above zero. When a p
 
 Several rules with `Marks` can fill one document. The action is offered when any of them finds something.
 
+With `"keep": true` next to `while`, the value stays as it was when the record left the view. A draft then follows the stock of today, and what was posted keeps the number it was posted with.
+
+### Divide an amount over lines
+
+`share` gives each line its part of an amount of the document, such as freight over the goods it came with:
+
+```json
+{"name": "lcl_share", "derived": true, "default": 0, "share": {
+  "of": "lco_amount", "choose": "lco_by",
+  "from": {"Value": "lcl_value", "Quantity": "lcl_quantity", "Weight": "lcl_weight"}}}
+```
+
+The parts are rounded to the cent and always add up to the whole. `choose` names a field of the document that says which number of the line counts. Use `by` with one field when there is no choice. When that number is zero on every line, nothing is divided.
+
+`within` divides separately for each value of the fields it lists, and `most` names a field that caps the part of a line. With both, two lines for the same product share the stock of that product, and neither gets more than it brought in.
+
+### Compare figures by any subject
+
+`Analyses` adds up figures from several lists and tells them apart by subject, for a period next to an earlier one:
+
+```json
+"Analyses": {"sales": {"Label": "Sales",
+  "Sources": [
+    {"Resource": "invoice_lines", "Scope": "sold", "Date": "ivl_inv_fk.inv_issued",
+     "Sums": {"net": "ivl_amount", "cost": "ivl_cost"},
+     "By": {"customer": "ivl_inv_fk.inv_acc_fk", "product": "ivl_dll_fk.dll_prd_fk, ivl_prd_fk"}},
+    {"Resource": "credit_lines", "Date": "crl_crd_fk.crd_date",
+     "Sums": {"net": "-crl_amount", "cost": "-crl_cost"},
+     "By": {"customer": "crl_crd_fk.crd_acc_fk", "product": "crl_ivl_fk.ivl_prd_fk"}}],
+  "Measures": [{"Name": "net", "Label": "Sales"}, {"Name": "cost", "Label": "Cost"},
+    {"Name": "margin", "Label": "Margin", "Left": "net", "Right": "cost", "Op": "difference"},
+    {"Name": "rate", "Label": "Margin %", "Left": "margin", "Right": "net", "Op": "percent"}],
+  "Subjects": [{"Name": "customer", "Label": "Customer"},
+    {"Name": "product", "Label": "Product", "None": "Other lines"}]}}
+```
+
+- A minus sign takes an amount off, such as a credit note.
+- A path can follow links. With several paths, the first one that leads somewhere counts.
+- A record without a day counts today. `None` names what has no subject.
+- A period that still runs is compared with as many days of the other one.
+
+`{{$f := analysis "sales"}}` reads the address of the page: `by`, `period` such as `2026-Q4`, `compare` with `prior`, `year` or `none`, `sort`, `limit`, and a subject such as `customer=4` to look inside one customer. The result has `Measures`, `Rows`, `Rest`, `Trend` and `Subjects`. `GET /api/analyses/sales` gives the same, and `format=csv` a file. Agents have the tools `analysis`, `outlook` and `envelope`.
+
+A role needs `"Figures": {"sales": ""}` in its policy. `{"sales": "person"}` shows only the records whose subject `person` is the caller. `canFigure "sales"` asks this in a template.
+
+### Say how much cash to expect
+
+`Outlooks` starts with a balance and adds what should come in and go out, per week or month:
+
+```json
+"Outlooks": {"cash": {"Label": "Expected cash", "Account": "account",
+  "Opening": {"Resource": "posting_lines", "Date": "jln_jrn_fk.jrn_date",
+    "Sums": {"amount": "jln_change"}, "By": {"account": "jln_lac_fk"}},
+  "Accounts": ["banks.bnk_lac_fk"],
+  "Sources": [
+    {"Name": "invoices", "Label": "Open invoices", "Resource": "invoice_parts", "Scope": "to_pay",
+     "Amount": "ivp_open", "Date": "ivp_due", "Late": true, "Party": "ivp_acc_fk"},
+    {"Name": "contracts", "Label": "Recurring bills", "Resource": "recurring_bills", "Scope": "active",
+     "Amount": "rbl_amount", "Date": "rbl_next", "Out": true, "Terms": "rbl_ter_fk", "Plan": "bill_parts",
+     "Repeat": {"Every": "rbl_every", "Steps": {"Month": "1m", "Year": "12m"}, "Until": "rbl_until"}}]}}
+```
+
+Nothing is saved, so the answer is always that of the documents that are open now. `Terms` splits an amount by the payment terms of the record, read the way `Plan` says in `Instalments`. What is overdue counts in the first week. `Late` marks what others pay, and `late=14` in the address moves it two weeks.
+
+`outlook "cash"` gives `Opening`, `Buckets` with `In`, `Out` and `Balance`, `Sources`, `Lowest`, and `Below` for the first week under zero. With `at=2027-01-04` it lists what that week is made of. The page also reads `by` and `count`, and `GET /api/outlooks/cash` answers the same. The right is in `Figures` too.
+
+### Keep to a budget
+
+`Envelopes` compares an amount that somebody set with what is used:
+
+```json
+"Envelopes": {"budget": {"Label": "Budget", "Resource": "budget_lines", "Scope": "active",
+  "Amount": "bdl_amount", "From": "bdl_from", "Until": "bdl_until",
+  "Stop": "bdl_stop", "Holds": ["purchases", "bills"],
+  "By": {"account": "bdl_lac_fk", "department": "bdl_dep_fk"},
+  "Sources": [
+    {"Name": "spent", "Label": "Spent", "Resource": "posting_lines", "Date": "jln_jrn_fk.jrn_date",
+     "Sums": {"amount": "jln_change"}, "By": {"account": "jln_lac_fk", "department": "jln_dep_fk"}},
+    {"Name": "requested", "Label": "Requested", "Resource": "purchase_lines", "Scope": "requested",
+     "Date": "pul_pur_fk.pur_due", "Sums": {"amount": "pul_ahead"}, "Planned": true,
+     "By": {"account": "pul_lac_fk", "department": "pul_pur_fk.pur_dep_fk"}}]}}
+```
+
+What is used is added up from the records, so a budget that somebody writes in March is right for January too. A subject that is empty in the budget covers everything. `Planned` amounts are shown and never counted.
+
+When `Stop` is yes, a save that brings the use above the amount is refused, for every caller and through every route. `Holds` limits this to some documents. Everything else still counts. What was over already refuses only what makes it worse.
+
+`envelopes "budget"` lists them, and `envelopes "budget" .bdg_id` those of one budget. `GET /api/envelopes/budget` does the same. `affects "budget" "purchases" .pur_id` tells what a document does to each one before anybody approves it: `This`, `Others`, `Left`, `Over`, and `Waits` while the document does not count yet.
+
 ### Commands and keys
 
 Every live page with a `data-commands` button has the command menu. It opens with Command K or Ctrl K and offers the actions of the record at hand, a new record, the pages in the navigation, and records by number or name. The record at hand is the one in the side panel, on the page, or in the row the keys are on.

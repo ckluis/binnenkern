@@ -283,3 +283,30 @@ func TestSchedules(t *testing.T) {
 	holds(t, d.get("boss", "/api/schedules", 200), `"held":true`)
 	d.form("boss", "/api/schedules", 200, "name", "reviews", "do", "run")
 }
+
+// A schedule names a day that its rhythm has.
+func TestCalendarsAreChecked(t *testing.T) {
+	for _, x := range [][3]string{
+		{"week", "monday", ""}, {"week", "1", "no"}, {"week", "", "no"},
+		{"month", "1", ""}, {"month", "31", ""}, {"month", "0", "no"}, {"month", "32", "no"}, {"month", "monday", "no"}, {"month", "", "no"},
+		{"day", "", ""}, {"day", "monday", "no"}, {"day", "1", "no"}, {"year", "1", "no"},
+	} {
+		dir := contracts(t, x[1])
+		path := filepath.Join(dir, "app.json")
+		b, e := os.ReadFile(path)
+		if e != nil {
+			t.Fatal(e)
+		}
+		text := strings.Replace(string(b), `"Every":"week","On"`, `"Every":"`+x[0]+`","On"`, 1)
+		if e := os.WriteFile(path, []byte(text), 0o600); e != nil {
+			t.Fatal(e)
+		}
+		a, e := Open(Options{Dir: dir, File: filepath.Join(t.TempDir(), "s.json")})
+		if e == nil {
+			a.Close()
+		}
+		if (e == nil) != (x[2] == "") || e != nil && !strings.Contains(e.Error(), "on a weekday or a day of the month") {
+			t.Errorf("every %s on %q: %v", x[0], x[1], e)
+		}
+	}
+}
