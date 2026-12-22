@@ -37,6 +37,8 @@ func TestAnswersAndFeedback(t *testing.T) {
 	b := open(t, bk.Options{Dir: "../apps/fieldwork"})
 	has(t, b.do("POST", "/feedback", `{"message":"Hard to find","tool":"someone@example.com"}`, 422), "remove sensitive text from tool")
 	has(t, b.do("POST", "/feedback", `{"level":"workflow","target":"pipeline-review","message":"Hard to find"}`, 200), `"id":1`)
+	b.do("POST", "/feedback", `{"id":2,"status":"accepted"}`, 404)
+	b.do("POST", "/feedback", `{"id":-1,"status":"accepted"}`, 404)
 	has(t, b.do("POST", "/feedback", `{"id":1,"status":"accepted","example":"A rep can win an owned deal"}`, 422), "attach a redacted question")
 }
 func TestHelpCycle(t *testing.T) {

@@ -136,6 +136,9 @@ func TestImports(t *testing.T) {
 	a.do("POST", "/api/actions/match", `{"id":5,"version":1}`, 422)
 	has(t, a.do("POST", "/api/actions/match", `{"id":5,"version":1,"entries":[1]}`, 422), "add up to 3000.00")
 	a.do("POST", "/api/actions/match", `{"id":5,"version":1,"entries":[]}`, 422)
+	for _, list := range []string{"[1,1]", "[0]", "[-1]", "[1.5]", `["1"]`, "{}"} {
+		has(t, a.do("POST", "/api/actions/match", `{"id":5,"version":1,"entries":`+list+`}`, 422), "invalid entries")
+	}
 	a.do("POST", "/api/actions/match", `{"id":1,"version":1,"entries":[5]}`, 422)
 	has(t, a.do("POST", "/api/actions/match/preview", `{"id":5,"version":1,"entries":[4]}`, 200), `"problem":""`)
 	has(t, a.do("POST", "/api/actions/match", `{"id":5,"version":1,"entries":[4]}`, 200), `"bkl_status":"Matched"`)

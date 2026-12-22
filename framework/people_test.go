@@ -230,6 +230,7 @@ func TestPeople(t *testing.T) {
 	if e != nil || b["built"] != 4.0 || b["taken"] != 3.0 || b["left"] != 4.0 || b["lapsed"] != 0.5 || b["end"] != 12.0 {
 		t.Fatal(b, e)
 	}
+	holds(t, d.post("bo", "/api/rights", `{"rgt_sta_fk":13,"rgt_knd_fk":1,"rgt_from":"2030-06-01","rgt_until":"2030-05-31","rgt_days":3}`, 422), "has to end after it begins")
 	// Two rights for one kind cannot cover the same day.
 	holds(t, d.post("bo", "/api/rights", `{"rgt_sta_fk":13,"rgt_knd_fk":1,"rgt_from":"2027-06-01","rgt_until":"2028-05-31","rgt_days":3}`, 422), "there is a right to holiday")
 	// Nobody reports to someone below them.

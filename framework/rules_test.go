@@ -2,6 +2,7 @@ package binnenkern_test
 
 import (
 	"encoding/json"
+	"maps"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
@@ -68,6 +69,12 @@ func TestWrongRulesStopTheStart(t *testing.T) {
 		{desk, "Inbox/Marks/Resource", `"nothing"`, "inbox marks need a resource and people"},
 		{talking, "Discussions/Owners", `{"orders":"sor_date"}`, `invalid owner "sor_date"`},
 		{talking, "Discussions/Owners", `{"nothing":"sor_usr_fk"}`, `invalid owner "sor_usr_fk"`},
+		{desk, "Inbox/Marks/Person", `"ibm_item"`, `for inbox marks`},
+		{desk, "Inbox/Marks/Until", `"ibm_read"`, `for inbox marks`},
+		{fieldwork, "Views/contacts/mail", `[{"Field":"con_email","Op":"eq","Values":["a@b.example"]}]`, `protected view predicate con_email`},
+		{fieldwork, "Policies/success", `{"Owner":{"accounts":"acc_usr_success_fk","tasks":"tsk_usr_owner_fk"},"Shared":["users"],"Actions":["accept_handoff","complete_task"],"Queue":{"tasks":{"Field":"tsk_handoff","Value":"nothing","Assignee":"tsk_usr_success_fk"}}}`, `invalid queue on tasks`},
+		{fieldwork, "Policies/success", `{"Owner":{"accounts":"acc_usr_success_fk","tasks":"tsk_usr_owner_fk"},"Shared":["users"],"Actions":["accept_handoff","complete_task"],"Queue":{"tasks":{"Field":"tsk_handoff","Value":"pending","Assignee":"tsk_name"}}}`, `invalid queue on tasks`},
+		{fieldwork, "Policies/success", `{"Owner":{"accounts":"acc_usr_success_fk","tasks":"tsk_usr_owner_fk"},"Shared":["users"],"Actions":["accept_handoff","complete_task"],"Queue":{"tasks":{"Field":"tsk_nothing","Value":"pending","Assignee":"tsk_usr_success_fk"}}}`, `invalid queue on tasks`},
 		{fieldwork, "name", `""`, "missing app name or resources"},
 		{fieldwork, "Reports/empty", `{"Description":"Nothing","Collections":{}}`, "invalid report empty"},
 		{fieldwork, "Stewards/action:win_deal/Status", `"maybe"`, "invalid stewardship for action:win_deal"},
@@ -89,6 +96,46 @@ func TestWrongRulesStopTheStart(t *testing.T) {
 				t.Fatal(e)
 			}
 		})
+	}
+	// The same for the fields of a record.
+	for _, x := range [][2]string{
+		{`"limit":-1`, "invalid length on opp_name"},
+		{`"minimum":5`, "invalid numeric constraints on opp_name"},
+		{`"any":true,"unique":true`, "invalid link to any record opp_name"},
+	} {
+		dir := fieldwork(t)
+		file := filepath.Join(dir, "registry.json")
+		b, e := os.ReadFile(file)
+		var model []map[string]any
+		if e == nil {
+			e = json.Unmarshal(b, &model)
+		}
+		more := map[string]any{}
+		if e == nil {
+			e = json.Unmarshal([]byte("{"+x[0]+"}"), &more)
+		}
+		for _, r := range model {
+			for _, f := range r["fields"].([]any) {
+				if f := f.(map[string]any); f["name"] == "opp_name" {
+					maps.Copy(f, more)
+				}
+			}
+		}
+		if e == nil {
+			b, e = json.Marshal(model)
+		}
+		if e == nil {
+			e = os.WriteFile(file, b, 0600)
+		}
+		if e != nil {
+			t.Fatal(e)
+		}
+		if a, e := bk.Open(bk.Options{Dir: dir}); e == nil {
+			a.Close()
+			t.Errorf("starts with %s", x[0])
+		} else if !strings.Contains(e.Error(), x[1]) {
+			t.Errorf("%v, want %s", e, x[1])
+		}
 	}
 	for want, o := range map[string]bk.Options{
 		"tenant requires":                   {Tenant: "acme"},
