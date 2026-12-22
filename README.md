@@ -62,6 +62,9 @@ Open [Books](http://127.0.0.1:8188/app/books). Change the markup in `my-books/co
 | Can tenants share infrastructure? | [Capacity, timing and measurements](docs/TENANCY.md) |
 | How do I migrate or leave? | [Portability](docs/ARCHITECTURE.md#leaving-binnenkern) |
 | How do I plan depreciation or a cost over several months? | [Amounts over time](docs/GUIDE.md#lay-an-amount-out-over-time) |
+| How do people see only their own records and those of their team? | [People and their manager](docs/GUIDE.md#people-and-their-manager) |
+| How do I count days off and balances that build up? | [Days in a row](docs/GUIDE.md#days-in-a-row) and [balances](docs/GUIDE.md#balances-that-build-up) |
+| Can users write their own calculation rules? | [Rules that users write](docs/GUIDE.md#rules-that-users-write) |
 | How do I follow batches and serial numbers? | [Numbers, scanning and checks](docs/GUIDE.md#follow-batches-and-serial-numbers) |
 | How do I print an invoice? | [Print documents](docs/GUIDE.md#print-documents) |
 | How do I import a CSV file? | [Import CSV files](docs/GUIDE.md#import-csv-files) |

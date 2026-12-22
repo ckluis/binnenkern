@@ -1036,12 +1036,78 @@ All three follow the role of the caller. Someone who cannot open the work, the i
 
 `week "time"` returns the lines and days of the week in the address, with `start`, `person`, `add` for a new line and `copy=1` for the lines of the week before. Post the cells to `/api/week/time`. Each cell carries what it held when the page was opened, so nobody overwrites a change they have not seen, and one bad cell saves nothing. An empty cell removes its record. People may write `7.5`, `7,5` or `7:30`. A cell with several records is shown and not changed.
 
+### People and their manager
+
+`People` names the resource that holds employees: which user each one is, and who they report to.
+
+```json
+"People": {"Resource": "employees", "User": "emp_usr_fk", "Manager": "emp_emp_manager_fk"}
+```
+
+Nobody can report to someone below them. The setting opens three things.
+
+A policy shows records because they are about the caller. `Near` names the link to the employee or the user, and `self` for the caller alone or `team` for the caller and everyone below them, at any distance. `Scope` limits it to a view, such as payslips that are final:
+
+```json
+"Near": {"payslips": {"Field": "psl_emp_fk", "Reach": "self", "Scope": "final"}, "leave": {"Field": "lea_emp_fk", "Reach": "team"}}
+```
+
+`Everyone` is a policy that each role gets on top of its own. A resource that a role already sees on its own terms stays as it is. `Pages` go to the roles that have pages.
+
+An action with `Above` is for somebody above the person it is about, or for the roles in `Also`. Nobody can use it on themselves:
+
+```json
+"approve_leave": {"Resource": "leave", "Scope": "asked", "Above": {"Person": "lea_emp_fk", "Also": ["people"]}, "Set": {"lea_status": "Approved"}}
+```
+
+A link to that resource with `"default": "$me"` starts with the caller's own record. In a template, `below "team"` lists the caller and their team.
+
+### Days in a row
+
+`Ranges` counts the working days of a record with a first and a last day, and refuses two for the same person on one day.
+
+```json
+"Ranges": {"leave": {"Label": "Leave", "Person": "lea_emp_fk", "From": "lea_from", "Until": "lea_until", "Days": "lea_days", "Calendar": "lea_cal_fk",
+  "HalfFirst": "lea_late", "HalfLast": "lea_early", "Open": "counted", "Public": "approved"}}
+```
+
+Weekends and closed days come from the calendar in `Clocks`. When a calendar changes, the days are counted again. `away "leave" "2027-01"` returns one row per person and one cell per day, with `rest` for the days that person does not work. Everyone sees the ranges in the `Public` view, and only people who may read the record see what it is for. `daysOff` counts the days of one person between two dates, and `openDays` those of a calendar.
+
+### Balances that build up
+
+`Allowances` takes the days of a range from a right with a period, such as 25 days of holiday in 2027.
+
+```json
+"Allowances": {"leave": {"Kind": "lea_lvt_fk", "Counts": "counted", "Link": "lea_lvr_fk",
+  "Rights": {"Resource": "leave_rights", "Person": "lvr_emp_fk", "Kind": "lvr_lvt_fk", "From": "lvr_from", "Until": "lvr_until", "Days": "lvr_days", "Monthly": "lvr_monthly", "Carried": "lvr_carried", "Lapses": "lvr_lapses"},
+  "Kinds": {"Tracked": "lvt_tracked", "Carry": "lvt_carry", "Months": "lvt_months", "Below": "lvt_below"}}}
+```
+
+With `Monthly`, a part is added on the first day of each month. What is left at the end moves to the next period, up to `Carry` days, and lapses after `Months`. A request that takes more than there is on its first day is refused, unless `Below` allows it. `allowance "leave" 4 "2027-06-01"` gives the balance on any day: `all`, `built`, `carried`, `taken`, `planned`, `lapsed`, `left` and `end`.
+
+### Rules that users write
+
+A `Rulebook` lets people write calculations as records, such as the parts of a salary.
+
+```json
+"Rulebooks": {"pay": {"Label": "Payroll",
+  "Rules": {"Resource": "pay_components", "Code": "pac_code", "Rule": "pac_rule", "Scope": "active", "Always": "always", "Sort": "pac_place"},
+  "Lines": {"Resource": "payslip_lines", "Link": "pyl_pac_fk", "Amount": "pyl_amount", "Entered": "pyl_entered", "Shown": "pyl_shown"},
+  "Open": "open", "Names": {"salary": "psl_salary", "hours": "psl_hours"}, "Totals": {"gross": "earnings", "deductions": "deductions"}}}
+```
+
+A rule such as `min(gross, 9000) * 0.05` can use the `Names` of the document, the short name of another rule, a total and `entered`. It uses the same language as `formula`. The app orders the rules by what they need and refuses a circle, an unknown name or a name with two meanings when the rule is saved. A document in the `Open` view follows its rules. Outside it, its amounts and the text of each rule stay as they were. `tryRules "pay"` works out the values in the address and saves nothing.
+
+The app ships no tax tables. Keep that clear in your screens too.
+
 ### Keep linked values together
 
-Three field settings keep records in step without code:
+These settings keep records in step without code:
 
 - `"follows": "tim_inv_fk.inv_status"` keeps a derived value equal to a field of the linked record. It changes in the same save, so a view or a total can use it. Records from before the setting are filled when the new version opens them.
 - `"agrees": {"tim_prj_fk": "tsk_prj_fk"}` on a link asks that the linked record has the same value: the task of an hour belongs to the project of that hour.
+- `"starts": {"of": "tim_date", "every": "week"}` keeps the first day of the week or month a date is in. `"ends": {"from": "con_start", "months": "con_months"}` keeps the last day of a term, or use `days`.
+- `infer` with `latest` picks the record that counts on a day, such as the salary with the last first day before the end of the month. With `live` the link is looked up again when a matching record is added or changed later. `past` gives values to records that are made for data from before they existed. A week or month that still runs starts like any other.
 - `Marks` on a rule in `Creates.Lines` writes the new document on every record it took, such as the invoice on each hour. With `Merge` and `Adds`, records with the same price become one line. `Until` takes only records up to a day the person chose. Combined with `follows` and a view, a record is billed once, and cancelling the document gives it back.
 
 ```json
@@ -1049,6 +1115,8 @@ Three field settings keep records in step without code:
   "Marks": "tim_inv_fk", "Merge": true, "Adds": ["ivl_quantity"],
   "Values": {"ivl_prd_fk": "$tim_prd_fk", "ivl_quantity": "$tim_hours", "ivl_price": "$tim_price"}}
 ```
+
+A `Create` step can repeat too: `Each` with a `Scope`, a `Match` or both makes one record for each record it finds, such as a payslip for everyone on the payroll. `Until` and `Since` leave out records that start later or ended before.
 
 Several rules with `Marks` can fill one document. The action is offered when any of them finds something.
 
