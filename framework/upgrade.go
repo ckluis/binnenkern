@@ -192,8 +192,8 @@ func (a *Engine) catchUp(s *State) {
 			for _, f := range r.Fields {
 				if f.Ends != nil {
 					for _, x := range slices.Clone(s.Rows[r.Route]) {
-						if from, ok := dated(x[r.field(f.Ends.From).Key]); ok && x[f.Key] == nil && x[r.field(f.Ends.Months).Key] != nil {
-							s.edit(r.Route, num(x["id"]))[f.Key] = f.Ends.of(from, num(x[r.field(f.Ends.Months).Key]))
+						if from, ok := dated(x[r.field(f.Ends.From).Key]); ok && x[f.Key] == nil && x[r.field(f.Ends.length()).Key] != nil {
+							s.edit(r.Route, num(x["id"]))[f.Key] = f.Ends.of(from, num(x[r.field(f.Ends.length()).Key]))
 						}
 					}
 				}

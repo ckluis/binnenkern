@@ -131,6 +131,9 @@ func (a *Engine) ownerSQL(r *Resource, alias string, bind func(any) string) stri
 	k, near := a.policy.Owner[r.Route], ""
 	if n := a.policy.Near[r.Route]; n.Field != "" {
 		near = a.nearSQL(n, a.main().resource(r.Route).field(n.Field), alias+"."+q(n.Field), bind)
+		if n.Scope != "" {
+			near = "(" + near + " AND " + strings.Join(a.conditionsSQL(r.Route, n.Scope, func(k string) string { return alias + "." + q(k) }, bind), " AND ") + ")"
+		}
 	}
 	if k == "" {
 		return cmp.Or(near, "false")
@@ -194,7 +197,7 @@ func (a *Engine) as(id Identity) *Engine {
 		owner := res.field(policy.Owner[res.Route])
 		close := func(Row) bool { return false }
 		if n := policy.Near[res.Route]; n.Field != "" {
-			close = b.nearby(id.User, n, a.resource(res.Route).field(n.Field))
+			close = b.nearby(id.User, n, a.resource(res.Route), a.resource(res.Route).field(n.Field))
 		} else if !shared && owner == nil {
 			continue
 		}

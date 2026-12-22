@@ -699,8 +699,8 @@ func (a *Engine) fill(s *State, r Resource, before, x, input Row, create bool) {
 		}
 		if f.Ends != nil {
 			delete(x, f.Key)
-			if from, ok := dated(x[r.field(f.Ends.From).Key]); ok && x[r.field(f.Ends.Months).Key] != nil {
-				x[f.Key] = f.Ends.of(from, num(x[r.field(f.Ends.Months).Key]))
+			if from, ok := dated(x[r.field(f.Ends.From).Key]); ok && x[r.field(f.Ends.length()).Key] != nil {
+				x[f.Key] = f.Ends.of(from, num(x[r.field(f.Ends.length()).Key]))
 			}
 			continue
 		}

@@ -1,6 +1,7 @@
 package binnenkern
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"maps"
@@ -50,8 +51,12 @@ func (o *Opening) on(day time.Time) string {
 // another field gives. Without them there is no end.
 type Span struct {
 	From   string `json:"from"`
-	Months string `json:"months"`
+	Months string `json:"months,omitempty"`
+	// Days counts days instead of months.
+	Days string `json:"days,omitempty"`
 }
+
+func (p *Span) length() string { return cmp.Or(p.Days, p.Months) }
 
 // Lapse names two moments, kept as UTC text.
 type Lapse struct {
@@ -121,6 +126,9 @@ func (j *Judge) of(r Resource, x Row) any {
 }
 
 func (p *Span) of(from time.Time, months int) string {
+	if p.Days != "" {
+		return dayText(from.AddDate(0, 0, months))
+	}
 	return dayText(monthDay(from.Year(), from.Month()+time.Month(months), from.Day()))
 }
 
@@ -166,7 +174,8 @@ func (a *Engine) checkInfer() error {
 			}
 			for theirs, own := range f.Infer.Match {
 				x, y := to.field(theirs), r.field(own)
-				if x == nil || y == nil || x.Type != y.Type || x.Ref != y.Ref || x.protected() || y.protected() {
+				itself := x != nil && y != nil && y.Key == "id" && x.Ref == r.Route
+				if x == nil || y == nil || x.Type != y.Type || x.Ref != y.Ref && !itself || x.protected() || y.protected() {
 					return fmt.Errorf("invalid inference for %s", f.Name)
 				}
 			}
@@ -210,9 +219,9 @@ func (a *Engine) checkLinks(r *Resource, f Field) error {
 		}
 	}
 	if f.Ends != nil {
-		from, months := r.field(f.Ends.From), r.field(f.Ends.Months)
-		if f.Type != "date" || !f.Derived || !f.Optional || f.From != "" || f.Follows != "" || from == nil || from.Type != "date" || from.protected() || months == nil || months.Type != "integer" || months.Ref != "" || months.protected() {
-			return fmt.Errorf("%s needs a date and a number of months to end after", f.Name)
+		from, months := r.field(f.Ends.From), r.field(f.Ends.length())
+		if (f.Ends.Months == "") == (f.Ends.Days == "") || f.Type != "date" || !f.Derived || !f.Optional || f.From != "" || f.Follows != "" || from == nil || from.Type != "date" || from.protected() || months == nil || months.Type != "integer" || months.Ref != "" || months.protected() {
+			return fmt.Errorf("%s needs a date and a number of months or days to end after", f.Name)
 		}
 	}
 	if f.Starts != nil {

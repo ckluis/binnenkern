@@ -103,10 +103,11 @@ type Rule struct {
 	// and nothing is created when it is empty, zero or false.
 	Each string `json:"Each,omitempty"`
 	If   string `json:"If,omitempty"`
-	// With Scope, Each can name any records in that view, such as everyone on
-	// the payroll. Until and Since leave out those that begin after a day of the
+	// With Scope or Match, Each can name any records, such as everyone on the
+	// payroll or the lines of a checklist that somebody chose. Until and Since leave out those that begin after a day of the
 	// source, or ended before it.
 	Scope string            `json:"Scope,omitempty"`
+	Match Row               `json:"Match,omitempty"`
 	Until map[string]string `json:"Until,omitempty"`
 	Since map[string]string `json:"Since,omitempty"`
 	// Split makes a record for each number of a line.

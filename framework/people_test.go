@@ -51,7 +51,7 @@ func office(t *testing.T, change ...string) string {
 		"staff":{"paid":[{"Field":"sta_paid","Op":"eq","Values":["true"]}]},"sheets":{"open":[{"Field":"she_status","Op":"eq","Values":["Open"]}],"handed_in":[{"Field":"she_status","Op":"eq","Values":["Handed in"]}]},
 		"parts":{"used":[{"Field":"prt_used","Op":"eq","Values":["true"]}],"always":[{"Field":"prt_used","Op":"eq","Values":["true"]},{"Field":"prt_all","Op":"eq","Values":["true"]}],"pay":[{"Field":"prt_kind","Op":"eq","Values":["Pay"]}]},
 		"slip_parts":{"pay":[{"Field":"slp_kind","Op":"eq","Values":["Pay"]}],"off":[{"Field":"slp_kind","Op":"eq","Values":["Off"]}]},
-		"slips":{"open":[{"Field":"sli_status","Op":"eq","Values":["Draft"]}]},"months":{"draft":[{"Field":"mon_status","Op":"eq","Values":["Draft"]}]}},
+		"slips":{"final":[{"Field":"sli_status","Op":"not","Values":["Draft"]}],"open":[{"Field":"sli_status","Op":"eq","Values":["Draft"]}]},"months":{"draft":[{"Field":"mon_status","Op":"eq","Values":["Draft"]}]}},
 	"Ranges":{"leave":{"Label":"Leave","Person":"lea_sta_fk","From":"lea_from","Until":"lea_until","Days":"lea_days","Calendar":"lea_tbl_fk","HalfFirst":"lea_late","HalfLast":"lea_early","Open":"counted","Public":"approved"}},
 	"Allowances":{"leave":{"Kind":"lea_knd_fk","Counts":"counted","Link":"lea_rgt_fk","Rights":{"Resource":"rights","Person":"rgt_sta_fk","Kind":"rgt_knd_fk","From":"rgt_from","Until":"rgt_until","Days":"rgt_days","Monthly":"rgt_monthly","Carried":"rgt_carried","Lapses":"rgt_lapses"},"Kinds":{"Tracked":"knd_tracked","Carry":"knd_carry","Months":"knd_months","Below":"knd_below"}}},
 	"Rulebooks":{"pay":{"Label":"Pay","Rules":{"Resource":"parts","Code":"prt_code","Rule":"prt_rule","Scope":"used","Always":"always","Sort":"prt_place"},"Lines":{"Resource":"slip_parts","Link":"slp_prt_fk","Amount":"slp_amount","Entered":"slp_entered","Shown":"slp_shown"},"Open":"open","Names":{"salary":"sli_salary"},"Totals":{"gross":"pay"}}},
@@ -61,8 +61,8 @@ func office(t *testing.T, change ...string) string {
 		"prepare":{"Description":"Make the payslips.","Resource":"months","Scope":"draft"},
 		"ready":{"Description":"Fix the payslips.","Resource":"months","Scope":"draft","Set":{"mon_status":"Ready"}}},
 	"Workflows":{"slips":{"Resource":"months","On":"prepare","Steps":[{"Create":{"Create":"slips","Each":"staff","Scope":"paid","Until":{"sta_start":"mon_until"},"Since":{"sta_end":"mon_from"},"Values":{"sli_mon_fk":"$mon_id","sli_sta_fk":"$sta_id"}}}]}},
-	"Everyone":{"Near":{"leave":{"Field":"lea_sta_fk","Reach":"team"},"sheets":{"Field":"she_usr_fk","Reach":"team"},"slips":{"Field":"sli_sta_fk","Reach":"self"}},"Shared":["users","staff","kinds"],"Hidden":{"staff":["sta_paid"]},"Owner":{"hours":"hou_usr_fk"},"Actions":["approve","hand_in","accept"],"Pages":["staff"],"Create":["leave","hours"],"Edit":["hours"]},
-	"Policies":{"worker":{"Home":"staff"},"personnel":{"Home":"staff","Shared":["leave","staff","rights","slips"],"Create":["leave"]}}}`
+	"Everyone":{"Near":{"leave":{"Field":"lea_sta_fk","Reach":"team"},"sheets":{"Field":"she_usr_fk","Reach":"team"},"slips":{"Field":"sli_sta_fk","Reach":"self","Scope":"final"}},"Shared":["users","staff","kinds"],"Hidden":{"staff":["sta_paid"]},"Owner":{"hours":"hou_usr_fk"},"Actions":["approve","hand_in","accept"],"Pages":["staff"],"Create":["leave","hours"],"Edit":["hours"]},
+	"Policies":{"worker":{"Home":"staff","Pages":["staff"]},"personnel":{"Home":"staff","Pages":["staff"],"Shared":["leave","staff","rights","slips"],"Create":["leave"]}}}`
 	for i := 0; i < len(change); i += 2 {
 		if !strings.Contains(app+model, change[i]) {
 			t.Fatal("nothing to change:", change[i])

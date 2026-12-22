@@ -364,14 +364,27 @@ func (a *Engine) eachRecord(s *State, source record, each string, made map[strin
 
 // eachOf also finds records that are not lines of the source.
 func (a *Engine) eachOf(s *State, w *Rule, source record, made map[string]int) [][]record {
-	if w.Scope == "" {
+	if !w.finds() {
 		return a.eachRecord(s, source, w.Each, made)
 	}
 	each := a.resource(w.Each)
 	in := a.inView(each, w.Scope)
+	rows := s.all(w.Each)
+	if len(w.Match) > 0 {
+		match := Row{}
+		for name, value := range w.Match {
+			if match[name] = a.valueOf(s, value, made, source); match[name] == nil {
+				return nil
+			}
+		}
+		rows = a.sameValues(s, each, match)
+	}
+	if l := a.config.Lines[w.Each]; l.Position != "" {
+		rows = orderBy(rows, each.field(l.Position).Key)
+	}
 	var out [][]record
-	for _, x := range s.all(w.Each) {
-		fits := in(x)
+	for _, x := range rows {
+		fits := in == nil || in(x)
 		for theirs, own := range w.Until {
 			fits = fits && argString(x, each.field(theirs).Key) <= argString(source.row, source.resource.field(own).Key)
 		}
@@ -385,6 +398,8 @@ func (a *Engine) eachOf(s *State, w *Rule, source record, made map[string]int) [
 	}
 	return out
 }
+
+func (w *Rule) finds() bool { return w.Scope != "" || len(w.Match) > 0 }
 
 // checkIf accepts a reference to a number, a yes/no field or an optional value.
 func (a *Engine) checkIf(value string, made []string, from ...*Resource) bool {
@@ -412,10 +427,15 @@ func (a *Engine) checkCreate(r *Resource, w *Rule, made []string) bool {
 		return false
 	}
 	each := a.eachSource(r, w.Each, made)
-	if w.Scope != "" || len(w.Until)+len(w.Since) > 0 {
+	if w.finds() || len(w.Until)+len(w.Since) > 0 {
 		from := a.resource(w.Each)
-		if from == nil || w.Split != nil || a.config.Views[w.Each][w.Scope] == nil {
+		if from == nil || w.Split != nil || !w.finds() || w.Scope != "" && a.config.Views[w.Each][w.Scope] == nil {
 			return false
+		}
+		for name, value := range w.Match {
+			if f := from.field(name); f == nil || f.protected() || !a.checkValue(f, value, made, r) {
+				return false
+			}
 		}
 		for _, days := range []map[string]string{w.Until, w.Since} {
 			for theirs, own := range days {

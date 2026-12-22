@@ -14,8 +14,12 @@ type People struct {
 
 // Near lets a role see records because of who they are about. Field links to a
 // person or a user. Reach is self for records about the caller, and team for
-// those and everyone below the caller, at any distance.
-type Near struct{ Field, Reach string }
+// those and everyone below the caller, at any distance. Scope limits it to the
+// records in a view, such as payslips that are final.
+type Near struct {
+	Field, Reach string
+	Scope        string `json:"Scope,omitempty"`
+}
 
 const (
 	reachSelf = "self"
@@ -52,7 +56,7 @@ func (a *Engine) checkPeople() error {
 	for role, policy := range a.config.Policies {
 		for route, n := range policy.Near {
 			r := a.resource(route)
-			if p == nil || r == nil || a.isLine(route) || !a.aboutPerson(r.field(n.Field)) || n.Reach != reachSelf && n.Reach != reachTeam || slices.Contains(policy.Shared, route) {
+			if p == nil || r == nil || a.isLine(route) || !a.aboutPerson(r.field(n.Field)) || n.Reach != reachSelf && n.Reach != reachTeam || n.Scope != "" && !a.steady(route, n.Scope) || slices.Contains(policy.Shared, route) {
 				return fmt.Errorf("role %s cannot see %s through %s", role, route, n.Field)
 			}
 		}
@@ -71,6 +75,15 @@ func (a *Engine) checkPeople() error {
 		}
 	}
 	return nil
+}
+
+// steady tells whether a view exists and does not change with the day. A day
+// would open or close a record without a change to it.
+func (a *Engine) steady(route, view string) bool {
+	rules := a.config.Views[route][view]
+	return len(rules) > 0 && !slices.ContainsFunc(rules, func(rule Condition) bool {
+		return slices.ContainsFunc(rule.Values, func(v string) bool { return a.resolveDay(v) != v })
+	})
 }
 
 // aboutPerson accepts a link to a person or a user, and the id of a person.
@@ -110,7 +123,7 @@ func (a *Engine) below(user int, reach string) []Row {
 }
 
 // nearby gives the test for the records a role sees through people.
-func (a *Engine) nearby(user int, n Near, field *Field) func(Row) bool {
+func (a *Engine) nearby(user int, n Near, route *Resource, field *Field) func(Row) bool {
 	about := map[int]bool{}
 	users := field.Ref == a.config.IdentityResource
 	if users && user > 0 {
@@ -124,7 +137,8 @@ func (a *Engine) nearby(user int, n Near, field *Field) func(Row) bool {
 			about[num(x[key])] = true
 		}
 	}
-	return func(x Row) bool { return x[field.Key] != nil && about[num(x[field.Key])] }
+	in := a.inView(route, n.Scope)
+	return func(x Row) bool { return x[field.Key] != nil && about[num(x[field.Key])] && (in == nil || in(x)) }
 }
 
 // nearSQL is the same test for PostgreSQL.
@@ -240,7 +254,10 @@ func (c *Config) everyone() {
 		grant(&p.Gates, e.Gates, nil)
 		add(&p.Actions, e.Actions)
 		add(&p.Reports, e.Reports)
-		add(&p.Pages, e.Pages)
+		if len(p.Pages) > 0 {
+			// A role without pages works in the plain workspace, and still does.
+			add(&p.Pages, e.Pages)
+		}
 		add(&p.Create, e.Create)
 		add(&p.Edit, e.Edit)
 		add(&p.Email, e.Email)

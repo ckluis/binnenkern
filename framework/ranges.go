@@ -604,6 +604,20 @@ func (a *Engine) daysOff(route string, person any, from, until string) (float64,
 	return n, nil
 }
 
+// openDays counts the days a calendar is open, such as the working days of a
+// month. A calendar of 0 counts Monday to Friday.
+func (a *Engine) openDays(calendar any, from, until string) int {
+	first, ok1 := dated(from)
+	last, ok2 := dated(until)
+	hours, n := a.main().openingsOf(&a.main().state, anyID(calendar)), 0
+	for t := first; ok1 && ok2 && !t.After(last) && last.Sub(first).Hours()/24 <= longestRange; t = t.AddDate(0, 0, 1) {
+		if hours.workday(t) {
+			n++
+		}
+	}
+	return n
+}
+
 // away lays out who is away in a month. Days that are asked for and the reason
 // of any day show only to those who can read the record.
 func (a *Engine) away(route, month string, people []Row) (Row, error) {

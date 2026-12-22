@@ -516,7 +516,7 @@ func (v *view) functions(ctx Row) template.FuncMap {
 			}
 			return v.a.away(route, month, nil)
 		},
-		"allowance": v.a.allowance, "daysOff": v.a.daysOff,
+		"allowance": v.a.allowance, "openDays": v.a.openDays, "daysOff": v.a.daysOff,
 		"tryRules": func(name string) (Row, error) { return v.a.ruleTrial(name, v.args.Get) },
 		"below": func(reach string) []Row {
 			var out []Row
