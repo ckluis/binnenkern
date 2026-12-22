@@ -30,6 +30,9 @@ type Step struct {
 	// refers to the source, such as the bill of a returned receipt. A reference
 	// such as $new.payments.pay_inv_fk names the record itself.
 	Of string `json:"Of,omitempty"`
+	// Each repeats Set for the record that every line of a document names in Of,
+	// such as the invoices one payment covers.
+	Each string `json:"Each,omitempty"`
 	// Do runs a named action on the record, with the sequences that action
 	// starts. A record the action does not fit is left alone.
 	Do string `json:"Do,omitempty"`
@@ -123,6 +126,9 @@ func (a *Engine) validateFlows() error {
 				return fail
 			}
 			if step.Of != "" && (len(step.Set) == 0 && step.Do == "" || !a.checkOf(step, f, made)) {
+				return fail
+			}
+			if step.Each != "" && (step.Of == "" || len(step.Set) == 0) {
 				return fail
 			}
 			if step.When != "" && a.config.Views[a.on(step, f)][step.When] == nil {
@@ -311,6 +317,14 @@ func (a *Engine) advance(s *State, run *Run, now time.Time) error {
 		firstEvent := len(s.Events)
 		run.Next++
 		to, target := r, x
+		if step.Each != "" {
+			done, err := a.setEach(s, step, f, record{r, x}, run.Made)
+			if err != nil {
+				return err
+			}
+			run.History = append(run.History, fmt.Sprintf("updated %d %s", done, a.on(step, f)))
+			continue
+		}
 		if step.Of != "" {
 			to = a.resource(a.on(step, f))
 			if target = a.target(s, step, run.Made, record{r, x}); target == nil {
@@ -331,11 +345,7 @@ func (a *Engine) advance(s *State, run *Run, now time.Time) error {
 			for k, v := range step.Set {
 				values[k] = a.valueOf(s, v, run.Made, record{r, x})
 			}
-			by := f.On
-			if by == "" {
-				by = "@workflow"
-			}
-			if _, err := a.applyOperation(s, *to, num(target["id"]), values, false, by); err != nil {
+			if _, err := a.applyOperation(s, *to, num(target["id"]), values, false, f.by()); err != nil {
 				return err
 			}
 			run.History = append(run.History, "updated "+to.Route)
@@ -422,6 +432,36 @@ func (a *Engine) advance(s *State, run *Run, now time.Time) error {
 	}
 	run.Status = "done"
 	return nil
+}
+
+// by names the action a lifecycle has to accept for the changes of a sequence.
+func (f Flow) by() string {
+	if f.On == "" {
+		return "@workflow"
+	}
+	return f.On
+}
+
+// setEach changes the record each line names, once, when it meets the condition.
+func (a *Engine) setEach(s *State, step Step, f Flow, source record, made map[string]int) (int, error) {
+	to := a.resource(a.on(step, f))
+	seen := map[int]bool{}
+	for _, from := range a.eachRecord(s, source, step.Each, made) {
+		id := num(a.valueOf(s, step.Of, made, from...))
+		target := s.find(to.Route, id)
+		if target == nil || seen[id] || step.When != "" && !a.eligible(Action{Resource: to.Route, Scope: step.When}, target) {
+			continue
+		}
+		seen[id] = true
+		values := Row{to.prefix() + "_version": target["version"]}
+		for k, v := range step.Set {
+			values[k] = a.valueOf(s, v, made, source)
+		}
+		if _, e := a.applyOperation(s, *to, id, values, false, f.by()); e != nil {
+			return 0, e
+		}
+	}
+	return len(seen), nil
 }
 func (a *Engine) validTimer(s *State, j Job) bool {
 	if j.Run == 0 {

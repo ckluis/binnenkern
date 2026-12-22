@@ -23,6 +23,16 @@ type Print struct {
 	Paper string `json:"Paper,omitempty"`
 	// Name is a field that closes the name of the file, after the number of the record.
 	Name string `json:"Name,omitempty"`
+	// Page is the page the print belongs to, when that is not the resource's
+	// own. A role that opens the page may print.
+	Page string `json:"Page,omitempty"`
+}
+
+func (p Print) page(route string) string {
+	if p.Page != "" {
+		return p.Page
+	}
+	return route
 }
 
 const mostPrints = 100
@@ -52,7 +62,7 @@ func printStyle(paper string, several bool) string {
 func (a *Engine) checkPrints() error {
 	for route, p := range a.config.Prints {
 		r := a.resource(route)
-		if r == nil || a.isLine(route) || p.Component == "" || p.Paper != "" && papers[p.Paper] == "" {
+		if r == nil || a.isLine(route) || p.Component == "" || p.Page != "" && !ident.MatchString(p.Page) || p.Paper != "" && papers[p.Paper] == "" {
 			return fmt.Errorf("invalid print of %s", route)
 		}
 		if a.opt.Dir != "" {
@@ -101,7 +111,7 @@ func (a *Engine) printHTTP(w http.ResponseWriter, r *http.Request, editor bool) 
 	route, text, one := strings.Cut(path, "/")
 	p, known := a.config.Prints[route]
 	res := a.resource(route)
-	if !known || res == nil || !a.opens(route) {
+	if !known || res == nil || !a.opens(p.page(route)) {
 		http.NotFound(w, r)
 		return true
 	}
@@ -171,7 +181,7 @@ func (a *Engine) printHTTP(w http.ResponseWriter, r *http.Request, editor bool) 
 			paper = "A4"
 		}
 	}
-	back := "/" + route
+	back := "/" + p.page(route)
 	if one {
 		back += "/" + text
 	}

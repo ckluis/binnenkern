@@ -21,6 +21,14 @@ type LineRule struct {
 	Merge   bool     `json:"Merge,omitempty"`
 	Inputs  []string `json:"Inputs,omitempty"`
 	Values  Row      `json:"Values"`
+	// With a Link, Each names records that refer to the source, such as the
+	// invoices of a customer. Scope and Sort choose and order them.
+	Link  string `json:"Link,omitempty"`
+	Scope string `json:"Scope,omitempty"`
+	Sort  string `json:"Sort,omitempty"`
+	// Spread names an amount of the document that has to equal the sum of the
+	// chosen lines. Without a choice it covers the lines in order.
+	Spread string `json:"Spread,omitempty"`
 }
 type record struct {
 	resource *Resource
@@ -120,7 +128,7 @@ func (a *Engine) valueOf(s *State, value any, made map[string]int, from ...recor
 	if !ok || !strings.HasPrefix(ref, "$") {
 		return value
 	}
-	if slices.Contains(relativeDays, ref) {
+	if isRelativeDay(ref) {
 		return a.relative(ref)
 	}
 	if route, ok := strings.CutPrefix(ref, newRecord); ok {
@@ -166,6 +174,44 @@ func (a *Engine) eachSource(r *Resource, each string, made []string) []*Resource
 		return nil
 	}
 	return []*Resource{a.resource(each), r}
+}
+
+// lineSource checks what a line rule repeats over.
+func (a *Engine) lineSource(r *Resource, rule LineRule, made []string) []*Resource {
+	if rule.Link == "" {
+		if rule.Scope+rule.Sort != "" {
+			return nil
+		}
+		return a.eachSource(r, rule.Each, made)
+	}
+	each := a.resource(rule.Each)
+	link := each.fieldOrNil(rule.Link)
+	if link == nil || link.protected() || link.Ref != r.Route || rule.Scope != "" && a.config.Views[rule.Each][rule.Scope] == nil {
+		return nil
+	}
+	if f := each.field(rule.Sort); rule.Sort != "" && (f == nil || f.protected()) {
+		return nil
+	}
+	return []*Resource{each, r}
+}
+
+// lineRecords lists what a line rule repeats over, nearest record first.
+func (a *Engine) lineRecords(s *State, source record, rule LineRule, made map[string]int) [][]record {
+	if rule.Link == "" {
+		return a.eachRecord(s, source, rule.Each, made)
+	}
+	each := a.resource(rule.Each)
+	rows := slices.Clone(s.where(rule.Each, each.field(rule.Link).Key, source.row["id"]))
+	if rule.Sort != "" {
+		rows = orderBy(rows, each.field(rule.Sort).Key)
+	}
+	var out [][]record
+	for _, x := range rows {
+		if a.eligible(Action{Resource: rule.Each, Scope: rule.Scope}, x) {
+			out = append(out, []record{{each, x}, source})
+		}
+	}
+	return out
 }
 
 // eachRecord lists what a rule repeats over, nearest record first.
@@ -220,8 +266,11 @@ func (a *Engine) checkCreate(r *Resource, w *Rule, made []string) bool {
 		if into == nil || a.config.Lines[rule.Into].Parent != w.Create || len(rule.Values) == 0 {
 			return false
 		}
-		from := a.eachSource(r, rule.Each, made)
+		from := a.lineSource(r, rule, made)
 		if from == nil {
+			return false
+		}
+		if rule.Spread != "" && (len(rule.Inputs) != 1 || rule.Nonzero != rule.Inputs[0] || !numeric(dest.field(rule.Spread)) || dest.field(rule.Spread).Formula != "") {
 			return false
 		}
 		if len(rule.Inputs) != 0 {
@@ -259,7 +308,7 @@ func (a *Engine) create(s *State, w *Rule, r *Resource, x Row, made map[string]i
 	for _, rule := range w.Lines {
 		into := a.resource(rule.Into)
 		var added []Row
-		for _, from := range a.eachRecord(s, source, rule.Each, made) {
+		for _, from := range a.lineRecords(s, source, rule, made) {
 			line := Row{}
 			for k, v := range rule.Values {
 				line[k] = a.valueOf(s, v, made, from...)
@@ -277,6 +326,12 @@ func (a *Engine) create(s *State, w *Rule, r *Resource, x Row, made map[string]i
 			}
 			added = append(added, line)
 		}
+		if rule.Spread != "" {
+			_, chosen := picks[rule.Into]
+			if e := spread(a.resource(w.Create).field(rule.Spread), rule.Inputs[0], values[rule.Spread], added, chosen); e != nil {
+				return nil, e
+			}
+		}
 		for _, line := range added {
 			if n, _ := line[rule.Nonzero].(float64); rule.Nonzero == "" || n != 0 {
 				lines[rule.Into] = append(lines[rule.Into], line)
@@ -287,6 +342,31 @@ func (a *Engine) create(s *State, w *Rule, r *Resource, x Row, made map[string]i
 		values[route] = list
 	}
 	return a.applyDocument(s, *a.resource(w.Create), 0, values, false, "@workflow")
+}
+
+// spread makes lines add up to an amount. Chosen lines have to match it.
+// Otherwise the amount covers the suggestions in order.
+func spread(f *Field, key string, amount any, lines []Row, chosen bool) error {
+	left, sum := decimal(amount), new(big.Rat)
+	if left.Sign() <= 0 {
+		return fmt.Errorf("enter an amount for %s", f.Label)
+	}
+	for _, line := range lines {
+		part := decimal(line[key])
+		if !chosen && part.Cmp(left) > 0 {
+			part = left
+			line[key], _ = part.Float64()
+		}
+		sum.Add(sum, part)
+		if !chosen {
+			left = new(big.Rat).Sub(left, part)
+		}
+	}
+	if total := decimal(amount); sum.Cmp(total) != 0 {
+		n, _ := sum.Float64()
+		return fmt.Errorf("%s is %s, but the lines add up to %s", f.Label, inputAmount(*f, amount), inputAmount(*f, n))
+	}
+	return nil
 }
 
 // createEach writes one record for every line a rule repeats over. Without
@@ -375,11 +455,11 @@ func (a *Engine) pickLines(d Action, x, in Row) (Row, map[string][]Row, error) {
 			return nil, nil, fmt.Errorf("invalid %s", rule.Into)
 		}
 		key, into := a.lineKey(rule), a.resource(rule.Into)
-		sources := a.lineRows(a.state, rule.Each, num(x["id"]))
+		sources := a.lineRecords(&a.state, record{a.resource(d.Resource), x}, rule, nil)
 		seen := map[any]bool{}
 		for i, item := range list {
 			id := item[key]
-			if !slices.ContainsFunc(sources, func(line Row) bool { return line["id"] == id }) || seen[id] {
+			if !slices.ContainsFunc(sources, func(from []record) bool { return from[0].row["id"] == id }) || seen[id] {
 				return nil, nil, fmt.Errorf("line %d does not match a line of this record", i+1)
 			}
 			seen[id] = true
@@ -413,7 +493,7 @@ func (a *Engine) choices(d Action, x Row) []Row {
 		}
 		key := root.lineKey(rule)
 		rows := []Row{}
-		for _, from := range root.eachRecord(&root.state, record{root.resource(d.Resource), x}, rule.Each, nil) {
+		for _, from := range root.lineRecords(&root.state, record{root.resource(d.Resource), x}, rule, nil) {
 			line := from[0].row
 			if n, _ := root.valueOf(&root.state, rule.Values[rule.Nonzero], nil, from...).(float64); rule.Nonzero != "" && n == 0 {
 				continue
@@ -431,7 +511,7 @@ func (a *Engine) choices(d Action, x Row) []Row {
 		for _, k := range rule.Inputs {
 			labels = append(labels, into.field(k).Label)
 		}
-		out = append(out, Row{"route": rule.Into, "each": rule.Each, "noun": each.noun(), "labels": labels, "rows": rows})
+		out = append(out, Row{"route": rule.Into, "each": rule.Each, "noun": each.noun(), "labels": labels, "rows": rows, "spread": rule.Spread})
 	}
 	return out
 }
@@ -528,6 +608,11 @@ func (a *Engine) suggest(d Action, key string, x Row) any {
 	if v, ok := d.Suggest[key]; ok {
 		return a.valueOf(&a.state, v, nil, record{a.resource(d.Resource), x})
 	}
+	for _, rule := range d.lineRules() {
+		if rule.Spread == key {
+			return a.spreadable(d, rule, x)
+		}
+	}
 	if f := a.input(d, key); f != nil && f.Default != nil {
 		return a.defaultFor(*f)
 	}
@@ -535,6 +620,18 @@ func (a *Engine) suggest(d Action, key string, x Row) any {
 		return list[0]["id"]
 	}
 	return nil
+}
+
+// spreadable is the most an amount can cover, such as everything a customer owes.
+func (a *Engine) spreadable(d Action, rule LineRule, x Row) any {
+	if a.root != nil {
+		a = a.root
+	}
+	sum := new(big.Rat)
+	for _, from := range a.lineRecords(&a.state, record{a.resource(d.Resource), x}, rule, nil) {
+		sum.Add(sum, decimal(a.valueOf(&a.state, rule.Values[rule.Inputs[0]], nil, from...)))
+	}
+	return a.input(d, rule.Spread).round(sum)
 }
 func (a *Engine) checkCreates(name string, d Action) error {
 	bad := fmt.Errorf("invalid record created by action %s", name)
@@ -556,6 +653,11 @@ func (a *Engine) checkCreates(name string, d Action) error {
 				return bad
 			}
 		}
+		for _, rule := range d.Creates.Lines {
+			if rule.Spread != "" && !slices.Contains(d.Inputs, rule.Spread) {
+				return bad
+			}
+		}
 	}
 	return nil
 }
@@ -571,6 +673,9 @@ func (a *Engine) on(s Step, f Flow) string {
 		return f.Resource
 	}
 	r := a.resource(f.Resource)
+	if s.Each != "" {
+		r = a.resource(s.Each)
+	}
 	if made, field := strings.CutPrefix(s.Of, newRecord); field {
 		route, key, _ := strings.Cut(made, ".")
 		r, ref = a.resource(route), key
@@ -584,6 +689,12 @@ func (a *Engine) on(s Step, f Flow) string {
 // checkOf accepts a counterpart, or a link of the source or of a new record.
 func (a *Engine) checkOf(s Step, f Flow, made []string) bool {
 	source := a.resource(f.Resource)
+	if s.Each != "" {
+		// Each line has to name the record it changes.
+		if source = a.resource(s.Each); a.eachSource(a.resource(f.Resource), s.Each, made) == nil || !strings.HasPrefix(s.Of, "$") || strings.HasPrefix(s.Of, newRecord) {
+			return false
+		}
+	}
 	if !strings.HasPrefix(s.Of, "$") {
 		return a.counterpart(s.Of, source) != nil
 	}

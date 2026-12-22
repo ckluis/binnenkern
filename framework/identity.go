@@ -254,6 +254,9 @@ func (a *Engine) checkDefinitions() error {
 			if r == nil || !ident.MatchString(key) || c.Offset != 0 && c.Offset != -1 {
 				return fmt.Errorf("invalid collection %s", key)
 			}
+			if !a.checkAges(r, c) {
+				return fmt.Errorf("invalid ages in %s", key)
+			}
 			if slices.Contains(c.Groups, "") {
 				return fmt.Errorf("empty group in %s", key)
 			}

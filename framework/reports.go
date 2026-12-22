@@ -27,6 +27,8 @@ type Collection struct {
 	Until  bool `json:"Until,omitempty"`
 	Offset int
 	Groups []string
+	// Ages splits the sum by how long ago a date was, such as days overdue.
+	Ages *Ages `json:"Ages,omitempty"`
 }
 type Metric struct{ Left, Right, Op, Measure, Unit, Description string }
 
@@ -56,6 +58,7 @@ type bucket struct {
 	Probability           int         `json:"probability,omitempty"`
 	Share                 float64     `json:"share"`
 	Link                  string      `json:"link"`
+	Ages                  []*bucket   `json:"ages,omitempty"`
 }
 
 const lessGroup = "less"
@@ -142,7 +145,8 @@ func (a *Engine) filters(c Collection, period string) url.Values {
 }
 
 func (a *Engine) reportLink(route string, args url.Values) string {
-	if a.policy != nil {
+	// A role goes to the page of the list when it may open it.
+	if a.policy != nil && !a.opens(route) {
 		return "/work?resource=" + url.QueryEscape(route) + "&" + args.Encode()
 	}
 	if page := a.config.ReportPages[route]; page != "" {
@@ -208,7 +212,9 @@ func (a *Engine) runReport(name, period string, editor bool) (Row, error) {
 		if c.PeriodKey != "" && period == "" || c.Offset == -1 && period == "" {
 			return result, nil
 		}
-		if tx != nil {
+		// Ages count from the records in memory, which are at the same revision.
+		sql := tx != nil && c.Ages == nil
+		if sql {
 			if err := a.aggregateSQL(tx, c, args, result, groups); err != nil {
 				return nil, err
 			}
@@ -220,6 +226,7 @@ func (a *Engine) runReport(name, period string, editor bool) (Row, error) {
 			}
 			for _, x := range rows {
 				result.add(&v, c, x)
+				result.age(&v, c, x)
 				if c.Items {
 					deleteLinks := Row{}
 					for _, f := range r.Fields {
@@ -235,12 +242,14 @@ func (a *Engine) runReport(name, period string, editor bool) (Row, error) {
 						m[k] = &bucket{}
 					}
 					m[k].add(&v, c, x)
+					m[k].age(&v, c, x)
 				}
 			}
 		}
 		if isMoney(result.Unit) {
-			result.finalizeMoney(tx != nil, result.Unit)
+			result.finalizeMoney(sql, result.Unit)
 		}
+		a.finishAges(&result.bucket, c, result.Unit, args)
 		for g, m := range groups {
 			f := r.field(g)
 			for _, k := range f.Enum {
@@ -256,7 +265,7 @@ func (a *Engine) runReport(name, period string, editor bool) (Row, error) {
 			}
 			for k, b := range m {
 				if isMoney(result.Unit) {
-					b.finalizeMoney(tx != nil && b.rawTotal != "", result.Unit)
+					b.finalizeMoney(sql && b.rawTotal != "", result.Unit)
 				}
 				b.Value = k
 				if b.Label == "" {
@@ -265,7 +274,7 @@ func (a *Engine) runReport(name, period string, editor bool) (Row, error) {
 				if k == "missing" {
 					b.Label = "Unclassified"
 				}
-				if f.Ref != "" && b.Label == label(k) && tx == nil {
+				if f.Ref != "" && b.Label == label(k) && !sql {
 					if item := a.state.find(f.Ref, parseID(k)); item != nil && a.resource(f.Ref).field(a.resource(f.Ref).prefix()+"_name") != nil {
 						b.Label = fmt.Sprint(item["name"])
 					}
@@ -277,6 +286,7 @@ func (a *Engine) runReport(name, period string, editor bool) (Row, error) {
 				link := a.filters(c, period)
 				link.Set(g, k)
 				b.Link = a.reportLink(c.Resource, link)
+				a.finishAges(b, c, result.Unit, link)
 				result.Groups[g] = append(result.Groups[g], b)
 			}
 			sort.Slice(result.Groups[g], func(i, j int) bool {
@@ -368,10 +378,9 @@ func (a *Engine) resolveDay(s string) string {
 	case "lastMonthEnd":
 		now := time.Now().In(a.location())
 		return time.Date(now.Year(), now.Month(), 0, 0, 0, 0, 0, time.UTC).Format(time.DateOnly)
-	case "in30days":
-		return a.day(30)
-	case "in90days":
-		return a.day(90)
+	}
+	if m := daysAhead.FindStringSubmatch(s); m != nil {
+		return a.day(parseID(m[1]))
 	}
 	return s
 }

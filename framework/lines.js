@@ -89,8 +89,21 @@
    ;(next&&one('[data-remove-line]',next)||one('[data-add-line]',form))?.focus()
   }
  })
+ // One amount covers several lines in order, and the lines add up to it.
+ function spread(input){
+  const total=input.form?.querySelector('[data-spread]'),parts=total?all('[data-part]',input.form):[]
+  if(!parts.length)return
+  const places=(/\.(\d+)/.exec(total.step)?.[1]||'').length,unit=10**places
+  const count=x=>Math.round((Number(x)||0)*unit),write=n=>(n/unit).toFixed(places)
+  if(input===total){
+   let left=count(total.value)
+   for(const part of parts){const n=Math.min(left,count(part.max));part.value=write(n);left-=n}
+  }else if(input.matches('[data-part]'))total.value=write(parts.reduce((sum,part)=>sum+count(part.value),0))
+ }
  document.addEventListener('input',e=>{
-  if(e.target.form)calculate(e.target.form)
+  if(!e.target.form)return
+  spread(e.target)
+  calculate(e.target.form)
  })
  // The record changes on a submit, so a preview of the old one is pointless.
  document.addEventListener('submit',e=>{clearTimeout(timers.get(e.target));calls.get(e.target)?.abort()})

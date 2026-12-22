@@ -116,7 +116,7 @@ Three registry properties fill in the numbers.
 
 | Property | Example | Effect |
 | --- | --- | --- |
-| `formula` | `sol_quantity * sol_price * (100 - sol_discount) / 100` | Calculated on every write and rounded once to the unit. `sum(sol_amount)` adds up child records. Callers cannot write it. |
+| `formula` | `sol_quantity * sol_price * (100 - sol_discount) / 100` | Calculated on every write and rounded once to the unit. `sum(sol_amount)` adds up child records. `highest(rml_level)` takes the largest value among them. Callers cannot write it. |
 | `from` | `sol_prd_fk.prd_price` | Copied from the linked record when the line is added or the link changes. A later price change leaves existing lines alone. |
 | `default` | `$today`, `$in30days` or a constant | Used when a create leaves the field out |
 
@@ -145,6 +145,12 @@ A workflow step with `Of` changes that record instead of the source. `When` then
 ```
 
 `Of` can also name the record itself, through a link of the source or of a document made earlier in the run: `"Of": "$new.credit_uses.cru_inv_paid_fk"`. The step is skipped when no such record exists. The lifecycle of the bill still applies, and its `Via` can name the action on the receipt.
+
+Add `Each` to repeat the change for every line of a document. `Of` then names a link of the line, and each linked record changes once:
+
+```json
+{"Each": "payment_lines", "Of": "$pml_inv_paid_fk", "When": "settled", "Set": {"inv_status": "Paid"}}
+```
 
 ### Offer only the records that fit
 
@@ -179,6 +185,26 @@ An action can cover part of a document. Name the fields the caller may choose in
 ```
 
 One value must be the id of the source line, here `dll_sol_fk`, because it tells the chosen lines apart. Forms, the API and MCP then accept `"delivery_lines": [{"dll_sol_fk": 7, "dll_quantity": 12}]`. Leave the list out to accept every suggestion. A list you send is complete, and a line you do not name is not delivered. Role workspaces draw the table of quantities on their own. In a template, each entry of `commands` has `lines` with the rows, input names and suggested values.
+
+### Cover several documents at once
+
+The lines can also come from records that refer to the source, such as the open invoices of a customer. `Link` names their field that points at the source, `Scope` a view they have to be in, and `Sort` their order.
+
+```json
+"collect_account": {
+  "Resource": "accounts",
+  "Inputs": ["pay_amount", "pay_date", "pay_reference"],
+  "Creates": {"Create": "payments", "Values": {"pay_acc_fk": "$acc_id"}, "Lines": [{
+    "Into": "payment_lines", "Each": "invoices", "Link": "inv_acc_fk", "Scope": "open", "Sort": "inv_due",
+    "Spread": "pay_amount", "Inputs": ["pml_amount"], "Nonzero": "pml_amount",
+    "Values": {"pml_inv_paid_fk": "$inv_id", "pml_amount": "$inv_balance"}
+  }]}
+}
+```
+
+`Spread` names an amount of the new document that the lines have to add up to. Without a choice, the amount covers the lines in order until it is used up, so the oldest invoice is paid first. Lines the caller sends must add up to exactly that amount, or the server refuses the action. The action is not available when there is nothing to include.
+
+In a form, put `data-spread` on the amount and `data-part` on the input of each line. `lines.js` divides a new amount over the lines, and adds up the lines when one of them changes.
 
 ### Show the outcome first
 
@@ -439,6 +465,30 @@ Each record is its own decision with its own version check, so one that no longe
 
 In a page, put the rows in `data-collection`, give each checkbox `data-pick`, `value="ID:VERSION"` and `data-runs="{{runs .route .id}}"`, and add a form with `data-each="NAME"` for each entry of `batches`. An element with `data-when="NAME"` shows when that action fits a selected row.
 
+### Report by age
+
+`Ages` in a report collection sorts the sum by the days since a date. `Days` holds the last day of each step, and what is older goes in one more. `First` names the first step.
+
+```json
+"receivable": {"Resource": "invoices", "Scope": "open", "Sum": "inv_balance", "Groups": ["inv_acc_fk"],
+  "Ages": {"Date": "inv_due", "Days": [0, 30, 60, 90], "First": "Not due"}}
+```
+
+The collection and each of its groups then have `Ages`, a list with `Label`, `Total`, `Count`, `Share` and a `Link` to the records behind it. A record without the date counts in the first step. In a template, `daysSince .inv_due` counts the days to today, and a second date counts to that day instead.
+
+### Keep a running account
+
+`Statements` describes what raises and lowers the balance of one party. Nothing is stored twice, so the account always agrees with the documents.
+
+```json
+"Statements": {"receivable": {"Description": "Invoices and payments of one customer.", "Party": "accounts", "Entries": [
+  {"Resource": "invoices", "Scope": "issued", "Party": ["inv_acc_fk"], "Date": "inv_issued", "Amount": "inv_amount"},
+  {"Resource": "payments", "Party": ["pay_acc_fk", "pay_inv_fk.inv_acc_fk"], "Date": "pay_date", "Amount": "pay_amount", "Less": true, "Label": "Payment"}
+]}}
+```
+
+`Party` lists the links that lead to the party, also through another document. `Less` takes the amount off. All amounts need the same unit. Read an account with `GET /api/statements/receivable/7?period=2026-11`, with the MCP tool `statement`, or with `statement "receivable" 7 "2026-11"` in a template. The answer has the opening balance, each document with the balance after it, and the closing balance. It takes the periods above. A caller who cannot read one of the resources gets no statement, and `canState "receivable"` tells a template in advance.
+
 ### Print documents
 
 `Prints` in app.json gives a record a page on paper. The component gets the record, and also `.route`, `.id` and `.number`.
@@ -456,6 +506,8 @@ In a page, put the rows in `data-collection`, give each checkbox `data-pick`, `v
 | `?paper=A4` | Another paper size. `Paper` sets the default, `A4` or `Letter`. |
 
 The reader prints it or saves it as a PDF from the browser. The framework sets the page size, repeats table headings on the next page and keeps rows whole. A single document gets page numbers. Put the look of the document itself in `public/print.css`. A role can print exactly what it can read. `printable "invoices"` tells a template whether to offer the button.
+
+A print can belong to another page. With `"Page": "aging"`, a role that opens `/aging` can print a customer statement at `/print/accounts/7`, even without a page for accounts. The component can read `period` from the address.
 
 Three template functions help. `fullDate` always shows the year. `subtotals $rows "sil_rate" "sil_net" "sil_tax"` adds up rows per value, such as the tax per rate. `single` reads a one-record resource.
 
@@ -552,7 +604,7 @@ Each entry in Workflows in app.json has a Resource and either an On signal or a 
 }
 ```
 
-- Create writes a related record with validated constants, source fields such as $opp_id or $tomorrow. Once limits a named flow to one run per record. Preserve its name across releases. Existing onboarding markers and legacy fired keys still prevent duplicate kickoffs.
+- Create writes a related record with validated constants, source fields such as $opp_id, or a date: $today, $tomorrow, $lastMonthEnd or a number of days ahead such as $in30days. Once limits a named flow to one run per record. Preserve its name across releases. Existing onboarding markers and legacy fired keys still prevent duplicate kickoffs.
 - Do runs a named action on the source, or on the record named by Of, with everything that action starts: `{"Do": "win_deal", "Of": "$quo_opp_fk"}`. The action takes no input. When the record does not meet its conditions the step is skipped, and the run says so. The app refuses to start when a workflow would start itself again.
 - Emit appends a timeline entry. When applies a named view as a step condition.
 - WaitFor suspends until the same source record receives that signal. In Relay use Start work and Finish work. A raw status edit does not emit a named action signal.

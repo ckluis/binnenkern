@@ -5,18 +5,19 @@ import (
 	"maps"
 	"math"
 	"math/big"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
 	"sync"
 )
 
-// A formula is arithmetic over fields of one record, plus sum() over records
-// that reference it. min(), max() and ratio() take two amounts, and a yes/no
+// A formula is arithmetic over fields of one record, plus sum() and highest()
+// over records that reference it. min(), max() and ratio() take two amounts, and a yes/no
 // field counts as 1 or 0. It holds no conditions and no side effects, so the
 // catalog can publish it and every surface shows the same amount.
 type formula struct {
-	op          byte // n number, f field, s sum, < min, > max, : ratio, or one of + - * /
+	op          byte // n number, f field, s sum, h highest, < min, > max, : ratio, or one of + - * /
 	value       *big.Rat
 	name        string
 	left, right *formula
@@ -41,6 +42,11 @@ func parseFormula(src string) (*formula, error) {
 }
 
 var pairs = map[string]byte{"min": '<', "max": '>', "ratio": ':'}
+
+// These read a field of the records that refer to this one.
+var overs = map[string]byte{"sum": 's', "highest": 'h'}
+
+func (x *formula) over() bool { return x.op == 's' || x.op == 'h' }
 
 type formulaParser struct {
 	src string
@@ -102,17 +108,17 @@ func (p *formulaParser) term(depth int) (*formula, error) {
 		}
 		return &formula{op: 'n', value: n}, nil
 	}
-	if word == "sum" && p.peek() == '(' {
+	if op := overs[word]; op != 0 && p.peek() == '(' {
 		p.at++
 		x, e := p.term(depth + 1)
 		if e == nil && (x.op != 'f' || p.peek() != ')') {
-			e = fmt.Errorf("sum takes one field")
+			e = fmt.Errorf("%s takes one field", word)
 		}
 		if e != nil {
 			return nil, e
 		}
 		p.at++
-		return &formula{op: 's', name: x.name}, nil
+		return &formula{op: op, name: x.name}, nil
 	}
 	if op := pairs[word]; op != 0 && p.peek() == '(' {
 		p.at++
@@ -225,7 +231,7 @@ func (a *Engine) checkFormulas() error {
 				switch n.op {
 				case 'f':
 					src = r.field(n.name)
-				case 's':
+				case 's', 'h':
 					_, src, _ = a.summed(r.Route, n.name)
 				default:
 					return
@@ -267,10 +273,15 @@ func (a *Engine) checkFormulas() error {
 	return nil
 }
 
-var relativeDays = []string{"$today", "$tomorrow", "$in30days", "$in90days", "$lastMonthEnd"}
+var daysAhead = regexp.MustCompile(`^in([1-9][0-9]{0,2})days$`)
+
+// isRelativeDay accepts $today, $tomorrow, $lastMonthEnd and up to $in999days.
+func isRelativeDay(v string) bool {
+	return v == "$today" || v == "$tomorrow" || v == "$lastMonthEnd" || strings.HasPrefix(v, "$") && daysAhead.MatchString(v[1:])
+}
 
 func relativeDay(f Field, v any) bool {
-	return f.Type == "date" && slices.Contains(relativeDays, fmt.Sprint(v))
+	return f.Type == "date" && isRelativeDay(fmt.Sprint(v))
 }
 
 // calculate refreshes every formula on one record and reports a change.
@@ -287,6 +298,15 @@ func (a *Engine) calculate(s *State, r Resource, x Row) (bool, error) {
 		case 's':
 			child, f, link := a.summed(r.Route, n.name)
 			return s.sum(child.Route, f.Key, link.Key, num(x["id"])), nil
+		case 'h':
+			child, f, link := a.summed(r.Route, n.name)
+			out := new(big.Rat)
+			for i, row := range s.where(child.Route, link.Key, float64(num(x["id"]))) {
+				if v := decimal(row[f.Key]); i == 0 || v.Cmp(out) > 0 {
+					out = v
+				}
+			}
+			return out, nil
 		}
 		left, e := eval(n.left)
 		if e != nil {
@@ -378,7 +398,7 @@ func (a *Engine) carry(s *State, r Resource, before, after Row) error {
 				return e
 			}
 			n.walk(func(n *formula) {
-				if n.op == 's' && r.field(n.name) != nil {
+				if n.over() && r.field(n.name) != nil {
 					_, _, link = a.summed(parent.Route, n.name)
 				}
 			})
@@ -500,7 +520,7 @@ func (a *Engine) calculated(r Resource) bool {
 			}
 			n, e := parseFormula(f.Formula)
 			found := e != nil
-			n.walk(func(n *formula) { found = found || n.op == 's' && r.field(n.name) != nil })
+			n.walk(func(n *formula) { found = found || n.over() && r.field(n.name) != nil })
 			if found {
 				return true
 			}

@@ -460,6 +460,12 @@ func (a *Engine) handleOperations(w http.ResponseWriter, r *http.Request, editor
 		result(w, v, e)
 		return true
 	}
+	if rest, ok := strings.CutPrefix(path, "/api/statements/"); ok && r.Method == "GET" {
+		name, id, _ := strings.Cut(rest, "/")
+		v, e := a.statement(name, parseID(id), r.URL.Query().Get("period"), editor)
+		result(w, v, e)
+		return true
+	}
 	if !strings.HasPrefix(path, "/api/actions/") || r.Method != "POST" {
 		return false
 	}
@@ -581,6 +587,17 @@ func (a *Engine) unavailable(name string, x Row, editor bool) string {
 	for _, k := range d.Inputs {
 		if list, limited := a.chosen(d, k, x); limited && len(list) == 0 {
 			return "There is no " + strings.ToLower(a.input(d, k).Label) + " to choose."
+		}
+	}
+	if d.Creates != nil {
+		root := a
+		if a.root != nil {
+			root = a.root
+		}
+		for _, rule := range d.Creates.Lines {
+			if rule.Link != "" && len(root.lineRecords(&root.state, record{root.resource(d.Resource), x}, rule, nil)) == 0 {
+				return "There are no " + strings.ToLower(label(rule.Each)) + " to include."
+			}
 		}
 	}
 	return ""

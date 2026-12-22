@@ -499,7 +499,8 @@ func (v *view) batches(route string) []Row {
 		var fields, own []Field
 		for _, k := range d.Inputs {
 			f := *v.a.input(d, k)
-			if _, suggested := d.Suggest[k]; suggested {
+			_, suggested := d.Suggest[k]
+			if suggested || slices.ContainsFunc(d.lineRules(), func(rule LineRule) bool { return rule.Spread == k }) {
 				own = append(own, f)
 			} else if k != d.Self || v.a.policy == nil {
 				if f.Default != nil {

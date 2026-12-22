@@ -91,7 +91,9 @@ type Config struct {
 	SavedViews *SavedViews          `json:"SavedViews,omitempty"`
 	Prints     map[string]Print     `json:"Prints,omitempty"`
 	// Singles are resources with one record at most, such as the company.
-	Singles     []string `json:"Singles,omitempty"`
+	Singles []string `json:"Singles,omitempty"`
+	// Statements are the running accounts of a customer or supplier.
+	Statements  map[string]Statement `json:"Statements,omitempty"`
 	Notices     []Notice
 	Checks      map[string]Check
 	Workflows   map[string]Flow
@@ -615,6 +617,9 @@ func (a *Engine) checkModel() error {
 		return err
 	}
 	if err := a.checkLines(); err != nil {
+		return err
+	}
+	if err := a.checkStatements(); err != nil {
 		return err
 	}
 	if err := a.checkPrints(); err != nil {

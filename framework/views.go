@@ -382,7 +382,21 @@ func (v *view) functions(ctx Row) template.FuncMap {
 		},
 		"may":     v.a.may,
 		"columns": v.columns, "listFields": v.listFields, "activeFilters": v.activeFilters, "keep": v.keep, "cell": func(field Field, row Row) string { return v.cell(field, row) },
-		"subtotals": subtotals, "single": v.single, "printable": func(route string) bool { return v.a.config.Prints[route].Component != "" },
+		"subtotals": subtotals, "daysSince": func(date any, on ...any) int {
+			n, _ := v.a.daysSince(date)
+			if len(on) == 1 {
+				m, _ := v.a.daysSince(on[0])
+				return n - m
+			}
+			return n
+		},
+		"canState": func(name string) bool { return v.a.canState(name, v.a.policy == nil) },
+		"statement": func(name string, id any, period ...string) (Row, error) {
+			if len(period) == 0 {
+				period = []string{v.args.Get("period")}
+			}
+			return v.a.statement(name, num(id), period[0], v.a.policy == nil)
+		}, "single": v.single, "printable": func(route string) bool { return v.a.config.Prints[route].Component != "" },
 		"batches": v.batches, "runs": v.runs, "savedViews": v.savedViews, "spans": func() [][2]string { return spans },
 		"address":      func(path string) string { return address(path, maps.Clone(v.args)) },
 		"presentation": func(route string) Presentation { return v.a.config.Presentation[route] },
@@ -561,7 +575,9 @@ func (v *view) functions(ctx Row) template.FuncMap {
 		},
 		"title":    func(route string) string { return label(route) },
 		"pageName": func() string { return v.path },
-		"version":  func() int { return v.a.state.Revision },
+		// under tells whether the address is a page or one of its records.
+		"under":   func(page string) bool { return v.path == "/"+page || strings.HasPrefix(v.path, "/"+page+"/") },
+		"version": func() int { return v.a.state.Revision },
 	}
 }
 func (a *Engine) newView(r *http.Request) *view {
