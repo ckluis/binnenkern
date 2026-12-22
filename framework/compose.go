@@ -425,8 +425,16 @@ func spread(f *Field, key string, amount any, lines []Row, chosen, rest bool) (*
 	if left.Sign() <= 0 {
 		return nil, fmt.Errorf("enter an amount for %s", f.Label)
 	}
-	for _, line := range lines {
+	// An amount that equals one of the lines is for that line.
+	exact := -1
+	if !chosen {
+		exact = slices.IndexFunc(lines, func(line Row) bool { return decimal(line[key]).Cmp(left) == 0 })
+	}
+	for i, line := range lines {
 		part := decimal(line[key])
+		if exact >= 0 && i != exact {
+			line[key], part = 0.0, new(big.Rat)
+		}
 		if !chosen && part.Cmp(left) > 0 {
 			part = left
 			line[key], _ = part.Float64()
@@ -571,7 +579,8 @@ func (a *Engine) choices(d Action, x, given Row) []Row {
 		rows := []Row{}
 		for _, from := range root.lineRecords(&root.state, record{root.resource(d.Resource), x}, rule, nil, root.planned(d, x, given)) {
 			line := from[0].row
-			if n, _ := root.valueOf(&root.state, rule.Values[rule.Nonzero], nil, from...).(float64); rule.Nonzero != "" && n == 0 {
+			n, _ := root.valueOf(&root.state, rule.Values[rule.Nonzero], nil, from...).(float64)
+			if rule.Nonzero != "" && n == 0 {
 				continue
 			}
 			i := len(rows)
@@ -581,7 +590,22 @@ func (a *Engine) choices(d Action, x, given Row) []Row {
 				f.Default = root.valueOf(&root.state, rule.Values[k], nil, from...)
 				fields = append(fields, Row{"field": f, "name": lineName(rule.Into, i, k)})
 			}
-			rows = append(rows, Row{"id": line["id"], "key": lineName(rule.Into, i, key), "title": a.recordTitle(*each, line), "from": a.context(*each, line, 0), "fields": fields})
+			rows = append(rows, Row{"most": n, "id": line["id"], "key": lineName(rule.Into, i, key), "title": a.recordTitle(*each, line), "from": a.context(*each, line, 0), "fields": fields})
+		}
+		// A known amount is laid out over the lines the way it would be saved.
+		if amount := root.planned(d, x, given)[rule.Spread]; rule.Spread != "" && amount != nil {
+			parts := make([]Row, len(rows))
+			for i, row := range rows {
+				parts[i] = Row{"part": row["fields"].([]Row)[0]["field"].(Field).Default}
+			}
+			if _, e := spread(into.field(rule.Inputs[0]), "part", amount, parts, false, true); e == nil {
+				for i, row := range rows {
+					first := row["fields"].([]Row)[0]
+					f := first["field"].(Field)
+					f.Default = parts[i]["part"]
+					first["field"] = f
+				}
+			}
 		}
 		var labels []string
 		for _, k := range rule.Inputs {

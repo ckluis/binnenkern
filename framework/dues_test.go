@@ -138,6 +138,13 @@ func TestDues(t *testing.T) {
 	a.do("POST", "/api/actions/receive", `{"id":1,"version":3,"pay_cus_fk":2,"pay_amount":30,"pay_date":"`+day(0)+`"}`, 200)
 	has(t, a.get("/api/payments/7"), `"pay_left":2.5`)
 	has(t, a.get("/api/invoices/5"), `"inv_status":"Paid"`)
+	// An amount that equals a later invoice is for that one.
+	a.token = "admin"
+	a.do("POST", "/api/invoices", `{"inv_name":"Sooner","inv_cus_fk":1,"inv_date":"`+day(0)+`","inv_due":"`+day(2)+`","inv_amount":100}`, 200)
+	a.token = "clerk"
+	a.do("POST", "/api/actions/receive", `{"id":1,"version":4,"pay_cus_fk":1,"pay_amount":40,"pay_date":"`+day(0)+`"}`, 200)
+	has(t, a.get("/api/invoices/6"), `"inv_status":"Paid"`)
+	has(t, a.get("/api/invoices/7"), `"inv_open":100`)
 }
 
 func TestDuesDefinitions(t *testing.T) {

@@ -97,8 +97,14 @@
   const count=x=>Math.round((Number(x)||0)*unit),write=n=>(n/unit).toFixed(places)
   if(input===total){
    let left=count(total.value)
-   for(const part of parts){const n=Math.min(left,count(part.max));part.value=write(n);left-=n}
-  }else if(input.matches('[data-part]'))total.value=write(parts.reduce((sum,part)=>sum+count(part.value),0))
+   // An amount that equals one of the lines is for that line.
+   const exact=parts.find(part=>count(part.max)===left)
+   for(const part of parts){const n=exact&&part!==exact?0:Math.min(left,count(part.max));part.value=write(n);left-=n}
+  }else if(input.matches('[data-part]')){
+   const sum=parts.reduce((sum,part)=>sum+count(part.value),0)
+   // What the lines leave over can stay, when the form says so.
+   if(!('rest' in total.dataset)||sum>count(total.value))total.value=write(sum)
+  }
  }
  document.addEventListener('input',e=>{
   if(!e.target.form)return
