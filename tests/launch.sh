@@ -3,6 +3,7 @@
 # local PostgreSQL cluster and permission to create and remove test databases.
 set -euo pipefail
 cd "$(dirname "$0")/.."
+source tests/scratch.sh
 go mod verify
 go vet ./...
 go test -race -count=1 ./...
@@ -10,8 +11,8 @@ node --test tests/*.test.mjs
 # An app folder can point at a live database, so replay on copies without its
 # local settings.
 unset BINNENKERN_DATABASE_URL
-copies="$(mktemp -d)"
-trap 'rm -rf "$copies"' EXIT
+copies="$scratch/copies"
+mkdir "$copies"
 for app in fieldwork dispatch; do
  rsync -a --exclude=.data "apps/$app" "$copies/"
  go run ./cmd/binnenkern evals replay -app "$copies/$app" >/dev/null

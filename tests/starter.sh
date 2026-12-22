@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 cd "$(dirname "$0")/.."
-tmp=$(mktemp -d)
-trap 'rm -rf "$tmp"' EXIT
+source tests/scratch.sh
+tmp="$scratch"
 go build -o "$tmp/binnenkern" ./cmd/binnenkern
 cd "$tmp"
 # No repository, running database, inherited credentials or server needed.

@@ -3,15 +3,14 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 umask 077
-export PGHOST=127.0.0.1
 unset BINNENKERN_PRIVACY_KEY BINNENKERN_TENANT BINNENKERN_IDENTITIES BINNENKERN_READER_TOKEN BINNENKERN_STRICT_TEXT
 export BINNENKERN_PASSWORD="synthetic-only"
-root="$(mktemp -d)"
-base="bk_recovery_test_$(date +%s)_$$"
-createdb -w "$base"
-trap 'dropdb -w "$base"' EXIT
-createdb -w "${base}_restore"
-trap 'if [[ -n "${pid:-}" ]]; then kill "$pid" 2>/dev/null || true; wait "$pid" || true; fi; dropdb -w "$base"; dropdb -w "${base}_restore"; rm -rf "$root"' EXIT
+source tests/scratch.sh
+root="$scratch"
+scratch_db restored
+restored="$db"
+scratch_db recovery
+base="$db"
 export BINNENKERN_KEY_DIRECTORY="$root/keys" BINNENKERN_ERASURE_DIRECTORY="$root/orders"
 mkdir "$root/keys" "$root/orders"
 go build -o "$root/bk" ./cmd/binnenkern
@@ -20,13 +19,14 @@ port="$(python3 -c 'import socket;s=socket.socket();s.bind(("127.0.0.1",0));prin
 start(){
  "$root/bk" -port "$port" &
  pid=$!
+ scratch_pid=$pid
  for n in {1..80}; do
   if curl -sf -u "demo:$BINNENKERN_PASSWORD" "http://127.0.0.1:$port/api/privacy" >/dev/null; then return; fi
   sleep .1
  done
  exit 1
 }
-stop(){ kill "$pid";wait "$pid" || true;unset pid; }
+stop(){ kill "$pid";wait "$pid" || true;unset pid scratch_pid; }
 export BINNENKERN_DATABASE_URL="postgres://127.0.0.1/$base?sslmode=disable"
 "$root/bk" -init-db
 pg_dump -w -Fc -f "$root/pre.dump" "$base"
@@ -54,8 +54,8 @@ PY
 if grep -q "Elena Brooks" "$root"/copy/*.json;then exit 1;fi
 psql -X -w -At -d "$base" -c "select count(*) from bk_fieldwork.privacy_deliveries where acknowledged is null" |grep -qx 0
 stop
-pg_restore -w -e -d "${base}_restore" "$root/pre.dump"
-export BINNENKERN_DATABASE_URL="postgres://127.0.0.1/${base}_restore?sslmode=disable"
+pg_restore -w -e -d "$restored" "$root/pre.dump"
+export BINNENKERN_DATABASE_URL="postgres://127.0.0.1/$restored?sslmode=disable"
 if "$root/bk" -check >"$root/guard" 2>&1; then exit 1;fi
 grep -q 'outstanding erasure' "$root/guard"
 "$root/bk" -replay-privacy

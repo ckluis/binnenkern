@@ -3,11 +3,9 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 umask 077
-dir="$(mktemp -d)"
-db="bk_rehearsal_$(date +%s)_$$"
-export PGHOST=127.0.0.1
-createdb -w "$db"
-trap 'dropdb -w "$db";rm -rf "$dir"' EXIT
+source tests/scratch.sh
+dir="$scratch"
+scratch_db rehearsal
 unset BINNENKERN_PASSWORD BINNENKERN_KEY_DIRECTORY BINNENKERN_ERASURE_DIRECTORY BINNENKERN_READER_TOKEN BINNENKERN_PRIVACY_KEY BINNENKERN_PROVIDER BINNENKERN_DESTINATIONS BK_OFFLINE
 export BINNENKERN_IDENTITIES="$dir/identities.json" BINNENKERN_TENANT=alpha BINNENKERN_DATABASE_URL="postgres://127.0.0.1/$db?sslmode=disable"
 echo '[{"login":"editor","role":"admin","user":1,"secret":"test-editor"},{"login":"employee","role":"rep","user":1,"secret":"test-employee"}]' > "$BINNENKERN_IDENTITIES"
