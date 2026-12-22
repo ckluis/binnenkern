@@ -34,6 +34,7 @@ type total struct {
 	column
 	link string
 	id   int
+	view string
 }
 type subject struct {
 	alias string
@@ -174,25 +175,30 @@ func (s State) where(route, key string, value any) []Row {
 	return out
 }
 
-// sum adds one amount over the records that link to id.
-func (s State) sum(route, key, link string, id int) *big.Rat {
+// sum adds one amount over the records that link to id and that count.
+func (s State) sum(t total, counts func(Row) bool) *big.Rat {
 	out := new(big.Rat)
 	if s.index == nil || s.touched == nil || s.scope != nil {
-		for _, x := range s.where(route, link, float64(id)) {
-			out.Add(out, decimal(x[key]))
+		for _, x := range s.where(t.route, t.link, float64(t.id)) {
+			if counts == nil || counts(x) {
+				out.Add(out, decimal(x[t.key]))
+			}
 		}
 		return out
 	}
-	out.Set(s.index.sum(total{column{route, key}, link, id}))
-	for touched := range s.touched[route] {
-		if x := s.index.find(route, touched); x != nil && num(x[link]) == id {
-			out.Sub(out, decimal(x[key]))
+	out.Set(s.index.sum(t, counts))
+	for touched := range s.touched[t.route] {
+		if x := s.index.find(t.route, touched); t.covers(x, counts) {
+			out.Sub(out, decimal(x[t.key]))
 		}
-		if x := s.find(route, touched); x != nil && num(x[link]) == id {
-			out.Add(out, decimal(x[key]))
+		if x := s.find(t.route, touched); t.covers(x, counts) {
+			out.Add(out, decimal(x[t.key]))
 		}
 	}
 	return out
+}
+func (t total) covers(x Row, counts func(Row) bool) bool {
+	return x != nil && num(x[t.link]) == t.id && (counts == nil || counts(x))
 }
 
 func (i *index) find(route string, id int) Row {
@@ -225,7 +231,7 @@ func (i *index) values(route, key string) map[any][]int {
 	i.keys[c] = m
 	return m
 }
-func (i *index) sum(t total) *big.Rat {
+func (i *index) sum(t total, counts func(Row) bool) *big.Rat {
 	i.mu.Lock()
 	defer i.mu.Unlock()
 	if v := i.sums[t]; v != nil {
@@ -233,7 +239,9 @@ func (i *index) sum(t total) *big.Rat {
 	}
 	v := new(big.Rat)
 	for _, id := range i.values(t.route, t.link)[float64(t.id)] {
-		v.Add(v, decimal(i.find(t.route, id)[t.key]))
+		if x := i.find(t.route, id); counts == nil || counts(x) {
+			v.Add(v, decimal(x[t.key]))
+		}
 	}
 	if i.sums == nil {
 		i.sums = map[total]*big.Rat{}
@@ -276,25 +284,27 @@ func (a *Engine) adopt(s State) {
 		}
 	}
 	if len(i.sums) > 0 {
-		links := map[column][]string{}
+		// The totals of one kind differ in the record they are for.
+		kinds := map[total]func(Row) bool{}
 		for t := range i.sums {
-			if s.touched[t.route] != nil && !slices.Contains(links[t.column], t.link) {
-				links[t.column] = append(links[t.column], t.link)
+			t.id = 0
+			if _, known := kinds[t]; !known && s.touched[t.route] != nil {
+				kinds[t] = a.inView(a.resource(t.route), t.view)
 			}
 		}
-		for c, keys := range links {
-			for id := range s.touched[c.route] {
-				before, after := i.find(c.route, id), s.find(c.route, id)
-				for _, link := range keys {
-					if before[link] == after[link] && before[c.key] == after[c.key] {
-						continue
-					}
-					if v := i.sums[total{c, link, num(before[link])}]; v != nil && before != nil {
-						v.Sub(v, decimal(before[c.key]))
-					}
-					if v := i.sums[total{c, link, num(after[link])}]; v != nil && after != nil {
-						v.Add(v, decimal(after[c.key]))
-					}
+		for kind, counts := range kinds {
+			for id := range s.touched[kind.route] {
+				before, after := i.find(kind.route, id), s.find(kind.route, id)
+				if counts == nil && before[kind.link] == after[kind.link] && before[kind.key] == after[kind.key] {
+					continue
+				}
+				kind.id = num(before[kind.link])
+				if v := i.sums[kind]; v != nil && kind.covers(before, counts) {
+					v.Sub(v, decimal(before[kind.key]))
+				}
+				kind.id = num(after[kind.link])
+				if v := i.sums[kind]; v != nil && kind.covers(after, counts) {
+					v.Add(v, decimal(after[kind.key]))
 				}
 			}
 		}

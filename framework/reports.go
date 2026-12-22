@@ -8,7 +8,9 @@ import (
 	"math"
 	"math/big"
 	"net/url"
+	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -64,6 +66,7 @@ type bucket struct {
 const lessGroup = "less"
 
 type collectionResult struct {
+	net      map[string]float64
 	Balances []Balance   `json:"balances,omitempty"`
 	Less     json.Number `json:"less,omitempty"`
 	Grain    string      `json:"grain"`
@@ -220,7 +223,7 @@ func (a *Engine) runReport(name, period string, editor bool) (Row, error) {
 			}
 		} else {
 			v.args = args
-			rows, err := v.selected(r)
+			rows, err := v.counted(r, c)
 			if err != nil {
 				return nil, err
 			}
@@ -316,7 +319,7 @@ func (a *Engine) runReport(name, period string, editor bool) (Row, error) {
 			result.Groups[lessGroup] = less.Groups[c.NetBy[0]]
 			result.Balances = result.netBy([]string{c.NetBy[0], lessGroup})
 			delete(result.Groups, lessGroup)
-			result.Less = less.ExactTotal
+			result.Less = less.exact()
 		} else if len(c.NetBy) == 2 {
 			result.Balances = result.netBy(c.NetBy)
 		}
@@ -350,7 +353,72 @@ func groupKey(val any) string {
 	if val == nil {
 		return "missing"
 	}
+	if n, ok := val.(float64); ok {
+		return strconv.FormatFloat(n, 'f', -1, 64)
+	}
 	return fmt.Sprint(val)
+}
+
+// counted gives the records of a collection. A report that only adds up needs
+// a few fields of each, which matters when a ledger has a million lines.
+func (v *view) counted(r *Resource, c Collection) ([]Row, error) {
+	if c.Items {
+		return v.selected(r)
+	}
+	a := v.a
+	type test struct {
+		key  string
+		rule Condition
+	}
+	var tests []test
+	add := func(name, op string, values ...string) {
+		rule := Condition{Field: name, Op: op}
+		for _, s := range values {
+			rule.Values = append(rule.Values, a.resolveDay(s))
+		}
+		tests = append(tests, test{r.field(name).Key, rule})
+	}
+	for _, rule := range a.config.Views[r.Route][c.Scope] {
+		add(rule.Field, rule.Op, rule.Values...)
+	}
+	if c.PeriodKey != "" {
+		add(c.PeriodKey, "eq", v.args.Get(c.PeriodKey))
+	}
+	if v.args.Get("fromToday") != "" {
+		add(c.Date, "gte", "today")
+	}
+	date, in := func(Row) any { return nil }, func(any) bool { return true }
+	if period := v.args.Get("period"); c.Date != "" && period != "" && period != "all" {
+		date, in = a.dateOf(r, c.Date), a.during(period)
+	}
+	var fields []*Field
+	names := slices.Concat([]string{c.Sum, c.Weight}, c.Groups)
+	if c.Ages != nil {
+		names = append(names, c.Ages.Date)
+	}
+	for _, name := range names {
+		if f := r.field(name); f != nil {
+			fields = append(fields, f)
+		}
+	}
+	var out []Row
+next:
+	for _, x := range a.state.all(r.Route) {
+		for _, t := range tests {
+			if !t.rule.holds(x[t.key]) {
+				continue next
+			}
+		}
+		if !in(date(x)) {
+			continue
+		}
+		row := make(Row, len(fields))
+		for _, f := range fields {
+			row[f.Name] = x[f.Key]
+		}
+		out = append(out, row)
+	}
+	return out, nil
 }
 func excluded(rules []Condition, g, k string) bool {
 	for _, rule := range rules {
@@ -545,6 +613,25 @@ type Balance struct {
 	LeftLink, RightLink string
 }
 
+// Of gives the balance of one group, such as one warehouse or product.
+func (c *collectionResult) Of(value any) float64 {
+	if c.net == nil {
+		c.net = map[string]float64{}
+		for _, b := range c.Balances {
+			c.net[b.Value], _ = b.Net.Float64()
+		}
+	}
+	return c.net[plain(value)]
+}
+
+// exact writes a total as a decimal. A quantity has no currency to round to.
+func (b *bucket) exact() json.Number {
+	if b.ExactTotal != "" {
+		return b.ExactTotal
+	}
+	return json.Number(plain(tidy(b.Total)))
+}
+
 func (c *collectionResult) netBy(keys []string) []Balance {
 	pairs := map[string]*Balance{}
 	for i, k := range keys {
@@ -555,10 +642,10 @@ func (c *collectionResult) netBy(keys []string) []Balance {
 				pairs[b.Value] = x
 			}
 			if i == 0 {
-				x.Left = b.ExactTotal
+				x.Left = b.exact()
 				x.LeftLink = b.Link
 			} else {
-				x.Right = b.ExactTotal
+				x.Right = b.exact()
 				x.RightLink = b.Link
 			}
 		}
@@ -568,7 +655,12 @@ func (c *collectionResult) netBy(keys []string) []Balance {
 		var l, r big.Rat
 		l.SetString(x.Left.String())
 		r.SetString(x.Right.String())
-		x.Net = json.Number(l.Sub(&l, &r).FloatString(moneyScale(c.Unit)))
+		l.Sub(&l, &r)
+		if isMoney(c.Unit) {
+			x.Net = json.Number(l.FloatString(moneyScale(c.Unit)))
+		} else {
+			x.Net = json.Number(plain(Field{}.round(&l)))
+		}
 		out = append(out, *x)
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Value < out[j].Value })

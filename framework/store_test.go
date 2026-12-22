@@ -102,7 +102,7 @@ func rebuild(t *testing.T, a *Engine) {
 			}
 		}
 		for k, v := range a.state.index.sums {
-			if want := fresh.index.sum(k); v.Cmp(want) != 0 {
+			if want := fresh.index.sum(k, a.inView(a.resource(k.route), k.view)); v.Cmp(want) != 0 {
 				t.Fatalf("step %d: sum %v is %v, want %v", step, k, v, want)
 			}
 		}

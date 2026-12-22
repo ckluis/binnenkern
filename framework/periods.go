@@ -136,6 +136,38 @@ func (a *Engine) dateField(r *Resource, key string) bool {
 	return f != nil && !f.protected()
 }
 
+// during tells whether a stored date falls in a period. Many records share a
+// day, so each day is worked out once.
+func (a *Engine) during(period string) func(any) bool {
+	from, until, ok := a.span(period)
+	known := map[any]bool{}
+	return func(value any) bool {
+		if in, done := known[value]; done {
+			return in
+		}
+		day := a.localDate(value)
+		in := false
+		if _, e := time.Parse(time.DateOnly, day); e != nil {
+			in = period == "unknown"
+		} else {
+			in = ok && day >= from && (until == "" || day <= until)
+		}
+		known[value] = in
+		return in
+	}
+}
+
+// dateOf reads the date of a stored record, also from a linked one.
+func (a *Engine) dateOf(r *Resource, key string) func(Row) any {
+	own, next, linked := strings.Cut(key, ".")
+	f := r.field(own)
+	if !linked {
+		return func(x Row) any { return x[f.Key] }
+	}
+	k := a.resource(f.Ref).field(next).Key
+	return func(x Row) any { return a.state.find(f.Ref, num(x[f.Key]))[k] }
+}
+
 func (a *Engine) periodRows(rows []Row, key, period string) []Row {
 	if period == "" || period == "all" {
 		return rows
@@ -143,7 +175,7 @@ func (a *Engine) periodRows(rows []Row, key, period string) []Row {
 	if period == "current" {
 		period = a.quarter(0)
 	}
-	from, until, ok := a.span(period)
+	in := a.during(period)
 	own, next, linked := strings.Cut(key, ".")
 	var to *Resource
 	if linked {
@@ -160,14 +192,7 @@ func (a *Engine) periodRows(rows []Row, key, period string) []Row {
 		if linked {
 			value = a.state.find(to.Route, num(value))[to.field(next).Key]
 		}
-		day := a.localDate(value)
-		if _, e := time.Parse(time.DateOnly, day); e != nil {
-			if period == "unknown" {
-				out = append(out, x)
-			}
-			continue
-		}
-		if ok && day >= from && (until == "" || day <= until) {
+		if in(value) {
 			out = append(out, x)
 		}
 	}

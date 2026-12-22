@@ -38,6 +38,9 @@ type LineRule struct {
 	// Net names two amounts of a line, such as debit and credit. Only their
 	// difference stays, on the larger side, and an even line is left out.
 	Net []string `json:"Net,omitempty"`
+	// Upto lists amounts that a suggestion cannot exceed together, such as the
+	// free stock of a product. Lines that link to one record share its amount.
+	Upto []string `json:"Upto,omitempty"`
 }
 type record struct {
 	resource *Resource
@@ -83,7 +86,7 @@ func (a *Engine) checkValue(target *Field, value any, made []string, from ...*Re
 	}
 	ref, ok := value.(string)
 	if ok && strings.HasPrefix(ref, "-$") {
-		return numeric(target) && target.Signed && a.checkValue(target, ref[1:], made, from...)
+		return numeric(target) && (target.Signed || target.Unit == "" && (target.Minimum == nil || *target.Minimum < 0)) && a.checkValue(target, ref[1:], made, from...)
 	}
 	if !ok || !strings.HasPrefix(ref, "$") {
 		return target.check(value)
@@ -371,6 +374,14 @@ func (a *Engine) checkCreate(r *Resource, w *Rule, made []string) bool {
 		if f := into.field(rule.Nonzero); rule.Nonzero != "" && !numeric(f) {
 			return false
 		}
+		if len(rule.Upto) != 0 && (len(rule.Inputs) == 0 || rule.Nonzero == "" || rule.Spread != "") {
+			return false
+		}
+		for _, v := range rule.Upto {
+			if !strings.HasPrefix(v, "$") || strings.HasPrefix(v, newRecord) || !a.checkValue(&Field{Type: "number"}, v, made, from...) {
+				return false
+			}
+		}
 		for name, value := range rule.Values {
 			if name == a.config.Lines[rule.Into].Link || !a.checkValue(into.field(name), value, made, from...) {
 				return false
@@ -392,6 +403,7 @@ func (a *Engine) create(s *State, w *Rule, r *Resource, x Row, made map[string]i
 	for _, rule := range w.Lines {
 		into := a.resource(rule.Into)
 		var added []Row
+		used := map[string]*big.Rat{}
 		for _, from := range a.lineRecords(s, source, rule, made, values) {
 			line := Row{}
 			for k, v := range rule.Values {
@@ -404,6 +416,8 @@ func (a *Engine) create(s *State, w *Rule, r *Resource, x Row, made map[string]i
 					continue
 				}
 				maps.Copy(line, chosen[i])
+			} else if len(rule.Upto) != 0 {
+				line[rule.Nonzero] = a.upto(s, rule, line[rule.Nonzero], used, from...)
 			}
 			if rule.Merge && merge(into, added, line) {
 				continue
@@ -429,6 +443,9 @@ func (a *Engine) create(s *State, w *Rule, r *Resource, x Row, made map[string]i
 				lines[rule.Into] = append(lines[rule.Into], line)
 			}
 		}
+		if len(rule.Upto) != 0 && len(added) > 0 && len(lines[rule.Into]) == 0 && picks[rule.Into] == nil {
+			return nil, fmt.Errorf("nothing for %s is available now", a.recordTitle(*r, x))
+		}
 	}
 	if w.Filled && len(lines) == 0 {
 		return nil, nil
@@ -437,6 +454,52 @@ func (a *Engine) create(s *State, w *Rule, r *Resource, x Row, made map[string]i
 		values[route] = list
 	}
 	return a.applyDocument(s, *a.resource(w.Create), 0, values, false, "@workflow")
+}
+
+// upto lowers a suggestion to what is there. An amount of the line itself goes
+// first. What it takes from a shared record is gone for the next line.
+func (a *Engine) upto(s *State, rule LineRule, value any, used map[string]*big.Rat, from ...record) any {
+	want, own := decimal(value), new(big.Rat)
+	pools := map[string]*big.Rat{}
+	var order []string
+	for _, v := range rule.Upto {
+		n := a.valueOf(s, v, nil, from...)
+		if n == nil {
+			return value
+		}
+		link, _, shared := strings.Cut(v[1:], ".")
+		if !shared {
+			own.Add(own, decimal(n))
+			continue
+		}
+		pool := v + "/" + plain(a.valueOf(s, "$"+link, nil, from...))
+		pools[pool] = decimal(n)
+		if used[pool] != nil {
+			pools[pool].Sub(pools[pool], used[pool])
+		}
+		order = append(order, pool)
+	}
+	take := func(have *big.Rat) *big.Rat {
+		part := new(big.Rat).Set(want)
+		if have.Cmp(part) < 0 {
+			part.Set(have)
+		}
+		if part.Sign() < 0 {
+			part = new(big.Rat)
+		}
+		want.Sub(want, part)
+		return part
+	}
+	sum := take(own)
+	for _, pool := range order {
+		part := take(pools[pool])
+		if used[pool] == nil {
+			used[pool] = new(big.Rat)
+		}
+		used[pool].Add(used[pool], part)
+		sum.Add(sum, part)
+	}
+	return a.resource(rule.Into).field(rule.Nonzero).round(sum)
 }
 
 // netted keeps the difference of two amounts on the larger side.
@@ -617,6 +680,7 @@ func (a *Engine) choices(d Action, x, given Row) []Row {
 		}
 		key := root.lineKey(rule)
 		rows := []Row{}
+		used := map[string]*big.Rat{}
 		for _, from := range root.lineRecords(&root.state, record{root.resource(d.Resource), x}, rule, nil, root.planned(d, x, given)) {
 			line := from[0].row
 			n, _ := root.valueOf(&root.state, rule.Values[rule.Nonzero], nil, from...).(float64)
@@ -628,6 +692,9 @@ func (a *Engine) choices(d Action, x, given Row) []Row {
 			for _, k := range rule.Inputs {
 				f := *into.field(k)
 				f.Default = root.valueOf(&root.state, rule.Values[k], nil, from...)
+				if k == rule.Nonzero && len(rule.Upto) != 0 {
+					f.Default = root.upto(&root.state, rule, f.Default, used, from...)
+				}
 				fields = append(fields, Row{"field": f, "name": lineName(rule.Into, i, k)})
 			}
 			rows = append(rows, Row{"most": n, "id": line["id"], "key": lineName(rule.Into, i, key), "title": a.recordTitle(*each, line), "from": a.context(*each, line, 0), "fields": fields})

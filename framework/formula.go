@@ -13,13 +13,15 @@ import (
 )
 
 // A formula is arithmetic over fields of one record, plus sum() and highest()
-// over records that reference it. min(), max() and ratio() take two amounts, and a yes/no
+// over records that reference it. Both can name a view, such as
+// sum(sol_remaining, needed), and then count the records in it only. min(), max() and ratio() take two amounts, and a yes/no
 // field counts as 1 or 0. It holds no conditions and no side effects, so the
 // catalog can publish it and every surface shows the same amount.
 type formula struct {
 	op          byte // n number, f field, s sum, h highest, < min, > max, : ratio, or one of + - * /
 	value       *big.Rat
 	name        string
+	view        string
 	left, right *formula
 }
 
@@ -111,14 +113,25 @@ func (p *formulaParser) term(depth int) (*formula, error) {
 	if op := overs[word]; op != 0 && p.peek() == '(' {
 		p.at++
 		x, e := p.term(depth + 1)
+		out := &formula{op: op}
+		if e == nil && x.op == 'f' && p.peek() == ',' {
+			p.at++
+			var view *formula
+			if view, e = p.term(depth + 1); e == nil && view.op == 'f' {
+				out.view = view.name
+			} else {
+				x = &formula{}
+			}
+		}
 		if e == nil && (x.op != 'f' || p.peek() != ')') {
-			e = fmt.Errorf("%s takes one field", word)
+			e = fmt.Errorf("%s takes one field, and a view if you like", word)
 		}
 		if e != nil {
 			return nil, e
 		}
 		p.at++
-		return &formula{op: op, name: x.name}, nil
+		out.name = x.name
+		return out, nil
 	}
 	if op := pairs[word]; op != 0 && p.peek() == '(' {
 		p.at++
@@ -241,6 +254,23 @@ func (a *Engine) checkFormulas() error {
 					return
 				}
 				needs[f.Name] = append(needs[f.Name], n.name)
+				if n.view == "" {
+					return
+				}
+				child, _, _ := a.summed(r.Route, n.name)
+				rules := a.config.Views[child.Route][n.view]
+				if rules == nil {
+					e = fmt.Errorf("%s names unknown view %s of %s", f.Name, n.view, child.Route)
+				}
+				for _, rule := range rules {
+					own := child.field(rule.Field)
+					// A day would change the total without a change to a record.
+					if own == nil || own.protected() || slices.ContainsFunc(rule.Values, func(v string) bool { return a.resolveDay(v) != v }) {
+						e = fmt.Errorf("%s cannot total view %s. It has to depend on stored fields of %s alone", f.Name, n.view, child.Route)
+						return
+					}
+					needs[f.Name] = append(needs[f.Name], own.Name)
+				}
 			})
 			if e != nil {
 				return e
@@ -284,6 +314,30 @@ func relativeDay(f Field, v any) bool {
 	return f.Type == "date" && isRelativeDay(fmt.Sprint(v))
 }
 
+// inView tests a stored record against a view that depends on its own fields.
+// Without a view every record counts, and there is no test.
+func (a *Engine) inView(r *Resource, view string) func(Row) bool {
+	if view == "" {
+		return nil
+	}
+	type test struct {
+		key  string
+		rule Condition
+	}
+	var tests []test
+	for _, rule := range a.config.Views[r.Route][view] {
+		tests = append(tests, test{r.field(rule.Field).Key, rule})
+	}
+	return func(x Row) bool {
+		for _, t := range tests {
+			if !t.rule.holds(x[t.key]) {
+				return false
+			}
+		}
+		return true
+	}
+}
+
 // calculate refreshes every formula on one record and reports a change.
 func (a *Engine) calculate(s *State, r Resource, x Row) (bool, error) {
 	done := map[string]*big.Rat{}
@@ -297,14 +351,18 @@ func (a *Engine) calculate(s *State, r Resource, x Row) (bool, error) {
 			return field(*r.field(n.name))
 		case 's':
 			child, f, link := a.summed(r.Route, n.name)
-			return s.sum(child.Route, f.Key, link.Key, num(x["id"])), nil
+			return s.sum(total{column{child.Route, f.Key}, link.Key, num(x["id"]), n.view}, a.inView(child, n.view)), nil
 		case 'h':
 			child, f, link := a.summed(r.Route, n.name)
-			out := new(big.Rat)
-			for i, row := range s.where(child.Route, link.Key, float64(num(x["id"]))) {
-				if v := decimal(row[f.Key]); i == 0 || v.Cmp(out) > 0 {
+			var out *big.Rat
+			counts := a.inView(child, n.view)
+			for _, row := range s.where(child.Route, link.Key, float64(num(x["id"]))) {
+				if v := decimal(row[f.Key]); (counts == nil || counts(row)) && (out == nil || v.Cmp(out) > 0) {
 					out = v
 				}
+			}
+			if out == nil {
+				out = new(big.Rat)
 			}
 			return out, nil
 		}
@@ -493,6 +551,10 @@ func (a *Engine) calculateAll(s *State) error {
 // value stays with the record, so later price changes do not alter it.
 func (a *Engine) fill(s *State, r Resource, before, x, input Row, create bool) {
 	for _, f := range r.Fields {
+		if f.Infer != nil && f.Infer.Always {
+			a.keep(s, r, f, before, x, create)
+			continue
+		}
 		if v, given := input[f.Name]; given && v != nil {
 			continue
 		}

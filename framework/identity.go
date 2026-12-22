@@ -281,7 +281,7 @@ func (a *Engine) checkDefinitions() error {
 			}
 			if c.Less != "" {
 				less := r.field(c.Less)
-				if c.Sum == "" || c.Less == c.Sum || c.Weight != "" || c.Items || less == nil || less.protected() || !isMoney(less.Unit) || less.Unit != r.field(c.Sum).Unit || len(c.NetBy) != 1 || !slices.Contains(c.Groups, c.NetBy[0]) || r.field(c.NetBy[0]).Optional {
+				if c.Sum == "" || c.Less == c.Sum || c.Weight != "" || c.Items || less == nil || less.protected() || !numeric(less) || less.Unit != r.field(c.Sum).Unit || len(c.NetBy) != 1 || !slices.Contains(c.Groups, c.NetBy[0]) || r.field(c.NetBy[0]).Optional {
 					return fmt.Errorf("expected two amounts and one required group in %s", key)
 				}
 			} else if len(c.NetBy) > 0 {

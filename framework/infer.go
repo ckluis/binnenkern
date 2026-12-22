@@ -2,7 +2,6 @@ package binnenkern
 
 import (
 	"fmt"
-	"maps"
 	"slices"
 	"strings"
 )
@@ -11,9 +10,15 @@ import (
 // saved. Match pairs fields of the linked record with fields of this one, such
 // as the tax code with the rate that a line already has. When no record
 // matches, one is added. Its texts in Add can name a matched field in braces.
+//
+// With Always the link is also kept in every later write. It follows the
+// fields it matches, such as the stock record of a product in a warehouse. If
+// names a yes/no field, and the link is empty while that is no.
 type Infer struct {
-	Match map[string]string `json:"match"`
-	Add   Row               `json:"add,omitempty"`
+	Match  map[string]string `json:"match"`
+	Add    Row               `json:"add,omitempty"`
+	Always bool              `json:"always,omitempty"`
+	If     string            `json:"if,omitempty"`
 }
 
 func (a *Engine) checkInfer() error {
@@ -28,12 +33,30 @@ func (a *Engine) checkInfer() error {
 			if f.Derived && (f.Managed || f.Formula != "" || f.Key == "id" || f.Key == "version") {
 				return fmt.Errorf("%s cannot be derived", f.Name)
 			}
+			if e := a.checkLinks(r, f); e != nil {
+				return e
+			}
 			if f.Infer == nil {
 				continue
 			}
 			to := a.resource(f.Ref)
-			if to == nil || f.Optional || len(f.Infer.Match) == 0 {
+			if to == nil || f.Optional && !f.Infer.Always || len(f.Infer.Match) == 0 {
 				return fmt.Errorf("invalid inference for %s", f.Name)
+			}
+			if f.Infer.Always {
+				if !f.Derived || f.From != "" || f.Default != nil || a.isLine(to.Route) || slices.ContainsFunc(to.Fields, func(f Field) bool { return f.Infer != nil && f.Infer.Always }) {
+					return fmt.Errorf("invalid inference for %s", f.Name)
+				}
+				for _, own := range f.Infer.Match {
+					if g := r.field(own); g != nil && g.Formula != "" {
+						return fmt.Errorf("%s cannot follow a calculated value", f.Name)
+					}
+				}
+			}
+			if k := f.Infer.If; k != "" {
+				if g := r.field(k); !f.Infer.Always || !f.Optional || g == nil || g.Type != "boolean" || g.protected() {
+					return fmt.Errorf("invalid inference for %s", f.Name)
+				}
 			}
 			for theirs, own := range f.Infer.Match {
 				x, y := to.field(theirs), r.field(own)
@@ -51,6 +74,114 @@ func (a *Engine) checkInfer() error {
 	return nil
 }
 
+// checkLinks verifies the rules a link can carry.
+func (a *Engine) checkLinks(r *Resource, f Field) error {
+	if f.Fits != "" && (f.Ref == "" || a.config.Views[f.Ref][f.Fits] == nil) {
+		return fmt.Errorf("%s names unknown view %s", f.Name, f.Fits)
+	}
+	if f.Differs != "" {
+		if g := r.field(f.Differs); f.Ref == "" || g == nil || g.Ref != f.Ref || g.Name == f.Name {
+			return fmt.Errorf("%s cannot differ from %s", f.Name, f.Differs)
+		}
+	}
+	if f.Cleared && (!f.Optional || !a.isLine(f.Ref)) {
+		return fmt.Errorf("%s cannot be cleared", f.Name)
+	}
+	return nil
+}
+
+// fitting refuses a link to a record that its field is not meant for. Values
+// from before a rule existed stay.
+func (a *Engine) fitting(s *State, r Resource, before, x Row) error {
+	for _, f := range r.Fields {
+		if f.Differs != "" && x[f.Key] != nil {
+			if g := r.field(f.Differs); x[f.Key] == x[g.Key] {
+				return fmt.Errorf("%s and %s have to be different", g.Label, strings.ToLower(f.Label))
+			}
+		}
+		if f.Fits == "" || x[f.Key] == nil || x[f.Key] == before[f.Key] {
+			continue
+		}
+		if to := s.find(f.Ref, num(x[f.Key])); to != nil && !a.eligible(Action{Resource: f.Ref, Scope: f.Fits}, to) {
+			return fmt.Errorf("%s cannot be used as %s", a.recordTitle(*a.resource(f.Ref), to), strings.ToLower(f.Label))
+		}
+	}
+	return nil
+}
+
+// keep sets a link that follows other fields of the record.
+func (a *Engine) keep(s *State, r Resource, f Field, before, x Row, create bool) {
+	moved := create || x[f.Key] == nil
+	keys := []string{}
+	if f.Infer.If != "" {
+		keys = append(keys, r.field(f.Infer.If).Key)
+	}
+	for _, own := range f.Infer.Match {
+		keys = append(keys, r.field(own).Key)
+	}
+	for _, k := range keys {
+		moved = moved || before[k] != x[k]
+	}
+	if !moved {
+		return
+	}
+	x[f.Key] = nil
+	if to := a.kept(s, r, f, x); to != nil {
+		x[f.Key] = to["id"]
+	}
+}
+
+// kept finds the record an inferred link belongs to, and adds it when there is
+// none.
+func (a *Engine) kept(s *State, r Resource, f Field, x Row) Row {
+	known := func(name string) any {
+		g := *r.field(name)
+		v := x[g.Key]
+		if v == nil {
+			v = a.inherited(*s, r, g, x)
+		}
+		if v == nil {
+			v = a.defaultFor(g)
+		}
+		return v
+	}
+	if f.Infer.If != "" && known(f.Infer.If) != true {
+		return nil
+	}
+	to, want := a.resource(f.Ref), Row{}
+	for theirs, own := range f.Infer.Match {
+		if want[theirs] = known(own); want[theirs] == nil {
+			return nil
+		}
+	}
+	if found := a.sameValues(s, to, want); len(found) > 0 {
+		return found[0]
+	}
+	if len(f.Infer.Add) == 0 && !f.Infer.Always {
+		return nil
+	}
+	made := Row{"id": float64(max(s.Sequences[to.Route], s.last(to.Route)) + 1), "version": 1.0}
+	for k, v := range want {
+		made[to.field(k).Key] = v
+	}
+	for k, v := range f.Infer.Add {
+		if text, ok := v.(string); ok {
+			for theirs, value := range want {
+				text = strings.ReplaceAll(text, "{"+theirs+"}", plain(value))
+			}
+			v = text
+		}
+		made[to.field(k).Key] = v
+	}
+	if f.Infer.Always {
+		a.fill(s, *to, Row{}, made, Row{}, true)
+		// A new record has nothing to add up, so its totals are zero.
+		_, _ = a.calculate(s, *to, made)
+	}
+	s.put(to.Route, made)
+	return made
+}
+
 func (a *Engine) infer(s *State) error {
 	for i := range a.model {
 		r := &a.model[i]
@@ -58,7 +189,6 @@ func (a *Engine) infer(s *State) error {
 			if f.Infer == nil {
 				continue
 			}
-			to := a.resource(f.Ref)
 			var ids []int
 			for _, x := range s.Rows[r.Route] {
 				if x[f.Key] == nil {
@@ -66,40 +196,9 @@ func (a *Engine) infer(s *State) error {
 				}
 			}
 			for _, id := range ids {
-				x := s.find(r.Route, id)
-				want := Row{}
-				for theirs, own := range f.Infer.Match {
-					v := x[r.field(own).Key]
-					if v == nil {
-						v = a.defaultFor(*r.field(own))
-					}
-					want[theirs] = v
+				if to := a.kept(s, *r, f, s.find(r.Route, id)); to != nil {
+					s.edit(r.Route, id)[f.Key] = to["id"]
 				}
-				if slices.Contains(slices.Collect(maps.Values(want)), nil) {
-					continue
-				}
-				found := a.sameValues(s, to, want)
-				if len(found) == 0 {
-					if len(f.Infer.Add) == 0 {
-						continue
-					}
-					made := Row{"id": float64(max(s.Sequences[to.Route], s.last(to.Route)) + 1), "version": 1.0}
-					for k, v := range want {
-						made[to.field(k).Key] = v
-					}
-					for k, v := range f.Infer.Add {
-						if text, ok := v.(string); ok {
-							for theirs, value := range want {
-								text = strings.ReplaceAll(text, "{"+theirs+"}", plain(value))
-							}
-							v = text
-						}
-						made[to.field(k).Key] = v
-					}
-					s.put(to.Route, made)
-					found = []Row{made}
-				}
-				s.edit(r.Route, id)[f.Key] = found[0]["id"]
 			}
 		}
 	}

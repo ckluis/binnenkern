@@ -40,7 +40,14 @@ type Field struct {
 	// invoice number per supplier.
 	Within []string `json:"within,omitempty"`
 	// Infer fills this link in records from before it existed.
-	Infer         *Infer   `json:"infer,omitempty"`
+	Infer *Infer `json:"infer,omitempty"`
+	// Fits names a view that a linked record has to be in when it is chosen,
+	// such as the products that are kept in stock.
+	Fits string `json:"fits,omitempty"`
+	// Differs names another link that cannot hold the same record.
+	Differs string `json:"differs,omitempty"`
+	// Cleared empties this link when the line it points at is removed.
+	Cleared       bool     `json:"cleared,omitempty"`
 	Default       any      `json:"default,omitempty"`
 	Unique        bool     `json:"unique,omitempty"`
 	Pattern       string   `json:"pattern,omitempty"`

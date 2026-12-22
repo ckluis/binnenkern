@@ -18,6 +18,8 @@ import (
 
 // Each render gets its own projections. No global template state or app hooks.
 type view struct {
+	// fields remembers what field found, because totals ask for every row.
+	fields      map[string]Field
 	a           *Engine
 	path        string
 	args        url.Values
@@ -97,11 +99,52 @@ func orderBy(rows []Row, key string) []Row {
 	})
 	return out
 }
+
+// holds tests one stored value. It agrees with filterRows.
+func (c Condition) holds(v any) bool {
+	if c.Op == "missing" {
+		return v == nil
+	}
+	if v == nil {
+		return c.Op == "not"
+	}
+	found := slices.ContainsFunc(c.Values, func(y string) bool {
+		n, number := v.(float64)
+		order := 0
+		if number {
+			m, e := strconv.ParseFloat(y, 64)
+			if e != nil {
+				return false
+			}
+			order = cmp.Compare(n, m)
+		} else {
+			order = cmp.Compare(fmt.Sprint(v), y)
+		}
+		switch c.Op {
+		case "gt":
+			return order > 0
+		case "lt":
+			return order < 0
+		case "gte":
+			return order >= 0
+		case "lte":
+			return order <= 0
+		}
+		return order == 0
+	})
+	return found != (c.Op == "not")
+}
 func filterRows(rows []Row, key, op string, args ...any) []Row {
 	var out []Row
 	value := reach(key)
 	for _, r := range rows {
 		v := value(r)
+		if op == "missing" || op == "present" {
+			if (v == nil) == (op == "missing") {
+				out = append(out, r)
+			}
+			continue
+		}
 		x := fmt.Sprint(v)
 		ok := false
 		for _, arg := range args {
@@ -258,12 +301,19 @@ func (v *view) closedThrough(name string) (string, error) {
 	return a.closedThrough(&a.state, l, 0), nil
 }
 func (v *view) field(name string) Field {
+	if f, ok := v.fields[name]; ok {
+		return f
+	}
+	if v.fields == nil {
+		v.fields = map[string]Field{}
+	}
 	for _, r := range v.a.model {
 		if f := r.field(name); f != nil {
-			return v.a.localized(*f)
+			v.fields[name] = v.a.localized(*f)
+			break
 		}
 	}
-	return Field{}
+	return v.fields[name]
 }
 func (v *view) probability(key string, val any) int {
 	f := v.field(key)
@@ -370,6 +420,7 @@ func (v *view) functions(ctx Row) template.FuncMap {
 		"decimal":  func(n json.Number) (float64, error) { return n.Float64() },
 		"commands": v.commands, "related": v.related, "lines": v.lines, "editable": v.editable, "lineName": lineName, "lineReference": v.lineReference, "running": running, "exact": v.exact, "inputAmount": inputAmount, "lineRoutes": v.a.linesOf,
 		"position": func(i int) int { return i + 1 },
+		"latest":   v.latest,
 		"sourceOf": sourceLinks,
 		"spares": func(n, from int) []int {
 			out := make([]int, max(0, min(n, 20)))
@@ -582,6 +633,7 @@ func (v *view) functions(ctx Row) template.FuncMap {
 			return strings.ToUpper(out)
 		},
 		"date": v.a.viewerDate, "fullDate": v.a.fullDate, "choice": func(f Field, value any) int { return slices.Index(f.Enum, fmt.Sprint(value)) },
+		"list": func(values ...string) []string { return values },
 		"dict": func(pairs ...any) Row {
 			r := Row{}
 			for i := 0; i+1 < len(pairs); i += 2 {

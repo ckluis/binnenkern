@@ -267,6 +267,9 @@ func (a *Engine) applyLines(s *State, route string, parent Row, list []Row) (boo
 		if e := a.carry(s, r, x, nil); e != nil {
 			return false, e
 		}
+		if e := a.letGo(s, route, id); e != nil {
+			return false, e
+		}
 	}
 	for i, item := range list {
 		values := maps.Clone(item)
@@ -310,6 +313,26 @@ func (a *Engine) applyLines(s *State, route string, parent Row, list []Row) (boo
 		}
 	}
 	return changed, nil
+}
+
+// letGo empties the links to a removed line that are declared as cleared.
+func (a *Engine) letGo(s *State, route string, id int) error {
+	for _, r := range a.model {
+		for _, f := range r.Fields {
+			if f.Ref != route || !f.Cleared {
+				continue
+			}
+			for _, x := range slices.Clone(s.where(r.Route, f.Key, float64(id))) {
+				before, after := maps.Clone(x), s.edit(r.Route, num(x["id"]))
+				after[f.Key] = nil
+				a.touch(r, after)
+				if e := a.carry(s, r, before, after); e != nil {
+					return e
+				}
+			}
+		}
+	}
+	return nil
 }
 
 // checkDocuments holds at every commit, whichever path wrote the lines. A
@@ -693,6 +716,40 @@ func sourceLinks(f Field) string {
 }
 
 // running adds the balance after each row, such as an account statement.
+// latest gives the newest records that link to one record, with the balance
+// after each. It reads every record for the balance and prepares only those it
+// shows, so a product with a long history opens as fast as a new one.
+func (v *view) latest(n int, key string, id any, date, plus, minus string) (Row, error) {
+	for i := range v.a.model {
+		r := &v.a.model[i]
+		f, day, in, out := r.field(key), r.field(date), r.field(plus), r.field(minus)
+		if f == nil || f.Ref == "" || f.protected() {
+			continue
+		}
+		for _, x := range []*Field{day, in, out} {
+			if x == nil || x.protected() {
+				return nil, fmt.Errorf("expected visible fields of %s", r.Route)
+			}
+		}
+		rows := slices.Clone(v.a.state.where(r.Route, f.Key, float64(num(id))))
+		slices.SortStableFunc(rows, func(x, y Row) int { return strings.Compare(plain(x[day.Key]), plain(y[day.Key])) })
+		balance := new(big.Rat)
+		for _, x := range rows {
+			balance.Add(balance, decimal(x[in.Key]))
+			balance.Sub(balance, decimal(x[out.Key]))
+		}
+		var shown []Row
+		for i := len(rows) - 1; i >= 0 && len(shown) < n; i-- {
+			row := v.a.context(*r, rows[i], 0)
+			row["balance"], _ = balance.Float64()
+			balance.Sub(balance, decimal(rows[i][in.Key]))
+			balance.Add(balance, decimal(rows[i][out.Key]))
+			shown = append(shown, row)
+		}
+		return Row{"rows": shown, "count": len(rows)}, nil
+	}
+	return Row{"rows": []Row(nil), "count": 0}, nil
+}
 func running(rows []Row, plus, minus string) []Row {
 	total := new(big.Rat)
 	out := make([]Row, len(rows))

@@ -31,6 +31,9 @@ func (v *view) reference(route string, f Field, selected any, required bool) Row
 	}
 	choices := []Row{}
 	for _, row := range a.state.all(f.Ref) {
+		if f.Fits != "" && fmt.Sprint(row["id"]) != id && !a.eligible(Action{Resource: f.Ref, Scope: f.Fits}, row) {
+			continue
+		}
 		item := Row{"id": row["id"], "name": row["name"], "selected": fmt.Sprint(row["id"]) == id}
 		if parent != nil {
 			item["parent"] = row[a.resource(f.Ref).field(parent["ref"].(string)).Key]
@@ -84,7 +87,7 @@ func (a *Engine) referenceOptions(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 		name := fmt.Sprint(row["name"])
-		if strings.Contains(strings.ToLower(name), q) || fmt.Sprint(row["id"]) == q {
+		if (strings.Contains(strings.ToLower(name), q) || fmt.Sprint(row["id"]) == q) && (f.Fits == "" || a.eligible(Action{Resource: f.Ref, Scope: f.Fits}, row)) {
 			choices = append(choices, Row{"id": row["id"], "name": name})
 			if len(choices) == 25 {
 				break

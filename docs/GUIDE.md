@@ -116,7 +116,7 @@ Three registry properties fill in the numbers.
 
 | Property | Example | Effect |
 | --- | --- | --- |
-| `formula` | `sol_quantity * sol_price * (100 - sol_discount) / 100` | Calculated on every write and rounded once to the unit. `sum(sol_amount)` adds up child records. `highest(rml_level)` takes the largest value among them. Callers cannot write it. |
+| `formula` | `sol_quantity * sol_price * (100 - sol_discount) / 100` | Calculated on every write and rounded once to the unit. `sum(sol_amount)` adds up child records. `highest(rml_level)` takes the largest value among them. A view as the second argument, as in `sum(sol_remaining, needed)`, counts only the records in that view. Callers cannot write it. |
 | `from` | `sol_prd_fk.prd_price` | Copied from the linked record when the line is added or the link changes. A later price change leaves existing lines alone. |
 | `default` | `$today`, `$in30days` or a constant | Used when a create leaves the field out |
 
@@ -124,11 +124,13 @@ Formulas also accept `min(a, b)`, `max(a, b)` and `ratio(a, b)`, which is a divi
 
 Set `minimum` to 0 on a calculated field to refuse any change that would take it below zero. A balance such as `inv_amount - inv_paid` then stops an overpayment, and stock on hand stops a delivery of goods you do not have. The refusal names the record that ran out.
 
+A view inside a total has to depend on stored fields of the child records. The app refuses to start when it uses a relative day such as `today`, because the total would change without any record changing. To count lines by the state of their document, copy the state to the line with `from` and `derived`. Lines follow their document, also when an action changes it.
+
 ### Edit lines in a page
 
 Add `data-calculate="orders"` to the form and `data-lines="order_lines"` to the table. Mark each row `data-line` and supply an empty row in a `<template>`. `framework/lines.js` then adds, removes and reorders rows, and asks `POST /query/calculate` for amounts as the user types. That route runs the same calculation as a save and writes nothing. Without JavaScript the form still posts, and rows marked `data-spare` give room for new lines.
 
-`Presentation` accepts `Columns` for the order of fields and `Totals` for the figures under the lines. Role workspaces use both, so a document needs no page of its own there. In templates, `lines` returns the rows, `exact` writes an amount with its cents, `running` adds a running balance, and `orderBy` and `where` accept a linked field such as `jln_jrn_fk.jrn_date`.
+`Presentation` accepts `Columns` for the order of fields and `Totals` for the figures under the lines. Role workspaces use both, so a document needs no page of its own there. In templates, `lines` returns the rows, `exact` writes an amount with its cents, `running` adds a running balance, `latest 50 "mov_prd_fk" .prd_id "mov_date" "mov_in" "mov_out"` gives the newest records with their balance and the `count` of all, and `orderBy` and `where` accept a linked field such as `jln_jrn_fk.jrn_date`.
 
 ### Create documents from actions
 
@@ -185,6 +187,14 @@ An action can cover part of a document. Name the fields the caller may choose in
 ```
 
 One value must be the id of the source line, here `dll_sol_fk`, because it tells the chosen lines apart. Forms, the API and MCP then accept `"delivery_lines": [{"dll_sol_fk": 7, "dll_quantity": 12}]`. Leave the list out to accept every suggestion. A list you send is complete, and a line you do not name is not delivered. Role workspaces draw the table of quantities on their own. In a template, each entry of `commands` has `lines` with the rows, input names and suggested values.
+
+`Upto` keeps a suggestion within what is there:
+
+```json
+"Nonzero": "dll_quantity", "Inputs": ["dll_quantity"], "Upto": ["$sol_reserved", "$sol_bin_fk.bin_free"]
+```
+
+The suggestion is then at most the sum of these amounts. An amount of the line itself goes first. Lines that link to the same record share its amount, so two lines for one product do not both get the last units. An empty link means no limit. A caller who sends quantities is not limited by `Upto`. The minimum of the calculated fields decides about those. When nothing is available for any line, the action says so.
 
 ### Cover several documents at once
 
@@ -290,6 +300,24 @@ These settings belong to a field in registry.json.
 In a page, `data-live` on an input of a `data-calculate` form keeps it equal to what the server works out while someone types, such as a due date that follows the payment terms.
 
 In the lines of a `Create`, `"Net": ["jln_debit", "jln_credit"]` keeps only the difference of two amounts, `"-$crl_amount"` turns an amount around, and `"Filled": true` leaves out a document that would have no lines.
+
+### Set rules for a link
+
+These settings belong to a field that refers to another record.
+
+- `"fits": "places"` accepts only records in that view of the other resource, and offers only those in forms and searches. Links that were saved before keep working.
+- `"differs": "trf_whs_from_fk"` refuses the record that the other field already names, such as a transfer to the warehouse it starts from.
+- `"cleared": true` lets people remove a document line that this optional link refers to. The link becomes empty and the record stays.
+
+A link can also follow other fields. This one names the stock record of a product in a warehouse:
+
+```json
+{"name": "mov_bin_fk", "derived": true, "infer": {"match": {"bin_prd_fk": "mov_prd_fk", "bin_whs_fk": "mov_whs_fk"}, "always": true}}
+```
+
+With `always`, every write finds the record that matches and adds it when there is none. Totals such as `sum(mov_in)` then work per product and warehouse. `"if": "sol_stocked"` names a yes/no field, and an optional link stays empty while that is no.
+
+`"Named": "{bin_prd_fk} in {bin_whs_fk}"` in `Presentation` puts a title together from fields for records without a name of their own.
 
 ### Reach a state in more than one way
 
@@ -487,7 +515,7 @@ A period is one of these, in the API, in MCP and in the `period` parameter of a 
 }}
 ```
 
-The answer has the first and last day in `from` and `until`. In a page, `report "balance" "2026-11"` asks for one period whatever the address says. `periods "month" 12` lists this month and the eleven before it, and also takes `quarter` or `year`. `prior`, `periodName` and `periodSpan` give the period before, its name and its days. `orderBy` sorts rows by a field, and a minus in front, as in `"-per_end"`, puts the highest first.
+The answer has the first and last day in `from` and `until`. In a page, `report "balance" "2026-11"` asks for one period whatever the address says. `periods "month" 12` lists this month and the eleven before it, and also takes `quarter` or `year`. `prior`, `periodName` and `periodSpan` give the period before, its name and its days. `Less` and `NetBy` also work for quantities, such as units in and out of a warehouse. In a page, `.Of` reads the balance of one group: `($sets.units.Of .bin_id)`. `orderBy` sorts rows by a field, and a minus in front, as in `"-per_end"`, puts the highest first.
 
 ### Close a period
 

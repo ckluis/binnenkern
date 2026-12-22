@@ -136,6 +136,9 @@ func (a *Engine) applyOperation(s *State, r Resource, id int, input Row, runRule
 		x[f.Key] = v
 	}
 	a.fill(s, r, before, x, input, create)
+	if err := a.fitting(s, r, before, x); err != nil {
+		return nil, err
+	}
 	if _, err := a.calculate(s, r, x); err != nil {
 		return nil, err
 	}
@@ -178,6 +181,12 @@ func (a *Engine) applyOperation(s *State, r Resource, id int, input Row, runRule
 	}
 	if err := a.carry(s, r, before, x); err != nil {
 		return nil, err
+	}
+	// Lines follow a value that an action or a sequence sets on the document.
+	if !create && action != "" && action != "@lines" {
+		if _, err := a.passOn(s, r, before, x); err != nil {
+			return nil, err
+		}
 	}
 	if runRule {
 		if err := a.trigger(s, r, before, x, ""); err != nil {

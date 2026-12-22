@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"maps"
 	"net/url"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -12,13 +13,18 @@ import (
 // Presentation contains references only. Components own layout and interaction.
 type Presentation struct {
 	Title, State, Value, Due string
-	Views                    []string
+	// Named puts the title together from fields in braces, such as
+	// "{bin_prd_fk} in {bin_whs_fk}". A link gives the title of its record.
+	Named string `json:"Named,omitempty"`
+	Views []string
 	// Columns orders the fields of a form or a line. Totals closes a document.
 	Columns []string `json:"Columns,omitempty"`
 	Totals  []string `json:"Totals,omitempty"`
 	// List names the columns a list shows until a person picks others.
 	List []string `json:"List,omitempty"`
 }
+
+var namedField = regexp.MustCompile(`\{([a-z][a-zA-Z0-9_]*)\}`)
 
 // Scope names the existing concept whose members need review.
 type Quality struct {
@@ -46,6 +52,11 @@ func (a *Engine) validateSemantics() error {
 			f := r.field(k)
 			if f == nil || f.historyExcluded() || kind == "value" && f.CurrencyField != "" || kind == "state" && len(f.Enum) == 0 || kind == "value" && f.Type != "number" && f.Type != "integer" || kind == "due" && f.Type != "date" || kind == "title" && f.Type != "string" {
 				return fmt.Errorf("invalid or protected %s field %s on %s", kind, k, route)
+			}
+		}
+		for _, m := range namedField.FindAllStringSubmatch(p.Named, -1) {
+			if f := r.field(m[1]); f == nil || f.historyExcluded() || f.Ref == route {
+				return fmt.Errorf("invalid or protected field %s in the title of %s", m[1], route)
 			}
 		}
 		for _, k := range slices.Concat(p.Columns, p.Totals, p.List) {
@@ -111,6 +122,28 @@ func (r Resource) noun() string {
 	return label(strings.TrimSuffix(r.Route, "s"))
 }
 func (a *Engine) recordTitle(r Resource, x Row) string {
+	if pattern := a.config.Presentation[r.Route].Named; pattern != "" {
+		known := true
+		text := namedField.ReplaceAllStringFunc(pattern, func(m string) string {
+			f := r.field(m[1 : len(m)-1])
+			if f == nil {
+				known = false
+				return ""
+			}
+			v := x[f.Key]
+			if to := a.resource(f.Ref); f.Ref != "" && to != nil && v != nil {
+				if y := a.state.find(f.Ref, num(v)); y != nil {
+					return a.recordTitle(*to, y)
+				}
+				v = nil
+			}
+			known = known && v != nil
+			return plain(v)
+		})
+		if known {
+			return text
+		}
+	}
 	k := a.config.Presentation[r.Route].Title
 	if k == "" {
 		k = r.prefix() + "_name"

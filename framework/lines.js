@@ -36,7 +36,9 @@
   }catch{return}
   if(call.signal.aborted||!form.isConnected)return
   const problem=one('[data-problem]',form)
-  if(problem){problem.textContent=data.problem||'';problem.hidden=!data.problem}
+  // Nothing is wrong yet while a required field is still empty.
+  const waiting='preview' in form.dataset&&all('input[required],select[required]',form).some(x=>!x.value)
+  if(problem){problem.textContent=waiting?'':data.problem||'';problem.hidden=waiting||!data.problem}
   return data
  }
  // An action form shows what the action would make before it is confirmed.
