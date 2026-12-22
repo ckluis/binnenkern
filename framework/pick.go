@@ -7,6 +7,7 @@ import (
 	"maps"
 	"math/big"
 	"reflect"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -117,10 +118,28 @@ func (l *list) linked(rows []Row) {
 	}
 }
 
+var places = regexp.MustCompile(`\$\d+`)
+
+// bound keeps the values that a query uses. A count leaves out the order of a
+// list, and PostgreSQL refuses a value that has no place.
+func bound(text string, args []any) (string, []any) {
+	var out []any
+	at := map[string]string{}
+	text = places.ReplaceAllStringFunc(text, func(old string) string {
+		if at[old] == "" {
+			out = append(out, args[parseID(old[1:])-1])
+			at[old] = "$" + strconv.Itoa(len(out))
+		}
+		return at[old]
+	})
+	return text, out
+}
+
 // answer reads one value. It stays right until something is saved.
 func (l *list) answer(expr string) string {
 	text := "SELECT coalesce((" + expr + ")::text,'') AS body" + l.from()
-	key := text + "\x00" + string(encode(l.args))
+	text, args := bound(text, l.args)
+	key := text + "\x00" + string(encode(args))
 	h := l.h
 	h.mu.Lock()
 	if h.told == nil || h.toldAt != h.a.state.index.revision || len(h.told) > 1000 {
@@ -131,7 +150,7 @@ func (l *list) answer(expr string) string {
 	if ok {
 		return out
 	}
-	h.ask(text, l.args, func(raw []byte) error { out = string(raw); return nil })
+	h.ask(text, args, func(raw []byte) error { out = string(raw); return nil })
 	h.mu.Lock()
 	h.told[key] = out
 	h.mu.Unlock()

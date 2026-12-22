@@ -1004,7 +1004,11 @@ func (a *Engine) validate(s State) error {
 	if limit := a.opt.MaxResidentRows; limit != 0 {
 		n := 0
 		for _, rows := range s.Rows {
-			n += len(rows)
+			// A server leaves a longer list in PostgreSQL. Only a check of the
+			// database reads it here.
+			if a.db == nil || len(rows) <= a.keeps() {
+				n += len(rows)
+			}
 		}
 		if n > limit {
 			return fmt.Errorf("resident row budget %d exceeded", limit)

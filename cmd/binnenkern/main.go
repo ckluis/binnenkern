@@ -127,7 +127,11 @@ func main() {
 			log.Fatal("BINNENKERN_READER_OWNER must be a positive integer")
 		}
 	}
-	o := bk.Options{MaxResidentRows: *limit, AppPrefix: *prefix, Release: os.Getenv("BINNENKERN_RELEASE"), HoldSchedules: os.Getenv("BINNENKERN_SCHEDULES") == "off", FixedPages: os.Getenv("BINNENKERN_FIXED_PAGES") == "1", DisableObservation: os.Getenv("BINNENKERN_DISABLE_OBSERVATION") == "1", StrictText: os.Getenv("BINNENKERN_STRICT_TEXT") == "1", ErasureDirectory: os.Getenv("BINNENKERN_ERASURE_DIRECTORY"), KeyDirectory: os.Getenv("BINNENKERN_KEY_DIRECTORY"), FileDirectory: os.Getenv("BINNENKERN_FILES"), PrivacyKey: keyBytes, Protect: *protect, ReadAPI: *readAPI, Tenant: os.Getenv("BINNENKERN_TENANT"), CatalogKey: *key, Adopt: *adopt, ImportState: *migrate, ReplayPrivacy: *replay, CheckOnly: *replay || *protect || *check || *files != "" || *catalog != "" || *adopt, Dir: *dir, File: filepath.Join(*dir, ".data", "state.json"), DatabaseURL: os.Getenv("BINNENKERN_DATABASE_URL"), InitDatabase: *initDB, Password: os.Getenv("BINNENKERN_PASSWORD"), ReaderToken: os.Getenv("BINNENKERN_READER_TOKEN"), ReaderOwner: owner}
+	keep, e := keepRows()
+	if e != nil {
+		log.Fatal(e)
+	}
+	o := bk.Options{KeepRows: keep, MaxResidentRows: *limit, AppPrefix: *prefix, Release: os.Getenv("BINNENKERN_RELEASE"), HoldSchedules: os.Getenv("BINNENKERN_SCHEDULES") == "off", FixedPages: os.Getenv("BINNENKERN_FIXED_PAGES") == "1", DisableObservation: os.Getenv("BINNENKERN_DISABLE_OBSERVATION") == "1", StrictText: os.Getenv("BINNENKERN_STRICT_TEXT") == "1", ErasureDirectory: os.Getenv("BINNENKERN_ERASURE_DIRECTORY"), KeyDirectory: os.Getenv("BINNENKERN_KEY_DIRECTORY"), FileDirectory: os.Getenv("BINNENKERN_FILES"), PrivacyKey: keyBytes, Protect: *protect, ReadAPI: *readAPI, Tenant: os.Getenv("BINNENKERN_TENANT"), CatalogKey: *key, Adopt: *adopt, ImportState: *migrate, ReplayPrivacy: *replay, CheckOnly: *replay || *protect || *check || *files != "" || *catalog != "" || *adopt, Dir: *dir, File: filepath.Join(*dir, ".data", "state.json"), DatabaseURL: os.Getenv("BINNENKERN_DATABASE_URL"), InitDatabase: *initDB, Password: os.Getenv("BINNENKERN_PASSWORD"), ReaderToken: os.Getenv("BINNENKERN_READER_TOKEN"), ReaderOwner: owner}
 	if name != "" || *inspect || *offer != "" {
 		o.CheckOnly = true
 	}

@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -139,9 +140,25 @@ func configError(file string, out any) error {
 type deployment struct {
 	Bootstrap, Snapshot                                                                                                                       string
 	portfolio                                                                                                                                 *bk.Portfolio
-	MaxResidentRows                                                                                                                           int
+	KeepRows, MaxResidentRows                                                                                                                 int
 	AppPrefix, Tenant, Dir, DatabaseEnv, IdentityFile, ProviderFile, DestinationFile, KeyDirectory, ErasureDirectory, FileDirectory, MailFile string
 	StrictText                                                                                                                                bool
+}
+
+// keepRows reads how many records of one list stay in memory.
+func keepRows() (int, error) {
+	text := os.Getenv("BINNENKERN_KEEP_ROWS")
+	if text == "" {
+		return 0, nil
+	}
+	n, e := strconv.Atoi(text)
+	if e != nil || n < 0 {
+		return 0, fmt.Errorf("BINNENKERN_KEEP_ROWS must be a whole number, such as 20000")
+	}
+	if n == 0 {
+		n = -1
+	}
+	return n, nil
 }
 
 func (d deployment) open(offline bool) (*bk.Engine, error) {
@@ -152,7 +169,14 @@ func (d deployment) open(offline bool) (*bk.Engine, error) {
 	return bk.Open(o)
 }
 func (d deployment) options(offline bool) (bk.Options, error) {
-	o := bk.Options{Portfolio: d.portfolio, CheckOnly: offline, MaxResidentRows: d.MaxResidentRows, AppPrefix: d.AppPrefix, Release: os.Getenv("BINNENKERN_RELEASE"), HoldSchedules: os.Getenv("BINNENKERN_SCHEDULES") == "off", FixedPages: os.Getenv("BINNENKERN_FIXED_PAGES") == "1", DisableObservation: os.Getenv("BINNENKERN_DISABLE_OBSERVATION") == "1", Dir: d.Dir, Tenant: d.Tenant, DatabaseURL: os.Getenv(d.DatabaseEnv), KeyDirectory: d.KeyDirectory, ErasureDirectory: d.ErasureDirectory, FileDirectory: d.FileDirectory, StrictText: d.StrictText, Operations: sampleOperations()}
+	keep := d.KeepRows
+	if keep == 0 {
+		var e error
+		if keep, e = keepRows(); e != nil {
+			return bk.Options{}, e
+		}
+	}
+	o := bk.Options{KeepRows: keep, Portfolio: d.portfolio, CheckOnly: offline, MaxResidentRows: d.MaxResidentRows, AppPrefix: d.AppPrefix, Release: os.Getenv("BINNENKERN_RELEASE"), HoldSchedules: os.Getenv("BINNENKERN_SCHEDULES") == "off", FixedPages: os.Getenv("BINNENKERN_FIXED_PAGES") == "1", DisableObservation: os.Getenv("BINNENKERN_DISABLE_OBSERVATION") == "1", Dir: d.Dir, Tenant: d.Tenant, DatabaseURL: os.Getenv(d.DatabaseEnv), KeyDirectory: d.KeyDirectory, ErasureDirectory: d.ErasureDirectory, FileDirectory: d.FileDirectory, StrictText: d.StrictText, Operations: sampleOperations()}
 	if o.DatabaseURL == "" || d.IdentityFile == "" {
 		return o, fmt.Errorf("database and identity file required")
 	}

@@ -19,7 +19,7 @@ for app in fieldwork dispatch; do
 done
 bash tests/starter.sh
 if [[ "${1:-}" == --postgres ]]; then
- for suite in evaluations foundry fleet platform product observe privacy restore lines history upgrade; do
+ for suite in evaluations foundry fleet platform product observe privacy restore lines long history upgrade; do
   bash "tests/$suite.sh"
  done
 fi

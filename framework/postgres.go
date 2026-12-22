@@ -140,7 +140,7 @@ func (a *Engine) connect(s *State) error {
 			}
 			for rows.Next() {
 				count++
-				if limit := a.opt.MaxResidentRows; limit != 0 && count > limit {
+				if limit := a.opt.MaxResidentRows; limit != 0 && count > limit && !a.opt.CheckOnly {
 					rows.Close()
 					return fmt.Errorf("resident row budget %d exceeded", limit)
 				}

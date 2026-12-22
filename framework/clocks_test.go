@@ -411,13 +411,20 @@ func TestClocksAndIncomingMail(t *testing.T) {
 	d.post("boss", "/api/notes", `{"not_shp_fk":1}`, 200)
 
 	// Everything is the same after a restart.
-	before, _ := json.Marshal(a.state.all("tickets"))
+	tickets := func() string {
+		// The mail worker may still be at work.
+		a.mu.RLock()
+		defer a.mu.RUnlock()
+		text, _ := json.Marshal(a.state.all("tickets"))
+		return string(text)
+	}
+	before := tickets()
 	a.Close()
 	if a, e = Open(o); e != nil {
 		t.Fatal(e)
 	}
 	d.a = a
-	if after, _ := json.Marshal(a.state.all("tickets")); string(after) != string(before) {
+	if after := tickets(); after != before {
 		t.Fatalf("%s\n%s", before, after)
 	}
 }

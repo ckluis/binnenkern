@@ -487,7 +487,7 @@ Use an empty development database. Set `BINNENKERN_DATABASE_URL` to its connecti
 
 Then run the normal command with that environment variable still set. The initializer creates a dedicated bk_fieldwork schema with typed tables, primary keys, foreign keys, registry and revision metadata. It refuses to replace an existing schema. On subsequent starts the stored definition is read and physical column coverage checked. Schema evolution requires an explicit database migration. There is no automatic migration of the old crm schema.
 
-The engine loads the working set into memory, validates a candidate state, and stores changed records and shared metadata in one transaction. PostgreSQL servers coordinate mutations through an application lock, then verify both catalog version and record revision. File mode assumes a single writer. External SQL updates are not streamed. Reports use SQL aggregates, ownership filters, foreign-key joins and a repeatable-read transaction checked against the loaded revision. General record editing still uses the in-memory working set.
+The engine keeps small lists in memory and reads long ones from PostgreSQL when a request needs them, as [Operating envelopes](#operating-envelopes) explains. It validates a candidate state, and stores changed records and shared metadata in one transaction. PostgreSQL servers coordinate mutations through an application lock, then verify both catalog version and record revision. File mode assumes a single writer. External SQL updates are not streamed. Reports use SQL aggregates, ownership filters, foreign-key joins and a repeatable-read transaction checked against the loaded revision.
 
 ## Catalog-driven workspaces
 
@@ -1931,18 +1931,36 @@ go run ./cmd/binnenkern doctor -app apps/dispatch
 
 ### Operating envelopes
 
-The full server loads every record at startup and keeps it in memory. The cost of a request depends on the records it reads or changes. The cost of a page that lists or totals a whole resource depends on the size of that resource. Startup time and memory depend on the total.
+With PostgreSQL, a list of up to 20,000 records stays in memory. A longer one stays in the database. A page, a filter, a sort, a search, a count or a sum over it becomes one query with the access rules of the person who asks, and recently used records are cached. Memory and startup time therefore do not grow with the number of records. Long histories of events stay in the database as well.
 
-These are medians from one run of the ERP application on a laptop with a local PostgreSQL. Each order brought its invoice, payment, journal entries and lines. Measure your own data and hardware with the same test, `BK_SCALE=5000 go test -run TestScale -v .` in the ERP repository.
+- `BINNENKERN_KEEP_ROWS`, or `KeepRows` in a deployment, sets the limit per list. `0` keeps nothing in memory. The server decides at each start, so a list that grows past the limit moves out at the next one.
+- The first start after a list passes the limit creates its indexes: for links, days, the fields of `Views`, and the texts people search. With ten million records that took about a minute.
+- Searching for a part of a word needs the extension `pg_trgm` to be fast. Run `CREATE EXTENSION pg_trgm` in the database before that first start. Without it the results are the same, and each search reads the whole list.
+- Templates need no change. `scope`, `where`, `orderBy`, `related`, `len` and `total` work on both kinds of lists. A list that a template walks over is read completely, so narrow it first and show long ones page by page.
+- `Options.WholeReads` is told about every read of a whole long list and who asked for it. Use it in a test to find the pages that would get slow.
+- Changing the definitions and `verify` still read every record, and need memory for them.
+- File mode holds everything in memory.
 
-| Records | Startup | Go heap | Edit a field | Create an order | Order page | Order list |
-| --- | --- | --- | --- | --- | --- | --- |
-| 17,076 | 0.2 s | 13 MB | 2 ms | 3 ms | 10 ms | 12 ms |
-| 85,076 | 0.6 s | 59 MB | 1 ms | 2 ms | 11 ms | 22 ms |
-| 1,020,076 | 8 s | 693 MB | 2 ms | 3 ms | 46 ms | 238 ms |
+These are medians from one run of the ERP application on a laptop with a local PostgreSQL. Each order brought its invoice, payment, journal entries and lines. All of them belong to eight customers, which is harder than real data. The copies past the first million have no change log. Measure your own data and hardware with `BK_SCALE=40000 go test -run TestScale -v .` in the ERP repository.
+
+| | 1 million records | 10.8 million records |
+| --- | --- | --- |
+| Startup | 0.3 s | 0.7 s |
+| Go heap after startup | 13 MB | 8 MB |
+| Database | 1.1 GB | 3.7 GB |
+| Edit a field | 3 ms | 3 ms |
+| Create an order | 6 ms | 7 ms |
+| Order page | 33 ms | 38 ms |
+| Order list | 59 ms | 123 ms |
+| Find a record by a part of its name | 4 ms | 13 ms |
+| Search all fields of a list | 75 ms | 0.9 s |
+| Trial balance | 0.16 s | 1.9 s |
+| Statement of a customer with 50,000 invoices | 0.4 s (5,000 invoices) | 11.5 s |
+
+The last three read every record they add up or search. Reports over many records are the part that still grows with the data.
 
 File mode writes its complete state file on every save. Use PostgreSQL for more than a few thousand records.
 
-A fleet entry may set MaxResidentRows to a positive business-row count. Zero is unlimited. The PostgreSQL writer streams records on startup and retains a working set for transactional decisions. The limit applies to the whole tenant and is checked at load and validation. It is not a byte limit. Configure identical budgets across replicas and monitor growth before the limit. A tenant above its limit cannot start. Use the catalog-only reader for bounded API reads, and isolate large writers. Reports and semantic queries can finish on the already authorized in-memory snapshot if a concurrent database commit advances the revision.
+A fleet entry may set MaxResidentRows to a positive business-row count. Zero is unlimited. It counts the records that stay in memory, over all lists of the tenant, and is checked at load and validation. It is not a byte limit. Configure identical budgets across replicas and monitor growth before the limit. A tenant above its limit cannot start. Use the catalog-only reader for bounded API reads, and isolate large writers. Reports and semantic queries can finish on the already authorized in-memory snapshot if a concurrent database commit advances the revision.
 
 For a field replacement, add an optional column, backfill through versioned writes, cut over consumers after verifying the data and roll back to the expanded catalog if necessary. Keep the old column until all consumers and historical workflows have migrated. Physical removal or an in-place rename requires a separate migration. The catalog checks reject incompatible active workflow edits.
