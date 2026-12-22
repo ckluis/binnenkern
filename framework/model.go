@@ -59,6 +59,8 @@ type Field struct {
 	Ends *Span `json:"ends,omitempty"`
 	// Lasts is the hours between two moments, unless somebody gives them.
 	Lasts *Lapse `json:"lasts,omitempty"`
+	// Judges compares a measured value with its limits.
+	Judges *Judge `json:"judges,omitempty"`
 	// Refusal explains why a calculated value cannot go past its limits, in
 	// words that say what to do.
 	Refusal string `json:"refusal,omitempty"`
@@ -99,6 +101,8 @@ type Rule struct {
 	// and nothing is created when it is empty, zero or false.
 	Each string `json:"Each,omitempty"`
 	If   string `json:"If,omitempty"`
+	// Split makes a record for each number of a line.
+	Split *Split `json:"Split,omitempty"`
 	// Filled leaves the document out when none of its lines remain.
 	Filled bool `json:"Filled,omitempty"`
 	// First makes the records this one needs, such as the account of a new
@@ -162,6 +166,10 @@ type Config struct {
 	Structures map[string]Structure `json:"Structures,omitempty"`
 	Supply     map[string]Supply    `json:"Supply,omitempty"`
 	Capacity   map[string]Capacity  `json:"Capacity,omitempty"`
+	// Traces give goods batches and serial numbers that follow every move.
+	// Codes are the fields a scanner finds records by.
+	Traces map[string]Traces `json:"Traces,omitempty"`
+	Codes  []Code            `json:"Codes,omitempty"`
 	// Clocks measure how long something takes against a target.
 	Clocks *Clocks `json:"Clocks,omitempty"`
 	// Statements are the running accounts of a customer or supplier.
@@ -797,6 +805,12 @@ func (a *Engine) checkModel() error {
 		return err
 	}
 	if err := a.checkCapacity(); err != nil {
+		return err
+	}
+	if err := a.checkTraces(); err != nil {
+		return err
+	}
+	if err := a.checkCodes(); err != nil {
 		return err
 	}
 	if err := a.checkWeeks(); err != nil {

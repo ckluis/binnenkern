@@ -33,6 +33,12 @@ type Step struct {
 	// Each repeats Set for the record that every line of a document names in Of,
 	// such as the invoices one payment covers.
 	Each string `json:"Each,omitempty"`
+	// Split goes further, to the records that belong to each number of those
+	// lines. Of is their route then, and the values of Split find them.
+	Split *Split `json:"Split,omitempty"`
+	// If names a value of the document, or of each line. The step is left out when it is empty,
+	// zero or false.
+	If string `json:"If,omitempty"`
 	// Do runs a named action on the record, with the sequences that action
 	// starts. A record the action does not fit is left alone.
 	Do string `json:"Do,omitempty"`
@@ -133,7 +139,10 @@ func (a *Engine) validateFlows() error {
 			if step.Of != "" && (len(step.Set) == 0 && step.Do == "" || !a.checkOf(step, f, made)) {
 				return fail
 			}
-			if step.Each != "" && (step.Of == "" || len(step.Set) == 0) {
+			if step.If != "" && !a.checkIf(step.If, made, a.eachSource(a.resource(f.Resource), step.Each, made)...) {
+				return fail
+			}
+			if (step.Each != "" || step.Split != nil) && (step.Of == "" || len(step.Set) == 0) {
 				return fail
 			}
 			if step.When != "" && a.config.Views[a.on(step, f)][step.When] == nil {
@@ -177,8 +186,9 @@ func (a *Engine) validateFlows() error {
 			}
 			if len(step.Set) > 0 {
 				n++
+				from := a.eachSource(r, step.Each, made)
 				for key, value := range step.Set {
-					if f := a.resource(a.on(step, f)).field(key); f == nil || f.Ref != "" && value != nil && !a.names(f, value, r) || !a.checkValue(f, value, made, r) {
+					if f := a.resource(a.on(step, f)).field(key); f == nil || f.Ref != "" && value != nil && !a.names(f, value, from...) || !a.checkValue(f, value, made, from...) {
 						return fail
 					}
 				}
@@ -202,10 +212,20 @@ func (a *Engine) validateFlows() error {
 
 // names tells whether a value of a step is a link to the same kind of record:
 // the source itself, or a record the source links to.
-func (a *Engine) names(f *Field, value any, r *Resource) bool {
+func (a *Engine) names(f *Field, value any, from ...*Resource) bool {
 	ref, _ := value.(string)
-	src := r.field(strings.TrimPrefix(ref, "$"))
-	return strings.HasPrefix(ref, "$") && src != nil && (src.Ref == f.Ref || src.Key == "id" && f.Ref == r.Route)
+	ref, ok := strings.CutPrefix(ref, "$")
+	first, next, related := strings.Cut(ref, ".")
+	for _, r := range from {
+		if src := r.field(first); ok && src != nil {
+			if related {
+				far := a.resource(src.Ref).fieldOrNil(next)
+				return far != nil && far.Ref == f.Ref
+			}
+			return src.Ref == f.Ref || src.Key == "id" && f.Ref == r.Route
+		}
+	}
+	return false
 }
 
 // unattended reports whether an action needs nothing from a person.
@@ -330,7 +350,11 @@ func (a *Engine) advance(s *State, run *Run, now time.Time) error {
 		firstEvent := len(s.Events)
 		run.Next++
 		to, target := r, x
-		if step.Each != "" {
+		if step.If != "" && step.Each == "" && !present(a.valueOf(s, step.If, run.Made, record{r, x})) {
+			run.History = append(run.History, "skipped, no "+strings.TrimPrefix(step.If, "$"))
+			continue
+		}
+		if step.Each != "" || step.Split != nil {
 			done, err := a.setEach(s, step, f, record{r, x}, run.Made)
 			if err != nil {
 				return err
@@ -460,7 +484,40 @@ func (a *Engine) setEach(s *State, step Step, f Flow, source record, made map[st
 	to := a.resource(a.on(step, f))
 	seen := map[int]bool{}
 	for _, from := range a.eachRecord(s, source, step.Each, made) {
-		id := num(a.valueOf(s, step.Of, made, from...))
+		if step.If != "" && !present(a.valueOf(s, step.If, made, from...)) {
+			continue
+		}
+		if step.Split != nil {
+			numbers, e := a.split(s, step.Split, made, from...)
+			if e != nil {
+				return 0, e
+			}
+			for _, number := range numbers {
+				want := a.valuesOf(s, step.Split, number, made, from...)
+				if len(want) != len(step.Split.Values) {
+					continue
+				}
+				for _, target := range a.sameValues(s, to, want) {
+					id := num(target["id"])
+					if seen[id] || step.When != "" && !a.eligible(Action{Resource: to.Route, Scope: step.When}, target) {
+						continue
+					}
+					seen[id] = true
+					values := Row{to.prefix() + "_version": target["version"]}
+					for k, v := range step.Set {
+						values[k] = a.valueOf(s, v, made, from...)
+					}
+					if _, e := a.applyOperation(s, *to, id, values, false, f.by()); e != nil {
+						return 0, e
+					}
+				}
+			}
+			continue
+		}
+		id := num(from[0].row["id"])
+		if step.Of != step.Each {
+			id = num(a.valueOf(s, step.Of, made, from...))
+		}
 		target := s.find(to.Route, id)
 		if target == nil || seen[id] || step.When != "" && !a.eligible(Action{Resource: to.Route, Scope: step.When}, target) {
 			continue
@@ -468,9 +525,13 @@ func (a *Engine) setEach(s *State, step Step, f Flow, source record, made map[st
 		seen[id] = true
 		values := Row{to.prefix() + "_version": target["version"]}
 		for k, v := range step.Set {
-			values[k] = a.valueOf(s, v, made, source)
+			values[k] = a.valueOf(s, v, made, from...)
 		}
-		if _, e := a.applyOperation(s, *to, id, values, false, f.by()); e != nil {
+		by := f.by()
+		if a.isLine(to.Route) {
+			by = "@lines"
+		}
+		if _, e := a.applyOperation(s, *to, id, values, false, by); e != nil {
 			return 0, e
 		}
 	}

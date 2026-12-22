@@ -206,6 +206,18 @@ func (a *Engine) applyOperation(s *State, r Resource, id int, input Row, runRule
 			return nil, err
 		}
 	}
+	if create {
+		if err := a.numbersMove(s, r, x); err != nil {
+			return nil, err
+		}
+	} else if len(a.config.Traces) > 0 {
+		if err := a.fixedMove(s, r, before, x); err != nil {
+			return nil, err
+		}
+		if err := a.numbersItem(s, r, before, x); err != nil {
+			return nil, err
+		}
+	}
 	for _, t := range a.config.Structures {
 		// Another usual structure can close a loop as well.
 		if f := r.field(t.Usual); f != nil && f.Ref == t.Resource && x[f.Key] != before[f.Key] {

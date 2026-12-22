@@ -116,7 +116,7 @@ Four registry properties fill in the numbers.
 
 | Property | Example | Effect |
 | --- | --- | --- |
-| `formula` | `sol_quantity * sol_price * (100 - sol_discount) / 100` | Calculated on every write and rounded once to the unit. `sum(sol_amount)` adds up child records. `highest(rml_level)` takes the largest value among them. A view as the second argument, as in `sum(sol_remaining, needed)`, counts only the records in that view. Callers cannot write it. |
+| `formula` | `sol_quantity * sol_price * (100 - sol_discount) / 100` | Calculated on every write and rounded once to the unit. `sum(sol_amount)` adds up child records. `highest(rml_level)` takes the largest value among them. When a child has several links to the same parent, the one without a role in its name counts. `given(sol_cpl_fk)` is 1 when a field has a value, and `is(prb_status, Open)` is 1 when it has that value. A view as the second argument, as in `sum(sol_remaining, needed)`, counts only the records in that view. Callers cannot write it. |
 | `from` | `sol_prd_fk.prd_price` | Copied from the linked record when the line is added or the link changes. A later price change leaves existing lines alone. |
 | `lasts` | `{"from": "wtm_started", "until": "wtm_stopped"}` | Counts the hours between two moments when the field is empty. A person can enter other hours. |
 | `default` | `$today`, `$now`, `$in30days`, a constant, or `$me` on a link to the people who sign in | Used when a create leaves the field out |
@@ -135,6 +135,8 @@ A document can take its lines from another one, such as the materials of a work 
 "work_materials": {"Parent": "works", "Link": "wom_wor_fk", "Position": "wom_position",
   "Fill": {"From": "wor_bom_fk", "Each": "bom_lines", "Values": {"wom_prd_fk": "$bml_prd_fk", "wom_per": "$bml_per"}}}
 ```
+
+`Unless` in `Fill` names a field of the document. Nothing is copied while it has a value, such as the operations of work that a supplier does.
 
 The lines are copied when the document is added without lines of its own, and again when the link changes. They are copies, so a later change to the template leaves existing documents alone. Lines the caller sends are kept.
 
@@ -325,7 +327,7 @@ To make a total reach something, such as shares that add up to 100, give the cal
 
 ### Offer a choice with a default
 
-`"Optional": ["pay_bnk_fk"]` lets a caller leave an input of an action empty. `"Choices": {"pay_bnk_fk": {"First": true}}` offers all records and starts with the first.
+`"Optional": ["pay_bnk_fk"]` lets a caller leave an input of an action empty. In an action that changes its own record, `null` empties a field that can be empty, and so does a form that suggested the current value. `"Choices": {"pay_bnk_fk": {"First": true}}` offers all records and starts with the first.
 
 ### Set values with rules
 
@@ -890,6 +892,68 @@ A structure that would lead back to its own item is refused when somebody saves 
 
 In a page, `exploded "materials" .bom_id 10` returns the parts for ten units as `rows` in the order of a tree. Each has its `level`, `quantity`, `free`, `short` and `cost`. The totals are `material`, `labor`, `cost` and `each`. `usedIn "materials" .prd_id` lists what an item goes into. The same data is at `/api/structures/materials?id=1&quantity=10` and in the MCP tool `structure`. A role that cannot see the price or the rate gets no cost at all.
 
+### Follow batches and serial numbers
+
+`Traces` ties numbers to goods that move. An item is counted without numbers, by `Batch` or by `Serial`. One text on a line is all a person or a scanner has to give, such as `B-12 x 10, B-13 x 4` or `SN-001..SN-010`. A new batch can carry its date: `B-14 x 50 exp 2027-06-30`.
+
+```json
+"Traces": {"numbers": {"Label": "Batches and serial numbers",
+  "Items": {"Resource": "products", "Kind": "prd_track", "Prefix": "prd_prefix", "Shelf": "prd_shelf"},
+  "Numbers": {"Resource": "lots", "Name": "lot_name", "Item": "lot_prd_fk", "Expiry": "lot_expiry", "Open": "lot_open", "Held": "held"},
+  "Moves": {"Resource": "movements", "Item": "mov_prd_fk", "Place": "mov_bin_fk", "In": "mov_in", "Out": "mov_out", "Numbers": "mov_numbers", "Date": "mov_date"},
+  "Entries": {"Resource": "traces", "Number": "trc_lot_fk", "Move": "trc_mov_fk", "Place": "trc_bin_fk", "In": "trc_in", "Out": "trc_out"},
+  "Places": {"Resource": "lot_places", "Number": "lpl_lot_fk", "Place": "lpl_bin_fk", "Quantity": "lpl_onhand"},
+  "New": ["mov_rcp_fk", "mov_wor_fk"], "Counts": ["mov_cnt_fk"], "Free": ["mov_cnt_fk", "mov_ret_fk"], "Through": ["mov_wor_fk"],
+  "Back": {"mov_crd_fk": [{"Path": "mov_crd_fk.crd_inv_fk.inv_dlv_fk", "Link": "mov_dlv_fk"}]},
+  "Among": {"mov_ind_fk": "mov_ind_fk.ind_ins_fk.ins_numbers"}}}
+```
+
+- Every write of a move adds an entry for each number. The numbers in a place always add up to the stock there, and a serial number is in one place at most. Only the framework writes entries.
+- Without a text, the batch that expires first goes out, and what comes back is what went. The framework never guesses which serial number somebody holds.
+- `Prefix` numbers what arrives without a number, and `Shelf` is how many days a new batch keeps. `Held` is a view of the numbers that nobody may use.
+- `New` lists the links of moves that may bring new numbers. The text of `Counts` is everything found in a place. `Free` may also move held numbers.
+- `Back` finds what a move reverses, so that a return only takes numbers of that delivery. `Among` limits a move to the numbers in a text, such as those of an inspection.
+- `Through` names documents that turn goods into others. A trail follows numbers across them.
+
+Stock from before an item had numbers stays usable. It gets its numbers when it leaves or is counted.
+
+`Split` in a workflow step makes or changes one record for each number of a line. `$number.id`, `$number.name`, `$number.quantity` and `$number.expiry` are its values:
+
+```json
+{"Create": {"Create": "equipment", "Each": "delivery_lines", "Values": {"eqp_name": "$dll_name", "eqp_prd_fk": "$dll_prd_fk"},
+  "Split": {"Trace": "numbers", "Item": "$dll_prd_fk", "Numbers": "$dll_numbers", "Values": {"eqp_lot_fk": "$number.id", "eqp_quantity": "$number.quantity"}}}}
+```
+
+In a page, `numberHistory "numbers" .lot_id` returns every move of a number and where it is now. `numberTrail "numbers" .lot_id` returns what it was made from and what it went into. `numbersFor` returns what can leave a place. The same data is at `/api/numbers/numbers` and in the MCP tools `number_history`, `number_trail` and `numbers_available`.
+
+A form offers numbers with this markup. It works as a plain text field without JavaScript:
+
+```html
+<div data-numbers="numbers" data-item="{{.prd_id}}" data-kind="{{.prd_track}}" data-way="out" data-place="{{.bin_id}}" data-amount="dll_quantity">
+  <input data-list-of name="dll_numbers"><button type="button" data-scan>Scan</button>
+  <div data-offer hidden></div><p data-said role="status"></p>
+</div>
+```
+
+`data-with="mov_crd_fk:7"` offers what that document can move, and `data-among` limits the offer to the numbers in a text. A hand scanner types a code and presses Enter, which adds it to the list and does not save the form.
+
+### Scan codes
+
+`Codes` lists the fields a scanned code can stand for. `{"Resource": "lots", "Field": "lot_name", "About": "lot_prd_fk"}` finds a number and names its product. Document numbers such as `DLV-12` always work.
+
+`findCode "GW-20417"` returns the records in a page, `/api/codes?code=` returns them for a client, and `find_code` does so in MCP. A button with `data-scan` outside a numbers field opens the camera and goes to the record. The class `camera` on the page says that the browser can read bar codes. `barcode .lot_name` draws a Code 128 bar code as SVG, for a label.
+
+### Check values against limits
+
+`judges` compares a measurement with its limits, or takes a yes or no answer. The result is `Open`, `Pass` or `Fail`, and no caller can set it:
+
+```json
+{"name": "inl_result", "enum": ["Open", "Pass", "Fail"], "default": "Open", "derived": true,
+  "judges": {"value": "inl_value", "low": "inl_low", "high": "inl_high", "answer": "inl_answer"}}
+```
+
+A number field with `"is": "Fail"` in `judges` is 1 when the check failed. A parent can then count with `sum(inl_failed)`, and a view on that total decides which actions are open.
+
 ### Plan what to make and buy
 
 `Supply` compares what is needed with what is there and what is coming, day by day. It says what to make and what to buy so that nothing runs out.
@@ -1148,6 +1212,7 @@ Each entry in Workflows in app.json has a Resource and either an On signal or a 
 - An action's own `Set` takes a date relative to today as well, such as `{"rmd_sent": "$today"}`.
 - Create writes a related record with validated constants, source fields such as $opp_id, or a date: $today, $tomorrow, $lastMonthEnd or a number of days ahead such as $in30days. Once limits a named flow to one run per record. Preserve its name across releases. Existing onboarding markers and legacy fired keys still prevent duplicate kickoffs.
 - Do runs a named action on the source, or on the record named by Of, with everything that action starts: `{"Do": "win_deal", "Of": "$quo_opp_fk"}`. The action takes no input. When the record does not meet its conditions the step is skipped, and the run says so. The app refuses to start when a workflow would start itself again.
+- `If` in a step names a value, such as `$sol_to_check`. The step runs, or a line takes part, when it is given and not zero. Of and Each with the same resource change each line of the record itself: `{"Of": "order_lines", "Each": "order_lines", "Set": {"sol_cpl_fk": "$sol_prd_fk.prd_cpl_delivery_fk"}}`.
 - Emit appends a timeline entry. When applies a named view as a step condition.
 - WaitFor suspends until the same source record receives that signal. In Relay use Start work and Finish work. A raw status edit does not emit a named action signal.
 - After schedules an input-free Action in seconds. Relay dispatch schedules escalation after 900 seconds. The worker rechecks eligibility and skips a repair already started. Changed definitions fail closed on resume. Review a failed run before manually correcting the underlying record.

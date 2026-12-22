@@ -462,8 +462,21 @@ func (v *view) functions(ctx Row) template.FuncMap {
 			}
 			return v.a.exploded(name, int(quantityOf(id)), n)
 		},
-		"usedIn":    func(name string, id any) ([]Row, error) { return v.a.usedIn(name, int(quantityOf(id))) },
-		"proposals": v.a.proposals, "workload": v.a.workload,
+		"usedIn": func(name string, id any) ([]Row, error) { return v.a.usedIn(name, int(quantityOf(id))) },
+		"numbersFor": func(name string, item, place any, with, way string, quantity any) (Row, error) {
+			return v.a.numbersFor(name, int(quantityOf(item)), int(quantityOf(place)), with, way, "", quantityOf(quantity))
+		},
+		"findCode": func(code string) []Row { return v.a.scanned(code) },
+		"iff": func(test, yes, no any) any {
+			if ok, _ := template.IsTrue(test); ok {
+				return yes
+			}
+			return no
+		},
+		"barcode":       func(v any) template.HTML { return barcode(plain(v)) },
+		"numberTrail":   func(name string, id any) (Row, error) { return v.a.numberTrail(name, int(quantityOf(id))) },
+		"numberHistory": func(name string, id any) (Row, error) { return v.a.numberHistory(name, int(quantityOf(id))) },
+		"proposals":     v.a.proposals, "workload": v.a.workload,
 		"week":      v.weekPage,
 		"schedules": func() []Row { return v.a.schedules() },
 		"upcoming":  func(name string, id any, n int) []string { return v.a.upcoming(name, num(id), n) },

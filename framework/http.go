@@ -329,7 +329,7 @@ func (root *Engine) Handler() http.Handler {
 				return
 			case "/live.js":
 				w.Header().Set("Content-Type", "application/javascript")
-				fmt.Fprint(w, live, "\n", linesJS, "\n", referencesJS, "\n", importJS, "\n", talkJS, "\n", filesJS, "\n", plansJS)
+				fmt.Fprint(w, live, "\n", linesJS, "\n", referencesJS, "\n", importJS, "\n", talkJS, "\n", filesJS, "\n", plansJS, "\n", tracesJS)
 				return
 			}
 		}

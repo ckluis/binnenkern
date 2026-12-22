@@ -82,6 +82,11 @@ func (a *Engine) planEdit(r Resource, in Row) ExecutionPlan {
 	if len(a.clocks(r.Route)) > 0 {
 		return full("Clocks that follow the record")
 	}
+	for _, t := range a.config.Traces {
+		if t.Moves.Resource == r.Route || t.Items.Resource == r.Route && slices.Contains(p.Fields, t.Items.Kind) {
+			return full("Numbers that follow the goods")
+		}
+	}
 	for _, key := range p.Fields {
 		f := r.field(key)
 		if f == nil || f.Name != key || f.Managed || f.Key == "id" {

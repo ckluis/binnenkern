@@ -33,6 +33,9 @@ type Fill struct {
 	From   string `json:"From"`
 	Each   string `json:"Each"`
 	Values Row    `json:"Values"`
+	// Unless names a field of the document. Nothing is copied while it has a
+	// value, such as the operations of work that a supplier does.
+	Unless string `json:"Unless,omitempty"`
 }
 
 const maximumLines = 200
@@ -75,7 +78,7 @@ func (a *Engine) checkLines() error {
 		}
 		if f := l.Fill; f != nil {
 			from, each := parent.field(f.From), a.resource(f.Each)
-			if from == nil || each == nil || a.config.Lines[f.Each].Parent != from.Ref || len(f.Values) == 0 {
+			if from == nil || each == nil || a.config.Lines[f.Each].Parent != from.Ref || len(f.Values) == 0 || f.Unless != "" && (parent.field(f.Unless) == nil || parent.field(f.Unless).Formula != "") {
 				return fmt.Errorf("%s needs a link to a record with lines to copy", route)
 			}
 			for name, value := range f.Values {
@@ -288,10 +291,15 @@ func (a *Engine) filled(s *State, r Resource, before, x Row, given map[string][]
 			continue
 		}
 		key := r.field(f.From).Key
-		if x[key] == nil || x[key] == before[key] {
+		skip := f.Unless != "" && present(x[r.field(f.Unless).Key])
+		same := f.Unless == "" || skip == (before != nil && present(before[r.field(f.Unless).Key]))
+		if x[key] == nil || x[key] == before[key] && same {
 			continue
 		}
 		out[route] = []Row{}
+		if skip {
+			continue
+		}
 		for _, line := range a.lineRows(*s, f.Each, num(x[key])) {
 			item := Row{}
 			for name, value := range f.Values {

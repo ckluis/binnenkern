@@ -131,6 +131,9 @@ func (a *Engine) guarded() []string {
 	if a.config.Schedules != nil {
 		out = append(out, a.config.Schedules.Log.Resource)
 	}
+	for _, t := range a.config.Traces {
+		out = append(out, t.Entries.Resource, t.Places.Resource)
+	}
 	return out
 }
 

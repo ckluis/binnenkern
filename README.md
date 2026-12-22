@@ -61,6 +61,7 @@ Open [Books](http://127.0.0.1:8188/app/books). Change the markup in `my-books/co
 | Where do I write Go? | [Extension example and boundaries](docs/ARCHITECTURE.md) |
 | Can tenants share infrastructure? | [Capacity, timing and measurements](docs/TENANCY.md) |
 | How do I migrate or leave? | [Portability](docs/ARCHITECTURE.md#leaving-binnenkern) |
+| How do I follow batches and serial numbers? | [Numbers, scanning and checks](docs/GUIDE.md#follow-batches-and-serial-numbers) |
 | How do I print an invoice? | [Print documents](docs/GUIDE.md#print-documents) |
 | How do I import a CSV file? | [Import CSV files](docs/GUIDE.md#import-csv-files) |
 | What does the server record? | [Observe](docs/GUIDE.md#observe) |

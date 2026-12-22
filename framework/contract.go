@@ -243,6 +243,7 @@ func (a *Engine) tools(editor bool) []Row {
 	}
 	if editor || a.policy != nil {
 		tools = append(tools, a.planningTools()...)
+		tools = append(tools, a.traceTools()...)
 	}
 	tools = append(tools, a.operationTools(editor)...)
 	if a.actor.Automation != nil {
@@ -297,6 +298,17 @@ func (a *Engine) call(editor bool, name string, in Row) (any, error) {
 	if name == "structure" || name == "supply" || name == "capacity" {
 		n, _ := in["quantity"].(float64)
 		return a.planning(name, argString(in, "name"), num(in["id"]), num(in["days"]), n)
+	}
+	switch name {
+	case "number_history":
+		return a.numberHistory(argString(in, "name"), num(in["id"]))
+	case "number_trail":
+		return a.numberTrail(argString(in, "name"), num(in["id"]))
+	case "numbers_available":
+		n, _ := in["quantity"].(float64)
+		return a.numbersFor(argString(in, "name"), num(in["item"]), num(in["place"]), "", "out", "", n)
+	case "find_code":
+		return a.scanned(argString(in, "code")), nil
 	}
 	if name == "suggestions" {
 		return a.suggestionsFor(argString(in, "name"), num(in["id"]), editor)

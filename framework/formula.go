@@ -15,11 +15,13 @@ import (
 
 // A formula is arithmetic over fields of one record, plus sum() and highest()
 // over records that reference it. Both can name a view, such as
-// sum(sol_remaining, needed), and then count the records in it only. min(), max() and ratio() take two amounts, and a yes/no
-// field counts as 1 or 0. It holds no conditions and no side effects, so the
+// sum(sol_remaining, needed), and then count the records in it only. min(),
+// max() and ratio() take two amounts, and a yes/no field counts as 1 or 0.
+// given(field) is 1 when a field has a value, and is(field, Value) when a
+// choice is that one. It holds no conditions and no side effects, so the
 // catalog can publish it and every surface shows the same amount.
 type formula struct {
-	op          byte // n number, f field, s sum, h highest, < min, > max, : ratio, ^ up, or one of + - * /
+	op          byte // n number, f field, s sum, h highest, < min, > max, : ratio, ^ up, g given, e is, or one of + - * /
 	value       *big.Rat
 	name        string
 	view        string
@@ -137,6 +139,19 @@ func (p *formulaParser) term(depth int) (*formula, error) {
 		out.name = x.name
 		return out, nil
 	}
+	if (word == "given" || word == "is") && p.peek() == '(' {
+		inner, _, closed := strings.Cut(p.src[p.at+1:], ")")
+		name, value, two := strings.Cut(inner, ",")
+		name, value = strings.TrimSpace(name), strings.TrimSpace(value)
+		if !closed || !ident.MatchString(name) || two != (word == "is") || two && value == "" {
+			return nil, fmt.Errorf("write given(field) or is(field, Value)")
+		}
+		p.at += len(inner) + 2
+		if two {
+			return &formula{op: 'e', name: name, view: value}, nil
+		}
+		return &formula{op: 'g', name: name}, nil
+	}
 	if word == "up" && p.peek() == '(' {
 		p.at++
 		x, e := p.sum(depth + 1)
@@ -212,24 +227,35 @@ func (f Field) round(v *big.Rat) float64 {
 }
 
 // summed finds the child field a sum() reads and the reference that ties the
-// child to its parent.
+// child to its parent. Of several references, the one without a role in its
+// name counts, such as prd_sup_fk next to prd_sup_work_fk.
 func (a *Engine) summed(parent, name string) (*Resource, *Field, *Field) {
+	to := a.resource(parent)
 	for i := range a.model {
-		f := a.model[i].field(name)
+		r := &a.model[i]
+		f := r.field(name)
 		if f == nil {
 			continue
 		}
-		var link *Field
-		for j := range a.model[i].Fields {
-			if own := &a.model[i].Fields[j]; own.Ref == parent {
-				if link != nil {
-					return nil, nil, nil
-				}
+		var link, plain *Field
+		several := false
+		for j := range r.Fields {
+			if own := &r.Fields[j]; own.Ref == parent {
+				several = several || link != nil
 				link = own
+				if to != nil && own.Name == r.prefix()+"_"+to.prefix()+"_fk" {
+					plain = own
+				}
 			}
 		}
+		if several {
+			link = plain
+		}
+		if several && link == nil {
+			return nil, nil, nil
+		}
 		if link != nil {
-			return &a.model[i], f, link
+			return r, f, link
 		}
 	}
 	return nil, nil, nil
@@ -276,6 +302,12 @@ func (a *Engine) checkFormulas() error {
 					src = r.field(n.name)
 				case 's', 'h':
 					_, src, _ = a.summed(r.Route, n.name)
+				case 'g', 'e':
+					src = r.field(n.name)
+					if src == nil || src.protected() || src.Formula != "" || n.op == 'e' && !slices.Contains(src.Enum, n.view) {
+						e = fmt.Errorf("%s cannot look at %s", f.Name, n.name)
+					}
+					return
 				default:
 					return
 				}
@@ -381,6 +413,15 @@ func (a *Engine) calculate(s *State, r Resource, x Row) (bool, error) {
 		switch n.op {
 		case 'n':
 			return n.value, nil
+		case 'g', 'e':
+			f := r.field(n.name)
+			if f == nil {
+				return nil, fmt.Errorf("unknown field %s", n.name)
+			}
+			if v := x[f.Key]; n.op == 'g' && present(v) || n.op == 'e' && v == n.view {
+				return big.NewRat(1, 1), nil
+			}
+			return new(big.Rat), nil
 		case 'f':
 			return field(r.field(n.name))
 		case 's':
@@ -683,6 +724,10 @@ func (a *Engine) fill(s *State, r Resource, before, x, input Row, create bool) {
 			if begun && ended && (create || before[from] != x[from] || before[until] != x[until]) {
 				x[f.Key] = hoursOf(max(0, end.Sub(start)))
 			}
+			continue
+		}
+		if f.Judges != nil {
+			x[f.Key] = f.Judges.of(r, x)
 			continue
 		}
 		sources, moved := f.sources(), create

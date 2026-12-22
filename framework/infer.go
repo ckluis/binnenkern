@@ -39,6 +39,67 @@ type Lapse struct {
 	Until string `json:"until"`
 }
 
+// Judge says how a line of a checklist turned out. It is Pass or Fail by the
+// Answer of a person, or by a Value that has to lie between Low and High. A
+// limit can be empty, and without an answer or a value the line is Open. With
+// Is, a number field counts 1 for that result, so a document can add them up.
+type Judge struct {
+	Value  string `json:"value,omitempty"`
+	Low    string `json:"low,omitempty"`
+	High   string `json:"high,omitempty"`
+	Answer string `json:"answer,omitempty"`
+	Is     string `json:"is,omitempty"`
+}
+
+var verdicts = []string{"Open", "Pass", "Fail"}
+
+func (r *Resource) checkJudge(f Field) error {
+	j := f.Judges
+	bad := fmt.Errorf("%s cannot judge its line", f.Name)
+	if !f.Derived || f.From != "" || f.Follows != "" || f.Formula != "" || j.Value+j.Answer == "" || j.Value == "" && j.Low+j.High != "" {
+		return bad
+	}
+	if j.Is == "" && !slices.Equal(f.Enum, verdicts) || j.Is != "" && (!numeric(&f) || !slices.Contains(verdicts, j.Is)) {
+		return bad
+	}
+	for _, k := range []string{j.Value, j.Low, j.High} {
+		if g := r.field(k); k != "" && (!countable(g) || !g.Optional) {
+			return bad
+		}
+	}
+	if g := r.field(j.Answer); j.Answer != "" && (g == nil || !g.Optional || !slices.Equal(g.Enum, verdicts[1:])) {
+		return bad
+	}
+	return nil
+}
+func (j *Judge) of(r Resource, x Row) any {
+	get := func(name string) any {
+		if name == "" {
+			return nil
+		}
+		return x[r.field(name).Key]
+	}
+	verdict := verdicts[0]
+	if v := get(j.Value); v != nil {
+		verdict = "Pass"
+		if low := get(j.Low); low != nil && decimal(v).Cmp(decimal(low)) < 0 {
+			verdict = "Fail"
+		}
+		if high := get(j.High); high != nil && decimal(v).Cmp(decimal(high)) > 0 {
+			verdict = "Fail"
+		}
+	} else if v, _ := get(j.Answer).(string); v != "" {
+		verdict = v
+	}
+	if j.Is == "" {
+		return verdict
+	}
+	if verdict == j.Is {
+		return 1.0
+	}
+	return 0.0
+}
+
 func (p *Span) of(from time.Time, months int) string {
 	return dayText(monthDay(from.Year(), from.Month()+time.Month(months), from.Day()))
 }
@@ -66,7 +127,10 @@ func (a *Engine) checkInfer() error {
 				return fmt.Errorf("invalid inference for %s", f.Name)
 			}
 			if f.Infer.Always {
-				if !f.Derived || f.From != "" || f.Default != nil || a.isLine(to.Route) && !f.Infer.Look || slices.ContainsFunc(to.Fields, func(f Field) bool { return f.Infer != nil && f.Infer.Always }) {
+				if !f.Derived || f.From != "" || f.Default != nil || a.isLine(to.Route) && !f.Infer.Look || slices.ContainsFunc(to.Fields, func(g Field) bool {
+					// Finding a record is safe as long as the match itself is stored.
+					return g.Infer != nil && g.Infer.Always && (!f.Infer.Look || f.Infer.Match[g.Name] != "")
+				}) {
 					return fmt.Errorf("invalid inference for %s", f.Name)
 				}
 				for _, own := range f.Infer.Match {
@@ -115,6 +179,11 @@ func (a *Engine) checkLinks(r *Resource, f Field) error {
 		from, months := r.field(f.Ends.From), r.field(f.Ends.Months)
 		if f.Type != "date" || !f.Derived || !f.Optional || f.From != "" || f.Follows != "" || from == nil || from.Type != "date" || from.protected() || months == nil || months.Type != "integer" || months.Ref != "" || months.protected() {
 			return fmt.Errorf("%s needs a date and a number of months to end after", f.Name)
+		}
+	}
+	if f.Judges != nil {
+		if e := r.checkJudge(f); e != nil {
+			return e
 		}
 	}
 	if f.Lasts != nil {

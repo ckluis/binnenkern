@@ -98,7 +98,7 @@ func (a *Engine) actionSchema(d Action) Row {
 	required := []string{"id", "version"}
 	for _, name := range d.Inputs {
 		f := *a.input(d, name)
-		f.Optional = false
+		f.Optional = a.clears(d, name)
 		props[name] = f.schema()
 		if !slices.Contains(d.Optional, name) {
 			required = append(required, name)
@@ -118,12 +118,16 @@ func (a *Engine) actionSchema(d Action) Row {
 	for _, rule := range d.lineRules() {
 		into, key := source.resource(rule.Into), source.lineKey(rule)
 		fields := Row{key: Row{"type": "integer", "minimum": 1, "description": "Identifies a line in " + rule.Each + " of this record."}}
+		needs := []string{key}
 		for _, k := range rule.Inputs {
 			f := *into.field(k)
 			f.Default = nil
 			fields[k] = f.schema()
+			if !f.Optional {
+				needs = append(needs, k)
+			}
 		}
-		props[rule.Into] = Row{"type": "array", "maxItems": a.config.Lines[rule.Into].limit(), "items": schema(fields, append([]string{key}, rule.Inputs...)...),
+		props[rule.Into] = Row{"type": "array", "maxItems": a.config.Lines[rule.Into].limit(), "items": schema(fields, needs...),
 			"description": "The lines to include. Leave it out to accept every suggested value. A line you do not name is not included."}
 	}
 	if t := d.Attach; t.asks() {
@@ -133,6 +137,12 @@ func (a *Engine) actionSchema(d Action) Row {
 		}
 	}
 	return schema(props, required...)
+}
+
+// clears tells whether an action can empty one of the fields of its record.
+func (a *Engine) clears(d Action, name string) bool {
+	f := a.input(d, name)
+	return d.Creates == nil && f != nil && f.Optional && slices.Contains(d.Optional, name)
 }
 func (a *Engine) actionValues(d Action, x, in Row) (Row, error) {
 	expected := 2 + len(d.Inputs)
@@ -158,6 +168,10 @@ func (a *Engine) actionValues(d Action, x, in Row) (Row, error) {
 		}
 		if v == unanswered {
 			values[k] = v
+			continue
+		}
+		if v == nil && a.clears(d, k) {
+			values[k] = nil
 			continue
 		}
 		if v == nil || !f.check(v) {
@@ -530,6 +544,25 @@ func (a *Engine) handleOperations(w http.ResponseWriter, r *http.Request, editor
 		result(w, v, e)
 		return true
 	}
+	if name, ok := strings.CutPrefix(path, "/api/numbers/"); ok && r.Method == "GET" {
+		q := r.URL.Query()
+		if id := parseID(q.Get("id")); id > 0 {
+			follow := a.numberHistory
+			if q.Get("trail") != "" {
+				follow = a.numberTrail
+			}
+			v, e := follow(name, id)
+			result(w, v, e)
+			return true
+		}
+		v, e := a.numbersFor(name, parseID(q.Get("item")), parseID(q.Get("place")), q.Get("with"), q.Get("way"), q.Get("among"), quantityOf(q.Get("quantity")))
+		result(w, v, e)
+		return true
+	}
+	if path == "/api/codes" && r.Method == "GET" {
+		result(w, a.scanned(r.URL.Query().Get("code")), nil)
+		return true
+	}
 	if kind, name, ok := planningPath(path); ok && r.Method == "GET" {
 		q := r.URL.Query()
 		v, e := a.planning(kind, name, parseID(q.Get("id")), parseID(q.Get("days")), quantityOf(q.Get("quantity")))
@@ -588,6 +621,10 @@ func (a *Engine) handleOperations(w http.ResponseWriter, r *http.Request, editor
 		for _, k := range d.Optional {
 			if r.PostForm.Has(k) && strings.TrimSpace(r.PostForm.Get(k)) == "" {
 				r.PostForm.Del(k)
+				// The form showed the value it has, and somebody emptied it.
+				if d.Suggest[k] == "$"+k && !preview && a.clears(d, k) {
+					in[k] = nil
+				}
 			}
 		}
 		for k, v := range r.PostForm {

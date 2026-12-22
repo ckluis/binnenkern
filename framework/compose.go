@@ -388,6 +388,9 @@ func (a *Engine) checkCreate(r *Resource, w *Rule, made []string) bool {
 		return false
 	}
 	each := a.eachSource(r, w.Each, made)
+	if w.Split != nil && (len(w.Lines) != 0 || w.Marker != "" || each == nil || !a.checkSplit(w.Split, dest, made, each...)) {
+		return false
+	}
 	if each == nil || w.Each != "" && (w.Marker != "" || len(w.Lines) != 0) || w.If != "" && !a.checkIf(w.If, made, each...) {
 		return false
 	}
@@ -764,7 +767,7 @@ func (a *Engine) createEach(s *State, w *Rule, r *Resource, x Row, made map[stri
 		}
 		var created Row
 		var e error
-		if w.Each == "" {
+		if w.Each == "" && w.Split == nil {
 			created, e = a.create(s, w, r, x, made, nil, nil)
 		} else {
 			values := Row{}
@@ -772,10 +775,32 @@ func (a *Engine) createEach(s *State, w *Rule, r *Resource, x Row, made map[stri
 				values[k] = a.valueOf(s, v, made, from...)
 			}
 			a.resource(w.Create).usual(values)
+			if w.Split != nil {
+				numbers, e := a.split(s, w.Split, made, from...)
+				if e != nil {
+					return nil, e
+				}
+				for _, number := range numbers {
+					one := maps.Clone(values)
+					maps.Copy(one, a.valuesOf(s, w.Split, number, made, from...))
+					if created, e = a.applyDocument(s, *a.resource(w.Create), 0, one, false, "@workflow"); e != nil {
+						return nil, e
+					}
+					out = append(out, num(created["id"]))
+				}
+				if len(numbers) > 0 {
+					continue
+				}
+			}
 			created, e = a.applyDocument(s, *a.resource(w.Create), 0, values, false, "@workflow")
 		}
 		if e != nil {
 			return nil, e
+		}
+		if created != nil {
+			if e = a.writeBack(s, w, made, created, from...); e != nil {
+				return nil, e
+			}
 		}
 		if created == nil {
 			continue
@@ -858,7 +883,9 @@ func (a *Engine) pickLines(d Action, x, in Row) (Row, map[string][]Row, error) {
 				}
 			}
 			for _, k := range rule.Inputs {
-				if v, given := item[k]; !given || !into.field(k).check(v) {
+				if v, given := item[k]; !given && into.field(k).Optional {
+					continue
+				} else if !given || !into.field(k).check(v) {
 					return nil, nil, fmt.Errorf("line %d requires a valid %s", i+1, into.field(k).Label)
 				}
 			}
@@ -1121,8 +1148,15 @@ func (a *Engine) on(s Step, f Flow) string {
 // checkOf accepts a counterpart, or a link of the source or of a new record.
 func (a *Engine) checkOf(s Step, f Flow, made []string) bool {
 	source := a.resource(f.Resource)
+	if s.Split != nil {
+		each := a.eachSource(source, s.Each, made)
+		return each != nil && a.resource(s.Of) != nil && len(s.Split.Values) > 0 && a.checkSplit(s.Split, a.resource(s.Of), made, each...)
+	}
 	if s.Each != "" {
-		// Each line has to name the record it changes.
+		if s.Of == s.Each {
+			return a.eachSource(source, s.Each, made) != nil
+		}
+		// Each line has to name the record it changes, or change itself.
 		if source = a.resource(s.Each); a.eachSource(a.resource(f.Resource), s.Each, made) == nil || !strings.HasPrefix(s.Of, "$") || strings.HasPrefix(s.Of, newRecord) {
 			return false
 		}
