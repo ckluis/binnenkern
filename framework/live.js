@@ -179,7 +179,7 @@ document.addEventListener('keydown',e=>{
 })
 // A standalone record uses native navigation, so warn before leaving an unfinished note.
 window.addEventListener('beforeunload',event=>{
- if(one('body > main[record] .note[data-dirty] textarea,form[data-dirty] textarea[data-mentions]')?.value||one('form:is([data-calculate],[data-letter])[data-dirty]')){
+ if(one('body > main[record] .note[data-dirty] textarea,form[data-dirty] textarea[data-mentions]')?.value||one('form:is([data-calculate],[data-letter],[data-week])[data-dirty]')){
   event.preventDefault()
   event.returnValue=true
  }
@@ -352,9 +352,7 @@ document.addEventListener('drop',e=>{
   const form='#'+lane.dataset.ask+'-'+drag.dataset.key
   show(linkIn(drag).href+form).then(()=>{if(!one(form,outlet))notice('This is not possible for this record now.')})
  }
- else submit(drag.dataset.action,new URLSearchParams({
-  [drag.dataset.version]:drag.dataset.revision,[lane.dataset.field]:lane.dataset.lane
- }))
+ else submit(drag.dataset.action,new URLSearchParams([[drag.dataset.version,drag.dataset.revision],[lane.dataset.field,lane.dataset.lane],...new URLSearchParams(lane.dataset.with||'')]))
 })
 document.addEventListener('dragend',()=>{drag=null;for(const el of all('.over'))el.classList.remove('over')})
 setInterval(()=>{if(!busy&&!drag&&!document.hidden)(dialog?.open?refreshPanel():refresh()).catch(()=>{})},3000)

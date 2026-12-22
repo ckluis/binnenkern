@@ -76,6 +76,15 @@ func (v *view) given(f Field) (any, bool) {
 	return value, f.check(value) && (f.Ref == "" || v.a.state.find(f.Ref, num(value)) != nil)
 }
 
+// idIn reads the number of a record. Templates pass numbers, a user id or text
+// from the address.
+func idIn(id any) int {
+	if n, ok := id.(float64); ok {
+		return int(n)
+	}
+	return parseID(plain(id))
+}
+
 // Read each reverse link once per render from the viewer's projected rows.
 // Keys use the catalog column name, so a second reference to the same entity
 // (such as bill-to and ship-to) remains unambiguous.
@@ -86,7 +95,7 @@ func (v *view) related(key string, id any) ([]Row, error) {
 		if f == nil || f.Ref == "" || f.protected() {
 			continue
 		}
-		k := reference{key, num(id)}
+		k := reference{key, idIn(id)}
 		if rows, ok := v.byReference[k]; ok {
 			return rows, nil
 		}

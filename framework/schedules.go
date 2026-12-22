@@ -3,6 +3,7 @@ package binnenkern
 import (
 	"cmp"
 	"context"
+	"errors"
 	"fmt"
 	"maps"
 	"net/http"
@@ -53,6 +54,9 @@ type Routine struct {
 	// Every is day, week or month. On is the weekday, or the day of the month.
 	Every string `json:"Every,omitempty"`
 	On    string `json:"On,omitempty"`
+	// With gives the action values it would ask a person for, such as the last
+	// day an invoice covers. A day can be relative, such as $lastMonthEnd.
+	With Row `json:"With,omitempty"`
 	// Roles may pause the schedule and run it now. An administrator always can.
 	Roles []string `json:"Roles,omitempty"`
 	// Result is the page with what the schedule made.
@@ -136,8 +140,19 @@ func (a *Engine) checkSchedules() error {
 		}
 		for _, k := range d.Inputs {
 			_, suggested := d.Suggest[k]
+			if v, given := x.With[k]; given {
+				if f := a.input(d, k); f == nil || !f.check(v) && !relativeDay(*f, v) {
+					return bad("gives a wrong value for " + k)
+				}
+				suggested = true
+			}
 			if f := a.input(d, k); !suggested && !slices.Contains(d.Optional, k) && !d.Choices[k].First && (f == nil || f.Default == nil || a.isMe(*f)) {
 				return bad("cannot fill in " + k)
+			}
+		}
+		for k := range x.With {
+			if !slices.Contains(d.Inputs, k) {
+				return bad("gives a value the action does not ask for: " + k)
 			}
 		}
 		for _, role := range x.Roles {
@@ -480,12 +495,31 @@ func (a *Engine) runSchedule(name string, x Routine, row Row, on string, person 
 			return e
 		}
 		defer func() { a.also = nil }()
+		for k, v := range x.With {
+			if in[k] = v; relativeDay(*a.input(a.config.Actions[x.Do], k), v) {
+				in[k] = a.relative(fmt.Sprint(v))
+			}
+		}
 		_, e := a.act(x.Do, in, true, nil)
 		return e
 	}
 	failure := run()
 	if failure == nil {
 		return nil
+	}
+	if errors.Is(failure, nothingLeft) && x.Repeat == nil {
+		if person > 0 {
+			return nil
+		}
+		if x.Date != "" {
+			on = fmt.Sprint(date)
+		}
+		s := a.state.clone()
+		if s.Fired == nil {
+			s.Fired = map[string]bool{}
+		}
+		s.Fired[firedKey(name, id, on)] = true
+		return a.commit(s)
 	}
 	s := a.state.clone()
 	y, e := entry(&s)

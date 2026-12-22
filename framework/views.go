@@ -433,7 +433,7 @@ func (v *view) functions(ctx Row) template.FuncMap {
 		}, "human": humanName,
 		"recordTitle": func(route string, id any) string {
 			r := v.a.resource(route)
-			if x := v.a.state.find(route, num(id)); r != nil && x != nil {
+			if x := v.a.state.find(route, idIn(id)); r != nil && x != nil {
 				return v.a.recordTitle(*r, x)
 			}
 			return ""
@@ -448,6 +448,8 @@ func (v *view) functions(ctx Row) template.FuncMap {
 			route, id := splitRecord(v.a.recordLink(about))
 			return v.a.compose(route, id, parseID(template))
 		},
+		"timeline":  v.a.laidOut,
+		"week":      v.weekPage,
 		"schedules": func() []Row { return v.a.schedules() },
 		"upcoming":  func(name string, id any, n int) []string { return v.a.upcoming(name, num(id), n) },
 		"letters": func(route, rows, template string) Row {
@@ -596,11 +598,19 @@ func (v *view) functions(ctx Row) template.FuncMap {
 			}
 			return nil
 		},
-		"coalesce": func(x any) any {
+		"coalesce": func(x any, fallback ...any) any {
+			if x == nil && len(fallback) > 0 {
+				return fallback[0]
+			}
 			if x == nil {
 				return ""
 			}
 			return x
+		},
+		// hasField tells whether the viewer sees a field. A role may not.
+		"hasField": func(route, name string) bool {
+			r := v.a.resource(route)
+			return r != nil && r.field(name) != nil
 		},
 		"sequence": func() []Resource { return v.a.model },
 		"words":    strings.Fields, "quarters": func() []string { return []string{v.a.quarter(-1), v.a.quarter(0), v.a.quarter(1), v.a.quarter(2)} },

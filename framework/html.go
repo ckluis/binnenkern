@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"html/template"
 	"io"
+	"maps"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -14,7 +15,9 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	syntax "text/template/parse"
+	"time"
 )
 
 var source = regexp.MustCompile(`<main[^>]* source="([a-zA-Z0-9_]+)"`)
@@ -125,23 +128,143 @@ func (a *Engine) context(r Resource, x Row, depth int) Row {
 
 // templates loads the components a page can use. The fingerprint names the
 // exact text that was used.
-func (a *Engine) templates(v *view, ctx Row, fingerprint io.Writer) (*template.Template, error) {
-	t := template.New("page").Funcs(v.functions(ctx)).Funcs(template.FuncMap{"plain": plain, "show": a.fieldMeasure, "usd": a.usd, "tr": a.tr, "measure": a.display, "lang": func(any) string { return a.execution().Language }, "direction": func(any) string { return a.execution().Direction }}).Option("missingkey=error")
-	if _, err := t.Parse(referenceTemplate); err != nil {
-		return nil, fmt.Errorf("reference template error")
+// componentFile is a component as it was last read.
+type componentFile struct {
+	name string
+	at   time.Time
+	data []byte
+}
+
+// sources keeps the files of the pages and what was parsed from them, because
+// every page can use every component.
+type sources struct {
+	mu    sync.Mutex
+	files []componentFile
+	pages map[string]bool
+	// parsed holds the outcome by the text itself, so a changed file is parsed.
+	parsed map[string]parsedText
+}
+type parsedText struct {
+	trees map[string]*syntax.Tree
+	// varies marks a text that depends on the fields a role sees. The expanded
+	// text has its own entry.
+	varies bool
+}
+
+// components returns the component files in the order of their names.
+func (a *Engine) components() ([]componentFile, error) {
+	c := &a.main().sources
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.files != nil && a.main().opt.FixedPages {
+		return c.files, nil
 	}
-	files, _ := filepath.Glob(filepath.Join(a.opt.Dir, "components", "*.html"))
-	for _, path := range files {
-		data, err := os.ReadFile(path)
-		if err != nil {
+	known := map[string]componentFile{}
+	for _, f := range c.files {
+		known[f.name] = f
+	}
+	paths, _ := filepath.Glob(filepath.Join(a.opt.Dir, "components", "*.html"))
+	files := make([]componentFile, 0, len(paths))
+	for _, path := range paths {
+		name := strings.TrimSuffix(filepath.Base(path), ".html")
+		info, e := os.Stat(path)
+		if e != nil {
 			return nil, fmt.Errorf("template unavailable")
 		}
-		fingerprint.Write(data)
-		if _, err = t.New(strings.TrimSuffix(filepath.Base(path), ".html")).Parse(a.expand(string(data))); err != nil {
-			return nil, err
+		// Two quick edits can carry the same time, so a fresh file is read again.
+		f, ok := known[name]
+		if !ok || !f.at.Equal(info.ModTime()) || int64(len(f.data)) != info.Size() || time.Since(f.at) < 3*time.Second {
+			data, e := os.ReadFile(path)
+			if e != nil {
+				return nil, fmt.Errorf("template unavailable")
+			}
+			f = componentFile{name, info.ModTime(), data}
+		}
+		files = append(files, f)
+	}
+	c.files = files
+	return files, nil
+}
+
+// addTo expands and parses a text into a template of the set.
+func (a *Engine) addTo(t *template.Template, funcs template.FuncMap, name, text string) (*template.Template, error) {
+	c := &a.main().sources
+	known := func(key string) (parsedText, bool) {
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		p, ok := c.parsed[key]
+		return p, ok
+	}
+	keep := func(key string, p parsedText) {
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		if c.parsed == nil || len(c.parsed) > 5000 {
+			c.parsed = map[string]parsedText{}
+		}
+		c.parsed[key] = p
+	}
+	key := name + "\x00" + text
+	p, ok := known(key)
+	if !ok {
+		p.varies = typed.MatchString(text)
+	}
+	if p.varies {
+		if !ok {
+			keep(key, p)
+		}
+		text = a.expand(text)
+		key = name + "\x01" + text
+		p, ok = known(key)
+	} else if !ok {
+		text = a.expand(text)
+	}
+	if !ok {
+		one, e := template.New(name).Funcs(funcs).Parse(text)
+		if e != nil {
+			return nil, e
+		}
+		followLinks(one)
+		p = parsedText{trees: map[string]*syntax.Tree{}}
+		for _, part := range one.Templates() {
+			if part.Tree != nil {
+				p.trees[part.Name()] = part.Tree
+			}
+		}
+		keep(key, p)
+	}
+	made := t
+	for part, tree := range p.trees {
+		// Executing a template rewrites its tree.
+		x, e := t.AddParseTree(part, tree.Copy())
+		if e != nil {
+			return nil, e
+		}
+		if part == name {
+			made = x
 		}
 	}
-	return t, nil
+	return made, nil
+}
+
+// templates returns a set with every component, to which the caller adds more.
+func (a *Engine) templates(v *view, ctx Row, fingerprint io.Writer) (*template.Template, template.FuncMap, error) {
+	funcs := v.functions(ctx)
+	maps.Copy(funcs, template.FuncMap{"plain": plain, "show": a.fieldMeasure, "usd": a.usd, "tr": a.tr, "measure": a.display, "lang": func(any) string { return a.execution().Language }, "direction": func(any) string { return a.execution().Direction }})
+	t := template.New("page").Funcs(funcs).Option("missingkey=error")
+	if _, e := a.addTo(t, funcs, "reference", referenceTemplate); e != nil {
+		return nil, nil, fmt.Errorf("reference template error")
+	}
+	files, e := a.components()
+	if e != nil {
+		return nil, nil, e
+	}
+	for _, f := range files {
+		fingerprint.Write(f.data)
+		if _, e = a.addTo(t, funcs, f.name, string(f.data)); e != nil {
+			return nil, nil, e
+		}
+	}
+	return t, funcs, nil
 }
 func (a *Engine) page(w http.ResponseWriter, r *http.Request, parts []string) {
 	if len(parts) > 2 || !ident.MatchString(parts[0]) {
@@ -223,16 +346,15 @@ func (a *Engine) page(w http.ResponseWriter, r *http.Request, parts []string) {
 	if id > 0 {
 		ctx["pagePath"] = "/" + parts[0] + "/:id"
 	}
-	t, e := a.templates(v, ctx, fingerprint)
+	t, funcs, e := a.templates(v, ctx, fingerprint)
 	if e != nil {
 		http.Error(w, e.Error(), 500)
 		return
 	}
-	if _, e = t.Parse(a.expand(src)); e != nil {
+	if t, e = a.addTo(t, funcs, "page", src); e != nil {
 		http.Error(w, e.Error(), 500)
 		return
 	}
-	followLinks(t)
 	if m, ok := w.(*meterWriter); ok {
 		m.obs.Template = fmt.Sprintf("%x", fingerprint.Sum(nil)[:8])
 		m.mark("templates")

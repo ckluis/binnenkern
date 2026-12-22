@@ -134,12 +134,22 @@ func (a *Engine) opens(page string) bool {
 	if !ident.MatchString(page) {
 		return false
 	}
-	for _, file := range []string{page + ".html", page + "/index.html"} {
-		if _, e := os.Stat(filepath.Join(a.opt.Dir, "pages", file)); e == nil {
-			return true
-		}
+	c := &a.main().sources
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.pages == nil || !a.main().opt.FixedPages {
+		c.pages = map[string]bool{}
 	}
-	return false
+	found, known := c.pages[page]
+	if !known {
+		for _, file := range []string{page + ".html", page + "/index.html"} {
+			if _, e := os.Stat(filepath.Join(a.opt.Dir, "pages", file)); e == nil {
+				found = true
+			}
+		}
+		c.pages[page] = found
+	}
+	return found
 }
 
 var roleLink = regexp.MustCompile(`<a\b[^>]*?\shref="/([a-zA-Z0-9_]+)(?:[/?#][^"]*)?"[^>]*>`)

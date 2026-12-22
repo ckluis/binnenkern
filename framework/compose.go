@@ -1,6 +1,7 @@
 package binnenkern
 
 import (
+	"errors"
 	"fmt"
 	"maps"
 	"math/big"
@@ -41,6 +42,15 @@ type LineRule struct {
 	// Upto lists amounts that a suggestion cannot exceed together, such as the
 	// free stock of a product. Lines that link to one record share its amount.
 	Upto []string `json:"Upto,omitempty"`
+	// Adds names the amounts that Merge adds up. The others have to agree then,
+	// so hours at two rates stay on two lines.
+	Adds []string `json:"Adds,omitempty"`
+	// Until leaves out records after a day of the new document, such as hours
+	// after the end of the month it covers.
+	Until map[string]string `json:"Until,omitempty"`
+	// Marks names a link on each record that takes the new document, so that a
+	// later one leaves the record out.
+	Marks string `json:"Marks,omitempty"`
 }
 type record struct {
 	resource *Resource
@@ -280,11 +290,20 @@ func (a *Engine) lineRecords(s *State, source record, rule LineRule, made map[st
 	}
 	var out [][]record
 	for _, x := range rows {
-		if a.eligible(Action{Resource: rule.Each, Scope: rule.Scope}, x) {
+		if a.eligible(Action{Resource: rule.Each, Scope: rule.Scope}, x) && rule.covers(each, x, values) {
 			out = append(out, []record{{each, x}, source})
 		}
 	}
 	return out
+}
+
+func (rule LineRule) covers(each *Resource, x, values Row) bool {
+	for name, limit := range rule.Until {
+		if last, _ := values[limit].(string); last != "" && plain(x[each.field(name).Key]) > last {
+			return false
+		}
+	}
+	return true
 }
 
 // sameValues lists the records that hold every given value.
@@ -339,6 +358,9 @@ func (a *Engine) checkCreate(r *Resource, w *Rule, made []string) bool {
 	if dest == nil || a.isLine(w.Create) || w.Marker != "" && (!dest.hasKey(w.Marker) || !dest.hasKey(w.ChildParent)) {
 		return false
 	}
+	if w.Marks != "" && !r.marked(w.Marks, w.Create) {
+		return false
+	}
 	each := a.eachSource(r, w.Each, made)
 	if each == nil || w.Each != "" && (w.Marker != "" || len(w.Lines) != 0) || w.If != "" && !a.checkIf(w.If, made, each...) {
 		return false
@@ -380,6 +402,20 @@ func (a *Engine) checkCreate(r *Resource, w *Rule, made []string) bool {
 		if f := into.field(rule.Nonzero); rule.Nonzero != "" && !numeric(f) {
 			return false
 		}
+		if rule.Marks != "" && !a.resource(rule.Each).marked(rule.Marks, w.Create) || len(rule.Until) != 0 && !rule.finds() || len(rule.Adds) != 0 && !rule.Merge {
+			return false
+		}
+		for name, limit := range rule.Until {
+			own, last := a.resource(rule.Each).fieldOrNil(name), dest.field(limit)
+			if own == nil || own.protected() || own.Type != "date" || last == nil || last.Type != "date" {
+				return false
+			}
+		}
+		for _, name := range rule.Adds {
+			if !numeric(into.field(name)) || rule.Values[name] == nil {
+				return false
+			}
+		}
 		if len(rule.Upto) != 0 && (len(rule.Inputs) == 0 || rule.Nonzero == "" || rule.Spread != "") {
 			return false
 		}
@@ -397,6 +433,16 @@ func (a *Engine) checkCreate(r *Resource, w *Rule, made []string) bool {
 	return true
 }
 
+// nothingLeft ends an action that takes over open records and finds none. For
+// a schedule that is no failure.
+var nothingLeft = errors.New("nothing is left")
+
+// marked tells whether a field can take the document a record ends up on.
+func (r *Resource) marked(name, route string) bool {
+	f := r.fieldOrNil(name)
+	return f != nil && f.Ref == route && !f.Managed && f.Optional && !f.Unique && !f.protected()
+}
+
 // create writes a document from a rule inside the caller's transaction.
 func (a *Engine) create(s *State, w *Rule, r *Resource, x Row, made map[string]int, inputs Row, picks map[string][]Row) (Row, error) {
 	source := record{r, x}
@@ -406,7 +452,11 @@ func (a *Engine) create(s *State, w *Rule, r *Resource, x Row, made map[string]i
 	}
 	maps.Copy(values, inputs)
 	lines := map[string][]Row{}
+	marks, marking := map[*Resource]map[int]string{}, false
 	for _, rule := range w.Lines {
+		if rule.Marks != "" {
+			marking = true
+		}
 		into := a.resource(rule.Into)
 		var added []Row
 		used := map[string]*big.Rat{}
@@ -425,7 +475,13 @@ func (a *Engine) create(s *State, w *Rule, r *Resource, x Row, made map[string]i
 			} else if len(rule.Upto) != 0 {
 				line[rule.Nonzero] = a.upto(s, rule, line[rule.Nonzero], used, from...)
 			}
-			if rule.Merge && merge(into, added, line) {
+			if rule.Marks != "" {
+				if marks[from[0].resource] == nil {
+					marks[from[0].resource] = map[int]string{}
+				}
+				marks[from[0].resource][num(from[0].row["id"])] = rule.Marks
+			}
+			if rule.Merge && merge(into, added, line, rule.Adds...) {
 				continue
 			}
 			added = append(added, line)
@@ -456,10 +512,29 @@ func (a *Engine) create(s *State, w *Rule, r *Resource, x Row, made map[string]i
 	if w.Filled && len(lines) == 0 {
 		return nil, nil
 	}
+	if marking && len(lines) == 0 {
+		return nil, fmt.Errorf("%w for %s", nothingLeft, a.recordTitle(*r, x))
+	}
 	for route, list := range lines {
 		values[route] = list
 	}
-	return a.applyDocument(s, *a.resource(w.Create), 0, values, false, "@workflow")
+	document, e := a.applyDocument(s, *a.resource(w.Create), 0, values, false, "@workflow")
+	if e != nil {
+		return nil, e
+	}
+	for each, ids := range marks {
+		for _, id := range slices.Sorted(maps.Keys(ids)) {
+			if _, e = a.settleRow(s, *each, id, Row{each.field(ids[id]).Key: document["id"]}); e != nil {
+				return nil, e
+			}
+		}
+	}
+	if w.Marks != "" {
+		if _, e = a.settleRow(s, *r, num(x["id"]), Row{r.field(w.Marks).Key: document["id"]}); e != nil {
+			return nil, e
+		}
+	}
+	return document, nil
 }
 
 // createFirst makes or finds the records that a new document needs. It fills
@@ -809,17 +884,20 @@ func (a *Engine) choices(d Action, x, given Row) []Row {
 	}
 	return out
 }
-func merge(r *Resource, lines []Row, line Row) bool {
+func merge(r *Resource, lines []Row, line Row, adds ...string) bool {
+	sums := func(k string) bool {
+		return numeric(r.field(k)) && (len(adds) == 0 || slices.Contains(adds, k))
+	}
 	for _, x := range lines {
 		same := true
 		for k, v := range line {
-			same = same && (numeric(r.field(k)) || x[k] == v)
+			same = same && (sums(k) || x[k] == v)
 		}
 		if !same {
 			continue
 		}
 		for k, v := range line {
-			if f := r.field(k); numeric(f) {
+			if f := r.field(k); sums(k) {
 				x[k] = f.round(new(big.Rat).Add(decimal(x[k]), decimal(v)))
 			}
 		}

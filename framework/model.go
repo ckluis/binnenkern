@@ -36,6 +36,9 @@ type Field struct {
 	// Derived values are written by the rules of the application. People and
 	// API clients can read them and not set them.
 	Derived bool `json:"derived,omitempty"`
+	// Follows keeps a derived value equal to a field of a linked record, such as
+	// the status of the invoice that hours are on. It moves with that record.
+	Follows string `json:"follows,omitempty"`
 	// Within limits Unique to the records that share these values, such as an
 	// invoice number per supplier.
 	Within []string `json:"within,omitempty"`
@@ -48,6 +51,9 @@ type Field struct {
 	Fits string `json:"fits,omitempty"`
 	// Differs names another link that cannot hold the same record.
 	Differs string `json:"differs,omitempty"`
+	// Agrees compares the linked record with this one. A task that hours are
+	// written on has to belong to the project of those hours.
+	Agrees map[string]string `json:"agrees,omitempty"`
 	// Cleared empties this link when the line it points at is removed.
 	Cleared       bool     `json:"cleared,omitempty"`
 	Default       any      `json:"default,omitempty"`
@@ -91,6 +97,8 @@ type Rule struct {
 	First []Rule   `json:"First,omitempty"`
 	Fills string   `json:"Fills,omitempty"`
 	Same  []string `json:"Same,omitempty"`
+	// Marks names a link on the source record that takes the new one.
+	Marks string `json:"Marks,omitempty"`
 }
 type Condition struct {
 	Field, Op string
@@ -135,6 +143,9 @@ type Config struct {
 	Prints map[string]Print    `json:"Prints,omitempty"`
 	// Singles are resources with one record at most, such as the company.
 	Singles []string `json:"Singles,omitempty"`
+	// Plans put records on a timeline. Weeks let people enter a week at once.
+	Plans map[string]Plan `json:"Plans,omitempty"`
+	Weeks map[string]Week `json:"Weeks,omitempty"`
 	// Statements are the running accounts of a customer or supplier.
 	Statements  map[string]Statement  `json:"Statements,omitempty"`
 	Imports     map[string]Import     `json:"Imports,omitempty"`
@@ -224,6 +235,9 @@ type Options struct {
 	// HoldSchedules keeps schedules from running by themselves, such as on a
 	// copy of the data. A person can still run one.
 	HoldSchedules bool
+	// FixedPages reads pages and components once. Without it, an edited file
+	// shows on the next request.
+	FixedPages bool
 	// Mailer sends email. Without it, an email is written and kept.
 	Mailer                                        *Mailer
 	StrictText, ReplayPrivacy                     bool
@@ -240,6 +254,7 @@ type Options struct {
 	InitDatabase                                  bool
 }
 type Engine struct {
+	sources       sources
 	matched       matched
 	stopReports   context.CancelFunc
 	stopMail      context.CancelFunc
@@ -749,6 +764,12 @@ func (a *Engine) checkModel() error {
 	if err := a.checkLines(); err != nil {
 		return err
 	}
+	if err := a.checkPlans(); err != nil {
+		return err
+	}
+	if err := a.checkWeeks(); err != nil {
+		return err
+	}
 	if err := a.checkStatements(); err != nil {
 		return err
 	}
@@ -1034,6 +1055,10 @@ func (a *Engine) validateRecords(s State, r *Resource, pick map[string]map[int]b
 			if ref == nil {
 				return fmt.Errorf("missing target for %s", f.Name)
 			}
+			if f.Derived {
+				// The application sets it, such as the invoice that covers a cost.
+				continue
+			}
 			target := a.resource(f.Ref)
 			for j := range target.Fields {
 				parent := &target.Fields[j]
@@ -1042,9 +1067,10 @@ func (a *Engine) validateRecords(s State, r *Resource, pick map[string]map[int]b
 				}
 				for k := range r.Fields {
 					own := &r.Fields[k]
-					// An optional link left empty makes no claim about the parent, and
+					// An optional link left empty, here or on the parent, makes no claim, and
 					// neither does a link with a role, such as the account it was booked to.
-					if own.Optional && x[own.Key] == nil {
+					// A link that the application sets says nothing about the others.
+					if own.Derived || parent.Derived || own.Optional && x[own.Key] == nil || parent.Optional && own.Optional && ref[parent.Key] == nil {
 						continue
 					}
 					if own.Ref == parent.Ref && own.From == "" && own.Name == r.prefix()+"_"+a.resource(parent.Ref).prefix()+"_fk" && parent.Name == target.prefix()+"_"+a.resource(parent.Ref).prefix()+"_fk" && ref[parent.Key] != x[own.Key] {

@@ -45,6 +45,10 @@ type Policy struct {
 	Edit   []string `json:"Edit,omitempty"`
 	// Email lists the records this role may write emails about.
 	Email []string `json:"Email,omitempty"`
+	// Hidden lists fields this role never sees, such as what a project costs.
+	// Only names a view that shared records have to be in for this role.
+	Hidden map[string][]string `json:"Hidden,omitempty"`
+	Only   map[string]string   `json:"Only,omitempty"`
 }
 
 func parseID(s string) int                { n, _ := strconv.Atoi(s); return n }
@@ -100,7 +104,13 @@ func (a *Engine) permits(name string, action, editor bool) bool {
 	return slices.Contains(a.policy.Reports, name)
 }
 func (a *Engine) ownerSQL(r *Resource, alias string, bind func(any) string) string {
-	if a.policy == nil || slices.Contains(a.policy.Shared, r.Route) {
+	if a.policy == nil {
+		return ""
+	}
+	if view := a.policy.Only[r.Route]; view != "" {
+		return strings.Join(a.conditionsSQL(r.Route, view, func(k string) string { return alias + "." + q(k) }, bind), " AND ")
+	}
+	if slices.Contains(a.policy.Shared, r.Route) {
 		return ""
 	}
 	if l := a.config.Lines[r.Route]; l.Parent != "" {
@@ -176,15 +186,16 @@ func (a *Engine) as(id Identity) *Engine {
 		if !shared && owner == nil {
 			continue
 		}
-		b.model = append(b.model, res)
+		b.model = append(b.model, policy.trim(res))
 		queue, queued := policy.Queue[res.Route]
 		var stage, assignee string
 		if queued && !shared {
 			stage, assignee = res.field(queue.Field).Key, res.field(queue.Assignee).Key
 		}
+		only := a.inView(a.resource(res.Route), policy.Only[res.Route])
 		visible[res.Route] = func(x Row) bool {
 			if shared {
-				return true
+				return only == nil || only(x)
 			}
 			assigned := x[owner.Key]
 			if queued && x[stage] == queue.Value {
@@ -202,7 +213,7 @@ func (a *Engine) as(id Identity) *Engine {
 		if l.Parent == "" || b.resource(l.Parent) == nil {
 			continue
 		}
-		b.model = append(b.model, res)
+		b.model = append(b.model, policy.trim(res))
 		link := a.resource(res.Route).field(l.Link).Key
 		visible[res.Route] = func(x Row) bool { return scope.find(l.Parent, num(x[link])) != nil }
 	}
@@ -210,10 +221,69 @@ func (a *Engine) as(id Identity) *Engine {
 		if may := visible[route]; may == nil || !may(x) {
 			return nil
 		}
-		return b.projection(*a.resource(route), x, false, true)
+		y := b.projection(*a.resource(route), x, false, true)
+		for _, name := range policy.Hidden[route] {
+			delete(y, a.resource(route).field(name).Key)
+		}
+		return y
 	}
 	b.state.scope = scope
 	return b
+}
+
+// trim takes the fields out of a resource that a role does not see.
+func (p Policy) trim(r Resource) Resource {
+	hidden := p.Hidden[r.Route]
+	if len(hidden) == 0 {
+		return r
+	}
+	r.Fields = slices.DeleteFunc(slices.Clone(r.Fields), func(f Field) bool { return slices.Contains(hidden, f.Name) })
+	return r
+}
+
+// whole tells whether a role reads every record and field of a resource.
+func (p *Policy) whole(route string) bool {
+	return p == nil || slices.Contains(p.Shared, route) && p.Only[route] == "" && len(p.Hidden[route]) == 0
+}
+
+func (a *Engine) checkSight(role string, p Policy, visible func(string) bool) error {
+	for route, names := range p.Hidden {
+		r := a.resource(route)
+		if r == nil || !visible(route) {
+			return fmt.Errorf("role %s hides fields of %s, which it cannot see", role, route)
+		}
+		for _, name := range names {
+			f := r.field(name)
+			needed := f != nil && slices.Contains(p.Create, route) && !f.Optional && f.Default == nil && f.From == "" && f.Formula == "" && !f.Derived && !f.Managed
+			if f == nil || f.Key == "id" || f.Key == "version" || f.Key == "name" || p.Owner[route] == name || needed {
+				return fmt.Errorf("role %s cannot do without %s", role, name)
+			}
+		}
+	}
+	for route, view := range p.Only {
+		rules := a.config.Views[route][view]
+		if !slices.Contains(p.Shared, route) || len(rules) == 0 {
+			return fmt.Errorf("role %s needs a view of the shared %s", role, route)
+		}
+		for _, rule := range rules {
+			if slices.Contains(p.Hidden[route], rule.Field) {
+				return fmt.Errorf("role %s cannot be limited by the hidden %s", role, rule.Field)
+			}
+			// A day would open or close a record without a change to it.
+			if slices.ContainsFunc(rule.Values, func(v string) bool { return a.resolveDay(v) != v }) {
+				return fmt.Errorf("view %s of role %s depends on the day", view, role)
+			}
+		}
+	}
+	for _, name := range p.Actions {
+		d := a.config.Actions[name]
+		for _, rule := range a.config.Views[d.Resource][d.Scope] {
+			if slices.Contains(p.Hidden[d.Resource], rule.Field) {
+				return fmt.Errorf("role %s needs %s for the action %s", role, rule.Field, name)
+			}
+		}
+	}
+	return nil
 }
 func (a *Engine) checkDefinitions() error {
 	if err := a.validateRegion(); err != nil {
@@ -391,6 +461,9 @@ func (a *Engine) checkDefinitions() error {
 			return slices.Contains(p.Shared, route) || p.Owner[route] != ""
 		}
 		if e := a.checkRoleAccess(role, p, visible); e != nil {
+			return e
+		}
+		if e := a.checkSight(role, p, visible); e != nil {
 			return e
 		}
 		if p.Home != "" && !visible(p.Home) && !slices.Contains(p.Pages, p.Home) {

@@ -446,6 +446,8 @@ func (a *Engine) resolveDay(s string) string {
 		return time.Date(now.Year(), m, 1, 0, 0, 0, 0, now.Location()).Format(time.DateOnly)
 	case "today":
 		return a.day(0)
+	case "weekStart":
+		return weekOf(a.day(0))
 	case "lastMonthEnd":
 		now := time.Now().In(a.location())
 		return time.Date(now.Year(), now.Month(), 0, 0, 0, 0, 0, time.UTC).Format(time.DateOnly)

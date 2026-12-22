@@ -111,7 +111,20 @@ func (a *Engine) editable(r Resource, x Row) bool {
 		if l.Resource != r.Route || !l.ActionOnly && len(l.Frozen) == 0 {
 			continue
 		}
-		if !slices.Contains(l.Editable, argString(x, r.field(name).Key)) {
+		if r.field(name) == nil {
+			// The role does not see this state. It still decides.
+			main := a.main()
+			full := main.state.find(r.Route, num(x["id"]))
+			if full == nil {
+				return false
+			}
+			r, x = *main.resource(r.Route), full
+		}
+		state := argString(x, r.field(name).Key)
+		if state == "" && r.field(name).Follows != "" {
+			continue
+		}
+		if !slices.Contains(l.Editable, state) {
 			return false
 		}
 		if l.Creator != "" && num(x[r.field(l.Creator).Key]) != a.actor.User {

@@ -138,6 +138,7 @@ func (a *Engine) fillRequired(s *State) error {
 			}
 		}
 		if len(short) == 0 {
+			a.catchUp(s)
 			return nil
 		}
 		if filled {
@@ -155,6 +156,26 @@ func (a *Engine) fillRequired(s *State) error {
 				for _, x := range slices.Clone(s.Rows[r.Route]) {
 					if x[f.Key] == nil {
 						s.edit(r.Route, num(x["id"]))[f.Key] = a.defaultFor(f)
+					}
+				}
+			}
+		}
+	}
+}
+
+// catchUp gives records the values they follow. One can follow another.
+func (a *Engine) catchUp(s *State) {
+	for moved := true; moved; {
+		moved = false
+		for _, r := range a.model {
+			for _, f := range r.Fields {
+				if f.Follows == "" {
+					continue
+				}
+				for _, x := range slices.Clone(s.Rows[r.Route]) {
+					if v := a.copied(*s, r, f.Follows, x); v != x[f.Key] {
+						s.edit(r.Route, num(x["id"]))[f.Key] = v
+						moved = true
 					}
 				}
 			}

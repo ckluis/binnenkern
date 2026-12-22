@@ -190,6 +190,12 @@ func (v *view) importable(route string) Row {
 // used tells whether work started on an imported record.
 func (a *Engine) used(s *State, r *Resource, x Row) bool {
 	for name, l := range a.config.Lifecycles {
+		if l.Resource == r.Route && r.field(name).Follows != "" {
+			if argString(x, r.field(name).Key) != "" {
+				return true
+			}
+			continue
+		}
 		if l.Resource == r.Route && !slices.Contains(l.Allowed[""], argString(x, r.field(name).Key)) {
 			return true
 		}

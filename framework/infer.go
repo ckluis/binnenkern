@@ -2,6 +2,7 @@ package binnenkern
 
 import (
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 )
@@ -84,10 +85,85 @@ func (a *Engine) checkLinks(r *Resource, f Field) error {
 			return fmt.Errorf("%s cannot differ from %s", f.Name, f.Differs)
 		}
 	}
+	if f.Follows != "" {
+		link, key, _ := strings.Cut(f.Follows, ".")
+		via := r.field(link)
+		src := a.resource(f.linked(r, link)).fieldOrNil(key)
+		if !f.Derived || !f.Optional || f.From != "" || f.Default != nil || via == nil || via.protected() || src == nil || src.Managed || src.Formula != "" || src.protected() || src.Type != f.Type || src.Ref != f.Ref || src.Unit != f.Unit {
+			return fmt.Errorf("%s cannot follow %s", f.Name, f.Follows)
+		}
+	}
+	for own, theirs := range f.Agrees {
+		x, y := r.field(own), a.resource(f.Ref).fieldOrNil(theirs)
+		if f.Ref == "" || own == f.Name || x == nil || y == nil || x.protected() || y.protected() || x.Type != y.Type || x.Ref != y.Ref {
+			return fmt.Errorf("%s cannot agree on %s", f.Name, own)
+		}
+	}
 	if f.Cleared && (!f.Optional || !a.isLine(f.Ref)) {
 		return fmt.Errorf("%s cannot be cleared", f.Name)
 	}
 	return nil
+}
+
+func (f Field) linked(r *Resource, name string) string {
+	if via := r.field(name); via != nil {
+		return via.Ref
+	}
+	return ""
+}
+
+// keepUp passes a changed value on to the records that follow it.
+func (a *Engine) keepUp(s *State, r Resource, before, x Row) error {
+	if s.draft != "" {
+		return nil
+	}
+	for i := range a.model {
+		child := &a.model[i]
+		for _, f := range child.Fields {
+			if f.Follows == "" {
+				continue
+			}
+			link, key, _ := strings.Cut(f.Follows, ".")
+			via := child.field(link)
+			if via.Ref != r.Route {
+				continue
+			}
+			from := r.field(key).Key
+			if before[from] == x[from] {
+				continue
+			}
+			for _, row := range slices.Clone(s.where(child.Route, via.Key, x["id"])) {
+				if row[f.Key] == x[from] {
+					continue
+				}
+				if _, e := a.settleRow(s, *child, num(row["id"]), Row{f.Key: x[from]}); e != nil {
+					return e
+				}
+			}
+		}
+	}
+	return nil
+}
+
+// settleRow writes values that the application itself keeps, by key. What
+// depends on them moves along. It is not a change a person made, so the
+// record gets a new version and no entry in its history.
+func (a *Engine) settleRow(s *State, r Resource, id int, values Row) (Row, error) {
+	old := maps.Clone(s.find(r.Route, id))
+	x := s.edit(r.Route, id)
+	if x == nil {
+		return nil, missing
+	}
+	maps.Copy(x, values)
+	a.fill(s, r, old, x, Row{}, false)
+	if _, e := a.calculate(s, r, x); e != nil {
+		return nil, e
+	}
+	a.touch(r, x)
+	if e := a.carry(s, r, old, x); e != nil {
+		return nil, e
+	}
+	return x, a.keepUp(s, r, old, x)
 }
 
 // fitting refuses a link to a record that its field is not meant for. Values
@@ -97,6 +173,16 @@ func (a *Engine) fitting(s *State, r Resource, before, x Row) error {
 		if f.Differs != "" && x[f.Key] != nil {
 			if g := r.field(f.Differs); x[f.Key] == x[g.Key] {
 				return fmt.Errorf("%s and %s have to be different", g.Label, strings.ToLower(f.Label))
+			}
+		}
+		for own, theirs := range f.Agrees {
+			g := r.field(own)
+			if x[f.Key] == nil || x[f.Key] == before[f.Key] && x[g.Key] == before[g.Key] {
+				continue
+			}
+			target := a.resource(f.Ref)
+			if to := s.find(f.Ref, num(x[f.Key])); to != nil && to[target.field(theirs).Key] != x[g.Key] {
+				return fmt.Errorf("%s: %s has another %s", f.Label, a.recordTitle(*target, to), strings.ToLower(g.Label))
 			}
 		}
 		if f.Fits == "" || x[f.Key] == nil || x[f.Key] == before[f.Key] {
@@ -280,4 +366,17 @@ func (a *Engine) passOn(s *State, r Resource, before, x Row) (bool, error) {
 		}
 	}
 	return moved, nil
+}
+
+// followed tells whether other records keep up with a field.
+func (a *Engine) followed(route, key string) bool {
+	for i := range a.model {
+		r := &a.model[i]
+		for _, f := range r.Fields {
+			if link, from, ok := strings.Cut(f.Follows, "."); ok && from == key && f.linked(r, link) == route {
+				return true
+			}
+		}
+	}
+	return false
 }

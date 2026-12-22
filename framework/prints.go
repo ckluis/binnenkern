@@ -138,10 +138,7 @@ func (a *Engine) printHTTP(w http.ResponseWriter, r *http.Request, editor bool) 
 	more := max(0, len(ids)-mostPrints)
 	ids = ids[:len(ids)-more]
 	ctx := Row{"route": route, "id": 0}
-	t, e := a.templates(v, ctx, io.Discard)
-	if e == nil {
-		followLinks(t)
-	}
+	t, _, e := a.templates(v, ctx, io.Discard)
 	var sheets bytes.Buffer
 	for _, id := range ids {
 		if e != nil {
@@ -230,11 +227,10 @@ func (a *Engine) printPDF(route string, id int) (name string, raw []byte, e erro
 		return "", nil, missing
 	}
 	v := &view{a: a, path: "/print/" + joinRecord(route, id), args: url.Values{}, cache: map[string][]Row{}}
-	t, e := a.templates(v, Row{"route": route, "id": id}, io.Discard)
+	t, _, e := a.templates(v, Row{"route": route, "id": id}, io.Discard)
 	if e != nil {
 		return "", nil, e
 	}
-	followLinks(t)
 	var sheet bytes.Buffer
 	if e = t.ExecuteTemplate(&sheet, p.Component, a.printRow(r, id)); e != nil {
 		return "", nil, e

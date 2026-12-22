@@ -270,11 +270,11 @@ func (a *Engine) persistSQL(ctx context.Context, tx *sql.Tx, s State, init bool)
 }
 
 // removeLine deletes a line the document dropped, a record of an import that
-// is taken back, or a mention that a message no longer has. Its last image is already
-// in the journal, so the entry written here only marks the removal.
+// is taken back, an emptied cell of a week, or a mention that a message no
+// longer has. Its last image is already in the journal, so the entry written here only marks the removal.
 func (a *Engine) removeLine(ctx context.Context, tx *sql.Tx, s State, r Resource, id int) error {
 	mention := a.config.Discussions != nil && a.config.Discussions.Mentions.Resource == r.Route
-	if !a.isLine(r.Route) && a.config.Imports[r.Route].Batch == "" && !mention {
+	if !a.isLine(r.Route) && a.config.Imports[r.Route].Batch == "" && !mention && a.config.Weeks[r.Route].Day == "" {
 		return fmt.Errorf("%s records cannot be removed", r.Route)
 	}
 	ns, pk := a.db.schema, r.prefix()+"_id"

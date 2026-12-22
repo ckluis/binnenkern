@@ -36,7 +36,8 @@ type InboxSource struct {
 	Actions []string `json:"Actions,omitempty"`
 	Roles   []string `json:"Roles,omitempty"`
 	// Due and Value replace the fields named in Presentation. Detail is a
-	// field to show next to the title, such as the customer.
+	// field to show next to the title, such as the customer. It can name
+	// several with spaces between them; the first one with a value shows.
 	Due    string `json:"Due,omitempty"`
 	Value  string `json:"Value,omitempty"`
 	Detail string `json:"Detail,omitempty"`
@@ -96,7 +97,7 @@ func (a *Engine) checkInbox() error {
 		if s.Ahead != nil && (*s.Ahead < 0 || r.field(cmp.Or(s.Due, a.config.Presentation[s.Resource].Due)) == nil) {
 			return fmt.Errorf("inbox source %s needs a due date to look ahead", s.Name)
 		}
-		if !person(r, s.Owner) || !open(r, s.Due, "date") || !open(r, s.Value, "number") || !open(r, s.Detail) || len(s.Actions)+len(s.Roles) == 0 && s.Owner == "" {
+		if !person(r, s.Owner) || !open(r, s.Due, "date") || !open(r, s.Value, "number") || slices.ContainsFunc(strings.Fields(s.Detail), func(name string) bool { return !open(r, name) }) || len(s.Actions)+len(s.Roles) == 0 && s.Owner == "" {
 			return fmt.Errorf("invalid field or audience in inbox source %s", s.Name)
 		}
 		for _, name := range s.Actions {
@@ -162,7 +163,7 @@ func (a *Engine) inScope(route, scope string) []Row {
 			return nil
 		}
 	}
-	if a.policy != nil && !slices.Contains(a.policy.Shared, route) {
+	if !a.policy.whole(route) {
 		return a.filtered(a.state.all(route), r, scope)
 	}
 	root := a
@@ -492,8 +493,12 @@ func (a *Engine) waiting(s InboxSource, r *Resource, x Row, actions []Row) Row {
 		}
 		return ""
 	}
+	detail := ""
+	for _, name := range strings.Fields(s.Detail) {
+		detail = cmp.Or(detail, text(name))
+	}
 	id := num(x["id"])
-	out := Row{"key": fmt.Sprintf("%s/%d", s.Name, id), "resource": s.Resource, "id": id, "version": x["version"], "title": a.recordTitle(*r, x), "number": fmt.Sprintf("%s-%d", strings.ToUpper(r.prefix()), id), "detail": text(s.Detail), "value": text(cmp.Or(s.Value, p.Value)), "due": "", "href": a.recordPath(s.Resource, id), "actions": actions}
+	out := Row{"key": fmt.Sprintf("%s/%d", s.Name, id), "resource": s.Resource, "id": id, "version": x["version"], "title": a.recordTitle(*r, x), "number": fmt.Sprintf("%s-%d", strings.ToUpper(r.prefix()), id), "detail": detail, "value": text(cmp.Or(s.Value, p.Value)), "due": "", "href": a.recordPath(s.Resource, id), "actions": actions}
 	if f := r.field(cmp.Or(s.Due, p.Due)); f != nil && f.Type == "date" && !f.protected() {
 		out["due"] = argString(x, f.Key)
 	}

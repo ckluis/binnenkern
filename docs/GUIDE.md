@@ -616,6 +616,7 @@ A person sees an item when their role can run one of its `Actions` on that recor
 | Key | Effect |
 | --- | --- |
 | `Owner` | The field with the person. Everybody else skips the item. |
+| `Detail` | The field next to the title. Name several with spaces between them to show the first that has a value. |
 | `Roles` | Only these roles see the source. The administrator is `admin`. |
 | `Due`, `Value`, `Detail` | Fields to show. `Due` and `Value` start from `Presentation`. The earliest due date comes first. |
 | `Ahead` | Leaves out what is due in more than this many days. |
@@ -763,6 +764,7 @@ The connection has to be encrypted, with `"security": "starttls"`, which is the 
 - `Repeat` moves the date on when the action is done, in the same save. It also does so when a person runs the action early, so nothing is made twice. `Steps` gives the length of each value of `Every` in days or months. `Day` remembers the day of the month, so that a date on the 31st comes back to the 31st after February. After `Until` the date is cleared and `Last` is set.
 - `Every` is `day`, `week` or `month`, and `On` is a weekday or a day of the month.
 - `Having` and `Without` look at the records that refer to this one, each with a view: a customer who has overdue invoices and got no reminder lately. `Of` looks at the record that a field links to.
+- `With` gives an action the values it would ask a person for, such as `{"inv_until": "$lastMonthEnd"}`. When the action finds nothing to include, the record is skipped and that is no failure.
 - `Roles` may pause the schedule, start it again and run it now. An administrator always can.
 - `scl_status` needs the values `Running`, `Ran`, `Paused` and `Resumed`. Nobody writes the log by hand.
 
@@ -773,6 +775,46 @@ The connection has to be encrypted, with `"security": "starttls"`, which is the 
 In a page, `schedules` returns each schedule with its next day, how many records are due, its last runs and whether the caller may change it. `upcoming "recurring_bills" .rbl_id 6` returns the next dates of one record. Post `name` and `do`, which is `pause`, `resume` or `run`, to `/api/schedules`, and `GET` it for the same list.
 
 Set `BINNENKERN_SCHEDULES=off`, or `HoldSchedules` in the Go options, for a copy of a database that should not do any work by itself. People can still run a schedule there. Tests need it too when their data has dates that pass.
+
+### Put records on a timeline
+
+`Plans` gives a resource a start, an end and an order. The framework then keeps the dates sensible wherever they change: on the timeline, in a form or through the API.
+
+```json
+"Plans": {"tasks": {"Start": "tsk_start", "End": "tsk_dueDate", "After": "tsk_tsk_after_fk", "Done": "done", "Weekdays": true}}
+```
+
+- `After` links to the record that has to end first. When that one moves later, the records behind it move along and keep their length. Moving it earlier leaves them where they are. A circle is refused.
+- `Done` names a view of finished records. They hold up nothing and stay where they were.
+- `Weekdays` skips Saturdays and Sundays when records move along.
+
+In a page, `timeline "tasks" .rows .args.zoom` returns bars with their place in pixels, the paths between them, the marks for days, weeks and months, and the rows without dates. Records that wait for each other stay together. Draw each bar as a `<g data-span data-key="…">` with a `data-bar` inside a `data-plan` element. People then drag a bar or its end, or use the arrow keys, Shift for the end, Enter to save and Escape to leave it. The ERP has a complete example in `app/components/plan-view.html`.
+
+### Enter a week at once
+
+`Weeks` turns a sheet of cells into records, such as the hours of a timesheet.
+
+```json
+"Weeks": {"time": {"Day": "tim_date", "Value": "tim_hours", "Person": "tim_usr_fk", "Rows": ["tim_prj_fk", "tim_tsk_fk", "tim_prd_fk"]}}
+```
+
+`week "time"` returns the lines and days of the week in the address, with `start`, `person`, `add` for a new line and `copy=1` for the lines of the week before. Post the cells to `/api/week/time`. Each cell carries what it held when the page was opened, so nobody overwrites a change they have not seen, and one bad cell saves nothing. An empty cell removes its record. People may write `7.5`, `7,5` or `7:30`. A cell with several records is shown and not changed.
+
+### Keep linked values together
+
+Three field settings keep records in step without code:
+
+- `"follows": "tim_inv_fk.inv_status"` keeps a derived value equal to a field of the linked record. It changes in the same save, so a view or a total can use it. Records from before the setting are filled when the new version opens them.
+- `"agrees": {"tim_prj_fk": "tsk_prj_fk"}` on a link asks that the linked record has the same value: the task of an hour belongs to the project of that hour.
+- `Marks` on a rule in `Creates.Lines` writes the new document on every record it took, such as the invoice on each hour. With `Merge` and `Adds`, records with the same price become one line. `Until` takes only records up to a day the person chose. Combined with `follows` and a view, a record is billed once, and cancelling the document gives it back.
+
+```json
+{"Into": "invoice_lines", "Each": "time", "Link": "tim_prj_fk", "Scope": "to_invoice", "Until": {"tim_date": "inv_until"},
+  "Marks": "tim_inv_fk", "Merge": true, "Adds": ["ivl_quantity"],
+  "Values": {"ivl_prd_fk": "$tim_prd_fk", "ivl_quantity": "$tim_hours", "ivl_price": "$tim_price"}}
+```
+
+Several rules with `Marks` can fill one document. The action is offered when any of them finds something.
 
 ### Commands and keys
 
@@ -891,6 +933,8 @@ Set BINNENKERN_IDENTITIES to the absolute path of an app-specific JSON file outs
 ```
 
 Use Basic with login and secret or Bearer with the secret. Leave the demo password and legacy reader token unset for named-only access. Without credentials the loopback demo grants full access. Secrets are stored in plaintext in the local configuration. This setup is for local development.
+
+A role in `Policies` can share a resource without all of it. `"Hidden": {"projects": ["prj_margin"]}` leaves fields out of pages, the API, exports, search and Help. A field the role needs for its work cannot be hidden, and the app says so at the start. `"Only": {"tasks": "project_work"}` limits a shared resource to the records in a view.
 
 ### Project decisions and their examples
 
@@ -1105,6 +1149,10 @@ Stop all older writers before the first upgrade. Back up PostgreSQL first. A nor
 Use separate databases and credentials per tenant. A [bounded fleet](TENANCY.md) can share one Go process, loopback listener and PostgreSQL cluster. On a fresh database set BINNENKERN_TENANT to a stable lowercase key before initialization. Keep it set on subsequent starts and CLI operations. A tenant requires a password or configured identities. The runtime rejects a mismatched key. Existing unnamed databases remain unnamed. There is no request header to switch tenants. This is deployment isolation, without shared-table row-level tenant security. Use fictional data on the default unauthenticated local editor.
 
 The full server still keeps a working set for HTML, workflow decisions and validation. PostgreSQL coordinates decisions per application, checks revisions at commit and journals changed rows, actor, interface, business events and catalog version. Other processes apply missed record images. Concurrent requests can originate from different servers, but decisions serialize. This is a correctness boundary and a throughput limit. File mode has no shared lock or journal.
+
+### Pages and components in memory
+
+The server keeps what it parsed from each page and component, and checks the files on every request. An edited file shows on the next one. Set `BINNENKERN_FIXED_PAGES=1`, or `FixedPages` in the Go options, on a server whose files do not change while it runs. It then reads them once.
 
 ### Scaling reads
 

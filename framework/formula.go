@@ -639,6 +639,14 @@ func (a *Engine) fill(s *State, r Resource, before, x, input Row, create bool) {
 			a.keep(s, r, f, before, x, create)
 			continue
 		}
+		if f.Follows != "" {
+			if v := a.copied(*s, r, f.Follows, x); v != nil {
+				x[f.Key] = v
+			} else {
+				delete(x, f.Key)
+			}
+			continue
+		}
 		if v, given := input[f.Name]; given && v != nil {
 			continue
 		}

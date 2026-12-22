@@ -158,6 +158,9 @@ func (a *Engine) applyOperation(s *State, r Resource, id int, input Row, runRule
 	if c := a.config.Rollup; c != nil && c.Child == r.Route && c.Phase != nil && c.Phase.Pending != "" && x[c.Phase.Marker] == c.Phase.Pending && x[c.Done] == true {
 		return nil, fmt.Errorf("accept the assignment before completing it")
 	}
+	if err := a.keepsPlan(s, r, before, x, input); err != nil {
+		return nil, err
+	}
 	if err := a.enforceState(r, before, x, true, action); err != nil {
 		return nil, err
 	}
@@ -186,6 +189,14 @@ func (a *Engine) applyOperation(s *State, r Resource, id int, input Row, runRule
 		return x, nil
 	}
 	if err := a.carry(s, r, before, x); err != nil {
+		return nil, err
+	}
+	if !create {
+		if err := a.keepUp(s, r, before, x); err != nil {
+			return nil, err
+		}
+	}
+	if err := a.pushPlan(s, r, before, x); err != nil {
 		return nil, err
 	}
 	// Lines follow a value that an action or a sequence sets on the document.

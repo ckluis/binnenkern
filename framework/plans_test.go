@@ -1,0 +1,344 @@
+package binnenkern
+
+import (
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+)
+
+// workshop is an application with jobs, their steps on a timeline, hours that
+// are entered by the week, and bills that cover those hours.
+func workshop(t *testing.T, on string, change ...string) string {
+	t.Helper()
+	dir := t.TempDir()
+	field := func(name, kind, more string) string {
+		return fmt.Sprintf(`{"name":%q,"label":%q,"type":%q,"description":"A field."%s}`, name, label(name[4:]), kind, more)
+	}
+	table := func(route, table, prefix string, fields ...string) string {
+		return fmt.Sprintf(`{"route":%q,"table":%q,"fields":[%s]}`, route, table, strings.Join(append([]string{field(prefix+"_id", "integer", ""), field(prefix+"_version", "integer", "")}, fields...), ","))
+	}
+	model := "[" + strings.Join([]string{
+		table("users", "user_usr", "usr", field("usr_name", "string", "")),
+		table("jobs", "job_job", "job", field("job_name", "string", ""), field("job_open", "boolean", `,"default":true`), field("job_rate", "number", `,"default":80`), field("job_cost", "number", `,"optional":true`)),
+		table("steps", "step_stp", "stp", field("stp_name", "string", ""), field("stp_job_fk", "integer", `,"optional":true`), field("stp_start", "date", `,"optional":true`), field("stp_end", "date", ""), field("stp_done", "boolean", `,"default":false`),
+			field("stp_stp_after_fk", "integer", `,"optional":true,"agrees":{"stp_job_fk":"stp_job_fk"}`)),
+		table("hours", "hour_hrs", "hrs", field("hrs_day", "date", ""), field("hrs_usr_fk", "integer", `,"default":"$me"`), field("hrs_job_fk", "integer", ""), field("hrs_stp_fk", "integer", `,"optional":true,"agrees":{"hrs_job_fk":"stp_job_fk"}`),
+			field("hrs_amount", "number", `,"minimum":0.01,"maximum":24`), field("hrs_rate", "number", `,"optional":true,"from":"hrs_job_fk.job_rate"`),
+			field("hrs_bil_fk", "integer", `,"optional":true,"derived":true`), field("hrs_billed", "string", `,"optional":true,"derived":true,"enum":["Draft","Sent","Void"],"follows":"hrs_bil_fk.bil_status"`)),
+		table("bills", "bill_bil", "bil", field("bil_name", "string", ""), field("bil_job_fk", "integer", ""), field("bil_status", "string", `,"enum":["Draft","Sent","Void"],"default":"Draft"`), field("bil_until", "date", `,"optional":true`)),
+		table("bill_rows", "bill_row_brw", "brw", field("brw_bil_fk", "integer", ""), field("brw_position", "integer", ""), field("brw_name", "string", ""), field("brw_quantity", "number", ""), field("brw_price", "number", "")),
+	}, ",") + "]"
+	app := `{"name":"Studio","home":"/jobs","IdentityResource":"users","DefaultUser":1,
+	"Views":{"jobs":{"open":[{"Field":"job_open","Op":"eq","Values":["true"]}]},"steps":{"ready":[{"Field":"stp_done","Op":"eq","Values":["true"]}],"ours":[{"Field":"stp_job_fk","Op":"present"}]},
+		"hours":{"free":[{"Field":"hrs_billed","Op":"not","Values":["Draft","Sent"]}],"week":[{"Field":"hrs_day","Op":"gte","Values":["weekStart"]}]}},
+	"Lines":{"bill_rows":{"Parent":"bills","Link":"brw_bil_fk","Position":"brw_position","Minimum":1}},
+	"Lifecycles":{"hrs_billed":{"Resource":"hours","Editable":["Void"],"Frozen":["hrs_amount","hrs_day","hrs_job_fk"]}},
+	"Plans":{"steps":{"Start":"stp_start","End":"stp_end","After":"stp_stp_after_fk","Done":"ready","Weekdays":true}},
+	"Weeks":{"hours":{"Day":"hrs_day","Value":"hrs_amount","Person":"hrs_usr_fk","Rows":["hrs_job_fk","hrs_stp_fk"]}},
+	"Actions":{"bill":{"Description":"Bill the hours of a job.","Resource":"jobs","Scope":"open","Inputs":["bil_until"],"Creates":{"Create":"bills","Values":{"bil_name":"$job_name","bil_job_fk":"$job_id"},"Lines":[
+		{"Into":"bill_rows","Each":"hours","Link":"hrs_job_fk","Scope":"free","Until":{"hrs_day":"bil_until"},"Marks":"hrs_bil_fk","Merge":true,"Adds":["brw_quantity"],"Values":{"brw_name":"Hours","brw_quantity":"$hrs_amount","brw_price":"$hrs_rate"}}]}}},
+	"Policies":{"maker":{"Shared":["users","jobs","steps"],"Owner":{"hours":"hrs_usr_fk"},"Create":["hours"],"Edit":["hours","steps"],"Pages":["jobs","steps","hours"],"Hidden":{"jobs":["job_cost","job_rate"],"hours":["hrs_rate"]},"Only":{"steps":"ours"}}}}`
+	for i := 0; i < len(change); i += 2 {
+		if !strings.Contains(app+model, change[i]) {
+			t.Fatal("nothing to change:", change[i])
+		}
+		app, model = strings.Replace(app, change[i], change[i+1], 1), strings.Replace(model, change[i], change[i+1], 1)
+	}
+	for name, text := range map[string]string{"registry.json": model, "app.json": app, "seed.json": `{"users":[{"id":1,"version":1,"name":"Ada"},{"id":2,"version":1,"name":"Ben"}]}`,
+		"pages/jobs/index.html":  `<main source="jobs" live>{{range .rows}}{{.job_name}}{{end}}</main>`,
+		"pages/steps/index.html": `<main source="steps" live>{{with timeline "steps" .rows ""}}{{.Scale}} {{len .Bars}} {{len .Paths}} {{len .Undated}}{{end}}</main>`,
+		"pages/hours/index.html": `<main live>{{with week "hours"}}{{.Total}} {{range .Rows}}[{{.Key}}]{{end}}{{end}}</main>`} {
+		path := filepath.Join(dir, name)
+		if e := os.MkdirAll(filepath.Dir(path), 0o755); e != nil {
+			t.Fatal(e)
+		}
+		if e := os.WriteFile(path, []byte(text), 0o600); e != nil {
+			t.Fatal(e)
+		}
+	}
+	return dir
+}
+
+func TestPlansAreChecked(t *testing.T) {
+	for _, x := range [][3]string{
+		{`"Start":"stp_start","End":"stp_end"`, `"Start":"stp_end","End":"stp_end"`, "needs a start and an end"},
+		{`"After":"stp_stp_after_fk"`, `"After":"stp_job_fk"`, "to come after"},
+		{`"Done":"ready"`, `"Done":"other"`, "view of what is done"},
+		{`"Rows":["hrs_job_fk","hrs_stp_fk"]`, `"Rows":["hrs_day"]`, "cannot be about hrs_day"},
+		{`"Rows":["hrs_job_fk","hrs_stp_fk"]`, `"Rows":["hrs_stp_fk"]`, "does not ask for hrs_job_fk"},
+		{`"follows":"hrs_bil_fk.bil_status"`, `"follows":"hrs_bil_fk.bil_name2"`, "cannot follow"},
+		{`"agrees":{"hrs_job_fk":"stp_job_fk"}`, `"agrees":{"hrs_job_fk":"stp_name"}`, "cannot agree"},
+		{`"Marks":"hrs_bil_fk"`, `"Marks":"hrs_stp_fk"`, "bill"},
+		{`"Weekdays":true`, `"Weekdays":false`, ""},
+		{`"Until":{"hrs_day":"bil_until"}`, `"Until":{"hrs_day":"bil_name"}`, "bill"},
+		{`"Hidden":{"jobs":["job_cost","job_rate"]`, `"Hidden":{"jobs":["job_name"]`, "cannot do without job_name"},
+		{`"Hidden":{"jobs":["job_cost","job_rate"]`, `"Hidden":{"bills":["bil_name"]`, "cannot see"},
+		{`"Only":{"steps":"ours"}`, `"Only":{"hours":"free"}`, "shared hours"},
+		{`"Create":["hours"]`, `"Create":["hours"],"Actions":[]`, ""},
+	} {
+		a, e := Open(Options{Dir: workshop(t, "", x[0], x[1]), File: filepath.Join(t.TempDir(), "s.json")})
+		if e == nil {
+			a.Close()
+		}
+		if (e == nil) != (x[2] == "") || e != nil && !strings.Contains(e.Error(), x[2]) {
+			t.Errorf("%s: %v", x[1], e)
+		}
+	}
+}
+
+// Set BK_PLANS_TEST_DATABASE to repeat the same steps on PostgreSQL.
+func TestPlansAndWeeks(t *testing.T) {
+	o := Options{Dir: workshop(t, ""), DatabaseURL: os.Getenv("BK_PLANS_TEST_DATABASE"), Identities: []Identity{
+		{Login: "boss", User: 1, Role: "admin", Secret: "boss"}, {Login: "maker", User: 2, Role: "maker", Secret: "maker"}}}
+	if o.DatabaseURL == "" {
+		o.File = filepath.Join(t.TempDir(), "state.json")
+	} else {
+		first := o
+		first.InitDatabase = true
+		x, e := Open(first)
+		if e != nil {
+			t.Fatal(e)
+		}
+		x.Close()
+	}
+	a, e := Open(o)
+	if e != nil {
+		t.Fatal(e)
+	}
+	d := desk{t, a}
+	defer func() { d.a.Close() }()
+	step := func(id int) string {
+		x := d.a.state.find("steps", id)
+		return argString(x, "start") + " " + argString(x, "end")
+	}
+	patch := func(who, route string, id int, body string, want int) string {
+		t.Helper()
+		x := d.a.state.find(route, id)
+		s, _ := d.send(who, "PATCH", fmt.Sprintf("/api/%s/%d", route, id), "application/json", strings.NewReader(fmt.Sprintf(`{"%s_version":%v,%s}`, d.a.resource(route).prefix(), x["version"], body)), want)
+		return s
+	}
+
+	// A chain of steps. 2027-03-01 is a Monday.
+	d.post("boss", "/api/jobs", `{"job_name":"Website","job_cost":40}`, 200)
+	d.post("boss", "/api/jobs", `{"job_name":"Brochure","job_rate":60}`, 200)
+	d.post("boss", "/api/steps", `{"stp_name":"Draw","stp_job_fk":1,"stp_start":"2027-03-01","stp_end":"2027-03-03"}`, 200)
+	d.post("boss", "/api/steps", `{"stp_name":"Build","stp_job_fk":1,"stp_start":"2027-03-04","stp_end":"2027-03-08","stp_stp_after_fk":1}`, 200)
+	d.post("boss", "/api/steps", `{"stp_name":"Launch","stp_job_fk":1,"stp_end":"2027-03-09","stp_stp_after_fk":2}`, 200)
+	d.post("boss", "/api/steps", `{"stp_name":"Own","stp_end":"2027-03-09"}`, 200)
+	holds(t, d.post("boss", "/api/steps", `{"stp_name":"Early","stp_job_fk":1,"stp_start":"2027-03-02","stp_end":"2027-03-05","stp_stp_after_fk":1}`, 422), "has to be after 2027-03-03")
+	holds(t, d.post("boss", "/api/steps", `{"stp_name":"Other","stp_job_fk":2,"stp_end":"2027-03-20","stp_stp_after_fk":1}`, 422), "Draw has another")
+	holds(t, patch("boss", "steps", 1, `"stp_stp_after_fk":3`, 422), "already waits")
+	// Two days later: the next one keeps its three working days over a weekend.
+	patch("boss", "steps", 1, `"stp_start":"2027-03-03","stp_end":"2027-03-05"`, 200)
+	if step(2) != "2027-03-08 2027-03-10" || step(3) != " 2027-03-11" {
+		t.Fatal(step(2), step(3))
+	}
+	// Moving back leaves the others. Finished steps stay too.
+	patch("boss", "steps", 1, `"stp_start":"2027-03-01","stp_end":"2027-03-02"`, 200)
+	if step(2) != "2027-03-08 2027-03-10" {
+		t.Fatal(step(2))
+	}
+	patch("boss", "steps", 3, `"stp_done":true`, 200)
+	patch("boss", "steps", 2, `"stp_end":"2027-03-20"`, 200)
+	if step(3) != " 2027-03-11" {
+		t.Fatal(step(3))
+	}
+	holds(t, patch("boss", "steps", 2, `"stp_start":"2027-03-22","stp_end":"2027-03-20"`, 422), "is after")
+	patch("boss", "steps", 2, `"stp_start":"2027-03-22"`, 200)
+	if step(2) != "2027-03-22 2027-03-22" {
+		t.Fatal(step(2))
+	}
+	holds(t, d.get("boss", "/steps", 200), " 4 2 0")
+
+	// This role sees steps of jobs only, and no money.
+	if s := d.get("maker", "/api/steps", 200); strings.Contains(s, "Own") || !strings.Contains(s, "Launch") {
+		t.Fatal(s)
+	}
+	d.get("maker", "/api/steps/4", 404)
+	holds(t, d.get("maker", "/steps", 200), " 3 2 0")
+	lacks(t, d.get("maker", "/api/jobs", 200), "job_cost", "job_rate")
+	lacks(t, d.get("maker", "/api/jobs/1", 200), "job_cost", "job_rate")
+
+	// A week of hours. Every cell is one record.
+	const week = "2027-03-01"
+	d.form("maker", "/api/week/hours", 200, "start", week, "row", "1-1", "row", "2-0", "cell.1-1.0", "7,5", "was.1-1.0", "", "cell.1-1.1", "1:30", "was.1-1.1", "", "cell.2-0.4", "2", "was.2-0.4", "")
+	var sheet struct {
+		Total float64
+		Rows  []struct {
+			Key   string
+			Total float64
+		}
+	}
+	read := func() {
+		t.Helper()
+		sheet.Rows = nil
+		if e := json.Unmarshal([]byte(d.get("maker", "/api/week/hours?start=2027-03-06", 200)), &sheet); e != nil {
+			t.Fatal(e)
+		}
+	}
+	if read(); sheet.Total != 11 || len(sheet.Rows) != 2 || sheet.Rows[0].Total != 9 {
+		t.Fatal(sheet)
+	}
+	if x := d.a.state.find("hours", 1); x["rate"] != 80.0 {
+		t.Fatal(x)
+	}
+	lacks(t, d.get("maker", "/api/hours", 200), "hrs_rate")
+	d.form("maker", "/api/week/hours", 200, "start", week, "cell.1-1.0", "8", "was.1-1.0", "7.5", "cell.1-1.1", "", "was.1-1.1", "1.5")
+	if read(); sheet.Total != 10 || len(d.a.state.all("hours")) != 2 {
+		t.Fatal(sheet)
+	}
+	// Someone with an old page overwrites nothing, and a bad cell saves nothing.
+	d.form("maker", "/api/week/hours", 409, "start", week, "cell.1-1.0", "6", "was.1-1.0", "7.5")
+	d.form("maker", "/api/week/hours", 422, "start", week, "cell.1-1.0", "6", "was.1-1.0", "8", "cell.1-1.1", "x", "was.1-1.1", "")
+	d.form("maker", "/api/week/hours", 422, "start", week, "cell.1-1.0", "25", "was.1-1.0", "8")
+	holds(t, d.form("maker", "/api/week/hours", 422, "start", week, "row", "2-1", "cell.2-1.0", "1", "was.2-1.0", ""), "Draw has another")
+	if read(); sheet.Total != 10 {
+		t.Fatal(sheet)
+	}
+	holds(t, d.get("maker", "/hours?start=2027-03-08&copy=1&add=2-0&set.1=4", 200), "[1-1]", "[2-0]", "[2-4]")
+	// Nobody writes hours for another person here.
+	d.form("maker", "/api/week/hours", 403, "start", week, "person", "1", "row", "1-0", "cell.1-0.0", "1", "was.1-0.0", "")
+
+	// A bill takes the hours up to its last day, one line for each rate.
+	d.form("boss", "/api/week/hours", 200, "start", week, "row", "1-0", "cell.1-0.0", "1", "was.1-0.0", "", "cell.1-0.5", "3", "was.1-0.5", "")
+	patch("boss", "jobs", 1, `"job_rate":90`, 200)
+	d.form("boss", "/api/week/hours", 200, "start", week, "row", "1-0", "cell.1-0.1", "2", "was.1-0.1", "")
+	bill := func(until string, want int) string {
+		t.Helper()
+		return d.post("boss", "/api/actions/bill", fmt.Sprintf(`{"id":1,"version":%v,"bil_until":%q}`, d.a.state.find("jobs", 1)["version"], until), want)
+	}
+	bill("2027-03-03", 200)
+	lines := func(id int) string {
+		var out []string
+		for _, x := range d.a.state.where("bill_rows", d.a.resource("bill_rows").field("brw_bil_fk").Key, float64(id)) {
+			out = append(out, fmt.Sprint(x["quantity"], "x", x["price"]))
+		}
+		return strings.Join(out, " ")
+	}
+	if got := lines(1); got != "9 x 80 2 x 90" && got != "9x80 2x90" {
+		t.Fatal(got)
+	}
+	holds(t, bill("2027-03-03", 422), "nothing is left")
+	holds(t, patch("maker", "hours", 1, `"hrs_amount":3`, 422), "fixed")
+	d.form("maker", "/api/week/hours", 422, "start", week, "cell.1-1.0", "3", "was.1-1.0", "8")
+	d.form("maker", "/api/week/hours", 422, "start", week, "cell.1-1.0", "", "was.1-1.0", "8")
+	// A void bill gives its hours back.
+	patch("boss", "bills", 1, `"bil_status":"Sent"`, 200)
+	if x := d.a.state.find("hours", 1); x["billed"] != "Sent" {
+		t.Fatal(x)
+	}
+	patch("boss", "bills", 1, `"bil_status":"Void"`, 200)
+	patch("maker", "hours", 1, `"hrs_amount":4`, 200)
+	bill("2027-03-31", 200)
+	if got := strings.ReplaceAll(lines(2), " x ", "x"); got != "8x80 2x90" {
+		t.Fatal(got)
+	}
+	d.a.Close()
+	if a, e = Open(o); e != nil {
+		t.Fatal(e)
+	}
+	d.a = a
+	if x := d.a.state.find("hours", 1); x["billed"] != "Draft" || num(x[d.a.resource("hours").field("hrs_bil_fk").Key]) != 2 {
+		t.Fatal(x)
+	}
+	if got := weekOf("2027-03-07"); got != week || weekOf(week) != week || time.Now().IsZero() {
+		t.Fatal(got)
+	}
+}
+
+// Records from before a value was followed take it when they are read, chains
+// stay together on a timeline, and one kind of open cost is enough for a bill.
+func TestFollowedValuesAndChains(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "state.json")
+	steps := `,{"Into":"bill_rows","Each":"steps","Link":"stp_job_fk","Scope":"unbilled","Marks":"stp_bil_fk","Values":{"brw_name":"$stp_name","brw_quantity":1,"brw_price":5}}]}}}`
+	change := []string{`"brw_price":"$hrs_rate"}}]}}}`, `"brw_price":"$hrs_rate"}}` + steps,
+		`"steps":{"ready"`, `"steps":{"unbilled":[{"Field":"stp_done","Op":"eq","Values":["true"]},{"Field":"stp_bil_fk","Op":"missing"}],"ready"`,
+		`{"name":"stp_done"`, `{"name":"stp_bil_fk","label":"Bill","type":"integer","description":"A field.","optional":true,"derived":true},{"name":"stp_done"`}
+	a, e := Open(Options{Dir: workshop(t, "", change...), File: file})
+	if e != nil {
+		t.Fatal(e)
+	}
+	d := desk{t, a}
+	d.post("", "/api/jobs", `{"job_name":"Website"}`, 200)
+	for _, x := range []string{`"First","stp_start":"2027-03-01","stp_end":"2027-03-02"`, `"Between","stp_start":"2027-03-02","stp_end":"2027-03-02"`, `"Second","stp_start":"2027-03-03","stp_end":"2027-03-04","stp_stp_after_fk":1`} {
+		d.post("", "/api/steps", `{"stp_job_fk":1,"stp_name":`+x+`}`, 200)
+	}
+	plan, e := a.laidOut("steps", []Row{{"stp_id": 1.0}, {"stp_id": 2.0}, {"stp_id": 3.0}}, "")
+	if e != nil {
+		t.Fatal(e)
+	}
+	order := ""
+	for _, b := range plan.Bars {
+		order += fmt.Sprint(b.ID)
+	}
+	if order != "132" {
+		t.Fatal(order)
+	}
+	bill := func(want int) {
+		t.Helper()
+		d.post("", "/api/actions/bill", fmt.Sprintf(`{"id":1,"version":%v,"bil_until":"2027-03-31"}`, a.state.find("jobs", 1)["version"]), want)
+	}
+	bill(409)
+	d.send("", "PATCH", "/api/steps/1", "application/json", strings.NewReader(`{"stp_version":1,"stp_done":true}`), 200)
+	bill(200)
+	// Hours of a step that is on an earlier bill go on the next one.
+	d.post("", "/api/hours", `{"hrs_day":"2027-03-01","hrs_job_fk":1,"hrs_stp_fk":1,"hrs_amount":2}`, 200)
+	bill(200)
+	if x := a.state.find("hours", 1); x["billed"] != "Draft" || num(x[a.resource("hours").field("hrs_bil_fk").Key]) != 2 {
+		t.Fatal(x)
+	}
+	a.Close()
+	data, e := os.ReadFile(file)
+	if e != nil {
+		t.Fatal(e)
+	}
+	old := strings.ReplaceAll(string(data), `"billed":"Draft"`, `"billed":null`)
+	if old == string(data) {
+		t.Fatal("nothing was followed")
+	}
+	os.WriteFile(file, []byte(old), 0o600)
+	if a, e = Open(Options{Dir: workshop(t, "", append(change, `"Edit":["hours","steps"]`, `"Edit":["hours"]`)...), File: file}); e != nil {
+		t.Fatal(e)
+	}
+	defer a.Close()
+	if x := a.state.find("hours", 1); x["billed"] != "Draft" {
+		t.Fatal(x)
+	}
+}
+
+// An edited or new component shows on the next request, unless the server was
+// told that its files stay as they are.
+func TestPagesFollowTheirFiles(t *testing.T) {
+	for _, fixed := range []bool{false, true} {
+		dir := workshop(t, "")
+		part := filepath.Join(dir, "components", "job-line.html")
+		write := func(path, text string) {
+			t.Helper()
+			os.MkdirAll(filepath.Dir(path), 0o755)
+			if e := os.WriteFile(path, []byte(text), 0o600); e != nil {
+				t.Fatal(e)
+			}
+		}
+		write(part, `first {{template "deeper" .}}{{define "deeper"}}{{range .rows}}{{.job_name}}{{end}}{{end}}`)
+		write(filepath.Join(dir, "pages", "jobs", "index.html"), `<main source="jobs" live>{{template "job-line" .}}</main>`)
+		a, e := Open(Options{Dir: dir, File: filepath.Join(t.TempDir(), "s.json"), FixedPages: fixed})
+		if e != nil {
+			t.Fatal(e)
+		}
+		d := desk{t, a}
+		d.post("", "/api/jobs", `{"job_name":"Website"}`, 200)
+		holds(t, d.get("", "/jobs", 200), "first Website")
+		holds(t, d.get("", "/jobs", 200), "first Website")
+		write(part, `other {{len .rows}}`)
+		want := "other 1"
+		if fixed {
+			want = "first Website"
+		}
+		holds(t, d.get("", "/jobs", 200), want)
+		a.Close()
+	}
+}

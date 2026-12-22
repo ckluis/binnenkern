@@ -76,6 +76,9 @@ func (a *Engine) planEdit(r Resource, in Row) ExecutionPlan {
 	if a.calculated(r) {
 		return full("Calculated amounts")
 	}
+	if _, planned := a.config.Plans[r.Route]; planned {
+		return full("Dates that depend on each other")
+	}
 	for _, key := range p.Fields {
 		f := r.field(key)
 		if f == nil || f.Name != key || f.Managed || f.Key == "id" {
@@ -83,6 +86,9 @@ func (a *Engine) planEdit(r Resource, in Row) ExecutionPlan {
 		}
 		if f.Key == "version" {
 			continue
+		}
+		if a.followed(r.Route, key) {
+			return full("Copied to linked records")
 		}
 		if f.Ref != "" || f.Unique || len(f.Within) > 0 || f.Derived || f.historyExcluded() {
 			return full("Relationship, uniqueness or protected value")

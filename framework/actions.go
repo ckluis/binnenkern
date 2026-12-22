@@ -274,6 +274,7 @@ func (a *Engine) act(name string, in Row, editor bool, trial *State) (Row, error
 			// A repeated submission must meet a newer version.
 			root.touch(full, updated)
 			before[d.Creates.Create] = num(made["id"])
+			updated = state.find(d.Resource, id)
 			state.made = before
 			if trial == nil {
 				defer func() { state.made = nil }()
@@ -672,10 +673,25 @@ func (a *Engine) unavailable(name string, x Row, editor bool) string {
 		if a.root != nil {
 			root = a.root
 		}
+		// Rules that take over open records share a document. One of them is enough.
+		taken, left := 0, ""
 		for _, rule := range d.Creates.Lines {
-			if rule.Link != "" && rule.Rest == "" && len(root.lineRecords(&root.state, record{root.resource(d.Resource), x}, rule, nil, root.planned(d, x, nil))) == 0 {
-				return "There are no " + strings.ToLower(label(rule.Each)) + " to include."
+			if rule.Link == "" || rule.Rest != "" {
+				continue
 			}
+			empty := len(root.lineRecords(&root.state, record{root.resource(d.Resource), x}, rule, nil, root.planned(d, x, nil))) == 0
+			reason := "There are no " + strings.ToLower(label(rule.Each)) + " to include."
+			switch {
+			case empty && rule.Marks == "":
+				return reason
+			case empty && left == "":
+				left = reason
+			case !empty && rule.Marks != "":
+				taken++
+			}
+		}
+		if taken == 0 && left != "" {
+			return left
 		}
 	}
 	return ""

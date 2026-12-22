@@ -148,7 +148,9 @@ func (a *Engine) checkLifecycles() error {
 			return missing
 		}
 		f := r.field(name)
-		if f == nil || f.Type != "string" || len(f.Enum) == 0 || f.Optional || len(l.Allowed[""]) == 0 {
+		// A state that follows another record only decides what stays fixed.
+		follows := f != nil && f.Follows != ""
+		if f == nil || f.Type != "string" || len(f.Enum) == 0 || !follows && (f.Optional || len(l.Allowed[""]) == 0) || follows && (len(l.Allowed)+len(l.Via)+len(l.Fixed)+len(l.Required) != 0 || l.Creator != "" || l.ActionOnly || l.WorkflowOnly) {
 			return fmt.Errorf("invalid lifecycle for %s", name)
 		}
 		if l.Creator != "" {
@@ -233,10 +235,16 @@ func (a *Engine) enforceState(r Resource, old, x Row, transition bool, action st
 				for _, key := range l.Frozen {
 					field := r.field(key)
 					if old[field.Key] != x[field.Key] {
+						if f.Follows != "" {
+							return fmt.Errorf("%s is fixed. This is %s", field.Label, strings.ToLower(f.Label+" "+from))
+						}
 						return fmt.Errorf("%s is fixed after creation", key)
 					}
 				}
 			}
+		}
+		if f.Follows != "" {
+			continue
 		}
 		if transition && from != to && !slices.Contains(l.Allowed[from], to) {
 			return fmt.Errorf("%s cannot move from %s to %s", name, from, to)
