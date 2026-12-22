@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"html/template"
 	"maps"
+	"math"
 	"net/http"
 	"net/url"
 	"slices"
@@ -58,6 +59,10 @@ func label(s string) string {
 	}
 	return b.String()
 }
+
+// tidy removes the rounding noise of adding decimals, so that a template can
+// tell whether two amounts are equal.
+func tidy(n float64) float64 { return math.Round(n*1e6) / 1e6 }
 
 // reach reads a field of a row, or of a record it links to.
 func reach(key string) func(Row) any {
@@ -408,6 +413,22 @@ func (v *view) functions(ctx Row) template.FuncMap {
 			d, ok := v.a.config.Actions[name]
 			return ok && v.a.unavailable(name, v.a.state.find(d.Resource, num(id)), v.a.policy == nil) == ""
 		},
+		// ready keeps the rows an action can run on with nothing left to choose.
+		"ready": func(name string, rows []Row) []Row {
+			d, ok := v.a.config.Actions[name]
+			r := v.a.resource(d.Resource)
+			if !ok || r == nil {
+				return nil
+			}
+			var out []Row
+			for _, row := range rows {
+				x := v.a.state.find(r.Route, num(row[r.prefix()+"_id"]))
+				if v.a.unavailable(name, x, v.a.policy == nil) == "" && v.a.alone(d, x) {
+					out = append(out, row)
+				}
+			}
+			return out
+		},
 		"enabled": func(name string) bool {
 			f := v.a.feature(name)
 			k, n, _ := strings.Cut(f.Target, ":")
@@ -430,7 +451,14 @@ func (v *view) functions(ctx Row) template.FuncMap {
 			}
 			return fmt.Sprintf("%.1f%%", 100*x/y)
 		},
-		"difference": func(x, y float64) float64 { return x - y },
+		"difference": func(x, y float64) float64 { return tidy(x - y) },
+		"sum": func(list ...float64) float64 {
+			total := 0.0
+			for _, x := range list {
+				total += x
+			}
+			return tidy(total)
+		},
 		"noun": func(route string) string {
 			if r := v.a.resource(route); r != nil {
 				return strings.ToLower(r.noun())

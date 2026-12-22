@@ -60,7 +60,7 @@ func (a *Engine) checkImports() error {
 		}
 		usable := func(name string) bool {
 			f := r.field(name)
-			return f != nil && !f.protected() && !f.Managed && f.Key != "id" && f.Key != "version"
+			return f != nil && !f.Managed && f.Key != "id" && f.Key != "version"
 		}
 		seen := map[string]bool{}
 		for _, name := range append(slices.Clone(m.Fields), m.Fixed...) {
@@ -92,6 +92,10 @@ func (a *Engine) checkImports() error {
 		}
 	}
 	return nil
+}
+
+func every(names []string, ok func(string) bool) bool {
+	return !slices.ContainsFunc(names, func(name string) bool { return !ok(name) })
 }
 
 // target is one thing a column can fill.
@@ -127,6 +131,9 @@ func (v *view) importable(route string) Row {
 		return nil
 	}
 	var fixed, fields []Field
+	if !every(append(slices.Clone(m.Fixed), m.Key...), func(name string) bool { return r.field(name) != nil }) {
+		return nil
+	}
 	for _, name := range m.Fixed {
 		f := *r.field(name)
 		if value, ok := v.given(f); ok {
@@ -139,7 +146,9 @@ func (v *view) importable(route string) Row {
 		fixed = append(fixed, f)
 	}
 	for _, name := range m.Fields {
-		fields = append(fields, *r.field(name))
+		if f := r.field(name); f != nil {
+			fields = append(fields, *f)
+		}
 	}
 	out := Row{"route": route, "label": m.Label, "fixed": fixed, "fields": fields, "limit": maxImportRows}
 	if m.Batch != "" {
@@ -544,6 +553,12 @@ type importInput struct {
 func (a *Engine) runImport(route string, in importInput, preview bool) (Row, error) {
 	m := a.config.Imports[route]
 	r := a.resource(route)
+	// Fields this role cannot see are not part of its import.
+	seen := func(name string) bool { return r.field(name) != nil }
+	if !every(m.Fixed, seen) || !every(m.Key, seen) {
+		return nil, errors.New("this import needs a field you have no access to")
+	}
+	m.Fields = slices.DeleteFunc(slices.Clone(m.Fields), func(name string) bool { return !seen(name) })
 	header, rows, lines, e := readCSV(in.Text)
 	if e != nil {
 		return nil, e
@@ -669,7 +684,7 @@ func (a *Engine) runImport(route string, in importInput, preview bool) (Row, err
 		}
 		return strings.Join(parts, "\x00")
 	}
-	had, seen := map[string]int{}, map[string]int{}
+	had, met := map[string]int{}, map[string]int{}
 	if len(m.Key) > 0 {
 		for _, x := range full.state.all(route) {
 			had[key(func(name string) any { return x[target.field(name).Key] })]++
@@ -732,12 +747,12 @@ func (a *Engine) runImport(route string, in importInput, preview bool) (Row, err
 		k := ""
 		if problem == "" && len(missing) == 0 && len(m.Key) > 0 {
 			k = key(func(name string) any { return values[name] })
-			seen[k]++
-			if m.Repeat && seen[k] <= had[k] {
+			met[k]++
+			if m.Repeat && met[k] <= had[k] {
 				state = "duplicate"
 			} else if !m.Repeat && had[k] > 0 {
 				state = "duplicate"
-			} else if !m.Repeat && seen[k] > 1 {
+			} else if !m.Repeat && met[k] > 1 {
 				fail("the same row occurs twice in this file")
 			}
 		}

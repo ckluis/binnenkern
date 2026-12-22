@@ -173,7 +173,7 @@ func (a *Engine) validateFlows() error {
 			if len(step.Set) > 0 {
 				n++
 				for key, value := range step.Set {
-					if f := a.resource(a.on(step, f)).field(key); f == nil || f.Ref != "" || !a.checkValue(f, value, made, r) {
+					if f := a.resource(a.on(step, f)).field(key); f == nil || f.Ref != "" && value != nil || !a.checkValue(f, value, made, r) {
 						return fail
 					}
 				}

@@ -899,11 +899,12 @@ func (a *Engine) validateRecords(s State, r *Resource, pick map[string]map[int]b
 				}
 				for k := range r.Fields {
 					own := &r.Fields[k]
-					// An optional link left empty makes no claim about the parent.
+					// An optional link left empty makes no claim about the parent, and
+					// neither does a link with a role, such as the account it was booked to.
 					if own.Optional && x[own.Key] == nil {
 						continue
 					}
-					if own.Ref == parent.Ref && own.From == "" && own.Name == r.prefix()+"_"+a.resource(parent.Ref).prefix()+"_fk" && ref[parent.Key] != x[own.Key] {
+					if own.Ref == parent.Ref && own.From == "" && own.Name == r.prefix()+"_"+a.resource(parent.Ref).prefix()+"_fk" && parent.Name == target.prefix()+"_"+a.resource(parent.Ref).prefix()+"_fk" && ref[parent.Key] != x[own.Key] {
 						return fmt.Errorf("inconsistent parent for %s", f.Name)
 					}
 				}

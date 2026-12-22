@@ -197,6 +197,8 @@
    row.remove();number(table)
   }
   for(const table of all('[data-lines][data-start]',root))for(let n=rows(table).length;n<Number(table.dataset.start||1);n++)add(table,false)
+  // A form that is part of the page shows its outcome without a click.
+  for(const form of all('form[data-preview]:not([popover])',root))if(!form.closest('details:not([open])'))calculate(form)
  }
  window.hydrateLines=hydrate
  // A native reset cannot bring removed rows back, so read the saved record again.

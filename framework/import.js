@@ -145,8 +145,8 @@
   const area=one('[data-import-preview]',form),box=make('section',null,{className:'importdone'})
   box.append(make('h2',done.counts.new+(done.counts.new===1?' row':' rows')+' imported'))
   const left=[]
-  if(done.counts.duplicate)left.push(done.counts.duplicate+' were there already')
-  if(done.counts.wrong)left.push(done.counts.wrong+' had a problem and were left out')
+  if(done.counts.duplicate)left.push(done.counts.duplicate+(done.counts.duplicate===1?' was':' were')+' there already')
+  if(done.counts.wrong)left.push(done.counts.wrong+' had a problem and '+(done.counts.wrong===1?'was':'were')+' left out')
   if(left.length)box.append(make('p',left.join('. ')+'.'))
   if(done.rows.length){
    const list=make('ul')
