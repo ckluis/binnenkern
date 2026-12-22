@@ -27,7 +27,7 @@ func (v *view) reference(route string, f Field, selected any, required bool, non
 	if len(none) > 0 {
 		props["none"], props["blank"] = none[0], none[0]
 	}
-	if len(a.state.all(f.Ref)) > 80 {
+	if a.state.size(f.Ref) > 80 {
 		props["large"] = true
 		if row := a.state.find(f.Ref, parseID(id)); row != nil {
 			props["current"] = a.called(*a.resource(f.Ref), row)
@@ -95,7 +95,7 @@ func (a *Engine) referenceOptions(w http.ResponseWriter, r *http.Request) {
 		parentKey = a.resource(f.Ref).field(parent["ref"].(string)).Key
 	}
 	choices := []Row{}
-	for _, row := range a.state.all(f.Ref) {
+	for _, row := range v.named(*f, q, args.Get("parent"), parent) {
 		if parentKey != "" && fmt.Sprint(row[parentKey]) != args.Get("parent") {
 			continue
 		}

@@ -422,18 +422,18 @@ WHERE sn.nspname=$1 AND c.contype='f' AND cardinality(c.conkey)=1 AND c.convalid
 
 func (a *Engine) scanRecord(rows *sql.Rows, r Resource) (Row, error) {
 	var raw []byte
-	var values Row
 	if err := rows.Scan(&raw); err != nil {
 		return nil, err
 	}
+	return a.decodeRow(r, raw)
+}
+
+// decodeRow turns the columns of a table into a record.
+func (a *Engine) decodeRow(r Resource, raw []byte) (Row, error) {
+	var values Row
 	if err := json.Unmarshal(raw, &values); err != nil {
 		return nil, err
 	}
-	return a.record(r, values)
-}
-
-// record turns the columns of a table into a record.
-func (a *Engine) record(r Resource, values Row) (Row, error) {
 	if err := a.protectRow(r, values, false); err != nil {
 		return nil, err
 	}

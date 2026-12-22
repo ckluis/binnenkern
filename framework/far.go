@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"database/sql"
-	"encoding/json"
 	"fmt"
 	"io"
 	"log"
@@ -84,18 +83,19 @@ func (a *Engine) keeps() int {
 
 // read runs one query over the list. The text follows WHERE.
 func (h *far) read(text string, args ...any) []Row {
-	r := *h.a.resource(h.route)
 	out := []Row{}
+	h.stream(text, args, func(x Row) { out = append(out, x) })
+	return out
+}
+func (h *far) stream(text string, args []any, use func(Row)) {
+	r := *h.a.resource(h.route)
 	h.ask("SELECT row_to_json(t)::text AS body FROM "+h.a.db.schema+q(r.Table)+" t WHERE "+text, args, func(raw []byte) error {
-		var values Row
-		if e := json.Unmarshal(raw, &values); e != nil {
-			return e
+		x, e := h.a.decodeRow(r, raw)
+		if e == nil {
+			use(x)
 		}
-		x, e := h.a.record(r, values)
-		out = append(out, x)
 		return e
 	})
-	return out
 }
 
 // ask passes on the column body of every row of a query. The query sees one
@@ -750,8 +750,31 @@ func (a *Engine) overtake(ctx context.Context, tx *sql.Tx, h *far, r Resource) e
 			delete(i.sums, t)
 		}
 	}
-	if slices.ContainsFunc(r.Fields, privateWord) {
-		i.words = nil
+	if i.words != nil && slices.ContainsFunc(r.Fields, privateWord) {
+		// The old values stay known. Finding out which of them nobody has any
+		// more would read the whole list.
+		for part := range slices.Chunk(ids, 5000) {
+			rows, e := tx.QueryContext(ctx, "SELECT row_to_json(t)::text FROM "+a.db.schema+q(r.Table)+" t WHERE "+h.id()+"=ANY(string_to_array($1,',')::bigint[])", joined(part))
+			if e != nil {
+				return e
+			}
+			for rows.Next() {
+				var raw []byte
+				if e = rows.Scan(&raw); e == nil {
+					var x Row
+					if x, e = a.decodeRow(r, raw); e == nil {
+						i.words.replace(r, nil, x)
+					}
+				}
+				if e != nil {
+					rows.Close()
+					return e
+				}
+			}
+			if e = rows.Err(); e != nil {
+				return e
+			}
+		}
 	}
 	return nil
 }

@@ -248,6 +248,12 @@ func (a *Engine) as(id Identity) *Engine {
 		}
 		return y
 	}
+	scope.count = func(route string) int {
+		if l := (&view{a: b}).lazily(route); l != nil {
+			return l.count()
+		}
+		return len(scope.all(route))
+	}
 	b.state.scope = scope
 	return b
 }

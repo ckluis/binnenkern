@@ -102,6 +102,9 @@ func (s State) before(route string, id int) Row {
 
 // size counts the records of a resource.
 func (s State) size(route string) int {
+	if s.scope != nil && s.scope.list[route] == nil && s.distant(route) != nil && s.scope.count != nil {
+		return s.scope.count(route)
+	}
 	if h := s.far(route); h != nil && s.scope == nil {
 		n := h.count()
 		for _, x := range s.over[route] {
@@ -487,6 +490,8 @@ type scoped struct {
 	show func(route string, x Row) Row
 	seen map[string]map[int]Row
 	list map[string][]Row
+	// count tells how many records of a long list the person sees.
+	count func(route string) int
 }
 
 func (v *scoped) project(route string, x Row) Row {
@@ -672,6 +677,10 @@ func (a *Engine) secrets(s *State) *vocabulary {
 	for _, r := range a.model {
 		for _, f := range r.Fields {
 			if privateWord(f) {
+				if h := s.distant(r.Route); h != nil {
+					h.values(f, func(v string) { w.add(v, 1) })
+					continue
+				}
 				for _, x := range s.all(r.Route) {
 					w.add(argString(x, f.Key), 1)
 				}

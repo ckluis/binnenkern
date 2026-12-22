@@ -139,8 +139,8 @@ func (v *view) importable(route string) Row {
 		if value, ok := v.given(f); ok {
 			f.Default = value
 		} else if f.Ref != "" {
-			if rows := a.state.all(f.Ref); len(rows) == 1 {
-				f.Default = rows[0]["id"]
+			if a.state.size(f.Ref) == 1 {
+				f.Default = a.state.all(f.Ref)[0]["id"]
 			}
 		}
 		fixed = append(fixed, f)
@@ -160,7 +160,7 @@ func (v *view) importable(route string) Row {
 		var list []*batch
 		byName := map[string]*batch{}
 		key := r.field(m.Batch).Key
-		for _, x := range a.state.all(route) {
+		for _, x := range a.narrowedBy(&a.state, route, []Condition{{Field: m.Batch, Op: "present"}}) {
 			name := argString(x, key)
 			if name == "" {
 				continue

@@ -107,9 +107,10 @@ func (a *Engine) quality(v *view) []Row {
 		if !a.visibleQuality(d) {
 			continue
 		}
-		rows := v.rows(d.Resource)
-		n := len(v.scope(rows, d.Resource, d.Scope))
-		out = append(out, Row{"name": name, "node": "quality:" + name, "resource": d.Resource, "label": d.Label, "severity": d.Severity, "owner": d.Owner, "count": n, "population": len(rows), "remedy": d.Remedy, "link": a.reportLink(d.Resource, url.Values{"scope": {d.Scope}}), "revision": a.state.Revision, "catalog": a.version})
+		rows := v.listOf(d.Resource)
+		n, _ := length(v.scopeOf(rows, d.Resource, d.Scope))
+		population, _ := length(rows)
+		out = append(out, Row{"name": name, "node": "quality:" + name, "resource": d.Resource, "label": d.Label, "severity": d.Severity, "owner": d.Owner, "count": n, "population": population, "remedy": d.Remedy, "link": a.reportLink(d.Resource, url.Values{"scope": {d.Scope}}), "revision": a.state.Revision, "catalog": a.version})
 	}
 	return out
 }

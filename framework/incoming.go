@@ -343,7 +343,7 @@ func (m *mailing) knownSender(address string) (person Row, party record) {
 	same := func(x Row, key string) bool { return strings.EqualFold(argString(x, key), address) }
 	find := func(route, name string) Row {
 		r := m.full.resource(route)
-		for _, x := range m.full.state.all(route) {
+		for _, x := range m.full.sameText(r, name, address) {
 			if same(x, r.field(name).Key) {
 				return x
 			}

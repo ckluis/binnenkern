@@ -120,28 +120,27 @@ func (a *Engine) workspace(w http.ResponseWriter, req *http.Request) bool {
 				}
 			}
 		}
-		var rows []Row
+		var rows any
 		if id > 0 {
 			rows = []Row{a.context(r, a.state.find(route, id), 0)}
 		} else {
 			var e error
-			if rows, e = v.selected(&r); e != nil {
+			if rows, e = v.chosen(&r); e != nil {
 				invalidList(w, req)
 				return true
 			}
 			if v.args.Get("queue") == "1" {
 				if queue, ok := a.policy.Queue[r.Route]; ok {
-					rows = slices.DeleteFunc(slices.Clone(rows), func(row Row) bool { return row[queue.Field] != queue.Value || row["onHold"] == true })
+					rows = slices.DeleteFunc(slices.Clone(rowsOf(whereOf(rows, queue.Field, "eq", queue.Value))), func(row Row) bool { return row[queue.Field] != queue.Value || row["onHold"] == true })
 				} else {
-					rows = nil
+					rows = []Row(nil)
 				}
 			}
 		}
-		allRows := rows
-		count := len(rows)
-		rows, prev, next := v.window(rows, 40)
+		count, _ := length(rows)
+		shown, prev, next := v.windowed(rows, 40)
 		items := []Row{}
-		for _, row := range rows {
+		for _, row := range shown {
 			key := r.prefix() + "_id"
 			x := a.state.find(r.Route, num(row[key]))
 			actions := []Row{}
@@ -198,7 +197,11 @@ func (a *Engine) workspace(w http.ResponseWriter, req *http.Request) bool {
 			}
 			list["views"] = views
 			if p.Value != "" && r.field(p.Value) != nil {
-				list["total"] = a.displayMeasure(r, p.Value, v.total(allRows, p.Value))
+				if total, e := v.totalOf(rows, p.Value); e == nil {
+					list["total"] = a.displayMeasure(r, p.Value, total)
+				} else {
+					list["total"] = a.displayMeasure(r, p.Value, v.total(rowsOf(rows), p.Value))
+				}
 			}
 			columns := []Row{}
 			for _, key := range []string{p.Title, p.State, p.Value, p.Due} {

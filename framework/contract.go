@@ -599,7 +599,13 @@ func (a *Engine) mcp(w http.ResponseWriter, r *http.Request, editor bool) {
 }
 func (a *Engine) read(r Resource, id int, editor bool) (any, error) {
 	list := []Row{}
-	for _, x := range a.state.all(r.Route) {
+	rows := []Row{a.state.find(r.Route, id)}
+	if id == 0 {
+		rows = a.state.all(r.Route)
+	} else if rows[0] == nil {
+		rows = nil
+	}
+	for _, x := range rows {
 		if !editor && a.opt.ReaderOwner > 0 && x["owner"] != nil && num(x["owner"]) != a.opt.ReaderOwner {
 			continue
 		}

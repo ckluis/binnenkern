@@ -406,7 +406,7 @@ func (v *view) counted(r *Resource, c Collection) ([]Row, error) {
 	}
 	var out []Row
 next:
-	for _, x := range a.state.all(r.Route) {
+	for _, x := range a.narrowed(&a.state, r.Route, c.Scope) {
 		for _, t := range tests {
 			if !t.rule.holds(x[t.key]) {
 				continue next

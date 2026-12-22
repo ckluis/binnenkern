@@ -29,7 +29,7 @@ func (a *Engine) guide(editor bool) Row {
 			item["query"] = x.Terms[0]
 		}
 		if t.Scope != "" && t.Resource != "" {
-			item["count"] = len(v.scope(v.rows(t.Resource), t.Resource, t.Scope))
+			item["count"], _ = length(v.scopeOf(v.listOf(t.Resource), t.Resource, t.Scope))
 		}
 		tasks = append(tasks, item)
 	}

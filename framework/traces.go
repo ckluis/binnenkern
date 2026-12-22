@@ -1265,7 +1265,7 @@ func (a *Engine) scanned(code string) []Row {
 			continue
 		}
 		key := r.field(c.Field).Key
-		for _, x := range a.state.all(c.Resource) {
+		for _, x := range a.sameText(r, c.Field, code) {
 			if len(out) < 20 && strings.EqualFold(argString(x, key), code) {
 				add(r, x, c.About)
 			}

@@ -1,8 +1,10 @@
 package binnenkern
 
 import (
+	"encoding/json"
 	"fmt"
 	"html/template"
+	"maps"
 	"math/big"
 	"reflect"
 	"slices"
@@ -78,6 +80,7 @@ func (l *list) some(limit, skip int) []Row {
 	return l.shown(l.h.read(text, l.args...))
 }
 func (l *list) shown(rows []Row) []Row {
+	l.linked(rows)
 	out := make([]Row, 0, len(rows))
 	for _, x := range rows {
 		if scope := l.v.a.state.scope; scope != nil {
@@ -88,6 +91,29 @@ func (l *list) shown(rows []Row) []Row {
 		}
 	}
 	return out
+}
+
+// linked reads the records that these ones link to at once, because a page
+// shows their names.
+func (l *list) linked(rows []Row) {
+	if len(rows) < 2 {
+		return
+	}
+	for _, f := range l.r.Fields {
+		h := l.v.a.main().state.distant(f.Ref)
+		if h == nil {
+			continue
+		}
+		ids := map[int]bool{}
+		for _, x := range rows {
+			if id := num(x[f.Key]); id > 0 {
+				ids[id] = true
+			}
+		}
+		if len(ids) < keptRows/4 {
+			h.some(slices.Sorted(maps.Keys(ids)))
+		}
+	}
 }
 
 // answer reads one value. It stays right until something is saved.
@@ -328,6 +354,20 @@ func (l *list) total(key string, weight ...string) (float64, bool) {
 	return out, true
 }
 
+// addUp adds up a field without rounding each value.
+func (l *list) addUp(key string) (float64, bool) {
+	f := l.r.field(key)
+	if f == nil || !numeric(f) || !l.plain(*f) {
+		return 0, false
+	}
+	n, ok := new(big.Rat).SetString(l.answer("coalesce(sum(t." + q(f.Name) + "),0)"))
+	if !ok {
+		return 0, false
+	}
+	out, _ := n.Float64()
+	return out, true
+}
+
 // found keeps the records that a person finds by the words they typed.
 func (l *list) found(text string) *list {
 	if text == "" {
@@ -419,6 +459,138 @@ func (a *Engine) mentions(r *Resource, x Row, word string, depth int) bool {
 		}
 	}
 	return false
+}
+
+// firstMatches is how many records of a long list a search looks through.
+const firstMatches = 200
+
+// titled lists the records whose title has a part of a text, the newest last.
+func (a *Engine) titled(r Resource, f Field, text string) []Row {
+	v := view{a: a}
+	l := v.lazily(r.Route)
+	if l == nil || !a.unicodeText() || !l.plain(f) || strings.ContainsRune(text, 0) {
+		return a.state.all(r.Route)
+	}
+	title := lowered("t." + q(f.Name))
+	begins, inside := l.with(), l.with()
+	begins.add("strpos(' '||" + title + "," + begins.bind(" "+text) + "::text)>0")
+	word := inside.bind(text) + "::text"
+	inside.add("strpos(" + title + "," + word + ")>0 AND strpos(' '||" + title + ",' '||" + word + ")=0")
+	out := slices.Concat(begins.newest(maxFoundEach), inside.newest(maxFoundEach))
+	inOrder(out)
+	return out
+}
+
+// newest gives the last records of a selection as they are stored.
+func (l *list) newest(limit int) []Row {
+	return l.stored(l.h.read(l.where()+" ORDER BY "+l.h.id()+" DESC LIMIT "+strconv.Itoa(limit), l.args...))
+}
+func (l *list) stored(rows []Row) []Row {
+	scope := l.v.a.state.scope
+	if scope == nil {
+		return rows
+	}
+	out := rows[:0]
+	for _, x := range rows {
+		if y := scope.project(l.r.Route, x); y != nil {
+			out = append(out, y)
+		}
+	}
+	return out
+}
+func (a *Engine) unicodeText() bool { return a.main().unicode }
+
+// sameText lists the records with a text, whatever its capitals.
+func (a *Engine) sameText(r *Resource, name, text string) []Row {
+	f := r.field(name)
+	l := (&view{a: a}).lazily(r.Route)
+	if l == nil || f == nil || !a.unicodeText() || !l.plain(*f) || strings.ContainsRune(text, 0) {
+		return a.state.all(r.Route)
+	}
+	l.add(lowered("t."+q(f.Name)) + "=" + lowered(l.bind(text)+"::text"))
+	return l.stored(l.h.read(l.where()+" ORDER BY "+l.h.id(), l.args...))
+}
+
+// named lists the records whose name has a part of a text, for a choice.
+func (v *view) named(f Field, text, parent string, depends Row) []Row {
+	l := v.lazily(f.Ref)
+	if l == nil || !v.a.unicodeText() || strings.ContainsRune(text, 0) {
+		return v.a.state.all(f.Ref)
+	}
+	if depends != nil && parent != "" {
+		if l = l.filter(depends["ref"].(string), "eq", parent); l == nil {
+			return v.a.state.all(f.Ref)
+		}
+	}
+	if fits := l.scoped(f.Ref, f.Fits); fits != nil {
+		l = fits
+	}
+	if text != "" {
+		l = l.with()
+		number := l.bind(text) + "::text"
+		l.add("(" + l.mentions(l.r, "t", number, 1) + " OR " + l.h.id() + "::text=" + number + ")")
+	}
+	return l.stored(l.h.read(l.where()+" ORDER BY "+l.h.id()+" LIMIT "+strconv.Itoa(firstMatches), l.args...))
+}
+
+// values reads one field of every record.
+func (h *far) values(f Field, use func(string)) {
+	r := *h.a.resource(h.route)
+	h.ask("SELECT json_build_object('"+f.Name+"',t."+q(f.Name)+",'"+r.prefix()+"_id',"+h.id()+")::text AS body FROM "+h.a.db.schema+q(r.Table)+" t WHERE t."+q(f.Name)+" IS NOT NULL", nil, func(raw []byte) error {
+		var one Row
+		if e := json.Unmarshal(raw, &one); e != nil {
+			return e
+		}
+		r.Fields = []Field{f}
+		if e := h.a.protectRow(r, one, false); e != nil {
+			return e
+		}
+		use(argString(one, f.Name))
+		return nil
+	})
+}
+
+// holding lists the records whose text can have one of the private values that
+// a transaction adds.
+func (a *Engine) holding(s *State, route string, f Field, added *vocabulary, recheck bool) []Row {
+	h := s.far(route)
+	if h == nil || !recheck || !a.unicode || h.sealed(f) || len(added.count) > 50 {
+		return s.all(route)
+	}
+	c := clauses{h: h}
+	var either []string
+	text := lowered("t." + q(f.Name))
+	for _, word := range slices.Sorted(maps.Keys(added.count)) {
+		if strings.ContainsRune(word, 0) {
+			return s.all(route)
+		}
+		either = append(either, "strpos("+text+","+lowered(c.bind(word)+"::text")+")>0")
+	}
+	return s.corrected(route, h.read(strings.Join(either, " OR ")+" ORDER BY "+h.id(), c.args...), func(Row) bool { return true })
+}
+
+// each goes over the records of a list without holding them all.
+func each(rows any, use func(Row)) {
+	l, ok := rows.(*list)
+	if !ok || l.read {
+		for _, x := range rowsOf(rows) {
+			use(x)
+		}
+		return
+	}
+	var some []Row
+	pass := func() {
+		for _, x := range l.shown(some) {
+			use(x)
+		}
+		some = some[:0]
+	}
+	l.h.stream(l.where()+" ORDER BY "+strings.Join(append(slices.Clone(l.order), l.h.id()), ","), l.args, func(x Row) {
+		if some = append(some, x); len(some) == 1000 {
+			pass()
+		}
+	})
+	pass()
 }
 
 // What follows gives the functions of a template both kinds of lists.

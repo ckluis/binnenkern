@@ -178,7 +178,7 @@ func (a *Engine) lookUp(q string) []Row {
 		}
 		begins, contains := 0, 0
 		// New records come first: people look for what they just worked on.
-		rows := a.state.all(r.Route)
+		rows := a.titled(r, *f, q)
 		for i := len(rows) - 1; i >= 0 && begins < maxFoundEach; i-- {
 			title := strings.ToLower(argString(rows[i], f.Key))
 			at := strings.Index(title, q)

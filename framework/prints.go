@@ -93,7 +93,8 @@ func (v *view) single(route string) (Row, error) {
 	if r == nil {
 		return nil, nil
 	}
-	for _, x := range v.rows(route) {
+	first, _, _ := v.windowed(v.listOf(route), 1)
+	for _, x := range first {
 		id := num(x[r.prefix()+"_id"])
 		out := v.a.context(*r, v.a.state.find(route, id), 0)
 		out["id"], out["route"] = float64(id), route
@@ -118,6 +119,7 @@ func (a *Engine) printHTTP(w http.ResponseWriter, r *http.Request, editor bool) 
 	}
 	v := a.newView(r)
 	var ids []int
+	more := 0
 	if one {
 		id, e := strconv.Atoi(text)
 		if e != nil || a.state.find(route, id) == nil {
@@ -126,17 +128,19 @@ func (a *Engine) printHTTP(w http.ResponseWriter, r *http.Request, editor bool) 
 		}
 		ids = []int{id}
 	} else {
-		rows, e := v.selected(res)
+		rows, e := v.chosen(res)
 		if e != nil {
 			invalidList(w, r)
 			return true
 		}
-		for _, x := range rows {
+		v.args.Del("page")
+		shown, _, _ := v.windowed(rows, mostPrints)
+		for _, x := range shown {
 			ids = append(ids, num(x[res.prefix()+"_id"]))
 		}
+		count, _ := length(rows)
+		more = max(0, count-mostPrints)
 	}
-	more := max(0, len(ids)-mostPrints)
-	ids = ids[:len(ids)-more]
 	ctx := Row{"route": route, "id": 0}
 	t, _, e := a.templates(v, ctx, io.Discard)
 	var sheets bytes.Buffer

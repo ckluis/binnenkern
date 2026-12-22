@@ -459,7 +459,7 @@ func (a *Engine) exportHTTP(w http.ResponseWriter, r *http.Request, editor bool)
 		return true
 	}
 	v := a.newView(r)
-	rows, e := v.selected(res)
+	rows, e := v.chosen(res)
 	if e != nil {
 		result(w, nil, e)
 		return true
@@ -477,7 +477,7 @@ func (a *Engine) exportHTTP(w http.ResponseWriter, r *http.Request, editor bool)
 		line = append(line, sheetText(c["label"].(string)))
 	}
 	out.Write(line)
-	for _, x := range rows {
+	each(rows, func(x Row) {
 		line = []string{strings.ToUpper(res.prefix()) + "-" + plain(x[res.prefix()+"_id"])}
 		for _, c := range columns {
 			f := c["field"].(Field)
@@ -491,7 +491,7 @@ func (a *Engine) exportHTTP(w http.ResponseWriter, r *http.Request, editor bool)
 			}
 		}
 		out.Write(line)
-	}
+	})
 	out.Flush()
 	return true
 }

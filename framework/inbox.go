@@ -185,7 +185,9 @@ func (a *Engine) inScope(route, scope string) []Row {
 	rows, ok := c.views[key]
 	if !ok {
 		rows = a.filtered(root.narrowed(&root.state, route, scope), root.resource(route), scope)
-		c.views[key] = rows
+		if len(rows) <= 20000 {
+			c.views[key] = rows
+		}
 	}
 	return rows
 }
@@ -222,6 +224,9 @@ func holdsAll(rules []Condition, keys []string, x Row) bool {
 
 // tally counts the records of a view for a badge or a tab.
 func (a *Engine) tally(route, scope string) int {
+	if l := a.viewed(route, scope); l != nil {
+		return l.count()
+	}
 	return len(a.inScope(route, scope))
 }
 
@@ -230,6 +235,11 @@ func (a *Engine) tallied(route, scope, name string) (float64, error) {
 	r := a.resource(route)
 	if r == nil || r.field(name) == nil || r.field(name).protected() {
 		return 0, fmt.Errorf("no visible field %s of %s", name, route)
+	}
+	if l := a.viewed(route, scope); l != nil {
+		if n, ok := l.addUp(name); ok {
+			return n, nil
+		}
 	}
 	return addUp(a.inScope(route, scope), r.field(name).Key), nil
 }
@@ -247,15 +257,13 @@ func (a *Engine) figures() []Row {
 			continue
 		}
 		q := url.Values{"scope": {f.Scope}}
-		rows := a.inScope(f.Resource, f.Scope)
 		if f.Owner != "" {
-			rows = a.ownedBy(rows, r, f.Owner)
 			q.Set(f.Owner, strconv.Itoa(a.actor.User))
 		}
-		x := Row{"label": f.Label, "count": len(rows), "value": strconv.Itoa(len(rows)), "summed": f.Sum != "", "alert": f.Alert && len(rows) > 0, "href": "", "noun": r.noun()}
+		count, sum := a.figure(f, r)
+		x := Row{"label": f.Label, "count": count, "value": strconv.Itoa(count), "summed": f.Sum != "", "alert": f.Alert && count > 0, "href": "", "noun": r.noun()}
 		if f.Sum != "" {
 			field := r.field(f.Sum)
-			sum := addUp(rows, field.Key)
 			if field.Unit != "" {
 				x["value"] = a.display(field.Unit, sum)
 			} else {
@@ -268,6 +276,66 @@ func (a *Engine) figures() []Row {
 		out = append(out, x)
 	}
 	return out
+}
+
+// figure counts and adds up what one number of a home page stands for.
+func (a *Engine) figure(f Figure, r *Resource) (int, float64) {
+	if l := a.viewed(f.Resource, f.Scope); l != nil {
+		if f.Owner != "" && a.actor.User > 0 {
+			l = l.filter(f.Owner, "eq", a.actor.User)
+		} else if f.Owner != "" {
+			return 0, 0
+		}
+		if l != nil && f.Sum == "" {
+			return l.count(), 0
+		} else if l != nil {
+			if sum, ok := l.addUp(f.Sum); ok {
+				return l.count(), sum
+			}
+		}
+	}
+	rows := a.inScope(f.Resource, f.Scope)
+	if f.Owner != "" {
+		rows = a.ownedBy(rows, r, f.Owner)
+	}
+	if f.Sum == "" {
+		return len(rows), 0
+	}
+	return len(rows), addUp(rows, r.field(f.Sum).Key)
+}
+
+// viewed is the selection of a view when its list stays in PostgreSQL.
+func (a *Engine) viewed(route, scope string) *list {
+	l := (&view{a: a}).lazily(route)
+	if l == nil {
+		return nil
+	}
+	return l.scoped(route, scope)
+}
+
+// foremost gives the most urgent records of an inbox source, and how many
+// there are.
+func (a *Engine) foremost(s InboxSource, r *Resource, due *Field) ([]Row, int, bool) {
+	l := a.viewed(s.Resource, s.Scope)
+	if l != nil && s.Owner != "" && r.field(s.Owner) != nil {
+		if a.actor.User <= 0 {
+			return nil, 0, true
+		}
+		l = l.filter(s.Owner, "eq", a.actor.User)
+	}
+	if l == nil || due != nil && (due.Type != "date" || !l.plain(*due)) {
+		return nil, 0, false
+	}
+	if due != nil {
+		l = l.with()
+		col := "t." + q(due.Name)
+		if s.Ahead != nil {
+			l.add("(" + col + " IS NULL OR " + col + "<=" + l.bind(a.day(*s.Ahead)) + "::text::date)")
+		}
+		l.by(col, false, false)
+	}
+	text := l.where() + " ORDER BY " + strings.Join(append(l.order, l.h.id()), ",") + " LIMIT " + strconv.Itoa(maxWaiting)
+	return l.stored(l.h.read(text, l.args...)), l.count(), true
 }
 func addUp(rows []Row, key string) float64 {
 	sum := decimal(0.0)
@@ -409,7 +477,11 @@ func (a *Engine) inbox() Row {
 		for _, s := range a.config.Inbox.Sources {
 			source, rows := begin(s.Name, s.Label, address("/"+s.Resource, url.Values{"scope": {s.Scope}})), []Row(nil)
 			r := a.resource(s.Resource)
+			total, picked := 0, false
 			if r != nil && a.hears(s) {
+				rows, total, picked = a.foremost(s, r, r.field(cmp.Or(s.Due, a.config.Presentation[s.Resource].Due)))
+			}
+			if r != nil && !picked && a.hears(s) {
 				if rows = a.inScope(s.Resource, s.Scope); s.Owner != "" && r.field(s.Owner) != nil {
 					rows = a.ownedBy(rows, r, s.Owner)
 				}
@@ -429,10 +501,10 @@ func (a *Engine) inbox() Row {
 					slices.SortStableFunc(rows, func(x, y Row) int { return cmp.Compare(day(x[due.Key]), day(y[due.Key])) })
 				}
 			}
+			total = max(total, len(rows))
 			tried := 0
 			for _, x := range rows {
 				if tried++; tried > maxWaiting {
-					source["more"] = len(rows) - maxWaiting
 					break
 				}
 				seen := a.state.find(s.Resource, num(x["id"]))
@@ -448,6 +520,9 @@ func (a *Engine) inbox() Row {
 				if len(s.Actions) == 0 || len(actions) > 0 {
 					add(source, a.waiting(s, r, seen, actions))
 				}
+			}
+			if total > maxWaiting {
+				source["more"] = total - maxWaiting
 			}
 			finish(source)
 		}
