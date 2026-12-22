@@ -381,6 +381,9 @@ func (a *Engine) applyLines(s *State, route string, parent Row, list []Row) (boo
 		}
 		for _, f := range r.Fields {
 			if s.draft == "" && !f.check(x[f.Key]) {
+				if f.Refusal != "" {
+					return false, fmt.Errorf("line %d: %s", i+1, f.Refusal)
+				}
 				return false, fmt.Errorf("line %d requires %s", i+1, f.Name)
 			}
 		}

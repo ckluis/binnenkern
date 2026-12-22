@@ -479,6 +479,7 @@ func (a *Engine) moveOnRights(s *State, route string, all bool) error {
 	}
 	return nil
 }
+
 // anyID accepts an id from a record or one written in a template.
 func anyID(v any) int {
 	if n, ok := v.(int); ok {
@@ -554,7 +555,9 @@ func (a *Engine) completeRanges(s *State) error {
 	for _, route := range slices.Sorted(maps.Keys(a.config.Ranges)) {
 		r, g := a.resource(route), a.config.Ranges[route]
 		b, limited := a.config.Allowances[route]
-		for _, x := range slices.Clone(s.Rows[route]) {
+		// In the order of the days, because what is left of one period moves on
+		// to the next.
+		for _, x := range orderBy(slices.Clone(s.Rows[route]), r.field(g.From).Key) {
 			days := r.field(g.Days).Key
 			loose := false
 			if limited && a.inView(r, b.Counts)(x) && x[r.field(b.Link).Key] == nil {
@@ -575,6 +578,9 @@ func (a *Engine) completeRanges(s *State) error {
 				return e
 			}
 			if loose {
+				if e := a.moveOnRights(s, route, true); e != nil {
+					return e
+				}
 				if e := a.useRight(s, *r, g, Row{}, y, true); e != nil {
 					return e
 				}
@@ -663,6 +669,18 @@ func (a *Engine) away(route, month string, people []Row) (Row, error) {
 		cells := make([]Row, len(days))
 		for i := range days {
 			cells[i] = Row{"state": "", "number": days[i]["number"], "half": false, "date": days[i]["date"], "rest": days[i]["rest"], "href": "", "title": "", "start": false, "end": false}
+		}
+		if f := r.field(g.Calendar); f != nil {
+			if at := main.inherited(main.state, *r, *f, Row{r.field(g.Person).Key: float64(id)}); at != nil {
+				at := anyID(at)
+				if _, known := hours[at]; !known {
+					hours[at] = main.openingsOf(&main.state, at)
+				}
+				for i := range days {
+					t, _ := dated(days[i]["date"])
+					cells[i]["rest"] = !hours[at].workday(t)
+				}
+			}
 		}
 		sum := 0.0
 		for _, y := range main.state.where(route, r.field(g.Person).Key, float64(id)) {

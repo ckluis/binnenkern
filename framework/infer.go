@@ -29,8 +29,12 @@ type Infer struct {
 	// Latest picks the last one that applies on a day, such as a salary with a
 	// first day. It pairs that date with a date of this record.
 	Latest map[string]string `json:"latest,omitempty"`
+	// Live looks again when a record that could match is added or changed
+	// later, such as an employee for a login that already writes hours.
+	Live bool `json:"live,omitempty"`
 	// Past are values for a record that is added to hold data from before it
-	// existed, such as the approved state of hours of long ago.
+	// existed, such as the approved state of hours of long ago. They do not
+	// apply to the week or month that is still running.
 	Past Row `json:"past,omitempty"`
 }
 
@@ -179,7 +183,7 @@ func (a *Engine) checkInfer() error {
 					return fmt.Errorf("invalid inference for %s", f.Name)
 				}
 			}
-			if n := len(f.Infer.Latest); n > 1 || n == 1 && !f.Infer.Look {
+			if n := len(f.Infer.Latest); n > 1 || n == 1 && !f.Infer.Look || f.Infer.Live && (!f.Infer.Look || n > 0) {
 				return fmt.Errorf("invalid inference for %s", f.Name)
 			}
 			for theirs, own := range f.Infer.Latest {
@@ -276,6 +280,11 @@ func (a *Engine) keepUp(s *State, r Resource, before, x Row) error {
 	for i := range a.model {
 		child := &a.model[i]
 		for _, f := range child.Fields {
+			if f.Infer != nil && f.Infer.Live && f.Ref == r.Route {
+				if e := a.lookAgain(s, r, *child, f, before, x); e != nil {
+					return e
+				}
+			}
 			if f.Follows == "" {
 				continue
 			}
@@ -296,6 +305,43 @@ func (a *Engine) keepUp(s *State, r Resource, before, x Row) error {
 					return e
 				}
 			}
+		}
+	}
+	return nil
+}
+
+// lookAgain finds a link anew for the records that a changed record matched
+// before, or matches now.
+func (a *Engine) lookAgain(s *State, r, child Resource, f Field, before, x Row) error {
+	moved := false
+	for theirs := range f.Infer.Match {
+		k := r.field(theirs).Key
+		moved = moved || before[k] != x[k]
+	}
+	if !moved {
+		return nil
+	}
+	ids := map[int]bool{}
+	for theirs, own := range f.Infer.Match {
+		for _, side := range []Row{before, x} {
+			if v := side[r.field(theirs).Key]; v != nil {
+				for _, row := range s.where(child.Route, child.field(own).Key, v) {
+					ids[num(row["id"])] = true
+				}
+			}
+		}
+	}
+	for _, id := range slices.Sorted(maps.Keys(ids)) {
+		row := maps.Clone(s.find(child.Route, id))
+		var found any
+		if to := a.kept(s, child, f, row); to != nil {
+			found = to["id"]
+		}
+		if found == row[f.Key] {
+			continue
+		}
+		if _, e := a.settleRow(s, child, id, Row{f.Key: found}); e != nil {
+			return e
 		}
 	}
 	return nil
@@ -455,6 +501,18 @@ func (a *Engine) kept(s *State, r Resource, f Field, x Row) Row {
 	return made
 }
 
+// runs tells whether a record belongs to the week or month of today, or a later
+// one. People still work on that, so it starts like any other.
+func (a *Engine) runs(r *Resource, f Field, x Row) bool {
+	today, _ := dated(a.day(0))
+	for _, own := range f.Infer.Match {
+		if g := r.field(own); g.Starts != nil && argString(x, g.Key) >= g.Starts.on(today) {
+			return true
+		}
+	}
+	return false
+}
+
 func (a *Engine) infer(s *State) error {
 	if e := a.complete(s); e != nil {
 		return e
@@ -474,7 +532,7 @@ func (a *Engine) infer(s *State) error {
 			for _, id := range ids {
 				last := s.last(f.Ref)
 				if to := a.kept(s, *r, f, s.find(r.Route, id)); to != nil {
-					if num(to["id"]) > last {
+					if num(to["id"]) > last && !a.runs(r, f, s.find(r.Route, id)) {
 						for k, v := range f.Infer.Past {
 							to[a.resource(f.Ref).field(k).Key] = v
 						}
@@ -569,6 +627,9 @@ func (a *Engine) followed(route, key string) bool {
 	for i := range a.model {
 		r := &a.model[i]
 		for _, f := range r.Fields {
+			if f.Infer != nil && f.Infer.Live && f.Ref == route && f.Infer.Match[key] != "" {
+				return true
+			}
 			if link, from, ok := strings.Cut(f.Follows, "."); ok && from == key && f.linked(r, link) == route {
 				return true
 			}

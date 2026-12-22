@@ -1134,6 +1134,10 @@ func (a *Engine) validateRecords(s State, r *Resource, pick map[string]map[int]b
 				// The application sets it, such as the invoice that covers a cost.
 				continue
 			}
+			if f.Ref == r.Route {
+				// So can two records of a kind, such as somebody and their manager.
+				continue
+			}
 			target := a.resource(f.Ref)
 			for j := range target.Fields {
 				parent := &target.Fields[j]

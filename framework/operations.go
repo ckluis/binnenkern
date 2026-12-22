@@ -212,10 +212,8 @@ func (a *Engine) applyOperation(s *State, r Resource, id int, input Row, runRule
 	if err := a.carry(s, r, before, x); err != nil {
 		return nil, err
 	}
-	if !create {
-		if err := a.keepUp(s, r, before, x); err != nil {
-			return nil, err
-		}
+	if err := a.keepUp(s, r, before, x); err != nil {
+		return nil, err
 	}
 	if create {
 		if err := a.numbersMove(s, r, x); err != nil {

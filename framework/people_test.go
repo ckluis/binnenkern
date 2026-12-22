@@ -31,10 +31,10 @@ func office(t *testing.T, change ...string) string {
 		table("shut", "shut_shu", "shu", field("shu_tbl_fk", "integer", ""), field("shu_position", "integer", ""), field("shu_date", "date", "")),
 		table("kinds", "kind_knd", "knd", field("knd_name", "string", ""), field("knd_tracked", "boolean", `,"default":true`), field("knd_carry", "number", `,"default":5,"minimum":0`), field("knd_months", "integer", `,"default":3,"minimum":0`), field("knd_below", "number", `,"default":0,"minimum":0`)),
 		table("rights", "right_rgt", "rgt", field("rgt_sta_fk", "integer", ""), field("rgt_knd_fk", "integer", ""), field("rgt_from", "date", ""), field("rgt_until", "date", ""), field("rgt_days", "number", `,"minimum":0`), field("rgt_monthly", "boolean", no), field("rgt_carried", "number", `,"default":0,"minimum":0`), field("rgt_lapses", "date", optional)),
-		table("leave", "leave_lea", "lea", field("lea_sta_fk", "integer", ""), field("lea_knd_fk", "integer", ""), field("lea_from", "date", ""), field("lea_until", "date", ""), field("lea_late", "boolean", no), field("lea_early", "boolean", no), field("lea_tbl_fk", "integer", `,"from":"lea_sta_fk.sta_tbl_fk"`+derived),
+		table("leave", "leave_lea", "lea", field("lea_sta_fk", "integer", `,"default":"$me"`), field("lea_knd_fk", "integer", ""), field("lea_from", "date", ""), field("lea_until", "date", ""), field("lea_late", "boolean", no), field("lea_early", "boolean", no), field("lea_tbl_fk", "integer", `,"from":"lea_sta_fk.sta_tbl_fk"`+derived),
 			field("lea_days", "number", `,"minimum":0`+derived), field("lea_rgt_fk", "integer", derived), field("lea_status", "string", `,"enum":["Asked","Approved","Refused"],"default":"Asked"`), field("lea_why", "string", optional)),
 		table("sheets", "sheet_she", "she", field("she_usr_fk", "integer", ""), field("she_week", "date", ""), field("she_status", "string", `,"enum":["Open","Handed in","Approved"],"default":"Open"`), field("she_hours", "number", `,"formula":"sum(hou_hours)"`)),
-		table("hours", "hour_hou", "hou", field("hou_usr_fk", "integer", `,"default":"$me"`), field("hou_date", "date", ""), field("hou_week", "date", `,"starts":{"of":"hou_date","every":"week"}`+derived), field("hou_she_fk", "integer", `,"derived":true,"fits":"open","refusal":"That week is handed in already.","infer":{"match":{"she_usr_fk":"hou_usr_fk","she_week":"hou_week"},"always":true,"past":{"she_status":"Approved"}}`),
+		table("hours", "hour_hou", "hou", field("hou_usr_fk", "integer", `,"default":"$me"`), field("hou_sta_fk", "integer", `,"infer":{"match":{"sta_usr_fk":"hou_usr_fk"},"always":true,"look":true,"live":true}`+derived), field("hou_date", "date", ""), field("hou_week", "date", `,"starts":{"of":"hou_date","every":"week"}`+derived), field("hou_she_fk", "integer", `,"derived":true,"fits":"open","refusal":"That week is handed in already.","infer":{"match":{"she_usr_fk":"hou_usr_fk","she_week":"hou_week"},"always":true,"past":{"she_status":"Approved"}}`),
 			field("hou_hours", "number", `,"minimum":0`), field("hou_wag_fk", "integer", `,"infer":{"match":{"wag_usr_fk":"hou_usr_fk"},"latest":{"wag_from":"hou_date"},"always":true,"look":true}`+derived), field("hou_cost", "number", `,"default":0,"from":"hou_wag_fk.wag_hour","derived":true`+usd)),
 		table("wages", "wage_wag", "wag", field("wag_usr_fk", "integer", ""), field("wag_from", "date", ""), field("wag_hour", "number", usd)),
 		table("parts", "part_prt", "prt", field("prt_name", "string", ""), field("prt_code", "string", `,"unique":true`), field("prt_rule", "string", `,"limit":400`+optional), field("prt_kind", "string", `,"enum":["Pay","Off","Cost"],"default":"Pay"`), field("prt_all", "boolean", `,"default":true`), field("prt_place", "integer", `,"default":10`), field("prt_used", "boolean", `,"default":true`)),
@@ -84,7 +84,7 @@ func office(t *testing.T, change ...string) string {
 			"wages":[{"id":1,"version":1,"usr_fk":3,"from":"2026-01-01","hour":20},{"id":2,"version":1,"usr_fk":3,"from":"2026-12-01","hour":25}],
 			"parts":[{"id":1,"version":1,"name":"Salary","code":"base","rule":"salary"},{"id":2,"version":1,"name":"Bonus","code":"bonus","all":false},{"id":3,"version":1,"name":"Pension","code":"pension","kind":"Off","rule":"min(gross, 3500) * 0.05","place":20},{"id":4,"version":1,"name":"Tax","code":"tax","kind":"Off","rule":"max(gross - pension - 1000, 0) * 0.3","place":30},{"id":5,"version":1,"name":"Employer","code":"employer","kind":"Cost","rule":"pension * 2","place":40}],
 			"months":[{"id":1,"version":1,"from":"2027-01-01","until":"2027-01-31"}]}`,
-		"pages/staff/index.html": `<main live>{{with away "leave" "2027-01"}}{{range .people}}[{{.title}}{{range .days}}{{if .state}} {{.number}}:{{.state}}:{{.title}}{{end}}{{end}}]{{end}}{{end}} team:{{len (below "team")}} off:{{daysOff "leave" 13 "2027-01-01" "2027-01-31"}}</main>`} {
+		"pages/staff/index.html": `<main live>{{with away "leave" "2027-01"}}{{range .people}}[{{.title}}{{range .days}}{{if .state}} {{.number}}:{{.state}}:{{.title}}{{end}}{{end}} rest{{range .days}}{{if .rest}} {{.number}}{{end}}{{end}}]{{end}}{{end}} team:{{len (below "team")}} off:{{daysOff "leave" 13 "2027-01-01" "2027-01-31"}}</main>`} {
 		path := filepath.Join(dir, name)
 		if e := os.MkdirAll(filepath.Dir(path), 0o755); e != nil {
 			t.Fatal(e)
@@ -115,6 +115,7 @@ func TestPeopleAreChecked(t *testing.T) {
 		{`"Amount":"slp_amount"`, `"Amount":"slp_position"`, "derived amount"},
 		{`"every":"week"`, `"every":"day"`, "week or month"},
 		{`"latest":{"wag_from":"hou_date"}`, `"latest":{"wag_from":"hou_hours"}`, "invalid inference"},
+		{`"look":true,"live":true`, `"live":true`, "invalid inference"},
 		{`"Since":{"sta_end":"mon_from"}`, `"Since":{"sta_name":"mon_from"}`, "invalid workflow"},
 	} {
 		a, e := Open(Options{Dir: office(t, x[0], x[1]), CheckOnly: true})
@@ -214,6 +215,8 @@ func TestPeople(t *testing.T) {
 	}
 	// Everyone sees who is away. The reason stays with those who may read it.
 	holds(t, d.get("out", "/staff", 200), "[Tim 4:away:Away, Jan 4, 2027 to Jan 7, 2027", "20:away:Away", "team:1", "off:5")
+	// Friday is free for Tim, and Lea has no calendar of her own.
+	holds(t, d.get("lea", "/staff", 200), "rest 1 2 3 8 9 10 15", "[Lea rest 2 3 9 10 16")
 	holds(t, d.get("lea", "/staff", 200), "team:3")
 
 	// A day that is closed later on gives a day back.
@@ -244,6 +247,18 @@ func TestPeople(t *testing.T) {
 	holds(t, d.post("tim", "/api/hours", `{"hou_date":"2026-12-18","hou_hours":1}`, 422), "That week is handed in already.")
 	act("tim", "accept", "sheets", 2, 403)
 	act("lea", "accept", "sheets", 2, 200)
+
+	// Hours of a login find their person as soon as there is one.
+	d.post("bo", "/api/users", `{"usr_name":"Nin"}`, 200)
+	d.post("bo", "/api/hours", `{"hou_usr_fk":7,"hou_date":"2026-12-17","hou_hours":1}`, 200)
+	is("hours", 1, "sta_fk", 13.0)
+	is("hours", 4, "sta_fk", nil)
+	d.send("bo", "PATCH", "/api/staff/17", "application/json", strings.NewReader(fmt.Sprintf(`{"sta_version":%v,"sta_usr_fk":7}`, row("staff", 17)["version"])), 200)
+	is("hours", 4, "sta_fk", 17.0)
+	is("hours", 1, "sta_fk", 13.0)
+	// Whoever asks for nobody in particular asks for themselves.
+	d.post("lea", "/api/leave", `{"lea_knd_fk":2,"lea_from":"2027-02-01","lea_until":"2027-02-01"}`, 200)
+	is("leave", 6, "sta_fk", 12.0)
 
 	// The payslips follow the rules until they are fixed.
 	act("bo", "prepare", "months", 1, 200)
@@ -331,5 +346,25 @@ func TestAllowanceBuildsUp(t *testing.T) {
 	// Half of March counts, so April is a month and a half out of nine and a half.
 	if n := roundDays(b.built(r, x, "2027-04-02")); n < 3.8 || n > 3.85 {
 		t.Fatal(n)
+	}
+}
+
+// Hours that were there before the sheets are approved, but this week goes on.
+func TestThisWeekStaysOpen(t *testing.T) {
+	dir := office(t)
+	seed := filepath.Join(dir, "seed.json")
+	data, _ := os.ReadFile(seed)
+	text := strings.Replace(string(data), `"date":"2026-11-04","hours":8}`, `"date":"2026-11-04","hours":8},{"id":2,"version":1,"usr_fk":3,"date":"2026-12-21","hours":4}`, 1)
+	os.WriteFile(seed, []byte(text), 0o600)
+	now := time.Date(2026, 12, 23, 12, 0, 0, 0, time.UTC)
+	a, e := Open(Options{Dir: dir, File: filepath.Join(t.TempDir(), "state.json"), Now: func() time.Time { return now }, HoldSchedules: true})
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer a.Close()
+	for week, want := range map[string]string{"2026-11-02": "Approved", "2026-12-21": "Open"} {
+		if x := a.state.where("sheets", "week", week); len(x) != 1 || x[0]["status"] != want {
+			t.Fatal(week, x)
+		}
 	}
 }

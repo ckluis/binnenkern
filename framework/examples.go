@@ -277,8 +277,10 @@ func (a *Engine) bindings() error {
 						continue
 					}
 					for _, r := range a.model {
-						// A resource can begin like a field, such as bom_lines of a bom.
-						if r.prefix() != prefix || r.field(name) != nil || a.resource(name) != nil {
+						// A resource or an action can begin like a field, such as
+						// bom_lines of a bom, or pay_claim next to a payment.
+						_, action := a.config.Actions[name]
+						if r.prefix() != prefix || r.field(name) != nil || a.resource(name) != nil || action {
 							continue
 						}
 						best := ""

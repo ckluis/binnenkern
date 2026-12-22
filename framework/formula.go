@@ -760,7 +760,7 @@ func (a *Engine) defaultFor(f Field) any {
 		return a.relative(f.Default.(string))
 	}
 	if a.isMe(f) {
-		return a.whoever()
+		return a.myself(f)
 	}
 	if isNow(f, f.Default) {
 		return a.now().Format(momentText)
@@ -788,7 +788,23 @@ func (a *Engine) isWho(f Field, v any) bool {
 
 // isMe tells whether a new record belongs to whoever adds it.
 func (a *Engine) isMe(f Field) bool {
-	return a.isWho(f, f.Default)
+	return a.isWho(f, f.Default) || f.Default == "$me" && f.Ref != "" && a.config.People != nil && f.Ref == a.config.People.Resource
+}
+
+// myself is the caller, as a user or as the record of the person, whichever
+// the field links to.
+func (a *Engine) myself(f Field) any {
+	p := a.config.People
+	if p == nil || f.Ref != p.Resource {
+		return a.whoever()
+	}
+	main := a.main()
+	if user := a.whoever(); user != nil {
+		for _, x := range main.state.where(p.Resource, main.resource(p.Resource).field(p.User).Key, user) {
+			return x["id"]
+		}
+	}
+	return nil
 }
 func (a *Engine) relative(v string) string {
 	if v == "$tomorrow" {
