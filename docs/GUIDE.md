@@ -518,6 +518,37 @@ Readiness checks the database, explicit tenant, authentication, row budget and d
     go test -race -count=1 -v ./...
     go vet ./...
 
+### Save what every role may do
+
+```sh
+go run ./cmd/binnenkern rights -app my-app -save my-app/rights.txt
+go run ./cmd/binnenkern rights -app my-app -compare my-app/rights.txt
+```
+
+`rights` writes one line for every page a role opens, every record it reads, creates or changes, every field it never sees and every action it runs. It adds what holds an action back, the states of each document and the dates that a closed period locks. The facts about a role come from the same rules its requests meet, so permissions that everyone gets are in the list of each role.
+
+Keep the file next to the application. `-compare` prints a plus for what is new, a minus for what is gone, and exits with 1 when anything differs. A pull request that gives a role one more permission then shows that line. In Go, use `Engine.Rights` and `Engine.CompareRights`.
+
+### Make deliberate mistakes
+
+Rules are data, so the framework can break them one at a time and see whether anything notices:
+
+```sh
+go run ./cmd/binnenkern mistakes -app my-app -rights my-app/rights.txt
+go test -c -o /tmp/my.test . && go run ./cmd/binnenkern mistakes -app my-app -only '^condition' -- /tmp/my.test -test.failfast
+```
+
+It takes away a condition of an action, a date from a lock, a frozen field, what a state requires or a whole workflow, and gives a role an action, a field or records it should not have. A mistake counts as noticed when the application refuses to start, when the saved list of rights differs, or when the command after `--` fails. The command runs in a copy of the folder that contains the application, without hidden files and without any `BINNENKERN_` setting, so it cannot reach your database. Your own files do not change.
+
+Each missed mistake is printed, then the totals per kind. The exit code is 1 when something was missed. After a change, try only the rules that changed:
+
+```sh
+git show main:my-app/app.json > /tmp/before.json
+go run ./cmd/binnenkern mistakes -app my-app -since /tmp/before.json -- /tmp/my.test
+```
+
+`-sample 40` picks forty, the same ones every time. `-list` only names them. `-workers` sets how many run at once.
+
 The tests exercise the real Go handlers and HTML files without opening a listening port. See tests/VERIFICATION.md for boundaries.
 
 ## Feedback from the workspace
@@ -1511,7 +1542,7 @@ The full server still keeps a working set for HTML, workflow decisions and valid
 
 ### Pages and components in memory
 
-The server keeps what it parsed from each page and component, and checks the files on every request. An edited file shows on the next one. Set `BINNENKERN_FIXED_PAGES=1`, or `FixedPages` in the Go options, on a server whose files do not change while it runs. It then reads them once.
+The server keeps what it parsed from each page and component, and checks the files on every request. An edited file shows on the next one. A page gets only the components it uses. What a role sees of the model is worked out once and shared by its requests until the model or an accepted word changes. Set `BINNENKERN_FIXED_PAGES=1`, or `FixedPages` in the Go options, on a server whose files do not change while it runs. It then reads them once.
 
 ### Scaling reads
 

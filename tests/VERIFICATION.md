@@ -94,3 +94,5 @@ The local event probe measured a median of 1.20 ms at 25,008 accounts. Running t
 - tests/foundry.sh exercises two products and an independent portfolio store. A one-slot pool remains empty for dashboard reads. It checks stale plans, repeated samples, rollout retries, disabled actions, recovery, stale data, anonymous delivery summaries and request limits.
 - tests/observe.sh checks grant-bound snapshots alongside the tenant viewing policy. New frames stay outside earlier grants.
 - The generated starter rejects a duplicate prefix and deliberately fails a mutated Help expectation before restoring the original example.
+- .github/workflows/tests.yml runs the file tests and every PostgreSQL suite in four jobs at once. tests/runner.sh prepares PostgreSQL on that machine and refuses to run anywhere else.
+- TestWrongRulesStopTheStart gives an application rules that contradict each other. TestRights checks that every deliberate mistake in roles, conditions, states and closed dates shows in the list of rights.

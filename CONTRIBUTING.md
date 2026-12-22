@@ -28,4 +28,4 @@ Run the combined release checks with an isolated test cluster available on loopb
 bash tests/launch.sh --postgres
 ```
 
-Without the flag, the script skips the database suites. The module path is github.com/ckluis/binnenkern. For a new release, verify the license, private reporting channel, installed binary, static page and clean upgrade before tagging.
+Without the flag, the script skips the database suites. GitHub runs both for every push to `main` and every pull request. Start the workflow by hand with a number of days to run it with the clock moved ahead. The module path is github.com/ckluis/binnenkern. For a new release, verify the license, private reporting channel, installed binary, static page and clean upgrade before tagging.
