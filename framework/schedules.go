@@ -8,8 +8,6 @@ import (
 	"maps"
 	"net/http"
 	"net/url"
-	"os"
-	"path/filepath"
 	"regexp"
 	"slices"
 	"strconv"
@@ -926,10 +924,8 @@ func (a *Engine) stuck() []Row {
 	if c == nil || c.Page == "" || !a.opens(c.Page) {
 		return nil
 	}
-	if _, e := os.Stat(filepath.Join(a.main().opt.Dir, "pages", c.Page, "index.html")); e != nil {
-		if _, e = os.Stat(filepath.Join(a.main().opt.Dir, "pages", c.Page+".html")); e != nil {
-			return nil
-		}
+	if !a.main().hasPage(c.Page, "index.html") && !a.main().hasPage(c.Page+".html") {
+		return nil
 	}
 	var out []Row
 	for _, x := range a.schedules() {

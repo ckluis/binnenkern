@@ -313,7 +313,7 @@ func (a *Engine) mailPath(route string, id int) string {
 		return path
 	}
 	page := a.config.Prints[route].Page
-	if _, e := os.Stat(filepath.Join(a.opt.Dir, "pages", page, "[id].html")); page != "" && e == nil && a.opens(page) {
+	if page != "" && a.hasPage(page, "[id].html") && a.opens(page) {
 		return fmt.Sprintf("/%s/%d", page, id)
 	}
 	return ""

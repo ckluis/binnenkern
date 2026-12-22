@@ -4,8 +4,6 @@ import (
 	"fmt"
 	"maps"
 	"net/http"
-	"os"
-	"path/filepath"
 	"regexp"
 	"slices"
 	"strconv"
@@ -118,7 +116,7 @@ func (a *Engine) found(r Resource, x Row) Row {
 // recordPath is the page of a record, or its list when it has none.
 func (a *Engine) recordPath(route string, id int) string {
 	if a.policy == nil || len(a.policy.Pages) > 0 {
-		if _, e := os.Stat(filepath.Join(a.opt.Dir, "pages", route, "[id].html")); e != nil || !a.opens(route) {
+		if !a.hasPage(route, "[id].html") || !a.opens(route) {
 			return ""
 		}
 	}

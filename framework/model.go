@@ -315,6 +315,7 @@ type Options struct {
 }
 type Engine struct {
 	sources       sources
+	roles         roleModels
 	matched       matched
 	stopReports   context.CancelFunc
 	stopMail      context.CancelFunc

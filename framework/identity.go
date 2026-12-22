@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -187,7 +188,8 @@ func (a *Engine) as(id Identity) *Engine {
 		b.model = a.model
 		return b
 	}
-	catalog := a.catalog(false)
+	catalog, model := a.roleModel(id.Role, policy)
+	b.model = model
 	visible := map[string]func(Row) bool{}
 	for _, res := range catalog {
 		if a.isLine(res.Route) {
@@ -201,7 +203,6 @@ func (a *Engine) as(id Identity) *Engine {
 		} else if !shared && owner == nil {
 			continue
 		}
-		b.model = append(b.model, policy.trim(res))
 		queue, queued := policy.Queue[res.Route]
 		var stage, assignee string
 		if queued && !shared {
@@ -234,7 +235,6 @@ func (a *Engine) as(id Identity) *Engine {
 		if l.Parent == "" || b.resource(l.Parent) == nil {
 			continue
 		}
-		b.model = append(b.model, policy.trim(res))
 		link := a.resource(res.Route).field(l.Link).Key
 		visible[res.Route] = func(x Row) bool { return scope.find(l.Parent, num(x[link])) != nil }
 	}
@@ -256,6 +256,65 @@ func (a *Engine) as(id Identity) *Engine {
 	}
 	b.state.scope = scope
 	return b
+}
+
+// roleModel is what a role can see of the model, with everything public next to
+// it. Both stay the same until the model or an accepted word changes, so every
+// request of a role shares them.
+type roleModel struct {
+	model          *Resource
+	role, words    string
+	catalog, trims []Resource
+}
+
+type roleModels struct {
+	mu    sync.Mutex
+	known []roleModel
+}
+
+func (a *Engine) roleModel(role string, policy Policy) (catalog, model []Resource) {
+	var words strings.Builder
+	x := a.execution()
+	fmt.Fprint(&words, a.version, x.Language)
+	for _, p := range a.state.Feedback {
+		if p.Status == "accepted" && p.Alias != "" {
+			fmt.Fprintf(&words, "\x00%s\x00%s", p.Field, p.Alias)
+		}
+	}
+	key := roleModel{role: role, words: words.String()}
+	if len(a.model) > 0 {
+		key.model = &a.model[0]
+	}
+	c := &a.main().roles
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for _, k := range c.known {
+		if k.model == key.model && k.role == role && k.words == key.words {
+			return k.catalog, k.trims
+		}
+	}
+	key.catalog = a.catalog(false)
+	sees := map[string]bool{}
+	for _, res := range key.catalog {
+		if a.isLine(res.Route) {
+			continue
+		}
+		if slices.Contains(policy.Shared, res.Route) || res.field(policy.Owner[res.Route]) != nil || policy.Near[res.Route].Field != "" {
+			sees[res.Route] = true
+			key.trims = append(key.trims, policy.trim(res))
+		}
+	}
+	// Lines follow their document.
+	for _, res := range key.catalog {
+		if l := a.config.Lines[res.Route]; l.Parent != "" && sees[l.Parent] {
+			key.trims = append(key.trims, policy.trim(res))
+		}
+	}
+	if len(c.known) >= 60 {
+		c.known = c.known[1:]
+	}
+	c.known = append(c.known, key)
+	return key.catalog, key.trims
 }
 
 // trim takes the fields out of a resource that a role does not see.

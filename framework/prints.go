@@ -164,14 +164,17 @@ func (a *Engine) printHTTP(w http.ResponseWriter, r *http.Request, editor bool) 
 		more = max(0, count-mostPrints)
 	}
 	ctx := Row{"route": route, "id": 0}
-	t, _, e := a.templates(v, ctx, io.Discard)
+	t, e := a.templates(v, ctx, io.Discard)
+	if e == nil {
+		e = t.use(p.Component)
+	}
 	var sheets bytes.Buffer
 	for _, id := range ids {
 		if e != nil {
 			break
 		}
 		sheets.WriteString(`<article class="bk-sheet">`)
-		e = t.ExecuteTemplate(&sheets, p.Component, a.printRow(res, id))
+		e = t.set.ExecuteTemplate(&sheets, p.Component, a.printRow(res, id))
 		sheets.WriteString("</article>\n")
 	}
 	if e != nil {
@@ -253,12 +256,15 @@ func (a *Engine) printPDF(route string, id int) (name string, raw []byte, e erro
 		return "", nil, missing
 	}
 	v := &view{a: a, path: "/print/" + joinRecord(route, id), args: url.Values{}, cache: map[string][]Row{}}
-	t, _, e := a.templates(v, Row{"route": route, "id": id}, io.Discard)
+	t, e := a.templates(v, Row{"route": route, "id": id}, io.Discard)
+	if e == nil {
+		e = t.use(p.Component)
+	}
 	if e != nil {
 		return "", nil, e
 	}
 	var sheet bytes.Buffer
-	if e = t.ExecuteTemplate(&sheet, p.Component, a.printRow(r, id)); e != nil {
+	if e = t.set.ExecuteTemplate(&sheet, p.Component, a.printRow(r, id)); e != nil {
 		return "", nil, e
 	}
 	title := a.printTitle(r, id)

@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -126,8 +127,6 @@ func (a *Engine) context(r Resource, x Row, depth int) Row {
 	return out
 }
 
-// templates loads the components a page can use. The fingerprint names the
-// exact text that was used.
 // componentFile is a component as it was last read.
 type componentFile struct {
 	name string
@@ -142,13 +141,38 @@ type sources struct {
 	files []componentFile
 	pages map[string]bool
 	// parsed holds the outcome by the text itself, so a changed file is parsed.
-	parsed map[string]parsedText
+	parsed    map[string]parsedText
+	libraries []library
+	// found holds the pages that exist, while the files are fixed.
+	found map[string]bool
 }
 type parsedText struct {
 	trees map[string]*syntax.Tree
 	// varies marks a text that depends on the fields a role sees. The expanded
 	// text has its own entry.
 	varies bool
+}
+
+// hasPage reports whether the application has a file for a page.
+func (a *Engine) hasPage(name ...string) bool {
+	path := filepath.Join(append([]string{a.opt.Dir, "pages"}, name...)...)
+	fixed := a.main().opt.FixedPages
+	c := &a.main().sources
+	if fixed {
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		if found, known := c.found[path]; known {
+			return found
+		}
+	}
+	_, e := os.Stat(path)
+	if fixed {
+		if c.found == nil {
+			c.found = map[string]bool{}
+		}
+		c.found[path] = e == nil
+	}
+	return e == nil
 }
 
 // components returns the component files in the order of their names.
@@ -182,12 +206,15 @@ func (a *Engine) components() ([]componentFile, error) {
 		}
 		files = append(files, f)
 	}
-	c.files = files
-	return files, nil
+	// Unchanged files keep their place, so what was made from them stays valid.
+	if !slices.EqualFunc(c.files, files, func(x, y componentFile) bool { return x.name == y.name && bytes.Equal(x.data, y.data) }) {
+		c.files = files
+	}
+	return c.files, nil
 }
 
-// addTo expands and parses a text into a template of the set.
-func (a *Engine) addTo(t *template.Template, funcs template.FuncMap, name, text string) (*template.Template, error) {
+// parsed expands and parses a text, or finds the outcome of an earlier time.
+func (a *Engine) parsed(funcs template.FuncMap, name, text string) (parsedText, error) {
 	c := &a.main().sources
 	known := func(key string) (parsedText, bool) {
 		c.mu.Lock()
@@ -221,7 +248,7 @@ func (a *Engine) addTo(t *template.Template, funcs template.FuncMap, name, text 
 	if !ok {
 		one, e := template.New(name).Funcs(funcs).Parse(text)
 		if e != nil {
-			return nil, e
+			return p, e
 		}
 		followLinks(one)
 		whenNeeded(one)
@@ -233,40 +260,141 @@ func (a *Engine) addTo(t *template.Template, funcs template.FuncMap, name, text 
 		}
 		keep(key, p)
 	}
-	made := t
-	for part, tree := range p.trees {
-		// Executing a template rewrites its tree.
-		x, e := t.AddParseTree(part, tree.Copy())
+	return p, nil
+}
+
+// library is every component as one set of model fields expands it.
+type library struct {
+	model *Resource
+	files *componentFile
+	trees map[string]*syntax.Tree
+}
+
+func (a *Engine) library(funcs template.FuncMap, files []componentFile) (map[string]*syntax.Tree, error) {
+	var model *Resource
+	var first *componentFile
+	if len(a.model) > 0 {
+		model = &a.model[0]
+	}
+	if len(files) > 0 {
+		first = &files[0]
+	}
+	c := &a.main().sources
+	c.mu.Lock()
+	for _, l := range c.libraries {
+		if l.model == model && l.files == first {
+			c.mu.Unlock()
+			return l.trees, nil
+		}
+	}
+	c.mu.Unlock()
+	trees := map[string]*syntax.Tree{}
+	for _, f := range append([]componentFile{{name: "reference", data: []byte(referenceTemplate)}}, files...) {
+		p, e := a.parsed(funcs, f.name, string(f.data))
 		if e != nil {
 			return nil, e
 		}
-		if part == name {
-			made = x
-		}
+		maps.Copy(trees, p.trees)
 	}
-	return made, nil
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if len(c.libraries) >= 60 {
+		c.libraries = c.libraries[1:]
+	}
+	c.libraries = append(c.libraries, library{model, first, trees})
+	return trees, nil
 }
 
-// templates returns a set with every component, to which the caller adds more.
-func (a *Engine) templates(v *view, ctx Row, fingerprint io.Writer) (*template.Template, template.FuncMap, error) {
+// templates is what a page is made with: the components it uses, and no others.
+type templates struct {
+	a     *Engine
+	set   *template.Template
+	funcs template.FuncMap
+	trees map[string]*syntax.Tree
+}
+
+// use adds a component with every component inside it.
+func (t *templates) use(name string) error {
+	if t.trees[name] == nil || t.set.Lookup(name) != nil {
+		return nil
+	}
+	return t.add(name, t.trees[name])
+}
+func (t *templates) add(name string, tree *syntax.Tree) error {
+	// Executing a template rewrites its tree.
+	if _, e := t.set.AddParseTree(name, tree.Copy()); e != nil {
+		return e
+	}
+	return t.within(tree.Root)
+}
+func (t *templates) within(n syntax.Node) error {
+	list := func(all ...*syntax.ListNode) error {
+		for _, l := range all {
+			if l == nil {
+				continue
+			}
+			for _, x := range l.Nodes {
+				if e := t.within(x); e != nil {
+					return e
+				}
+			}
+		}
+		return nil
+	}
+	switch n := n.(type) {
+	case *syntax.ListNode:
+		return list(n)
+	case *syntax.IfNode:
+		return list(n.List, n.ElseList)
+	case *syntax.RangeNode:
+		return list(n.List, n.ElseList)
+	case *syntax.WithNode:
+		return list(n.List, n.ElseList)
+	case *syntax.TemplateNode:
+		return t.use(n.Name)
+	}
+	return nil
+}
+
+// page adds the text of a page. What it defines goes before a component.
+func (t *templates) page(text string) (*template.Template, error) {
+	p, e := t.a.parsed(t.funcs, "page", text)
+	if e != nil {
+		return nil, e
+	}
+	for name, tree := range p.trees {
+		if name != "page" && t.trees[name] != nil {
+			t.trees = maps.Clone(t.trees)
+			t.trees[name] = tree
+		}
+	}
+	for name, tree := range p.trees {
+		if t.set.Lookup(name) == nil || name == "page" {
+			if e := t.add(name, tree); e != nil {
+				return nil, e
+			}
+		}
+	}
+	return t.set.Lookup("page"), nil
+}
+
+// templates prepares the components. The fingerprint names their exact text.
+func (a *Engine) templates(v *view, ctx Row, fingerprint io.Writer) (*templates, error) {
 	funcs := v.functions(ctx)
 	takeLists(funcs)
 	maps.Copy(funcs, template.FuncMap{"plain": plain, "show": a.fieldMeasure, "usd": a.usd, "tr": a.tr, "measure": a.display, "lang": func(any) string { return a.execution().Language }, "direction": func(any) string { return a.execution().Direction }})
-	t := template.New("page").Funcs(funcs).Option("missingkey=error")
-	if _, e := a.addTo(t, funcs, "reference", referenceTemplate); e != nil {
-		return nil, nil, fmt.Errorf("reference template error")
-	}
 	files, e := a.components()
 	if e != nil {
-		return nil, nil, e
+		return nil, e
 	}
 	for _, f := range files {
 		fingerprint.Write(f.data)
-		if _, e = a.addTo(t, funcs, f.name, string(f.data)); e != nil {
-			return nil, nil, e
-		}
 	}
-	return t, funcs, nil
+	trees, e := a.library(funcs, files)
+	if e != nil {
+		return nil, e
+	}
+	return &templates{a, template.New("").Funcs(funcs).Option("missingkey=error"), funcs, trees}, nil
 }
 func (a *Engine) page(w http.ResponseWriter, r *http.Request, parts []string) {
 	if len(parts) > 2 || !ident.MatchString(parts[0]) {
@@ -348,12 +476,13 @@ func (a *Engine) page(w http.ResponseWriter, r *http.Request, parts []string) {
 	if id > 0 {
 		ctx["pagePath"] = "/" + parts[0] + "/:id"
 	}
-	t, funcs, e := a.templates(v, ctx, fingerprint)
+	known, e := a.templates(v, ctx, fingerprint)
 	if e != nil {
 		http.Error(w, e.Error(), 500)
 		return
 	}
-	if t, e = a.addTo(t, funcs, "page", src); e != nil {
+	t, e := known.page(src)
+	if e != nil {
 		http.Error(w, e.Error(), 500)
 		return
 	}
