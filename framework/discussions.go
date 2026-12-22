@@ -91,7 +91,7 @@ func (a *Engine) checkDiscussions() error {
 			}
 		}
 		for role, p := range a.config.Policies {
-			if slices.Contains(p.Shared, route) || p.Owner[route] != "" {
+			if p.sees(route) {
 				return fmt.Errorf("role %s sees discussions through their records only", role)
 			}
 		}

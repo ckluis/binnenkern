@@ -362,6 +362,30 @@ func (a *Engine) eachRecord(s *State, source record, each string, made map[strin
 	return out
 }
 
+// eachOf also finds records that are not lines of the source.
+func (a *Engine) eachOf(s *State, w *Rule, source record, made map[string]int) [][]record {
+	if w.Scope == "" {
+		return a.eachRecord(s, source, w.Each, made)
+	}
+	each := a.resource(w.Each)
+	in := a.inView(each, w.Scope)
+	var out [][]record
+	for _, x := range s.all(w.Each) {
+		fits := in(x)
+		for theirs, own := range w.Until {
+			fits = fits && argString(x, each.field(theirs).Key) <= argString(source.row, source.resource.field(own).Key)
+		}
+		for theirs, own := range w.Since {
+			last := argString(x, each.field(theirs).Key)
+			fits = fits && (last == "" || last >= argString(source.row, source.resource.field(own).Key))
+		}
+		if fits {
+			out = append(out, []record{{each, x}, source})
+		}
+	}
+	return out
+}
+
 // checkIf accepts a reference to a number, a yes/no field or an optional value.
 func (a *Engine) checkIf(value string, made []string, from ...*Resource) bool {
 	for _, r := range a.model {
@@ -388,6 +412,20 @@ func (a *Engine) checkCreate(r *Resource, w *Rule, made []string) bool {
 		return false
 	}
 	each := a.eachSource(r, w.Each, made)
+	if w.Scope != "" || len(w.Until)+len(w.Since) > 0 {
+		from := a.resource(w.Each)
+		if from == nil || w.Split != nil || a.config.Views[w.Each][w.Scope] == nil {
+			return false
+		}
+		for _, days := range []map[string]string{w.Until, w.Since} {
+			for theirs, own := range days {
+				if x, y := from.field(theirs), r.field(own); x == nil || y == nil || x.Type != "date" || y.Type != "date" || x.protected() || y.protected() {
+					return false
+				}
+			}
+		}
+		each = []*Resource{from, r}
+	}
 	if w.Split != nil && (len(w.Lines) != 0 || w.Marker != "" || each == nil || !a.checkSplit(w.Split, dest, made, each...)) {
 		return false
 	}
@@ -761,7 +799,7 @@ func spread(f *Field, key string, amount any, lines []Row, chosen, rest bool) (*
 // Each that is a single record. The If value can leave any of them out.
 func (a *Engine) createEach(s *State, w *Rule, r *Resource, x Row, made map[string]int) ([]int, error) {
 	var out []int
-	for _, from := range a.eachRecord(s, record{r, x}, w.Each, made) {
+	for _, from := range a.eachOf(s, w, record{r, x}, made) {
 		if w.If != "" && !present(a.valueOf(s, w.If, made, from...)) {
 			continue
 		}

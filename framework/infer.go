@@ -1,6 +1,7 @@
 package binnenkern
 
 import (
+	"errors"
 	"fmt"
 	"maps"
 	"slices"
@@ -24,6 +25,25 @@ type Infer struct {
 	// Look only finds a record, and leaves the link empty when there is none.
 	// It can find a line, such as the hours a service level allows.
 	Look bool `json:"look,omitempty"`
+	// Latest picks the last one that applies on a day, such as a salary with a
+	// first day. It pairs that date with a date of this record.
+	Latest map[string]string `json:"latest,omitempty"`
+	// Past are values for a record that is added to hold data from before it
+	// existed, such as the approved state of hours of long ago.
+	Past Row `json:"past,omitempty"`
+}
+
+// Opening finds the first day of a stretch of the calendar.
+type Opening struct {
+	Of    string `json:"of"`
+	Every string `json:"every"`
+}
+
+func (o *Opening) on(day time.Time) string {
+	if o.Every == "month" {
+		return dayText(day.AddDate(0, 0, 1-day.Day()))
+	}
+	return weekOf(dayText(day))
 }
 
 // Span is the distance between two dates of a record, in whole months that
@@ -129,7 +149,7 @@ func (a *Engine) checkInfer() error {
 			if f.Infer.Always {
 				if !f.Derived || f.From != "" || f.Default != nil || a.isLine(to.Route) && !f.Infer.Look || slices.ContainsFunc(to.Fields, func(g Field) bool {
 					// Finding a record is safe as long as the match itself is stored.
-					return g.Infer != nil && g.Infer.Always && (!f.Infer.Look || f.Infer.Match[g.Name] != "")
+					return g.Infer != nil && g.Infer.Always && !g.Infer.Look && (!f.Infer.Look || f.Infer.Match[g.Name] != "")
 				}) {
 					return fmt.Errorf("invalid inference for %s", f.Name)
 				}
@@ -147,6 +167,20 @@ func (a *Engine) checkInfer() error {
 			for theirs, own := range f.Infer.Match {
 				x, y := to.field(theirs), r.field(own)
 				if x == nil || y == nil || x.Type != y.Type || x.Ref != y.Ref || x.protected() || y.protected() {
+					return fmt.Errorf("invalid inference for %s", f.Name)
+				}
+			}
+			if n := len(f.Infer.Latest); n > 1 || n == 1 && !f.Infer.Look {
+				return fmt.Errorf("invalid inference for %s", f.Name)
+			}
+			for theirs, own := range f.Infer.Latest {
+				x, y := to.field(theirs), r.field(own)
+				if x == nil || y == nil || x.Type != "date" || y.Type != "date" || x.protected() || y.protected() {
+					return fmt.Errorf("invalid inference for %s", f.Name)
+				}
+			}
+			for k, v := range f.Infer.Past {
+				if x := to.field(k); x == nil || !x.check(v) || f.Infer.Match[k] != "" || !f.Infer.Always || f.Infer.Look {
 					return fmt.Errorf("invalid inference for %s", f.Name)
 				}
 			}
@@ -179,6 +213,11 @@ func (a *Engine) checkLinks(r *Resource, f Field) error {
 		from, months := r.field(f.Ends.From), r.field(f.Ends.Months)
 		if f.Type != "date" || !f.Derived || !f.Optional || f.From != "" || f.Follows != "" || from == nil || from.Type != "date" || from.protected() || months == nil || months.Type != "integer" || months.Ref != "" || months.protected() {
 			return fmt.Errorf("%s needs a date and a number of months to end after", f.Name)
+		}
+	}
+	if f.Starts != nil {
+		if g := r.field(f.Starts.Of); f.Type != "date" || !f.Derived || f.From != "" || f.Follows != "" || g == nil || g.Type != "date" || g.protected() || f.Starts.Every != "week" && f.Starts.Every != "month" {
+			return fmt.Errorf("%s needs a date and a week or month to start", f.Name)
 		}
 	}
 	if f.Judges != nil {
@@ -278,6 +317,12 @@ func (a *Engine) settleRow(s *State, r Resource, id int, values Row) (Row, error
 // fitting refuses a link to a record that its field is not meant for. Values
 // from before a rule existed stay.
 func (a *Engine) fitting(s *State, r Resource, before, x Row) error {
+	if e := a.unruled(s, r, x); e != nil {
+		return e
+	}
+	if e := a.proveRule(s, r, before, x); e != nil {
+		return e
+	}
 	if c := a.config.Clocks; c != nil && c.Hours != nil && c.Hours.Days.Resource == r.Route {
 		if from, to := r.field(c.Hours.Days.From), r.field(c.Hours.Days.To); argString(x, from.Key) >= argString(x, to.Key) {
 			return fmt.Errorf("%s has to be later than %s", to.Label, strings.ToLower(from.Label))
@@ -308,6 +353,9 @@ func (a *Engine) fitting(s *State, r Resource, before, x Row) error {
 			continue
 		}
 		if to := s.find(f.Ref, num(x[f.Key])); to != nil && !a.eligible(Action{Resource: f.Ref, Scope: f.Fits}, to) {
+			if f.Refusal != "" {
+				return errors.New(f.Refusal)
+			}
 			return fmt.Errorf("%s cannot be used as %s", a.recordTitle(*a.resource(f.Ref), to), strings.ToLower(f.Label))
 		}
 	}
@@ -322,6 +370,9 @@ func (a *Engine) keep(s *State, r Resource, f Field, before, x Row, create bool)
 		keys = append(keys, r.field(f.Infer.If).Key)
 	}
 	for _, own := range f.Infer.Match {
+		keys = append(keys, r.field(own).Key)
+	}
+	for _, own := range f.Infer.Latest {
 		keys = append(keys, r.field(own).Key)
 	}
 	for _, k := range keys {
@@ -359,7 +410,15 @@ func (a *Engine) kept(s *State, r Resource, f Field, x Row) Row {
 			return nil
 		}
 	}
-	if found := a.sameValues(s, to, want); len(found) > 0 {
+	found := a.sameValues(s, to, want)
+	for theirs, own := range f.Infer.Latest {
+		on, _ := known(own).(string)
+		found = slices.DeleteFunc(found, func(x Row) bool { return on == "" || argString(x, to.field(theirs).Key) > on })
+		slices.SortStableFunc(found, func(x, y Row) int {
+			return strings.Compare(argString(y, to.field(theirs).Key), argString(x, to.field(theirs).Key))
+		})
+	}
+	if len(found) > 0 {
 		return found[0]
 	}
 	if f.Infer.Look || len(f.Infer.Add) == 0 && !f.Infer.Always {
@@ -388,6 +447,9 @@ func (a *Engine) kept(s *State, r Resource, f Field, x Row) Row {
 }
 
 func (a *Engine) infer(s *State) error {
+	if e := a.complete(s); e != nil {
+		return e
+	}
 	for i := range a.model {
 		r := &a.model[i]
 		for _, f := range r.Fields {
@@ -401,7 +463,13 @@ func (a *Engine) infer(s *State) error {
 				}
 			}
 			for _, id := range ids {
+				last := s.last(f.Ref)
 				if to := a.kept(s, *r, f, s.find(r.Route, id)); to != nil {
+					if num(to["id"]) > last {
+						for k, v := range f.Infer.Past {
+							to[a.resource(f.Ref).field(k).Key] = v
+						}
+					}
 					s.edit(r.Route, id)[f.Key] = to["id"]
 				}
 			}

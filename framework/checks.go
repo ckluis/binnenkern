@@ -331,14 +331,19 @@ func (a *Engine) capabilities(route string, id int, editor bool) (Row, error) {
 	access := "administrator"
 	if a.policy != nil {
 		access = "shared"
+		if a.policy.Near[route].Field != "" {
+			access = "about the caller or their team"
+		}
 		if f := r.field(a.policy.Owner[route]); f != nil {
 			switch {
 			case num(x[f.Key]) == a.actor.User:
 				access = "owner"
 			case slices.Contains(a.actor.Team, num(x[f.Key])):
 				access = "team"
-			default:
+			case slices.Contains(a.actor.Grants[route], num(x["id"])):
 				access = "explicit grant"
+			default:
+				access = "about the caller or their team"
 			}
 		}
 	}

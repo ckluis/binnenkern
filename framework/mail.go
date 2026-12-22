@@ -249,7 +249,7 @@ func (a *Engine) checkMail() error {
 	}
 	for role, p := range a.config.Policies {
 		for _, route := range p.Email {
-			if _, ok := m.Records[route]; !ok || !slices.Contains(p.Shared, route) && p.Owner[route] == "" {
+			if _, ok := m.Records[route]; !ok || !p.sees(route) {
 				return fmt.Errorf("role %s cannot write emails about %s", role, route)
 			}
 		}

@@ -1,6 +1,7 @@
 package binnenkern
 
 import (
+	"cmp"
 	"crypto/sha256"
 	"crypto/subtle"
 	"fmt"
@@ -49,6 +50,8 @@ type Policy struct {
 	// Only names a view that shared records have to be in for this role.
 	Hidden map[string][]string `json:"Hidden,omitempty"`
 	Only   map[string]string   `json:"Only,omitempty"`
+	// Near lists records this role sees because of the person they are about.
+	Near map[string]Near `json:"Near,omitempty"`
 }
 
 func parseID(s string) int                { n, _ := strconv.Atoi(s); return n }
@@ -125,9 +128,12 @@ func (a *Engine) ownerSQL(r *Resource, alias string, bind func(any) string) stri
 		}
 		return alias + "." + q(l.Link) + " IN (SELECT d." + q(parent.prefix()+"_id") + " FROM " + a.db.schema + q(parent.Table) + " d WHERE " + scope + ")"
 	}
-	k := a.policy.Owner[r.Route]
+	k, near := a.policy.Owner[r.Route], ""
+	if n := a.policy.Near[r.Route]; n.Field != "" {
+		near = a.nearSQL(n, a.main().resource(r.Route).field(n.Field), alias+"."+q(n.Field), bind)
+	}
 	if k == "" {
-		return "false"
+		return cmp.Or(near, "false")
 	}
 	terms := []string{bind(a.actor.User)}
 	for _, owner := range a.actor.Team {
@@ -145,6 +151,9 @@ func (a *Engine) ownerSQL(r *Resource, alias string, bind func(any) string) stri
 	}
 	if len(ids) > 0 {
 		predicate = "(" + predicate + " OR " + alias + "." + q(r.prefix()+"_id") + " IN (" + strings.Join(ids, ",") + "))"
+	}
+	if near != "" {
+		predicate = "(" + predicate + " OR " + near + ")"
 	}
 	return predicate
 }
@@ -183,7 +192,10 @@ func (a *Engine) as(id Identity) *Engine {
 		}
 		shared := slices.Contains(policy.Shared, res.Route)
 		owner := res.field(policy.Owner[res.Route])
-		if !shared && owner == nil {
+		close := func(Row) bool { return false }
+		if n := policy.Near[res.Route]; n.Field != "" {
+			close = b.nearby(id.User, n, a.resource(res.Route).field(n.Field))
+		} else if !shared && owner == nil {
 			continue
 		}
 		b.model = append(b.model, policy.trim(res))
@@ -196,6 +208,12 @@ func (a *Engine) as(id Identity) *Engine {
 		visible[res.Route] = func(x Row) bool {
 			if shared {
 				return only == nil || only(x)
+			}
+			if close(x) {
+				return true
+			}
+			if owner == nil {
+				return false
 			}
 			assigned := x[owner.Key]
 			if queued && x[stage] == queue.Value {
@@ -255,7 +273,7 @@ func (a *Engine) checkSight(role string, p Policy, visible func(string) bool) er
 		for _, name := range names {
 			f := r.field(name)
 			needed := f != nil && slices.Contains(p.Create, route) && !f.Optional && f.Default == nil && f.From == "" && f.Formula == "" && !f.Derived && !f.Managed
-			if f == nil || f.Key == "id" || f.Key == "version" || f.Key == "name" || p.Owner[route] == name || needed {
+			if f == nil || f.Key == "id" || f.Key == "version" || f.Key == "name" || p.Owner[route] == name || p.Near[route].Field == name || needed {
 				return fmt.Errorf("role %s cannot do without %s", role, name)
 			}
 		}
@@ -286,6 +304,9 @@ func (a *Engine) checkSight(role string, p Policy, visible func(string) bool) er
 	return nil
 }
 func (a *Engine) checkDefinitions() error {
+	if err := a.checkPeople(); err != nil {
+		return err
+	}
 	if err := a.validateRegion(); err != nil {
 		return err
 	}
@@ -449,7 +470,7 @@ func (a *Engine) checkDefinitions() error {
 		if d.Event != "" && (!ident.MatchString(strings.ToLower(d.Event)) || len(d.Inputs)+len(d.Set) > 0 || d.After != "") {
 			return fmt.Errorf("invalid event %s", k)
 		}
-		if d.After != "" && (a.config.Actions[d.After].DifferentFrom != "" || a.config.Actions[d.After].Extension != nil || a.config.Actions[d.After].Event != "" || a.config.Actions[d.After].Resource != d.Resource || a.config.Actions[d.After].After != "" || len(a.config.Actions[d.After].Inputs) != 0 || d.Delay < 1) {
+		if d.After != "" && (a.config.Actions[d.After].watched() || a.config.Actions[d.After].Extension != nil || a.config.Actions[d.After].Event != "" || a.config.Actions[d.After].Resource != d.Resource || a.config.Actions[d.After].After != "" || len(a.config.Actions[d.After].Inputs) != 0 || d.Delay < 1) {
 			return fmt.Errorf("invalid deferred action %s", k)
 		}
 	}
@@ -458,7 +479,7 @@ func (a *Engine) checkDefinitions() error {
 			if l := a.config.Lines[route]; l.Parent != "" {
 				route = l.Parent
 			}
-			return slices.Contains(p.Shared, route) || p.Owner[route] != ""
+			return p.sees(route)
 		}
 		if e := a.checkRoleAccess(role, p, visible); e != nil {
 			return e

@@ -30,7 +30,12 @@ type Action struct {
 	Batch bool `json:"Batch,omitempty"`
 	// Attach ties records that exist already to this one.
 	Attach *Attach `json:"Attach,omitempty"`
+	// Above keeps the action for the manager of the person a record is about.
+	Above *Above `json:"Above,omitempty"`
 }
+
+// watched tells that it matters who runs the action, so nothing does it alone.
+func (d Action) watched() bool { return d.DifferentFrom != "" || d.Above != nil }
 
 func (d Action) caption(name string) string {
 	if d.Label != "" {
@@ -70,6 +75,11 @@ func (a *Engine) blockedBy(name string, x Row) string {
 		record := source.state.find(d.Resource, num(x["id"]))
 		if field == nil || record == nil || a.actor.User <= 0 || num(record[field.Key]) == a.actor.User {
 			return "A different user must perform this action."
+		}
+	}
+	if d := a.config.Actions[name]; d.Above != nil {
+		if why := a.notAbove(d, x); why != "" {
+			return why
 		}
 	}
 	if a.policy != nil {
@@ -397,7 +407,7 @@ func (a *Engine) tick(now time.Time) error {
 		d, ok := a.config.Actions[j.Action]
 		s := a.state.clone()
 		j.Attempts++
-		if !ok || d.DifferentFrom != "" || d.Extension != nil || d.After != "" || d.Event != "" || len(d.Inputs) != 0 || !a.validTimer(&s, j) {
+		if !ok || d.watched() || d.Extension != nil || d.After != "" || d.Event != "" || len(d.Inputs) != 0 || !a.validTimer(&s, j) {
 			j.Status = "failed"
 			j.Error = "scheduled action unavailable or workflow definition changed"
 		} else if x := s.find(d.Resource, j.ID); a.held(d.Resource, x) || !a.eligible(d, x) {
@@ -466,7 +476,7 @@ func (a *Engine) describe(editor bool) []Row {
 	}
 	for k, d := range a.config.Actions {
 		if a.permits(k, true, editor) {
-			out = append(out, Row{"kind": "action", "label": d.caption(k), "name": k, "path": "/api/actions/" + k, "batch": d.Batch, "attaches": d.Attach, "tool": "act_" + k, "description": d.Description, "input": a.actionSchema(d), "resource": d.Resource, "requires": d.Require, "creates": d.Creates, "choices": d.Choices, "scope": d.Scope, "effects": d.Set, "extension": d.Extension, "percent": d.Percent, "differentFrom": d.DifferentFrom, "event": d.Event, "after": d.After, "delaySeconds": d.Delay, "self": d.Self, "conditions": a.config.Views[d.Resource][d.Scope]})
+			out = append(out, Row{"kind": "action", "label": d.caption(k), "name": k, "path": "/api/actions/" + k, "batch": d.Batch, "attaches": d.Attach, "tool": "act_" + k, "description": d.Description, "input": a.actionSchema(d), "resource": d.Resource, "requires": d.Require, "creates": d.Creates, "choices": d.Choices, "scope": d.Scope, "effects": d.Set, "extension": d.Extension, "percent": d.Percent, "differentFrom": d.DifferentFrom, "above": d.Above, "event": d.Event, "after": d.After, "delaySeconds": d.Delay, "self": d.Self, "conditions": a.config.Views[d.Resource][d.Scope]})
 		}
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i]["path"].(string) < out[j]["path"].(string) })

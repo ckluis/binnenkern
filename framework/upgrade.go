@@ -240,6 +240,7 @@ func definitions(dir string) (Snapshot, error) {
 	return s, load(filepath.Join(dir, "registry.json"), &s.Model)
 }
 func (c *Config) expand() {
+	c.everyone()
 	if w := c.Workflow; w != nil {
 		if c.Workflows == nil {
 			c.Workflows = map[string]Flow{}

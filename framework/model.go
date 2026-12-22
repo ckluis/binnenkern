@@ -57,6 +57,8 @@ type Field struct {
 	Unless string `json:"unless,omitempty"`
 	// Ends is a date that lies some months after another one.
 	Ends *Span `json:"ends,omitempty"`
+	// Starts is the first day of the week or month another date falls in.
+	Starts *Opening `json:"starts,omitempty"`
 	// Lasts is the hours between two moments, unless somebody gives them.
 	Lasts *Lapse `json:"lasts,omitempty"`
 	// Judges compares a measured value with its limits.
@@ -101,6 +103,12 @@ type Rule struct {
 	// and nothing is created when it is empty, zero or false.
 	Each string `json:"Each,omitempty"`
 	If   string `json:"If,omitempty"`
+	// With Scope, Each can name any records in that view, such as everyone on
+	// the payroll. Until and Since leave out those that begin after a day of the
+	// source, or ended before it.
+	Scope string            `json:"Scope,omitempty"`
+	Until map[string]string `json:"Until,omitempty"`
+	Since map[string]string `json:"Since,omitempty"`
 	// Split makes a record for each number of a line.
 	Split *Split `json:"Split,omitempty"`
 	// Filled leaves the document out when none of its lines remain.
@@ -174,6 +182,13 @@ type Config struct {
 	Codes  []Code            `json:"Codes,omitempty"`
 	// Clocks measure how long something takes against a target.
 	Clocks *Clocks `json:"Clocks,omitempty"`
+	// People ties users to records about them and says who manages whom.
+	People *People `json:"People,omitempty"`
+	// Ranges are stretches of days, such as leave. Allowances build up a right
+	// to such days, and Rulebooks work out amounts by rules that users write.
+	Ranges     map[string]Range     `json:"Ranges,omitempty"`
+	Allowances map[string]Allowance `json:"Allowances,omitempty"`
+	Rulebooks  map[string]Rulebook  `json:"Rulebooks,omitempty"`
 	// Statements are the running accounts of a customer or supplier.
 	Statements  map[string]Statement  `json:"Statements,omitempty"`
 	Imports     map[string]Import     `json:"Imports,omitempty"`
@@ -186,6 +201,8 @@ type Config struct {
 	Reports     map[string]Report
 	Actions     map[string]Action
 	Policies    map[string]Policy
+	// Everyone is what every role may do and see besides its own policy.
+	Everyone *Policy `json:"Everyone,omitempty"`
 	// Records are reference records the rules rely on, such as the accounts a
 	// workflow posts to. They are added when missing and never overwritten.
 	Records           map[string][]Row `json:"Records,omitempty"`
@@ -465,7 +482,7 @@ func Open(o Options) (*Engine, error) {
 		if e := a.addRecords(&s); e != nil {
 			return nil, e
 		}
-		if len(a.config.Instalments)+len(a.config.Spreads) > 0 {
+		if len(a.config.Instalments)+len(a.config.Spreads)+len(a.config.Allowances)+len(a.config.Rulebooks) > 0 {
 			s.ready()
 			// The parts of a document exist before anything links to them. What
 			// cannot be calculated yet is settled again below.
@@ -807,6 +824,12 @@ func (a *Engine) checkModel() error {
 		return err
 	}
 	if err := a.checkSupply(); err != nil {
+		return err
+	}
+	if err := a.checkRanges(); err != nil {
+		return err
+	}
+	if err := a.checkRulebooks(); err != nil {
 		return err
 	}
 	if err := a.checkCapacity(); err != nil {

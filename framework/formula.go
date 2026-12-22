@@ -452,27 +452,7 @@ func (a *Engine) calculate(s *State, r Resource, x Row) (bool, error) {
 		if e != nil {
 			return nil, e
 		}
-		out := new(big.Rat)
-		switch n.op {
-		case '+':
-			return out.Add(left, right), nil
-		case '-':
-			return out.Sub(left, right), nil
-		case '*':
-			return out.Mul(left, right), nil
-		case '<', '>':
-			if (left.Cmp(right) < 0) == (n.op == '<') {
-				return left, nil
-			}
-			return right, nil
-		}
-		if right.Sign() == 0 {
-			if n.op == ':' {
-				return out, nil
-			}
-			return nil, fmt.Errorf("cannot divide by zero")
-		}
-		return out.Quo(left, right), nil
+		return combine(n.op, left, right)
 	}
 	field = func(f *Field) (*big.Rat, error) {
 		if f.Formula == "" {
@@ -708,6 +688,13 @@ func (a *Engine) fill(s *State, r Resource, before, x, input Row, create bool) {
 			continue
 		}
 		if v, given := input[f.Name]; given && v != nil {
+			continue
+		}
+		if f.Starts != nil {
+			delete(x, f.Key)
+			if day, ok := dated(x[r.field(f.Starts.Of).Key]); ok {
+				x[f.Key] = f.Starts.on(day)
+			}
 			continue
 		}
 		if f.Ends != nil {

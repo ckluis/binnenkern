@@ -139,7 +139,7 @@ func (a *Engine) checkSchedules() error {
 				}
 			}
 		}
-		if d.Resource != x.Resource || d.Event != "" || d.Extension != nil || d.DifferentFrom != "" || d.Self != "" || d.Attach.asks() && d.Attach.Suggest == "" {
+		if d.Resource != x.Resource || d.Event != "" || d.Extension != nil || d.watched() || d.Self != "" || d.Attach.asks() && d.Attach.Suggest == "" {
 			return bad("needs an action of " + x.Resource + " that runs without a person")
 		}
 		for _, k := range d.Inputs {

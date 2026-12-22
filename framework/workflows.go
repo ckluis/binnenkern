@@ -153,7 +153,7 @@ func (a *Engine) validateFlows() error {
 			if step.Approve != "" {
 				n++
 				p, ok := a.config.Policies[step.Approve]
-				if step.Approve != "admin" && (!ok || p.Owner[f.Resource] == "" && !slices.Contains(p.Shared, f.Resource)) {
+				if step.Approve != "admin" && (!ok || !p.sees(f.Resource)) {
 					return fail
 				}
 			}
@@ -169,7 +169,7 @@ func (a *Engine) validateFlows() error {
 			if step.Action != "" || step.After != 0 {
 				n++
 				d := a.config.Actions[step.Action]
-				if d.Extension != nil || d.DifferentFrom != "" {
+				if d.Extension != nil || d.watched() {
 					return fail
 				}
 				if step.After < 1 || step.After > 31536000 || d.Resource != r.Route || d.Event != "" || len(d.Inputs) > 0 || d.After != "" {
@@ -246,7 +246,7 @@ func ofNew(value any) bool {
 
 // unattended reports whether an action needs nothing from a person.
 func (d Action) unattended() bool {
-	return d.Event == "" && d.Extension == nil && d.DifferentFrom == "" && d.Creates == nil && len(d.Inputs) == 0
+	return d.Event == "" && d.Extension == nil && !d.watched() && d.Creates == nil && len(d.Inputs) == 0
 }
 
 // loops follows the actions a sequence runs into the sequences they start.
@@ -572,7 +572,7 @@ func (a *Engine) validTimer(s *State, j Job) bool {
 	if j.Run == 0 {
 		// Older persisted standalone timers are accepted only while still bound.
 		d := a.config.Actions[j.Action]
-		if d.Extension != nil || d.DifferentFrom != "" {
+		if d.Extension != nil || d.watched() {
 			return false
 		}
 		for _, parent := range a.config.Actions {

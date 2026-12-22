@@ -135,7 +135,7 @@ func (a *Engine) checkInbox() error {
 		}
 	}
 	for role, p := range a.config.Policies {
-		if slices.Contains(p.Shared, m.Resource) || p.Owner[m.Resource] != "" {
+		if p.sees(m.Resource) {
 			return fmt.Errorf("role %s sees inbox marks through its inbox only", role)
 		}
 	}

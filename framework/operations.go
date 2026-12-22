@@ -157,10 +157,16 @@ func (a *Engine) applyOperation(s *State, r Resource, id int, input Row, runRule
 	if err := a.fitting(s, r, before, x); err != nil {
 		return nil, err
 	}
+	if err := a.countDays(s, r, before, x); err != nil {
+		return nil, err
+	}
 	if create || len(changed) > 0 {
 		a.retime(s, r, before, x)
 	}
 	if _, err := a.calculate(s, r, x); err != nil {
+		return nil, err
+	}
+	if err := a.apart(s, r, before, x, create); err != nil {
 		return nil, err
 	}
 	if c := a.config.Rollup; c != nil && c.Child == r.Route && c.Phase != nil && !create && len(changed) > 0 {

@@ -33,7 +33,7 @@ func (a *Engine) checkSavedViews() error {
 		}
 	}
 	for role, p := range a.config.Policies {
-		if slices.Contains(p.Shared, c.Resource) || p.Owner[c.Resource] != "" {
+		if p.sees(c.Resource) {
 			return fmt.Errorf("role %s sees saved views through its lists only", role)
 		}
 	}

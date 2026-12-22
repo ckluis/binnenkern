@@ -85,6 +85,19 @@ func (a *Engine) planEdit(r Resource, in Row) ExecutionPlan {
 	if len(a.clocks(r.Route)) > 0 {
 		return full("Clocks that follow the record")
 	}
+	if _, days := a.config.Ranges[r.Route]; days {
+		return full("Days in a row")
+	}
+	for _, b := range a.config.Allowances {
+		if b.Rights.Resource == r.Route {
+			return full("Rights that move on")
+		}
+	}
+	for _, b := range a.config.Rulebooks {
+		if b.Rules.Resource == r.Route {
+			return full("Rules that documents follow")
+		}
+	}
 	for _, t := range a.config.Traces {
 		if t.Moves.Resource == r.Route || t.Items.Resource == r.Route && slices.Contains(p.Fields, t.Items.Kind) {
 			return full("Numbers that follow the goods")

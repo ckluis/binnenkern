@@ -510,6 +510,23 @@ func (v *view) functions(ctx Row) template.FuncMap {
 			}
 			return n
 		},
+		"away": func(route, month string, people ...[]Row) (Row, error) {
+			if len(people) > 0 {
+				return v.a.away(route, month, slices.Concat([]Row{}, people[0]))
+			}
+			return v.a.away(route, month, nil)
+		},
+		"allowance": v.a.allowance, "daysOff": v.a.daysOff,
+		"tryRules": func(name string) (Row, error) { return v.a.ruleTrial(name, v.args.Get) },
+		"below": func(reach string) []Row {
+			var out []Row
+			for _, x := range v.a.below(v.a.actor.User, reach) {
+				if y := v.a.state.find(v.a.config.People.Resource, num(x["id"])); y != nil {
+					out = append(out, v.a.context(*v.a.resource(v.a.config.People.Resource), y, 1))
+				}
+			}
+			return out
+		},
 		"canState": func(name string) bool { return v.a.canState(name, v.a.policy == nil) },
 		"statement": func(name string, id any, period ...string) (Row, error) {
 			if len(period) == 0 {

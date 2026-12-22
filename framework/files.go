@@ -88,7 +88,7 @@ func (a *Engine) checkKept(what, route string, fields []wantedField) error {
 		}
 	}
 	for role, p := range a.config.Policies {
-		if slices.Contains(p.Shared, route) || p.Owner[route] != "" {
+		if p.sees(route) {
 			return fmt.Errorf("role %s sees %s through their records only", role, what)
 		}
 	}
