@@ -42,6 +42,10 @@ type LineRule struct {
 	// Upto lists amounts that a suggestion cannot exceed together, such as the
 	// free stock of a product. Lines that link to one record share its amount.
 	Upto []string `json:"Upto,omitempty"`
+	// Most is what a caller could choose at most, when that is more than the
+	// suggestion, such as everything issued. The line is offered even when the
+	// suggestion is zero.
+	Most string `json:"Most,omitempty"`
 	// Adds names the amounts that Merge adds up. The others have to agree then,
 	// so hours at two rates stay on two lines.
 	Adds []string `json:"Adds,omitempty"`
@@ -107,7 +111,7 @@ func (a *Engine) checkValue(target *Field, value any, made []string, from ...*Re
 		}
 		return target.check(value)
 	}
-	if relativeDay(*target, ref) || a.isWho(*target, ref) {
+	if relativeDay(*target, ref) || a.isWho(*target, ref) || isNow(*target, ref) {
 		return true
 	}
 	if route, ok := strings.CutPrefix(ref, newRecord); ok {
@@ -187,6 +191,9 @@ func (a *Engine) valueOf(s *State, value any, made map[string]int, from ...recor
 	}
 	if ref == "$me" {
 		return a.whoever()
+	}
+	if ref == "$now" {
+		return a.now().Format(momentText)
 	}
 	if route, ok := strings.CutPrefix(ref, newRecord); ok {
 		route, key, field := strings.Cut(route, ".")
@@ -438,6 +445,9 @@ func (a *Engine) checkCreate(r *Resource, w *Rule, made []string) bool {
 		if len(rule.Upto) != 0 && (len(rule.Inputs) == 0 || rule.Nonzero == "" || rule.Spread != "") {
 			return false
 		}
+		if rule.Most != "" && (len(rule.Inputs) == 0 || rule.Nonzero == "" || strings.HasPrefix(rule.Most, newRecord) || !a.checkValue(&Field{Type: "number"}, rule.Most, made, from...)) {
+			return false
+		}
 		for _, v := range rule.Upto {
 			if !strings.HasPrefix(v, "$") || strings.HasPrefix(v, newRecord) || !a.checkValue(&Field{Type: "number"}, v, made, from...) {
 				return false
@@ -469,6 +479,7 @@ func (a *Engine) create(s *State, w *Rule, r *Resource, x Row, made map[string]i
 	for k, v := range w.Values {
 		values[k] = a.valueOf(s, v, made, source)
 	}
+	a.resource(w.Create).usual(values)
 	maps.Copy(values, inputs)
 	lines := map[string][]Row{}
 	marks, marking := map[*Resource]map[int]string{}, false
@@ -554,6 +565,16 @@ func (a *Engine) create(s *State, w *Rule, r *Resource, x Row, made map[string]i
 		}
 	}
 	return document, nil
+}
+
+// usual leaves out empty values that a field can fill in by itself, such as the
+// due date of an order without one.
+func (r *Resource) usual(values Row) {
+	for k, v := range values {
+		if f := r.field(k); v == nil && f != nil && !f.Optional && (f.Default != nil || f.From != "") {
+			delete(values, k)
+		}
+	}
 }
 
 // createFirst makes or finds the records that a new document needs. It fills
@@ -750,6 +771,7 @@ func (a *Engine) createEach(s *State, w *Rule, r *Resource, x Row, made map[stri
 			for k, v := range w.Values {
 				values[k] = a.valueOf(s, v, made, from...)
 			}
+			a.resource(w.Create).usual(values)
 			created, e = a.applyDocument(s, *a.resource(w.Create), 0, values, false, "@workflow")
 		}
 		if e != nil {
@@ -864,7 +886,11 @@ func (a *Engine) choices(d Action, x, given Row) []Row {
 		used := map[string]*big.Rat{}
 		for _, from := range root.lineRecords(&root.state, record{root.resource(d.Resource), x}, rule, nil, root.planned(d, x, given)) {
 			line := from[0].row
-			n, _ := root.valueOf(&root.state, rule.Values[rule.Nonzero], nil, from...).(float64)
+			most := rule.Values[rule.Nonzero]
+			if rule.Most != "" {
+				most = rule.Most
+			}
+			n, _ := root.valueOf(&root.state, most, nil, from...).(float64)
 			if rule.Nonzero != "" && n == 0 {
 				continue
 			}

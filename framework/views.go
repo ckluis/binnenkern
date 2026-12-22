@@ -448,8 +448,22 @@ func (v *view) functions(ctx Row) template.FuncMap {
 			route, id := splitRecord(v.a.recordLink(about))
 			return v.a.compose(route, id, parseID(template))
 		},
-		"timeline":  v.a.laidOut,
-		"clocks":    v.a.clocksOf,
+		"timeline": v.a.laidOut,
+		"clocks":   v.a.clocksOf,
+		// exploded lists everything a structure is made of. usedIn turns it
+		// around. proposals and workload plan supplies and stations.
+		"exploded": func(name string, id any, quantity ...any) (Row, error) {
+			n := 0.0
+			if len(quantity) == 1 {
+				// Somebody can type anything into an address.
+				if n = quantityOf(quantity[0]); n > 1e9 || math.IsNaN(n) {
+					n = 0
+				}
+			}
+			return v.a.exploded(name, int(quantityOf(id)), n)
+		},
+		"usedIn":    func(name string, id any) ([]Row, error) { return v.a.usedIn(name, int(quantityOf(id))) },
+		"proposals": v.a.proposals, "workload": v.a.workload,
 		"week":      v.weekPage,
 		"schedules": func() []Row { return v.a.schedules() },
 		"upcoming":  func(name string, id any, n int) []string { return v.a.upcoming(name, num(id), n) },
@@ -538,6 +552,14 @@ func (v *view) functions(ctx Row) template.FuncMap {
 				return "—"
 			}
 			return fmt.Sprintf("%.1f%%", 100*x/y)
+		},
+		"times": func(x, y float64) float64 { return tidy(x * y) },
+		// ratio is zero when there is nothing to divide by, as in a formula.
+		"ratio": func(x, y float64) float64 {
+			if y == 0 {
+				return 0
+			}
+			return tidy(x / y)
 		},
 		"difference": func(x, y float64) float64 { return tidy(x - y) },
 		"lower":      func(s string) string { return strings.ToLower(s) },

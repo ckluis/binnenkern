@@ -241,6 +241,9 @@ func (a *Engine) tools(editor bool) []Row {
 	if len(suggestions) > 0 {
 		tools = append(tools, tool("suggestions", "Rank the records that probably belong to one open record, such as the payment behind a line of a bank statement. Says why, and whether any doubt is left.", schema(Row{"name": Row{"type": "string", "enum": suggestions}, "id": Row{"type": "integer", "minimum": 1}}, "name", "id")))
 	}
+	if editor || a.policy != nil {
+		tools = append(tools, a.planningTools()...)
+	}
 	tools = append(tools, a.operationTools(editor)...)
 	if a.actor.Automation != nil {
 		allowed := map[string]bool{"execution_context": true, "convert_measure": true, "guide": true, "inspect": true, "explore": true, "explain": true, "plan": true, "execute": true, "ask": true, "help": true, "capabilities": true}
@@ -290,6 +293,10 @@ func (a *Engine) call(editor bool, name string, in Row) (any, error) {
 	}
 	if editor && strings.HasPrefix(name, "observe_") {
 		return a.observeCall(strings.TrimPrefix(name, "observe_"), in)
+	}
+	if name == "structure" || name == "supply" || name == "capacity" {
+		n, _ := in["quantity"].(float64)
+		return a.planning(name, argString(in, "name"), num(in["id"]), num(in["days"]), n)
 	}
 	if name == "suggestions" {
 		return a.suggestionsFor(argString(in, "name"), num(in["id"]), editor)
@@ -454,7 +461,7 @@ func readRPC(raw []byte) bool {
 		return true
 	case "tools/call":
 		switch m.Params.Name {
-		case "execution_context", "convert_measure", "inbox", "discussion", "record_files", "record_emails", "statement", "suggestions", "evaluations", "replay_evaluations", "guide", "ask", "explore", "explain", "inspect", "plan", "help", "help_goal", "ontology", "semantic_query", "capabilities", "describe_operations", "feedback_targets", "list_feedback", "list_workflows", "get_activity":
+		case "execution_context", "convert_measure", "inbox", "discussion", "record_files", "record_emails", "statement", "suggestions", "structure", "supply", "capacity", "evaluations", "replay_evaluations", "guide", "ask", "explore", "explain", "inspect", "plan", "help", "help_goal", "ontology", "semantic_query", "capabilities", "describe_operations", "feedback_targets", "list_feedback", "list_workflows", "get_activity":
 			return true
 		}
 		return strings.HasPrefix(m.Params.Name, "get_") || strings.HasPrefix(m.Params.Name, "list_") || strings.HasPrefix(m.Params.Name, "report_")

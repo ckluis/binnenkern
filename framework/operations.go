@@ -142,6 +142,13 @@ func (a *Engine) applyOperation(s *State, r Resource, id int, input Row, runRule
 		x[f.Key] = v
 	}
 	a.fill(s, r, before, x, input, create)
+	for _, f := range r.Fields {
+		if n, ok := x[f.Key].(float64); ok && f.Lasts != nil {
+			if err := f.bounds(n); err != nil {
+				return nil, err
+			}
+		}
+	}
 	if err := a.fitting(s, r, before, x); err != nil {
 		return nil, err
 	}
@@ -197,6 +204,14 @@ func (a *Engine) applyOperation(s *State, r Resource, id int, input Row, runRule
 	if !create {
 		if err := a.keepUp(s, r, before, x); err != nil {
 			return nil, err
+		}
+	}
+	for _, t := range a.config.Structures {
+		// Another usual structure can close a loop as well.
+		if f := r.field(t.Usual); f != nil && f.Ref == t.Resource && x[f.Key] != before[f.Key] {
+			if err := a.unlooped(s, r, x); err != nil {
+				return nil, err
+			}
 		}
 	}
 	if err := a.pushPlan(s, r, before, x); err != nil {

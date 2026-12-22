@@ -1,6 +1,7 @@
 package binnenkern
 
 import (
+	"errors"
 	"fmt"
 	"maps"
 	"math"
@@ -18,7 +19,7 @@ import (
 // field counts as 1 or 0. It holds no conditions and no side effects, so the
 // catalog can publish it and every surface shows the same amount.
 type formula struct {
-	op          byte // n number, f field, s sum, h highest, < min, > max, : ratio, or one of + - * /
+	op          byte // n number, f field, s sum, h highest, < min, > max, : ratio, ^ up, or one of + - * /
 	value       *big.Rat
 	name        string
 	view        string
@@ -42,6 +43,9 @@ func parseFormula(src string) (*formula, error) {
 	formulas.Store(src, x)
 	return x, nil
 }
+
+// up rounds an amount to the next whole number.
+const roundUp = '^'
 
 var pairs = map[string]byte{"min": '<', "max": '>', "ratio": ':'}
 
@@ -132,6 +136,15 @@ func (p *formulaParser) term(depth int) (*formula, error) {
 		p.at++
 		out.name = x.name
 		return out, nil
+	}
+	if word == "up" && p.peek() == '(' {
+		p.at++
+		x, e := p.sum(depth + 1)
+		if e == nil && p.peek() != ')' {
+			e = fmt.Errorf("up takes one amount")
+		}
+		p.at++
+		return &formula{op: roundUp, left: x}, e
 	}
 	if op := pairs[word]; op != 0 && p.peek() == '(' {
 		p.at++
@@ -242,7 +255,7 @@ func (a *Engine) checkFormulas() error {
 					return fmt.Errorf("invalid source %q for %s", from, f.Name)
 				}
 			}
-			if f.Default != nil && (f.Managed || f.Formula != "" || f.Ref != "" && f.Type != "integer" || !relativeDay(*f, f.Default) && !a.isMe(*f) && !f.check(f.Default)) {
+			if f.Default != nil && (f.Managed || f.Formula != "" || f.Ref != "" && f.Type != "integer" || !relativeDay(*f, f.Default) && !a.isMe(*f) && !isNow(*f, f.Default) && !f.check(f.Default)) {
 				return fmt.Errorf("invalid default for %s", f.Name)
 			}
 			if f.Formula == "" {
@@ -391,6 +404,9 @@ func (a *Engine) calculate(s *State, r Resource, x Row) (bool, error) {
 		if e != nil {
 			return nil, e
 		}
+		if n.op == roundUp {
+			return ceil(left), nil
+		}
 		right, e := eval(n.right)
 		if e != nil {
 			return nil, e
@@ -461,6 +477,9 @@ func (a *Engine) calculate(s *State, r Resource, x Row) (bool, error) {
 func (f Field) bounds(n float64) error {
 	if f.check(n) {
 		return nil
+	}
+	if f.Refusal != "" {
+		return errors.New(f.Refusal)
 	}
 	if n < 0 {
 		return fmt.Errorf("%s cannot go below zero", f.Label)
@@ -657,6 +676,15 @@ func (a *Engine) fill(s *State, r Resource, before, x, input Row, create bool) {
 			}
 			continue
 		}
+		if f.Lasts != nil {
+			from, until := r.field(f.Lasts.From).Key, r.field(f.Lasts.Until).Key
+			start, begun := momentOf(x[from])
+			end, ended := momentOf(x[until])
+			if begun && ended && (create || before[from] != x[from] || before[until] != x[until]) {
+				x[f.Key] = hoursOf(max(0, end.Sub(start)))
+			}
+			continue
+		}
 		sources, moved := f.sources(), create
 		for _, from := range sources {
 			link, _, _ := strings.Cut(from, ".")
@@ -689,6 +717,8 @@ func (a *Engine) effects(d Action) Row {
 			out[k] = a.relative(fmt.Sprint(v))
 		} else if f != nil && a.isWho(*f, v) {
 			out[k] = a.whoever()
+		} else if f != nil && isNow(*f, v) {
+			out[k] = a.now().Format(momentText)
 		}
 	}
 	return out
@@ -700,7 +730,15 @@ func (a *Engine) defaultFor(f Field) any {
 	if a.isMe(f) {
 		return a.whoever()
 	}
+	if isNow(f, f.Default) {
+		return a.now().Format(momentText)
+	}
 	return f.Default
+}
+
+// isNow tells whether a value stands for the present moment, kept as text.
+func isNow(f Field, v any) bool {
+	return v == "$now" && f.Type == "string" && len(f.Enum) == 0
 }
 
 // whoever is the person at work, or nil when the application acts alone.

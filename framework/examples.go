@@ -277,7 +277,8 @@ func (a *Engine) bindings() error {
 						continue
 					}
 					for _, r := range a.model {
-						if r.prefix() != prefix || r.field(name) != nil {
+						// A resource can begin like a field, such as bom_lines of a bom.
+						if r.prefix() != prefix || r.field(name) != nil || a.resource(name) != nil {
 							continue
 						}
 						best := ""

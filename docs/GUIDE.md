@@ -112,19 +112,31 @@ An order, an invoice or a journal entry is one record with a table of lines. Dec
 
 Send the lines inside their document through forms, the API or MCP. The list replaces the saved lines. A line with its id is kept or changed, a line without one is added, and a saved line you leave out is removed. `Balance` refuses a document whose two columns differ, compared as exact decimals. Lines follow the visibility and lifecycle of their document.
 
-Three registry properties fill in the numbers.
+Four registry properties fill in the numbers.
 
 | Property | Example | Effect |
 | --- | --- | --- |
 | `formula` | `sol_quantity * sol_price * (100 - sol_discount) / 100` | Calculated on every write and rounded once to the unit. `sum(sol_amount)` adds up child records. `highest(rml_level)` takes the largest value among them. A view as the second argument, as in `sum(sol_remaining, needed)`, counts only the records in that view. Callers cannot write it. |
 | `from` | `sol_prd_fk.prd_price` | Copied from the linked record when the line is added or the link changes. A later price change leaves existing lines alone. |
-| `default` | `$today`, `$in30days`, a constant, or `$me` on a link to the people who sign in | Used when a create leaves the field out |
+| `lasts` | `{"from": "wtm_started", "until": "wtm_stopped"}` | Counts the hours between two moments when the field is empty. A person can enter other hours. |
+| `default` | `$today`, `$now`, `$in30days`, a constant, or `$me` on a link to the people who sign in | Used when a create leaves the field out |
 
-Formulas also accept `min(a, b)`, `max(a, b)` and `ratio(a, b)`, which is a divided by b, or zero when b is zero. A yes/no field counts as 1 or 0, so `dll_quantity * dll_stocked` is the part of a delivery that leaves stock.
+Formulas also accept `min(a, b)`, `max(a, b)` and `ratio(a, b)`, which is a divided by b, or zero when b is zero, and `up(x)`, which rounds up to whole units. A yes/no field counts as 1 or 0, so `dll_quantity * dll_stocked` is the part of a delivery that leaves stock.
 
-Set `minimum` to 0 on a calculated field to refuse any change that would take it below zero. A balance such as `inv_amount - inv_paid` then stops an overpayment, and stock on hand stops a delivery of goods you do not have. The refusal names the record that ran out.
+Set `minimum` to 0 on a calculated field to refuse any change that would take it below zero. A balance such as `inv_amount - inv_paid` then stops an overpayment, and stock on hand stops a delivery of goods you do not have. The refusal names the record that ran out. Set `refusal` on a field to say it in your own words.
 
 A view inside a total has to depend on stored fields of the child records. The app refuses to start when it uses a relative day such as `today`, because the total would change without any record changing. To count lines by the state of their document, copy the state to the line with `from` and `derived`. Lines follow their document, also when an action changes it.
+
+### Copy the lines of a template
+
+A document can take its lines from another one, such as the materials of a work order from its bill of materials. Name the link and the values to copy in `Fill`.
+
+```json
+"work_materials": {"Parent": "works", "Link": "wom_wor_fk", "Position": "wom_position",
+  "Fill": {"From": "wor_bom_fk", "Each": "bom_lines", "Values": {"wom_prd_fk": "$bml_prd_fk", "wom_per": "$bml_per"}}}
+```
+
+The lines are copied when the document is added without lines of its own, and again when the link changes. They are copies, so a later change to the template leaves existing documents alone. Lines the caller sends are kept.
 
 ### Edit lines in a page
 
@@ -217,6 +229,10 @@ One value must be the id of the source line, here `dll_sol_fk`, because it tells
 ```
 
 The suggestion is then at most the sum of these amounts. An amount of the line itself goes first. Lines that link to the same record share its amount, so two lines for one product do not both get the last units. An empty link means no limit. A caller who sends quantities is not limited by `Upto`. The minimum of the calculated fields decides about those. When nothing is available for any line, the action says so.
+
+`Most` offers a line although its suggestion is zero. Give the amount that can be chosen at most, such as `"Most": "$wom_issued"` for materials that can go back into stock. The form then shows every line that has something to return.
+
+While a form is open, the app tries the action with the values entered so far and saves nothing. A refusal appears in the form before anybody presses the button.
 
 ### Cover several documents at once
 
@@ -854,6 +870,58 @@ In a page, `timeline "tasks" .rows .args.zoom` returns bars with their place in 
 `Due` works like a date in other places. A schedule with `"Date": "iss_answer_due"` runs its action in the minute the target passes, an inbox source with `"Due": "iss_answer_due"` shows the time, and views compare it with `now` and `in4hours`.
 
 In a page, `clocks "issues" .` returns each clock with its state, the time spent and left as text, when it is due, how full it is and a `tone`, which is `met`, `paused`, `close`, `late` or empty.
+
+### Work with things made of other things
+
+`Structures` describes what an item is made of. A part can have a structure of its own, so amounts, hours and costs are worked out through every level.
+
+```json
+"Structures": {"materials": {"Label": "Bill of materials", "Resource": "boms", "Item": "bom_prd_made_fk", "Makes": "bom_quantity",
+  "Usual": "prd_bom_usual_fk", "Lines": "bom_lines", "Part": "bml_prd_fk", "Quantity": "bml_quantity", "Extra": "bml_scrap", "Whole": "bml_whole",
+  "Price": "prd_estimate", "Stock": "prd_free",
+  "Work": {"Lines": "bom_operations", "Station": "bmo_wks_fk", "Rate": "wks_rate", "Setup": "bmo_setup", "Each": "bmo_minutes"}}}
+```
+
+- `Makes` is how many units come out at once. `Extra` adds a percentage for waste, and `Whole` rounds up to whole units.
+- `Usual` is the link on an item to the structure it is normally made with. An item without one is bought.
+- `Work` adds the hours at each station and what they cost. `Setup` and `Each` are minutes.
+
+A structure that would lead back to its own item is refused when somebody saves it, and one can have twelve levels.
+
+In a page, `exploded "materials" .bom_id 10` returns the parts for ten units as `rows` in the order of a tree. Each has its `level`, `quantity`, `free`, `short` and `cost`. The totals are `material`, `labor`, `cost` and `each`. `usedIn "materials" .prd_id` lists what an item goes into. The same data is at `/api/structures/materials?id=1&quantity=10` and in the MCP tool `structure`. A role that cannot see the price or the rate gets no cost at all.
+
+### Plan what to make and buy
+
+`Supply` compares what is needed with what is there and what is coming, day by day. It says what to make and what to buy so that nothing runs out.
+
+```json
+"Supply": {"materials": {"Label": "What to make and buy", "Structure": "materials",
+  "Stock": "prd_onhand", "Least": "prd_reorder", "Lot": "prd_lot", "Days": "prd_days", "Made": "prd_made", "Together": 7,
+  "Needs": [{"Resource": "order_lines", "Scope": "needed", "Item": "sol_prd_fk", "Quantity": "sol_remaining", "Date": "sol_sor_fk.sor_due", "About": "sol_sor_fk"}],
+  "Coming": [{"Resource": "purchase_lines", "Scope": "coming", "Item": "pul_prd_fk", "Quantity": "pul_remaining", "Date": "pul_pur_fk.pur_due", "About": "pul_pur_fk"}]}}
+```
+
+- `Least` is what should stay in stock, `Lot` the smallest amount worth ordering and `Days` how long it takes to get the item.
+- `Together` puts needs of the same item within that many days in one order.
+- An item that is made needs its parts before it starts, so the plan goes through the structure from top to bottom.
+
+In a page, `proposals "materials"` returns `rows` with the `kind` (`make` or `buy`), `quantity`, `start`, `due`, whether it is `late`, and the `reasons` behind it. `sooner` lists what is already coming, but after the day it is needed. The API has it at `/api/supply/materials` and MCP as `supply`. Nothing is saved until a person turns a row into a document with an action.
+
+### Fit work into the hours of a day
+
+`Capacity` puts the open work into the hours of the stations that do it, with the opening hours from `Clocks`.
+
+```json
+"Capacity": {"workshop": {"Label": "Workshop", "Station": "workstations", "Places": "wks_places", "Calendar": "wks_cal_fk",
+  "Work": "work_operations", "Scope": "open", "At": "wop_wks_fk", "Hours": "wop_left", "Order": "wop_position",
+  "Job": "wop_wor_fk", "Start": "wor_start", "Due": "wor_due"}}
+```
+
+Jobs that are due first go first. A step starts when the one before it has ended, and `Places` is how many jobs a station can do side by side. The plan is worked out from the open work each time, so there is nothing to keep up to date.
+
+`workload "workshop" 14` returns `stations` with their `days`, each with the `open` hours, the `hours` that are taken and the `share` in percent. `jobs` says when each one ends and how many days `late` that is. The API has it at `/api/capacity/workshop?days=14` and MCP as `capacity`.
+
+All three follow the role of the caller. Someone who cannot open the work, the items or the stations cannot open the plan either.
 
 ### Enter a week at once
 

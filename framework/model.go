@@ -57,6 +57,11 @@ type Field struct {
 	Unless string `json:"unless,omitempty"`
 	// Ends is a date that lies some months after another one.
 	Ends *Span `json:"ends,omitempty"`
+	// Lasts is the hours between two moments, unless somebody gives them.
+	Lasts *Lapse `json:"lasts,omitempty"`
+	// Refusal explains why a calculated value cannot go past its limits, in
+	// words that say what to do.
+	Refusal string `json:"refusal,omitempty"`
 	// Agrees compares the linked record with this one. A task that hours are
 	// written on has to belong to the project of those hours.
 	Agrees map[string]string `json:"agrees,omitempty"`
@@ -152,6 +157,11 @@ type Config struct {
 	// Plans put records on a timeline. Weeks let people enter a week at once.
 	Plans map[string]Plan `json:"Plans,omitempty"`
 	Weeks map[string]Week `json:"Weeks,omitempty"`
+	// Structures are things made of other things, over any number of levels.
+	// Supply says what to make and buy, and Capacity when there is time for it.
+	Structures map[string]Structure `json:"Structures,omitempty"`
+	Supply     map[string]Supply    `json:"Supply,omitempty"`
+	Capacity   map[string]Capacity  `json:"Capacity,omitempty"`
 	// Clocks measure how long something takes against a target.
 	Clocks *Clocks `json:"Clocks,omitempty"`
 	// Statements are the running accounts of a customer or supplier.
@@ -778,6 +788,15 @@ func (a *Engine) checkModel() error {
 		return err
 	}
 	if err := a.checkClocks(); err != nil {
+		return err
+	}
+	if err := a.checkStructures(); err != nil {
+		return err
+	}
+	if err := a.checkSupply(); err != nil {
+		return err
+	}
+	if err := a.checkCapacity(); err != nil {
 		return err
 	}
 	if err := a.checkWeeks(); err != nil {

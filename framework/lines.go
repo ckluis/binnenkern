@@ -22,6 +22,17 @@ type Lines struct {
 	Minimum  int      `json:"Minimum,omitempty"`
 	Maximum  int      `json:"Maximum,omitempty"`
 	Balance  []string `json:"Balance,omitempty"`
+	// Fill copies the lines of a template when a document names one.
+	Fill *Fill `json:"Fill,omitempty"`
+}
+
+// Fill takes the lines of the record that From links to. Each names those
+// lines and Values what goes where. Lines that come with a new document are
+// used instead. When From changes later, the lines are replaced.
+type Fill struct {
+	From   string `json:"From"`
+	Each   string `json:"Each"`
+	Values Row    `json:"Values"`
 }
 
 const maximumLines = 200
@@ -61,6 +72,17 @@ func (a *Engine) checkLines() error {
 		}
 		if parent.field(route) != nil {
 			return fmt.Errorf("line name %s is also a field", route)
+		}
+		if f := l.Fill; f != nil {
+			from, each := parent.field(f.From), a.resource(f.Each)
+			if from == nil || each == nil || a.config.Lines[f.Each].Parent != from.Ref || len(f.Values) == 0 {
+				return fmt.Errorf("%s needs a link to a record with lines to copy", route)
+			}
+			for name, value := range f.Values {
+				if name == l.Link || name == l.Position || !a.checkValue(r.field(name), value, nil, each, parent) {
+					return fmt.Errorf("%s cannot copy %s", route, name)
+				}
+			}
 		}
 		if len(l.Balance) != 0 {
 			if len(l.Balance) != 2 || l.Balance[0] == l.Balance[1] {
@@ -213,6 +235,12 @@ func (a *Engine) applyDocument(s *State, r Resource, id int, input Row, runRule 
 			return nil, e
 		}
 	}
+	if filled := a.filled(s, r, before, x, lines); len(filled) > 0 {
+		if lines == nil {
+			lines = map[string][]Row{}
+		}
+		maps.Copy(lines, filled)
+	}
 	changed := false
 	for _, route := range a.linesOf(r.Route) {
 		if list, ok := lines[route]; ok {
@@ -230,6 +258,11 @@ func (a *Engine) applyDocument(s *State, r Resource, id int, input Row, runRule 
 		}
 		changed = changed || moved
 	}
+	if changed || create {
+		if e = a.unlooped(s, r, x); e != nil {
+			return nil, e
+		}
+	}
 	a.reset(s, r, num(x["id"]))
 	if changed && !create {
 		a.touch(r, x)
@@ -244,6 +277,32 @@ func (a *Engine) applyDocument(s *State, r Resource, id int, input Row, runRule 
 		}
 	}
 	return x, nil
+}
+
+// filled copies lines from the template a document has just been given.
+func (a *Engine) filled(s *State, r Resource, before, x Row, given map[string][]Row) map[string][]Row {
+	out := map[string][]Row{}
+	for _, route := range a.linesOf(r.Route) {
+		f := a.config.Lines[route].Fill
+		if f == nil || before == nil && given[route] != nil {
+			continue
+		}
+		key := r.field(f.From).Key
+		if x[key] == nil || x[key] == before[key] {
+			continue
+		}
+		out[route] = []Row{}
+		for _, line := range a.lineRows(*s, f.Each, num(x[key])) {
+			item := Row{}
+			for name, value := range f.Values {
+				if v := a.valueOf(s, value, nil, record{a.resource(f.Each), line}, record{&r, x}); v != nil {
+					item[name] = v
+				}
+			}
+			out[route] = append(out[route], item)
+		}
+	}
+	return out
 }
 func (a *Engine) applyLines(s *State, route string, parent Row, list []Row) (bool, error) {
 	l := a.config.Lines[route]

@@ -178,7 +178,7 @@ func (a *Engine) validateFlows() error {
 			if len(step.Set) > 0 {
 				n++
 				for key, value := range step.Set {
-					if f := a.resource(a.on(step, f)).field(key); f == nil || f.Ref != "" && value != nil || !a.checkValue(f, value, made, r) {
+					if f := a.resource(a.on(step, f)).field(key); f == nil || f.Ref != "" && value != nil && !a.names(f, value, r) || !a.checkValue(f, value, made, r) {
 						return fail
 					}
 				}
@@ -198,6 +198,14 @@ func (a *Engine) validateFlows() error {
 		}
 	}
 	return nil
+}
+
+// names tells whether a value of a step is a link to the same kind of record:
+// the source itself, or a record the source links to.
+func (a *Engine) names(f *Field, value any, r *Resource) bool {
+	ref, _ := value.(string)
+	src := r.field(strings.TrimPrefix(ref, "$"))
+	return strings.HasPrefix(ref, "$") && src != nil && (src.Ref == f.Ref || src.Key == "id" && f.Ref == r.Route)
 }
 
 // unattended reports whether an action needs nothing from a person.

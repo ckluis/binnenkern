@@ -33,6 +33,12 @@ type Span struct {
 	Months string `json:"months"`
 }
 
+// Lapse names two moments, kept as UTC text.
+type Lapse struct {
+	From  string `json:"from"`
+	Until string `json:"until"`
+}
+
 func (p *Span) of(from time.Time, months int) string {
 	return dayText(monthDay(from.Year(), from.Month()+time.Month(months), from.Day()))
 }
@@ -109,6 +115,13 @@ func (a *Engine) checkLinks(r *Resource, f Field) error {
 		from, months := r.field(f.Ends.From), r.field(f.Ends.Months)
 		if f.Type != "date" || !f.Derived || !f.Optional || f.From != "" || f.Follows != "" || from == nil || from.Type != "date" || from.protected() || months == nil || months.Type != "integer" || months.Ref != "" || months.protected() {
 			return fmt.Errorf("%s needs a date and a number of months to end after", f.Name)
+		}
+	}
+	if f.Lasts != nil {
+		for _, name := range []string{f.Lasts.From, f.Lasts.Until} {
+			if g := r.field(name); f.Type != "number" || f.Formula != "" || f.From != "" || f.Follows != "" || g == nil || g.Type != "string" || len(g.Enum) > 0 || g.protected() {
+				return fmt.Errorf("%s needs two moments to count the hours between", f.Name)
+			}
 		}
 	}
 	if f.Follows != "" {

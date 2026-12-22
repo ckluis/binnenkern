@@ -58,6 +58,10 @@ func (a *Engine) previewAction(name string, in Row, editor bool) (Row, error) {
 	if e == nil {
 		e = root.checkDocuments(s)
 	}
+	if e == nil && !slices.ContainsFunc(slices.Collect(maps.Values(in)), func(v any) bool { return v == unanswered }) {
+		// What saving would refuse is better said while the form is still open.
+		e = root.validate(s)
+	}
 	if errors.Is(e, forbidden) || errors.Is(e, missing) || errors.Is(e, conflict) {
 		return nil, e
 	}

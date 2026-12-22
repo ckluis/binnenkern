@@ -475,7 +475,8 @@ async function act(command,record){
   if(!dialog.open)return
   button=find()
  }
- if(button)return button.click()
+ // The form opens beside its button, which can be further down the page.
+ if(button){button.scrollIntoView({block:'center'});return button.click()}
  if(command.own){location.assign(recordAt(location.href)?.href===record.href?pageBase+'/help?resource='+record.resource+'&id='+record.id:record.href+'?run='+command.name);return}
  const box=document.createElement('dialog'),form=document.createElement('form'),title=document.createElement('strong'),text=document.createElement('p')
  box.className='bk-ask';form.method='post';form.action='/api/actions/'+command.name
