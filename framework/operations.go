@@ -251,11 +251,14 @@ func (a *Engine) applyOperation(s *State, r Resource, id int, input Row, runRule
 	}
 	return x, nil
 }
-func (a *Engine) write(r Resource, id int, in Row) (Row, error) {
+
+// write saves a record with its lines. An action can follow in the same
+// transaction.
+func (a *Engine) write(r Resource, id int, in Row, then string) (Row, error) {
 	if a.policy != nil {
-		return a.roleWrite(r, id, in)
+		return a.roleWrite(r, id, in, then)
 	}
-	if id > 0 && a.planEdit(r, in).Mode == "row" {
+	if id > 0 && then == "" && a.planEdit(r, in).Mode == "row" {
 		return a.patchOne(r, id, in)
 	}
 	s := a.state.clone()
@@ -263,10 +266,13 @@ func (a *Engine) write(r Resource, id int, in Row) (Row, error) {
 	if e != nil {
 		return nil, e
 	}
+	id = num(x["id"])
+	if e = a.thenRun(&s, r, id, then); e != nil {
+		return nil, e
+	}
 	if e = a.commit(s); e != nil {
 		return nil, e
 	}
-	id = num(x["id"])
 	return a.embed(r, id, r.project(a.state.find(r.Route, id), true), true), nil
 }
 func (a *Engine) snapshot() Row {

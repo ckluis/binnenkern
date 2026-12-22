@@ -11,6 +11,13 @@ import (
 	"strings"
 )
 
+type answered struct {
+	key, hash string
+	revision  int
+}
+
+const mostRepeats = 2000
+
 // Retried commands receive a minimal receipt. Returning the original body
 // could reveal data after a role change.
 func (a *Engine) replayCommand(w http.ResponseWriter, r *http.Request) bool {
@@ -18,7 +25,7 @@ func (a *Engine) replayCommand(w http.ResponseWriter, r *http.Request) bool {
 	if key == "" {
 		return false
 	}
-	if a.db == nil || len(key) > 160 || (!strings.HasPrefix(r.URL.Path, "/api/") && !strings.HasPrefix(r.URL.Path, "/actions/") && r.URL.Path != "/mcp" && r.URL.Path != "/feedback") || r.URL.Path == "/api/changes/ack" || r.Method != "POST" && r.Method != "PATCH" {
+	if len(key) > 160 || (!strings.HasPrefix(r.URL.Path, "/api/") && !strings.HasPrefix(r.URL.Path, "/actions/") && r.URL.Path != "/mcp" && r.URL.Path != "/feedback") || r.URL.Path == "/api/changes/ack" || r.Method != "POST" && r.Method != "PATCH" {
 		http.Error(w, "unsupported idempotency key", 400)
 		return true
 	}
@@ -32,7 +39,17 @@ func (a *Engine) replayCommand(w http.ResponseWriter, r *http.Request) bool {
 	a.commandHash = fmt.Sprintf("%x", sha256.Sum256(append([]byte(a.origin+"\x00"+r.URL.RawQuery+"\x00"+r.Header.Get("Content-Type")+"\x00"), raw...)))
 	var hash string
 	var rev int
-	e = a.db.QueryRowContext(r.Context(), "SELECT digest,revision FROM "+a.db.schema+"receipts WHERE token=$1", a.commandKey).Scan(&hash, &rev)
+	if a.db == nil {
+		// Without a database this lasts until the server stops.
+		e = sql.ErrNoRows
+		for _, x := range a.repeats {
+			if x.key == a.commandKey {
+				hash, rev, e = x.hash, x.revision, nil
+			}
+		}
+	} else {
+		e = a.db.QueryRowContext(r.Context(), "SELECT digest,revision FROM "+a.db.schema+"receipts WHERE token=$1", a.commandKey).Scan(&hash, &rev)
+	}
 	if e == sql.ErrNoRows {
 		return false
 	}

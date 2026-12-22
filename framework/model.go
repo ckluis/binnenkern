@@ -347,22 +347,24 @@ type Engine struct {
 	initialKey              []byte
 	replayTicket            string
 	commandKey, commandHash string
-	readTx                  *sql.Tx
-	principal, origin       string
-	version                 int64
-	compiled                *Graph
-	root                    *Engine
-	actor                   Identity
-	policy                  *Policy
-	stop                    chan struct{}
-	stopped                 chan struct{}
-	mu                      sync.RWMutex
-	opt                     Options
-	config                  Config
-	model                   []Resource
-	state                   State
-	db                      *database
-	ranked                  ranking
+	// repeats answers a repeated request when there is no database.
+	repeats           []answered
+	readTx            *sql.Tx
+	principal, origin string
+	version           int64
+	compiled          *Graph
+	root              *Engine
+	actor             Identity
+	policy            *Policy
+	stop              chan struct{}
+	stopped           chan struct{}
+	mu                sync.RWMutex
+	opt               Options
+	config            Config
+	model             []Resource
+	state             State
+	db                *database
+	ranked            ranking
 	// The records a planned extension has to write.
 	upgraded *State
 }
@@ -1274,6 +1276,10 @@ func (a *Engine) commit(s State) error {
 		if e = os.Rename(out.Name(), file); e != nil {
 			return e
 		}
+	}
+	if a.db == nil && a.commandKey != "" {
+		a.repeats = append(a.repeats, answered{a.commandKey, a.commandHash, s.Revision})
+		a.repeats = a.repeats[max(0, len(a.repeats)-mostRepeats):]
 	}
 	if s.receipt != nil && a.db == nil {
 		a.remember(a.score(s))

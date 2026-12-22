@@ -17,6 +17,8 @@
   if(focus)one('select,input:not([type=hidden])',row)?.focus()
   return row
  }
+ window.addLine=table=>add(table,false)
+ window.dropLine=row=>{const table=row.closest('[data-lines]');row.remove();number(table)}
  function changed(form){form.dataset.dirty='';calculate(form)}
  const timers=new WeakMap(),calls=new WeakMap()
  function calculate(form){
@@ -64,7 +66,8 @@
     if(row)fill(row,line)
    }
   }
-  for(const cell of all('[data-show]',form))if(!cell.closest('[data-line]'))cell.textContent=data.record[cell.dataset.show]?.text||''
+  for(const cell of all('[data-show]',form))if(!cell.closest('[data-line]'))show(cell,data.record[cell.dataset.show])
+  if('entry' in form.dataset)form.dispatchEvent(new CustomEvent('bk-calculated',{bubbles:true,detail:data}))
   // A field of the document can copy from a record it links to as well.
   for(const input of all('[data-from]',form)){
    const field=!input.closest('[data-line]')&&data.record[input.name]
@@ -84,8 +87,10 @@
   }
   for(const other of all('[data-from~=".'+input.name+'"]',input.form))other.value=''
  }
+ // The plain number stays beside the text, for a page that works with it.
+ function show(cell,value){cell.textContent=value?.text||'';cell.dataset.value=value?.input??''}
  function fill(row,line){
-  for(const cell of all('[data-show]',row))cell.textContent=line[cell.dataset.show]?.text||''
+  for(const cell of all('[data-show]',row))show(cell,line[cell.dataset.show])
   for(const input of all('[data-from]',row)){
    const field=line[/\[(\w+)\]$/.exec(input.name)?.[1]]
    if(field&&input.value===''&&input!==document.activeElement)input.value=field.input

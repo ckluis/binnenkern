@@ -39,6 +39,7 @@
    },160)
   }
   set(input.value,initial===input.value?box.dataset.current:'')
+  box.addEventListener('bk-choose',e=>{set(e.detail.id,(e.detail.name||'').replace(/ · #\d+$/,''));changed()})
   search.addEventListener('focus',options)
   search.addEventListener('input',options)
   search.addEventListener('keydown',e=>{if(e.key==='Enter'||e.key==='ArrowDown'){e.preventDefault();select.focus()}})

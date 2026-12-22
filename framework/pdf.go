@@ -41,7 +41,7 @@ const (
 	pdfBottom = 52.0
 )
 
-var pdfPapers = map[string][2]float64{"A4": {595.28, 841.89}, "Letter": {612, 792}}
+var pdfPapers = map[string][2]float64{"A4": {595.28, 841.89}, "Letter": {612, 792}, "80mm": {226.77, 0}, "58mm": {164.41, 0}}
 
 // The widths of the characters 32 to 255, in thousandths of the size.
 var pdfWidths = [2][224]int{
@@ -685,13 +685,24 @@ func makePDF(title, paper string, src []byte) ([]byte, error) {
 		return nil, e
 	}
 	l := &pdfLayout{}
-	list := l.blocks(root, pdfStyle{size: 9.5, ink: pdfBlack}, pdfSide, size[0]-2*pdfSide)
+	side, top, text := pdfSide, pdfTop, 9.5
+	if roll(paper) {
+		side, top, text = 8.5, 14.0, 8
+	}
+	list := l.blocks(root, pdfStyle{size: text, ink: pdfBlack}, side, size[0]-2*side)
 	if l.err != nil {
 		return nil, l.err
 	}
+	if roll(paper) {
+		// The page of a receipt is as long as the receipt, plus room to tear.
+		size[1] = 2*top + pdfBottom
+		for _, b := range list {
+			size[1] += b.height
+		}
+	}
 	limit := size[1] - pdfBottom
 	pages := []*bytes.Buffer{new(bytes.Buffer)}
-	y := pdfTop
+	y := top
 	draw := func(b pdfBlock) {
 		page := pages[len(pages)-1]
 		for _, op := range b.ops {
@@ -713,7 +724,7 @@ func makePDF(title, paper string, src []byte) ([]byte, error) {
 	}
 	for i := 0; i < len(list); i++ {
 		b := list[i]
-		if b.space && y <= pdfTop {
+		if b.space && y <= top {
 			continue
 		}
 		need := b.height
@@ -722,9 +733,9 @@ func makePDF(title, paper string, src []byte) ([]byte, error) {
 			j++
 			need += list[j].height
 		}
-		if y+need > limit && y > pdfTop && !b.space {
+		if y+need > limit && y > top && !b.space {
 			pages = append(pages, new(bytes.Buffer))
-			y = pdfTop
+			y = top
 			if b.head != nil {
 				draw(*b.head)
 			}
@@ -734,7 +745,7 @@ func makePDF(title, paper string, src []byte) ([]byte, error) {
 		}
 		draw(b)
 	}
-	return pdfFile(title, size, pages)
+	return pdfFile(title, size, pages, !roll(paper))
 }
 func inkOf(v pdfInk) string {
 	return pdfNumber(v[0]) + " " + pdfNumber(v[1]) + " " + pdfNumber(v[2])
@@ -747,7 +758,7 @@ func pdfEscape(v string) string {
 }
 
 // pdfFile writes the objects of a PDF and where each of them starts.
-func pdfFile(title string, size [2]float64, pages []*bytes.Buffer) ([]byte, error) {
+func pdfFile(title string, size [2]float64, pages []*bytes.Buffer, numbered bool) ([]byte, error) {
 	var b bytes.Buffer
 	var starts []int
 	object := func(body string) {
@@ -771,7 +782,9 @@ func pdfFile(title string, size [2]float64, pages []*bytes.Buffer) ([]byte, erro
 	for i, page := range pages {
 		foot := fmt.Sprintf("%d / %d", i+1, len(pages))
 		s := pdfStyle{size: 8, ink: pdfGray}
-		fmt.Fprintf(page, "BT %s rg /F1 8 Tf %s 26 Td (%s) Tj ET\n", inkOf(s.ink), pdfNumber(size[0]-pdfSide-pdfWidth(foot, s)), foot)
+		if numbered {
+			fmt.Fprintf(page, "BT %s rg /F1 8 Tf %s 26 Td (%s) Tj ET\n", inkOf(s.ink), pdfNumber(size[0]-pdfSide-pdfWidth(foot, s)), foot)
+		}
 		var packed bytes.Buffer
 		z := zlib.NewWriter(&packed)
 		z.Write(page.Bytes())

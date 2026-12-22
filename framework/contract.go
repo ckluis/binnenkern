@@ -128,7 +128,13 @@ func (a *Engine) openapi(editor bool) Row {
 				if single {
 					method, action = "patch", "update"
 				}
-				ops[method] = Row{"operationId": action + "_" + r.Route, "requestBody": Row{"required": true, "content": Row{"application/json": Row{"schema": a.shape(r, action)}}}, "responses": Row{"200": Row{"description": "Saved record", "content": Row{"application/json": Row{"schema": item}}}, "409": Row{"description": "Stale revision"}, "422": Row{"description": "Invalid value"}}}
+				if names := a.afterSave(r.Route, editor); len(names) > 0 {
+					extra := Row{"name": "then", "in": "query", "description": "Action to run on the record in the same transaction", "schema": Row{"type": "string", "enum": names}}
+					ops[method] = Row{"parameters": []Row{extra}}
+				} else {
+					ops[method] = Row{}
+				}
+				maps.Copy(ops[method].(Row), Row{"operationId": action + "_" + r.Route, "requestBody": Row{"required": true, "content": Row{"application/json": Row{"schema": a.shape(r, action)}}}, "responses": Row{"200": Row{"description": "Saved record", "content": Row{"application/json": Row{"schema": item}}}, "409": Row{"description": "Stale revision"}, "422": Row{"description": "Invalid value"}}})
 			}
 			paths[url] = ops
 		}
@@ -182,10 +188,10 @@ func (a *Engine) tools(editor bool) []Row {
 	for _, r := range a.catalog(editor) {
 		tools = append(tools, tool("list_"+r.Route, "List visible "+r.Route, schema(Row{"after": Row{"type": "integer", "minimum": 0}, "limit": Row{"type": "integer", "minimum": 1, "maximum": 500}})), tool("get_"+r.Route, "Read one "+r.Route+" record.", schema(Row{"id": Row{"type": "integer"}}, "id")))
 		if a.mayWrite(r.Route, false, editor) {
-			tools = append(tools, tool("create_"+r.Route, "Create a record in "+r.Route, a.shape(r, "create")))
+			tools = append(tools, tool("create_"+r.Route, "Create a record in "+r.Route, a.withThen(a.shape(r, "create"), r.Route, editor)))
 		}
 		if a.mayWrite(r.Route, true, editor) {
-			tools = append(tools, tool("update_"+r.Route, "Update one record with its ID and latest revision.", a.shape(r, "tool")))
+			tools = append(tools, tool("update_"+r.Route, "Update one record with its ID and latest revision.", a.withThen(a.shape(r, "tool"), r.Route, editor)))
 		}
 	}
 	if editor {
@@ -433,7 +439,11 @@ func (a *Engine) call(editor bool, name string, in Row) (any, error) {
 			return a.recordPage(r, num(in["id"]), editor, 0, 0)
 		case "create_" + r.Route:
 			if a.mayWrite(r.Route, false, editor) {
-				return a.write(r, 0, in)
+				then, e := takeThen(in)
+				if e != nil {
+					return nil, e
+				}
+				return a.write(r, 0, in, then)
 			}
 		case "update_" + r.Route:
 			if a.mayWrite(r.Route, true, editor) {
@@ -443,7 +453,11 @@ func (a *Engine) call(editor bool, name string, in Row) (any, error) {
 				if id < 1 {
 					return nil, missing
 				}
-				return a.write(r, id, in)
+				then, e := takeThen(in)
+				if e != nil {
+					return nil, e
+				}
+				return a.write(r, id, in, then)
 			}
 		}
 	}

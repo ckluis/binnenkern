@@ -187,7 +187,7 @@ func rehearseUpgrade(t *testing.T, a, b *Engine, get func(*Engine, string) strin
 		t.Fatal("second process missed the extension")
 	}
 	order := a.state.find("orders", 401)
-	if _, err = a.write(*a.resource("orders"), 401, Row{"ord_version": order["version"], "ord_deadline": order["due"]}); err != nil {
+	if _, err = a.write(*a.resource("orders"), 401, Row{"ord_version": order["version"], "ord_deadline": order["due"]}, ""); err != nil {
 		t.Fatal(err)
 	}
 	if !strings.Contains(get(b, "/api/orders/401"), "ord_deadline\":\""+order["due"].(string)) {

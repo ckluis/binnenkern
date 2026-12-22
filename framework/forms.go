@@ -53,6 +53,8 @@ func (a *Engine) form(w http.ResponseWriter, r *http.Request, res *Resource, id 
 	form := r.PostForm
 	stay := form.Get("_stay") == "yes"
 	form.Del("_stay")
+	then := form.Get("_then")
+	form.Del("_then")
 	var e error
 	var row Row
 	if a.policy != nil && form.Has("_action") {
@@ -116,7 +118,7 @@ func (a *Engine) form(w http.ResponseWriter, r *http.Request, res *Resource, id 
 		}
 		if e == nil {
 			maps.Copy(vals, lines)
-			row, e = a.write(*res, id, vals)
+			row, e = a.write(*res, id, vals, then)
 		}
 	}
 	if e != nil {

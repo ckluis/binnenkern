@@ -179,7 +179,7 @@ document.addEventListener('keydown',e=>{
 })
 // A standalone record uses native navigation, so warn before leaving an unfinished note.
 window.addEventListener('beforeunload',event=>{
- if(one('body > main[record] .note[data-dirty] textarea,form[data-dirty] textarea[data-mentions]')?.value||one('form:is([data-calculate],[data-letter],[data-week])[data-dirty]')){
+ if(one('body > main[record] .note[data-dirty] textarea,form[data-dirty] textarea[data-mentions]')?.value||one('form:is([data-calculate],[data-letter],[data-week])[data-dirty]:not([data-keep])')){
   event.preventDefault()
   event.returnValue=true
  }
@@ -257,12 +257,29 @@ function outcome(run){
  close.type='button';close.textContent='Close';close.onclick=()=>box.remove()
  box.append(title,list,close);document.body.append(box)
 }
-async function submit(url,body,form){
+// A form marked data-once can be sent again when no answer came. The server
+// recognizes the key and does not save it a second time.
+async function send(url,body,form){
+ const headers={Accept:'application/json'},once=form?.dataset&&'once' in form.dataset
+ if(once)headers['Idempotency-Key']=form.sendKey||=Array.from(crypto.getRandomValues(new Uint32Array(4)),n=>n.toString(36)).join('-')
+ for(let n=0;;n++){
+  try{
+   const response=await fetch(url,{method:'POST',body,headers})
+   if(once&&response.status<500)delete form.sendKey
+   return response
+  }catch(error){
+   if(!once)throw error
+   if(n>2)throw Error('The server did not answer. Try again. It will not be saved twice.')
+   await new Promise(done=>setTimeout(done,500*2**n))
+  }
+ }
+}
+async function submit(url,body,form,by){
  if(busy)return
  busy=true
  if(form)form.inert=true
  try{
-  const response=await fetch(url,{method:'POST',body,headers:{Accept:'application/json'}})
+  const response=await send(url,body,form)
   if(!response.ok)throw Error(response.status===409?'This record changed. Reopen it and compare your draft before saving.':await response.text())
   form?.closest?.('dialog.bk-ask')?.close()
   if(form?.matches?.('[popover]:popover-open'))form.hidePopover()
@@ -285,6 +302,15 @@ async function submit(url,body,form){
    sessionStorage.setItem('bk-said',form.dataset.said||'Saved')
    form.removeAttribute('data-dirty')
    location.assign(pageBase+saved.href+(form.dataset.leave||''))
+   return
+  }
+  // A form can name the page that comes next, such as an empty one for the
+  // following customer. {id} stands for the record.
+  const next=by?.dataset?.next??form?.dataset?.next
+  if(next!==undefined){
+   const saved=await response.json(),id=Object.entries(saved).find(([key])=>/^[a-z]{3}_id$/.test(key))
+   forgetKept(form)
+   location.assign(pageBase+next.replace('{id}',id?.[1]||''))
    return
   }
   if(form?.dataset.create==='yes'&&('then' in form.dataset||!dialog?.open)){
@@ -327,7 +353,44 @@ document.addEventListener('submit',e=>{
  e.preventDefault()
  const body=new URLSearchParams(new FormData(form,e.submitter))
  if(form.dataset.each)for(const box of picked(form.closest('[data-collection]'),form.dataset.each))body.append('_rows',box.value)
- submit(form.action,body,form)
+ submit(form.action,body,form,e.submitter)
+})
+// A form marked data-keep survives a reload and a visit to another page. It
+// stays in this tab.
+const keepKey=form=>'bk-kept-'+form.dataset.keep+pageBase
+function forgetKept(form){if(form?.dataset?.keep){clearTimeout(form.keeping);form.sent=true;sessionStorage.removeItem(keepKey(form))}}
+document.addEventListener('input',e=>{
+ const form=e.target.form
+ if(!form?.dataset.keep)return
+ clearTimeout(form.keeping)
+ form.keeping=setTimeout(()=>keep(form),200)
+})
+function keep(form){
+ if(form.sent||!form.isConnected)return
+ const list=[]
+ for(const input of form.elements)if(input.name&&!/(^|_)version$/.test(input.name)&&(!/checkbox|radio/.test(input.type)||input.checked)&&input.type!=='submit'){
+  const chosen=input.closest('[data-picker]')&&one('select',input.closest('[data-picker]'))
+  list.push([input.name,input.value,chosen?.selectedOptions[0]?.text||''])
+ }
+ try{sessionStorage.setItem(keepKey(form),JSON.stringify(list))}catch{/* It stays on the page. */}
+}
+window.addEventListener('pagehide',()=>{for(const form of all('form[data-keep][data-dirty]'))keep(form)})
+document.addEventListener('DOMContentLoaded',()=>{
+ for(const form of all('form[data-keep]')){
+  let list
+  try{list=JSON.parse(sessionStorage.getItem(keepKey(form)))}catch{/* Start empty. */}
+  if(!Array.isArray(list)||!list.length)continue
+  const values=new FormData()
+  for(const [name,value] of list)values.append(name,value)
+  form.dataset.dirty=''
+  restoreLines(form,values)
+  for(const [name,value,text] of list){
+   const input=form.elements.namedItem(name),box=input?.closest?.('[data-picker]')
+   if(box)box.dispatchEvent(new CustomEvent('bk-choose',{detail:{id:value,name:text}}))
+   else if(input&&/checkbox|radio/.test(input.type))input.checked=true
+   else if(input&&'value' in input)input.value=value
+  }
+ }
 })
 document.addEventListener('dragstart',e=>{
  drag=e.target.closest('[draggable=true][data-action]')

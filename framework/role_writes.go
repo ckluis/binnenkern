@@ -101,7 +101,7 @@ func (a *Engine) checkRoleInput(r Resource, id int, in Row) error {
 
 // roleWrite saves a record for a role. Rules, totals and workflows run on the
 // full workspace, and the caller gets back what the role may read.
-func (a *Engine) roleWrite(r Resource, id int, in Row) (Row, error) {
+func (a *Engine) roleWrite(r Resource, id int, in Row, then string) (Row, error) {
 	if !a.mayWrite(r.Route, id > 0, false) {
 		return nil, forbidden
 	}
@@ -118,11 +118,14 @@ func (a *Engine) roleWrite(r Resource, id int, in Row) (Row, error) {
 	if a.state.scope.show(r.Route, x) == nil {
 		return nil, forbidden
 	}
+	id = num(x["id"])
+	if e = a.thenRun(&s, r, id, then); e != nil {
+		return nil, e
+	}
 	if e = a.root.commit(s); e != nil {
 		return nil, e
 	}
 	b := a.root.as(a.actor)
-	id = num(x["id"])
 	return b.embed(r, id, b.projection(r, r.project(b.state.find(r.Route, id), false), false, false), false), nil
 }
 

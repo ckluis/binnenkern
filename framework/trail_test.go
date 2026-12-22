@@ -82,7 +82,7 @@ func TestHistoryRows(t *testing.T) {
 	}
 	runs := len(a.state.Runs)
 	do(b, func() error {
-		_, e := b.write(*b.resource("opportunities"), num(deal["id"]), Row{"opp_version": deal["version"], "opp_stage": "closedWon"})
+		_, e := b.write(*b.resource("opportunities"), num(deal["id"]), Row{"opp_version": deal["version"], "opp_stage": "closedWon"}, "")
 		return e
 	})
 	same(a, b)

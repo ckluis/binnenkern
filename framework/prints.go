@@ -20,7 +20,8 @@ import (
 // it on its own pages.
 type Print struct {
 	Component string
-	// Paper is A4 or Letter. Without it, pages are A4.
+	// Paper is A4, Letter, or the roll of a receipt printer: 80mm or 58mm.
+	// Without it, pages are A4.
 	Paper string `json:"Paper,omitempty"`
 	// Name is a field that closes the name of the file, after the number of the record.
 	Name string `json:"Name,omitempty"`
@@ -45,7 +46,19 @@ var printCSS string
 var printScript string
 
 // Browsers know these names as the size of a page. The screen needs a width.
-var papers = map[string]string{"A4": "210mm", "Letter": "8.5in"}
+var papers = map[string]string{"A4": "210mm", "Letter": "8.5in", "80mm": "80mm", "58mm": "58mm"}
+
+// roll tells whether paper comes from a roll. A document is then one page, as
+// long as it needs to be.
+func roll(paper string) bool { return strings.HasSuffix(paper, "mm") }
+
+// paperChoices are the sizes a print can switch to. A receipt stays on a roll.
+func paperChoices(paper string) []string {
+	if roll(paper) {
+		return []string{"80mm", "58mm"}
+	}
+	return []string{"A4", "Letter"}
+}
 
 // Several documents in one file have no shared page numbers.
 func printStyle(paper string, several bool) string {
@@ -53,12 +66,21 @@ func printStyle(paper string, several bool) string {
 	if !ok {
 		paper, width = "A4", papers["A4"]
 	}
+	if roll(paper) {
+		return "@page{size:" + paper + " auto;margin:0}:root{--paper:" + width + "}\n" + strings.Replace(printCSS, "@page{margin:16mm 15mm 18mm}\n", "", 1) + rollCSS
+	}
 	numbers := "@page{@bottom-right{content:counter(page) \" / \" counter(pages);font:8pt system-ui,sans-serif;color:#6b7080}}"
 	if several {
 		numbers = ""
 	}
 	return "@page{size:" + strings.ToLower(paper) + "}" + numbers + ":root{--paper:" + width + "}\n" + printCSS
 }
+
+// Receipt printers print black only, and close to the edge.
+const rollCSS = `.bk-print{font-size:9pt;line-height:1.35;color:black}.bk-sheet{padding:4mm 3mm 8mm}
+@media screen and (max-width:700px){.bk-sheet{padding:4mm 3mm 8mm}}
+@media print{.bk-sheet{padding:2mm 3mm 6mm}}
+`
 
 func (a *Engine) checkPrints() error {
 	for route, p := range a.config.Prints {
@@ -161,9 +183,9 @@ func (a *Engine) printHTTP(w http.ResponseWriter, r *http.Request, editor bool) 
 	if one {
 		title = a.printTitle(res, ids[0])
 	}
-	paper := r.URL.Query().Get("paper")
-	if papers[paper] == "" {
-		paper = cmpOr(p.Paper, "A4")
+	paper, usual := r.URL.Query().Get("paper"), cmpOr(p.Paper, "A4")
+	if !slices.Contains(paperChoices(usual), paper) {
+		paper = usual
 	}
 	if r.URL.Query().Has("pdf") {
 		raw, e := makePDF(title, paper, sheets.Bytes())
@@ -182,7 +204,7 @@ func (a *Engine) printHTTP(w http.ResponseWriter, r *http.Request, editor bool) 
 	with.Set("pdf", "1")
 	pdf := "/print/" + path + "?" + with.Encode()
 	var choices []Row
-	for _, name := range []string{"A4", "Letter"} {
+	for _, name := range paperChoices(paper) {
 		q := r.URL.Query()
 		q.Set("paper", name)
 		choices = append(choices, Row{"name": name, "href": "/print/" + path + "?" + q.Encode(), "on": name == paper})

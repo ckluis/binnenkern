@@ -148,6 +148,7 @@
   if(!button)return
   e.preventDefault()
   const box=button.closest('[data-numbers]')
+  if(!box&&button.dataset.scan==='enter'){look(enterCode,button);return}
   look(box?code=>{scanned(box,code)}:find,button)
  })
 })()

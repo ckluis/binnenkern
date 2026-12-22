@@ -62,7 +62,7 @@ func TestPrivacySQL(t *testing.T) {
 	}
 	run(Row{"operation": "scrub_history"})
 	x := a.state.find("contacts", 201)
-	if _, e := a.write(*a.resource("contacts"), 201, Row{"con_version": x["version"], "con_email": "fixture@example.invalid"}); e != nil {
+	if _, e := a.write(*a.resource("contacts"), 201, Row{"con_version": x["version"], "con_email": "fixture@example.invalid"}, ""); e != nil {
 		t.Fatal(e)
 	}
 	if e := b.syncRecords(t.Context()); e != nil || b.state.find("contacts", 201)["email"] != "fixture@example.invalid" {
