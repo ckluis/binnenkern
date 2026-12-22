@@ -176,7 +176,7 @@ func (a *Engine) clean(s *State) {
 				if recheck {
 					clean = added.redact
 				}
-				for _, x := range slices.Clone(s.Rows[r.Route]) {
+				for _, x := range slices.Clone(s.all(r.Route)) {
 					settle(x, clean)
 				}
 			}

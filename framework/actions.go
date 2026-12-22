@@ -366,13 +366,13 @@ func (a *Engine) startJobs() {
 			case <-a.stop:
 				return
 			case now := <-t.C:
-				a.tick(now)
+				steady(func() error { return a.tick(now) })
 				if a.db != nil && now.Unix()%5 == 0 {
-					a.backgroundEvaluations()
+					steady(func() error { a.backgroundEvaluations(); return nil })
 				}
 				if a.db != nil && now.Unix()/60 != lastMaintenance {
 					lastMaintenance = now.Unix() / 60
-					a.maintain(now)
+					steady(func() error { return a.maintain(now) })
 				}
 			}
 		}

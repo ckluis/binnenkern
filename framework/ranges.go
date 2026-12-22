@@ -417,7 +417,7 @@ func (a *Engine) moveOnRights(s *State, route string, all bool) error {
 		}
 	}
 	if all || s.touched == nil {
-		for _, x := range s.Rows[h.Resource] {
+		for _, x := range s.all(h.Resource) {
 			note(x)
 		}
 	} else {
@@ -539,7 +539,7 @@ func (a *Engine) complete(s *State) error {
 			if f.Starts == nil {
 				continue
 			}
-			for _, x := range slices.Clone(s.Rows[r.Route]) {
+			for _, x := range slices.Clone(s.all(r.Route)) {
 				if day, ok := dated(x[r.field(f.Starts.Of).Key]); ok && x[f.Key] == nil {
 					s.edit(r.Route, num(x["id"]))[f.Key] = f.Starts.on(day)
 				}
@@ -557,7 +557,7 @@ func (a *Engine) completeRanges(s *State) error {
 		b, limited := a.config.Allowances[route]
 		// In the order of the days, because what is left of one period moves on
 		// to the next.
-		for _, x := range orderBy(slices.Clone(s.Rows[route]), r.field(g.From).Key) {
+		for _, x := range orderBy(slices.Clone(s.all(route)), r.field(g.From).Key) {
 			days := r.field(g.Days).Key
 			loose := false
 			if limited && a.inView(r, b.Counts)(x) && x[r.field(b.Link).Key] == nil {

@@ -133,7 +133,7 @@ func (a *Engine) settle(s *State, all, saved bool) error {
 		doc := a.resource(r.field(p.Link).Ref)
 		var ids []int
 		if all || s.touched == nil {
-			for _, x := range s.Rows[doc.Route] {
+			for _, x := range s.all(doc.Route) {
 				ids = append(ids, num(x["id"]))
 			}
 		} else {
@@ -147,7 +147,7 @@ func (a *Engine) settle(s *State, all, saved bool) error {
 		if len(ids) > 50 {
 			// Many documents share one pass over the parts.
 			of := map[int][]Row{}
-			for _, x := range s.Rows[r.Route] {
+			for _, x := range s.all(r.Route) {
 				of[num(x[link])] = append(of[num(x[link])], x)
 			}
 			held = func(id int) []Row { return of[id] }
@@ -182,7 +182,7 @@ func (a *Engine) settleOne(s *State, r *Resource, p Instalments, doc *Resource, 
 	// The plan is read again only when the document itself changed.
 	var before Row
 	if !saved && s.touched != nil && s.index != nil {
-		before = s.index.find(doc.Route, id)
+		before = s.before(doc.Route, id)
 	}
 	keys := []string{doc.field(d.Amount).Key, doc.field(d.Date).Key}
 	if p.Plan == nil || x[doc.field(p.Plan.Link).Key] == nil {

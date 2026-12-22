@@ -626,7 +626,8 @@ func (a *Engine) startSchedules() {
 			case <-tick.C:
 			}
 			for ctx.Err() == nil {
-				if more, e := a.runSchedules(); !more || e != nil {
+				var more bool
+				if e := steady(func() (e error) { more, e = a.runSchedules(); return }); !more || e != nil {
 					break
 				}
 			}

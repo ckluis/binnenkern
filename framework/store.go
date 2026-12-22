@@ -20,11 +20,14 @@ import (
 // then corrects the answer for the records it touched.
 
 type index struct {
-	mu    sync.Mutex
-	rows  map[string][]Row
-	keys  map[column]map[any][]int
-	sums  map[total]*big.Rat
-	words *vocabulary
+	mu   sync.Mutex
+	rows map[string][]Row
+	// Lists that stay in PostgreSQL, and the revision they are read at.
+	far      map[string]*far
+	revision int
+	keys     map[column]map[any][]int
+	sums     map[total]*big.Rat
+	words    *vocabulary
 	// Positions in the event list for one record.
 	events  map[subject][]int
 	indexed int
@@ -50,8 +53,12 @@ func (s *State) ready() {
 		}
 		s.Rows[route] = rows
 	}
-	s.touched, s.owned = nil, nil
-	s.index = &index{rows: s.Rows}
+	s.touched, s.owned, s.over = nil, nil, nil
+	var distant map[string]*far
+	if s.index != nil {
+		distant = s.index.far
+	}
+	s.index = &index{rows: s.Rows, revision: s.Revision, far: distant}
 }
 
 func locate(rows []Row, id int) (int, bool) {
@@ -70,10 +77,63 @@ func (s State) find(route string, id int) Row {
 	if s.scope != nil {
 		return s.scope.find(route, id)
 	}
+	if h := s.far(route); h != nil {
+		if x, ok := s.over[route][id]; ok {
+			return x.after
+		}
+		return h.find(id)
+	}
 	if i, ok := locate(s.Rows[route], id); ok {
 		return s.Rows[route][i]
 	}
 	return nil
+}
+
+// before returns the committed record, also while a transaction is stored.
+func (s State) before(route string, id int) Row {
+	if h := s.far(route); h != nil {
+		if x, ok := s.over[route][id]; ok {
+			return x.before
+		}
+		return h.find(id)
+	}
+	return s.index.find(route, id)
+}
+
+// size counts the records of a resource.
+func (s State) size(route string) int {
+	if h := s.far(route); h != nil && s.scope == nil {
+		n := h.count()
+		for _, x := range s.over[route] {
+			if x.before == nil && x.after != nil {
+				n++
+			} else if x.before != nil && x.after == nil {
+				n--
+			}
+		}
+		return n
+	}
+	return len(s.all(route))
+}
+
+// corrected puts what this transaction changed into records from PostgreSQL.
+func (s State) corrected(route string, rows []Row, fits func(Row) bool) []Row {
+	if len(s.over[route]) == 0 {
+		return rows
+	}
+	out := make([]Row, 0, len(rows)+len(s.over[route]))
+	for _, x := range rows {
+		if _, ok := s.over[route][num(x["id"])]; !ok {
+			out = append(out, x)
+		}
+	}
+	for _, x := range s.over[route] {
+		if x.after != nil && fits(x.after) {
+			out = append(out, x.after)
+		}
+	}
+	inOrder(out)
+	return out
 }
 
 // all lists the records of a resource for reading.
@@ -81,11 +141,26 @@ func (s State) all(route string) []Row {
 	if s.scope != nil {
 		return s.scope.all(route)
 	}
+	if h := s.far(route); h != nil {
+		return s.corrected(route, h.all(), func(Row) bool { return true })
+	}
 	return s.Rows[route]
 }
 
 // edit returns the transaction's own copy of a record.
 func (s *State) edit(route string, id int) Row {
+	if h := s.far(route); h != nil {
+		if x, ok := s.over[route][id]; ok {
+			return x.after
+		}
+		x := h.find(id)
+		if x == nil {
+			return nil
+		}
+		y := maps.Clone(x)
+		s.lay(route, id, y)
+		return y
+	}
 	i, ok := locate(s.Rows[route], id)
 	if !ok {
 		return nil
@@ -98,6 +173,23 @@ func (s *State) edit(route string, id int) Row {
 	s.Rows[route][i] = x
 	s.touch(route, id)
 	return x
+}
+
+// lay notes what a transaction makes of a record that stays in PostgreSQL.
+func (s *State) lay(route string, id int, after Row) {
+	x, ok := s.over[route][id]
+	if !ok {
+		x.before = s.far(route).find(id)
+	}
+	x.after = after
+	if s.over == nil {
+		s.over = map[string]map[int]spot{}
+	}
+	if s.over[route] == nil {
+		s.over[route] = map[int]spot{}
+	}
+	s.over[route][id] = x
+	s.touch(route, id)
 }
 func (s *State) own(route string) {
 	if s.touched != nil && !s.owned[route] {
@@ -118,6 +210,10 @@ func (s *State) touch(route string, id int) {
 // put adds a record or replaces the one with the same identifier.
 func (s *State) put(route string, x Row) {
 	id := num(x["id"])
+	if s.far(route) != nil {
+		s.lay(route, id, x)
+		return
+	}
 	s.own(route)
 	i, ok := locate(s.Rows[route], id)
 	if ok {
@@ -128,6 +224,12 @@ func (s *State) put(route string, x Row) {
 	s.touch(route, id)
 }
 func (s *State) remove(route string, id int) {
+	if s.far(route) != nil {
+		if s.find(route, id) != nil {
+			s.lay(route, id, nil)
+		}
+		return
+	}
 	if i, ok := locate(s.Rows[route], id); ok {
 		s.own(route)
 		s.Rows[route] = slices.Delete(s.Rows[route], i, i+1)
@@ -137,6 +239,17 @@ func (s *State) remove(route string, id int) {
 
 // last is the highest identifier in use.
 func (s State) last(route string) int {
+	if h := s.far(route); h != nil {
+		h.mu.Lock()
+		top := h.top
+		h.mu.Unlock()
+		for id, x := range s.over[route] {
+			if x.after != nil {
+				top = max(top, id)
+			}
+		}
+		return top
+	}
 	if rows := s.Rows[route]; len(rows) > 0 {
 		return num(rows[len(rows)-1]["id"])
 	}
@@ -156,6 +269,9 @@ func (s State) where(route, key string, value any) []Row {
 			}
 		}
 		return out
+	}
+	if h := s.far(route); h != nil {
+		return s.corrected(route, h.where(key, value), func(x Row) bool { return x[key] == value })
 	}
 	changed := s.touched[route]
 	for _, id := range s.index.ids(route, key, value) {
@@ -191,7 +307,7 @@ func (s State) sum(t total, counts func(Row) bool) *big.Rat {
 	}
 	out.Set(s.index.sum(t, counts))
 	for touched := range s.touched[t.route] {
-		if x := s.index.find(t.route, touched); t.covers(x, counts) {
+		if x := s.before(t.route, touched); t.covers(x, counts) {
 			out.Sub(out, decimal(x[t.key]))
 		}
 		if x := s.find(t.route, touched); t.covers(x, counts) {
@@ -241,12 +357,17 @@ func (i *index) sum(t total, counts func(Row) bool) *big.Rat {
 		return v
 	}
 	v := new(big.Rat)
-	for _, id := range i.values(t.route, t.link)[float64(t.id)] {
-		if x := i.find(t.route, id); counts == nil || counts(x) {
-			v.Add(v, decimal(x[t.key]))
+	if h := i.far[t.route]; h != nil {
+		v = h.sum(t, counts)
+	} else {
+		for _, id := range i.values(t.route, t.link)[float64(t.id)] {
+			if x := i.find(t.route, id); counts == nil || counts(x) {
+				v.Add(v, decimal(x[t.key]))
+			}
 		}
 	}
-	if i.sums == nil {
+	// Each total can be worked out again, so they need not all be kept.
+	if i.sums == nil || len(i.far) > 0 && len(i.sums) >= keptLinks {
 		i.sums = map[total]*big.Rat{}
 	}
 	i.sums[t] = v
@@ -266,7 +387,7 @@ func (a *Engine) adopt(s State) {
 	for route, ids := range s.touched {
 		r := a.resource(route)
 		for id := range ids {
-			before, after := i.find(route, id), s.find(route, id)
+			before, after := s.before(route, id), s.find(route, id)
 			for c, m := range i.keys {
 				if c.route != route || before[c.key] == after[c.key] {
 					continue
@@ -297,7 +418,7 @@ func (a *Engine) adopt(s State) {
 		}
 		for kind, counts := range kinds {
 			for id := range s.touched[kind.route] {
-				before, after := i.find(kind.route, id), s.find(kind.route, id)
+				before, after := s.before(kind.route, id), s.find(kind.route, id)
 				if counts == nil && before[kind.link] == after[kind.link] && before[kind.key] == after[kind.key] {
 					continue
 				}
@@ -312,9 +433,14 @@ func (a *Engine) adopt(s State) {
 			}
 		}
 	}
-	i.rows = s.Rows
+	for route, spots := range s.over {
+		for id, x := range spots {
+			i.far[route].moved(id, x)
+		}
+	}
+	i.rows, i.revision = s.Rows, s.Revision
 	i.mu.Unlock()
-	s.touched, s.owned = nil, nil
+	s.touched, s.owned, s.over = nil, nil, nil
 	a.state = s
 }
 
@@ -397,6 +523,9 @@ func (v *scoped) all(route string) []Row {
 func (v *scoped) everything() map[string][]Row {
 	out := map[string][]Row{}
 	for route := range v.root.Rows {
+		out[route] = v.all(route)
+	}
+	for route := range v.root.index.far {
 		out[route] = v.all(route)
 	}
 	return out
@@ -543,7 +672,7 @@ func (a *Engine) secrets(s *State) *vocabulary {
 	for _, r := range a.model {
 		for _, f := range r.Fields {
 			if privateWord(f) {
-				for _, x := range s.Rows[r.Route] {
+				for _, x := range s.all(r.Route) {
 					w.add(argString(x, f.Key), 1)
 				}
 			}

@@ -72,7 +72,7 @@ func (a *Engine) observe(m *meterWriter, r *http.Request, start time.Time, write
 	p.recent = append(p.recent, s)
 }
 func (a *Engine) Inspect() (Row, error) {
-	done, e := a.acquire(true)
+	done, e := a.acquire(!a.distant())
 	if e != nil {
 		return nil, e
 	}
@@ -91,7 +91,7 @@ func (a *Engine) overview(ctx context.Context) (Row, error) {
 	slices.Reverse(trace)
 	routes := map[string]int{}
 	for _, r := range a.model {
-		routes[r.Route] = len(a.state.all(r.Route))
+		routes[r.Route] = a.state.size(r.Route)
 	}
 	var outbox []Row
 	var queued, dead, late int

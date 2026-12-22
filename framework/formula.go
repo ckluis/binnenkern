@@ -604,7 +604,7 @@ func (a *Engine) inOrder(s *State, calculate func(*Resource, Row) (bool, error))
 			}
 			waits[r.Route], failed[r.Route] = false, nil
 			changed := false
-			for _, x := range slices.Clone(s.Rows[r.Route]) {
+			for _, x := range slices.Clone(s.all(r.Route)) {
 				moved, e := calculate(r, x)
 				if e != nil {
 					// A payment can count before the lines it pays for do.

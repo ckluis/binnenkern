@@ -298,7 +298,7 @@ func (a *Engine) operate(ctx context.Context, c *fleetCall) error {
 	if c.Op == "rollout" {
 		return a.applyDirective(ctx, c)
 	}
-	done, e := a.acquire(true)
+	done, e := a.acquire(!a.distant())
 	if e != nil {
 		return e
 	}

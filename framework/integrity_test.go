@@ -65,7 +65,7 @@ func TestIntegrity(t *testing.T) {
 	has(t, b.get("/api/orders/401"), `"ord_status":"closed"`, `"ord_alert":false`, `"ord_version":4`)
 	if dsn != "" {
 		o.InitDatabase = false
-		o.MaxResidentRows = 1
+		o.MaxResidentRows, o.KeepRows = 1, 20000
 		if eng, err := bk.Open(o); err == nil {
 			eng.Close()
 			t.Fatal("budget ignored")

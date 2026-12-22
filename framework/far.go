@@ -1,0 +1,684 @@
+package binnenkern
+
+import (
+	"bytes"
+	"context"
+	"database/sql"
+	"encoding/json"
+	"fmt"
+	"io"
+	"log"
+	"maps"
+	"math/big"
+	"net/http"
+	"runtime"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+)
+
+// Small lists stay in memory. A list with more than keepRows records stays in
+// PostgreSQL, and the methods in store.go read what they need from there. The
+// callers do not notice, because both give the same answers.
+//
+// Reads outside a decision see the committed revision of this process. Another
+// process can commit in between, so every query also reads the revision and
+// stops when it is not the expected one. The request then runs again while
+// nobody else can write.
+
+var keepRows = 20000
+
+// How many records and links of one list stay in memory after they were read.
+const keptRows, keptLinks = 20000, 200000
+
+// far is a list that stays in PostgreSQL.
+type far struct {
+	a     *Engine
+	route string
+	mu    sync.Mutex
+	// Two generations give a simple cache. What is used moves to the young one.
+	young, old map[int]Row
+	// links holds the records that share a value.
+	links map[linked][]int
+	held  int
+	// size and top are the number of records and the highest identifier. The
+	// size is -1 until somebody asks.
+	size, top int
+}
+type linked struct {
+	key   string
+	value any
+}
+
+// spot is a record that a transaction changed, before and after. A record that
+// does not exist is nil.
+type spot struct{ before, after Row }
+
+// overtaken stops a read that no longer sees the revision it started from.
+type overtaken struct{}
+
+// unreachable stops a read that PostgreSQL did not answer.
+type unreachable struct{ error }
+
+func (s State) far(route string) *far {
+	if s.index == nil {
+		return nil
+	}
+	return s.index.far[route]
+}
+func (a *Engine) keeps() int {
+	if a.opt.KeepRows > 0 {
+		return a.opt.KeepRows
+	}
+	if a.opt.KeepRows < 0 {
+		return 0
+	}
+	return keepRows
+}
+
+// read runs one query over the list. The text follows WHERE.
+func (h *far) read(text string, args ...any) []Row {
+	r := *h.a.resource(h.route)
+	out := []Row{}
+	h.ask("SELECT row_to_json(t)::text AS body FROM "+h.a.db.schema+q(r.Table)+" t WHERE "+text, args, func(raw []byte) error {
+		var values Row
+		if e := json.Unmarshal(raw, &values); e != nil {
+			return e
+		}
+		x, e := h.a.record(r, values)
+		out = append(out, x)
+		return e
+	})
+	return out
+}
+
+// ask passes on the column body of every row of a query. The query sees one
+// moment, and that has to be the revision this process works from.
+func (h *far) ask(query string, args []any, row func([]byte) error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+	defer cancel()
+	rows, e := h.a.db.QueryContext(ctx, "SELECT g.revision,x.body FROM "+h.a.db.schema+"registry g LEFT JOIN LATERAL ("+query+") x ON true WHERE g.id=1", args...)
+	if e != nil {
+		panic(unreachable{e})
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var revision int
+		var body sql.RawBytes
+		if e = rows.Scan(&revision, &body); e != nil {
+			panic(unreachable{e})
+		}
+		if revision != h.a.state.index.revision {
+			panic(overtaken{})
+		}
+		if body != nil {
+			if e = row(body); e != nil {
+				panic(unreachable{e})
+			}
+		}
+	}
+	if e = rows.Err(); e != nil {
+		panic(unreachable{e})
+	}
+}
+
+func (h *far) id() string { return "t." + q(h.a.resource(h.route).prefix()+"_id") }
+
+// keep remembers a record. The caller holds the lock.
+func (h *far) keep(x Row) {
+	if len(h.young) >= keptRows/2 {
+		h.old, h.young = h.young, nil
+	}
+	if h.young == nil {
+		h.young = map[int]Row{}
+	}
+	h.young[num(x["id"])] = x
+}
+func (h *far) kept(id int) Row {
+	if x := h.young[id]; x != nil {
+		return x
+	}
+	x := h.old[id]
+	if x != nil {
+		h.keep(x)
+	}
+	return x
+}
+func (h *far) find(id int) Row {
+	h.mu.Lock()
+	x, top := h.kept(id), h.top
+	h.mu.Unlock()
+	if x != nil || id < 1 || id > top {
+		return x
+	}
+	rows := h.read(h.id()+"=$1", id)
+	if len(rows) == 0 {
+		return nil
+	}
+	h.mu.Lock()
+	h.keep(rows[0])
+	h.mu.Unlock()
+	return rows[0]
+}
+
+// some lists records by their identifiers, in order.
+func (h *far) some(ids []int) []Row {
+	out := make([]Row, 0, len(ids))
+	var absent []int
+	h.mu.Lock()
+	for _, id := range ids {
+		if x := h.kept(id); x != nil {
+			out = append(out, x)
+		} else {
+			absent = append(absent, id)
+		}
+	}
+	h.mu.Unlock()
+	for part := range slices.Chunk(absent, 5000) {
+		rows := h.read(h.id()+"=ANY(string_to_array($1,',')::bigint[])", joined(part))
+		h.remember(rows)
+		out = append(out, rows...)
+	}
+	if len(absent) > 0 {
+		inOrder(out)
+	}
+	return out
+}
+func (h *far) remember(rows []Row) {
+	if len(rows) > keptRows/4 {
+		return
+	}
+	h.mu.Lock()
+	for _, x := range rows {
+		h.keep(x)
+	}
+	h.mu.Unlock()
+}
+func joined(ids []int) string {
+	var b strings.Builder
+	for i, id := range ids {
+		if i > 0 {
+			b.WriteByte(',')
+		}
+		b.WriteString(strconv.Itoa(id))
+	}
+	return b.String()
+}
+func inOrder(rows []Row) {
+	slices.SortFunc(rows, func(x, y Row) int { return num(x["id"]) - num(y["id"]) })
+}
+
+// where lists the records with a value, in order.
+func (h *far) where(key string, value any) []Row {
+	if value == nil {
+		return nil
+	}
+	f := h.byKey(key)
+	if f == nil {
+		return nil
+	}
+	if h.sealed(*f) {
+		return slices.DeleteFunc(h.all(), func(x Row) bool { return x[key] != value })
+	}
+	at := linked{key, value}
+	h.mu.Lock()
+	ids, known := h.links[at]
+	h.mu.Unlock()
+	if known {
+		return h.some(ids)
+	}
+	test, arg, ok := sameSQL(*f, "t."+q(f.Name), value, "$1")
+	if !ok {
+		return nil
+	}
+	rows := h.read(test+" ORDER BY "+h.id(), arg)
+	ids = make([]int, len(rows))
+	for i, x := range rows {
+		ids[i] = num(x["id"])
+	}
+	h.remember(rows)
+	if len(ids) < keptLinks/10 {
+		h.mu.Lock()
+		if h.held += len(ids) + 1; h.held > keptLinks || h.links == nil {
+			h.links, h.held = map[linked][]int{}, len(ids)+1
+		}
+		h.links[at] = ids
+		h.mu.Unlock()
+	}
+	return rows
+}
+func (h *far) byKey(key string) *Field {
+	r := h.a.resource(h.route)
+	for i := range r.Fields {
+		if r.Fields[i].Key == key {
+			return &r.Fields[i]
+		}
+	}
+	return nil
+}
+
+// sealed tells whether PostgreSQL holds a field in a form it cannot compare.
+func (h *far) sealed(f Field) bool { return f.protected() && len(h.a.opt.PrivacyKey) > 0 }
+
+// sameSQL compares a column with one stored value. A value of another type
+// equals nothing.
+func sameSQL(f Field, col string, value any, place string) (string, any, bool) {
+	switch v := value.(type) {
+	case float64:
+		if f.Type == "integer" {
+			return col + "=" + place, int64(v), v == float64(int64(v))
+		}
+		return col + "=" + place + "::text::numeric", strconv.FormatFloat(v, 'f', -1, 64), f.Type == "number"
+	case bool:
+		return col + "=" + place, v, f.Type == "boolean"
+	case string:
+		if f.Type == "date" {
+			_, e := time.Parse(time.DateOnly, v)
+			return col + "=" + place + "::text::date", v, e == nil
+		}
+		return col + "=" + place, v, f.Type == "string" && !strings.ContainsRune(v, 0)
+	}
+	return "", nil, false
+}
+
+// all reads the whole list. Whatever asks for it on a large list is slow, so
+// tests can count who does.
+func (h *far) all() []Row {
+	watch := h.a.opt.WholeReads
+	if watch == nil {
+		watch = watchScans
+	}
+	if watch != nil {
+		var pc [12]uintptr
+		frames := runtime.CallersFrames(pc[:runtime.Callers(2, pc[:])])
+		var names []string
+		for {
+			f, more := frames.Next()
+			_, name, _ := strings.Cut(f.Function, "framework.")
+			names = append(names, name)
+			if !more || len(names) == 9 {
+				break
+			}
+		}
+		watch(h.route, strings.Join(names, " < "))
+	}
+	return h.read("true ORDER BY " + h.id())
+}
+
+var watchScans func(route, who string)
+
+// sum adds a column over the records that link to one record and are in a view.
+func (h *far) sum(t total, counts func(Row) bool) *big.Rat {
+	r := h.a.resource(h.route)
+	link, f := h.byKey(t.link), h.byKey(t.key)
+	c := clauses{h: h, r: r}
+	if link == nil || f == nil || f.Type != "number" && f.Type != "integer" || h.sealed(*f) || !c.view(h.a.config.Views[r.Route][t.view], func(v string) string { return v }) {
+		out := new(big.Rat)
+		for _, x := range h.where(t.link, float64(t.id)) {
+			if counts == nil || counts(x) {
+				out.Add(out, decimal(x[t.key]))
+			}
+		}
+		return out
+	}
+	c.list = append(c.list, "t."+q(link.Name)+"="+c.bind(int64(t.id)))
+	out := new(big.Rat)
+	h.ask("SELECT coalesce(sum(t."+q(f.Name)+"),0)::text AS body FROM "+h.a.db.schema+q(r.Table)+" t WHERE "+strings.Join(c.list, " AND "), c.args, func(raw []byte) error {
+		if _, ok := out.SetString(string(raw)); !ok {
+			return fmt.Errorf("invalid sum")
+		}
+		return nil
+	})
+	return out
+}
+
+// moved brings the list up to date with a transaction that was stored.
+func (h *far) moved(id int, x spot) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	delete(h.young, id)
+	delete(h.old, id)
+	if x.after != nil {
+		h.keep(x.after)
+		h.top = max(h.top, id)
+	}
+	if h.size < 0 {
+	} else if x.before == nil && x.after != nil {
+		h.size++
+	} else if x.before != nil && x.after == nil {
+		h.size--
+	}
+	for at, ids := range h.links {
+		was, is := x.before != nil && x.before[at.key] == at.value, x.after != nil && x.after[at.key] == at.value
+		n, found := slices.BinarySearch(ids, id)
+		if was && !is && found {
+			h.links[at] = slices.Delete(slices.Clone(ids), n, n+1)
+		} else if is && !found {
+			h.links[at] = slices.Insert(slices.Clone(ids), n, id)
+		}
+	}
+}
+
+// forget drops what another process changed.
+func (h *far) forget(ids []int, top int) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	for _, id := range ids {
+		delete(h.young, id)
+		delete(h.old, id)
+	}
+	h.links, h.held = nil, 0
+	h.size, h.top = -1, top
+}
+
+func (h *far) count() int {
+	h.mu.Lock()
+	n := h.size
+	h.mu.Unlock()
+	if n < 0 {
+		h.ask("SELECT count(*)::text AS body FROM "+h.a.db.schema+q(h.a.resource(h.route).Table), nil, func(raw []byte) (e error) {
+			n, e = strconv.Atoi(string(raw))
+			return
+		})
+		h.mu.Lock()
+		h.size = n
+		h.mu.Unlock()
+	}
+	return n
+}
+
+// many tells whether a list is too long to keep in memory.
+func (a *Engine) many(ctx context.Context, tx *sql.Tx, r Resource) (many bool, e error) {
+	if a.opt.CheckOnly {
+		return false, nil
+	}
+	e = tx.QueryRowContext(ctx, "SELECT count(*)>=$1 FROM (SELECT FROM "+a.db.schema+q(r.Table)+" LIMIT $1) t", a.keeps()+1).Scan(&many)
+	return
+}
+func (a *Engine) highest(ctx context.Context, tx *sql.Tx, r Resource) (top int, e error) {
+	e = tx.QueryRowContext(ctx, "SELECT coalesce(max("+q(r.prefix()+"_id")+"),0) FROM "+a.db.schema+q(r.Table)).Scan(&top)
+	return
+}
+
+// setFar leaves a list in PostgreSQL. Links, days and the fields of views get
+// an index, because those are what records are looked up by.
+func (a *Engine) setFar(ctx context.Context, tx *sql.Tx, r Resource) (*far, error) {
+	h := &far{a: a, route: r.Route, size: -1}
+	var e error
+	if h.top, e = a.highest(ctx, tx, r); e != nil {
+		return nil, e
+	}
+	var have string
+	if e = tx.QueryRowContext(ctx, "SELECT coalesce(string_agg(indexname,','),'') FROM pg_indexes WHERE schemaname=$1 AND tablename=$2", strings.Trim(a.db.schema, `".`), r.Table).Scan(&have); e != nil {
+		return nil, e
+	}
+	names := strings.Split(have, ",")
+	for _, f := range r.Fields {
+		if f.Unique || f.Key == "id" || !f.lookedUp(a.config.Views[r.Route]) || h.sealed(f) {
+			continue
+		}
+		if name := "far_" + r.Table + "_" + f.Name; !slices.Contains(names, name) {
+			if _, e = tx.ExecContext(ctx, "CREATE INDEX "+q(name)+" ON "+a.db.schema+q(r.Table)+"("+q(f.Name)+")"); e != nil {
+				return nil, e
+			}
+		}
+	}
+	return h, nil
+}
+func (f Field) lookedUp(views map[string][]Condition) bool {
+	if f.Ref != "" || f.Any || f.Type == "date" {
+		return true
+	}
+	for _, rules := range views {
+		if slices.ContainsFunc(rules, func(c Condition) bool { return c.Field == f.Name }) {
+			return true
+		}
+	}
+	return false
+}
+
+// gather loads every list again. A change of the definitions works on all
+// records at once.
+func (a *Engine) gather() {
+	i := a.state.index
+	if i == nil || len(i.far) == 0 {
+		return
+	}
+	rows := map[string][]Row{}
+	for route, h := range i.far {
+		rows[route] = h.all()
+	}
+	for route, list := range rows {
+		a.state.Rows[route] = list
+	}
+	a.state.index = nil
+	a.state.ready()
+}
+
+// scatter puts the long lists away again after a change of the definitions.
+func (a *Engine) scatter(ctx context.Context) error {
+	if a.db == nil || a.opt.CheckOnly {
+		return nil
+	}
+	tx, e := a.db.BeginTx(ctx, nil)
+	if e != nil {
+		return e
+	}
+	defer tx.Rollback()
+	distant := map[string]*far{}
+	for _, r := range a.model {
+		if len(a.state.Rows[r.Route]) > a.keeps() {
+			if distant[r.Route], e = a.setFar(ctx, tx, r); e != nil {
+				return e
+			}
+		}
+	}
+	if len(distant) == 0 {
+		return nil
+	}
+	if e = tx.Commit(); e != nil {
+		return e
+	}
+	for route := range distant {
+		delete(a.state.Rows, route)
+	}
+	a.state.index = &index{far: distant}
+	a.state.ready()
+	a.offsite.Store(true)
+	return nil
+}
+
+// distant tells whether any list stays in PostgreSQL.
+func (a *Engine) distant() bool { return a.offsite.Load() }
+
+// clauses collects conditions with their values.
+type clauses struct {
+	h    *far
+	r    *Resource
+	list []string
+	args []any
+}
+
+func (c *clauses) bind(v any) string {
+	c.args = append(c.args, v)
+	return "$" + strconv.Itoa(len(c.args))
+}
+
+// view adds the conditions of a view, or tells that PostgreSQL cannot apply
+// them as they are meant.
+func (c *clauses) view(rules []Condition, day func(string) string) bool {
+	for _, rule := range rules {
+		f := c.r.field(rule.Field)
+		if f == nil {
+			return false
+		}
+		values := make([]any, len(rule.Values))
+		for i, v := range rule.Values {
+			values[i] = day(v)
+		}
+		if !c.test(*f, rule.Op, values) {
+			return false
+		}
+	}
+	return true
+}
+
+var orders = map[string]string{"eq": "=", "not": "=", "gt": ">", "lt": "<", "gte": ">=", "lte": "<="}
+
+// test adds one condition with the outcome of Condition.holds.
+func (c *clauses) test(f Field, op string, values []any) bool {
+	if c.h.sealed(f) {
+		return false
+	}
+	col := "t." + q(f.Name)
+	if op == "missing" || op == "present" {
+		c.list = append(c.list, col+map[string]string{"missing": " IS NULL", "present": " IS NOT NULL"}[op])
+		return true
+	}
+	sign := orders[op]
+	if sign == "" {
+		return false
+	}
+	var either []string
+	for _, value := range values {
+		text := fmt.Sprint(value)
+		if strings.ContainsRune(text, 0) {
+			return false
+		}
+		switch f.Type {
+		case "number", "integer":
+			n, e := strconv.ParseFloat(text, 64)
+			if e != nil {
+				continue
+			}
+			if n-n != 0 {
+				return false
+			}
+			either = append(either, col+sign+c.bind(strconv.FormatFloat(n, 'f', -1, 64))+"::text::numeric")
+		case "date":
+			if _, e := time.Parse(time.DateOnly, text); e == nil {
+				either = append(either, col+sign+c.bind(text)+"::text::date")
+			} else {
+				either = append(either, "to_char("+col+",'YYYY-MM-DD')"+` COLLATE "C"`+sign+c.bind(text))
+			}
+		case "boolean":
+			either = append(either, "("+col+`::text COLLATE "C")`+sign+c.bind(text))
+		default:
+			if sign == "=" {
+				either = append(either, col+sign+c.bind(text))
+			} else {
+				either = append(either, "("+col+` COLLATE "C")`+sign+c.bind(text))
+			}
+		}
+	}
+	expr := "false"
+	if len(either) > 0 {
+		expr = "(" + strings.Join(either, " OR ") + ")"
+	}
+	if op == "not" {
+		expr = "NOT coalesce(" + expr + ",false)"
+	}
+	c.list = append(c.list, expr)
+	return true
+}
+
+// steady keeps a background job alive when a read stops. The next turn tries
+// again.
+func steady(work func() error) (e error) {
+	defer func() {
+		switch v := recover().(type) {
+		case nil:
+		case overtaken:
+			e = conflict
+		case unreachable:
+			e = v.error
+		default:
+			panic(v)
+		}
+	}()
+	return work()
+}
+
+// sent tells whether a response has started.
+type sent struct {
+	http.ResponseWriter
+	begun bool
+}
+
+func (w *sent) WriteHeader(code int) { w.begun = true; w.ResponseWriter.WriteHeader(code) }
+func (w *sent) Write(b []byte) (int, error) {
+	w.begun = true
+	return w.ResponseWriter.Write(b)
+}
+func (w *sent) Unwrap() http.ResponseWriter { return w.ResponseWriter }
+
+// attempt answers a request. One that another process overtook is tried once
+// more, and then the others wait.
+func (a *Engine) attempt(w http.ResponseWriter, r *http.Request, serve func(w http.ResponseWriter, r *http.Request, alone bool)) {
+	// A question sent with POST is read again for the second try.
+	var question bytes.Buffer
+	body := r.Body
+	again := func(alone bool) (again bool) {
+		out := &sent{ResponseWriter: w}
+		defer func() {
+			switch v := recover().(type) {
+			case nil:
+			case overtaken:
+				if out.begun || alone {
+					panic(http.ErrAbortHandler)
+				}
+				again = true
+			case unreachable:
+				log.Print("read from PostgreSQL: ", v)
+				if out.begun {
+					panic(http.ErrAbortHandler)
+				}
+				http.Error(w, "The database did not answer", http.StatusServiceUnavailable)
+			default:
+				panic(v)
+			}
+		}()
+		serve(out, r.Clone(r.Context()), alone)
+		return false
+	}
+	header := w.Header().Clone()
+	r.Body = io.NopCloser(io.TeeReader(body, &question))
+	if again(false) {
+		clear(w.Header())
+		maps.Copy(w.Header(), header)
+		r.Body = io.NopCloser(io.MultiReader(&question, body))
+		again(true)
+	}
+}
+
+// overtake drops what another process changed in a list that stays in
+// PostgreSQL, together with the totals over it.
+func (a *Engine) overtake(ctx context.Context, tx *sql.Tx, h *far, r Resource) error {
+	var changed string
+	if e := tx.QueryRowContext(ctx, "SELECT coalesce(string_agg(DISTINCT record_id::text,','),'') FROM "+a.db.schema+"record_changes WHERE revision>$1 AND resource=$2", a.state.Revision, r.Route).Scan(&changed); e != nil || changed == "" {
+		return e
+	}
+	var ids []int
+	for part := range strings.SplitSeq(changed, ",") {
+		ids = append(ids, parseID(part))
+	}
+	top, e := a.highest(ctx, tx, r)
+	if e != nil {
+		return e
+	}
+	h.forget(ids, top)
+	i := a.state.index
+	i.mu.Lock()
+	defer i.mu.Unlock()
+	for t := range i.sums {
+		if t.route == r.Route {
+			delete(i.sums, t)
+		}
+	}
+	if slices.ContainsFunc(r.Fields, privateWord) {
+		i.words = nil
+	}
+	return nil
+}

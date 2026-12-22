@@ -139,6 +139,12 @@ func (a *Engine) syncRecords(ctx context.Context) error {
 	for _, r := range a.model {
 		route := r.Route
 		pk := q(r.prefix() + "_id")
+		if h := next.far(route); h != nil {
+			if err = a.overtake(ctx, tx, h, r); err != nil {
+				return err
+			}
+			continue
+		}
 		rows, err := tx.QueryContext(ctx, "SELECT to_jsonb(t) FROM "+ns+q(r.Table)+" t WHERE "+pk+" IN (SELECT record_id FROM "+ns+"record_changes WHERE revision>$1 AND resource=$2) ORDER BY "+pk, a.state.Revision, route)
 		if err != nil {
 			return err
@@ -160,6 +166,9 @@ func (a *Engine) syncRecords(ctx context.Context) error {
 	// table no longer holds.
 	for route := range a.config.Lines {
 		r := a.resource(route)
+		if next.far(route) != nil {
+			continue
+		}
 		pk := q(r.prefix() + "_id")
 		rows, err := tx.QueryContext(ctx, "SELECT DISTINCT record_id FROM "+ns+"record_changes d WHERE revision>$1 AND resource=$2 AND NOT EXISTS(SELECT FROM "+ns+q(r.Table)+" WHERE "+pk+"=d.record_id)", a.state.Revision, route)
 		if err != nil {
@@ -177,6 +186,9 @@ func (a *Engine) syncRecords(ctx context.Context) error {
 		if err = rows.Err(); err != nil {
 			return err
 		}
+	}
+	if next.index != nil {
+		next.index.revision = rev
 	}
 	a.clean(&next)
 	if err = a.validate(next); err != nil {

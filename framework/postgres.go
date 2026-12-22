@@ -121,7 +121,16 @@ func (a *Engine) connect(s *State) error {
 		s.Rows = map[string][]Row{}
 		// Stream one row per scan. Avoid retaining both a JSON table and a second decoded copy.
 		count := 0
+		distant := map[string]*far{}
 		for _, r := range a.model {
+			if many, err := a.many(ctx, tx, r); err != nil {
+				return err
+			} else if many {
+				if distant[r.Route], err = a.setFar(ctx, tx, r); err != nil {
+					return err
+				}
+				continue
+			}
 			rows, err := tx.QueryContext(ctx, "SELECT row_to_json(t) FROM "+ns+q(r.Table)+" t ORDER BY "+q(r.prefix()+"_id"))
 			if err != nil {
 				return err
@@ -143,6 +152,11 @@ func (a *Engine) connect(s *State) error {
 			if err := rows.Err(); err != nil {
 				return err
 			}
+		}
+		if len(distant) > 0 {
+			s.index = &index{far: distant}
+			a.offsite.Store(true)
+			db.SetMaxOpenConns(12)
 		}
 	}
 	if e = a.verifyColumns(ctx, tx); e != nil {
@@ -219,7 +233,7 @@ func (a *Engine) persistSQL(ctx context.Context, tx *sql.Tx, s State, init bool)
 			for _, id := range slices.Sorted(maps.Keys(s.touched[r.Route])) {
 				if x := s.find(r.Route, id); x != nil {
 					rows = append(rows, x)
-				} else if a.state.find(r.Route, id) != nil {
+				} else if s.before(r.Route, id) != nil {
 					if e := a.removeLine(ctx, tx, s, r, id); e != nil {
 						return e
 					}
@@ -243,6 +257,9 @@ func (a *Engine) persistSQL(ctx context.Context, tx *sql.Tx, s State, init bool)
 		}
 		for _, x := range rows {
 			old := a.state.find(r.Route, num(x["id"]))
+			if s.index != nil {
+				old = s.before(r.Route, num(x["id"]))
+			}
 			if old != nil && old["version"] == x["version"] {
 				continue
 			}
@@ -412,6 +429,11 @@ func (a *Engine) scanRecord(rows *sql.Rows, r Resource) (Row, error) {
 	if err := json.Unmarshal(raw, &values); err != nil {
 		return nil, err
 	}
+	return a.record(r, values)
+}
+
+// record turns the columns of a table into a record.
+func (a *Engine) record(r Resource, values Row) (Row, error) {
 	if err := a.protectRow(r, values, false); err != nil {
 		return nil, err
 	}

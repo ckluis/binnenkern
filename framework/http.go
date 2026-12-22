@@ -46,7 +46,7 @@ func parse(r *http.Request) (Row, error) {
 }
 func (root *Engine) Handler() http.Handler {
 	files := http.StripPrefix("/static/", http.FileServer(http.Dir(filepath.Join(root.opt.Dir, "public"))))
-	return http.NewCrossOriginProtection().Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	serve := func(w http.ResponseWriter, r *http.Request, alone bool) {
 		started := time.Now()
 		w.Header().Set("Cache-Control", "no-store")
 		w.Header().Set("Content-Security-Policy", "default-src 'self'; frame-ancestors 'none'; object-src 'none'; base-uri 'none'; form-action 'self'")
@@ -71,7 +71,13 @@ func (root *Engine) Handler() http.Handler {
 				return
 			}
 			output := &mountedWriter{ResponseWriter: w, base: "/" + root.opt.AppPrefix}
-			defer output.flush()
+			defer func() {
+				// Half a page is not an answer.
+				if v := recover(); v != nil {
+					panic(v)
+				}
+				output.flush()
+			}()
 			w = output
 		}
 		if root.receiveHTTP(w, r) {
@@ -113,7 +119,7 @@ func (root *Engine) Handler() http.Handler {
 		var release func()
 		var err error
 		if readOnly {
-			release, err = root.acquire(true)
+			release, err = root.acquire(!alone)
 		} else {
 			release, err = root.commandDecision(r.Context())
 		}
@@ -408,6 +414,13 @@ func (root *Engine) Handler() http.Handler {
 			return
 		}
 		http.NotFound(w, r)
+	}
+	return http.NewCrossOriginProtection().Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !root.distant() || root.opt.ReadAPI {
+			serve(w, r, false)
+			return
+		}
+		root.attempt(w, r, serve)
 	}))
 }
 

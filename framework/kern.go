@@ -399,7 +399,10 @@ func (a *Engine) candidate(s Snapshot) (*Engine, error) { return a.plan(s, false
 
 // plan checks a new definition against the current records. An extension may
 // add tables and columns, and brings the saved records up to date with them.
-func (a *Engine) plan(s Snapshot, extend bool) (*Engine, error) { return a.compare(s, extend, extend) }
+func (a *Engine) plan(s Snapshot, extend bool) (*Engine, error) {
+	a.gather()
+	return a.compare(s, extend, extend)
+}
 func (a *Engine) compare(s Snapshot, extend, fill bool) (*Engine, error) {
 	b := &Engine{config: s.Config, model: s.Model, opt: a.opt, state: a.state, db: a.db, actor: a.actor, version: a.version}
 	if err := b.checkModel(); err != nil {
@@ -512,6 +515,14 @@ func (a *Engine) refreshCatalog(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	if a.distant() {
+		// Nobody else writes now, so the lists can be read as they are.
+		if err = a.db.QueryRowContext(ctx, "SELECT revision FROM "+a.db.schema+"registry WHERE id=1").Scan(&a.state.index.revision); err != nil {
+			return err
+		}
+		a.gather()
+		defer a.scatter(ctx)
+	}
 	// A remote extension and its first writes may arrive together. Decode
 	// the journal with the new model before validating either change.
 	staged := &Engine{config: s.Config, model: s.Model, state: a.state, db: a.db, opt: a.opt, actor: a.actor, version: active}
@@ -537,6 +548,7 @@ func (a *Engine) publishPlan(s Snapshot, base int64, author, message string, ext
 	if a.version == 0 || base != a.version {
 		return 0, conflict
 	}
+	defer a.scatter(context.Background())
 	b, err := a.plan(s, extend)
 	if err != nil {
 		return 0, err
@@ -648,6 +660,7 @@ func changes(x, y Snapshot) []string {
 func (a *Engine) Catalog(op, path string, base, target int64) (any, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	defer a.scatter(context.Background())
 	switch op {
 	case "augment":
 		var defaults Config

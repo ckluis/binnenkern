@@ -435,7 +435,7 @@ func (a *Engine) checkDocuments(s State) error {
 			for _, route := range a.linesOf(r.Route) {
 				link := a.resource(route).field(a.config.Lines[route].Link).Key
 				for id := range s.touched[route] {
-					ids[num(s.index.find(route, id)[link])] = true
+					ids[num(s.before(route, id)[link])] = true
 					ids[num(s.find(route, id)[link])] = true
 				}
 			}
@@ -447,9 +447,10 @@ func (a *Engine) checkDocuments(s State) error {
 	return nil
 }
 func (a *Engine) checkDocument(s State, parent Resource, ids map[int]bool) error {
-	documents := s.Rows[parent.Route]
-	if ids != nil {
-		documents = nil
+	var documents []Row
+	if ids == nil {
+		documents = s.all(parent.Route)
+	} else {
 		for _, id := range slices.Sorted(maps.Keys(ids)) {
 			if x := s.find(parent.Route, id); x != nil {
 				documents = append(documents, x)

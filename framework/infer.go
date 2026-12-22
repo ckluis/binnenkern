@@ -524,7 +524,7 @@ func (a *Engine) infer(s *State) error {
 				continue
 			}
 			var ids []int
-			for _, x := range s.Rows[r.Route] {
+			for _, x := range s.all(r.Route) {
 				if x[f.Key] == nil {
 					ids = append(ids, num(x["id"]))
 				}

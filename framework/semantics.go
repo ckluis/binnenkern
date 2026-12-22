@@ -115,13 +115,13 @@ func (a *Engine) refreshLinks(s *State, initial bool) {
 	// Only a parent that changed, or one whose child did, can point elsewhere.
 	ids := map[int]bool{}
 	if s.touched == nil || s.index == nil {
-		for _, p := range s.Rows[c.Parent] {
+		for _, p := range s.all(c.Parent) {
 			ids[num(p["id"])] = true
 		}
 	} else {
 		maps.Copy(ids, s.touched[c.Parent])
 		for id := range s.touched[c.Child] {
-			for _, x := range []Row{s.index.find(c.Child, id), s.find(c.Child, id)} {
+			for _, x := range []Row{s.before(c.Child, id), s.find(c.Child, id)} {
 				if x[c.Foreign] != nil {
 					ids[num(x[c.Foreign])] = true
 				}

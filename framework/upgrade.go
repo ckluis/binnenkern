@@ -39,7 +39,7 @@ func (a *Engine) upgrade(old State, all bool) (State, error) {
 	all = all || len(s.touched) > 0
 	for _, r := range a.model {
 		for _, f := range r.Fields {
-			all = all || f.Formula != "" && slices.ContainsFunc(s.Rows[r.Route], func(x Row) bool { return x[f.Key] == nil })
+			all = all || f.Formula != "" && slices.ContainsFunc(s.all(r.Route), func(x Row) bool { return x[f.Key] == nil })
 		}
 	}
 	if all {
@@ -115,7 +115,7 @@ func (a *Engine) fillRequired(s *State) error {
 					continue
 				}
 				var ids []int
-				for _, x := range s.Rows[r.Route] {
+				for _, x := range s.all(r.Route) {
 					if x[f.Key] == nil {
 						ids = append(ids, num(x["id"]))
 					}
@@ -159,7 +159,7 @@ func (a *Engine) fillRequired(s *State) error {
 				if a.defaultFor(f) == nil {
 					return fmt.Errorf("%d saved %s have no %s. Give the field a default, or make it optional", short[f.Name], r.Route, f.Name)
 				}
-				for _, x := range slices.Clone(s.Rows[r.Route]) {
+				for _, x := range slices.Clone(s.all(r.Route)) {
 					if x[f.Key] == nil {
 						s.edit(r.Route, num(x["id"]))[f.Key] = a.defaultFor(f)
 					}
@@ -173,7 +173,7 @@ func (a *Engine) fillRequired(s *State) error {
 func (a *Engine) repeated(s *State) error {
 	for _, r := range a.model {
 		seen := map[int]bool{}
-		for _, x := range s.Rows[r.Route] {
+		for _, x := range s.all(r.Route) {
 			id := num(x["id"])
 			if seen[id] {
 				return fmt.Errorf("two %s have the id %d", r.Route, id)
@@ -191,7 +191,7 @@ func (a *Engine) catchUp(s *State) {
 		for _, r := range a.model {
 			for _, f := range r.Fields {
 				if f.Ends != nil {
-					for _, x := range slices.Clone(s.Rows[r.Route]) {
+					for _, x := range slices.Clone(s.all(r.Route)) {
 						if from, ok := dated(x[r.field(f.Ends.From).Key]); ok && x[f.Key] == nil && x[r.field(f.Ends.length()).Key] != nil {
 							s.edit(r.Route, num(x["id"]))[f.Key] = f.Ends.of(from, num(x[r.field(f.Ends.length()).Key]))
 						}
@@ -200,7 +200,7 @@ func (a *Engine) catchUp(s *State) {
 				if f.Follows == "" {
 					continue
 				}
-				for _, x := range slices.Clone(s.Rows[r.Route]) {
+				for _, x := range slices.Clone(s.all(r.Route)) {
 					if v := a.copied(*s, r, f.Follows, x); v != x[f.Key] {
 						s.edit(r.Route, num(x["id"]))[f.Key] = v
 						moved = true

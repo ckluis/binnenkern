@@ -1269,7 +1269,8 @@ func (a *Engine) startMail() {
 			case <-tick.C:
 			}
 			for ctx.Err() == nil {
-				if sent, e := a.mailNext(ctx, time.Now()); !sent || e != nil {
+				var sent bool
+				if e := steady(func() (e error) { sent, e = a.mailNext(ctx, time.Now()); return }); !sent || e != nil {
 					break
 				}
 			}
@@ -1281,7 +1282,7 @@ func (a *Engine) startMail() {
 // email is marked before it leaves. If the server stops in between, nobody
 // knows whether it arrived, so it is never sent again without a person.
 func (a *Engine) mailNext(ctx context.Context, now time.Time) (bool, error) {
-	release, e := a.acquire(true)
+	release, e := a.acquire(!a.distant())
 	if e != nil {
 		return false, e
 	}

@@ -242,6 +242,7 @@ type State struct {
 	index          *index
 	scope          *scoped
 	touched        map[string]map[int]bool
+	over           map[string]map[int]spot
 	owned          map[string]bool
 	retold         map[int]bool
 	receipt        *actionReceipt
@@ -265,9 +266,16 @@ type State struct {
 	Fired    map[string]bool  `json:"fired"`
 }
 type Options struct {
-	BootstrapFile                  string
-	Portfolio                      *Portfolio
-	MaxResidentRows                int
+	BootstrapFile   string
+	Portfolio       *Portfolio
+	MaxResidentRows int
+	// KeepRows is how many records of one list stay in memory. A longer list is
+	// read from PostgreSQL when it is needed. Zero means 20,000, and a negative
+	// number keeps none.
+	KeepRows int
+	// WholeReads is told about every read of a whole list that stays in
+	// PostgreSQL, and who asked for it. Those get slower as the list grows.
+	WholeReads                     func(route, who string)
 	AppPrefix                      string
 	Release                        string
 	DisableObservation             bool
@@ -324,6 +332,7 @@ type Engine struct {
 	probes                  probes
 	lastOperation           string
 	deliveryFault           atomic.Bool
+	offsite                 atomic.Bool
 	cancelDelivery          func()
 	deliveryDone            chan struct{}
 	lastMode                string
@@ -542,6 +551,12 @@ func Open(o Options) (*Engine, error) {
 		}
 	}
 	s.ready()
+	if len(s.index.far) > 0 {
+		// Every record was checked when it was saved. Looking at all of them
+		// again would read the lists that stay in PostgreSQL.
+		a.state = s
+		s = s.clone()
+	}
 	a.refreshLinks(&s, true)
 	if e := a.validate(s); e != nil {
 		a.Close()
@@ -569,6 +584,12 @@ func Open(o Options) (*Engine, error) {
 	if e := a.checkArchive(); e != nil {
 		a.Close()
 		return nil, e
+	}
+	if o.InitDatabase {
+		if e := a.scatter(context.Background()); e != nil {
+			a.Close()
+			return nil, e
+		}
 	}
 	if !o.InitDatabase && !o.CheckOnly {
 		a.startObservation()
@@ -903,7 +924,7 @@ func (s State) clone() State {
 	c := s
 	c.held, c.made, c.draft, c.trial = nil, nil, "", false
 	c.touched, c.owned = map[string]map[int]bool{}, map[string]bool{}
-	c.Rows = maps.Clone(s.Rows)
+	c.Rows, c.over = maps.Clone(s.Rows), nil
 	if s.scope != nil {
 		c.Rows = maps.Clone(s.scope.everything())
 		c.scope, c.index = nil, nil
@@ -1012,7 +1033,7 @@ func (a *Engine) affected(s State) map[string]map[int]bool {
 	for route, ids := range s.touched {
 		r := a.resource(route)
 		for id := range ids {
-			before, after := s.index.find(route, id), s.find(route, id)
+			before, after := s.before(route, id), s.find(route, id)
 			if after != nil {
 				add(route, id)
 			}
@@ -1042,7 +1063,6 @@ func (a *Engine) affected(s State) map[string]map[int]bool {
 	return out
 }
 func (a *Engine) validateRecords(s State, r *Resource, pick map[string]map[int]bool) error {
-	rows := s.Rows[r.Route]
 	known := map[string]bool{}
 	for _, f := range r.Fields {
 		known[f.Key] = true
@@ -1170,6 +1190,7 @@ func (a *Engine) validateRecords(s State, r *Resource, pick map[string]map[int]b
 		}
 		return nil
 	}
+	rows := s.all(r.Route)
 	for i, x := range rows {
 		if i > 0 && num(rows[i-1]["id"]) == num(x["id"]) {
 			return fmt.Errorf("%s: invalid identity", r.Route)
