@@ -531,14 +531,25 @@ func (v *view) runs(route string, id any) string {
 	x := v.a.state.find(route, num(id))
 	var out []string
 	for _, name := range v.a.batchable(route) {
-		if v.a.unavailable(name, x, v.a.policy == nil) == "" {
+		if v.a.unavailable(name, x, v.a.policy == nil) == "" && v.a.alone(v.a.config.Actions[name], x) {
 			out = append(out, name)
 		}
 	}
 	return strings.Join(out, " ")
 }
+
+// alone tells whether an action can run on a record without a person choosing
+// anything for it.
+func (a *Engine) alone(d Action, x Row) bool {
+	for _, rule := range d.lineRules() {
+		if rule.Spread != "" && slices.Contains(d.Inputs, rule.Spread) && a.spreadable(d, rule, x) == 0.0 {
+			return false
+		}
+	}
+	return d.Attach == nil || d.Attach.Detach || a.sure(d, x) > 0
+}
 func (a *Engine) checkBatch(name string, d Action) error {
-	if d.Batch && (d.Event != "" || d.Extension != nil || len(d.Choices) > 0) {
+	if d.Batch && (d.Event != "" || d.Extension != nil || len(d.Choices) > 0 || d.Attach != nil && !d.Attach.Detach && d.Attach.Suggest == "") {
 		return fmt.Errorf("action %s cannot run on several records", name)
 	}
 	return nil

@@ -131,7 +131,7 @@ func (a *Engine) actionPlan(name string, values Row) ExecutionPlan {
 			return full("Workflow writes related records")
 		}
 	}
-	if d.Creates != nil || a.calculated(*a.resource(d.Resource)) {
+	if d.Creates != nil || d.Attach != nil || a.calculated(*a.resource(d.Resource)) {
 		return full("Related documents")
 	}
 	if d.Event != "" {

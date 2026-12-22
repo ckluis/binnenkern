@@ -79,6 +79,11 @@ func (a *Engine) applyOperation(s *State, r Resource, id int, input Row, runRule
 	if a.isLine(r.Route) && action != "@lines" {
 		return nil, fmt.Errorf("save %s together with their %s", r.Route, a.config.Lines[r.Route].Parent)
 	}
+	if action == "" {
+		if err := a.guardAttached(s, r, id, input); err != nil {
+			return nil, err
+		}
+	}
 	var x Row
 	if create {
 		id = max(s.Sequences[r.Route], s.last(r.Route)) + 1

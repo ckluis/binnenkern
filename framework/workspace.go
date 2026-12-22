@@ -165,7 +165,7 @@ func (a *Engine) workspace(w http.ResponseWriter, req *http.Request) bool {
 					}
 					inputs = append(inputs, input)
 				}
-				actions = append(actions, Row{"name": d.caption(name), "description": d.Description, "path": "/api/actions/" + name, "inputs": inputs, "lines": a.choices(d, x), "event": d.Event, "self": d.Self})
+				actions = append(actions, Row{"name": d.caption(name), "description": d.Description, "path": "/api/actions/" + name, "inputs": inputs, "lines": a.choices(d, x, nil), "event": d.Event, "self": d.Self})
 			}
 			title := a.recordTitle(r, x)
 			var sheets []Row

@@ -168,6 +168,16 @@ func (a *Engine) applyDocument(s *State, r Resource, id int, input Row, runRule 
 	if len(a.linesOf(r.Route)) == 0 {
 		return a.applyOperation(s, r, id, input, runRule, action)
 	}
+	if action == "" {
+		for route, list := range lines {
+			child := *a.resource(route)
+			for _, line := range list {
+				if e = a.guardAttached(s, child, num(line[child.prefix()+"_id"]), line); e != nil {
+					return nil, e
+				}
+			}
+		}
+	}
 	create := id == 0
 	var before Row
 	if !create {

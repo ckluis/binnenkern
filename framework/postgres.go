@@ -269,10 +269,11 @@ func (a *Engine) persistSQL(ctx context.Context, tx *sql.Tx, s State, init bool)
 	return nil
 }
 
-// removeLine deletes a line the document dropped. Its last image is already
+// removeLine deletes a line the document dropped, or a record of an import
+// that is taken back. Its last image is already
 // in the journal, so the entry written here only marks the removal.
 func (a *Engine) removeLine(ctx context.Context, tx *sql.Tx, s State, r Resource, id int) error {
-	if !a.isLine(r.Route) {
+	if !a.isLine(r.Route) && a.config.Imports[r.Route].Batch == "" {
 		return fmt.Errorf("%s records cannot be removed", r.Route)
 	}
 	ns, pk := a.db.schema, r.prefix()+"_id"

@@ -21,8 +21,10 @@ import (
 
 type Row map[string]any
 type Field struct {
-	CurrencyField string      `json:"currencyField,omitempty"`
-	Minimum       *float64    `json:"minimum,omitempty"`
+	CurrencyField string   `json:"currencyField,omitempty"`
+	Minimum       *float64 `json:"minimum,omitempty"`
+	// Signed money can be below zero, such as a withdrawal.
+	Signed        bool        `json:"signed,omitempty"`
 	Maximum       *float64    `json:"maximum,omitempty"`
 	MultipleOf    *float64    `json:"multipleOf,omitempty"`
 	Privacy       *DataPolicy `json:"privacy,omitempty"`
@@ -93,7 +95,9 @@ type Config struct {
 	// Singles are resources with one record at most, such as the company.
 	Singles []string `json:"Singles,omitempty"`
 	// Statements are the running accounts of a customer or supplier.
-	Statements  map[string]Statement `json:"Statements,omitempty"`
+	Statements  map[string]Statement  `json:"Statements,omitempty"`
+	Imports     map[string]Import     `json:"Imports,omitempty"`
+	Suggestions map[string]Suggestion `json:"Suggestions,omitempty"`
 	Notices     []Notice
 	Checks      map[string]Check
 	Workflows   map[string]Flow
@@ -216,6 +220,7 @@ type Engine struct {
 	model                   []Resource
 	state                   State
 	db                      *database
+	ranked                  ranking
 	// The records a planned extension has to write.
 	upgraded *State
 }
@@ -510,6 +515,9 @@ func (a *Engine) checkModel() error {
 					return err
 				}
 			}
+			if f.Signed && (!isMoney(f.Unit) || f.Minimum != nil && *f.Minimum >= 0) {
+				return fmt.Errorf("%s cannot be signed", f.Name)
+			}
 			if f.Minimum != nil || f.Maximum != nil || f.MultipleOf != nil {
 				if f.Type != "number" && f.Type != "integer" || f.Minimum != nil && f.Maximum != nil && *f.Minimum > *f.Maximum || f.MultipleOf != nil && *f.MultipleOf <= 0 {
 					return fmt.Errorf("invalid numeric constraints on %s", f.Name)
@@ -622,6 +630,12 @@ func (a *Engine) checkModel() error {
 	if err := a.checkStatements(); err != nil {
 		return err
 	}
+	if err := a.checkImports(); err != nil {
+		return err
+	}
+	if err := a.checkSuggestions(); err != nil {
+		return err
+	}
 	if err := a.checkPrints(); err != nil {
 		return err
 	}
@@ -724,12 +738,21 @@ func (f Field) check(v any) bool {
 				return false
 			}
 		}
-		return ok && math.Abs(n) < 1e13 && (f.Type != "integer" || n == math.Trunc(n)) && (!isMoney(f.Unit) || validMinor(n, f.Unit))
+		return ok && math.Abs(n) < 1e13 && (f.Type != "integer" || n == math.Trunc(n)) && f.minor(n)
 	case "boolean":
 		_, ok := v.(bool)
 		return ok
 	}
 	return false
+}
+
+// minor tells whether an amount of money has no more digits than its currency.
+func (f Field) minor(n float64) bool {
+	if !isMoney(f.Unit) {
+		return true
+	}
+	_, ok := minorUnits(n, f.Unit)
+	return ok && (f.Signed || n >= 0)
 }
 func (a *Engine) validate(s State) error {
 	if limit := a.opt.MaxResidentRows; limit != 0 {

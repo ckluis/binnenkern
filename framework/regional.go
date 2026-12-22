@@ -371,7 +371,7 @@ func minorUnits(n float64, unit string) (int64, bool) {
 		return 0, false
 	}
 	minor, e := strconv.ParseInt(left+right+strings.Repeat("0", s-len(right)), 10, 64)
-	return minor, e == nil && minor >= 0 && minor < 1<<52
+	return minor, e == nil && minor > -1<<52 && minor < 1<<52
 }
 func moneyScale(code string) int {
 	if !isMoney(code) {
@@ -394,7 +394,7 @@ func (a *Engine) fieldMeasure(key string, n float64) (string, error) {
 	}
 	return "", fmt.Errorf("no declared unit for %s", key)
 }
-func validMinor(n float64, unit string) bool { _, ok := minorUnits(n, unit); return ok }
+func validMinor(n float64, unit string) bool { _, ok := minorUnits(n, unit); return ok && n >= 0 }
 func (f Field) currencyValid(r Resource, x Row) bool {
 	if f.CurrencyField == "" || x[f.Key] == nil {
 		return true

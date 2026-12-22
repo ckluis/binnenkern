@@ -241,7 +241,9 @@ func (a *Engine) enforceState(r Resource, old, x Row, transition bool, action st
 		if transition && from != to && !slices.Contains(l.Allowed[from], to) {
 			return fmt.Errorf("%s cannot move from %s to %s", name, from, to)
 		}
-		if expected := l.Via[to]; transition && from != to && len(expected) != 0 && !slices.Contains(expected, action) {
+		// The one state a record can start in needs no action.
+		start := from == "" && len(l.Allowed[""]) == 1
+		if expected := l.Via[to]; transition && from != to && !start && len(expected) != 0 && !slices.Contains(expected, action) {
 			return fmt.Errorf("%s cannot move to %s directly, use action %s", name, to, strings.Join(expected, " or "))
 		}
 		for key, want := range l.Fixed[to] {

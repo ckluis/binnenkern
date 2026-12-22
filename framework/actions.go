@@ -26,6 +26,8 @@ type Action struct {
 	Delay                              int
 	// Batch lets people run the action on several records of a list at once.
 	Batch bool `json:"Batch,omitempty"`
+	// Attach ties records that exist already to this one.
+	Attach *Attach `json:"Attach,omitempty"`
 }
 
 func (d Action) caption(name string) string {
@@ -111,6 +113,12 @@ func (a *Engine) actionSchema(d Action) Row {
 		props[rule.Into] = Row{"type": "array", "maxItems": a.config.Lines[rule.Into].limit(), "items": schema(fields, append([]string{key}, rule.Inputs...)...),
 			"description": "The lines to include. Leave it out to accept every suggested value. A line you do not name is not included."}
 	}
+	if t := d.Attach; t != nil && !t.Detach {
+		props[t.Each] = Row{"type": "array", "minItems": 1, "maxItems": mostAttached, "items": id, "description": t.about()}
+		if t.Suggest == "" {
+			required = append(required, t.Each)
+		}
+	}
 	return schema(props, required...)
 }
 func (a *Engine) actionValues(d Action, x, in Row) (Row, error) {
@@ -188,6 +196,10 @@ func (a *Engine) act(name string, in Row, editor bool, trial *State) (Row, error
 	if e != nil {
 		return nil, e
 	}
+	in, attached, e := a.pickAttached(d, x, in)
+	if e != nil {
+		return nil, e
+	}
 	if trial != nil {
 		if in, e = a.assume(d, in); e != nil {
 			return nil, e
@@ -221,6 +233,9 @@ func (a *Engine) act(name string, in Row, editor bool, trial *State) (Row, error
 	execute := func(state *State, _ Row) (Row, error) {
 		updated, err := a.writer().applyOperation(state, full, id, values, true, name)
 		if err != nil {
+			return nil, err
+		}
+		if err = a.writer().attach(state, d, name, id, attached); err != nil {
 			return nil, err
 		}
 		if d.Creates != nil {
@@ -394,7 +409,7 @@ func (a *Engine) describe(editor bool) []Row {
 	}
 	for k, d := range a.config.Actions {
 		if a.permits(k, true, editor) {
-			out = append(out, Row{"kind": "action", "label": d.caption(k), "name": k, "path": "/api/actions/" + k, "batch": d.Batch, "tool": "act_" + k, "description": d.Description, "input": a.actionSchema(d), "resource": d.Resource, "requires": d.Require, "creates": d.Creates, "choices": d.Choices, "scope": d.Scope, "effects": d.Set, "extension": d.Extension, "percent": d.Percent, "differentFrom": d.DifferentFrom, "event": d.Event, "after": d.After, "delaySeconds": d.Delay, "self": d.Self, "conditions": a.config.Views[d.Resource][d.Scope]})
+			out = append(out, Row{"kind": "action", "label": d.caption(k), "name": k, "path": "/api/actions/" + k, "batch": d.Batch, "attaches": d.Attach, "tool": "act_" + k, "description": d.Description, "input": a.actionSchema(d), "resource": d.Resource, "requires": d.Require, "creates": d.Creates, "choices": d.Choices, "scope": d.Scope, "effects": d.Set, "extension": d.Extension, "percent": d.Percent, "differentFrom": d.DifferentFrom, "event": d.Event, "after": d.After, "delaySeconds": d.Delay, "self": d.Self, "conditions": a.config.Views[d.Resource][d.Scope]})
 		}
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i]["path"].(string) < out[j]["path"].(string) })
@@ -466,6 +481,12 @@ func (a *Engine) handleOperations(w http.ResponseWriter, r *http.Request, editor
 		result(w, v, e)
 		return true
 	}
+	if rest, ok := strings.CutPrefix(path, "/api/suggestions/"); ok && r.Method == "GET" {
+		name, id, _ := strings.Cut(rest, "/")
+		v, e := a.suggestionsFor(name, parseID(id), editor)
+		result(w, v, e)
+		return true
+	}
 	if !strings.HasPrefix(path, "/api/actions/") || r.Method != "POST" {
 		return false
 	}
@@ -504,6 +525,16 @@ func (a *Engine) handleOperations(w http.ResponseWriter, r *http.Request, editor
 				return true
 			}
 			in = lines
+		}
+		if t := d.Attach; t != nil && !each && r.PostForm.Has(t.Each) {
+			list := []any{}
+			for _, v := range r.PostForm[t.Each] {
+				if v != "" {
+					list = append(list, float64(parseID(v)))
+				}
+			}
+			in[t.Each] = list
+			r.PostForm.Del(t.Each)
 		}
 		for k, v := range r.PostForm {
 			if len(v) != 1 || k != "id" && k != "version" && !(d.Event != "" && k == "message") && !slices.Contains(d.Inputs, k) {
@@ -595,7 +626,7 @@ func (a *Engine) unavailable(name string, x Row, editor bool) string {
 			root = a.root
 		}
 		for _, rule := range d.Creates.Lines {
-			if rule.Link != "" && len(root.lineRecords(&root.state, record{root.resource(d.Resource), x}, rule, nil)) == 0 {
+			if rule.Link != "" && rule.Rest == "" && len(root.lineRecords(&root.state, record{root.resource(d.Resource), x}, rule, nil, root.planned(d, x, nil))) == 0 {
 				return "There are no " + strings.ToLower(label(rule.Each)) + " to include."
 			}
 		}

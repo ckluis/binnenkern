@@ -1,6 +1,7 @@
 package binnenkern
 
 import (
+	"encoding/json"
 	"fmt"
 	"maps"
 	"slices"
@@ -29,6 +30,8 @@ func (v *view) commands(route string, id any) []Row {
 		return nil
 	}
 	var out []Row
+	// A link can open a form with some of its values filled in.
+	given := Row{}
 	for _, name := range slices.Sorted(maps.Keys(v.a.config.Actions)) {
 		d := v.a.config.Actions[name]
 		if d.Resource != route || v.a.unavailable(name, x, v.a.policy == nil) != "" {
@@ -44,6 +47,9 @@ func (v *view) commands(route string, id any) []Row {
 			}
 			f := *a.input(d, k)
 			f.Default = a.suggest(d, k, x)
+			if value, ok := v.given(f); ok {
+				f.Default, given[k] = value, value
+			}
 			if list, limited := a.chosen(d, k, x); limited {
 				for _, row := range list {
 					choices[k] = append(choices[k], a.context(*a.resource(f.Ref), row, 0))
@@ -51,9 +57,22 @@ func (v *view) commands(route string, id any) []Row {
 			}
 			fields = append(fields, f)
 		}
-		out = append(out, Row{"name": name, "label": d.caption(name), "description": d.Description, "fields": fields, "choices": choices, "lines": a.choices(d, x), "event": d.Event, "self": self, "id": id, "version": x["version"]})
+		out = append(out, Row{"name": name, "label": d.caption(name), "description": d.Description, "fields": fields, "choices": choices, "lines": a.choices(d, x, given), "attach": a.attachable(d, x), "event": d.Event, "self": self, "id": id, "version": x["version"]})
 	}
 	return out
+}
+
+// given reads the starting value of an input from the address of the page.
+func (v *view) given(f Field) (any, bool) {
+	text := v.args.Get(f.Name)
+	if text == "" {
+		return nil, false
+	}
+	var value any = text
+	if f.Type != "string" && f.Type != "date" && json.Unmarshal([]byte(text), &value) != nil {
+		return nil, false
+	}
+	return value, f.check(value) && (f.Ref == "" || v.a.state.find(f.Ref, num(value)) != nil)
 }
 
 // Read each reverse link once per render from the viewer's projected rows.

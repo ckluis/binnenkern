@@ -86,8 +86,12 @@ func (root *Engine) Handler() http.Handler {
 		}
 		// Bound request size and receive write payloads before taking a database
 		// decision lock, so a slow upload cannot stall other application writers.
-		r.Body = http.MaxBytesReader(w, r.Body, 1024*1024)
-		readOnly := r.Method == "GET" || r.Method == "HEAD" || r.Method == "POST" && (r.URL.Path == "/query" || r.URL.Path == "/query/calculate" || r.URL.Path == "/query/references" || r.URL.Path == "/observe/capture" || isPreview(r.URL.Path))
+		limit := int64(1024 * 1024)
+		if strings.HasPrefix(r.URL.Path, "/import/") {
+			limit = maxImportBytes
+		}
+		r.Body = http.MaxBytesReader(w, r.Body, limit)
+		readOnly := r.Method == "GET" || r.Method == "HEAD" || r.Method == "POST" && (r.URL.Path == "/query" || r.URL.Path == "/query/calculate" || r.URL.Path == "/query/references" || r.URL.Path == "/observe/capture" || isPreview(r.URL.Path) || isImportPreview(r.URL.Path))
 		if !readOnly {
 			payload, e := io.ReadAll(r.Body)
 			if e != nil {
@@ -238,7 +242,7 @@ func (root *Engine) Handler() http.Handler {
 			a.calculateHTTP(w, r)
 			return
 		}
-		if a.exportHTTP(w, r, !reader) || a.printHTTP(w, r, !reader) || a.viewsHTTP(w, r, !reader) {
+		if a.exportHTTP(w, r, !reader) || a.importHTTP(w, r, !reader) || a.printHTTP(w, r, !reader) || a.viewsHTTP(w, r, !reader) {
 			return
 		}
 		if a.policy != nil && r.Method == "GET" && a.rolePage(w, r) {
@@ -320,7 +324,7 @@ func (root *Engine) Handler() http.Handler {
 				return
 			case "/live.js":
 				w.Header().Set("Content-Type", "application/javascript")
-				fmt.Fprint(w, live, "\n", linesJS, "\n", referencesJS)
+				fmt.Fprint(w, live, "\n", linesJS, "\n", referencesJS, "\n", importJS)
 				return
 			}
 		}

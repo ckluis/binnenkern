@@ -15,6 +15,9 @@ func (f Field) schema() Row {
 	if f.Minimum != nil {
 		v["minimum"] = *f.Minimum
 	}
+	if isMoney(f.Unit) && f.Minimum == nil && !f.Signed {
+		v["minimum"] = 0
+	}
 	if f.Maximum != nil {
 		v["maximum"] = *f.Maximum
 	}
@@ -209,6 +212,15 @@ func (a *Engine) tools(editor bool) []Row {
 	if len(statements) > 0 {
 		tools = append(tools, tool("statement", "Read the running account of one customer or supplier: opening balance, each document and closing balance.", schema(Row{"name": Row{"type": "string", "enum": statements}, "id": Row{"type": "integer", "minimum": 1}, "period": Row{"type": "string", "description": "all, current, 2026-11, 2026-Q4, 2026 or two days such as 2026-11-01..2026-11-15"}}, "name", "id")))
 	}
+	var suggestions []string
+	for _, name := range slices.Sorted(maps.Keys(a.config.Suggestions)) {
+		if a.resource(a.config.Suggestions[name].Resource) != nil && (editor || a.policy != nil) {
+			suggestions = append(suggestions, name)
+		}
+	}
+	if len(suggestions) > 0 {
+		tools = append(tools, tool("suggestions", "Rank the records that probably belong to one open record, such as the payment behind a line of a bank statement. Says why, and whether any doubt is left.", schema(Row{"name": Row{"type": "string", "enum": suggestions}, "id": Row{"type": "integer", "minimum": 1}}, "name", "id")))
+	}
 	tools = append(tools, a.operationTools(editor)...)
 	if a.actor.Automation != nil {
 		allowed := map[string]bool{"execution_context": true, "convert_measure": true, "guide": true, "inspect": true, "explore": true, "explain": true, "plan": true, "execute": true, "ask": true, "help": true, "capabilities": true}
@@ -258,6 +270,9 @@ func (a *Engine) call(editor bool, name string, in Row) (any, error) {
 	}
 	if editor && strings.HasPrefix(name, "observe_") {
 		return a.observeCall(strings.TrimPrefix(name, "observe_"), in)
+	}
+	if name == "suggestions" {
+		return a.suggestionsFor(argString(in, "name"), num(in["id"]), editor)
 	}
 	if name == "statement" {
 		return a.statement(argString(in, "name"), num(in["id"]), argString(in, "period"), editor)
@@ -399,7 +414,7 @@ func readRPC(raw []byte) bool {
 		return true
 	case "tools/call":
 		switch m.Params.Name {
-		case "execution_context", "convert_measure", "statement", "evaluations", "replay_evaluations", "guide", "ask", "explore", "explain", "inspect", "plan", "help", "help_goal", "ontology", "semantic_query", "capabilities", "describe_operations", "feedback_targets", "list_feedback", "list_workflows", "get_activity":
+		case "execution_context", "convert_measure", "statement", "suggestions", "evaluations", "replay_evaluations", "guide", "ask", "explore", "explain", "inspect", "plan", "help", "help_goal", "ontology", "semantic_query", "capabilities", "describe_operations", "feedback_targets", "list_feedback", "list_workflows", "get_activity":
 			return true
 		}
 		return strings.HasPrefix(m.Params.Name, "get_") || strings.HasPrefix(m.Params.Name, "list_") || strings.HasPrefix(m.Params.Name, "report_")

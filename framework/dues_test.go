@@ -28,7 +28,7 @@ func dues(t *testing.T, change func(app string) string) string {
 		table("customers", "customer_cus", "cus", field("cus_name", "string", "")),
 		table("invoices", "invoice_inv", "inv", field("inv_name", "string", ""), field("inv_status", "string", `,"enum":["Open","Paid"],"default":"Open"`), field("inv_cus_fk", "integer", ""), field("inv_date", "date", ""), field("inv_due", "date", ""), field("inv_amount", "number", usd),
 			field("inv_paid", "number", usd+`,"formula":"sum(prt_amount)"`), field("inv_open", "number", usd+`,"formula":"inv_amount - inv_paid"`), field("inv_notices", "integer", `,"formula":"sum(nln_count)"`)),
-		table("payments", "payment_pay", "pay", field("pay_cus_fk", "integer", ""), field("pay_date", "date", `,"default":"$today"`), field("pay_amount", "number", usd)),
+		table("payments", "payment_pay", "pay", field("pay_cus_fk", "integer", ""), field("pay_date", "date", `,"default":"$today"`), field("pay_amount", "number", usd), field("pay_left", "number", usd+`,"default":0`)),
 		table("parts", "part_prt", "prt", field("prt_pay_fk", "integer", ""), field("prt_inv_fk", "integer", ""), field("prt_amount", "number", usd)),
 		table("notices", "notice_ntc", "ntc", field("ntc_cus_fk", "integer", ""), field("ntc_until", "date", `,"default":"$in7days"`), field("ntc_level", "integer", `,"formula":"highest(nln_before) + 1"`)),
 		table("notice_lines", "notice_line_nln", "nln", field("nln_ntc_fk", "integer", ""), field("nln_inv_fk", "integer", ""), field("nln_count", "integer", `,"default":1`), field("nln_before", "integer", `,"from":"nln_inv_fk.inv_notices"`)),
@@ -39,12 +39,13 @@ func dues(t *testing.T, change func(app string) string) string {
 	"Views":{"invoices":{"open":[{"Field":"inv_status","Op":"eq","Values":["Open"]}],"settled":[{"Field":"inv_open","Op":"eq","Values":["0"]}],"late":[{"Field":"inv_status","Op":"eq","Values":["Open"]},{"Field":"inv_due","Op":"lt","Values":["today"]}]}},
 	"Actions":{
 		"collect":{"Description":"Record one payment for several invoices.","Resource":"customers","Batch":true,"Inputs":["pay_amount","pay_date"],"Creates":{"Create":"payments","Values":{"pay_cus_fk":"$cus_id"},"Lines":[{"Into":"parts","Each":"invoices","Link":"inv_cus_fk","Scope":"open","Sort":"inv_due","Spread":"pay_amount","Nonzero":"prt_amount","Inputs":["prt_amount"],"Values":{"prt_inv_fk":"$inv_id","prt_amount":"$inv_open"}}]}},
+		"receive":{"Description":"Record money that came in. What no invoice takes stays as a deposit.","Resource":"users","Inputs":["pay_cus_fk","pay_amount","pay_date"],"Creates":{"Create":"payments","Values":{},"Lines":[{"Into":"parts","Each":"invoices","Match":{"inv_cus_fk":"$pay_cus_fk"},"Scope":"open","Sort":"inv_due","Spread":"pay_amount","Rest":"pay_left","Nonzero":"prt_amount","Inputs":["prt_amount"],"Values":{"prt_inv_fk":"$inv_id","prt_amount":"$inv_open"}}]}},
 		"remind":{"Description":"Send a notice about late invoices.","Resource":"customers","Batch":true,"Creates":{"Create":"notices","Values":{"ntc_cus_fk":"$cus_id"},"Lines":[{"Into":"notice_lines","Each":"invoices","Link":"inv_cus_fk","Scope":"late","Values":{"nln_inv_fk":"$inv_id"}}]}}},
-	"Workflows":{"collect":{"Resource":"customers","On":"collect","Steps":[{"Each":"parts","Of":"$prt_inv_fk","When":"settled","Set":{"inv_status":"Paid"}}]}},
-	"Lifecycles":{"inv_status":{"Resource":"invoices","Allowed":{"":["Open"],"Open":["Paid"]},"Via":{"Paid":"collect"},"ActionOnly":true}},
+	"Workflows":{"receive":{"Resource":"users","On":"receive","Steps":[{"Each":"parts","Of":"$prt_inv_fk","When":"settled","Set":{"inv_status":"Paid"}}]},"collect":{"Resource":"customers","On":"collect","Steps":[{"Each":"parts","Of":"$prt_inv_fk","When":"settled","Set":{"inv_status":"Paid"}}]}},
+	"Lifecycles":{"inv_status":{"Resource":"invoices","Allowed":{"":["Open"],"Open":["Paid"]},"Via":{"Paid":["collect","receive"]},"ActionOnly":true}},
 	"Reports":{"aging":{"Description":"What customers owe by age.","Metrics":{},"Collections":{"owed":{"Resource":"invoices","Scope":"open","Sum":"inv_open","Groups":["inv_cus_fk"],"Ages":{"Date":"inv_due","Days":[0,30],"First":"Not due"}}}}},
 	"Statements":{"customer":{"Description":"What a customer owes.","Party":"customers","Entries":[{"Resource":"invoices","Party":["inv_cus_fk"],"Date":"inv_date","Amount":"inv_amount"},{"Resource":"payments","Party":["pay_cus_fk"],"Date":"pay_date","Amount":"pay_amount","Less":true,"Label":"Payment"}]}},
-	"Policies":{"clerk":{"Shared":["users","customers","invoices","payments","notices"],"Actions":["collect","remind"],"Reports":["aging"]},"desk":{"Shared":["users","customers","invoices"],"Actions":["remind"],"Reports":[]}}}`
+	"Policies":{"clerk":{"Shared":["users","customers","invoices","payments","notices"],"Actions":["collect","remind","receive"],"Reports":["aging"]},"desk":{"Shared":["users","customers","invoices"],"Actions":["remind"],"Reports":[]}}}`
 	day := func(n int) string { return time.Now().UTC().AddDate(0, 0, n).Format(time.DateOnly) }
 	seed := fmt.Sprintf(`{"users":[{"id":1,"version":1,"name":"Ada"}],"customers":[{"id":1,"version":1,"name":"Acme"},{"id":2,"version":1,"name":"Bolt"}],
 	"invoices":[{"id":1,"version":1,"name":"Late","status":"Open","cus_fk":1,"date":%q,"due":%q,"amount":100},{"id":2,"version":1,"name":"Very late","status":"Open","cus_fk":1,"date":%q,"due":%q,"amount":50.25},{"id":3,"version":1,"name":"New","status":"Open","cus_fk":1,"date":%q,"due":%q,"amount":10},{"id":4,"version":1,"name":"Other","status":"Open","cus_fk":2,"date":%q,"due":%q,"amount":7}]}`,
@@ -120,6 +121,23 @@ func TestDues(t *testing.T) {
 	has(t, a.get("/api/statements/customer/2"), `"closing":0`)
 	a.do("POST", "/api/actions/collect", `{"id":1,"version":6,"pay_amount":1,"pay_date":"`+day(0)+`"}`, 409)
 	has(t, a.get("/api/reports/aging"), `"count":0`)
+
+	// With a rest, an amount can be more than the invoices take. The customer
+	// is an input, so it decides which invoices the lines come from.
+	has(t, a.do("POST", "/api/actions/receive", `{"id":1,"version":1,"pay_cus_fk":2,"pay_amount":25,"pay_date":"`+day(0)+`"}`, 200), `"usr_id":1`)
+	has(t, a.get("/api/payments/5"), `"pay_left":25`, `"parts":[]`)
+	a.do("POST", "/api/actions/receive", `{"id":1,"version":2,"pay_cus_fk":2,"pay_amount":25,"pay_date":"`+day(0)+`","parts":[{"prt_inv_fk":1,"prt_amount":5}]}`, 422)
+	a.token = "admin"
+	a.do("POST", "/api/invoices", `{"inv_name":"Fresh","inv_cus_fk":2,"inv_date":"`+day(0)+`","inv_due":"`+day(9)+`","inv_amount":40}`, 200)
+	a.do("POST", "/api/invoices", `{"inv_name":"Fresher","inv_cus_fk":1,"inv_date":"`+day(0)+`","inv_due":"`+day(9)+`","inv_amount":40}`, 200)
+	a.token = "clerk"
+	a.do("POST", "/api/actions/receive", `{"id":1,"version":2,"pay_cus_fk":2,"pay_amount":30,"pay_date":"`+day(0)+`","parts":[{"prt_inv_fk":6,"prt_amount":5}]}`, 422)
+	has(t, a.do("POST", "/api/actions/receive", `{"id":1,"version":2,"pay_cus_fk":2,"pay_amount":30,"pay_date":"`+day(0)+`","parts":[{"prt_inv_fk":5,"prt_amount":31}]}`, 422), "add up to 31.00")
+	a.do("POST", "/api/actions/receive", `{"id":1,"version":2,"pay_cus_fk":2,"pay_amount":30,"pay_date":"`+day(0)+`","parts":[{"prt_inv_fk":5,"prt_amount":12.5}]}`, 200)
+	has(t, a.get("/api/payments/6"), `"pay_left":17.5`, `"prt_amount":12.5`)
+	a.do("POST", "/api/actions/receive", `{"id":1,"version":3,"pay_cus_fk":2,"pay_amount":30,"pay_date":"`+day(0)+`"}`, 200)
+	has(t, a.get("/api/payments/7"), `"pay_left":2.5`)
+	has(t, a.get("/api/invoices/5"), `"inv_status":"Paid"`)
 }
 
 func TestDuesDefinitions(t *testing.T) {
@@ -128,10 +146,13 @@ func TestDuesDefinitions(t *testing.T) {
 		"an unknown view":              {`"Scope":"late","Values"`, `"Scope":"gone","Values"`},
 		"a scope without a link":       {`"Each":"invoices","Link":"inv_cus_fk","Scope":"late"`, `"Each":"invoices","Scope":"late"`},
 		"a spread that is not entered": {`"Inputs":["pay_amount","pay_date"]`, `"Inputs":["pay_date"]`},
+		"a match that leads nowhere":   {`"Match":{"inv_cus_fk":"$pay_cus_fk"}`, `"Match":{"inv_cus_fk":"$pay_date"}`},
+		"a rest that is a text":        {`"Rest":"pay_left"`, `"Rest":"pay_date"`},
+		"a rest that is entered":       {`"Rest":"pay_left"`, `"Rest":"pay_amount"`},
 		"ages out of order":            {`"Days":[0,30]`, `"Days":[30,0]`},
 		"ages of a text":               {`"Ages":{"Date":"inv_due"`, `"Ages":{"Date":"inv_name"`},
 		"a party that is another link": {`"Party":["inv_cus_fk"]`, `"Party":["inv_name"]`},
-		"lines that name no record":    {`"Of":"$prt_inv_fk"`, `"Of":"$new.payments.pay_cus_fk"`},
+		"lines that name no record":    {`"On":"collect","Steps":[{"Each":"parts","Of":"$prt_inv_fk"`, `"On":"collect","Steps":[{"Each":"parts","Of":"$new.payments.pay_cus_fk"`},
 	} {
 		if _, e := bk.Open(bk.Options{Dir: dues(t, func(app string) string {
 			if strings.Count(app, swap[0]) != 1 {
