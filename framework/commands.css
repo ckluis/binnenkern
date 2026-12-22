@@ -4,7 +4,7 @@ dialog.bk-commands{position:fixed;inset:12vh 0 auto;margin:auto;width:min(540px,
 dialog.bk-commands::backdrop{background:#181a293b;backdrop-filter:blur(2px)}
 dialog.bk-commands input{display:block;box-sizing:border-box;width:100%;border:0;border-bottom:1px solid #eee;background:white;font:16px system-ui;padding:19px 22px;color:inherit;border-radius:0;outline-offset:-3px}
 .bk-options{overflow:auto;max-height:50dvh;padding:8px}
-dialog.bk-commands button{display:block;width:100%;text-align:left;font:500 14px/1.35 system-ui;background:none;color:inherit;border:none;border-radius:7px;padding:10px 14px;white-space:nowrap;text-overflow:ellipsis;overflow:hidden;cursor:pointer}
+dialog.bk-commands button{display:flex;align-items:baseline;gap:14px;width:100%;text-align:left;font:500 14px/1.35 system-ui;background:none;color:inherit;border:none;border-radius:7px;padding:10px 14px;white-space:nowrap;text-overflow:ellipsis;overflow:hidden;cursor:pointer}
 dialog.bk-commands button:is([data-current],:hover,:focus){color:#483ec2;background:#f1f0ff}
 dialog.bk-commands footer{display:block;padding:12px 20px;color:#676b7d;background:#fafafa;border-top:1px solid #eee;font-size:12px}
 @media(max-width:610px){button[data-commands] kbd{display:none}button[data-commands]{padding:5px;font-size:11px}}
@@ -12,3 +12,21 @@ dialog.bk-commands footer{display:block;padding:12px 20px;color:#676b7d;backgrou
 [data-outcome]{position:fixed;z-index:60;right:20px;bottom:20px;max-width:min(440px,calc(100vw - 40px));max-height:50dvh;overflow:auto;box-sizing:border-box;padding:16px 18px;border:1px solid #d9dce4;border-radius:12px;background:white;color:#242832;box-shadow:0 16px 60px #1b203533;font:13px/1.45 system-ui}
 [data-outcome] ul{margin:8px 0 12px;padding-left:18px}
 [data-outcome] button{border:1px solid #d9dce4;border-radius:7px;padding:6px 12px;background:white;color:inherit;font:500 13px system-ui;cursor:pointer}
+dialog.bk-commands button span{flex:1;overflow:hidden;text-overflow:ellipsis}
+dialog.bk-commands button small{flex:0 1 auto;color:#676b7d;font:400 12px/1.35 system-ui;overflow:hidden;text-overflow:ellipsis}
+dialog.bk-commands button[aria-disabled]{color:#676b7d;cursor:default}
+dialog.bk-commands button[aria-disabled] span{flex:none}dialog.bk-commands button[aria-disabled] small{flex:1;text-align:right}
+dialog.bk-commands footer{display:flex;gap:18px}
+.bk-group{padding:12px 14px 5px;font:500 12px/1.3 system-ui;color:#676b7d;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+dialog.bk-ask{position:fixed;inset:0;margin:auto;width:min(420px,92vw);height:fit-content;max-height:84dvh;overflow:auto;box-sizing:border-box;padding:22px;border:1px solid #d9dce4;border-radius:14px;background:white;color:#242832;box-shadow:0 20px 90px #1b20353d;font:14px/1.45 system-ui}
+dialog.bk-ask::backdrop{background:#181a293b}
+dialog.bk-ask strong{font-size:15px}dialog.bk-ask p{margin:6px 0 16px;color:#676b7d}
+dialog.bk-ask label{display:grid;gap:5px;margin:0 0 14px;font:500 13px/1.4 system-ui;color:#676b7d}
+dialog.bk-ask :is(input,select,textarea){box-sizing:border-box;width:100%;font:14px system-ui;padding:8px 10px;border:1px solid #d9dce4;border-radius:7px;background:white;color:#242832}
+dialog.bk-ask footer{display:flex;justify-content:flex-end;gap:8px;margin:0;padding:0;border:0;background:none}
+dialog.bk-ask button{border:1px solid #d9dce4;border-radius:7px;padding:7px 13px;background:white;color:inherit;font:500 13px system-ui;cursor:pointer}
+dialog.bk-ask button[data-go]{border-color:#5654d1;background:#5654d1;color:white}
+dialog.bk-keys dl{display:block;margin:14px 0}.bk-keys dl div{display:flex;gap:16px;padding:7px 0;border-bottom:1px solid #eee}
+.bk-keys dt{flex:0 0 84px}.bk-keys dd{margin:0;color:#676b7d}
+.bk-keys kbd{display:inline-block;min-width:14px;margin-right:5px;padding:2px 6px;border:1px solid #d9dce4;border-radius:5px;background:#f7f8fa;font:12px system-ui;text-align:center}
+dialog.bk-commands input[type=search]:focus{outline:0;box-shadow:none;border-bottom-color:#5654d1}

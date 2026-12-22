@@ -112,7 +112,11 @@ type Config struct {
 	Instalments map[string]Instalments `json:"Instalments,omitempty"`
 	Locks       map[string]Lock        `json:"Locks,omitempty"`
 	SavedViews  *SavedViews            `json:"SavedViews,omitempty"`
-	Prints      map[string]Print       `json:"Prints,omitempty"`
+	// Inbox lists what waits for a person. Homes has the numbers on the home
+	// page of each role, and of the administrator under "admin".
+	Inbox  *Inbox              `json:"Inbox,omitempty"`
+	Homes  map[string][]Figure `json:"Homes,omitempty"`
+	Prints map[string]Print    `json:"Prints,omitempty"`
 	// Singles are resources with one record at most, such as the company.
 	Singles []string `json:"Singles,omitempty"`
 	// Statements are the running accounts of a customer or supplier.
@@ -210,6 +214,7 @@ type Options struct {
 	InitDatabase                                  bool
 }
 type Engine struct {
+	matched                 matched
 	stopReports             context.CancelFunc
 	reportsDone             chan struct{}
 	recent                  []Outcome
@@ -655,6 +660,9 @@ func (a *Engine) checkModel() error {
 		return err
 	}
 	if err := a.checkSavedViews(); err != nil {
+		return err
+	}
+	if err := a.checkInbox(); err != nil {
 		return err
 	}
 	if err := a.checkLocks(); err != nil {

@@ -18,6 +18,7 @@ import (
 
 // Each render gets its own projections. No global template state or app hooks.
 type view struct {
+	box Row
 	// fields remembers what field found, because totals ask for every row.
 	fields      map[string]Field
 	a           *Engine
@@ -436,7 +437,8 @@ func (v *view) functions(ctx Row) template.FuncMap {
 			}
 			return ""
 		},
-		"may":     v.a.may,
+		"may":   v.a.may,
+		"inbox": v.inbox, "figures": v.a.figures, "tally": v.a.tally, "tallied": v.a.tallied,
 		"columns": v.columns, "listFields": v.listFields, "activeFilters": v.activeFilters, "keep": v.keep, "cell": func(field Field, row Row) string { return v.cell(field, row) },
 		"subtotals": subtotals, "daysSince": func(date any, on ...any) int {
 			n, _ := v.a.daysSince(date)

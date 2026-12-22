@@ -165,6 +165,18 @@ func decimal(v any) *big.Rat {
 		return big.NewRat(1, 1)
 	}
 	n, _ := v.(float64)
+	// Whole numbers and amounts with up to six places are exact without a
+	// detour through text: below 15 digits a decimal and its float name each other.
+	if n > -1e9 && n < 1e9 {
+		if whole := int64(n); float64(whole) == n {
+			return big.NewRat(whole, 1)
+		}
+		for _, unit := range [2]int64{100, 1000000} {
+			if units := math.Round(n * float64(unit)); units/float64(unit) == n {
+				return big.NewRat(int64(units), unit)
+			}
+		}
+	}
 	r, _ := new(big.Rat).SetString(strconv.FormatFloat(n, 'f', -1, 64))
 	return r
 }
@@ -176,6 +188,11 @@ func (f Field) round(v *big.Rat) float64 {
 		places = 0
 	} else if isMoney(f.Unit) {
 		places = moneyScale(f.Unit)
+	}
+	if v.IsInt() && v.Num().IsInt64() {
+		if n := v.Num().Int64(); n > -1<<53 && n < 1<<53 {
+			return float64(n)
+		}
 	}
 	n, _ := strconv.ParseFloat(v.FloatString(places), 64)
 	return n
@@ -341,14 +358,14 @@ func (a *Engine) inView(r *Resource, view string) func(Row) bool {
 // calculate refreshes every formula on one record and reports a change.
 func (a *Engine) calculate(s *State, r Resource, x Row) (bool, error) {
 	done := map[string]*big.Rat{}
-	var field func(Field) (*big.Rat, error)
+	var field func(*Field) (*big.Rat, error)
 	var eval func(*formula) (*big.Rat, error)
 	eval = func(n *formula) (*big.Rat, error) {
 		switch n.op {
 		case 'n':
 			return n.value, nil
 		case 'f':
-			return field(*r.field(n.name))
+			return field(r.field(n.name))
 		case 's':
 			child, f, link := a.summed(r.Route, n.name)
 			return s.sum(total{column{child.Route, f.Key}, link.Key, num(x["id"]), n.view}, a.inView(child, n.view)), nil
@@ -396,7 +413,7 @@ func (a *Engine) calculate(s *State, r Resource, x Row) (bool, error) {
 		}
 		return out.Quo(left, right), nil
 	}
-	field = func(f Field) (*big.Rat, error) {
+	field = func(f *Field) (*big.Rat, error) {
 		if f.Formula == "" {
 			return decimal(x[f.Key]), nil
 		}
@@ -415,7 +432,8 @@ func (a *Engine) calculate(s *State, r Resource, x Row) (bool, error) {
 		return done[f.Name], nil
 	}
 	changed := false
-	for _, f := range r.Fields {
+	for i := range r.Fields {
+		f := &r.Fields[i]
 		if f.Formula == "" {
 			continue
 		}
@@ -523,28 +541,90 @@ func (a *Engine) touch(r Resource, x Row) {
 // Seed files leave calculated fields out. Children settle before the parents
 // that total them because a pass repeats until nothing changes.
 func (a *Engine) calculateAll(s *State) error {
-	var last error
+	return a.inOrder(s, func(r *Resource, x Row) (bool, error) { return a.calculate(s, *r, x) })
+}
+
+// inOrder works through every record with a formula until nothing moves.
+func (a *Engine) inOrder(s *State, calculate func(*Resource, Row) (bool, error)) error {
+	order, readers := a.formulaOrder()
+	waits, failed := map[string]bool{}, map[string]error{}
+	for _, r := range order {
+		waits[r.Route] = true
+	}
+	// Lines come before the documents that total them, so most resources need
+	// one turn. One is repeated only when something it totals has moved since.
 	for range len(a.model) + 1 {
-		changed := false
-		last = nil
-		for _, r := range a.model {
-			if !slices.ContainsFunc(r.Fields, func(f Field) bool { return f.Formula != "" }) {
+		for _, r := range order {
+			if !waits[r.Route] {
 				continue
 			}
-			for _, x := range s.Rows[r.Route] {
-				moved, e := a.calculate(s, r, x)
+			waits[r.Route], failed[r.Route] = false, nil
+			changed := false
+			for _, x := range slices.Clone(s.Rows[r.Route]) {
+				moved, e := calculate(r, x)
 				if e != nil {
 					// A payment can count before the lines it pays for do.
-					last = fmt.Errorf("%s #%d: %w", r.Route, num(x["id"]), e)
+					failed[r.Route] = fmt.Errorf("%s #%d: %w", r.Route, num(x["id"]), e)
 				}
 				changed = changed || moved
 			}
+			if changed {
+				for _, route := range readers[r.Route] {
+					waits[route] = true
+				}
+			}
 		}
-		if !changed {
-			break
+	}
+	var last error
+	for _, r := range a.model {
+		if e := failed[r.Route]; e != nil {
+			last = e
 		}
 	}
 	return last
+}
+
+// formulaOrder lists the resources with formulas, each after the ones it adds
+// up, and names the resources that read each one.
+func (a *Engine) formulaOrder() ([]*Resource, map[string][]string) {
+	readers, seen := map[string][]string{}, map[string]bool{}
+	var order []*Resource
+	var visit func(*Resource)
+	visit = func(r *Resource) {
+		if seen[r.Route] {
+			return
+		}
+		seen[r.Route] = true
+		calculated := false
+		for i := range r.Fields {
+			if r.Fields[i].Formula == "" {
+				continue
+			}
+			calculated = true
+			n, e := parseFormula(r.Fields[i].Formula)
+			if e != nil {
+				continue
+			}
+			n.walk(func(n *formula) {
+				if !n.over() {
+					return
+				}
+				if child, _, _ := a.summed(r.Route, n.name); child != nil {
+					visit(child)
+					if !slices.Contains(readers[child.Route], r.Route) {
+						readers[child.Route] = append(readers[child.Route], r.Route)
+					}
+				}
+			})
+		}
+		if calculated {
+			order = append(order, r)
+		}
+	}
+	for i := range a.model {
+		visit(&a.model[i])
+	}
+	return order, readers
 }
 
 // fill supplies declared defaults for values the writer left out. A copied

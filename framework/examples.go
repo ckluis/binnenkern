@@ -118,7 +118,10 @@ func (a *Engine) Examples() []CheckResult {
 			who.page(w, r, strings.Split(strings.TrimPrefix(r.URL.Path, "/"), "/"))
 		} else {
 			r.URL.Path = "/"
-			if !who.workspace(w, r) {
+			if len(who.policy.Pages) > 0 && who.opens(strings.Trim(who.home(), "/")) {
+				r.URL.Path = who.home()
+			}
+			if !who.rolePage(w, r) && !who.workspace(w, r) {
 				add(role+" home", fmt.Errorf("no visible home resource"))
 				continue
 			}

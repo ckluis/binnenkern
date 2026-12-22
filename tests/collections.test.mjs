@@ -46,3 +46,19 @@ test('mounted home pins the configured view and keeps only view options',()=>{
  assert.equal(ctx.viewURL('/desk/accounts/123'),'')
  assert.equal(ctx.viewURL('/desk/accounts'),'/desk/accounts')
 })
+test('the command menu reads the record from its address, and keys with a modifier never move the panel',()=>{
+ const heard={}
+ const document={currentScript:{dataset:{base:'/desk'}},documentElement:{classList:{add(){}}},querySelector:s=>s==='[record] dialog'?panel:null,querySelectorAll:()=>[],addEventListener:(type,run)=>(heard[type]||=[]).push(run)}
+ const panel={open:true,querySelector:()=>null,addEventListener(){}}
+ const ctx=vm.createContext({document,window:{addEventListener(){}},location:new URL('https://crm.example/desk/orders'),URL,URLSearchParams,setInterval(){}})
+ vm.runInContext(source,ctx)
+ assert.deepEqual({...ctx.recordAt('/desk/orders/12?tab=edit')},{resource:'orders',id:12,href:'/desk/orders/12'})
+ for(const other of ['/desk/orders','/desk/orders/0','https://other.example/desk/orders/12','/orders/12/3',undefined])assert.ok(!ctx.recordAt(other))
+ let steps=0
+ ctx.step=()=>steps++
+ const press=keys=>{for(const run of heard.keydown)run({target:{closest:()=>null},preventDefault(){},...keys})}
+ press({key:'k',metaKey:true});press({key:'k',ctrlKey:true})
+ assert.equal(steps,0)
+ press({key:'j'})
+ assert.equal(steps,1)
+})

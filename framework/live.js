@@ -163,7 +163,7 @@ document.addEventListener('click',e=>{
  show(link.href)
 })
 document.addEventListener('keydown',e=>{
- if(e.target.closest('input,select,textarea,[contenteditable],[popover]'))return
+ if(e.metaKey||e.ctrlKey||e.altKey||e.target.closest('input,select,textarea,[contenteditable],[popover]'))return
  if(dialog?.open&&['j','k'].includes(e.key))step(e.key==='j'?1:-1)
 })
 // A standalone record uses native navigation, so warn before leaving an unfinished note.
@@ -176,6 +176,8 @@ window.addEventListener('beforeunload',event=>{
 document.addEventListener('input',e=>e.target.closest('form')?.setAttribute('data-dirty',''))
 document.addEventListener('change',e=>{if(e.target.matches('[data-submit]'))e.target.form.requestSubmit()})
 
+// A row link that has the focus gets it back after a refresh. Anything else waits.
+const focused=node=>{const el=document.activeElement;return node.contains(el)&&!(el.matches('a[href]')&&el.closest('[data-key]')&&el===linkIn(el.closest('[data-key]')))}
 // Refresh server-rendered regions. Leave focused or unsaved controls alone.
 async function refresh(force=false){
  const response=await fetch('/api/revision?since='+revision)
@@ -197,7 +199,7 @@ async function refresh(force=false){
   if(!affected(current,changed))continue
   const fresh=current===root?next:one('[data-region="'+current.dataset.region+'"]',outside.includes(current)?doc:next)
   if(!fresh||current.isEqualNode(fresh))continue
-  if(!force&&(one('[data-dirty],:focus,:popover-open',current)||all('input[type=checkbox]:checked',current).some(b=>!b.defaultChecked)||one('[data-filter]',current)?.value)){defer=true;continue}
+  if(!force&&(one('[data-dirty],:popover-open',current)||focused(current)||all('input[type=checkbox]:checked',current).some(b=>!b.defaultChecked)||one('[data-filter]',current)?.value)){defer=true;continue}
   const x=current.scrollLeft,y=current.scrollTop
   const scroll=one('[data-scroll]',current)
   const offsets=scroll?[scroll.scrollLeft,scroll.scrollTop]:null
@@ -227,6 +229,8 @@ async function submit(url,body,form){
  try{
   const response=await fetch(url,{method:'POST',body,headers:{Accept:'application/json'}})
   if(!response.ok)throw Error(response.status===409?'This record changed. Reopen it and compare your draft before saving.':await response.text())
+  form?.closest?.('dialog.bk-ask')?.close()
+  if(form?.matches?.('[popover]:popover-open'))form.hidePopover()
   if(form){if(form.querySelector)one('[data-error]',form)?.remove();delete form.dataset.dirty;drafts.delete(draftKey(form))}
   if(form?.matches('[data-report]')){
    form.reset()
@@ -396,98 +400,262 @@ function pinned(){
  try{return JSON.parse(localStorage.getItem(viewStore)||'[]').slice(0,30).filter(v=>typeof v==='string'&&viewURL(v)===v)}
  catch{return []}
 }
+// The command menu lists what can be done with the record at hand, what can be
+// created, where to go, and the records that match what is typed.
+const ask=(path,signal)=>fetch('/api/commands?'+path,{signal,headers:{Accept:'application/json'}}).then(r=>r.ok?r.json():Promise.reject(Error('Unavailable')))
+function recordAt(href){
+ const url=href&&new URL(href,location.href),m=url&&url.origin===location.origin&&/^\/([a-z][\w-]*)\/([1-9][0-9]*)$/.exec(logicalPage(url.pathname))
+ return m&&{resource:m[1],id:Number(m[2]),href:url.pathname}
+}
+// The record in the side panel, on this page, or in the row the keys are on.
+function atHand(){
+ if(dialog?.open)return recordAt(stack.at(-1))
+ return recordAt(location.href)||(place.row?.isConnected?recordAt(one('a[href]',place.row)?.href||place.row.href):null)
+}
+// Actions keep the form of their page. One without a form there gets a small one.
+async function act(command,record){
+ const find=()=>all('[popovertarget="'+command.name+'-'+record.id+'"]').find(b=>b.checkVisibility?.()??b.offsetParent)
+ let button=find()
+ const asks=command.own||command.event||command.fields.some(f=>f.type!=='hidden')
+ if(!button&&asks&&dialog&&!recordAt(location.href)&&!(dialog.open&&recordAt(stack.at(-1))?.href===record.href)){
+  await show(new URL(record.href,location.href).href)
+  if(!dialog.open)return
+  button=find()
+ }
+ if(button)return button.click()
+ if(command.own){location.assign(recordAt(location.href)?.href===record.href?pageBase+'/help?resource='+record.resource+'&id='+record.id:record.href+'?run='+command.name);return}
+ const box=document.createElement('dialog'),form=document.createElement('form'),title=document.createElement('strong'),text=document.createElement('p')
+ box.className='bk-ask';form.method='post';form.action='/api/actions/'+command.name
+ title.textContent=command.label;text.textContent=command.description;form.append(title,text)
+ const hidden=(name,value)=>{const input=document.createElement('input');input.type='hidden';input.name=name;input.value=value;form.append(input)}
+ hidden('id',record.id);hidden('version',record.version)
+ for(const field of [...command.fields,...command.event?[{name:'message',label:'Details',type:'text'}]:[]]){
+  if(field.type==='hidden'){hidden(field.name,field.value);continue}
+  const label=document.createElement('label'),input=document.createElement(field.choices?.length?'select':field.type==='text'?'textarea':'input')
+  if(field.choices?.length)for(const c of field.choices)input.add(new Option(c,c))
+  else if(field.type!=='text')input.type={number:'number',integer:'number',date:'date'}[field.type]||'text'
+  if(field.type==='number')input.step='any'
+  input.name=field.name;input.required=!field.optional
+  if(field.value)input.value=field.value
+  label.append(field.label,input);form.append(label)
+ }
+ const foot=document.createElement('footer'),back=document.createElement('button'),go=document.createElement('button')
+ back.type='button';back.textContent='Not now';back.onclick=()=>box.close();go.textContent=command.label;go.dataset.go=''
+ foot.append(back,go);form.append(foot);box.append(form);document.body.append(box)
+ box.onclose=()=>box.remove()
+ box.showModal()
+ if(!one('label',form))go.focus()
+}
+// A link can open the form of an action: /orders/9?run=release_order
+async function runFromAddress(){
+ const url=new URL(location.href),name=url.searchParams.get('run'),record=recordAt(location.href)
+ if(!name||!record)return
+ url.searchParams.delete('run');history.replaceState(null,'',url)
+ try{
+  const found=await ask('resource='+record.resource+'&id='+record.id),command=found.actions.find(x=>x.name===name)
+  if(!command)return
+  if(command.reason)notice(command.label+': '+command.reason)
+  else act(command,{...found.record,href:record.href})
+ }catch{/* The page still shows its own buttons. */}
+}
 function installCommands(){
  if(!one('[data-commands]'))return
  const reveal=()=>all('[data-commands]').forEach(b=>b.hidden=false)
  reveal();document.addEventListener('bk-refresh',reveal)
  const popup=document.createElement('dialog')
  popup.className='bk-commands'
- popup.setAttribute('aria-label','Go to a view or record')
- popup.innerHTML='<input type="search" aria-label="Find a view or record" placeholder="Search views and records…" autofocus><div class="bk-options"></div><footer>↑ ↓ Navigate · Enter Open · Esc Close</footer>'
+ popup.setAttribute('aria-label','Commands and search')
+ popup.innerHTML='<input type="search" role="combobox" aria-expanded="true" aria-controls="bk-options" aria-label="Type a command, a number or a name" placeholder="Type a command, a number or a name…" autofocus autocomplete="off"><div class="bk-options" id="bk-options" role="listbox"></div><footer><span>↑ ↓ Move</span><span>Enter Choose</span><span>Esc Close</span></footer>'
  document.body.append(popup)
  const search=one('input',popup),options=one('.bk-options',popup)
  const spoken=document.createElement('span')
  spoken.setAttribute('role','status');spoken.className='bk-sr';popup.append(spoken)
  const globalSearch=one('a[data-commands][href]')
- let items=[],cursor=0,lookup
+ let items=[],remote=[],created=[],record=null,actions=[],cursor=0,lookup,shown=[],opened=0
  function queryAll(){
   lookup?.abort()
   const q=search.value.trim()
-  if(!q||!globalSearch)return
+  if(!q){remote=[];return}
   const ctl=lookup=new AbortController()
-  const url=new URL(globalSearch.href);url.searchParams.set('q',q)
   setTimeout(async()=>{
    if(ctl.signal.aborted||!popup.open)return
    try{
-    const doc=await page(url.href,ctl.signal)
+    const found=await ask('q='+encodeURIComponent(q),ctl.signal)
     if(ctl.signal.aborted||!popup.open)return
-    const links=all('a[data-open].related',doc)
-    const known=new Set(items.map(v=>v.href))
-    const results=[]
-    for(const link of links){
-     const target=new URL(link.getAttribute('href'),location.href)
-     if(target.origin!==location.origin||!target.pathname.startsWith(pageBase+'/')||known.has(target.href))continue
-     const label=link.textContent.trim()+' · '+(one('h4',link.closest('section'))?.textContent||'')
-     results.push({label,open:()=>location.assign(target.href)})
-     if(results.length>=20)break
-    }
-    render(results)
+    remote=found.records.filter(x=>x.href).map(x=>({group:'Records',label:x.title===x.noun+' #'+x.id?x.noun:x.title,hint:x.number+' · '+x.noun,href:new URL(pageBase+x.href,location.href).href,open:()=>location.assign(pageBase+x.href)}))
+    render()
    }catch{/* The full search link remains available. */}
-  },160)
+  },120)
  }
  popup.addEventListener('close',()=>lookup?.abort())
  function move(i){
-  cursor=Math.max(0,Math.min(i,options.children.length-1))
-  Array.from(options.children).forEach((el,j)=>el.toggleAttribute('data-current',j===cursor))
-  spoken.textContent=options.children[cursor]?options.children[cursor].textContent+' · '+(cursor+1)+' of '+options.children.length:'No matches'
-  options.children[cursor]?.scrollIntoView({block:'nearest'})
+  cursor=Math.max(0,Math.min(i,shown.length-1))
+  shown.forEach((el,j)=>{el.toggleAttribute('data-current',j===cursor);el.setAttribute('aria-selected',String(j===cursor))})
+  const now=shown[cursor]
+  if(now)search.setAttribute('aria-activedescendant',now.id)
+  else search.removeAttribute('aria-activedescendant')
+  spoken.textContent=now?now.textContent+' · '+(cursor+1)+' of '+shown.length:'No matches'
+  if(cursor===0)options.scrollTop=0
+  now?.scrollIntoView({block:'nearest'})
  }
- function render(extra=[]){
-  options.replaceChildren()
-  const q=search.value.trim()
-  const found=items.filter(x=>x.label.toLowerCase().includes(q.toLowerCase())).slice(0,40)
-  found.push(...extra)
-  if(q&&globalSearch)found.push({label:'Search all records for “'+q+'”',open:()=>{
+ // Every typed word has to occur. A label that starts with the words comes first.
+ function fits(item,words){
+  const text=(item.label+' '+(item.hint||'')+' '+(item.also||'')).toLowerCase()
+  if(!words.every(w=>text.includes(w)))return 0
+  return item.label.toLowerCase().startsWith(words.join(' '))?2:1
+ }
+ function render(){
+  options.replaceChildren();shown=[]
+  const q=search.value.trim(),words=q.toLowerCase().split(/\s+/).filter(Boolean)
+  const mine=actions.filter(x=>q?fits(x,words):!x.reason).map(x=>({...x,group:record.number+(record.title.endsWith('#'+record.id)?'':' · '+record.title)}))
+  const chosen=all('[data-when]').filter(b=>!b.hidden&&b.closest('[data-selection]')&&!b.closest('[data-selection]').hidden).map(b=>({group:'Selected rows',label:b.textContent.trim().replace(/\s+/g,' '),open:()=>b.click()}))
+  let found=[...chosen,...mine,...items,...q?created:created.slice(0,6)]
+  const known=new Set(remote.map(x=>x.href))
+  if(q)found=found.filter(x=>fits(x,words)&&!known.has(x.href)).sort((x,y)=>(x.reason?1:0)-(y.reason?1:0)||fits(y,words)-fits(x,words))
+  // Best matches first, but one heading for each group.
+  const groups=[...new Set(found.map(x=>x.group))]
+  found=groups.flatMap(g=>found.filter(x=>x.group===g).slice(0,q?12:40))
+  const at=found.findIndex(x=>x.group==='Go to')
+  found.splice(at<0||/\d/.test(q)?0:found.length,0,...remote)
+  if(q&&globalSearch)found.push({group:'Search',label:'Search all records for “'+q+'”',open:()=>{
    const url=new URL(globalSearch.href);url.searchParams.set('q',q);location.assign(url.href)
   }})
+  let group
   for(const item of found){
-   const b=document.createElement('button')
-   b.type='button';b.textContent=item.label
-   b.onclick=()=>{popup.close();item.open()}
-   options.append(b)
+   if(item.group!==group){const h=document.createElement('div');h.className='bk-group';h.setAttribute('role','presentation');h.textContent=group=item.group;options.append(h)}
+   const b=document.createElement('button'),name=document.createElement('span')
+   b.type='button';b.id='bk-option-'+shown.length;b.tabIndex=-1;b.setAttribute('role','option');name.textContent=item.label;b.append(name)
+   if(item.reason||item.hint){const hint=document.createElement('small');hint.textContent=item.reason||item.hint;b.append(hint)}
+   if(item.reason)b.setAttribute('aria-disabled','true')
+   b.onclick=()=>{if(item.reason)return;popup.close();item.open()}
+   options.append(b);shown.push(b)
   }
-  if(!options.children.length)options.textContent='No matches'
+  if(!shown.length)options.textContent='No matches'
   move(0)
  }
+ async function load(turn,at){
+  try{
+   const found=await ask(at?'resource='+at.resource+'&id='+at.id:'')
+   if(turn!==opened||!popup.open)return
+   record=found.record?{...found.record,href:at.href}:null
+   actions=found.actions.map(x=>({...x,open:()=>act(x,record)}))
+   created=found.create.map(x=>({group:'Create',label:x.label,open:()=>location.assign(pageBase+x.href)}))
+   render()
+  }catch{/* Pages and records stay in the menu. */}
+ }
  function open(){
-  search.value=''
-  const list=pinned(),url=viewURL(location.href)
+  search.value='';remote=[];actions=[];record=null
+  const list=pinned(),url=viewURL(location.href),at=atHand()
   items=[]
-  if(url)items.push({label:(list.includes(url)?'Unpin':'Pin')+' this view · '+url,open:()=>{
-   try{localStorage.setItem(viewStore,JSON.stringify(list.includes(url)?list.filter(x=>x!==url):[url,...list].slice(0,30)));notice('Saved on this device')}catch{notice('Local storage is unavailable')}
-  }})
-  for(const v of list)items.push({label:'Pinned · '+v,open:()=>location.assign(v)})
   const seen=new Set()
+  if(url)seen.add(new URL(url,location.href).href)
+  for(const v of list)items.push({group:'Go to',label:v,hint:'Pinned',open:()=>location.assign(v)})
   for(const a of [...all('nav a[href],workspace-nav a[href]'),...records(),...all('[data-collection] [data-item] a[href],a[data-item][href],a.line[href]')]){
-   if(a.matches('[data-commands]')||seen.has(a.href)||a.origin!==location.origin)continue
+   if(a.matches('[data-commands]')||a.closest('dialog')||seen.has(a.href)||a.origin!==location.origin)continue
    seen.add(a.href)
-   const label=(a.innerText||a.title||a.pathname).trim().replace(/\s+/g,' ')
-   items.push({label,href:a.href,open:()=>a.click()})
+   const count=one('b',a)?.textContent.trim(),label=(a.innerText||a.title||a.pathname).trim().replace(/\s+/g,' ')
+   const onPage=!!a.closest('[data-key],[data-item]')||a.matches('a.line')
+   items.push({group:onPage?'On this page':'Go to',label:count&&label.endsWith(count)?label.slice(0,-count.length).trim():label,hint:count,also:a.title,open:()=>a.click()})
   }
   const feedback=one('workspace-nav .report-link')
-  if(feedback)items.push({label:'Feedback',open:()=>feedback.click()})
-  for(const [label,path] of [['Operations','/platform'],['Definition graph','/studio']])if(!seen.has(location.origin+pageBase+path))items.push({label,open:()=>location.assign(pageBase+path)})
+  if(feedback)items.push({group:'More',label:'Feedback',open:()=>feedback.click()})
+  for(const [label,path] of [['Operations','/platform'],['Definition graph','/studio']])if(!seen.has(location.origin+pageBase+path))items.push({group:'More',label,open:()=>location.assign(pageBase+path)})
+  if(url)items.push({group:'More',label:(list.includes(url)?'Unpin':'Pin')+' this view',hint:url,open:()=>{
+   try{localStorage.setItem(viewStore,JSON.stringify(list.includes(url)?list.filter(x=>x!==url):[url,...list].slice(0,30)));notice('Saved on this device')}catch{notice('Local storage is unavailable')}
+  }})
+  items.push({group:'More',label:'Keyboard shortcuts',hint:'?',open:shortcuts})
   document.dispatchEvent(new Event('bk-search'));popup.showModal();render();search.focus()
+  load(++opened,at)
  }
  search.oninput=()=>{render();queryAll()}
  search.onkeydown=e=>{
   if(e.key==='ArrowDown'||e.key==='ArrowUp'){e.preventDefault();move(cursor+(e.key==='ArrowDown'?1:-1))}
-  if(e.key==='Enter'){e.preventDefault();options.children[cursor]?.click()}
+  if(e.key==='Enter'){e.preventDefault();shown[cursor]?.click()}
+  if(e.key==='Escape'){e.preventDefault();popup.close()}
  }
  popup.onclick=e=>{if(e.target===popup)popup.close()}
  document.addEventListener('click',e=>{if(e.target.closest('[data-commands]')&&!e.ctrlKey&&!e.metaKey){e.preventDefault();open()}})
  document.addEventListener('keydown',e=>{if((e.metaKey||e.ctrlKey)&&e.key.toLowerCase()==='k'){e.preventDefault();if(popup.open)popup.close();else open()}})
 }
+
+// Keys in a list. The row at hand is the one whose link has the focus, so
+// Enter, screen readers and the side panel need nothing else.
+const place={row:null,key:'',index:0}
+const rowsAt=()=>all('[data-collection] [data-key],[select] [data-key]').filter(x=>!x.closest('dialog')&&x.offsetParent&&(x.matches('a[href]')||one('a[href]',x)))
+const linkIn=row=>row.matches('a[href]')?row:one('a[href]',row)
+function settle(row){
+ place.row=row;place.key=row.dataset.key;place.index=rowsAt().indexOf(row)
+}
+document.addEventListener('focusin',e=>{
+ const row=e.target.closest?.('[data-key]')
+ if(row&&!row.closest('dialog'))settle(row)
+})
+function stand(row){
+ if(!row)return
+ settle(row);linkIn(row).focus({preventScroll:true});row.scrollIntoView({block:'nearest'})
+}
+// A refresh replaces the rows. Stay on the record, or on the one that took its place.
+document.addEventListener('bk-refresh',()=>{
+ if(!place.key||place.row?.isConnected||dialog?.open||document.activeElement!==document.body)return
+ const rows=rowsAt()
+ stand(rows.find(x=>x.dataset.key===place.key)||rows[Math.min(place.index,rows.length-1)])
+})
+function shortcuts(){
+ const box=document.createElement('dialog'),title=document.createElement('strong'),list=document.createElement('dl'),close=document.createElement('button')
+ box.className='bk-ask bk-keys';title.textContent='Keyboard shortcuts'
+ const rows=rowsAt().length>0,own=new Map(all('[data-hotkey]').filter(x=>!x.closest('dialog')).map(x=>[x.dataset.hotkey,x.getAttribute('aria-label')||x.title||x.textContent.trim()]))
+ for(const [key,text] of [['⌘ K','Commands and search'],...rows?[['J K','Next and previous row'],['Enter','Open the row']]:[],...one('[data-pick]')?[['X','Select the row']]:[],...own,...quickSearch()?[['/','Search this list']]:[],...createLink()?[['C','Create a record']]:[],...dialog?[['J K','Next and previous record in the side panel']]:[],['Esc','Close'],['?','This list']]){
+  const line=document.createElement('div'),dt=document.createElement('dt'),dd=document.createElement('dd')
+  for(const k of key.split(' ')){const kbd=document.createElement('kbd');kbd.textContent=k.length===1?k.toUpperCase():k;dt.append(kbd)}
+  dd.textContent=text;line.append(dt,dd);list.append(line)
+ }
+ close.type='button';close.textContent='Close';close.onclick=()=>box.close()
+ box.append(title,list,close);document.body.append(box);box.onclose=()=>box.remove()
+ box.onclick=e=>{if(e.target===box)box.close()}
+ box.showModal()
+}
+const quickSearch=()=>all('main input[type=search],main [data-filter]').find(x=>x.offsetParent&&!x.closest('dialog,[popover]'))
+const createLink=()=>all('a[href*="/create?"]').find(x=>x.offsetParent&&!x.closest('dialog,[popover]'))
+document.addEventListener('keydown',e=>{
+ if(e.ctrlKey||e.metaKey||e.altKey||e.defaultPrevented||e.isComposing)return
+ if(e.target.closest?.('input:not([type=checkbox]),select,textarea,[contenteditable],[popover]')||one('dialog[open]')||one(':popover-open'))return
+ const key=e.key.length===1?e.key.toLowerCase():e.key,rows=rowsAt(),row=place.row?.isConnected?place.row:null
+ const done=run=>{e.preventDefault();run()}
+ if(key==='?')return done(shortcuts)
+ if(key==='/'&&quickSearch())return done(()=>quickSearch().select())
+ if(key==='c'&&createLink())return done(()=>createLink().click())
+ if((key==='j'||key==='k')&&rows.length){
+  const at=row?rows.indexOf(row):-1
+  return done(()=>stand(rows[at<0?0:Math.max(0,Math.min(rows.length-1,at+(key==='j'?1:-1)))]))
+ }
+ if(!row)return
+ if(key==='x'){
+  const box=one('[data-pick]:not(:disabled)',row)
+  if(box)done(()=>{box.checked=!box.checked;box.dispatchEvent(new Event('change',{bubbles:true}))})
+  return
+ }
+ const own=/^[a-z]$/.test(key)&&one('[data-hotkey="'+key+'"]',row)
+ if(own)done(()=>own.click())
+})
+// A button beside a record that starts one of its actions.
+document.addEventListener('click',async e=>{
+ const button=e.target.closest('[data-run]')
+ if(!button)return
+ const [resource,id]=button.dataset.for.split('/')
+ try{
+  const found=await ask('resource='+resource+'&id='+id),command=found.actions.find(x=>x.name===button.dataset.run)
+  if(!command||command.reason)return notice(command?.reason||'Not available')
+  if(button.closest('[data-key]'))returnTo=linkIn(button.closest('[data-key]'))
+  act(command,{...found.record,href:pageBase+found.record.href})
+ }catch(error){notice(error.message)}
+})
+// Opening an item of the inbox marks it as read.
+document.addEventListener('click',e=>{
+ const row=e.target.closest('[data-unread]')
+ if(!row||e.target.closest('button,form,[popover]')||!e.target.closest('a[href],[data-key]'))return
+ row.removeAttribute('data-unread')
+ fetch('/api/inbox',{method:'POST',keepalive:true,headers:{Accept:'application/json'},body:new URLSearchParams({do:'read',item:row.dataset.key})}).catch(()=>{})
+},true)
 function panelLocation(){
  if(!dialog)return
  const match=/^#record=([a-z][\w-]*\/[1-9][0-9]*)$/.exec(location.hash)
@@ -511,4 +679,4 @@ function syncReferences(root){
  }
 }
 document.addEventListener('change',e=>{if(e.target.form)syncReferences(e.target.form)})
-document.addEventListener('DOMContentLoaded',()=>{installCommands();panelLocation();syncReferences(document)})
+document.addEventListener('DOMContentLoaded',()=>{installCommands();runFromAddress();panelLocation();syncReferences(document)})

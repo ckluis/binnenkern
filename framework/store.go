@@ -55,9 +55,12 @@ func (s *State) ready() {
 }
 
 func locate(rows []Row, id int) (int, bool) {
-	// New identifiers are the common case, and identifiers are mostly dense.
+	// New identifiers are a common case. Others mostly follow each other without
+	// a gap, so a record is usually as far from the first as its identifier.
 	if n := len(rows); n == 0 || num(rows[n-1]["id"]) < id {
 		return n, false
+	} else if i := id - num(rows[0]["id"]); i >= 0 && i < n && num(rows[i]["id"]) == id {
+		return i, true
 	}
 	return slices.BinarySearchFunc(rows, id, func(x Row, id int) int { return cmp.Compare(num(x["id"]), id) })
 }

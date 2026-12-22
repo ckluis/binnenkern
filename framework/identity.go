@@ -386,7 +386,7 @@ func (a *Engine) checkDefinitions() error {
 		if e := a.checkRoleAccess(role, p, visible); e != nil {
 			return e
 		}
-		if p.Home != "" && !visible(p.Home) {
+		if p.Home != "" && !visible(p.Home) && !slices.Contains(p.Pages, p.Home) {
 			return fmt.Errorf("role %s cannot see its home", role)
 		}
 		for name, gate := range p.Gates {

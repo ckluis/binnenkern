@@ -172,31 +172,14 @@ func (a *Engine) inherited(s State, r Resource, f Field, x Row) any {
 
 // recalculate is calculateAll for saved records. It copies the ones it changes.
 func (a *Engine) recalculate(s *State) error {
-	var last error
-	for range len(a.model) + 1 {
-		changed := false
-		last = nil
-		for _, r := range a.model {
-			if !slices.ContainsFunc(r.Fields, func(f Field) bool { return f.Formula != "" }) {
-				continue
-			}
-			for _, x := range slices.Clone(s.Rows[r.Route]) {
-				next := maps.Clone(x)
-				moved, e := a.calculate(s, r, next)
-				if e != nil {
-					last = fmt.Errorf("%s #%d: %w", r.Route, num(x["id"]), e)
-				}
-				if moved {
-					maps.Copy(s.edit(r.Route, num(x["id"])), next)
-					changed = true
-				}
-			}
+	return a.inOrder(s, func(r *Resource, x Row) (bool, error) {
+		next := maps.Clone(x)
+		moved, e := a.calculate(s, *r, next)
+		if moved {
+			maps.Copy(s.edit(r.Route, num(x["id"])), next)
 		}
-		if !changed {
-			break
-		}
-	}
-	return last
+		return moved, e
+	})
 }
 
 // definitions reads the model and configuration of an application folder.

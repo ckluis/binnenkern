@@ -38,6 +38,14 @@ func (d Action) caption(name string) string {
 	}
 	return strings.ReplaceAll(name, "_", " ")
 }
+
+// heading is the caption as the text of a button or a menu.
+func (d Action) heading(name string) string {
+	if d.Label != "" {
+		return d.Label
+	}
+	return label(name)
+}
 func (d Action) signal(name string) string {
 	if d.Event != "" {
 		return d.Event

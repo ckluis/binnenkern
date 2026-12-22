@@ -566,6 +566,57 @@ Each record is its own decision with its own version check, so one that no longe
 
 In a page, put the rows in `data-collection`, give each checkbox `data-pick`, `value="ID:VERSION"` and `data-runs="{{runs .route .id}}"`, and add a form with `data-each="NAME"` for each entry of `batches`. An element with `data-when="NAME"` shows when that action fits a selected row.
 
+### Show people what waits for them
+
+An inbox needs no messages. Name the views whose records wait for somebody, and the actions that clear them:
+
+```json
+"Inbox": {
+  "Marks": {"Resource": "inbox_marks", "Person": "ibm_usr_fk", "Item": "ibm_item", "Read": "ibm_read", "Until": "ibm_until"},
+  "Sources": [
+    {"Name": "purchases_to_approve", "Label": "Purchases to approve", "Resource": "purchases", "Scope": "requested",
+     "Actions": ["approve_purchase"], "Detail": "pur_sup_fk"},
+    {"Name": "bills_to_pay", "Label": "Bills to pay", "Resource": "bills", "Scope": "open",
+     "Actions": ["settle_bill"], "Value": "bil_balance", "Ahead": 7}
+  ]
+}
+```
+
+A person sees an item when their role can run one of its `Actions` on that record right now. So the buyer who asked for a purchase is not asked to approve it, and an item goes away with the work. A source without actions needs an `Owner` or a list of `Roles`. The approvals of workflows and the queue of a role are in the inbox without a source.
+
+| Key | Effect |
+| --- | --- |
+| `Owner` | The field with the person. Everybody else skips the item. |
+| `Roles` | Only these roles see the source. The administrator is `admin`. |
+| `Due`, `Value`, `Detail` | Fields to show. `Due` and `Value` start from `Presentation`. The earliest due date comes first. |
+| `Ahead` | Leaves out what is due in more than this many days. |
+| `Link` | Another page for the item, such as `/banks/{bkl_bnk_fk}?line={bkl_id}`. |
+
+`Marks` is optional. It names an ordinary resource that keeps what each person has read or put off. Give no role access to it. An item that is put off comes back as new on its day.
+
+Pages read `inbox`, which holds `items`, `snoozed`, `sources` and the numbers `count`, `unread` and `late`. Programs use `GET /api/inbox`, and agents have the `inbox` tool. `POST /api/inbox` takes the form fields `do` (`read`, `unread`, `snooze` or `wake`), one or more `item` and, to put something off, `until`. The app checks up to 200 records per source and gives the number of others as `more`. A role without pages of its own finds its inbox at the top of `/work`.
+
+**Figures on a home page.** `Homes` lists the numbers a role starts with, and `figures` returns them for the caller. Set the page as `Home` of the role.
+
+```json
+"Homes": {"finance": [
+  {"Label": "To collect", "Resource": "invoices", "Scope": "open", "Sum": "inv_balance"},
+  {"Label": "Overdue", "Resource": "invoices", "Scope": "overdue", "Sum": "inv_balance", "Alert": true}
+]}
+```
+
+**Counts in a menu.** Use `tally "invoices" "overdue"` for the number of records in a view, and `tallied "invoices" "overdue" "inv_balance"` for a sum. Both remember their answer until a record changes, so a badge on every page costs nothing. `len (scope (rows "invoices") "invoices" "overdue")` prepares every record first, which is slow with many of them.
+
+### Commands and keys
+
+Every live page with a `data-commands` button has the command menu. It opens with Command K or Ctrl K and offers the actions of the record at hand, a new record, the pages in the navigation, and records by number or name. The record at hand is the one in the side panel, on the page, or in the row the keys are on.
+
+An action opens the form your page has for it: the element with the id `NAME-ID` behind a `popovertarget` button. When the page has none, the menu asks for the inputs itself. Link to a form with `/orders/9?run=release_order`. A button with `data-run="release_order"` and `data-for="orders/9"` does the same from anywhere, such as a line in the inbox.
+
+Rows with `data-key` inside `data-collection` or `select` answer to J, K and Enter, and X ticks the row. `/` goes to the search field, C follows the link to `/create`, and `?` lists the keys that work on the page. Add your own with `data-hotkey="e"` on a button in the row.
+
+`GET /api/commands` gives the same to other clients. Add `resource` and `id` for the actions of a record, with a reason for each one that does not fit now, or `q` to find records.
+
 ### Import CSV files
 
 `Imports` lets people add records from a file. They see what happens to every row before anything is saved.

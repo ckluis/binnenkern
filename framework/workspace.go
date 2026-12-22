@@ -69,6 +69,10 @@ func (a *Engine) workspace(w http.ResponseWriter, req *http.Request) bool {
 		if routePath := a.resource(route); routePath == nil {
 			b, _ := os.ReadFile(filepath.Join(a.opt.Dir, "pages", route, "index.html"))
 			m := source.FindStringSubmatch(string(b))
+			if m == nil && req.URL.Path == "/" {
+				req.URL.Path = "/work"
+				return a.workspace(w, req)
+			}
 			if m == nil {
 				return false
 			}
@@ -284,9 +288,16 @@ func (a *Engine) workspace(w http.ResponseWriter, req *http.Request) bool {
 			followLinks(t)
 		}
 	}
+	// The first page of a role starts with what waits for the person.
+	var waiting Row
+	if req.URL.Path == "/work" && req.URL.RawQuery == "" && a.config.Inbox != nil {
+		waiting = a.inbox()
+		items := waiting["items"].([]Row)
+		waiting["items"] = items[:min(len(items), 8)]
+	}
 	var buf bytes.Buffer
 	if err == nil {
-		err = t.Execute(&buf, Row{"Name": a.config.Name, "Quality": a.quality(v), "Login": a.actor.Login, "Role": a.actor.Role, "User": a.actor.User, "Reports": reports, "Lists": lists, "Nav": nav, "Search": v.args.Get("q")})
+		err = t.Execute(&buf, Row{"Inbox": waiting, "Name": a.config.Name, "Quality": a.quality(v), "Login": a.actor.Login, "Role": a.actor.Role, "User": a.actor.User, "Reports": reports, "Lists": lists, "Nav": nav, "Search": v.args.Get("q")})
 	}
 	if err != nil {
 		http.Error(w, "Workspace template error", 500)
