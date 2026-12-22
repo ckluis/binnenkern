@@ -85,6 +85,11 @@ func (a *Engine) applyOperation(s *State, r Resource, id int, input Row, runRule
 	if _, kept := a.config.Instalments[r.Route]; kept {
 		return nil, fmt.Errorf("%s follow from their document", r.Route)
 	}
+	if p, kept := a.config.Spreads[r.Route]; kept {
+		if err := a.booksPart(s, r, p, id, input, action); err != nil {
+			return nil, err
+		}
+	}
 	if action == "" {
 		if err := a.guardAttached(s, r, id, input); err != nil {
 			return nil, err

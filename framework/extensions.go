@@ -105,8 +105,11 @@ func (a *Engine) requireColumns(ctx context.Context, tx *sql.Tx, b *Engine) erro
 
 // Lifecycle keys use canonical field names. The empty source is creation.
 type Lifecycle struct {
-	Creator      string           `json:"Creator,omitempty"`
-	Editable     []string         `json:"Editable,omitempty"`
+	Creator  string   `json:"Creator,omitempty"`
+	Editable []string `json:"Editable,omitempty"`
+	// Partly names the states in which people still edit every field that is not
+	// frozen. The frozen ones only change through actions.
+	Partly       []string         `json:"Partly,omitempty"`
 	WorkflowOnly bool             `json:"WorkflowOnly,omitempty"`
 	Frozen       []string         `json:"Frozen,omitempty"`
 	ActionOnly   bool             `json:"ActionOnly,omitempty"`
@@ -162,6 +165,11 @@ func (a *Engine) checkLifecycles() error {
 		for _, state := range l.Editable {
 			if !slices.Contains(f.Enum, state) {
 				return fmt.Errorf("unknown editable state %s", state)
+			}
+		}
+		for _, state := range l.Partly {
+			if !slices.Contains(f.Enum, state) || slices.Contains(l.Editable, state) || len(l.Frozen) == 0 {
+				return fmt.Errorf("invalid partly editable state %s on %s", state, r.Route)
 			}
 		}
 		for _, key := range l.Frozen {
@@ -222,16 +230,16 @@ func (a *Engine) enforceState(r Resource, old, x Row, transition bool, action st
 			if from == "" && l.WorkflowOnly && action != "@workflow" {
 				return fmt.Errorf("%s is created by a workflow", r.Route)
 			}
-			draft := slices.Contains(l.Editable, from)
+			draft, partly := slices.Contains(l.Editable, from), slices.Contains(l.Partly, from)
 			if from != "" && l.ActionOnly && action == "" {
-				if !draft || from != to {
+				if !draft && !partly || from != to {
 					return fmt.Errorf("use a named action to change %s", r.Route)
 				}
 				if l.Creator != "" && num(old[r.field(l.Creator).Key]) != a.actor.User {
 					return fmt.Errorf("only the person who created this record can edit it")
 				}
 			}
-			if from != "" && !draft {
+			if from != "" && !draft && !(partly && action != "") {
 				for _, key := range l.Frozen {
 					field := r.field(key)
 					if old[field.Key] != x[field.Key] {

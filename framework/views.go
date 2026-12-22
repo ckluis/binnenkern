@@ -420,7 +420,7 @@ func (v *view) functions(ctx Row) template.FuncMap {
 	return template.FuncMap{
 		"float":    func(n any) (float64, error) { return strconv.ParseFloat(fmt.Sprint(n), 64) },
 		"decimal":  func(n json.Number) (float64, error) { return n.Float64() },
-		"commands": v.commands, "related": v.related, "alike": v.alike, "lines": v.lines, "editable": v.editable, "lineName": lineName, "lineReference": v.lineReference, "running": running, "exact": v.exact, "inputAmount": inputAmount, "lineRoutes": v.a.linesOf,
+		"commands": v.commands, "related": v.related, "alike": v.alike, "lines": v.lines, "editable": v.editable, "fixed": v.fixed, "lineName": lineName, "lineReference": v.lineReference, "running": running, "exact": v.exact, "inputAmount": inputAmount, "lineRoutes": v.a.linesOf,
 		"position": func(i int) int { return i + 1 },
 		"latest":   v.latest,
 		"sourceOf": sourceLinks,

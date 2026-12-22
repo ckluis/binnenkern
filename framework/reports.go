@@ -630,12 +630,20 @@ type Balance struct {
 	LeftLink, RightLink string
 }
 
-// Of gives the balance of one group, such as one warehouse or product.
+// Of gives the balance of one group, such as one warehouse or product. A
+// collection without Less gives the sum of the group.
 func (c *collectionResult) Of(value any) float64 {
 	if c.net == nil {
 		c.net = map[string]float64{}
 		for _, b := range c.Balances {
 			c.net[b.Value], _ = b.Net.Float64()
+		}
+		if len(c.Balances) == 0 && len(c.Groups) == 1 {
+			for _, group := range c.Groups {
+				for _, b := range group {
+					c.net[b.Value] = b.Total
+				}
+			}
 		}
 	}
 	return c.net[plain(value)]

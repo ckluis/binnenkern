@@ -158,7 +158,7 @@ func (a *Engine) settle(s *State, all, saved bool) error {
 			}
 		}
 	}
-	return nil
+	return a.spread(s, all)
 }
 func (a *Engine) settleOne(s *State, r *Resource, p Instalments, doc *Resource, id int, current []Row, saved bool) error {
 	x, d := s.find(doc.Route, id), p.Document

@@ -205,7 +205,7 @@ An input that refers to another record normally accepts any record the caller ma
 
 `Match` compares fields of the offered record with values of the source, and `Scope` names a view it has to be in. The server refuses any other record with 422. When nothing fits, the action is not available. When one record fits, it is the suggestion.
 
-In a page, each entry of `commands` has `choices` with the records for every limited input. Role workspaces draw the list on their own, and `/api/capabilities` returns the first 50 as `options`.
+In a page, each entry of `commands` has `choices` with the records for every limited input, and `pickers` for the others: `{{template "reference" (index .pickers "asm_usr_fk")}}` draws a list, or a search when there are many records. Role workspaces draw the list on their own, and `/api/capabilities` returns the first 50 as `options`.
 
 ### Let people choose the lines
 
@@ -325,6 +325,38 @@ What is paid or credited covers the earliest part first. `Due` on the document a
 
 To make a total reach something, such as shares that add up to 100, give the calculated field a `minimum` above zero. It is checked when all lines are in.
 
+### Lay an amount out over time
+
+`Spreads` plans an amount of a record month by month, such as the depreciation of a machine, a year of insurance that was paid at once, or a subscription that a customer paid ahead. The framework writes the parts, and an action books each of them.
+
+```json
+"Spreads": {"asset_parts": {
+  "Link": "asp_ast_fk", "Position": "asp_position", "Status": "asp_status", "From": "asp_from", "Date": "asp_date",
+  "Amount": "asp_amount", "Left": "asp_left", "First": "asp_first", "Lock": "books",
+  "Document": {"Value": "ast_basis", "Rest": "ast_rest", "Start": "ast_start", "Months": "ast_life",
+    "Every": "ast_every", "Steps": {"Month": 1, "Quarter": 3, "Year": 12},
+    "Method": "ast_method", "Methods": {"Straight line": "even", "Declining balance": "declining"}, "Rate": "ast_rate",
+    "Through": "ast_through", "Next": "ast_next", "Amount": "ast_part", "End": "ast_end", "Scope": "planned"}
+}}
+```
+
+- `Value` is what is left of the amount now. Let a formula lower it when a part is booked. `Rest` stays at the end.
+- `Start` and `Months` say when it runs. `Months` needs a maximum of 1,200 or less. A part ends with the calendar month, quarter, half or year, and a month that is used in part counts by its days.
+- `Methods` gives each value of `Method` a meaning. `declining` takes `Rate` percent a year of what is left, and turns even once that is more. Nothing is planned for a value without a meaning, such as *By hand*.
+- `Through` is the last day that is booked, and the framework moves it on. `Next`, `Amount` and `End` on the record show the next part and the last day.
+- The status has the values `Planned` and `Booked`. What is booked stays. The rest is planned again whenever the record changes, so a new value or a longer life only touches what is still to come. The parts always add up.
+- `Lock` names a lock. What falls into a closed stretch moves to the first part after it.
+
+An action on the part that sets it to `Booked` books it, and its workflow writes the journal entry. Parts are booked in order. `First` marks the next one, so a schedule can follow it: `"Resource": "asset_parts", "Scope": "next", "Date": "asp_date", "Past": true`. Without `Past`, a schedule leaves out days from before it first ran.
+
+To stop in the middle of a month, such as on the day of a sale, a workflow books through that day first:
+
+```json
+{"Book": {"Spread": "asset_parts", "Through": "$new.disposals.dsp_date"}}
+```
+
+The part it makes is `$new.asset_parts`, and later steps can use it. There is none when nothing is left to book, so give a step that needs it an `If`. `"All": true` books everything that is left.
+
 ### Offer a choice with a default
 
 `"Optional": ["pay_bnk_fk"]` lets a caller leave an input of an action empty. In an action that changes its own record, `null` empties a field that can be empty, and so does a form that suggested the current value. `"Choices": {"pay_bnk_fk": {"First": true}}` offers all records and starts with the first.
@@ -371,6 +403,12 @@ A date can end after a number of months, such as a warranty: `"ends": {"from": "
 ### Reach a state in more than one way
 
 `Via` in a lifecycle names the action that may move a record to a state. Give it a list when several may: `"Via": {"Paid": ["collect_invoice", "credit_invoice"]}`.
+
+### Keep a record editable in part
+
+A lifecycle freezes a record outside its `Editable` states. `Partly` names states in between, where people still edit every field that is not in `Frozen`. An asset in use can get a new serial number, while its cost and its owner only change with an action.
+
+In a page, `editable` is true for such a record, and `{{if fixed "assets" .ast_id "ast_price"}}` tells whether one field is closed there, so a form can leave it out.
 
 ### Ask why before a record changes state
 
@@ -575,7 +613,7 @@ A period is one of these, in the API, in MCP and in the `period` parameter of a 
 }}
 ```
 
-The answer has the first and last day in `from` and `until`. In a page, `report "balance" "2026-11"` asks for one period whatever the address says. `periods "month" 12` lists this month and the eleven before it, and also takes `quarter` or `year`. `prior`, `periodName` and `periodSpan` give the period before, its name and its days. `Less` and `NetBy` also work for quantities, such as units in and out of a warehouse. In a page, `.Of` reads the balance of one group: `($sets.units.Of .bin_id)`. `orderBy` sorts rows by a field, and a minus in front, as in `"-per_end"`, puts the highest first.
+The answer has the first and last day in `from` and `until`. In a page, `report "balance" "2026-11"` asks for one period whatever the address says. `periods "month" 12` lists this month and the eleven before it, and also takes `quarter` or `year`. `prior`, `periodName` and `periodSpan` give the period before, its name and its days. `Less` and `NetBy` also work for quantities, such as units in and out of a warehouse. In a page, `.Of` reads the balance or the sum of one group: `($sets.units.Of .bin_id)`. `orderBy` sorts rows by a field, and a minus in front, as in `"-per_end"`, puts the highest first.
 
 ### Close a period
 
@@ -822,6 +860,7 @@ It reads `BINNENKERN_MAIL`, and it asks the mail server to try again when the ap
 - `Date` names the field to follow. `Days` moves the run away from it: `-10` is ten days before.
 - `Repeat` moves the date on when the action is done, in the same save. It also does so when a person runs the action early, so nothing is made twice. `Steps` gives the length of each value of `Every` in days or months. `Day` remembers the day of the month, so that a date on the 31st comes back to the 31st after February. After `Until` the date is cleared and `Last` is set.
 - `Every` is `day`, `week` or `month`, and `On` is a weekday or a day of the month.
+- `Past` also takes dates from before the schedule first ran or was paused, for records that are planned in advance.
 - `Having` and `Without` look at the records that refer to this one, each with a view: a customer who has overdue invoices and got no reminder lately. `Of` looks at the record that a field links to.
 - `With` gives an action the values it would ask a person for, such as `{"inv_until": "$lastMonthEnd"}`. When the action finds nothing to include, the record is skipped and that is no failure.
 - `Roles` may pause the schedule, start it again and run it now. An administrator always can.

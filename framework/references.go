@@ -30,7 +30,7 @@ func (v *view) reference(route string, f Field, selected any, required bool, non
 	if len(a.state.all(f.Ref)) > 80 {
 		props["large"] = true
 		if row := a.state.find(f.Ref, parseID(id)); row != nil {
-			props["current"] = row["name"]
+			props["current"] = a.called(*a.resource(f.Ref), row)
 		}
 		return props
 	}
@@ -39,7 +39,7 @@ func (v *view) reference(route string, f Field, selected any, required bool, non
 		if f.Fits != "" && fmt.Sprint(row["id"]) != id && !a.eligible(Action{Resource: f.Ref, Scope: f.Fits}, row) {
 			continue
 		}
-		item := Row{"id": row["id"], "name": row["name"], "selected": fmt.Sprint(row["id"]) == id}
+		item := Row{"id": row["id"], "name": a.called(*a.resource(f.Ref), row), "selected": fmt.Sprint(row["id"]) == id}
 		if parent != nil {
 			item["parent"] = row[a.resource(f.Ref).field(parent["ref"].(string)).Key]
 		}
@@ -47,6 +47,14 @@ func (v *view) reference(route string, f Field, selected any, required bool, non
 	}
 	props["options"] = choices
 	return props
+}
+
+// called names a record in a choice: its own name, or its title where it has none.
+func (a *Engine) called(r Resource, row Row) string {
+	if name, ok := row["name"].(string); ok {
+		return name
+	}
+	return a.recordTitle(r, row)
 }
 
 // offered draws only the records an action accepts.
@@ -71,7 +79,7 @@ func (a *Engine) referenceOptions(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	f := res.field(args.Get("field"))
-	if f == nil || f.Ref == "" || a.resource(f.Ref) == nil || a.resource(f.Ref).byKey("name") == nil {
+	if f == nil || f.Ref == "" || a.resource(f.Ref) == nil {
 		http.NotFound(w, r)
 		return
 	}
@@ -91,7 +99,7 @@ func (a *Engine) referenceOptions(w http.ResponseWriter, r *http.Request) {
 		if parentKey != "" && fmt.Sprint(row[parentKey]) != args.Get("parent") {
 			continue
 		}
-		name := fmt.Sprint(row["name"])
+		name := a.called(*a.resource(f.Ref), row)
 		if (strings.Contains(strings.ToLower(name), q) || fmt.Sprint(row["id"]) == q) && (f.Fits == "" || a.eligible(Action{Resource: f.Ref, Scope: f.Fits}, row)) {
 			choices = append(choices, Row{"id": row["id"], "name": name})
 			if len(choices) == 25 {

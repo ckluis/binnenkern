@@ -51,6 +51,8 @@ type Routine struct {
 	// -3 is three days before it.
 	Date string `json:"Date,omitempty"`
 	Days int    `json:"Days,omitempty"`
+	// Past also takes days from before the schedule began, or was paused.
+	Past bool `json:"Past,omitempty"`
 	// Repeat moves the date on once the action is done.
 	Repeat *Repeat `json:"Repeat,omitempty"`
 	// Every is day, week or month. On is the weekday, or the day of the month.
@@ -447,7 +449,7 @@ func (a *Engine) due(c *scheduling, name string, x Routine) (rows []Row, on stri
 	on = dayText(today)
 	key, last := a.resource(x.Resource).field(x.Date).Key, dayText(today.AddDate(0, 0, -x.Days))
 	first := ""
-	if t, ok := dated(since); ok && x.Repeat == nil {
+	if t, ok := dated(since); ok && x.Repeat == nil && !x.Past {
 		first = dayText(t.AddDate(0, 0, -x.Days))
 	}
 	if a.isTarget(x.Resource, x.Date) {

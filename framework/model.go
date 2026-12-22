@@ -143,7 +143,9 @@ type Config struct {
 	// Instalments spread what a document costs over the days it falls due.
 	Instalments map[string]Instalments `json:"Instalments,omitempty"`
 	Locks       map[string]Lock        `json:"Locks,omitempty"`
-	SavedViews  *SavedViews            `json:"SavedViews,omitempty"`
+	// Spreads lay an amount out over months and book it part by part.
+	Spreads    map[string]Spread `json:"Spreads,omitempty"`
+	SavedViews *SavedViews       `json:"SavedViews,omitempty"`
 	// Discussions gives every record a conversation with mentions.
 	Discussions *Discussions `json:"Discussions,omitempty"`
 	// Files keeps files with any record. Mail sends email about one.
@@ -463,7 +465,7 @@ func Open(o Options) (*Engine, error) {
 		if e := a.addRecords(&s); e != nil {
 			return nil, e
 		}
-		if len(a.config.Instalments) > 0 {
+		if len(a.config.Instalments)+len(a.config.Spreads) > 0 {
 			s.ready()
 			// The parts of a document exist before anything links to them. What
 			// cannot be calculated yet is settled again below.
@@ -775,6 +777,9 @@ func (a *Engine) checkModel() error {
 		return err
 	}
 	if err := a.checkLocks(); err != nil {
+		return err
+	}
+	if err := a.checkSpreads(); err != nil {
 		return err
 	}
 	if err := a.checkLifecycles(); err != nil {

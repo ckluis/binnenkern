@@ -73,6 +73,9 @@ func (a *Engine) planEdit(r Resource, in Row) ExecutionPlan {
 	if c := a.config.Rollup; c != nil && c.Child == r.Route && c.Phase != nil {
 		return full("Parent phase")
 	}
+	if a.spreadOn(r.Route) {
+		return full("Amounts spread over time")
+	}
 	if a.calculated(r) {
 		return full("Calculated amounts")
 	}
@@ -144,7 +147,7 @@ func (a *Engine) actionPlan(name string, values Row) ExecutionPlan {
 			continue
 		}
 		listens := flow.On == signal || slices.ContainsFunc(flow.Steps, func(s Step) bool { return s.WaitFor == signal })
-		if listens && slices.ContainsFunc(flow.Steps, func(s Step) bool { return s.Create != nil || len(s.Set) > 0 || s.Do != "" }) {
+		if listens && slices.ContainsFunc(flow.Steps, func(s Step) bool { return s.Create != nil || s.Book != nil || len(s.Set) > 0 || s.Do != "" }) {
 			return full("Workflow writes related records")
 		}
 	}

@@ -42,6 +42,8 @@ type Step struct {
 	// Do runs a named action on the record, with the sequences that action
 	// starts. A record the action does not fit is left alone.
 	Do string `json:"Do,omitempty"`
+	// Book books a spread of the record through a day.
+	Book *Booking `json:"Book,omitempty"`
 }
 type Run struct {
 	ID, Record, Next, Actor                     int
@@ -188,10 +190,17 @@ func (a *Engine) validateFlows() error {
 				n++
 				from := a.eachSource(r, step.Each, made)
 				for key, value := range step.Set {
-					if f := a.resource(a.on(step, f)).field(key); f == nil || f.Ref != "" && value != nil && !a.names(f, value, from...) || !a.checkValue(f, value, made, from...) {
+					if f := a.resource(a.on(step, f)).field(key); f == nil || f.Ref != "" && value != nil && !a.names(f, value, from...) && !ofNew(value) || !a.checkValue(f, value, made, from...) {
 						return fail
 					}
 				}
+			}
+			if b := step.Book; b != nil {
+				n++
+				if step.Of != "" || !a.checkBooking(b, r, made) {
+					return fail
+				}
+				made = append(made, b.Spread)
 			}
 			if step.Do != "" {
 				n++
@@ -226,6 +235,13 @@ func (a *Engine) names(f *Field, value any, from ...*Resource) bool {
 		}
 	}
 	return false
+}
+
+// ofNew tells whether a value comes from a document the sequence made. The
+// check of the value then compares what both link to.
+func ofNew(value any) bool {
+	ref, _ := value.(string)
+	return strings.HasPrefix(ref, newRecord)
 }
 
 // unattended reports whether an action needs nothing from a person.
@@ -407,6 +423,21 @@ func (a *Engine) advance(s *State, run *Run, now time.Time) error {
 			}
 			s.Events = append(s.Events, Row{"kind": to.Alias, "id": target["id"], "type": "action", "text": step.Do, "actor": a.actor.User, "at": now.Format(time.RFC3339Nano)})
 			run.History = append(run.History, "ran "+step.Do)
+		case step.Book != nil:
+			id, err := a.book(s, step.Book, r, x, a.valueOf(s, step.Book.Through, run.Made, record{r, x}))
+			if err != nil {
+				return err
+			}
+			if id == 0 {
+				run.History = append(run.History, "nothing to book")
+				continue
+			}
+			run.Made = maps.Clone(run.Made)
+			if run.Made == nil {
+				run.Made = map[string]int{}
+			}
+			run.Made[step.Book.Spread] = id
+			run.History = append(run.History, fmt.Sprintf("booked %s #%d", step.Book.Spread, id))
 		case step.Create != nil:
 			w := step.Create
 			exists := false

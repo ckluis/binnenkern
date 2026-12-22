@@ -149,7 +149,7 @@ func (a *Engine) editable(r Resource, x Row) bool {
 		if state == "" && r.field(name).Follows != "" {
 			continue
 		}
-		if !slices.Contains(l.Editable, state) {
+		if !slices.Contains(l.Editable, state) && !slices.Contains(l.Partly, state) {
 			return false
 		}
 		if l.Creator != "" && num(x[r.field(l.Creator).Key]) != a.actor.User {
@@ -686,7 +686,11 @@ func (a *Engine) written(r Resource, x Row) Row {
 		if n, ok := v.(float64); ok && f.Unit != "" && f.Ref == "" {
 			out[f.Name] = Row{"input": inputAmount(f, v), "text": a.exact(f.Unit, n)}
 		} else if v != nil {
-			out[f.Name] = Row{"input": plain(v), "text": plain(v)}
+			text := plain(v)
+			if f.Type == "date" && text != "" {
+				text = a.fullDate(text)
+			}
+			out[f.Name] = Row{"input": plain(v), "text": text}
 		}
 	}
 	return out
@@ -714,6 +718,23 @@ func (v *view) editable(route string, id any) bool {
 	}
 	x := v.a.state.find(route, num(id))
 	return x != nil && v.a.editable(*r, x)
+}
+
+// fixed reports that only an action changes this field of a record that people
+// can still edit otherwise. A form leaves it out.
+func (v *view) fixed(route string, id any, field string) bool {
+	main := v.a.main()
+	r := main.resource(route)
+	if r == nil {
+		return false
+	}
+	x := main.state.find(route, num(id))
+	for name, l := range v.a.config.Lifecycles {
+		if x != nil && l.Resource == route && slices.Contains(l.Partly, argString(x, r.field(name).Key)) && slices.Contains(l.Frozen, field) {
+			return true
+		}
+	}
+	return false
 }
 
 // sheets lays out a document's lines for the workspace of a role.
