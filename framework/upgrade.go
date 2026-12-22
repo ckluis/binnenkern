@@ -201,7 +201,7 @@ func (a *Engine) catchUp(s *State) {
 					continue
 				}
 				for _, x := range slices.Clone(s.all(r.Route)) {
-					if v := a.copied(*s, r, f.Follows, x); v != x[f.Key] {
+					if v := a.trailing(s, r, f, x); v != x[f.Key] {
 						s.edit(r.Route, num(x["id"]))[f.Key] = v
 						moved = true
 					}
@@ -223,7 +223,9 @@ func (a *Engine) inherited(s State, r Resource, f Field, x Row) any {
 func (a *Engine) recalculate(s *State) error {
 	return a.inOrder(s, func(r *Resource, x Row) (bool, error) {
 		next := maps.Clone(x)
+		trailed := a.trail(s, r, next)
 		moved, e := a.calculate(s, *r, next)
+		moved = moved || trailed
 		if moved {
 			maps.Copy(s.edit(r.Route, num(x["id"])), next)
 		}

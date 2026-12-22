@@ -102,6 +102,9 @@ func (a *Engine) Rights() []string {
 		if d.Above != nil {
 			say("action %s needs the manager %s", name, short(d.Above))
 		}
+		if d.Limit != nil {
+			say("action %s needs a limit in %s for %s", name, d.Limit.Resource, d.Limit.Amount)
+		}
 		for _, input := range d.Optional {
 			say("action %s can go without %s", name, input)
 		}

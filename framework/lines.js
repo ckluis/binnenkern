@@ -39,7 +39,7 @@
   if(call.signal.aborted||!form.isConnected)return
   const problem=one('[data-problem]:not(dialog *)',form)||one('[data-problem]',form)
   // Nothing is wrong yet while a required field is still empty.
-  const waiting='preview' in form.dataset&&all('input[required],select[required]',form).some(x=>!x.value)
+  const waiting=form.dataset.create==='yes'&&!('dirty' in form.dataset)||'preview' in form.dataset&&all('input[required],select[required]',form).some(x=>!x.value)
   if(problem){problem.textContent=waiting?'':data.problem||'';problem.hidden=waiting||!data.problem}
   return data
  }
@@ -86,13 +86,22 @@
    other.value='';forget(other)
   }
   for(const other of all('[data-from~=".'+input.name+'"]',input.form))other.value=''
+  // A list or a date gives another price, unless somebody entered their own.
+  for(const other of all('[data-from~="?.'+input.name+'"]',input.form))again(other)
  }
+ const again=input=>{if('usual' in input.dataset&&Number(input.value)===Number(input.dataset.usual))input.value=''}
  // The plain number stays beside the text, for a page that works with it.
  function show(cell,value){cell.textContent=value?.text||'';cell.dataset.value=value?.input??''}
  function fill(row,line){
   for(const cell of all('[data-show]',row))show(cell,line[cell.dataset.show])
   for(const input of all('[data-from]',row)){
-   const field=line[/\[(\w+)\]$/.exec(input.name)?.[1]]
+   const key=/\[(\w+)\]$/.exec(input.name)?.[1],field=line[key]
+   // What the value would be on its own, such as the price in the list.
+   if(field?.usual){
+    input.dataset.usual=field.usual.input
+    const other=Number(field.usual.input)!==Number(field.input)
+    for(const note of all('[data-usual-of="'+key+'"]',row)){note.textContent=other?field.usual.text:'';note.closest('[data-differs]')?.toggleAttribute('hidden',!other)}
+   }
    if(field&&input.value===''&&input!==document.activeElement)input.value=field.input
   }
  }
@@ -140,7 +149,7 @@
  },true)
  document.addEventListener('change',e=>{
   const input=e.target,row=input.closest?.('[data-line]')
-  if(!row&&input.form?.dataset.calculate&&(input.value||one('[data-from~=".'+input.name+'"]',input.form))){
+  if(!row&&input.form?.dataset.calculate&&(input.value||one('[data-from~=".'+input.name+'"],[data-from~="?.'+input.name+'"]',input.form))){
    forget(input)
    changed(input.form)
    return
@@ -149,6 +158,7 @@
   if(!row||!key)return
   // A new product brings its own name and price. The server supplies them.
   for(const other of all('[data-from~="'+key+'"]',row))if(input.value)other.value=''
+  for(const other of all('[data-from~="?'+key+'"]',row))again(other)
   changed(input.form)
  })
  document.addEventListener('keydown',e=>{
@@ -219,6 +229,16 @@
   for(const table of all('[data-lines][data-start]',root))for(let n=rows(table).length;n<Number(table.dataset.start||1);n++)add(table,false)
   // A form that is part of the page shows its outcome without a click.
   for(const form of all('form[data-preview]:not([popover])',root))if(!form.closest('details:not([open])'))calculate(form)
+  // A new document that already names a customer starts with their terms and
+  // address, not with what everybody else gets.
+  const asked=new URLSearchParams(location.search)
+  for(const form of all('form[data-calculate][data-create=yes]',root)){
+   const known=all('select,input',form).filter(x=>x.name&&x.value&&!x.closest('[data-line]')&&one('[data-from~="'+x.name+'"]',form))
+   for(const input of known)for(const other of all('[data-from~="'+input.name+'"]',form))if(!other.closest('[data-line]')&&!asked.has(other.name))other.value=''
+   if(known.length)calculate(form)
+  }
+  // A saved document says which prices differ from the list.
+  for(const form of all('form[data-calculate][data-record]',root))if(one('[data-line] [data-from*="?"]',form))calculate(form)
  }
  window.hydrateLines=hydrate
  // A native reset cannot bring removed rows back, so read the saved record again.

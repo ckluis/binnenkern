@@ -5,10 +5,14 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"math/big"
 	"slices"
 	"strings"
 	"time"
 )
+
+// todayText stands for the current day instead of a date of the record.
+const todayText = "$today"
 
 // Infer gives a new required link a value in the records an earlier version
 // saved. Match pairs fields of the linked record with fields of this one, such
@@ -29,6 +33,17 @@ type Infer struct {
 	// Latest picks the last one that applies on a day, such as a salary with a
 	// first day. It pairs that date with a date of this record.
 	Latest map[string]string `json:"latest,omitempty"`
+	// Until leaves out a record that ended before a day. It pairs an optional
+	// date of that record with a date of this one.
+	Until map[string]string `json:"until,omitempty"`
+	// Upto picks the record with the highest number that is not above a number
+	// of this one, such as the price from 100 pieces for a line of 120.
+	Upto map[string]string `json:"upto,omitempty"`
+	// Wide names fields in Match that can be empty in the record that is found.
+	// Empty means all. A record that fills them in goes first, and the earlier
+	// name weighs more: a price for the product, then one for its group, then
+	// one for everything.
+	Wide []string `json:"wide,omitempty"`
 	// Live looks again when a record that could match is added or changed
 	// later, such as an employee for a login that already writes hours.
 	Live bool `json:"live,omitempty"`
@@ -188,9 +203,15 @@ func (a *Engine) checkInfer() error {
 			}
 			for theirs, own := range f.Infer.Latest {
 				x, y := to.field(theirs), r.field(own)
+				if own == todayText && x != nil && x.Type == "date" && !x.protected() {
+					continue
+				}
 				if x == nil || y == nil || x.Type != "date" || y.Type != "date" || x.protected() || y.protected() {
 					return fmt.Errorf("invalid inference for %s", f.Name)
 				}
+			}
+			if !a.checkRates(r, to, f) {
+				return fmt.Errorf("invalid inference for %s", f.Name)
 			}
 			for k, v := range f.Infer.Past {
 				if x := to.field(k); x == nil || !x.check(v) || f.Infer.Match[k] != "" || !f.Infer.Always || f.Infer.Look {
@@ -205,6 +226,40 @@ func (a *Engine) checkInfer() error {
 		}
 	}
 	return nil
+}
+
+// checkRates verifies how a link finds one of several records that apply.
+func (a *Engine) checkRates(r, to *Resource, f Field) bool {
+	j := f.Infer
+	if len(j.Until)+len(j.Upto)+len(j.Wide) == 0 {
+		return true
+	}
+	if !j.Look || j.Live || len(j.Until) > 1 || len(j.Upto) > 1 || len(j.Wide) > 3 || len(j.Wide) == len(j.Match) {
+		return false
+	}
+	pair := func(theirs, own string, fits func(*Field) bool) bool {
+		x, y := to.field(theirs), r.field(own)
+		return x != nil && y != nil && fits(x) && fits(y) && y.Formula == "" && !x.protected() && !y.protected()
+	}
+	for theirs, own := range j.Until {
+		if x := to.field(theirs); own == todayText && x != nil && x.Type == "date" && x.Optional && !x.protected() {
+			continue
+		}
+		if !pair(theirs, own, func(f *Field) bool { return f.Type == "date" }) || !to.field(theirs).Optional {
+			return false
+		}
+	}
+	for theirs, own := range j.Upto {
+		if !pair(theirs, own, countable) || to.field(theirs).Optional {
+			return false
+		}
+	}
+	for i, name := range j.Wide {
+		if x := to.field(name); j.Match[name] == "" || !x.Optional || slices.Contains(j.Wide[:i], name) {
+			return false
+		}
+	}
+	return true
 }
 
 // checkLinks verifies the rules a link can carry.
@@ -249,9 +304,15 @@ func (a *Engine) checkLinks(r *Resource, f Field) error {
 		link, key, _ := strings.Cut(f.Follows, ".")
 		via := r.field(link)
 		src := a.resource(f.linked(r, link)).fieldOrNil(key)
-		if !f.Derived || !f.Optional || f.From != "" || f.Default != nil || via == nil || via.protected() || src == nil || src.Managed || src.Formula != "" || src.protected() || src.Type != f.Type || src.Ref != f.Ref || src.Unit != f.Unit {
+		if !f.Derived || !f.Optional || f.From != "" || f.Default != nil || via == nil || via.protected() || src == nil || src.Managed && src.Formula == "" || src.protected() || src.Type != f.Type || src.Ref != f.Ref || src.Unit != f.Unit {
 			return fmt.Errorf("%s cannot follow %s", f.Name, f.Follows)
 		}
+		if src.Formula != "" && a.leadsTo(column{r.Route, f.Name}, column{via.Ref, src.Name}, map[column]bool{}) {
+			return fmt.Errorf("%s cannot follow %s, which depends on it", f.Name, f.Follows)
+		}
+	}
+	if f.While != "" && (f.Follows == "" || !a.steady(r.Route, f.While)) {
+		return fmt.Errorf("%s names unknown view %s", f.Name, f.While)
 	}
 	for own, theirs := range f.Agrees {
 		x, y := r.field(own), a.resource(f.Ref).fieldOrNil(theirs)
@@ -263,6 +324,43 @@ func (a *Engine) checkLinks(r *Resource, f Field) error {
 		return fmt.Errorf("%s cannot be cleared", f.Name)
 	}
 	return nil
+}
+
+// leadsTo tells whether a value counts towards another one, through formulas,
+// totals and the values that follow them.
+func (a *Engine) leadsTo(from, to column, seen map[column]bool) bool {
+	if from == to {
+		return true
+	}
+	if seen[from] {
+		return false
+	}
+	seen[from] = true
+	for i := range a.model {
+		r := &a.model[i]
+		for _, f := range r.Fields {
+			reads := false
+			if link, key, ok := strings.Cut(f.Follows, "."); ok {
+				reads = column{f.linked(r, link), key} == from
+			}
+			if n, e := parseFormula(f.Formula); f.Formula != "" && e == nil {
+				n.walk(func(n *formula) {
+					route := r.Route
+					if n.over() {
+						if child, _, _ := a.summed(r.Route, n.name); child != nil {
+							route = child.Route
+						}
+						reads = reads || route == from.route && slices.ContainsFunc(a.config.Views[route][n.view], func(c Condition) bool { return c.Field == from.key })
+					}
+					reads = reads || column{route, n.name} == from
+				})
+			}
+			if reads && a.leadsTo(column{r.Route, f.Name}, to, seen) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func (f Field) linked(r *Resource, name string) string {
@@ -297,7 +395,13 @@ func (a *Engine) keepUp(s *State, r Resource, before, x Row) error {
 			if before[from] == x[from] {
 				continue
 			}
-			for _, row := range slices.Clone(s.where(child.Route, via.Key, x["id"])) {
+			rows := slices.Clone(s.where(child.Route, via.Key, x["id"]))
+			if f.While != "" {
+				rows = a.sameValues(s, child, Row{via.Name: x["id"]}, a.config.Views[child.Route][f.While]...)
+				in := a.inView(child, f.While)
+				rows = slices.DeleteFunc(rows, func(row Row) bool { return !in(row) })
+			}
+			for _, row := range rows {
 				if row[f.Key] == x[from] {
 					continue
 				}
@@ -427,8 +531,12 @@ func (a *Engine) keep(s *State, r Resource, f Field, before, x Row, create bool)
 	for _, own := range f.Infer.Match {
 		keys = append(keys, r.field(own).Key)
 	}
-	for _, own := range f.Infer.Latest {
-		keys = append(keys, r.field(own).Key)
+	for _, pairs := range []map[string]string{f.Infer.Latest, f.Infer.Until, f.Infer.Upto} {
+		for _, own := range pairs {
+			if own != todayText {
+				keys = append(keys, r.field(own).Key)
+			}
+		}
 	}
 	for _, k := range keys {
 		moved = moved || before[k] != x[k]
@@ -446,6 +554,9 @@ func (a *Engine) keep(s *State, r Resource, f Field, before, x Row, create bool)
 // none.
 func (a *Engine) kept(s *State, r Resource, f Field, x Row) Row {
 	known := func(name string) any {
+		if name == todayText {
+			return a.day(0)
+		}
 		g := *r.field(name)
 		v := x[g.Key]
 		if v == nil {
@@ -461,11 +572,11 @@ func (a *Engine) kept(s *State, r Resource, f Field, x Row) Row {
 	}
 	to, want := a.resource(f.Ref), Row{}
 	for theirs, own := range f.Infer.Match {
-		if want[theirs] = known(own); want[theirs] == nil {
+		if want[theirs] = known(own); want[theirs] == nil && !slices.Contains(f.Infer.Wide, theirs) {
 			return nil
 		}
 	}
-	found := a.sameValues(s, to, want)
+	found := a.applies(s, to, f.Infer, want, known)
 	for theirs, own := range f.Infer.Latest {
 		on, _ := known(own).(string)
 		found = slices.DeleteFunc(found, func(x Row) bool { return on == "" || argString(x, to.field(theirs).Key) > on })
@@ -499,6 +610,64 @@ func (a *Engine) kept(s *State, r Resource, f Field, x Row) Row {
 	}
 	s.put(to.Route, made)
 	return made
+}
+
+// applies lists the records an inferred link can choose from. With Wide, those
+// that say the most about this record come alone.
+func (a *Engine) applies(s *State, to *Resource, j *Infer, want Row, known func(string) any) []Row {
+	if len(j.Wide)+len(j.Until)+len(j.Upto) == 0 {
+		return a.sameValues(s, to, want)
+	}
+	// Bit n of a try leaves the field with that weight empty.
+	n := len(j.Wide)
+	if n > 0 && !slices.ContainsFunc(j.Wide, func(name string) bool { return want[name] != nil }) {
+		// Nothing says what this record is about, such as a line that somebody typed.
+		return nil
+	}
+	for try := range 1 << n {
+		same, empty, rules, skip := maps.Clone(want), []string{}, []Condition{}, false
+		for i, name := range j.Wide {
+			if try&(1<<(n-1-i)) == 0 {
+				skip = skip || want[name] == nil
+				continue
+			}
+			delete(same, name)
+			empty = append(empty, to.field(name).Key)
+			rules = append(rules, Condition{Field: name, Op: "missing"})
+		}
+		if skip {
+			continue
+		}
+		found := slices.DeleteFunc(a.sameValues(s, to, same, rules...), func(x Row) bool {
+			return slices.ContainsFunc(empty, func(key string) bool { return x[key] != nil })
+		})
+		for theirs, own := range j.Until {
+			on, _ := known(own).(string)
+			found = slices.DeleteFunc(found, func(x Row) bool {
+				end := argString(x, to.field(theirs).Key)
+				return on == "" || end != "" && end < on
+			})
+		}
+		for theirs, own := range j.Latest {
+			on, _ := known(own).(string)
+			found = slices.DeleteFunc(found, func(x Row) bool { return on == "" || argString(x, to.field(theirs).Key) > on })
+		}
+		for theirs, own := range j.Upto {
+			key, most := to.field(theirs).Key, decimal(known(own))
+			found = slices.DeleteFunc(found, func(x Row) bool { return decimal(x[key]).Cmp(most) > 0 })
+			top := new(big.Rat)
+			for _, x := range found {
+				if v := decimal(x[key]); v.Cmp(top) > 0 {
+					top = v
+				}
+			}
+			found = slices.DeleteFunc(found, func(x Row) bool { return decimal(x[key]).Cmp(top) < 0 })
+		}
+		if len(found) > 0 {
+			return found
+		}
+	}
+	return nil
 }
 
 // runs tells whether a record belongs to the week or month of today, or a later
@@ -609,7 +778,7 @@ func (a *Engine) passOn(s *State, r Resource, before, x Row) (bool, error) {
 					return f.Default
 				}
 				old, next := value(before), value(x)
-				if line[f.Key] != nil && line[f.Key] != old || next == nil || line[f.Key] == next {
+				if line[f.Key] != nil && line[f.Key] != old || next == nil && !(f.Derived && f.Optional) || line[f.Key] == next {
 					continue
 				}
 				if _, e := a.applyOperation(s, child, num(line["id"]), Row{f.Name: next, child.prefix() + "_version": line["version"]}, false, "@lines"); e != nil {

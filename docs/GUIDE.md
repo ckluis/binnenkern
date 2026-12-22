@@ -116,7 +116,7 @@ Four registry properties fill in the numbers.
 
 | Property | Example | Effect |
 | --- | --- | --- |
-| `formula` | `sol_quantity * sol_price * (100 - sol_discount) / 100` | Calculated on every write and rounded once to the unit. `sum(sol_amount)` adds up child records. `highest(rml_level)` takes the largest value among them. When a child has several links to the same parent, the one without a role in its name counts. `given(sol_cpl_fk)` is 1 when a field has a value, and `is(prb_status, Open)` is 1 when it has that value. A view as the second argument, as in `sum(sol_remaining, needed)`, counts only the records in that view. Callers cannot write it. |
+| `formula` | `sol_quantity * sol_price * (100 - sol_discount) / 100` | Calculated on every write and rounded once to the unit. `sum(sol_amount)` adds up child records. `highest(rml_level)` takes the largest value among them. When a child has several links to the same parent, the one without a role in its name counts. `given(sol_cpl_fk)` is 1 when a field has a value, and zero is one, and `is(prb_status, Open)` is 1 when it has that value. A view as the second argument, as in `sum(sol_remaining, needed)`, counts only the records in that view. Callers cannot write it. |
 | `from` | `sol_prd_fk.prd_price` | Copied from the linked record when the line is added or the link changes. A later price change leaves existing lines alone. |
 | `lasts` | `{"from": "wtm_started", "until": "wtm_stopped"}` | Counts the hours between two moments when the field is empty. A person can enter other hours. |
 | `default` | `$today`, `$now`, `$in30days`, a constant, or `$me` on a link to the people who sign in | Used when a create leaves the field out |
@@ -151,6 +151,14 @@ Add `data-calculate="orders"` to the form and `data-lines="order_lines"` to the 
 A workflow `Create` step takes `Lines` to copy or compose child rows. `Each` repeats over the lines of the source, `Merge` adds rows that share the given fields, and `Nonzero` drops empty amounts. `$new.invoices` refers to a record created earlier in the same run. An action with `Creates` and `Inputs` collects the fields of the new record, and `Suggest` fills in a starting value. A failure in any step undoes all of them.
 
 Two more keys belong to a workflow `Create`. `Each` with a line resource creates one record per line, such as a stock movement for every delivered product. The lines may belong to the source record or to a document made earlier in the same run. `If` names a value, and nothing is created when that value is zero, false or empty.
+
+`Each` and `Lines` go together when every new document needs the same lines, such as one request for each supplier:
+
+```json
+{"Create": {"Create": "supplier_quotes", "Each": "request_suppliers",
+  "Values": {"sqo_rfq_fk": "$rfq_id", "sqo_sup_fk": "$rqs_sup_fk"},
+  "Lines": [{"Into": "supplier_quote_lines", "Each": "request_lines", "Values": {"sql_prd_fk": "$rql_prd_fk", "sql_quantity": "$rql_quantity"}}]}}
+```
 
 A rule can also read a record that refers back to its source. When `bil_rcp_fk` on bills is unique, a receipt has at most one bill. In a rule or `Suggest` on receipts, `$bills` is that bill and `$bills.bil_balance` is one of its fields. The app refuses to start when the reference is not unique, because the rule could then mean several records.
 
@@ -233,6 +241,8 @@ One value must be the id of the source line, here `dll_sol_fk`, because it tells
 The suggestion is then at most the sum of these amounts. An amount of the line itself goes first. Lines that link to the same record share its amount, so two lines for one product do not both get the last units. An empty link means no limit. A caller who sends quantities is not limited by `Upto`. The minimum of the calculated fields decides about those. When nothing is available for any line, the action says so.
 
 `Most` offers a line although its suggestion is zero. Give the amount that can be chosen at most, such as `"Most": "$wom_issued"` for materials that can go back into stock. The form then shows every line that has something to return.
+
+A second rule without `Each` and `Inputs` adds one line of its own to the chosen ones, such as the shipping cost of a supplier. It is left out when nothing is chosen, and with `Nonzero` when its amount is zero.
 
 While a form is open, the app tries the action with the values entered so far and saves nothing. A refusal appears in the form before anybody presses the button.
 
@@ -1143,6 +1153,21 @@ An action with `Above` is for somebody above the person it is about, or for the 
 
 A link to that resource with `"default": "$me"` starts with the caller's own record. In a template, `below "team"` lists the caller and their team.
 
+### Approve up to an amount
+
+`Limit` compares an amount with limits that the people who run the application set themselves:
+
+```json
+"approve_purchase": {"Resource": "purchases", "Require": {"pur_status": "Requested"}, "DifferentFrom": "pur_usr_fk",
+  "Limit": {"Resource": "approval_limits", "Match": {"apv_for": "Purchases"},
+    "Role": "apv_role", "Person": "apv_usr_fk", "Most": "apv_most", "Amount": "pur_amount"},
+  "Set": {"pur_status": "Approved"}}
+```
+
+Each limit is a record. An empty `Most` means any amount. A limit for the person counts first, then the one for the role. A limit that names neither is for everybody else. While there are no limits for an action, its permission alone decides.
+
+The refusal says what the caller may approve and who is next: *You can approve up to $25,000.00. This one is for Finance.* In a template, `deciders "approve_purchase" .pur_id` lists who can approve this record, the lowest limit first. Each has a `Name`, `Most`, `Person`, and `Mine` for the caller.
+
 ### Days in a row
 
 `Ranges` counts the working days of a record with a first and a last day, and refuses two for the same person on one day.
@@ -1198,6 +1223,49 @@ These settings keep records in step without code:
 ```
 
 A `Create` step can repeat too: `Each` with a `Scope`, a `Match` or both makes one record for each record it finds, such as a payslip for everyone on the payroll. `Until` and `Since` leave out records that start later or ended before.
+
+### Find the price that counts
+
+A price depends on the customer, the product, the quantity and the day. Keep each price as a record, and let the line look up the one that applies:
+
+```json
+{"name": "sol_prc_fk", "derived": true, "optional": true, "infer": {
+  "match": {"prc_prl_fk": "sol_prl_fk", "prc_prd_fk": "sol_prd_fk", "prc_pgr_fk": "sol_pgr_fk"},
+  "wide": ["prc_prd_fk", "prc_pgr_fk"],
+  "upto": {"prc_least": "sol_quantity"},
+  "latest": {"prc_from": "sol_day"}, "until": {"prc_until": "sol_day"},
+  "always": true, "look": true}},
+{"name": "sol_price", "from": "sol_prc_fk.prc_price, sol_prd_fk.prd_price"}
+```
+
+| Property | What it picks |
+| --- | --- |
+| `match` | Records with the same values, here the prices of this list |
+| `wide` | Fields that may be empty in the record that is found. Empty means all. The name that comes first weighs more: a price for the product, then one for its group, then one for everything. |
+| `upto` | The highest number that is not above the one of this record, such as the price from 100 pieces for a line of 120 |
+| `latest` | The last record that started by a day |
+| `until` | Leaves out records that ended before a day |
+
+`latest` and `until` also accept `$today` instead of a date of the record. `until`, `upto` and `wide` need `look`.
+
+The copied value follows the lookup. A line that grows from 90 to 120 pieces gets the price from 100. A price that somebody typed stays until the product changes. `POST /query/calculate` returns what the value would be on its own as `usual`. A page shows it with these two attributes:
+
+```html
+<small data-differs hidden>List price <span data-usual-of="sol_price"></span></small>
+```
+
+A form that starts with a customer in its address, such as `/app/create?resource=orders&sor_acc_fk=8`, fills in what that customer brings along.
+
+### Hold records while a total is too high
+
+`follows` can also name a calculated field, and `while` limits it to the records in a view. The value then moves with every save that changes the total:
+
+```json
+{"name": "acc_excess", "formula": "max(acc_used - acc_limit, 0) * given(acc_limit)"},
+{"name": "sor_excess", "follows": "sor_acc_fk.acc_excess", "while": "booked", "derived": true, "optional": true}
+```
+
+Every booked order of a customer over the limit has a value above zero. When a payment arrives, all of them change in the same save. Outside the view the value is empty. An action whose `Scope` asks for zero refuses the others, and says its `Refusal`. The app refuses to start when the followed total depends on the value that follows it.
 
 Several rules with `Marks` can fill one document. The action is offered when any of them finds something.
 

@@ -641,7 +641,7 @@ func (a *Engine) runEach(name string, in Row, editor bool) (Row, error) {
 				}
 			}
 			if _, e := b.runAction(name, args, editor); e != nil {
-				if reason = e.Error(); errors.Is(e, conflict) {
+				if reason = e.Error(); e == conflict {
 					reason = "This record changed since the list was loaded."
 				}
 				for _, k := range d.Inputs {

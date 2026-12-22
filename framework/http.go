@@ -26,12 +26,12 @@ func result(w http.ResponseWriter, x any, e error) {
 		return
 	}
 	code := 422
-	switch e {
-	case missing:
+	switch {
+	case e == missing:
 		code = 404
-	case forbidden:
+	case errors.Is(e, forbidden):
 		code = 403
-	case conflict:
+	case errors.Is(e, conflict):
 		code = 409
 	}
 	http.Error(w, e.Error(), code)

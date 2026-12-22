@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -250,10 +251,10 @@ func (a *Engine) recordTool(m *meterWriter, name string, err error) {
 	}
 	if err != nil {
 		m.obs.Outcome = "tool_error"
-		if err == forbidden {
+		if errors.Is(err, forbidden) {
 			m.obs.Outcome = "forbidden"
 		}
-		if err == conflict {
+		if errors.Is(err, conflict) {
 			m.obs.Outcome = "conflict"
 		}
 	}

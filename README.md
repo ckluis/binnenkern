@@ -62,6 +62,9 @@ Open [Books](http://127.0.0.1:8188/app/books). Change the markup in `my-books/co
 | Can tenants share infrastructure? | [Capacity, timing and measurements](docs/TENANCY.md) |
 | How do I migrate or leave? | [Portability](docs/ARCHITECTURE.md#leaving-binnenkern) |
 | How do I plan depreciation or a cost over several months? | [Amounts over time](docs/GUIDE.md#lay-an-amount-out-over-time) |
+| How do I look up a price by customer, quantity and day? | [Find the price that counts](docs/GUIDE.md#find-the-price-that-counts) |
+| How do I hold orders of a customer over the credit limit? | [Hold records while a total is too high](docs/GUIDE.md#hold-records-while-a-total-is-too-high) |
+| Who may approve which amount? | [Approve up to an amount](docs/GUIDE.md#approve-up-to-an-amount) |
 | How do people see only their own records and those of their team? | [People and their manager](docs/GUIDE.md#people-and-their-manager) |
 | How do I count days off and balances that build up? | [Days in a row](docs/GUIDE.md#days-in-a-row) and [balances](docs/GUIDE.md#balances-that-build-up) |
 | Can users write their own calculation rules? | [Rules that users write](docs/GUIDE.md#rules-that-users-write) |

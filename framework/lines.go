@@ -665,6 +665,7 @@ func (a *Engine) calculateHTTP(w http.ResponseWriter, req *http.Request) {
 		list := []Row{}
 		for i, line := range full.lineRows(s, route, num(x["id"])) {
 			shown := a.written(*a.resource(route), line)
+			full.offer(s, *full.resource(route), line, shown)
 			if a.config.Lines[route].Position != "" && i < len(places[route]) {
 				shown["_row"] = places[route][i]
 			}
@@ -677,6 +678,23 @@ func (a *Engine) calculateHTTP(w http.ResponseWriter, req *http.Request) {
 		out["problem"] = e.Error()
 	}
 	reply(w, out)
+}
+
+// offer adds what a value would be without somebody entering it, where that
+// can change while a line is written.
+func (a *Engine) offer(s State, r Resource, x, shown Row) {
+	for _, f := range r.Fields {
+		given, visible := shown[f.Name].(Row)
+		if !visible || !slices.ContainsFunc(f.sources(), func(from string) bool {
+			link, _, _ := strings.Cut(from, ".")
+			return r.field(link).Infer != nil && r.field(link).Infer.Look
+		}) {
+			continue
+		}
+		if usual := a.written(Resource{Fields: []Field{f}}, Row{f.Key: a.usual(s, r, f, x)})[f.Name]; usual != nil {
+			given["usual"] = usual
+		}
+	}
 }
 
 // written gives the values of a record as an input and a reader expect them.
@@ -806,19 +824,62 @@ func (v *view) lineReference(route string, i int, key string, value any) (Row, e
 	}
 	p := v.reference(route, *f, value, false)
 	p["name"] = lineName(route, i, key)
-	p["from"] = sourceLinks(*f)
+	p["from"] = v.sourceLinks(*f)
 	return p, nil
 }
 
 // sourceLinks names the links a copied value depends on. For a value that a
 // line takes from its document, that is the field of the document.
-func sourceLinks(f Field) string {
+// With a question mark, the value can change with that field, such as a price
+// with the quantity. A page then keeps what somebody entered.
+func (v *view) sourceLinks(f Field) string {
 	var out []string
+	add := func(text string) {
+		if !slices.Contains(out, text) {
+			out = append(out, text)
+		}
+	}
+	var look func(r *Resource, j *Infer)
+	look = func(r *Resource, j *Infer) {
+		for _, pairs := range []map[string]string{j.Match, j.Latest, j.Until, j.Upto} {
+			for _, k := range slices.Sorted(maps.Keys(pairs)) {
+				own := r.field(pairs[k])
+				if own == nil {
+					continue
+				}
+				if !own.Derived {
+					add("?" + own.Name)
+				}
+				for _, from := range own.sources() {
+					link, key, _ := strings.Cut(from, ".")
+					add("?" + link)
+					add("?." + key)
+				}
+			}
+		}
+	}
+	r := v.a.owner(f)
 	for _, from := range f.sources() {
 		link, key, _ := strings.Cut(from, ".")
-		out = append(out, link, "."+key)
+		if via := r.fieldOrNil(link); via != nil && via.Infer != nil && via.Infer.Look {
+			look(r, via.Infer)
+			continue
+		}
+		add(link)
+		add("." + key)
 	}
 	return strings.Join(out, " ")
+}
+
+// owner finds the resource of a field by its name, which starts with the
+// prefix of that resource.
+func (a *Engine) owner(f Field) *Resource {
+	for i := range a.model {
+		if a.model[i].field(f.Name) != nil {
+			return &a.model[i]
+		}
+	}
+	return nil
 }
 
 // running adds the balance after each row, such as an account statement.

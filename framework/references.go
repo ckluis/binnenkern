@@ -24,6 +24,9 @@ func (v *view) reference(route string, f Field, selected any, required bool, non
 	}
 	parent := v.dependsOn(route, f)
 	props := Row{"large": false, "name": f.Name, "from": "", "route": route, "field": f, "value": id, "required": required, "parent": parent, "current": "", "blank": "", "none": "Select…"}
+	if f.From != "" {
+		props["from"] = v.sourceLinks(f)
+	}
 	if len(none) > 0 {
 		props["none"], props["blank"] = none[0], none[0]
 	}

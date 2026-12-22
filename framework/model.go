@@ -39,6 +39,9 @@ type Field struct {
 	// Follows keeps a derived value equal to a field of a linked record, such as
 	// the status of the invoice that hours are on. It moves with that record.
 	Follows string `json:"follows,omitempty"`
+	// While names a view of this resource. The value is kept only for records in
+	// it, such as orders that still wait, and is empty for the others.
+	While string `json:"while,omitempty"`
 	// Within limits Unique to the records that share these values, such as an
 	// invoice number per supplier.
 	Within []string `json:"within,omitempty"`
@@ -99,7 +102,8 @@ type Rule struct {
 	Resource, Field, Equals, Create string
 	Values                          Row
 	Lines                           []LineRule `json:"Lines,omitempty"`
-	// Each creates one record for every line of a document. If names a value,
+	// Each creates one record for every line of a document. With Lines, each of
+	// those gets the lines of the source. If names a value,
 	// and nothing is created when it is empty, zero or false.
 	Each string `json:"Each,omitempty"`
 	If   string `json:"If,omitempty"`

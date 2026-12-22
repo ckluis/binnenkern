@@ -375,6 +375,9 @@ func (a *Engine) checkDefinitions() error {
 	if err := a.checkPeople(); err != nil {
 		return err
 	}
+	if err := a.checkLimits(); err != nil {
+		return err
+	}
 	if err := a.validateRegion(); err != nil {
 		return err
 	}

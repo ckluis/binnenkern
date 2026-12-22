@@ -13,6 +13,16 @@ var conflict = errors.New("revision conflict, reload before retrying")
 var missing = errors.New("record not found")
 var forbidden = errors.New("access denied")
 
+// refused is one of these with the reason in words, so that a person or a
+// program reads why an action is not for them, or not now.
+type refused struct {
+	kind error
+	why  string
+}
+
+func (r refused) Error() string { return r.why }
+func (r refused) Unwrap() error { return r.kind }
+
 func (r Resource) project(row Row, editor bool) Row {
 	result := Row{}
 	for _, f := range r.Fields {

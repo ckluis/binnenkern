@@ -447,7 +447,7 @@ func (v *view) functions(ctx Row) template.FuncMap {
 		"commands": v.commands, "related": v.related, "alike": v.alike, "lines": v.lines, "editable": v.editable, "fixed": v.fixed, "lineName": lineName, "lineReference": v.lineReference, "running": running, "exact": v.exact, "inputAmount": inputAmount, "lineRoutes": v.a.linesOf,
 		"position": func(i int) int { return i + 1 },
 		"latest":   v.latest,
-		"sourceOf": sourceLinks,
+		"sourceOf": v.sourceLinks,
 		"spares": func(n, from int) []int {
 			out := make([]int, max(0, min(n, 20)))
 			for i := range out {
@@ -540,6 +540,7 @@ func (v *view) functions(ctx Row) template.FuncMap {
 			}
 			return v.a.away(route, month, nil)
 		},
+		"deciders":  v.deciders,
 		"allowance": v.a.allowance, "openDays": v.a.openDays, "daysOff": v.a.daysOff,
 		"tryRules": func(name string) (Row, error) { return v.a.ruleTrial(name, v.args.Get) },
 		"below": func(reach string) []Row {

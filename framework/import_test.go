@@ -222,3 +222,27 @@ func TestImportSettings(t *testing.T) {
 		}
 	}
 }
+
+// Whoever may only see their own records cannot import one for somebody else.
+func TestImportStaysInSight(t *testing.T) {
+	dir := bank(t, func(app string) string {
+		return strings.Replace(app, `"Policies":{`, `"Policies":{"agent":{"Shared":["users"],"Owner":{"people":"per_usr_fk"},"Create":["people"],"Actions":[],"Reports":[]},`, 1)
+	})
+	seed, e := os.ReadFile(filepath.Join(dir, "seed.json"))
+	if e != nil {
+		t.Fatal(e)
+	}
+	seed = []byte(strings.Replace(string(seed), `{"id":1,"version":1,"name":"Ada"}`, `{"id":1,"version":1,"name":"Ada"},{"id":2,"version":1,"name":"Bo"}`, 1))
+	if e = os.WriteFile(filepath.Join(dir, "seed.json"), seed, 0o600); e != nil {
+		t.Fatal(e)
+	}
+	a := open(t, bk.Options{Dir: dir, Identities: []bk.Identity{{Login: "agent", User: 1, Role: "agent", Secret: "agent"}, {Login: "admin", User: 1, Role: "admin", Secret: "admin"}}})
+	a.token = "agent"
+	a.do("POST", "/import/people", file("Name,Usr\nAlan,Ada\nEdsger,Bo\n", ""), 403)
+	a.token = "admin"
+	if s := a.get("/api/people"); strings.Contains(s, "Alan") || strings.Contains(s, "Edsger") {
+		t.Fatal("a part of a refused import was saved:", s)
+	}
+	a.token = "agent"
+	has(t, a.do("POST", "/import/people", file("Name,Usr\nAlan,Ada\n", ""), 200), `"new":1`)
+}

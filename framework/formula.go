@@ -418,7 +418,7 @@ func (a *Engine) calculate(s *State, r Resource, x Row) (bool, error) {
 			if f == nil {
 				return nil, fmt.Errorf("unknown field %s", n.name)
 			}
-			if v := x[f.Key]; n.op == 'g' && present(v) || n.op == 'e' && v == n.view {
+			if v := x[f.Key]; n.op == 'g' && (present(v) || v == 0.0) || n.op == 'e' && v == n.view {
 				return big.NewRat(1, 1), nil
 			}
 			return new(big.Rat), nil
@@ -569,6 +569,9 @@ func (a *Engine) carry(s *State, r Resource, before, after Row) error {
 				if e = a.carry(s, parent, old, x); e != nil {
 					return e
 				}
+				if e = a.keepUp(s, parent, old, x); e != nil {
+					return e
+				}
 			}
 		}
 	}
@@ -585,7 +588,51 @@ func (a *Engine) touch(r Resource, x Row) {
 // Seed files leave calculated fields out. Children settle before the parents
 // that total them because a pass repeats until nothing changes.
 func (a *Engine) calculateAll(s *State) error {
-	return a.inOrder(s, func(r *Resource, x Row) (bool, error) { return a.calculate(s, *r, x) })
+	return a.inOrder(s, func(r *Resource, x Row) (bool, error) {
+		trailed := a.trail(s, r, x)
+		moved, e := a.calculate(s, *r, x)
+		return moved || trailed, e
+	})
+}
+
+// trail brings the values of a record up to date that follow a calculated one.
+func (a *Engine) trail(s *State, r *Resource, x Row) bool {
+	moved := false
+	for _, f := range r.Fields {
+		if a.followsTotal(r, f) == nil {
+			continue
+		}
+		if v := a.trailing(s, *r, f, x); v != x[f.Key] {
+			moved = true
+			if v == nil {
+				delete(x, f.Key)
+			} else {
+				x[f.Key] = v
+			}
+		}
+	}
+	return moved
+}
+
+// followsTotal gives the resource whose calculated value a field follows.
+func (a *Engine) followsTotal(r *Resource, f Field) *Resource {
+	link, key, ok := strings.Cut(f.Follows, ".")
+	if !ok {
+		return nil
+	}
+	to := a.resource(f.linked(r, link))
+	if src := to.fieldOrNil(key); src == nil || src.Formula == "" {
+		return nil
+	}
+	return to
+}
+
+// trailing reads the value that a field follows, or nothing outside its view.
+func (a *Engine) trailing(s *State, r Resource, f Field, x Row) any {
+	if f.While != "" && !a.inView(&r, f.While)(x) {
+		return nil
+	}
+	return a.copied(*s, r, f.Follows, x)
 }
 
 // inOrder works through every record with a formula until nothing moves.
@@ -641,6 +688,13 @@ func (a *Engine) formulaOrder() ([]*Resource, map[string][]string) {
 		seen[r.Route] = true
 		calculated := false
 		for i := range r.Fields {
+			if to := a.followsTotal(r, r.Fields[i]); to != nil {
+				calculated = true
+				visit(to)
+				if !slices.Contains(readers[to.Route], r.Route) {
+					readers[to.Route] = append(readers[to.Route], r.Route)
+				}
+			}
 			if r.Fields[i].Formula == "" {
 				continue
 			}
@@ -680,7 +734,7 @@ func (a *Engine) fill(s *State, r Resource, before, x, input Row, create bool) {
 			continue
 		}
 		if f.Follows != "" {
-			if v := a.copied(*s, r, f.Follows, x); v != nil {
+			if v := a.trailing(s, r, f, x); v != nil {
 				x[f.Key] = v
 			} else {
 				delete(x, f.Key)
@@ -717,11 +771,25 @@ func (a *Engine) fill(s *State, r Resource, before, x, input Row, create bool) {
 			x[f.Key] = f.Judges.of(r, x)
 			continue
 		}
-		sources, moved := f.sources(), create
+		sources, moved, looked := f.sources(), create, false
 		for _, from := range sources {
 			link, _, _ := strings.Cut(from, ".")
 			via := r.field(link)
-			moved = moved || before[via.Key] != x[via.Key]
+			if before[via.Key] == x[via.Key] {
+				continue
+			}
+			if via.Infer != nil && via.Infer.Look {
+				looked = true
+			} else {
+				moved = true
+			}
+		}
+		if looked && !moved && (f.Derived || x[f.Key] == nil || x[f.Key] == a.usual(*s, r, f, before)) {
+			// Another record applies now, such as the price from 100 pieces. What
+			// somebody entered instead of the usual value stays.
+			if moved = true; f.Default != nil {
+				x[f.Key] = a.defaultFor(f)
+			}
 		}
 		if moved {
 			if f.Derived && f.Optional && len(sources) > 0 {
@@ -754,6 +822,14 @@ func (a *Engine) effects(d Action) Row {
 		}
 	}
 	return out
+}
+
+// usual is what a copied field gets when nobody enters a value.
+func (a *Engine) usual(s State, r Resource, f Field, x Row) any {
+	if v := a.inherited(s, r, f, x); v != nil || f.Default == nil {
+		return v
+	}
+	return a.defaultFor(f)
 }
 func (a *Engine) defaultFor(f Field) any {
 	if relativeDay(f, f.Default) {

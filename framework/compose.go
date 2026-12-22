@@ -264,6 +264,10 @@ func (a *Engine) lineSource(r *Resource, rule LineRule, made []string) []*Resour
 	return []*Resource{each, r}
 }
 
+// fixed tells a rule that adds one line of its own, such as the shipping cost
+// of an order whose other lines somebody chooses.
+func (rule LineRule) fixed() bool { return rule.Each == "" && len(rule.Inputs) == 0 }
+
 // finds tells a rule that looks records up from one that copies own lines.
 func (rule LineRule) finds() bool { return rule.Link != "" || len(rule.Match) > 0 }
 
@@ -470,7 +474,7 @@ func (a *Engine) checkCreate(r *Resource, w *Rule, made []string) bool {
 	if w.Split != nil && (len(w.Lines) != 0 || w.Marker != "" || each == nil || !a.checkSplit(w.Split, dest, made, each...)) {
 		return false
 	}
-	if each == nil || w.Each != "" && (w.Marker != "" || len(w.Lines) != 0) || w.If != "" && !a.checkIf(w.If, made, each...) {
+	if each == nil || w.Each != "" && (w.Marker != "" || slices.ContainsFunc(w.Lines, func(x LineRule) bool { return len(x.Inputs) != 0 || x.Marks != "" })) || w.If != "" && !a.checkIf(w.If, made, each...) {
 		return false
 	}
 	for name, value := range w.Values {
@@ -497,7 +501,9 @@ func (a *Engine) checkCreate(r *Resource, w *Rule, made []string) bool {
 			return false
 		}
 		if len(rule.Inputs) != 0 {
-			if a.lineKey(rule) == "" || rule.Merge || slices.ContainsFunc(w.Lines, func(x LineRule) bool { return x.Into == rule.Into && !slices.Equal(x.Inputs, rule.Inputs) }) {
+			if a.lineKey(rule) == "" || rule.Merge || slices.ContainsFunc(w.Lines, func(x LineRule) bool {
+				return x.Into == rule.Into && !x.fixed() && !slices.Equal(x.Inputs, rule.Inputs)
+			}) {
 				return false
 			}
 			for _, k := range rule.Inputs {
@@ -568,6 +574,10 @@ func (a *Engine) create(s *State, w *Rule, r *Resource, x Row, made map[string]i
 	for _, rule := range w.Lines {
 		if rule.Marks != "" {
 			marking = true
+		}
+		if rule.fixed() && len(lines[rule.Into]) == 0 && slices.ContainsFunc(w.Lines, func(x LineRule) bool { return x.Into == rule.Into && len(x.Inputs) != 0 }) {
+			// It goes along with the chosen lines, and never alone.
+			continue
 		}
 		into := a.resource(rule.Into)
 		var added []Row
@@ -871,7 +881,14 @@ func (a *Engine) createEach(s *State, w *Rule, r *Resource, x Row, made map[stri
 					continue
 				}
 			}
-			created, e = a.applyDocument(s, *a.resource(w.Create), 0, values, false, "@workflow")
+			if len(w.Lines) != 0 {
+				// Every document gets the lines of the source, such as one
+				// request for each supplier.
+				one := &Rule{Create: w.Create, Lines: w.Lines, Filled: w.Filled}
+				created, e = a.create(s, one, r, x, made, values, nil)
+			} else {
+				created, e = a.applyDocument(s, *a.resource(w.Create), 0, values, false, "@workflow")
+			}
 		}
 		if e != nil {
 			return nil, e

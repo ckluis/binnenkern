@@ -105,7 +105,7 @@ func Mistakes(dir string, since []byte) ([]Mistake, error) {
 		if !changed("Actions", name) && (view == "" || !changed("Views", resource, view)) {
 			continue
 		}
-		for _, rule := range []string{"Scope", "Require", "DifferentFrom", "Above"} {
+		for _, rule := range []string{"Scope", "Require", "DifferentFrom", "Above", "Limit"} {
 			if d[rule] != nil {
 				drop("condition", "action "+name+" without "+rule, rule, "Actions", name)
 			}
