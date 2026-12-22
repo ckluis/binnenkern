@@ -260,6 +260,8 @@ func TestMaking(t *testing.T) {
 	d.post("boss", "/api/shifts", `{"shf_bat_fk":1}`, 200)
 	d.post("boss", "/api/shifts", `{"shf_bat_fk":1}`, 200)
 	set("2026-12-21 10:30")
+	// Work that still runs has no hours yet.
+	holds(t, d.get("boss", "/api/shifts/1", 200), `"shf_hours":null`)
 	act("boss", "shifts", "shf", "stop", 1, "", 200)
 	is(read("boss", "/api/shifts/1"), "shf_started", "2026-12-21T08:00:00Z", "shf_stopped", "2026-12-21T10:30:00Z", "shf_hours", 2.5)
 	set("2026-12-23 08:00")

@@ -25,6 +25,20 @@ func supportHTML(t *testing.T, a *suite, path string) string {
 	}
 	return w.Body.String()
 }
+
+// Somebody who cannot do it gets the answer for people who cannot, and feedback
+// carries no personal data.
+func TestAnswersAndFeedback(t *testing.T) {
+	a := open(t, scopedOptions(""))
+	a.token = "r1"
+	has(t, a.get("/help?mode=goal&q="+url.QueryEscape("I lost a deal")), "Ask an editor to set Stage")
+	has(t, a.get("/help?mode=goal&q="+url.QueryEscape("Which deals have no next step")), "These deals have no recorded next step")
+	has(t, supportHTML(t, a, "/opportunities"), `aria-current="page">All</a>`)
+	b := open(t, bk.Options{Dir: "../apps/fieldwork"})
+	has(t, b.do("POST", "/feedback", `{"message":"Hard to find","tool":"someone@example.com"}`, 422), "remove sensitive text from tool")
+	has(t, b.do("POST", "/feedback", `{"level":"workflow","target":"pipeline-review","message":"Hard to find"}`, 200), `"id":1`)
+	has(t, b.do("POST", "/feedback", `{"id":1,"status":"accepted","example":"A rep can win an owned deal"}`, 422), "attach a redacted question")
+}
 func TestHelpCycle(t *testing.T) {
 	o := scopedOptions("")
 	o.Identities = append(o.Identities, bk.Identity{Login: "reviewer", Secret: "review", Role: "admin", User: 1})

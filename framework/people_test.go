@@ -116,6 +116,7 @@ func TestPeopleAreChecked(t *testing.T) {
 		{`"every":"week"`, `"every":"day"`, "week or month"},
 		{`"latest":{"wag_from":"hou_date"}`, `"latest":{"wag_from":"hou_hours"}`, "invalid inference"},
 		{`"look":true,"live":true`, `"live":true`, "invalid inference"},
+		{`"default":0,"minimum":0`, `"default":"many","minimum":0`, "invalid default for knd_below"},
 		{`"Since":{"sta_end":"mon_from"}`, `"Since":{"sta_name":"mon_from"}`, "invalid workflow"},
 	} {
 		a, e := Open(Options{Dir: office(t, x[0], x[1]), CheckOnly: true})

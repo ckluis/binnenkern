@@ -1,0 +1,47 @@
+name: Tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      days:
+        description: Move the clock this many days ahead
+        default: "0"
+
+permissions:
+  contents: read
+
+# A newer push contains everything of an older one.
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [files, lines, stores, processes]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - run: go mod download
+      - run: bash tests/runner.sh "$DAYS"
+        env:
+          DAYS: ${{ inputs.days || '0' }}
+      - if: matrix.part == 'files'
+        run: |
+          test -z "$(gofmt -l .)"
+          bash tests/launch.sh
+      - if: matrix.part == 'lines'
+        run: bash tests/lines.sh
+      - if: matrix.part == 'stores'
+        run: for x in integrity catalog long history upgrade privacy restore; do echo "== $x"; bash "tests/$x.sh"; done
+      - if: matrix.part == 'processes'
+        run: for x in evaluations foundry fleet platform product observe resilience; do echo "== $x"; bash "tests/$x.sh"; done

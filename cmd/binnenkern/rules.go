@@ -13,6 +13,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -80,7 +81,7 @@ func mistakesCommand(args []string, out, problems io.Writer) int {
 	dir := f.String("app", "", "application directory, inside the project the command runs in")
 	since := f.String("since", "", "an earlier app.json, to try only the rules that changed since")
 	rights := f.String("rights", "", "the saved list of rights, which counts as a check")
-	only := f.String("only", "", "only the mistakes with this text in their kind or name")
+	only := f.String("only", "", "only the mistakes whose kind or name matches this regular expression")
 	sample := f.Int("sample", 0, "try this many, picked in the same way every time")
 	workers := f.Int("workers", 2, "how many to try at the same time")
 	limit := f.Duration("limit", 10*time.Minute, "how long one run of the command may take")
@@ -90,7 +91,7 @@ func mistakesCommand(args []string, out, problems io.Writer) int {
 	}
 	fail := func(e error) int { fmt.Fprintln(problems, e); return 2 }
 	if *dir == "" || *workers < 1 || *sample < 0 || *limit <= 0 {
-		return fail(errors.New("usage: binnenkern mistakes -app DIRECTORY [-since FILE] [-rights FILE] [-only TEXT] [-sample N] [-- COMMAND]"))
+		return fail(errors.New("usage: binnenkern mistakes -app DIRECTORY [-since FILE] [-rights FILE] [-only PATTERN] [-sample N] [-- COMMAND]"))
 	}
 	var before []byte
 	if *since != "" {
@@ -103,7 +104,11 @@ func mistakesCommand(args []string, out, problems io.Writer) int {
 	if e != nil {
 		return fail(e)
 	}
-	all = slices.DeleteFunc(all, func(m bk.Mistake) bool { return !strings.Contains(m.Kind+": "+m.Name, *only) })
+	wanted, e := regexp.Compile(*only)
+	if e != nil {
+		return fail(e)
+	}
+	all = slices.DeleteFunc(all, func(m bk.Mistake) bool { return !wanted.MatchString(m.Kind + ": " + m.Name) })
 	if *sample > 0 && len(all) > *sample {
 		picked := rand.New(rand.NewSource(1)).Perm(len(all))[:*sample]
 		slices.Sort(picked)
