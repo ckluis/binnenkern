@@ -5,7 +5,6 @@ import (
 	"maps"
 	"path/filepath"
 	"slices"
-	"strings"
 )
 
 // An updated application opens the records an earlier version saved. A new
@@ -24,6 +23,14 @@ func (a *Engine) upgrade(old State, all bool) (State, error) {
 	if e := a.addRecords(&s); e != nil {
 		return old, e
 	}
+	// Documents from before keep the day they were due, so their parts are laid
+	// out before any plan is filled in.
+	if e := a.settle(&s, true, true); e != nil {
+		return old, e
+	}
+	if e := a.infer(&s); e != nil {
+		return old, e
+	}
 	if e := a.fillRequired(&s); e != nil {
 		return old, e
 	}
@@ -37,6 +44,9 @@ func (a *Engine) upgrade(old State, all bool) (State, error) {
 		if e := a.recalculate(&s); e != nil {
 			return old, e
 		}
+	}
+	if e := a.settle(&s, true, true); e != nil {
+		return old, e
 	}
 	for route, ids := range s.touched {
 		for id := range ids {
@@ -152,16 +162,12 @@ func (a *Engine) fillRequired(s *State) error {
 	}
 }
 func (a *Engine) inherited(s State, r Resource, f Field, x Row) any {
-	link, key, ok := strings.Cut(f.From, ".")
-	if !ok {
-		return nil
+	for _, from := range f.sources() {
+		if v := a.copied(s, r, from, x); v != nil {
+			return v
+		}
 	}
-	via := r.field(link)
-	row := s.find(via.Ref, num(x[via.Key]))
-	if row == nil {
-		return nil
-	}
-	return row[a.resource(via.Ref).field(key).Key]
+	return nil
 }
 
 // recalculate is calculateAll for saved records. It copies the ones it changes.

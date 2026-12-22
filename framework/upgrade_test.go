@@ -66,6 +66,13 @@ func books(t *testing.T) (string, func(weight any)) {
 				case "order_lines":
 					add("sol_weight", "number", "", object{"from": "sol_prd_fk.prd_weight", "default": 0})
 					add("sol_load", "number", "", object{"formula": "sol_quantity * sol_weight"})
+					// What people typed before is worked out from now on.
+					for _, f := range r.Fields {
+						if f["name"] == "sol_discount" {
+							delete(f, "default")
+							f["formula"] = "sol_weight"
+						}
+					}
 				case "orders":
 					add("sor_load", "number", "", object{"formula": "sum(sol_load)"})
 					add("sor_note", "string", "", object{"optional": true})
@@ -97,7 +104,7 @@ func upgradedBooks(t *testing.T, a *suite) {
 	has(t, a.get("/api/accounts/1000"), `"lac_name":"Cash"`)
 	has(t, a.get("/api/products/2"), `"prd_lac_stock_fk":1300`, `"prd_version":2`, `"prd_weight":2.5`)
 	// Order 2 was written by the earlier version: 3 racks and a one-off line.
-	has(t, a.get("/api/orders/2"), `"sol_weight":2.5`, `"sol_weight":0`, `"sor_load":7.5`, `"sor_name":"Before"`)
+	has(t, a.get("/api/orders/2"), `"sol_weight":2.5`, `"sol_weight":0`, `"sol_discount":2.5`, `"sor_load":7.5`, `"sor_name":"Before"`)
 	a.do("PATCH", "/api/orders/2", `{"sor_version":1,"sor_name":"Stale"}`, 409)
 	has(t, a.do("PATCH", "/api/orders/2", `{"sor_version":2,"sor_name":"After","sor_note":"Checked"}`, 200), `"sor_note":"Checked"`)
 	has(t, a.do("POST", "/api/orders", `{"sor_name":"New","sor_usr_fk":1,"order_lines":[{"sol_prd_fk":2,"sol_quantity":4}]}`, 200), `"sor_load":10`)

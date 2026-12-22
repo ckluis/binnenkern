@@ -21,9 +21,11 @@ type Action struct {
 	Event                              string
 	Description, Resource, Scope, Self string
 	Inputs                             []string
-	Require, Set                       Row
-	After                              string
-	Delay                              int
+	// Optional names the inputs a caller can leave out.
+	Optional     []string `json:"Optional,omitempty"`
+	Require, Set Row
+	After        string
+	Delay        int
 	// Batch lets people run the action on several records of a list at once.
 	Batch bool `json:"Batch,omitempty"`
 	// Attach ties records that exist already to this one.
@@ -85,15 +87,18 @@ func (a *Engine) eligible(d Action, x Row) bool {
 func (a *Engine) actionSchema(d Action) Row {
 	id := Row{"type": "integer", "minimum": 1}
 	props := Row{"id": id, "version": id}
+	required := []string{"id", "version"}
 	for _, name := range d.Inputs {
 		f := *a.input(d, name)
 		f.Optional = false
 		props[name] = f.schema()
+		if !slices.Contains(d.Optional, name) {
+			required = append(required, name)
+		}
 		if name == d.Self && a.policy != nil {
 			props[name].(Row)["const"] = a.actor.User
 		}
 	}
-	required := append([]string{"id", "version"}, d.Inputs...)
 	if d.Event != "" {
 		props["message"] = Row{"type": "string", "minLength": 1, "maxLength": 4000}
 		required = append(required, "message")
@@ -113,7 +118,7 @@ func (a *Engine) actionSchema(d Action) Row {
 		props[rule.Into] = Row{"type": "array", "maxItems": a.config.Lines[rule.Into].limit(), "items": schema(fields, append([]string{key}, rule.Inputs...)...),
 			"description": "The lines to include. Leave it out to accept every suggested value. A line you do not name is not included."}
 	}
-	if t := d.Attach; t != nil && !t.Detach {
+	if t := d.Attach; t.asks() {
 		props[t.Each] = Row{"type": "array", "minItems": 1, "maxItems": mostAttached, "items": id, "description": t.about()}
 		if t.Suggest == "" {
 			required = append(required, t.Each)
@@ -122,7 +127,13 @@ func (a *Engine) actionSchema(d Action) Row {
 	return schema(props, required...)
 }
 func (a *Engine) actionValues(d Action, x, in Row) (Row, error) {
-	if len(in) != 2+len(d.Inputs) {
+	expected := 2 + len(d.Inputs)
+	for _, k := range d.Optional {
+		if _, given := in[k]; !given {
+			expected--
+		}
+	}
+	if len(in) != expected {
 		return nil, fmt.Errorf("expected id, version and %v", d.Inputs)
 	}
 	r := a.resource(d.Resource)
@@ -130,7 +141,10 @@ func (a *Engine) actionValues(d Action, x, in Row) (Row, error) {
 	for _, k := range d.Inputs {
 		f := *a.input(d, k)
 		f.Optional = false
-		v := in[k]
+		v, given := in[k]
+		if !given && slices.Contains(d.Optional, k) {
+			continue
+		}
 		if k == d.Self && a.policy != nil && v != float64(a.actor.User) {
 			return nil, forbidden
 		}
@@ -217,8 +231,10 @@ func (a *Engine) act(name string, in Row, editor bool, trial *State) (Row, error
 	if d.Creates != nil {
 		inputs = Row{}
 		for _, k := range d.Inputs {
-			inputs[k] = values[k]
-			delete(values, k)
+			if v, given := values[k]; given {
+				inputs[k] = v
+				delete(values, k)
+			}
 		}
 	}
 	for k, v := range d.Set {
@@ -361,8 +377,10 @@ func (a *Engine) tick(now time.Time) error {
 				s.Runs[j.Run-1] = run
 			}
 			if err == nil {
-				a.refreshLinks(&s, false)
-				err = a.validate(s)
+				if err = a.settle(&s, false, false); err == nil {
+					a.refreshLinks(&s, false)
+					err = a.validate(s)
+				}
 			}
 			if err != nil {
 				s = a.state.clone()
@@ -536,6 +554,11 @@ func (a *Engine) handleOperations(w http.ResponseWriter, r *http.Request, editor
 			in[t.Each] = list
 			r.PostForm.Del(t.Each)
 		}
+		for _, k := range d.Optional {
+			if r.PostForm.Has(k) && strings.TrimSpace(r.PostForm.Get(k)) == "" {
+				r.PostForm.Del(k)
+			}
+		}
 		for k, v := range r.PostForm {
 			if len(v) != 1 || k != "id" && k != "version" && !(d.Event != "" && k == "message") && !slices.Contains(d.Inputs, k) {
 				http.Error(w, "Unexpected input", 422)
@@ -616,7 +639,7 @@ func (a *Engine) unavailable(name string, x Row, editor bool) string {
 		return "The current record does not meet the action conditions."
 	}
 	for _, k := range d.Inputs {
-		if list, limited := a.chosen(d, k, x); limited && len(list) == 0 {
+		if list, limited := a.chosen(d, k, x); limited && len(list) == 0 && !slices.Contains(d.Optional, k) {
 			return "There is no " + strings.ToLower(a.input(d, k).Label) + " to choose."
 		}
 	}

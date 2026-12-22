@@ -24,6 +24,10 @@ func (a *Engine) assume(d Action, in Row) (Row, error) {
 		if v, given := in[k]; given && v != nil && v != "" {
 			continue
 		}
+		if slices.Contains(d.Optional, k) {
+			delete(in, k)
+			continue
+		}
 		switch f := a.input(d, k); {
 		case f.Type == "date":
 			in[k] = a.day(0)
@@ -48,6 +52,9 @@ func (a *Engine) previewAction(name string, in Row, editor bool) (Row, error) {
 	s.trial = true
 	runs := len(s.Runs)
 	_, e := a.act(name, in, editor, &s)
+	if e == nil {
+		e = root.settle(&s, false, false)
+	}
 	if e == nil {
 		e = root.checkDocuments(s)
 	}

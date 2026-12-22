@@ -546,10 +546,10 @@ func (a *Engine) alone(d Action, x Row) bool {
 			return false
 		}
 	}
-	return d.Attach == nil || d.Attach.Detach || a.sure(d, x) > 0
+	return !d.Attach.asks() || a.sure(d, x) > 0
 }
 func (a *Engine) checkBatch(name string, d Action) error {
-	if d.Batch && (d.Event != "" || d.Extension != nil || len(d.Choices) > 0 || d.Attach != nil && !d.Attach.Detach && d.Attach.Suggest == "") {
+	if d.Batch && (d.Event != "" || d.Extension != nil || slices.ContainsFunc(slices.Collect(maps.Values(d.Choices)), func(c Choice) bool { return !c.First }) || d.Attach.asks() && d.Attach.Suggest == "") {
 		return fmt.Errorf("action %s cannot run on several records", name)
 	}
 	return nil

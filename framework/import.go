@@ -60,7 +60,7 @@ func (a *Engine) checkImports() error {
 		}
 		usable := func(name string) bool {
 			f := r.field(name)
-			return f != nil && !f.Managed && f.Key != "id" && f.Key != "version"
+			return f != nil && !f.Managed && !f.Derived && f.Key != "id" && f.Key != "version"
 		}
 		seen := map[string]bool{}
 		for _, name := range append(slices.Clone(m.Fields), m.Fixed...) {

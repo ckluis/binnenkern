@@ -201,15 +201,15 @@ func (a *Engine) checkFormulas() error {
 		r := &a.model[i]
 		for j := range r.Fields {
 			f := &r.Fields[j]
-			if f.From != "" {
-				link, key, ok := strings.Cut(f.From, ".")
+			for _, from := range f.sources() {
+				link, key, ok := strings.Cut(from, ".")
 				via := r.field(link)
 				if !ok || via == nil || via.Ref == "" || f.Managed || f.Formula != "" || f.protected() {
-					return fmt.Errorf("invalid source %q for %s", f.From, f.Name)
+					return fmt.Errorf("invalid source %q for %s", from, f.Name)
 				}
 				src := a.resource(via.Ref).field(key)
 				if src == nil || src.protected() || src.Type != f.Type || src.Ref != f.Ref || src.Unit != f.Unit {
-					return fmt.Errorf("invalid source %q for %s", f.From, f.Name)
+					return fmt.Errorf("invalid source %q for %s", from, f.Name)
 				}
 			}
 			if f.Default != nil && (f.Managed || f.Formula != "" || f.Ref != "" && f.Type != "integer" || !relativeDay(*f, f.Default) && !f.check(f.Default)) {
@@ -366,11 +366,8 @@ func (a *Engine) calculate(s *State, r Resource, x Row) (bool, error) {
 			return changed, e
 		}
 		n, _ := v.Float64()
-		if !f.check(n) {
-			if n < 0 {
-				return changed, fmt.Errorf("%s cannot go below zero", f.Label)
-			}
-			return changed, fmt.Errorf("invalid %s", f.Name)
+		if e := f.bounds(n); e != nil && !f.settles(n) {
+			return changed, e
 		}
 		if x[f.Key] != n {
 			x[f.Key] = n
@@ -378,6 +375,29 @@ func (a *Engine) calculate(s *State, r Resource, x Row) (bool, error) {
 		}
 	}
 	return changed, nil
+}
+
+// bounds explains why a calculated value is refused.
+func (f Field) bounds(n float64) error {
+	if f.check(n) {
+		return nil
+	}
+	if n < 0 {
+		return fmt.Errorf("%s cannot go below zero", f.Label)
+	}
+	if f.Minimum != nil && n < *f.Minimum {
+		return fmt.Errorf("%s is %s and has to be at least %s", f.Label, plain(n), plain(*f.Minimum))
+	}
+	if f.Maximum != nil && n > *f.Maximum {
+		return fmt.Errorf("%s is %s and cannot be more than %s", f.Label, plain(n), plain(*f.Maximum))
+	}
+	return fmt.Errorf("invalid %s", f.Name)
+}
+
+// settles reports whether the limits wait until all lines are in. A total
+// that has to reach something is short while its lines are being written.
+func (f Field) settles(n float64) bool {
+	return f.Minimum != nil && *f.Minimum > 0 && n >= 0
 }
 
 // carry recalculates the records whose totals include this one. Each touched
@@ -476,14 +496,17 @@ func (a *Engine) fill(s *State, r Resource, before, x, input Row, create bool) {
 		if v, given := input[f.Name]; given && v != nil {
 			continue
 		}
-		if link, key, ok := strings.Cut(f.From, "."); ok {
+		sources, moved := f.sources(), create
+		for _, from := range sources {
+			link, _, _ := strings.Cut(from, ".")
 			via := r.field(link)
-			if create || before[via.Key] != x[via.Key] {
-				target := a.resource(via.Ref)
-				if row := s.find(via.Ref, num(x[via.Key])); row != nil {
-					if v := row[target.field(key).Key]; v != nil {
-						x[f.Key] = v
-					}
+			moved = moved || before[via.Key] != x[via.Key]
+		}
+		if moved {
+			for _, from := range sources {
+				if v := a.copied(*s, r, from, x); v != nil {
+					x[f.Key] = v
+					break
 				}
 			}
 		}

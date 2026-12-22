@@ -79,8 +79,14 @@ func (a *Engine) applyOperation(s *State, r Resource, id int, input Row, runRule
 	if a.isLine(r.Route) && action != "@lines" {
 		return nil, fmt.Errorf("save %s together with their %s", r.Route, a.config.Lines[r.Route].Parent)
 	}
+	if _, kept := a.config.Instalments[r.Route]; kept {
+		return nil, fmt.Errorf("%s follow from their document", r.Route)
+	}
 	if action == "" {
 		if err := a.guardAttached(s, r, id, input); err != nil {
+			return nil, err
+		}
+		if err := givenByRules(r, input); err != nil {
 			return nil, err
 		}
 	}

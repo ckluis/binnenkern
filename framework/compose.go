@@ -35,6 +35,9 @@ type LineRule struct {
 	// Rest names an amount of the document that takes what the lines leave
 	// over, such as a deposit. Without it the lines have to use up everything.
 	Rest string `json:"Rest,omitempty"`
+	// Net names two amounts of a line, such as debit and credit. Only their
+	// difference stays, on the larger side, and an even line is left out.
+	Net []string `json:"Net,omitempty"`
 }
 type record struct {
 	resource *Resource
@@ -79,6 +82,9 @@ func (a *Engine) checkValue(target *Field, value any, made []string, from ...*Re
 		return false
 	}
 	ref, ok := value.(string)
+	if ok && strings.HasPrefix(ref, "-$") {
+		return numeric(target) && target.Signed && a.checkValue(target, ref[1:], made, from...)
+	}
 	if !ok || !strings.HasPrefix(ref, "$") {
 		return target.check(value)
 	}
@@ -131,6 +137,13 @@ func (r *Resource) fieldOrNil(name string) *Field {
 }
 func (a *Engine) valueOf(s *State, value any, made map[string]int, from ...record) any {
 	ref, ok := value.(string)
+	if ok && strings.HasPrefix(ref, "-$") {
+		// A minus in front turns an amount around, such as on a credit note.
+		if n, ok := a.valueOf(s, ref[1:], made, from...).(float64); ok && n != 0 {
+			return -n
+		}
+		return 0.0
+	}
 	if !ok || !strings.HasPrefix(ref, "$") {
 		return value
 	}
@@ -341,6 +354,9 @@ func (a *Engine) checkCreate(r *Resource, w *Rule, made []string) bool {
 		if f := dest.field(rule.Rest); rule.Rest != "" && (rule.Spread == "" || rule.Rest == rule.Spread || !numeric(f) || f.Formula != "" || f.Unit != dest.field(rule.Spread).Unit || w.Values[rule.Rest] != nil) {
 			return false
 		}
+		if len(rule.Net) != 0 && (len(rule.Net) != 2 || !numeric(into.field(rule.Net[0])) || !numeric(into.field(rule.Net[1])) || len(rule.Inputs) != 0) {
+			return false
+		}
 		if len(rule.Inputs) != 0 {
 			if a.lineKey(rule) == "" || rule.Merge || slices.ContainsFunc(w.Lines, func(x LineRule) bool { return x.Into == rule.Into && !slices.Equal(x.Inputs, rule.Inputs) }) {
 				return false
@@ -405,16 +421,37 @@ func (a *Engine) create(s *State, w *Rule, r *Resource, x Row, made map[string]i
 				values[rule.Rest] = f.round(rest)
 			}
 		}
+		if len(rule.Net) == 2 {
+			added = netted(into, rule.Net, added)
+		}
 		for _, line := range added {
 			if n, _ := line[rule.Nonzero].(float64); rule.Nonzero == "" || n != 0 {
 				lines[rule.Into] = append(lines[rule.Into], line)
 			}
 		}
 	}
+	if w.Filled && len(lines) == 0 {
+		return nil, nil
+	}
 	for route, list := range lines {
 		values[route] = list
 	}
 	return a.applyDocument(s, *a.resource(w.Create), 0, values, false, "@workflow")
+}
+
+// netted keeps the difference of two amounts on the larger side.
+func netted(r *Resource, keys []string, lines []Row) []Row {
+	x, y := r.field(keys[0]), r.field(keys[1])
+	return slices.DeleteFunc(lines, func(line Row) bool {
+		left := new(big.Rat).Sub(decimal(line[x.Name]), decimal(line[y.Name]))
+		line[x.Name], line[y.Name] = 0.0, 0.0
+		if left.Sign() > 0 {
+			line[x.Name] = x.round(left)
+		} else {
+			line[y.Name] = y.round(left.Neg(left))
+		}
+		return left.Sign() == 0
+	})
 }
 
 // spread makes lines add up to an amount. Chosen lines have to match it.
@@ -473,6 +510,9 @@ func (a *Engine) createEach(s *State, w *Rule, r *Resource, x Row, made map[stri
 		}
 		if e != nil {
 			return nil, e
+		}
+		if created == nil {
+			continue
 		}
 		out = append(out, num(created["id"]))
 	}
@@ -654,6 +694,8 @@ func (a *Engine) input(d Action, key string) *Field {
 type Choice struct {
 	Scope string `json:"Scope,omitempty"`
 	Match Row    `json:"Match,omitempty"`
+	// First suggests the first record that fits, also when there are more.
+	First bool `json:"First,omitempty"`
 }
 
 // chosen lists the records an input accepts. The second result tells whether
@@ -685,7 +727,7 @@ func (a *Engine) checkChoices(name string, d Action) error {
 	for key, c := range d.Choices {
 		bad := fmt.Errorf("invalid choices for %s on action %s", key, name)
 		f := a.input(d, key)
-		if !slices.Contains(d.Inputs, key) || f == nil || f.Ref == "" || c.Scope == "" && len(c.Match) == 0 || c.Scope != "" && a.config.Views[f.Ref][c.Scope] == nil {
+		if !slices.Contains(d.Inputs, key) || f == nil || f.Ref == "" || c.Scope == "" && len(c.Match) == 0 && !c.First || c.Scope != "" && a.config.Views[f.Ref][c.Scope] == nil {
 			return bad
 		}
 		for field, value := range c.Match {
@@ -711,7 +753,7 @@ func (a *Engine) suggest(d Action, key string, x Row) any {
 	if f := a.input(d, key); f != nil && f.Default != nil {
 		return a.defaultFor(*f)
 	}
-	if list, _ := a.chosen(d, key, x); len(list) == 1 {
+	if list, _ := a.chosen(d, key, x); len(list) == 1 || len(list) > 1 && d.Choices[key].First {
 		return list[0]["id"]
 	}
 	return nil
@@ -730,11 +772,16 @@ func (a *Engine) spreadable(d Action, rule LineRule, x Row) any {
 }
 func (a *Engine) checkCreates(name string, d Action) error {
 	bad := fmt.Errorf("invalid record created by action %s", name)
+	for _, k := range d.Optional {
+		if !slices.Contains(d.Inputs, k) || d.Self == k {
+			return bad
+		}
+	}
 	if d.Creates == nil {
 		if len(d.Suggest) > 0 && len(d.Inputs) == 0 {
 			return bad
 		}
-	} else if d.Event != "" || d.Extension != nil || d.After != "" || d.Self != "" || d.Creates.Each+d.Creates.If != "" || !a.checkCreate(a.resource(d.Resource), d.Creates, nil) {
+	} else if d.Event != "" || d.Extension != nil || d.After != "" || d.Self != "" || d.Creates.Each+d.Creates.If != "" || d.Creates.Filled || !a.checkCreate(a.resource(d.Resource), d.Creates, nil) {
 		return bad
 	}
 	for key, value := range d.Suggest {

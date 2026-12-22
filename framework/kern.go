@@ -423,7 +423,9 @@ func (a *Engine) compare(s Snapshot, extend, fill bool) (*Engine, error) {
 			}
 			// An extension may relax a rule. The stored values still satisfy it.
 			relaxed := extend && (f.Optional || !o.Optional) && (o.Unique || !f.Unique) && (f.Limit == 0 || o.Limit != 0 && f.Limit >= o.Limit)
-			if o.Key != f.Key || o.Type != f.Type || o.Ref != f.Ref || o.Managed != f.Managed || o.Private != f.Private || string(encode(o.Privacy)) != string(encode(f.Privacy)) || !relaxed && (o.Unique != f.Unique || o.Limit != f.Limit || o.Optional != f.Optional) {
+			// A stored value may become a calculated one, in the same column.
+			managed := o.Managed == f.Managed || extend && f.Formula != ""
+			if o.Key != f.Key || o.Type != f.Type || o.Ref != f.Ref || !managed || o.Private != f.Private || string(encode(o.Privacy)) != string(encode(f.Privacy)) || !relaxed && (o.Unique != f.Unique || o.Limit != f.Limit || o.Optional != f.Optional) {
 				return nil, fmt.Errorf("physical changes require a migration: %s", f.Name)
 			}
 		}

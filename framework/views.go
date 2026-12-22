@@ -370,7 +370,7 @@ func (v *view) functions(ctx Row) template.FuncMap {
 		"decimal":  func(n json.Number) (float64, error) { return n.Float64() },
 		"commands": v.commands, "related": v.related, "lines": v.lines, "editable": v.editable, "lineName": lineName, "lineReference": v.lineReference, "running": running, "exact": v.exact, "inputAmount": inputAmount, "lineRoutes": v.a.linesOf,
 		"position": func(i int) int { return i + 1 },
-		"sourceOf": func(f Field) string { link, _, _ := strings.Cut(f.From, "."); return link },
+		"sourceOf": sourceLinks,
 		"spares": func(n, from int) []int {
 			out := make([]int, max(0, min(n, 20)))
 			for i := range out {

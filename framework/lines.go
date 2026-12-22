@@ -175,6 +175,9 @@ func (a *Engine) applyDocument(s *State, r Resource, id int, input Row, runRule 
 				if e = a.guardAttached(s, child, num(line[child.prefix()+"_id"]), line); e != nil {
 					return nil, e
 				}
+				if e = givenByRules(child, line); e != nil {
+					return nil, e
+				}
 			}
 		}
 	}
@@ -206,6 +209,13 @@ func (a *Engine) applyDocument(s *State, r Resource, id int, input Row, runRule 
 			}
 			changed = changed || moved
 		}
+	}
+	if !create {
+		moved, e := a.passOn(s, r, before, s.find(r.Route, id))
+		if e != nil {
+			return nil, e
+		}
+		changed = changed || moved
 	}
 	if changed && !create {
 		a.touch(r, x)
@@ -336,6 +346,15 @@ func (a *Engine) checkDocument(s State, parent Resource, ids map[int]bool) error
 		for _, id := range slices.Sorted(maps.Keys(ids)) {
 			if x := s.find(parent.Route, id); x != nil {
 				documents = append(documents, x)
+			}
+		}
+	}
+	for _, f := range parent.Fields {
+		for _, x := range documents {
+			if n, ok := x[f.Key].(float64); ok && f.Formula != "" && f.settles(n) {
+				if e := f.bounds(n); e != nil {
+					return e
+				}
 			}
 		}
 	}
@@ -523,6 +542,11 @@ func (a *Engine) calculateHTTP(w http.ResponseWriter, req *http.Request) {
 	s := full.state.clone()
 	s.draft = r.Route
 	x, e := full.applyDocument(&s, *full.resource(r.Route), id, in, false, "")
+	if e == nil {
+		id = num(x["id"])
+		e = full.settle(&s, false, false)
+		x = s.find(r.Route, id)
+	}
 	if e != nil {
 		reply(w, Row{"problem": e.Error()})
 		return
@@ -653,8 +677,19 @@ func (v *view) lineReference(route string, i int, key string, value any) (Row, e
 	}
 	p := v.reference(route, *f, value, false)
 	p["name"] = lineName(route, i, key)
-	p["from"], _, _ = strings.Cut(f.From, ".")
+	p["from"] = sourceLinks(*f)
 	return p, nil
+}
+
+// sourceLinks names the links a copied value depends on. For a value that a
+// line takes from its document, that is the field of the document.
+func sourceLinks(f Field) string {
+	var out []string
+	for _, from := range f.sources() {
+		link, key, _ := strings.Cut(from, ".")
+		out = append(out, link, "."+key)
+	}
+	return strings.Join(out, " ")
 }
 
 // running adds the balance after each row, such as an account statement.

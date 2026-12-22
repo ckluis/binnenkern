@@ -31,7 +31,7 @@ func (f Field) schema() Row {
 		v["type"] = "string"
 		v["format"] = "date"
 	}
-	if f.Managed {
+	if f.Managed || f.Derived {
 		v["readOnly"] = true
 	}
 	if f.Formula != "" {
@@ -80,7 +80,7 @@ func (r Resource) shape(op string) Row {
 	props := Row{}
 	var req []string
 	for _, f := range r.Fields {
-		if f.Managed && op != "read" {
+		if (f.Managed || f.Derived) && op != "read" {
 			continue
 		}
 		if f.Key == "id" && op != "read" && op != "tool" {

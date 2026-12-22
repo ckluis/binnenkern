@@ -224,6 +224,14 @@ An action can also link records instead of creating them. `Attach` names the rec
 
 The caller sends the numbers, such as `"posting_lines": [41, 58]`. Only records without a link can be chosen, inside `Scope` and with the values of `Match`, and their amounts must add up to `Equals`. After that, only an action can change the link. An action with `"Detach": true` clears it again. `Suggest` lets the caller send nothing: the server then takes the suggestion, but only when it leaves no doubt.
 
+To take in every record that fits instead of asking which, set `"All": true`. `Date` is a path to a day on each record and `Until` the last day that counts, such as a tax return that collects all tax lines of its period:
+
+```json
+"Attach": {"Each": "posting_lines", "Link": "jln_txr_filed_fk", "Scope": "untaxed", "All": true, "Date": "jln_jrn_fk.jrn_date", "Until": "$txr_until"}
+```
+
+An entry that is added later with a date in that period has no link yet, so the next return picks it up.
+
 ### Rank likely matches
 
 `Suggestions` looks for records that probably belong to an open one. It compares amounts, dates and the words of a text, and says why in plain words.
@@ -247,6 +255,41 @@ Send the same body to `POST /api/actions/NAME/preview` and the server runs the a
 `record` is the record after the action. `made` holds the documents the action would create, as far as the caller may read them. `problem` is the refusal the caller would get. A text or date that is still empty does not count as a problem, so a half filled form already shows its amounts. Because of that, a preview without a problem is not a promise that the action will be accepted.
 
 In a page, add `data-preview` to the action form. `lines.js` asks for a preview when the form opens and after each change. A form that is always visible gets its first preview when the page loads. `lines.js` fills `data-show="credits.crd_amount"` from a new document, `data-show="inv_balance"` from the record, and `data-problem` with the refusal.
+
+### Spread an amount over due dates
+
+`Instalments` names a resource that holds the parts of a document. The framework writes the parts, and nobody edits them.
+
+```json
+"Instalments": {"invoice_parts": {
+  "Link": "ivp_inv_fk", "Position": "ivp_position", "Of": "ivp_of",
+  "Amount": "ivp_amount", "Open": "ivp_open", "Due": "ivp_due",
+  "Document": {"Amount": "inv_amount", "Open": "inv_balance", "Date": "inv_issued", "Due": "inv_due", "Next": "inv_next", "Scope": "open"},
+  "Plan": {"Link": "inv_ter_fk", "Steps": "term_lines", "Share": "tel_share", "Days": "tel_days", "MonthEnd": "tel_month_end"}
+}}
+```
+
+`Plan` reads the lines of the payment terms the document links to: a share in percent and the days after the date of the document. The last part takes the rest, so the parts always add up. A document without a plan has one part, due on its own date.
+
+What is paid or credited covers the earliest part first. `Due` on the document always holds the day its first open part is due, and `Next` what is open on it, which is a good amount to suggest for a payment. Outside `Scope` nothing is open, such as on a draft. Later changes to a plan leave the documents that were made with it alone. Reports by age can group the parts instead of the documents.
+
+To make a total reach something, such as shares that add up to 100, give the calculated field a `minimum` above zero. It is checked when all lines are in.
+
+### Offer a choice with a default
+
+`"Optional": ["pay_bnk_fk"]` lets a caller leave an input of an action empty. `"Choices": {"pay_bnk_fk": {"First": true}}` offers all records and starts with the first.
+
+### Set values with rules
+
+These settings belong to a field in registry.json.
+
+- `"derived": true` makes a field that only the application writes. People and API clients can read it, and an attempt to set it is refused.
+- `from` can list several sources, such as `"sol_prd_fk.prd_tax_fk, sor_acc_fk.acc_tax_fk"`. The first one with a value wins.
+- `"within": ["bil_sup_fk"]` makes a value unique among the records that share another one, such as an invoice number per supplier.
+
+In a page, `data-live` on an input of a `data-calculate` form keeps it equal to what the server works out while someone types, such as a due date that follows the payment terms.
+
+In the lines of a `Create`, `"Net": ["jln_debit", "jln_credit"]` keeps only the difference of two amounts, `"-$crl_amount"` turns an amount around, and `"Filled": true` leaves out a document that would have no lines.
 
 ### Reach a state in more than one way
 
@@ -873,10 +916,12 @@ Installation adds compatible entities, fields, workflows and lifecycles. Conflic
 When you add fields, formulas or tables to an app, its saved records are brought up to date.
 
 - A new required field takes the value it copies with `from`, or else its `default`. If it has neither, the upgrade stops and names the field and the number of records.
+- A new required link can look for its record with `infer`. `{"match": {"txc_rate": "sol_rate"}, "add": {"txc_name": "{txc_rate}% tax"}}` links each line to the tax code with its rate, and adds that code when there is none.
+- Documents that get instalments keep their due date and have one part. New terms count from the next document.
 - Formulas are calculated again.
 - When a record in `Records` gives a value for the new field, that record takes it instead of the default.
 - `Records` in app.json lists reference records that the rules rely on, by resource, such as the accounts a workflow posts to. Each one needs its id. Missing ones are added to new and existing workspaces. Existing ones are never overwritten.
-- An existing field can become optional, stop being unique or allow longer text.
+- An existing field can become a calculated one, become optional, stop being unique or allow longer text.
 - Each changed record gets a new version, so a form opened before the upgrade cannot overwrite it.
 
 A file workspace upgrades when it opens, and the file itself changes at the next save. Copy it first if you may need to go back. For PostgreSQL, compare the files of the app with the database, then apply the version that the plan prints:

@@ -23,7 +23,15 @@ type Attach struct {
 	// Suggest names the suggestions that stand in when the caller chooses
 	// nothing. Only one that leaves no doubt is used.
 	Suggest string `json:"Suggest,omitempty"`
+	// All ties every record that fits, without a choice. Date is a path to a
+	// day on each record, and Until a value it cannot be later than.
+	All   bool   `json:"All,omitempty"`
+	Date  string `json:"Date,omitempty"`
+	Until string `json:"Until,omitempty"`
 }
+
+// asks tells whether a caller chooses the records.
+func (t *Attach) asks() bool { return t != nil && !t.Detach && !t.All }
 
 const mostAttached = 500
 
@@ -49,10 +57,18 @@ func (a *Engine) checkAttach(name string, d Action) error {
 		return bad
 	}
 	if t.Detach {
-		if t.Scope+t.Amount+t.Equals+t.Suggest != "" || len(t.Match) > 0 {
+		if t.Scope+t.Amount+t.Equals+t.Suggest+t.Date+t.Until != "" || t.All || len(t.Match) > 0 {
 			return bad
 		}
 		return nil
+	}
+	if t.All && t.Amount+t.Suggest != "" || (t.Date == "") != (t.Until == "") {
+		return bad
+	}
+	if t.Date != "" {
+		if f, _ := a.trace(each, t.Date); f == nil || f.Type != "date" || !a.checkValue(f, t.Until, nil, r) {
+			return bad
+		}
 	}
 	if t.Scope != "" && a.config.Views[t.Each][t.Scope] == nil || (t.Amount == "") != (t.Equals == "") {
 		return bad
@@ -109,8 +125,14 @@ func (a *Engine) loose(d Action, x Row) []Row {
 		rows = slices.Clone(a.state.all(each.Route))
 	}
 	key := each.field(t.Link).Key
+	last := ""
+	if t.Until != "" {
+		if last = plain(a.valueOf(&a.state, t.Until, nil, record{a.resource(d.Resource), x})); last == "" {
+			return nil
+		}
+	}
 	return slices.DeleteFunc(rows, func(row Row) bool {
-		return row[key] != nil || !a.eligible(Action{Resource: t.Each, Scope: t.Scope}, row)
+		return row[key] != nil || last != "" && plain(a.follow(each, row, t.Date)) > last || !a.eligible(Action{Resource: t.Each, Scope: t.Scope}, row)
 	})
 }
 
@@ -130,6 +152,15 @@ func (a *Engine) pickAttached(d Action, x, in Row) (Row, []int, error) {
 		return in, nil, nil
 	}
 	var ids []int
+	if t.All {
+		if a.root != nil {
+			a = a.root
+		}
+		for _, row := range a.loose(d, x) {
+			ids = append(ids, num(row["id"]))
+		}
+		return in, ids, nil
+	}
 	raw, given := in[t.Each]
 	if given {
 		clean := Row{}

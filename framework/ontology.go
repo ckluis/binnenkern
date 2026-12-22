@@ -121,8 +121,8 @@ func (a *Engine) graph(editor bool) Graph {
 			if f.Formula != "" {
 				refs("field:"+f.Name, f.Formula)
 			}
-			if f.From != "" {
-				refs("field:"+f.Name, f.From)
+			for _, from := range f.sources() {
+				refs("field:"+f.Name, from)
 			}
 		}
 	}

@@ -68,6 +68,19 @@
    const field=!input.closest('[data-line]')&&data.record[input.name]
    if(field&&input.value===''&&input!==document.activeElement)input.value=field.input
   }
+  // A value the rules can set follows the document while it is written.
+  for(const input of all('[data-live]',form)){
+   const field=data.record[input.name]
+   if(field&&input!==document.activeElement)input.value=field.input
+  }
+ }
+ // What was copied from the old choice goes, and the server supplies the new
+ // values. A line can copy from the document, such as the tax of a customer.
+ function forget(input){
+  for(const other of all('[data-from~="'+input.name+'"]',input.form))if(input.value&&!other.closest('[data-line]')){
+   other.value='';forget(other)
+  }
+  for(const other of all('[data-from~=".'+input.name+'"]',input.form))other.value=''
  }
  function fill(row,line){
   for(const cell of all('[data-show]',row))cell.textContent=line[cell.dataset.show]?.text||''
@@ -120,15 +133,15 @@
  },true)
  document.addEventListener('change',e=>{
   const input=e.target,row=input.closest?.('[data-line]')
-  if(!row&&input.form?.dataset.calculate&&input.value){
-   for(const other of all('[data-from="'+input.name+'"]',input.form))if(!other.closest('[data-line]'))other.value=''
+  if(!row&&input.form?.dataset.calculate&&(input.value||one('[data-from~=".'+input.name+'"]',input.form))){
+   forget(input)
    changed(input.form)
    return
   }
   const key=/\[(\w+)\]$/.exec(input.name||'')?.[1]
   if(!row||!key)return
   // A new product brings its own name and price. The server supplies them.
-  for(const other of all('[data-from="'+key+'"]',row))if(input.value)other.value=''
+  for(const other of all('[data-from~="'+key+'"]',row))if(input.value)other.value=''
   changed(input.form)
  })
  document.addEventListener('keydown',e=>{

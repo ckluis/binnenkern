@@ -24,29 +24,39 @@ type Field struct {
 	CurrencyField string   `json:"currencyField,omitempty"`
 	Minimum       *float64 `json:"minimum,omitempty"`
 	// Signed money can be below zero, such as a withdrawal.
-	Signed        bool        `json:"signed,omitempty"`
-	Maximum       *float64    `json:"maximum,omitempty"`
-	MultipleOf    *float64    `json:"multipleOf,omitempty"`
-	Privacy       *DataPolicy `json:"privacy,omitempty"`
-	Managed       bool        `json:"managed,omitempty"`
-	Formula       string      `json:"formula,omitempty"`
-	From          string      `json:"from,omitempty"`
-	Default       any         `json:"default,omitempty"`
-	Unique        bool        `json:"unique,omitempty"`
-	Pattern       string      `json:"pattern,omitempty"`
-	Name          string      `json:"name"`
-	Key           string      `json:"key"`
-	Label         string      `json:"label"`
-	Type          string      `json:"type"`
-	Description   string      `json:"description"`
-	Ref           string      `json:"ref,omitempty"`
-	Limit         int         `json:"limit,omitempty"`
-	Unit          string      `json:"unit,omitempty"`
-	Enum          []string    `json:"enum,omitempty"`
-	Probabilities []int       `json:"probabilities,omitempty"`
-	Synonyms      []string    `json:"synonyms,omitempty"`
-	Private       bool        `json:"private,omitempty"`
-	Optional      bool        `json:"optional,omitempty"`
+	Signed     bool        `json:"signed,omitempty"`
+	Maximum    *float64    `json:"maximum,omitempty"`
+	MultipleOf *float64    `json:"multipleOf,omitempty"`
+	Privacy    *DataPolicy `json:"privacy,omitempty"`
+	Managed    bool        `json:"managed,omitempty"`
+	Formula    string      `json:"formula,omitempty"`
+	// From copies a value when a link is set, such as the price of a product. A
+	// list separated by commas takes the first that has a value.
+	From string `json:"from,omitempty"`
+	// Derived values are written by the rules of the application. People and
+	// API clients can read them and not set them.
+	Derived bool `json:"derived,omitempty"`
+	// Within limits Unique to the records that share these values, such as an
+	// invoice number per supplier.
+	Within []string `json:"within,omitempty"`
+	// Infer fills this link in records from before it existed.
+	Infer         *Infer   `json:"infer,omitempty"`
+	Default       any      `json:"default,omitempty"`
+	Unique        bool     `json:"unique,omitempty"`
+	Pattern       string   `json:"pattern,omitempty"`
+	Name          string   `json:"name"`
+	Key           string   `json:"key"`
+	Label         string   `json:"label"`
+	Type          string   `json:"type"`
+	Description   string   `json:"description"`
+	Ref           string   `json:"ref,omitempty"`
+	Limit         int      `json:"limit,omitempty"`
+	Unit          string   `json:"unit,omitempty"`
+	Enum          []string `json:"enum,omitempty"`
+	Probabilities []int    `json:"probabilities,omitempty"`
+	Synonyms      []string `json:"synonyms,omitempty"`
+	Private       bool     `json:"private,omitempty"`
+	Optional      bool     `json:"optional,omitempty"`
 }
 type Resource struct {
 	Route  string  `json:"route"`
@@ -63,6 +73,8 @@ type Rule struct {
 	// and nothing is created when it is empty, zero or false.
 	Each string `json:"Each,omitempty"`
 	If   string `json:"If,omitempty"`
+	// Filled leaves the document out when none of its lines remain.
+	Filled bool `json:"Filled,omitempty"`
 }
 type Condition struct {
 	Field, Op string
@@ -89,9 +101,11 @@ type Config struct {
 	Deliveries map[string]Delivery  `json:"Deliveries,omitempty"`
 	Lifecycles map[string]Lifecycle `json:"Lifecycles,omitempty"`
 	Lines      map[string]Lines     `json:"Lines,omitempty"`
-	Locks      map[string]Lock      `json:"Locks,omitempty"`
-	SavedViews *SavedViews          `json:"SavedViews,omitempty"`
-	Prints     map[string]Print     `json:"Prints,omitempty"`
+	// Instalments spread what a document costs over the days it falls due.
+	Instalments map[string]Instalments `json:"Instalments,omitempty"`
+	Locks       map[string]Lock        `json:"Locks,omitempty"`
+	SavedViews  *SavedViews            `json:"SavedViews,omitempty"`
+	Prints      map[string]Print       `json:"Prints,omitempty"`
 	// Singles are resources with one record at most, such as the company.
 	Singles []string `json:"Singles,omitempty"`
 	// Statements are the running accounts of a customer or supplier.
@@ -355,6 +369,21 @@ func Open(o Options) (*Engine, error) {
 		if e := a.addRecords(&s); e != nil {
 			return nil, e
 		}
+		if len(a.config.Instalments) > 0 {
+			s.ready()
+			// The parts of a document exist before anything links to them. What
+			// cannot be calculated yet is settled again below.
+			_ = a.calculateAll(&s)
+			s = s.clone()
+			if e := a.settle(&s, true, false); e != nil {
+				return nil, e
+			}
+		}
+		s.ready()
+		s = s.clone()
+		if e := a.infer(&s); e != nil {
+			return nil, e
+		}
 		if e := a.fillRequired(&s); e != nil {
 			return nil, e
 		}
@@ -362,6 +391,12 @@ func Open(o Options) (*Engine, error) {
 		if e := a.calculateAll(&s); e != nil {
 			return nil, e
 		}
+		s.ready()
+		s = s.clone()
+		if e := a.settle(&s, true, false); e != nil {
+			return nil, e
+		}
+		s.ready()
 	}
 	if o.DatabaseURL != "" {
 		if o.InitDatabase && o.ImportState {
@@ -624,6 +659,12 @@ func (a *Engine) checkModel() error {
 	if err := a.checkFormulas(); err != nil {
 		return err
 	}
+	if err := a.checkInstalments(); err != nil {
+		return err
+	}
+	if err := a.checkInfer(); err != nil {
+		return err
+	}
 	if err := a.checkLines(); err != nil {
 		return err
 	}
@@ -878,8 +919,24 @@ func (a *Engine) validateRecords(s State, r *Resource, pick map[string]map[int]b
 		for i := range r.Fields {
 			f := &r.Fields[i]
 			v := x[f.Key]
+			if n, ok := v.(float64); ok && f.Formula != "" {
+				if e := f.bounds(n); e != nil {
+					return e
+				}
+			}
 			if !f.check(v) || !f.currencyValid(*r, x) {
 				return fmt.Errorf("invalid %s on %s #%d", f.Name, r.Route, id)
+			}
+			if len(f.Within) > 0 && v != nil {
+				group := f.Name
+				for _, k := range f.Within {
+					group += fmt.Sprintf("/%v", x[r.field(k).Key])
+				}
+				if repeated(group, f.Key, v, func(y Row) bool {
+					return !slices.ContainsFunc(f.Within, func(k string) bool { return y[r.field(k).Key] != x[r.field(k).Key] })
+				}) {
+					return fmt.Errorf("another %s of this %s has the same %s", strings.ToLower(r.noun()), strings.ToLower(r.field(f.Within[0]).Label), strings.ToLower(f.Label))
+				}
 			}
 			if f.Unique && v != nil && repeated(f.Name, f.Key, v, func(Row) bool { return true }) {
 				return fmt.Errorf("another %s has the same %s", strings.ToLower(r.noun()), f.Label)
@@ -956,6 +1013,9 @@ func (a *Engine) commit(s State) error {
 		return forbidden
 	}
 	a.clean(&s)
+	if e := a.settle(&s, false, false); e != nil {
+		return e
+	}
 	a.refreshLinks(&s, false)
 	if e := a.validate(s); e != nil {
 		return e

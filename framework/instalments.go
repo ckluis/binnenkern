@@ -1,0 +1,275 @@
+package binnenkern
+
+import (
+	"fmt"
+	"math/big"
+	"slices"
+	"time"
+)
+
+// Instalments names a resource that splits the amount of a document over the
+// days it falls due. The framework keeps these records: it writes them when
+// the document is saved, and lowers what is open on them, earliest first,
+// when the document is paid or credited. Nobody edits them.
+type Instalments struct {
+	// These are fields of the part itself. Of counts the parts, and Position
+	// numbers them.
+	Link, Position, Amount, Open, Due string
+	Of                                string             `json:"Of,omitempty"`
+	Document                          InstalmentDocument `json:"Document"`
+	Plan                              *InstalmentPlan    `json:"Plan,omitempty"`
+}
+
+// InstalmentDocument names fields of the document. Due always holds the day
+// the first open part is due, and Next what is open on it.
+type InstalmentDocument struct {
+	Amount, Open, Date, Due string
+	Next                    string `json:"Next,omitempty"`
+	// Outside this view nothing is open, such as on a draft.
+	Scope string `json:"Scope,omitempty"`
+}
+
+// InstalmentPlan reads the parts from the steps of a plan the document links
+// to, such as payment terms. Without that link the document has one part, due
+// on its own date.
+type InstalmentPlan struct {
+	Link, Steps, Share, Days string
+	// MonthEnd moves a day on to the end of its month.
+	MonthEnd string `json:"MonthEnd,omitempty"`
+}
+
+func (a *Engine) checkInstalments() error {
+	for route, p := range a.config.Instalments {
+		bad := fmt.Errorf("invalid instalments %s", route)
+		r := a.resource(route)
+		link := r.fieldOrNil(p.Link)
+		if link == nil || a.isLine(route) || link.Ref == "" || link.Optional {
+			return bad
+		}
+		is := func(r *Resource, name, kind string) bool {
+			f := r.fieldOrNil(name)
+			return f != nil && f.Type == kind && f.Ref == "" && f.Formula == "" && !f.protected()
+		}
+		d, doc := p.Document, a.resource(link.Ref)
+		if !is(r, p.Position, "integer") || !is(r, p.Amount, "number") || !is(r, p.Open, "number") || !is(r, p.Due, "date") || p.Of != "" && !is(r, p.Of, "integer") {
+			return bad
+		}
+		amount, open := doc.field(d.Amount), doc.field(d.Open)
+		if !numeric(amount) || !numeric(open) || amount.Unit != open.Unit || amount.Unit != r.field(p.Amount).Unit || !is(doc, d.Date, "date") || !is(doc, d.Due, "date") {
+			return bad
+		}
+		if d.Next != "" {
+			if !is(doc, d.Next, "number") || !doc.field(d.Next).Optional || doc.field(d.Next).Unit != amount.Unit {
+				return bad
+			}
+			doc.field(d.Next).Managed = true
+		}
+		if d.Scope != "" && a.config.Views[doc.Route][d.Scope] == nil {
+			return bad
+		}
+		if plan := p.Plan; plan != nil {
+			terms := doc.fieldOrNil(plan.Link)
+			steps := a.resource(plan.Steps)
+			if terms == nil || terms.Ref == "" || steps == nil || a.config.Lines[plan.Steps].Parent != terms.Ref || !is(steps, plan.Share, "number") || !is(steps, plan.Days, "integer") || plan.MonthEnd != "" && !is(steps, plan.MonthEnd, "boolean") {
+				return bad
+			}
+		}
+	}
+	return nil
+}
+
+type part struct {
+	amount *big.Rat
+	due    string
+}
+
+// parts lays out a document as its plan says. The last part takes the rest, so
+// that rounding never loses a cent.
+func (a *Engine) parts(s *State, p Instalments, doc *Resource, x Row) []part {
+	d := p.Document
+	total := decimal(x[doc.field(d.Amount).Key])
+	if plan := p.Plan; plan != nil && x[doc.field(plan.Link).Key] != nil {
+		steps := a.resource(plan.Steps)
+		rows := a.lineRows(*s, plan.Steps, num(x[doc.field(plan.Link).Key]))
+		start, e := time.Parse(time.DateOnly, plain(x[doc.field(d.Date).Key]))
+		if len(rows) > 0 && e == nil {
+			out := make([]part, len(rows))
+			left := new(big.Rat).Set(total)
+			for i, step := range rows {
+				day := start.AddDate(0, 0, num(step[steps.field(plan.Days).Key]))
+				if plan.MonthEnd != "" && step[steps.field(plan.MonthEnd).Key] == true {
+					day = time.Date(day.Year(), day.Month()+1, 0, 0, 0, 0, 0, time.UTC)
+				}
+				share := new(big.Rat).Mul(total, decimal(step[steps.field(plan.Share).Key]))
+				amount := decimal(doc.field(d.Amount).round(share.Quo(share, big.NewRat(100, 1))))
+				if i == len(rows)-1 || amount.Cmp(left) > 0 {
+					amount = new(big.Rat).Set(left)
+				}
+				left.Sub(left, amount)
+				out[i] = part{amount, day.Format(time.DateOnly)}
+			}
+			slices.SortStableFunc(out, func(x, y part) int {
+				if x.due < y.due {
+					return -1
+				} else if x.due > y.due {
+					return 1
+				}
+				return 0
+			})
+			return out
+		}
+	}
+	return []part{{total, plain(x[doc.field(d.Due).Key])}}
+}
+
+// settle brings the parts of every changed document up to date. A plan that
+// changes later leaves the documents alone that were made with it.
+func (a *Engine) settle(s *State, all, saved bool) error {
+	for _, r := range a.model {
+		p, ok := a.config.Instalments[r.Route]
+		if !ok {
+			continue
+		}
+		doc := a.resource(r.field(p.Link).Ref)
+		var ids []int
+		if all || s.touched == nil {
+			for _, x := range s.Rows[doc.Route] {
+				ids = append(ids, num(x["id"]))
+			}
+		} else {
+			for id := range s.touched[doc.Route] {
+				ids = append(ids, id)
+			}
+			slices.Sort(ids)
+		}
+		link := r.field(p.Link).Key
+		held := func(id int) []Row { return slices.Clone(s.where(r.Route, link, float64(id))) }
+		if len(ids) > 50 {
+			// Many documents share one pass over the parts.
+			of := map[int][]Row{}
+			for _, x := range s.Rows[r.Route] {
+				of[num(x[link])] = append(of[num(x[link])], x)
+			}
+			held = func(id int) []Row { return of[id] }
+		}
+		for _, id := range ids {
+			if e := a.settleOne(s, &r, p, doc, id, held(id), saved); e != nil {
+				return e
+			}
+		}
+	}
+	return nil
+}
+func (a *Engine) settleOne(s *State, r *Resource, p Instalments, doc *Resource, id int, current []Row, saved bool) error {
+	x, d := s.find(doc.Route, id), p.Document
+	link := r.field(p.Link).Key
+	if x == nil {
+		for _, old := range current {
+			s.remove(r.Route, num(old["id"]))
+		}
+		return nil
+	}
+	amount, open, due := r.field(p.Amount).Key, r.field(p.Open).Key, r.field(p.Due).Key
+	place := r.field(p.Position).Key
+	slices.SortStableFunc(current, func(x, y Row) int { return num(x[place]) - num(y[place]) })
+
+	// The plan is read again only when the document itself changed.
+	var before Row
+	if !saved && s.touched != nil && s.index != nil {
+		before = s.index.find(doc.Route, id)
+	}
+	keys := []string{doc.field(d.Amount).Key, doc.field(d.Date).Key}
+	if p.Plan == nil || x[doc.field(p.Plan.Link).Key] == nil {
+		keys = append(keys, doc.field(d.Due).Key)
+	}
+	if p.Plan != nil {
+		keys = append(keys, doc.field(p.Plan.Link).Key)
+	}
+	replan := len(current) == 0 || before != nil && slices.ContainsFunc(keys, func(k string) bool { return before[k] != x[k] })
+	sum := new(big.Rat)
+	for _, row := range current {
+		sum.Add(sum, decimal(row[amount]))
+	}
+	replan = replan || sum.Cmp(decimal(x[doc.field(d.Amount).Key])) != 0
+	var list []part
+	if replan {
+		list = a.parts(s, p, doc, x)
+	} else {
+		for _, row := range current {
+			list = append(list, part{decimal(row[amount]), plain(row[due])})
+		}
+	}
+
+	counts := a.eligible(Action{Resource: doc.Route, Scope: d.Scope}, x)
+	covered := new(big.Rat).Sub(decimal(x[doc.field(d.Amount).Key]), decimal(x[doc.field(d.Open).Key]))
+	first, next := list[0].due, new(big.Rat)
+	if counts {
+		first = list[len(list)-1].due
+	}
+	for i, item := range list {
+		left := new(big.Rat)
+		if counts {
+			paid := covered
+			if paid.Cmp(item.amount) > 0 {
+				paid = item.amount
+			}
+			left.Sub(item.amount, paid)
+			covered = new(big.Rat).Sub(covered, paid)
+		}
+		if left.Sign() > 0 && next.Sign() == 0 {
+			first, next = item.due, left
+		}
+		want := Row{link: float64(id), place: float64(i + 1), amount: r.field(p.Amount).round(item.amount), open: r.field(p.Open).round(left), due: item.due}
+		if p.Of != "" {
+			want[r.field(p.Of).Key] = float64(len(list))
+		}
+		if e := a.keepPart(s, r, current, i, want); e != nil {
+			return e
+		}
+	}
+	for _, old := range current[min(len(list), len(current)):] {
+		s.remove(r.Route, num(old["id"]))
+	}
+	values := Row{doc.field(d.Due).Key: first}
+	if d.Next != "" {
+		values[doc.field(d.Next).Key] = doc.field(d.Next).round(next)
+	}
+	for k, v := range values {
+		if x[k] == v {
+			continue
+		}
+		x = s.edit(doc.Route, id)
+		x[k] = v
+		a.touch(*doc, x)
+	}
+	return nil
+}
+
+// keepPart writes one part when it is new or different.
+func (a *Engine) keepPart(s *State, r *Resource, current []Row, i int, want Row) error {
+	var x Row
+	if i < len(current) {
+		x = current[i]
+		same := true
+		for k, v := range want {
+			same = same && x[k] == v
+		}
+		if same {
+			return nil
+		}
+		x = s.edit(r.Route, num(x["id"]))
+		for k, v := range want {
+			x[k] = v
+		}
+		a.touch(*r, x)
+	} else {
+		x = Row{"id": float64(max(s.Sequences[r.Route], s.last(r.Route)) + 1), "version": 1.0}
+		for k, v := range want {
+			x[k] = v
+		}
+		a.fill(s, *r, Row{}, x, Row{}, true)
+		s.put(r.Route, x)
+	}
+	_, e := a.calculate(s, *r, x)
+	return e
+}

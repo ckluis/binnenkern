@@ -81,7 +81,7 @@ func (a *Engine) planEdit(r Resource, in Row) ExecutionPlan {
 		if f.Key == "version" {
 			continue
 		}
-		if f.Ref != "" || f.Unique || f.historyExcluded() {
+		if f.Ref != "" || f.Unique || len(f.Within) > 0 || f.Derived || f.historyExcluded() {
 			return full("Relationship, uniqueness or protected value")
 		}
 		for _, dep := range a.dependencies() {
