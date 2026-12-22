@@ -320,7 +320,11 @@ func (a *Engine) checkFormulas() error {
 	return nil
 }
 
-var daysAhead = regexp.MustCompile(`^in([1-9][0-9]{0,2})days$`)
+// Views name days around today: in30days, or last14days for the first of them.
+var (
+	daysAhead = regexp.MustCompile(`^in([1-9][0-9]{0,2})days$`)
+	daysBack  = regexp.MustCompile(`^last([1-9][0-9]{0,2})days$`)
+)
 
 // isRelativeDay accepts $today, $tomorrow, $lastMonthEnd and up to $in999days.
 func isRelativeDay(v string) bool {
@@ -656,6 +660,17 @@ func (a *Engine) fill(s *State, r Resource, before, x, input Row, create bool) {
 			x[f.Key] = a.defaultFor(f)
 		}
 	}
+}
+
+// effects are the values an action sets. A date can be relative, such as $today.
+func (a *Engine) effects(d Action) Row {
+	r, out := a.resource(d.Resource), maps.Clone(d.Set)
+	for k, v := range out {
+		if f := r.fieldOrNil(k); f != nil && relativeDay(*f, v) {
+			out[k] = a.relative(fmt.Sprint(v))
+		}
+	}
+	return out
 }
 func (a *Engine) defaultFor(f Field) any {
 	if relativeDay(f, f.Default) {

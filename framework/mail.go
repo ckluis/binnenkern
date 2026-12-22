@@ -575,6 +575,12 @@ func (a *Engine) email(form url.Values) (Row, error) {
 	if do == "" || do == "send" {
 		return a.sendMail(m, form)
 	}
+	if do == "each" {
+		return a.sendEach(form)
+	}
+	if list := strings.Split(form.Get("id"), ","); do == "cancel" && len(list) > 1 {
+		return a.cancelEach(list)
+	}
 	id := parseID(form.Get("id"))
 	x := m.full.state.find(m.r.Route, id)
 	if x == nil {
@@ -707,6 +713,161 @@ func (a *Engine) sendMail(m *mailing, form url.Values) (Row, error) {
 		return nil, e
 	}
 	return Row{"id": mailID, "about": about, "status": mailQueued, "href": cmpOr(a.mailPath(route, id), a.home())}, nil
+}
+
+// mostLetters limits how many emails one step writes.
+const mostLetters = 100
+
+// letters prepares an email for each of several records of one kind, all from
+// the same template. It says what stops an email, so that a person sees that
+// before the others go out.
+func (a *Engine) letters(route string, ids []int, template int) Row {
+	if !a.mayMail(route) || a.resource(route) == nil || len(ids) == 0 {
+		return nil
+	}
+	out := Row{"route": route, "template": template, "templates": []Row{}, "from": a.sender(), "ready": a.main().opt.Mailer != nil, "hold": int(mailHold / time.Second), "then": nil}
+	items, count := []Row{}, 0
+	seen := map[int]bool{}
+	for _, id := range ids {
+		x := a.state.find(route, id)
+		if x == nil || seen[id] || len(items) == mostLetters {
+			continue
+		}
+		seen[id] = true
+		r := a.resource(route)
+		item := Row{"id": id, "about": joinRecord(route, id), "number": numberOf(r, id), "title": a.recordTitle(*r, x), "href": a.mailPath(route, id), "to": "", "subject": "", "body": "", "document": nil, "problem": ""}
+		if l := a.compose(route, id, template); l == nil {
+			item["problem"] = "It cannot go out at this step"
+		} else {
+			for _, k := range []string{"to", "subject", "body", "document"} {
+				item[k] = l[k]
+			}
+			if len(l["templates"].([]Row)) > 0 {
+				out["templates"], out["template"] = l["templates"], l["template"]
+			}
+			if l["then"] != nil {
+				out["then"] = l["then"]
+			}
+			if l["to"] == "" {
+				item["problem"] = "There is no email address"
+			} else if l["subject"] == "" || l["body"] == "" {
+				item["problem"] = "The template has no text"
+			}
+		}
+		if item["problem"] == "" {
+			count++
+		}
+		items = append(items, item)
+	}
+	if len(items) == 0 {
+		return nil
+	}
+	out["items"], out["count"] = items, count
+	return out
+}
+
+// sendEach writes one email for each record. Each is saved on its own, so one
+// that cannot go out does not stop the others.
+func (a *Engine) sendEach(form url.Values) (Row, error) {
+	route := form.Get("about")
+	ids := []int{}
+	for _, v := range form["rows"] {
+		for part := range strings.SplitSeq(v, ",") {
+			ids = append(ids, parseID(part))
+		}
+	}
+	if len(ids) == 0 || len(ids) > mostLetters {
+		return nil, fmt.Errorf("choose 1 to %d records", mostLetters)
+	}
+	if !a.mayMail(route) || a.resource(route) == nil {
+		return nil, forbidden
+	}
+	done, failed, sent, left := []Row{}, []Row{}, []string{}, []string{}
+	for _, id := range ids {
+		b := a
+		if a.root != nil {
+			b = a.root.as(a.actor)
+		}
+		l := b.letters(route, []int{id}, parseID(form.Get("template")))
+		if l == nil || len(l["items"].([]Row)) == 0 {
+			failed = append(failed, Row{"title": numberOf(a.resource(route), id), "reason": "This record is not available."})
+			continue
+		}
+		item := l["items"].([]Row)[0]
+		reason := argString(item, "problem")
+		if reason == "" {
+			in := url.Values{"about": {argString(item, "about")}, "to": {argString(item, "to")}, "subject": {argString(item, "subject")}, "body": {argString(item, "body")}}
+			if item["document"] != nil {
+				in.Set("document", "1")
+			}
+			if then, ok := l["then"].(Row); ok {
+				in.Set("then", argString(then, "name"))
+			}
+			x, e := b.sendMail(b.mailing(), in)
+			if e == nil {
+				sent = append(sent, fmt.Sprint(x["id"]))
+			} else {
+				reason = e.Error()
+			}
+		}
+		title := argString(item, "number") + " " + argString(item, "title")
+		if reason == "" {
+			done = append(done, Row{"id": id, "title": title})
+		} else {
+			left = append(left, strconv.Itoa(id))
+			failed = append(failed, Row{"id": id, "title": title, "reason": reason})
+		}
+	}
+	if len(done) == 0 {
+		return nil, fmt.Errorf("no email was sent. %v: %v", failed[0]["title"], failed[0]["reason"])
+	}
+	return Row{"label": "Email", "done": done, "failed": failed, "href": address("/email", url.Values{"about": {route}, "sent": {strings.Join(sent, ",")}, "rows": {strings.Join(left, ",")}})}, nil
+}
+
+// cancelEach takes back the emails of a list that have not left yet.
+func (a *Engine) cancelEach(list []string) (Row, error) {
+	n := 0
+	for _, id := range list {
+		b := a
+		if a.root != nil {
+			b = a.root.as(a.actor)
+		}
+		m := b.mailing()
+		if x := m.full.state.find(m.r.Route, parseID(id)); x == nil || x[m.status] != mailQueued {
+			continue
+		}
+		if _, e := b.email(url.Values{"do": {"cancel"}, "id": {id}}); e == nil {
+			n++
+		}
+	}
+	if n == 0 {
+		return nil, fmt.Errorf("these emails can no longer be taken back")
+	}
+	return Row{"count": n}, nil
+}
+
+// sentMails shows several emails of the caller after they were written.
+func (a *Engine) sentMails(list string) Row {
+	m := a.mailing()
+	if m == nil || list == "" {
+		return nil
+	}
+	items, waiting := []Row{}, []string{}
+	for id := range strings.SplitSeq(list, ",") {
+		x := m.full.state.find(m.r.Route, parseID(id))
+		if x == nil || len(items) == mostLetters {
+			continue
+		}
+		route, record := splitRecord(x[m.about])
+		if !a.reads(route, record) || a.policy != nil && num(x[m.author]) != a.actor.User {
+			continue
+		}
+		if x[m.status] == mailQueued {
+			waiting = append(waiting, id)
+		}
+		items = append(items, Row{"id": x["id"], "to": argString(x, m.to), "subject": argString(x, m.subject), "status": x[m.status], "detail": argString(x, m.detail), "number": numberOf(a.resource(route), record), "href": a.mailPath(route, record) + "#emails"})
+	}
+	return Row{"items": items, "waiting": strings.Join(waiting, ","), "count": len(waiting)}
 }
 
 // emails is what a page shows of the emails about one record, the latest first.

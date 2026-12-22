@@ -404,6 +404,11 @@ function selection(root){
   const n=picked(root).reduce((n,b)=>n+Number(b.dataset.amount||0),0)
   sum.textContent=sum.dataset.sum?new Intl.NumberFormat(document.documentElement.lang||'en',{style:'currency',currency:sum.dataset.sum}).format(n):String(n)
  }
+ for(const link of all('a[data-rows]',root)){
+  const url=new URL(link.href)
+  url.searchParams.set('rows',picked(root).map(b=>b.value.split(':')[0]).join(','))
+  link.href=url
+ }
  for(const link of all('a[data-export-picked]',root)){
   const url=new URL(link.href),rows=picked(root)
   url.searchParams.delete('where')
@@ -695,8 +700,10 @@ document.addEventListener('click',async e=>{
  try{
   const found=await ask('resource='+resource+'&id='+id),command=found.actions.find(x=>x.name===button.dataset.run)
   if(!command||command.reason)return notice(command?.reason||'Not available')
-  if(button.closest('[data-key]'))returnTo=linkIn(button.closest('[data-key]'))
-  act(command,{...found.record,href:pageBase+found.record.href})
+  const link=button.closest('[data-key]')&&linkIn(button.closest('[data-key]'))
+  if(link)returnTo=link
+  // An item can lead to another page than that of its record.
+  act(command,{...found.record,href:link?new URL(link.href).pathname:pageBase+found.record.href})
  }catch(error){notice(error.message)}
 })
 // Opening an item of the inbox marks it as read.

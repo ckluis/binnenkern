@@ -245,7 +245,7 @@ func (a *Engine) act(name string, in Row, editor bool, trial *State) (Row, error
 			}
 		}
 	}
-	for k, v := range d.Set {
+	for k, v := range a.effects(d) {
 		values[k] = v
 	}
 	root := a
@@ -282,6 +282,17 @@ func (a *Engine) act(name string, in Row, editor bool, trial *State) (Row, error
 		if err = a.writer().trigger(state, full, nil, updated, name); err != nil {
 			return nil, err
 		}
+		// The date moves on as well when a person is ahead of the schedule.
+		if moved, err := a.writer().moveOn(state, name, id); err != nil {
+			return nil, err
+		} else if moved {
+			updated = state.find(d.Resource, id)
+		}
+		if root.also != nil {
+			if err = root.also(state); err != nil {
+				return nil, err
+			}
+		}
 		state.Events = append(state.Events, Row{"kind": r.Alias, "id": float64(id), "type": "action", "text": name, "actor": a.actor.User, "at": time.Now().UTC().Format(time.RFC3339Nano)})
 		return updated, nil
 	}
@@ -289,7 +300,7 @@ func (a *Engine) act(name string, in Row, editor bool, trial *State) (Row, error
 		_, e = execute(trial, nil)
 		return nil, e
 	}
-	if root.actionPlan(name, values).Mode == "row" {
+	if root.also == nil && root.actionPlan(name, values).Mode == "row" {
 		return a.rowDecision(full, id, receipt, execute)
 	}
 	state := root.state.clone()
@@ -379,7 +390,7 @@ func (a *Engine) tick(now time.Time) error {
 		} else {
 			r := a.resource(d.Resource)
 			values := Row{r.prefix() + "_version": x["version"]}
-			for k, v := range d.Set {
+			for k, v := range a.effects(d) {
 				values[k] = v
 			}
 			_, err := a.applyOperation(&s, *r, j.ID, values, j.Run == 0 || j.Run > 0 && strings.HasPrefix(s.Runs[j.Run-1].Name, "after/"), j.Action)

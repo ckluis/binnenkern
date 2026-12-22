@@ -89,7 +89,7 @@ func (a *Engine) checkInbox() error {
 	seen := map[string]bool{}
 	for _, s := range a.config.Inbox.Sources {
 		r := a.resource(s.Resource)
-		if !ident.MatchString(s.Name) || seen[s.Name] || s.Name == "approvals" || s.Name == "queue" || s.Name == "discussions" || s.Label == "" || r == nil || a.isLine(s.Resource) || !view(s.Resource, s.Scope) {
+		if !ident.MatchString(s.Name) || seen[s.Name] || s.Name == "approvals" || s.Name == "queue" || s.Name == "discussions" || s.Name == "mail" || s.Name == "schedules" || s.Label == "" || r == nil || a.isLine(s.Resource) || !view(s.Resource, s.Scope) {
 			return fmt.Errorf("invalid inbox source %q", s.Name)
 		}
 		seen[s.Name] = true
@@ -363,6 +363,11 @@ func (a *Engine) inbox() Row {
 		add(unsent, x)
 	}
 	finish(unsent)
+	undone := begin("schedules", "Schedules with a problem", "/inbox?source=schedules")
+	for _, x := range a.stuck() {
+		add(undone, x)
+	}
+	finish(undone)
 	approvals := begin("approvals", "Approvals", "/approvals")
 	for _, x := range a.approvalList() {
 		add(approvals, Row{"key": fmt.Sprintf("approvals/%v-%v", x["run"], x["step"]), "resource": x["resource"], "id": x["record"], "title": x["title"], "number": "", "detail": label(argString(x, "workflow")), "value": "", "due": "", "href": "/approvals", "actions": []Row{}})

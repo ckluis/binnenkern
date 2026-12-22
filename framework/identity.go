@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"crypto/subtle"
 	"fmt"
+	"maps"
 	"net/http"
 	"slices"
 	"strconv"
@@ -234,7 +235,7 @@ func (a *Engine) checkDefinitions() error {
 		}
 		for name, conditions := range views {
 			for _, rule := range conditions {
-				if r.field(rule.Field) == nil || rule.Op != "missing" && (len(rule.Values) == 0 || !slices.Contains([]string{"eq", "not", "gt", "lt", "gte", "lte"}, rule.Op)) {
+				if r.field(rule.Field) == nil || rule.Op != "missing" && rule.Op != "present" && (len(rule.Values) == 0 || !slices.Contains([]string{"eq", "not", "gt", "lt", "gte", "lte"}, rule.Op)) {
 					return fmt.Errorf("invalid condition in %s.%s", route, name)
 				}
 				if kind := r.field(rule.Field).Type; kind == "number" || kind == "integer" {
@@ -364,10 +365,13 @@ func (a *Engine) checkDefinitions() error {
 				return fmt.Errorf("invalid action input %s", key)
 			}
 		}
+		if slices.ContainsFunc(slices.Collect(maps.Values(d.Require)), func(v any) bool { return isRelativeDay(fmt.Sprint(v)) }) {
+			return fmt.Errorf("invalid action requirement %s", k)
+		}
 		for _, values := range []Row{d.Require, d.Set} {
 			for key, v := range values {
 				f := r.field(key)
-				if f == nil || f.protected() || f.Managed || !f.check(v) || f.Key == "id" || f.Key == "version" {
+				if f == nil || f.protected() || f.Managed || !f.check(v) && !relativeDay(*f, v) || f.Key == "id" || f.Key == "version" {
 					return fmt.Errorf("invalid action value %s", key)
 				}
 			}

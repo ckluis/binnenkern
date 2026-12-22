@@ -296,7 +296,7 @@ func (a *Engine) declaredChanges(r *Resource, x Row, d Action, inputs Row) []Row
 	values := Row{}
 	if d.Extension == nil {
 		maps.Copy(values, inputs)
-		maps.Copy(values, d.Set)
+		maps.Copy(values, a.effects(d))
 	} else if d.Extension.Handler == "percentage" && d.Percent != nil {
 		if err := a.compute(d, r, x, values); err != nil {
 			return nil

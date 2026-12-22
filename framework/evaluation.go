@@ -125,9 +125,10 @@ func (a *Engine) score(s State) Outcome {
 		o.identify(*a.machine)
 	}
 	o.check("derived.version", num(after["version"]) == num(before["version"])+1, true)
-	for _, key := range slices.Sorted(maps.Keys(d.Set)) {
+	effects := a.effects(d)
+	for _, key := range slices.Sorted(maps.Keys(effects)) {
 		if f := safeEvaluationField(r, key); f != nil {
-			o.check("derived.set."+key, after[f.Key] == d.Set[key], true)
+			o.check("derived.set."+key, after[f.Key] == effects[key], true)
 		}
 	}
 	for _, k := range slices.Sorted(maps.Keys(a.config.Workflows)) {

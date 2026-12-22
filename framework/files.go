@@ -127,6 +127,9 @@ func (a *Engine) guarded() []string {
 	if a.config.Mail != nil {
 		out = append(out, a.config.Mail.Emails.Resource)
 	}
+	if a.config.Schedules != nil {
+		out = append(out, a.config.Schedules.Log.Resource)
+	}
 	return out
 }
 

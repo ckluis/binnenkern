@@ -453,6 +453,9 @@ func (a *Engine) resolveDay(s string) string {
 	if m := daysAhead.FindStringSubmatch(s); m != nil {
 		return a.day(parseID(m[1]))
 	}
+	if m := daysBack.FindStringSubmatch(s); m != nil {
+		return a.day(-parseID(m[1]))
+	}
 	return s
 }
 
@@ -587,6 +590,10 @@ func (a *Engine) conditionsSQL(route, scope string, col func(string) string, bin
 	for _, rule := range a.config.Views[route][scope] {
 		if rule.Op == "missing" {
 			conditions = append(conditions, col(rule.Field)+" IS NULL")
+			continue
+		}
+		if rule.Op == "present" {
+			conditions = append(conditions, col(rule.Field)+" IS NOT NULL")
 			continue
 		}
 		var anyOf []string

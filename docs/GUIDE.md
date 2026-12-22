@@ -572,7 +572,7 @@ A page with `source="orders"` keeps the whole state of its list in the address, 
 | `cols=sor_name,sor_amount` | The columns and their order. Without it the list shows `List` from `Presentation`. |
 | `scope`, `q`, `sort` | A named view, a search and an order. A linked record sorts by its name. |
 
-The comparisons are `eq`, `not`, `gte`, `lte`, `gt`, `lt`, `has` for text and linked names, `in` for a period such as `2026-11` or `thisMonth`, and `missing` or `present`. A condition that does not fit its field is refused with 422, because skipping it would show too many records.
+The comparisons are `eq`, `not`, `gte`, `lte`, `gt`, `lt`, `has` for text and linked names, `in` for a period such as `2026-11` or `thisMonth`, and `missing` or `present`. A named view uses `eq`, `not`, `gte`, `lte`, `gt`, `lt`, `missing` and `present`, and its dates can move along with `today`, `in30days` or `last13days`. A condition that does not fit its field is refused with 422, because skipping it would show too many records.
 
 Templates build the controls from `listFields`, `activeFilters`, `columns`, `cell` and `keep`. A plain form with `filter`, `op` and `value` also works without a script. The framework turns it into a `where`.
 
@@ -735,6 +735,44 @@ In a page, `compose "quotes/5" ""` returns everything the form needs, `emails "q
 ```
 
 The connection has to be encrypted, with `"security": "starttls"`, which is the default, or `"tls"`. Only a server on the same computer may use `"none"`. For tests, `{"folder": "/full/path", "from": "test@example.com"}` writes each email to a file and sends nothing. Without a mail server, emails are kept with the record, and people can open them in their own mail program. Start a copy of a database without `BINNENKERN_MAIL`, or it sends what still waits there.
+
+**One email for each of several records.** Link to `/email?about=invoices` with the attribute `data-rows` inside a list, and the numbers of the ticked rows follow as `rows=1,2,3`. The page asks `letters "invoices" "1,2,3" ""` for one ready email per record, each with its own address, words and PDF, and a reason for every record that cannot be written to. A form that posts `do=each`, `about` and `rows` to `/api/emails` sends them, up to 100 at once. The reply names what went out and what did not, and `sentMails` lists both on the page after it. `do=cancel` with the numbers of the emails in `id` takes back every email that has not left yet.
+
+### Run work on a date or a schedule
+
+`Schedules` runs an action without a person. One kind follows a date of each record, such as the next bill of a contract. The other follows the calendar, such as every Monday.
+
+```json
+"Schedules": {
+  "Page": "schedules",
+  "Log": {"Resource": "schedule_log", "Schedule": "scl_schedule", "Status": "scl_status", "Day": "scl_day", "At": "scl_at",
+    "Person": "scl_usr_fk", "Done": "scl_done", "Failed": "scl_failed", "Detail": "scl_detail"},
+  "Items": {
+    "recurring_bills": {
+      "Label": "Recurring bills", "Resource": "recurring_bills", "Scope": "active", "Do": "make_bill", "Date": "rbl_next",
+      "Repeat": {"Every": "rbl_every", "Steps": {"Week": "7d", "Month": "1m", "Year": "12m"}, "Day": "rbl_day",
+        "Until": "rbl_until", "Last": {"rbl_status": "Ended"}},
+      "Roles": ["finance"], "Result": "/bills"},
+    "payment_reminders": {
+      "Label": "Payment reminders", "Resource": "accounts", "Do": "propose_reminder", "Every": "week", "On": "monday",
+      "Having": {"invoice_parts": "overdue"}, "Without": {"reminders": "lately"}, "Roles": ["finance"]}}}
+```
+
+- `Do` is an ordinary action. It runs once for every record in `Scope` that is due, with its own conditions and everything it starts. An input it needs must have a default.
+- `Date` names the field to follow. `Days` moves the run away from it: `-10` is ten days before.
+- `Repeat` moves the date on when the action is done, in the same save. It also does so when a person runs the action early, so nothing is made twice. `Steps` gives the length of each value of `Every` in days or months. `Day` remembers the day of the month, so that a date on the 31st comes back to the 31st after February. After `Until` the date is cleared and `Last` is set.
+- `Every` is `day`, `week` or `month`, and `On` is a weekday or a day of the month.
+- `Having` and `Without` look at the records that refer to this one, each with a view: a customer who has overdue invoices and got no reminder lately. `Of` looks at the record that a field links to.
+- `Roles` may pause the schedule, start it again and run it now. An administrator always can.
+- `scl_status` needs the values `Running`, `Ran`, `Paused` and `Resumed`. Nobody writes the log by hand.
+
+**After the server was off**, a schedule that follows a date with `Repeat` makes up for every date it missed, in order. One that follows the calendar runs once. A first date with more than 60 missed ones is refused as a mistake. Pausing works the same way: repeated dates are made up for when the schedule starts again, so move the next date of a record to leave some out.
+
+**When something fails**, the rest goes on. The record and the reason are in the log and in the inbox of the roles that look after the schedule. It is tried again when the record changes, when a person asks and on the next day.
+
+In a page, `schedules` returns each schedule with its next day, how many records are due, its last runs and whether the caller may change it. `upcoming "recurring_bills" .rbl_id 6` returns the next dates of one record. Post `name` and `do`, which is `pause`, `resume` or `run`, to `/api/schedules`, and `GET` it for the same list.
+
+Set `BINNENKERN_SCHEDULES=off`, or `HoldSchedules` in the Go options, for a copy of a database that should not do any work by itself. People can still run a schedule there. Tests need it too when their data has dates that pass.
 
 ### Commands and keys
 
@@ -930,6 +968,7 @@ Each entry in Workflows in app.json has a Resource and either an On signal or a 
 }
 ```
 
+- An action's own `Set` takes a date relative to today as well, such as `{"rmd_sent": "$today"}`.
 - Create writes a related record with validated constants, source fields such as $opp_id, or a date: $today, $tomorrow, $lastMonthEnd or a number of days ahead such as $in30days. Once limits a named flow to one run per record. Preserve its name across releases. Existing onboarding markers and legacy fired keys still prevent duplicate kickoffs.
 - Do runs a named action on the source, or on the record named by Of, with everything that action starts: `{"Do": "win_deal", "Of": "$quo_opp_fk"}`. The action takes no input. When the record does not meet its conditions the step is skipped, and the run says so. The app refuses to start when a workflow would start itself again.
 - Emit appends a timeline entry. When applies a named view as a step condition.

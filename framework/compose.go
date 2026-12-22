@@ -977,7 +977,10 @@ func (a *Engine) on(s Step, f Flow) string {
 		r = a.resource(s.Each)
 	}
 	if made, field := strings.CutPrefix(s.Of, newRecord); field {
-		route, key, _ := strings.Cut(made, ".")
+		route, key, linked := strings.Cut(made, ".")
+		if !linked {
+			return route
+		}
 		r, ref = a.resource(route), key
 	}
 	if link := r.fieldOrNil(ref); link != nil {
@@ -1012,8 +1015,16 @@ func (a *Engine) target(s *State, step Step, made map[string]int, source record)
 	return a.matching(s, step.Of, source)
 }
 
-// flowSets lets a lifecycle name an action whose workflow moves the state.
+// flowSets lets a lifecycle name an action whose workflow, or whose last date
+// in a schedule, moves the state.
 func (a *Engine) flowSets(action, route, field, value string) bool {
+	if c := a.config.Schedules; c != nil {
+		for _, x := range c.Items {
+			if x.Do == action && x.Resource == route && x.Repeat != nil && x.Repeat.Last[field] == value {
+				return true
+			}
+		}
+	}
 	for _, flow := range a.config.Workflows {
 		if flow.On != action {
 			continue

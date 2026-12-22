@@ -126,6 +126,8 @@ type Config struct {
 	// Files keeps files with any record. Mail sends email about one.
 	Files *Files `json:"Files,omitempty"`
 	Mail  *Mail  `json:"Mail,omitempty"`
+	// Schedules run actions on a date or by the calendar.
+	Schedules *Schedules `json:"Schedules,omitempty"`
 	// Inbox lists what waits for a person. Homes has the numbers on the home
 	// page of each role, and of the administrator under "admin".
 	Inbox  *Inbox              `json:"Inbox,omitempty"`
@@ -219,6 +221,9 @@ type Options struct {
 	// FileDirectory holds the contents of files. Several processes of one
 	// application share it, and a backup copies it with the database.
 	FileDirectory string
+	// HoldSchedules keeps schedules from running by themselves, such as on a
+	// copy of the data. A person can still run one.
+	HoldSchedules bool
 	// Mailer sends email. Without it, an email is written and kept.
 	Mailer                                        *Mailer
 	StrictText, ReplayPrivacy                     bool
@@ -235,10 +240,18 @@ type Options struct {
 	InitDatabase                                  bool
 }
 type Engine struct {
-	matched                 matched
-	stopReports             context.CancelFunc
-	stopMail                context.CancelFunc
-	mailDone                chan struct{}
+	matched       matched
+	stopReports   context.CancelFunc
+	stopMail      context.CancelFunc
+	mailDone      chan struct{}
+	stopSchedules context.CancelFunc
+	schedulesDone chan struct{}
+	// quietAt is the state in which no schedule had anything to do, and tried
+	// names the records that failed in this version today.
+	quietAt string
+	tried   map[string]bool
+	// also joins the commit of the next action.
+	also                    func(*State) error
 	reportsDone             chan struct{}
 	recent                  []Outcome
 	machine                 *Automation
@@ -499,6 +512,7 @@ func Open(o Options) (*Engine, error) {
 		a.startJobs()
 		a.startDelivery()
 		a.startMail()
+		a.startSchedules()
 		if o.Portfolio != nil {
 			ctx, cancel := context.WithCancel(context.Background())
 			a.stopReports = cancel
@@ -513,6 +527,11 @@ func (a *Engine) Close() {
 		a.stopReports()
 		<-a.reportsDone
 		a.stopReports = nil
+	}
+	if a.stopSchedules != nil {
+		a.stopSchedules()
+		<-a.schedulesDone
+		a.stopSchedules = nil
 	}
 	if a.stopMail != nil {
 		a.stopMail()
@@ -704,6 +723,9 @@ func (a *Engine) checkModel() error {
 		return err
 	}
 	if err := a.checkMail(); err != nil {
+		return err
+	}
+	if err := a.checkSchedules(); err != nil {
 		return err
 	}
 	if err := a.checkInbox(); err != nil {

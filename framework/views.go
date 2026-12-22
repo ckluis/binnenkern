@@ -103,8 +103,8 @@ func orderBy(rows []Row, key string) []Row {
 
 // holds tests one stored value. It agrees with filterRows.
 func (c Condition) holds(v any) bool {
-	if c.Op == "missing" {
-		return v == nil
+	if c.Op == "missing" || c.Op == "present" {
+		return (v == nil) == (c.Op == "missing")
 	}
 	if v == nil {
 		return c.Op == "not"
@@ -442,11 +442,22 @@ func (v *view) functions(ctx Row) template.FuncMap {
 		"discussion":  func(route string, id any) Row { return v.a.discussion(route, num(id), parseID(v.args.Get("messages"))) },
 		"attachments": func(route string, id any) Row { return v.a.attachments(route, num(id)) },
 		"emails":      func(route string, id any) Row { return v.a.emails(route, num(id)) },
+		"mails":       func(route string) bool { return v.a.mayMail(route) },
 		"writes":      func(route string, id any) bool { return v.a.goesOut(route, num(id)) },
 		"compose": func(about, template string) Row {
 			route, id := splitRecord(v.a.recordLink(about))
 			return v.a.compose(route, id, parseID(template))
 		},
+		"schedules": func() []Row { return v.a.schedules() },
+		"upcoming":  func(name string, id any, n int) []string { return v.a.upcoming(name, num(id), n) },
+		"letters": func(route, rows, template string) Row {
+			ids := []int{}
+			for part := range strings.SplitSeq(rows, ",") {
+				ids = append(ids, parseID(part))
+			}
+			return v.a.letters(route, ids, parseID(template))
+		},
+		"sentMails":   func(list string) Row { return v.a.sentMails(list) },
 		"mailWords":   func() []Row { return v.a.mailWords() },
 		"mentionedIn": func(route string, id any) []Row { return v.a.mentionedIn(route, num(id)) },
 		"inbox":       v.inbox, "figures": v.a.figures, "tally": v.a.tally, "tallied": v.a.tallied,

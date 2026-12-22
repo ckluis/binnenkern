@@ -361,7 +361,7 @@ func (a *Engine) advance(s *State, run *Run, now time.Time) error {
 				continue
 			}
 			values := Row{to.prefix() + "_version": target["version"]}
-			maps.Copy(values, d.Set)
+			maps.Copy(values, a.effects(d))
 			// The action starts its own runs. What this one made stays here.
 			made := s.made
 			s.made = nil

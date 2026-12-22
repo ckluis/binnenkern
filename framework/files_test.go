@@ -409,6 +409,51 @@ func TestFiles(t *testing.T) {
 	}
 }
 
+// Several records get an email each, and what cannot go out says why.
+func TestMailEach(t *testing.T) {
+	box := newPostbox(t)
+	o := Options{Dir: corresponding(t, nil), File: filepath.Join(t.TempDir(), "state.json"), Mailer: &Mailer{Server: box.address, Security: "none", From: "desk@shop.example"}}
+	d := startCorrespondence(t, o)
+	d.a.stopMail()
+	<-d.a.mailDone
+	d.a.stopMail = nil
+	sam := func() *Engine { return d.a.as(Identity{User: 2, Role: "seller", Purposes: []string{"sales"}}) }
+	l := sam().letters("orders", []int{2, 3, 2, 99}, 0)
+	items := l["items"].([]Row)
+	if len(items) != 2 || l["count"] != 2 || l["then"] == nil || items[1]["to"] != `"Max Bolt" <max@bolt.example>` {
+		t.Fatal(l)
+	}
+	// Ben may not see who works for the client of order 3.
+	d.form("books", "/api/emails", 403, "do", "each", "about", "orders", "rows", "2")
+	d.form("sam", "/api/emails", 422, "do", "each", "about", "orders")
+	holds(t, d.form("ben", "/api/emails", 422, "do", "each", "about", "orders", "rows", "3"), "There is no email address")
+	var out Row
+	if e := json.Unmarshal([]byte(d.form("ben", "/api/emails", 200, "do", "each", "about", "orders", "rows", "2,3")), &out); e != nil {
+		t.Fatal(e)
+	}
+	if len(out["done"].([]any)) != 1 || len(out["failed"].([]any)) != 1 || d.a.state.find("orders", 2)["status"] != "Confirmed" || d.a.state.find("orders", 3)["status"] != "Draft" {
+		t.Fatal(out)
+	}
+	link, _ := url.Parse(argString(out, "href"))
+	if link.Query().Get("rows") != "3" {
+		t.Fatal(link)
+	}
+	d.form("sam", "/api/emails", 200, "do", "each", "about", "orders", "rows", "3")
+	last := len(d.a.state.all("emails"))
+	list := fmt.Sprintf("%s,%d", link.Query().Get("sent"), last)
+	if x := sam().sentMails(list); x["count"] != 2 {
+		t.Fatal(x)
+	}
+	if x := d.a.as(Identity{User: 1, Role: "seller"}).sentMails(list); len(x["items"].([]Row)) != 0 {
+		t.Fatal(x)
+	}
+	holds(t, d.form("sam", "/api/emails", 200, "do", "cancel", "id", list), `"count":2`)
+	d.form("sam", "/api/emails", 422, "do", "cancel", "id", list)
+	if len(box.letters) != 0 {
+		t.Fatal("an email left early")
+	}
+}
+
 // Set BK_MAIL_TEST_DATABASE to repeat the same steps on PostgreSQL.
 func TestMail(t *testing.T) {
 	box := newPostbox(t)

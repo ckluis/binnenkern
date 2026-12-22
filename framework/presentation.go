@@ -90,7 +90,7 @@ func (a *Engine) publicScope(route, scope string) bool {
 		return false
 	}
 	for _, rule := range rules {
-		if f := r.field(rule.Field); f == nil || f.protected() || f.historyExcluded() && rule.Op != "missing" {
+		if f := r.field(rule.Field); f == nil || f.protected() || f.historyExcluded() && rule.Op != "missing" && rule.Op != "present" {
 			return false
 		}
 	}
