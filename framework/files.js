@@ -101,7 +101,7 @@ document.addEventListener('click',e=>{
  const put=e.target.closest('[data-put]')
  if(put){
   const field=put.form.elements.namedItem(put.dataset.put),now=field.value.trim().replace(/,$/,'')
-  if(field.localName==='textarea')field.setRangeText(put.value,field.selectionStart,field.selectionEnd,'end')
+  if(field.matches('textarea,[data-insert]'))field.setRangeText(put.value,field.selectionStart,field.selectionEnd,'end')
   else if(!now.includes(put.value))field.value=now?now+', '+put.value:put.value
   field.focus();field.dispatchEvent(new Event('input',{bubbles:true}))
  }

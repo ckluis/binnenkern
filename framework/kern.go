@@ -182,33 +182,32 @@ func storeVersion(ctx context.Context, tx *sql.Tx, key string, base int64, s Sna
 		return 0, err
 	}
 	exec := func(query string, values ...any) error { _, err := tx.ExecContext(ctx, query, values...); return err }
+	var entities, fields, relationships, definitions, dependencies [][]any
 	for i, r := range s.Model {
-		if err := exec("INSERT INTO kern.entity_ent VALUES($1,$2,$3,$4,$5)", id, r.Route, r.Table, r.Alias, i); err != nil {
-			return 0, err
-		}
+		entities = append(entities, []any{id, r.Route, r.Table, r.Alias, i})
 		for j, f := range r.Fields {
 			var rules object
 			json.Unmarshal(encode(f), &rules)
 			for _, k := range []string{"name", "key", "type", "label", "description", "unit", "optional", "private", "ref"} {
 				delete(rules, k)
 			}
-			if err := exec("INSERT INTO kern.field_fld VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)", id, r.Route, f.Name, f.Key, f.Type, f.Label, f.Description, f.Unit, f.Private, f.Optional, j, encode(rules)); err != nil {
-				return 0, err
-			}
+			fields = append(fields, []any{id, r.Route, f.Name, f.Key, f.Type, f.Label, f.Description, f.Unit, f.Private, f.Optional, j, encode(rules)})
 		}
 	}
 	for _, rel := range g.Relationships {
-		if err := exec("INSERT INTO kern.relationship_rel VALUES($1,$2,$3,$4,$5,$6)", id, rel.Field, rel.Target, rel.Role, rel.Inverse, rel.Many); err != nil {
-			return 0, err
-		}
+		relationships = append(relationships, []any{id, rel.Field, rel.Target, rel.Role, rel.Inverse, rel.Many})
 	}
 	for _, d := range splitConfig(s.Config) {
-		if err := exec("INSERT INTO kern.definition_def VALUES($1,$2,$3,$4,$5)", id, d.Kind, d.Owner, d.Name, encode(d.Value)); err != nil {
-			return 0, err
-		}
+		definitions = append(definitions, []any{id, d.Kind, d.Owner, d.Name, encode(d.Value)})
 	}
 	for _, e := range g.Edges {
-		if err := exec("INSERT INTO kern.dependency_dep VALUES($1,$2,$3,$4)", id, e.Source, e.Target, e.Reason); err != nil {
+		dependencies = append(dependencies, []any{id, e.Source, e.Target, e.Reason})
+	}
+	for _, x := range []struct {
+		table string
+		rows  [][]any
+	}{{"entity_ent", entities}, {"field_fld", fields}, {"relationship_rel", relationships}, {"definition_def", definitions}, {"dependency_dep", dependencies}} {
+		if err := insertAll(exec, "kern."+x.table, x.rows); err != nil {
 			return 0, err
 		}
 	}
@@ -228,6 +227,35 @@ func storeVersion(ctx context.Context, tx *sql.Tx, key string, base int64, s Sna
 	}
 	return id, exec("SELECT pg_notify('kern_publish',$1)", key)
 }
+
+// insertAll adds many rows with few questions to the database.
+func insertAll(exec func(string, ...any) error, table string, rows [][]any) error {
+	for part := range slices.Chunk(rows, 500) {
+		var query strings.Builder
+		query.WriteString("INSERT INTO " + table + " VALUES")
+		values := make([]any, 0, len(part)*len(part[0]))
+		for i, row := range part {
+			for j, v := range row {
+				if j == 0 {
+					query.WriteByte('(')
+				} else {
+					query.WriteByte(',')
+				}
+				values = append(values, v)
+				fmt.Fprintf(&query, "$%d", len(values))
+			}
+			query.WriteByte(')')
+			if i < len(part)-1 {
+				query.WriteByte(',')
+			}
+		}
+		if e := exec(query.String(), values...); e != nil {
+			return e
+		}
+	}
+	return nil
+}
+
 func readVersion(ctx context.Context, tx *sql.Tx, key string, id int64) (Snapshot, error) {
 	var s Snapshot
 	var digest string

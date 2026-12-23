@@ -167,9 +167,35 @@ func TestOwnFieldsOfRoles(t *testing.T) {
 	a.own(200, `{"op":"add","resource":"buys","kind":"text","label":"Checked","guarded":true,"changed":[]}`)
 	a.own(200, `{"op":"add","resource":"buys","kind":"text","label":"Late note","late":true}`)
 	a.own(200, `{"op":"add","resource":"buys","kind":"number","label":"Hidden number","limited":true}`)
-	if f := a.own(422, `{"op":"add","resource":"buys","kind":"formula","label":"Leak","formula":"[Hidden number] + 1"}`); !strings.Contains(f.Label, "some roles") {
-		t.Fatal(f.Label)
+	// A calculation tells its parts, also through another calculation.
+	a.own(200, `{"op":"add","resource":"buys","kind":"formula","label":"Leak","formula":"[Hidden number] + 1","result":"number"}`)
+	a.own(200, `{"op":"add","resource":"buys","kind":"formula","label":"Leak again","formula":"[Leak] * 2","result":"number"}`)
+	a.own(200, `{"op":"add","resource":"buys","kind":"number","label":"Pieces"}`)
+	a.own(200, `{"op":"add","resource":"buys","kind":"formula","label":"Open one","formula":"[Pieces] * 2","result":"number"}`)
+	a.own(200, `{"op":"order","resource":"buys","fields":["buy_x_leak_again","buy_x_leak"]}`)
+	leaks := func(role string, want bool) {
+		t.Helper()
+		a.token = role
+		text := a.get("/export/buys?cols=buy_name,buy_x_leak,buy_x_leak_again,buy_x_open_one")
+		if strings.Contains(text, "Leak") != want || strings.Contains(text, "Leak again") != want || !strings.Contains(text, "Open one") {
+			t.Fatal(role, text)
+		}
+		a.token = "admin"
 	}
+	leaks("clerk", false)
+	leaks("chief", false)
+	has(t, a.get("/api/own-fields?resource=buys"), `"unseen":["chief","clerk"]`)
+	a.own(200, `{"op":"change","field":"buy_x_hidden_number","seen":["chief"]}`)
+	leaks("clerk", false)
+	leaks("chief", true)
+	a.own(200, `{"op":"change","field":"buy_x_hidden_number","seen":[]}`)
+	leaks("chief", false)
+	a.own(200, `{"op":"archive","field":"buy_x_leak_again"}`)
+	a.own(200, `{"op":"archive","field":"buy_x_leak"}`)
+	a.own(200, `{"op":"archive","field":"buy_x_hidden_number"}`)
+	a.own(422, `{"op":"restore","field":"buy_x_leak"}`)
+	a.own(200, `{"op":"restore","field":"buy_x_hidden_number"}`)
+	a.own(200, `{"op":"restore","field":"buy_x_leak"}`)
 	id := a.made("buys", "buy", `{"buy_name":"Rope","buy_day":"2026-07-01","buy_x_secret":"S","buy_x_checked":"C","buy_lines":[{"byl_act_fk":2,"byl_amount":5}]}`)
 	path := fmt.Sprintf("buys/%d", id)
 	patch := func(status int, body string) string {

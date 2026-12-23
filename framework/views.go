@@ -57,8 +57,14 @@ func label(s string) string {
 	if s == strings.ToUpper(s) {
 		return s
 	}
+	// Words with spaces are written for people already, such as When I choose.
+	words := strings.Contains(s, " ")
 	var b strings.Builder
 	for i, c := range s {
+		if words && i > 0 {
+			b.WriteString(s[i:])
+			break
+		}
 		if i == 0 {
 			c = unicode.ToUpper(c)
 		} else if c == '_' {

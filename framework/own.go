@@ -163,7 +163,7 @@ func (s Snapshot) withOwn(own map[string][]Field) Snapshot {
 				continue
 			}
 			r.Fields = append(r.Fields, f)
-			if f.Own.Limited {
+			if f.Own.Limited || f.Formula != "" {
 				limits[r.Route] = append(limits[r.Route], f)
 			}
 		}
@@ -180,9 +180,15 @@ func (s Snapshot) withOwn(own map[string][]Field) Snapshot {
 			if !p.sees(route) {
 				continue
 			}
-			for _, f := range list {
-				if !f.Own.sees(role) {
-					hidden[route] = append(hidden[route], f.Name)
+			// A calculation tells what goes into it, so a role that does not see
+			// all of that does not see the result, nor what is made from it.
+			for again := true; again; {
+				again = false
+				for _, f := range list {
+					if !slices.Contains(hidden[route], f.Name) && (!f.Own.sees(role) || slices.ContainsFunc(tokenPattern.FindAllString(f.Formula, -1), func(word string) bool { return slices.Contains(hidden[route], word) })) {
+						hidden[route] = append(hidden[route], f.Name)
+						again = true
+					}
 				}
 			}
 		}
@@ -817,6 +823,9 @@ func (a *Engine) changeOwn(in Row) (Row, error) {
 	default:
 		return nil, fmt.Errorf("expected add, change, order, archive, restore or delete")
 	}
+	if e := a.ownParts(own[route]); e != nil {
+		return nil, e
+	}
 	if e := a.redefine(own, message); e != nil {
 		return nil, e
 	}
@@ -957,6 +966,9 @@ func (a *Engine) describeOwn(r *Resource, f *Field, in Row, fresh bool) error {
 				return e
 			}
 			f.Formula = src
+			if e = a.ownMeasure(r, f); e != nil {
+				return e
+			}
 		}
 		if f.Formula == "" {
 			return fmt.Errorf("write what to calculate, such as [Amount] * 2")
@@ -1144,13 +1156,51 @@ func (a *Engine) readFormula(r *Resource, f *Field, text string) (string, error)
 	if fields == 0 {
 		return "", fmt.Errorf("use at least one field, such as [Amount]")
 	}
-	// Whoever does not see one of the numbers must not work it out from this.
-	for _, g := range a.ownInputs(r) {
-		if g.Own != nil && g.Own.Limited && strings.Contains(src, g.Name) && !f.Own.Limited {
-			return "", fmt.Errorf("%s is for some roles only. Choose who sees this field as well", g.Label)
+	return src, nil
+}
+
+// ownMeasure finds the currency of a calculation. Half of an invoice in euros
+// is in euros as well.
+func (a *Engine) ownMeasure(r *Resource, f *Field) error {
+	x, e := parseFormula(f.Formula)
+	if e != nil {
+		return e
+	}
+	money := f.money()
+	if money {
+		f.Unit, f.CurrencyField = a.usualMoney(), ""
+	}
+	if a.checkMoney(r, f, x) == nil {
+		return nil
+	}
+	units, e := a.measures(r, x)
+	if e != nil {
+		return fmt.Errorf("this calculation does not work: %w", e)
+	}
+	if !money {
+		return fmt.Errorf("this calculation gives an amount of money, and the field holds a number")
+	}
+	for _, m := range units {
+		for key := range m {
+			if code, own := strings.CutPrefix(key, "@"); own && len(m) == 1 && m[key] == 1 {
+				f.Unit, f.CurrencyField = "", code
+				return nil
+			}
 		}
 	}
-	return src, nil
+	return fmt.Errorf("this calculation does not give an amount in one currency")
+}
+
+// ownParts refuses to use a calculation while a field that it needs is away.
+func (a *Engine) ownParts(list []Field) error {
+	for _, f := range list {
+		for _, name := range tokenPattern.FindAllString(f.Formula, -1) {
+			if i := slices.IndexFunc(list, func(g Field) bool { return g.Name == name }); f.Own.Archived == "" && i >= 0 && list[i].Own.Archived != "" {
+				return fmt.Errorf("%s needs %s. Take that one back into use first", f.Label, list[i].Label)
+			}
+		}
+	}
+	return nil
 }
 
 // formulaText writes a calculation the way people read it.
@@ -1189,6 +1239,14 @@ func (a *Engine) ownRow(route string, f Field) Row {
 	if f.Description == f.Label {
 		out["description"] = ""
 	}
+	// Roles that miss a calculation because they miss a part of it.
+	unseen := []string{}
+	for _, role := range slices.Sorted(maps.Keys(a.config.Policies)) {
+		if o.Archived == "" && o.sees(role) && slices.Contains(a.config.Policies[role].Hidden[route], f.Name) {
+			unseen = append(unseen, role)
+		}
+	}
+	out["unseen"] = unseen
 	if f.Formula != "" {
 		out["formula"] = a.formulaText(r, f.Formula)
 	}
@@ -1217,6 +1275,9 @@ func (a *Engine) ownRow(route string, f Field) Row {
 
 // ownList describes everything the page with these fields shows.
 func (a *Engine) ownList(route string) Row {
+	if a.policy != nil {
+		return nil
+	}
 	a = a.main()
 	c := a.config.OwnFields
 	if c == nil {
@@ -1249,6 +1310,15 @@ func (a *Engine) ownList(route string) Row {
 			inputs = append(inputs, Row{"field": f.Name, "label": f.Label})
 		}
 	}
+	// The order that puts a field one place higher.
+	for i := 1; i < len(fields); i++ {
+		names := []string{}
+		for _, f := range fields {
+			names = append(names, f["field"].(string))
+		}
+		names[i-1], names[i] = names[i], names[i-1]
+		fields[i]["up"] = strings.Join(names, ",")
+	}
 	roles := []string{}
 	for _, role := range slices.Sorted(maps.Keys(a.config.Policies)) {
 		if p := a.config.Policies[role]; route != "" && p.sees(route) {
@@ -1259,7 +1329,7 @@ func (a *Engine) ownList(route string) Row {
 	if a.follower() {
 		first = *a.first.name.Load()
 	}
-	return Row{"kinds": kinds, "resources": resources, "fields": fields, "archived": away, "inputs": inputs, "links": a.ownTargets(), "roles": roles, "first": first, "room": mostOwnFields - len(own[route])}
+	return Row{"kinds": kinds, "resources": resources, "fields": fields, "archived": away, "inputs": inputs, "targets": a.ownTargets(), "roles": roles, "first": first, "room": mostOwnFields - len(own[route])}
 }
 
 // ownHTTP lists the fields of an administrator and changes them.

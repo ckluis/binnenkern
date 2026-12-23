@@ -742,6 +742,42 @@ Every save adds an entry to the activity of the record: who, when, and each fiel
 
 A role reads the entries of the records it sees, with the fields it sees. Notes and calls that people write are for administrators. Personal, restricted and declared text fields are named without their values. Erasing a person clears the values in the entries along with the text.
 
+### Let an administrator add fields
+
+A business wants to know things that you did not think of. Say which records may have fields of their own, and what such a field may link to:
+
+```json
+"OwnFields": {"Resources": ["accounts", "orders"], "Links": ["users", "contacts"]}
+```
+
+An administrator now adds fields without a new version of the application: text, long text, number, amount, date, yes or no, choice, link, email address, phone number, web address and calculation. A field is a column of its own with a name such as `acc_x_tier`, so filters, sorting, exports, imports, the API, inline editing and the activity treat it like any other. It stays when you publish your next version or go back to an earlier one.
+
+Your pages show these fields once you put them there. `ownFields .route` returns the groups with their fields, for this role:
+
+```html
+{{range ownFields .route}}<h4>{{or .name "More"}}</h4><dl>{{range .fields}}
+  <dt>{{.Label}}</dt><dd>{{cell . $record}}</dd>{{end}}</dl>{{end}}
+```
+
+In a form, `takes .route .id $field` tells whether this person may fill it in, and `choices $field $value` gives the choices that are open, with the one the record has. `$field.Own` holds `Kind`, `Required`, `Listed` and `Printed`.
+
+`ownList .route` has everything for a settings page, and is empty for people who are not an administrator. The page sends its changes to `/api/own-fields`:
+
+| `op` | What it does |
+|---|---|
+| `add` | Needs `resource`, `kind` and `label`. Also takes `description`, `group`, `choices`, `to` for a link, and `formula` with `result` for a calculation. |
+| `change` | Changes what you send of the field in `field`. Give a choice as `{"name": "Gold", "was": "Top"}` to rename it on every record. |
+| `order` | Puts the names in `fields` first, in that order. |
+| `archive`, `restore` | Takes a field away from everybody and keeps the values, or brings it back. |
+| `delete` | Drops an archived field with its values. Send its label as `sure`. |
+
+- **Needed** (`required`) asks people for a value. Imports and flows still work, and so do records that were there before.
+- **Some roles only** (`limited` with `seen`, `guarded` with `changed`) holds in every way in. A calculation is hidden by itself from roles that do not see everything that goes into it.
+- **Stays open** (`late`) leaves the field open when the rest of a document is fixed.
+- **Personal** keeps values out of the history and clears them when you erase a person. It can’t change later.
+
+A calculation such as `[Total] / 2` is in the currency of the record. Where it does not work out, it is empty, and the record still saves. A list has room for 60 of these fields, counting the archived ones. Renaming a choice changes at most 200,000 records at once. Every company has the same fields, and the first one manages them.
+
 ### Show people what waits for them
 
 An inbox needs no messages. Name the views whose records wait for somebody, and the actions that clear them:
