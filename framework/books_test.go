@@ -68,6 +68,12 @@ func TestBookRules(t *testing.T) {
 		{`"Worth":"rat_worth"`, `"Worth":"rat_from"`, "rat_from"},
 		{`"Source":"rat_first"`, `"Source":"rat_worth"`, "rat_worth"},
 		{`"goods","accounts","rates"]`, `"goods","accounts"]`, "shared list"},
+		{`"Rates":{"Resource":"rates"`, `"Rates":{"Resource":"order_lines"`, "shared list"},
+		{`"name":"rat_worth","label":"rat_worth","type":"number"`, `"name":"rat_worth","label":"rat_worth","unit":"EUR","type":"number"`, "rat_worth"},
+		{`"name":"rat_from","label":"rat_from","type":"date"`, `"name":"rat_from","label":"rat_from","optional":true,"type":"date"`, "rat_from"},
+		{`"optional":true,"derived":true}]},`, `"optional":true}]},`, "rat_first"},
+		{`"enum":["EUR","GBP","JPY"]`, `"enum":["one","two"]`, "a choice of the currencies"},
+		{`{"name":"mak_name"`, `{"name":"mak_rat_fk","label":"Rate","type":"integer","ref":"rates","description":"A field.","optional":true},{"name":"mak_name"`, "for itself"},
 		{`"enum":["EUR","GBP","JPY"]`, `"enum":["USD","EUR"]`, "other than that of the books"},
 		{`"Average":["Income","Expense"]`, `"Average":["Asset"]`, "different values"},
 		{`"Average":["Income","Expense"]`, `"Average":["None"]`, "different values"},
@@ -260,10 +266,14 @@ func TestBooksInAnotherCurrency(t *testing.T) {
 
 func TestBooksWithARate(t *testing.T) {
 	a, _, _ := bookkeepers(t)
+	// A rate that starts later is none today, and one below zero never.
+	a.do("POST", "/api/rates", `{"rat_code":"JPY","rat_from":"2026-07-01","rat_worth":0.007}`, 200)
+	has(t, a.do("POST", "/api/companies", `{"name":"Tokyo","currency":"JPY"}`, 422), "what one JPY is worth")
+	has(t, a.do("POST", "/api/companies", `{"name":"Tokyo","currency":"JPY","rate":-1}`, 422), "rate")
 	// The form sends an empty rate when there is one already.
 	a.do("POST", "/api/companies", `{"name":"Tokyo","currency":"JPY","rate":0.00625}`, 200)
 	has(t, a.do("GET", "/tokyo/api/goods/1", "", 200), `"god_price":16000`)
-	has(t, a.do("GET", "/api/rates/6", "", 200), `"rat_worth":0.00625`)
+	has(t, a.do("GET", "/api/rates?rat_code=JPY", "", 200), `"rat_worth":0.00625`)
 	has(t, a.do("GET", "/tokyo/api/rates/1", "", 200), `"rat_worth":160`)
 	// A company with the same books needs none.
 	a.do("POST", "/api/companies", `{"name":"South","currency":"USD"}`, 200)
@@ -271,4 +281,69 @@ func TestBooksWithARate(t *testing.T) {
 	a.do("PATCH", "/api/goods/1", `{"god_version":2,"god_price":120}`, 200)
 	has(t, a.do("GET", "/south/api/goods/1", "", 200), `"god_price":120`)
 	has(t, a.do("GET", "/tokyo/api/goods/1", "", 200), `"god_price":16000`)
+}
+
+// What somebody corrects in the first company follows, and what somebody
+// corrects here stays until its own rate changes.
+func TestRatesThatFollow(t *testing.T) {
+	a, _, _ := bookkeepers(t)
+	list := func(path string) map[string]string {
+		t.Helper()
+		var rows []map[string]any
+		if e := json.Unmarshal([]byte(a.do("GET", path+"/api/rates?limit=50", "", 200)), &rows); e != nil {
+			t.Fatal(e)
+		}
+		out := map[string]string{}
+		for _, x := range rows {
+			key := fmt.Sprint(x["rat_from"], x["rat_code"])
+			if out[key] != "" {
+				t.Errorf("%s has two rates of %s", path, key)
+			}
+			out[key] = fmt.Sprint(x["rat_worth"], " ", x["rat_id"], " ", x["rat_version"])
+		}
+		return out
+	}
+	is := func(path, key, want string) {
+		t.Helper()
+		if got := list(path)[key]; want == "" && got != "" || want != "" && !strings.HasPrefix(got, want+" ") {
+			t.Errorf("%s in %q is %q, wanted %q", key, path, got, want)
+		}
+	}
+	patch := func(path, key, change string) {
+		t.Helper()
+		var worth, id, version string
+		fmt.Sscan(list(path)[key], &worth, &id, &version)
+		a.do("PATCH", path+"/api/rates/"+id, `{"rat_version":`+version+`,`+change+`}`, 200)
+	}
+	// Entered in any order. Before the first euro nobody knows what a pound was.
+	for _, x := range []string{`"GBP","rat_from":"2026-04-10","rat_worth":1.5`, `"GBP","rat_from":"2025-12-01","rat_worth":1.4`, `"GBP","rat_from":"2026-02-20","rat_worth":1.5`, `"EUR","rat_from":"2026-01-20","rat_worth":1.25`, `"EUR","rat_from":"2026-06-15","rat_worth":1.3`} {
+		a.do("POST", "/api/rates", `{"rat_code":`+x+`}`, 200)
+	}
+	// The rate of today is corrected, not entered twice.
+	a.do("POST", "/api/companies", `{"name":"Harbour","word":"harbour","currency":"EUR","rate":1.6}`, 200)
+	is("", "2026-06-15EUR", "1.6")
+	is("", "2026-01-20EUR", "1.25")
+	const there = "/harbour"
+	is(there, "2026-06-15USD", "0.625")
+	is(there, "2026-01-20USD", "0.8")
+	is(there, "2025-12-01GBP", "")
+	is(there, "2026-01-01GBP", "1.5")
+	is(there, "2026-02-20GBP", "1.25")
+	is(there, "2026-04-10GBP", "1.2")
+	patch(there, "2026-04-10GBP", `"rat_worth":9`)
+	patch(there, "2026-01-01GBP", `"rat_worth":7`)
+	patch("", "2026-02-15EUR", `"rat_worth":1.5`)
+	is(there, "2026-02-15USD", "0.66666667")
+	is(there, "2026-02-20GBP", "1")
+	is(there, "2026-04-10GBP", "9")
+	is(there, "2026-01-01GBP", "7")
+	patch("", "2026-04-10GBP", `"rat_worth":3`)
+	is(there, "2026-04-10GBP", "2.4")
+	// Another day moves it.
+	patch("", "2026-02-20GBP", `"rat_from":"2026-02-21"`)
+	is(there, "2026-02-20GBP", "")
+	is(there, "2026-02-21GBP", "1")
+	// The last rate counts until there is another one.
+	a.do("POST", "/api/rates", `{"rat_code":"GBP","rat_from":"2026-08-01","rat_worth":3.2}`, 200)
+	is(there, "2026-08-01GBP", "2")
 }
