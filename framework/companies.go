@@ -48,6 +48,8 @@ type Companies struct {
 	Partners map[string]Partner `json:"Partners,omitempty"`
 	// Dealings are what one company writes in another one.
 	Dealings *Dealings `json:"Dealings,omitempty"`
+	// Eliminations leave that out of the figures of all companies together.
+	Eliminations *Eliminations `json:"Eliminations,omitempty"`
 }
 
 // Company is one of the companies after the first. Its word is the start of
@@ -181,6 +183,9 @@ func (a *Engine) checkCompanies() error {
 		if !strings.HasPrefix(page, "/") || page == "/" {
 			return fmt.Errorf("invalid page %q in Companies.Together", page)
 		}
+	}
+	if e := a.checkEliminations(); e != nil {
+		return e
 	}
 	return a.checkDealings()
 }
@@ -1145,9 +1150,8 @@ type nets struct {
 	Any  bool
 }
 
-// Nets adds up what a collection says about some groups, such as an account or
-// every record of a list.
-func (l reportsOf) Nets(collection string, groups ...any) (nets, error) {
+// wanted reads groups as the text of their ids.
+func wanted(groups []any) map[string]bool {
 	want := map[string]bool{}
 	for _, group := range groups {
 		if _, lazy := group.(*list); !lazy {
@@ -1164,6 +1168,13 @@ func (l reportsOf) Nets(collection string, groups ...any) (nets, error) {
 			}
 		}
 	}
+	return want
+}
+
+// Nets adds up what a collection says about some groups, such as an account or
+// every record of a list.
+func (l reportsOf) Nets(collection string, groups ...any) (nets, error) {
+	want := wanted(groups)
 	var out nets
 	all := new(big.Rat)
 	for _, x := range l {

@@ -71,7 +71,7 @@ func label(s string) string {
 
 // tidy removes the rounding noise of adding decimals, so that a template can
 // tell whether two amounts are equal.
-func tidy(n float64) float64 { return math.Round(n*1e6) / 1e6 }
+func tidy(n float64) float64 { return math.Round(n*1e6)/1e6 + 0 }
 
 // reach reads a field of a row, or of a record it links to.
 func reach(key string) func(Row) any {
@@ -781,11 +781,13 @@ func (v *view) functions(ctx Row) template.FuncMap {
 		// companies lists those the viewer may open, when there are several.
 		"companies": func() []branch { return v.a.places(v.a.actor) },
 		"across":    v.across,
+		"between":   v.between,
 		// allCompanies lists every company, companyName names one, and deals are
 		// what the others know about a record.
 		"allCompanies": v.a.allCompanies,
 		"companyName":  v.a.nameOfOther,
 		"deals":        v.dealsWith,
+		"dealing":      v.dealingOf,
 		// addsCompany tells whether the viewer may add one here, and notTaken what
 		// the first company has that does not fit in this one.
 		"addsCompany": func() bool { return v.a.policy == nil && v.a.main().group != nil },

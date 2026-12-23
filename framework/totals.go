@@ -20,7 +20,8 @@ import (
 type daily struct {
 	Route, Scope string
 	Rules        []Condition
-	// Group and Date are paths, such as jln_lac_fk or jln_jrn_fk.jrn_date.
+	// Group and Date are paths, such as jln_lac_fk or jln_jrn_fk.jrn_date. Two
+	// fields with a comma make one group, which leaves out records without them.
 	Group, Date string
 	// Apart leaves out the records that an earlier path already counts.
 	Apart []string
@@ -87,6 +88,10 @@ func (a *Engine) dailies() []*daily {
 			add(src.Resource, src.Scope, src.By[name], src.Date, nil, sums)
 		}
 	}
+	if c := a.config.Companies; c != nil && c.Eliminations != nil {
+		now := a.config.Reports[c.Eliminations.Report].Collections[c.Eliminations.Now]
+		add(now.Resource, now.Scope, c.Eliminations.crossed(now), now.Date, nil, now.sums())
+	}
 	for _, name := range sortedKeys(a.config.Statements) {
 		for _, e := range a.config.Statements[name].Entries {
 			for i, path := range e.Party {
@@ -136,7 +141,7 @@ func (c Collection) sums() []string {
 // one list, where a change of one record would move the amount twice.
 func (a *Engine) canAdd(r *Resource, group, date string, apart, sums []string) bool {
 	through := map[string]string{}
-	for _, path := range slices.Concat([]string{group, date}, apart) {
+	for _, path := range slices.Concat(strings.Split(group, ","), []string{date}, apart) {
 		if path == "" {
 			continue
 		}
@@ -227,7 +232,10 @@ func (a *Engine) adding(d *daily) *adding {
 		}
 		s.where = append(s.where, text)
 	}
-	if d.Group != "" {
+	if one, two, both := strings.Cut(d.Group, ","); both {
+		s.group = "(" + expr(one) + "::text||':'||" + expr(two) + "::text)"
+		s.where = append(s.where, s.group+" IS NOT NULL")
+	} else if d.Group != "" {
 		s.group = expr(d.Group)
 	}
 	if d.Date != "" {
@@ -324,7 +332,7 @@ func literalText(v string) string {
 // build creates the table, fills it and starts to keep it.
 func (s *adding) build() []string {
 	kind := "text"
-	if f, _ := s.a.path(s.r, s.d.Group); s.d.Group != "" && f.Type == "integer" {
+	if f, _ := s.a.path(s.r, s.d.Group); f != nil && f.Type == "integer" {
 		kind = "bigint"
 	}
 	name := s.a.db.schema + q(s.d.name)

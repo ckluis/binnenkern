@@ -563,6 +563,15 @@ func (a *Engine) checkDefinitions() error {
 		if slices.ContainsFunc(slices.Collect(maps.Values(d.Require)), func(v any) bool { return isRelativeDay(fmt.Sprint(v)) }) {
 			return fmt.Errorf("invalid action requirement %s", k)
 		}
+		for name, text := range d.Refusals {
+			looked := slices.ContainsFunc(a.config.Views[d.Resource][d.Scope], func(rule Condition) bool { return rule.Field == name })
+			if _, needed := d.Require[name]; text == "" || !looked && !needed {
+				return fmt.Errorf("Refusals of %s names %s, which neither Scope nor Require looks at", k, name)
+			}
+		}
+		if d.Told && !a.isTold(k) {
+			return fmt.Errorf("no company tells another one to run %s", k)
+		}
 		for i, values := range []Row{d.Require, d.Set} {
 			for key, v := range values {
 				f := r.field(key)

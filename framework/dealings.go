@@ -151,6 +151,29 @@ func (a *Engine) dealer() *dealer {
 	return &dealer{c, r, key(c.Company), key(c.Way), key(c.Rule), key(c.Status), key(c.Record), key(c.List), key(c.Their), key(c.Title), key(c.Lines), key(c.Why), key(c.Number), key(c.Content), key(c.Person), key(c.Taker), key(c.Day), key(c.Over), key(c.At)}
 }
 
+// notTheirs refuses a decision about what another company wrote to a role that
+// could not write the same here: a payment is for who books payments.
+func (a *Engine) notTheirs(act Action, x Row) string {
+	k := a.dealer()
+	if a.policy == nil || k == nil || act.Resource != k.r.Route || act.Set[k.Status] != dealTaken && act.Set[k.Status] != dealDeclined {
+		return ""
+	}
+	d := k.Rules[argString(a.main().state.find(k.r.Route, num(x["id"])), k.rule)]
+	able, someone := false, false
+	for role, p := range a.config.Policies {
+		can := slices.ContainsFunc(p.Actions, func(name string) bool {
+			act := a.config.Actions[name]
+			return slices.Contains(d.Do, name) || d.Create != nil && act.Creates != nil && act.Creates.Create == d.Create.Create
+		}) || d.Create != nil && slices.Contains(p.Create, d.Create.Create)
+		someone = someone || can
+		able = able || can && role == a.actor.Role
+	}
+	if able || !someone {
+		return ""
+	}
+	return "This is for somebody who can do the same here."
+}
+
 // dealsOn tells whether other companies may have to hear about a record.
 func (a *Engine) dealsOn(route string) bool {
 	c := a.config.Companies
@@ -259,7 +282,11 @@ func (a *Engine) checkDealings() error {
 	if r == nil || a.isShared(k.Resource) || a.isLine(k.Resource) {
 		return fmt.Errorf("Companies.Dealings needs a resource that every company has for itself")
 	}
-	for name, kind := range map[string]string{k.Company: "string", k.Way: "string", k.Rule: "string", k.Status: "string", k.Record: "string", k.List: "string", k.Their: "integer", k.Title: "string", k.Lines: "string", k.Why: "string", k.Number: "integer", k.Content: "string", k.Person: "integer", k.Taker: "integer", k.Day: "date", k.Over: "boolean", k.At: "string"} {
+	kinds := map[string]string{k.Company: "string", k.Way: "string", k.Rule: "string", k.Status: "string", k.Record: "string", k.List: "string", k.Their: "integer", k.Title: "string", k.Lines: "string", k.Why: "string", k.Number: "integer", k.Content: "string", k.Person: "integer", k.Taker: "integer", k.Day: "date", k.Over: "boolean", k.At: "string"}
+	if len(kinds) != 17 {
+		return fmt.Errorf("every field of Companies.Dealings needs a field of its own")
+	}
+	for name, kind := range kinds {
 		f := r.field(name)
 		required := name == k.Company || name == k.Way || name == k.Rule || name == k.Status || name == k.Over
 		if f == nil || f.Type != kind || !f.Derived || f.Formula != "" || f.protected() || f.Optional == required {
@@ -286,6 +313,20 @@ func (a *Engine) checkDealings() error {
 		}
 	}
 	return nil
+}
+
+// isTold tells whether a company runs the action in another one.
+func (a *Engine) isTold(action string) bool {
+	c := a.config.Companies
+	if c == nil || c.Dealings == nil {
+		return false
+	}
+	for _, d := range c.Dealings.Rules {
+		if slices.Contains(d.Do, action) || d.Then == action {
+			return true
+		}
+	}
+	return false
 }
 
 func (a *Engine) checkDealing(pairs map[[2]string]bool, d Dealing) error {
@@ -1413,10 +1454,100 @@ func (g *group) stir() {
 	}
 }
 
-// deal is a dealing as a page shows it.
+// deal is a dealing as a page shows it. Number and Link are the record over
+// there, Here and HereLink the one in this company.
 type deal struct {
-	ID                                                          int
-	Word, Company, Label, Status, Number, Title, Link, Why, Way string
+	ID                                                                          int
+	Word, Company, Label, Status, Number, Title, Link, Why, Way, Here, HereLink string
+	// Dated says that whoever takes it in may choose another day.
+	Dated bool
+	// About is the record here that it changes, as long as it waits.
+	About, AboutLink string
+	Values           []dealValue
+	Lines            []dealLines
+}
+
+// dealValue is something that came along.
+type dealValue struct {
+	Name  string
+	Value any
+}
+
+// dealLines are lines that came along, with the fields a person may read.
+type dealLines struct {
+	Route string
+	Rows  []Row
+}
+
+func (v *view) dealOf(k *dealer, x Row) (one deal) {
+	a := v.a.main()
+	d := k.Rules[argString(x, k.rule)]
+	one = deal{ID: num(x["id"]), Word: argString(x, k.company), Status: argString(x, k.status), Title: argString(x, k.title), Why: argString(x, k.why), Way: argString(x, k.way), Label: d.Label, Dated: d.Day != ""}
+	one.Company = a.nameOfOther(one.Word)
+	if route, id := splitRecord(x[k.record]); a.resource(route) != nil && id > 0 {
+		one.Here = numberOf(a.resource(route), id)
+		if v.a.reads(route, id) {
+			one.HereLink = v.a.recordPath(route, id)
+		}
+	}
+	if r, their := a.resource(argString(x, k.list)), num(x[k.their]); r != nil && their > 0 {
+		one.Number = numberOf(r, their)
+		for _, p := range v.a.places(v.a.actor) {
+			if p.Word == one.Word {
+				if path := a.recordPath(r.Route, their); path != "" {
+					one.Link = p.Address + strings.TrimPrefix(path, "/")
+				}
+			}
+		}
+	}
+	return one
+}
+
+// dealingOf is one dealing with the lines that wait to be taken in.
+func (v *view) dealingOf(id any) *deal {
+	a := v.a.main()
+	k := a.dealer()
+	if k == nil || !v.a.reads(k.r.Route, num(id)) {
+		return nil
+	}
+	x := a.state.find(k.r.Route, num(id))
+	one := v.dealOf(k, x)
+	p := parcel{}
+	if text := argString(x, k.content); text != "" && json.Unmarshal([]byte(text), &p) == nil {
+		d := k.Rules[p.Rule]
+		if at := a.worksOn(d); at != "" && p.Target > 0 && v.a.reads(at, p.Target) {
+			one.About, one.AboutLink = numberOf(a.resource(at), p.Target), v.a.recordPath(at, p.Target)
+		}
+		made, _ := a.makes(d)
+		for _, name := range slices.Sorted(maps.Keys(p.Values)) {
+			for _, route := range []string{made, a.worksOn(d)} {
+				if r := v.a.resource(route); r != nil && r.field(name) != nil {
+					if value := p.Values[name]; value != nil && value != "" && value != partnerRef {
+						one.Values = append(one.Values, dealValue{name, value})
+					}
+					break
+				}
+			}
+		}
+		for _, route := range slices.Sorted(maps.Keys(p.Lines)) {
+			r := v.a.resource(route)
+			if r == nil {
+				continue
+			}
+			sheet := dealLines{Route: route}
+			for _, line := range p.Lines[route] {
+				row := Row{}
+				for name, value := range line {
+					if r.field(name) != nil {
+						row[name] = value
+					}
+				}
+				sheet.Rows = append(sheet.Rows, row)
+			}
+			one.Lines = append(one.Lines, sheet)
+		}
+	}
+	return &one
 }
 
 // dealsWith lists what other companies know about a record.
@@ -1428,23 +1559,17 @@ func (v *view) dealsWith(route string, id any) []deal {
 	}
 	var out []deal
 	seen := map[string]bool{}
-	open := v.a.places(v.a.actor)
 	for _, x := range slices.Backward(a.state.where(k.r.Route, k.record, joinRecord(route, num(id)))) {
-		one := deal{ID: num(x["id"]), Word: argString(x, k.company), Status: argString(x, k.status), Title: argString(x, k.title), Why: argString(x, k.why), Way: argString(x, k.way), Label: k.Rules[argString(x, k.rule)].Label}
-		one.Company = a.nameOfOther(one.Word)
-		their := num(x[k.their])
-		if r := a.resource(argString(x, k.list)); r != nil && their > 0 {
-			one.Number = numberOf(r, their)
-			if seen[one.Word+one.Number] || x[k.over] == true {
+		one := v.dealOf(k, x)
+		if x[k.over] == true {
+			continue
+		}
+		if one.Number != "" {
+			if seen[one.Word+one.Number] {
 				continue
 			}
 			seen[one.Word+one.Number] = true
-			for _, p := range open {
-				if p.Word == one.Word {
-					one.Link = p.Address + strings.TrimPrefix(a.recordPath(r.Route, their), "/")
-				}
-			}
-		} else if one.Status == dealDone || one.Status == dealDropped || x[k.over] == true {
+		} else if one.Status == dealDone || one.Status == dealDropped {
 			continue
 		}
 		out = append(out, one)

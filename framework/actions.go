@@ -40,6 +40,9 @@ type Action struct {
 	Above *Above `json:"Above,omitempty"`
 	// Limit keeps the action for those who may decide on this amount.
 	Limit *Limit `json:"Limit,omitempty"`
+	// Told keeps the action for what another company tells, so nobody here
+	// starts it by hand.
+	Told bool `json:"Told,omitempty"`
 }
 
 // watched tells that it matters who runs the action, so nothing does it alone.
@@ -74,6 +77,12 @@ type Job struct {
 }
 
 func (a *Engine) blockedBy(name string, x Row) string {
+	if d := a.config.Actions[name]; d.Told && a.main().echo == "" {
+		return "This happens by itself when the other company does it."
+	}
+	if why := a.notTheirs(a.config.Actions[name], x); why != "" {
+		return why
+	}
 	if d := a.config.Actions[name]; d.DifferentFrom != "" {
 		source := a
 		if a.root != nil {

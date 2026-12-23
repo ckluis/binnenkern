@@ -1070,7 +1070,7 @@ In a form, a button with `name="_then"` and the action as its value does the sam
 | `data-keep="till"` | What was typed survives a reload and a visit to another page, on this device, until it is saved |
 | `data-next="/till?sale={id}"` | The page after saving, with the number of the new record |
 
-An action can say in `Refusal` why a record cannot have it, such as `Open a till first`. Without it, the message names the condition.
+An action can say in `Refusal` why a record cannot have it, such as `Open a till first`. `Refusals` says it for one field that `Scope` or `Require` looks at, such as `{"sor_answer": "The other company has not agreed yet."}`. Without either, the message names the condition.
 
 ### Scan codes
 
@@ -1352,9 +1352,96 @@ In a page, `companies` lists what the reader can open, each with `Name`, `Word`,
 <tr><th>Net income</th>{{range $n.Each}}<td>{{.}}</td>{{end}}<td>{{$n.Sum}}</td></tr>
 ```
 
-What the companies sold to each other is still in the sum.
+What the companies sold to each other is still in the sum. [Leave it out](#leave-sales-between-companies-out-of-the-figures) with one more setting.
 
 **Personal data** in a shared list is removed in the first company, and then in all others. Checks and repairs work on one company at a time: add `-company harbour` to `-check`, `-totals`, `-files`, `-protect` or `-replay-privacy`.
+
+### Let companies sell to each other
+
+When one company sells to another, both need a document, and somebody usually types the second one. Here an order in one company writes the purchase in the other.
+
+First say which customers and suppliers are companies. Each list has an optional, unique text for the word of the company, and `Values` describe a company to one that does not know it yet:
+
+```json
+"Partners": {
+  "accounts": {"Field": "acc_company", "Values": {"acc_name": "$cpy_name", "acc_usr_owner_fk": "$me"}},
+  "suppliers": {"Field": "sup_company", "Values": {"sup_name": "$cpy_name"}}
+}
+```
+
+Then make a list that keeps what the companies told each other, and name its fields under `Dealings`. All of them are `derived`, and every company has the list for itself. `Way` is an enum of `Sent` and `Received`, and `Status` one of `Sending`, `Waiting`, `Taken`, `Done`, `Declined` and `Dropped`. `Content` holds what waits, so give it a `text` privacy class and hide it from roles that should not read it.
+
+```json
+"Dealings": {
+  "Resource": "dealings", "Company": "dea_company", "Way": "dea_way", "Rule": "dea_rule",
+  "Status": "dea_status", "Record": "dea_record", "List": "dea_list", "Their": "dea_their",
+  "Title": "dea_title", "Lines": "dea_lines", "Why": "dea_why", "Number": "dea_number",
+  "Content": "dea_content", "Person": "dea_usr_from_fk", "Taker": "dea_usr_taken_fk",
+  "Day": "dea_day", "Over": "dea_over", "At": "dea_at",
+  "Rules": {
+    "order_booked": {"Label": "Purchase for this order",
+      "Resource": "orders", "When": "inside_booked", "With": "$sor_acc_fk",
+      "Marks": {"sor_answer": "Asked"}, "Declined": {"sor_answer": "Declined"},
+      "Create": {"Create": "purchases",
+        "Values": {"pur_name": "$sor_name", "pur_sup_fk": "$partner", "pur_reference": "$number"},
+        "Lines": [{"Into": "purchase_lines", "Each": "order_lines",
+          "Values": {"pul_prd_fk": "$sol_prd_fk", "pul_quantity": "$sol_quantity", "pul_price": "$sol_price"}}]}},
+    "invoice_paid": {"Label": "Payment",
+      "Resource": "payments", "When": "inside_invoice", "With": "$pay_acc_fk",
+      "Do": ["settle_bill"], "Of": "$pay_inv_fk", "Day": "pay_date",
+      "Inputs": {"pay_amount": "$pay_amount", "pay_date": "$pay_date"}}
+  }
+}
+```
+
+A rule applies when a record comes into the view `When`, and `With` leads to a customer or supplier who is one of the companies. It does one of three things there:
+
+- `Create` makes a document. `$partner` is this company as a customer or supplier there, `$number` the number of the record here, and `$there.sor_quo_fk` the record there that belongs to a link here. `Then` runs an action on the new document.
+- `Do` runs the first action in the list that fits the record there. `Of` is the link here that leads to it, and without `Of` it is the counterpart of the record itself. `Through` names a link to follow when only a neighbour is known there, such as from a bill to its receipt.
+- `Set` writes fields of the counterpart.
+
+**The change here never waits for the other side.** It is saved together with a note of what to tell, and the other company takes it in right after that, exactly once, also when the server stops in between. The checks of the other company apply. When it refuses, because the month is closed or a number is too high, the dealing waits there with the reason. Both sides see it.
+
+**Somebody there decides.** `Ask` leaves every dealing of a rule to a person. A role can only decide what it could do itself, so a payment is for those who book payments, and a purchase for those who make purchases. Two ordinary actions on the list do the rest: one that sets the status to `Taken`, with the day as an optional input for a month that is closed, and one that sets it to `Declined`, with a reason. `Marks` changes the record here at the moment it is sent, and `Declined` when the answer is no. An action can then `Require` an answer. `Ends` tells that the two records no longer belong together, such as after a cancellation.
+
+What arrives from another company is not sent back, so an order that made a purchase does not make a second order. Nobody needs access to the other company for this. The person who started it is on the record, and permission to do it here is enough. `"Told": true` on an action keeps it for the other company, and nobody can start it by hand.
+
+In a page:
+
+- `deals "orders" .sor_id` lists what the other company knows about a record, each with `Company`, `Label`, `Status`, `Number`, `Title`, `Why` and a `Link` for readers who can open it.
+- `dealing .dea_id` is one dealing, with the `Values` and `Lines` that wait.
+- `allCompanies` lists all companies, for a form that says which one a customer is, and `companyName "harbour"` gives the name of one.
+
+### Leave sales between companies out of the figures
+
+A group that sells a tablet to itself has not sold anything. `Eliminations` takes such sales out of the figures together:
+
+```json
+"Eliminations": {
+  "Report": "balance", "Now": "now", "Before": "before", "Company": "jln_company",
+  "Kind": "lac_type", "Income": "Income", "Expense": "Expense",
+  "Due": 1100, "Owed": 2000, "Stock": 1200, "Cost": 5000, "Tax": 2200, "Reclaim": 1300
+}
+```
+
+`Report` is a report with the balance of each account until a day, in `Now`, and until the day before the period, in `Before`. `Company` is the field of a line that names the other company, and it can follow the customer of the document. `Kind` tells income from expense. The numbers are the accounts for amounts to receive and to pay, stock, cost of sales, tax to pay and tax to reclaim.
+
+`between "2026-11"` gives what to leave out. Add it to the sum of `across`, with `true` for the period itself and `false` for everything until its end:
+
+```html
+{{$all := across "income" "2026-11"}}{{$less := between "2026-11"}}
+{{range rows "ledger"}}{{$n := $all.Nets "now" .lac_id}}
+<tr><th>{{.lac_name}}</th><td>{{sum $n.Sum ($less.Less true .lac_id)}}</td></tr>{{end}}
+```
+
+- Sales, their cost, and what the companies owe each other disappear.
+- Goods that are still in stock count at what the first company paid. How much of the stock came from the other company, and what was earned on it, is an estimate from the totals: the share of all goods that came in, and the margin on all sales between the two.
+- Goods on the way count as stock.
+- The result always balances.
+
+`.Pairs` compares what each two companies say they owe. `Here` is the amount in the books of the `First`, `There` in those of the `Second`, and `Difference` is explained by `Unbooked`, invoices that the buyer has not booked, and `Other`, such as a payment that only one of them has. That last part stays in the figures until both have it.
+
+`.Partial` is true for a reader who cannot open every company. Nothing is left out for them, because the other half is missing. In PostgreSQL the amounts come from totals per day, so the size of the ledger does not matter.
 
 ### Hold records while a total is too high
 
