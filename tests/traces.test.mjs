@@ -13,7 +13,7 @@ function page(kind,value,quantity,offer){
  const box={dataset:{numbers:'lots',item:'6',place:'2',kind,amount:'n',way:'out'},input(){events.input({target:input})},closest:s=>s==='form'?form:null}
  const one=(s,within)=>within===box?{'[data-list-of]':input,'[data-offer]':out,'[data-said]':said}[s]:s==='[name="n"]'?amount:null
  const document={documentElement:element(),body:element(),createElement:element,addEventListener:(name,f)=>{const before=events[name];events[name]=e=>{before?.(e);f(e)}}}
- const ctx=vm.createContext({document,window:{},navigator:{},Event,CSS:{escape:x=>x},URLSearchParams,setTimeout,clearTimeout,pageBase:'/app',one,all:()=>[box],notice:x=>notices.push(x),fetch:async url=>{asked.push(url);return {ok:true,json:async()=>offer}}})
+ const ctx=vm.createContext({document,window:{},service:x=>x,navigator:{},Event,CSS:{escape:x=>x},URLSearchParams,setTimeout,clearTimeout,pageBase:'/app',one,all:()=>[box],notice:x=>notices.push(x),fetch:async url=>{asked.push(url);return {ok:true,json:async()=>offer}}})
  vm.runInContext(source,ctx)
  const press=name=>events.click({target:{closest:s=>s==='[data-lot]'?{dataset:{lot:name},closest:()=>box}:null}})
  const enter=()=>events.keydown({key:'Enter',target:input,preventDefault(){}})

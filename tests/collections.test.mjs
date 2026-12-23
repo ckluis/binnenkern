@@ -62,3 +62,11 @@ test('the command menu reads the record from its address, and keys with a modifi
  press({key:'j'})
  assert.equal(steps,1)
 })
+test('a company next to the first has services below its own address',()=>{
+ for(const [more,want] of [[{own:''},'/harbour/api/inbox'],[{},'/api/inbox']]){
+  const document={currentScript:{dataset:{base:'/harbour',...more}},documentElement:{classList:{add(){}}},querySelector:()=>null,addEventListener(){}}
+  const ctx=vm.createContext({document,window:{addEventListener(){}},location:new URL('https://crm.example/harbour/orders'),URL,URLSearchParams,setInterval(){}})
+  vm.runInContext(source,ctx)
+  assert.equal(vm.runInContext("service('/api/inbox')",ctx),want)
+ }
+})

@@ -14,7 +14,7 @@ test('a preview fills blank copied inputs without reformatting them',async()=>{
  const table={dataset:{lines:'order_lines'},querySelectorAll:q=>q==='[data-line]'?[row]:[]}
  const form={dataset:{calculate:'orders'},matches:()=>true,isConnected:true,querySelector:()=>problem,querySelectorAll:q=>q==='[data-lines]'?[table]:[]}
  let sent
- const ctx=vm.createContext({window:{},AbortController,URLSearchParams,WeakMap,clearTimeout,setTimeout,
+ const ctx=vm.createContext({window:{},service:x=>x,AbortController,URLSearchParams,WeakMap,clearTimeout,setTimeout,
   FormData:class{*[Symbol.iterator](){yield ['order_lines[0][sol_prd_fk]','1']}},
   one:(q,r)=>r.querySelector(q),all:(q,r)=>Array.from(r.querySelectorAll(q)),
   document:{addEventListener:(n,f)=>(events[n]||=[]).push(f),activeElement:null},
@@ -34,7 +34,7 @@ test('an action form shows the documents it would make',async()=>{
  const total={textContent:'',dataset:{show:'invoices.inv_amount'}},left={textContent:'9',dataset:{show:'sor_open'}},gone={textContent:'x',dataset:{show:'credits.crd_amount'}}
  const form={dataset:{preview:''},isConnected:true,matches:q=>q==='form',getAttribute:()=>'/api/actions/ship',querySelector:()=>null,querySelectorAll:q=>q==='[data-show]'?[total,left,gone]:[]}
  let sent
- const ctx=vm.createContext({window:{},AbortController,URLSearchParams,WeakMap,clearTimeout,setTimeout,
+ const ctx=vm.createContext({window:{},service:x=>x,AbortController,URLSearchParams,WeakMap,clearTimeout,setTimeout,
   FormData:class{*[Symbol.iterator](){yield ['id','1']}},
   one:(q,r)=>r.querySelector(q),all:(q,r)=>Array.from(r.querySelectorAll(q)),
   document:{addEventListener:(n,f)=>(events[n]||=[]).push(f),activeElement:null},
@@ -64,7 +64,7 @@ function sheet(inputs,line,answer,more={}){
  form.querySelector=q=>form.querySelectorAll(q)[0]||(q.startsWith('[data-problem]')?more.problem:null)
  for(const x of inputs){x.form=form;x.closest=()=>null}
  for(const x of line.cells){x.form=form;x.closest=q=>q==='[data-line]'?row:null}
- const ctx=vm.createContext({window:{},AbortController,URLSearchParams,WeakMap,clearTimeout,setTimeout,location:{search:more.search||''},
+ const ctx=vm.createContext({window:{},service:x=>x,AbortController,URLSearchParams,WeakMap,clearTimeout,setTimeout,location:{search:more.search||''},
   FormData:class{*[Symbol.iterator](){for(const x of every)yield [x.name,x.value]}},
   one:(q,r)=>r.querySelector(q),all:(q,r)=>Array.from(r.querySelectorAll(q)),
   document:{addEventListener:(n,f)=>(events[n]||=[]).push(f),activeElement:null,querySelectorAll:q=>q.startsWith('form[data-calculate][data-create')&&form.dataset.create==='yes'?[form]:[]},
