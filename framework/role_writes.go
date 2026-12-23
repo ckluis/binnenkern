@@ -140,6 +140,12 @@ func (a *Engine) opens(page string) bool {
 	if !ident.MatchString(page) {
 		return false
 	}
+	if isOwnList(page) {
+		if r := a.main().resource(page); r == nil || r.Own.Archived != "" {
+			return false
+		}
+		page = listPages
+	}
 	c := &a.main().sources
 	c.mu.Lock()
 	defer c.mu.Unlock()

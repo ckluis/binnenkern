@@ -90,6 +90,9 @@ func (a *Engine) applyOperation(s *State, r Resource, id int, input Row, runRule
 	if a.isLine(r.Route) && action != "@lines" {
 		return nil, fmt.Errorf("save %s together with their %s", r.Route, a.config.Lines[r.Route].Parent)
 	}
+	if action != keptAction && r.Own != nil && r.Own.Archived != "" {
+		return nil, fmt.Errorf("%s is in the archive. An administrator can take it back into use", r.Own.Name)
+	}
 	if action != keptAction && slices.Contains(a.guarded(), r.Route) {
 		return nil, fmt.Errorf("%s are written on the record they belong to", r.Route)
 	}

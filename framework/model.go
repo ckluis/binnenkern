@@ -119,6 +119,8 @@ type Resource struct {
 	Table  string  `json:"table"`
 	Alias  string  `json:"alias"`
 	Fields []Field `json:"fields"`
+	// Own is set on a list that an administrator added.
+	Own *OwnList `json:"own,omitempty"`
 }
 type Rule struct {
 	ChildParent, Marker             string
@@ -158,8 +160,13 @@ type Condition struct {
 type Config struct {
 	// OwnFields lets an administrator add fields. Shelved holds the ones that
 	// are put away with their values.
-	OwnFields          *OwnFields                        `json:"OwnFields,omitempty"`
-	Shelved            map[string][]Field                `json:"Shelved,omitempty"`
+	OwnFields *OwnFields         `json:"OwnFields,omitempty"`
+	Shelved   map[string][]Field `json:"Shelved,omitempty"`
+	// Listed describes the lists that an administrator added, by resource. The
+	// history of the definitions keeps it here, next to the policies.
+	Listed map[string]OwnList `json:"Listed,omitempty"`
+	// Layouts are the forms that an administrator arranged.
+	Layouts            map[string]Layout                 `json:"Layouts,omitempty"`
 	Rollouts           map[string]Rollout                `json:"Rollouts,omitempty"`
 	Regions            map[string]Region                 `json:"Regions,omitempty"`
 	Translations       map[string]map[string]Translation `json:"Translations,omitempty"`
@@ -317,7 +324,10 @@ type State struct {
 	Behind    map[string]string `json:"behind,omitempty"`
 	// Own are the fields of an administrator, for a store in a file. With
 	// PostgreSQL they are part of the stored definitions.
-	Own map[string][]Field `json:"own,omitempty"`
+	Own      map[string][]Field `json:"own,omitempty"`
+	OwnLists []Resource         `json:"ownLists,omitempty"`
+	Layouts  map[string]Layout  `json:"layouts,omitempty"`
+	Past     []OwnVersion       `json:"past,omitempty"`
 }
 type Options struct {
 	BootstrapFile   string
@@ -379,8 +389,8 @@ type Options struct {
 	group                  *group
 	seed                   map[string]json.RawMessage
 	first                  *State
-	// own are the added fields that a new company starts with.
-	own map[string][]Field
+	// own is what an administrator made, for a new company to start with.
+	own custom
 }
 type Engine struct {
 	indexing *background
@@ -589,7 +599,7 @@ func Open(o Options) (*Engine, error) {
 		s.Taken, s.Follows = o.first.Taken, o.first.Follows
 	}
 	if o.DatabaseURL == "" {
-		s.Own = o.own
+		s.keepCustom(o.own)
 	}
 	for _, r := range a.model {
 		var rows []Row
@@ -656,8 +666,8 @@ func Open(o Options) (*Engine, error) {
 			if e = a.loadState(o.File, &s); e != nil {
 				return nil, e
 			}
-			if len(s.Own) > 0 {
-				files, e := a.filesWith(s.Own)
+			if made := s.custom(); !made.empty() {
+				files, e := a.filesWith(made)
 				if e != nil {
 					return nil, e
 				}

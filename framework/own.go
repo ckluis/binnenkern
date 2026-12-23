@@ -1,7 +1,6 @@
 package binnenkern
 
 import (
-	"bytes"
 	"cmp"
 	"context"
 	"database/sql"
@@ -12,7 +11,6 @@ import (
 	"maps"
 	"net/http"
 	"net/url"
-	"reflect"
 	"regexp"
 	"slices"
 	"strings"
@@ -38,6 +36,8 @@ type OwnFields struct {
 	// Links lists the records that such a field can point at. Without it, that
 	// is any of the Resources.
 	Links []string `json:"Links,omitempty"`
+	// Lists lets an administrator add whole lists as well.
+	Lists *OwnLists `json:"Lists,omitempty"`
 }
 
 // OwnField is what an administrator chose for a field of their own.
@@ -129,8 +129,8 @@ func (o *OwnField) changes(role string) bool {
 	return o.sees(role) && (o == nil || !o.Guarded || slices.Contains(o.Changed, role))
 }
 
-// own lists the fields that an administrator added, with the archived ones.
-func (s Snapshot) own() map[string][]Field {
+// own gives everything that an administrator added, with the archived parts.
+func (s Snapshot) own() custom {
 	out := map[string][]Field{}
 	for _, r := range s.Model {
 		for _, f := range r.Fields {
@@ -142,14 +142,20 @@ func (s Snapshot) own() map[string][]Field {
 	for route, list := range s.Config.Shelved {
 		out[route] = append(out[route], list...)
 	}
-	return out
+	layouts := map[string]Layout{}
+	for route, l := range s.Config.Layouts {
+		layouts[route] = l
+	}
+	return custom{out, s.lists(), layouts}
 }
 
-// withOwn gives the definitions these added fields in place of the ones they
-// have. The definitions have to be expanded.
-func (s Snapshot) withOwn(own map[string][]Field) Snapshot {
-	s.Config.Shelved = nil
-	s.Model = slices.Clone(s.Model)
+// withOwn gives the definitions these added fields, lists and forms in place of
+// the ones they have. The definitions have to be expanded.
+func (s Snapshot) withOwn(all custom) Snapshot {
+	own, were := all.Fields, s.Config.Layouts
+	s.Config.Shelved, s.Config.Layouts = nil, nil
+	s.withoutLists()
+	s.withLists(all.Lists)
 	hidden := map[string][]string{}
 	limits := map[string][]Field{}
 	for i := range s.Model {
@@ -169,12 +175,29 @@ func (s Snapshot) withOwn(own map[string][]Field) Snapshot {
 			}
 		}
 	}
+	layouts := maps.Clone(all.Layouts)
 	policies := maps.Clone(s.Config.Policies)
 	for role, p := range policies {
 		clear(hidden)
 		for route, names := range p.Hidden {
-			if names = slices.DeleteFunc(slices.Clone(names), isOwn); len(names) > 0 {
+			away := were[route].Away[role]
+			if names = leaving(names, func(name string) bool { return isOwn(name) || slices.Contains(away, name) }); len(names) > 0 {
 				hidden[route] = names
+			}
+		}
+		for _, route := range slices.Sorted(maps.Keys(layouts)) {
+			l := layouts[route]
+			if i := slices.IndexFunc(s.Model, func(r Resource) bool { return r.Route == route }); i < 0 || !p.sees(route) {
+				continue
+			} else {
+				// What the application hides itself is not up to a layout.
+				names := leaving(l.Away[role], func(name string) bool { return s.Model[i].field(name) == nil || slices.Contains(hidden[route], name) })
+				hidden[route] = append(hidden[route], names...)
+				l.Away = maps.Clone(l.Away)
+				if delete(l.Away, role); len(names) > 0 {
+					l.Away[role] = names
+				}
+				layouts[route] = l
 			}
 		}
 		for route, list := range limits {
@@ -199,11 +222,14 @@ func (s Snapshot) withOwn(own map[string][]Field) Snapshot {
 		policies[role] = p
 	}
 	s.Config.Policies = policies
+	if len(layouts) > 0 {
+		s.Config.Layouts = layouts
+	}
 	return s
 }
 
 // filesWith reads the definitions of the folder with these fields added.
-func (a *Engine) filesWith(own map[string][]Field) (Snapshot, error) {
+func (a *Engine) filesWith(own custom) (Snapshot, error) {
 	s, e := definitions(a.opt.Dir)
 	if e != nil {
 		return s, e
@@ -216,10 +242,10 @@ func (a *Engine) filesWith(own map[string][]Field) (Snapshot, error) {
 // added fields. Then nothing has to be worked out for the records.
 func (a *Engine) ownOnly(s Snapshot) bool {
 	now := a.snapshotModel()
-	if a.config.OwnFields == nil && s.Config.OwnFields == nil || reflect.DeepEqual(now.own(), s.own()) {
+	if a.config.OwnFields == nil && s.Config.OwnFields == nil || now.own().same(s.own()) {
 		return false
 	}
-	return now.withOwn(nil).digest() == s.withOwn(nil).digest()
+	return now.bare().digest() == s.bare().digest()
 }
 
 // physical is a resource with the fields that are put away as well. Their
@@ -236,6 +262,9 @@ func (a *Engine) physical(r Resource) Resource {
 var verbatim sync.Map
 
 func (a *Engine) checkOwn() error {
+	if e := a.checkOwnLists(); e != nil {
+		return e
+	}
 	c := a.config.OwnFields
 	if c == nil {
 		return nil
@@ -339,7 +368,7 @@ func alongOwn(from *Resource, x Row, to *Resource, values Row) {
 }
 
 // redefine takes changed fields into use. The caller holds the engine.
-func (a *Engine) redefine(own map[string][]Field, message string) error {
+func (a *Engine) redefine(own custom, message string) error {
 	s := a.snapshotModel().withOwn(own)
 	if a.version != 0 {
 		author := cmp.Or(a.actor.Login, a.userName(a.actor.User), "administrator")
@@ -349,7 +378,7 @@ func (a *Engine) redefine(own map[string][]Field, message string) error {
 	if a.db != nil {
 		return fmt.Errorf("this database keeps no versions of its definitions yet. Adopt it first")
 	}
-	return a.redefineFile(s, own)
+	return a.redefineFile(s, own, message)
 }
 
 // withSnapshot prepares an engine with other definitions and the same records.
@@ -360,7 +389,7 @@ func (a *Engine) withSnapshot(s Snapshot) (*Engine, error) {
 	}
 	return b, b.checkDefinitions()
 }
-func (a *Engine) redefineFile(s Snapshot, own map[string][]Field) error {
+func (a *Engine) redefineFile(s Snapshot, own custom, message string) error {
 	b, e := a.withSnapshot(s)
 	if e != nil {
 		return e
@@ -373,7 +402,13 @@ func (a *Engine) redefineFile(s Snapshot, own map[string][]Field) error {
 	a.swap(b, 0)
 	a.compiled = nil
 	st := a.state.clone()
-	st.Own = own
+	st.remember(st.custom(), own, a.ownNow(), cmp.Or(a.userName(a.actor.User), a.actor.Login), message)
+	st.keepCustom(own)
+	for _, r := range old.model {
+		if b.resource(r.Route) == nil {
+			delete(st.Rows, r.Route)
+		}
+	}
 	for _, c := range changes {
 		for _, x := range slices.Clone(st.all(c.route)) {
 			v, moved := c.of(a, &st, x)
@@ -408,12 +443,12 @@ type rewrite struct {
 func (a *Engine) rewrites(b *Engine) []rewrite {
 	var out []rewrite
 	was := map[string]Field{}
-	for _, list := range a.snapshotModel().own() {
+	for _, list := range a.snapshotModel().own().Fields {
 		for _, f := range list {
 			was[f.Name] = f
 		}
 	}
-	now := b.snapshotModel().own()
+	now := b.snapshotModel().own().Fields
 	for _, route := range slices.Sorted(maps.Keys(now)) {
 		for _, f := range now[route] {
 			old, there := was[f.Name]
@@ -426,7 +461,10 @@ func (a *Engine) rewrites(b *Engine) []rewrite {
 			}
 		}
 	}
-	for route, list := range a.snapshotModel().own() {
+	for route, list := range a.snapshotModel().own().Fields {
+		if b.resource(route) == nil {
+			continue
+		}
 		for _, f := range list {
 			if _, gone := was[f.Name]; gone {
 				out = append(out, rewrite{route: route, field: f, removed: true})
@@ -539,8 +577,11 @@ func (a *Engine) publishOwn(s Snapshot, base int64, author, message string) (id 
 	var added []ownIndex
 	for _, r := range b.model {
 		h := a.state.far(r.Route)
+		if h == nil {
+			continue
+		}
 		for _, f := range r.Fields {
-			if was := a.physical(*a.resource(r.Route)); h == nil || f.Own == nil || was.field(f.Name) != nil {
+			if was := a.physical(*a.resource(r.Route)); f.Own == nil || was.field(f.Name) != nil {
 				continue
 			}
 			b.unicode = a.unicode
@@ -623,11 +664,23 @@ type background struct {
 // ownColumns adds the columns of new fields and drops those of deleted ones.
 func (a *Engine) ownColumns(ctx context.Context, tx *sql.Tx, b *Engine) error {
 	for _, r := range b.model {
-		was, is := a.physical(*a.resource(r.Route)), b.physical(r)
+		if a.resource(r.Route) == nil {
+			// The other columns come below, once every table is there.
+			if _, e := tx.ExecContext(ctx, "CREATE TABLE "+a.db.schema+q(r.Table)+" ("+q(r.prefix()+"_id")+" bigint PRIMARY KEY)"); e != nil {
+				return e
+			}
+		}
+	}
+	for _, r := range b.model {
+		was, is := Resource{Fields: []Field{*r.byKey("id")}}, b.physical(r)
+		old := a.resource(r.Route)
+		if old != nil {
+			was = a.physical(*old)
+		}
 		table := a.db.schema + q(r.Table)
 		for _, f := range is.Fields {
-			if old := was.field(f.Name); old != nil {
-				if old.Type != f.Type || old.Ref != f.Ref || old.Key != f.Key || old.Limit != f.Limit {
+			if had := was.field(f.Name); had != nil {
+				if had.Type != f.Type || had.Ref != f.Ref || had.Key != f.Key || had.Limit != f.Limit {
 					return fmt.Errorf("%s keeps the kind it has", f.Label)
 				}
 				continue
@@ -635,6 +688,9 @@ func (a *Engine) ownColumns(ctx context.Context, tx *sql.Tx, b *Engine) error {
 			typ := map[string]string{"integer": "bigint", "string": "text", "number": "numeric", "boolean": "boolean", "date": "date"}[f.Type]
 			if f.Limit > 0 {
 				typ = fmt.Sprintf("varchar(%d)", f.Limit)
+			}
+			if old == nil && !f.Optional {
+				typ += " NOT NULL"
 			}
 			if f.Ref != "" {
 				typ += " REFERENCES " + a.db.schema + q(b.resource(f.Ref).Table) + " DEFERRABLE INITIALLY DEFERRED"
@@ -657,6 +713,22 @@ func (a *Engine) ownColumns(ctx context.Context, tx *sql.Tx, b *Engine) error {
 			if _, e := tx.ExecContext(ctx, "UPDATE "+a.db.schema+"record_changes SET body=body-$1::text WHERE resource=$2 AND body ? $1::text", f.Name, r.Route); e != nil {
 				return e
 			}
+		}
+	}
+	for _, r := range a.model {
+		if b.resource(r.Route) != nil {
+			continue
+		}
+		var used bool
+		table := a.db.schema + q(r.Table)
+		if e := tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT FROM "+table+")").Scan(&used); e != nil {
+			return e
+		}
+		if r.Own == nil || r.Own.Archived == "" || used {
+			return fmt.Errorf("%s has records, so it stays in the archive", r.plural())
+		}
+		if _, e := tx.ExecContext(ctx, "DROP TABLE "+table); e != nil {
+			return e
 		}
 	}
 	return nil
@@ -715,6 +787,11 @@ func (b *Engine) rewriteColumn(ctx context.Context, tx *sql.Tx, c rewrite) error
 // takeOwn uses definitions that are stored already, and reads the values that
 // came with them.
 func (a *Engine) takeOwn(ctx context.Context, b *Engine, id int64, changes []rewrite) error {
+	for _, r := range a.model {
+		if b.resource(r.Route) == nil {
+			delete(a.state.Rows, r.Route)
+		}
+	}
 	a.swap(b, id)
 	for _, c := range changes {
 		if h := a.state.far(c.route); h != nil {
@@ -783,7 +860,8 @@ func (a *Engine) changeOwn(in Row) (Row, error) {
 	if a.follower() {
 		return nil, fmt.Errorf("every company has the same fields. Change them in %s", *a.first.name.Load())
 	}
-	own := a.snapshotModel().own()
+	all := a.snapshotModel().own()
+	own := all.Fields
 	op, route, name := argString(in, "op"), argString(in, "resource"), argString(in, "field")
 	at := -1
 	if name != "" {
@@ -797,12 +875,12 @@ func (a *Engine) changeOwn(in Row) (Row, error) {
 		}
 	}
 	r := a.resource(route)
-	if r == nil || at < 0 && !slices.Contains(c.Resources, route) {
+	if r == nil || at < 0 && !a.takesOwn(route) {
 		return nil, fmt.Errorf("choose which records the field is for")
 	}
 	list := slices.Clone(own[route])
 	own[route] = list
-	where := label(route)
+	where := r.plural()
 	message := ""
 	switch op {
 	case "add":
@@ -843,6 +921,9 @@ func (a *Engine) changeOwn(in Row) (Row, error) {
 			if e := a.freeLabel(r, f.Label, f.Name); e != nil {
 				return nil, e
 			}
+			if to := a.resource(f.Ref); to != nil && to.Own != nil && to.Own.Archived != "" {
+				return nil, fmt.Errorf("%s links to %s. Take that list back into use first", f.Label, to.Own.Name)
+			}
 			message = "Take " + f.Label + " of " + where + " back into use"
 		case op == "delete" && held.Archived != "":
 			if argString(in, "sure") != f.Label {
@@ -873,10 +954,10 @@ func (a *Engine) changeOwn(in Row) (Row, error) {
 	if e := a.ownParts(own[route]); e != nil {
 		return nil, e
 	}
-	if e := a.redefine(own, message); e != nil {
+	if e := a.redefine(all, message); e != nil {
 		return nil, e
 	}
-	for _, f := range a.snapshotModel().own()[route] {
+	for _, f := range a.snapshotModel().own().Fields[route] {
 		if f.Name == name {
 			return a.ownRow(route, f), nil
 		}
@@ -965,7 +1046,7 @@ func (a *Engine) describeOwn(r *Resource, f *Field, in Row, fresh bool) error {
 				return fmt.Errorf("choose what the field links to")
 			}
 			if a.isShared(r.Route) && !a.isShared(f.Ref) {
-				return fmt.Errorf("all companies share %s, and each has %s of its own. Link to something they share", label(r.Route), label(f.Ref))
+				return fmt.Errorf("all companies share %s, and each has %s of its own. Link to something they share", inside(r.plural()), inside(a.labelOf(f.Ref)))
 			}
 			target = a.resource(f.Ref).prefix() + "_"
 		}
@@ -1025,8 +1106,8 @@ func (a *Engine) describeOwn(r *Resource, f *Field, in Row, fresh bool) error {
 	return nil
 }
 
-// ownKey makes a name for the API out of the label.
-func (a *Engine) ownKey(r Resource, target, text string) string {
+// plainName writes a label with small letters, digits and lines alone.
+func plainName(text string, limit int) string {
 	var b strings.Builder
 	for _, c := range norm.NFD.String(strings.ToLower(text)) {
 		switch {
@@ -1035,11 +1116,16 @@ func (a *Engine) ownKey(r Resource, target, text string) string {
 		case !unicode.Is(unicode.Mn, c) && b.Len() > 0 && !strings.HasSuffix(b.String(), "_"):
 			b.WriteByte('_')
 		}
-		if b.Len() >= 28 {
+		if b.Len() >= limit {
 			break
 		}
 	}
-	base := cmp.Or(strings.Trim(b.String(), "_"), "field")
+	return strings.Trim(b.String(), "_")
+}
+
+// ownKey makes a name for the API out of the label.
+func (a *Engine) ownKey(r Resource, target, text string) string {
+	base := cmp.Or(plainName(text, 28), "field")
 	for n := 1; ; n++ {
 		key := target + ownMark + base
 		if n > 1 {
@@ -1071,10 +1157,16 @@ func (a *Engine) usualMoney() string {
 
 func (a *Engine) ownTargets() []string {
 	c := a.config.OwnFields
+	out := c.Resources
 	if len(c.Links) > 0 {
-		return c.Links
+		out = c.Links
 	}
-	return c.Resources
+	for _, r := range a.model {
+		if r.Own != nil && r.Own.Archived == "" {
+			out = append(slices.Clip(out), r.Route)
+		}
+	}
+	return out
 }
 
 // ownChoices takes over the choices. Each can say what it was before. One that
@@ -1263,7 +1355,7 @@ func (a *Engine) formulaText(r *Resource, src string) string {
 // ownFormulas names the added fields that are worked out from this one.
 func (a *Engine) ownFormulas(route, name string) []string {
 	var out []string
-	for _, f := range a.snapshotModel().own()[route] {
+	for _, f := range a.snapshotModel().own().Fields[route] {
 		if f.Name != name && f.Own.Archived == "" && slices.Contains(tokenPattern.FindAllString(f.Formula, -1), name) {
 			out = append(out, f.Label)
 		}
@@ -1334,8 +1426,14 @@ func (a *Engine) ownList(route string) Row {
 	for _, k := range ownKinds {
 		kinds = append(kinds, Row{"kind": k.name, "label": k.label, "about": k.about})
 	}
-	own := a.snapshotModel().own()
-	for _, name := range c.Resources {
+	own := a.snapshotModel().own().Fields
+	names := slices.Clone(c.Resources)
+	for _, r := range a.model {
+		if r.Own != nil && r.Own.Archived == "" {
+			names = append(names, r.Route)
+		}
+	}
+	for _, name := range names {
 		n := 0
 		for _, f := range own[name] {
 			if f.Own.Archived == "" {
@@ -1345,7 +1443,7 @@ func (a *Engine) ownList(route string) Row {
 		resources = append(resources, Row{"route": name, "fields": n})
 	}
 	fields, away := []Row{}, []Row{}
-	if r := a.resource(route); r != nil && slices.Contains(c.Resources, route) {
+	if r := a.resource(route); r != nil && a.takesOwn(route) {
 		for _, f := range own[route] {
 			if f.Own.Archived == "" {
 				fields = append(fields, a.ownRow(route, f))
@@ -1384,33 +1482,7 @@ func (a *Engine) ownHTTP(w http.ResponseWriter, r *http.Request, editor bool) bo
 	if r.URL.Path != "/api/own-fields" || a.main().config.OwnFields == nil {
 		return false
 	}
-	switch {
-	case !editor || a.policy != nil:
-		result(w, nil, forbidden)
-	case r.Method == "GET":
-		reply(w, a.ownList(r.URL.Query().Get("resource")))
-	case r.Method != "POST":
-		w.WriteHeader(http.StatusMethodNotAllowed)
-	default:
-		var in Row
-		var e error
-		if strings.HasPrefix(r.Header.Get("Content-Type"), "application/json") {
-			in, e = parse(r)
-		} else if form, ok := formOf(w, r); ok {
-			in = ownForm(form)
-		} else {
-			return true
-		}
-		var out Row
-		if e == nil {
-			out, e = a.changeOwn(in)
-		}
-		if e == nil && strings.Contains(r.Header.Get("Accept"), "text/html") {
-			http.Redirect(w, r, a.formReturn(r), http.StatusSeeOther)
-			return true
-		}
-		result(w, out, e)
-	}
+	a.answerOwn(w, r, editor, func() any { return a.ownList(r.URL.Query().Get("resource")) }, a.changeOwn)
 	return true
 }
 
@@ -1434,6 +1506,17 @@ func ownForm(form url.Values) Row {
 			list = append(list, row)
 		}
 		in["choices"] = list
+	}
+	for _, key := range form["_map"] {
+		// A choice for each of several things, such as what every role may do.
+		values := map[string]any{}
+		for name := range form {
+			if of, found := strings.CutPrefix(name, key+"."); found {
+				values[of] = form.Get(name)
+				delete(form, name)
+			}
+		}
+		in[key] = values
 	}
 	for key := range form {
 		if _, done := in[key]; !done && key[0] != '_' && key != "choice" && key != "was" {
@@ -1485,9 +1568,4 @@ func openChoices(f Field, now any) []string {
 		return f.Enum
 	}
 	return slices.DeleteFunc(slices.Clone(f.Enum), func(v string) bool { return slices.Contains(f.Own.Closed, v) && v != now })
-}
-
-// sameOwn compares the added fields of two companies that keep files.
-func sameOwn(x, y map[string][]Field) bool {
-	return len(x) == 0 && len(y) == 0 || bytes.Equal(encode(x), encode(y))
 }

@@ -179,7 +179,7 @@ func (a *Engine) explainRole(role string) accessRole {
 		if r := a.resource(route); r != nil {
 			return r.noun()
 		}
-		return label(route)
+		return a.labelOf(route)
 	}
 	for _, page := range b.policy.Pages {
 		if b.opens(page) {

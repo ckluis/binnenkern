@@ -831,6 +831,82 @@ In a form, `takes .route .id $field` tells whether this person may fill it in, a
 
 A calculation such as `[Total] / 2` is in the currency of the record. Where it does not work out, it is empty, and the record still saves. A list has room for 60 of these fields, counting the archived ones. Renaming a choice changes at most 200,000 records at once. Every company has the same fields, and the first one manages them.
 
+### Let an administrator add lists
+
+A business also keeps track of things you have no page for, such as vehicles or contracts. `Lists` lets an administrator add them while the application runs:
+
+```json
+"OwnFields": {"Resources": ["accounts", "orders"], "Links": ["users", "contacts"],
+  "Lists": {"Places": ["Sales", "Finance"], "Icons": ["truck", "note"]}}
+```
+
+`Places` are the headings of your menu that such a list can go under, and `Icons` the pictures you have for it. Both can stay empty.
+
+A list is a resource like any other, with a name such as `x_vehicles`. The API, MCP, search, filters, groups, import, export, files, discussions, activity and the schemas know it at once, on every server. It starts with a name, whether it is in use and, when the application has people, an owner. The administrator adds the other fields, and can link lists to your records and back. These names always start with `x_`, so your next version never brings the same.
+
+You draw all lists with two pages, `pages/_list/index.html` and `pages/_list/[id].html`. The framework puts the name of the list where `:list` stands:
+
+```html
+<main id="content" source=":list" record=":id" live>
+  <h1>{{code .route}}-{{.id}} {{recordTitle .route .id}}</h1>{{$record := .}}
+  {{range recordParts .route}}<h2>{{or .name "Details"}}</h2><dl>{{range .fields}}
+    <dt>{{.Label}}</dt><dd>{{cell . $record}}</dd>{{end}}</dl>{{end}}
+</main>
+```
+
+| Function | What it gives |
+|---|---|
+| `menuLists` | The lists this person can open, each with `href`, `name`, `one`, `icon` and `place`. `menuLists "Sales"` gives those under one heading, and `menuLists ""` those without. |
+| `linkedHere .route .id` | The records that point at this one through an added link, by list: `name`, `rows` with `number`, `title` and `href`, `total`, `all` for the address with all of them and `add` for a new one. |
+| `code .route` | What the numbers of a list start with, such as `VEH`. Use it instead of `prefix` where people read the number. |
+| `ownLists` | Everything for a settings page. Empty for people who are not an administrator. |
+
+The settings page sends its changes to `/api/own-lists`:
+
+| `op` | What it does |
+|---|---|
+| `add` | Needs `name`. Also takes `one`, `code`, `about`, `icon`, `place`, `shared` and `roles`. |
+| `change` | Changes what you send of the list in `list`. |
+| `order` | Puts the names in `lists` first, in that order. |
+| `archive`, `restore` | Takes a list away from everybody and keeps its records, or brings it back. |
+| `delete` | Drops an archived list that never had a record. |
+
+`roles` says who works with it, such as `{"sales": "write", "support": "read", "rep": "own"}`. With `own`, people see and change only the records they own. Everybody else does not see the list. With several companies each one has records of its own, unless the list is `shared`. That can’t change later.
+
+### Let an administrator arrange forms
+
+An administrator can also put the fields of a form in another order, under headings, and leave some out for a role. This works for the records in `OwnFields` and for all added lists, without a setting.
+
+`formParts` follows the arrangement. Each part has its `Fields`, and `Headings` gives the heading that a field starts, by the name of the field. `Laid` tells whether somebody arranged the form. Show the fields of a part in order, and a heading where there is one:
+
+```html
+{{range formParts .route .id}}{{$part := .}}{{range .Fields}}
+  {{with index $part.Headings .Name}}<h2>{{.}}</h2>{{end}}<label>{{.Label}} …</label>{{end}}{{end}}
+```
+
+`recordParts .route` gives the same order for the page of a record. A role that does not see a field does not get it from the API, search or exports either. What a role needs for its own work can’t be hidden from it.
+
+`Unasked` and `Later` in `Presentation` keep fields out of the forms you ship. Name in `Unasked` what an action fills in, and in `Later` what makes sense only once the record exists, such as the date it was closed. The address can still give a value, as in `/create?resource=leads&lea_status=New`.
+
+The page for arranging needs no script of your own. `layoutOf .route` has the parts and fields, and these attributes make them move:
+
+| Attribute | Where |
+|---|---|
+| `data-layout` | The form, which has a hidden input named `layout`. It goes to `/api/layouts` with `op` and `resource`. `reset` brings the usual form back. |
+| `data-part`, `data-part-name`, `data-part-fields` | A part, the input with its heading, and the list with its fields. |
+| `data-layout-field="name"`, `data-label` | A field. Add `draggable="true"` to move it with the mouse. |
+| `data-layout-move="up"` or `"down"` | A button that moves the field, for a keyboard or a phone. |
+| `data-layout-short` | A checkbox: the form for a new record starts with this field. |
+| `data-layout-role="sales"` | A checkbox: this role sees the field. |
+| `data-layout-who` | Says how many roles don’t see it, with the words in `data-all` and `data-some`. |
+| `data-part-add`, `data-part-drop`, `data-part-up`, `data-part-new` | Buttons for a part, and the `<template>` of a new one. |
+| `data-layout-preview` | Anywhere on the page: the framework draws it again with the form as it is now. Put your form in it, with `inert`. |
+| `data-layout-said` | Says where a field went, for a screen reader. |
+
+### Go back to an earlier arrangement
+
+Every change to added fields, lists and forms is a version. `ownVersions` lists them with `id`, `at`, `by`, `message` and `now`, and a POST of `{"version": 12}` to `/api/own-versions` goes back to one. No record is lost: a list or field that came later moves to the archive, with what people filled in.
+
 ### Show people what waits for them
 
 An inbox needs no messages. Name the views whose records wait for somebody, and the actions that clear them:

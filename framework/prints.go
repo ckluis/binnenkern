@@ -182,7 +182,7 @@ func (a *Engine) printHTTP(w http.ResponseWriter, r *http.Request, editor bool) 
 		return true
 	}
 	// Browsers offer the title as the name of the file.
-	title := fmt.Sprintf("%s %s", label(route), a.day(0))
+	title := fmt.Sprintf("%s %s", a.labelOf(route), a.day(0))
 	if one {
 		title = a.printTitle(res, ids[0])
 	}

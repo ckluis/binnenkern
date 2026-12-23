@@ -820,7 +820,7 @@ func (a *Engine) sheets(r Resource, id int) []Row {
 			}
 			rows = append(rows, cells)
 		}
-		out = append(out, Row{"title": label(route), "columns": columns, "rows": rows})
+		out = append(out, Row{"title": a.labelOf(route), "columns": columns, "rows": rows})
 	}
 	return out
 }

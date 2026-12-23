@@ -589,7 +589,7 @@ func (a *Engine) waiting(s InboxSource, r *Resource, x Row, actions []Row) Row {
 		detail = cmp.Or(detail, text(name))
 	}
 	id := num(x["id"])
-	out := Row{"key": fmt.Sprintf("%s/%d", s.Name, id), "resource": s.Resource, "id": id, "version": x["version"], "title": a.recordTitle(*r, x), "number": fmt.Sprintf("%s-%d", strings.ToUpper(r.prefix()), id), "detail": detail, "value": text(cmp.Or(s.Value, p.Value)), "due": "", "href": a.recordPath(s.Resource, id), "open": s.Open, "actions": actions}
+	out := Row{"key": fmt.Sprintf("%s/%d", s.Name, id), "resource": s.Resource, "id": id, "version": x["version"], "title": a.recordTitle(*r, x), "number": fmt.Sprintf("%s-%d", r.code(), id), "detail": detail, "value": text(cmp.Or(s.Value, p.Value)), "due": "", "href": a.recordPath(s.Resource, id), "open": s.Open, "actions": actions}
 	if f := r.field(cmp.Or(s.Due, p.Due)); f != nil && f.Type == "date" && !f.protected() {
 		out["due"] = argString(x, f.Key)
 	} else if f != nil && a.main().isTarget(s.Resource, f.Name) {

@@ -155,6 +155,7 @@ type parsedText struct {
 
 // hasPage reports whether the application has a file for a page.
 func (a *Engine) hasPage(name ...string) bool {
+	name[0] = pageFolder(name[0])
 	path := filepath.Join(append([]string{a.opt.Dir, "pages"}, name...)...)
 	fixed := a.main().opt.FixedPages
 	c := &a.main().sources
@@ -401,7 +402,8 @@ func (a *Engine) page(w http.ResponseWriter, r *http.Request, parts []string) {
 		http.NotFound(w, r)
 		return
 	}
-	file := parts[0] + ".html"
+	folder := pageFolder(parts[0])
+	file := folder + ".html"
 	v := a.newView(r)
 	if parts[0] == troublePage && v.trouble == nil {
 		http.NotFound(w, r)
@@ -415,7 +417,7 @@ func (a *Engine) page(w http.ResponseWriter, r *http.Request, parts []string) {
 			http.NotFound(w, r)
 			return
 		}
-		file = parts[0] + "/[id].html"
+		file = folder + "/[id].html"
 	}
 	// Look before reading, so a file saved in the meantime counts as new.
 	var saved savedFiles
@@ -424,7 +426,7 @@ func (a *Engine) page(w http.ResponseWriter, r *http.Request, parts []string) {
 	}
 	b, e := os.ReadFile(filepath.Join(a.opt.Dir, "pages", file))
 	if os.IsNotExist(e) && id == 0 {
-		b, e = os.ReadFile(filepath.Join(a.opt.Dir, "pages", parts[0], "index.html"))
+		b, e = os.ReadFile(filepath.Join(a.opt.Dir, "pages", folder, "index.html"))
 	}
 	if os.IsNotExist(e) && r.URL.Path == "/guide" {
 		if r.URL.Query().Get("review") == "yes" {
@@ -437,6 +439,13 @@ func (a *Engine) page(w http.ResponseWriter, r *http.Request, parts []string) {
 	if e != nil {
 		http.NotFound(w, r)
 		return
+	}
+	if folder == listPages {
+		if own := a.main().resource(parts[0]); own == nil || own.Own.Archived != "" || a.resource(parts[0]) == nil {
+			http.NotFound(w, r)
+			return
+		}
+		b = bytes.ReplaceAll(b, []byte(":list"), []byte(parts[0]))
 	}
 	src := string(b)
 	if period := r.URL.Query().Get("period"); strings.Contains(src, " live>") && period != "" && period != "unknown" && period != "all" && period != "current" && !a.isPeriod(period) {

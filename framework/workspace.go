@@ -108,7 +108,7 @@ func (a *Engine) workspace(w http.ResponseWriter, req *http.Request) bool {
 			}
 			nav = append(nav, Row{"name": fmt.Sprintf("To claim · %d", n), "url": "/" + r.Route + "?queue=1", "current": route == r.Route && v.args.Get("queue") == "1"})
 		}
-		nav = append(nav, Row{"name": label(r.Route), "url": "/" + r.Route, "current": route == r.Route && v.args.Get("queue") != "1"})
+		nav = append(nav, Row{"name": r.plural(), "url": "/" + r.Route, "current": route == r.Route && v.args.Get("queue") != "1"})
 		if v.args.Get("report") != "" || route != "" && route != r.Route {
 			continue
 		}
@@ -177,7 +177,7 @@ func (a *Engine) workspace(w http.ResponseWriter, req *http.Request) bool {
 			}
 			items = append(items, Row{"sheets": sheets, "name": title, "noun": r.noun(), "highlights": a.highlights(r, x), "resource": r.Route, "user": a.actor.User, "record": row, "id": x["id"], "version": x["version"], "path": fmt.Sprintf("/%s/%d", r.Route, num(x["id"])), "actions": actions})
 		}
-		list := Row{"route": label(r.Route), "items": items, "count": count, "prev": prev, "next": next}
+		list := Row{"route": r.plural(), "items": items, "count": count, "prev": prev, "next": next}
 		list["url"] = "/" + r.Route
 		if id > 0 {
 			list["talk"], list["mentions"] = a.discussion(r.Route, id, 0), a.mentionedIn(r.Route, id)

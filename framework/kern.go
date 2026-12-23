@@ -313,6 +313,11 @@ func readVersion(ctx context.Context, tx *sql.Tx, key string, id int64) (Snapsho
 	if err != nil {
 		return s, err
 	}
+	for i, r := range s.Model {
+		if o, own := s.Config.Listed[r.Route]; own {
+			s.Model[i].Own = &o
+		}
+	}
 	if digest != s.digest() {
 		return s, fmt.Errorf("catalog version %d integrity mismatch", id)
 	}

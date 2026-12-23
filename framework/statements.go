@@ -283,7 +283,7 @@ func (a *Engine) statement(name string, id int, period string, editor bool, newe
 			x = a.state.find(l.Parent, num(x[key]))
 		}
 		row["route"], row["id"], row["title"] = doc.Route, x["id"], a.recordTitle(*doc, x)
-		row["number"] = fmt.Sprintf("%s-%d", strings.ToUpper(doc.prefix()), num(x["id"]))
+		row["number"] = fmt.Sprintf("%s-%d", doc.code(), num(x["id"]))
 		if e.Label == "" {
 			row["label"] = doc.noun()
 		}

@@ -153,10 +153,14 @@ func (a *Engine) validShort(r *Resource, short []string) error {
 	return nil
 }
 
-// formPart is a part of a form. More holds the fields that can wait.
+// formPart is a part of a form. More holds the fields that can wait. Laid is
+// set when an administrator arranged the form. Then Headings has the text above
+// a field, and added fields stand between the others.
 type formPart struct {
-	More   bool
-	Fields []Field
+	More     bool
+	Fields   []Field
+	Laid     bool
+	Headings map[string]string
 }
 
 // formParts divides the fields of a form. A new record starts with the few that
@@ -167,30 +171,76 @@ func (v *view) formParts(route string, id any) []formPart {
 	if r == nil {
 		return nil
 	}
-	short := v.a.config.Presentation[route].Short
-	if len(short) == 0 || idIn(id) > 0 {
-		return []formPart{{Fields: r.Fields}}
+	p := v.a.config.Presentation[route]
+	if l, laid := v.laid(route); laid || r.Own != nil {
+		return v.laidParts(r, l, idIn(id) == 0)
+	}
+	fields := slices.DeleteFunc(slices.Clone(r.Fields), func(f Field) bool {
+		return v.args.Get(f.Name) == "" && (slices.Contains(p.Unasked, f.Name) || idIn(id) == 0 && slices.Contains(p.Later, f.Name))
+	})
+	if len(p.Short) == 0 || idIn(id) > 0 {
+		return []formPart{{Fields: fields}}
 	}
 	var first, more []Field
-	for _, name := range short {
+	for _, name := range p.Short {
 		if f := r.field(name); f != nil {
 			first = append(first, *f)
 		}
 	}
-	for _, f := range r.Fields {
+	for _, f := range fields {
 		switch {
-		case slices.Contains(short, f.Name):
+		case slices.Contains(p.Short, f.Name):
 		case v.args.Get(f.Name) != "" || f.Own != nil:
 			first = append(first, f)
-		case f.Key != "id" && f.Key != "version" && !f.Managed && !f.Derived && f.Formula == "":
+		case v.a.asked(r, f):
 			more = append(more, f)
 		}
 	}
 	parts := []formPart{{Fields: first}}
 	if len(more) > 0 {
-		parts = append(parts, formPart{true, more})
+		parts = append(parts, formPart{More: true, Fields: more})
 	}
 	return parts
+}
+
+// laidParts are the parts of a form that an administrator arranged.
+func (v *view) laidParts(r *Resource, l Layout, fresh bool) []formPart {
+	needed, later := v.a.needed(r), v.a.config.Presentation[r.Route].Later
+	first, more := formPart{Laid: true, Headings: map[string]string{}}, formPart{Laid: true, More: true, Headings: map[string]string{}}
+	if !fresh {
+		// A page sends the revision along with an existing record.
+		first.Fields = append(first.Fields, *r.byKey("version"))
+	}
+	for _, part := range v.a.arranged(r, l) {
+		told := map[bool]bool{}
+		for _, name := range part.Fields {
+			f := *r.field(name)
+			if f.Formula != "" || fresh && slices.Contains(later, name) && v.args.Get(name) == "" {
+				continue
+			}
+			waits := fresh && len(l.Short) > 0 && !slices.Contains(l.Short, name) && !slices.Contains(needed, name) && v.args.Get(name) == ""
+			to := &first
+			if waits {
+				to = &more
+			}
+			if !told[waits] {
+				told[waits] = true
+				if part.Name != "" {
+					to.Headings[name] = part.Name
+				}
+			}
+			to.Fields = append(to.Fields, f)
+		}
+	}
+	for _, name := range v.a.config.Presentation[r.Route].Unasked {
+		if f := r.field(name); f != nil && v.args.Get(name) != "" {
+			first.Fields = append(first.Fields, *f)
+		}
+	}
+	if len(more.Fields) == 0 {
+		return []formPart{first}
+	}
+	return []formPart{first, more}
 }
 
 const quickTemplate = `<form action="/actions/{{.route}}" method="post" data-create="yes" data-once data-title="{{.title}}">

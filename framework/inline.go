@@ -278,7 +278,7 @@ func (a *Engine) eachOne(route string, rows any, visit func(*Engine, *Resource, 
 		}
 		r := b.resource(route)
 		x := b.state.find(route, int(p.id))
-		title, reason := fmt.Sprintf("%s-%d", strings.ToUpper(r.prefix()), int(p.id)), ""
+		title, reason := fmt.Sprintf("%s-%d", r.code(), int(p.id)), ""
 		if x == nil {
 			reason = "This record is not available."
 		} else if title += " " + b.recordTitle(*r, x); x["version"] != p.version {

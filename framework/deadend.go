@@ -157,7 +157,7 @@ func (v *view) problem() (Row, error) {
 	main := v.a.main()
 	r := main.resource(parts[0])
 	if r != nil {
-		out["record"] = label(r.Route)
+		out["record"] = r.plural()
 	}
 	out["id"] = id
 	if r != nil && v.a.opens(parts[0]) {

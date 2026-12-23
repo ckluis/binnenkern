@@ -511,7 +511,7 @@ func (a *Engine) exportHTTP(w http.ResponseWriter, r *http.Request, editor bool)
 	}
 	out.Write(line)
 	each(rows, func(x Row) {
-		line = []string{strings.ToUpper(res.prefix()) + "-" + plain(x[res.prefix()+"_id"])}
+		line = []string{res.code() + "-" + plain(x[res.prefix()+"_id"])}
 		for _, c := range columns {
 			f := c["field"].(Field)
 			switch value := x[f.Name]; f.kind() {
@@ -635,7 +635,7 @@ func (a *Engine) runEach(name string, in Row, editor bool) (Row, error) {
 			if value, given := in[k]; given {
 				// A text that must be unique ends with the number of its record.
 				if f := b.input(d, k); f.Unique && f.Type == "string" {
-					value = fmt.Sprintf("%v-%s-%d", value, strings.ToUpper(r.prefix()), num(x["id"]))
+					value = fmt.Sprintf("%v-%s-%d", value, r.code(), num(x["id"]))
 				}
 				args[k] = value
 			} else if value = b.suggest(d, k, x); value != nil {

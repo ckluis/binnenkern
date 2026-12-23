@@ -452,10 +452,19 @@ func (v *view) functions(ctx Row) template.FuncMap {
 			}
 			return ""
 		},
-		"party":     v.party,
-		"formParts": v.formParts,
-		"problem":   v.problem,
-		"groups":    v.groupsOf, "groupBy": v.groupBy, "sorting": v.sorting,
+		"party":       v.party,
+		"formParts":   v.formParts,
+		"recordParts": v.recordParts, "menuLists": v.menuLists, "linkedHere": v.linkedHere, "ownLists": v.a.ownLists, "ownVersions": v.a.ownVersions,
+		"layoutOf": func(route string) Row { return v.a.layoutRow(route, v.args.Get("_layout")) },
+		// code starts the number that people see, and prefix the names of fields.
+		"code": func(route string) string {
+			if r := v.a.resource(route); r != nil {
+				return r.code()
+			}
+			return ""
+		},
+		"problem": v.problem,
+		"groups":  v.groupsOf, "groupBy": v.groupBy, "sorting": v.sorting,
 		"sortedBy":    func(name string) Row { return v.sortedBy(fmt.Sprint(ctx["route"]), name) },
 		"may":         v.a.may,
 		"discussion":  func(route string, id any) Row { return v.a.discussion(route, num(id), parseID(v.args.Get("messages"))) },
@@ -672,7 +681,7 @@ func (v *view) functions(ctx Row) template.FuncMap {
 		},
 		"noun": func(route string) string {
 			if r := v.a.resource(route); r != nil {
-				return strings.ToLower(r.noun())
+				return inside(r.noun())
 			}
 			return "record"
 		},
@@ -794,7 +803,7 @@ func (v *view) functions(ctx Row) template.FuncMap {
 		},
 		"query": v.args.Get, "url": v.url, "rows": v.listOf, "scope": v.scopeOf, "where": whereOf, "search": v.searchIn,
 		"resource": v.a.resource, "field": v.field, "home": v.home, "totalIn": v.totalIn, "total": v.totalOf, "probability": v.probability,
-		"today": v.a.day, "label": label, "activity": v.activity, "page": func() Row { return ctx },
+		"today": v.a.day, "label": v.a.labelOf, "activity": v.activity, "page": func() Row { return ctx },
 		"feedback": func() []Feedback {
 			level := v.args.Get("level")
 			if level == "" {
@@ -844,7 +853,7 @@ func (v *view) functions(ctx Row) template.FuncMap {
 			}
 			return nil
 		},
-		"title":    func(route string) string { return label(route) },
+		"title":    v.a.labelOf,
 		"pageName": func() string { return v.path },
 		// under tells whether the address is a page or one of its records.
 		"under":   func(page string) bool { return v.path == "/"+page || strings.HasPrefix(v.path, "/"+page+"/") },

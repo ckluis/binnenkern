@@ -455,7 +455,7 @@ func (a *Engine) news(ctx context.Context) (bool, error) {
 	if main.state.Revision == seen {
 		return false, nil
 	}
-	if a.db == nil && !sameOwn(main.state.Own, a.state.Own) {
+	if a.db == nil && !main.state.custom().same(a.state.custom()) {
 		return true, nil
 	}
 	a.learnNames()
@@ -613,7 +613,7 @@ func (a *Engine) catchUpWithFirst(ctx context.Context) error {
 		return e
 	}
 	a.learnNames()
-	version, definitions, own := main.version, main.snapshotModel(), main.state.Own
+	version, definitions, own := main.version, main.snapshotModel(), main.state.custom()
 	var rates []aNewRate
 	changed, e := a.changes(ctx)
 	var erased []sharedRecord
@@ -677,10 +677,10 @@ func (a *Engine) catchUpWithFirst(ctx context.Context) error {
 	key, hash := a.commandKey, a.commandHash
 	a.commandKey, a.commandHash = "", ""
 	defer func() { a.commandKey, a.commandHash = key, hash }()
-	if a.db == nil && !sameOwn(own, a.state.Own) {
+	if a.db == nil && !own.same(a.state.custom()) {
 		s, e := a.snapshotModel().withOwn(own).inBooks(a.config.AccountingCurrency)
 		if e == nil {
-			e = a.redefineFile(s, own)
+			e = a.redefineFile(s, own, "Follow the first company")
 		}
 		if e != nil {
 			return fmt.Errorf("the fields of the first company do not fit: %w", e)

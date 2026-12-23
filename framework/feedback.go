@@ -25,7 +25,7 @@ func (a *Engine) feedbackTargets() targets {
 	t["workflow"]["unlisted"] = "Suggest a new workflow"
 	for _, r := range a.model {
 		for _, f := range r.Fields {
-			t["field"][f.Name] = label(r.Route) + " · " + f.Label
+			t["field"][f.Name] = r.plural() + " · " + f.Label
 		}
 	}
 	if a.policy != nil {

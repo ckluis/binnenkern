@@ -113,7 +113,7 @@ func (a *Engine) helpAnswers(q string) []Row {
 		list = append(list, x)
 	}
 	for _, r := range a.model {
-		x := answer{title: label(r.Route), kind: "page", name: stems(label(r.Route) + " " + r.noun())}
+		x := answer{title: r.plural(), kind: "page", name: stems(r.plural() + " " + r.noun())}
 		place(&x, "/"+r.Route)
 		if x.page != "" {
 			list = append(list, x)

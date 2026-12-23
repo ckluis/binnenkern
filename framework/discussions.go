@@ -130,7 +130,7 @@ func (a *Engine) recordLink(v any) any {
 	s = strings.TrimSpace(s)
 	if m := recordNumber.FindStringSubmatch(strings.ToLower(s)); m != nil && m[1] != "" {
 		for i := range a.model {
-			if a.model[i].prefix() == m[1] {
+			if a.model[i].answersTo(m[1]) {
 				return joinRecord(a.model[i].Route, parseID(m[2]))
 			}
 		}
@@ -140,7 +140,7 @@ func (a *Engine) recordLink(v any) any {
 
 // numberOf is the number people see for a record.
 func numberOf(r *Resource, id int) string {
-	return strings.ToUpper(r.prefix()) + "-" + strconv.Itoa(id)
+	return r.code() + "-" + strconv.Itoa(id)
 }
 
 // talks tells whether the caller can read a record, and so its discussion.
@@ -151,7 +151,7 @@ func (a *Engine) talks(route string, id int) bool {
 
 // internal lists the resources that keep what the framework itself needs.
 func (a *Engine) internal() []string {
-	out := a.guarded()
+	out := append(a.guarded(), a.shelved()...)
 	if a.config.SavedViews != nil {
 		out = append(out, a.config.SavedViews.Resource)
 	}

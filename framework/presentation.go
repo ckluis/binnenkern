@@ -43,6 +43,10 @@ type Presentation struct {
 	// the action that takes it there because more has to be known first.
 	Inline []string                     `json:"Inline,omitempty"`
 	Asks   map[string]map[string]string `json:"Asks,omitempty"`
+	// Unasked names the fields that no form asks for, because an action sets
+	// them. Later are those that only the form of an existing record has.
+	Unasked []string `json:"Unasked,omitempty"`
+	Later   []string `json:"Later,omitempty"`
 }
 
 var namedField = regexp.MustCompile(`\{([a-z][a-zA-Z0-9_]*)\}`)
@@ -80,6 +84,11 @@ func (a *Engine) validateSemantics() error {
 		}
 		if err := a.validShort(r, p.Short); err != nil {
 			return err
+		}
+		for _, k := range slices.Concat(p.Unasked, p.Later) {
+			if a.policy == nil && r.field(k) == nil {
+				return fmt.Errorf("no field %s on %s to leave out of its form", k, route)
+			}
 		}
 		if err := a.validInline(r, p); err != nil {
 			return err
@@ -162,6 +171,9 @@ func (a *Engine) qualityReport() []Row { return a.quality(&view{a: a, cache: map
 func (r Resource) noun() string {
 	if f := r.field(r.prefix() + "_id"); f != nil && strings.HasSuffix(f.Label, " ID") {
 		return strings.TrimSuffix(f.Label, " ID")
+	}
+	if r.Own != nil {
+		return r.Own.One
 	}
 	return label(strings.TrimSuffix(r.Route, "s"))
 }

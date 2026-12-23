@@ -307,13 +307,13 @@ async function send(url,body,form){
 function inWords(text,name,label){
  text=text.trim();label=label||name.slice(4).replace(/_fk$/,'').replace(/_/g,' ')
  label=label[0].toUpperCase()+label.slice(1)
- const wrong=text.match(/^invalid [a-z]{3}_\w+(?: on \w+ #\d+)?(?:: (.+?))?( on line \d+)?$/)
+ const wrong=text.match(/^invalid [a-z][a-z0-9]{2}_\w+(?: on \w+ #\d+)?(?:: (.+?))?( on line \d+)?$/)
  if(wrong)return label+(wrong[2]||'')+' '+(wrong[1]||'is not valid')+'.'
  return text.replace(name,label).replace(/^./,x=>x.toUpperCase())
 }
 // The field that an error is about, and the error with the label of that field.
 function about(form,text){
- const name=text.match(/\b[a-z]{3}_[a-zA-Z0-9_]+\b/)?.[0]
+ const name=text.match(/\b[a-z][a-z0-9]{2}_[a-zA-Z0-9_]+\b/)?.[0]
  if(!name)return {said:text.replace(/^./,x=>x.toUpperCase())}
  const line=text.match(/\bline (\d+)\b/)?.[1]
  const control=line?one('[name$="['+(line-1)+']['+name+']"]',form):form.elements?.namedItem(name)
@@ -321,7 +321,7 @@ function about(form,text){
 }
 // Say what is wrong next to the field it is about.
 function problem(form,error){
- let said=error.message.replace(/^(?![a-z]{3}_)./,x=>x.toUpperCase())
+ let said=error.message.replace(/^(?![a-z][a-z0-9]{2}_)./,x=>x.toUpperCase())
  if(form?.querySelector){
   const {control,said:words}=about(form,error.message)
   said=words
@@ -357,7 +357,7 @@ async function saveFirst(form,by){
   for(at of edits){
    const response=await send(at.action,new URLSearchParams(new FormData(at)),at)
    if(!response.ok)throw Error(await refusal(response))
-   version=Object.entries(await response.json().catch(()=>({}))||{}).find(([key])=>/^[a-z]{3}_version$/.test(key))?.[1]
+   version=Object.entries(await response.json().catch(()=>({}))||{}).find(([key])=>/^[a-z][a-z0-9]{2}_version$/.test(key))?.[1]
    delete at.dataset.dirty;drafts.delete(draftKey(at))
   }
  }catch(error){
@@ -439,13 +439,13 @@ async function submit(url,body,form,by,first){
   // following customer. {id} stands for the record.
   const next=by?.dataset?.next??form?.dataset?.next
   if(next!==undefined){
-   const saved=await response.json(),id=Object.entries(saved).find(([key])=>/^[a-z]{3}_id$/.test(key))
+   const saved=await response.json(),id=Object.entries(saved).find(([key])=>/^[a-z][a-z0-9]{2}_id$/.test(key))
    forgetKept(form)
    location.assign(pageBase+next.replace('{id}',id?.[1]||''))
    return
   }
   if(form?.dataset.create==='yes'&&('then' in form.dataset||!dialog?.open)){
-   const saved=await response.json(),id=Object.entries(saved).find(([key])=>/^[a-z]{3}_id$/.test(key))
+   const saved=await response.json(),id=Object.entries(saved).find(([key])=>/^[a-z][a-z0-9]{2}_id$/.test(key))
    location.assign(pageBase+new URL(form.action).pathname.replace(/^.*\/actions/,'')+'/'+id[1])
    return
   }

@@ -139,7 +139,7 @@
    try{
     const response=await send(form.getAttribute('action'),new URLSearchParams(new FormData(form)),form)
     if(!response.ok)throw Error(await refusal(response))
-    const saved=await response.json(),key=Object.keys(saved).find(x=>/^[a-z]{3}_id$/.test(x))
+    const saved=await response.json(),key=Object.keys(saved).find(x=>/^[a-z][a-z0-9]{2}_id$/.test(x))
     const title=form.elements.namedItem(form.dataset.title)?.value||name
     box.close();done({id:saved[key],name:title})
    }catch(problem){

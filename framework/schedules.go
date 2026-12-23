@@ -93,7 +93,7 @@ const (
 var (
 	scheduleStates = []string{scheduleRunning, scheduleRan, schedulePaused, scheduleResumed}
 	stepLength     = regexp.MustCompile(`^([1-9][0-9]{0,2})([dm])$`)
-	fieldName      = regexp.MustCompile(`\b[a-z]{3}_[A-Za-z0-9_]+\b`)
+	fieldName      = regexp.MustCompile(`\b[a-z][a-z0-9]{2}_[A-Za-z0-9_]+\b`)
 	weekdays       = []string{"sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday"}
 )
 

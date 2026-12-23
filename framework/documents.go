@@ -8,7 +8,7 @@ import (
 
 // Keep advertised operations consistent with the lifecycle enforced at commit.
 func (a *Engine) directWrite(route string, update bool) bool {
-	if a.isLine(route) || slices.Contains(a.guarded(), route) {
+	if a.isLine(route) || slices.Contains(a.guarded(), route) || slices.Contains(a.shelved(), route) {
 		return false
 	}
 	for _, l := range a.config.Lifecycles {

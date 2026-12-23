@@ -21,7 +21,7 @@ const (
 	maxOfPartyEach = 3
 )
 
-var recordNumber = regexp.MustCompile(`^(?:([a-z]{3})[- ]?)?#?([1-9][0-9]{0,8})$`)
+var recordNumber = regexp.MustCompile(`^(?:([a-z][a-z0-9]{2})[- ]?)?#?([1-9][0-9]{0,8})$`)
 
 func (a *Engine) commandsHTTP(w http.ResponseWriter, r *http.Request, editor bool) bool {
 	if r.URL.Path != "/api/commands" || !editor && a.policy == nil {
@@ -113,7 +113,7 @@ func (a *Engine) recordCommands(route string, id int, editor bool) (Row, []Row, 
 
 func (a *Engine) found(r Resource, x Row) Row {
 	id := num(x["id"])
-	return Row{"resource": r.Route, "id": id, "version": x["version"], "title": a.recordTitle(r, x), "number": fmt.Sprintf("%s-%d", strings.ToUpper(r.prefix()), id), "noun": r.noun(), "href": a.recordPath(r.Route, id)}
+	return Row{"resource": r.Route, "id": id, "version": x["version"], "title": a.recordTitle(r, x), "number": fmt.Sprintf("%s-%d", r.code(), id), "noun": r.noun(), "href": a.recordPath(r.Route, id)}
 }
 
 // recordPath is the page of a record, or its list when it has none.
@@ -140,7 +140,7 @@ func (a *Engine) creates() []Row {
 	hidden := append(slices.Clone(a.config.Singles), a.internal()...)
 	for _, r := range a.model {
 		if a.mayWrite(r.Route, false, a.policy == nil) && a.opens(r.Route) && !slices.Contains(hidden, r.Route) {
-			out = append(out, Row{"resource": r.Route, "label": "New " + strings.ToLower(r.noun()), "href": "/create?resource=" + r.Route})
+			out = append(out, Row{"resource": r.Route, "label": "New " + inside(r.noun()), "href": "/create?resource=" + r.Route})
 		}
 	}
 	return out
@@ -157,7 +157,7 @@ func (a *Engine) lookUp(q string) []Row {
 	if m := recordNumber.FindStringSubmatch(q); m != nil {
 		id, _ := strconv.Atoi(m[2])
 		for _, r := range a.model {
-			if m[1] != "" && r.prefix() != m[1] || a.isLine(r.Route) || a.recordPath(r.Route, id) == "" {
+			if m[1] != "" && !r.answersTo(m[1]) || a.isLine(r.Route) || a.recordPath(r.Route, id) == "" {
 				continue
 			}
 			if x := a.state.find(r.Route, id); x != nil && len(out) < maxFound {
