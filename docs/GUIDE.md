@@ -771,7 +771,7 @@ In a form, `takes .route .id $field` tells whether this person may fill it in, a
 | `archive`, `restore` | Takes a field away from everybody and keeps the values, or brings it back. |
 | `delete` | Drops an archived field with its values. Send its label as `sure`. |
 
-- **Needed** (`required`) asks people for a value. Imports and flows still work, and so do records that were there before.
+- **Needed** (`required`) asks people and imports for a value. Records that a flow makes and records that were there before still save without it.
 - **Some roles only** (`limited` with `seen`, `guarded` with `changed`) holds in every way in. A calculation is hidden by itself from roles that do not see everything that goes into it.
 - **Stays open** (`late`) leaves the field open when the rest of a document is fixed.
 - **Personal** keeps values out of the history and clears them when you erase a person. It can’t change later.
