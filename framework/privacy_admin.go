@@ -216,8 +216,8 @@ func (a *Engine) runCleanup(in Row, now time.Time, automatic bool) (Row, error) 
 		if root := a.main(); !automatic && root.follower() && a.isShared(c.resource) {
 			return nil, fmt.Errorf("%s are the same in every company. Remove personal data in %s, and it goes everywhere", label(c.resource), *root.first.name.Load())
 		}
-		for _, f := range r.Fields {
-			if !f.protected() {
+		for _, f := range a.physical(*r).Fields {
+			if !f.protected() && (f.Own == nil || !f.Own.Personal) {
 				continue
 			}
 			fields = append(fields, f.Name)

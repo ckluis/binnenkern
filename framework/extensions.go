@@ -20,6 +20,10 @@ func (a *Engine) applyExtensions(ctx context.Context, tx *sql.Tx, b *Engine) err
 	for _, r := range b.model {
 		table := ns + q(r.Table)
 		before := a.resource(r.Route)
+		if before != nil {
+			whole := a.physical(*before)
+			before = &whole
+		}
 		if before == nil {
 			if err := run("CREATE TABLE " + table + " ()"); err != nil {
 				return err

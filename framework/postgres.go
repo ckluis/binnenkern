@@ -84,6 +84,7 @@ func (a *Engine) connect(s *State) error {
 		}
 		a.clean(s)
 		for _, r := range a.model {
+			r = a.physical(r)
 			fields := []string{}
 			for _, f := range r.Fields {
 				t := map[string]string{"string": "text", "integer": "bigint", "number": "numeric", "date": "date", "boolean": "boolean"}[f.Type]
@@ -106,7 +107,7 @@ func (a *Engine) connect(s *State) error {
 			}
 		}
 		for _, r := range a.model {
-			for _, f := range r.Fields {
+			for _, f := range a.physical(r).Fields {
 				if f.Ref != "" {
 					t := a.resource(f.Ref)
 					if _, e = tx.ExecContext(ctx, "ALTER TABLE "+ns+q(r.Table)+" ADD FOREIGN KEY ("+q(f.Name)+") REFERENCES "+ns+q(t.Table)+" DEFERRABLE INITIALLY DEFERRED"); e != nil {
@@ -263,6 +264,7 @@ func (a *Engine) persistSQL(ctx context.Context, tx *sql.Tx, s State, init bool)
 		return a.persistDelta(ctx, tx, s)
 	}
 	for _, r := range a.model {
+		r = a.physical(r)
 		name := ns + q(r.Table)
 		rows := s.Rows[r.Route]
 		if s.touched != nil {
@@ -417,6 +419,7 @@ WHERE sn.nspname=$1 AND c.contype='f' AND cardinality(c.conkey)=1 AND c.convalid
 		return err
 	}
 	for _, r := range a.model {
+		r = a.physical(r)
 		for _, f := range r.Fields {
 			if f.Ref != "" {
 				t := a.resource(f.Ref)
@@ -471,6 +474,7 @@ func (a *Engine) decodeRow(r Resource, raw []byte) (Row, error) {
 	if err := json.Unmarshal(raw, &values); err != nil {
 		return nil, err
 	}
+	r = a.physical(r)
 	if err := a.protectRow(r, values, false); err != nil {
 		return nil, err
 	}

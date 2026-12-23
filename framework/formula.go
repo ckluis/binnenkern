@@ -509,6 +509,15 @@ func (a *Engine) calculate(s *State, r Resource, x Row) (bool, error) {
 			continue
 		}
 		v, e := field(f)
+		if f.Own != nil && (e != nil || !f.check(rounded(v))) {
+			// A calculation of an administrator stays empty when it does not work
+			// out. It never holds up a record.
+			if x[f.Key] != nil {
+				delete(x, f.Key)
+				changed = true
+			}
+			continue
+		}
 		if e != nil {
 			return changed, e
 		}
@@ -523,6 +532,8 @@ func (a *Engine) calculate(s *State, r Resource, x Row) (bool, error) {
 	}
 	return changed, nil
 }
+
+func rounded(v *big.Rat) float64 { n, _ := v.Float64(); return n }
 
 // bounds explains why a calculated value is refused.
 func (f Field) bounds(n float64) error {

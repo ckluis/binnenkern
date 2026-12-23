@@ -101,7 +101,7 @@ func (a *Engine) enforceLocks(s *State, r Resource, before, x Row) error {
 	}
 	// A formula can still settle, such as what was paid back on an old credit.
 	entered := before == nil || slices.ContainsFunc(r.Fields, func(f Field) bool {
-		return f.Formula == "" && f.Key != "version" && before[f.Key] != x[f.Key]
+		return f.Formula == "" && f.Key != "version" && before[f.Key] != x[f.Key] && (f.Own == nil || !f.Own.Late)
 	})
 	if entered {
 		if e := a.lockedRecord(s, r, before, x); e != nil {

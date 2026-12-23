@@ -570,6 +570,7 @@ func (a *Engine) create(s *State, w *Rule, r *Resource, x Row, made map[string]i
 	wanted := a.expects(s, nil, w.Create, w.Values, made, source)
 	a.resource(w.Create).usual(values)
 	maps.Copy(values, inputs)
+	alongOwn(r, x, a.resource(w.Create), values)
 	lines := map[string][]Row{}
 	marks, marking := map[*Resource]map[int]string{}, false
 	for _, rule := range w.Lines {

@@ -94,6 +94,20 @@ func (a *Engine) checkImports() error {
 	return nil
 }
 
+// importOf adds the fields of an administrator to what a file can fill.
+func (a *Engine) importOf(route string) (Import, bool) {
+	m, ok := a.config.Imports[route]
+	if r := a.resource(route); ok && r != nil {
+		m.Fields = slices.Clone(m.Fields)
+		for _, f := range r.Fields {
+			if f.Own != nil && f.Formula == "" && (a.policy == nil || f.Own.changes(a.actor.Role)) {
+				m.Fields = append(m.Fields, f.Name)
+			}
+		}
+	}
+	return m, ok
+}
+
 func every(names []string, ok func(string) bool) bool {
 	return !slices.ContainsFunc(names, func(name string) bool { return !ok(name) })
 }
@@ -125,7 +139,7 @@ func (m Import) targets(r *Resource) []target {
 // still be taken back. It is nil when the caller may not import anything.
 func (v *view) importable(route string) Row {
 	a := v.a
-	m, ok := a.config.Imports[route]
+	m, ok := a.importOf(route)
 	r := a.resource(route)
 	if !ok || r == nil || !a.mayWrite(route, false, a.policy == nil) {
 		return nil
@@ -557,7 +571,7 @@ type importInput struct {
 
 // runImport reads a file. A preview works on a copy and saves nothing.
 func (a *Engine) runImport(route string, in importInput, preview bool) (Row, error) {
-	m := a.config.Imports[route]
+	m, _ := a.importOf(route)
 	r := a.resource(route)
 	// Fields this role cannot see are not part of its import.
 	seen := func(name string) bool { return r.field(name) != nil }

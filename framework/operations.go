@@ -101,6 +101,9 @@ func (a *Engine) applyOperation(s *State, r Resource, id int, input Row, runRule
 			return nil, err
 		}
 	}
+	if action == "" && !create && lateOwn(r, input) {
+		action = lateAction
+	}
 	if action == "" {
 		if err := a.guardAttached(s, r, id, input); err != nil {
 			return nil, err
@@ -163,6 +166,11 @@ func (a *Engine) applyOperation(s *State, r Resource, id int, input Row, runRule
 		x[f.Key] = v
 	}
 	a.fill(s, r, before, x, input, create)
+	if action == "" || action == lateAction {
+		if err := refuseOwn(r, a.actor.Role, before, x, input, create); err != nil {
+			return nil, err
+		}
+	}
 	if err := a.ratesKnown(r, x); err != nil {
 		return nil, err
 	}

@@ -111,6 +111,8 @@ type Field struct {
 	Synonyms      []string `json:"synonyms,omitempty"`
 	Private       bool     `json:"private,omitempty"`
 	Optional      bool     `json:"optional,omitempty"`
+	// Own is set on a field that an administrator added, see OwnFields.
+	Own *OwnField `json:"own,omitempty"`
 }
 type Resource struct {
 	Route  string  `json:"route"`
@@ -154,6 +156,10 @@ type Condition struct {
 	Values    []string
 }
 type Config struct {
+	// OwnFields lets an administrator add fields. Shelved holds the ones that
+	// are put away with their values.
+	OwnFields          *OwnFields                        `json:"OwnFields,omitempty"`
+	Shelved            map[string][]Field                `json:"Shelved,omitempty"`
 	Rollouts           map[string]Rollout                `json:"Rollouts,omitempty"`
 	Regions            map[string]Region                 `json:"Regions,omitempty"`
 	Translations       map[string]map[string]Translation `json:"Translations,omitempty"`
@@ -309,6 +315,9 @@ type State struct {
 	Taken     int               `json:"taken,omitempty"`
 	Follows   int64             `json:"follows,omitempty"`
 	Behind    map[string]string `json:"behind,omitempty"`
+	// Own are the fields of an administrator, for a store in a file. With
+	// PostgreSQL they are part of the stored definitions.
+	Own map[string][]Field `json:"own,omitempty"`
 }
 type Options struct {
 	BootstrapFile   string
@@ -370,6 +379,8 @@ type Options struct {
 	group                  *group
 	seed                   map[string]json.RawMessage
 	first                  *State
+	// own are the added fields that a new company starts with.
+	own map[string][]Field
 }
 type Engine struct {
 	sources       sources
@@ -536,7 +547,7 @@ func Open(o Options) (*Engine, error) {
 				return nil, e
 			}
 		}
-		files, e := a.files()
+		files, e := a.filesWith(o.own)
 		if e != nil {
 			return nil, e
 		}
@@ -572,6 +583,9 @@ func Open(o Options) (*Engine, error) {
 	s := State{Rows: map[string][]Row{}, Revision: 1, Fired: map[string]bool{}, Events: []Row{}, Feedback: []Feedback{}}
 	if o.first != nil {
 		s.Taken, s.Follows = o.first.Taken, o.first.Follows
+	}
+	if o.DatabaseURL == "" {
+		s.Own = o.own
 	}
 	for _, r := range a.model {
 		var rows []Row
@@ -637,6 +651,16 @@ func Open(o Options) (*Engine, error) {
 			s = State{}
 			if e = a.loadState(o.File, &s); e != nil {
 				return nil, e
+			}
+			if len(s.Own) > 0 {
+				files, e := a.filesWith(s.Own)
+				if e != nil {
+					return nil, e
+				}
+				a.config, a.model = files.Config, files.Model
+				if e = a.checkModel(); e != nil {
+					return nil, e
+				}
 			}
 			// The file itself changes at the next save.
 			s.ready()
@@ -922,6 +946,9 @@ func (a *Engine) checkModel() error {
 		}
 	}
 	if err := a.checkRecords(); err != nil {
+		return err
+	}
+	if err := a.checkOwn(); err != nil {
 		return err
 	}
 	if err := a.checkSavedViews(); err != nil {
@@ -1253,7 +1280,7 @@ func (a *Engine) affected(s State) map[string]map[int]bool {
 }
 func (a *Engine) validateRecords(s State, r *Resource, pick map[string]map[int]bool) error {
 	known := map[string]bool{}
-	for _, f := range r.Fields {
+	for _, f := range a.physical(*r).Fields {
 		known[f.Key] = true
 	}
 	rules := a.creationRules(r.Route)

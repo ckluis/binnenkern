@@ -22,7 +22,7 @@ func (f Field) protected() bool {
 	return f.personal() || f.Privacy != nil && f.Privacy.Class == "restricted"
 }
 func (f Field) historyExcluded() bool {
-	return f.protected() || f.Privacy != nil && f.Privacy.Class == "text"
+	return f.protected() || f.Privacy != nil && f.Privacy.Class == "text" || f.Own != nil && f.Own.Personal
 }
 func (f Field) validatePolicy() error {
 	p := f.Privacy

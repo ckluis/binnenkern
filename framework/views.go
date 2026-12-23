@@ -50,6 +50,9 @@ func (v *view) rows(route string) []Row {
 	return rows
 }
 func label(s string) string {
+	if _, own := verbatim.Load(s); own {
+		return s
+	}
 	// A code such as EUR stays as it is.
 	if s == strings.ToUpper(s) {
 		return s
@@ -739,7 +742,11 @@ func (v *view) functions(ctx Row) template.FuncMap {
 		// accessPage is the content of the pages about who may sign in, and signin
 		// says what a link to them needs.
 		"accessPage": v.accessPage, "signin": v.signin,
-		"principal":  func() Identity { return v.a.actor },
+		"principal": func() Identity { return v.a.actor },
+		// ownFields lists the fields an administrator added to a kind of record,
+		// takes tells whether the viewer fills one in, and choices is what they
+		// can pick. ownList is for the page that manages them.
+		"ownFields": v.ownOf, "takes": v.takes, "choices": openChoices, "ownList": v.a.ownList,
 		"operations": func(q string) []Row { return v.a.searchOperations(v.a.policy == nil, q) },
 		"report": func(name string, period ...string) (Row, error) {
 			if len(period) == 0 {

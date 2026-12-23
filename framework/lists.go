@@ -291,6 +291,14 @@ func (v *view) columns(route string) []Row {
 			}
 		}
 	}
+	if !chosen {
+		names = slices.Clone(names)
+		for _, f := range r.Fields {
+			if f.Own != nil && f.Own.Listed {
+				names = append(names, f.Name)
+			}
+		}
+	}
 	out, seen := []Row{}, map[string]bool{}
 	for _, name := range names {
 		f := r.listedField(name)

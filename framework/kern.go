@@ -520,6 +520,13 @@ func (a *Engine) refreshCatalog(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	if a.ownOnly(s) {
+		b, err := a.withSnapshot(s)
+		if err != nil {
+			return err
+		}
+		return a.takeOwn(ctx, b, active, a.rewrites(b))
+	}
 	if a.distant() {
 		// Nobody else writes now, so the lists can be read as they are.
 		if err = a.db.QueryRowContext(ctx, "SELECT revision FROM "+a.db.schema+"registry WHERE id=1").Scan(&a.state.index.revision); err != nil {
@@ -555,6 +562,9 @@ func (a *Engine) publishPlan(s Snapshot, base int64, author, message string, ext
 	}
 	if a.version == 0 || base != a.version {
 		return 0, conflict
+	}
+	if extend && a.ownOnly(s) {
+		return a.publishOwn(s, base, author, message)
 	}
 	defer a.scatter(context.Background())
 	b, err := a.plan(s, extend)
@@ -770,6 +780,8 @@ func (a *Engine) Catalog(op, path string, base, target int64) (any, error) {
 				return nil, e
 			}
 			s.Config.expand()
+			// The fields of an administrator are not in the folder, and stay.
+			s = s.withOwn(a.snapshotModel().own())
 			path = "application files"
 		} else if path == "" {
 			return nil, fmt.Errorf("specify -snapshot")

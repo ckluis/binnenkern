@@ -60,6 +60,9 @@ func (a *Engine) checkRoleInput(r Resource, id int, in Row) error {
 			if f == nil || a.conceals(*f) {
 				return fmt.Errorf("unknown or reserved field %s", k)
 			}
+			if f.Own != nil && !f.Own.changes(a.actor.Role) && (old == nil && v != nil || old != nil && old[f.Key] != v) {
+				return fmt.Errorf("%s is for others to fill in", f.Label)
+			}
 			if f.Any && v != nil {
 				if route, id := splitRecord(a.recordLink(v)); (old == nil || old[f.Key] != v) && a.state.find(route, id) == nil {
 					return fmt.Errorf("%s: %w", f.Label, missing)

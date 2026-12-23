@@ -1024,6 +1024,7 @@ func (a *Engine) addCompany(name, word, books string, worth float64) (string, er
 	if e != nil {
 		return "", e
 	}
+	o.own = a.snapshotModel().own()
 	o.seed, o.first = seed, &State{Taken: a.state.Revision, Follows: a.version}
 	o.InitDatabase = o.DatabaseURL != ""
 	if !o.InitDatabase {

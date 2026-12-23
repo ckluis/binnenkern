@@ -1,0 +1,1303 @@
+package binnenkern
+
+import (
+	"bytes"
+	"cmp"
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"maps"
+	"net/http"
+	"net/url"
+	"reflect"
+	"regexp"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+	"unicode"
+	"unicode/utf8"
+
+	"golang.org/x/text/unicode/norm"
+)
+
+// OwnFields lets an administrator add fields to records while the application
+// runs, without a developer. Such a field is a field like any other: forms,
+// lists, filters, search, import, export, the API and the history know it.
+//
+// The definitions stay with the data and not in the application folder, so a
+// new version of the application leaves them alone. Their names contain _x_,
+// which the application cannot use, so the two never meet.
+type OwnFields struct {
+	// Resources lists the records that can have them.
+	Resources []string
+	// Links lists the records that such a field can point at. Without it, that
+	// is any of the Resources.
+	Links []string `json:"Links,omitempty"`
+}
+
+// OwnField is what an administrator chose for a field of their own.
+type OwnField struct {
+	Kind string `json:"kind"`
+	// Group is the heading it stands under.
+	Group string `json:"group,omitempty"`
+	// Required asks people for a value. Records from before keep an empty one,
+	// and so do records that the application makes.
+	Required bool `json:"required,omitempty"`
+	// Late lets people change it on a document that is fixed otherwise.
+	Late bool `json:"late,omitempty"`
+	// Listed shows it as a column until somebody picks others, and Printed puts
+	// it on paper.
+	Listed  bool `json:"listed,omitempty"`
+	Printed bool `json:"printed,omitempty"`
+	// Personal data stays out of the history, and goes when a person is erased.
+	Personal bool `json:"personal,omitempty"`
+	// Limited fields are for the roles in Seen alone, and Guarded ones only
+	// change for those in Changed. An administrator always may.
+	Limited bool     `json:"limited,omitempty"`
+	Seen    []string `json:"seen,omitempty"`
+	Guarded bool     `json:"guarded,omitempty"`
+	Changed []string `json:"changed,omitempty"`
+	// Closed choices stay on the records that have them, and nobody can pick
+	// them any more.
+	Closed []string `json:"closed,omitempty"`
+	// Renames tells what a choice was called before.
+	Renames []Rename `json:"renames,omitempty"`
+	Since   string   `json:"since"`
+	By      int      `json:"by,omitempty"`
+	// Archived is the day the field was put away with all its values.
+	Archived string `json:"archived,omitempty"`
+}
+type Rename struct {
+	From string `json:"from"`
+	To   string `json:"to"`
+}
+
+const (
+	mostOwnFields  = 60
+	mostOwnChoices = 200
+	// mostRewritten is the most records that a change of a field may write.
+	// Adding, changing or archiving one writes none.
+	mostRewritten = 200000
+	ownMark       = "x_"
+)
+
+type ownKind struct {
+	name, label, about string
+	typ                string
+	limit              int
+	pattern            string
+}
+
+var ownKinds = []ownKind{
+	{"text", "Text", "One line, such as a contract number", "string", 200, ""},
+	{"long", "Long text", "Several lines, such as delivery instructions", "string", 4000, ""},
+	{"number", "Number", "A count or a measure", "number", 0, ""},
+	{"amount", "Amount", "Money, in the currency of your books", "number", 0, ""},
+	{"date", "Date", "A day", "date", 0, ""},
+	{"yesno", "Yes or no", "A question with two answers", "boolean", 0, ""},
+	{"choice", "Choice", "One of the choices that you write down", "string", 120, ""},
+	{"link", "Link", "Another record, such as a person or a supplier", "integer", 0, ""},
+	{"email", "Email address", "Opens a new email", "string", 200, `[^\s@]+@[^\s@]+\.[^\s@]+`},
+	{"phone", "Phone number", "Calls the number on a phone", "string", 60, `[0-9+(][0-9 ()+.\/\-x]{2,59}`},
+	{"web", "Web address", "Opens the page", "string", 500, `https?://[^\s<>"]+`},
+	{"formula", "Calculation", "Worked out from other fields of the record", "number", 0, ""},
+}
+
+func kindOf(name string) *ownKind {
+	for i := range ownKinds {
+		if ownKinds[i].name == name {
+			return &ownKinds[i]
+		}
+	}
+	return nil
+}
+
+var ownName = regexp.MustCompile(`^[a-z][a-zA-Z0-9]{2}_([a-z][a-zA-Z0-9]{2}_)?x_`)
+
+func isOwn(name string) bool { return ownName.MatchString(name) }
+
+// sees and changes tell what a role may do with the field.
+func (o *OwnField) sees(role string) bool {
+	return o == nil || !o.Limited || slices.Contains(o.Seen, role)
+}
+func (o *OwnField) changes(role string) bool {
+	return o.sees(role) && (o == nil || !o.Guarded || slices.Contains(o.Changed, role))
+}
+
+// own lists the fields that an administrator added, with the archived ones.
+func (s Snapshot) own() map[string][]Field {
+	out := map[string][]Field{}
+	for _, r := range s.Model {
+		for _, f := range r.Fields {
+			if f.Own != nil {
+				out[r.Route] = append(out[r.Route], f)
+			}
+		}
+	}
+	for route, list := range s.Config.Shelved {
+		out[route] = append(out[route], list...)
+	}
+	return out
+}
+
+// withOwn gives the definitions these added fields in place of the ones they
+// have. The definitions have to be expanded.
+func (s Snapshot) withOwn(own map[string][]Field) Snapshot {
+	s.Config.Shelved = nil
+	s.Model = slices.Clone(s.Model)
+	hidden := map[string][]string{}
+	limits := map[string][]Field{}
+	for i := range s.Model {
+		r := &s.Model[i]
+		r.Fields = slices.DeleteFunc(slices.Clone(r.Fields), func(f Field) bool { return f.Own != nil })
+		for _, f := range own[r.Route] {
+			if f.Own.Archived != "" {
+				if s.Config.Shelved == nil {
+					s.Config.Shelved = map[string][]Field{}
+				}
+				s.Config.Shelved[r.Route] = append(s.Config.Shelved[r.Route], f)
+				continue
+			}
+			r.Fields = append(r.Fields, f)
+			if f.Own.Limited {
+				limits[r.Route] = append(limits[r.Route], f)
+			}
+		}
+	}
+	policies := maps.Clone(s.Config.Policies)
+	for role, p := range policies {
+		clear(hidden)
+		for route, names := range p.Hidden {
+			if names = slices.DeleteFunc(slices.Clone(names), isOwn); len(names) > 0 {
+				hidden[route] = names
+			}
+		}
+		for route, list := range limits {
+			if !p.sees(route) {
+				continue
+			}
+			for _, f := range list {
+				if !f.Own.sees(role) {
+					hidden[route] = append(hidden[route], f.Name)
+				}
+			}
+		}
+		if p.Hidden = nil; len(hidden) > 0 {
+			p.Hidden = maps.Clone(hidden)
+		}
+		policies[role] = p
+	}
+	s.Config.Policies = policies
+	return s
+}
+
+// filesWith reads the definitions of the folder with these fields added.
+func (a *Engine) filesWith(own map[string][]Field) (Snapshot, error) {
+	s, e := definitions(a.opt.Dir)
+	if e != nil {
+		return s, e
+	}
+	s.Config.expand()
+	return s.withOwn(own).inBooks(a.opt.books)
+}
+
+// ownOnly tells whether definitions differ from the present ones in nothing but
+// added fields. Then nothing has to be worked out for the records.
+func (a *Engine) ownOnly(s Snapshot) bool {
+	now := a.snapshotModel()
+	if a.config.OwnFields == nil && s.Config.OwnFields == nil || reflect.DeepEqual(now.own(), s.own()) {
+		return false
+	}
+	return now.withOwn(nil).digest() == s.withOwn(nil).digest()
+}
+
+// physical is a resource with the fields that are put away as well. Their
+// values stay with the records.
+func (a *Engine) physical(r Resource) Resource {
+	if away := a.config.Shelved[r.Route]; len(away) > 0 {
+		r.Fields = slices.Concat(r.Fields, away)
+	}
+	return r
+}
+
+// verbatim holds choices that people see exactly as an administrator wrote
+// them. The words of the application itself are codes, which label reads.
+var verbatim sync.Map
+
+func (a *Engine) checkOwn() error {
+	c := a.config.OwnFields
+	if c == nil {
+		return nil
+	}
+	for _, route := range slices.Concat(c.Resources, c.Links) {
+		if a.resource(route) == nil || a.isLine(route) {
+			return fmt.Errorf("OwnFields names %s, which cannot have or be the subject of one", route)
+		}
+	}
+	codes := map[string]bool{}
+	for _, r := range a.model {
+		for _, f := range r.Fields {
+			if f.Own == nil {
+				if isOwn(f.Name) {
+					return fmt.Errorf("%s has a name that is kept for fields of an administrator", f.Name)
+				}
+				for _, v := range f.Enum {
+					codes[v] = true
+				}
+			}
+		}
+	}
+	for _, r := range a.model {
+		for _, f := range a.physical(r).Fields {
+			if f.Own == nil {
+				continue
+			}
+			k := kindOf(f.Own.Kind)
+			if k == nil || !isOwn(f.Name) || f.Type != k.typ || !f.Optional || f.Unique || f.Private || f.Privacy != nil || (f.Own.Kind == "formula") != (f.Formula != "") || (f.Own.Kind == "link") != (f.Ref != "") || (f.Own.Kind == "choice") != (len(f.Enum) > 0) {
+				return fmt.Errorf("invalid field %s", f.Name)
+			}
+			for _, v := range f.Enum {
+				if !codes[v] {
+					verbatim.Store(v, true)
+				}
+			}
+		}
+	}
+	return nil
+}
+
+// refuseOwn keeps to what the administrator asked for when a person writes.
+func refuseOwn(r Resource, role string, before, x, input Row, create bool) error {
+	for _, f := range r.Fields {
+		if f.Own == nil || f.Formula != "" {
+			continue
+		}
+		v, given := input[f.Name]
+		if given && v != nil && slices.Contains(f.Own.Closed, fmt.Sprint(v)) && before[f.Key] != v {
+			return fmt.Errorf("%s cannot be %v any more. Choose another one", f.Label, v)
+		}
+		if f.Own.Required && (create || given) && !present(x[f.Key]) && x[f.Key] != false && x[f.Key] != 0.0 && (role == "" || role == "admin" || f.Own.changes(role)) {
+			return fmt.Errorf("Fill in %s", f.Label)
+		}
+	}
+	return nil
+}
+
+// lateOwn tells whether a person changes nothing but fields that stay open on a
+// fixed document.
+func lateOwn(r Resource, input Row) bool {
+	n := 0
+	for k := range input {
+		if k == r.prefix()+"_version" {
+			continue
+		}
+		f := r.field(k)
+		if f == nil || f.Own == nil || !f.Own.Late {
+			return false
+		}
+		n++
+	}
+	return n > 0
+}
+
+// lateAction is what such a change is called where a document is guarded.
+const lateAction = "@late"
+
+// alongOwn copies added fields to a record that the application makes out of
+// another one, such as an order from a quotation, when both have a field with
+// that label.
+func alongOwn(from *Resource, x Row, to *Resource, values Row) {
+	for i := range to.Fields {
+		f := &to.Fields[i]
+		if f.Own == nil || f.Formula != "" || values[f.Name] != nil {
+			continue
+		}
+		for _, g := range from.Fields {
+			if g.Own == nil || !strings.EqualFold(g.Label, f.Label) || g.Type != f.Type || g.Ref != f.Ref || g.Unit != f.Unit {
+				continue
+			}
+			if v := x[g.Key]; v != nil && f.check(v) {
+				values[f.Name] = v
+			}
+		}
+	}
+}
+
+// redefine takes changed fields into use. The caller holds the engine.
+func (a *Engine) redefine(own map[string][]Field, message string) error {
+	s := a.snapshotModel().withOwn(own)
+	if a.version != 0 {
+		author := cmp.Or(a.actor.Login, a.userName(a.actor.User), "administrator")
+		_, e := a.publishPlan(s, a.version, author, message, true)
+		return e
+	}
+	if a.db != nil {
+		return fmt.Errorf("this database keeps no versions of its definitions yet. Adopt it first")
+	}
+	return a.redefineFile(s, own)
+}
+
+// withSnapshot prepares an engine with other definitions and the same records.
+func (a *Engine) withSnapshot(s Snapshot) (*Engine, error) {
+	b := &Engine{config: s.Config, model: s.Model, opt: a.opt, state: a.state, db: a.db, actor: a.actor, version: a.version}
+	if e := b.checkModel(); e != nil {
+		return nil, e
+	}
+	return b, b.checkDefinitions()
+}
+func (a *Engine) redefineFile(s Snapshot, own map[string][]Field) error {
+	b, e := a.withSnapshot(s)
+	if e != nil {
+		return e
+	}
+	changes := a.rewrites(b)
+	if e = a.fewEnough(changes); e != nil {
+		return e
+	}
+	old := &Engine{config: a.config, model: a.model}
+	a.swap(b, 0)
+	a.compiled = nil
+	st := a.state.clone()
+	st.Own = own
+	for _, c := range changes {
+		for _, x := range slices.Clone(st.all(c.route)) {
+			v, moved := c.of(a, &st, x)
+			if !moved {
+				continue
+			}
+			y := st.edit(c.route, num(x["id"]))
+			if v == nil {
+				delete(y, c.field.Key)
+			} else {
+				y[c.field.Key] = v
+			}
+		}
+	}
+	if e = a.commit(st); e != nil {
+		a.config, a.model, a.compiled = old.config, old.model, nil
+		a.state.ready()
+	}
+	return e
+}
+
+// rewrite is a change of a field that writes records.
+type rewrite struct {
+	route   string
+	field   Field
+	renames []Rename
+	formula bool
+	removed bool
+}
+
+// rewrites compares the added fields of two definitions.
+func (a *Engine) rewrites(b *Engine) []rewrite {
+	var out []rewrite
+	was := map[string]Field{}
+	for _, list := range a.snapshotModel().own() {
+		for _, f := range list {
+			was[f.Name] = f
+		}
+	}
+	now := b.snapshotModel().own()
+	for _, route := range slices.Sorted(maps.Keys(now)) {
+		for _, f := range now[route] {
+			old, there := was[f.Name]
+			delete(was, f.Name)
+			if f.Formula != "" && f.Own.Archived == "" && (!there || old.Formula != f.Formula || old.Own.Archived != "") {
+				out = append(out, rewrite{route: route, field: f, formula: true})
+			}
+			if there && len(f.Own.Renames) > len(old.Own.Renames) {
+				out = append(out, rewrite{route: route, field: f, renames: f.Own.Renames[len(old.Own.Renames):]})
+			}
+		}
+	}
+	for route, list := range a.snapshotModel().own() {
+		for _, f := range list {
+			if _, gone := was[f.Name]; gone {
+				out = append(out, rewrite{route: route, field: f, removed: true})
+			}
+		}
+	}
+	return out
+}
+
+// of gives the value of a record after the change.
+func (c rewrite) of(b *Engine, s *State, x Row) (any, bool) {
+	now := x[c.field.Key]
+	switch {
+	case c.removed:
+		return nil, now != nil
+	case c.formula:
+		y := maps.Clone(x)
+		// Whatever does not work out leaves the field empty.
+		if _, e := b.calculate(s, *b.resource(c.route), y); e != nil {
+			delete(y, c.field.Key)
+		}
+		return y[c.field.Key], y[c.field.Key] != now
+	}
+	v := now
+	for _, r := range c.renames {
+		if v == r.From {
+			v = r.To
+		}
+	}
+	return v, v != now
+}
+
+// fewEnough refuses a change that writes more records than one request can.
+func (a *Engine) fewEnough(changes []rewrite) error {
+	for _, c := range changes {
+		if c.formula && a.state.size(c.route) > mostRewritten {
+			return fmt.Errorf("a calculation is worked out for every record, and that takes too long for more than %d", mostRewritten)
+		}
+	}
+	return nil
+}
+
+// publishOwn stores a version of the definitions that differs in added fields
+// alone. New columns are empty, so PostgreSQL adds them at once to a table of
+// any size, and people keep working.
+func (a *Engine) publishOwn(s Snapshot, base int64, author, message string) (int64, error) {
+	b, e := a.withSnapshot(s)
+	if e != nil {
+		return 0, e
+	}
+	changes := a.rewrites(b)
+	if e = a.fewEnough(changes); e != nil {
+		return 0, e
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	tx, e := a.db.BeginTx(ctx, nil)
+	if e != nil {
+		return 0, e
+	}
+	defer tx.Rollback()
+	// A long read of somebody else must not make everybody wait for this.
+	if _, e = tx.ExecContext(ctx, "SET LOCAL lock_timeout='5s'"); e != nil {
+		return 0, e
+	}
+	var current int64
+	var revision int
+	if e = tx.QueryRowContext(ctx, "SELECT app_active FROM kern.application_app WHERE app_key=$1 FOR UPDATE", a.storeName()).Scan(&current); e != nil {
+		return 0, e
+	}
+	if e = tx.QueryRowContext(ctx, "SELECT revision FROM "+a.db.schema+"registry WHERE id=1 FOR UPDATE").Scan(&revision); e != nil {
+		return 0, e
+	}
+	if current != base || revision != a.state.Revision {
+		return 0, conflict
+	}
+	if e = a.ownColumns(ctx, tx, b); e != nil {
+		return 0, e
+	}
+	for _, c := range changes {
+		if c.removed {
+			continue
+		}
+		if e = b.rewriteColumn(ctx, tx, c); e != nil {
+			return 0, e
+		}
+	}
+	id, e := storeVersion(ctx, tx, a.storeName(), base, b.snapshotModel(), author, message, b.graph(true))
+	if e != nil {
+		return 0, e
+	}
+	if e = b.verifyColumns(ctx, tx); e != nil {
+		return 0, e
+	}
+	if e = tx.Commit(); e != nil {
+		return 0, e
+	}
+	return id, a.takeOwn(ctx, b, id, changes)
+}
+
+// ownColumns adds the columns of new fields and drops those of deleted ones.
+func (a *Engine) ownColumns(ctx context.Context, tx *sql.Tx, b *Engine) error {
+	for _, r := range b.model {
+		was, is := a.physical(*a.resource(r.Route)), b.physical(r)
+		table := a.db.schema + q(r.Table)
+		for _, f := range is.Fields {
+			if old := was.field(f.Name); old != nil {
+				if old.Type != f.Type || old.Ref != f.Ref || old.Key != f.Key || old.Limit != f.Limit {
+					return fmt.Errorf("%s keeps the kind it has", f.Label)
+				}
+				continue
+			}
+			typ := map[string]string{"integer": "bigint", "string": "text", "number": "numeric", "boolean": "boolean", "date": "date"}[f.Type]
+			if f.Limit > 0 {
+				typ = fmt.Sprintf("varchar(%d)", f.Limit)
+			}
+			if f.Ref != "" {
+				typ += " REFERENCES " + a.db.schema + q(b.resource(f.Ref).Table) + " DEFERRABLE INITIALLY DEFERRED"
+			}
+			if _, e := tx.ExecContext(ctx, "ALTER TABLE "+table+" ADD COLUMN "+q(f.Name)+" "+typ); e != nil {
+				return e
+			}
+		}
+		for _, f := range was.Fields {
+			if is.field(f.Name) != nil {
+				continue
+			}
+			if f.Own == nil || f.Own.Archived == "" {
+				return fmt.Errorf("archive %s before you delete it", f.Label)
+			}
+			if _, e := tx.ExecContext(ctx, "ALTER TABLE "+table+" DROP COLUMN "+q(f.Name)); e != nil {
+				return e
+			}
+			// The history does not remember what was deleted on purpose.
+			if _, e := tx.ExecContext(ctx, "UPDATE "+a.db.schema+"record_changes SET body=body-$1::text WHERE resource=$2 AND body ? $1::text", f.Name, r.Route); e != nil {
+				return e
+			}
+		}
+	}
+	return nil
+}
+func (b *Engine) rewriteColumn(ctx context.Context, tx *sql.Tx, c rewrite) error {
+	r := b.physical(*b.resource(c.route))
+	table, pk, col := b.db.schema+q(r.Table), q(r.prefix()+"_id"), q(c.field.Name)
+	for _, x := range c.renames {
+		done, e := tx.ExecContext(ctx, "UPDATE "+table+" SET "+col+"=$2 WHERE "+col+"=$1", x.From, x.To)
+		if e != nil {
+			return e
+		}
+		if n, _ := done.RowsAffected(); n > mostRewritten {
+			return fmt.Errorf("more than %d records have the choice %s. Add a new choice instead, and close this one", mostRewritten, x.From)
+		}
+	}
+	if !c.formula {
+		return nil
+	}
+	for after := 0; ; {
+		rows, e := tx.QueryContext(ctx, "SELECT row_to_json(t) FROM "+table+" t WHERE "+pk+">$1 ORDER BY "+pk+" LIMIT 5000", after)
+		if e != nil {
+			return e
+		}
+		var ids, values []string
+		n := 0
+		for rows.Next() {
+			x, e := b.scanRecord(rows, r)
+			if e != nil {
+				rows.Close()
+				return e
+			}
+			n++
+			after = num(x["id"])
+			if v, moved := c.of(b, &b.state, x); moved && v != nil {
+				ids, values = append(ids, fmt.Sprint(after)), append(values, plain(v))
+			} else if moved {
+				ids, values = append(ids, fmt.Sprint(after)), append(values, "")
+			}
+		}
+		rows.Close()
+		if e = rows.Err(); e != nil {
+			return e
+		}
+		if len(ids) > 0 {
+			if _, e = tx.ExecContext(ctx, "UPDATE "+table+" t SET "+col+"=nullif(v.n,'')::numeric FROM (SELECT unnest(string_to_array($1,','))::bigint id,unnest(string_to_array($2,',')) n) v WHERE t."+pk+"=v.id", strings.Join(ids, ","), strings.Join(values, ",")); e != nil {
+				return e
+			}
+		}
+		if n < 5000 {
+			return nil
+		}
+	}
+}
+
+// takeOwn uses definitions that are stored already, and reads the values that
+// came with them.
+func (a *Engine) takeOwn(ctx context.Context, b *Engine, id int64, changes []rewrite) error {
+	a.swap(b, id)
+	for _, c := range changes {
+		if h := a.state.far(c.route); h != nil {
+			h.refresh()
+			continue
+		}
+		r := a.resource(c.route)
+		values := map[int]any{}
+		if !c.removed {
+			rows, e := a.db.QueryContext(ctx, "SELECT "+q(r.prefix()+"_id")+",to_jsonb("+q(c.field.Name)+")::text FROM "+a.db.schema+q(r.Table)+" WHERE "+q(c.field.Name)+" IS NOT NULL")
+			if e != nil {
+				return e
+			}
+			for rows.Next() {
+				var id int
+				var raw []byte
+				var v any
+				if e = rows.Scan(&id, &raw); e == nil {
+					e = json.Unmarshal(raw, &v)
+				}
+				if e != nil {
+					rows.Close()
+					return e
+				}
+				values[id] = v
+			}
+			rows.Close()
+			if e = rows.Err(); e != nil {
+				return e
+			}
+		}
+		list := slices.Clone(a.state.Rows[c.route])
+		for i, x := range list {
+			if v := values[num(x["id"])]; v != x[c.field.Key] {
+				x = maps.Clone(x)
+				if v == nil {
+					delete(x, c.field.Key)
+				} else {
+					x[c.field.Key] = v
+				}
+				list[i] = x
+			}
+		}
+		a.state.Rows[c.route] = list
+	}
+	a.state.ready()
+	return nil
+}
+
+// refresh drops what is kept of a list, because its records changed.
+func (h *far) refresh() {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.young, h.old = nil, nil
+	h.links, h.wide, h.held = nil, nil, 0
+	h.told = nil
+}
+
+// changeOwn is what the page with these fields asks for.
+func (a *Engine) changeOwn(in Row) (Row, error) {
+	a = a.main()
+	c := a.config.OwnFields
+	if c == nil {
+		return nil, missing
+	}
+	if a.follower() {
+		return nil, fmt.Errorf("every company has the same fields. Change them in %s", *a.first.name.Load())
+	}
+	own := a.snapshotModel().own()
+	op, route, name := argString(in, "op"), argString(in, "resource"), argString(in, "field")
+	at := -1
+	if name != "" {
+		for r, list := range own {
+			if i := slices.IndexFunc(list, func(f Field) bool { return f.Name == name }); i >= 0 {
+				route, at = r, i
+			}
+		}
+		if at < 0 {
+			return nil, missing
+		}
+	}
+	r := a.resource(route)
+	if r == nil || at < 0 && !slices.Contains(c.Resources, route) {
+		return nil, fmt.Errorf("choose which records the field is for")
+	}
+	list := slices.Clone(own[route])
+	own[route] = list
+	where := label(route)
+	message := ""
+	switch op {
+	case "add":
+		f := Field{Optional: true, Own: &OwnField{Since: a.now().UTC().Format(time.RFC3339), By: a.actor.User}}
+		if len(list) >= mostOwnFields {
+			return nil, fmt.Errorf("%s have room for %d fields of your own, with the archived ones", where, mostOwnFields)
+		}
+		if e := a.describeOwn(r, &f, in, true); e != nil {
+			return nil, e
+		}
+		own[route] = append(list, f)
+		name, message = f.Name, "Add "+f.Label+" to "+where
+	case "change":
+		f := list[at]
+		held := *f.Own
+		f.Own = &held
+		if f.Own.Archived != "" {
+			return nil, fmt.Errorf("take %s back into use first", f.Label)
+		}
+		if e := a.describeOwn(r, &f, in, false); e != nil {
+			return nil, e
+		}
+		list[at] = f
+		message = "Change " + f.Label + " of " + where
+	case "archive", "restore", "delete":
+		f := list[at]
+		held := *f.Own
+		f.Own = &held
+		if uses := a.ownFormulas(route, f.Name); op == "archive" && len(uses) > 0 {
+			return nil, fmt.Errorf("%s is part of the calculation of %s. Change that one first", f.Label, strings.Join(uses, " and "))
+		}
+		switch {
+		case op == "archive" && held.Archived == "":
+			f.Own.Archived = a.day(0)
+			message = "Archive " + f.Label + " of " + where
+		case op == "restore" && held.Archived != "":
+			f.Own.Archived = ""
+			if e := a.freeLabel(r, f.Label, f.Name); e != nil {
+				return nil, e
+			}
+			message = "Take " + f.Label + " of " + where + " back into use"
+		case op == "delete" && held.Archived != "":
+			if argString(in, "sure") != f.Label {
+				return nil, fmt.Errorf("write %s to delete it with everything people filled in", f.Label)
+			}
+			message = "Delete " + f.Label + " of " + where
+		case op == "delete":
+			return nil, fmt.Errorf("archive %s before you delete it", f.Label)
+		default:
+			return a.ownRow(route, f), nil
+		}
+		if list[at] = f; op == "delete" {
+			own[route] = slices.Delete(list, at, at+1)
+		}
+	case "order":
+		names := wordsIn(in["fields"])
+		place := func(f Field) int {
+			if i := slices.Index(names, f.Name); i >= 0 {
+				return i
+			}
+			return len(names)
+		}
+		slices.SortStableFunc(list, func(x, y Field) int { return place(x) - place(y) })
+		message = "Order the fields of " + where
+	default:
+		return nil, fmt.Errorf("expected add, change, order, archive, restore or delete")
+	}
+	if e := a.redefine(own, message); e != nil {
+		return nil, e
+	}
+	for _, f := range a.snapshotModel().own()[route] {
+		if f.Name == name {
+			return a.ownRow(route, f), nil
+		}
+	}
+	return Row{"resource": route}, nil
+}
+
+// wordsIn reads a list from JSON, or one with commas from a form.
+func wordsIn(v any) []string {
+	var out []string
+	switch x := v.(type) {
+	case string:
+		out = strings.Split(x, ",")
+	case []any:
+		for _, one := range x {
+			out = append(out, fmt.Sprint(one))
+		}
+	case []string:
+		out = slices.Clone(x)
+	}
+	for i := range out {
+		out[i] = strings.TrimSpace(out[i])
+	}
+	return slices.DeleteFunc(out, func(s string) bool { return s == "" })
+}
+
+func (a *Engine) freeLabel(r *Resource, text, name string) error {
+	for _, f := range r.Fields {
+		if f.Name != name && strings.EqualFold(f.Label, text) {
+			return fmt.Errorf("there is a field called %s already", f.Label)
+		}
+	}
+	return nil
+}
+
+// describeOwn reads what somebody filled in about a field. What the input does
+// not name stays as it is.
+func (a *Engine) describeOwn(r *Resource, f *Field, in Row, fresh bool) error {
+	o := f.Own
+	text := func(key string, limit int, to *string) error {
+		v, given := in[key]
+		if !given {
+			return nil
+		}
+		t, ok := v.(string)
+		if t = strings.TrimSpace(t); !ok && v != nil || utf8.RuneCountInString(t) > limit || strings.ContainsFunc(t, unicode.IsControl) {
+			return fmt.Errorf("the %s can have %d characters at most, on one line", key, limit)
+		}
+		*to = t
+		return nil
+	}
+	flag := func(key string, to *bool) {
+		if v, given := in[key]; given {
+			*to = v == true || v == "true" || v == "on"
+		}
+	}
+	for _, e := range []error{text("label", 60, &f.Label), text("description", 200, &f.Description), text("group", 60, &o.Group)} {
+		if e != nil {
+			return e
+		}
+	}
+	if !strings.ContainsFunc(f.Label, func(c rune) bool { return unicode.IsLetter(c) || unicode.IsDigit(c) }) || strings.ContainsAny(f.Label, "[]{}") {
+		return fmt.Errorf("give the field a name, without brackets")
+	}
+	if e := a.freeLabel(r, f.Label, f.Name); e != nil {
+		return e
+	}
+	flag("required", &o.Required)
+	flag("late", &o.Late)
+	flag("listed", &o.Listed)
+	flag("printed", &o.Printed)
+	flag("limited", &o.Limited)
+	flag("guarded", &o.Guarded)
+	if fresh {
+		flag("personal", &o.Personal)
+		o.Kind = argString(in, "kind")
+		k := kindOf(o.Kind)
+		if k == nil {
+			return fmt.Errorf("choose what kind of field it is")
+		}
+		f.Type, f.Limit, f.Pattern = k.typ, k.limit, k.pattern
+		target := ""
+		if o.Kind == "link" {
+			f.Ref = argString(in, "to")
+			if !slices.Contains(a.ownTargets(), f.Ref) {
+				return fmt.Errorf("choose what the field links to")
+			}
+			target = a.resource(f.Ref).prefix() + "_"
+		}
+		f.Key = a.ownKey(*r, target, f.Label)
+		f.Name = r.prefix() + "_" + f.Key
+	}
+	if f.Description == "" {
+		f.Description = f.Label
+	}
+	for key, to := range map[string]*[]string{"seen": &o.Seen, "changed": &o.Changed} {
+		if v, given := in[key]; given {
+			*to = wordsIn(v)
+			for _, role := range *to {
+				if _, known := a.config.Policies[role]; !known {
+					return fmt.Errorf("there is no role %s", role)
+				}
+			}
+		}
+	}
+	if !o.Limited {
+		o.Seen = nil
+	}
+	if !o.Guarded {
+		o.Changed = nil
+	}
+	if o.Kind == "amount" || o.Kind == "formula" && fresh {
+		if unit := in["result"]; o.Kind == "amount" || unit != "number" {
+			f.Unit = a.config.AccountingCurrency
+		}
+	}
+	f.Signed = f.money()
+	if o.Kind == "choice" {
+		if e := a.ownChoices(r, f, in); e != nil {
+			return e
+		}
+	}
+	if o.Kind == "formula" {
+		o.Required, o.Late, o.Guarded, o.Changed = false, false, false, nil
+		if v, given := in["formula"]; given {
+			src, e := a.readFormula(r, f, fmt.Sprint(v))
+			if e != nil {
+				return e
+			}
+			f.Formula = src
+		}
+		if f.Formula == "" {
+			return fmt.Errorf("write what to calculate, such as [Amount] * 2")
+		}
+		f.Managed = true
+	}
+	return nil
+}
+
+// ownKey makes a name for the API out of the label.
+func (a *Engine) ownKey(r Resource, target, text string) string {
+	var b strings.Builder
+	for _, c := range norm.NFD.String(strings.ToLower(text)) {
+		switch {
+		case c >= 'a' && c <= 'z' || c >= '0' && c <= '9':
+			b.WriteRune(c)
+		case !unicode.Is(unicode.Mn, c) && b.Len() > 0 && !strings.HasSuffix(b.String(), "_"):
+			b.WriteByte('_')
+		}
+		if b.Len() >= 28 {
+			break
+		}
+	}
+	base := cmp.Or(strings.Trim(b.String(), "_"), "field")
+	for n := 1; ; n++ {
+		key := target + ownMark + base
+		if n > 1 {
+			key += fmt.Sprintf("_%d", n)
+		}
+		if target != "" {
+			key += "_fk"
+		}
+		if !a.physical(r).hasKey(key) {
+			return key
+		}
+	}
+}
+
+func (a *Engine) ownTargets() []string {
+	c := a.config.OwnFields
+	if len(c.Links) > 0 {
+		return c.Links
+	}
+	return c.Resources
+}
+
+// ownChoices takes over the choices. Each can say what it was before. One that
+// is left out is dropped when no record has it, and closed otherwise.
+func (a *Engine) ownChoices(r *Resource, f *Field, in Row) error {
+	v, given := in["choices"]
+	if !given && len(f.Enum) > 0 {
+		return nil
+	}
+	type choice struct{ now, was string }
+	var list []choice
+	switch x := v.(type) {
+	case []any:
+		for _, one := range x {
+			if row, ok := one.(map[string]any); ok {
+				list = append(list, choice{argString(row, "name"), argString(row, "was")})
+			} else {
+				list = append(list, choice{fmt.Sprint(one), ""})
+			}
+		}
+	case string:
+		for line := range strings.SplitSeq(x, "\n") {
+			list = append(list, choice{line, ""})
+		}
+	}
+	old, closed := f.Enum, f.Own.Closed
+	var next []string
+	f.Own.Closed, f.Own.Renames = nil, slices.Clone(f.Own.Renames)
+	var renames []Rename
+	for _, c := range list {
+		if c.now = strings.Join(strings.Fields(c.now), " "); c.now == "" {
+			continue
+		}
+		if utf8.RuneCountInString(c.now) > f.Limit || strings.ContainsFunc(c.now, unicode.IsControl) {
+			return fmt.Errorf("a choice can have %d characters at most", f.Limit)
+		}
+		if slices.ContainsFunc(next, func(x string) bool { return strings.EqualFold(x, c.now) }) {
+			return fmt.Errorf("the choice %s is there twice", c.now)
+		}
+		next = append(next, c.now)
+		if c.was != "" && c.was != c.now {
+			if !slices.Contains(old, c.was) {
+				return fmt.Errorf("there is no choice %s", c.was)
+			}
+			renames = append(renames, Rename{c.was, c.now})
+		}
+	}
+	if len(next) == 0 {
+		return fmt.Errorf("write down at least one choice")
+	}
+	was := func(v string) bool { return slices.ContainsFunc(renames, func(x Rename) bool { return x.From == v }) }
+	for _, x := range renames {
+		// Two that change places would end up as one.
+		if slices.Contains(old, x.To) && !was(x.To) && !slices.Contains(closed, x.To) || was(x.To) {
+			return fmt.Errorf("the choice %s is there already. Rename that one first and save", x.To)
+		}
+	}
+	for _, v := range old {
+		if slices.Contains(next, v) || was(v) {
+			continue
+		}
+		if len(a.state.where(r.Route, f.Key, v)) > 0 {
+			next, f.Own.Closed = append(next, v), append(f.Own.Closed, v)
+		}
+	}
+	if len(next) > mostOwnChoices {
+		return fmt.Errorf("a field has room for %d choices. Longer lists are better as records of their own", mostOwnChoices)
+	}
+	f.Enum, f.Own.Renames = next, append(f.Own.Renames, renames...)
+	return nil
+}
+
+var formulaLabel = regexp.MustCompile(`\[([^\[\]]*)\]`)
+
+// ownInputs lists the numbers of a record that a calculation can use.
+func (a *Engine) ownInputs(r *Resource) []Field {
+	var out []Field
+	for _, f := range r.Fields {
+		if (numeric(&f) && f.Key != "id" && f.Key != "version" || f.Type == "boolean") && !f.protected() {
+			out = append(out, f)
+		}
+	}
+	return out
+}
+
+// readFormula turns [Amount] * 2 into the way the framework writes it.
+func (a *Engine) readFormula(r *Resource, f *Field, text string) (string, error) {
+	if utf8.RuneCountInString(text) > 500 {
+		return "", fmt.Errorf("the calculation is too long")
+	}
+	var wrong error
+	src := formulaLabel.ReplaceAllStringFunc(text, func(m string) string {
+		word := strings.TrimSpace(m[1 : len(m)-1])
+		for _, g := range a.ownInputs(r) {
+			if g.Name != f.Name && (strings.EqualFold(g.Label, word) || g.Name == word) {
+				return g.Name
+			}
+		}
+		wrong = fmt.Errorf("there is no number called %s here", word)
+		return "0"
+	})
+	if wrong != nil {
+		return "", wrong
+	}
+	src = strings.NewReplacer("×", "*", "÷", "/", "–", "-", "−", "-").Replace(strings.Join(strings.Fields(src), " "))
+	x, e := parseFormula(src)
+	if e != nil {
+		return "", fmt.Errorf("this calculation does not work: %w", errors.Unwrap(e))
+	}
+	allowed := map[string]bool{}
+	for _, g := range a.ownInputs(r) {
+		allowed[g.Name] = g.Name != f.Name
+	}
+	var unknown string
+	fields := 0
+	x.walk(func(n *formula) {
+		if n.op == 'f' && allowed[n.name] {
+			fields++
+		} else if n.name != "" {
+			unknown = n.name
+		}
+	})
+	if unknown != "" {
+		return "", fmt.Errorf("put the names of fields in brackets, such as [Amount]. %s is not one", unknown)
+	}
+	if fields == 0 {
+		return "", fmt.Errorf("use at least one field, such as [Amount]")
+	}
+	// Whoever does not see one of the numbers must not work it out from this.
+	for _, g := range a.ownInputs(r) {
+		if g.Own != nil && g.Own.Limited && strings.Contains(src, g.Name) && !f.Own.Limited {
+			return "", fmt.Errorf("%s is for some roles only. Choose who sees this field as well", g.Label)
+		}
+	}
+	return src, nil
+}
+
+// formulaText writes a calculation the way people read it.
+func (a *Engine) formulaText(r *Resource, src string) string {
+	return tokenPattern.ReplaceAllStringFunc(src, func(word string) string {
+		if f := r.field(word); f != nil {
+			return "[" + f.Label + "]"
+		}
+		return word
+	})
+}
+
+// ownFormulas names the added fields that are worked out from this one.
+func (a *Engine) ownFormulas(route, name string) []string {
+	var out []string
+	for _, f := range a.snapshotModel().own()[route] {
+		if f.Name != name && f.Own.Archived == "" && slices.Contains(tokenPattern.FindAllString(f.Formula, -1), name) {
+			out = append(out, f.Label)
+		}
+	}
+	return out
+}
+
+// ownRow describes a field to the page that manages it.
+func (a *Engine) ownRow(route string, f Field) Row {
+	o := f.Own
+	r := a.resource(route)
+	choices := []Row{}
+	for _, v := range f.Enum {
+		choices = append(choices, Row{"name": v, "closed": slices.Contains(o.Closed, v)})
+	}
+	out := Row{"field": f.Name, "resource": route, "label": f.Label, "description": f.Description, "kind": o.Kind, "kindLabel": kindOf(o.Kind).label,
+		"group": o.Group, "required": o.Required, "late": o.Late, "listed": o.Listed, "printed": o.Printed, "personal": o.Personal,
+		"limited": o.Limited, "seen": append([]string{}, o.Seen...), "guarded": o.Guarded, "changed": append([]string{}, o.Changed...),
+		"choices": choices, "to": f.Ref, "unit": f.Unit, "archived": o.Archived, "since": o.Since, "by": a.userName(o.By), "uses": append([]string{}, a.ownFormulas(route, f.Name)...)}
+	if f.Description == f.Label {
+		out["description"] = ""
+	}
+	if f.Formula != "" {
+		out["formula"] = a.formulaText(r, f.Formula)
+	}
+	views := 0
+	if c := a.config.SavedViews; c != nil && a.resource(c.Resource) != nil {
+		s := a.resource(c.Resource)
+		for _, x := range a.state.all(c.Resource) {
+			if x[s.field(c.Removed).Key] != true && strings.Contains(argString(x, s.field(c.Query).Key), f.Name) {
+				views++
+			}
+		}
+	}
+	out["views"] = views
+	// Counting in a list of millions takes longer than a page should.
+	if a.state.far(route) == nil {
+		n := 0
+		for _, x := range a.state.all(route) {
+			if x[f.Key] != nil {
+				n++
+			}
+		}
+		out["filled"] = n
+	}
+	return out
+}
+
+// ownList describes everything the page with these fields shows.
+func (a *Engine) ownList(route string) Row {
+	a = a.main()
+	c := a.config.OwnFields
+	if c == nil {
+		return nil
+	}
+	kinds, resources, inputs := []Row{}, []Row{}, []Row{}
+	for _, k := range ownKinds {
+		kinds = append(kinds, Row{"kind": k.name, "label": k.label, "about": k.about})
+	}
+	own := a.snapshotModel().own()
+	for _, name := range c.Resources {
+		n := 0
+		for _, f := range own[name] {
+			if f.Own.Archived == "" {
+				n++
+			}
+		}
+		resources = append(resources, Row{"route": name, "fields": n})
+	}
+	fields, away := []Row{}, []Row{}
+	if r := a.resource(route); r != nil && slices.Contains(c.Resources, route) {
+		for _, f := range own[route] {
+			if f.Own.Archived == "" {
+				fields = append(fields, a.ownRow(route, f))
+			} else {
+				away = append(away, a.ownRow(route, f))
+			}
+		}
+		for _, f := range a.ownInputs(r) {
+			inputs = append(inputs, Row{"field": f.Name, "label": f.Label})
+		}
+	}
+	roles := []string{}
+	for _, role := range slices.Sorted(maps.Keys(a.config.Policies)) {
+		if p := a.config.Policies[role]; route != "" && p.sees(route) {
+			roles = append(roles, role)
+		}
+	}
+	first := ""
+	if a.follower() {
+		first = *a.first.name.Load()
+	}
+	return Row{"kinds": kinds, "resources": resources, "fields": fields, "archived": away, "inputs": inputs, "links": a.ownTargets(), "roles": roles, "first": first, "room": mostOwnFields - len(own[route])}
+}
+
+// ownHTTP lists the fields of an administrator and changes them.
+func (a *Engine) ownHTTP(w http.ResponseWriter, r *http.Request, editor bool) bool {
+	if r.URL.Path != "/api/own-fields" || a.main().config.OwnFields == nil {
+		return false
+	}
+	switch {
+	case !editor || a.policy != nil:
+		result(w, nil, forbidden)
+	case r.Method == "GET":
+		reply(w, a.ownList(r.URL.Query().Get("resource")))
+	case r.Method != "POST":
+		w.WriteHeader(http.StatusMethodNotAllowed)
+	default:
+		var in Row
+		var e error
+		if strings.HasPrefix(r.Header.Get("Content-Type"), "application/json") {
+			in, e = parse(r)
+		} else if form, ok := formOf(w, r); ok {
+			in = ownForm(form)
+		} else {
+			return true
+		}
+		var out Row
+		if e == nil {
+			out, e = a.changeOwn(in)
+		}
+		if e == nil && strings.Contains(r.Header.Get("Accept"), "text/html") {
+			http.Redirect(w, r, a.formReturn(r), http.StatusSeeOther)
+			return true
+		}
+		result(w, out, e)
+	}
+	return true
+}
+
+// ownForm reads the form of the page. A box that is not ticked sends nothing,
+// so the form names the boxes it shows.
+func ownForm(form url.Values) Row {
+	in := Row{}
+	for _, key := range form["_box"] {
+		in[key] = form.Get(key) != ""
+	}
+	for _, key := range form["_list"] {
+		in[key] = form[key]
+	}
+	if form.Has("choice") {
+		list := []any{}
+		for i, name := range form["choice"] {
+			row := map[string]any{"name": name}
+			if i < len(form["was"]) {
+				row["was"] = form["was"][i]
+			}
+			list = append(list, row)
+		}
+		in["choices"] = list
+	}
+	for key := range form {
+		if _, done := in[key]; !done && key[0] != '_' && key != "choice" && key != "was" {
+			in[key] = form.Get(key)
+		}
+	}
+	return in
+}
+
+// ownOf lists the added fields of a record that the viewer sees, by heading.
+func (v *view) ownOf(route string) []Row {
+	r := v.a.resource(route)
+	if r == nil {
+		return nil
+	}
+	var out []Row
+	for _, f := range r.Fields {
+		if f.Own == nil {
+			continue
+		}
+		i := slices.IndexFunc(out, func(g Row) bool { return g["name"] == f.Own.Group })
+		if i < 0 {
+			i = len(out)
+			out = append(out, Row{"name": f.Own.Group, "fields": []Field{}})
+		}
+		out[i]["fields"] = append(out[i]["fields"].([]Field), f)
+	}
+	return out
+}
+
+// takes tells whether the viewer can fill in an added field, of a new record or
+// of this one.
+func (v *view) takes(route string, id any, f Field) bool {
+	if f.Own == nil || f.Formula != "" || v.a.policy != nil && !f.Own.changes(v.a.actor.Role) {
+		return false
+	}
+	if num(id) == 0 && parseID(plain(id)) == 0 {
+		return v.a.mayWrite(route, false, v.a.policy == nil)
+	}
+	if v.editable(route, id) {
+		return true
+	}
+	return f.Own.Late && v.a.mayWrite(route, true, v.a.policy == nil)
+}
+
+// openChoices lists what a person can pick, with the present value.
+func openChoices(f Field, now any) []string {
+	if f.Own == nil || len(f.Own.Closed) == 0 {
+		return f.Enum
+	}
+	return slices.DeleteFunc(slices.Clone(f.Enum), func(v string) bool { return slices.Contains(f.Own.Closed, v) && v != now })
+}
+
+// sameOwn compares the added fields of two companies that keep files.
+func sameOwn(x, y map[string][]Field) bool {
+	return len(x) == 0 && len(y) == 0 || bytes.Equal(encode(x), encode(y))
+}

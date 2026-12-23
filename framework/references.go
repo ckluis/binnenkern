@@ -98,6 +98,11 @@ func (a *Engine) quickFields(route string) []Field {
 			out = append(out, *f)
 		}
 	}
+	for _, f := range r.Fields {
+		if len(out) > 0 && f.Own != nil && f.Own.Required && (a.policy == nil || f.Own.changes(a.actor.Role)) {
+			out = append(out, f)
+		}
+	}
 	return out
 }
 
