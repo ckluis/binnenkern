@@ -35,6 +35,11 @@ type Presentation struct {
 	// Quick names the few fields that are enough to add a record from a field
 	// that asks for one, without leaving the form.
 	Quick []string `json:"Quick,omitempty"`
+	// Inline names the fields that people change where they see them, in a list
+	// or on the page of the record. Asks gives, for a choice of such a field,
+	// the action that takes it there because more has to be known first.
+	Inline []string                     `json:"Inline,omitempty"`
+	Asks   map[string]map[string]string `json:"Asks,omitempty"`
 }
 
 var namedField = regexp.MustCompile(`\{([a-z][a-zA-Z0-9_]*)\}`)
@@ -68,6 +73,9 @@ func (a *Engine) validateSemantics() error {
 			}
 		}
 		if err := a.validQuick(r, p.Quick); err != nil {
+			return err
+		}
+		if err := a.validInline(r, p); err != nil {
 			return err
 		}
 		for _, name := range p.Actions {

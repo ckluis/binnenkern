@@ -45,7 +45,7 @@ func (a *suite) do(method, path, body string, status int) string {
 		r.Header.Set("Accept", "text/html")
 	}
 	r.Header.Set("Content-Type", "application/json")
-	if strings.HasPrefix(path, "/actions/") {
+	if strings.HasPrefix(path, "/actions/") || strings.HasPrefix(path, "/query/") {
 		r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	}
 	if a.token != "" {

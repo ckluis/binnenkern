@@ -112,7 +112,7 @@ func (root *Engine) Handler() http.Handler {
 			limit = f.limit() + formRoom
 		}
 		r.Body = http.MaxBytesReader(w, r.Body, limit)
-		readOnly := r.Method == "GET" || r.Method == "HEAD" || r.Method == "POST" && (r.URL.Path == "/query" || r.URL.Path == "/query/calculate" || r.URL.Path == "/query/references" || r.URL.Path == "/query/quick" || r.URL.Path == "/observe/capture" || isPreview(r.URL.Path) || isImportPreview(r.URL.Path))
+		readOnly := r.Method == "GET" || r.Method == "HEAD" || r.Method == "POST" && (r.URL.Path == "/query" || r.URL.Path == "/query/calculate" || r.URL.Path == "/query/references" || r.URL.Path == "/query/quick" || r.URL.Path == "/query/field" || r.URL.Path == "/observe/capture" || isPreview(r.URL.Path) || isImportPreview(r.URL.Path))
 		if !readOnly {
 			payload, e := io.ReadAll(r.Body)
 			if e != nil {
@@ -281,6 +281,10 @@ func (root *Engine) Handler() http.Handler {
 			a.quickForm(w, r)
 			return
 		}
+		if path == "/query/field" && r.Method == "POST" && (!reader || a.policy != nil) {
+			a.inlineForm(w, r)
+			return
+		}
 		if path == "/query/calculate" && r.Method == "POST" && (!reader || a.policy != nil) {
 			a.calculateHTTP(w, r)
 			return
@@ -367,7 +371,7 @@ func (root *Engine) Handler() http.Handler {
 				return
 			case "/live.js":
 				w.Header().Set("Content-Type", "application/javascript")
-				fmt.Fprint(w, live, "\n", linesJS, "\n", referencesJS, "\n", importJS, "\n", talkJS, "\n", filesJS, "\n", plansJS, "\n", tracesJS, "\n", entryJS)
+				fmt.Fprint(w, live, "\n", linesJS, "\n", referencesJS, "\n", inlineJS, "\n", importJS, "\n", talkJS, "\n", filesJS, "\n", plansJS, "\n", tracesJS, "\n", entryJS)
 				return
 			}
 		}
@@ -405,6 +409,10 @@ func (root *Engine) Handler() http.Handler {
 			res := a.resource(parts[1])
 			if res == nil {
 				http.NotFound(w, r)
+				return
+			}
+			if len(parts) == 3 && parts[2] == "each" {
+				a.changeHTTP(w, r, res, !reader)
 				return
 			}
 			id := 0

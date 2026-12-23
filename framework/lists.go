@@ -578,6 +578,9 @@ func (v *view) runs(route string, id any) string {
 			out = append(out, name)
 		}
 	}
+	if len(v.changes(route)) > 0 && len(v.a.inlineOn(route, x)) > 0 {
+		out = append(out, changeEach)
+	}
 	return strings.Join(out, " ")
 }
 
@@ -608,80 +611,45 @@ func (a *Engine) runEach(name string, in Row, editor bool) (Row, error) {
 	if !ok || !d.Batch || !a.permits(name, true, editor) {
 		return nil, forbidden
 	}
-	items, _ := in["rows"].([]any)
-	if len(items) == 0 || len(items) > maxBatch {
-		return nil, fmt.Errorf("select 1 to %d records", maxBatch)
-	}
+	rows := in["rows"]
 	delete(in, "rows")
 	for k := range in {
 		if !slices.Contains(d.Inputs, k) {
 			return nil, fmt.Errorf("unknown argument %s", k)
 		}
 	}
-	type pick struct{ id, version float64 }
-	var picks []pick
-	seen := map[float64]bool{}
-	for _, item := range items {
-		x, _ := item.(map[string]any)
-		id, ok := x["id"].(float64)
-		version, okay := x["version"].(float64)
-		if !ok || !okay || len(x) != 2 || seen[id] {
-			return nil, fmt.Errorf("expected an id and a version for each record")
+	done, failed, e := a.eachOne(d.Resource, rows, func(b *Engine, r *Resource, x Row) (string, error) {
+		if reason := b.unavailable(name, x, editor); reason != "" {
+			return reason, nil
 		}
-		seen[id] = true
-		picks = append(picks, pick{id, version})
-	}
-	// One receipt covers one commit. Here the versions stop a repeat instead.
-	if a.root != nil {
-		a.root.commandKey = ""
-	}
-	a.commandKey = ""
-	done, failed := []Row{}, []Row{}
-	for _, p := range picks {
-		// Read again, because the record before may have changed this one.
-		b := a
-		if a.root != nil {
-			b = a.root.as(a.actor)
+		args := Row{"id": x["id"], "version": x["version"]}
+		for _, k := range d.Inputs {
+			if value, given := in[k]; given {
+				// A text that must be unique ends with the number of its record.
+				if f := b.input(d, k); f.Unique && f.Type == "string" {
+					value = fmt.Sprintf("%v-%s-%d", value, strings.ToUpper(r.prefix()), num(x["id"]))
+				}
+				args[k] = value
+			} else if value = b.suggest(d, k, x); value != nil {
+				args[k] = value
+			} else if k == d.Self && b.policy != nil {
+				args[k] = float64(b.actor.User)
+			}
 		}
-		r := b.resource(d.Resource)
-		x := b.state.find(d.Resource, int(p.id))
-		title, reason := fmt.Sprintf("%s-%d", strings.ToUpper(r.prefix()), int(p.id)), ""
-		if x == nil {
-			reason = "This record is not available."
-		} else if title += " " + b.recordTitle(*r, x); x["version"] != p.version {
-			reason = "This record changed since the list was loaded."
-		} else {
-			reason = b.unavailable(name, x, editor)
-		}
-		if reason == "" {
-			args := Row{"id": p.id, "version": p.version}
+		if _, e := b.runAction(name, args, editor); e != nil {
+			reason := e.Error()
+			if e == conflict {
+				reason = staleRow
+			}
 			for _, k := range d.Inputs {
-				if value, given := in[k]; given {
-					// A text that must be unique ends with the number of its record.
-					if f := b.input(d, k); f.Unique && f.Type == "string" {
-						value = fmt.Sprintf("%v-%s-%d", value, strings.ToUpper(r.prefix()), int(p.id))
-					}
-					args[k] = value
-				} else if value = b.suggest(d, k, x); value != nil {
-					args[k] = value
-				} else if k == d.Self && b.policy != nil {
-					args[k] = float64(b.actor.User)
-				}
+				reason = strings.ReplaceAll(reason, k, b.input(d, k).Label)
 			}
-			if _, e := b.runAction(name, args, editor); e != nil {
-				if reason = e.Error(); e == conflict {
-					reason = "This record changed since the list was loaded."
-				}
-				for _, k := range d.Inputs {
-					reason = strings.ReplaceAll(reason, k, b.input(d, k).Label)
-				}
-			}
+			return reason, nil
 		}
-		if reason != "" {
-			failed = append(failed, Row{"id": p.id, "title": title, "reason": reason})
-		} else {
-			done = append(done, Row{"id": p.id, "title": title})
-		}
+		return "", nil
+	})
+	if e != nil {
+		return nil, e
 	}
 	return Row{"action": name, "label": d.caption(name), "done": done, "failed": failed}, nil
 }

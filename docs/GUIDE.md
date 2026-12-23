@@ -607,7 +607,7 @@ Fieldwork adds customer success, forecasting and coaching to the file-based work
 - **Sales and coaching.** The first open task by due date and ID on a deal supplies the linked action. Existing independent manual instructions are preserved when they differ from the task. Clear them in Edit to adopt the earliest open task. Updating a linked next step also updates the task. Completing it advances the action or clears it. The table counts overdue tasks and treats logged calls as customer touches.
 - **Customer success.** Edit the account to enter the success owner, ARR, next renewal, health assessment, reason and review date. The 90-day view includes today and day 90. Risk counts require an explicit at-risk assessment. Missing health, dates and ARR remain visible. The owner filter follows the account owner for customer success. Handoff acceptance is recorded for a named team member, separate from the sales owner. Historical wins can reuse an existing task. New wins generate a pending kickoff once.
 - **Forecast.** Calendar-quarter tabs use remaining target dates for open deals and actual UTC timestamps for wins. Past-close exposure is listed separately. The all-date view includes overdue open deals. Commit and upside are rep-entered categories independent of stage weighting. Quarter targets are entered from Forecast. Undated wins stay out of prior-quarter comparisons. Reopening clears the current win timestamp. Winning again records the new time. The view compares the current records, not immutable finance snapshots. Cash collection has no source.
-- **Help and assistants.** The guide matches configured workflow terms and field aliases. The MCP tools `help_goal` and editor-only `get_activity` also work over GET /help?mode=goal&q=... and GET /activity?resource=opportunities&id=100. The churn topic uses the same account scope as the portfolio. Unknown objectives offer an editable workflow request that requires submission. Use the standard feedback tool with workflow target unlisted. Activity contains free text and is editor-only. Named identities are configured separately below.
+- **Help and assistants.** The guide matches configured workflow terms and field aliases. The MCP tools `help_goal` and `get_activity`, which only administrators have, also work over GET /help?mode=goal&q=... and GET /activity?resource=opportunities&id=100. The churn topic uses the same account scope as the portfolio. Unknown objectives offer an editable workflow request that requires submission. Use the standard feedback tool with workflow target unlisted. Over these addresses the activity comes with the notes of people, so it is for administrators. Pages show a role its own part. Named identities are configured separately below.
 
 ### PostgreSQL upgrades
 
@@ -706,6 +706,41 @@ Templates build the controls from `listFields`, `activeFilters`, `columns`, `cel
 Each record is its own decision with its own version check, so one that no longer fits does not stop the rest. The answer lists `done` and `failed`, with a reason for each refusal. An input with a `Suggest` that you leave out gets the suggestion of each record, such as its own balance. Lines go in full. A text that must be unique ends with the number of its record. Because of the versions, sending the same request again does nothing twice, also without an idempotency key.
 
 In a page, put the rows in `data-collection`, give each checkbox `data-pick`, `value="ID:VERSION"` and `data-runs="{{runs .route .id}}"`, and add a form with `data-each="NAME"` for each entry of `batches`. An element with `data-when="NAME"` shows when that action fits a selected row.
+
+**The same value for several records.** `POST /api/ROUTE/each` with `{"rows": [...], "values": {"tsk_usr_owner_fk": 4}}` changes fields instead of running an action, under the same rules and with the same answer. `null` empties a field. It needs the right to edit the record kind. Values that must be unique are refused, and so are choices that need an action. In a page, `data-when="-change"` and `data-each="-change"` mark the button and the form, `changes .route` lists the fields, `data-change-field="ROUTE"` goes on the select and `data-change-value` on an empty element that receives the right input.
+
+### Let people edit where they read
+
+Name the fields in `Presentation`, and people change them in a list or on a record without opening a form:
+
+```json
+"Presentation": {"opportunities": {
+  "Inline": ["opp_name", "opp_stage", "opp_amount", "opp_usr_owner_fk"],
+  "Asks": {"opp_stage": {"closedLost": "lose_deal"}}
+}}
+```
+
+`edits .route .id` gives the fields that this person may change on this record now. Put them on a row or on a `dl`, and say where each value is:
+
+```html
+<tr data-key="{{opp_id}}" data-for="opportunities/{{opp_id}}" data-edits="{{edits "opportunities" .opp_id}}">
+<dl data-for="opportunities/{{opp_id}}" data-edits="{{edits "opportunities" .opp_id}}">
+  <dt>Value</dt><dd data-name="opp_amount">{{opp_amount}} <button data-edit-field aria-label="Edit value">Edit</button></dd></dl>
+```
+
+In a table, `data-name` goes on the head of the column. A pencil shows with the pointer, and E edits the row that has the focus. Enter saves, Escape stops, Tab saves and goes to the next field, and leaving the field saves too. The server picks the control, checks the value and refuses a version that is no longer the current one, so a wrong value stays open with the reason under it.
+
+`Asks` names the action for a choice that needs more, such as a reason. Choosing it opens the form of that action. The action has to set the field to that value.
+
+### Show who changed what
+
+Every save adds an entry to the activity of the record: who, when, and each field with its old and new value. Actions, lines and documents that a flow makes are in it as well. `activity .route .id` returns the entries, the newest first, together with those of records that point at this one.
+
+```html
+{{range activity .route .id}}<p>{{.who}} {{.text}} {{range .changes}}{{.label}}: {{.from}} to {{.to}}{{end}}</p>{{end}}
+```
+
+A role reads the entries of the records it sees, with the fields it sees. Notes and calls that people write are for administrators. Personal, restricted and declared text fields are named without their values. Erasing a person clears the values in the entries along with the text.
 
 ### Show people what waits for them
 

@@ -842,7 +842,7 @@ function shortcuts(){
  const box=document.createElement('dialog'),title=document.createElement('strong'),list=document.createElement('dl'),close=document.createElement('button')
  box.className='bk-ask bk-keys';title.textContent='Keyboard shortcuts'
  const rows=rowsAt().length>0,own=new Map(all('[data-hotkey]').filter(x=>!x.closest('dialog')).map(x=>[x.dataset.hotkey,x.getAttribute('aria-label')||x.title||x.textContent.trim()]))
- for(const [key,text] of [['⌘ K','Commands and search'],...rows?[['J K','Next and previous row'],['Enter','Open the row']]:[],...one('[data-pick]')?[['X','Select the row']]:[],...own,...quickSearch()?[['/','Search this list']]:[],...createLink()?[['C','Create a record']]:[],...dialog?[['J K','Next and previous record in the side panel']]:[],['Esc','Close'],['?','This list']]){
+ for(const [key,text] of [['⌘ K','Commands and search'],...rows?[['J K','Next and previous row'],['Enter','Open the row']]:[],...one('[data-pick]')?[['X','Select the row']]:[],...one('[data-key][data-edits]:not([data-edits=""])')?[['E','Edit the row, and Tab to the next field']]:[],...own,...quickSearch()?[['/','Search this list']]:[],...createLink()?[['C','Create a record']]:[],...dialog?[['J K','Next and previous record in the side panel']]:[],['Esc','Close'],['?','This list']]){
   const line=document.createElement('div'),dt=document.createElement('dt'),dd=document.createElement('dd')
   for(const k of key.split(' ')){const kbd=document.createElement('kbd');kbd.textContent=k.length===1?k.toUpperCase():k;dt.append(kbd)}
   dd.textContent=text;line.append(dt,dd);list.append(line)

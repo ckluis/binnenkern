@@ -656,12 +656,7 @@ func (a *Engine) handleOperations(w http.ResponseWriter, r *http.Request, editor
 		}
 		in = Row{}
 		if each {
-			var rows []any
-			for _, item := range r.PostForm["_rows"] {
-				id, version, _ := strings.Cut(item, ":")
-				rows = append(rows, map[string]any{"id": float64(parseID(id)), "version": float64(parseID(version))})
-			}
-			in["rows"] = rows
+			in["rows"] = pickedRows(r.PostForm["_rows"])
 			r.PostForm.Del("_rows")
 		} else if len(d.lineRules()) != 0 {
 			root := a
