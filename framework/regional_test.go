@@ -27,8 +27,8 @@ func TestRegionalContext(t *testing.T) {
 		return w.Body.String()
 	}
 	for n, want := range map[float64]string{-184000: "-$184,000", -123.12: "-$123.12", -0.03: "-$0.03", -0.001: "$0"} {
-		if got := formatUSD(n); got != want {
-			t.Errorf("formatUSD(%v)=%s, want %s", n, got, want)
+		if got := formatMoney("USD", n, false); got != want {
+			t.Errorf("formatMoney(%v)=%s, want %s", n, got, want)
 		}
 	}
 	for _, s := range []string{"Verkoopkansen", "185.000,00", "Dealwaarde", "Voorstel", "lang=\"nl\""} {

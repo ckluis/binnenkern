@@ -201,8 +201,8 @@ func (a *Engine) fullDate(s any) string {
 }
 func (a *Engine) display(unit string, n float64) string {
 	ctx := a.execution()
-	if unit == "USD" && ctx.Locale == "en-US" {
-		return formatUSD(n)
+	if isMoney(unit) && ctx.Locale == "en-US" {
+		return formatMoney(unit, n, false)
 	}
 	p := message.NewPrinter(language.Make(ctx.Locale))
 	if isMoney(unit) {
@@ -402,11 +402,10 @@ func (a *Engine) currencyValid(r Resource, f Field, x Row) bool {
 
 // exact always writes the minor units, so a column of amounts lines up.
 func (a *Engine) exact(unit string, n float64) string {
-	text := a.display(unit, n)
-	if unit == "USD" && a.execution().Locale == "en-US" && !strings.Contains(text, ".") {
-		return text + ".00"
+	if isMoney(unit) && a.execution().Locale == "en-US" {
+		return formatMoney(unit, n, true)
 	}
-	return text
+	return a.display(unit, n)
 }
 func (a *Engine) whole(n float64) string {
 	return message.NewPrinter(language.Make(a.execution().Locale)).Sprintf("%v", number.Decimal(math.Round(n), number.Scale(0)))
@@ -427,8 +426,11 @@ func inputAmount(f Field, v any, of ...any) string {
 	if ok && f.CurrencyField != "" {
 		code := ""
 		if len(of) == 1 {
-			if x, ok := of[0].(Row); ok {
+			switch x := of[0].(type) {
+			case Row:
 				code, _ = x[f.CurrencyField].(string)
+			case string:
+				code = x
 			}
 		}
 		if isMoney(code) {

@@ -287,7 +287,7 @@ func TestCurrencies(t *testing.T) {
 	}
 
 	// Pages show each amount in its currency and refuse to guess or add up.
-	has(t, strings.ReplaceAll(a.get("/sales"), "\u00a0", " "), "240.00 EUR $300.00 0.00 EUR", "1,561 JPY $9.99", "$100.00")
+	has(t, strings.ReplaceAll(a.get("/sales"), "\u00a0", " "), "€240.00 $300.00 €0", "¥1,561 $9.99", "$100.00")
 	if s := a.do("GET", "/broken", "", 500); strings.Contains(s, "240") {
 		t.Fatal(s)
 	}

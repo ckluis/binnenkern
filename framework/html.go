@@ -577,18 +577,29 @@ var commandsCSS string
 //go:embed live.js
 var live string
 
-func formatUSD(n float64) string {
-	parts := strings.Split(fmt.Sprintf("%.2f", n), ".")
-	s, negative := strings.CutPrefix(parts[0], "-")
-	negative = negative && (s != "0" || parts[1] != "00")
-	for i := len(s) - 3; i > 0; i -= 3 {
-		s = s[:i] + "," + s[i:]
+// signs are the marks of currencies in American English. Any other currency
+// shows its code.
+var signs = map[string]string{"USD": "$", "EUR": "€", "GBP": "£", "JPY": "¥", "CNY": "CN¥", "CAD": "CA$", "AUD": "A$", "NZD": "NZ$", "HKD": "HK$", "MXN": "MX$", "BRL": "R$", "INR": "₹", "KRW": "₩", "ILS": "₪", "TWD": "NT$", "VND": "₫", "PHP": "₱"}
+
+// formatMoney writes an amount the way browsers do in American English. The
+// parts of an amount are left out when they are zero, unless all has to show.
+func formatMoney(code string, n float64, all bool) string {
+	whole, parts, _ := strings.Cut(strconv.FormatFloat(n, 'f', moneyScale(code), 64), ".")
+	whole, negative := strings.CutPrefix(whole, "-")
+	zero := strings.Trim(parts, "0") == ""
+	negative = negative && (whole != "0" || !zero)
+	for i := len(whole) - 3; i > 0; i -= 3 {
+		whole = whole[:i] + "," + whole[i:]
 	}
-	if parts[1] != "00" {
-		s += "." + parts[1]
+	if parts != "" && (all || !zero) {
+		whole += "." + parts
+	}
+	sign := signs[code]
+	if sign == "" {
+		sign = code + "\u00a0"
 	}
 	if negative {
-		return "-$" + s
+		sign = "-" + sign
 	}
-	return "$" + s
+	return sign + whole
 }

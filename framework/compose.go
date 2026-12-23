@@ -1044,6 +1044,9 @@ func (a *Engine) choices(d Action, x, given Row) []Row {
 				if k == rule.Nonzero && len(rule.Upto) != 0 {
 					f.Default = root.upto(&root.state, rule, f.Default, used, from...)
 				}
+				if code, _ := root.valueCurrency(&root.state, rule.Values[k], nil, from...); code != "" && f.CurrencyField != "" {
+					f.Unit, f.CurrencyField = code, ""
+				}
 				fields = append(fields, Row{"field": f, "name": lineName(rule.Into, i, k)})
 			}
 			// The amount is in the currency of the line it comes from.

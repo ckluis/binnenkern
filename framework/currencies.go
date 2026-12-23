@@ -1,6 +1,7 @@
 package binnenkern
 
 import (
+	"cmp"
 	"fmt"
 	"maps"
 	"math/big"
@@ -266,6 +267,44 @@ func (a *Engine) prefilled(d Action, key string) *Field {
 	out := *f
 	out.Unit, out.CurrencyField = home, ""
 	return &out
+}
+
+// inputIn is an input of an action on one record, in the currency that the
+// action will use when that is known before the person fills it in.
+func (a *Engine) inputIn(d Action, key string, x Row) Field {
+	f := *a.input(d, key)
+	if f.CurrencyField == "" {
+		return f
+	}
+	r := a.resource(d.Resource)
+	if d.Creates == nil || a.resource(d.Creates.Create).fieldOrNil(key) == nil {
+		return a.in(*r, f, x)
+	}
+	main := a.main()
+	to := main.resource(d.Creates.Create)
+	code := to.field(f.CurrencyField)
+	source := record{main.resource(d.Resource), main.state.find(d.Resource, num(x["id"]))}
+	known := func(value any) Field {
+		text, _ := value.(string)
+		f.Unit, f.CurrencyField = cmp.Or(text, a.config.AccountingCurrency), ""
+		return f
+	}
+	if value, ok := d.Creates.Values[code.Name]; ok {
+		return known(main.valueOf(&main.state, value, nil, source))
+	}
+	for _, from := range append(code.sources(), code.Follows) {
+		link, next, _ := strings.Cut(from, ".")
+		if slices.Contains(d.Inputs, link) {
+			return f
+		}
+		if value, ok := d.Creates.Values[link]; ok {
+			at := to.field(link)
+			if row := main.state.find(at.Ref, num(main.valueOf(&main.state, value, nil, source))); row != nil {
+				return known(row[main.resource(at.Ref).field(next).Key])
+			}
+		}
+	}
+	return known(code.Default)
 }
 
 // homeOf names the field that can be added up and sorted for an amount.

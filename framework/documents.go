@@ -44,7 +44,7 @@ func (v *view) commands(route string, id any) []Row {
 				self = k
 				continue
 			}
-			f := *a.input(d, k)
+			f := a.inputIn(d, k, x)
 			f.Optional = slices.Contains(d.Optional, k)
 			f.Default = a.suggest(d, k, x)
 			if value, ok := v.given(f); ok {

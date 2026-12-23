@@ -50,6 +50,10 @@ func (v *view) rows(route string) []Row {
 	return rows
 }
 func label(s string) string {
+	// A code such as EUR stays as it is.
+	if s == strings.ToUpper(s) {
+		return s
+	}
 	var b strings.Builder
 	for i, c := range s {
 		if i == 0 {
