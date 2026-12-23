@@ -4,6 +4,8 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -247,24 +249,42 @@ func TestOwnRequired(t *testing.T) {
 	a.do("PATCH", fmt.Sprintf("/api/buys/%d", id), `{"buy_version":1,"buy_name":"Rope 2"}`, 200)
 	a.do("PATCH", fmt.Sprintf("/api/buys/%d", id), `{"buy_version":2,"buy_x_reason":"Because"}`, 200)
 	a.do("PATCH", fmt.Sprintf("/api/buys/%d", id), `{"buy_version":3,"buy_x_reason":null}`, 422)
+	// No and nothing are answers, and nobody is asked what they may not fill in.
+	a.own(200, `{"op":"add","resource":"buys","kind":"yesno","label":"Checked","required":true}`)
+	a.own(200, `{"op":"add","resource":"buys","kind":"number","label":"Boxes","required":true}`)
+	a.own(200, `{"op":"add","resource":"buys","kind":"text","label":"Office","required":true,"guarded":true}`)
+	body := func(more string) string {
+		return `{"buy_name":"Rope","buy_day":"2026-07-01","buy_lines":[{"byl_act_fk":2,"byl_amount":5}],"buy_x_reason":"R"` + more + `}`
+	}
+	a.do("POST", "/api/buys", body(`,"buy_x_checked":false,"buy_x_boxes":0`), 422)
+	a.do("POST", "/api/buys", body(`,"buy_x_checked":false,"buy_x_boxes":0,"buy_x_office":"O"`), 200)
+	a.token = "clerk"
+	a.do("POST", "/api/buys", body(`,"buy_x_boxes":0`), 422)
+	a.do("POST", "/api/buys", body(`,"buy_x_checked":false,"buy_x_boxes":0`), 200)
 }
 
 func TestOwnRefusals(t *testing.T) {
 	a, _ := house(t, ownHouse()...)
 	for body, want := range map[string]string{
-		`{"op":"add","resource":"sales","kind":"text","label":"X"}`:                                 "choose which",
-		`{"op":"add","resource":"buys","kind":"text","label":" "}`:                                  "name",
-		`{"op":"add","resource":"buys","kind":"text","label":"[X]"}`:                                "brackets",
-		`{"op":"add","resource":"buys","kind":"text","label":"Day"}`:                                "already",
-		`{"op":"add","resource":"buys","kind":"magic","label":"X"}`:                                 "kind",
-		`{"op":"add","resource":"buys","kind":"link","label":"X","to":"ledger"}`:                    "links to",
-		`{"op":"add","resource":"buys","kind":"formula","label":"X","formula":"1+1"}`:               "at least one",
-		`{"op":"add","resource":"buys","kind":"formula","label":"X","formula":"[Nothing]*2"}`:       "no number",
-		`{"op":"add","resource":"bills","kind":"formula","label":"X","formula":"[amount]*"}`:        "does not work",
-		`{"op":"add","resource":"bills","kind":"formula","label":"X","formula":"sum(frl_share)"}`:   "",
-		`{"op":"add","resource":"buys","kind":"text","label":"X","limited":true,"seen":["nobody"]}`: "no role",
-		`{"op":"add","resource":"buys","kind":"text","label":"` + strings.Repeat("x", 61) + `"}`:    "characters",
-		`{"op":"nothing","resource":"buys"}`:                                                        "expected",
+		`{"op":"add","resource":"sales","kind":"text","label":"X"}`:                                                                                           "choose which",
+		`{"op":"add","resource":"buys","kind":"text","label":" "}`:                                                                                            "name",
+		`{"op":"add","resource":"buys","kind":"text","label":"[X]"}`:                                                                                          "brackets",
+		`{"op":"add","resource":"buys","kind":"text","label":"Day"}`:                                                                                          "already",
+		`{"op":"add","resource":"buys","kind":"magic","label":"X"}`:                                                                                           "kind",
+		`{"op":"add","resource":"buys","kind":"link","label":"X","to":"ledger"}`:                                                                              "links to",
+		`{"op":"add","resource":"buys","kind":"formula","label":"X","formula":"1+1"}`:                                                                         "at least one",
+		`{"op":"add","resource":"buys","kind":"formula","label":"X","formula":"[Nothing]*2"}`:                                                                 "no number",
+		`{"op":"add","resource":"bills","kind":"formula","label":"X","formula":"[amount]*"}`:                                                                  "does not work",
+		`{"op":"add","resource":"bills","kind":"formula","label":"X","formula":"sum(frl_share)"}`:                                                             "",
+		`{"op":"add","resource":"buys","kind":"text","label":"X","limited":true,"seen":["nobody"]}`:                                                           "no role",
+		`{"op":"add","resource":"buys","kind":"text","label":"` + strings.Repeat("x", 61) + `"}`:                                                              "characters",
+		`{"op":"add","resource":"buys","kind":"text","label":"A\u0007b"}`:                                                                                     "characters",
+		`{"op":"add","resource":"buys","kind":"choice","label":"X"}`:                                                                                          "choice",
+		`{"op":"add","resource":"buys","kind":"choice","label":"X","choices":["` + strings.Repeat("y", 121) + `"]}`:                                           "",
+		`{"op":"add","resource":"buys","kind":"choice","label":"X","choices":["1` + strings.Join(strings.Split(strings.Repeat("z", 201), ""), `z","`) + `"]}`: "",
+		`{"op":"add","resource":"bills","kind":"formula","label":"X","formula":"[amount]` + strings.Repeat("+1", 250) + `"}`:                                  "too long",
+		`{"op":"add","resource":"bills","kind":"formula","label":"X"}`:                                                                                        "write what",
+		`{"op":"nothing","resource":"buys"}`:                                                                                                                  "expected",
 	} {
 		if f := a.own(422, body); !strings.Contains(f.Label, want) {
 			t.Errorf("%s: %s", body, f.Label)
@@ -278,6 +298,88 @@ func TestOwnRefusals(t *testing.T) {
 	id := a.made("bills", "bil", `{"bil_name":"B","bil_amount":10}`)
 	if x := a.one(fmt.Sprintf("bills/%d", id)); x["bil_x_two"] != 21.0 {
 		t.Fatal(x)
+	}
+}
+
+// The order of steps protects what others need.
+func TestOwnLife(t *testing.T) {
+	a, _ := house(t, ownHouse()...)
+	a.own(200, `{"op":"add","resource":"bills","kind":"number","label":"Pieces","printed":true,"personal":true}`)
+	a.own(200, `{"op":"add","resource":"bills","kind":"formula","label":"Pairs","formula":"[Pieces] / 2","result":"number"}`)
+	id := a.made("bills", "bil", `{"bil_name":"B","bil_amount":10,"bil_x_pieces":0}`)
+	if x := a.one(fmt.Sprintf("bills/%d", id)); x["bil_x_pieces"] != 0.0 || x["bil_x_pairs"] != 0.0 {
+		t.Fatal(x)
+	}
+	has(t, a.get("/api/own-fields?resource=bills"), `"printed":true`, `"personal":true`, `"filled":1`, `"uses":["Pairs"]`, `"unit":""`)
+	refuse := func(want, body string) {
+		t.Helper()
+		if f := a.own(422, body); !strings.Contains(f.Label, want) {
+			t.Fatal(f.Label)
+		}
+	}
+	refuse("part of the calculation of Pairs", `{"op":"archive","field":"bil_x_pieces"}`)
+	refuse("before you delete", `{"op":"delete","field":"bil_x_pairs","sure":"Pairs"}`)
+	a.own(200, `{"op":"archive","field":"bil_x_pairs"}`)
+	a.own(200, `{"op":"archive","field":"bil_x_pieces"}`)
+	refuse("back into use", `{"op":"change","field":"bil_x_pieces","label":"Units"}`)
+	refuse("write Pieces", `{"op":"delete","field":"bil_x_pieces","sure":"pieces"}`)
+	a.own(200, `{"op":"delete","field":"bil_x_pairs","sure":"Pairs"}`)
+	a.own(200, `{"op":"restore","field":"bil_x_pieces"}`)
+	if x := a.one(fmt.Sprintf("bills/%d", id)); x["bil_x_pieces"] != 0.0 {
+		t.Fatal(x)
+	}
+	// The same label twice gives two names, and there is an end to it.
+	a.own(200, `{"op":"change","field":"bil_x_pieces","label":"Units"}`)
+	if f := a.own(200, `{"op":"add","resource":"bills","kind":"text","label":"Pieces"}`); f.Field != "bil_x_pieces_2" {
+		t.Fatal(f.Field)
+	}
+	for i := 3; i <= 60; i++ {
+		a.own(200, fmt.Sprintf(`{"op":"add","resource":"bills","kind":"text","label":"Extra %d"}`, i))
+	}
+	refuse("room for 60", `{"op":"add","resource":"bills","kind":"text","label":"One more"}`)
+	a.do("PUT", "/api/own-fields", `{}`, 405)
+}
+
+// The page sends a form. Boxes without a tick and renamed choices count.
+func TestOwnForm(t *testing.T) {
+	a, _ := house(t, ownHouse()...)
+	send := func(form url.Values) {
+		t.Helper()
+		r := httptest.NewRequest("POST", "/api/own-fields", strings.NewReader(form.Encode()))
+		r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		r.Header.Set("Accept", "text/html")
+		r.Header.Set("Authorization", "Bearer admin")
+		r.Host = "localhost"
+		w := httptest.NewRecorder()
+		a.h.ServeHTTP(w, r)
+		if w.Code != 303 {
+			t.Fatal(w.Code, w.Body)
+		}
+	}
+	send(url.Values{"op": {"add"}, "resource": {"customers"}, "kind": {"choice"}, "label": {"Tier"}, "choices": {"Gold\nSilver\n"}, "_box": {"listed", "required"}, "listed": {"on"}, "_list": {"seen"}})
+	a.do("PATCH", "/api/customers/1", `{"cus_version":1,"cus_x_tier":"Gold"}`, 200)
+	has(t, a.get("/api/own-fields?resource=customers"), `"listed":true`, `"required":false`)
+	send(url.Values{"op": {"change"}, "field": {"cus_x_tier"}, "choice": {"Top", "", "Low"}, "was": {"Gold", "Silver", ""}, "_box": {"listed"}})
+	has(t, a.get("/api/own-fields?resource=customers"), `"listed":false`, `"name":"Top"`, `"name":"Low"`)
+	if x := a.one("customers/1"); x["cus_x_tier"] != "Top" {
+		t.Fatal(x)
+	}
+}
+
+// An application cannot use the names that these fields have, nor offer them
+// for something that is not a record.
+func TestOwnDefinitions(t *testing.T) {
+	for want, dir := range map[string]string{
+		"kept for fields":   countingHouse(t, ownHouse(`{"name":"cus_grp_fk"`, `{"name":"cus_x_code","label":"code","type":"string","optional":true,"description":"A field."},{"name":"cus_grp_fk"`)...),
+		"OwnFields names q": countingHouse(t, ownHouse(`"Links":["users"`, `"Links":["quarrels"`)...),
+		"OwnFields names b": countingHouse(t, ownHouse(`"Resources":["customers"`, `"Resources":["buy_lines"`)...),
+	} {
+		if x, e := bk.Open(bk.Options{Dir: dir}); e == nil || !strings.Contains(e.Error(), want) {
+			if e == nil {
+				x.Close()
+			}
+			t.Error(want, e)
+		}
 	}
 }
 

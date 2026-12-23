@@ -326,6 +326,10 @@ func alongOwn(from *Resource, x Row, to *Resource, values Row) {
 			if g.Own == nil || !strings.EqualFold(g.Label, f.Label) || g.Type != f.Type || g.Ref != f.Ref || g.Unit != f.Unit {
 				continue
 			}
+			// The copy is not for more people than the original.
+			if g.Own.Personal && !f.Own.Personal || g.Own.Limited && (!f.Own.Limited || slices.ContainsFunc(f.Own.Seen, func(role string) bool { return !g.Own.sees(role) })) {
+				continue
+			}
 			if v := x[g.Key]; v != nil && f.check(v) {
 				values[f.Name] = v
 			}
