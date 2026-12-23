@@ -58,6 +58,14 @@
 <button class="ac-go">Save password</button></form>{{end}}
 </main></body></html>{{end}}
 
+{{define "dead"}}<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex">
+<title>{{.Title}} · {{.App}}</title>
+<link rel="stylesheet" href="/accounts.css">{{with .Style}}<link rel="stylesheet" href="/static/{{.}}">{{end}}</head>
+{{template "door" .}}
+<h1>{{.Title}}</h1><p>{{.Text}}</p><p class="ac-more"><a href="{{.Base}}/">Go to the start page</a><a href="{{.Base}}/login?out">Sign in as somebody else</a></p>
+</main></body></html>{{end}}
+
 {{define "shell"}}<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>{{if .People}}People{{else}}Your sign-in{{end}} · {{.App}}</title>

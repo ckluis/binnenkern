@@ -68,6 +68,9 @@ Open [Books](http://127.0.0.1:8188/app/books). Change the markup in `my-books/co
 | How does a company keep its books in euros next to one in dollars? | [Books in another currency](docs/GUIDE.md#give-a-company-books-in-another-currency) |
 | How does an order in one company become the purchase in another? | [Companies that sell to each other](docs/GUIDE.md#let-companies-sell-to-each-other) |
 | How can a customer add fields of their own? | [Let an administrator add fields](docs/GUIDE.md#let-an-administrator-add-fields) |
+| How do people group a list, with a total per group? | [Let people shape their lists](docs/GUIDE.md#let-people-shape-their-lists) |
+| What does somebody see at a wrong or closed address? | [Answer a dead end](docs/GUIDE.md#answer-a-dead-end) |
+| How do the pages follow light and dark? | [Follow light and dark](docs/GUIDE.md#follow-light-and-dark) |
 | How do I hold orders of a customer over the credit limit? | [Hold records while a total is too high](docs/GUIDE.md#hold-records-while-a-total-is-too-high) |
 | How do I compare sales by customer, product or person? | [Compare figures by any subject](docs/GUIDE.md#compare-figures-by-any-subject) |
 | How much cash should come in and go out? | [Say how much cash to expect](docs/GUIDE.md#say-how-much-cash-to-expect) |

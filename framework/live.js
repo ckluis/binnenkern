@@ -57,7 +57,7 @@ function notice(text){
 // A page that looks for news by itself says so, because nobody may be there.
 async function page(url,signal,alone){
  const response=await fetch(url,{signal,headers:{Accept:'text/html',...alone&&{'X-By-Itself':'1'}}})
- if(!response.ok)throw Error(await response.text())
+ if(!response.ok)throw Error(response.status===404?'This is gone, or you cannot open it.':await response.text())
  return new DOMParser().parseFromString(await response.text(),'text/html')
 }
 function records(){return all('[select] [data-key]').map(x=>x.matches('a')?x:one('a[href]',x)).filter(Boolean)}
@@ -189,6 +189,8 @@ window.addEventListener('beforeunload',event=>{
  }
 })
 document.addEventListener('input',e=>e.target.closest('form')?.setAttribute('data-dirty',''))
+// The browser points at a field it does not accept, so the field has to show.
+document.addEventListener('invalid',e=>{for(let d=e.target.closest('details');d;d=d.parentElement.closest('details'))d.open=true},true)
 // A choice that needs more than itself, such as a reason, opens the form that asks for it.
 document.addEventListener('change',e=>{
  if(!e.target.matches('[data-submit]'))return
@@ -330,6 +332,8 @@ function problem(form,error){
   const place=one('dialog[open] [data-problem]',form)
   if(place){place.textContent=said;place.hidden=false}
   else if(control?.closest('label'))control.closest('label').after(errorBox)
+  // Beside a value in a list it goes under what was typed, not over it.
+  else if(form.classList?.contains('bk-inline'))form.append(errorBox)
   else form.prepend(errorBox)
  }
  notice(said)
@@ -559,7 +563,7 @@ let lastPick
 document.addEventListener('click',e=>{
  const box=e.target
  if(!box.matches('[data-pick]'))return
- const boxes=all('[data-pick]:not(:disabled)',box.closest('[data-collection]')),from=boxes.indexOf(lastPick),to=boxes.indexOf(box)
+ const boxes=all('[data-pick]:not(:disabled)',box.closest('[data-collection]')).filter(b=>!b.closest('[data-folded]')),from=boxes.indexOf(lastPick),to=boxes.indexOf(box)
  if(e.shiftKey&&from>=0)for(const b of boxes.slice(Math.min(from,to),Math.max(from,to)+1))b.checked=box.checked
  lastPick=box
 })
@@ -606,10 +610,93 @@ document.addEventListener('input',e=>{
 document.addEventListener('change',e=>{
  const root=e.target.closest('[data-collection]')
  if(!root)return
- if(e.target.matches('[data-pick-all]'))for(const b of all('[data-pick]:not(:disabled)',root))b.checked=e.target.checked
+ if(e.target.matches('[data-pick-all]'))for(const b of all('[data-pick]:not(:disabled)',root))b.checked=e.target.checked&&!b.closest('[data-folded]')
  selection(root)
 })
+// Groups of rows that somebody folded stay folded while they work on.
+const foldKey=group=>'fold:'+location.pathname+'?'+new URLSearchParams(location.search).get('group')+'='+group.dataset.group
+function fold(group,folded){
+ group.toggleAttribute('data-folded',folded)
+ one('[data-fold]',group)?.setAttribute('aria-expanded',String(!folded))
+}
+document.addEventListener('click',e=>{
+ const group=e.target.closest('[data-fold]')?.closest('[data-group]')
+ if(!group)return
+ const folded=!group.hasAttribute('data-folded'),root=group.closest('[data-collection]')
+ fold(group,folded)
+ try{if(folded)sessionStorage.setItem(foldKey(group),'1');else sessionStorage.removeItem(foldKey(group))}catch{}
+ // Nobody should change records that are out of sight.
+ if(folded)for(const b of all('[data-pick]:checked',group))b.checked=false
+ if(root)selection(root)
+})
+// Shift and a click on the head of a column keeps the other fields to sort by.
+document.addEventListener('click',e=>{
+ const also=e.shiftKey&&e.target.closest('a[data-also]')
+ if(!also)return
+ e.preventDefault();e.stopPropagation()
+ location.assign(also.dataset.also)
+},true)
+// Type in a long menu to find an entry.
+document.addEventListener('input',e=>{
+ if(!e.target.matches('[data-narrow]'))return
+ const words=plainWords(e.target.value),list=e.target.closest('[popover],dialog,form')
+ for(const item of all('[data-entry]',list))item.hidden=!words.every(w=>plainWords(item.dataset.entry).join(' ').includes(w))
+})
+document.addEventListener('keydown',e=>{
+ if(!e.target.matches?.('[data-narrow]'))return
+ if(e.key==='Escape'){e.preventDefault();e.target.closest('[popover]')?.hidePopover()}
+ if(e.key!=='Enter')return
+ e.preventDefault()
+ const first=all('[data-entry]',e.target.closest('[popover],dialog,form')).find(x=>!x.hidden)
+ const go=first&&(first.matches('a,summary')?first:one('summary,a,input',first))
+ if(first)go.click()
+})
+const plainWords=text=>text.toLowerCase().normalize('NFD').replace(/\p{M}/gu,'').split(/\s+/).filter(Boolean)
+// A record can have many buttons. data-keep leaves the next step and that many
+// others in sight, and puts the rest under More.
+function gather(){
+ for(const box of all('[data-keep]:not([data-gathered])')){
+  box.dataset.gathered=''
+  // Buttons can sit in components of their own.
+  const flat=x=>x.localName.includes('-')?[...x.children].flatMap(flat):[x]
+  const items=[...box.children].flatMap(flat).filter(x=>x.matches('a[href],button,form:not([popover])')&&!x.matches('[data-stay]')&&!x.hidden)
+  const menu=one('[popover][data-more]',box),opener=menu&&items.find(x=>x.getAttribute('popovertarget')===menu.id)
+  const step=items.find(x=>x.matches('.primary,:has(.primary)')),most=items.filter(x=>x!==step&&x!==opener)
+  // What is marked data-rare goes under More before the others do.
+  const others=[...most.filter(x=>!x.matches('[data-rare]')),...most.filter(x=>x.matches('[data-rare]'))]
+  const keep=Number(box.dataset.keep)+(step?0:1),rest=others.slice(keep)
+  if(!rest.length||rest.length<2&&!menu)continue
+  let list=menu,button=opener
+  if(!list){
+   list=document.createElement('div');list.popover='auto';list.dataset.more='';list.className='actionbox moreacts'
+   list.id='more-'+(gather.count=(gather.count||0)+1)
+   button=document.createElement('button');button.type='button';button.className='outline';button.setAttribute('popovertarget',list.id)
+   button.textContent=document.documentElement.dataset.more||'More'
+  }
+  list.append(...rest)
+  const last=items.filter(x=>x!==step&&others.indexOf(x)<keep&&others.includes(x)).at(-1)
+  if(last)last.after(button);else box.append(button)
+  button.after(list)
+ }
+}
+// Light, dark or like the device: data-theme-choice sets it for this browser.
+function dress(){
+ const now=document.documentElement.dataset.theme||''
+ for(const b of all('[data-theme-choice]'))b.setAttribute('aria-pressed',String(b.dataset.themeChoice===now))
+}
+document.addEventListener('click',e=>{
+ const choice=e.target.closest('[data-theme-choice]')?.dataset.themeChoice
+ if(choice===undefined)return
+ document.cookie='bk_theme='+choice+';path=/;samesite=lax;max-age='+(choice?31536000:0)
+ if(choice)document.documentElement.dataset.theme=choice;else delete document.documentElement.dataset.theme
+ dress()
+})
+document.addEventListener('bk-refresh',dress)
+document.addEventListener('DOMContentLoaded',dress)
+document.addEventListener('bk-refresh',gather)
+document.addEventListener('DOMContentLoaded',gather)
 function hydrateCollections(){
+ for(const group of all('[data-group]'))try{if(sessionStorage.getItem(foldKey(group)))fold(group,true)}catch{}
  for(const root of all('[data-collection]')){syncCollection(root);selection(root)}
 }
 document.addEventListener('bk-refresh',hydrateCollections)
@@ -842,7 +929,7 @@ function shortcuts(){
  const box=document.createElement('dialog'),title=document.createElement('strong'),list=document.createElement('dl'),close=document.createElement('button')
  box.className='bk-ask bk-keys';title.textContent='Keyboard shortcuts'
  const rows=rowsAt().length>0,own=new Map(all('[data-hotkey]').filter(x=>!x.closest('dialog')).map(x=>[x.dataset.hotkey,x.getAttribute('aria-label')||x.title||x.textContent.trim()]))
- for(const [key,text] of [['⌘ K','Commands and search'],...rows?[['J K','Next and previous row'],['Enter','Open the row']]:[],...one('[data-pick]')?[['X','Select the row']]:[],...one('[data-key][data-edits]:not([data-edits=""])')?[['E','Edit the row, and Tab to the next field']]:[],...own,...quickSearch()?[['/','Search this list']]:[],...createLink()?[['C','Create a record']]:[],...dialog?[['J K','Next and previous record in the side panel']]:[],['Esc','Close'],['?','This list']]){
+ for(const [key,text] of [['⌘ K','Commands and search'],...rows?[['J K','Next and previous row'],['Enter','Open the row']]:[],...one('[data-pick]')?[['X','Select the row']]:[],...one('[data-key][data-edits]:not([data-edits=""])')?[['E','Edit the row, and Tab to the next field'],['← →','Go from value to value, Enter edits']]:[],...own,...quickSearch()?[['/','Search this list']]:[],...createLink()?[['C','Create a record']]:[],...dialog?[['J K','Next and previous record in the side panel']]:[],['Esc','Close'],['?','This list']]){
   const line=document.createElement('div'),dt=document.createElement('dt'),dd=document.createElement('dd')
   for(const k of key.split(' ')){const kbd=document.createElement('kbd');kbd.textContent=k.length===1?k.toUpperCase():k;dt.append(kbd)}
   dd.textContent=text;line.append(dt,dd);list.append(line)

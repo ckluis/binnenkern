@@ -248,8 +248,7 @@ func (a *Engine) enter(w http.ResponseWriter, r *http.Request) (*http.Request, b
 	if token != "" {
 		a.writeCookie(w, r, "")
 	}
-	page := r.Header.Get("Sec-Fetch-Mode") == "navigate" || r.Header.Get("Sec-Fetch-Mode") == "" && strings.Contains(r.Header.Get("Accept"), "text/html")
-	if page {
+	if navigates(r) {
 		to := "/" + a.opt.AppPrefix + "/login"
 		if r.Method == "GET" && path != "/" {
 			to += "?next=" + url.QueryEscape("/"+a.opt.AppPrefix+r.URL.RequestURI())

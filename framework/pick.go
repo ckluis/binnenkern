@@ -889,11 +889,7 @@ func (v *view) pick(l *list, r *Resource, filters []listFilter) *list {
 	if key := v.args.Get("fromToday"); r.field(key) != nil {
 		next(func(l *list) *list { return l.filter(key, "gte", v.a.day(0)) })
 	}
-	order := v.args.Get("sort")
-	if order == "" {
-		order = v.a.config.DefaultSort[r.Route][v.args.Get("scope")]
-	}
-	parts := strings.Split(order, ",")
+	parts := v.orders(r)
 	for i := len(parts) - 1; i >= 0; i-- {
 		key, down := strings.CutPrefix(parts[i], "-")
 		if home := r.homeOf(key); home != key && r.field(home) != nil {
@@ -901,6 +897,8 @@ func (v *view) pick(l *list, r *Resource, filters []listFilter) *list {
 		}
 		if f := r.field(key); f != nil && f.Ref != "" {
 			next(func(l *list) *list { return l.sortedByName(*f, down) })
+		} else if f != nil && len(f.Enum) > 0 {
+			next(func(l *list) *list { return l.inOrder(*f, down) })
 		} else if f != nil {
 			next(func(l *list) *list { return l.sorted(parts[i], "<nil>") })
 		}

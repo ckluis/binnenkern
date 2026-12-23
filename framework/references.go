@@ -79,7 +79,7 @@ func (a *Engine) called(r Resource, row Row) string {
 func (v *view) offered(f Field, list []Row, selected any) Row {
 	r, options := v.a.resource(f.Ref), []Row{}
 	for _, row := range list {
-		options = append(options, Row{"id": row["id"], "name": v.a.recordTitle(*r, row), "selected": row["id"] == selected})
+		options = append(options, Row{"id": row["id"], "name": v.a.readTitle(*r, row), "selected": row["id"] == selected})
 	}
 	return Row{"large": false, "name": f.Name, "from": "", "none": "Select…", "field": f, "required": true, "parent": nil, "options": options, "combo": len(options) > shortChoice, "add": nil}
 }
@@ -130,6 +130,67 @@ func (a *Engine) validQuick(r *Resource, quick []string) error {
 		}
 	}
 	return nil
+}
+
+// validShort checks that nothing a new record needs is out of sight.
+func (a *Engine) validShort(r *Resource, short []string) error {
+	if len(short) == 0 {
+		return nil
+	}
+	for i, name := range short {
+		if f := r.field(name); f == nil || f.Managed || f.Derived || f.Formula != "" || f.Key == "id" || f.Key == "version" || slices.Contains(short[:i], name) {
+			return fmt.Errorf("invalid field %s at the start of the form of %s", name, r.Route)
+		}
+	}
+	for _, f := range r.Fields {
+		if f.Optional || f.Managed || f.Derived || f.Formula != "" || f.Default != nil || f.From != "" || f.Key == "id" || f.Key == "version" || f.Own != nil {
+			continue
+		}
+		if !slices.Contains(short, f.Name) {
+			return fmt.Errorf("the form of %s has to start with %s, which every record needs", r.Route, f.Name)
+		}
+	}
+	return nil
+}
+
+// formPart is a part of a form. More holds the fields that can wait.
+type formPart struct {
+	More   bool
+	Fields []Field
+}
+
+// formParts divides the fields of a form. A new record starts with the few that
+// Short names and those that the address fills in already. A record that is
+// there shows all its fields.
+func (v *view) formParts(route string, id any) []formPart {
+	r := v.a.resource(route)
+	if r == nil {
+		return nil
+	}
+	short := v.a.config.Presentation[route].Short
+	if len(short) == 0 || idIn(id) > 0 {
+		return []formPart{{Fields: r.Fields}}
+	}
+	var first, more []Field
+	for _, name := range short {
+		if f := r.field(name); f != nil {
+			first = append(first, *f)
+		}
+	}
+	for _, f := range r.Fields {
+		switch {
+		case slices.Contains(short, f.Name):
+		case v.args.Get(f.Name) != "" || f.Own != nil:
+			first = append(first, f)
+		case f.Key != "id" && f.Key != "version" && !f.Managed && !f.Derived && f.Formula == "":
+			more = append(more, f)
+		}
+	}
+	parts := []formPart{{Fields: first}}
+	if len(more) > 0 {
+		parts = append(parts, formPart{true, more})
+	}
+	return parts
 }
 
 const quickTemplate = `<form action="/actions/{{.route}}" method="post" data-create="yes" data-once data-title="{{.title}}">

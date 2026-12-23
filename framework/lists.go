@@ -222,7 +222,7 @@ func (v *view) cell(f Field, x Row) string {
 		if route, id := splitRecord(value); v.a.resource(route) != nil {
 			r := v.a.resource(route)
 			if row := v.a.state.find(route, id); row != nil {
-				return numberOf(r, id) + " · " + v.a.recordTitle(*r, row)
+				return numberOf(r, id) + " · " + v.a.readTitle(*r, row)
 			}
 			return numberOf(r, id)
 		}
@@ -232,7 +232,7 @@ func (v *view) cell(f Field, x Row) string {
 	case "link":
 		if target := v.a.resource(f.Ref); target != nil {
 			if row := v.a.state.find(f.Ref, num(value)); row != nil {
-				return v.a.recordTitle(*target, row)
+				return v.a.readTitle(*target, row)
 			}
 		}
 		return "#" + plain(value)

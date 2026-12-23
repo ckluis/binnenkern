@@ -68,6 +68,9 @@ func (a *Engine) Rights() []string {
 			if b.mayWrite(r.Route, true, false) {
 				say("role %s changes %s", role, r.Route)
 			}
+			if slices.Contains(p.Notes, r.Route) {
+				say("role %s writes notes on %s", role, r.Route)
+			}
 			if slices.Contains(p.Email, r.Route) {
 				say("role %s emails about %s", role, r.Route)
 			}

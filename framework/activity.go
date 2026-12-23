@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 	"unicode/utf8"
 )
 
@@ -182,8 +183,8 @@ func (a *Engine) namedField(name string) *Field {
 }
 
 // activity lists what happened to a record and to the ones that point at it,
-// the newest first. Notes and calls are for administrators. Everybody else sees
-// the changes of the fields they see.
+// the newest first. Notes and calls are for administrators and for the roles
+// that write them. Everybody sees the changes of the fields they see.
 func (v *view) activity(route string, id any) []Row {
 	r := v.a.resource(route)
 	about := idIn(id)
@@ -214,7 +215,7 @@ func (v *view) activity(route string, id any) []Row {
 		}
 	}
 	events := main.eventsOf(subjects)
-	slices.SortStableFunc(events, func(x, y Row) int { return cmp.Compare(argString(x, "at"), argString(y, "at")) })
+	slices.SortStableFunc(events, func(x, y Row) int { return moment(x).Compare(moment(y)) })
 	var out []Row
 	// Saving a document and running an action can leave several entries. They
 	// are one thing to whoever reads them.
@@ -223,8 +224,12 @@ func (v *view) activity(route string, id any) []Row {
 		at := subject{argString(e, "kind"), num(e["id"])}
 		kind := argString(e, "type")
 		if kind != "change" && kind != "action" {
+			x := v.entry(e)
 			if v.a.policy == nil {
-				out = append(out, v.entry(e))
+				out = append(out, x)
+			} else if route, _ := x["route"].(string); v.a.notes(route) && (kind == "Note" || kind == "Call") {
+				x["raw"] = []any{}
+				out = append(out, x)
 			}
 			continue
 		}
@@ -258,8 +263,15 @@ func (v *view) activity(route string, id any) []Row {
 		}
 	}
 	out = slices.DeleteFunc(out, func(x Row) bool { return x["hidden"] == true })
-	slices.SortStableFunc(out, func(x, y Row) int { return cmp.Compare(argString(y, "at"), argString(x, "at")) })
+	slices.SortStableFunc(out, func(x, y Row) int { return moment(y).Compare(moment(x)) })
 	return out[:min(len(out), mostEntries)]
+}
+
+// moment is when something happened. The text drops zeros at its end, so it
+// does not sort by itself.
+func moment(x Row) time.Time {
+	t, _ := time.Parse(time.RFC3339Nano, argString(x, "at"))
+	return t
 }
 
 // joinChanges keeps the first value of a field that changed twice.
@@ -300,7 +312,7 @@ func (v *view) entry(e Row) Row {
 	case e["workflow"] != nil:
 		x["who"] = "Automatic"
 	}
-	x["automatic"] = e["workflow"] != nil
+	x["automatic"] = e["workflow"] != nil && !main.clicked(e, person)
 	for i := range v.a.model {
 		if r := &v.a.model[i]; r.Alias == e["kind"] {
 			x["route"], x["record"] = r.Route, num(e["id"])
@@ -308,6 +320,20 @@ func (v *view) entry(e Row) Row {
 		}
 	}
 	return x
+}
+
+// clicked tells whether a step of a sequence happened because somebody did
+// something at that moment, and not later by the clock.
+func (a *Engine) clicked(e Row, person int) bool {
+	if person < 1 {
+		return false
+	}
+	id := num(e["run"])
+	if id < 1 || id > len(a.state.Runs) {
+		return true
+	}
+	run := a.state.Runs[id-1]
+	return run.Actor != person || moment(e).Sub(run.Started) < time.Minute
 }
 
 // discreet leaves out what a role does not see.

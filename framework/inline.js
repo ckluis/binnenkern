@@ -34,19 +34,54 @@
   if(spot)edit(spot)
  },true)
  document.addEventListener('keydown',e=>{
-  if(e.key.toLowerCase()!=='e'||e.ctrlKey||e.metaKey||e.altKey||e.defaultPrevented||now)return
+  if(e.ctrlKey||e.metaKey||e.altKey||e.defaultPrevented||now)return
   if(e.target.closest?.('input:not([type=checkbox]),select,textarea,[contenteditable],[popover]')||one('dialog[open]')||one(':popover-open'))return
-  const row=place.row?.isConnected&&place.row.matches('[data-edits]')?place.row:null,spot=row&&spots(row)[0]
-  if(spot){e.preventDefault();edit(spot)}
+  const row=place.row?.isConnected&&place.row.matches('[data-edits]')?place.row:null
+  if(!row)return
+  const cell=e.target.matches?.('td')&&row.contains(e.target)?e.target:null
+  const to=walk(e.key,row,cell,row.contains(e.target))
+  if(!to&&e.key.toLowerCase()!=='e'&&!(cell&&(e.key==='Enter'||e.key==='F2')))return
+  const spot=to||cell||spots(row)[0]
+  if(!spot)return
+  e.preventDefault()
+  if(!to)edit(spot)
+  else if(to.localName==='td')stop(to)
+  else to.focus({preventScroll:true})
  })
+ // The arrows go from cell to cell among the values that can change: into the
+ // row from its link, and back to the link at the start.
+ function walk(key,row,cell,inside){
+  const list=spots(row).filter(x=>x.localName==='td'&&x.offsetParent),i=list.indexOf(cell)
+  if(key==='ArrowRight')return inside&&(list[i+1]||cell)
+  if(!cell)return null
+  if(key==='ArrowLeft')return list[i-1]||linkIn(row)
+  if(key==='Escape')return linkIn(row)
+  const by={ArrowDown:1,ArrowUp:-1}[key],rows=by?rowsAt():[]
+  if(!by)return null
+  for(let n=rows.indexOf(row)+by;rows[n];n+=by){
+   const other=rows[n].matches('[data-edits]')&&spots(rows[n]).find(x=>nameOf(x)===nameOf(cell))
+   if(other)return other
+  }
+  return cell
+ }
+ function stop(cell){
+  cell.tabIndex=-1
+  cell.addEventListener('blur',()=>cell.removeAttribute('tabindex'),{once:true})
+  cell.focus({preventScroll:true});cell.scrollIntoView({block:'nearest',inline:'nearest'})
+ }
+ // Where the keyboard goes on after a value: its cell, or its pencil.
+ function rest(holder,spot){
+  if(spot?.localName==='td'&&holder.matches('[data-key]'))stop(spot)
+  else (spot&&one('[data-edit-field]',spot)||(holder.matches('[data-key]')?linkIn(holder):null))?.focus({preventScroll:true})
+ }
  function close(back){
   const mine=now
   now=null
   if(!mine)return
-  const link=mine.spot.closest('[data-key]')
   mine.form.remove();mine.old.hidden=false;mine.old.replaceWith(...mine.old.childNodes)
   delete mine.spot.dataset.editing
-  if(back)(one('[data-edit-field]',mine.spot)||link&&linkIn(link))?.focus({preventScroll:true})
+  const holder=back&&mine.spot.closest('[data-edits]')
+  if(holder)rest(holder,mine.spot)
  }
  const find=(target,name)=>{
   const root=dialog?.open?dialog:document,holder=all('[data-edits]',root).find(x=>x.dataset.for===target)
@@ -69,7 +104,8 @@
   const form=mine.form=box.content.querySelector('form')
   old.hidden=true;old.append(...spot.childNodes);spot.append(old,form);spot.dataset.editing=''
   const control=[...form.elements].find(x=>x.type!=='hidden'&&x.name),before=control.value
-  const changed=()=>control.value!==before
+  let was=before
+  const changed=()=>control.value!==was
   let byKey=false
   // This choice needs more than itself, such as a reason.
   const asks=()=>{
@@ -84,7 +120,7 @@
    return true
   }
   const leave=next=>{
-   if(now!==mine||mine.saving)return
+   if(now!==mine||mine.saving||mine.asked)return
    if(asks())return
    if(changed())return save(next)
    close(!next)
@@ -92,10 +128,14 @@
   }
   async function save(next){
    if(mine.saving||!form.reportValidity())return
-   mine.saving=busy=true
+   mine.saving=busy=true;mine.asked=false
    const row=place.key
    try{
     const response=await send(form.action,new URLSearchParams(new FormData(form)),form)
+    if(response.status===409&&/^revision conflict/.test(await response.clone().text())){
+     mine.saving=busy=false
+     return clash(next)
+    }
     if(!response.ok)throw Error(await refusal(response))
     close()
     if(dialog?.open&&stack.length){
@@ -108,13 +148,50 @@
     // The list was drawn again, so look for the place by its name.
     const at=find(target,next?.name||name)
     if(next&&at?.spot)return edit(at.spot)
-    if(at)(at.spot&&one('[data-edit-field]',at.spot)||(at.holder.matches('[data-key]')?linkIn(at.holder):null))?.focus({preventScroll:true})
+    if(at)rest(at.holder,at.spot)
     else if(row&&!dialog?.open)notice('Saved. The record is no longer in this list.')
    }catch(error){
     mine.saving=false
     if(now===mine)problem(form,error)
     else notice(error.message)
    }finally{busy=false}
+  }
+  // Somebody saved the record in the meantime. A change of something else stands
+  // beside this one. When both changed the same value, this person sees the other
+  // one and decides.
+  async function clash(next){
+   let fresh
+   try{
+    const response=await fetch(service('/query/field'),{method:'POST',body:new URLSearchParams({resource,id,field:name})})
+    if(!response.ok)throw Error(await refusal(response))
+    const box=document.createElement('template')
+    box.innerHTML=await response.text()
+    fresh=box.content.querySelector('form')
+   }catch(error){return now===mine?problem(form,error):notice(error.message)}
+   if(now!==mine)return
+   const version=[...form.elements].find(x=>x.type==='hidden'),other=[...fresh.elements].find(x=>x.name===control.name),theirs=other.value
+   version.value=[...fresh.elements].find(x=>x.name===version.name).value
+   if(theirs===was)return save(next)
+   const settled=async()=>{
+    close();await refresh(true)
+    const at=find(target,name)
+    if(at)rest(at.holder,at.spot)
+   }
+   if(theirs===control.value)return settled()
+   was=theirs
+   const said=one('[data-error]',form)||document.createElement('p'),shown=document.createElement('strong')
+   const lang=document.documentElement.lang||undefined
+   shown.textContent=theirs===''?'nothing':other.type==='number'?Number(theirs).toLocaleString(lang):other.type==='date'?new Date(theirs+'T00:00').toLocaleDateString(lang,{day:'numeric',month:'short',year:'numeric'}):(other.selectedOptions?.[0]?.textContent||theirs).trim()
+   said.dataset.error='';said.setAttribute('role','alert')
+   const mineButton=document.createElement('button'),theirButton=document.createElement('button')
+   mineButton.type=theirButton.type='button'
+   mineButton.textContent='Save mine';theirButton.textContent='Keep theirs'
+   mineButton.onclick=()=>save(next)
+   theirButton.onclick=settled
+   said.replaceChildren('Somebody just changed this to ',shown,'. ',mineButton,theirButton)
+   form.append(said)
+   mine.asked=true
+   mineButton.focus()
   }
   // What happens in here is not about the row around it.
   form.addEventListener('click',e=>e.stopPropagation())

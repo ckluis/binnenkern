@@ -31,7 +31,7 @@ func (a *Engine) mayWrite(route string, update, editor bool) bool {
 // roleWritePath recognizes the two direct write forms of a role's request.
 // The write itself checks the permission.
 func (a *Engine) roleWritePath(r *http.Request) bool {
-	if a.policy == nil || len(a.policy.Create)+len(a.policy.Edit) == 0 || r.Method != "POST" && r.Method != "PATCH" {
+	if a.policy == nil || len(a.policy.Create)+len(a.policy.Edit)+len(a.policy.Notes) == 0 || r.Method != "POST" && r.Method != "PATCH" {
 		return false
 	}
 	parts := strings.Split(strings.Trim(r.URL.Path, "/"), "/")
@@ -191,7 +191,7 @@ func (a *Engine) may(verb, name string) (bool, error) {
 	case "create", "edit":
 		return a.mayWrite(name, verb == "edit", a.policy == nil), nil
 	case "note":
-		return a.policy == nil && a.resource(name) != nil, nil
+		return a.notes(name), nil
 	}
 	return false, fmt.Errorf("expected open, create, edit or note, got %s", verb)
 }
@@ -230,6 +230,11 @@ func (a *Engine) checkRoleAccess(role string, p Policy, visible func(string) boo
 	for _, page := range p.Pages {
 		if !ident.MatchString(page) || reserved(page) || a.resource(page) != nil && !visible(page) {
 			return fmt.Errorf("role %s cannot open page %s", role, page)
+		}
+	}
+	for _, route := range p.Notes {
+		if a.resource(route) == nil || !visible(route) || a.isLine(route) {
+			return fmt.Errorf("role %s cannot write notes on %s", role, route)
 		}
 	}
 	for i, list := range [][]string{p.Create, p.Edit} {

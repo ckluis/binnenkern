@@ -120,6 +120,8 @@ type mountedWriter struct {
 	own    bool
 	others *group
 	html   bytes.Buffer
+	// theme is what somebody chose in this browser: light or dark.
+	theme string
 }
 
 func (w *mountedWriter) mount(path string) string {
@@ -155,7 +157,19 @@ func (w *mountedWriter) flush() {
 		i := bytes.IndexByte(attr, '/')
 		return []byte(string(attr[:i]) + w.mount(string(attr[i:len(attr)-1])) + string(attr[len(attr)-1:]))
 	})
+	if w.theme != "" {
+		out = bytes.Replace(out, []byte("<html"), []byte(`<html data-theme="`+w.theme+`"`), 1)
+	}
 	w.ResponseWriter.Write(out)
+}
+
+// themeOf reads the choice of light or dark. Without one a page follows the
+// device.
+func themeOf(r *http.Request) string {
+	if c, e := r.Cookie("bk_theme"); e == nil && (c.Value == "light" || c.Value == "dark") {
+		return c.Value
+	}
+	return ""
 }
 func (a *Engine) routePage(w http.ResponseWriter, r *http.Request) (*http.Request, bool, bool) {
 	base := "/" + a.opt.AppPrefix

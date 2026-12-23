@@ -6,6 +6,7 @@ import (
 	"maps"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -57,27 +58,13 @@ func (a *Engine) form(w http.ResponseWriter, r *http.Request, res *Resource, id 
 	form.Del("_then")
 	var e error
 	var row Row
-	if a.policy != nil && form.Has("_action") {
+	if a.policy != nil && form.Has("_action") && form.Get("_action") != "note" {
 		result(w, nil, forbidden)
 		return
 	}
 	switch form.Get("_action") {
 	case "note":
-		text := strings.TrimSpace(form.Get("_text"))
-		if id < 1 || a.state.find(res.Route, id) == nil || text == "" || len(text) > 16000 {
-			http.Error(w, "Invalid note", 422)
-			return
-		}
-		tag := "Note"
-		if form.Get("_type") == "Call" {
-			tag = "Call"
-		}
-		s := a.state.clone()
-		s.event(*res, id, text, tag)
-		s.Events[len(s.Events)-1]["actor"] = a.actor.User
-		if e = a.trigger(&s, *res, nil, s.find(res.Route, id), tag); e == nil {
-			e = a.commit(s)
-		}
+		e = a.note(*res, id, form.Get("_text"), form.Get("_type"))
 	case "bulk":
 		ids := form["_rows"]
 		form.Del("_action")
@@ -141,4 +128,34 @@ func (a *Engine) formReturn(r *http.Request) string {
 		back = u.RequestURI()
 	}
 	return back
+}
+
+// note keeps what somebody writes about a record, or what was said in a call.
+func (a *Engine) note(r Resource, id int, text, kind string) error {
+	if !a.notes(r.Route) {
+		return forbidden
+	}
+	if a.policy != nil && !a.reads(r.Route, id) {
+		return missing
+	}
+	text = strings.TrimSpace(text)
+	if id < 1 || a.state.find(r.Route, id) == nil || text == "" || len(text) > 16000 {
+		return fmt.Errorf("write what happened, in at most 16000 characters")
+	}
+	if kind != "Call" {
+		kind = "Note"
+	}
+	full := a.writer()
+	to, s := full.resource(r.Route), full.state.clone()
+	s.event(*to, id, text, kind)
+	s.Events[len(s.Events)-1]["actor"] = a.actor.User
+	if e := full.trigger(&s, *to, nil, s.find(r.Route, id), kind); e != nil {
+		return e
+	}
+	return a.main().commit(s)
+}
+
+// notes tells whether the caller writes and reads the notes on these records.
+func (a *Engine) notes(route string) bool {
+	return a.resource(route) != nil && (a.policy == nil || slices.Contains(a.policy.Notes, route))
 }

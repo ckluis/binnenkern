@@ -18,8 +18,10 @@ import (
 
 // Each render gets its own projections. No global template state or app hooks.
 type view struct {
-	visit *visit
-	box   Row
+	// trouble is set on the page about a dead end.
+	trouble *trouble
+	visit   *visit
+	box     Row
 	// fields remembers what field found, because totals ask for every row.
 	fields      map[string]Field
 	a           *Engine
@@ -273,11 +275,7 @@ func (v *view) selected(r *Resource) ([]Row, error) {
 	if key := v.args.Get("fromToday"); r.field(key) != nil {
 		rows = filterRows(rows, key, "gte", v.a.day(0))
 	}
-	order := v.args.Get("sort")
-	if order == "" {
-		order = v.a.config.DefaultSort[r.Route][v.args.Get("scope")]
-	}
-	orders := strings.Split(order, ",")
+	orders := v.orders(r)
 	for i := len(orders) - 1; i >= 0; i-- {
 		order := orders[i]
 		key := strings.TrimPrefix(order, "-")
@@ -305,6 +303,9 @@ func (v *view) selected(r *Resource) ([]Row, error) {
 					i, j = j, i
 				}
 				x, y := rows[i][key], rows[j][key]
+				if len(f.Enum) > 0 {
+					return f.rank(x) < f.rank(y)
+				}
 				if n, ok := x.(float64); ok {
 					if m, ok := y.(float64); ok {
 						return n < m
@@ -447,11 +448,15 @@ func (v *view) functions(ctx Row) template.FuncMap {
 		"recordTitle": func(route string, id any) string {
 			r := v.a.resource(route)
 			if x := v.a.state.find(route, idIn(id)); r != nil && x != nil {
-				return v.a.recordTitle(*r, x)
+				return v.a.readTitle(*r, x)
 			}
 			return ""
 		},
-		"party":       v.party,
+		"party":     v.party,
+		"formParts": v.formParts,
+		"problem":   v.problem,
+		"groups":    v.groupsOf, "groupBy": v.groupBy, "sorting": v.sorting,
+		"sortedBy":    func(name string) Row { return v.sortedBy(fmt.Sprint(ctx["route"]), name) },
 		"may":         v.a.may,
 		"discussion":  func(route string, id any) Row { return v.a.discussion(route, num(id), parseID(v.args.Get("messages"))) },
 		"attachments": func(route string, id any) Row { return v.a.attachments(route, num(id)) },
@@ -518,7 +523,7 @@ func (v *view) functions(ctx Row) template.FuncMap {
 				return nil
 			}
 			r := v.a.resource(route)
-			return Row{"route": route, "id": id, "number": numberOf(r, id), "title": v.a.recordTitle(*r, v.a.state.find(route, id)), "href": v.a.recordPath(route, id)}
+			return Row{"route": route, "id": id, "number": numberOf(r, id), "title": v.a.readTitle(*r, v.a.state.find(route, id)), "href": v.a.recordPath(route, id)}
 		},
 		"mentionedIn": func(route string, id any) []Row { return v.a.mentionedIn(route, num(id)) },
 		"inbox":       v.inbox, "figures": v.a.figures, "tally": v.a.tally, "tallied": v.a.tallied,
@@ -847,7 +852,7 @@ func (v *view) functions(ctx Row) template.FuncMap {
 	}
 }
 func (a *Engine) newView(r *http.Request) *view {
-	return &view{a: a, path: r.URL.Path, args: r.URL.Query(), cache: map[string][]Row{}, visit: visitOf(r)}
+	return &view{a: a, path: r.URL.Path, args: r.URL.Query(), cache: map[string][]Row{}, visit: visitOf(r), trouble: troubleOf(r)}
 }
 
 // dependsOn names the field of a record that decides which linked records a

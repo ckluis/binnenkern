@@ -682,11 +682,24 @@ A page with `source="orders"` keeps the whole state of its list in the address, 
 | --- | --- |
 | `where=sor_amount:gte:1000` | One condition. Repeat it for more. Different fields narrow the list, several `eq` values for one field widen it. |
 | `cols=sor_name,sor_amount` | The columns and their order. Without it the list shows `List` from `Presentation`. |
-| `scope`, `q`, `sort` | A named view, a search and an order. A linked record sorts by its name. |
+| `scope`, `q`, `sort` | A named view, a search and an order. `sort=sor_status,-sor_amount` sorts by several fields, the most important first. A linked record sorts by its name, a choice by its place among the choices. |
+| `group=sor_status` | The list in groups, by a choice, a linked record, yes or no, or the month of a date. |
 
 The comparisons are `eq`, `not`, `gte`, `lte`, `gt`, `lt`, `has` for text and linked names, `in` for a period such as `2026-11` or `thisMonth`, and `missing` or `present`. A named view uses `eq`, `not`, `gte`, `lte`, `gt`, `lt`, `missing` and `present`, and its dates can move along with `today`, `in30days` or `last13days`. A condition that does not fit its field is refused with 422, because skipping it would show too many records.
 
 Templates build the controls from `listFields`, `activeFilters`, `columns`, `cell` and `keep`. `"quiet": true` on a field keeps it out of `listFields`, for values that only rules and pages use. A plain form with `filter`, `op` and `value` also works without a script. The framework turns it into a `where`.
+
+**Groups and orders.** `groups .route .rows .allRows` divides the rows of a page. Each group has `field`, `key`, `label`, `count`, its `rows` on this page, and `all` for its totals. `all` also has the records of the group on other pages, so `total .all "sor_amount"` is right for the whole group. A list without groups gives one group with an empty `field`, so one loop serves both:
+
+```html
+{{range $group := groups "orders" .rows .allRows}}<tbody {{if .field}}data-group="{{.key}}"{{end}}>
+{{if .field}}<tr><th colspan="9"><button type="button" data-fold>{{.label}}</button> {{.count}} · {{show "sor_amount" (total .all "sor_amount")}}</th></tr>{{end}}
+{{range .rows}}…{{end}}</tbody>{{end}}
+```
+
+`data-fold` folds a group and remembers it in the tab. The style hides the other rows of `[data-folded]`. Folded rows are never selected. `groupBy .route` lists the fields that can group, `sorting .route` the fields of the order now, each with the address that turns it around and the one that leaves it out. `sortedBy "sor_name"` gives the head of a column its `href` and `also`, the address that keeps the other fields. Put that in `data-also`, and a click with Shift uses it.
+
+**Long menus.** An `<input type="search" data-narrow>` in a popover hides the elements with `data-entry="LABEL"` that do not match. Enter opens the first that does.
 
 **Files.** `/export/orders` takes the same address and returns CSV with the same rows and columns. A role gets only its own records and fields, private fields stay out, and text that a spreadsheet would run as a formula is quoted.
 
@@ -709,6 +722,44 @@ In a page, put the rows in `data-collection`, give each checkbox `data-pick`, `v
 
 **The same value for several records.** `POST /api/ROUTE/each` with `{"rows": [...], "values": {"tsk_usr_owner_fk": 4}}` changes fields instead of running an action, under the same rules and with the same answer. `null` empties a field. It needs the right to edit the record kind. Values that must be unique are refused, and so are choices that need an action. In a page, `data-when="-change"` and `data-each="-change"` mark the button and the form, `changes .route` lists the fields, `data-change-field="ROUTE"` goes on the select and `data-change-value` on an empty element that receives the right input.
 
+### Start a form with what counts
+
+`Short` in `Presentation` names the fields a new record starts with:
+
+```json
+"Presentation": {"opportunities": {"Short": ["opp_name", "opp_acc_fk", "opp_amount", "opp_closeDate"]}}
+```
+
+`formParts .route .id` gives the parts of the form, each with its `Fields` and `More`. The first part has the fields of `Short`, what the address fills in, and own fields. The second has the rest, usually in a closed `<details>`. When a hidden field needs attention, the framework opens it. An existing record has one part with everything. The app refuses to start when a field that every record needs, and that has no default, is not in `Short`.
+
+### Keep a few buttons in sight
+
+Put `data-keep="2"` on the element around the buttons of a record. The next step, which is the button with the class `primary`, and two others stay in sight. The rest moves under More. `data-rare` on a button, for example for Cancel, sends it there first, and `data-stay` keeps it out of this. Give the page its own `<div popover data-more>` with a button to decide yourself where the menu is. Without a script all buttons show.
+
+### Answer a dead end
+
+A wrong address, a record that is gone, a page a role has not got, a filter that does not fit or a fault: in a browser each of them shows `pages/problem.html` with the right status. Programs still get plain text or JSON. `problem` describes what happened:
+
+| Name | Meaning |
+| --- | --- |
+| `kind` | `missing`, `closed`, `refused` or `broken` |
+| `code`, `text` | The status, and what the framework said about it. A fault says nothing here, except while you develop. |
+| `record`, `id`, `list` | The kind of record in the address, its number, and the list when the role can open it |
+| `back` | The same address without filters |
+| `title`, `facts`, `others` | When the role may read the record and has no page for it: its title, its fields with `label` and `value`, and other pages of the role that show it |
+
+Nobody learns whether a record exists that they cannot see. Without `problem.html` the framework has a plain page of its own, and so does somebody who is not signed in. An application with this page no longer shows the plain workspace of the framework for its own pages that a role has not got.
+
+### Follow light and dark
+
+Set `color-scheme: light dark` on `:root` and give each color two values with `light-dark()`. The dialogs and sign-in pages of the framework then turn dark as well. Buttons with `data-theme-choice="light"`, `"dark"` and `""` let people choose for their browser. The choice comes back as `data-theme` on `<html>` before the page shows, so nothing flashes:
+
+```css
+:root{color-scheme:light dark}
+:root[data-theme=light]{color-scheme:light}
+:root[data-theme=dark]{color-scheme:dark}
+```
+
 ### Let people edit where they read
 
 Name the fields in `Presentation`, and people change them in a list or on a record without opening a form:
@@ -728,7 +779,9 @@ Name the fields in `Presentation`, and people change them in a list or on a reco
   <dt>Value</dt><dd data-name="opp_amount">{{opp_amount}} <button data-edit-field aria-label="Edit value">Edit</button></dd></dl>
 ```
 
-In a table, `data-name` goes on the head of the column. A pencil shows with the pointer, and E edits the row that has the focus. Enter saves, Escape stops, Tab saves and goes to the next field, and leaving the field saves too. The server picks the control, checks the value and refuses a version that is no longer the current one, so a wrong value stays open with the reason under it.
+In a table, `data-name` goes on the head of the column. A pencil shows with the pointer, and E edits the row that has the focus. The right arrow goes from the row to its first value, the arrows go on from cell to cell, and Enter edits the cell. Enter saves, Escape stops, Tab saves and goes to the next field, and leaving the field saves too. The server picks the control, checks the value and refuses a version that is no longer the current one, so a wrong value stays open with the reason under it.
+
+When a colleague saved the record in the meantime and changed something else, both changes stand. When they changed the same value, the person sees that value and chooses between the two.
 
 `Asks` names the action for a choice that needs more, such as a reason. Choosing it opens the form of that action. The action has to set the field to that value.
 
@@ -740,7 +793,7 @@ Every save adds an entry to the activity of the record: who, when, and each fiel
 {{range activity .route .id}}<p>{{.who}} {{.text}} {{range .changes}}{{.label}}: {{.from}} to {{.to}}{{end}}</p>{{end}}
 ```
 
-A role reads the entries of the records it sees, with the fields it sees. Notes and calls that people write are for administrators. Personal, restricted and declared text fields are named without their values. Erasing a person clears the values in the entries along with the text.
+A role reads the entries of the records it sees, with the fields it sees. Notes and calls that people write are for administrators and for the roles that name the record under `Notes` in their policy, such as `"Notes": ["accounts", "opportunities"]`. Such a role adds them with a form to `/actions/accounts/7` (`_action` is `note`, `_type` is `Note` or `Call`, `_text` is what happened) and reads what others wrote on these records. In a page, `may "note" "accounts"` tells whether to show the form. Personal, restricted and declared text fields are named without their values. Erasing a person clears the values in the entries along with the text.
 
 ### Let an administrator add fields
 

@@ -51,7 +51,7 @@ func (a *Engine) feedbackTargets() targets {
 	pages, _ := os.ReadDir(root)
 	for _, f := range pages {
 		name := strings.TrimSuffix(f.Name(), ".html")
-		if !ident.MatchString(name) {
+		if !ident.MatchString(name) || name == troublePage {
 			continue
 		}
 		if f.IsDir() {

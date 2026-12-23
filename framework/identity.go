@@ -50,6 +50,9 @@ type Policy struct {
 	Edit   []string `json:"Edit,omitempty"`
 	// Email lists the records this role may write emails about.
 	Email []string `json:"Email,omitempty"`
+	// Notes lists the records this role writes notes and calls on. It reads the
+	// ones of others there as well.
+	Notes []string `json:"Notes,omitempty"`
 	// Hidden lists fields this role never sees, such as what a project costs.
 	// Only names a view that shared records have to be in for this role.
 	Hidden map[string][]string `json:"Hidden,omitempty"`

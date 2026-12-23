@@ -55,6 +55,16 @@ func (root *Engine) Handler() http.Handler {
 		w.Header().Set("Cache-Control", "no-store")
 		w.Header().Set("Content-Security-Policy", "default-src 'self'; frame-ancestors 'none'; object-src 'none'; base-uri 'none'; form-action 'self'")
 		w.Header().Set("X-Content-Type-Options", "nosniff")
+		dead := &deadEnd{ResponseWriter: w, solved: root.opt.ReadAPI || !navigates(r)}
+		if !dead.solved {
+			w = dead
+			defer func() {
+				if v := recover(); v != nil {
+					panic(v)
+				}
+				dead.finish(root, r)
+			}()
+		}
 		host := r.Host
 		if h, _, e := net.SplitHostPort(host); e == nil {
 			host = h
@@ -77,7 +87,7 @@ func (root *Engine) Handler() http.Handler {
 			if served {
 				return
 			}
-			output := &mountedWriter{ResponseWriter: w, base: "/" + root.opt.AppPrefix, own: root.opt.Company != "", others: cmp.Or(root.opt.group, root.group)}
+			output := &mountedWriter{ResponseWriter: w, base: "/" + root.opt.AppPrefix, own: root.opt.Company != "", others: cmp.Or(root.opt.group, root.group), theme: themeOf(r)}
 			defer func() {
 				// Half a page is not an answer.
 				if v := recover(); v != nil {
@@ -267,6 +277,10 @@ func (root *Engine) Handler() http.Handler {
 			}
 		}
 		meter.mark("projection")
+		if !dead.solved && !strings.HasPrefix(path, "/api/") {
+			below := meter.ResponseWriter
+			defer func() { a.explainEnd(below, dead, r) }()
+		}
 		if path == "/api/quality" && r.Method == "GET" && (!reader || a.policy != nil) {
 			reply(w, a.qualityReport())
 			return
@@ -296,6 +310,10 @@ func (root *Engine) Handler() http.Handler {
 			return
 		}
 		if a.policy != nil && r.Method == "GET" && a.rolePage(w, r) {
+			return
+		}
+		if a.policy != nil && r.Method == "GET" && a.shutPage(path) {
+			http.NotFound(w, r)
 			return
 		}
 		if a.policy != nil && r.Method == "GET" && a.workspace(w, r) {

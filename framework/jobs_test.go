@@ -70,3 +70,26 @@ func TestWorkflowRollbackAndChangedTimer(t *testing.T) {
 		t.Fatal("changed delayed action executed")
 	}
 }
+
+// What a sequence does at the click of a person is theirs. What it does later
+// by the clock happened by itself.
+func TestClicked(t *testing.T) {
+	start := time.Date(2026, 12, 23, 9, 0, 0, 0, time.UTC)
+	a := &Engine{state: State{Runs: []Run{{ID: 1, Actor: 4, Started: start}}}}
+	event := func(after time.Duration, run int) Row {
+		return Row{"run": float64(run), "at": start.Add(after).Format(time.RFC3339Nano)}
+	}
+	for _, c := range []struct {
+		after  time.Duration
+		run    int
+		person int
+		want   bool
+	}{
+		{0, 1, 4, true}, {59 * time.Second, 1, 4, true}, {time.Minute, 1, 4, false}, {24 * time.Hour, 1, 4, false},
+		{24 * time.Hour, 1, 5, true}, {0, 1, 0, false}, {time.Hour, 0, 4, true}, {time.Hour, 2, 4, true},
+	} {
+		if got := a.clicked(event(c.after, c.run), c.person); got != c.want {
+			t.Errorf("%v after run %d for person %d: %v", c.after, c.run, c.person, got)
+		}
+	}
+}

@@ -403,6 +403,10 @@ func (a *Engine) page(w http.ResponseWriter, r *http.Request, parts []string) {
 	}
 	file := parts[0] + ".html"
 	v := a.newView(r)
+	if parts[0] == troublePage && v.trouble == nil {
+		http.NotFound(w, r)
+		return
+	}
 	id := 0
 	if len(parts) == 2 {
 		var e error
@@ -572,12 +576,20 @@ func renameLinks(names []string) {
 }
 
 func invalidView(w http.ResponseWriter, r *http.Request) {
+	if navigates(r) {
+		http.Error(w, "Choose a quarter such as 2026-Q4.", 422)
+		return
+	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.WriteHeader(422)
 	fmt.Fprintf(w, `<!doctype html><title>Check filters</title><main><h1>Check the reporting period</h1><p>Choose a quarter such as 2026-Q4.</p><a href="%s">Reset filters</a></main>`, template.HTMLEscapeString(r.URL.Path))
 }
 
 func invalidList(w http.ResponseWriter, r *http.Request) {
+	if navigates(r) {
+		http.Error(w, "One of the filters does not fit this list, for example text where a number belongs.", 422)
+		return
+	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.WriteHeader(422)
 	fmt.Fprintf(w, `<!doctype html><title>Check filters</title><main><h1>Check the filters</h1><p>One of them does not fit this list, for example text where a number belongs.</p><a href="%s">Show the whole list</a></main>`, template.HTMLEscapeString(r.URL.Path))

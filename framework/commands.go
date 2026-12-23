@@ -300,7 +300,7 @@ func (v *view) party(route string, id any) string {
 			continue
 		}
 		if y := v.a.state.find(f.Ref, num(x[f.Key])); y != nil {
-			return v.a.recordTitle(*v.a.resource(f.Ref), y)
+			return v.a.readTitle(*v.a.resource(f.Ref), y)
 		}
 	}
 	return ""

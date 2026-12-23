@@ -3,6 +3,8 @@ package binnenkern_test
 import (
 	"encoding/json"
 	"fmt"
+	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -96,4 +98,42 @@ func TestActivityForgets(t *testing.T) {
 	entry = log("contacts", 201)
 	has(t, entry, "[removed]")
 	without(t, entry, `"field"`)
+}
+
+// A role that writes notes on some records reads the ones of others there, and
+// nowhere else.
+func TestRoleNotes(t *testing.T) {
+	dir := roleApp(t, map[string]any{"Pages": []string{"orders"}, "Notes": []string{"orders"}})
+	page := filepath.Join(dir, "pages", "orders", "[id].html")
+	if e := os.WriteFile(page, []byte(`<main source="orders" record=":id" live>{{may "note" "orders"}} {{may "note" "persons"}}{{range activity "orders" .id}}<p>{{.who}}|{{.type}}|{{.text}}|{{.number}}</p>{{end}}</main>`), 0600); e != nil {
+		t.Fatal(e)
+	}
+	a := open(t, bk.Options{Dir: dir, DatabaseURL: os.Getenv("BK_LINES_TEST_DATABASE"), InitDatabase: os.Getenv("BK_LINES_TEST_DATABASE") != "", Identities: team})
+	send := func(who, path, text, kind string, want int) {
+		t.Helper()
+		r := httptest.NewRequest("POST", "http://localhost"+path, strings.NewReader(url.Values{"_action": {"note"}, "_text": {text}, "_type": {kind}}.Encode()))
+		r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		r.Header.Set("Accept", "application/json")
+		r.Header.Set("Authorization", "Bearer "+who)
+		w := httptest.NewRecorder()
+		a.h.ServeHTTP(w, r)
+		if w.Code != want {
+			t.Errorf("%s %s: %d %s", who, path, w.Code, w.Body)
+		}
+	}
+	a.token = "ada"
+	a.do("POST", "/api/orders", `{"sor_name":"Private deal","sor_usr_fk":1,"order_lines":[{"sol_prd_fk":1}]}`, 200)
+	send("ben", "/actions/orders/1", " Wants it in May ", "Call", 200)
+	send("ada", "/actions/orders/1", "Agreed", "Whatever", 200)
+	send("ben", "/actions/orders/1", " ", "Note", 422)
+	send("ben", "/actions/orders/1", strings.Repeat("x", 16001), "Note", 422)
+	send("ben", "/actions/orders/2", "Not mine", "Note", 404)
+	send("ben", "/actions/orders/99", "Nothing", "Note", 404)
+	send("ada", "/actions/orders/99", "Nothing", "Note", 422)
+	send("ben", "/actions/persons/1", "No notes here", "Note", 403)
+	for _, who := range []string{"ada", "ben"} {
+		a.token = who
+		has(t, a.get("/orders/1"), "|Call|Wants it in May|SOR-1", "|Note|Agreed|SOR-1", "Ben|Call")
+	}
+	has(t, a.get("/orders/1"), "true false")
 }

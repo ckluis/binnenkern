@@ -35,6 +35,9 @@ type Presentation struct {
 	// Quick names the few fields that are enough to add a record from a field
 	// that asks for one, without leaving the form.
 	Quick []string `json:"Quick,omitempty"`
+	// Short names the fields a form for a new record starts with. The page puts
+	// the others under More.
+	Short []string `json:"Short,omitempty"`
 	// Inline names the fields that people change where they see them, in a list
 	// or on the page of the record. Asks gives, for a choice of such a field,
 	// the action that takes it there because more has to be known first.
@@ -73,6 +76,9 @@ func (a *Engine) validateSemantics() error {
 			}
 		}
 		if err := a.validQuick(r, p.Quick); err != nil {
+			return err
+		}
+		if err := a.validShort(r, p.Short); err != nil {
 			return err
 		}
 		if err := a.validInline(r, p); err != nil {
@@ -159,7 +165,14 @@ func (r Resource) noun() string {
 	}
 	return label(strings.TrimSuffix(r.Route, "s"))
 }
-func (a *Engine) recordTitle(r Resource, x Row) string {
+func (a *Engine) recordTitle(r Resource, x Row) string { return a.titleFor(r, x, a.policy != nil) }
+
+// readTitle is the title on a page. Whoever reads the page as an administrator
+// sees the same names there as in the record itself. What is kept, sent or
+// logged uses recordTitle, which leaves personal names out.
+func (a *Engine) readTitle(r Resource, x Row) string { return a.titleFor(r, x, true) }
+
+func (a *Engine) titleFor(r Resource, x Row, reader bool) string {
 	if pattern := a.config.Presentation[r.Route].Named; pattern != "" {
 		known := true
 		text := namedField.ReplaceAllStringFunc(pattern, func(m string) string {
@@ -171,7 +184,7 @@ func (a *Engine) recordTitle(r Resource, x Row) string {
 			v := x[f.Key]
 			if to := a.resource(f.Ref); f.Ref != "" && to != nil && v != nil {
 				if y := a.state.find(f.Ref, num(v)); y != nil {
-					return a.recordTitle(*to, y)
+					return a.titleFor(*to, y, reader)
 				}
 				v = nil
 			}
@@ -186,7 +199,7 @@ func (a *Engine) recordTitle(r Resource, x Row) string {
 	if k == "" {
 		k = r.prefix() + "_name"
 	}
-	if f := r.field(k); f != nil && (!f.historyExcluded() || a.policy != nil && f.personal() && !f.Private) {
+	if f := r.field(k); f != nil && (!f.historyExcluded() || reader && f.personal() && !f.Private) {
 		if s := strings.TrimSpace(argString(x, f.Key)); s != "" && s != "[masked]" && s != "[withheld]" && s != "[redacted]" {
 			return s
 		}
