@@ -31,6 +31,19 @@ func TestRegionalContext(t *testing.T) {
 			t.Errorf("formatMoney(%v)=%s, want %s", n, got, want)
 		}
 	}
+	for _, x := range []struct {
+		code string
+		n    float64
+		all  bool
+		want string
+	}{{"EUR", 1234567.5, false, "€1,234,567.50"}, {"EUR", 1200, false, "€1,200"}, {"EUR", 1200, true, "€1,200.00"}, {"EUR", -0.004, true, "€0.00"}, {"JPY", 1300.4, true, "¥1,300"}, {"JPY", -0.4, false, "¥0"}, {"CHF", -999.99, false, "-CHF\u00a0999.99"}, {"KWD", 1000, true, "KWD\u00a01,000.000"}, {"CAD", 100, false, "CA$100"}} {
+		if got := formatMoney(x.code, x.n, x.all); got != x.want {
+			t.Errorf("%s %v is %s, not %s", x.code, x.n, got, x.want)
+		}
+	}
+	if label("EUR") != "EUR" || label("dueSoon") != "Due soon" || label("in_transit") != "In transit" {
+		t.Error(label("EUR"), label("dueSoon"), label("in_transit"))
+	}
 	for _, s := range []string{"Verkoopkansen", "185.000,00", "Dealwaarde", "Voorstel", "lang=\"nl\""} {
 		if !strings.Contains(get("/opportunities", "nl-NL"), s) {
 			t.Errorf("missing %s", s)

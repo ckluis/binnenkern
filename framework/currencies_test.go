@@ -33,19 +33,19 @@ func exporting(t testing.TB, change ...string) string {
 		table("days", "rate_day", "day", field("day_currency", "string", codes), field("day_from", "date", ""), field("day_worth", "number", "")),
 		table("customers", "customer_cus", "cus", field("cus_name", "string", ""), field("cus_currency", "string", codes+`,"default":"USD"`),
 			field("cus_owes", "number", formula("sum(sal_open, booked)")+in("cus_currency")), field("cus_worth", "number", formula("sum(sal_open_home, booked)")+usd)),
-		table("goods", "good_god", "god", field("god_name", "string", ""), field("god_price", "number", usd), field("god_cus_fk", "integer", optional)),
+		table("goods", "good_god", "god", field("god_name", "string", ""), field("god_code", "string", codes+optional), field("god_special", "number", in("god_code")+optional), field("god_price", "number", usd), field("god_cus_fk", "integer", optional)),
 		table("plans", "plan_pln", "pln", field("pln_name", "string", "")),
 		table("steps", "step_stp", "stp", field("stp_pln_fk", "integer", ""), field("stp_position", "integer", ""), field("stp_share", "number", ""), field("stp_days", "integer", "")),
 		table("sales", "sale_sal", "sal", field("sal_name", "string", ""), field("sal_cus_fk", "integer", ""), field("sal_status", "string", `,"enum":["Draft","Booked","Paid"],"default":"Draft"`), field("sal_day", "date", `,"default":"$today"`), field("sal_due", "date", `,"default":"$today"`), field("sal_pln_fk", "integer", optional),
 			field("sal_currency", "string", codes+follows("sal_cus_fk.cus_currency")),
 			field("sal_day_fk", "integer", `,"infer":{"match":{"day_currency":"sal_currency"},"latest":{"day_from":"sal_day"},"always":true,"look":true}`+derived),
 			field("sal_rate", "number", `,"rate":"sal_currency","from":"sal_day_fk.day_worth"`),
-			field("sal_amount", "number", formula("sum(lne_amount)")+in("sal_currency")), field("sal_home", "number", formula("sum(lne_home)")+usd),
-			field("sal_paid", "number", formula("sum(prt_amount)")+in("sal_currency")), field("sal_open", "number", formula("sal_amount - sal_paid")+in("sal_currency")+`,"minimum":0`),
+			field("sal_amount", "number", `,"home":"sal_home"`+formula("sum(lne_amount)")+in("sal_currency")), field("sal_home", "number", formula("sum(lne_home)")+usd),
+			field("sal_paid", "number", formula("sum(prt_amount)")+in("sal_currency")), field("sal_open", "number", formula("sal_amount - sal_paid")+in("sal_currency")+`,"minimum":0,"home":"sal_open_home"`),
 			field("sal_open_home", "number", formula("ratio(sal_home * sal_open, sal_amount)")+usd), field("sal_next", "number", in("sal_currency")+optional)),
 		table("sale_lines", "sale_line_lne", "lne", field("lne_sal_fk", "integer", ""), field("lne_position", "integer", ""), field("lne_god_fk", "integer", optional), field("lne_count", "number", `,"default":1`),
 			field("lne_currency", "string", codes+follows("lne_sal_fk.sal_currency")), field("lne_rate", "number", `,"rate":"lne_currency"`+follows("lne_sal_fk.sal_rate")),
-			field("lne_price", "number", `,"from":"lne_god_fk.god_price"`+in("lne_currency")), field("lne_amount", "number", formula("lne_count * lne_price")+in("lne_currency")), field("lne_home", "number", formula("lne_amount * lne_rate")+usd)),
+			field("lne_price", "number", `,"from":"lne_god_fk.god_special, lne_god_fk.god_price"`+in("lne_currency")), field("lne_amount", "number", formula("lne_count * lne_price")+in("lne_currency")), field("lne_home", "number", formula("lne_amount * lne_rate")+usd)),
 		table("parts", "part_par", "par", field("par_sal_fk", "integer", ""), field("par_position", "integer", ""), field("par_currency", "string", codes+follows("par_sal_fk.sal_currency")), field("par_amount", "number", in("par_currency")), field("par_open", "number", in("par_currency")), field("par_worth", "number", usd), field("par_due", "date", "")),
 		table("banks", "bank_bnk", "bnk", field("bnk_name", "string", ""), field("bnk_currency", "string", codes+`,"default":"USD"`)),
 		table("notes", "bank_note_bnt", "bnt", field("bnt_name", "string", ""), field("bnt_bnk_fk", "integer", ""), field("bnt_currency", "string", codes+follows("bnt_bnk_fk.bnk_currency")), field("bnt_day", "date", ""), field("bnt_amount", "number", `,"signed":true`+in("bnt_currency")), field("bnt_done", "boolean", `,"default":false`)),
@@ -54,7 +54,7 @@ func exporting(t testing.TB, change ...string) string {
 			field("rec_day_fk", "integer", `,"infer":{"match":{"day_currency":"rec_currency"},"latest":{"day_from":"rec_day"},"always":true,"look":true}`+derived),
 			field("rec_rate", "number", `,"rate":"rec_currency","from":"rec_day_fk.day_worth"`),
 			field("rec_amount", "number", in("rec_currency")), field("rec_ahead", "number", `,"default":0`+in("rec_currency")),
-			field("rec_bnk_fk", "integer", `,"default":1`), field("rec_bank", "string", codes+follows("rec_bnk_fk.bnk_currency")),
+			field("rec_bnt_fk", "integer", optional), field("rec_bnk_fk", "integer", `,"default":1`), field("rec_bank", "string", codes+follows("rec_bnk_fk.bnk_currency")),
 			field("rec_fits", "number", formula("is(rec_bank, USD) + same(rec_bank, rec_currency)")+`,"minimum":1,"refusal":"That bank account is in another currency."`),
 			field("rec_home", "number", formula("rec_amount * rec_rate")+usd), field("rec_released", "number", formula("sum(prt_home)")+usd), field("rec_gain", "number", formula("rec_home - rec_released - rec_ahead * rec_rate")+usd+`,"signed":true`)),
 		table("receipt_parts", "receipt_part_prt", "prt", field("prt_rec_fk", "integer", ""), field("prt_position", "integer", ""), field("prt_currency", "string", codes+follows("prt_rec_fk.rec_currency")), field("prt_sal_fk", "integer", `,"agrees":{"prt_currency":"sal_currency"}`),
@@ -62,6 +62,7 @@ func exporting(t testing.TB, change ...string) string {
 		table("moves", "move_mov", "mov", field("mov_name", "string", ""), field("mov_bank", "string", codes), field("mov_currency", "string", codes), field("mov_home", "number", usd), field("mov_foreign", "number", in("mov_currency")), field("mov_own", "number", formula("mov_home * is(mov_bank, USD) + mov_foreign * same(mov_bank, mov_currency) * (1 - is(mov_bank, USD))")+in("mov_bank"))),
 	}, ",") + "]"
 	app := `{"name":"Export","home":"/sales","IdentityResource":"users","DefaultUser":1,"AccountingCurrency":"USD","Regions":{"en-US":{"Language":"en","DateFormat":"Jan 2","Direction":"ltr"}},
+	"Presentation":{"sales":{"Title":"sal_name","State":"sal_status","Value":"sal_amount"}},
 	"Lines":{"sale_lines":{"Parent":"sales","Link":"lne_sal_fk","Position":"lne_position","Minimum":1},"steps":{"Parent":"plans","Link":"stp_pln_fk","Position":"stp_position"},"receipt_parts":{"Parent":"receipts","Link":"prt_rec_fk","Position":"prt_position"}},
 	"Views":{"sales":{"booked":[{"Field":"sal_status","Op":"eq","Values":["Booked"]}],"paid":[{"Field":"sal_status","Op":"eq","Values":["Booked"]},{"Field":"sal_open","Op":"eq","Values":["0"]}],"issued":[{"Field":"sal_status","Op":"not","Values":["Draft"]}]},"notes":{"new":[{"Field":"bnt_done","Op":"eq","Values":["false"]}]}},
 	"Instalments":{"parts":{"Link":"par_sal_fk","Position":"par_position","Amount":"par_amount","Open":"par_open","Value":"par_worth","Due":"par_due","Document":{"Amount":"sal_amount","Open":"sal_open","Value":"sal_open_home","Date":"sal_day","Due":"sal_due","Next":"sal_next","Scope":"booked"},"Plan":{"Link":"sal_pln_fk","Steps":"steps","Share":"stp_share","Days":"stp_days"}}},
@@ -72,7 +73,9 @@ func exporting(t testing.TB, change ...string) string {
 		"receive":{"Description":"Take a payment.","Resource":"customers","Inputs":["rec_amount","rec_day","rec_bnk_fk"],"Optional":["rec_bnk_fk"],"Creates":{"Create":"receipts","Values":{"rec_name":"Payment","rec_cus_fk":"$cus_id"},"Lines":[{"Into":"receipt_parts","Each":"sales","Link":"sal_cus_fk","Scope":"booked","Sort":"sal_due","Spread":"rec_amount","Rest":"rec_ahead","Inputs":["prt_amount"],"Nonzero":"prt_amount","Values":{"prt_sal_fk":"$sal_id","prt_open":"$sal_open","prt_open_home":"$sal_open_home","prt_amount":"$sal_open"}}]}},
 		"sell":{"Description":"Sell one.","Resource":"goods","Inputs":["sal_cus_fk"],"Creates":{"Create":"sales","Values":{"sal_name":"Sold"},"Lines":[{"Into":"sale_lines","Values":{"lne_god_fk":"$god_id","lne_price":"$god_price"}},{"Into":"sale_lines","Values":{"lne_price":"$god_price"}}]}},
 		"offer":{"Description":"Offer what there is.","Resource":"customers","Creates":{"Create":"sales","Values":{"sal_name":"Offer","sal_cus_fk":"$cus_id"},"Lines":[{"Into":"sale_lines","Each":"goods","Link":"god_cus_fk","Inputs":["lne_price"],"Values":{"lne_god_fk":"$god_id","lne_price":"$god_price"}}]}},
+		"tie":{"Description":"Tie payments to a line of the bank.","Resource":"notes","Require":{"bnt_done":false},"Set":{"bnt_done":true},"Attach":{"Each":"receipts","Link":"rec_bnt_fk","Amount":"rec_amount","Equals":"bnt_amount"}},
 		"take_note":{"Description":"Record the payment behind a line of the bank.","Resource":"notes","Set":{"bnt_done":true},"Inputs":["rec_cus_fk"],"Creates":{"Create":"receipts","Values":{"rec_name":"Payment","rec_amount":"$bnt_amount","rec_day":"$bnt_day","rec_bnk_fk":"$bnt_bnk_fk"},"Lines":[{"Into":"receipt_parts","Each":"sales","Match":{"sal_cus_fk":"$rec_cus_fk"},"Scope":"booked","Sort":"sal_due","Spread":"rec_amount","Rest":"rec_ahead","Inputs":["prt_amount"],"Nonzero":"prt_amount","Values":{"prt_sal_fk":"$sal_id","prt_open":"$sal_open","prt_open_home":"$sal_open_home","prt_amount":"$sal_open"}}]}}},
+	"Policies":{"clerk":{"Shared":["users","sales","customers","goods","days"],"Actions":[],"Reports":[]},"helper":{"Shared":["users","sales","customers","goods","days"],"Actions":[],"Reports":[],"Hidden":{"sales":["sal_home","sal_open_home"]}}},
 	"Workflows":{"settled":{"Resource":"customers","On":"receive","Steps":[{"Each":"receipt_parts","Of":"$prt_sal_fk","When":"paid","Set":{"sal_status":"Paid"}}]}}}`
 	for i := 0; i < len(change); i += 2 {
 		if !strings.Contains(app+model, change[i]) {
@@ -87,10 +90,13 @@ func exporting(t testing.TB, change ...string) string {
 	"banks":[{"id":1,"version":1,"name":"Dollars","currency":"USD"},{"id":2,"version":1,"name":"Euros","currency":"EUR"}]}`
 	dir := t.TempDir()
 	for name, text := range map[string]string{"registry.json": model, "app.json": app, "seed.json": seed,
-		"pages/sales/index.html":  `{{range rows "sales"}}<p>{{exact "sal_amount" .sal_amount .}} {{exact "sal_home" .sal_home}} {{show "sal_open" .sal_open .sal_currency}}</p>{{end}}{{template "list" (columns "sales")}}`,
-		"pages/broken/index.html": `{{range rows "sales"}}{{exact "sal_amount" .sal_amount}}{{end}}`,
-		"pages/total/index.html":  `{{total (rows "sales") "sal_amount"}}`,
-		"components/list.html":    `{{range .}}<i>{{.label}}</i>{{end}}`} {
+		"pages/amounts/index.html": `{{range rows "sales"}}<p>{{exact "sal_amount" .sal_amount .}} {{exact "sal_home" .sal_home}} {{show "sal_open" .sal_open .sal_currency}}</p>{{end}}{{template "list" (columns "sales")}}`,
+		"pages/broken/index.html":  `{{range rows "sales"}}{{exact "sal_amount" .sal_amount}}{{end}}`,
+		"pages/total/index.html":   `{{total (rows "sales") "sal_amount"}}`,
+		"pages/worth/index.html":   `{{$s := rows "sales"}}{{home "sal_amount"}} {{home "sal_name"}} worth {{exact "sal_home" (total $s (home "sal_amount"))}} euros {{exact "sal_amount" (totalIn $s "sal_amount" "EUR") "EUR"}} dollars {{exact "sal_amount" (totalIn $s "sal_amount" "USD") "USD"}} yen {{exact "sal_amount" (totalIn $s "sal_amount" "JPY") "JPY"}} none {{totalIn (scope $s "sales" "paid") "sal_amount" "EUR"}} rounded {{rounded 10.126 "EUR"}} {{rounded 10.5 "JPY"}} typed {{range $s}}{{inputAmount (field "sal_amount") .sal_amount .}} {{end}}`,
+		"pages/wrong/index.html":   `{{totalIn (rows "sales") "sal_home" "EUR"}}`,
+		"pages/acts/index.html":    `{{range list "goods" "customers" "notes"}}{{$r := .}}{{range rows $r}}{{$id := index . (fieldname $r "id")}}{{range commands $r $id}}{{$c := .}}{{range .fields}}[{{$r}} {{$id}} {{$c.name}} {{.Name}} {{.Unit}}{{.CurrencyField}}]{{end}}{{range .lines}}{{range .rows}}({{$r}} {{$id}} {{$c.name}} {{plain .most}} {{.unit}}{{range .fields}} {{.field.Unit}}{{.field.CurrencyField}}{{end}}){{end}}{{end}}{{end}}{{end}}{{end}}`,
+		"components/list.html":     `{{range .}}<i>{{.label}}</i>{{end}}`} {
 		file := filepath.Join(dir, name)
 		if e := os.MkdirAll(filepath.Dir(file), 0o700); e != nil {
 			t.Fatal(e)
@@ -104,7 +110,7 @@ func exporting(t testing.TB, change ...string) string {
 
 func abroad(t *testing.T) *suite {
 	t.Helper()
-	o := bk.Options{Dir: exporting(t), DatabaseURL: os.Getenv("BK_CURRENCY_TEST_DATABASE"), HoldSchedules: true, Now: func() time.Time { return time.Date(2026, 7, 15, 12, 0, 0, 0, time.UTC) }, Identities: []bk.Identity{{Login: "admin", User: 1, Role: "admin", Secret: "admin"}}}
+	o := bk.Options{Dir: exporting(t), DatabaseURL: os.Getenv("BK_CURRENCY_TEST_DATABASE"), HoldSchedules: true, Now: func() time.Time { return time.Date(2026, 7, 15, 12, 0, 0, 0, time.UTC) }, Identities: []bk.Identity{{Login: "admin", User: 1, Role: "admin", Secret: "admin"}, {Login: "clerk", User: 1, Role: "clerk", Secret: "clerk"}, {Login: "helper", User: 1, Role: "helper", Secret: "helper"}}}
 	if o.DatabaseURL == "" {
 		o.File = filepath.Join(t.TempDir(), "state.json")
 	} else {
@@ -119,6 +125,18 @@ func abroad(t *testing.T) *suite {
 	a := open(t, o)
 	a.token = "admin"
 	return a
+}
+
+func order(t *testing.T, text string, parts ...string) {
+	t.Helper()
+	last := 0
+	for _, x := range parts {
+		at := strings.Index(text[last:], x)
+		if at < 0 {
+			t.Fatalf("%s does not come next in %s", x, text)
+		}
+		last += at + len(x)
+	}
 }
 
 func holds(t *testing.T, x map[string]any, want map[string]any) {
@@ -166,6 +184,10 @@ func TestCurrencyRules(t *testing.T) {
 		{`"name":"god_price"`, `"was":"god_name","name":"god_price"`, "cannot start with god_name"},
 		{`"name":"god_price"`, `"was":"god_id","name":"god_price"`, "cannot start with god_id"},
 		{"same(rec_bank, rec_currency)", "same(rec_bank)", "same(field, field)"},
+		{`"home":"sal_home"`, `"home":"sal_name"`, "as its home"},
+		{`"home":"sal_home"`, `"home":"sal_paid"`, "as its home"},
+		{`"home":"sal_home"`, `"home":"sal_worth"`, "as its home"},
+		{`"name":"sal_home"`, `"home":"sal_open_home","name":"sal_home"`, "as its home"},
 	} {
 		a, e := bk.Open(bk.Options{Dir: exporting(t, x[0], x[1]), CheckOnly: true})
 		if e == nil {
@@ -210,6 +232,16 @@ func TestCurrencies(t *testing.T) {
 	// Somebody can enter another rate. In the own currency it is always one.
 	holds(t, sale(2, `,"sal_rate":1.2`, `{"lne_price":100}`), map[string]any{"sal_rate": 1.2, "sal_home": 120})
 	holds(t, sale(1, `,"sal_rate":7`, `{"lne_god_fk":1}`), map[string]any{"sal_rate": 1, "sal_amount": 100, "sal_home": 100})
+
+	// A special price counts for customers in its currency. The others get the
+	// usual one.
+	special := a.made("goods", "god", `{"god_name":"Axe","god_price":50,"god_code":"EUR","god_special":35.5}`)
+	for customer, price := range map[int]float64{1: 50, 2: 35.5, 3: 7813} {
+		holds(t, first(sale(customer, "", fmt.Sprintf(`{"lne_god_fk":%d}`, special)), "sale_lines"), map[string]any{"lne_price": price})
+	}
+	// Without a code it is in dollars, and changes at the rate of the day.
+	a.do("PATCH", fmt.Sprint("/api/goods/", special), `{"god_version":1,"god_code":null,"god_special":40}`, 200)
+	holds(t, first(sale(2, "", fmt.Sprintf(`{"lne_god_fk":%d}`, special)), "sale_lines"), map[string]any{"lne_price": 32})
 
 	// Another customer brings another currency, rate and price.
 	moved := sale(1, "", `{"lne_god_fk":1}`)
@@ -287,11 +319,37 @@ func TestCurrencies(t *testing.T) {
 	}
 
 	// Pages show each amount in its currency and refuse to guess or add up.
-	has(t, strings.ReplaceAll(a.get("/sales"), "\u00a0", " "), "€240.00 $300.00 €0", "¥1,561 $9.99", "$100.00")
+	has(t, strings.ReplaceAll(a.get("/amounts"), "\u00a0", " "), "€240.00 $300.00 €0", "¥1,561 $9.99", "$100.00")
 	if s := a.do("GET", "/broken", "", 500); strings.Contains(s, "240") {
 		t.Fatal(s)
 	}
 	a.do("GET", "/total", "", 500)
+	a.do("GET", "/wrong", "", 500)
+	// A page adds them up by their value in the books, or one currency at a time.
+	has(t, a.get("/worth"), "sal_home sal_name worth $1,226.55 euros €711.58 dollars $150.00 yen ¥32,099 none 55 rounded 10.13 11 typed 240.00 9.08 1561 100.00")
+	// Actions offer amounts in the currency they will have.
+	has(t, a.get("/acts"), "[customers 1 receive rec_amount USD]", "[customers 2 receive rec_amount EUR]", "[customers 3 receive rec_amount JPY]", "[customers 4 receive rec_amount EUR]", "(customers 3 offer 0  USD)", "(customers 3 receive 100 JPY JPY)")
+	// Lists of a role show each amount as it is, and their value as the total.
+	a.token = "clerk"
+	list := a.get("/sales?sort=-sal_amount")
+	has(t, list, "$1,226.55", "¥1,561", "€240")
+	order(t, list, "€240", "€160", "$100", "¥15,625", "¥7,000", "€9.08")
+	has(t, a.get("/sales?mode=board"), "$309.99", "$69.39", "$847.17")
+	a.token = "helper"
+	list = a.get("/sales?sort=-sal_amount")
+	has(t, list, "¥1,561", "€240")
+	without(t, list, "$1,226.55", "26,")
+	a.token = "admin"
+
+	// Payments in euros do not add up to a line in dollars.
+	tie := func(note int, payments string, status int) string {
+		t.Helper()
+		return a.do("POST", "/api/actions/tie", fmt.Sprintf(`{"id":%d,"version":1,"receipts":[%s]}`, note, payments), status)
+	}
+	has(t, tie(note(1, "9.08"), "1", 422), "receipt 1 is in EUR, and this record is in USD")
+	has(t, tie(note(2, "9"), "1", 422), "amount is 9.00, but the chosen records add up to 9.08")
+	tie(note(2, "5"), "3", 200)
+
 	has(t, a.get("/export/sales?cols=sal_name,sal_amount"), "Number,name,amount,currency", "S,240.00,EUR", "S,1561,JPY")
 	has(t, a.get("/export/sales?cols=sal_currency,sal_amount"), "Number,currency,amount\r\n")
 }

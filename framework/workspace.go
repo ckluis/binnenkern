@@ -196,11 +196,16 @@ func (a *Engine) workspace(w http.ResponseWriter, req *http.Request) bool {
 				views = append(views, Row{"name": name, "url": v.url("scope", scope, "queue", ""), "current": scope == v.args.Get("scope") && v.args.Get("queue") == ""})
 			}
 			list["views"] = views
-			if p.Value != "" && r.field(p.Value) != nil {
-				if total, e := v.totalOf(rows, p.Value); e == nil {
-					list["total"] = a.displayMeasure(r, p.Value, total)
+			// Amounts of several currencies add up by their value in the books.
+			worth := r.homeOf(p.Value)
+			if f := r.field(worth); f == nil || f.CurrencyField != "" {
+				worth = ""
+			}
+			if worth != "" {
+				if total, e := v.totalOf(rows, worth); e == nil {
+					list["total"] = a.displayMeasure(r, worth, total)
 				} else {
-					list["total"] = a.displayMeasure(r, p.Value, v.total(rowsOf(rows), p.Value))
+					list["total"] = a.displayMeasure(r, worth, v.total(rowsOf(rows), worth))
 				}
 			}
 			columns := []Row{}
@@ -251,12 +256,12 @@ func (a *Engine) workspace(w http.ResponseWriter, req *http.Request) bool {
 						if len(group) == 0 {
 							list["hasEmpty"] = true
 						}
-						if len(group) > 0 && p.Value != "" && r.field(p.Value) != nil {
+						if len(group) > 0 && worth != "" {
 							records := make([]Row, 0, len(group))
 							for _, it := range group {
 								records = append(records, it["record"].(Row))
 							}
-							lane["total"] = a.displayMeasure(r, p.Value, v.total(records, p.Value))
+							lane["total"] = a.displayMeasure(r, worth, v.total(records, worth))
 						}
 						lanes = append(lanes, lane)
 					}

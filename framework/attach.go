@@ -203,6 +203,10 @@ func (a *Engine) pickAttached(d Action, x, in Row) (Row, []int, error) {
 			return nil, nil, fmt.Errorf("%s %d is taken or does not fit this record", strings.ToLower(each.noun()), id)
 		}
 		if t.Amount != "" {
+			r, own := a.resource(d.Resource), a.in(*each, *each.field(t.Amount), rows[i])
+			if want := a.in(*r, *r.field(t.Equals), x).Unit; own.Unit != want {
+				return nil, nil, fmt.Errorf("%s %d is in %s, and this record is in %s", strings.ToLower(each.noun()), id, own.Unit, want)
+			}
 			sum.Add(sum, decimal(rows[i][each.field(t.Amount).Key]))
 		}
 	}
