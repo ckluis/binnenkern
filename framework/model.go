@@ -648,6 +648,9 @@ func Open(o Options) (*Engine, error) {
 	return a, nil
 }
 func (a *Engine) Close() {
+	if a.door != nil {
+		a.door.finish(10 * time.Second)
+	}
 	if a.stopReports != nil {
 		a.stopReports()
 		<-a.reportsDone

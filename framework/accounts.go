@@ -299,6 +299,17 @@ type book struct {
 	name, style string
 }
 
+// finish waits for links that are on their way by email, but not for a mail
+// server that does not answer.
+func (b *book) finish(most time.Duration) {
+	done := make(chan struct{})
+	go func() { b.mailed.Wait(); close(done) }()
+	select {
+	case <-done:
+	case <-time.After(most):
+	}
+}
+
 func (b *book) time() time.Time {
 	if b.now != nil {
 		return b.now().UTC()
