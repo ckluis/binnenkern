@@ -32,6 +32,9 @@ type Field struct {
 	// worth in the currency of the company.
 	Rate    string   `json:"rate,omitempty"`
 	Minimum *float64 `json:"minimum,omitempty"`
+	// Quiet fields are not offered as a filter or a column of a list. Rules and
+	// pages still use them.
+	Quiet bool `json:"quiet,omitempty"`
 	// Signed money can be below zero, such as a withdrawal.
 	Signed     bool        `json:"signed,omitempty"`
 	Maximum    *float64    `json:"maximum,omitempty"`

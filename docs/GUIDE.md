@@ -686,7 +686,7 @@ A page with `source="orders"` keeps the whole state of its list in the address, 
 
 The comparisons are `eq`, `not`, `gte`, `lte`, `gt`, `lt`, `has` for text and linked names, `in` for a period such as `2026-11` or `thisMonth`, and `missing` or `present`. A named view uses `eq`, `not`, `gte`, `lte`, `gt`, `lt`, `missing` and `present`, and its dates can move along with `today`, `in30days` or `last13days`. A condition that does not fit its field is refused with 422, because skipping it would show too many records.
 
-Templates build the controls from `listFields`, `activeFilters`, `columns`, `cell` and `keep`. A plain form with `filter`, `op` and `value` also works without a script. The framework turns it into a `where`.
+Templates build the controls from `listFields`, `activeFilters`, `columns`, `cell` and `keep`. `"quiet": true` on a field keeps it out of `listFields`, for values that only rules and pages use. A plain form with `filter`, `op` and `value` also works without a script. The framework turns it into a `where`.
 
 **Files.** `/export/orders` takes the same address and returns CSV with the same rows and columns. A role gets only its own records and fields, private fields stay out, and text that a spreadsheet would run as a formula is quoted.
 

@@ -41,7 +41,7 @@ func exporting(t testing.TB, change ...string) string {
 			field("sal_day_fk", "integer", `,"infer":{"match":{"day_currency":"sal_currency"},"latest":{"day_from":"sal_day"},"always":true,"look":true}`+derived),
 			field("sal_rate", "number", `,"rate":"sal_currency","from":"sal_day_fk.day_worth"`),
 			field("sal_amount", "number", `,"home":"sal_home"`+formula("sum(lne_amount)")+in("sal_currency")), field("sal_home", "number", formula("sum(lne_home)")+usd),
-			field("sal_paid", "number", formula("sum(prt_amount)")+in("sal_currency")), field("sal_open", "number", formula("sal_amount - sal_paid")+in("sal_currency")+`,"minimum":0,"home":"sal_open_home"`),
+			field("sal_paid", "number", `,"quiet":true`+formula("sum(prt_amount)")+in("sal_currency")), field("sal_open", "number", formula("sal_amount - sal_paid")+in("sal_currency")+`,"minimum":0,"home":"sal_open_home"`),
 			field("sal_open_home", "number", formula("ratio(sal_home * sal_open, sal_amount)")+usd), field("sal_next", "number", in("sal_currency")+optional)),
 		table("sale_lines", "sale_line_lne", "lne", field("lne_sal_fk", "integer", ""), field("lne_position", "integer", ""), field("lne_god_fk", "integer", optional), field("lne_count", "number", `,"default":1`),
 			field("lne_currency", "string", codes+follows("lne_sal_fk.sal_currency")), field("lne_rate", "number", `,"rate":"lne_currency"`+follows("lne_sal_fk.sal_rate")),
@@ -95,6 +95,7 @@ func exporting(t testing.TB, change ...string) string {
 		"pages/total/index.html":   `{{total (rows "sales") "sal_amount"}}`,
 		"pages/worth/index.html":   `{{$s := rows "sales"}}{{home "sal_amount"}} {{home "sal_name"}} worth {{exact "sal_home" (total $s (home "sal_amount"))}} euros {{exact "sal_amount" (totalIn $s "sal_amount" "EUR") "EUR"}} dollars {{exact "sal_amount" (totalIn $s "sal_amount" "USD") "USD"}} yen {{exact "sal_amount" (totalIn $s "sal_amount" "JPY") "JPY"}} none {{totalIn (scope $s "sales" "paid") "sal_amount" "EUR"}} rounded {{rounded 10.126 "EUR"}} {{rounded 10.5 "JPY"}} typed {{range $s}}{{inputAmount (field "sal_amount") .sal_amount .}} {{end}}`,
 		"pages/wrong/index.html":   `{{totalIn (rows "sales") "sal_home" "EUR"}}`,
+		"pages/listed/index.html":  `{{range listFields "sales"}}{{.name}} {{end}}`,
 		"pages/acts/index.html":    `{{range list "goods" "customers" "notes"}}{{$r := .}}{{range rows $r}}{{$id := index . (fieldname $r "id")}}{{range commands $r $id}}{{$c := .}}{{range .fields}}[{{$r}} {{$id}} {{$c.name}} {{.Name}} {{.Unit}}{{.CurrencyField}}]{{end}}{{range .lines}}{{range .rows}}({{$r}} {{$id}} {{$c.name}} {{plain .most}} {{.unit}}{{range .fields}} {{.field.Unit}}{{.field.CurrencyField}}{{end}}){{end}}{{end}}{{end}}{{end}}{{end}}`,
 		"components/list.html":     `{{range .}}<i>{{.label}}</i>{{end}}`} {
 		file := filepath.Join(dir, name)
@@ -327,6 +328,11 @@ func TestCurrencies(t *testing.T) {
 	a.do("GET", "/wrong", "", 500)
 	// A page adds them up by their value in the books, or one currency at a time.
 	has(t, a.get("/worth"), "sal_home sal_name worth $1,226.55 euros €711.58 dollars $150.00 yen ¥32,099 none 55 rounded 10.13 11 typed 240.00 9.08 1561 100.00")
+	// A quiet field is not offered in lists, and the rest works as before.
+	listed := a.get("/listed")
+	has(t, listed, "sal_amount", "sal_open")
+	without(t, listed, "sal_paid")
+	has(t, a.get("/api/sales/1"), `"sal_paid":240`)
 	// Actions offer amounts in the currency they will have.
 	has(t, a.get("/acts"), "[customers 1 receive rec_amount USD]", "[customers 2 receive rec_amount EUR]", "[customers 3 receive rec_amount JPY]", "[customers 4 receive rec_amount EUR]", "(customers 3 offer 0  USD)", "(customers 3 receive 100 JPY JPY)")
 	// Lists of a role show each amount as it is, and their value as the total.

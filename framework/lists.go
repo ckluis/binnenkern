@@ -308,7 +308,7 @@ func (v *view) listFields(route string) []Row {
 	out := v.columns(route)
 	shown := len(out)
 	for _, f := range r.listed() {
-		if f.Key != "id" && !slices.ContainsFunc(out[:shown], func(c Row) bool { return c["name"] == f.Name }) {
+		if f.Key != "id" && !f.Quiet && !slices.ContainsFunc(out[:shown], func(c Row) bool { return c["name"] == f.Name }) {
 			out = append(out, Row{"name": f.Name, "label": f.Label, "kind": f.kind(), "field": f})
 		}
 	}
