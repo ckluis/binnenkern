@@ -1,0 +1,558 @@
+<!DOCTYPE html>
+<html lang="en" data-v="product">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Why Binnenkern</title>
+<meta name="claude:search" content="A sales page for Binnenkern, an open source Go framework for business software. A switch at the top changes the whole page between a version for product people and a version for engineers. Includes a live before-and-after of one business rule and links to a sample ERP.">
+<meta name="description" content="Stop building the part nobody buys. Binnenkern is an open source framework for business software. One page for product people, one for engineers.">
+<meta property="og:title" content="Stop building the part nobody buys.">
+<meta property="og:description" content="Binnenkern is an open source framework for business software. Pick your version: product or engineering.">
+<style>
+@font-face{font-family:Archivo;src:url(archivo.woff2) format("woff2");font-weight:400 900;font-stretch:62% 125%;font-display:swap}
+@font-face{font-family:"JetBrains Mono";src:url(jetbrains-mono.woff2) format("woff2");font-weight:400 700;font-display:swap}
+:root{--o:#ff6528;--k:#121311;--w:#fff;--stone:#f1f0ec;--line:#d9d8d2;--soft:#55564f;color-scheme:light}
+[data-v=engineers]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html{scroll-padding-top:84px}
+body{margin:0;font:17px/1.55 Archivo,"Helvetica Neue",Arial,sans-serif;background:var(--w);color:var(--k);overflow-x:clip;-webkit-font-smoothing:antialiased}
+[data-v=engineers] body{background:#0d0e0e;color:#f3f3ee}
+h1,h2,h3,p,ul,ol,pre,figure,dl,dd{margin:0}ul,ol{padding:0;list-style:none}
+img{display:block;max-width:100%;height:auto}
+a{color:inherit;text-underline-offset:.18em}
+button{font:inherit;color:inherit;cursor:pointer;touch-action:manipulation}
+:focus-visible{outline:3px solid #2f7bff;outline-offset:3px}
+[hidden]{display:none!important}
+.in{width:min(1200px,100% - 40px);margin-inline:auto}
+.band{padding-block:clamp(64px,9vw,128px)}
+h1,h2{font-stretch:70%;font-weight:820;letter-spacing:-.012em;line-height:.95;text-wrap:balance}
+h1{font-size:clamp(50px,8.6vw,118px)}
+h2{font-size:clamp(40px,5.8vw,78px)}
+h3{font-size:21px;font-weight:700;line-height:1.2;letter-spacing:-.01em}
+.lead{font-size:clamp(18px,1.6vw,21px);line-height:1.5;max-width:60ch;text-wrap:pretty}
+code,pre,.mono{font-family:"JetBrains Mono",ui-monospace,Menlo,monospace}
+
+/* top bar */
+#top{position:sticky;top:0;z-index:20;background:var(--o);color:var(--k);view-transition-name:top}
+#top .in{height:68px;display:grid;grid-template-columns:1fr auto 1fr;align-items:center;gap:16px}
+.logo{display:flex;align-items:center;gap:9px;font-weight:700;font-size:20px;letter-spacing:-.03em;text-decoration:none;justify-self:start}
+.logo svg{width:25px}
+.sw{display:flex;background:var(--k);border-radius:99px;padding:4px}
+.sw button{border:0;background:none;color:#fff;border-radius:99px;padding:0 20px;height:40px;font-weight:650;font-size:15px;white-space:nowrap}
+.sw button[aria-pressed=true]{background:#fff;color:var(--k)}
+#top .cta{justify-self:end;height:44px;padding:0 18px;font-size:15px}
+[data-v=engineers] #top{background:#0d0e0e;color:#f3f3ee;border-bottom:1px solid #2b2d2c}
+[data-v=engineers] #top .cta{background:#2b2d2c}
+[data-v=engineers] .sw{background:#2b2d2c}
+[data-v=engineers] .sw button[aria-pressed=true]{background:var(--o);color:var(--k)}
+[data-v=engineers] .logo svg{color:var(--o)}
+
+.cta{display:inline-flex;align-items:center;justify-content:center;gap:12px;min-height:60px;padding:0 28px;border:0;border-radius:10px;background:var(--k);color:#fff;font-weight:700;font-size:18px;text-decoration:none;transition:translate .15s}
+.cta:hover{translate:0 -2px}
+.cta svg{width:18px;flex:none}
+.or .cta{background:var(--k)}
+.cta.o{background:var(--o);color:var(--k)}
+.under{font-size:15px;margin-top:14px}
+
+/* product */
+.or{background:var(--o);color:var(--k)}
+.bl{background:var(--k);color:#fff}
+.st{background:var(--stone)}
+#p-hero{padding:clamp(36px,5vw,72px) 0 0;overflow:hidden}
+#p-hero .in{display:grid;grid-template-columns:minmax(0,1.08fr) minmax(0,.92fr);gap:clamp(28px,5vw,72px);align-items:start}
+#p-hero .copy{padding-bottom:clamp(40px,6vw,88px)}
+#p-hero .lead{margin:26px 0 32px}
+.board{background:#fff;border-radius:16px 16px 0 0;padding:26px clamp(18px,2.4vw,32px) 34px;box-shadow:0 0 0 1px #0002,0 -20px 60px #b83b0855;align-self:end}
+.board>p:first-child{font-size:15px;color:var(--soft)}
+.board h3{font-size:clamp(23px,2.2vw,29px);margin:3px 0 18px;letter-spacing:-.02em}
+.tix li{display:flex;justify-content:space-between;gap:14px;align-items:baseline;padding:9px 0;border-top:1px solid var(--line);font-size:16px;line-height:1.35}
+.tix s{color:#3d3e39;text-decoration-color:#ff6528c9;text-decoration-thickness:1.5px}
+.tix span{font-size:14px;color:#74756e;flex:none}
+.tix .you{font-weight:750}
+.tix .you span{background:var(--k);color:#fff;border-radius:4px;padding:1px 8px;font-weight:600}
+
+.note{margin-top:16px;padding-top:14px;border-top:1px solid var(--line);font-size:15px;color:var(--soft)}
+.letter{max-width:660px;margin-inline:auto;font-size:clamp(19px,1.7vw,22px);line-height:1.55}
+.letter p+p{margin-top:1.05em}
+.letter mark{background:var(--o);color:var(--k);padding:.02em .22em;box-decoration-break:clone;-webkit-box-decoration-break:clone}
+.letter .big{font-stretch:70%;font-weight:820;font-size:clamp(34px,4.4vw,58px);line-height:1;letter-spacing:-.01em;text-wrap:balance}
+
+.demo-head{display:grid;grid-template-columns:minmax(0,1.2fr) minmax(0,1fr);gap:24px 60px;align-items:end;margin-bottom:40px}
+.rule{display:flex;align-items:center;gap:20px;justify-content:space-between;background:#fff;color:var(--k);border:0;border-radius:14px;padding:18px 22px;width:100%;text-align:left}
+.rule b{display:block;font-size:clamp(18px,1.9vw,24px);line-height:1.2;letter-spacing:-.015em}
+.rule small{font-size:15px;color:#55564f}
+.rule i{flex:none;width:76px;height:42px;border-radius:99px;background:#b9b9b2;position:relative;transition:background .2s}
+.rule i:after{content:"";position:absolute;inset:4px auto 4px 4px;width:34px;border-radius:50%;background:#fff;transition:translate .2s}
+.rule[aria-checked=true] i{background:var(--o)}.rule[aria-checked=true] i:after{translate:34px}
+.screen{position:relative;margin-top:14px;border-radius:14px;overflow:hidden;background:#fff}
+.screen img{width:100%}
+.screen .on{position:absolute;inset:0;opacity:0;transition:opacity .25s}
+[data-rule=on] .screen .on{opacity:1}
+.ring{position:absolute;left:55.9%;top:16.6%;width:9.7%;height:8%;border:4px solid var(--o);border-radius:12px;opacity:0;transition:opacity .25s}
+[data-rule=off] .ring{opacity:1}
+.says{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));margin-top:30px;gap:28px}
+.says h3{font-size:16px;color:#b9b9b2;font-weight:550;margin-bottom:6px}
+.says p{font-size:19px;line-height:1.35;font-weight:600}
+.cap{font-size:14px;color:#a9aaa3;margin-top:30px;max-width:80ch}
+
+.split{display:grid;grid-template-columns:minmax(0,.8fr) minmax(0,1.2fr);gap:clamp(28px,6vw,90px)}
+.split .lead{margin-top:22px}
+.vs{display:grid;grid-template-columns:1fr 1.25fr;border-radius:16px;overflow:hidden}
+.vs>div{padding:clamp(20px,2.6vw,36px)}
+.vs>div:first-child{background:#fff}.vs>div:last-child{background:var(--o)}
+.vs h3{font-size:23px;margin-bottom:16px}
+.vs li{padding:10px 0;border-top:1px solid #0000001f;line-height:1.35}
+.vs a{text-decoration-thickness:1px}
+
+.shots{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:18px;margin-top:48px}
+.shots a{grid-column:span 2;text-decoration:none;display:flex;flex-direction:column;gap:12px}
+.shots a:nth-child(-n+2){grid-column:span 3}
+.shots span{display:block;border-radius:12px;overflow:hidden;aspect-ratio:16/10;background:#fff}
+.shots img{width:100%;height:100%;object-fit:cover;object-position:0 0;transition:scale .4s}
+.shots a:hover img{scale:1.03}
+.shots b{font-size:18px;line-height:1.3}
+.nums{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:24px;margin:44px 0 0}
+.nums dt{font-stretch:70%;font-weight:820;font-size:clamp(54px,8vw,112px);line-height:.9;letter-spacing:-.02em}
+.nums dd{margin-top:10px;max-width:26ch}
+.nums div{display:flex;flex-direction:column}
+.go{margin-top:44px}
+
+.no li{display:grid;grid-template-columns:minmax(0,.9fr) minmax(0,1.1fr);gap:8px 50px;padding:24px 0;border-top:2px solid currentColor}
+.no h3{font-size:clamp(21px,2.1vw,28px);letter-spacing:-.02em}
+.no{margin-top:44px}
+
+details{border-top:1px solid var(--line)}
+details:last-of-type{border-bottom:1px solid var(--line)}
+summary{list-style:none;display:flex;justify-content:space-between;gap:20px;padding:20px 0;font-size:clamp(19px,1.8vw,23px);font-weight:700;line-height:1.25;letter-spacing:-.015em;cursor:pointer}
+summary::-webkit-details-marker{display:none}
+summary:after{content:"+";font-weight:400;font-size:30px;line-height:.9;flex:none}
+details[open] summary:after{content:"\2212"}
+details p{padding:0 40px 22px 0;max-width:64ch}
+details p+p{margin-top:-8px}
+
+.end .in{text-align:center}
+.end .lead{margin:24px auto 34px}
+.end .row{display:flex;gap:14px;justify-content:center;flex-wrap:wrap}
+.cta.line{background:none;color:inherit;box-shadow:inset 0 0 0 2px currentColor}
+footer{padding:30px 0;font-size:15px}
+footer .in{display:flex;gap:10px 26px;flex-wrap:wrap}
+[data-v=engineers] footer{border-top:1px solid #2b2d2c}
+
+/* engineers */
+#engineers{--line:#2b2d2c;--soft:#a9aaa3}
+#engineers h1{font-stretch:88%;font-weight:720;font-size:clamp(42px,6.3vw,86px);letter-spacing:-.035em;line-height:1}
+#engineers h2{font-stretch:88%;font-weight:700;font-size:clamp(33px,4.2vw,56px);letter-spacing:-.03em;line-height:1.03}
+#engineers .lead,#engineers .dim{color:#c3c4bd}
+#e-hero{padding:clamp(40px,5.5vw,84px) 0 clamp(60px,8vw,110px)}
+#e-hero .lead{margin-top:26px}
+.pane{background:#191b1a;border-radius:12px;overflow:hidden}
+.pane h3{font-size:15px;font-weight:600;padding:13px 18px;color:#c3c4bd;border-bottom:1px solid var(--line);display:flex;justify-content:space-between;gap:12px;letter-spacing:0}
+pre{overflow-x:auto;padding:18px;font-size:14px;line-height:1.7;color:#e9e9e3}
+pre .add{display:block;margin:0 -18px;padding:0 18px;background:#ff652830;color:#ffb596;width:max-content;min-width:calc(100% + 36px)}
+[data-rule=off] pre .add{background:none;color:#6f716a;text-decoration:line-through}
+.rig{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.12fr);gap:16px;margin-top:44px}
+.rig>div{display:grid;gap:16px;align-content:start}
+.rig .rule{background:#f3f3ee}
+.outs{grid-template-columns:repeat(2,minmax(0,1fr))}
+.outs .pane:nth-child(n+3){grid-column:1/-1}
+.outs .big{padding:18px;font-size:27px;font-weight:700;letter-spacing:-.02em;line-height:1.15;min-height:98px}
+.outs .big small{display:block;font-size:14px;color:#a9aaa3;font-weight:450;letter-spacing:0;margin-top:5px;line-height:1.4}
+.outs pre{min-height:62px;white-space:pre-wrap;overflow-wrap:anywhere}
+.bad{color:#ff9a72}.good{color:#a6d9a0}
+.cmd{display:flex;align-items:stretch;background:#191b1a;border-radius:12px;overflow:hidden;max-width:100%}
+.cmd pre{flex:1;padding:20px 22px}
+.cmd button{border:0;background:var(--o);color:var(--k);font-weight:700;padding:0 24px;min-width:96px}
+.cmd+.under{color:#a9aaa3}
+.files{margin-top:40px;display:grid;grid-template-columns:minmax(0,1.25fr) minmax(0,1fr);gap:16px}
+.files ul{padding:8px 18px 16px}
+.files li{padding:11px 0;border-top:1px solid var(--line);font-size:14px;line-height:1.5}.files li:first-child{border:0}
+.files li code{color:#ffb596}.files li span{display:block;color:#a9aaa3;font-family:Archivo,sans-serif;font-size:15px}
+.one p{padding:22px 18px;font-size:clamp(20px,2vw,26px);line-height:1.35;font-weight:550;letter-spacing:-.015em}.one code{display:block;color:#ffb596;font-size:14px;font-weight:400;letter-spacing:0;margin-bottom:12px}
+.lt{background:var(--stone);color:var(--k);--line:#d0cfc8!important}
+#engineers .lt .lead,#engineers .lt .dim{color:#45463f}
+.lt .cmd,.lt .pane{color:#f3f3ee}
+table{width:100%;border-collapse:collapse;margin-top:36px;font-size:17px}
+th{text-align:left;font-weight:600;font-size:15px;color:#55564f;padding:0 16px 10px 0}
+td{border-top:1px solid #c9c8c0;padding:15px 16px 15px 0;vertical-align:top;line-height:1.4}
+td:nth-child(2){font-weight:750;white-space:nowrap;font-size:20px;letter-spacing:-.02em}
+.wide{overflow-x:auto}
+.steps{display:grid;gap:18px;margin-top:36px}
+
+::view-transition-old(root){animation:none;z-index:0}
+::view-transition-new(root){animation:open .6s cubic-bezier(.6,0,.2,1);z-index:1}
+::view-transition-group(top){z-index:5}
+@keyframes open{from{clip-path:circle(0 at 50% 34px)}to{clip-path:circle(150% at 50% 34px)}}
+
+@media(max-width:960px){
+ #p-hero .in,.demo-head,.split,.rig,.files{grid-template-columns:minmax(0,1fr)}
+ #p-hero .copy{padding-bottom:0}
+ .says{grid-template-columns:repeat(2,minmax(0,1fr))}
+}
+@media(max-width:640px){
+ #top .in{grid-template-columns:1fr auto;height:62px;gap:8px}#top .cta{display:none}
+ .sw button{padding:0 13px;font-size:14px;height:44px}
+ .logo{font-size:17px;gap:7px}.logo svg{width:22px}
+ .shots a,.shots a:nth-child(-n+2){grid-column:1/-1}
+ .vs,.no li{grid-template-columns:minmax(0,1fr)}
+ .nums{grid-template-columns:minmax(0,1fr)}
+ .ring{left:45.8%;top:37.2%;width:29.4%;height:8.6%}
+ .outs{grid-template-columns:minmax(0,1fr)}.outs .pane{grid-column:1/-1}
+ .cta{width:100%}
+ .cmd{flex-direction:column}.cmd button{min-height:52px}
+ .cmd pre,.steps pre{white-space:pre-wrap;overflow-wrap:anywhere}.rig pre{font-size:13px;padding:16px 14px}
+ td{display:block;border:0;padding:0 0 4px}tr{display:block;border-top:1px solid #c9c8c0;padding:14px 0}thead{display:none}
+ details p{padding-right:0}
+}
+@media(max-width:360px){.logo span{display:none}}
+@media(prefers-reduced-motion:reduce){*,::view-transition-new(root){transition:none!important;animation:none!important}}
+</style>
+</head>
+<body data-rule="off">
+
+<header id="top"><div class="in">
+ <a class="logo" href="https://ckluis.github.io/binnenkern/"><svg viewBox="0 0 32 34" fill="currentColor" aria-hidden="true"><path d="M16 1 32 9 16 17 0 9zM0 13l16 8 16-8v5l-16 8-16-8zm0 9 16 8 16-8v4l-16 8-16-8z"/></svg><span>Binnenkern</span></a>
+ <div class="sw" role="group" aria-label="Choose your version of this page">
+  <button id="sw-p" data-to="product" aria-pressed="true">Product</button><button id="sw-e" data-to="engineers" aria-pressed="false">Engineers</button>
+ </div>
+ <a class="cta" id="topcta" href="https://ckluis.github.io/binnenkern-erp/">See the sample</a>
+</div></header>
+
+<main id="product">
+
+<section id="p-hero" class="or"><div class="in">
+ <div class="copy">
+  <h1>Stop paying to build the part nobody buys.</h1>
+  <p class="lead">Permissions. Approvals. Inboxes. Audit trails. Help. An API. Every business product needs them, and no customer ever picked one because of them. Binnenkern is a free, open source framework that brings them along, so your team can start on the part that’s yours.</p>
+  <a class="cta" href="https://ckluis.github.io/binnenkern-erp/">See a whole product built on it <svg viewBox="0 0 18 14" fill="none" stroke="currentColor" stroke-width="2.4" aria-hidden="true"><path d="M1 7h15M10 1l6 6-6 6"/></svg></a>
+  <p class="under">It’s a sample ERP. No sign-up, no sales call.</p>
+ </div>
+ <div class="board">
+  <p>You ask for one feature</p>
+  <h3>“Let managers approve purchases.”</h3>
+  <ul class="tix">
+   <li class="you">Decide who may approve, and how much <span>Your team</span></li>
+   <li class="you">Design the screen <span>Your team</span></li>
+   <li><s>Check the permission on the server</s> <span>Comes along</span></li>
+   <li><s>Hide the button from everyone else</s> <span>Comes along</span></li>
+   <li><s>Tell people why they can’t, and who can</s> <span>Comes along</span></li>
+   <li><s>Handle two managers clicking at once</s> <span>Comes along</span></li>
+   <li><s>Put it in the right person’s inbox</s> <span>Comes along</span></li>
+   <li><s>Record who approved what, and when</s> <span>Comes along</span></li>
+   <li><s>Add it to the API, and document it</s> <span>Comes along</span></li>
+   <li><s>Let an AI assistant do it, with the same limits</s> <span>Comes along</span></li>
+  </ul>
+  <p class="note">Your engineers write the rule down once. The rest follows from it.</p>
+ </div>
+</div></section>
+
+<section class="band"><div class="in"><div class="letter">
+ <p>Dear person with the roadmap,</p>
+ <p>You know why your product should exist. There’s a clever bit in the middle. It might be how you price, or match, or plan. It’s the thing customers will switch for.</p>
+ <p>Now look at what gets built first.</p>
+ <p>Roles. Then the exception to the roles. A list with filters, then someone asks to save the filters. Export. Email. PDFs. “Who changed this?” A help page. An API, because one big prospect wants it. And this year, something for that prospect’s AI assistant to talk to.</p>
+ <p><mark>Nobody will buy your product for that list. Nobody will buy it without that list.</mark></p>
+ <p>So the budget goes there, and the clever bit waits.</p>
+ <p>Then it gets worse, because you learn something and change your mind. Good product people do. But the rule you want to change now lives in the button, the server, the API, the help page and the assistant. Somebody updates four of the five.</p>
+ <p class="big">That’s the bill nobody showed you: not building it, but keeping it in agreement.</p>
+</div></div></section>
+
+<section class="band bl"><div class="in">
+ <div class="demo-head">
+  <h2>Change your mind. The whole product keeps up.</h2>
+  <p class="lead">In Binnenkern a rule is written down once, and every part of the product reads it from there. Here’s one we added to the sample ERP. It took two lines. Flip it.</p>
+ </div>
+ <button class="rule" role="switch" aria-checked="true" id="rule-p"><span><b>No order ships without the customer’s order number.</b><small class="state">The rule is on. The Release button is gone.</small></span><i></i></button>
+ <div class="screen">
+  <picture><source media="(max-width:640px)" srcset="img/order-off-m.webp" width="780" height="1040"><img src="img/order-off-d.webp" width="1920" height="960" alt="A sales order for Harbor Foods with a purple Release order button. The inbox shows 82 items."></picture>
+  <picture class="on"><source media="(max-width:640px)" srcset="img/order-on-m.webp" width="780" height="1040"><img src="img/order-on-d.webp" width="1920" height="960" alt="The same order without the Release order button. The inbox shows 81 items."></picture>
+  <div class="ring"></div>
+ </div>
+ <div class="says" aria-live="polite">
+  <div><h3>The inbox</h3><p data-on="81 things to do. This order has left the list." data-off="82 things to do, this order among them."></p></div>
+  <div><h3>Someone asks why</h3><p data-on="“Add the customer’s order number first.”" data-off="Nothing to explain. The order can go."></p></div>
+  <div><h3>An AI assistant tries</h3><p data-on="Blocked, and it gets the same reason." data-off="Allowed. It sees what will change first."></p></div>
+  <div><h3>Another system tries</h3><p data-on="Refused, with the same sentence." data-off="Accepted. The order is released."></p></div>
+ </div>
+ <p class="cap">These are the real screens and answers of the sample ERP with fictional data, recorded on December 23, 2026 before and after the change.</p>
+</div></section>
+
+<section class="band st"><div class="in split">
+ <div>
+  <h2>Spend your team on what’s yours.</h2>
+  <p class="lead">Your people still decide how the business works, and they still design every screen. The screens are ordinary HTML and CSS, so the product looks like you and not like a template.</p>
+  <p class="lead">What comes along is what you’d otherwise plan, build, test and keep up to date. Each link shows it at work in the sample.</p>
+ </div>
+ <div class="vs">
+  <div><h3>What you make</h3><ul>
+   <li>The clever bit</li><li>The rules of your business</li><li>Your design</li><li>Payments and other outside services</li><li>Hosting and support</li>
+  </ul></div>
+  <div><h3>What comes along</h3><ul>
+   <li><a href="https://ckluis.github.io/binnenkern-erp/#roles">Roles that see only their own work</a></li>
+   <li><a href="https://ckluis.github.io/binnenkern-erp/#purchase">Approvals, with limits per person</a></li>
+   <li><a href="https://ckluis.github.io/binnenkern-erp/#home">An inbox of what waits for you</a></li>
+   <li><a href="https://ckluis.github.io/binnenkern-erp/#access">Invites, passwords and passkeys</a></li>
+   <li><a href="https://ckluis.github.io/binnenkern-erp/#talk">Discussions on any record</a></li>
+   <li><a href="https://ckluis.github.io/binnenkern-erp/#email">Email with templates and PDFs</a></li>
+   <li><a href="https://ckluis.github.io/binnenkern-erp/#lists">Filters, saved views and bulk actions</a></li>
+   <li><a href="https://ckluis.github.io/binnenkern-erp/#import">CSV imports you can undo</a></li>
+   <li>History, help, an API and tools for AI assistants</li>
+  </ul></div>
+ </div>
+</div></section>
+
+<section class="band or"><div class="in">
+ <h2>We tested it on the dullest, hardest product we could think of.</h2>
+ <p class="lead" style="margin-top:22px">An ERP has every tedious feature there is, which makes it a good test. You probably don’t want to build one. But if the framework can carry a cash register, a factory floor and a payroll in one product, it can probably carry yours.</p>
+ <div class="shots">
+  <a href="https://ckluis.github.io/binnenkern-erp/#till"><span><img loading="lazy" src="img/till.webp" width="1200" height="861" alt="A till with product tiles on the left and a ticket on the right."></span><b>A till for the shop</b></a>
+  <a href="https://ckluis.github.io/binnenkern-erp/#projects"><span><img loading="lazy" src="img/timeline.webp" width="1200" height="565" alt="A project timeline where six tasks follow each other."></span><b>A timeline for the project manager</b></a>
+  <a href="https://ckluis.github.io/binnenkern-erp/#support"><span><img loading="lazy" src="img/issue.webp" width="1200" height="815" alt="A support issue with the conversation and the time left to solve it."></span><b>A support desk with a clock</b></a>
+  <a href="https://ckluis.github.io/binnenkern-erp/#shop"><span><img loading="lazy" src="img/shop.webp" width="1200" height="590" alt="A shop floor page with large cards for each job."></span><b>Big buttons for the workshop</b></a>
+  <a href="https://ckluis.github.io/binnenkern-erp/#home"><span><img loading="lazy" src="img/home.webp" width="1200" height="878" alt="The home page of someone in finance, with overdue invoices."></span><b>A morning list for finance</b></a>
+ </div>
+ <dl class="nums">
+  <div><dt>171</dt><dd>kinds of record, from leads to payslips</dd></div>
+  <div><dt>244</dt><dd>things people can do to them, each with its own rules</dd></div>
+  <div><dt>0</dt><dd>lines of server code written for it. The framework runs the definitions.</dd></div>
+ </dl>
+ <a class="cta go" href="https://ckluis.github.io/binnenkern-erp/">See a whole product built on it <svg viewBox="0 0 18 14" fill="none" stroke="currentColor" stroke-width="2.4" aria-hidden="true"><path d="M1 7h15M10 1l6 6-6 6"/></svg></a>
+</div></section>
+
+<section class="band"><div class="in">
+ <h2>Hold on. It’s not for everybody.</h2>
+ <ul class="no">
+  <li><h3>You’re making a game, a social app or a website.</h3><p>Binnenkern is for software where people work on records together: customers, orders, cases, bookings, jobs. Outside that, it’s the wrong tool.</p></li>
+  <li><h3>You need it certified and supported today.</h3><p>This is a preview. It has no security certification, no support contract and no promise yet that the next version won’t change things. Build a prototype on it. Don’t put real customer data in it until your own people have checked it.</p></li>
+  <li><h3>Thousands of people will save at the same moment.</h3><p>Changes are saved one at a time. That’s quick, a few thousandths of a second each, but it’s a ceiling. Your engineers should test it against your numbers.</p></li>
+ </ul>
+</div></section>
+
+<section class="band bl"><div class="in split">
+ <h2>The offer is almost rude. It’s free.</h2>
+ <div>
+  <p class="lead" style="margin-top:0">No license fee. No price per seat. No “contact us” where the price should be. The code is on GitHub under the MIT license, which lets you use it, change it and sell what you make with it.</p>
+  <p class="lead">You won’t find a savings percentage here, because nobody has measured one. Here’s what we can say: your data sits in a normal PostgreSQL database that you own, and the way out is written down before you go in.</p>
+  <p class="lead"><a href="https://github.com/ckluis/binnenkern/blob/main/docs/ARCHITECTURE.md#leaving-binnenkern">Read how to leave Binnenkern</a></p>
+ </div>
+</div></section>
+
+<section class="band"><div class="in split">
+ <h2>Fair questions</h2>
+ <div>
+  <details open><summary>Is this a no-code tool?</summary><p>No. Your engineers write the definitions and the screens in ordinary text files, and add their own code where a calculation needs it. You won’t be dragging boxes around, and you won’t hit the wall where the boxes stop.</p></details>
+  <details><summary>We have AI writing our code now. Do we still need this?</summary><p>AI makes the first version cheap. It doesn’t make five copies of a rule agree with each other next March. With one definition there’s less to write, less to review and less to get out of step, whoever does the typing.</p></details>
+  <details><summary>Will it look like everyone else’s product?</summary><p>Only if you want it to. The sample ERP has its own look, made with plain HTML and CSS. A designer can change a screen and refresh the page to see it.</p></details>
+  <details><summary>My engineers will say they can build this themselves.</summary><p>They can. Ask them how long the ten tickets at the top of this page would take, and then ask what you’d rather have in that time. After that, send them the other version of this page. It’s written for them and it doesn’t flatter the framework.</p></details>
+  <details><summary>What if the project stops?</summary><p>You keep the code, the license and your database. You’d have to maintain the framework yourself or move off it, and that’s real work. It’s a fair reason to start with something small.</p></details>
+ </div>
+</div></section>
+
+<section class="band or end"><div class="in">
+ <h2>Look at the sample. Then make an engineer look at it.</h2>
+ <p class="lead">You can judge what it does. They can judge how it does it. The other half of this page has the commands, the timings and the limits.</p>
+ <div class="row">
+  <a class="cta" href="https://ckluis.github.io/binnenkern-erp/">See a whole product built on it</a>
+  <button class="cta line" id="send">Copy the link for your engineer</button>
+ </div>
+ <p class="under" id="sent" role="status">&nbsp;</p>
+</div></section>
+</main>
+
+<main id="engineers" hidden>
+<section id="e-hero"><div class="in">
+ <h1>Two lines changed. The button, the API, the inbox and the agent all noticed.</h1>
+ <p class="lead">Binnenkern is a Go framework for business software. You declare records, rules and actions once. The server enforces them and derives the rest, so there’s no second copy to forget. Switch the change off and on.</p>
+ <div class="rig">
+  <div>
+   <button class="rule" role="switch" aria-checked="true" id="rule-e"><span><b>Require a customer order number</b><small class="state">Applied</small></span><i></i></button>
+   <div class="pane"><h3>app.json <span>the whole diff</span></h3><pre>"releasable": [
+<span class="add">+ {"Field": "sor_reference", "Op": "present"},</span>  {"Field": "sor_status", "Op": "eq",
+   "Values": ["Booked"]},
+  …
+],
+
+"release_order": {
+  "Resource": "orders",
+  "Scope": "releasable",
+  "Set": {"sor_status": "Released"},
+  "Refusals": {
+<span class="add">+   "sor_reference": "Add the customer's order number first.",</span>    …
+  }
+}</pre></div>
+  </div>
+  <div class="outs" aria-live="polite">
+   <div class="pane"><h3>Page</h3><div class="big" data-on="No button&lt;small&gt;/app/orders/1 leaves it out&lt;/small&gt;" data-off="Release order&lt;small&gt;The button is on /app/orders/1&lt;/small&gt;"></div></div>
+   <div class="pane"><h3>Inbox</h3><div class="big" data-on="81&lt;small&gt;The order left the list&lt;/small&gt;" data-off="82&lt;small&gt;The order waits for release&lt;/small&gt;"></div></div>
+   <div class="pane"><h3>POST /api/actions/release_order</h3><pre data-on="&lt;b class=bad&gt;409&lt;/b&gt; Add the customer's order number first." data-off="&lt;b class=good&gt;200&lt;/b&gt; {&quot;sor_id&quot;:1, &quot;sor_status&quot;:&quot;Released&quot;, …}"></pre></div>
+   <div class="pane"><h3>MCP plan, release_order on 1</h3><pre data-on="&quot;status&quot;: &lt;b class=bad&gt;&quot;blocked&quot;&lt;/b&gt;,
+&quot;reason&quot;: &quot;Add the customer's order number first.&quot;" data-off="&quot;status&quot;: &lt;b class=good&gt;&quot;available&quot;&lt;/b&gt;,
+&quot;changes&quot;: Status, Booked → Released"></pre></div>
+   <div class="pane"><h3>binnenkern why "Why can't I release order 1?"</h3><pre data-on="release_order · &lt;b class=bad&gt;blocked&lt;/b&gt;
+  reason Add the customer's order number first." data-off="release_order · &lt;b class=good&gt;available&lt;/b&gt;
+  Status · Booked → Released"></pre></div>
+  </div>
+ </div>
+ <p class="under dim">Recorded from the sample ERP at commit cb02d04 on December 23, 2026. Outputs are shortened. An edit can’t get around the action either: a PATCH to that order answers “use a named action to change orders”.</p>
+</div></section>
+
+<section class="band lt"><div class="in">
+ <h2>Don’t take our word for it. Run it.</h2>
+ <p class="lead" style="margin:18px 0 30px">You need Go 1.25 or later. You don’t need PostgreSQL, Node or an account. This starts a sample CRM on your own machine.</p>
+ <div class="cmd"><pre id="cmd1">git clone https://github.com/ckluis/binnenkern
+cd binnenkern
+go run ./cmd/binnenkern dev -app apps/fieldwork -port 8182</pre><button data-copy="cmd1">Copy</button></div>
+ <p class="under" style="color:#55564f">Then open http://127.0.0.1:8182/app/opportunities. Everyone who can reach that port can edit, so keep it local.</p>
+</div></section>
+
+<section class="band"><div class="in">
+ <h2>You’ve fixed this bug before.</h2>
+ <p class="lead" style="margin-top:20px">Someone changes when an order may ship. The endpoint gets it. The button doesn’t, so users click and get an error. Support’s article is wrong until a customer says so. The agent keeps trying because its tool description never changed.</p>
+ <div class="files">
+  <div class="pane"><h3>One rule in a typical stack <span>illustration</span></h3><ul>
+   <li><code>OrderPage.tsx</code><span>disables the button</span></li>
+   <li><code>orders.controller.ts</code><span>checks it again, slightly differently</span></li>
+   <li><code>openapi.yaml</code><span>documents the error, if someone remembers</span></li>
+   <li><code>worklist.sql</code><span>finds the orders that are ready</span></li>
+   <li><code>help/releasing-an-order.md</code><span>explains last year’s version</span></li>
+   <li><code>tools/release_order.json</code><span>tells the agent when to call it</span></li>
+  </ul></div>
+  <div class="pane one"><h3>The same rule in Binnenkern</h3><p><code>app.json</code>“releasable” is a named condition. The action, the page, the inbox, the API and the MCP tools all evaluate that one.</p></div>
+ </div>
+</div></section>
+
+<section class="band" style="padding-top:0"><div class="in split">
+ <div>
+  <h2>159 lines in, a working app out.</h2>
+  <p class="lead">The starter has books and authors. Two JSON files hold the definitions, and a few small files hold the page. There’s no code generation step and nothing to keep in sync with generated files.</p>
+ </div>
+ <div class="steps" style="margin-top:0">
+  <div class="cmd"><pre id="cmd2">go build -o binnenkern ./cmd/binnenkern
+./binnenkern new my-books
+./binnenkern dev -app my-books -port 8188</pre><button data-copy="cmd2">Copy</button></div>
+  <div class="pane"><h3>What the server gives you for it</h3><pre>/app/books         HTML, rendered by the server
+/api/books         read, create, update, versioned
+/openapi.json      with your limits and enums
+/help              from your labels and descriptions
+/mcp               42 tools, 8 of them for your records
+stale write        409 and a reason</pre></div>
+  <p class="dim">Set the title limit to 12 while a longer title is stored, and the server won’t start: “invalid bok_title on books #2: can have 12 characters at most”.</p>
+ </div>
+</div></section>
+
+<section class="band or"><div class="in">
+ <h2>Does it hold up past a demo?</h2>
+ <p class="lead" style="margin-top:18px;color:var(--k)">The ERP is how we find out. When it needs something the framework lacks, the framework gets it.</p>
+ <dl class="nums">
+  <div><dt>0</dt><dd>lines of application Go. There are 8,832 lines of Go tests.</dd></div>
+  <div><dt>2,866</dt><dd>fields in 171 tables, with 244 actions on them</dd></div>
+  <div><dt>824</dt><dd>MCP tools and 616 API paths, none written by hand</dd></div>
+ </dl>
+ <p style="margin-top:34px;max-width:66ch">The other side of that zero: registry.json and app.json come to about 66,000 lines of formatted JSON, and the screens are 476 HTML files. The complexity of an ERP didn’t vanish. It moved to a place you can query, diff and test.</p>
+ <a class="cta go" href="https://github.com/ckluis/binnenkern-erp">Read the ERP’s source</a>
+</div></section>
+
+<section class="band"><div class="in split">
+ <div>
+  <h2>It breaks your rules on purpose.</h2>
+  <p class="lead">Because rules are data, the framework can remove them one at a time and check whether your tests notice. It can also print what every role may do, so a pull request that widens a permission shows the line.</p>
+ </div>
+ <div class="steps" style="margin-top:0">
+  <div class="cmd"><pre id="cmd3">binnenkern rights   -app my-app -compare my-app/rights.txt
+binnenkern mistakes -app my-app -rights my-app/rights.txt</pre><button data-copy="cmd3">Copy</button></div>
+  <p class="dim">“mistakes” drops a condition, unlocks a date or hands a role an action it shouldn’t have. Every one that slips through is printed. <a href="https://github.com/ckluis/binnenkern/blob/main/docs/GUIDE.md#make-deliberate-mistakes">How it works</a></p>
+ </div>
+</div></section>
+
+<section class="band lt"><div class="in">
+ <h2>Timings, with the small print attached</h2>
+ <div class="wide"><table>
+  <thead><tr><th>What</th><th>Time</th><th>Measured how</th></tr></thead>
+  <tbody>
+  <tr><td>Read one deal, workspace in memory</td><td>0.43 ms</td><td>Median of 20 reads, in process, very small database</td></tr>
+  <tr><td>The same read after loading the workspace</td><td>29 ms</td><td>Same test, with the workspace evicted every time</td></tr>
+  <tr><td>ERP screens and reports over 10.8 million records</td><td>30 to 200 ms</td><td>On a laptop with PostgreSQL</td></tr>
+  <tr><td>Save a change in the ERP</td><td>2 to 7 ms</td><td>Saves run one after another, so this is also the ceiling</td></tr>
+  </tbody></table></div>
+ <p style="margin-top:24px;max-width:70ch">These come from the maintainer’s own machine and leave out your network. Scripts to repeat them are in the repositories: <a href="https://github.com/ckluis/binnenkern/blob/main/docs/TENANCY.md#reproduce-a-measurement">fleet.sh</a> for the first two and <a href="https://github.com/ckluis/binnenkern-erp#what-is-missing">TestScale</a> for the others.</p>
+</div></section>
+
+<section class="band"><div class="in">
+ <h2>Reasons to say no</h2>
+ <ul class="no">
+  <li><h3>Writes are serialized</h3><p class="dim">Binnenkern commits one write at a time per application. Long lists are read straight from PostgreSQL, so reading isn’t the limit. If you expect heavy concurrent writes, measure first.</p></li>
+  <li><h3>The formats will move</h3><p class="dim">It’s a preview. The catalog format, the APIs and the Go interface can change, and there’s no support window or security certification.</p></li>
+  <li><h3>You’ll learn a vocabulary</h3><p class="dim">Suffixes like _acc_fk carry meaning, and app.json has its own keys for limits, lifecycles and inboxes. It’s documented, but it’s a thing to learn that isn’t on anyone’s CV.</p></li>
+  <li><h3>Production is still yours</h3><p class="dim">TLS, rate limits, backups, payments and an identity provider are your job. A native mobile app needs its own client.</p></li>
+ </ul>
+</div></section>
+
+<section class="band" style="padding-top:0"><div class="in split">
+ <h2>What you’re about to ask</h2>
+ <div>
+  <details open><summary>What happens when JSON isn’t enough?</summary><p>You register a Go function under a name and declare which fields it reads and writes. The engine checks what it proposes and rejects undeclared writes. For work outside that contract, keep a separate service and use the API or the delivery queue.</p></details>
+  <details><summary>Can an agent do damage?</summary><p>It gets the permissions of its caller and nothing more. On the focused endpoint, /mcp?focus=guide, it asks for a plan first, and executing needs the receipt of that plan plus a confirmation. If the record changed in between, it needs a new plan. Your agent host still has to put a person in front of that confirmation.</p></details>
+  <details><summary>How much of the UI do I have to accept?</summary><p>None of it. Pages are Go html/template files with components, and you write the CSS. Edit one and refresh. Or skip the pages and use the API from your own client.</p></details>
+  <details><summary>How do I get out?</summary><p>Your rows are in typed PostgreSQL tables and the definitions export separately. You’d reimplement the policies and effects in the new system, and that’s most of the work. <a href="https://github.com/ckluis/binnenkern/blob/main/docs/ARCHITECTURE.md#leaving-binnenkern">The steps are written down.</a></p></details>
+  <details><summary>Where’s the rest?</summary><p><a href="https://ckluis.github.io/binnenkern/">The full tour</a> covers the database, tenancy, privacy, observability and evaluations. <a href="https://github.com/ckluis/binnenkern/blob/main/docs/GUIDE.md">The guide</a> covers how to use them.</p></details>
+ </div>
+</div></section>
+
+<section class="band or end"><div class="in">
+ <h2>Give it one sitting, and try to break it.</h2>
+ <p class="lead" style="color:var(--k)">Start the CRM, change a rule and see if you can find a surface that disagrees. If you do, that’s a bug, and we’d like to hear about it.</p>
+ <div class="row">
+  <button class="cta" data-copy="cmd1">Copy the commands</button>
+  <a class="cta line" href="https://github.com/ckluis/binnenkern">Open the repository</a>
+ </div>
+</div></section>
+</main>
+
+<footer><div class="in"><span>Binnenkern, MIT license, preview</span><a href="https://ckluis.github.io/binnenkern/">Full tour</a><a href="https://ckluis.github.io/binnenkern-erp/">Sample ERP</a><a href="https://github.com/ckluis/binnenkern">GitHub</a></div></footer>
+
+<script>
+{
+const root=document.documentElement,$=s=>document.querySelector(s),all=s=>document.querySelectorAll(s);
+const views=['product','engineers'],calm=matchMedia('(prefers-reduced-motion:reduce)');
+const top_=$('#topcta');
+function paint(v){
+  root.dataset.v=v;
+  views.forEach(n=>$('#'+n).hidden=n!==v);
+  all('.sw button').forEach(b=>b.setAttribute('aria-pressed',b.dataset.to===v));
+  rule(v==='engineers');
+  top_.textContent=v==='product'?'See the sample':'Get the code';
+  top_.href=v==='product'?'https://ckluis.github.io/binnenkern-erp/':'https://github.com/ckluis/binnenkern';
+}
+let current='';
+function show(v,save){
+  if(current===v)return;
+  current=v;
+  const go=()=>{paint(v);scrollTo({top:0,behavior:'instant'})};
+  if(save)location.hash=v;
+  document.startViewTransition&&!calm.matches?document.startViewTransition(go):go();
+}
+all('.sw button').forEach(b=>b.addEventListener('click',()=>show(b.dataset.to,true)));
+const named=()=>views.includes(location.hash.slice(1))?location.hash.slice(1):'product';
+addEventListener('hashchange',()=>show(named()));
+
+function rule(on){
+  document.body.dataset.rule=on?'on':'off';
+  all('.rule').forEach(b=>b.setAttribute('aria-checked',on));
+  $('#rule-p .state').textContent=on?'The rule is on. The Release button is gone.':'The rule is off. Anyone in the role can release this order. Flip it on.';
+  $('#rule-e .state').textContent=on?'Applied':'Reverted';
+  all('[data-on]').forEach(e=>e.innerHTML=e.dataset[on?'on':'off']);
+}
+all('.rule').forEach(b=>b.addEventListener('click',()=>rule(document.body.dataset.rule!=='on')));
+current=named();paint(current);if(current!=='product')requestAnimationFrame(()=>scrollTo(0,0));
+
+async function copy(text,b,done){
+  const was=b.textContent;
+  try{await navigator.clipboard.writeText(text);b.textContent=done}catch{b.textContent='Copying is blocked here'}
+  setTimeout(()=>b.textContent=was,2200);
+}
+all('[data-copy]').forEach(b=>b.addEventListener('click',()=>copy($('#'+b.dataset.copy).textContent,b,'Copied')));
+const link='https://ckluis.github.io/binnenkern/why/#engineers';
+$('#send').addEventListener('click',e=>{copy(link,e.currentTarget,'Link copied');$('#sent').textContent=link});
+}
+</script>
+</body>
+</html>
