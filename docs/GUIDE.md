@@ -1261,6 +1261,59 @@ The copied value follows the lookup. A line that grows from 90 to 120 pieces get
 
 A form that starts with a customer in its address, such as `/app/create?resource=orders&sor_acc_fk=8`, fills in what that customer brings along.
 
+### Keep amounts in the currency of a customer
+
+An invoice to Hamburg is in euros, and the books are in dollars. Name the field that holds the currency on each amount, and say on the same record what one unit is worth. `AccountingCurrency` in `app.json` is the currency of the books.
+
+```json
+{"name": "inv_currency", "enum": ["USD", "EUR", "JPY"], "follows": "inv_acc_fk.acc_currency", "derived": true, "optional": true},
+{"name": "inv_day_fk", "derived": true, "optional": true, "infer": {
+  "match": {"day_currency": "inv_currency"}, "latest": {"day_from": "inv_issued"}, "always": true, "look": true}},
+{"name": "inv_rate", "rate": "inv_currency", "from": "inv_day_fk.day_worth"},
+{"name": "inv_amount", "formula": "sum(ivl_amount)", "currencyField": "inv_currency", "home": "inv_home"},
+{"name": "inv_home", "formula": "sum(ivl_home)", "unit": "USD"}
+```
+
+Only the parts about currencies are shown. The lines follow the currency and the rate of their invoice, and `ivl_home` is `ivl_amount * ivl_rate`.
+
+| Property | What it does |
+| --- | --- |
+| `currencyField` | The amount is in the currency that this field names. It is rounded and checked with the decimals of that currency, so yen have none. |
+| `rate` | What one unit of that currency is worth in the books. In the currency of the books it is always 1. A rate that somebody types stays until the currency changes. A record without a rate is refused, with your `refusal` if there is one. `{currency}` in it becomes the code. |
+| `home` | The field with the same amount in the books. Lists sort and add up by it. |
+
+An empty code stands for the currency of the books, so existing records need no change. A customer with documents keeps its currency. Without any, it can still change.
+
+**Copied amounts.** A price in dollars that an invoice in euros copies with `from`, or that an action copies with `$`, changes at the rate of the invoice. What a caller types is in euros already. An amount in a third currency is skipped, so the next source in `from` counts. An action that would put a dollar amount of a bank line on a payment in euros is refused.
+
+**No mixed sums.** The app does not start when a formula adds up two currencies, or puts euros in a field in dollars. The check follows the currency through every step: euros times a rate are dollars. A sum over other records needs proof that they share the currency. Either their code follows this record, or the link has to agree:
+
+```json
+{"name": "pal_inv_fk", "agrees": {"pal_currency": "inv_currency"}}
+```
+
+Two functions help where a value depends on the currency. `is(code, USD)` is 1 for that currency and 0 for others, and `same(first, second)` compares two codes. An empty code counts as the currency of the books. This is the change of a ledger account, in the currency of the account:
+
+```
+jln_change * is(jln_held, USD) + jln_foreign * same(jln_held, jln_currency) * (1 - is(jln_held, USD))
+```
+
+**Gains and losses.** Keep both values on a payment: what the invoice was worth in the books, and what the money is worth on the day. For a payment in parts, `ratio(pal_open_home * pal_amount, pal_open)` takes the same share of the value as of the invoice, and the last part takes what is left, to the cent. The difference is the gain or loss.
+
+**Around it.** `Instalments` take a `Value` for the parts and for the document, and divide the value in the books along with the amount. `Statements` take a `Currency`, the field of the party. `Suggestions` only pair amounts in the same currency. An action with `Attach` refuses records in another one. A CSV download adds a column with the code.
+
+**In a page**, pass the record along, because the amount alone does not say its currency:
+
+```html
+{{exact "inv_amount" .inv_amount .}}
+{{total $invoices (home "inv_amount")}}
+{{totalIn $invoices "inv_amount" "EUR"}}
+```
+
+`exact`, `show` and `inputAmount` take the record or a code. `total` refuses a field in several currencies. `home` names the field to add up instead, and `totalIn` adds up the records in one currency. `rounded 10.126 "EUR"` rounds like a record does. The inputs of an action carry the currency they will have in `.Unit`, when that is known.
+
+**Older data.** A new field can start with what another one held: `"was": "pay_amount"` on `pay_home`. A record in another currency starts with the default instead.
+
 ### Hold records while a total is too high
 
 `follows` can also name a calculated field, and `while` limits it to the records in a view. The value then moves with every save that changes the total:
@@ -1449,7 +1502,7 @@ The collection and each of its groups then have `Ages`, a list with `Label`, `To
 ]}}
 ```
 
-`Party` lists the links that lead to the party, also through another document. `Less` takes the amount off. All amounts need the same unit. Read an account with `GET /api/statements/receivable/7?period=2026-11`, with the MCP tool `statement`, or with `statement "receivable" 7 "2026-11"` in a template. The answer has the opening balance, each document with the balance after it, and the closing balance. It takes the periods above. A caller who cannot read one of the resources gets no statement, and `canState "receivable"` tells a template in advance.
+`Party` lists the links that lead to the party, also through another document. `Less` takes the amount off. All amounts need the same unit, or name the field with the currency of the party as `Currency`. Read an account with `GET /api/statements/receivable/7?period=2026-11`, with the MCP tool `statement`, or with `statement "receivable" 7 "2026-11"` in a template. The answer has the opening balance, each document with the balance after it, and the closing balance. It takes the periods above. A caller who cannot read one of the resources gets no statement, and `canState "receivable"` tells a template in advance.
 
 A long account can show its newest documents first of all: `statement "receivable" 7 "2026" 200`, or `newest=200` in the API. `rows` then has the last 200, and `earlier` has the `count` and the `balance` of the ones before. `count` is the number of all documents in the period.
 

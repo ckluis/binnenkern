@@ -55,7 +55,7 @@ The generated data tag uses the row currency. Static report sums and generic HTM
 {"from":"books","sum":"bok_price","group":"bok_currency"}
 ```
 
-There is no automatic mixed-currency ledger or retroactive revaluation. Platform subscription billing remains USD.
+To copy, convert and compare such amounts, and to keep their value in the books, see [Keep amounts in the currency of a customer](GUIDE.md#keep-amounts-in-the-currency-of-a-customer). Platform subscription billing remains USD.
 
 POST /api/measure and the MCP tool convert_measure take decimal strings. Supported units include kg, g, lb, oz, m, km, mi, ft, C, F, K, L, galUS, galUK, hours, min and s. US presentation converts selected metric fields. An explicit conversion works independently of viewer defaults. The calculation uses rational arithmetic. Quantity results round to nine fractional digits and currency results round to the target minor unit, with ties away from zero.
 
