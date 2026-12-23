@@ -1313,6 +1313,41 @@ func (l reportsOf) Nets(collection string, groups ...any) (nets, error) {
 	return out, nil
 }
 
+// Translated is the difference that comes from translating each company, as
+// debits less credits. It is what a collection of balances lacks to add up to
+// nothing.
+func (l reportsOf) Translated(collection string) (nets, error) {
+	var every []any
+	seen := map[string]bool{}
+	for _, x := range l {
+		sets, _ := x.Report["collections"].(map[string]*collectionResult)
+		if c := sets[collection]; c != nil {
+			for _, b := range c.Balances {
+				if !seen[b.Value] {
+					seen[b.Value] = true
+					every = append(every, b.Value)
+				}
+			}
+		}
+	}
+	out, e := l.Nets(collection, every...)
+	out.Any, out.Sum = false, tidy(-out.Sum)
+	for i, x := range l {
+		out.Each[i] = tidy(-out.Each[i])
+		out.Any = out.Any || x.Rate != 0
+	}
+	return out, e
+}
+
+// Plus adds up two rows of balances.
+func (n nets) Plus(o nets) nets {
+	out := nets{Each: slices.Clone(n.Each), Sum: tidy(n.Sum + o.Sum), Any: n.Any || o.Any}
+	for i := range min(len(out.Each), len(o.Each)) {
+		out.Each[i] = tidy(out.Each[i] + o.Each[i])
+	}
+	return out
+}
+
 // across runs a report in every company that the viewer may open.
 func (v *view) across(name, period string) (reportsOf, error) {
 	root := v.a.main()

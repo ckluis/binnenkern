@@ -38,7 +38,7 @@ func bookkeepers(t *testing.T) (*suite, func(), bk.Options) {
 	t.Helper()
 	o := bk.Options{Dir: partners(t, inEuros()...), DatabaseURL: os.Getenv("BK_COMPANIES_TEST_DATABASE"), HoldSchedules: true, Now: func() time.Time { return time.Date(2026, 6, 15, 12, 0, 0, 0, time.UTC) },
 		Identities: []bk.Identity{{Login: "admin", User: 1, Role: "admin", Secret: "admin"}}}
-	page := `{{print books}} {{range booksIn}}{{.}},{{end}}{{range companies}}({{.Word}} {{.Books}}){{end}}{{$a := across "stand" (query "period")}}{{range $a}}[{{.Name}} {{.Rate}}]{{end}}{{range rows "accounts"}}{{$n := $a.Nets "now" .lac_id}} | {{.lac_id}}{{range $n.Each}} {{.}}{{end}} = {{$n.Sum}}{{end}} |{{with between (query "period")}}{{range .Pairs}} ; {{.Here}} {{.There}} {{.Difference}} {{.Unbooked}} {{.Other}}{{end}}{{$b := .}}{{range rows "accounts"}} , {{.lac_id}} {{$b.Less false .lac_id}}{{end}} ,{{end}}`
+	page := `{{print books}} {{range booksIn}}{{.}},{{end}}{{range companies}}({{.Word}} {{.Books}}){{end}}{{$a := across "stand" (query "period")}}{{range $a}}[{{.Name}} {{.Rate}}]{{end}}{{range rows "accounts"}}{{$n := $a.Nets "now" .lac_id}} | {{.lac_id}}{{range $n.Each}} {{.}}{{end}} = {{$n.Sum}}{{end}} |{{with $a.Translated "now"}} moved{{range .Each}} {{.}}{{end}} = {{.Sum}} {{.Any}} {{(.Plus .).Sum}} {{end}}{{with between (query "period")}}{{range .Pairs}} ; {{.Here}} {{.There}} {{.Difference}} {{.Unbooked}} {{.Other}}{{end}}{{$b := .}}{{range rows "accounts"}} , {{.lac_id}} {{$b.Less false .lac_id}}{{end}} ,{{end}}`
 	if e := os.WriteFile(filepath.Join(o.Dir, "pages/sum/index.html"), []byte(page), 0o600); e != nil {
 		t.Fatal(e)
 	}
@@ -72,6 +72,7 @@ func TestBookRules(t *testing.T) {
 		{`"Average":["Income","Expense"]`, `"Average":["Asset"]`, "different values"},
 		{`"Average":["Income","Expense"]`, `"Average":["None"]`, "different values"},
 		{`"Closing":["Asset","Debt"]`, `"Closing":[]`, "different values"},
+		{`"name":"mak_currency","label":"mak_currency","type":"string","description":"A field.","enum":["USD",`, `"name":"mak_currency","label":"mak_currency","type":"string","description":"A field.","enum":[`, "has to offer"},
 		{`"Kind":"lac_type","Closing"`, `"Kind":"lac_name","Closing"`, "Kind"},
 		{`"Rates":{"Resource":"rates","Currency":"rat_code","From":"rat_from","Worth":"rat_worth","Source":"rat_first"},`, ``, "needs Companies.Rates"},
 		{`"Exchange":61`, `"Exchange":50`, "of its own"},
@@ -173,7 +174,7 @@ func TestBooksInAnotherCurrency(t *testing.T) {
 		// The bank counts at the rate of the last day, sales at the average of
 		// February, and the capital at that of its day.
 		page := a.do("GET", "/app/sum?period=2026-03", "", 200)
-		for _, want := range []string{"[Tools &amp; Co 0][Harbour 1.2]", "| 10 -60 1416 = 1356 |", "| 30 0 -1000 = -1000 |", "| 40 0 -322 = -322 |", "| 60 60 120 = 180 |"} {
+		for _, want := range []string{"[Tools &amp; Co 0][Harbour 1.2]", "| 10 -60 1416 = 1356 |", "| 30 0 -1000 = -1000 |", "| 40 0 -322 = -322 |", "| 60 60 120 = 180 |", "| moved 0 -214 = -214 true -428 "} {
 			has(t, page, want)
 		}
 		// Later months keep what was earned at the rate of February.

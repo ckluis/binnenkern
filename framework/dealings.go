@@ -93,6 +93,9 @@ type Dealing struct {
 type Partner struct {
 	Field  string
 	Values Row
+	// Currency is the field for the currency of the partner. A new one starts
+	// with that of the document.
+	Currency string `json:",omitempty"`
 }
 
 const (
@@ -267,6 +270,9 @@ func (a *Engine) checkDealings() error {
 		}
 		if f := r.field(p.Field); f == nil || f.Type != "string" || !f.Optional || !f.Unique || f.Formula != "" || slices.Contains(c.Own[route], p.Field) {
 			return fmt.Errorf("invalid field %q in Companies.Partners. It is an optional and unique text", p.Field)
+		}
+		if p.Currency != "" && !r.fieldOrNil(p.Currency).isCode() {
+			return fmt.Errorf("%q in Companies.Partners is not a choice of currencies", p.Currency)
 		}
 		for name, v := range p.Values {
 			if f := r.field(name); f == nil || name == p.Field || f.Ref != "" && !a.isShared(f.Ref) || !a.checkValue(f, v, nil, a.resource(c.Resource)) {
@@ -838,6 +844,12 @@ func (a *Engine) pack(deal Row) (p *parcel, ready bool, e error) {
 				if p.Person > 0 {
 					one[name] = float64(p.Person)
 				}
+			}
+		}
+		if partner.Currency != "" {
+			one[partner.Currency] = a.config.AccountingCurrency
+			if codes := slices.Compact(slices.Sorted(maps.Values(p.Money))); len(codes) == 1 {
+				one[partner.Currency] = codes[0]
 			}
 		}
 		a.resource(list).usual(one)

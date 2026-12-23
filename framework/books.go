@@ -75,6 +75,9 @@ func (a *Engine) checkBooks() error {
 	}
 	for _, route := range c.Shared {
 		for _, f := range a.resource(route).Fields {
+			if a.opt.Company == "" && route != d.Resource && f.isCode() && !slices.Contains(f.Enum, a.config.AccountingCurrency) {
+				return bad(f.Name + " is shared and has to offer the currency of the books, because it is a foreign one in a company with other books")
+			}
 			if f.Ref == d.Resource {
 				return bad(route + " is shared and links to " + d.Resource + ", which a company with other books has for itself")
 			}
