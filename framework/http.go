@@ -2,6 +2,7 @@ package binnenkern
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -70,7 +71,7 @@ func (root *Engine) Handler() http.Handler {
 			if served {
 				return
 			}
-			output := &mountedWriter{ResponseWriter: w, base: "/" + root.opt.AppPrefix}
+			output := &mountedWriter{ResponseWriter: w, base: "/" + root.opt.AppPrefix, own: root.opt.Company != "", others: cmp.Or(root.opt.group, root.group)}
 			defer func() {
 				// Half a page is not an answer.
 				if v := recover(); v != nil {
@@ -124,7 +125,9 @@ func (root *Engine) Handler() http.Handler {
 		meter.mark("ingress")
 		var release func()
 		var err error
-		if readOnly {
+		if readOnly && r.Method == "GET" && root.readsTogether(r.URL.Path) {
+			release, err = root.allTogether(alone)
+		} else if readOnly {
 			release, err = root.acquire(!alone)
 		} else {
 			release, err = root.commandDecision(r.Context())
@@ -152,6 +155,10 @@ func (root *Engine) Handler() http.Handler {
 		if !ok {
 			w.Header().Set("WWW-Authenticate", `Basic realm="Binnenkern"`)
 			http.Error(w, "Sign in required", 401)
+			return
+		}
+		if !root.works(id) && !strings.HasPrefix(r.URL.Path, "/static/") && !strings.HasSuffix(r.URL.Path, ".css") && !strings.HasSuffix(r.URL.Path, ".js") {
+			root.noEntry(w, r, id, inside && (r.URL.Path == "/" || r.URL.Path == root.config.Home))
 			return
 		}
 		w.Header().Set("X-Catalog-Version", fmt.Sprint(root.version))
@@ -270,7 +277,7 @@ func (root *Engine) Handler() http.Handler {
 			a.calculateHTTP(w, r)
 			return
 		}
-		if a.exportHTTP(w, r, !reader) || a.importHTTP(w, r, !reader) || a.printHTTP(w, r, !reader) || a.viewsHTTP(w, r, !reader) || a.inboxHTTP(w, r, !reader) || a.discussionsHTTP(w, r, !reader) || a.filesHTTP(w, r, !reader) || a.mailHTTP(w, r, !reader) || a.schedulesHTTP(w, r, !reader) || a.weekHTTP(w, r, !reader) || a.commandsHTTP(w, r, !reader) {
+		if a.exportHTTP(w, r, !reader) || a.importHTTP(w, r, !reader) || a.printHTTP(w, r, !reader) || a.viewsHTTP(w, r, !reader) || a.inboxHTTP(w, r, !reader) || a.discussionsHTTP(w, r, !reader) || a.filesHTTP(w, r, !reader) || a.mailHTTP(w, r, !reader) || a.schedulesHTTP(w, r, !reader) || a.weekHTTP(w, r, !reader) || a.companiesHTTP(w, r, !reader) || a.commandsHTTP(w, r, !reader) {
 			return
 		}
 		if a.policy != nil && r.Method == "GET" && a.rolePage(w, r) {
@@ -433,13 +440,17 @@ func (root *Engine) Handler() http.Handler {
 		}
 		http.NotFound(w, r)
 	}
-	return http.NewCrossOriginProtection().Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	one := http.NewCrossOriginProtection().Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if !root.distant() || root.opt.ReadAPI {
 			serve(w, r, false)
 			return
 		}
 		root.attempt(w, r, serve)
 	}))
+	if root.group != nil {
+		return root.group.handler(one)
+	}
+	return one
 }
 
 func (a *Engine) help(w http.ResponseWriter, r *http.Request, editor bool) {

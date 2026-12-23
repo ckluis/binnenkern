@@ -128,7 +128,7 @@ func (a *Engine) preparePrivacy(ctx context.Context, tx *sql.Tx) error {
 					return err
 				}
 				if a.version != 0 {
-					id, err := storeVersion(ctx, tx, appKey(a.config.Name), a.version, a.snapshotModel(), "system", "Import field privacy policies", a.graph(true))
+					id, err := storeVersion(ctx, tx, a.storeName(), a.version, a.snapshotModel(), "system", "Import field privacy policies", a.graph(true))
 					if err != nil {
 						return err
 					}

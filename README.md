@@ -64,6 +64,7 @@ Open [Books](http://127.0.0.1:8188/app/books). Change the markup in `my-books/co
 | How do I plan depreciation or a cost over several months? | [Amounts over time](docs/GUIDE.md#lay-an-amount-out-over-time) |
 | How do I look up a price by customer, quantity and day? | [Find the price that counts](docs/GUIDE.md#find-the-price-that-counts) |
 | How do I invoice in euros and keep books in dollars? | [Amounts in the currency of a customer](docs/GUIDE.md#keep-amounts-in-the-currency-of-a-customer) |
+| How do I keep the books of two companies apart, and their customers together? | [Several companies](docs/GUIDE.md#keep-several-companies-in-one-workspace) |
 | How do I hold orders of a customer over the credit limit? | [Hold records while a total is too high](docs/GUIDE.md#hold-records-while-a-total-is-too-high) |
 | How do I compare sales by customer, product or person? | [Compare figures by any subject](docs/GUIDE.md#compare-figures-by-any-subject) |
 | How much cash should come in and go out? | [Say how much cash to expect](docs/GUIDE.md#say-how-much-cash-to-expect) |

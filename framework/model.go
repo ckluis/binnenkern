@@ -186,6 +186,8 @@ type Config struct {
 	Mail  *Mail  `json:"Mail,omitempty"`
 	// Accounts lets people sign in with a password of their own.
 	Accounts *Accounts `json:"Accounts,omitempty"`
+	// Companies lets one workspace keep several companies.
+	Companies *Companies `json:"Companies,omitempty"`
 	// Schedules run actions on a date or by the calendar.
 	Schedules *Schedules `json:"Schedules,omitempty"`
 	// Inbox lists what waits for a person. Homes has the numbers on the home
@@ -299,6 +301,13 @@ type State struct {
 	Events   []Row            `json:"events"`
 	Feedback []Feedback       `json:"feedback"`
 	Fired    map[string]bool  `json:"fired"`
+	// Companies are those after the first. A company that follows the first
+	// one keeps up to which revision and definitions it did, and what did not
+	// fit here.
+	Companies []Company         `json:"companies,omitempty"`
+	Taken     int               `json:"taken,omitempty"`
+	Follows   int64             `json:"follows,omitempty"`
+	Behind    map[string]string `json:"behind,omitempty"`
 }
 type Options struct {
 	BootstrapFile   string
@@ -348,6 +357,12 @@ type Options struct {
 	Address                                       string
 	Dir, File, Password, ReaderToken, DatabaseURL string
 	InitDatabase                                  bool
+	// Company is the word of a company after the first, see Companies. Only
+	// maintenance opens one by itself.
+	Company string
+	group   *group
+	seed    map[string]json.RawMessage
+	first   *State
 }
 type Engine struct {
 	sources       sources
@@ -401,7 +416,13 @@ type Engine struct {
 	model             []Resource
 	state             State
 	db                *database
-	ranked            ranking
+	// group holds the companies next to this one, and first what this company
+	// knows about the one it follows.
+	group      *group
+	first      leader
+	sharedNews []recentChange
+	newsFrom   int
+	ranked     ranking
 	// door holds who may sign in, when the application asks for that.
 	door *book
 	// The records a planned extension has to write.
@@ -419,6 +440,9 @@ func load(path string, out any) error {
 	return nil
 }
 func Open(o Options) (*Engine, error) {
+	if e := o.alone(); e != nil {
+		return nil, e
+	}
 	if e := validatePrefix(&o); e != nil {
 		return nil, e
 	}
@@ -515,7 +539,9 @@ func Open(o Options) (*Engine, error) {
 			}
 			seed = o.BootstrapFile
 		}
-		if e := load(seed, &raw); e != nil {
+		if o.seed != nil {
+			raw = o.seed
+		} else if e := load(seed, &raw); e != nil {
 			return nil, e
 		}
 	}
@@ -525,6 +551,9 @@ func Open(o Options) (*Engine, error) {
 		}
 	}
 	s := State{Rows: map[string][]Row{}, Revision: 1, Fired: map[string]bool{}, Events: []Row{}, Feedback: []Feedback{}}
+	if o.first != nil {
+		s.Taken, s.Follows = o.first.Taken, o.first.Follows
+	}
 	for _, r := range a.model {
 		var rows []Row
 		if data, ok := raw[r.Alias]; ok {
@@ -647,7 +676,21 @@ func Open(o Options) (*Engine, error) {
 			return nil, e
 		}
 	}
+	a.first.seen.Store(int64(a.state.Taken))
+	a.newsFrom = a.state.Revision
 	if !o.InitDatabase && !o.CheckOnly {
+		// A company takes over what changed before it does any work.
+		if a.follower() && o.seed == nil {
+			done, e := a.beginDecision()
+			if e != nil {
+				a.Close()
+				return nil, e
+			}
+			done()
+		}
+		a.openCompanies()
+	}
+	if !o.InitDatabase && !o.CheckOnly && o.seed == nil {
 		a.startObservation()
 		a.startJobs()
 		a.startDelivery()
@@ -663,7 +706,10 @@ func Open(o Options) (*Engine, error) {
 	return a, nil
 }
 func (a *Engine) Close() {
-	if a.door != nil {
+	if a.group != nil {
+		a.group.close()
+	}
+	if a.door != nil && a.opt.group == nil {
 		a.door.finish(10 * time.Second)
 	}
 	if a.stopReports != nil {
@@ -872,6 +918,9 @@ func (a *Engine) checkModel() error {
 		return err
 	}
 	if err := a.checkInbox(); err != nil {
+		return err
+	}
+	if err := a.checkCompanies(); err != nil {
 		return err
 	}
 	if err := a.checkLocks(); err != nil {
@@ -1355,34 +1404,16 @@ func (a *Engine) commit(s State) error {
 	if e := a.validate(s); e != nil {
 		return e
 	}
+	if e := a.passToFirst(&s); e != nil {
+		return e
+	}
 	s.Revision++
 	if a.db != nil {
 		if e := a.storeSQL(s); e != nil {
 			return e
 		}
-	} else if file := a.opt.File; file != "" {
-		if e := os.MkdirAll(filepath.Dir(file), 0700); e != nil {
-			return e
-		}
-		out, e := os.CreateTemp(filepath.Dir(file), ".save-*")
-		if e != nil {
-			return e
-		}
-		defer os.Remove(out.Name())
-		e = a.saveState(out, s)
-		if e == nil {
-			e = out.Sync()
-		}
-		ce := out.Close()
-		if e != nil {
-			return e
-		}
-		if ce != nil {
-			return ce
-		}
-		if e = os.Rename(out.Name(), file); e != nil {
-			return e
-		}
+	} else if e := a.saveFile(s); e != nil {
+		return e
 	}
 	if a.db == nil && a.commandKey != "" {
 		a.repeats = append(a.repeats, answered{a.commandKey, a.commandHash, s.Revision})
@@ -1391,11 +1422,13 @@ func (a *Engine) commit(s State) error {
 	if s.receipt != nil && a.db == nil {
 		a.remember(a.score(s))
 	}
+	erased := s.pendingCleanup
 	s.pendingCleanup = nil
 	s.receipt = nil
 	s.retold, s.recast = nil, nil
 	dropped := s.dropped
 	s.dropped = nil
+	a.tell(s, erased)
 	a.adopt(s)
 	a.dropBlobs(dropped)
 	return nil
@@ -1427,4 +1460,32 @@ func browserClass(pattern string) string {
 		}
 	}
 	return ""
+}
+
+// saveFile replaces the file of a workspace without a database.
+func (a *Engine) saveFile(s State) error {
+	file := a.opt.File
+	if file == "" {
+		return nil
+	}
+	if e := os.MkdirAll(filepath.Dir(file), 0700); e != nil {
+		return e
+	}
+	out, e := os.CreateTemp(filepath.Dir(file), ".save-*")
+	if e != nil {
+		return e
+	}
+	defer os.Remove(out.Name())
+	e = a.saveState(out, s)
+	if e == nil {
+		e = out.Sync()
+	}
+	ce := out.Close()
+	if e != nil {
+		return e
+	}
+	if ce != nil {
+		return ce
+	}
+	return os.Rename(out.Name(), file)
 }

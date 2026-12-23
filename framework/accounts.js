@@ -93,8 +93,8 @@ const ready=at=>{
   b.onclick=async()=>{input.select();try{await navigator.clipboard.writeText(input.value);b.textContent='Copied'}catch{b.textContent='Press copy'}}
  }
  for(const role of all('[data-role]',at)){
-  const form=role.form,team=form.querySelector('[data-team-of]'),note=form.querySelector('[data-note-of]')
-  const show=()=>{const o=role.selectedOptions[0];note.textContent=o?.dataset.note||'';if(team)team.hidden=!(o&&'team' in o.dataset)}
+  const form=role.form,team=form.querySelector('[data-team-of]'),note=form.querySelector('[data-note-of]'),companies=form.querySelector('[data-companies]')
+  const show=()=>{const o=role.selectedOptions[0];note.textContent=o?.dataset.note||'';if(team)team.hidden=!(o&&'team' in o.dataset);if(companies)companies.hidden=o?.value==='admin'}
   role.addEventListener('change',show);show()
  }
  for(const user of all('[data-user]',at)){

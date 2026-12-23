@@ -115,12 +115,29 @@ var pageLink = regexp.MustCompile(`(?i)[[:space:]](?:href|action)\s*=\s*["']/[^"
 type mountedWriter struct {
 	http.ResponseWriter
 	base string
-	html bytes.Buffer
+	// own puts the addresses of services below the base as well, because each
+	// company answers its own.
+	own    bool
+	others *group
+	html   bytes.Buffer
 }
 
+func (w *mountedWriter) mount(path string) string {
+	if w.others.leads(path) {
+		return path
+	}
+	if w.own {
+		head, _, _ := strings.Cut(strings.TrimPrefix(path, "/"), "/")
+		switch head, _, _ = strings.Cut(head, "?"); head {
+		case "api", "actions", "mcp", "query":
+			return w.base + path
+		}
+	}
+	return mounted(w.base, path)
+}
 func (w *mountedWriter) WriteHeader(status int) {
 	if loc := w.Header().Get("Location"); loc != "" {
-		w.Header().Set("Location", mounted(w.base, loc))
+		w.Header().Set("Location", w.mount(loc))
 	}
 	w.ResponseWriter.WriteHeader(status)
 }
@@ -136,7 +153,7 @@ func (w *mountedWriter) flush() {
 	}
 	out := pageLink.ReplaceAllFunc(w.html.Bytes(), func(attr []byte) []byte {
 		i := bytes.IndexByte(attr, '/')
-		return []byte(string(attr[:i]) + mounted(w.base, string(attr[i:len(attr)-1])) + string(attr[len(attr)-1:]))
+		return []byte(string(attr[:i]) + w.mount(string(attr[i:len(attr)-1])) + string(attr[len(attr)-1:]))
 	})
 	w.ResponseWriter.Write(out)
 }
@@ -166,6 +183,12 @@ func (a *Engine) routePage(w http.ResponseWriter, r *http.Request) (*http.Reques
 		path = "/"
 	}
 	head, _, _ := strings.Cut(strings.TrimPrefix(path, "/"), "/")
+	own := a.opt.Company != "" && (head == "api" || head == "actions" || head == "mcp" || head == "query") && path != "/"+head+"/"
+	if own && !strings.Contains(path, "..") && !strings.Contains(path, "//") {
+		r = r.Clone(r.Context())
+		r.URL.Path, r.URL.RawPath = path, ""
+		return r, false, false
+	}
 	if strings.Contains(path, "//") || strings.Contains(path, "..") || strings.Contains(path, "\\") || head == "api" || head == "actions" || head == "mcp" || head == "query" || head == "static" || head == a.opt.AppPrefix || strings.Contains(head, ".") {
 		http.NotFound(w, r)
 		return r, true, true

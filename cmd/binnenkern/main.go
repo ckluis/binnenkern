@@ -59,6 +59,7 @@ func main() {
 	key := flag.String("catalog-key", "", "application key for PostgreSQL")
 	adopt := flag.Bool("adopt-db", false, "import definitions into an existing PostgreSQL installation")
 	migrate := flag.Bool("import-state", false, "initialize from existing local .data/state.json")
+	company := flag.String("company", "", "word of a company after the first, for a maintenance operation on it")
 	readAPI := flag.Bool("read-api", false, "serve only authenticated SQL record reads without caching business data")
 	protect := flag.Bool("protect", false, "offline migration to encrypted PostgreSQL fields")
 	replay := flag.Bool("replay-privacy", false, "apply outstanding erasures to an isolated restore")
@@ -137,6 +138,12 @@ func main() {
 		log.Fatal(e)
 	}
 	o := bk.Options{Accounts: os.Getenv("BINNENKERN_ACCOUNTS") == "on", Address: os.Getenv("BINNENKERN_ADDRESS"), KeepRows: keep, MaxResidentRows: *limit, AppPrefix: *prefix, Release: os.Getenv("BINNENKERN_RELEASE"), HoldSchedules: os.Getenv("BINNENKERN_SCHEDULES") == "off", FixedPages: os.Getenv("BINNENKERN_FIXED_PAGES") == "1", DisableObservation: os.Getenv("BINNENKERN_DISABLE_OBSERVATION") == "1", StrictText: os.Getenv("BINNENKERN_STRICT_TEXT") == "1", ErasureDirectory: os.Getenv("BINNENKERN_ERASURE_DIRECTORY"), KeyDirectory: os.Getenv("BINNENKERN_KEY_DIRECTORY"), FileDirectory: os.Getenv("BINNENKERN_FILES"), PrivacyKey: keyBytes, Protect: *protect, ReadAPI: *readAPI, Tenant: os.Getenv("BINNENKERN_TENANT"), CatalogKey: *key, Adopt: *adopt, ImportState: *migrate, ReplayPrivacy: *replay, CheckOnly: *replay || *protect || *check || *totals != "" || *files != "" || *catalog != "" || *adopt, Dir: *dir, File: filepath.Join(*dir, ".data", "state.json"), DatabaseURL: os.Getenv("BINNENKERN_DATABASE_URL"), InitDatabase: *initDB, Password: os.Getenv("BINNENKERN_PASSWORD"), ReaderToken: os.Getenv("BINNENKERN_READER_TOKEN"), ReaderOwner: owner}
+	if *company != "" {
+		if !o.CheckOnly || *adopt || *catalog != "" {
+			log.Fatal("use -company with -check, -totals, -files, -protect or -replay-privacy")
+		}
+		o.Company, o.AppPrefix = *company, *company
+	}
 	if name != "" || *inspect || *offer != "" || *invite != "" {
 		o.CheckOnly = true
 	}

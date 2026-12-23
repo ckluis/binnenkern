@@ -28,6 +28,9 @@ type Identity struct {
 	Team        []int
 	Grants      map[string][]int
 	Expires     *time.Time
+	// Companies are the words of the companies somebody works in, and first for
+	// the first one. Without any it is the first one only. See Companies.
+	Companies []string `json:"Companies,omitempty"`
 }
 type ActionGate struct{ Scope, Explanation string }
 type ClaimQueue struct {

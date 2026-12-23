@@ -119,7 +119,7 @@
   if(parent?.value){body.set('parent',parent.name);body.set('value',parent.value)}
   let html
   try{
-   const response=await fetch('/query/quick',{method:'POST',body})
+   const response=await fetch(service('/query/quick'),{method:'POST',body})
    if(!response.ok)throw Error()
    html=await response.text()
   }catch{return notice('The server did not answer. Try again.')}
@@ -199,7 +199,7 @@
    if(id&&!text)find(String(id)).then(rows=>{const x=rows.find(x=>String(x.id)===String(id));if(x&&input.value===String(id)){keep(id,x.name);c.show()}}).catch(()=>{})
   }
   const find=async q=>{
-   const response=await fetch('/query/references',{method:'POST',body:new URLSearchParams({resource:box.dataset.picker,field:box.dataset.key,q,parent:parent()?.value||''})})
+   const response=await fetch(service('/query/references'),{method:'POST',body:new URLSearchParams({resource:box.dataset.picker,field:box.dataset.key,q,parent:parent()?.value||''})})
    if(!response.ok)throw Error()
    return response.json()
   }

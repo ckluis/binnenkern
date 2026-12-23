@@ -54,7 +54,7 @@
    const many=/^(\d+(?:[.,]\d+)?)\s*[*×x]\s*(.+)$/i.exec(text),count=many?Number(many[1].replace(',','.')):1,code=many?many[2]:text
    const form=entry(),from=form?.dataset.from
    try{
-    const response=await fetch('/api/codes?code='+encodeURIComponent(code))
+    const response=await fetch(service('/api/codes?code=')+encodeURIComponent(code))
     const all=response.ok?await response.json():[],found=all.filter(x=>x.route===from)
     const number=!found.length&&form.dataset.numbered&&all.filter(x=>x.ofRoute===from)
     if(number&&number.length===1){beep(true);return put(number[0].of,number[0].about,count,number[0].title)}

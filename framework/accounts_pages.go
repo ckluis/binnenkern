@@ -394,6 +394,18 @@ func (v *view) accessPage() (template.HTML, error) {
 			others[i].Chosen = false
 		}
 	}
+	var offices []accessOption
+	for _, p := range a.places(Identity{Role: "admin"}) {
+		o := accessOption{Value: p.Word, Label: p.Name, Chosen: p.Here}
+		switch {
+		case chosen != nil:
+			o.Chosen = Identity{Role: "one", Companies: chosen.Companies}.worksIn(strings.TrimPrefix(p.Word, "first"))
+		case len(form["company"]) > 0:
+			o.Chosen = slices.Contains(form["company"], p.Word)
+		}
+		offices = append(offices, o)
+	}
+	data["Companies"] = offices
 	data["Users"], data["Others"], data["NewName"] = users, others, a.nameField() != ""
 	if tab == "roles" {
 		var list []accessRole

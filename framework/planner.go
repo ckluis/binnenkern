@@ -70,13 +70,16 @@ func (a *Engine) planEdit(r Resource, in Row) ExecutionPlan {
 	if a.db == nil {
 		return full("File store")
 	}
+	if a.main().follower() && (a.isShared(r.Route) || r.Route == a.config.Companies.Resource) {
+		return full("List of all companies")
+	}
 	if c := a.config.Rollup; c != nil && c.Child == r.Route && c.Phase != nil {
 		return full("Parent phase")
 	}
 	if a.spreadOn(r.Route) {
 		return full("Amounts spread over time")
 	}
-	if a.calculated(r) || a.shares(r.Route) {
+	if a.calculated(r) || a.isShared(r.Route) {
 		return full("Calculated amounts")
 	}
 	if a.weighed(r.Route) {
@@ -152,6 +155,9 @@ func (a *Engine) actionPlan(name string, values Row) ExecutionPlan {
 	full := func(why string) ExecutionPlan { return ExecutionPlan{"workspace", why, nil} }
 	if a.db == nil {
 		return full("File store")
+	}
+	if a.main().follower() && (a.isShared(d.Resource) || d.Resource == a.config.Companies.Resource) {
+		return full("List of all companies")
 	}
 	for _, rule := range a.config.Evaluations[name].Criteria {
 		if rule.Child != "" {

@@ -309,6 +309,7 @@ func (a *Engine) bootstrap() (bool, error) {
 			key = appKey(c.Name)
 		}
 	}
+	key = storeName(key, a.opt.Company)
 	db, err := sql.Open("pgx", a.opt.DatabaseURL)
 	if err != nil {
 		return false, err
@@ -334,7 +335,7 @@ func (a *Engine) bootstrap() (bool, error) {
 		if e := load(filepath.Join(a.opt.Dir, "app.json"), &c); e != nil {
 			return false, e
 		}
-		if appKey(c.Name) != key {
+		if storeName(c.Name, a.opt.Company) != key {
 			return false, errors.New("unknown catalog key")
 		}
 		return false, nil
@@ -346,7 +347,7 @@ func (a *Engine) bootstrap() (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	if appKey(s.Config.Name) != key {
+	if storeName(s.Config.Name, a.opt.Company) != key {
 		return false, errors.New("catalog identity mismatch")
 	}
 	a.config, a.model = s.Config, s.Model
@@ -359,7 +360,7 @@ func (a *Engine) installCatalog(ctx context.Context, tx *sql.Tx, s State) error 
 	if _, err := tx.ExecContext(ctx, kernDDL); err != nil {
 		return err
 	}
-	key := appKey(a.config.Name)
+	key := a.storeName()
 	if _, err := tx.ExecContext(ctx, "INSERT INTO kern.application_app(app_key) VALUES($1)", key); err != nil {
 		return err
 	}
@@ -370,7 +371,11 @@ func (a *Engine) installCatalog(ctx context.Context, tx *sql.Tx, s State) error 
 		return err
 	}
 	tmp := &Engine{config: a.config, model: a.model, state: s, actor: a.actor, opt: a.opt}
+	// The checks are about the records of the first company.
 	for _, test := range tmp.checks() {
+		if a.opt.Company != "" {
+			break
+		}
 		if !test.Pass {
 			return fmt.Errorf("bootstrap check failed: %s", test.Name)
 		}
@@ -386,7 +391,7 @@ func (a *Engine) guardVersion(ctx context.Context, tx *sql.Tx) error {
 		return nil
 	}
 	var active int64
-	if err := tx.QueryRowContext(ctx, "SELECT app_active FROM kern.application_app WHERE app_key=$1 FOR SHARE", appKey(a.config.Name)).Scan(&active); err != nil {
+	if err := tx.QueryRowContext(ctx, "SELECT app_active FROM kern.application_app WHERE app_key=$1 FOR SHARE", a.storeName()).Scan(&active); err != nil {
 		return err
 	}
 	if active != a.version {
@@ -486,7 +491,7 @@ func (a *Engine) versionSnapshot(id int64) (Snapshot, error) {
 		return Snapshot{}, e
 	}
 	defer tx.Rollback()
-	return readVersion(ctx, tx, appKey(a.config.Name), id)
+	return readVersion(ctx, tx, a.storeName(), id)
 }
 func (a *Engine) swap(b *Engine, id int64) {
 	a.config = b.config
@@ -505,7 +510,7 @@ func (a *Engine) refreshCatalog(ctx context.Context) error {
 		return nil
 	}
 	var active int64
-	if err := a.db.QueryRow("SELECT app_active FROM kern.application_app WHERE app_key=$1", appKey(a.config.Name)).Scan(&active); err != nil {
+	if err := a.db.QueryRow("SELECT app_active FROM kern.application_app WHERE app_key=$1", a.storeName()).Scan(&active); err != nil {
 		return err
 	}
 	if active == a.version {
@@ -545,6 +550,9 @@ func (a *Engine) publish(s Snapshot, base int64, author, message string) (int64,
 	return a.publishPlan(s, base, author, message, false)
 }
 func (a *Engine) publishPlan(s Snapshot, base int64, author, message string, extend bool) (int64, error) {
+	if a.main().follower() && !a.main().first.taking {
+		return 0, fmt.Errorf("every company has the definitions of the first one, so change them there")
+	}
 	if a.version == 0 || base != a.version {
 		return 0, conflict
 	}
@@ -564,7 +572,7 @@ func (a *Engine) publishPlan(s Snapshot, base int64, author, message string, ext
 		return 0, err
 	}
 	defer tx.Rollback()
-	key := appKey(a.config.Name)
+	key := a.storeName()
 	var current int64
 	if err = tx.QueryRowContext(ctx, "SELECT app_active FROM kern.application_app WHERE app_key=$1 FOR UPDATE", key).Scan(&current); err != nil {
 		return 0, err
@@ -620,7 +628,7 @@ func (a *Engine) history() ([]Row, error) {
 	if a.version == 0 {
 		return out, nil
 	}
-	rows, e := a.db.Query("SELECT ver_id,ver_author,ver_message,ver_created,ver_digest FROM kern.version_ver WHERE ver_app_fk=$1 ORDER BY ver_id DESC", appKey(a.config.Name))
+	rows, e := a.db.Query("SELECT ver_id,ver_author,ver_message,ver_created,ver_digest FROM kern.version_ver WHERE ver_app_fk=$1 ORDER BY ver_id DESC", a.storeName())
 	if e != nil {
 		return nil, e
 	}
@@ -796,7 +804,15 @@ func (a *Engine) acquire(read bool) (func(), error) {
 	if read {
 		a.mu.RLock()
 		if a.db == nil {
-			return a.mu.RUnlock, nil
+			fresh, err := a.news(context.Background())
+			if err == nil && !fresh {
+				return a.mu.RUnlock, nil
+			}
+			a.mu.RUnlock()
+			if err != nil {
+				return nil, err
+			}
+			return a.beginDecision()
 		}
 		var id int64
 		ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
@@ -805,10 +821,13 @@ func (a *Engine) acquire(read bool) (func(), error) {
 		var key string
 		err := a.db.QueryRowContext(ctx, "SELECT revision,fingerprint FROM "+a.db.schema+"registry CROSS JOIN "+a.db.schema+"privacy_settings WHERE id=1").Scan(&rev, &key)
 		if err == nil && a.version != 0 {
-			err = a.db.QueryRowContext(ctx, "SELECT app_active FROM kern.application_app WHERE app_key=$1", appKey(a.config.Name)).Scan(&id)
+			err = a.db.QueryRowContext(ctx, "SELECT app_active FROM kern.application_app WHERE app_key=$1", a.storeName()).Scan(&id)
 		}
 		if err == nil && key == a.keyID() && id == a.version && rev == a.state.Revision {
-			return a.mu.RUnlock, nil
+			var fresh bool
+			if fresh, err = a.news(ctx); err == nil && !fresh {
+				return a.mu.RUnlock, nil
+			}
 		}
 		a.mu.RUnlock()
 		if err != nil {

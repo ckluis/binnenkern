@@ -40,7 +40,7 @@ func (a *Engine) connect(s *State) error {
 	if e != nil {
 		return e
 	}
-	a.db = &database{db, q("bk_"+strings.ToLower(strings.ReplaceAll(a.config.Name, " ", "_"))) + "."}
+	a.db = &database{db, q("bk_"+a.storeName()) + "."}
 	db.SetMaxOpenConns(4)
 	// Installing or loading a large workspace takes longer than a request may.
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
@@ -391,7 +391,7 @@ func (a *Engine) storeSQL(s State) error {
 
 // Verify that the persisted semantic model still covers the physical columns.
 func (a *Engine) verifyColumns(ctx context.Context, tx *sql.Tx) error {
-	schema := "bk_" + strings.ToLower(strings.ReplaceAll(a.config.Name, " ", "_"))
+	schema := "bk_" + a.storeName()
 	refs, err := tx.QueryContext(ctx, `SELECT src.relname, col.attname, tn.nspname, dst.relname, target.attname
 FROM pg_constraint c JOIN pg_class src ON src.oid=c.conrelid
 JOIN pg_namespace sn ON sn.oid=src.relnamespace

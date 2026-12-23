@@ -783,6 +783,25 @@ func (a *Engine) administer(r *http.Request, form url.Values, v *visit) error {
 		}
 		return out
 	}
+	// offices are the companies that were ticked, when there is a choice.
+	offices := func(kept []string) (out []string, e error) {
+		list := a.places(Identity{Role: "admin"})
+		if len(list) == 0 || form.Get("chooses") == "" {
+			return kept, nil
+		}
+		for _, p := range list {
+			if slices.Contains(form["company"], p.Word) {
+				out = append(out, p.Word)
+			}
+		}
+		if len(out) == 0 && form.Get("role") != "admin" {
+			return nil, refuse("Choose at least one company.")
+		}
+		if slices.Equal(out, []string{"first"}) {
+			out = nil
+		}
+		return out, nil
+	}
 	show := func(x *account, token string, first bool, during string) {
 		base := a.opt.Address
 		if base == "" {
@@ -809,6 +828,10 @@ func (a *Engine) administer(r *http.Request, form url.Values, v *visit) error {
 	switch form.Get("do") {
 	case "invite":
 		x := &account{Login: tidyLogin(form.Get("login")), Role: form.Get("role"), User: parseID(form.Get("user")), Team: team(form.Get("role"))}
+		var e error
+		if x.Companies, e = offices(nil); e != nil {
+			return e
+		}
 		if a.open() && x.Role != "admin" {
 			return refuse("Start with an administrator. Nobody could let the others in otherwise.")
 		}
@@ -873,7 +896,18 @@ func (a *Engine) administer(r *http.Request, form url.Values, v *visit) error {
 			if x.Role != role {
 				more += ", was " + a.roleLabel(x.Role)
 			}
-			x.Role, x.Team = role, next
+			works, e := offices(x.Companies)
+			if e != nil {
+				return "", e
+			}
+			if !slices.Equal(works, x.Companies) {
+				var names []string
+				for _, p := range a.places(Identity{Role: role, Companies: works}) {
+					names = append(names, p.Name)
+				}
+				more += ", works in " + strings.Join(names, " and ")
+			}
+			x.Role, x.Team, x.Companies = role, next, works
 			return more, a.checkAccount(x)
 		})
 		if e != nil {
@@ -976,6 +1010,10 @@ func (a *Engine) administer(r *http.Request, form url.Values, v *visit) error {
 		}
 		until := b.time().Add(time.Duration(days) * 24 * time.Hour)
 		x := &account{Login: tidyLogin(form.Get("login")), Program: true, Role: form.Get("role"), User: parseID(form.Get("user")), Expires: &until}
+		var e error
+		if x.Companies, e = offices(nil); e != nil {
+			return e
+		}
 		if strings.Contains(x.Login, "@") || !loginName.MatchString(x.Login) {
 			return refuse("Give the key a short name, such as webshop or stock-scanner.")
 		}

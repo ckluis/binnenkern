@@ -1,7 +1,8 @@
 // One explicit recording per document. No DOM text, values, key events or URLs.
 ;(async()=>{
+ const base='own' in document.currentScript.dataset?document.querySelector('script[data-base]').dataset.base:''
  let policy={}
- const getPolicy=async()=>{try{const r=await fetch('/observe/policy',{cache:'no-store'});return r.ok&&(policy=await r.json()).enabled}catch{return false}}
+ const getPolicy=async()=>{try{const r=await fetch(base+'/observe/policy',{cache:'no-store'});return r.ok&&(policy=await r.json()).enabled}catch{return false}}
  if(!await getPolicy())return
  const control=document.createElement('button')
  control.type='button';control.textContent='Share replay';control.title='Share a wireframe of this page with authorized support staff'
@@ -28,7 +29,7 @@
   const rect=event?.target?.getBoundingClientRect?.()
   const frame={Kind:kind,Target:classify(event?.target),Boxes:boxes,X:scale(event?.clientX??rect?.x??0,innerWidth),Y:scale(event?.clientY??rect?.y??0,innerHeight),Scroll:scale(scrollY,document.documentElement.scrollHeight-innerHeight)}
   flight++
-  fetch('/observe/capture',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(frame),keepalive:true}).then(r=>{if(!r.ok)stop()}).catch(stop).finally(()=>flight--)
+  fetch(base+'/observe/capture',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(frame),keepalive:true}).then(r=>{if(!r.ok)stop()}).catch(stop).finally(()=>flight--)
  }
  control.onclick=async()=>{
   if(active){capture('stop');stop();return}

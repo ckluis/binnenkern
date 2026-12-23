@@ -1314,6 +1314,48 @@ jln_change * is(jln_held, USD) + jln_foreign * same(jln_held, jln_currency) * (1
 
 **Older data.** A new field can start with what another one held: `"was": "pay_amount"` on `pay_home`. A record in another currency starts with the default instead.
 
+### Keep several companies in one workspace
+
+Two companies with the same owner need books that never mix, and one list of customers. Name the record that describes a company, and the lists that all of them use.
+
+```json
+"Companies": {
+  "Resource": "company", "Name": "cpy_name",
+  "Shared": ["users", "accounts", "contacts", "products", "suppliers", "ledger"],
+  "Own": {"accounts": ["acc_limit"], "products": ["prd_reorder", "prd_cost"]},
+  "Fresh": ["prd_reorder"],
+  "Start": "company.json",
+  "Together": ["/companies"]
+}
+```
+
+Until somebody adds a second company nothing changes. An administrator adds one with `POST /api/companies` and a `name`, or with a form that has `data-visit` with the page to open in it, such as `<form action="/api/companies" data-visit="/company">`. `{{if addsCompany}}` shows it to whoever may. The first company stays at `/app/orders`. The new one gets a word of its own and lives at `/harbour/orders`, with `/harbour/api`, `/harbour/query` and `/harbour/mcp`. Links and forms in a page are written as always, such as `href="/orders"`, and lead to the company it is shown in.
+
+**Each company is complete.** Everything that is not shared is its own: records, numbers that start at 1, totals, stored totals, limits, closed days, schedules, files, history and what somebody follows. With PostgreSQL it has its own schema, `bk_name__harbour` next to `bk_name`, and with files its own file in `.data/companies`. A backup of the database, or of `.data`, has all of them. Records that exist when the second company is added belong to the first.
+
+**Shared lists** live in the first company and the others hold a copy with the same numbers, so references, filters and permissions work everywhere as before. A change is made in the first company first, in whichever company somebody works, and reaches the others before they answer their next request. It is one decision: a change that the first company refuses is not saved anywhere. A record that does not fit another company, for example because an open order there is above the new limit, stays as it was in that company until it fits, and `GET /api/companies` lists it under `behind`. A shared list can only refer to shared lists, except in the fields under `Own`.
+
+**`Own`** names fields of shared lists that each company fills in by itself. A new company starts with the value of the first one, and with an empty field or the default for those in `Fresh`. A reference to a list that is not shared starts empty as well. `Start` is a file like `seed.json` with the first records of a new company.
+
+**Who may open what.** One sign-in is good for all companies. The People page asks which ones somebody works in, and a key for a program gets the same choice. In the settings of a server it is `Companies` on an identity, with `first` for the first company. Somebody without that list works in the first company only, and an administrator can open every one. The role is the same in each.
+
+In a page, `companies` lists what the reader can open, each with `Name`, `Word`, `Address` and `Here`. It is empty in a workspace with one company, so that a switcher only shows when there is something to switch:
+
+```html
+{{range companies}}<a href="{{.Address}}" {{if .Here}}aria-current="true"{{end}}>{{.Name}}</a>{{end}}
+```
+
+**Figures together.** `across "income" "2026-11"` runs a report in every company the reader can open, and gives the reports next to each other. Each company applies the reader's own permissions. A page that uses it has to be listed under `Together`, because it follows changes in all of them, and it exists in the first company only. `Nets` takes the name of a collection in the report and one or more lists of its groups, and gives the amount of `Each` company and their `Sum`:
+
+```html
+{{$all := across "income" "2026-11"}}{{$n := $all.Nets "now" (rows "ledger")}}
+<tr><th>Net income</th>{{range $n.Each}}<td>{{.}}</td>{{end}}<td>{{$n.Sum}}</td></tr>
+```
+
+What the companies sold to each other is still in the sum.
+
+**Personal data** in a shared list is removed in the first company, and then in all others. Checks and repairs work on one company at a time: add `-company harbour` to `-check`, `-totals`, `-files`, `-protect` or `-replay-privacy`.
+
 ### Hold records while a total is too high
 
 `follows` can also name a calculated field, and `while` limits it to the records in a view. The value then moves with every save that changes the total:

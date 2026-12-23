@@ -61,9 +61,12 @@ func (a *Engine) studioHTTP(w http.ResponseWriter, r *http.Request, editor bool)
 		g := a.graph(true)
 		node := r.URL.Query().Get("node")
 		if node == "" {
+			reach, most := g.reach(false), 0
 			for _, n := range g.Nodes {
-				if strings.HasPrefix(n, "field:") && len(g.impact(n, false)) > len(g.impact(node, false)) {
-					node = n
+				if strings.HasPrefix(n, "field:") {
+					if count := len(reach(n)); count > most {
+						node, most = n, count
+					}
 				}
 			}
 		}

@@ -173,13 +173,14 @@ func (a *Engine) platformHTTP(w http.ResponseWriter, r *http.Request, editor boo
 		fields := Row{}
 		impact := map[string][]string{}
 		g := a.graph(true)
+		reach := g.reach(false)
 		for _, k := range strings.Split(query.Get("fields"), ",") {
 			if res.field(k) == nil {
 				result(w, nil, missing)
 				return true
 			}
 			fields[k] = true
-			impact[k] = g.impact("field:"+k, false)
+			impact[k] = reach("field:" + k)
 		}
 		reply(w, Row{"plan": a.planEdit(*res, fields), "impact": impact, "catalog": a.version})
 		return true

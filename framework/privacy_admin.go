@@ -61,6 +61,7 @@ func fake(f Field, id int) string {
 
 func (a *Engine) inventory(ctx context.Context) (Row, error) {
 	g := a.graph(true)
+	reach := g.reach(false)
 	fields := []Row{}
 	sealed := 0
 	samples := Row{}
@@ -93,7 +94,7 @@ func (a *Engine) inventory(ctx context.Context) (Row, error) {
 				storage = "AES-GCM"
 				sealed++
 			}
-			fields = append(fields, Row{"name": f.Name, "resource": r.Route, "policy": p, "access": rule, "storage": storage, "impact": g.impact("field:"+f.Name, false)})
+			fields = append(fields, Row{"name": f.Name, "resource": r.Route, "policy": p, "access": rule, "storage": storage, "impact": reach("field:" + f.Name)})
 			samples[f.Name] = fake(f, 1)
 		}
 	}
@@ -211,6 +212,9 @@ func (a *Engine) runCleanup(in Row, now time.Time, automatic bool) (Row, error) 
 		x := s.edit(c.resource, c.id)
 		if r == nil || x == nil || c.id < 1 || in["id"] != float64(c.id) {
 			return nil, missing
+		}
+		if root := a.main(); !automatic && root.follower() && a.isShared(c.resource) {
+			return nil, fmt.Errorf("%s are the same in every company. Remove personal data in %s, and it goes everywhere", label(c.resource), *root.first.name.Load())
 		}
 		for _, f := range r.Fields {
 			if !f.protected() {

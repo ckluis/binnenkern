@@ -778,8 +778,15 @@ func (v *view) functions(ctx Row) template.FuncMap {
 			return v.a.runReport(name, period[0], v.a.policy == nil)
 		},
 		"feedbackTargets": v.a.feedbackTargets,
-		"orderBy":         orderOf,
-		"len":             length, "forced": forced, "anyOf": anyOf,
+		// companies lists those the viewer may open, when there are several.
+		"companies": func() []branch { return v.a.places(v.a.actor) },
+		"across":    v.across,
+		// addsCompany tells whether the viewer may add one here, and notTaken what
+		// the first company has that does not fit in this one.
+		"addsCompany": func() bool { return v.a.policy == nil && v.a.main().group != nil },
+		"notTaken":    v.a.late,
+		"orderBy":     orderOf,
+		"len":         length, "forced": forced, "anyOf": anyOf,
 		"sortKey": func() string {
 			if key := v.args.Get("sort"); key != "" {
 				return key

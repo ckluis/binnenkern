@@ -76,7 +76,7 @@ func (a *Engine) openReader() error {
 		return err
 	}
 	db.SetMaxOpenConns(12)
-	a.db = &database{db, q("bk_"+appKey(a.config.Name)) + "."}
+	a.db = &database{db, q("bk_"+a.storeName()) + "."}
 	a.actor = Identity{User: a.config.DefaultUser, Role: "admin"}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
@@ -110,7 +110,7 @@ func (a *Engine) readRequest(w http.ResponseWriter, r *http.Request) {
 	}
 	defer tx.Rollback()
 	a.mu.RLock()
-	key := appKey(a.config.Name)
+	key := a.storeName()
 	b := &Engine{db: a.db, config: a.config, model: a.model, opt: a.opt, actor: a.actor, version: a.version}
 	a.mu.RUnlock()
 	if err = b.resolveKey(ctx, tx); err != nil {
@@ -124,7 +124,7 @@ func (a *Engine) readRequest(w http.ResponseWriter, r *http.Request) {
 	}
 	if active != b.version {
 		s, e := readVersion(ctx, tx, key, active)
-		if e != nil || appKey(s.Config.Name) != key {
+		if e != nil || storeName(s.Config.Name, a.opt.Company) != key {
 			fail()
 			return
 		}

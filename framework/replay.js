@@ -28,7 +28,7 @@
   fetching=true
   const before=performance.now(),generation=epoch,at=steps[i]?.At
   try{
-   const res=await fetch('/observe/frames?session='+encodeURIComponent(root.dataset.session)+(watch?'&live=1':''),{cache:'no-store',signal:AbortSignal.timeout(2500)})
+   const res=await fetch(location.pathname.replace(/\/observe.*/,'')+'/observe/frames?session='+encodeURIComponent(root.dataset.session)+(watch?'&live=1':''),{cache:'no-store',signal:AbortSignal.timeout(2500)})
    if(!res.ok)throw Error()
    const data=await res.json()
    if(document.hidden||generation!==epoch)return

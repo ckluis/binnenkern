@@ -19,7 +19,7 @@ async function suggestFor(field){
  if(!word||word.sign==='#'&&!word.text.trim()||word.text.split(' ').length>4)return closeSuggestions()
  suggest.ask?.abort()
  const turn=++suggest.turn,ask=suggest.ask=new AbortController(),q=encodeURIComponent(word.text.trim())
- const url=word.sign==='@'?'/api/discussions?about='+encodeURIComponent(field.dataset.mentions)+'&people='+q:'/api/commands?q='+q
+ const url=word.sign==='@'?service('/api/discussions?about=')+encodeURIComponent(field.dataset.mentions)+'&people='+q:service('/api/commands?q=')+q
  try{
   await new Promise(done=>setTimeout(done,word.sign==='@'?40:140))
   if(turn!==suggest.turn)return
@@ -91,7 +91,7 @@ const watcher=new IntersectionObserver(list=>{
   readTimers.set(target,setTimeout(()=>{
    if(document.hidden||!target.isConnected)return
    watcher.unobserve(target)
-   fetch('/api/discussions',{method:'POST',headers:{Accept:'application/json'},body:new URLSearchParams({do:'seen',about:target.dataset.seen,id:target.dataset.last})}).catch(()=>{})
+   fetch(service('/api/discussions'),{method:'POST',headers:{Accept:'application/json'},body:new URLSearchParams({do:'seen',about:target.dataset.seen,id:target.dataset.last})}).catch(()=>{})
   },2000))
  }
 },{threshold:.2})

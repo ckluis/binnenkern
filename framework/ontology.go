@@ -382,25 +382,50 @@ func (a *Engine) graph(editor bool) Graph {
 	})
 	return g
 }
-func (g Graph) impact(id string, reverse bool) []string {
-	if !strings.Contains(id, ":") {
-		id = "field:" + id
+func (g Graph) impact(id string, reverse bool) []string { return g.reach(reverse)(id) }
+
+// reach prepares the edges once, for whoever asks about many nodes.
+func (g Graph) reach(reverse bool) func(id string) []string {
+	index, names, next := map[string]int{}, []string{}, [][]int{}
+	at := func(n string) int {
+		i, ok := index[n]
+		if !ok {
+			i = len(names)
+			index[n], names, next = i, append(names, n), append(next, nil)
+		}
+		return i
 	}
-	seen := map[string]bool{id: true}
-	queue := []string{id}
-	for i := 0; i < len(queue); i++ {
-		for _, edge := range g.Edges {
-			x, y := edge.Source, edge.Target
-			if reverse {
-				x, y = y, x
-			}
-			if x == queue[i] && !seen[y] {
-				seen[y] = true
-				queue = append(queue, y)
+	for _, edge := range g.Edges {
+		x, y := at(edge.Source), at(edge.Target)
+		if reverse {
+			x, y = y, x
+		}
+		next[x] = append(next[x], y)
+	}
+	return func(id string) []string {
+		if !strings.Contains(id, ":") {
+			id = "field:" + id
+		}
+		start, ok := index[id]
+		if !ok {
+			return []string{}
+		}
+		seen, queue := make([]bool, len(names)), []int{start}
+		seen[start] = true
+		for i := 0; i < len(queue); i++ {
+			for _, y := range next[queue[i]] {
+				if !seen[y] {
+					seen[y] = true
+					queue = append(queue, y)
+				}
 			}
 		}
+		out := make([]string, 0, len(queue)-1)
+		for _, y := range queue[1:] {
+			out = append(out, names[y])
+		}
+		return out
 	}
-	return queue[1:]
 }
 
 // Impact uses the same directed graph as the MCP and HTTP adapters.

@@ -55,7 +55,7 @@
 .ac :is(.ac-acts,.ac-copy,.ac-sure) button:hover{background:#f3f4f7}.ac button[data-bad]{color:var(--ac-bad);border-color:#e4bdb8}
 .ac [hidden]{display:none!important}
 .ac-check{display:inline-flex;align-items:center;gap:8px;font-size:14px}.ac-check input,.ac-team input{width:16px;height:16px;margin:0;accent-color:var(--ac-brand)}
-.ac-team summary{cursor:pointer;font-weight:550}.ac-team>small{display:block;margin:6px 0 10px}.ac-team div{display:grid;grid-template-columns:repeat(auto-fill,minmax(180px,1fr));gap:4px 14px;max-height:220px;overflow:auto}.ac-team label{display:flex;align-items:center;gap:8px;min-height:30px}
+.ac-companies{border:0;padding:0;margin:0;min-width:0}.ac-companies legend{padding:0;font-weight:550}.ac-companies[hidden]{display:none}.ac-team summary{cursor:pointer;font-weight:550}.ac-team>small{display:block;margin:6px 0 10px}.ac-team div{display:grid;grid-template-columns:repeat(auto-fill,minmax(180px,1fr));gap:4px 14px;max-height:220px;overflow:auto}.ac-team label{display:flex;align-items:center;gap:8px;min-height:30px}
 .ac-list{border:1px solid var(--ac-rule);border-radius:12px;background:white}
 .ac-list>li+li{border-top:1px solid var(--ac-rule)}
 .ac-list>li>:is(a,div){display:grid;grid-template-columns:34px minmax(0,1.5fr) minmax(0,1fr) minmax(0,1.3fr) minmax(0,1.1fr);align-items:center;gap:14px;padding:11px 16px;color:inherit;text-decoration:none}

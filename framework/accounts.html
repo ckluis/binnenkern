@@ -74,6 +74,7 @@
 {{with .Key}}<div class="ac-handed"><strong>Copy this key now</strong><p>It is only shown once. The program sends it with every request, as <code>Authorization: Bearer</code> and the key.</p>
 <span class="ac-copy"><input readonly value="{{.}}" aria-label="Key"><button type="button" data-copy hidden>Copy</button></span></div>{{end}}{{end}}
 {{define "roles"}}<label class="ac-field"><span>Role</span><select name="role" required data-role>{{if not .Person}}<option value="">Choose a role</option>{{end}}{{range .Roles}}<option value="{{.Value}}" data-note="{{.Note}}" {{if .Team}}data-team{{end}} {{if .Chosen}}selected{{end}}>{{.Label}}</option>{{end}}</select><small data-note-of>{{range .Roles}}{{if .Chosen}}{{.Note}}{{end}}{{end}}</small></label>{{end}}
+{{define "companies"}}{{if .Companies}}<fieldset class="ac-team ac-companies" data-companies><legend>Works in</legend><input type="hidden" name="chooses" value="yes"><small>An administrator can open every company.</small><div>{{range .Companies}}<label><input type="checkbox" name="company" value="{{.Value}}" {{if .Chosen}}checked{{end}}>{{.Label}}</label>{{end}}</div></fieldset>{{end}}{{end}}
 {{define "team"}}{{if .Teams}}<details class="ac-team" data-team-of><summary>Also sees the records of others</summary><small>For somebody who leads a team. It counts for roles that otherwise only see their own records.</small><div>{{range .Others}}<label><input type="checkbox" name="team" value="{{.Value}}" {{if .Chosen}}checked{{end}}>{{.Label}}</label>{{end}}</div></details>{{end}}{{end}}
 
 {{define "people"}}<div class="ac" data-tab="{{.Tab}}"><header class="ac-title"><div><h1>People</h1><p>Who may sign in, and what they may do.</p></div></header>
@@ -86,7 +87,7 @@
 {{else if eq .Tab "keys"}}<div class="ac-bar"><p>A key lets a program or an agent work here with the rights of one role, until a date you choose.</p></div>
 <details class="ac-add" {{if .Inviting}}open{{end}}><summary>Make a key</summary><form data-plain method="post" action="/access?tab=keys" class="ac-form"><input type="hidden" name="do" value="key">
 <label class="ac-field"><span>Name</span><input name="login" required autocapitalize="none" spellcheck="false" maxlength="60" pattern="[a-z0-9][a-z0-9._+\-]+" title="Small letters, digits and dashes" placeholder="webshop" value="{{.Form.Login}}"></label>
-{{template "roles" .}}
+{{template "roles" .}}{{template "companies" .}}
 <label class="ac-field"><span>Works on behalf of</span><select name="user" required><option value="">Choose a person</option>{{range .Others}}<option value="{{.Value}}">{{.Label}}</option>{{end}}</select><small>What the program does stands in the history under its own name. This person decides which records count as its own.</small></label>
 <label class="ac-field"><span>Works for</span><select name="days"><option value="30">30 days</option><option value="90" selected>90 days</option><option value="180">Half a year</option><option value="365">A year</option></select></label>
 <footer><button class="ac-go">Make the key</button></footer></form></details>
@@ -102,12 +103,12 @@
 {{if .NewName}}<label class="ac-field" data-newname><span>Name</span><input name="name" maxlength="120" autocomplete="off" value="{{.Form.Name}}"><small>Only for somebody new.</small></label>{{end}}
 <label class="ac-field"><span>Email address or login</span><input name="login" required autocapitalize="none" autocomplete="off" spellcheck="false" maxlength="180" value="{{.Form.Login}}"></label>
 {{if .Provider}}<label class="ac-field"><span>Name at the identity provider</span><input name="subject" required maxlength="200" autocomplete="off" value="{{.Form.Subject}}"></label>{{end}}
-{{template "roles" .}}{{template "team" .}}
+{{template "roles" .}}{{template "companies" .}}{{template "team" .}}
 <footer>{{if and .Mails (not .Provider)}}<label class="ac-check"><input type="checkbox" name="mail" value="yes" checked>Send the link by email</label>{{end}}<button class="ac-go">{{if .Provider}}Add{{else}}Invite{{end}}</button></footer></form>{{end}}
 
 {{define "person"}}<div class="ac"><p class="ac-back"><a href="/access">People</a></p>{{template "says" .}}{{template "handed" .}}
 {{with .Person}}<header class="ac-title">{{template "avatar" .}}<div><h1>{{.Name}}{{if .Self}} <em>You</em>{{end}}</h1><p>{{.Login}}</p></div>{{template "state" .}}</header>{{end}}
-{{if not .Person.Program}}<div class="ac-two"><section class="ac-card"><h2>What they may do</h2>{{if .Person.Self}}<p>You are {{.Person.Role}}. Another administrator can change this for you.</p>{{else}}<form data-plain method="post" action="/access" class="ac-form"><input type="hidden" name="do" value="role"><input type="hidden" name="person" value="{{.Person.ID}}">{{template "roles" .}}{{template "team" .}}<footer><small>{{.Person.Name}} has to sign in again after a change.</small><button class="ac-go">Save role</button></footer></form>{{end}}</section>
+{{if not .Person.Program}}<div class="ac-two"><section class="ac-card"><h2>What they may do</h2>{{if .Person.Self}}<p>You are {{.Person.Role}}. Another administrator can change this for you.</p>{{else}}<form data-plain method="post" action="/access" class="ac-form"><input type="hidden" name="do" value="role"><input type="hidden" name="person" value="{{.Person.ID}}">{{template "roles" .}}{{template "companies" .}}{{template "team" .}}<footer><small>{{.Person.Name}} has to sign in again after a change.</small><button class="ac-go">Save role</button></footer></form>{{end}}</section>
 <section class="ac-card"><h2>Access</h2>{{if .Person.Self}}<p>Change your password and see your browsers under <a href="/my_access">your sign-in</a>.</p>{{else}}
 <form data-plain method="post" action="/access" class="ac-acts"><input type="hidden" name="person" value="{{.Person.ID}}">
 {{if eq .Person.State "Stopped"}}<div><span><strong>Let back in</strong><small>With the same role and password as before.</small></span><button name="do" value="back">Let back in</button></div>

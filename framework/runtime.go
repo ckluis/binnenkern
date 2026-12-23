@@ -132,6 +132,7 @@ func (a *Engine) syncRecords(ctx context.Context) error {
 	next = a.state.clone()
 	next.Rollouts, next.Sequences, next.Subscription = fresh.Rollouts, fresh.Sequences, fresh.Subscription
 	next.Checks, next.Feedback, next.Revision = fresh.Checks, fresh.Feedback, rev
+	next.Companies, next.Taken, next.Follows, next.Behind = fresh.Companies, fresh.Taken, fresh.Follows, fresh.Behind
 	if err = a.loadHistory(ctx, tx, &next, a.state.Revision); err != nil {
 		return err
 	}
@@ -231,6 +232,10 @@ func (a *Engine) commandDecision(parent context.Context) (func(), error) {
 		cancel()
 	}
 	if a.db == nil {
+		if e := a.catchUpWithFirst(ctx); e != nil {
+			release()
+			return nil, e
+		}
 		return release, nil
 	}
 	gate, e := a.db.BeginTx(ctx, nil)
@@ -245,6 +250,9 @@ func (a *Engine) commandDecision(parent context.Context) (func(), error) {
 	}
 	if e == nil {
 		e = a.syncRecords(ctx)
+	}
+	if e == nil {
+		e = a.catchUpWithFirst(ctx)
 	}
 	if e != nil {
 		done()

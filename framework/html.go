@@ -506,8 +506,12 @@ func (a *Engine) page(w http.ResponseWriter, r *http.Request, parts []string) {
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	if strings.Contains(src, " live>") {
+		own := ""
+		if a.main().opt.Company != "" {
+			own = " data-own"
+		}
 		viewer := sha256.Sum256(encode([]any{a.config.Name, a.opt.Tenant, a.actor.Login, a.actor.User}))
-		fmt.Fprintf(&html, `<link rel="stylesheet" href="/commands.css"><script defer src="/live.js" data-base="/%s" data-home="%s" data-revision="%d" data-model="%d" data-viewer="%x"></script><script defer src="/observe/capture.js"></script>`, a.opt.AppPrefix, template.HTMLEscapeString(a.home()), a.state.Revision, a.version, viewer[:12])
+		fmt.Fprintf(&html, `<link rel="stylesheet" href="/commands.css"><script defer src="/live.js" data-base="/%s"%s data-home="%s" data-revision="%d" data-model="%d" data-viewer="%x"></script><script defer src="/observe/capture.js"%s></script>`, a.opt.AppPrefix, own, template.HTMLEscapeString(a.home()), a.state.Revision, a.version, viewer[:12], own)
 	}
 	if m, ok := w.(*meterWriter); ok {
 		m.mark("render")

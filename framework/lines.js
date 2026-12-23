@@ -56,7 +56,7 @@
   const body=new URLSearchParams(new FormData(form))
   body.set('_resource',form.dataset.calculate)
   if(form.dataset.record)body.set('_id',form.dataset.record)
-  const data=await ask(form,'/query/calculate',body)
+  const data=await ask(form,service('/query/calculate'),body)
   if(!data?.record)return
   for(const table of all('[data-lines]',form)){
    const list=rows(table)

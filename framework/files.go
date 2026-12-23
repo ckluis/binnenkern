@@ -149,9 +149,9 @@ func (a *Engine) fileDir() string {
 		return o.FileDirectory
 	}
 	if o.File != "" {
-		return filepath.Join(filepath.Dir(o.File), "files")
+		return ownDir(filepath.Join(filepath.Dir(o.File), "files"), o.Company)
 	}
-	return filepath.Join(o.Dir, ".data", "files")
+	return ownDir(filepath.Join(o.Dir, ".data", "files"), o.Company)
 }
 
 var storedName = regexp.MustCompile(`^[0-9a-f]{32}$`)

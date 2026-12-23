@@ -25,7 +25,7 @@
   const job=jobs.get(form),turn=job.turn=(job.turn||0)+1
   form.setAttribute('aria-busy','true')
   try{
-   const response=await fetch('/import/'+form.dataset.import+(run?'':'/preview'),{method:'POST',headers:{'Content-Type':'application/json'},body:body(form)})
+   const response=await fetch(service('/import/')+form.dataset.import+(run?'':'/preview'),{method:'POST',headers:{'Content-Type':'application/json'},body:body(form)})
    const text=await response.text()
    if(turn!==job.turn)return
    if(!response.ok)throw Error(response.status===413?'This file is too large. Split it into smaller files.':text.trim())

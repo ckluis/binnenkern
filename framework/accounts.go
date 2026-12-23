@@ -49,6 +49,8 @@ type account struct {
 	Role    string `json:"role"`
 	User    int    `json:"user"`
 	Team    []int  `json:"team,omitempty"`
+	// Companies are those somebody works in, see Identity.
+	Companies []string `json:"companies,omitempty"`
 	// Secret is the hash of a password, or of the key of a program.
 	Secret string `json:"secret,omitempty"`
 	// Subject is what the identity provider calls this person.
@@ -149,7 +151,7 @@ func (x *account) knows(address string, now time.Time) bool {
 
 // identity is what the rest of the framework knows about somebody.
 func (x *account) identity() Identity {
-	return Identity{Login: x.Login, Role: x.Role, User: x.User, Team: slices.Clone(x.Team), Expires: x.Expires}
+	return Identity{Login: x.Login, Role: x.Role, User: x.User, Team: slices.Clone(x.Team), Expires: x.Expires, Companies: slices.Clone(x.Companies)}
 }
 
 // newToken makes a secret that nobody can guess, and the hash that is kept.
@@ -437,6 +439,13 @@ func checkAddress(s string) error {
 // openAccounts opens the accounts, and refuses to start open to everybody when
 // there are accounts that the application no longer asks for.
 func (a *Engine) openAccounts() error {
+	if a.opt.Company != "" {
+		// One sign-in opens every company.
+		if a.opt.group != nil {
+			a.door = a.opt.group.main.door
+		}
+		return nil
+	}
 	asked := a.config.Accounts != nil
 	if a.opt.Accounts && !asked {
 		return fmt.Errorf("the application does not ask for accounts")
@@ -799,7 +808,7 @@ func (b *book) alter(ctx context.Context, id int, by visitor, what string, chang
 		if e = t.save(x); e != nil {
 			return e
 		}
-		if x.Role != was.Role || x.Stopped != was.Stopped || !slices.Equal(x.Team, was.Team) || len(x.Passkeys) != len(was.Passkeys) {
+		if x.Role != was.Role || x.Stopped != was.Stopped || !slices.Equal(x.Team, was.Team) || !slices.Equal(x.Companies, was.Companies) || len(x.Passkeys) != len(was.Passkeys) {
 			if e = t.end(id, "", ""); e != nil {
 				return e
 			}

@@ -28,7 +28,7 @@
   if(box.dataset.loaded===key)return draw(box)
   box.dataset.loaded=key
   try{
-   const response=await fetch('/api/numbers/'+box.dataset.numbers+'?'+q)
+   const response=await fetch(service('/api/numbers/')+box.dataset.numbers+'?'+q)
    if(!response.ok||box.dataset.loaded!==key)return
    box.offer=await response.json()
   }catch{delete box.dataset.loaded;return}
@@ -138,7 +138,7 @@
   }
  }
  async function find(code){
-  const response=await fetch('/api/codes?code='+encodeURIComponent(code))
+  const response=await fetch(service('/api/codes?code=')+encodeURIComponent(code))
   const list=response.ok?await response.json():[]
   location.assign(pageBase+(list.length===1&&list[0].href||'/search?q='+encodeURIComponent(code)))
   return true

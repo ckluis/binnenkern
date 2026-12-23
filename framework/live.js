@@ -2,6 +2,9 @@
 const one=(selector,root=document)=>root.querySelector(selector)
 const all=(selector,root=document)=>Array.from(root.querySelectorAll(selector))
 const pageBase=document.currentScript.dataset.base||''
+// The services of a company next to the first are below its own address.
+const ownServices='own' in document.currentScript.dataset
+const service=path=>ownServices?pageBase+path:path
 const homePath=document.currentScript.dataset.home||''
 function logicalPage(path){return pageBase&&path.startsWith(pageBase+'/')?path.slice(pageBase.length):path}
 let model=document.currentScript.dataset.model
@@ -208,7 +211,7 @@ function renew(root,next){
 }
 async function refreshPanel(){
  if(!one('[data-fresh]',outlet))return
- const response=await fetch('/api/revision?since='+shownRevision),rev=response.ok&&await response.json(),url=stack.at(-1)
+ const response=await fetch(service('/api/revision?since=')+shownRevision),rev=response.ok&&await response.json(),url=stack.at(-1)
  if(!rev||rev===shownRevision)return
  shownRevision=rev
  const next=await page(url,undefined,true)
@@ -230,7 +233,7 @@ function signedOut(response){
 }
 // Refresh server-rendered regions. Leave focused or unsaved controls alone.
 async function refresh(force=false){
- const response=await fetch('/api/revision?since='+revision)
+ const response=await fetch(service('/api/revision?since=')+revision)
  if(signedOut(response))return
  if(!response.ok)return
  one('body > [data-signin]')?.remove()
@@ -413,6 +416,12 @@ async function submit(url,body,form,by,first){
    form.closest('[popover]')?.hidePopover()
    await refresh(true)
    outcome(run)
+   return
+  }
+  // A new company has an address of its own.
+  if(form&&'visit' in form.dataset){
+   form.removeAttribute('data-dirty')
+   location.assign((await response.json()).address+form.dataset.visit)
    return
   }
   if(form&&'leave' in form.dataset){
@@ -629,7 +638,7 @@ function pinned(){
 }
 // The command menu lists what can be done with the record at hand, what can be
 // created, where to go, and the records that match what is typed.
-const ask=(path,signal)=>fetch('/api/commands?'+path,{signal,headers:{Accept:'application/json'}}).then(r=>r.ok?r.json():Promise.reject(Error('Unavailable')))
+const ask=(path,signal)=>fetch(service('/api/commands?')+path,{signal,headers:{Accept:'application/json'}}).then(r=>r.ok?r.json():Promise.reject(Error('Unavailable')))
 function recordAt(href){
  const url=href&&new URL(href,location.href),m=url&&url.origin===location.origin&&/^\/([a-z][\w-]*)\/([1-9][0-9]*)$/.exec(logicalPage(url.pathname))
  return m&&{resource:m[1],id:Number(m[2]),href:url.pathname}
@@ -653,7 +662,7 @@ async function act(command,record){
  if(button){button.scrollIntoView({block:'center'});return button.click()}
  if(command.own){location.assign(recordAt(location.href)?.href===record.href?pageBase+'/help?resource='+record.resource+'&id='+record.id:record.href+'?run='+command.name);return}
  const box=document.createElement('dialog'),form=document.createElement('form'),title=document.createElement('strong'),text=document.createElement('p')
- box.className='bk-ask';form.method='post';form.action='/api/actions/'+command.name
+ box.className='bk-ask';form.method='post';form.action=service('/api/actions/')+command.name
  title.textContent=command.label;text.textContent=command.description;form.append(title,text)
  const hidden=(name,value)=>{const input=document.createElement('input');input.type='hidden';input.name=name;input.value=value;form.append(input)}
  hidden('id',record.id);hidden('version',record.version)
@@ -886,7 +895,7 @@ document.addEventListener('click',e=>{
  // A discussion is read when its messages were on screen.
  if(row.dataset.key.startsWith('discussions/'))return
  row.removeAttribute('data-unread')
- fetch('/api/inbox',{method:'POST',keepalive:true,headers:{Accept:'application/json'},body:new URLSearchParams({do:'read',item:row.dataset.key})}).catch(()=>{})
+ fetch(service('/api/inbox'),{method:'POST',keepalive:true,headers:{Accept:'application/json'},body:new URLSearchParams({do:'read',item:row.dataset.key})}).catch(()=>{})
 },true)
 function panelLocation(){
  if(!dialog)return

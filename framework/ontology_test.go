@@ -9,6 +9,7 @@ import (
 func TestBusinessGraph(t *testing.T) {
 	a := open(t, bk.Options{Dir: "../apps/fieldwork"})
 	has(t, a.get("/ontology?node=opp_amount"), "metric:forecast.attainment", "component:opportunity-table")
+	has(t, a.get("/studio"), "Change impact", "</html>")
 	has(t, a.get("/studio?node=field:opp_amount"), "Change impact", "Relationship directory", "</html>")
 	has(t, a.rpc("tools/call", `{"name":"ontology","arguments":{"node":"opp_stage"}}`), "workflow:onboard", "concept:opportunities.open")
 	input := `{"from":"opportunities","concept":"open","group":"opp_acc_fk.acc_name","sum":"opp_amount"}`
