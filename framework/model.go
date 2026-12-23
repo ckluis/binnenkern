@@ -762,11 +762,7 @@ func (a *Engine) Close() {
 	if a.door != nil && a.opt.group == nil {
 		a.door.finish(10 * time.Second)
 	}
-	if a.indexing != nil {
-		a.indexing.stop()
-		a.indexing.work.Wait()
-		a.indexing = nil
-	}
+	a.pauseIndexes()
 	if a.stopReports != nil {
 		a.stopReports()
 		<-a.reportsDone

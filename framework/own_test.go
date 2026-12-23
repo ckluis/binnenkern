@@ -486,8 +486,38 @@ func TestOwnFieldsOfTwoServers(t *testing.T) {
 	a := open(t, o)
 	b := open(t, o)
 	a.token, b.token = "admin", "admin"
+	// Somebody reads for a long time, so the index of the first field waits. The
+	// second field does not have to.
+	db, e := sql.Open("pgx", url)
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer db.Close()
+	long, e := db.BeginTx(t.Context(), &sql.TxOptions{Isolation: sql.LevelRepeatableRead})
+	if e != nil {
+		t.Fatal(e)
+	}
+	if _, e = long.Exec("SELECT count(*) FROM pg_class"); e != nil {
+		t.Fatal(e)
+	}
 	a.own(200, `{"op":"add","resource":"customers","kind":"choice","label":"Tier","choices":["Gold","Silver"]}`)
+	for n := 0; ; n++ {
+		var there bool
+		if e = db.QueryRow("SELECT EXISTS (SELECT FROM pg_index WHERE NOT indisvalid AND indexrelid::regclass::text ~ '_customer_cus_cus_x_')").Scan(&there); e != nil {
+			t.Fatal(e)
+		}
+		if there {
+			break
+		}
+		if n == 100 {
+			t.Fatal("no index waits")
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
 	a.own(200, `{"op":"add","resource":"customers","kind":"date","label":"Since"}`)
+	if e = long.Rollback(); e != nil {
+		t.Fatal(e)
+	}
 	b.do("PATCH", "/api/customers/2", `{"cus_version":1,"cus_x_tier":"Gold","cus_x_since":"2026-02-01"}`, 200)
 	if x := a.one("customers/2"); x["cus_x_tier"] != "Gold" {
 		t.Fatal(x)
@@ -513,11 +543,6 @@ func TestOwnFieldsOfTwoServers(t *testing.T) {
 	if x := a.one("customers/2"); x["cus_x_tier"] != "First" {
 		t.Fatal("lost:", x)
 	}
-	db, e := sql.Open("pgx", url)
-	if e != nil {
-		t.Fatal(e)
-	}
-	defer db.Close()
 	for n := 0; ; n++ {
 		var found int
 		if e = db.QueryRow("SELECT count(*) FROM pg_index WHERE indisvalid AND indexrelid::regclass::text ~ '(state|far)_customer_cus_cus_x_'").Scan(&found); e != nil {

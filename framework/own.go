@@ -21,6 +21,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/jackc/pgx/v5/pgconn"
 	"golang.org/x/text/unicode/norm"
 )
 
@@ -471,7 +472,7 @@ func (a *Engine) fewEnough(changes []rewrite) error {
 // publishOwn stores a version of the definitions that differs in added fields
 // alone. New columns are empty, so PostgreSQL adds them at once to a table of
 // any size, and people keep working.
-func (a *Engine) publishOwn(s Snapshot, base int64, author, message string) (int64, error) {
+func (a *Engine) publishOwn(s Snapshot, base int64, author, message string) (id int64, e error) {
 	b, e := a.withSnapshot(s)
 	if e != nil {
 		return 0, e
@@ -480,6 +481,17 @@ func (a *Engine) publishOwn(s Snapshot, base int64, author, message string) (int
 	if e = a.fewEnough(changes); e != nil {
 		return 0, e
 	}
+	// An index that is being built for the field before this one holds the table,
+	// and waits for everybody who began earlier. It starts again afterwards.
+	var indexes []ownIndex
+	left := a.pauseIndexes()
+	defer func() {
+		a.indexLater(append(left, indexes...))
+		var said *pgconn.PgError
+		if errors.As(e, &said) && (said.Code == "55P03" || said.Code == "40P01") {
+			e = errors.New("this list is in use by a long task. Try again in a minute")
+		}
+	}()
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
 	tx, e := a.db.BeginTx(ctx, nil)
@@ -513,7 +525,7 @@ func (a *Engine) publishOwn(s Snapshot, base int64, author, message string) (int
 			return 0, e
 		}
 	}
-	id, e := storeVersion(ctx, tx, a.storeName(), base, b.snapshotModel(), author, message, b.graph(true))
+	id, e = storeVersion(ctx, tx, a.storeName(), base, b.snapshotModel(), author, message, b.graph(true))
 	if e != nil {
 		return 0, e
 	}
@@ -524,7 +536,7 @@ func (a *Engine) publishOwn(s Snapshot, base int64, author, message string) (int
 	if e != nil {
 		return 0, e
 	}
-	var indexes []string
+	var added []ownIndex
 	for _, r := range b.model {
 		h := a.state.far(r.Route)
 		for _, f := range r.Fields {
@@ -533,40 +545,71 @@ func (a *Engine) publishOwn(s Snapshot, base int64, author, message string) (int
 			}
 			b.unicode = a.unicode
 			for _, x := range b.indexesOf(h, r, f, nil, trigrams) {
-				indexes = append(indexes, "CREATE INDEX CONCURRENTLY IF NOT EXISTS "+q(fitName(x[0]))+" ON "+a.db.schema+q(r.Table)+x[1])
+				added = append(added, ownIndex{fitName(x[0]), a.db.schema + q(r.Table) + x[1]})
 			}
 		}
 	}
 	if e = tx.Commit(); e != nil {
 		return 0, e
 	}
-	a.indexLater(indexes)
+	indexes = added
 	return id, a.takeOwn(ctx, b, id, changes)
 }
 
+// ownIndex is an index that a new field of a long list gets.
+type ownIndex struct{ name, on string }
+
 // indexLater adds the indexes for new fields of long lists, while everybody
 // works on. One that does not get finished is built when the server starts.
-func (a *Engine) indexLater(list []string) {
+func (a *Engine) indexLater(list []ownIndex) {
 	if len(list) == 0 {
 		return
 	}
-	if a.indexing == nil {
-		a.indexing = &background{}
-		a.indexing.ctx, a.indexing.stop = context.WithCancel(context.Background())
-	}
-	b, db := a.indexing, a.db
+	b := &background{}
+	b.ctx, b.stop = context.WithCancel(context.Background())
+	a.indexing = b
+	db := a.db
 	b.work.Go(func() {
-		b.one.Lock()
-		defer b.one.Unlock()
-		for _, text := range list {
-			if _, e := db.ExecContext(b.ctx, text); e != nil {
-				if b.ctx.Err() == nil {
-					log.Printf("Index for a new field: %v", e)
-				}
+		for i, x := range list {
+			e := db.addIndex(b.ctx, x)
+			if b.ctx.Err() != nil {
+				b.left = list[i:]
 				return
+			}
+			if e != nil {
+				log.Printf("Index for a new field: %v", e)
 			}
 		}
 	})
+}
+
+// pauseIndexes stops the work on indexes and tells what is left of it.
+func (a *Engine) pauseIndexes() []ownIndex {
+	b := a.indexing
+	if b == nil {
+		return nil
+	}
+	b.stop()
+	b.work.Wait()
+	a.indexing = nil
+	return b.left
+}
+
+// addIndex builds an index next to the work of others. One that was stopped
+// halfway is there without being of use, so it goes first.
+func (db *database) addIndex(ctx context.Context, x ownIndex) error {
+	name := db.schema + q(x.name)
+	var broken bool
+	if e := db.QueryRowContext(ctx, "SELECT coalesce((SELECT NOT indisvalid FROM pg_index WHERE indexrelid=to_regclass($1)),false)", name).Scan(&broken); e != nil {
+		return e
+	}
+	if broken {
+		if _, e := db.ExecContext(ctx, "DROP INDEX CONCURRENTLY IF EXISTS "+name); e != nil {
+			return e
+		}
+	}
+	_, e := db.ExecContext(ctx, "CREATE INDEX CONCURRENTLY IF NOT EXISTS "+q(x.name)+" ON "+x.on)
+	return e
 }
 
 // background is work that goes on next to the requests.
@@ -574,7 +617,7 @@ type background struct {
 	ctx  context.Context
 	stop context.CancelFunc
 	work sync.WaitGroup
-	one  sync.Mutex
+	left []ownIndex
 }
 
 // ownColumns adds the columns of new fields and drops those of deleted ones.
