@@ -65,6 +65,7 @@ Open [Books](http://127.0.0.1:8188/app/books). Change the markup in `my-books/co
 | How do I look up a price by customer, quantity and day? | [Find the price that counts](docs/GUIDE.md#find-the-price-that-counts) |
 | How do I invoice in euros and keep books in dollars? | [Amounts in the currency of a customer](docs/GUIDE.md#keep-amounts-in-the-currency-of-a-customer) |
 | How do I keep the books of two companies apart, and their customers together? | [Several companies](docs/GUIDE.md#keep-several-companies-in-one-workspace) |
+| How does a company keep its books in euros next to one in dollars? | [Books in another currency](docs/GUIDE.md#give-a-company-books-in-another-currency) |
 | How does an order in one company become the purchase in another? | [Companies that sell to each other](docs/GUIDE.md#let-companies-sell-to-each-other) |
 | How do I hold orders of a customer over the credit limit? | [Hold records while a total is too high](docs/GUIDE.md#hold-records-while-a-total-is-too-high) |
 | How do I compare sales by customer, product or person? | [Compare figures by any subject](docs/GUIDE.md#compare-figures-by-any-subject) |

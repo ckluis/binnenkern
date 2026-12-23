@@ -1358,6 +1358,36 @@ What the companies sold to each other is still in the sum. [Leave it out](#leave
 
 `Several` names fields that say something only with more than one company, such as which of them a customer is. Until the second one is there, no list offers them as a column or a filter.
 
+### Give a company books in another currency
+
+A company in Germany keeps its books in euros, next to one in dollars. Say where the exchange rates are, and how to translate the figures when they are added up:
+
+```json
+"Companies": {
+  "Rates": {"Resource": "rates", "Currency": "rte_currency", "From": "rte_from", "Worth": "rte_worth", "Source": "rte_first"},
+  "Translation": {"Kind": "lac_type", "Closing": ["Asset", "Liability"], "Average": ["Income", "Expense"]}
+}
+```
+
+Now `POST /api/companies` and the form take a `currency`, and a `rate`: what one unit of it is worth in the currency of the first company. Without `rate` the latest one in the list counts. The currency of the books cannot change later. Without `currency` a company has the same as the first, and nothing below matters.
+
+**The definitions stay as you wrote them.** `AccountingCurrency` is the currency of the first company. In the other one every amount, default, formula and list of choices that says so means its own currency. In a list of foreign currencies the two change places. Leave a field empty for "the currency of the books here", as a ledger account does, because a shared record with a code means the same everywhere.
+
+**Amounts in shared lists**, such as the price of a product, become `Own` fields by themselves. They start converted at the rate of the day, and each company changes its own. An amount with a currency next to it, such as a price list in dollars, stays what it is. Amounts in the `Start` file are taken as they are.
+
+**Rates** entered in the first company arrive in the others as seen from there: with 1.25 dollars for a euro, a dollar is 0.8 euros, and a pound comes along. A correction follows, by the link in `Source`. A rate that somebody enters in the other company for the same day counts instead.
+
+**Figures together** are in the currency of the company in which the page is open. Accounts of a kind under `Closing` count at the rate of the last day, those under `Average` at the average rate of each month, and all others, such as capital, at the rate of the day of each entry. So the accounts no longer add up to zero. `Translated` gives the difference, and it belongs in equity:
+
+```html
+{{$moved := $all.Translated "now"}}
+{{if $moved.Any}}<tr><th>Exchange differences</th>{{range $moved.Each}}<td>{{.}}</td>{{end}}<td>{{$moved.Sum}}</td></tr>{{end}}
+```
+
+`$nets.Plus $moved` adds it to a total. Each company in `$all` has its `Books` and, when it was translated, the `Rate` of the last day.
+
+In a page, write `books` where a function wants a currency, `{{print books}}` to show it, and `booksIn` for the currencies a new company can have.
+
 ### Let companies sell to each other
 
 When one company sells to another, both need a document, and somebody usually types the second one. Here an order in one company writes the purchase in the other.
@@ -1370,6 +1400,8 @@ First say which customers and suppliers are companies. Each list has an optional
   "suppliers": {"Field": "sup_company", "Values": {"sup_name": "$cpy_name"}}
 }
 ```
+
+`Currency` names the field with the currency of a customer or supplier. A partner that is made for a dealing starts with the one of the document, so that a purchase in euros is not refused for a supplier in dollars.
 
 Then make a list that keeps what the companies told each other, and name its fields under `Dealings`. All of them are `derived`, and every company has the list for itself. `Way` is an enum of `Sent` and `Received`, and `Status` one of `Sending`, `Waiting`, `Taken`, `Done`, `Declined` and `Dropped`. `Content` holds what waits, so give it a `text` privacy class and hide it from roles that should not read it.
 
@@ -1440,6 +1472,15 @@ A group that sells a tablet to itself has not sold anything. `Eliminations` take
 - Goods that are still in stock count at what the first company paid. How much of the stock came from the other company, and what was earned on it, is an estimate from the totals: the share of all goods that came in, and the margin on all sales between the two.
 - Goods on the way count as stock.
 - The result always balances.
+
+With [books in several currencies](#give-a-company-books-in-another-currency) two more settings are needed. `Exchange` is the account for exchange gains and losses, which stay in the figures. `Open` names the invoices that the buyer has not booked, because the amounts alone cannot tell them from a change of the rate:
+
+```json
+"Exchange": 7100,
+"Open": {"Resource": "invoices", "Scope": "unmatched", "Company": "inv_company", "Date": "inv_issued", "Booked": "inv_booked", "Sum": "inv_home"}
+```
+
+`Booked` is the day on which the buyer booked it, so that the figures of an earlier day still count it. The sales are left out at the rate at which they were sold.
 
 `.Pairs` compares what each two companies say they owe. `Here` is the amount in the books of the `First`, `There` in those of the `Second`, and `Difference` is explained by `Unbooked`, invoices that the buyer has not booked, and `Other`, such as a payment that only one of them has. That last part stays in the figures until both have it.
 

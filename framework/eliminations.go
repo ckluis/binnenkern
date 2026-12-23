@@ -287,7 +287,7 @@ func (v *view) between(period string) (*betweenCompanies, error) {
 	kind := root.resource(account.Ref).field(d.Kind).Key
 	income, spend := map[string]bool{}, map[string]bool{}
 	for _, x := range root.state.all(account.Ref) {
-		income[plain(x["id"])] = x[kind] == d.Income
+		income[plain(x["id"])] = x[kind] == d.Income && num(x["id"]) != d.Exchange
 		spend[plain(x["id"])] = x[kind] == d.Expense && num(x["id"]) != d.Cost && num(x["id"]) != d.Exchange
 	}
 	scale := math.Pow10(moneyScale(r.field(report.Collections[d.Now].Sum).Unit))
