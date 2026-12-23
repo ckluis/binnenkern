@@ -788,11 +788,27 @@ func (v *view) totalIn(rows any, key, currency string) (float64, error) {
 		}
 		return 0, fmt.Errorf("totalIn needs an amount in the currency of its record, and a currency")
 	}
-	if l, ok := rows.(*list); ok && !l.read && currency != v.a.config.AccountingCurrency {
-		if own := l.filter(f.CurrencyField, "eq", currency); own != nil {
-			if n, done := own.total(key); done {
-				return n, nil
+	if l, ok := rows.(*list); ok && !l.read && l.r.field(f.CurrencyField) != nil {
+		own := []*list{l.filter(f.CurrencyField, "eq", currency)}
+		if currency == v.a.config.AccountingCurrency {
+			// An empty code stands for the currency of the company.
+			own = append(own, l.filter(f.CurrencyField, "missing"))
+		}
+		sum := new(big.Rat)
+		for _, x := range own {
+			n, done := 0.0, false
+			if x != nil {
+				n, done = x.total(key)
 			}
+			if !done {
+				sum = nil
+				break
+			}
+			sum.Add(sum, decimal(n))
+		}
+		if sum != nil {
+			n, _ := sum.Float64()
+			return n, nil
 		}
 	}
 	var out []Row
