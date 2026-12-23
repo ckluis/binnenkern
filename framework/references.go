@@ -99,7 +99,8 @@ func (a *Engine) quickFields(route string) []Field {
 		}
 	}
 	for _, f := range r.Fields {
-		if len(out) > 0 && f.Own != nil && f.Own.Required && (a.policy == nil || f.Own.changes(a.actor.Role)) {
+		if len(out) > 0 && f.Own != nil && f.Own.Required && f.Formula == "" && (a.policy == nil || f.Own.changes(a.actor.Role)) {
+			f.Optional = false
 			out = append(out, f)
 		}
 	}
@@ -134,7 +135,7 @@ func (a *Engine) validQuick(r *Resource, quick []string) error {
 const quickTemplate = `<form action="/actions/{{.route}}" method="post" data-create="yes" data-once data-title="{{.title}}">
 <h2>New {{.noun}}</h2><p data-error role="alert" hidden></p>
 {{range .hidden}}<input type="hidden" name="{{.name}}" value="{{.value}}">{{end}}
-{{range .fields}}{{$f := .field}}<label><span>{{$f.Label}}</span>{{if .choice}}{{template "reference" .choice}}{{else if $f.Enum}}<select name="{{$f.Name}}" data-label="{{$f.Label}}">{{if $f.Optional}}<option value="">Not set</option>{{end}}{{$v := .value}}{{range $f.Enum}}<option value="{{.}}" {{if eq . $v}}selected{{end}}>{{label .}}</option>{{end}}</select>{{else if eq $f.Type "boolean"}}<select name="{{$f.Name}}" data-label="{{$f.Label}}"><option value="false">No</option><option value="true" {{if eq .value "true"}}selected{{end}}>Yes</option></select>{{else}}<input name="{{$f.Name}}" data-label="{{$f.Label}}" value="{{.value}}" type="{{.type}}" {{if $f.Limit}}maxlength="{{$f.Limit}}"{{end}} {{if $f.Pattern}}pattern="{{$f.Pattern}}"{{end}} {{if eq .type "number"}}step="{{$f.Step}}" {{if not $f.Signed}}min="0"{{end}}{{end}} {{if and (not $f.Optional) (not $f.From)}}required{{end}} autocomplete="off">{{end}}</label>
+{{range .fields}}{{$f := .field}}<label><span>{{$f.Label}}</span>{{if .choice}}{{template "reference" .choice}}{{else if $f.Enum}}<select name="{{$f.Name}}" data-label="{{$f.Label}}">{{if $f.Optional}}<option value="">Not set</option>{{end}}{{$v := .value}}{{range $f.Enum}}<option value="{{.}}" {{if eq . $v}}selected{{end}}>{{label .}}</option>{{end}}</select>{{else if eq $f.Type "boolean"}}<select name="{{$f.Name}}" data-label="{{$f.Label}}"><option value="false">No</option><option value="true" {{if eq .value "true"}}selected{{end}}>Yes</option></select>{{else}}<input name="{{$f.Name}}" data-label="{{$f.Label}}" value="{{.value}}" type="{{.type}}" {{if $f.Limit}}maxlength="{{$f.Limit}}"{{end}} {{if $f.Pattern}}pattern="{{$f.Pattern}}"{{end}} {{if eq .type "number"}}step="{{$f.Step}}" {{if $f.Minimum}}min="{{$f.Minimum}}"{{else if and $f.Unit (not $f.Signed)}}min="0"{{end}}{{end}} {{if and (not $f.Optional) (not $f.From)}}required{{end}} autocomplete="off">{{end}}</label>
 {{end}}<footer><button type="button" data-cancel>Cancel</button><button class="primary">Add {{.noun}}</button></footer></form>`
 
 // quickForm answers with the small form for one kind of record. The rest can

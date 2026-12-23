@@ -383,6 +383,7 @@ type Options struct {
 	own map[string][]Field
 }
 type Engine struct {
+	indexing      *background
 	sources       sources
 	roles         roleModels
 	matched       matched
@@ -757,6 +758,11 @@ func (a *Engine) Close() {
 	}
 	if a.door != nil && a.opt.group == nil {
 		a.door.finish(10 * time.Second)
+	}
+	if a.indexing != nil {
+		a.indexing.stop()
+		a.indexing.work.Wait()
+		a.indexing = nil
 	}
 	if a.stopReports != nil {
 		a.stopReports()

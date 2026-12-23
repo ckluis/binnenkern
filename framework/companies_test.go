@@ -92,9 +92,9 @@ func trade(t *testing.T, o bk.Options) (*suite, func()) {
 	return &suite{t, x.Handler(), "admin"}, stop
 }
 
-func dealer(t *testing.T) (*suite, func(), bk.Options) {
+func dealer(t *testing.T, change ...string) (*suite, func(), bk.Options) {
 	t.Helper()
-	o := bk.Options{Dir: dealing(t), DatabaseURL: os.Getenv("BK_COMPANIES_TEST_DATABASE"), Identities: []bk.Identity{
+	o := bk.Options{Dir: dealing(t, change...), DatabaseURL: os.Getenv("BK_COMPANIES_TEST_DATABASE"), Identities: []bk.Identity{
 		{Login: "admin", User: 1, Role: "admin", Secret: "admin"}, {Login: "clerk", User: 2, Role: "clerk", Secret: "clerk"},
 		{Login: "narrow", User: 1, Role: "admin", Secret: "narrow", Companies: []string{"first"}}, {Login: "north", User: 2, Role: "clerk", Secret: "north", Companies: []string{"harbour-north"}}, {Login: "both", User: 2, Role: "clerk", Secret: "both", Companies: []string{"first", "harbour-north"}}}}
 	if o.DatabaseURL == "" {

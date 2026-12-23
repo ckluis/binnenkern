@@ -49,7 +49,13 @@ func (a *Engine) inlineFields(route string) []Field {
 		return nil
 	}
 	var out []Field
-	for _, name := range a.config.Presentation[route].Inline {
+	names := slices.Clone(a.config.Presentation[route].Inline)
+	for _, f := range r.Fields {
+		if f.Own != nil && f.Formula == "" && (a.policy == nil || f.Own.changes(a.actor.Role)) {
+			names = append(names, f.Name)
+		}
+	}
+	for _, name := range names {
 		if f := r.field(name); f != nil && !a.conceals(*f) && (f.Ref == "" || a.resource(f.Ref) != nil) {
 			out = append(out, *f)
 		}
@@ -60,11 +66,16 @@ func (a *Engine) inlineFields(route string) []Field {
 // inlineOn leaves out what this record does not take now.
 func (a *Engine) inlineOn(route string, x Row) []Field {
 	fields := a.inlineFields(route)
-	if len(fields) == 0 || x == nil || !a.editable(*a.resource(route), x) {
+	if len(fields) == 0 || x == nil {
 		return nil
 	}
-	v := view{a: a}
-	return slices.DeleteFunc(fields, func(f Field) bool { return v.fixed(route, x["id"], f.Name) })
+	v, open := view{a: a}, a.editable(*a.resource(route), x)
+	return slices.DeleteFunc(fields, func(f Field) bool {
+		if f.Own != nil {
+			return !open && !f.Own.Late
+		}
+		return !open || v.fixed(route, x["id"], f.Name)
+	})
 }
 
 // edits names the fields of a record that the viewer may change in place.
@@ -87,7 +98,7 @@ func (v *view) changes(route string) []Field {
 	return slices.DeleteFunc(v.a.inlineFields(route), func(f Field) bool { return f.Unique || f.Key == "name" || f.Name == title })
 }
 
-const inlineTemplate = `{{define "control"}}{{$f := .field}}{{if .choice}}{{template "reference" .choice}}{{else if .enum}}<select name="{{$f.Name}}" aria-label="{{$f.Label}}">{{if $f.Optional}}<option value="">Not set</option>{{end}}{{$v := .value}}{{range .enum}}<option value="{{.value}}" {{if eq .value $v}}selected{{end}} {{with .ask}}data-ask="{{.}}"{{end}}>{{label .value}}</option>{{end}}</select>{{else if eq $f.Type "boolean"}}<select name="{{$f.Name}}" aria-label="{{$f.Label}}">{{if $f.Optional}}<option value="">Not set</option>{{end}}<option value="false" {{if eq .value "false"}}selected{{end}}>No</option><option value="true" {{if eq .value "true"}}selected{{end}}>Yes</option></select>{{else if .long}}<textarea name="{{$f.Name}}" aria-label="{{$f.Label}}" rows="4" maxlength="{{$f.Limit}}" {{if not $f.Optional}}required{{end}}>{{.value}}</textarea>{{else}}<input name="{{$f.Name}}" aria-label="{{$f.Label}}" value="{{.value}}" type="{{.type}}" {{if $f.Limit}}maxlength="{{$f.Limit}}"{{end}} {{if $f.Pattern}}pattern="{{$f.Pattern}}"{{end}} {{if eq .type "number"}}step="{{$f.Step}}" {{if not $f.Signed}}min="0"{{end}}{{end}} {{if not $f.Optional}}required{{end}} autocomplete="off">{{end}}{{end}}{{if .id}}<form class="bk-inline" action="/actions/{{.route}}/{{.id}}" method="post" data-create="no"><input type="hidden" name="{{.version}}" value="{{.at}}">{{template "control" .}}</form>{{else}}{{template "control" .}}{{end}}`
+const inlineTemplate = `{{define "control"}}{{$f := .field}}{{if .choice}}{{template "reference" .choice}}{{else if .enum}}<select name="{{$f.Name}}" aria-label="{{$f.Label}}">{{if $f.Optional}}<option value="">Not set</option>{{end}}{{$v := .value}}{{range .enum}}<option value="{{.value}}" {{if eq .value $v}}selected{{end}} {{with .ask}}data-ask="{{.}}"{{end}}>{{label .value}}</option>{{end}}</select>{{else if eq $f.Type "boolean"}}<select name="{{$f.Name}}" aria-label="{{$f.Label}}">{{if $f.Optional}}<option value="">Not set</option>{{end}}<option value="false" {{if eq .value "false"}}selected{{end}}>No</option><option value="true" {{if eq .value "true"}}selected{{end}}>Yes</option></select>{{else if .long}}<textarea name="{{$f.Name}}" aria-label="{{$f.Label}}" rows="4" maxlength="{{$f.Limit}}" {{if not $f.Optional}}required{{end}}>{{.value}}</textarea>{{else}}<input name="{{$f.Name}}" aria-label="{{$f.Label}}" value="{{.value}}" type="{{.type}}" {{if $f.Limit}}maxlength="{{$f.Limit}}"{{end}} {{if $f.Pattern}}pattern="{{$f.Pattern}}"{{end}} {{if eq .type "number"}}step="{{$f.Step}}" {{if $f.Minimum}}min="{{$f.Minimum}}"{{else if and $f.Unit (not $f.Signed)}}min="0"{{end}}{{end}} {{if not $f.Optional}}required{{end}} autocomplete="off">{{end}}{{end}}{{if .id}}<form class="bk-inline" action="/actions/{{.route}}/{{.id}}" method="post" data-create="no"><input type="hidden" name="{{.version}}" value="{{.at}}">{{template "control" .}}</form>{{else}}{{template "control" .}}{{end}}`
 
 // inlineForm answers with the control for one field, with the value it has
 // now. Without a record it is an empty one, for several records together.
@@ -130,15 +141,25 @@ func (a *Engine) inlineForm(w http.ResponseWriter, r *http.Request) {
 	case f.Type == "date":
 		item["type"] = "date"
 	case f.Ref != "":
-		item["choice"] = v.reference(route, f, value, !f.Optional)
+		item["choice"] = v.reference(route, f, value, !f.Optional || f.Own != nil && f.Own.Required)
 	case f.Type == "number" || f.Type == "integer":
 		item["type"] = "number"
-	case f.Key == "email":
+	case f.Key == "email" || f.Own != nil && f.Own.Kind == "email":
 		item["type"] = "email"
+	case f.Own != nil && f.Own.Kind == "phone":
+		item["type"] = "tel"
+	case f.Own != nil && f.Own.Kind == "web":
+		item["type"] = "url"
+	}
+	if f.Own != nil && f.Own.Required {
+		// Where nothing is filled in yet, it can stay that way until somebody
+		// knows. Once it is there, it cannot be emptied.
+		f.Optional = false
+		item["field"] = f
 	}
 	if len(f.Enum) > 0 {
 		choices, asks := []Row{}, a.config.Presentation[route].Asks[name]
-		for _, option := range f.Enum {
+		for _, option := range openChoices(f, value) {
 			ask := asks[option]
 			if ask != "" && (value != nil && plain(value) == option) {
 				ask = ""

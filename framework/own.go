@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"maps"
 	"net/http"
 	"net/url"
@@ -101,7 +102,7 @@ var ownKinds = []ownKind{
 	{"choice", "Choice", "One of the choices that you write down", "string", 120, ""},
 	{"link", "Link", "Another record, such as a person or a supplier", "integer", 0, ""},
 	{"email", "Email address", "Opens a new email", "string", 200, `[^\s@]+@[^\s@]+\.[^\s@]+`},
-	{"phone", "Phone number", "Calls the number on a phone", "string", 60, `[0-9+(][0-9 ()+.\/\-x]{2,59}`},
+	{"phone", "Phone number", "Calls the number on a phone", "string", 60, `[0-9+\(][0-9 \(\)+.\/\-x]{2,59}`},
 	{"web", "Web address", "Opens the page", "string", 500, `https?://[^\s<>"]+`},
 	{"formula", "Calculation", "Worked out from other fields of the record", "number", 0, ""},
 }
@@ -509,10 +510,61 @@ func (a *Engine) publishOwn(s Snapshot, base int64, author, message string) (int
 	if e = b.verifyColumns(ctx, tx); e != nil {
 		return 0, e
 	}
+	trigrams, e := trigramsIn(ctx, tx)
+	if e != nil {
+		return 0, e
+	}
+	var indexes []string
+	for _, r := range b.model {
+		h := a.state.far(r.Route)
+		for _, f := range r.Fields {
+			if was := a.physical(*a.resource(r.Route)); h == nil || f.Own == nil || was.field(f.Name) != nil {
+				continue
+			}
+			b.unicode = a.unicode
+			for _, x := range b.indexesOf(h, r, f, nil, trigrams) {
+				indexes = append(indexes, "CREATE INDEX CONCURRENTLY IF NOT EXISTS "+q(fitName(x[0]))+" ON "+a.db.schema+q(r.Table)+x[1])
+			}
+		}
+	}
 	if e = tx.Commit(); e != nil {
 		return 0, e
 	}
+	a.indexLater(indexes)
 	return id, a.takeOwn(ctx, b, id, changes)
+}
+
+// indexLater adds the indexes for new fields of long lists, while everybody
+// works on. One that does not get finished is built when the server starts.
+func (a *Engine) indexLater(list []string) {
+	if len(list) == 0 {
+		return
+	}
+	if a.indexing == nil {
+		a.indexing = &background{}
+		a.indexing.ctx, a.indexing.stop = context.WithCancel(context.Background())
+	}
+	b, db := a.indexing, a.db
+	b.work.Go(func() {
+		b.one.Lock()
+		defer b.one.Unlock()
+		for _, text := range list {
+			if _, e := db.ExecContext(b.ctx, text); e != nil {
+				if b.ctx.Err() == nil {
+					log.Printf("Index for a new field: %v", e)
+				}
+				return
+			}
+		}
+	})
+}
+
+// background is work that goes on next to the requests.
+type background struct {
+	ctx  context.Context
+	stop context.CancelFunc
+	work sync.WaitGroup
+	one  sync.Mutex
 }
 
 // ownColumns adds the columns of new fields and drops those of deleted ones.
@@ -856,6 +908,9 @@ func (a *Engine) describeOwn(r *Resource, f *Field, in Row, fresh bool) error {
 			if !slices.Contains(a.ownTargets(), f.Ref) {
 				return fmt.Errorf("choose what the field links to")
 			}
+			if a.isShared(r.Route) && !a.isShared(f.Ref) {
+				return fmt.Errorf("all companies share %s, and each has %s of its own. Link to something they share", label(r.Route), label(f.Ref))
+			}
 			target = a.resource(f.Ref).prefix() + "_"
 		}
 		f.Key = a.ownKey(*r, target, f.Label)
@@ -882,7 +937,10 @@ func (a *Engine) describeOwn(r *Resource, f *Field, in Row, fresh bool) error {
 	}
 	if o.Kind == "amount" || o.Kind == "formula" && fresh {
 		if unit := in["result"]; o.Kind == "amount" || unit != "number" {
-			f.Unit = a.config.AccountingCurrency
+			f.Unit = a.usualMoney()
+		}
+		if o.Kind == "amount" && f.Unit == "" {
+			return fmt.Errorf("this application has no currency, so choose Number")
 		}
 	}
 	f.Signed = f.money()
@@ -935,6 +993,21 @@ func (a *Engine) ownKey(r Resource, target, text string) string {
 			return key
 		}
 	}
+}
+
+// usualMoney is the currency of amounts here.
+func (a *Engine) usualMoney() string {
+	if code := a.config.AccountingCurrency; code != "" {
+		return code
+	}
+	for _, r := range a.model {
+		for _, f := range r.Fields {
+			if f.money() {
+				return f.Unit
+			}
+		}
+	}
+	return ""
 }
 
 func (a *Engine) ownTargets() []string {

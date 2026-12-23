@@ -770,7 +770,8 @@ func (a *Engine) Catalog(op, path string, base, target int64) (any, error) {
 		if e != nil {
 			return nil, e
 		}
-		return a.publish(s, base, "cli", fmt.Sprintf("Restore version %d", target))
+		// What an administrator added since then stays, with its values.
+		return a.publish(s.withOwn(a.snapshotModel().own()), base, "cli", fmt.Sprintf("Restore version %d", target))
 	case "publish", "diff", "validate", "extend", "plan":
 		var s Snapshot
 		if path == "" && (op == "plan" || op == "extend") {
@@ -787,6 +788,8 @@ func (a *Engine) Catalog(op, path string, base, target int64) (any, error) {
 			return nil, fmt.Errorf("specify -snapshot")
 		} else if e := load(path, &s); e != nil {
 			return nil, e
+		} else {
+			s = s.withOwn(a.snapshotModel().own())
 		}
 		if op == "extend" {
 			return a.publishPlan(s, base, "cli", "Extend "+filepath.Base(path), true)

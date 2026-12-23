@@ -476,41 +476,19 @@ func (a *Engine) setFar(ctx context.Context, tx *sql.Tx, r Resource) (*far, erro
 	if e = tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT FROM pg_collation WHERE collname='und-x-icu')").Scan(&a.unicode); e != nil {
 		return nil, e
 	}
+	trigrams, e := trigramsIn(ctx, tx)
+	if e != nil {
+		return nil, e
+	}
 	names := a.searched(&r, 1)
 	for _, f := range r.Fields {
-		if h.sealed(f) || f.Key == "id" {
-			continue
-		}
-		if !f.Unique && f.lookedUp(a.config.Views[r.Route]) {
-			on := "(" + q(f.Name) + ")"
-			if f.Type == "date" {
-				// Lists sort by day, and by number within a day.
-				on = "(" + q(f.Name) + "," + q(r.prefix()+"_id") + ")"
-			}
-			name := "far_" + r.Table + "_" + f.Name
-			if len(f.Enum) > 0 {
-				// The first ones in a rare state are found without a walk
-				// through all the others.
-				on, name = "("+q(f.Name)+","+q(r.prefix()+"_id")+")", "state_"+r.Table+"_"+f.Name
-				if _, e = tx.ExecContext(ctx, "DROP INDEX IF EXISTS "+a.db.schema+q(fitName("far_"+r.Table+"_"+f.Name))); e != nil {
-					return nil, e
-				}
-			}
-			if e = a.index(ctx, tx, r.Table, name, on); e != nil {
+		if len(f.Enum) > 0 {
+			if _, e = tx.ExecContext(ctx, "DROP INDEX IF EXISTS "+a.db.schema+q(fitName("far_"+r.Table+"_"+f.Name))); e != nil {
 				return nil, e
 			}
 		}
-		if f.Type != "string" || !a.unicode {
-			continue
-		}
-		if slices.ContainsFunc(a.config.Codes, func(c Code) bool { return c.Resource == r.Route && c.Field == f.Name }) {
-			if e = a.index(ctx, tx, r.Table, "same_"+r.Table+"_"+f.Name, "(("+lowered(q(f.Name))+"))"); e != nil {
-				return nil, e
-			}
-		}
-		text := f.Privacy != nil && f.Privacy.Class == "text"
-		if text || len(f.Enum) == 0 && f.Ref == "" && !f.Managed || slices.ContainsFunc(names, func(g Field) bool { return g.Name == f.Name }) {
-			if e = a.partIndex(ctx, tx, r.Table, "part_"+r.Table+"_"+f.Name, lowered(q(f.Name)), ""); e != nil {
+		for _, x := range a.indexesOf(h, r, f, names, trigrams) {
+			if e = a.index(ctx, tx, r.Table, x[0], x[1]); e != nil {
 				return nil, e
 			}
 		}
@@ -527,12 +505,48 @@ func (a *Engine) setFar(ctx context.Context, tx *sql.Tx, r Resource) (*far, erro
 	return h, nil
 }
 
-// index adds an index that is not there yet.
+// indexesOf gives the name and the content of the indexes for one field.
+func (a *Engine) indexesOf(h *far, r Resource, f Field, names []Field, trigrams string) (out [][2]string) {
+	if h.sealed(f) || f.Key == "id" {
+		return nil
+	}
+	if !f.Unique && f.lookedUp(a.config.Views[r.Route]) {
+		on, name := "("+q(f.Name)+")", "far_"+r.Table+"_"+f.Name
+		if f.Type == "date" || len(f.Enum) > 0 {
+			// Lists sort by day, and by number within a day. The first ones in a
+			// rare state are found without a walk through all the others.
+			on = "(" + q(f.Name) + "," + q(r.prefix()+"_id") + ")"
+		}
+		if len(f.Enum) > 0 {
+			name = "state_" + r.Table + "_" + f.Name
+		}
+		out = append(out, [2]string{name, on})
+	}
+	if f.Type != "string" || !a.unicode {
+		return out
+	}
+	if slices.ContainsFunc(a.config.Codes, func(c Code) bool { return c.Resource == r.Route && c.Field == f.Name }) {
+		out = append(out, [2]string{"same_" + r.Table + "_" + f.Name, "((" + lowered(q(f.Name)) + "))"})
+	}
+	text := f.Privacy != nil && f.Privacy.Class == "text"
+	if trigrams != "" && (text || len(f.Enum) == 0 && f.Ref == "" && !f.Managed || slices.ContainsFunc(names, func(g Field) bool { return g.Name == f.Name })) {
+		out = append(out, [2]string{"part_" + r.Table + "_" + f.Name, partsOf(lowered(q(f.Name)), trigrams)})
+	}
+	return out
+}
+
+// index adds an index that is not there yet. One that was left half built is
+// built again.
 func (a *Engine) index(ctx context.Context, tx *sql.Tx, table, name, on string) error {
 	name = fitName(name)
-	var there bool
-	if e := tx.QueryRowContext(ctx, "SELECT to_regclass($1) IS NOT NULL", a.db.schema+q(name)).Scan(&there); e != nil || there {
+	var there, whole bool
+	if e := tx.QueryRowContext(ctx, "SELECT to_regclass($1) IS NOT NULL,coalesce((SELECT indisvalid FROM pg_index WHERE indexrelid=to_regclass($1)),false)", a.db.schema+q(name)).Scan(&there, &whole); e != nil || whole {
 		return e
+	}
+	if there {
+		if _, e := tx.ExecContext(ctx, "DROP INDEX "+a.db.schema+q(name)); e != nil {
+			return e
+		}
 	}
 	if _, e := tx.ExecContext(ctx, "CREATE INDEX "+q(name)+" ON "+a.db.schema+q(table)+on); e != nil {
 		return e
@@ -651,12 +665,18 @@ func fitName(name string) string {
 
 // partIndex finds a part of a text, when PostgreSQL has what that needs.
 func (a *Engine) partIndex(ctx context.Context, tx *sql.Tx, table, name, expr, only string) error {
-	var at string
-	e := tx.QueryRowContext(ctx, "SELECT coalesce((SELECT quote_ident(nspname) FROM pg_extension e JOIN pg_namespace n ON n.oid=extnamespace WHERE extname='pg_trgm'),'')").Scan(&at)
+	at, e := trigramsIn(ctx, tx)
 	if e != nil || at == "" {
 		return e
 	}
-	return a.index(ctx, tx, table, name, " USING gin(("+expr+") "+at+".gin_trgm_ops)"+only)
+	return a.index(ctx, tx, table, name, partsOf(expr, at)+only)
+}
+func partsOf(expr, at string) string { return " USING gin((" + expr + ") " + at + ".gin_trgm_ops)" }
+
+// trigramsIn tells where the extension is that finds parts of a text.
+func trigramsIn(ctx context.Context, tx *sql.Tx) (at string, e error) {
+	e = tx.QueryRowContext(ctx, "SELECT coalesce((SELECT quote_ident(nspname) FROM pg_extension e JOIN pg_namespace n ON n.oid=extnamespace WHERE extname='pg_trgm'),'')").Scan(&at)
+	return
 }
 
 // partOf finds a text in small letters inside another.
@@ -664,7 +684,7 @@ func partOf(expr, word string, bind func(any) string) string {
 	return expr + " LIKE " + bind("%"+strings.NewReplacer(`\`, `\\`, "%", `\%`, "_", `\_`).Replace(word)+"%") + "::text"
 }
 func (f Field) lookedUp(views map[string][]Condition) bool {
-	if f.Ref != "" || f.Any || f.Type == "date" {
+	if f.Ref != "" || f.Any || f.Type == "date" || f.Own != nil && len(f.Enum) > 0 {
 		return true
 	}
 	for _, rules := range views {

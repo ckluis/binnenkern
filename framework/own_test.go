@@ -1,0 +1,405 @@
+package binnenkern_test
+
+import (
+	"database/sql"
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	bk "github.com/ckluis/binnenkern/framework"
+)
+
+func ownHouse(change ...string) []string {
+	return append(inlineHouse(), append([]string{
+		`"Presentation":{`, `"OwnFields":{"Resources":["customers","buys","bills","goods"],"Links":["users","goods"]},"Presentation":{`,
+		`"Actions":{"drop"`, `"Lifecycles":{"buy_status":{"Resource":"buys","Allowed":{"":["Asked"],"Asked":["Approved","Dropped"]},"Via":{"Approved":["approve"],"Dropped":["drop"]},"ActionOnly":true,"Editable":["Asked"],"Frozen":["buy_day"]}},"Actions":{"drop"`,
+	}, change...)...)
+}
+
+type ownField struct {
+	Field, Label, Formula, Unit, Archived string
+	Filled                                int
+	Choices                               []struct {
+		Name   string
+		Closed bool
+	}
+}
+
+func (a *suite) own(status int, body string) (f ownField) {
+	a.t.Helper()
+	out := a.do("POST", "/api/own-fields", body, status)
+	if status == 200 {
+		if e := json.Unmarshal([]byte(out), &f); e != nil {
+			a.t.Fatal(e, out)
+		}
+	} else {
+		f.Label = out
+	}
+	return f
+}
+
+// An administrator adds fields, people fill them in, and they come back after a
+// restart.
+func TestOwnFields(t *testing.T) {
+	a, check := house(t, ownHouse()...)
+	number := a.own(200, `{"op":"add","resource":"buys","kind":"text","label":"Contract number","listed":true}`)
+	if number.Field != "buy_x_contract_number" {
+		t.Fatal(number)
+	}
+	amount := a.own(200, `{"op":"add","resource":"buys","kind":"amount","label":"Déposit"}`)
+	if amount.Field != "buy_x_deposit" || amount.Unit != "USD" {
+		t.Fatal(amount)
+	}
+	double := a.own(200, `{"op":"add","resource":"buys","kind":"formula","label":"Twice","formula":"[Déposit] × 2"}`)
+	if double.Formula != "[Déposit] * 2" {
+		t.Fatal(double)
+	}
+	person := a.own(200, `{"op":"add","resource":"buys","kind":"link","label":"Buddy","to":"users"}`)
+	if person.Field != "buy_usr_x_buddy_fk" {
+		t.Fatal(person)
+	}
+	for kind, value := range map[string]string{"long": `"One\nTwo"`, "number": "-2.5", "date": `"2026-08-01"`, "yesno": "false", "email": `"ada@example.com"`, "phone": `"+31 20 123"`, "web": `"https://example.com/a"`} {
+		f := a.own(200, fmt.Sprintf(`{"op":"add","resource":"customers","kind":%q,"label":%q}`, kind, "My "+kind))
+		x := a.one("customers/1")
+		a.do("PATCH", "/api/customers/1", fmt.Sprintf(`{"cus_version":%v,%q:%s}`, x["cus_version"], f.Field, value), 200)
+		if got, _ := json.Marshal(a.one("customers/1")[f.Field]); string(got) != value {
+			t.Fatal(kind, string(got))
+		}
+	}
+	for field, value := range map[string]string{"cus_x_my_email": `"ada"`, "cus_x_my_web": `"javascript:alert(1)"`, "cus_x_my_date": `"soon"`, "cus_x_my_number": `"many"`, "cus_x_my_phone": `"call me"`} {
+		a.do("PATCH", "/api/customers/1", fmt.Sprintf(`{"cus_version":%v,%q:%s}`, a.one("customers/1")["cus_version"], field, value), 422)
+	}
+
+	id := a.made("buys", "buy", `{"buy_name":"Rope","buy_day":"2026-07-01","buy_x_contract_number":"C-7","buy_x_deposit":12.5,"buy_usr_x_buddy_fk":2,"buy_lines":[{"byl_act_fk":2,"byl_amount":5}]}`)
+	other := a.buy("Saw")
+	path := fmt.Sprintf("buys/%d", id)
+	if x := a.one(path); x["buy_x_twice"] != 25.0 || x["buy_x_contract_number"] != "C-7" {
+		t.Fatal(x)
+	}
+	if list := a.get("/export/buys?where=buy_x_contract_number:has:c-7"); !strings.Contains(list, "Contract number") || !strings.Contains(list, "C-7") || strings.Contains(list, "Saw") {
+		t.Fatal(list)
+	}
+	if html := a.do("POST", "/query/field", fmt.Sprintf("resource=buys&id=%d&field=buy_x_deposit", id), 200); !strings.Contains(html, `value="12.5"`) {
+		t.Fatal(html)
+	}
+	// A calculation follows when it changes, also on records from before.
+	a.own(200, `{"op":"change","field":"buy_x_twice","formula":"[Déposit] * 3"}`)
+	if x := a.one(path); x["buy_x_twice"] != 37.5 {
+		t.Fatal(x)
+	}
+	// One that does not work out never stops a record.
+	a.own(200, `{"op":"change","field":"buy_x_twice","formula":"10 / [Déposit]"}`)
+	a.do("PATCH", "/api/"+path, fmt.Sprintf(`{"buy_version":%v,"buy_x_deposit":0}`, a.one(path)["buy_version"]), 200)
+	if x := a.one(path); x["buy_x_twice"] != nil {
+		t.Fatal(x)
+	}
+
+	// Archived values are out of sight and come back.
+	refused := a.own(422, `{"op":"archive","field":"buy_x_deposit"}`)
+	if !strings.Contains(refused.Label, "Twice") {
+		t.Fatal(refused.Label)
+	}
+	a.own(422, `{"op":"delete","field":"buy_x_contract_number","sure":"Contract number"}`)
+	a.own(200, `{"op":"archive","field":"buy_x_contract_number"}`)
+	if x := a.one(path); x["buy_x_contract_number"] != nil {
+		t.Fatal("still there:", x)
+	}
+	a.do("PATCH", "/api/"+path, fmt.Sprintf(`{"buy_version":%v,"buy_name":"Rope 2"}`, a.one(path)["buy_version"]), 200)
+	a.own(200, `{"op":"restore","field":"buy_x_contract_number"}`)
+	if x := a.one(path); x["buy_x_contract_number"] != "C-7" {
+		t.Fatal("lost:", x)
+	}
+	a.own(200, `{"op":"archive","field":"buy_x_contract_number"}`)
+	a.own(422, `{"op":"delete","field":"buy_x_contract_number","sure":"yes"}`)
+	a.own(200, `{"op":"delete","field":"buy_x_contract_number","sure":"Contract number"}`)
+	again := a.own(200, `{"op":"add","resource":"buys","kind":"number","label":"Contract number"}`)
+	if again.Field != "buy_x_contract_number" || a.one(path)["buy_x_contract_number"] != nil {
+		t.Fatal(again, a.one(path))
+	}
+	_ = other
+	check("/api/buys", "/api/customers")
+}
+
+func TestOwnChoices(t *testing.T) {
+	a, _ := house(t, ownHouse()...)
+	f := a.own(200, `{"op":"add","resource":"customers","kind":"choice","label":"Tier","choices":["Gold","silver tier","Bronze"]}`)
+	give := func(id int, v string, status int) string {
+		t.Helper()
+		return a.do("PATCH", fmt.Sprintf("/api/customers/%d", id), fmt.Sprintf(`{"cus_version":%v,"cus_x_tier":%s}`, a.one(fmt.Sprintf("customers/%d", id))["cus_version"], v), status)
+	}
+	give(1, `"Gold"`, 200)
+	give(2, `"silver tier"`, 200)
+	give(3, `"Lead"`, 422)
+	// A new name moves along with the records. A choice in use is only closed,
+	// and one that nobody has goes away.
+	f = a.own(200, `{"op":"change","field":"cus_x_tier","choices":[{"name":"Platinum","was":"Gold"},{"name":"Basic"}]}`)
+	if len(f.Choices) != 3 || !f.Choices[2].Closed || f.Choices[2].Name != "silver tier" {
+		t.Fatal(f)
+	}
+	if v := a.one("customers/1")["cus_x_tier"]; v != "Platinum" {
+		t.Fatal(v)
+	}
+	if text := give(3, `"silver tier"`, 422); !strings.Contains(text, "any more") {
+		t.Fatal(text)
+	}
+	give(2, `"silver tier"`, 200)
+	if html := a.do("POST", "/query/field", "resource=customers&id=3&field=cus_x_tier", 200); strings.Contains(html, "silver") || !strings.Contains(html, ">Basic<") {
+		t.Fatal(html)
+	}
+	for _, body := range []string{
+		`{"op":"change","field":"cus_x_tier","choices":[]}`,
+		`{"op":"change","field":"cus_x_tier","choices":["A","a"]}`,
+		`{"op":"change","field":"cus_x_tier","choices":[{"name":"X","was":"Nothing"}]}`,
+		`{"op":"change","field":"cus_x_tier","choices":[{"name":"Basic","was":"Platinum"},{"name":"Platinum","was":"Basic"}]}`,
+	} {
+		a.own(422, body)
+	}
+}
+
+// What an administrator limits holds in every way in.
+func TestOwnFieldsOfRoles(t *testing.T) {
+	a, _ := house(t, ownHouse()...)
+	a.own(200, `{"op":"add","resource":"buys","kind":"text","label":"Secret","limited":true,"seen":["chief"]}`)
+	a.own(200, `{"op":"add","resource":"buys","kind":"text","label":"Checked","guarded":true,"changed":[]}`)
+	a.own(200, `{"op":"add","resource":"buys","kind":"text","label":"Late note","late":true}`)
+	a.own(200, `{"op":"add","resource":"buys","kind":"number","label":"Hidden number","limited":true}`)
+	if f := a.own(422, `{"op":"add","resource":"buys","kind":"formula","label":"Leak","formula":"[Hidden number] + 1"}`); !strings.Contains(f.Label, "some roles") {
+		t.Fatal(f.Label)
+	}
+	id := a.made("buys", "buy", `{"buy_name":"Rope","buy_day":"2026-07-01","buy_x_secret":"S","buy_x_checked":"C","buy_lines":[{"byl_act_fk":2,"byl_amount":5}]}`)
+	path := fmt.Sprintf("buys/%d", id)
+	patch := func(status int, body string) string {
+		t.Helper()
+		return a.do("PATCH", "/api/"+path, fmt.Sprintf(`{"buy_version":%v,%s}`, a.one(path)["buy_version"], body), status)
+	}
+	a.token = "clerk"
+	if text := a.get("/api/" + path); strings.Contains(text, "secret") || strings.Contains(text, "hidden") || !strings.Contains(text, `"buy_x_checked":"C"`) {
+		t.Fatal(text)
+	}
+	if text := a.get("/export/buys?cols=buy_x_secret,buy_name"); strings.Contains(text, "ecret") || !strings.Contains(text, "Rope") {
+		t.Fatal(text)
+	}
+	a.do("GET", "/export/buys?where=buy_x_secret:eq:S", "", 422)
+	patch(422, `"buy_x_secret":"T"`)
+	patch(422, `"buy_x_checked":"D"`)
+	patch(200, `"buy_x_checked":"C","buy_x_late_note":"First"`)
+	a.do("POST", "/api/buys/each", fmt.Sprintf(`{"rows":[{"id":%d,"version":%v}],"values":{"buy_x_secret":"T"}}`, id, a.one(path)["buy_version"]), 422)
+	a.do("POST", "/query/field", fmt.Sprintf("resource=buys&id=%d&field=buy_x_checked", id), 422)
+	for _, method := range []string{"GET", "POST"} {
+		a.do(method, "/api/own-fields", `{"op":"add","resource":"buys","kind":"text","label":"Mine"}`, 403)
+	}
+	// After approval only the late one is open.
+	a.token = "admin"
+	a.do("POST", "/api/actions/approve", fmt.Sprintf(`{"id":%d,"version":%v}`, id, a.one(path)["buy_version"]), 200)
+	a.token = "clerk"
+	patch(422, `"buy_name":"Other"`)
+	patch(422, `"buy_x_late_note":"Second","buy_name":"Other"`)
+	patch(200, `"buy_x_late_note":"Second"`)
+	a.do("POST", "/query/field", fmt.Sprintf("resource=buys&id=%d&field=buy_x_late_note", id), 200)
+	a.do("POST", "/query/field", fmt.Sprintf("resource=buys&id=%d&field=buy_name", id), 422)
+	a.token = "chief"
+	if text := a.get("/api/" + path); !strings.Contains(text, `"buy_x_secret":"S"`) || strings.Contains(text, "hidden_number") {
+		t.Fatal(text)
+	}
+	patch(403, `"buy_x_late_note":"Third"`)
+}
+
+// Required asks people, and leaves what was there before alone.
+func TestOwnRequired(t *testing.T) {
+	a, _ := house(t, ownHouse()...)
+	a.own(200, `{"op":"add","resource":"buys","kind":"text","label":"Reason","required":true}`)
+	if text := a.do("POST", "/api/buys", `{"buy_name":"Rope","buy_day":"2026-07-01","buy_lines":[{"byl_act_fk":2,"byl_amount":5}]}`, 422); !strings.Contains(text, "Fill in Reason") {
+		t.Fatal(text)
+	}
+	a.own(200, `{"op":"change","field":"buy_x_reason","required":false}`)
+	id := a.buy("Rope")
+	a.own(200, `{"op":"change","field":"buy_x_reason","required":true}`)
+	a.do("PATCH", fmt.Sprintf("/api/buys/%d", id), `{"buy_version":1,"buy_name":"Rope 2"}`, 200)
+	a.do("PATCH", fmt.Sprintf("/api/buys/%d", id), `{"buy_version":2,"buy_x_reason":"Because"}`, 200)
+	a.do("PATCH", fmt.Sprintf("/api/buys/%d", id), `{"buy_version":3,"buy_x_reason":null}`, 422)
+}
+
+func TestOwnRefusals(t *testing.T) {
+	a, _ := house(t, ownHouse()...)
+	for body, want := range map[string]string{
+		`{"op":"add","resource":"sales","kind":"text","label":"X"}`:                                 "choose which",
+		`{"op":"add","resource":"buys","kind":"text","label":" "}`:                                  "name",
+		`{"op":"add","resource":"buys","kind":"text","label":"[X]"}`:                                "brackets",
+		`{"op":"add","resource":"buys","kind":"text","label":"Day"}`:                                "already",
+		`{"op":"add","resource":"buys","kind":"magic","label":"X"}`:                                 "kind",
+		`{"op":"add","resource":"buys","kind":"link","label":"X","to":"ledger"}`:                    "links to",
+		`{"op":"add","resource":"buys","kind":"formula","label":"X","formula":"1+1"}`:               "at least one",
+		`{"op":"add","resource":"buys","kind":"formula","label":"X","formula":"[Nothing]*2"}`:       "no number",
+		`{"op":"add","resource":"bills","kind":"formula","label":"X","formula":"[amount]*"}`:        "does not work",
+		`{"op":"add","resource":"bills","kind":"formula","label":"X","formula":"sum(frl_share)"}`:   "",
+		`{"op":"add","resource":"buys","kind":"text","label":"X","limited":true,"seen":["nobody"]}`: "no role",
+		`{"op":"add","resource":"buys","kind":"text","label":"` + strings.Repeat("x", 61) + `"}`:    "characters",
+		`{"op":"nothing","resource":"buys"}`:                                                        "expected",
+	} {
+		if f := a.own(422, body); !strings.Contains(f.Label, want) {
+			t.Errorf("%s: %s", body, f.Label)
+		}
+	}
+	a.own(404, `{"op":"change","field":"buy_name","label":"Other"}`)
+	// A formula of a formula follows, a circle is refused and nothing is kept.
+	a.own(200, `{"op":"add","resource":"bills","kind":"formula","label":"One","formula":"[amount] * 2"}`)
+	a.own(200, `{"op":"add","resource":"bills","kind":"formula","label":"Two","formula":"[One] + 1"}`)
+	a.own(422, `{"op":"change","field":"bil_x_one","formula":"[Two] + 1"}`)
+	id := a.made("bills", "bil", `{"bil_name":"B","bil_amount":10}`)
+	if x := a.one(fmt.Sprintf("bills/%d", id)); x["bil_x_two"] != 21.0 {
+		t.Fatal(x)
+	}
+}
+
+// A file store keeps the fields, and a new version of the application leaves
+// them alone.
+func TestOwnFieldsStay(t *testing.T) {
+	dir := countingHouse(t, ownHouse()...)
+	o := bk.Options{Dir: dir, File: filepath.Join(t.TempDir(), "state.json"), HoldSchedules: true, Now: func() time.Time { return time.Date(2026, 7, 15, 12, 0, 0, 0, time.UTC) }, Identities: []bk.Identity{{Login: "admin", User: 1, Role: "admin", Secret: "admin"}}}
+	open1 := func() *suite { a := open(t, o); a.token = "admin"; return a }
+	a := open1()
+	a.own(200, `{"op":"add","resource":"customers","kind":"text","label":"Region"}`)
+	a.own(200, `{"op":"add","resource":"customers","kind":"text","label":"Old"}`)
+	a.do("PATCH", "/api/customers/1", `{"cus_version":1,"cus_x_region":"North","cus_x_old":"Kept"}`, 200)
+	a.own(200, `{"op":"archive","field":"cus_x_old"}`)
+	file := filepath.Join(dir, "registry.json")
+	text, e := os.ReadFile(file)
+	if e != nil {
+		t.Fatal(e)
+	}
+	next := strings.Replace(string(text), `{"name":"cus_grp_fk"`, `{"name":"cus_code","label":"code","type":"string","optional":true,"description":"A field."},{"name":"cus_grp_fk"`, 1)
+	if e = os.WriteFile(file, []byte(next), 0o600); e != nil {
+		t.Fatal(e)
+	}
+	a = open1()
+	if x := a.one("customers/1"); x["cus_x_region"] != "North" || x["cus_x_old"] != nil {
+		t.Fatal(x)
+	}
+	a.do("PATCH", "/api/customers/1", `{"cus_version":2,"cus_code":"H"}`, 200)
+	a.own(200, `{"op":"restore","field":"cus_x_old"}`)
+	if x := a.one("customers/1"); x["cus_x_old"] != "Kept" || x["cus_code"] != "H" {
+		t.Fatal(x)
+	}
+}
+
+// Every company has the same fields. The values of a shared list are shared,
+// those of a list of its own are not.
+func TestOwnFieldsOfCompanies(t *testing.T) {
+	a, stop, o := dealer(t, `"Singles":["firm"],`, `"Singles":["firm"],"OwnFields":{"Resources":["customers","orders"],"Links":["users","places"]},`)
+	a.own(200, `{"op":"add","resource":"customers","kind":"choice","label":"Tier","choices":["Gold","Silver"]}`)
+	a.do("PATCH", "/api/customers/1", `{"cus_version":1,"cus_x_tier":"Gold"}`, 200)
+	a.do("POST", "/api/companies", `{"name":"Harbour North","word":"harbour-north"}`, 200)
+	there := func(path string) (x map[string]any) {
+		t.Helper()
+		if e := json.Unmarshal([]byte(a.get("/harbour-north/api/"+path)), &x); e != nil {
+			t.Fatal(e)
+		}
+		return
+	}
+	if x := there("customers/1"); x["cus_x_tier"] != "Gold" {
+		t.Fatal(x)
+	}
+	a.own(200, `{"op":"add","resource":"orders","kind":"text","label":"Gate"}`)
+	a.own(200, `{"op":"add","resource":"customers","kind":"formula","label":"Room","formula":"[most] - 1"}`)
+	a.own(200, `{"op":"change","field":"cus_x_tier","choices":[{"name":"First","was":"Gold"},{"name":"Silver"}]}`)
+	if x := there("customers/1"); x["cus_x_tier"] != "First" || x["cus_x_room"] != 4999.0 {
+		t.Fatal(x)
+	}
+	a.do("POST", "/harbour-north/api/orders", `{"ord_name":"North","ord_cus_fk":1,"ord_god_fk":2,"ord_x_gate":"7"}`, 200)
+	if x := there("orders/1"); x["ord_x_gate"] != "7" || a.one("orders/1")["ord_x_gate"] != nil {
+		t.Fatal(x)
+	}
+	// What the other company fills in on a shared record arrives here.
+	a.do("PATCH", "/harbour-north/api/customers/1", fmt.Sprintf(`{"cus_version":%v,"cus_x_tier":"Silver"}`, there("customers/1")["cus_version"]), 200)
+	if x := a.one("customers/1"); x["cus_x_tier"] != "Silver" {
+		t.Fatal(x)
+	}
+	if text := a.do("POST", "/harbour-north/api/own-fields", `{"op":"add","resource":"orders","kind":"text","label":"Other"}`, 422); !strings.Contains(text, "Tools & Co") {
+		t.Fatal(text)
+	}
+	if f := a.own(422, `{"op":"add","resource":"customers","kind":"link","label":"Place","to":"places"}`); !strings.Contains(f.Label, "share") {
+		t.Fatal(f.Label)
+	}
+	a.own(200, `{"op":"add","resource":"orders","kind":"link","label":"Place","to":"places"}`)
+	a.own(200, `{"op":"archive","field":"cus_x_tier"}`)
+	if x := there("customers/1"); x["cus_x_tier"] != nil {
+		t.Fatal(x)
+	}
+	stop()
+	a, _ = trade(t, o)
+	if x := there("orders/1"); x["ord_x_gate"] != "7" {
+		t.Fatal(x)
+	}
+	a.own(200, `{"op":"restore","field":"cus_x_tier"}`)
+	if x := there("customers/1"); x["cus_x_tier"] != "Silver" {
+		t.Fatal(x)
+	}
+}
+
+// Another server with the same database notices a new field at once, and a long
+// list gets its index while people work on.
+func TestOwnFieldsOfTwoServers(t *testing.T) {
+	url := os.Getenv("BK_FIGURES_TEST_DATABASE")
+	if url == "" {
+		t.Skip("needs PostgreSQL")
+	}
+	o := bk.Options{Dir: countingHouse(t, ownHouse()...), DatabaseURL: url, HoldSchedules: true, InitDatabase: true, Identities: []bk.Identity{{Login: "admin", User: 1, Role: "admin", Secret: "admin"}}}
+	first, e := bk.Open(o)
+	if e != nil {
+		t.Fatal(e)
+	}
+	first.Close()
+	o.InitDatabase, o.KeepRows = false, -1
+	a := open(t, o)
+	b := open(t, o)
+	a.token, b.token = "admin", "admin"
+	a.own(200, `{"op":"add","resource":"customers","kind":"choice","label":"Tier","choices":["Gold","Silver"]}`)
+	a.own(200, `{"op":"add","resource":"customers","kind":"date","label":"Since"}`)
+	b.do("PATCH", "/api/customers/2", `{"cus_version":1,"cus_x_tier":"Gold","cus_x_since":"2026-02-01"}`, 200)
+	if x := a.one("customers/2"); x["cus_x_tier"] != "Gold" {
+		t.Fatal(x)
+	}
+	a.own(200, `{"op":"change","field":"cus_x_tier","choices":[{"name":"First","was":"Gold"},{"name":"Silver"}]}`)
+	if x := b.one("customers/2"); x["cus_x_tier"] != "First" {
+		t.Fatal(x)
+	}
+	if text := b.get("/export/customers?where=cus_x_tier:eq:First&sort=cus_x_since"); !strings.Contains(text, "Mill") || strings.Contains(text, "Harbor") {
+		t.Fatal(text)
+	}
+	// Going back to an earlier version keeps what an administrator added.
+	check := o
+	check.CheckOnly = true
+	c, e := bk.Open(check)
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer c.Close()
+	if _, e = c.Catalog("rollback", "", 4, 1); e != nil {
+		t.Fatal(e)
+	}
+	if x := a.one("customers/2"); x["cus_x_tier"] != "First" {
+		t.Fatal("lost:", x)
+	}
+	db, e := sql.Open("pgx", url)
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer db.Close()
+	for n := 0; ; n++ {
+		var found int
+		if e = db.QueryRow("SELECT count(*) FROM pg_index WHERE indisvalid AND indexrelid::regclass::text ~ '(state|far)_customer_cus_cus_x_'").Scan(&found); e != nil {
+			t.Fatal(e)
+		}
+		if found == 2 {
+			break
+		}
+		if n == 100 {
+			t.Fatal("indexes for new fields:", found)
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+}
