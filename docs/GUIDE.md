@@ -118,7 +118,7 @@ Four registry properties fill in the numbers.
 | --- | --- | --- |
 | `formula` | `sol_quantity * sol_price * (100 - sol_discount) / 100` | Calculated on every write and rounded once to the unit. `sum(sol_amount)` adds up child records. `highest(rml_level)` takes the largest value among them. When a child has several links to the same parent, the one without a role in its name counts. `given(sol_cpl_fk)` is 1 when a field has a value, and zero is one, and `is(prb_status, Open)` is 1 when it has that value. A view as the second argument, as in `sum(sol_remaining, needed)`, counts only the records in that view. Callers cannot write it. |
 | `from` | `sol_prd_fk.prd_price` | Copied from the linked record when the line is added or the link changes. A later price change leaves existing lines alone. |
-| `lasts` | `{"from": "wtm_started", "until": "wtm_stopped"}` | Counts the hours between two moments when the field is empty. A person can enter other hours. |
+| `lasts` | `{"from": "wtm_started", "until": "wtm_stopped"}` | Counts the hours between two moments when the field is empty. A person can enter other hours. With `"most": 10` a clock that ran longer asks for the hours, because it was probably forgotten, in the words of `refusal`. |
 | `default` | `$today`, `$now`, `$in30days`, a constant, or `$me` on a link to the people who sign in | Used when a create leaves the field out |
 
 Formulas also accept `min(a, b)`, `max(a, b)` and `ratio(a, b)`, which is a divided by b, or zero when b is zero, and `up(x)`, which rounds up to whole units. A yes/no field counts as 1 or 0, so `dll_quantity * dll_stocked` is the part of a delivery that leaves stock.
@@ -419,6 +419,8 @@ A date can end after a number of months, such as a warranty: `"ends": {"from": "
 A lifecycle freezes a record outside its `Editable` states. `Partly` names states in between, where people still edit every field that is not in `Frozen`. An asset in use can get a new serial number, while its cost and its owner only change with an action.
 
 In a page, `editable` is true for such a record, and `{{if fixed "assets" .ast_id "ast_price"}}` tells whether one field is closed there, so a form can leave it out.
+
+An action that asks for a frozen field in its `Inputs` may change it, such as the number of an invoice that a supplier sends later. The page and the API still refuse it everywhere else.
 
 ### Ask why before a record changes state
 
@@ -734,6 +736,8 @@ A person sees an item when their role can run one of its `Actions` on that recor
 
 `Marks` is optional. It names an ordinary resource that keeps what each person has read or put off. Give no role access to it. An item that is put off comes back as new on its day.
 
+Add `"Open": "Answer"` to a source when the work needs a look first. The item then has a button with that text that opens the record, in place of the button for its first action.
+
 Pages read `inbox`, which holds `items`, `snoozed`, `sources` and the numbers `count`, `unread` and `late`. Programs use `GET /api/inbox`, and agents have the `inbox` tool. `POST /api/inbox` takes the form fields `do` (`read`, `unread`, `snooze` or `wake`), one or more `item` and, to put something off, `until`. The app checks up to 200 records per source and gives the number of others as `more`. A role without pages of its own finds its inbox at the top of `/work`.
 
 **Figures on a home page.** `Homes` lists the numbers a role starts with, and `figures` returns them for the caller. Set the page as `Home` of the role.
@@ -832,6 +836,7 @@ go run ./cmd/binnenkern -app path/to/app -files clean
 - `Records` lists what people can write about. `Party` is the link to the customer or supplier, and its addresses are offered. `Person` is the link to one of its people, who comes first. `Subject` and `Body` are the text to start from. `Not` names views of records that must not go out yet.
 - Words in braces are filled in. Every record has `{number}`, `{title}`, `{first name}`, `{me}`, `{company}` and `{today}`, and `Words` adds fields. A word without a value disappears together with the space before it. An email with a word that nobody filled in is not sent.
 - `Then` is an action that belongs to sending, such as marking a quotation as sent. The person can leave it out.
+- `Back` is the action that undoes `Then` when the email does not go out, because its author takes it back or it was kept without a mail server. An answer to a customer then counts as open again. It needs a text field for `Then` under `Emails`, where the email remembers the action.
 - `Email` in a role's policy lists the records it writes about. A role without the purpose of a personal address never sees it, neither as a suggestion nor in an email that a colleague wrote. It reads *someone at acme.example* instead.
 - `eml_to`, `eml_copy`, `eml_subject`, `eml_body` and `eml_detail` need the privacy class `personal`. `eml_status` needs the values `queued`, `sending`, `sent`, `kept`, `failed` and `canceled`.
 
@@ -949,7 +954,7 @@ In a page, `timeline "tasks" .rows .args.zoom` returns bars with their place in 
 - `Calendar` links to the opening hours, which people keep as records with a line for each opening and each closed day. Without one, every hour counts. Changed hours move the targets of the clocks that run. The time zone is the one of the application.
 - The application keeps `Since`, `Spent`, `Due`, `Stopped` and `State`. They have to be derived fields. `State` needs the values `Running`, `Paused`, `Met`, `Missed` and `Done`.
 
-`Due` works like a date in other places. A schedule with `"Date": "iss_answer_due"` runs its action in the minute the target passes, an inbox source with `"Due": "iss_answer_due"` shows the time, and views compare it with `now` and `in4hours`.
+`Due` works like a date in other places. A schedule with `"Date": "iss_answer_due"` runs its action in the minute the target passes, an inbox source with `"Due": "iss_answer_due"` shows the time, and views compare it with `now`, `in4hours` and `last10hours`.
 
 In a page, `clocks "issues" .` returns each clock with its state, the time spent and left as text, when it is due, how full it is and a `tone`, which is `met`, `paused`, `close`, `late` or empty.
 
@@ -1285,6 +1290,8 @@ The parts are rounded to the cent and always add up to the whole. `choose` names
 
 `within` divides separately for each value of the fields it lists, and `most` names a field that caps the part of a line. With both, two lines for the same product share the stock of that product, and neither gets more than it brought in.
 
+Amounts below zero are divided the same way. When an action changes the amount, the shares are ready before its workflow starts, so a step with `Each` can book them.
+
 ### Compare figures by any subject
 
 `Analyses` adds up figures from several lists and tells them apart by subject, for a period next to an earlier one:
@@ -1367,6 +1374,29 @@ An action opens the form your page has for it: the element with the id `NAME-ID`
 Rows with `data-key` inside `data-collection` or `select` answer to J, K and Enter, and X ticks the row. `/` goes to the search field, C follows the link to `/create`, and `?` lists the keys that work on the page. Add your own with `data-hotkey="e"` on a button in the row.
 
 `GET /api/commands` gives the same to other clients. Add `resource` and `id` for the actions of a record, with a reason for each one that does not fit now, or `q` to find records.
+
+Set `Party` in `Presentation` to the link with the customer or supplier of a document, and the menu finds it by their name. *Northwind* then offers the customer, and under it their latest orders, invoices and payments, newest first. With several links, separated by commas, any of them counts. `Page` names another page with the same number for roles that cannot open the record itself, such as the account of a customer that finance sees at `/aging/5`.
+
+```json
+"Presentation": {
+  "invoices": {"Party": "inv_acc_fk", "Actions": ["post_invoice", "collect_invoice", "void_invoice"]},
+  "accounts": {"Page": "aging", "Quick": ["acc_name", "acc_email", "acc_city"]}
+}
+```
+
+`Actions` orders the buttons of a record: the usual next step first and what ends the work last. Any that you leave out come after these.
+
+### Choose or add a record
+
+`{{template "reference" ...}}` gives one field to search and choose from. It matches any part of a name, also without accents, and works with the arrows and Enter. Up to seven records without a small form stay a plain list. The form keeps a native control with the value, so scripts, drafts and a reset go on working.
+
+`Quick` in `Presentation` names the few fields that are enough to add a record. People who may add one then see *Add "Oost"* in the list. A small dialog asks for those fields, saves the record and chooses it, and what they had typed on the form stays. The title of the record has to be among the fields, and so does every field without a default. Records with lines need their own page.
+
+### Leave no edit behind
+
+A page can hold a form with changes and a button for an action on the same record. The action saves the changes first and then runs on what was saved. The form of the action says so beforehand. When the changes are not valid, nothing is saved and the field gets the focus. When the changes are saved and the action is refused, the page says both. Leaving the page with changes asks first. This works for forms with `data-record`, `data-week` or `data-create="no"`.
+
+An error names the field by its label and says what is wrong with the value: *Quantity on line 2 must be at least 1.* The API answers with the name of the field instead. An action that does not fit the record names the first condition it fails, such as *Not possible while status is Sent.* `Refusal` on the action replaces that sentence.
 
 ### Import CSV files
 
@@ -1465,6 +1495,8 @@ Some template functions help. `fullDate` always shows the year, and `stamp` adds
 
 **One record for the whole app.** List a resource in `Singles` when there can only be one, such as the company at the top of an invoice. A second one is refused, and `single "company"` returns the record or nothing.
 
+A PDF can hold the letters of technical texts, such as Ω, μ, Δ, ≤ and ≥. Other letters outside the Western European set stop the PDF with an error that names the letter. In a page, `{{if printable "orders"}}` tells whether the caller can print such a record.
+
 ### Named access
 
 Set BINNENKERN_IDENTITIES to the absolute path of an app-specific JSON file outside the project. Keep it readable only by the server account. Replace each placeholder with a unique random secret. Each user number must exist in the app's identity resource.
@@ -1534,6 +1566,8 @@ Dispatch commits a delayed action alongside the assignment. After 900 seconds th
 Ask a question in /help. JSON clients use GET /help?mode=goal&q=... or MCP help_goal for workflow search. Plain JSON /help?q=... retains field lookup. Topic terms match normalized words and phrases. A configured Tool binds a topic to its permitted action or report. Scope and ResultFields return visible records, including zero results. Collection and optional Group return totals and breakdowns from the report engine. FieldTerms adds app-specific vocabulary without changing the database. Multiple unrelated matches require clarification.
 
 Open /feedback in a browser for the inbox. Named users can submit feedback against visible fields, actions, reports, workspace pages and missing workflows. They can read their own messages and reviewer replies. Keep login names unique and stable across deployments because they identify feedback history. The legacy reader has no feedback access. Admins see all entries and make decisions through the browser or HTTP. Alias acceptance affects searches immediately. It never grants permission or triggers an action. Visible replies must omit private information. Exact retries of outstanding reports from the same login return the existing item.
+
+An application can bring its own help page as `pages/help/index.html`. Browsers then get that page, and programs still get the answers as data. In it, `answers (query "q")` returns what fits a question, best first, each with a `title`, a `text`, the `page` it is on and an `href` that the caller can open. It ignores the small words of a question and the endings of the others, so *how do I receive goods* finds *Receive a purchase*. Without a question it lists what the caller can do by page, and `first` and `last` mark where a page begins and ends. Give a topic a `Link` to lead to the right list.
 
 See tests/HELP-CYCLE.md for the two-app exercise. The synthetic queues are separate from the app distribution.
 
