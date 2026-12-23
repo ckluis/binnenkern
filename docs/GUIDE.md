@@ -58,7 +58,7 @@ Open [Reading room](http://127.0.0.1:8183/app/books). Edit `apps/reading/compone
 
 ### Public sites and workspaces
 
-Publish the repository's standalone `index.html` on GitHub Pages to explain the framework. Each Go project owns a separate public site. Try Fieldwork or Relay (`apps/dispatch`).
+The repository's `site/` folder is the public website of the framework. Each Go project owns a separate public site. Try Fieldwork or Relay (`apps/dispatch`).
 
 | Project file | Browser URL | Access |
 | --- | --- | --- |
@@ -2105,11 +2105,11 @@ bash tests/restore.sh
 
 ## Release checklist for the project index
 
-The framework guide is the single root `index.html`. A push to `main` that changes it publishes [the website](https://ckluis.github.io/binnenkern/) through `.github/workflows/pages.yml`. Open the file in a browser or publish just that file at the root of a static site or project subdirectory. Keep Go sources, application data and local configuration out of the publishing directory. No database, CDN, JS package install or template preprocessing is needed to serve the page. The page embeds literal template examples, so publish the HTML verbatim. Only the links in the local setup section assume separately started example servers.
+The website is the folder `site/`. A push to `main` that changes it publishes [the website](https://ckluis.github.io/binnenkern/) through `.github/workflows/pages.yml`. `site/index.html` is the front page and `site/architecture/index.html` explains how the framework works inside. Its links point to source lines at one commit, so update both together. The rest of this section is about the interactive tour, the single file `site/tour/index.html`. Open the file in a browser or publish just that file at the root of a static site or project subdirectory. Keep Go sources, application data and local configuration out of the publishing directory. No database, CDN, JS package install or template preprocessing is needed to serve the page. The page embeds literal template examples, so publish the HTML verbatim. Only the links in the local setup section assume separately started example servers.
 
 The role examples, deal walkthrough and decision guide have static content. JavaScript enables the in-page labs, source browser and simulated session. The design lab uses a sandboxed local frame with limited markup and fictional data. The release checks generate the field dictionary, compare identity-specific API and MCP access, and measure the same rep's pipeline before and after a simulated win in an isolated Go engine.
 
-Update tests/release.json with the release date, title and changes. Review the privacy matrix in index.html against the current permission and retention paths. Run these checks from the project root.
+Update tests/release.json with the release date, title and changes. Review the privacy matrix in `site/tour/index.html` against the current permission and retention paths. Run these checks from the project root.
 
 ```bash
 BK_RENDER_RELEASE=1 go test -count=1 -run TestLandingRelease ./tests

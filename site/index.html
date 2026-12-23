@@ -3,9 +3,18 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Why Binnenkern</title>
+<title>Binnenkern: stop building the part nobody buys</title>
+<script>
+// The front page used to be the interactive tour. Old links to its sections still work.
+if('model server api help mcp learn html observe evaluations people trace logic privacy execution tenancy foundry operator international fit release start'.split(' ').includes(location.hash.slice(1)))location.replace('tour/'+location.hash);
+</script>
 <meta name="claude:search" content="A sales page for Binnenkern, an open source Go framework for business software. A switch at the top changes the whole page between a version for product people and a version for engineers. Includes a live before-and-after of one business rule and links to a sample ERP.">
 <meta name="description" content="Stop building the part nobody buys. Binnenkern is an open source framework for business software. One page for product people, one for engineers.">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cg fill='%23ff6528'%3E%3Cpath d='M16 3l13 6-13 6L3 9z'/%3E%3Cpath d='M3 15l13 6 13-6v3l-13 6-13-6z'/%3E%3Cpath d='M3 21l13 6 13-6v3l-13 6-13-6z'/%3E%3C/g%3E%3C/svg%3E">
+<meta property="og:type" content="website">
+<meta property="og:url" content="https://ckluis.github.io/binnenkern/">
+<meta property="og:image" content="https://ckluis.github.io/binnenkern/social.png">
+<meta name="twitter:card" content="summary_large_image">
 <meta property="og:title" content="Stop building the part nobody buys.">
 <meta property="og:description" content="Binnenkern is an open source framework for business software. Pick your version: product or engineering.">
 <style>
@@ -145,6 +154,7 @@ footer .in{display:flex;gap:10px 26px;flex-wrap:wrap}
 #engineers .lead,#engineers .dim{color:#c3c4bd}
 #e-hero{padding:clamp(40px,5.5vw,84px) 0 clamp(60px,8vw,110px)}
 #e-hero .lead{margin-top:26px}
+.deep{margin-top:18px;font-size:clamp(18px,1.6vw,21px);font-weight:650}.deep a{display:inline-block;padding:8px 0;text-decoration-color:var(--o);text-decoration-thickness:2px}
 .pane{background:#191b1a;border-radius:12px;overflow:hidden}
 .pane h3{font-size:15px;font-weight:600;padding:13px 18px;color:#c3c4bd;border-bottom:1px solid var(--line);display:flex;justify-content:space-between;gap:12px;letter-spacing:0}
 pre{overflow-x:auto;padding:18px;font-size:14px;line-height:1.7;color:#e9e9e3}
@@ -210,7 +220,7 @@ td:nth-child(2){font-weight:750;white-space:nowrap;font-size:20px;letter-spacing
 <body data-rule="off">
 
 <header id="top"><div class="in">
- <a class="logo" href="https://ckluis.github.io/binnenkern/"><svg viewBox="0 0 32 34" fill="currentColor" aria-hidden="true"><path d="M16 1 32 9 16 17 0 9zM0 13l16 8 16-8v5l-16 8-16-8zm0 9 16 8 16-8v4l-16 8-16-8z"/></svg><span>Binnenkern</span></a>
+ <a class="logo" href="./" aria-label="Binnenkern"><svg viewBox="0 0 32 34" fill="currentColor" aria-hidden="true"><path d="M16 1 32 9 16 17 0 9zM0 13l16 8 16-8v5l-16 8-16-8zm0 9 16 8 16-8v4l-16 8-16-8z"/></svg><span>Binnenkern</span></a>
  <div class="sw" role="group" aria-label="Choose your version of this page">
   <button id="sw-p" data-to="product" aria-pressed="true">Product</button><button id="sw-e" data-to="engineers" aria-pressed="false">Engineers</button>
  </div>
@@ -362,6 +372,7 @@ td:nth-child(2){font-weight:750;white-space:nowrap;font-size:20px;letter-spacing
 <section id="e-hero"><div class="in">
  <h1>Two lines changed. The button, the API, the inbox and the agent all noticed.</h1>
  <p class="lead">Binnenkern is a Go framework for business software. You declare records, rules and actions once. The server enforces them and derives the rest, so there’s no second copy to forget. Switch the change off and on.</p>
+ <p class="deep"><a href="architecture/">See the architecture</a></p>
  <div class="rig">
   <div>
    <button class="rule" role="switch" aria-checked="true" id="rule-e"><span><b>Require a customer order number</b><small class="state">Applied</small></span><i></i></button>
@@ -493,7 +504,7 @@ binnenkern mistakes -app my-app -rights my-app/rights.txt</pre><button data-copy
   <details><summary>Can an agent do damage?</summary><p>It gets the permissions of its caller and nothing more. On the focused endpoint, /mcp?focus=guide, it asks for a plan first, and executing needs the receipt of that plan plus a confirmation. If the record changed in between, it needs a new plan. Your agent host still has to put a person in front of that confirmation.</p></details>
   <details><summary>How much of the UI do I have to accept?</summary><p>None of it. Pages are Go html/template files with components, and you write the CSS. Edit one and refresh. Or skip the pages and use the API from your own client.</p></details>
   <details><summary>How do I get out?</summary><p>Your rows are in typed PostgreSQL tables and the definitions export separately. You’d reimplement the policies and effects in the new system, and that’s most of the work. <a href="https://github.com/ckluis/binnenkern/blob/main/docs/ARCHITECTURE.md#leaving-binnenkern">The steps are written down.</a></p></details>
-  <details><summary>Where’s the rest?</summary><p><a href="https://ckluis.github.io/binnenkern/">The full tour</a> covers the database, tenancy, privacy, observability and evaluations. <a href="https://github.com/ckluis/binnenkern/blob/main/docs/GUIDE.md">The guide</a> covers how to use them.</p></details>
+  <details><summary>Where’s the rest?</summary><p><a href="architecture/">The architecture page</a> follows one write from the click to the commit and shows what happens when something breaks. <a href="tour/">The interactive tour</a> lets you try the parts one by one. <a href="https://github.com/ckluis/binnenkern/blob/main/docs/GUIDE.md">The guide</a> covers how to use them.</p></details>
  </div>
 </div></section>
 
@@ -502,12 +513,13 @@ binnenkern mistakes -app my-app -rights my-app/rights.txt</pre><button data-copy
  <p class="lead" style="color:var(--k)">Start the CRM, change a rule and see if you can find a surface that disagrees. If you do, that’s a bug, and we’d like to hear about it.</p>
  <div class="row">
   <button class="cta" data-copy="cmd1">Copy the commands</button>
+  <a class="cta line" href="architecture/">See the architecture</a>
   <a class="cta line" href="https://github.com/ckluis/binnenkern">Open the repository</a>
  </div>
 </div></section>
 </main>
 
-<footer><div class="in"><span>Binnenkern, MIT license, preview</span><a href="https://ckluis.github.io/binnenkern/">Full tour</a><a href="https://ckluis.github.io/binnenkern-erp/">Sample ERP</a><a href="https://github.com/ckluis/binnenkern">GitHub</a></div></footer>
+<footer><div class="in"><span>Binnenkern, MIT license, preview</span><a href="architecture/">Architecture</a><a href="tour/">Interactive tour</a><a href="https://ckluis.github.io/binnenkern-erp/">Sample ERP</a><a href="https://github.com/ckluis/binnenkern">GitHub</a></div></footer>
 
 <script>
 {
@@ -550,7 +562,7 @@ async function copy(text,b,done){
   setTimeout(()=>b.textContent=was,2200);
 }
 all('[data-copy]').forEach(b=>b.addEventListener('click',()=>copy($('#'+b.dataset.copy).textContent,b,'Copied')));
-const link='https://ckluis.github.io/binnenkern/why/#engineers';
+const link='https://ckluis.github.io/binnenkern/#engineers';
 $('#send').addEventListener('click',e=>{copy(link,e.currentTarget,'Link copied');$('#sent').textContent=link});
 }
 </script>

@@ -85,7 +85,7 @@ Open [Books](http://127.0.0.1:8188/app/books). Change the markup in `my-books/co
 | What does the server record? | [Observe](docs/GUIDE.md#observe) |
 | How do I contribute or reproduce tests? | [Contributing](CONTRIBUTING.md) and [test map](tests/VERIFICATION.md) |
 
-[Full developer and operations guide](docs/GUIDE.md) · [Standalone framework website](index.html) · [Release refresh](docs/GUIDE.md#release-checklist-for-the-project-index)
+[Full developer and operations guide](docs/GUIDE.md) · [Website](https://ckluis.github.io/binnenkern/) · [Architecture](https://ckluis.github.io/binnenkern/architecture/) · [Release refresh](docs/GUIDE.md#release-checklist-for-the-project-index)
 
 ## What is in this repository
 
@@ -96,6 +96,6 @@ Open [Books](http://127.0.0.1:8188/app/books). Change the markup in `my-books/co
 | `apps/` | Three example apps: Fieldwork (CRM), Relay in `dispatch` (field service) and Reading Room, the starter |
 | `docs/` | Guides for developers and operators |
 | `tests/` | Release checks and PostgreSQL suites |
-| `index.html` | The standalone framework website |
+| `site/` | The website: the front page, the architecture page and the interactive tour |
 
 A larger example lives in [binnenkern-erp](https://github.com/ckluis/binnenkern-erp). It exists to find what the framework still lacks.

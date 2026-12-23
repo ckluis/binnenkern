@@ -121,7 +121,7 @@ func dollars(amount float64) string {
 }
 
 func TestStandaloneIndex(t *testing.T) {
-	raw, e := os.ReadFile("../index.html")
+	raw, e := os.ReadFile("../site/tour/index.html")
 	if e != nil {
 		t.Fatal(e)
 	}

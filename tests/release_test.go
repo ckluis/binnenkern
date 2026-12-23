@@ -23,7 +23,7 @@ func TestLandingRelease(t *testing.T) {
 		}
 		return b
 	}
-	page := string(read("../index.html"))
+	page := string(read("../site/tour/index.html"))
 	original := page
 	replace := func(start, end, value string) {
 		left, rest, ok := strings.Cut(page, start)
@@ -178,7 +178,7 @@ func TestLandingRelease(t *testing.T) {
 	if os.Getenv("BK_RENDER_RELEASE") != "1" {
 		t.Fatal("stale project index. Run the release refresh described in docs/GUIDE.md")
 	}
-	if e = os.WriteFile("../index.html", []byte(page), 0644); e != nil {
+	if e = os.WriteFile("../site/tour/index.html", []byte(page), 0644); e != nil {
 		t.Fatal(e)
 	}
 }

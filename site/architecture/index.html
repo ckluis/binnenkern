@@ -1,0 +1,387 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Binnenkern architecture: from the click to the commit</title>
+<meta name="description" content="How Binnenkern works inside. One recorded write, statement by statement, then the catalog, permissions, memory, a second server, delivery, agents, tenants and what happens when things fail.">
+<meta property="og:type" content="article">
+<meta property="og:title" content="From the click to the commit">
+<meta property="og:description" content="How Binnenkern works inside, with the SQL of a real write and a link to the code behind every claim.">
+<meta property="og:url" content="https://ckluis.github.io/binnenkern/architecture/">
+<meta property="og:image" content="https://ckluis.github.io/binnenkern/social.png">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cg fill='%23ff6528'%3E%3Cpath d='M16 3l13 6-13 6L3 9z'/%3E%3Cpath d='M3 15l13 6 13-6v3l-13 6-13-6z'/%3E%3Cpath d='M3 21l13 6 13-6v3l-13 6-13-6z'/%3E%3C/g%3E%3C/svg%3E">
+<style>
+@font-face{font-family:Archivo;src:url(../archivo.woff2) format("woff2");font-weight:400 900;font-stretch:62% 125%;font-display:swap}
+@font-face{font-family:"JetBrains Mono";src:url(../jetbrains-mono.woff2) format("woff2");font-weight:400 700;font-display:swap}
+:root{--o:#ff6528;--peach:#ffb596;--bg:#0d0e0e;--pane:#191b1a;--line:#2b2d2c;--ink:#f3f3ee;--soft:#c3c4bd;--dim:#a9aaa3;color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html{scroll-padding-top:88px}
+body{margin:0;font:17px/1.6 Archivo,"Helvetica Neue",Arial,sans-serif;background:var(--bg);color:var(--ink);overflow-x:clip;-webkit-font-smoothing:antialiased}
+h1,h2,h3,p,ul,ol,pre,figure,dl,dd{margin:0}ul,ol{padding:0;list-style:none}
+a{color:inherit;text-underline-offset:.18em;text-decoration-color:#ffffff66}a:hover{text-decoration-color:var(--o)}
+:focus-visible{outline:3px solid #2f7bff;outline-offset:3px}
+code,pre{font-family:"JetBrains Mono",ui-monospace,Menlo,monospace;font-variant-ligatures:none}
+p code,li code,td code,dd code{font-size:.87em;color:var(--peach);overflow-wrap:anywhere}
+.in{width:min(1240px,100% - 40px);margin-inline:auto}
+
+#top{position:sticky;top:0;z-index:20;background:var(--bg);border-bottom:1px solid var(--line)}
+#top .in{height:68px;display:grid;grid-template-columns:1fr auto 1fr;align-items:center;gap:16px}
+.logo{display:flex;align-items:center;gap:9px;font-weight:700;font-size:20px;letter-spacing:-.03em;text-decoration:none;justify-self:start}
+.logo svg{width:25px;color:var(--o)}
+.sw{display:flex;background:var(--line);border-radius:99px;padding:4px}
+.sw a{border-radius:99px;padding:0 20px;height:40px;display:flex;align-items:center;font-weight:650;font-size:15px;white-space:nowrap;text-decoration:none}
+.sw a[aria-current]{background:var(--o);color:#121311}
+.code{justify-self:end;display:flex;align-items:center;height:44px;padding:0 18px;border-radius:10px;background:var(--line);font-size:15px;font-weight:700;text-decoration:none}
+
+.hero{padding:clamp(44px,6vw,92px) 0 clamp(40px,5vw,72px)}
+h1{font-stretch:88%;font-weight:720;font-size:clamp(42px,6.6vw,92px);letter-spacing:-.035em;line-height:1;max-width:13ch;text-wrap:balance}
+h2{font-stretch:88%;font-weight:700;font-size:clamp(31px,3.7vw,50px);letter-spacing:-.03em;line-height:1.05;text-wrap:balance}
+h3{font-size:20px;font-weight:700;line-height:1.25;letter-spacing:-.01em}
+.lead{font-size:clamp(18px,1.6vw,21px);line-height:1.5;color:var(--soft);max-width:62ch;margin-top:26px;text-wrap:pretty}
+
+.page{display:grid;grid-template-columns:190px minmax(0,1fr);gap:clamp(32px,5vw,80px);align-items:start}
+.toc{position:sticky;top:96px;font-size:15px;line-height:1.3}
+.toc a{display:block;padding:7px 0 7px 14px;border-left:2px solid var(--line);color:var(--dim);text-decoration:none}
+.toc a:hover{color:var(--ink)}
+.toc a.now{border-color:var(--o);color:var(--ink);font-weight:650}
+section{padding-bottom:clamp(72px,9vw,124px)}
+section>p,section>ul.plain{max-width:68ch;margin-top:20px;color:var(--soft)}
+section>p strong{color:var(--ink)}
+section>h3{margin-top:44px}
+section>h3+p{margin-top:10px}
+.plain li{padding-left:20px;position:relative;margin-top:10px}.plain li:before{content:"";position:absolute;left:0;top:.68em;width:8px;height:2px;background:var(--o)}
+.src{font-size:15px}
+
+pre{overflow-x:auto;padding:18px;font-size:13.5px;line-height:1.65;background:var(--pane);border-radius:12px;color:#e9e9e3;margin-top:22px}
+pre b{color:var(--peach);font-weight:500}pre i{color:var(--dim);font-style:normal}
+.cap{font-size:15px;color:var(--dim);margin-top:12px;max-width:70ch}
+
+/* the machine */
+.map{margin-top:34px;display:grid;gap:0}
+.row{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px}
+.row>div,.db>div{background:var(--pane);border-radius:10px;padding:14px 16px;font-size:15px;line-height:1.4;color:var(--dim)}
+.map b{display:block;color:var(--ink);font-size:16px}
+.wire{height:46px;margin-left:26px;border-left:2px solid var(--o);display:flex;align-items:center;padding-left:16px;font-size:15px;color:var(--soft)}
+.proc{border:2px solid var(--o);border-radius:14px;padding:18px}
+.proc>p,.db>p{font-weight:700;font-size:17px;margin-bottom:12px}
+.proc .row{grid-template-columns:repeat(5,minmax(0,1fr))}
+.db{border:1px solid #4a4d4b;border-radius:14px;padding:18px;display:grid;grid-template-columns:1fr 1.5fr;gap:10px}
+.db>p{grid-column:1/-1;margin:0 0 2px}
+.db code{font-size:13px;color:var(--peach);display:block;margin-top:8px;line-height:1.6}
+
+/* the trace */
+.key{display:flex;gap:10px 26px;flex-wrap:wrap;margin-top:28px;font-size:15px;color:var(--soft)}
+.key span{display:flex;align-items:center;gap:9px}.key i{width:6px;height:20px;border-radius:3px;background:var(--o)}.key span:nth-child(2) i{background:var(--ink)}
+.trace{margin-top:16px;border-top:1px solid var(--line)}
+.trace details{position:relative;border-bottom:1px solid var(--line);padding-left:42px}
+.trace details:before,.trace details.w:after{content:"";position:absolute;top:-1px;bottom:-1px;width:6px;background:var(--o)}
+.trace details:before{left:4px}
+.trace details.w:after{left:18px;background:var(--ink)}
+.trace details:first-child:before{border-radius:3px 3px 0 0;top:14px}.trace details:last-child:before{border-radius:0 0 3px 3px;bottom:14px}
+.trace details.w1:after{top:14px;border-radius:3px 3px 0 0}.trace details.w9:after{bottom:14px;border-radius:0 0 3px 3px}
+.trace summary{list-style:none;cursor:pointer;display:grid;grid-template-columns:minmax(0,15em) minmax(0,1fr) 20px;gap:4px 22px;padding:13px 0;align-items:baseline;line-height:1.35}
+.trace summary::-webkit-details-marker{display:none}
+.trace summary b{font-weight:650}
+.trace summary code{font-size:13.5px;color:var(--dim);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.trace summary:after{content:"+";color:var(--dim);font-size:22px;line-height:1;text-align:right}
+.trace details[open] summary:after{content:"\2212"}
+.trace details[open] summary code{color:var(--peach);white-space:normal;overflow-wrap:anywhere}
+.trace summary:hover b{color:var(--peach)}
+.trace .go summary code{font-family:Archivo,sans-serif;font-size:15px}
+.trace .more{padding:0 42px 20px 0;color:var(--soft);max-width:74ch}
+.trace .more p+p{margin-top:10px}
+.trace .more pre{margin-top:14px}
+.trace .more pre+p{margin-top:14px}
+.trace .go{background:#ff652814}
+.all{margin-top:14px;background:none;border:0;color:var(--soft);font:inherit;font-size:15px;text-decoration:underline;text-underline-offset:.18em;cursor:pointer;padding:8px 0}
+
+.two{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;margin-top:24px}
+.two>div>p{font-weight:650}
+.two pre{margin-top:8px}
+.wide{overflow-x:auto;margin-top:30px}
+table{width:100%;border-collapse:collapse;font-size:16px}
+th{text-align:left;font-weight:600;font-size:15px;color:var(--dim);padding:0 18px 10px 0;vertical-align:bottom}
+td{border-top:1px solid var(--line);padding:14px 18px 14px 0;vertical-align:top;line-height:1.45;color:var(--soft)}
+td:first-child{color:var(--ink);font-weight:650}
+.num td:not(:first-child),.num th:not(:first-child){text-align:right;font-variant-numeric:tabular-nums}
+
+.breaks{margin-top:34px}
+.breaks>div{display:grid;grid-template-columns:minmax(0,.85fr) minmax(0,1.15fr);gap:6px 40px;padding:22px 0;border-top:1px solid var(--line)}
+.breaks dt{font-size:20px;font-weight:700;line-height:1.25;letter-spacing:-.01em}
+.breaks dt span{display:table;margin-top:9px;font-size:14px;font-weight:600;letter-spacing:0;background:var(--o);color:#121311;border-radius:4px;padding:1px 8px}
+.breaks dd{color:var(--soft)}
+.breaks dd code{color:var(--peach)}
+.trade{margin-top:34px;display:grid;gap:14px}
+.trade>div{background:var(--pane);border-radius:12px;padding:22px 24px;display:grid;grid-template-columns:minmax(0,.8fr) repeat(2,minmax(0,1fr));gap:10px 34px}
+.trade p{color:var(--soft);font-size:16px;line-height:1.5}.trade p b{display:block;color:var(--dim);font-weight:600;font-size:15px}
+.files{margin-top:30px}
+.files li{display:grid;grid-template-columns:15em minmax(0,1fr);gap:4px 24px;padding:14px 0;border-top:1px solid var(--line);color:var(--soft)}
+.files code{color:var(--peach);font-size:15px}
+.next{background:var(--o);color:#121311;padding:clamp(56px,7vw,100px) 0}
+.next p{margin-top:18px;max-width:60ch;font-size:19px;line-height:1.5}
+.next div div{display:flex;flex-wrap:wrap;gap:14px;margin-top:30px}
+.btn{display:inline-flex;align-items:center;min-height:56px;padding:0 24px;border-radius:10px;font-weight:700;text-decoration:none;background:#121311;color:#fff}
+.btn.alt{background:none;color:#121311;box-shadow:inset 0 0 0 2px #121311}
+footer{padding:30px 0;font-size:15px}footer .in{display:flex;gap:10px 26px;flex-wrap:wrap}
+
+@media(max-width:1020px){
+ .page{grid-template-columns:minmax(0,1fr)}
+ .toc{position:static;display:flex;flex-wrap:wrap;gap:4px 20px;padding-bottom:12px;border-bottom:1px solid var(--line)}
+ .toc a,.toc a.now{border:0;padding:8px 0;color:var(--soft);font-weight:450;text-decoration:underline;text-decoration-color:#ffffff40}
+}
+@media(max-width:760px){
+ #top .in{grid-template-columns:auto 1fr;height:62px;gap:10px}.code,.logo span{display:none}
+ .sw{justify-self:end}.sw a{padding:0 13px;font-size:14px;height:44px}
+ .row,.proc .row{grid-template-columns:repeat(2,minmax(0,1fr))}.proc .row>div:last-child{grid-column:1/-1}
+ .db,.two,.breaks>div,.trade>div,.files li{grid-template-columns:minmax(0,1fr)}
+ .trace details{padding-left:34px}.trace .more{padding-right:0}
+ .trace summary{grid-template-columns:minmax(0,1fr) 20px}.trace summary code{grid-column:1;grid-row:2}
+ pre{font-size:12.5px;padding:15px}
+ .stack thead{display:none}.stack tr{display:block;border-top:1px solid var(--line);padding:16px 0}.stack td{display:block;border:0;padding:0 0 5px}
+ .btn{width:100%;justify-content:center}
+}
+@media(prefers-reduced-motion:no-preference){html{scroll-behavior:smooth}}
+</style>
+</head>
+<body>
+<header id="top"><div class="in">
+ <a class="logo" href="../" aria-label="Binnenkern"><svg viewBox="0 0 32 34" fill="currentColor" aria-hidden="true"><path d="M16 1 32 9 16 17 0 9zM0 13l16 8 16-8v5l-16 8-16-8zm0 9 16 8 16-8v4l-16 8-16-8z"/></svg><span>Binnenkern</span></a>
+ <nav class="sw" aria-label="Versions of this site"><a href="../#product">Product</a><a href="../#engineers">Engineers</a><a href="./" aria-current="page">Architecture</a></nav>
+ <a class="code" href="https://github.com/ckluis/binnenkern">Get the code</a>
+</div></header>
+
+<main>
+<div class="hero"><div class="in">
+ <h1>From the click to the commit</h1>
+ <p class="lead">This page is for the person who has to live with the framework after the demo. It follows one write through the server, one SQL statement at a time, and then takes the parts around it: definitions, permissions, memory, a second server, agents, tenants and failure.</p>
+ <p class="lead">The SQL was recorded from a real run on December 23, 2026. Links in the text open the code at the commit this page describes, so you can check any sentence you doubt.</p>
+</div></div>
+
+<div class="in page">
+<nav class="toc" aria-label="On this page">
+ <a href="#machine">The whole machine</a><a href="#write">One write</a><a href="#decide">The decision in Go</a><a href="#catalog">The catalog</a><a href="#sight">Who sees what</a><a href="#memory">Memory and long lists</a><a href="#servers">A second server</a><a href="#after">After the commit</a><a href="#agents">Agents</a><a href="#tenants">Tenants</a><a href="#breaks">When things break</a><a href="#trade">What it costs</a><a href="#read">Reading the source</a>
+</nav>
+<div>
+
+<section id="machine">
+ <h2>One Go process in front of one PostgreSQL database</h2>
+ <p>There’s no queue, cache server, search service or generated code. A Go binary loads your definitions, keeps the working set in memory and answers every kind of caller. PostgreSQL holds the records, the definitions and the history, and it decides who may write next.</p>
+ <div class="map">
+  <div class="row"><div><b>Person</b>HTML pages and forms</div><div><b>Program</b>JSON, described by OpenAPI</div><div><b>Agent</b>MCP over HTTP</div><div><b>Clock</b>Timers and schedules</div></div>
+  <div class="wire">They meet the same checks</div>
+  <div class="proc"><p>The engine, one per application</p><div class="row"><div><b>Identify</b>Who is asking, in which role</div><div><b>Project</b>Only the records and fields that role has</div><div><b>Decide</b>Rules, effects and workflows on a copy</div><div><b>Commit</b>One transaction in PostgreSQL</div><div><b>Adopt</b>The copy becomes the current state</div></div></div>
+  <div class="wire">SQL through pgx</div>
+  <div class="db"><p>PostgreSQL</p><div><b>Schema kern</b>Every version of your definitions<code>version_ver, entity_ent, field_fld, definition_def, dependency_dep</code></div><div><b>Schema bk_fieldwork</b>Your records in typed tables, and what happened to them<code>account_acc, opportunity_opp, task_tsk, commits, record_changes, receipts, outbox</code></div></div>
+ </div>
+ <p class="cap">Fieldwork is the sample CRM in the repository. The rest of this page uses it.</p>
+ <p>The framework and its command are about 58,500 lines of Go, with another 17,600 lines of Go tests. It has three direct dependencies: <code>pgx</code>, <code>x/crypto</code> and <code>x/text</code>. You can also run it without PostgreSQL, with one JSON file as the store. That mode is for trying things out, and this page is about the other one.</p>
+</section>
+
+<section id="write">
+ <h2>Maya wins a deal</h2>
+ <p>Maya, a sales rep, presses Win on deal 100. The browser sends this:</p>
+ <pre>POST /api/actions/win_deal
+Idempotency-Key: win-100-a
+
+{"id": 100, "version": 1}</pre>
+ <p>The definition behind it says that a deal can be won while it’s open, and that winning sets the stage. A workflow says that a won deal gets one onboarding task. Below is what the server then asked PostgreSQL, in order. <strong>Open a line to see why it’s there and what happens if it fails.</strong></p>
+ <div class="key"><span><i></i>The gate: one connection that holds the lock</span><span><i></i>The write: a second connection, one transaction</span></div>
+ <div class="trace">
+  <details><summary><b>Open the gate</b><code>BEGIN</code></summary><div class="more"><p>The body of the request has already been read, so a slow upload can’t hold anything up. Inside the process a mutex lets one decision through. Then the server takes a connection just for the lock.</p><p class="src"><a href="https://github.com/ckluis/binnenkern/blob/7c0db8d/framework/runtime.go#L207">Read it in runtime.go</a></p></div></details>
+  <details><summary><b>Wait for a turn</b><code>SELECT pg_advisory_xact_lock(hashtext($1))</code></summary><div class="more"><p>One lock per application, held by PostgreSQL, so it also works between servers. If the turn doesn’t come within 30 seconds, the request fails and nothing has changed.</p><p class="src"><a href="https://github.com/ckluis/binnenkern/blob/7c0db8d/framework/runtime.go#L207">Read it in runtime.go</a></p></div></details>
+  <details><summary><b>Are my definitions current?</b><code>SELECT app_active FROM kern.application_app WHERE app_key=$1</code></summary><div class="more"><p>If somebody published new rules, this server loads them now, before it decides anything. If the new version can’t be loaded, the request gets a 503.</p><p class="src"><a href="https://github.com/ckluis/binnenkern/blob/7c0db8d/framework/kern.go#L508">Read it in kern.go</a></p></div></details>
+  <details><summary><b>Is my memory current?</b><code>SELECT revision, CASE WHEN revision&lt;&gt;$1 THEN meta END FROM registry</code></summary><div class="more"><p>The server compares its own revision with the one in the database. Here both were at 1. If the database had been ahead, the server would have read the missing commits from the journal first. This runs in a read-only transaction, so it sees one moment.</p><p class="src"><a href="https://github.com/ckluis/binnenkern/blob/7c0db8d/framework/runtime.go#L101">Read it in runtime.go</a></p></div></details>
+  <details><summary><b>Note who looked</b><code>INSERT INTO privacy_access(actor, surface, purposes) …</code></summary><div class="more"><p>Fieldwork declares which of its fields are personal, so access by a signed-in person is logged. An application without a privacy definition doesn’t have this line.</p><p class="src"><a href="https://github.com/ckluis/binnenkern/blob/7c0db8d/framework/privacy_admin.go#L49">Read it in privacy_admin.go</a></p></div></details>
+  <details><summary><b>Have I done this before?</b><code>SELECT digest, revision FROM receipts WHERE token=$1</code></summary><div class="more"><p>The token is a hash of the person and the Idempotency-Key. If there’s a receipt for the same request, the server answers from it and stops here. If the receipt belongs to a different request, that’s a conflict.</p><p class="src"><a href="https://github.com/ckluis/binnenkern/blob/7c0db8d/framework/receipts.go#L23">Read it in receipts.go</a></p></div></details>
+  <details class="go"><summary><b>Go decides</b><code>No SQL. The rules run on a copy in memory.</code></summary><div class="more"><p>Can Maya see deal 100, and does Maya’s role have this action? Is the deal still at version 1, and still open? Then the action sets the stage, the server stamps the time, and the workflow adds a task for customer onboarding. The result is validated. Any “no” ends the request here, before a single record has been written.</p><p class="src"><a href="https://github.com/ckluis/binnenkern/blob/7c0db8d/framework/actions.go#L264">Read it in actions.go</a></p></div></details>
+  <details class="w w1"><summary><b>Start the write</b><code>BEGIN</code></summary><div class="more"><p>A second connection. The first one keeps holding the lock, and never writes anything itself.</p><p class="src"><a href="https://github.com/ckluis/binnenkern/blob/7c0db8d/framework/postgres.go#L343">Read it in postgres.go</a></p></div></details>
+  <details class="w"><summary><b>Hold the definitions still</b><code>SELECT app_active … FOR SHARE</code></summary><div class="more"><p>The deal was judged by version 1 of the rules. This keeps anybody from switching to version 2 until the deal is saved. If the version has already changed, the request is a conflict.</p><p class="src"><a href="https://github.com/ckluis/binnenkern/blob/7c0db8d/framework/kern.go#L389">Read it in kern.go</a></p></div></details>
+  <details class="w"><summary><b>Save what the checks found</b><code>INSERT INTO evaluation_run(…) VALUES(…)</code></summary><div class="more"><p>The definition of this action comes with checks, such as “the stage was set” and “there is one onboarding task”. All six passed, and the evidence is saved with the change.</p><p class="src"><a href="https://github.com/ckluis/binnenkern/blob/7c0db8d/framework/evaluation_sql.go#L159">Read it in evaluation_sql.go</a></p></div></details>
+  <details class="w"><summary><b>Count the use</b><code>INSERT INTO product_usage(…) VALUES(…)</code></summary><div class="more"><p>If the workspace has a plan with a monthly limit, the limit is checked here. A use only counts if the change is saved.</p><p class="src"><a href="https://github.com/ckluis/binnenkern/blob/7c0db8d/framework/product.go#L159">Read it in product.go</a></p></div></details>
+  <details class="w"><summary><b>Queue the message</b><code>INSERT INTO outbox(…) VALUES(…) ON CONFLICT DO NOTHING</code></summary><div class="more"><p>The definition says that fulfillment wants to hear about won deals. No one is called now. The row waits until a worker picks it up after the commit.</p><p class="src"><a href="https://github.com/ckluis/binnenkern/blob/7c0db8d/framework/product.go#L159">Read it in product.go</a></p></div></details>
+  <details class="w"><summary><b>Claim revision 2</b><code>UPDATE registry SET revision=$1, meta=$2 WHERE id=1 AND revision=$3</code></summary><div class="more"><p>This is the line that decides. It only works if the database is still at revision 1. The lock makes that very likely, but this makes it certain. If no row changes, everything above is rolled back.</p><pre>UPDATE registry SET revision=2, meta=…
+ WHERE id=1 AND revision=1;</pre><p class="src"><a href="https://github.com/ckluis/binnenkern/blob/7c0db8d/framework/postgres.go#L240">Read it in postgres.go</a></p></div></details>
+  <details class="w"><summary><b>Write the journal</b><code>INSERT INTO commits(revision, model, principal, origin, events) …</code></summary><div class="more"><p>Revision 2, made under version 1 of the definitions, by maya, through POST /api/actions/win_deal, with four events.</p><p class="src"><a href="https://github.com/ckluis/binnenkern/blob/7c0db8d/framework/postgres.go#L231">Read it in postgres.go</a></p></div></details>
+  <details class="w"><summary><b>Leave a receipt</b><code>INSERT INTO receipts VALUES($1,$2,$3)</code></summary><div class="more"><p>The token, a hash of the request, and the revision. It’s in the same transaction, so there’s a receipt exactly when there’s a change.</p><p class="src"><a href="https://github.com/ckluis/binnenkern/blob/7c0db8d/framework/postgres.go#L231">Read it in postgres.go</a></p></div></details>
+  <details class="w"><summary><b>Add to the timeline</b><code>INSERT INTO history(…) …</code></summary><div class="more"><p>What a person sees under History on the deal.</p><p class="src"><a href="https://github.com/ckluis/binnenkern/blob/7c0db8d/framework/trail.go#L76">Read it in trail.go</a></p></div></details>
+  <details class="w"><summary><b>Record the new deal</b><code>INSERT INTO record_changes VALUES(2,'opportunities',100,…)</code></summary><div class="more"><p>The state of the record after the change. Other servers use it to learn which records moved, and a warehouse can follow it. Personal, restricted and free text fields are left out.</p><p class="src"><a href="https://github.com/ckluis/binnenkern/blob/7c0db8d/framework/privacy.go#L247">Read it in privacy.go</a></p></div></details>
+  <details class="w"><summary><b>Save the deal</b><code>INSERT INTO opportunity_opp SELECT * FROM jsonb_populate_record(…) ON CONFLICT (opp_id) DO UPDATE …</code></summary><div class="more"><p>The record goes to its typed table. Foreign keys and column types are checked by PostgreSQL once more, whatever Go thought.</p><pre>INSERT INTO opportunity_opp
+SELECT * FROM jsonb_populate_record(NULL::opportunity_opp, $1)
+    ON CONFLICT (opp_id) DO UPDATE
+   SET opp_stage=excluded.opp_stage, …;</pre><p class="src"><a href="https://github.com/ckluis/binnenkern/blob/7c0db8d/framework/postgres.go#L231">Read it in postgres.go</a></p></div></details>
+  <details class="w"><summary><b>Record and save the task</b><code>INSERT INTO record_changes …; INSERT INTO task_tsk …</code></summary><div class="more"><p>The same two statements again, for task 311, which the workflow created.</p><p class="src"><a href="https://github.com/ckluis/binnenkern/blob/7c0db8d/framework/workflows.go#L284">Read it in workflows.go</a></p></div></details>
+  <details class="w w9"><summary><b>Commit</b><code>COMMIT</code></summary><div class="more"><p>Now it’s true for everybody. Only after PostgreSQL confirms does the server make its copy the current state.</p><p class="src"><a href="https://github.com/ckluis/binnenkern/blob/7c0db8d/framework/store.go#L382">Read it in store.go</a></p></div></details>
+  <details><summary><b>Close the gate</b><code>ROLLBACK</code></summary><div class="more"><p>It looks alarming in a log. This transaction never held anything except the lock, and ending it lets the next decision in.</p><p class="src"><a href="https://github.com/ckluis/binnenkern/blob/7c0db8d/framework/runtime.go#L207">Read it in runtime.go</a></p></div></details>
+ </div>
+ <button class="all" type="button">Open every line</button>
+ <p class="cap">Recorded with PostgreSQL 16.13 and log_statement = all. Long column lists are shortened, and two reads that check the privacy settings are left out. Request diagnostics were turned off for the recording. With them on, the server also writes timing events, outside this transaction.</p>
+ <p>The answer has the deal at version 2, with the time it was won and the new task as its next step. Everything that says this happened is in one transaction: the deal, the task, the journal, the usage count, the message for the outside world and the receipt. <strong>You can’t end up with a won deal and no task.</strong></p>
+</section>
+
+<section id="decide">
+ <h2>The decision happens on a copy</h2>
+ <p>Between the receipt and the first write, Go does the thinking. It clones the state, and the clone shares every record with the original until something wants to change one. Only then does it <a href="https://github.com/ckluis/binnenkern/blob/7c0db8d/framework/store.go#L154">copy that record</a>. Winning deal 100 copies one deal and adds one task, whatever the size of the workspace.</p>
+ <p>The indexes always describe the committed state. A decision in progress asks them and then corrects the answer for the few records it touched, so a rule that counts tasks sees the new one. If any rule refuses, the clone is dropped and nothing has to be undone.</p>
+ <h3>Two ways to save</h3>
+ <p>A <a href="https://github.com/ckluis/binnenkern/blob/7c0db8d/framework/planner.go#L67">planner</a> looks at the definitions and picks one. Correcting a close date touches nothing else, so it becomes a plain versioned update:</p>
+ <pre>UPDATE opportunity_opp SET "opp_closeDate"=$3, opp_version=$4
+ WHERE opp_id=$1 AND opp_version=$2</pre>
+ <p>Winning a deal starts a workflow that creates a record, so it takes the longer road: settle calculated amounts, refresh linked values, validate, then save. Links, unique values, totals, limits and closed periods also choose the longer road. Even there, validation covers <a href="https://github.com/ckluis/binnenkern/blob/7c0db8d/framework/model.go#L1197">the records that changed and the ones that point at them</a>, not the whole workspace.</p>
+ <p>You can ask for the choice before you make a change. <code>GET /api/plan</code> answers with the road and the reason for it.</p>
+ <h3>Money is never a float in a sum</h3>
+ <p>JSON numbers arrive as floats, so amounts are checked against the smallest unit of their currency. Go adds them up as exact fractions and PostgreSQL as <code>numeric</code>.</p>
+</section>
+
+<section id="catalog">
+ <h2>Your definitions are rows too</h2>
+ <p>You write <code>registry.json</code> for the records and <code>app.json</code> for the rules. On first start they’re imported into the <code>kern</code> schema as a numbered version. After that the database is the authority, and a running server doesn’t need the two files.</p>
+ <h3>Names carry the structure</h3>
+ <p><code>opportunity_opp</code> says that its columns start with <code>opp_</code>. <code>opp_acc_fk</code> is a link to the table that ends in <code>_acc</code>. The server <a href="https://github.com/ckluis/binnenkern/blob/7c0db8d/framework/model.go#L760">resolves those names</a>, creates real foreign keys for them and compares the model with the physical columns every time it starts. A missing key or a column of another type stops it.</p>
+ <h3>A change is checked before anyone gets it</h3>
+ <p>Publishing <a href="https://github.com/ckluis/binnenkern/blob/7c0db8d/framework/kern.go#L552">builds a second engine</a> from the new definitions and runs it against your current records: do they still fit, does every rule refer to something that exists, do running workflows still have the steps they started with, do your saved checks pass? Then the version is inserted and one pointer moves. A misspelled condition doesn’t get that far:</p>
+ <pre>binnenkern -catalog validate -snapshot changed.json
+<b>invalid scope urgnet</b></pre>
+ <p>Each publication names the version it was based on. If somebody published in between, yours is refused with a conflict, so two people can’t overwrite each other’s rules. Going back publishes the old definitions as a new version.</p>
+ <h3>You can ask what a field touches</h3>
+ <p>The references between definitions are stored as edges. For the stage of a deal, this query returned 82 dependents: 11 pages, 11 components, 9 report collections, 8 conditions, 4 roles, both workflows and the rest.</p>
+ <pre>SELECT * FROM kern.impact('fieldwork', 'field:opp_stage');</pre>
+ <p>Treat that list as what may be affected. A template that mentions a field counts, even if the branch never runs, and a name that a template puts together at run time can be missed.</p>
+</section>
+
+<section id="sight">
+ <h2>A record you can’t see doesn’t exist</h2>
+ <p>Each request gets <a href="https://github.com/ckluis/binnenkern/blob/7c0db8d/framework/identity.go#L196">its own view of the engine</a> for the person who asks. Records are filtered when they’re looked up, and hidden fields are taken out of the record, the API description, the help and the list of tools. Pages, reports, exports and agents all read through that view.</p>
+ <p>Noah is a rep as well. Deal 100 belongs to Maya, so for Noah the answer is <code>404 record not found</code>. It isn’t a 403, because that would confirm the deal is there.</p>
+ <h3>The one rule that’s written twice</h3>
+ <p>Lists and totals come straight from PostgreSQL, so the same permission also has to exist <a href="https://github.com/ckluis/binnenkern/blob/7c0db8d/framework/identity.go#L140">as a SQL condition</a>. This is what Noah’s list of deals sent:</p>
+ <pre>SELECT … FROM opportunity_opp t
+ WHERE t.opp_id > $1
+   AND (<b>t.opp_usr_owner_fk IN ($2)</b>)
+ ORDER BY t.opp_id
+<i>-- $2 = 2, Noah</i></pre>
+ <p>Both come from the same definition, but by two pieces of framework code. If they ever disagreed, that would be a security bug. It’s the first place to look if you’re reviewing the framework.</p>
+ <h3>What this doesn’t protect</h3>
+ <p>These checks live in the Go process. Somebody with the database password goes around them, and so does a Go function you register yourself. PostgreSQL row security isn’t used.</p>
+</section>
+
+<section id="memory">
+ <h2>Short lists in memory, long ones in the database</h2>
+ <p>A list of <a href="https://github.com/ckluis/binnenkern/blob/7c0db8d/framework/far.go#L33">20,000 records</a> or fewer is held in memory, with indexes built the first time something asks for them. A longer list stays in PostgreSQL. The server makes that choice for each list when it starts, and a page or a rule doesn’t notice the difference.</p>
+ <p>For a long list, a filter, a sort, a count or a sum becomes one query. The server also creates indexes for its links, days and named conditions. Totals per day are kept in <a href="https://github.com/ckluis/binnenkern/blob/7c0db8d/framework/totals.go#L367">small tables that triggers update</a> in the same transaction as the record, so a report over years of entries reads days instead of entries.</p>
+ <h3>Reading without a lock</h3>
+ <p>Readers don’t wait for the gate. That leaves a gap: another server could commit while a page is halfway through its queries. So <a href="https://github.com/ckluis/binnenkern/blob/7c0db8d/framework/far.go#L118">every query on a long list</a> also returns the revision it saw. If that isn’t the revision the page started with, the server drops the page and <a href="https://github.com/ckluis/binnenkern/blob/7c0db8d/framework/far.go#L947">renders it again</a>, this time while nobody can write.</p>
+ <div class="wide"><table class="num">
+  <thead><tr><th>Sample ERP on a laptop</th><th>1 million records</th><th>10.8 million</th></tr></thead>
+  <tbody>
+  <tr><td>Start the server</td><td>0.3 s</td><td>0.4 s</td></tr>
+  <tr><td>Go heap after starting</td><td>12 MB</td><td>8 MB</td></tr>
+  <tr><td>Open an order</td><td>28 ms</td><td>30 ms</td></tr>
+  <tr><td>Trial balance and statements</td><td>28 ms</td><td>27 ms</td></tr>
+  <tr><td>Create an order</td><td>6 ms</td><td>7 ms</td></tr>
+  <tr><td>Tax return, 80,000 and 800,000 lines</td><td>0.5 s</td><td>4.4 s</td></tr>
+  </tbody></table></div>
+ <p class="cap">Medians from one run by the maintainer, with a local PostgreSQL. The tax return shows what happens when a report has to read the entries themselves. <a href="https://github.com/ckluis/binnenkern/blob/main/docs/GUIDE.md#operating-envelopes">The whole table and how to repeat it.</a></p>
+</section>
+
+<section id="servers">
+ <h2>A second server needs no introduction</h2>
+ <p>Two processes on the same database don’t know about each other. They don’t have to, because the gate is in PostgreSQL. Whoever holds it first <a href="https://github.com/ckluis/binnenkern/blob/7c0db8d/framework/runtime.go#L101">reads what the others committed</a> since its own last revision, and only then decides.</p>
+ <p>We started two servers on one database and sent the same Win to both, twenty times at once:</p>
+ <pre>200 409 409 409 409 409 409 409 409 409
+409 409 409 409 409 409 409 409 409 409
+<i>one winner, one onboarding task</i></pre>
+ <p>Revisions have no gaps, and that’s used as a check. If a server is at 40, the registry says 43 and the journal doesn’t have exactly three commits in between, it stops with <code>incomplete commit history</code> instead of guessing.</p>
+ <p>Definitions travel the same way. Every request compares the active version. When we published version 3, the next request on each server answered with <code>X-Catalog-Version: 3</code>, without a restart.</p>
+ <p><strong>More servers add reading capacity and a spare. They don’t add writing capacity</strong>, because all writes of an application still pass one gate.</p>
+</section>
+
+<section id="after">
+ <h2>What happens after the commit</h2>
+ <p>Nothing outside the database is called while the gate is held. The transaction writes down what should happen next, and a worker picks it up. What you can count on differs for each kind of work:</p>
+ <div class="wide"><table class="stack">
+  <thead><tr><th>Work</th><th>Promise</th><th>How</th></tr></thead>
+  <tbody>
+  <tr><td>Workflow step without a wait</td><td>Together with the change, or not at all</td><td>It runs in the same transaction.</td></tr>
+  <tr><td>Timer or schedule</td><td>Its effect is saved once</td><td>The effect and the finished job <a href="https://github.com/ckluis/binnenkern/blob/7c0db8d/framework/actions.go#L435">commit together</a>. A timer that fails is tried four times in all.</td></tr>
+  <tr><td>Webhook</td><td>At least once</td><td>A <a href="https://github.com/ckluis/binnenkern/blob/7c0db8d/framework/outbox.go#L34">leased row in the outbox</a>, signed with HMAC-SHA256. Six attempts, then it’s marked dead. The ticket stays the same, so the receiver can recognize a repeat.</td></tr>
+  <tr><td>Email</td><td>Never sent again when in doubt</td><td>A busy mail server gets more tries. If our own server stopped halfway, the email is <a href="https://github.com/ckluis/binnenkern/blob/7c0db8d/framework/mail.go#L1398">marked failed for a person to judge</a>.</td></tr>
+  <tr><td>Another company in the same workspace</td><td>Taken in once</td><td>The receiving company saves the sender’s number <a href="https://github.com/ckluis/binnenkern/blob/7c0db8d/framework/dealings.go#L901">with its own document</a>. Asked twice, it repeats its first answer.</td></tr>
+  </tbody></table></div>
+ <h3>Workflows that wait</h3>
+ <p>A workflow can wait for a day, an event or somebody’s approval. It then sits in the database as a run with a position. Each run remembers <a href="https://github.com/ckluis/binnenkern/blob/7c0db8d/framework/workflows.go#L74">a hash of its definition</a>, including the actions and conditions it uses. You can’t publish a version that would change the steps of a run in flight.</p>
+</section>
+
+<section id="agents">
+ <h2>An agent is a caller with a plan</h2>
+ <p>There’s no separate agent layer with its own rules. An MCP call goes through the same view and the same actions as a button. Maya’s agent sees 32 tools, and it can’t see the ones Maya’s role doesn’t have. On <code>/mcp?focus=guide</code> the list is cut to eight that let it explore, plan and execute.</p>
+ <p>A plan changes nothing. It returns the effects and a receipt, which is <a href="https://github.com/ckluis/binnenkern/blob/7c0db8d/framework/guide.go#L453">a hash</a> of the tenant, the application, the definition version, the caller, the operation with its current before and after, and the arguments with the record’s version. To execute, the agent has to send the same arguments, the receipt and a confirmation.</p>
+ <p>We planned a win for deal 102, let an administrator move its close date and then executed the plan:</p>
+ <pre>"isError": true
+<b>"revision conflict, reload before retrying"</b></pre>
+ <p><strong>The receipt proves that the plan is still true. It doesn’t prove that a person agreed.</strong> Nothing on the server can know that. Your agent host has to ask, and the ordinary action tools are also open to an agent whose role has them.</p>
+</section>
+
+<section id="tenants">
+ <h2>Every customer gets a database</h2>
+ <p>A tenant is a hostname with its own PostgreSQL database, credentials and keys. There’s no tenant column that a query could forget. The price is that every database has to be created, backed up and upgraded.</p>
+ <p>One process can serve many of them. You set how many engines may be loaded, and <a href="https://github.com/ckluis/binnenkern/blob/7c0db8d/cmd/binnenkern/pool.go#L62">a pool</a> closes the one that has been idle longest when it needs room. An engine never moves to another tenant. If every slot is busy, a new tenant gets a 503 with <code>Retry-After</code>. A separate sweep visits the customers who aren’t loaded, so their timers and deliveries still run, though later than on a warm engine.</p>
+ <p>In a small test, a request that had to load its engine took 29 ms, and the next one 0.43 ms. <a href="https://github.com/ckluis/binnenkern/blob/main/docs/TENANCY.md">Sizing, connection counts and the test itself.</a></p>
+</section>
+
+<section id="breaks">
+ <h2>When things break</h2>
+ <p>The marked ones were done for this page, on two servers with one database. The others describe what the code does.</p>
+ <dl class="breaks">
+  <div><dt>The server dies in the middle of a commit<span>We did this</span></dt><dd>We blocked the last insert of a win, killed the server with <code>kill -9</code> and looked. The deal was still open, the revision hadn’t moved and the outbox was empty. The second server then took the same click and saved it.</dd></div>
+  <div><dt>The answer gets lost on the way back<span>We did this</span></dt><dd>Send the request again with the same key. The server answers <code>{"replayed":true,"revision":2}</code> and changes nothing. The same key with another body is a conflict. The receipt leaves out the record on purpose, because the role of the caller may have changed since.</dd></div>
+  <div><dt>Two people change the same record<span>We did this</span></dt><dd>The first one is saved. The second gets a 409, because its version is old. There’s no merging of fields.</dd></div>
+  <div><dt>The connection drops during COMMIT</dt><dd>Nobody can tell from this side whether PostgreSQL committed, so the request fails. The next request compares revisions and picks up the commit if it’s there. The caller retries with its key and learns the truth.</dd></div>
+  <div><dt>The connection that holds the lock drops</dt><dd>PostgreSQL releases the lock and another server may start. The write still says “revision 2, only if it’s 1 now”, so just one of them can succeed.</dd></div>
+  <div><dt>The database is unreachable</dt><dd>Every request gets a 503, reads included. The server won’t serve what it has in memory, because it can’t check whether your permissions are still the same.</dd></div>
+  <div><dt>A webhook receiver is down</dt><dd>Tries follow after 5, 10, 20, 40 and 80 seconds. After the sixth failure the delivery is marked dead and stays in the outbox, where an administrator can send it again.</dd></div>
+  <div><dt>Somebody edits a table with SQL</dt><dd>Don’t. A server that has the record in memory won’t hear about it, and the journal won’t have it. Use an action, the API or an import.</dd></div>
+ </dl>
+</section>
+
+<section id="trade">
+ <h2>What each choice costs</h2>
+ <div class="trade">
+  <div><h3>One writer at a time</h3><p><b>What you get</b>Rules can look at several records without locking tricks, and history is one line of numbered commits.</p><p><b>What you pay</b>At 2 to 7 ms per save there’s a hard ceiling for each application. If you need thousands of writes per second, this is the wrong tool.</p></div>
+  <div><h3>Rules as data</h3><p><b>What you get</b>One definition for the page, the API, the help and the agent. You can diff it, query it and break it on purpose in a test.</p><p><b>What you pay</b>A vocabulary to learn, large JSON files, and error messages instead of a type checker in your editor.</p></div>
+  <div><h3>Working set in Go</h3><p><b>What you get</b>Most rules run without a query, and a decision sees one consistent state.</p><p><b>What you pay</b>A cold start per engine, and memory for every list under the limit. Publishing new definitions reads all records.</p></div>
+  <div><h3>A journal of every change</h3><p><b>What you get</b>Who changed what, from where and under which definitions. Other servers and your own warehouse can follow along.</p><p><b>What you pay</b>Each save writes the record twice and the history keeps growing. Private fields and free text are left out of it, so it isn’t a backup.</p></div>
+  <div><h3>One database per customer</h3><p><b>What you get</b>No query can mix up two customers, and you can move or delete one on its own.</p><p><b>What you pay</b>Upgrades, backups and connections multiply. Thousands of tiny free accounts would be expensive.</p></div>
+ </div>
+</section>
+
+<section id="read">
+ <h2>Where to start reading</h2>
+ <p>It’s one Go package, <code>framework/</code>. In this order, seven files explain most of the rest.</p>
+ <ul class="files">
+  <li><a href="https://github.com/ckluis/binnenkern/blob/7c0db8d/framework/model.go#L447"><code>model.go</code></a><span>What a definition can say, how an application opens, and <a href="https://github.com/ckluis/binnenkern/blob/7c0db8d/framework/model.go#L1393">commit</a>.</span></li>
+  <li><a href="https://github.com/ckluis/binnenkern/blob/7c0db8d/framework/http.go#L48"><code>http.go</code></a><span>The path of every request, from the host check to the page.</span></li>
+  <li><a href="https://github.com/ckluis/binnenkern/blob/7c0db8d/framework/runtime.go#L207"><code>runtime.go</code></a><span>The gate, and catching up with other servers.</span></li>
+  <li><a href="https://github.com/ckluis/binnenkern/blob/7c0db8d/framework/store.go#L13"><code>store.go</code></a><span>Records in memory, copies, indexes and adopting a commit.</span></li>
+  <li><a href="https://github.com/ckluis/binnenkern/blob/7c0db8d/framework/actions.go#L264"><code>actions.go</code></a><span>One action from input to effect, and the timer.</span></li>
+  <li><a href="https://github.com/ckluis/binnenkern/blob/7c0db8d/framework/postgres.go#L231"><code>postgres.go</code></a><span>The write transaction you followed above.</span></li>
+  <li><a href="https://github.com/ckluis/binnenkern/blob/7c0db8d/framework/kern.go#L411"><code>kern.go</code></a><span>Versions of the definitions, and how a new one is judged.</span></li>
+ </ul>
+ <p>Then run <code>bash tests/launch.sh --postgres</code> against a local PostgreSQL. It runs the Go tests with the race detector, then the database suites, including upgrades and restores.</p>
+</section>
+</div></div>
+
+<div class="next"><div class="in"><h2>Found something that’s wrong?</h2><p>Every statement here can be checked against the code. If one doesn’t hold, open an issue. A security problem goes through private reporting instead.</p><div><a class="btn" href="https://github.com/ckluis/binnenkern">Open the repository</a><a class="btn alt" href="../tour/">Try the interactive tour</a><a class="btn alt" href="https://github.com/ckluis/binnenkern/blob/main/SECURITY.md">Report a security problem</a></div></div></div>
+</main>
+<footer><div class="in"><span>Binnenkern, MIT license, preview</span><a href="../">Overview</a><a href="../tour/">Interactive tour</a><a href="https://ckluis.github.io/binnenkern-erp/">Sample ERP</a><a href="https://github.com/ckluis/binnenkern/blob/main/docs/GUIDE.md">Guide</a><a href="https://github.com/ckluis/binnenkern">GitHub</a></div></footer>
+<script>
+{
+const rows=[...document.querySelectorAll('.trace details')],all=document.querySelector('.all');
+all.addEventListener('click',()=>{const open=rows.some(d=>!d.open);rows.forEach(d=>d.open=open);all.textContent=open?'Close every line':'Open every line'});
+const links=[...document.querySelectorAll('.toc a')],parts=links.map(a=>document.querySelector(a.hash));
+const mark=()=>{let n=parts.findLastIndex(p=>p.getBoundingClientRect().top<innerHeight*.35);links.forEach((a,i)=>{a.classList.toggle('now',i===n);i===n?a.setAttribute('aria-current','location'):a.removeAttribute('aria-current')})};
+addEventListener('scroll',mark,{passive:true});mark();
+}
+</script>
+</body>
+</html>

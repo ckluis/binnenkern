@@ -3,7 +3,7 @@ name: Publish website
 on:
   push:
     branches: [main]
-    paths: [index.html, why/**, docs/social.png, .github/workflows/pages.yml]
+    paths: [site/**, .github/workflows/pages.yml]
   workflow_dispatch:
 
 permissions:
@@ -24,10 +24,8 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: actions/configure-pages@v6
-      - name: Collect the public files
-        run: mkdir _site && cp -r index.html why docs/social.png _site/
       - uses: actions/upload-pages-artifact@v5
         with:
-          path: _site
+          path: site
       - id: deploy
         uses: actions/deploy-pages@v5
