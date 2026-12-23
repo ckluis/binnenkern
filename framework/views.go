@@ -420,36 +420,6 @@ func (a *Engine) newestOf(r *Resource, f Field, id any) []Row {
 	}
 	return a.state.where(r.Route, f.Key, id)
 }
-func (v *view) activity(route string, id any) []Row {
-	r := v.a.resource(route)
-	var items []Row
-	if r == nil {
-		return items
-	}
-	// Only administrators see events, and their state lists all of them.
-	var subjects []subject
-	seen := map[subject]bool{}
-	include := func(alias string, id int) {
-		if k := (subject{alias, id}); !seen[k] {
-			seen[k] = true
-			subjects = append(subjects, k)
-		}
-	}
-	include(r.Alias, num(id))
-	for i := range v.a.model {
-		other := &v.a.model[i]
-		for j := range other.Fields {
-			if f := &other.Fields[j]; !f.Managed && f.Ref == route {
-				for _, x := range v.a.newestOf(other, *f, id) {
-					include(other.Alias, num(x["id"]))
-				}
-			}
-		}
-	}
-	items = v.a.eventsOf(subjects)
-	sort.SliceStable(items, func(i, j int) bool { return fmt.Sprint(items[i]["at"]) > fmt.Sprint(items[j]["at"]) })
-	return items
-}
 func (v *view) functions(ctx Row) template.FuncMap {
 	return template.FuncMap{
 		"float":    func(n any) (float64, error) { return strconv.ParseFloat(fmt.Sprint(n), 64) },

@@ -513,7 +513,7 @@ func (a *Engine) runOn(s *State, to *Resource, target Row, name string) (Row, er
 	if err != nil {
 		return nil, err
 	}
-	s.Events = append(s.Events, Row{"kind": to.Alias, "id": target["id"], "type": "action", "text": name, "actor": a.actor.User, "at": time.Now().UTC().Format(time.RFC3339Nano)})
+	a.ran(s, *to, num(target["id"]), name)
 	return updated, nil
 }
 

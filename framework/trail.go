@@ -188,7 +188,10 @@ func (a *Engine) remote(ctx context.Context, tx *sql.Tx, s *State) error {
 	if e := tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT FROM pg_collation WHERE collname='und-x-icu')").Scan(&a.unicode); e != nil || !a.unicode {
 		return e
 	}
-	return a.partIndex(ctx, tx, "history", "history_text", lowered("(body->>'text')"), " WHERE kind='event'")
+	if e := a.partIndex(ctx, tx, "history", "history_text", lowered("(body->>'text')"), " WHERE kind='event'"); e != nil {
+		return e
+	}
+	return a.partIndex(ctx, tx, "history", "history_values", lowered("(body->>'changes')"), " WHERE kind='event' AND (body->>'changes') IS NOT NULL")
 }
 
 type pastEvent struct {
@@ -223,6 +226,9 @@ func (a *Engine) pastEvents(s *State, condition string, args ...any) []pastEvent
 func (s *State) retell(x pastEvent, text string) {
 	y := maps.Clone(x.body)
 	y["text"] = text
+	if text == removedText || text == expiredText {
+		delete(y, "changes")
+	}
 	if s.recast == nil {
 		s.recast = map[int]Row{}
 	}

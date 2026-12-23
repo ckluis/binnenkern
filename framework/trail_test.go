@@ -73,6 +73,28 @@ func TestHistoryRows(t *testing.T) {
 		t.Fatalf("two notes stored %d entries", n-total)
 	}
 	same(a, b)
+	// A name in a value of an entry goes when it turns private later.
+	change := func(route string, id int, values Row) {
+		t.Helper()
+		do(b, func() error {
+			r := b.resource(route)
+			values[r.prefix()+"_version"] = b.state.find(route, id)["version"]
+			_, e := b.write(*r, id, values, "")
+			return e
+		})
+	}
+	change("accounts", 2, Row{"acc_name": "Zelda Quist Foods"})
+	if n := count("body->>'changes' LIKE '%Zelda Quist%'"); n != 1 {
+		t.Fatalf("%d entries keep the new name", n)
+	}
+	change("contacts", id, Row{"con_name": "Zelda Quist"})
+	if n := count("body::text LIKE '%Zelda Quist%'"); n != 0 {
+		t.Fatalf("%d entries keep a name that is private now", n)
+	}
+	if n := count("body->>'changes' LIKE '%Harbor Foods%'"); n != 1 {
+		t.Fatalf("%d entries keep the value from before", n)
+	}
+	same(a, b)
 	// Winning an opportunity starts a workflow that creates a record.
 	var deal Row
 	for _, x := range a.state.all("opportunities") {

@@ -139,17 +139,24 @@ func (a *Engine) clean(s *State) {
 		if text := clean(v); text != v {
 			s.retext(i, text)
 		}
+		if list := a.cleanChanges(x, clean); list != nil {
+			s.rechange(i, list)
+		}
 	}
 	if recheck && s.past > 0 {
 		condition, args := "true", []any{}
-		if texts, ok := a.holds("(body->>'text')", added, func(v any) string { args = append(args, v); return "$" + strconv.Itoa(len(args)) }); ok {
-			condition = texts
-		} else {
-			args = nil
+		bind := func(v any) string { args = append(args, v); return "$" + strconv.Itoa(len(args)) }
+		if texts, ok := a.holds("(body->>'text')", added, bind); ok {
+			values, _ := a.holds("(body->>'changes')", added, bind)
+			condition = "(" + texts + " OR " + values + ")"
 		}
 		for _, x := range a.pastEvents(s, condition, args...) {
-			if v := argString(x.body, "text"); added.redact(v) != v {
-				s.retell(x, added.redact(v))
+			v, list := argString(x.body, "text"), a.cleanChanges(x.body, added.redact)
+			if clean := added.redact(v); clean != v || list != nil {
+				s.retell(x, clean)
+				if list != nil {
+					s.recast[x.at]["changes"] = list
+				}
 			}
 		}
 	}

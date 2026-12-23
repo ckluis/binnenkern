@@ -229,13 +229,13 @@ func (a *Engine) applyOperation(s *State, r Resource, id int, input Row, runRule
 	if create {
 		s.put(r.Route, x)
 		if !a.isLine(r.Route) {
-			s.event(r, id, "Created "+strings.ToUpper(r.prefix())+"-"+fmt.Sprint(id), "change")
+			a.happened(s, r, id, "Created "+numberOf(&r, id), nil)
 		}
 	} else if len(changed) > 0 {
 		x["version"] = float64(num(x["version"]) + 1)
 		slices.Sort(changed)
 		if !a.isLine(r.Route) {
-			s.event(r, id, "Updated "+strings.Join(changed, ", "), "change")
+			a.happened(s, r, id, "Updated "+strings.Join(changed, ", "), differences(r, before, x))
 		}
 	} else {
 		return x, nil

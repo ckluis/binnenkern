@@ -102,7 +102,7 @@ func (a *Engine) transitions(s *State, r Resource, old, x Row) error {
 			child[c.Title] = x[c.Text]
 			child[c.Due] = x[c.Date]
 			child["version"] = float64(num(child["version"]) + 1)
-			s.event(*a.resource(c.Child), num(child["id"]), "Updated from linked record", "change")
+			a.happened(s, *a.resource(c.Child), num(child["id"]), "Updated from linked record", nil)
 		}
 	}
 	return nil

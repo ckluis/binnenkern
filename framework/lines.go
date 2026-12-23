@@ -226,6 +226,14 @@ func (a *Engine) applyDocument(s *State, r Resource, id int, input Row, runRule 
 			before = maps.Clone(x)
 		}
 	}
+	had := map[string][]Row{}
+	if !create {
+		for _, route := range a.linesOf(r.Route) {
+			for _, x := range a.lineRows(*s, route, id) {
+				had[route] = append(had[route], maps.Clone(x))
+			}
+		}
+	}
 	x, e := a.applyOperation(s, r, id, input, false, action)
 	if e != nil {
 		return nil, e
@@ -269,7 +277,11 @@ func (a *Engine) applyDocument(s *State, r Resource, id int, input Row, runRule 
 	a.reset(s, r, num(x["id"]))
 	if changed && !create {
 		a.touch(r, x)
-		s.event(r, id, "Updated lines", "change")
+		var lines []any
+		for _, route := range a.linesOf(r.Route) {
+			lines = append(lines, a.lineDifferences(route, had[route], a.lineRows(*s, route, id))...)
+		}
+		a.happened(s, r, id, "Updated lines", lines)
 	}
 	if runRule {
 		if before == nil {

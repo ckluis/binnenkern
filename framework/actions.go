@@ -372,7 +372,7 @@ func (a *Engine) act(name string, in Row, editor bool, trial *State) (Row, error
 				return nil, err
 			}
 		}
-		state.Events = append(state.Events, Row{"kind": r.Alias, "id": float64(id), "type": "action", "text": name, "actor": a.actor.User, "at": time.Now().UTC().Format(time.RFC3339Nano)})
+		a.ran(state, *r, id, name)
 		return updated, nil
 	}
 	if trial != nil {

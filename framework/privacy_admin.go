@@ -236,11 +236,11 @@ func (a *Engine) runCleanup(in Row, now time.Time, automatic bool) (Row, error) 
 		x["version"] = float64(num(x["version"]) + 1)
 		for i, event := range s.Events {
 			if event["kind"] == r.Alias && num(event["id"]) == c.id {
-				s.retext(i, "[removed]")
+				s.retext(i, removedText)
 			}
 		}
 		for _, x := range a.main().pastEvents(&s, "body->>'kind'=$1 AND body->>'id'=$2", r.Alias, strconv.Itoa(c.id)) {
-			s.retell(x, "[removed]")
+			s.retell(x, removedText)
 		}
 		a.forget(&s, c.resource, c.id)
 		s.event(*r, c.id, "Protected fields removed", "privacy")
@@ -262,14 +262,14 @@ func (a *Engine) runCleanup(in Row, now time.Time, automatic bool) (Row, error) 
 			}
 		}
 		for i, x := range s.Events {
-			if older(argString(x, "at")) && x["text"] != "[expired]" {
-				s.retext(i, "[expired]")
+			if older(argString(x, "at")) && x["text"] != expiredText {
+				s.retext(i, expiredText)
 				affected++
 			}
 		}
 		for _, x := range a.main().pastEvents(&s, "body->>'text'<>'[expired]' AND left(body->>'at',10)<=$1", c.cutoff.Format(time.DateOnly)) {
 			if older(argString(x.body, "at")) {
-				s.retell(x, "[expired]")
+				s.retell(x, expiredText)
 				affected++
 			}
 		}

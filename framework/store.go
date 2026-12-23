@@ -454,11 +454,20 @@ func (a *Engine) adopt(s State) {
 func (s *State) retext(i int, text string) {
 	x := maps.Clone(s.Events[i])
 	x["text"] = text
+	if text == removedText || text == expiredText {
+		delete(x, "changes")
+	}
 	s.Events[i] = x
 	if s.retold == nil {
 		s.retold = map[int]bool{}
 	}
 	s.retold[i] = true
+}
+
+// rechange replaces the changes an event tells about.
+func (s *State) rechange(i int, list []any) {
+	s.retext(i, argString(s.Events[i], "text"))
+	s.Events[i]["changes"] = list
 }
 
 // about lists the positions of the events of one record.
