@@ -198,7 +198,7 @@ func (a *Engine) rowDecision(r Resource, id int, receipt *actionReceipt, apply f
 		return nil, e
 	}
 	for _, f := range r.Fields {
-		if !f.check(x[f.Key]) || !f.currencyValid(r, x) {
+		if !f.check(x[f.Key]) || !a.currencyValid(r, f, x) {
 			return nil, fmt.Errorf("invalid %s", f.Name)
 		}
 	}

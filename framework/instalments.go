@@ -56,11 +56,11 @@ func (a *Engine) checkInstalments() error {
 			return bad
 		}
 		amount, open := doc.field(d.Amount), doc.field(d.Open)
-		if !numeric(amount) || !numeric(open) || amount.Unit != open.Unit || amount.Unit != r.field(p.Amount).Unit || !is(doc, d.Date, "date") || !is(doc, d.Due, "date") {
+		if !numeric(amount) || !numeric(open) || !amount.alike(*open) || !amount.alike(*r.field(p.Amount)) || !amount.alike(*r.field(p.Open)) || !is(doc, d.Date, "date") || !is(doc, d.Due, "date") {
 			return bad
 		}
 		if d.Next != "" {
-			if !is(doc, d.Next, "number") || !doc.field(d.Next).Optional || doc.field(d.Next).Unit != amount.Unit {
+			if !is(doc, d.Next, "number") || !doc.field(d.Next).Optional || !doc.field(d.Next).alike(*amount) {
 				return bad
 			}
 			doc.field(d.Next).Managed = true
@@ -89,9 +89,9 @@ type part struct {
 func (a *Engine) parts(s *State, p Instalments, doc *Resource, x Row) []part {
 	d := p.Document
 	amount := doc.field(d.Amount)
-	total := decimal(x[amount.Key])
+	own, total := a.in(*doc, *amount, x), decimal(x[amount.Key])
 	if plan := p.Plan; plan != nil && x[doc.field(plan.Link).Key] != nil {
-		if out := a.byPlan(s, plan, amount, num(x[doc.field(plan.Link).Key]), total, plain(x[doc.field(d.Date).Key])); out != nil {
+		if out := a.byPlan(s, plan, &own, num(x[doc.field(plan.Link).Key]), total, plain(x[doc.field(d.Date).Key])); out != nil {
 			return out
 		}
 	}
@@ -200,6 +200,7 @@ func (a *Engine) settleOne(s *State, r *Resource, p Instalments, doc *Resource, 
 	if p.Plan != nil {
 		keys = append(keys, doc.field(p.Plan.Link).Key)
 	}
+	own := a.in(*doc, *doc.field(d.Amount), x)
 	replan := len(current) == 0 || before != nil && slices.ContainsFunc(keys, func(k string) bool { return before[k] != x[k] })
 	sum := new(big.Rat)
 	for _, row := range current {
@@ -234,7 +235,7 @@ func (a *Engine) settleOne(s *State, r *Resource, p Instalments, doc *Resource, 
 		if left.Sign() > 0 && next.Sign() == 0 {
 			first, next = item.due, left
 		}
-		want := Row{link: float64(id), place: float64(i + 1), amount: r.field(p.Amount).round(item.amount), open: r.field(p.Open).round(left), due: item.due}
+		want := Row{link: float64(id), place: float64(i + 1), amount: own.round(item.amount), open: own.round(left), due: item.due}
 		if p.Of != "" {
 			want[r.field(p.Of).Key] = float64(len(list))
 		}
@@ -247,7 +248,7 @@ func (a *Engine) settleOne(s *State, r *Resource, p Instalments, doc *Resource, 
 	}
 	values := Row{doc.field(d.Due).Key: first}
 	if d.Next != "" {
-		values[doc.field(d.Next).Key] = doc.field(d.Next).round(next)
+		values[doc.field(d.Next).Key] = own.round(next)
 	}
 	for k, v := range values {
 		if x[k] == v {

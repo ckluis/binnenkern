@@ -136,6 +136,7 @@ func (a *Engine) applyOperation(s *State, r Resource, id int, input Row, runRule
 		}
 	}
 	before := maps.Clone(x)
+	input, amounts := exchanged(input)
 	var changed []string
 	for k, v := range input {
 		if k == rev && !create {
@@ -158,6 +159,17 @@ func (a *Engine) applyOperation(s *State, r Resource, id int, input Row, runRule
 		x[f.Key] = v
 	}
 	a.fill(s, r, before, x, input, create)
+	if err := a.ratesKnown(r, x); err != nil {
+		return nil, err
+	}
+	if err := a.exchange(r, x, amounts); err != nil {
+		return nil, err
+	}
+	if !create {
+		if err := a.keepsCurrency(s, r, before, x); err != nil {
+			return nil, err
+		}
+	}
 	for _, f := range r.Fields {
 		if n, ok := x[f.Key].(float64); ok && f.Lasts != nil {
 			// A clock that ran this long was probably forgotten.

@@ -428,8 +428,8 @@ func (a *Engine) mailValue(r *Resource, x Row, name string) string {
 		return ""
 	case f.Type == "date":
 		return a.fullDate(v)
-	case number && f.Unit != "":
-		return a.exact(f.Unit, n)
+	case number && (f.Unit != "" || f.CurrencyField != ""):
+		return a.exact(a.in(*r, *f, x).Unit, n)
 	}
 	return plain(v)
 }

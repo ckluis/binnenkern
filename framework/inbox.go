@@ -83,7 +83,7 @@ func (a *Engine) checkInbox() error {
 		}
 		for _, f := range figures {
 			r := a.resource(f.Resource)
-			if r == nil || f.Label == "" || f.Scope != "" && !view(f.Resource, f.Scope) || !open(r, f.Sum, "number", "integer") || !person(r, f.Owner) {
+			if r == nil || f.Label == "" || f.Scope != "" && !view(f.Resource, f.Scope) || f.Sum != "" && r.field(f.Sum) != nil && r.field(f.Sum).CurrencyField != "" || !open(r, f.Sum, "number", "integer") || !person(r, f.Owner) {
 				return fmt.Errorf("invalid figure %q for %s", f.Label, role)
 			}
 		}

@@ -120,7 +120,7 @@ func TestPairedCurrency(t *testing.T) {
 			t.Fatal(raw)
 		}
 		r := a.resource("books")
-		if r.field("bok_price").currencyValid(*r, Row{"price": 1.01, "currency": "JPY"}) {
+		if a.currencyValid(*r, *r.field("bok_price"), Row{"price": 1.01, "currency": "JPY"}) {
 			t.Fatal("yen fraction accepted")
 		}
 	}

@@ -97,7 +97,7 @@ func (a *Engine) checkSource(s Source) error {
 		return fmt.Errorf("adds up nothing of %s", s.Resource)
 	}
 	for _, name := range sortedKeys(s.Sums) {
-		if f := r.field(strings.TrimPrefix(s.Sums[name], "-")); !ident.MatchString(name) || f == nil || f.Type != "number" && f.Type != "integer" || f.protected() || f.Ref != "" {
+		if f := r.field(strings.TrimPrefix(s.Sums[name], "-")); !ident.MatchString(name) || f == nil || f.Type != "number" && f.Type != "integer" || f.protected() || f.Ref != "" || f.CurrencyField != "" {
 			return fmt.Errorf("cannot add up %s", s.Sums[name])
 		}
 	}

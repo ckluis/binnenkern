@@ -130,6 +130,9 @@ func (a *Engine) fillRequired(s *State) error {
 							}
 						}
 					}
+					if v == nil && f.Rate != "" && a.currencyOf(r, f.Rate, s.find(r.Route, id)) == a.config.AccountingCurrency {
+						v = 1.0
+					}
 					if v == nil && f.Default != nil && f.From == "" {
 						v = a.defaultFor(f)
 					}
@@ -212,7 +215,7 @@ func (a *Engine) catchUp(s *State) {
 }
 func (a *Engine) inherited(s State, r Resource, f Field, x Row) any {
 	for _, from := range f.sources() {
-		if v := a.copied(s, r, from, x); v != nil {
+		if v := a.taken(s, r, f, from, x); v != nil {
 			return v
 		}
 	}

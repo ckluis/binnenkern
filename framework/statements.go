@@ -15,7 +15,10 @@ import (
 type Statement struct {
 	Description string
 	Party       string
-	Entries     []StatementEntry
+	// Currency names the field of the party with the currency of its account.
+	// Every amount is then in that currency.
+	Currency string `json:"Currency,omitempty"`
+	Entries  []StatementEntry
 }
 
 // StatementEntry adds or takes off an amount of each matching document. Party
@@ -39,7 +42,7 @@ func (a *Engine) checkStatements() error {
 		if !ident.MatchString(name) || a.resource(s.Party) == nil || a.isLine(s.Party) || len(s.Entries) == 0 {
 			return bad
 		}
-		unit := ""
+		unit, currency := "", a.resource(s.Party).fieldOrNil(s.Currency)
 		for i, e := range s.Entries {
 			r := a.resource(e.Resource)
 			if r == nil || len(e.Party) == 0 || e.Scope != "" && a.config.Views[e.Resource][e.Scope] == nil {
@@ -47,7 +50,7 @@ func (a *Engine) checkStatements() error {
 			}
 			amount := r.field(e.Amount)
 			date, _ := a.path(r, e.Date)
-			if !numeric(amount) || amount.protected() || date == nil || date.protected() || date.Type != "date" || i > 0 && amount.Unit != unit {
+			if !numeric(amount) || amount.protected() || date == nil || date.protected() || date.Type != "date" || amount.CurrencyField == "" && (s.Currency != "" || i > 0 && amount.Unit != unit) || amount.CurrencyField != "" && !currency.isCode() {
 				return bad
 			}
 			if e.Note != "" {
@@ -253,6 +256,10 @@ func (a *Engine) statement(name string, id int, period string, editor bool, newe
 			}
 			a.ahead(a.resource(l.Parent), parents)
 		}
+	}
+	if s.Currency != "" {
+		amount.CurrencyField = ""
+		amount.Unit = a.currencyOf(*a.resource(s.Party), s.Currency, party)
 	}
 	earlier := Row{"count": float64(all - len(moves)), "balance": amount.round(balance)}
 	rows := []Row{}

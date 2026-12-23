@@ -21,8 +21,13 @@ import (
 
 type Row map[string]any
 type Field struct {
-	CurrencyField string   `json:"currencyField,omitempty"`
-	Minimum       *float64 `json:"minimum,omitempty"`
+	// CurrencyField names the field with the currency of this amount. An empty
+	// one stands for the currency of the company.
+	CurrencyField string `json:"currencyField,omitempty"`
+	// Rate names a field with a currency. This number is what one unit of it is
+	// worth in the currency of the company.
+	Rate    string   `json:"rate,omitempty"`
+	Minimum *float64 `json:"minimum,omitempty"`
 	// Signed money can be below zero, such as a withdrawal.
 	Signed     bool        `json:"signed,omitempty"`
 	Maximum    *float64    `json:"maximum,omitempty"`
@@ -741,7 +746,7 @@ func (a *Engine) checkModel() error {
 					return err
 				}
 			}
-			if f.Signed && (!isMoney(f.Unit) || f.Minimum != nil && *f.Minimum >= 0) {
+			if f.Signed && (!f.money() || f.Minimum != nil && *f.Minimum >= 0) {
 				return fmt.Errorf("%s cannot be signed", f.Name)
 			}
 			if f.Minimum != nil || f.Maximum != nil || f.MultipleOf != nil {
@@ -1065,7 +1070,7 @@ func (f Field) because(v any) string {
 		return ": must be at least " + plain(*f.Minimum)
 	case isNumber && f.Maximum != nil && n > *f.Maximum:
 		return ": can be " + plain(*f.Maximum) + " at most"
-	case isNumber && isMoney(f.Unit) && !f.Signed && n < 0:
+	case isNumber && f.money() && !f.Signed && n < 0:
 		return ": cannot be below zero"
 	case isNumber && f.Type == "integer" && n != math.Trunc(n):
 		return ": must be a whole number"
@@ -1083,6 +1088,9 @@ func (f Field) taken(v any, by string) error {
 
 // minor tells whether an amount of money has no more digits than its currency.
 func (f Field) minor(n float64) bool {
+	if f.CurrencyField != "" {
+		return f.Signed || n >= 0
+	}
 	if !isMoney(f.Unit) {
 		return true
 	}
@@ -1213,6 +1221,9 @@ func (a *Engine) validateRecords(s State, r *Resource, pick map[string]map[int]b
 		if id < 1 || num(x["version"]) < 1 {
 			return fmt.Errorf("%s: invalid identity", r.Route)
 		}
+		if e := a.ratesKnown(*r, x); e != nil {
+			return e
+		}
 		for i := range r.Fields {
 			f := &r.Fields[i]
 			v := x[f.Key]
@@ -1221,7 +1232,7 @@ func (a *Engine) validateRecords(s State, r *Resource, pick map[string]map[int]b
 					return e
 				}
 			}
-			if !f.check(v) || !f.currencyValid(*r, x) {
+			if !f.check(v) || !a.currencyValid(*r, *f, x) {
 				return fmt.Errorf("invalid %s on %s #%d%s", f.Name, r.Route, id, f.because(v))
 			}
 			if len(f.Within) > 0 && v != nil {

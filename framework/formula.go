@@ -18,10 +18,10 @@ import (
 // sum(sol_remaining, needed), and then count the records in it only. min(),
 // max() and ratio() take two amounts, and a yes/no field counts as 1 or 0.
 // given(field) is 1 when a field has a value, and is(field, Value) when a
-// choice is that one. It holds no conditions and no side effects, so the
+// choice is that one. same(a, b) is 1 when two choices are equal. It holds no conditions and no side effects, so the
 // catalog can publish it and every surface shows the same amount.
 type formula struct {
-	op          byte // n number, f field, s sum, h highest, < min, > max, : ratio, ^ up, g given, e is, or one of + - * /
+	op          byte // n number, f field, s sum, h highest, < min, > max, : ratio, ^ up, g given, e is, = same, or one of + - * /
 	value       *big.Rat
 	name        string
 	view        string
@@ -48,6 +48,9 @@ func parseFormula(src string) (*formula, error) {
 
 // up rounds an amount to the next whole number.
 const roundUp = '^'
+
+// equalChoice compares two fields with a choice, such as two currencies.
+const equalChoice = '='
 
 var pairs = map[string]byte{"min": '<', "max": '>', "ratio": ':'}
 
@@ -139,14 +142,17 @@ func (p *formulaParser) term(depth int) (*formula, error) {
 		out.name = x.name
 		return out, nil
 	}
-	if (word == "given" || word == "is") && p.peek() == '(' {
+	if (word == "given" || word == "is" || word == "same") && p.peek() == '(' {
 		inner, _, closed := strings.Cut(p.src[p.at+1:], ")")
 		name, value, two := strings.Cut(inner, ",")
 		name, value = strings.TrimSpace(name), strings.TrimSpace(value)
-		if !closed || !ident.MatchString(name) || two != (word == "is") || two && value == "" {
-			return nil, fmt.Errorf("write given(field) or is(field, Value)")
+		if !closed || !ident.MatchString(name) || two == (word == "given") || word == "same" && !ident.MatchString(value) || two && value == "" {
+			return nil, fmt.Errorf("write given(field), is(field, Value) or same(field, field)")
 		}
 		p.at += len(inner) + 2
+		if word == "same" {
+			return &formula{op: equalChoice, name: name, view: value}, nil
+		}
 		if two {
 			return &formula{op: 'e', name: name, view: value}, nil
 		}
@@ -277,7 +283,7 @@ func (a *Engine) checkFormulas() error {
 					return fmt.Errorf("invalid source %q for %s", from, f.Name)
 				}
 				src := a.resource(via.Ref).field(key)
-				if src == nil || src.protected() || src.Type != f.Type || src.Ref != f.Ref || src.Unit != f.Unit {
+				if src == nil || src.protected() || src.Type != f.Type || src.Ref != f.Ref || !r.copies(f, src, a.config.AccountingCurrency) {
 					return fmt.Errorf("invalid source %q for %s", from, f.Name)
 				}
 			}
@@ -291,7 +297,7 @@ func (a *Engine) checkFormulas() error {
 			if e != nil {
 				return fmt.Errorf("%s: %w", f.Name, e)
 			}
-			if !numeric(f) || f.Key == "id" || f.Key == "version" || f.CurrencyField != "" || f.Unique {
+			if !numeric(f) || f.Key == "id" || f.Key == "version" || f.Unique {
 				return fmt.Errorf("%s cannot be calculated", f.Name)
 			}
 			f.Managed = true
@@ -302,6 +308,13 @@ func (a *Engine) checkFormulas() error {
 					src = r.field(n.name)
 				case 's', 'h':
 					_, src, _ = a.summed(r.Route, n.name)
+				case equalChoice:
+					for _, name := range []string{n.name, n.view} {
+						if src = r.field(name); src == nil || src.protected() || len(src.Enum) == 0 {
+							e = fmt.Errorf("%s cannot look at %s", f.Name, name)
+						}
+					}
+					return
 				case 'g', 'e':
 					src = r.field(n.name)
 					if src == nil || src.protected() || src.Formula != "" || n.op == 'e' && !slices.Contains(src.Enum, n.view) {
@@ -311,7 +324,7 @@ func (a *Engine) checkFormulas() error {
 				default:
 					return
 				}
-				if !numeric(src) && (n.op != 'f' || src == nil || src.Type != "boolean") || src.protected() || src.CurrencyField != "" {
+				if !numeric(src) && (n.op != 'f' || src == nil || src.Type != "boolean") || src.protected() {
 					e = fmt.Errorf("%s cannot use %s", f.Name, n.name)
 					return
 				}
@@ -334,6 +347,9 @@ func (a *Engine) checkFormulas() error {
 					needs[f.Name] = append(needs[f.Name], own.Name)
 				}
 			})
+			if e == nil {
+				e = a.checkMoney(r, f, x)
+			}
 			if e != nil {
 				return e
 			}
@@ -414,12 +430,25 @@ func (a *Engine) calculate(s *State, r Resource, x Row) (bool, error) {
 		switch n.op {
 		case 'n':
 			return n.value, nil
+		case equalChoice:
+			one, two := r.field(n.name), r.field(n.view)
+			if one == nil || two == nil {
+				return nil, fmt.Errorf("unknown field %s", n.name)
+			}
+			if one.isCode() && two.isCode() && a.currencyOf(r, one.Name, x) == a.currencyOf(r, two.Name, x) || x[one.Key] == x[two.Key] {
+				return big.NewRat(1, 1), nil
+			}
+			return new(big.Rat), nil
 		case 'g', 'e':
 			f := r.field(n.name)
 			if f == nil {
 				return nil, fmt.Errorf("unknown field %s", n.name)
 			}
-			if v := x[f.Key]; n.op == 'g' && (present(v) || v == 0.0) || n.op == 'e' && v == n.view {
+			v := x[f.Key]
+			if v == nil && n.op == 'e' && f.isCode() {
+				v = a.config.AccountingCurrency
+			}
+			if n.op == 'g' && (present(v) || v == 0.0) || n.op == 'e' && v == n.view {
 				return big.NewRat(1, 1), nil
 			}
 			return new(big.Rat), nil
@@ -470,7 +499,7 @@ func (a *Engine) calculate(s *State, r Resource, x Row) (bool, error) {
 		if e != nil {
 			return nil, fmt.Errorf("%s: %w", f.Label, e)
 		}
-		done[f.Name] = decimal(f.round(v))
+		done[f.Name] = decimal(a.in(r, *f, x).round(v))
 		return done[f.Name], nil
 	}
 	changed := false
@@ -737,6 +766,10 @@ func (a *Engine) fill(s *State, r Resource, before, x, input Row, create bool) {
 			a.keep(s, r, f, before, x, create)
 			continue
 		}
+		if f.Rate != "" && f.Follows == "" {
+			a.fillRate(s, r, f, before, x, input, create)
+			continue
+		}
 		if f.Follows != "" {
 			if v := a.trailing(s, r, f, x); v != nil {
 				x[f.Key] = v
@@ -788,6 +821,9 @@ func (a *Engine) fill(s *State, r Resource, before, x, input Row, create bool) {
 				moved = true
 			}
 		}
+		if f.CurrencyField != "" && !create && len(sources) > 0 && a.currencyOf(r, f.CurrencyField, before) != a.currencyOf(r, f.CurrencyField, x) {
+			moved = true
+		}
 		if looked && !moved && (f.Derived || x[f.Key] == nil || x[f.Key] == a.usual(*s, r, f, before)) {
 			// Another record applies now, such as the price from 100 pieces. What
 			// somebody entered instead of the usual value stays.
@@ -801,7 +837,7 @@ func (a *Engine) fill(s *State, r Resource, before, x, input Row, create bool) {
 				delete(x, f.Key)
 			}
 			for _, from := range sources {
-				if v := a.copied(*s, r, from, x); v != nil {
+				if v := a.taken(*s, r, f, from, x); v != nil {
 					x[f.Key] = v
 					break
 				}
@@ -821,7 +857,7 @@ func (r *Resource) ownValue(f Field, v any) *Field {
 		return nil
 	}
 	from := r.fieldOrNil(text[1:])
-	if from == nil || from.Type != f.Type || from.Ref != f.Ref || from.Optional && !f.Optional || from.protected() || from.Unit != f.Unit {
+	if from == nil || from.Type != f.Type || from.Ref != f.Ref || from.Optional && !f.Optional || from.protected() || !from.alike(f) {
 		return nil
 	}
 	return from

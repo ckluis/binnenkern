@@ -371,6 +371,9 @@ func (a *Engine) applyLines(s *State, route string, parent Row, list []Row) (boo
 		}
 		for k, v := range values {
 			// Name the line in a refusal. A form can then mark the exact cell.
+			if _, home := v.(homeAmount); home {
+				continue
+			}
 			if f := r.field(k); f != nil && k != rev && v != nil && !f.check(v) {
 				return false, fmt.Errorf("invalid %s on line %d%s", k, i+1, f.because(v))
 			}
@@ -691,7 +694,7 @@ func (a *Engine) offer(s State, r Resource, x, shown Row) {
 		}) {
 			continue
 		}
-		if usual := a.written(Resource{Fields: []Field{f}}, Row{f.Key: a.usual(s, r, f, x)})[f.Name]; usual != nil {
+		if usual := a.written(Resource{Fields: []Field{a.in(r, f, x)}}, Row{f.Key: a.usual(s, r, f, x)})[f.Name]; usual != nil {
 			given["usual"] = usual
 		}
 	}
@@ -705,6 +708,7 @@ func (a *Engine) written(r Resource, x Row) Row {
 		if f.protected() || f.Key == "id" || f.Key == "version" {
 			continue
 		}
+		f = a.in(r, f, x)
 		if n, ok := v.(float64); ok && f.Unit != "" && f.Ref == "" {
 			out[f.Name] = Row{"input": inputAmount(f, v), "text": a.exact(f.Unit, n)}
 		} else if v != nil {
@@ -791,8 +795,8 @@ func (a *Engine) sheets(r Resource, id int) []Row {
 			for _, f := range fields {
 				v := x[f.Key]
 				text := plain(v)
-				if n, ok := v.(float64); ok && f.Unit != "" {
-					text = a.exact(f.Unit, n)
+				if n, ok := v.(float64); ok && (f.Unit != "" || f.CurrencyField != "") {
+					text = a.exact(a.in(r, f, x).Unit, n)
 				} else if f.Ref != "" && v != nil {
 					if target := a.resource(f.Ref); target != nil {
 						if row := a.state.find(f.Ref, num(v)); row != nil {

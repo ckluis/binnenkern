@@ -64,7 +64,7 @@ func (a *Engine) checkEnvelopes() error {
 				return bad(e.Error())
 			}
 			f := a.resource(src.Resource).field(strings.TrimPrefix(src.Sums["amount"], "-"))
-			if len(src.Sums) != 1 || f == nil || f.Unit != r.field(d.Amount).Unit || src.Label == "" || !ident.MatchString(src.Name) {
+			if len(src.Sums) != 1 || f == nil || !f.alike(*r.field(d.Amount)) || src.Label == "" || !ident.MatchString(src.Name) {
 				return bad("needs a name, a label and an amount for every source")
 			}
 			counted = counted || !src.Planned

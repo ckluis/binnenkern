@@ -80,7 +80,7 @@ func (a *Engine) checkAttach(name string, d Action) error {
 	}
 	if t.Amount != "" {
 		amount, total := each.field(t.Amount), r.field(t.Equals)
-		if !numeric(amount) || !numeric(total) || amount.protected() || total.protected() || amount.Unit != total.Unit {
+		if !numeric(amount) || !numeric(total) || amount.protected() || total.protected() || !amount.alike(*total) {
 			return bad
 		}
 	}
@@ -210,7 +210,8 @@ func (a *Engine) pickAttached(d Action, x, in Row) (Row, []int, error) {
 		f := a.resource(d.Resource).field(t.Equals)
 		if want := decimal(x[f.Key]); sum.Cmp(want) != 0 {
 			n, _ := sum.Float64()
-			return nil, nil, fmt.Errorf("%s is %s, but the chosen records add up to %s", f.Label, inputAmount(*f, x[f.Key]), inputAmount(*f, n))
+			own := a.in(*a.resource(d.Resource), *f, x)
+			return nil, nil, fmt.Errorf("%s is %s, but the chosen records add up to %s", f.Label, inputAmount(own, x[f.Key]), inputAmount(own, n))
 		}
 	}
 	return in, ids, nil

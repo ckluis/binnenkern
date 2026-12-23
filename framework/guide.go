@@ -317,8 +317,8 @@ func (a *Engine) declaredChanges(r *Resource, x Row, d Action, inputs Row) []Row
 				return "Unset"
 			}
 			if n, ok := v.(float64); ok {
-				if f.Unit != "" {
-					return a.display(f.Unit, n)
+				if f.Unit != "" || f.CurrencyField != "" {
+					return a.display(a.in(*r, *f, x).Unit, n)
 				}
 				if f.Ref != "" {
 					return fmt.Sprintf("#%v", n)

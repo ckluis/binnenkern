@@ -94,7 +94,7 @@ func (a *Engine) checkSpreads() error {
 			return bad("needs the states Planned and Booked")
 		}
 		value := doc.fieldOrNil(d.Value)
-		if value == nil || !numeric(value) || value.Unit != r.field(p.Amount).Unit || !is(doc, d.Start, "date") || !numeric(doc.fieldOrNil(d.Months)) || !is(doc, d.Through, "date") || !doc.field(d.Through).Optional {
+		if value == nil || !numeric(value) || value.CurrencyField != "" || r.field(p.Amount).CurrencyField != "" || value.Unit != r.field(p.Amount).Unit || !is(doc, d.Start, "date") || !numeric(doc.fieldOrNil(d.Months)) || !is(doc, d.Through, "date") || !doc.field(d.Through).Optional {
 			return bad("needs a value, a start, months and the day it is booked through")
 		}
 		if most := doc.field(d.Months).Maximum; most == nil || *most > mostMonths {

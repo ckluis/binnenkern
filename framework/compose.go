@@ -100,7 +100,7 @@ func (a *Engine) checkValue(target *Field, value any, made []string, from ...*Re
 	}
 	ref, ok := value.(string)
 	if ok && strings.HasPrefix(ref, "-$") {
-		return numeric(target) && (target.Signed || target.Unit == "" && (target.Minimum == nil || *target.Minimum < 0)) && a.checkValue(target, ref[1:], made, from...)
+		return numeric(target) && (target.Signed || target.Unit == "" && target.CurrencyField == "" && (target.Minimum == nil || *target.Minimum < 0)) && a.checkValue(target, ref[1:], made, from...)
 	}
 	if !ok || !strings.HasPrefix(ref, "$") {
 		// A text can name fields of the source, such as "Visit for {eqp_name}".
@@ -123,7 +123,7 @@ func (a *Engine) checkValue(target *Field, value any, made []string, from ...*Re
 			return target.Ref == route
 		}
 		src := a.resource(route).field(key)
-		return src != nil && !src.protected() && src.Type == target.Type && src.Ref == target.Ref
+		return src != nil && !src.protected() && src.Type == target.Type && src.Ref == target.Ref && !target.mixes(src)
 	}
 	first, next, related := strings.Cut(ref[1:], ".")
 	for _, r := range from {
@@ -136,9 +136,9 @@ func (a *Engine) checkValue(target *Field, value any, made []string, from ...*Re
 		}
 		if related {
 			next := a.resource(src.Ref).fieldOrNil(next)
-			return next != nil && !next.protected() && next.Type == target.Type && next.Ref == target.Ref
+			return next != nil && !next.protected() && next.Type == target.Type && next.Ref == target.Ref && !target.mixes(next)
 		}
-		return src.Type == target.Type
+		return src.Type == target.Type && !target.mixes(src)
 	}
 	for _, r := range from {
 		if a.counterpart(first, r) == nil {
@@ -148,7 +148,7 @@ func (a *Engine) checkValue(target *Field, value any, made []string, from ...*Re
 			return target.Ref == first
 		}
 		src := a.resource(first).field(next)
-		return src != nil && !src.protected() && src.Type == target.Type && src.Ref == target.Ref
+		return src != nil && !src.protected() && src.Type == target.Type && src.Ref == target.Ref && !target.mixes(src)
 	}
 	return false
 }
@@ -478,7 +478,7 @@ func (a *Engine) checkCreate(r *Resource, w *Rule, made []string) bool {
 		return false
 	}
 	for name, value := range w.Values {
-		if !a.checkValue(dest.field(name), value, made, each...) {
+		if !a.fillsIn(dest, name, value, made, each...) {
 			return false
 		}
 	}
@@ -494,7 +494,7 @@ func (a *Engine) checkCreate(r *Resource, w *Rule, made []string) bool {
 		if rule.Spread != "" && (len(rule.Inputs) != 1 || rule.Nonzero != rule.Inputs[0] || !numeric(dest.field(rule.Spread)) || dest.field(rule.Spread).Formula != "") {
 			return false
 		}
-		if f := dest.field(rule.Rest); rule.Rest != "" && (rule.Spread == "" || rule.Rest == rule.Spread || !numeric(f) || f.Formula != "" || f.Unit != dest.field(rule.Spread).Unit || w.Values[rule.Rest] != nil) {
+		if f := dest.field(rule.Rest); rule.Rest != "" && (rule.Spread == "" || rule.Rest == rule.Spread || !numeric(f) || f.Formula != "" || !f.alike(*dest.field(rule.Spread)) || w.Values[rule.Rest] != nil) {
 			return false
 		}
 		if len(rule.Net) != 0 && (len(rule.Net) != 2 || !numeric(into.field(rule.Net[0])) || !numeric(into.field(rule.Net[1])) || len(rule.Inputs) != 0) {
@@ -542,7 +542,7 @@ func (a *Engine) checkCreate(r *Resource, w *Rule, made []string) bool {
 			}
 		}
 		for name, value := range rule.Values {
-			if name == a.config.Lines[rule.Into].Link || !a.checkValue(into.field(name), value, made, from...) {
+			if name == a.config.Lines[rule.Into].Link || !a.fillsIn(into, name, value, made, from...) {
 				return false
 			}
 		}
@@ -567,6 +567,7 @@ func (a *Engine) create(s *State, w *Rule, r *Resource, x Row, made map[string]i
 	for k, v := range w.Values {
 		values[k] = a.valueOf(s, v, made, source)
 	}
+	wanted := a.expects(s, nil, w.Create, w.Values, made, source)
 	a.resource(w.Create).usual(values)
 	maps.Copy(values, inputs)
 	lines := map[string][]Row{}
@@ -587,6 +588,7 @@ func (a *Engine) create(s *State, w *Rule, r *Resource, x Row, made map[string]i
 			for k, v := range rule.Values {
 				line[k] = a.valueOf(s, v, made, from...)
 			}
+			wanted = a.expects(s, wanted, rule.Into, rule.Values, made, from...)
 			if chosen, ok := picks[rule.Into]; ok && len(rule.Inputs) != 0 {
 				key := a.lineKey(rule)
 				i := slices.IndexFunc(chosen, func(pick Row) bool { return pick[key] == line[key] })
@@ -622,8 +624,13 @@ func (a *Engine) create(s *State, w *Rule, r *Resource, x Row, made map[string]i
 		if len(rule.Net) == 2 {
 			added = netted(into, rule.Net, added)
 		}
+		var entered []string
+		if picks[rule.Into] != nil {
+			entered = rule.Inputs
+		}
 		for _, line := range added {
 			if n, _ := line[rule.Nonzero].(float64); rule.Nonzero == "" || n != 0 {
+				atHome(wanted, rule.Into, line, entered...)
 				lines[rule.Into] = append(lines[rule.Into], line)
 			}
 		}
@@ -637,10 +644,14 @@ func (a *Engine) create(s *State, w *Rule, r *Resource, x Row, made map[string]i
 	if marking && len(lines) == 0 {
 		return nil, fmt.Errorf("%w for %s", nothingLeft, a.recordTitle(*r, x))
 	}
+	atHome(wanted, w.Create, values, slices.Collect(maps.Keys(inputs))...)
 	for route, list := range lines {
 		values[route] = list
 	}
 	document, e := a.applyDocument(s, *a.resource(w.Create), 0, values, false, "@workflow")
+	if e == nil {
+		e = a.inCurrency(s, wanted, a.resource(w.Create), document)
+	}
 	if e != nil {
 		return nil, e
 	}
@@ -863,7 +874,9 @@ func (a *Engine) createEach(s *State, w *Rule, r *Resource, x Row, made map[stri
 			for k, v := range w.Values {
 				values[k] = a.valueOf(s, v, made, from...)
 			}
+			wanted := a.expects(s, nil, w.Create, w.Values, made, from...)
 			a.resource(w.Create).usual(values)
+			atHome(wanted, w.Create, values)
 			if w.Split != nil {
 				numbers, e := a.split(s, w.Split, made, from...)
 				if e != nil {
@@ -873,6 +886,9 @@ func (a *Engine) createEach(s *State, w *Rule, r *Resource, x Row, made map[stri
 					one := maps.Clone(values)
 					maps.Copy(one, a.valuesOf(s, w.Split, number, made, from...))
 					if created, e = a.applyDocument(s, *a.resource(w.Create), 0, one, false, "@workflow"); e != nil {
+						return nil, e
+					}
+					if e = a.inCurrency(s, wanted, a.resource(w.Create), created); e != nil {
 						return nil, e
 					}
 					out = append(out, num(created["id"]))
@@ -888,6 +904,9 @@ func (a *Engine) createEach(s *State, w *Rule, r *Resource, x Row, made map[stri
 				created, e = a.create(s, one, r, x, made, values, nil)
 			} else {
 				created, e = a.applyDocument(s, *a.resource(w.Create), 0, values, false, "@workflow")
+			}
+			if e == nil && created != nil {
+				e = a.inCurrency(s, wanted, a.resource(w.Create), created)
 			}
 		}
 		if e != nil {

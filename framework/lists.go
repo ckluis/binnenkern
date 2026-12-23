@@ -1,6 +1,7 @@
 package binnenkern
 
 import (
+	"cmp"
 	"encoding/csv"
 	"errors"
 	"fmt"
@@ -245,8 +246,11 @@ func (v *view) cell(f Field, x Row) string {
 	case "date":
 		return v.a.viewerDate(value)
 	case "number":
-		if n, ok := value.(float64); ok && f.Unit != "" {
-			return v.a.exact(f.Unit, n)
+		if n, ok := value.(float64); ok && (f.Unit != "" || f.CurrencyField != "") {
+			unit, e := v.a.unitFor(f, []any{x})
+			if e == nil {
+				return v.a.exact(unit, n)
+			}
 		}
 	}
 	if text, ok := value.(string); ok && f.Type == "string" && len(text) >= 20 && text[4] == '-' && text[10] == 'T' {
@@ -473,8 +477,16 @@ func (a *Engine) exportHTTP(w http.ResponseWriter, r *http.Request, editor bool)
 	out := csv.NewWriter(w)
 	out.UseCRLF = true
 	line := []string{"Number"}
+	var codes []*Field
 	for _, c := range columns {
 		line = append(line, sheetText(c["label"].(string)))
+		// A plain number does not say which currency it is in.
+		if code := res.field(c["field"].(Field).CurrencyField); code != nil && !slices.Contains(codes, code) && !slices.ContainsFunc(columns, func(c Row) bool { return c["field"].(Field).Name == code.Name }) {
+			codes = append(codes, code)
+		}
+	}
+	for _, code := range codes {
+		line = append(line, sheetText(code.Label))
 	}
 	out.Write(line)
 	each(rows, func(x Row) {
@@ -483,12 +495,15 @@ func (a *Engine) exportHTTP(w http.ResponseWriter, r *http.Request, editor bool)
 			f := c["field"].(Field)
 			switch value := x[f.Name]; f.kind() {
 			case "number":
-				line = append(line, inputAmount(f, value))
+				line = append(line, inputAmount(f, value, x))
 			case "date":
 				line = append(line, plain(value))
 			default:
 				line = append(line, sheetText(v.cell(f, x)))
 			}
+		}
+		for _, code := range codes {
+			line = append(line, cmp.Or(plain(x[code.Name]), a.config.AccountingCurrency))
 		}
 		out.Write(line)
 	})

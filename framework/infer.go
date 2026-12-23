@@ -309,7 +309,7 @@ func (a *Engine) checkLinks(r *Resource, f Field) error {
 		link, key, _ := strings.Cut(f.Follows, ".")
 		via := r.field(link)
 		src := a.resource(f.linked(r, link)).fieldOrNil(key)
-		if !f.Derived || !f.Optional || f.From != "" || f.Default != nil || via == nil || via.protected() || src == nil || src.Managed && src.Formula == "" || src.protected() || src.Type != f.Type || src.Ref != f.Ref || src.Unit != f.Unit {
+		if !f.Derived || !f.Optional || f.From != "" || f.Default != nil || via == nil || via.protected() || src == nil || src.Managed && src.Formula == "" || src.protected() || src.Type != f.Type || src.Ref != f.Ref || !src.alike(f) {
 			return fmt.Errorf("%s cannot follow %s", f.Name, f.Follows)
 		}
 		if src.Formula != "" && a.leadsTo(column{r.Route, f.Name}, column{via.Ref, src.Name}, map[column]bool{}) {
@@ -745,6 +745,21 @@ func (a *Engine) copied(s State, r Resource, from string, x Row) any {
 	return row[a.resource(via.Ref).field(key).Key]
 }
 
+// taken copies a value for one field. An amount changes to its currency.
+func (a *Engine) taken(s State, r Resource, f Field, from string, x Row) any {
+	if f.CurrencyField == "" {
+		return a.copied(s, r, from, x)
+	}
+	link, key, _ := strings.Cut(from, ".")
+	via := r.field(link)
+	row := s.find(via.Ref, num(x[via.Key]))
+	if row == nil {
+		return nil
+	}
+	to := a.resource(via.Ref)
+	return a.converted(r, f, x, *to, *to.field(key), row)
+}
+
 // givenByRules refuses a value that only the rules of the application set.
 func givenByRules(r Resource, in Row) error {
 	for k := range in {
@@ -779,7 +794,7 @@ func (a *Engine) passOn(s *State, r Resource, before, x Row) (bool, error) {
 							if parent[key] != nil {
 								return parent[key]
 							}
-						} else if v := a.copied(*s, child, from, line); v != nil {
+						} else if v := a.taken(*s, child, f, from, line); v != nil {
 							return v
 						}
 					}

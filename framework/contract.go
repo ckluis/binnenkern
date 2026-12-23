@@ -16,7 +16,7 @@ func (f Field) schema() Row {
 	if f.Minimum != nil {
 		v["minimum"] = *f.Minimum
 	}
-	if isMoney(f.Unit) && f.Minimum == nil && !f.Signed {
+	if f.money() && f.Minimum == nil && !f.Signed {
 		v["minimum"] = 0
 	}
 	if f.Maximum != nil {
@@ -52,6 +52,9 @@ func (f Field) schema() Row {
 	}
 	if f.CurrencyField != "" {
 		v["x-currency-field"] = f.CurrencyField
+	}
+	if f.Rate != "" {
+		v["x-rate-of"] = f.Rate
 	}
 	if f.Unit != "" {
 		v["x-unit"] = f.Unit

@@ -46,13 +46,9 @@ func validZone(z string) bool {
 func (a *Engine) validateRegion() error {
 	c := a.config
 	for _, r := range a.model {
-		for _, f := range r.Fields {
-			if f.CurrencyField == "" {
-				continue
-			}
-			code := r.field(f.CurrencyField)
-			if f.Type != "number" || f.Unit != "" || f.historyExcluded() || code == nil || code.Type != "string" || code.Optional || code.historyExcluded() || len(code.Enum) == 0 || slices.ContainsFunc(code.Enum, func(k string) bool { return !isMoney(k) }) {
-				return fmt.Errorf("invalid currency binding on %s", f.Name)
+		for i := range r.Fields {
+			if e := a.checkCurrency(&r, i); e != nil {
+				return e
 			}
 		}
 	}
@@ -382,30 +378,26 @@ func moneyScale(code string) int {
 	n, _ := currency.Standard.Rounding(u)
 	return n
 }
-func (a *Engine) fieldMeasure(key string, n float64) (string, error) {
+func (a *Engine) fieldMeasure(key string, n float64, of ...any) (string, error) {
 	model := a.model
 	if a.policy != nil {
 		// A unit is a definition. A role may total an empty list of hidden records.
 		model = a.root.model
 	}
 	for _, r := range model {
-		if f := r.field(key); f != nil && f.Unit != "" {
-			return a.display(f.Unit, n), nil
+		if f := r.field(key); f != nil && (f.Unit != "" || f.CurrencyField != "") {
+			unit, e := a.unitFor(*f, of)
+			if e != nil {
+				return "", e
+			}
+			return a.display(unit, n), nil
 		}
 	}
 	return "", fmt.Errorf("no declared unit for %s", key)
 }
-func validMinor(n float64, unit string) bool { _, ok := minorUnits(n, unit); return ok && n >= 0 }
-func (f Field) currencyValid(r Resource, x Row) bool {
-	if f.CurrencyField == "" || x[f.Key] == nil {
-		return true
-	}
-	code := r.field(f.CurrencyField)
-	if code == nil {
-		return false
-	}
+func (a *Engine) currencyValid(r Resource, f Field, x Row) bool {
 	n, ok := x[f.Key].(float64)
-	return ok && validMinor(n, fmt.Sprint(x[code.Key]))
+	return f.CurrencyField == "" || !ok || a.in(r, f, x).minor(n)
 }
 
 // exact always writes the minor units, so a column of amounts lines up.
@@ -419,14 +411,44 @@ func (a *Engine) exact(unit string, n float64) string {
 func (a *Engine) whole(n float64) string {
 	return message.NewPrinter(language.Make(a.execution().Locale)).Sprintf("%v", number.Decimal(math.Round(n), number.Scale(0)))
 }
-func (v *view) exact(key string, n float64) string { return v.a.exact(v.field(key).Unit, n) }
+
+// exact shows an amount. One in the currency of its record needs that record.
+func (v *view) exact(key string, n float64, of ...any) (string, error) {
+	unit, e := v.a.unitFor(v.field(key), of)
+	if e != nil {
+		return "", e
+	}
+	return v.a.exact(unit, n), nil
+}
 
 // inputAmount fills a number input. Money keeps its minor units.
-func inputAmount(f Field, v any) string {
-	if n, ok := v.(float64); ok && isMoney(f.Unit) {
+func inputAmount(f Field, v any, of ...any) string {
+	n, ok := v.(float64)
+	if ok && f.CurrencyField != "" {
+		code := ""
+		if len(of) == 1 {
+			if x, ok := of[0].(Row); ok {
+				code, _ = x[f.CurrencyField].(string)
+			}
+		}
+		if isMoney(code) {
+			f.Unit = code
+		} else if n != math.Trunc(n) {
+			// Every currency with parts has at least two places.
+			return twoPlaces(n)
+		}
+	}
+	if ok && isMoney(f.Unit) {
 		return strconv.FormatFloat(n, 'f', moneyScale(f.Unit), 64)
 	}
 	return plain(v)
+}
+func twoPlaces(n float64) string {
+	text := plain(n)
+	if _, part, _ := strings.Cut(text, "."); len(part) == 1 {
+		return text + "0"
+	}
+	return text
 }
 
 // moment is a point in time as short as it can be: the time for today, the day

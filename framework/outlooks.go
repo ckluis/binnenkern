@@ -83,7 +83,7 @@ func (a *Engine) checkOutlooks() error {
 				return bad(e.Error())
 			}
 			r := a.resource(x.Resource)
-			if x.Amount[0] == '-' || r.field(x.Amount).Unit != unit {
+			if x.Amount[0] == '-' || r.field(x.Amount).Unit != unit || r.field(x.Amount).CurrencyField != "" {
 				return bad("needs an amount in the unit of the balance, not " + x.Amount)
 			}
 			if x.Direction != "" {

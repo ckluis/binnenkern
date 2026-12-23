@@ -45,7 +45,7 @@ func (a *Engine) expand(src string) string {
 				return fmt.Sprintf(`<time datetime="{{.%s}}">{{.%s}}</time>`, key, key)
 			}
 			if m[1] == "data" && f.CurrencyField != "" {
-				return fmt.Sprintf(`<data data-type="money" data-unit="{{.%s}}" value="{{.%s}}">{{if ne .%s nil}}{{measure .%s .%s}}{{end}}</data>`, f.CurrencyField, key, key, f.CurrencyField, key)
+				return fmt.Sprintf(`<data data-type="money" data-unit="{{.%s}}" value="{{.%s}}">{{if ne .%s nil}}{{show %q .%s .}}{{end}}</data>`, f.CurrencyField, key, key, f.Name, key)
 			}
 			if f.Unit != "" && m[1] == "data" && !isMoney(f.Unit) {
 				return fmt.Sprintf(`<data data-type="quantity" value="{{.%s}}">{{measure %q .%s}}</data>`, key, f.Unit, key)

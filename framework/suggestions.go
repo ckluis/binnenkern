@@ -95,7 +95,7 @@ func (a *Engine) checkSuggestions() error {
 		}
 		for _, c := range s.From {
 			to := a.resource(c.Resource)
-			if !check(to, c.Scope, c.Amount, c.Date, append(slices.Clone(c.Codes), c.Names...)...) || to.field(c.Amount).Unit != r.field(s.Amount).Unit {
+			if !check(to, c.Scope, c.Amount, c.Date, append(slices.Clone(c.Codes), c.Names...)...) || !to.field(c.Amount).alike(*r.field(s.Amount)) {
 				return bad
 			}
 			for key, value := range c.Match {
@@ -149,6 +149,7 @@ func named(text []string, name string) bool {
 type clue struct {
 	row    Row
 	amount float64
+	unit   string
 	day    string
 	codes  []string
 	names  []string
@@ -216,6 +217,7 @@ func (a *Engine) suggestions(name string) map[int][]Row {
 			}
 			k := clue{row: y, day: plain(a.follow(to, y, c.Date)), match: Row{}}
 			k.amount, _ = y[to.field(c.Amount).Key].(float64)
+			k.unit = a.in(*to, *to.field(c.Amount), y).Unit
 			if c.Less {
 				k.amount = -k.amount
 			}
@@ -238,6 +240,7 @@ func (a *Engine) suggestions(name string) map[int][]Row {
 		for _, x := range open {
 			id := num(x["id"])
 			amount, _ := x[r.field(s.Amount).Key].(float64)
+			unit := a.in(*r, *r.field(s.Amount), x).Unit
 			day := plain(x[r.field(s.Date).Key])
 			text := texts[id]
 			line := " " + strings.Join(text, " ") + " "
@@ -246,7 +249,7 @@ func (a *Engine) suggestions(name string) map[int][]Row {
 				want[key] = a.valueOf(&a.state, value, nil, record{r, x})
 			}
 			for _, k := range clues {
-				if k.amount == 0 || amount == 0 || (k.amount > 0) != (amount > 0) {
+				if k.amount == 0 || amount == 0 || k.unit != unit || (k.amount > 0) != (amount > 0) {
 					continue
 				}
 				fits := true

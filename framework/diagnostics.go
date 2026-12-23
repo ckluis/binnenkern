@@ -82,7 +82,7 @@ func (a *Engine) diagnostics() []Row {
 	for _, r := range a.catalog(true) {
 		for _, f := range r.Fields {
 
-			if f.Type == "number" && f.Unit == "" && f.CurrencyField == "" {
+			if f.Type == "number" && f.Unit == "" && f.CurrencyField == "" && f.Rate == "" {
 				add("semantics", f.Name, "No unit declared for this numeric field.", "Confirm whether a unit or currency would clarify the value.")
 			}
 		}
