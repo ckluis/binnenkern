@@ -268,6 +268,9 @@ func (v *view) selected(r *Resource) ([]Row, error) {
 	for i := len(orders) - 1; i >= 0; i-- {
 		order := orders[i]
 		key := strings.TrimPrefix(order, "-")
+		if home := r.homeOf(key); home != key && r.field(home) != nil {
+			order, key = strings.TrimSuffix(order, key)+home, home
+		}
 		if f := r.field(key); f != nil {
 			rows = slices.Clone(rows)
 			// A linked record sorts by the name people see.
@@ -631,6 +634,8 @@ func (v *view) functions(ctx Row) template.FuncMap {
 			return fmt.Sprintf("%.1f%%", 100*x/y)
 		},
 		"times": func(x, y float64) float64 { return tidy(x * y) },
+		// rounded gives an amount the way a record would hold it.
+		"rounded": func(n float64, currency string) float64 { return Field{Unit: currency}.round(decimal(n)) },
 		// whole leaves out the cents, for a table with many columns.
 		"whole": func(n float64) string {
 			return v.a.whole(n)
@@ -778,7 +783,7 @@ func (v *view) functions(ctx Row) template.FuncMap {
 			return v.a.config.DefaultSort[fmt.Sprint(ctx["route"])][v.args.Get("scope")]
 		},
 		"query": v.args.Get, "url": v.url, "rows": v.listOf, "scope": v.scopeOf, "where": whereOf, "search": v.searchIn,
-		"resource": v.a.resource, "field": v.field, "total": v.totalOf, "probability": v.probability,
+		"resource": v.a.resource, "field": v.field, "home": v.home, "totalIn": v.totalIn, "total": v.totalOf, "probability": v.probability,
 		"today": v.a.day, "label": label, "activity": v.activity, "page": func() Row { return ctx },
 		"feedback": func() []Feedback {
 			level := v.args.Get("level")

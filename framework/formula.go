@@ -276,14 +276,14 @@ func (a *Engine) checkFormulas() error {
 		r := &a.model[i]
 		for j := range r.Fields {
 			f := &r.Fields[j]
-			for _, from := range f.sources() {
+			for at, from := range f.sources() {
 				link, key, ok := strings.Cut(from, ".")
 				via := r.field(link)
 				if !ok || via == nil || via.Ref == "" || f.Managed || f.Formula != "" || f.protected() {
 					return fmt.Errorf("invalid source %q for %s", from, f.Name)
 				}
 				src := a.resource(via.Ref).field(key)
-				if src == nil || src.protected() || src.Type != f.Type || src.Ref != f.Ref || !r.copies(f, src, a.config.AccountingCurrency) {
+				if src == nil || src.protected() || src.Type != f.Type || src.Ref != f.Ref || !r.copies(f, src, a.config.AccountingCurrency, at == len(f.sources())-1) {
 					return fmt.Errorf("invalid source %q for %s", from, f.Name)
 				}
 			}

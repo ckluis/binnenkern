@@ -24,6 +24,10 @@ type Field struct {
 	// CurrencyField names the field with the currency of this amount. An empty
 	// one stands for the currency of the company.
 	CurrencyField string `json:"currencyField,omitempty"`
+	// Home names the field with this amount in the currency of the company.
+	// Lists add it up and sort by it, because amounts in several currencies
+	// have no order and no total.
+	Home string `json:"home,omitempty"`
 	// Rate names a field with a currency. This number is what one unit of it is
 	// worth in the currency of the company.
 	Rate    string   `json:"rate,omitempty"`

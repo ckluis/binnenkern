@@ -95,7 +95,7 @@ func (a *Engine) checkSuggestions() error {
 		}
 		for _, c := range s.From {
 			to := a.resource(c.Resource)
-			if !check(to, c.Scope, c.Amount, c.Date, append(slices.Clone(c.Codes), c.Names...)...) || !to.field(c.Amount).alike(*r.field(s.Amount)) {
+			if !check(to, c.Scope, c.Amount, c.Date, append(slices.Clone(c.Codes), c.Names...)...) || !to.field(c.Amount).alike(*r.field(s.Amount)) && !(to.field(c.Amount).money() && r.field(s.Amount).money()) {
 				return bad
 			}
 			for key, value := range c.Match {
@@ -309,7 +309,7 @@ func (a *Engine) suggestions(name string) map[int][]Row {
 				if same && attaches {
 					rivals[[2]int{at, num(k.row["id"])}]++
 				}
-				row := Row{"resource": to.Route, "id": k.row["id"], "title": a.recordTitle(*to, k.row), "label": c.Label, "amount": k.amount, "date": k.day,
+				row := Row{"resource": to.Route, "id": k.row["id"], "title": a.recordTitle(*to, k.row), "label": c.Label, "amount": k.amount, "unit": k.unit, "date": k.day,
 					"same": same, "reasons": reasons, "score": score, "sure": false, "action": c.Action, "from": float64(at), "certain": coded && same, "attaches": attaches}
 				if len(c.Inputs) > 0 {
 					inputs := Row{}

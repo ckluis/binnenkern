@@ -294,7 +294,7 @@ func (v *view) columns(route string) []Row {
 			continue
 		}
 		seen[name] = true
-		out = append(out, Row{"name": name, "label": f.Label, "kind": f.kind(), "field": *f, "sum": numeric(f) && (len(p.Totals) == 0 && name == p.Value || slices.Contains(p.Totals, name))})
+		out = append(out, Row{"name": name, "label": f.Label, "kind": f.kind(), "field": *f, "sum": numeric(f) && (f.CurrencyField == "" || f.Home != "") && (len(p.Totals) == 0 && name == p.Value || slices.Contains(p.Totals, name))})
 	}
 	return out
 }

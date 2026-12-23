@@ -157,7 +157,7 @@ func TestCurrencyRules(t *testing.T) {
 		{`"prt_open_home":"$sal_open_home",`, `"prt_open_home":"$sal_open",`, "receive"},
 		{`"Party":"customers","Currency":"cus_currency"`, `"Party":"customers"`, "invalid statement"},
 		{`"Party":"customers","Currency":"cus_currency"`, `"Party":"customers","Currency":"cus_name"`, "invalid statement"},
-		{`"Amount":"sal_open","Date":"sal_due","Names"`, `"Amount":"sal_open_home","Date":"sal_due","Names"`, "invalid suggestions"},
+		{`"Amount":"sal_open","Date":"sal_due","Names"`, `"Amount":"sal_rate","Date":"sal_due","Names"`, "invalid suggestions"},
 		{`"Amount":"par_amount"`, `"Amount":"par_position"`, "invalid instalments"},
 		{"same(rec_bank, rec_currency)", "same(rec_bank, rec_name)", "cannot look at rec_name"},
 		{`"Value":"par_worth"`, `"Value":"par_open"`, "invalid instalments"},

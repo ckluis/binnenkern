@@ -63,7 +63,7 @@ func (a *Engine) validateSemantics() error {
 				continue
 			}
 			f := r.field(k)
-			if f == nil || f.historyExcluded() || kind == "value" && f.CurrencyField != "" || kind == "state" && len(f.Enum) == 0 || kind == "value" && f.Type != "number" && f.Type != "integer" || kind == "due" && f.Type != "date" || kind == "title" && f.Type != "string" {
+			if f == nil || f.historyExcluded() || kind == "state" && len(f.Enum) == 0 || kind == "value" && f.Type != "number" && f.Type != "integer" || kind == "due" && f.Type != "date" || kind == "title" && f.Type != "string" {
 				return fmt.Errorf("invalid or protected %s field %s on %s", kind, k, route)
 			}
 		}
@@ -201,8 +201,8 @@ func (a *Engine) highlights(r Resource, x Row) []Row {
 		case p.State:
 			text = label(text)
 		case p.Value:
-			if n, ok := x[f.Key].(float64); ok && f.Unit != "" {
-				text = a.display(f.Unit, n)
+			if n, ok := x[f.Key].(float64); ok && f.money() {
+				text = a.display(a.in(r, *f, x).Unit, n)
 			}
 		}
 		kind := "due"

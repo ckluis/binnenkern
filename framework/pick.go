@@ -767,7 +767,7 @@ func (v *view) searchIn(rows any) any {
 }
 func (v *view) totalOf(rows any, key string, weights ...string) (float64, error) {
 	if v.field(key).CurrencyField != "" {
-		return 0, fmt.Errorf("use a grouped currency query")
+		return 0, fmt.Errorf("%s can be in several currencies. Use totalIn, or total with home", key)
 	}
 	if l, ok := rows.(*list); ok && !l.read {
 		if n, done := l.total(key, weights...); done {
@@ -775,6 +775,35 @@ func (v *view) totalOf(rows any, key string, weights ...string) (float64, error)
 		}
 	}
 	return v.total(rowsOf(rows), key, weights...), nil
+}
+
+// totalIn adds up the amounts that are in one currency, such as the invoices of
+// a customer.
+func (v *view) totalIn(rows any, key, currency string) (float64, error) {
+	f := v.field(key)
+	if f.CurrencyField == "" || !isMoney(currency) {
+		if len(rowsOf(rows)) == 0 {
+			// A role may add up an empty list of records that it cannot see.
+			return 0, nil
+		}
+		return 0, fmt.Errorf("totalIn needs an amount in the currency of its record, and a currency")
+	}
+	if l, ok := rows.(*list); ok && !l.read && currency != v.a.config.AccountingCurrency {
+		if own := l.filter(f.CurrencyField, "eq", currency); own != nil {
+			if n, done := own.total(key); done {
+				return n, nil
+			}
+		}
+	}
+	var out []Row
+	for _, x := range rowsOf(rows) {
+		if unit, e := v.a.unitFor(f, []any{x}); e != nil {
+			return 0, e
+		} else if unit == currency {
+			out = append(out, x)
+		}
+	}
+	return v.total(out, key), nil
 }
 
 // windowed gives one page of a list.
@@ -851,6 +880,9 @@ func (v *view) pick(l *list, r *Resource, filters []listFilter) *list {
 	parts := strings.Split(order, ",")
 	for i := len(parts) - 1; i >= 0; i-- {
 		key, down := strings.CutPrefix(parts[i], "-")
+		if home := r.homeOf(key); home != key && r.field(home) != nil {
+			parts[i], key = strings.TrimSuffix(parts[i], key)+home, home
+		}
 		if f := r.field(key); f != nil && f.Ref != "" {
 			next(func(l *list) *list { return l.sortedByName(*f, down) })
 		} else if f != nil {

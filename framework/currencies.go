@@ -18,6 +18,9 @@ import (
 // money tells whether a field holds an amount in some currency.
 func (f Field) money() bool { return f.CurrencyField != "" || isMoney(f.Unit) }
 
+// IsMoney lets a page ask whether a field holds money in any currency.
+func (f Field) IsMoney() bool { return f.money() }
+
 // alike tells whether amounts of two fields could be in one unit. Whether two
 // records have the same currency is only known when they are read.
 func (f Field) alike(g Field) bool {
@@ -99,7 +102,7 @@ func (r *Resource) rateField(code string) *Field {
 func (a *Engine) converted(r Resource, f Field, x Row, from Resource, src Field, row Row) any {
 	v := row[src.Key]
 	n, ok := v.(float64)
-	if !ok || f.CurrencyField == "" {
+	if !ok || f.CurrencyField == "" && src.CurrencyField == "" {
 		return v
 	}
 	have, want := a.in(from, src, row).Unit, a.in(r, f, x)
@@ -223,6 +226,14 @@ func (a *Engine) sameCurrency(child *Resource, code string, link *Field, parent 
 			return theirs
 		}
 	}
+	if link.Infer != nil && link.Derived && link.Infer.Always {
+		// A record that is found by its currency has the same one.
+		for theirs, own := range link.Infer.Match {
+			if own == code && parent.field(theirs).isCode() && !slices.Contains(link.Infer.Wide, theirs) {
+				return theirs
+			}
+		}
+	}
 	from := f.Follows
 	if from == "" && f.Derived && len(f.sources()) == 1 {
 		from = f.sources()[0]
@@ -231,6 +242,49 @@ func (a *Engine) sameCurrency(child *Resource, code string, link *Field, parent 
 		return key
 	}
 	return ""
+}
+
+// prefilled is an input as the action fills it. A new record that can only be
+// in the currency of the company takes amounts of the company.
+func (a *Engine) prefilled(d Action, key string) *Field {
+	f := a.input(d, key)
+	if f == nil || f.CurrencyField == "" || d.Creates == nil {
+		return f
+	}
+	code := a.resource(d.Creates.Create).fieldOrNil(f.CurrencyField)
+	home := a.config.AccountingCurrency
+	value, given := d.Creates.Values[f.CurrencyField]
+	if code == nil || !given && code.Default != home || given && value != home || slices.Contains(d.Inputs, f.CurrencyField) {
+		return f
+	}
+	for _, from := range append(code.sources(), code.Follows) {
+		link, _, _ := strings.Cut(from, ".")
+		if _, set := d.Creates.Values[link]; !given && link != "" && (set || slices.Contains(d.Inputs, link)) {
+			return f
+		}
+	}
+	out := *f
+	out.Unit, out.CurrencyField = home, ""
+	return &out
+}
+
+// homeOf names the field that can be added up and sorted for an amount.
+func (r *Resource) homeOf(key string) string {
+	if f := r.fieldOrNil(key); f != nil && f.Home != "" {
+		return f.Home
+	}
+	return key
+}
+
+// home is homeOf for a page, which knows the field and not its resource. It
+// reads the definitions, so a role without the field gets the same name.
+func (v *view) home(key string) string {
+	for i := range v.a.main().model {
+		if r := &v.a.main().model[i]; r.fieldOrNil(key) != nil {
+			return r.homeOf(key)
+		}
+	}
+	return key
 }
 
 // measures works out the units a formula can have. None means that any will do,
@@ -343,6 +397,11 @@ func (a *Engine) checkCurrency(r *Resource, at int) error {
 			return fmt.Errorf("%s cannot start with %s", f.Name, f.Was)
 		}
 	}
+	if f.Home != "" {
+		if g := r.fieldOrNil(f.Home); g == nil || f.CurrencyField == "" || g.Unit != a.config.AccountingCurrency || !isMoney(g.Unit) || g.protected() && !f.protected() {
+			return fmt.Errorf("%s needs a field in the currency of the company as its home", f.Name)
+		}
+	}
 	name := f.CurrencyField + f.Rate
 	if name == "" {
 		return nil
@@ -369,8 +428,9 @@ func (a *Engine) checkCurrency(r *Resource, at int) error {
 
 // copies tells whether an amount may be copied from one field to another. The
 // currency of a record can take one of the company when the record has a rate.
-func (r *Resource) copies(f, src *Field, home string) bool {
-	return src.alike(*f) || f.CurrencyField != "" && src.CurrencyField == "" && src.Unit == home && r.rateField(f.CurrencyField) != nil
+// The company can take one of a list when another source follows it.
+func (r *Resource) copies(f, src *Field, home string, last bool) bool {
+	return src.alike(*f) || f.CurrencyField != "" && src.CurrencyField == "" && src.Unit == home && r.rateField(f.CurrencyField) != nil || !last && src.CurrencyField != "" && f.CurrencyField == "" && f.Unit == home
 }
 
 // mixes tells whether a value would put an amount in the currency of a record
@@ -511,7 +571,7 @@ func (a *Engine) inCurrency(s *State, wanted []expectation, document *Resource, 
 		}
 		f := r.field(w.field)
 		for _, row := range rows {
-			if code := a.currencyOf(*r, f.CurrencyField, row); code != w.currency && row[f.Key] != 0.0 && !a.explicit(wanted, w, code) {
+			if code := a.currencyOf(*r, f.CurrencyField, row); code != w.currency && decimal(row[f.Key]).Sign() != 0 && !a.explicit(wanted, w, code) {
 				return fmt.Errorf("%s is in %s here, and the amount is in %s", f.Label, code, w.currency)
 			}
 		}

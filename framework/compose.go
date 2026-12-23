@@ -1046,7 +1046,12 @@ func (a *Engine) choices(d Action, x, given Row) []Row {
 				}
 				fields = append(fields, Row{"field": f, "name": lineName(rule.Into, i, k)})
 			}
-			rows = append(rows, Row{"most": n, "id": line["id"], "key": lineName(rule.Into, i, key), "title": a.recordTitle(*each, line), "from": a.context(*each, line, 0), "fields": fields})
+			// The amount is in the currency of the line it comes from.
+			unit := ""
+			if ref, _ := most.(string); each.fieldOrNil(strings.TrimPrefix(ref, "$")) != nil {
+				unit = root.in(*each, *each.field(strings.TrimPrefix(ref, "$")), line).Unit
+			}
+			rows = append(rows, Row{"most": n, "unit": unit, "id": line["id"], "key": lineName(rule.Into, i, key), "title": a.recordTitle(*each, line), "from": a.context(*each, line, 0), "fields": fields})
 		}
 		// A known amount is laid out over the lines the way it would be saved.
 		if amount := root.planned(d, x, given)[rule.Spread]; rule.Spread != "" && amount != nil {
@@ -1213,7 +1218,7 @@ func (a *Engine) checkCreates(name string, d Action) error {
 		}
 	}
 	for key, value := range d.Suggest {
-		if !slices.Contains(d.Inputs, key) || !a.checkValue(a.input(d, key), value, nil, a.resource(d.Resource)) {
+		if !slices.Contains(d.Inputs, key) || !a.checkValue(a.prefilled(d, key), value, nil, a.resource(d.Resource)) {
 			return bad
 		}
 	}
