@@ -44,6 +44,9 @@ type Field struct {
 	// Follows keeps a derived value equal to a field of a linked record, such as
 	// the status of the invoice that hours are on. It moves with that record.
 	Follows string `json:"follows,omitempty"`
+	// Was names the field that held this value on records from before this field
+	// existed. An updated application copies it once.
+	Was string `json:"was,omitempty"`
 	// While names a view of this resource. The value is kept only for records in
 	// it, such as orders that still wait, and is empty for the others.
 	While string `json:"while,omitempty"`

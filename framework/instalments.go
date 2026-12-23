@@ -16,9 +16,12 @@ type Instalments struct {
 	// These are fields of the part itself. Of counts the parts, and Position
 	// numbers them.
 	Link, Position, Amount, Open, Due string
-	Of                                string             `json:"Of,omitempty"`
-	Document                          InstalmentDocument `json:"Document"`
-	Plan                              *InstalmentPlan    `json:"Plan,omitempty"`
+	Of                                string `json:"Of,omitempty"`
+	// Value is what the open amount is worth in the currency of the company, for
+	// a document in another one. The open parts share the Value of the document.
+	Value    string             `json:"Value,omitempty"`
+	Document InstalmentDocument `json:"Document"`
+	Plan     *InstalmentPlan    `json:"Plan,omitempty"`
 }
 
 // InstalmentDocument names fields of the document. Due always holds the day
@@ -26,6 +29,7 @@ type Instalments struct {
 type InstalmentDocument struct {
 	Amount, Open, Date, Due string
 	Next                    string `json:"Next,omitempty"`
+	Value                   string `json:"Value,omitempty"`
 	// Outside this view nothing is open, such as on a draft.
 	Scope string `json:"Scope,omitempty"`
 }
@@ -58,6 +62,11 @@ func (a *Engine) checkInstalments() error {
 		amount, open := doc.field(d.Amount), doc.field(d.Open)
 		if !numeric(amount) || !numeric(open) || !amount.alike(*open) || !amount.alike(*r.field(p.Amount)) || !amount.alike(*r.field(p.Open)) || !is(doc, d.Date, "date") || !is(doc, d.Due, "date") {
 			return bad
+		}
+		if p.Value != "" || d.Value != "" {
+			if !is(r, p.Value, "number") || !numeric(doc.fieldOrNil(d.Value)) || !r.field(p.Value).alike(*doc.field(d.Value)) || r.field(p.Value).CurrencyField != "" {
+				return bad
+			}
 		}
 		if d.Next != "" {
 			if !is(doc, d.Next, "number") || !doc.field(d.Next).Optional || !doc.field(d.Next).alike(*amount) {
@@ -218,7 +227,7 @@ func (a *Engine) settleOne(s *State, r *Resource, p Instalments, doc *Resource, 
 
 	counts := a.eligible(Action{Resource: doc.Route, Scope: d.Scope}, x)
 	covered := new(big.Rat).Sub(decimal(x[doc.field(d.Amount).Key]), decimal(x[doc.field(d.Open).Key]))
-	first, next := list[0].due, new(big.Rat)
+	first, next, lefts := list[0].due, new(big.Rat), make([]*big.Rat, len(list))
 	if counts {
 		first = list[len(list)-1].due
 	}
@@ -235,9 +244,17 @@ func (a *Engine) settleOne(s *State, r *Resource, p Instalments, doc *Resource, 
 		if left.Sign() > 0 && next.Sign() == 0 {
 			first, next = item.due, left
 		}
+		lefts[i] = left
+	}
+	worth := a.worths(p, doc, x, lefts)
+	for i, item := range list {
+		left := lefts[i]
 		want := Row{link: float64(id), place: float64(i + 1), amount: own.round(item.amount), open: own.round(left), due: item.due}
 		if p.Of != "" {
 			want[r.field(p.Of).Key] = float64(len(list))
+		}
+		if worth != nil {
+			want[r.field(p.Value).Key] = worth[i]
 		}
 		if e := a.keepPart(s, r, current, i, want); e != nil {
 			return e
@@ -259,6 +276,30 @@ func (a *Engine) settleOne(s *State, r *Resource, p Instalments, doc *Resource, 
 		a.touch(*doc, x)
 	}
 	return nil
+}
+
+// worths shares the value of a document over what is open on its parts. The
+// last open part takes the rest, so that they add up to the document.
+func (a *Engine) worths(p Instalments, doc *Resource, x Row, lefts []*big.Rat) []any {
+	if p.Value == "" {
+		return nil
+	}
+	f := doc.field(p.Document.Value)
+	open, rest, out := new(big.Rat), decimal(x[f.Key]), make([]any, len(lefts))
+	for _, left := range lefts {
+		open.Add(open, left)
+	}
+	for i, left := range lefts {
+		out[i] = 0.0
+		if left.Sign() == 0 {
+			continue
+		}
+		share := new(big.Rat).Mul(rest, left)
+		out[i] = f.round(share.Quo(share, open))
+		rest = new(big.Rat).Sub(rest, decimal(out[i]))
+		open.Sub(open, left)
+	}
+	return out
 }
 
 // keepPart writes one part when it is new or different.

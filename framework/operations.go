@@ -152,6 +152,10 @@ func (a *Engine) applyOperation(s *State, r Resource, id int, input Row, runRule
 		if !f.check(v) && !(s.trial && v == unanswered) {
 			return nil, fmt.Errorf("invalid %s%s", k, f.because(v))
 		}
+		if f.isCode() && f.Optional && v == a.config.AccountingCurrency {
+			// Empty stands for the currency of the company, so that it has one spelling.
+			v = nil
+		}
 		if x[f.Key] == v {
 			continue
 		}

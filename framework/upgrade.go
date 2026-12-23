@@ -130,6 +130,9 @@ func (a *Engine) fillRequired(s *State) error {
 							}
 						}
 					}
+					if v == nil && f.Was != "" {
+						v = a.earlier(r, f, s.find(r.Route, id))
+					}
 					if v == nil && f.Rate != "" && a.currencyOf(r, f.Rate, s.find(r.Route, id)) == a.config.AccountingCurrency {
 						v = 1.0
 					}
@@ -170,6 +173,16 @@ func (a *Engine) fillRequired(s *State) error {
 			}
 		}
 	}
+}
+
+// earlier gives a saved record the value it had in another field, before the
+// application told the two apart. An amount moves within one currency only.
+func (a *Engine) earlier(r Resource, f Field, x Row) any {
+	src := *r.field(f.Was)
+	if a.in(r, src, x).Unit != a.in(r, f, x).Unit {
+		return nil
+	}
+	return x[src.Key]
 }
 
 // repeated finds two records with the same number, such as in seed.json.

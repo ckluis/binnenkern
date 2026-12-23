@@ -46,7 +46,7 @@ func exporting(t testing.TB, change ...string) string {
 		table("sale_lines", "sale_line_lne", "lne", field("lne_sal_fk", "integer", ""), field("lne_position", "integer", ""), field("lne_god_fk", "integer", optional), field("lne_count", "number", `,"default":1`),
 			field("lne_currency", "string", codes+follows("lne_sal_fk.sal_currency")), field("lne_rate", "number", `,"rate":"lne_currency"`+follows("lne_sal_fk.sal_rate")),
 			field("lne_price", "number", `,"from":"lne_god_fk.god_price"`+in("lne_currency")), field("lne_amount", "number", formula("lne_count * lne_price")+in("lne_currency")), field("lne_home", "number", formula("lne_amount * lne_rate")+usd)),
-		table("parts", "part_par", "par", field("par_sal_fk", "integer", ""), field("par_position", "integer", ""), field("par_currency", "string", codes+follows("par_sal_fk.sal_currency")), field("par_amount", "number", in("par_currency")), field("par_open", "number", in("par_currency")), field("par_due", "date", "")),
+		table("parts", "part_par", "par", field("par_sal_fk", "integer", ""), field("par_position", "integer", ""), field("par_currency", "string", codes+follows("par_sal_fk.sal_currency")), field("par_amount", "number", in("par_currency")), field("par_open", "number", in("par_currency")), field("par_worth", "number", usd), field("par_due", "date", "")),
 		table("banks", "bank_bnk", "bnk", field("bnk_name", "string", ""), field("bnk_currency", "string", codes+`,"default":"USD"`)),
 		table("notes", "bank_note_bnt", "bnt", field("bnt_name", "string", ""), field("bnt_bnk_fk", "integer", ""), field("bnt_currency", "string", codes+follows("bnt_bnk_fk.bnk_currency")), field("bnt_day", "date", ""), field("bnt_amount", "number", `,"signed":true`+in("bnt_currency")), field("bnt_done", "boolean", `,"default":false`)),
 		table("receipts", "receipt_rec", "rec", field("rec_name", "string", ""), field("rec_cus_fk", "integer", `,"agrees":{"rec_currency":"cus_currency"}`), field("rec_day", "date", `,"default":"$today"`),
@@ -64,7 +64,7 @@ func exporting(t testing.TB, change ...string) string {
 	app := `{"name":"Export","home":"/sales","IdentityResource":"users","DefaultUser":1,"AccountingCurrency":"USD","Regions":{"en-US":{"Language":"en","DateFormat":"Jan 2","Direction":"ltr"}},
 	"Lines":{"sale_lines":{"Parent":"sales","Link":"lne_sal_fk","Position":"lne_position","Minimum":1},"steps":{"Parent":"plans","Link":"stp_pln_fk","Position":"stp_position"},"receipt_parts":{"Parent":"receipts","Link":"prt_rec_fk","Position":"prt_position"}},
 	"Views":{"sales":{"booked":[{"Field":"sal_status","Op":"eq","Values":["Booked"]}],"paid":[{"Field":"sal_status","Op":"eq","Values":["Booked"]},{"Field":"sal_open","Op":"eq","Values":["0"]}],"issued":[{"Field":"sal_status","Op":"not","Values":["Draft"]}]},"notes":{"new":[{"Field":"bnt_done","Op":"eq","Values":["false"]}]}},
-	"Instalments":{"parts":{"Link":"par_sal_fk","Position":"par_position","Amount":"par_amount","Open":"par_open","Due":"par_due","Document":{"Amount":"sal_amount","Open":"sal_open","Date":"sal_day","Due":"sal_due","Next":"sal_next","Scope":"booked"},"Plan":{"Link":"sal_pln_fk","Steps":"steps","Share":"stp_share","Days":"stp_days"}}},
+	"Instalments":{"parts":{"Link":"par_sal_fk","Position":"par_position","Amount":"par_amount","Open":"par_open","Value":"par_worth","Due":"par_due","Document":{"Amount":"sal_amount","Open":"sal_open","Value":"sal_open_home","Date":"sal_day","Due":"sal_due","Next":"sal_next","Scope":"booked"},"Plan":{"Link":"sal_pln_fk","Steps":"steps","Share":"stp_share","Days":"stp_days"}}},
 	"Statements":{"account":{"Description":"What a customer owes.","Party":"customers","Currency":"cus_currency","Entries":[{"Resource":"sales","Scope":"issued","Party":["sal_cus_fk"],"Date":"sal_day","Amount":"sal_amount"},{"Resource":"receipts","Party":["rec_cus_fk"],"Date":"rec_day","Amount":"rec_amount","Less":true}]}},
 	"Suggestions":{"bank":{"Resource":"notes","Scope":"new","Amount":"bnt_amount","Date":"bnt_day","Text":["bnt_name"],"Days":10,"From":[{"Resource":"sales","Scope":"booked","Amount":"sal_open","Date":"sal_due","Names":["sal_cus_fk.cus_name"],"Label":"Open sale","Action":"take_note","Inputs":{"rec_cus_fk":"$sal_cus_fk"}}]}},
 	"Actions":{
@@ -160,6 +160,11 @@ func TestCurrencyRules(t *testing.T) {
 		{`"Amount":"sal_open","Date":"sal_due","Names"`, `"Amount":"sal_open_home","Date":"sal_due","Names"`, "invalid suggestions"},
 		{`"Amount":"par_amount"`, `"Amount":"par_position"`, "invalid instalments"},
 		{"same(rec_bank, rec_currency)", "same(rec_bank, rec_name)", "cannot look at rec_name"},
+		{`"Value":"par_worth"`, `"Value":"par_open"`, "invalid instalments"},
+		{`"Value":"sal_open_home"`, `"Value":"sal_open"`, "invalid instalments"},
+		{`"Value":"sal_open_home",`, ``, "invalid instalments"},
+		{`"name":"god_price"`, `"was":"god_name","name":"god_price"`, "cannot start with god_name"},
+		{`"name":"god_price"`, `"was":"god_id","name":"god_price"`, "cannot start with god_id"},
 		{"same(rec_bank, rec_currency)", "same(rec_bank)", "same(field, field)"},
 	} {
 		a, e := bk.Open(bk.Options{Dir: exporting(t, x[0], x[1]), CheckOnly: true})
@@ -256,7 +261,7 @@ func TestCurrencies(t *testing.T) {
 	// Parts are rounded in the currency of the document.
 	parted := sale(3, `,"sal_pln_fk":1`, `{"lne_price":100}`)
 	book(parted)
-	has(t, a.get("/api/parts?where=par_sal_fk:eq:"+fmt.Sprint(parted["sal_id"])), `"par_amount":33,`, `"par_amount":67,`)
+	has(t, a.get("/api/parts?where=par_sal_fk:eq:"+fmt.Sprint(parted["sal_id"])), `"par_amount":33,`, `"par_amount":67,`, `"par_worth":0.21}`, `"par_worth":0.43}`)
 
 	// A line of the bank fits a sale in its own currency alone.
 	open := sale(2, "", `{"lne_price":55}`)
@@ -289,4 +294,25 @@ func TestCurrencies(t *testing.T) {
 	a.do("GET", "/total", "", 500)
 	has(t, a.get("/export/sales?cols=sal_name,sal_amount"), "Number,name,amount,currency", "S,240.00,EUR", "S,1561,JPY")
 	has(t, a.get("/export/sales?cols=sal_currency,sal_amount"), "Number,currency,amount\r\n")
+}
+
+// A new field can start with what another one held. Euros do not become dollars.
+func TestEarlierAmounts(t *testing.T) {
+	o := bk.Options{Dir: exporting(t), File: filepath.Join(t.TempDir(), "state.json"), HoldSchedules: true, Now: func() time.Time { return time.Date(2026, 7, 15, 12, 0, 0, 0, time.UTC) }, Identities: []bk.Identity{{Login: "admin", User: 1, Role: "admin", Secret: "admin"}}}
+	a := open(t, o)
+	a.token = "admin"
+	for _, customer := range []int{1, 2} {
+		a.made("receipts", "rec", fmt.Sprintf(`{"rec_name":"P","rec_cus_fk":%d,"rec_amount":50}`, customer))
+	}
+	o.Dir = exporting(t, `"name":"rec_ahead"`, `"was":"rec_amount","name":"rec_first","label":"First","type":"number","description":"A field.","unit":"USD","default":0},{"name":"rec_ahead"`,
+		`"name":"cus_name"`, `"name":"cus_other","label":"Other","type":"string","description":"A field.","enum":["USD","EUR"],"optional":true},{"name":"cus_name"`)
+	a = open(t, o)
+	a.token = "admin"
+	holds(t, a.one("receipts/1"), map[string]any{"rec_first": 50})
+	holds(t, a.one("receipts/2"), map[string]any{"rec_first": 0})
+	// An optional code is empty for the currency of the company.
+	id := a.made("customers", "cus", `{"cus_name":"N","cus_other":"USD"}`)
+	holds(t, a.one(fmt.Sprint("customers/", id)), map[string]any{"cus_other": nil})
+	id = a.made("customers", "cus", `{"cus_name":"N","cus_other":"EUR"}`)
+	holds(t, a.one(fmt.Sprint("customers/", id)), map[string]any{"cus_other": "EUR"})
 }

@@ -338,6 +338,11 @@ func (a *Engine) checkMoney(r *Resource, f *Field, x *formula) error {
 // checkCurrency verifies how one field is bound to a currency.
 func (a *Engine) checkCurrency(r *Resource, at int) error {
 	f := &r.Fields[at]
+	if f.Was != "" {
+		if g := r.fieldOrNil(f.Was); g == nil || g.Name == f.Name || g.Type != f.Type || g.Ref != f.Ref || g.protected() || f.Formula != "" || f.Optional || f.money() != g.money() {
+			return fmt.Errorf("%s cannot start with %s", f.Name, f.Was)
+		}
+	}
 	name := f.CurrencyField + f.Rate
 	if name == "" {
 		return nil
