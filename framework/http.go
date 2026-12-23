@@ -64,6 +64,9 @@ func (root *Engine) Handler() http.Handler {
 			http.Error(w, "Invalid origin", 403)
 			return
 		}
+		if root.developHTTP(w, r) {
+			return
+		}
 		inside := false
 		if !root.opt.ReadAPI {
 			var served bool

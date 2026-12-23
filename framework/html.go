@@ -413,6 +413,11 @@ func (a *Engine) page(w http.ResponseWriter, r *http.Request, parts []string) {
 		}
 		file = parts[0] + "/[id].html"
 	}
+	// Look before reading, so a file saved in the meantime counts as new.
+	var saved savedFiles
+	if a.develops() {
+		saved = a.savedFiles()
+	}
 	b, e := os.ReadFile(filepath.Join(a.opt.Dir, "pages", file))
 	if os.IsNotExist(e) && id == 0 {
 		b, e = os.ReadFile(filepath.Join(a.opt.Dir, "pages", parts[0], "index.html"))
@@ -512,6 +517,9 @@ func (a *Engine) page(w http.ResponseWriter, r *http.Request, parts []string) {
 		}
 		viewer := sha256.Sum256(encode([]any{a.config.Name, a.opt.Tenant, a.actor.Login, a.actor.User}))
 		fmt.Fprintf(&html, `<link rel="stylesheet" href="/commands.css"><script defer src="/live.js" data-base="/%s"%s data-home="%s" data-revision="%d" data-model="%d" data-viewer="%x"></script><script defer src="/observe/capture.js"%s></script>`, a.opt.AppPrefix, own, template.HTMLEscapeString(a.home()), a.state.Revision, a.version, viewer[:12], own)
+		if a.develops() {
+			fmt.Fprintf(&html, `<script defer src="/develop.js" data-files="%s"></script>`, template.HTMLEscapeString(string(encode(saved))))
+		}
 	}
 	if m, ok := w.(*meterWriter); ok {
 		m.mark("render")

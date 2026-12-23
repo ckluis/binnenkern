@@ -19,6 +19,9 @@ import (
 	"time"
 )
 
+// developing is set by the dev command. Open pages then follow saved files.
+var developing bool
+
 func commands() {
 	if len(os.Args) < 2 || strings.HasPrefix(os.Args[1], "-") {
 		return
@@ -107,6 +110,7 @@ func commands() {
 		}
 		args = append([]string{"-inspect", "-impact", args[0]}, args[1:]...)
 	case "dev":
+		developing = true
 	case "verify":
 		args = append([]string{"-verify"}, args...)
 	case "test", "check":

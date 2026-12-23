@@ -46,15 +46,15 @@ Use /mcp?focus=guide for compact discovery. The focus setting only changes tools
 
 From the project root, using Go 1.25 or later, run
 
-    go run ./cmd/binnenkern -app apps/fieldwork -port 8182
+    go run ./cmd/binnenkern dev -app apps/fieldwork -port 8182
 
-Open [Fieldwork](http://127.0.0.1:8182/). The first build may download Go modules. HTML changes take effect on refresh. No npm install or frontend build is required.
+Open [Fieldwork](http://127.0.0.1:8182/). The first build may download Go modules. A saved HTML, CSS or JavaScript file shows in the open page within about a second. No npm install or frontend build is required.
 
 In a second terminal, from the same project directory, run
 
-    go run ./cmd/binnenkern -app apps/reading -port 8183
+    go run ./cmd/binnenkern dev -app apps/reading -port 8183
 
-Open [Reading room](http://127.0.0.1:8183/app/books). Edit `apps/reading/components/book-author.html`, then refresh. The book form, generated API, field guide and MCP tools all operate on the same records.
+Open [Reading room](http://127.0.0.1:8183/app/books). Edit `apps/reading/components/book-author.html` and save it. The book form, generated API, field guide and MCP tools all operate on the same records.
 
 ### Public sites and workspaces
 
@@ -87,7 +87,7 @@ Now use `/desk/login` and `/desk/opportunities`. Write logical links such as `hr
 2. Open [the API record](http://127.0.0.1:8182/api/opportunities/100) and [its HTML page](http://127.0.0.1:8182/app/opportunities/100). Check the stage and revision.
 3. Check Tasks for the onboarding action. The rule in `apps/fieldwork/app.json` creates that task once within the same commit.
 4. Open the [field dictionary](http://127.0.0.1:8182/app/guide), search for “follow-up”, and suggest a synonym. Accept it in Review feedback. Accepted terms become searchable in help and appear in API and MCP descriptions.
-5. Edit `apps/fieldwork/components/company-name.html`, add “Customer” before the name and refresh. The list, board, account list and deal page all use that file. No Go rebuild is required.
+5. Edit `apps/fieldwork/components/company-name.html`, add “Customer” before the name and save. The open page follows. The list, board, account list and deal page all use that file. No Go rebuild is required.
 
 ## One CRM
 
@@ -2030,6 +2030,16 @@ The full server still keeps a working set for HTML, workflow decisions and valid
 ### Pages and components in memory
 
 The server keeps what it parsed from each page and component, and checks the files on every request. An edited file shows on the next one. A page gets only the components it uses. What a role sees of the model is worked out once and shared by its requests until the model or an accepted word changes. Set `BINNENKERN_FIXED_PAGES=1`, or `FixedPages` in the Go options, on a server whose files do not change while it runs. It then reads them once.
+
+### Saved files in an open page
+
+`binnenkern dev` adds a small script to the pages marked `live`. Every second it asks whether a file in `pages`, `components`, `workspace` or `public` was saved. A new stylesheet replaces the old one without loading the page again. For any other file the page loads again and keeps its scroll position and the record in the side panel.
+
+- While somebody has unsaved text, a draft or an open menu, the page stays as it is and says that a file is waiting. It loads after saving, or when you refresh. Styles still change.
+- If the page would no longer work, it stays open and shows the error of the server until the file is right.
+- Changes in `app.json`, `registry.json` and Go code are not followed. Publish the definitions, or restart the server.
+
+Only the `dev` command does this. A server started in another way, or with `BINNENKERN_FIXED_PAGES=1`, has no such script. In Go, set `Develop` in the options.
 
 ### Scaling reads
 

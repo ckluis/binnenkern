@@ -36,7 +36,7 @@ Open [the sales pipeline](http://127.0.0.1:8182/app/opportunities). The local de
 1. Look at [deal 100](http://127.0.0.1:8182/api/opportunities/100) and its stage.
 2. Ask [how to close a deal](http://127.0.0.1:8182/help?q=How+do+I+close+a+deal). Compare the win and loss instructions.
 3. Move Route optimization to Closed won on the board. Inspect the new onboarding task and the deal version.
-4. Edit [company-name.html](apps/fieldwork/components/company-name.html) and refresh. The component appears in multiple views.
+4. Edit [company-name.html](apps/fieldwork/components/company-name.html) and save. The change appears in every view that uses it, also in the page you have open.
 
 ## Build your own app
 

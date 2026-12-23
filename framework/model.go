@@ -337,6 +337,9 @@ type Options struct {
 	// FixedPages reads pages and components once. Without it, an edited file
 	// shows on the next request.
 	FixedPages bool
+	// Develop shows a saved page, component, style or script in pages that are
+	// already open. The dev command sets it.
+	Develop bool
 	// Now replaces the clock of this computer in tests.
 	Now func() time.Time `json:"-"`
 	// Mailer sends email. Without it, an email is written and kept.
