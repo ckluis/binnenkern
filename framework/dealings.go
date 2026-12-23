@@ -780,6 +780,11 @@ func (a *Engine) pack(deal Row) (p *parcel, ready bool, e error) {
 			if p.Lines == nil {
 				p.Lines, p.Of = map[string][]Row{}, map[string][]int{}
 			}
+			if p.Lines[rule.Into] == nil && len(d.Do) > 0 {
+				// No lines here is no lines there. The action would otherwise
+				// choose some, such as the oldest invoices for a deposit.
+				p.Lines[rule.Into] = []Row{}
+			}
 			for _, from := range a.lineRecords(s, source, rule, nil, nil) {
 				line := Row{}
 				for name, v := range rule.Values {
@@ -1531,7 +1536,7 @@ func (v *view) dealingOf(id any) *deal {
 		}
 		for _, route := range slices.Sorted(maps.Keys(p.Lines)) {
 			r := v.a.resource(route)
-			if r == nil {
+			if r == nil || len(p.Lines[route]) == 0 {
 				continue
 			}
 			sheet := dealLines{Route: route}

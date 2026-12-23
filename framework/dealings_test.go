@@ -51,7 +51,7 @@ func partners(t testing.TB, change ...string) string {
 		return `,{"Field":"` + field + `","Op":"eq","Values":["` + value + `"]}`
 	}
 	app := `{"name":"Partners","home":"/orders","IdentityResource":"users","DefaultUser":1,"Singles":["firm"],"AccountingCurrency":"USD",
-	"Companies":{"Resource":"firm","Name":"frm_name","Shared":["users","customers","makers","goods","accounts"],"Start":"company.json","Together":["/sum"],
+	"Companies":{"Resource":"firm","Name":"frm_name","Shared":["users","customers","makers","goods","accounts"],"Start":"company.json","Together":["/sum"],"Several":["cus_firm","ord_answer"],
 	 "Partners":{"customers":{"Field":"cus_firm","Values":{"cus_name":"$frm_name","cus_city":"$frm_city"}},"makers":{"Field":"mak_firm","Values":{"mak_name":"$frm_name"}}},
 	 "Eliminations":{"Report":"stand","Now":"now","Before":"before","Company":"eln_word","Kind":"lac_type","Income":"Income","Expense":"Expense","Due":11,"Owed":20,"Stock":12,"Cost":50,"Tax":22,"Reclaim":13},
 	 "Dealings":{"Resource":"deals","Company":"dea_firm","Way":"dea_way","Rule":"dea_rule","Status":"dea_state","Record":"dea_record","List":"dea_list","Their":"dea_their","Title":"dea_title","Lines":"dea_lines","Why":"dea_why","Number":"dea_number","Content":"dea_content","Person":"dea_usr_from_fk","Taker":"dea_usr_by_fk","Day":"dea_day","Over":"dea_over","At":"dea_at","Rules":{
@@ -82,7 +82,7 @@ func partners(t testing.TB, change ...string) string {
 	dir := t.TempDir()
 	for name, text := range map[string]string{"registry.json": model, "app.json": app, "seed.json": seed,
 		"company.json":            `{"firm":[{"id":1,"version":1,"name":"New","city":"Oslo"}]}`,
-		"pages/orders/index.html": `{{range rows "orders"}}<p>{{ord_id}} {{range deals "orders" .ord_id}}[{{.Label}}|{{.Company}}|{{.Status}}|{{.Number}}|{{.Link}}|{{.Why}}]{{end}}</p>{{end}}{{range rows "deals"}}{{with dealing .dea_id}}<i>{{.ID}} {{.Way}} {{.Status}} about {{.About}} here {{.Here}} dated {{.Dated}}{{range .Values}} {{.Name}}={{.Value}}{{end}}{{range .Lines}} {{.Route}}{{range .Rows}} {{.byl_count}}x{{.byl_god_fk}}{{end}}{{end}}</i>{{end}}{{end}}{{range allCompanies}}({{.Word}} {{.Name}} {{.Here}}){{end}}{{companyName "harbour"}}`,
+		"pages/orders/index.html": `{{range listFields "orders"}}{{.name}},{{end}}{{range rows "orders"}}<p>{{ord_id}} {{range deals "orders" .ord_id}}[{{.Label}}|{{.Company}}|{{.Status}}|{{.Number}}|{{.Link}}|{{.Why}}]{{end}}</p>{{end}}{{range rows "deals"}}{{with dealing .dea_id}}<i>{{.ID}} {{.Way}} {{.Status}} about {{.About}} here {{.Here}} dated {{.Dated}}{{range .Values}} {{.Name}}={{.Value}}{{end}}{{range .Lines}} {{.Route}}{{range .Rows}} {{.byl_count}}x{{.byl_god_fk}}{{end}}{{end}}</i>{{end}}{{end}}{{range allCompanies}}({{.Word}} {{.Name}} {{.Here}}){{end}}{{companyName "harbour"}}`,
 		"pages/buys/index.html":   `buys`,
 		"pages/buys/[id].html":    `{{range deals "buys" .buy_id}}{{.Number}}{{end}}`,
 		"pages/sum/index.html":    `{{$p := query "period"}}{{$a := across "stand" $p}}{{with between $p}}partial {{.Partial}} any {{.Any}}{{$b := .}}{{range rows "accounts"}} | {{.lac_id}} {{($a.Nets "now" .lac_id).Sum}} {{$b.Less false .lac_id}} {{$b.Less true .lac_id}}{{end}}{{range .Pairs}} ; {{.First.Name}} {{.Second.Name}} {{.Here}} {{.There}} {{.Difference}} {{.Unbooked}} {{.Other}}{{end}} ;{{end}}`} {
@@ -114,6 +114,9 @@ func associated(t *testing.T, change ...string) (*suite, func(), bk.Options) {
 		x.Close()
 	}
 	a, stop := trade(t, o)
+	if strings.Contains(a.do("GET", "/app/orders", "", 200), "ord_answer") {
+		t.Error("one company is asked about others")
+	}
 	a.do("POST", "/api/companies", `{"name":"Harbour","word":"harbour"}`, 200)
 	return a, stop, o
 }
@@ -139,6 +142,7 @@ func TestDealingRules(t *testing.T) {
 		{`"Refusals":{"ord_answer"`, `"Refusals":{"ord_day"`, "Refusals"},
 		{`"Refusals":{"ord_answer"`, `"Refusals":{"none"`, "Refusals"},
 		{`"Do":["refuse_buy"]`, `"Do":["agree"]`, "refuse_buy"},
+		{`"Several":["cus_firm"`, `"Several":["none"`, "Several"},
 		{`"Report":"stand"`, `"Report":"none"`, "Report"},
 		{`"Company":"eln_word"`, `"Company":"eln_debit"`, "Company"},
 		{`"Kind":"lac_type"`, `"Kind":"lac_name"`, "Kind"},
@@ -200,7 +204,7 @@ func TestCompaniesDeal(t *testing.T) {
 	is("/harbour/api/buy_lines/2", "byl_god_fk", 2)
 	is("/api/orders/1", "ord_answer", "Asked")
 	page := a.do("GET", "/app/orders", "", 200)
-	has(t, page, "[Purchase for this order|Harbour|Done|BUY-1|/harbour/buys/1|]", "(first Tools &amp; Co true)(harbour Harbour false)Harbour")
+	has(t, page, "ord_answer,", "[Purchase for this order|Harbour|Done|BUY-1|/harbour/buys/1|]", "(first Tools &amp; Co true)(harbour Harbour false)Harbour")
 
 	// A word for the field that stands in the way, and nobody plays the other.
 	has(t, act("", "send", "orders", 1, `,"ord_day":"2026-12-01"`, 409), "has not agreed yet")

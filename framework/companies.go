@@ -44,6 +44,9 @@ type Companies struct {
 	Start string `json:"Start,omitempty"`
 	// Together lists pages that show figures of several companies.
 	Together []string `json:"Together,omitempty"`
+	// Several names fields that say something only with more than one company.
+	// Until then no list offers them as a column or a filter.
+	Several []string `json:"Several,omitempty"`
 	// Partners names the lists where a record can be one of the companies.
 	Partners map[string]Partner `json:"Partners,omitempty"`
 	// Dealings are what one company writes in another one.
@@ -128,6 +131,11 @@ func (a *Engine) checkCompanies() error {
 			if f == nil || f.Name != name || f.Key == "id" || f.Key == "version" || f.Formula != "" {
 				return fmt.Errorf("invalid field %q in Companies.Own", name)
 			}
+		}
+	}
+	for _, name := range c.Several {
+		if !slices.ContainsFunc(a.model, func(r Resource) bool { return r.field(name) != nil }) {
+			return fmt.Errorf("unknown field %q in Companies.Several", name)
 		}
 	}
 	for _, name := range c.Fresh {
@@ -1104,6 +1112,15 @@ func (a *Engine) allTogether(alone bool) (func(), error) {
 	g := a.opt.group
 	if g == nil {
 		g = a.group
+	}
+	// A company that was added a moment ago may not be open yet. One that does
+	// not open is missed by the page, which says so.
+	if fresh, e := g.listed(); e == nil {
+		for _, c := range fresh {
+			if _, _, e = g.member(c.Word); e != nil {
+				log.Printf("Company %s did not open: %v", c.Word, e)
+			}
+		}
 	}
 	g.mu.Lock()
 	words := slices.Sorted(maps.Keys(g.members))

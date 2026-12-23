@@ -1356,6 +1356,8 @@ What the companies sold to each other is still in the sum. [Leave it out](#leave
 
 **Personal data** in a shared list is removed in the first company, and then in all others. Checks and repairs work on one company at a time: add `-company harbour` to `-check`, `-totals`, `-files`, `-protect` or `-replay-privacy`.
 
+`Several` names fields that say something only with more than one company, such as which of them a customer is. Until the second one is there, no list offers them as a column or a filter.
+
 ### Let companies sell to each other
 
 When one company sells to another, both need a document, and somebody usually types the second one. Here an order in one company writes the purchase in the other.

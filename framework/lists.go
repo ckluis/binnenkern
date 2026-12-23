@@ -273,6 +273,7 @@ func (v *view) columns(route string) []Row {
 	for _, name := range names {
 		chosen = chosen || r.listedField(name) != nil
 	}
+	several := v.unused()
 	if !chosen {
 		if names = p.List; len(names) == 0 {
 			names = append([]string{p.Title}, p.Columns...)
@@ -281,6 +282,9 @@ func (v *view) columns(route string) []Row {
 		if !slices.ContainsFunc(names, func(name string) bool { return r.listedField(name) != nil }) {
 			names = nil
 			for _, f := range r.listed() {
+				if slices.Contains(several, f.Name) {
+					continue
+				}
 				if names = append(names, f.Name); len(names) == 8 {
 					break
 				}
@@ -299,6 +303,14 @@ func (v *view) columns(route string) []Row {
 	return out
 }
 
+// unused are the fields that say nothing in a workspace with one company.
+func (v *view) unused() []string {
+	if c := v.a.config.Companies; c != nil && len(c.Several) > 0 && len(v.a.allCompanies()) == 0 {
+		return c.Several
+	}
+	return nil
+}
+
 // listFields offers every column and filter of a list, the shown ones first.
 func (v *view) listFields(route string) []Row {
 	r := v.a.resource(route)
@@ -307,8 +319,9 @@ func (v *view) listFields(route string) []Row {
 	}
 	out := v.columns(route)
 	shown := len(out)
+	several := v.unused()
 	for _, f := range r.listed() {
-		if f.Key != "id" && !f.Quiet && !slices.ContainsFunc(out[:shown], func(c Row) bool { return c["name"] == f.Name }) {
+		if f.Key != "id" && !f.Quiet && !slices.Contains(several, f.Name) && !slices.ContainsFunc(out[:shown], func(c Row) bool { return c["name"] == f.Name }) {
 			out = append(out, Row{"name": f.Name, "label": f.Label, "kind": f.kind(), "field": f})
 		}
 	}
