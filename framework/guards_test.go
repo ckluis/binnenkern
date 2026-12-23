@@ -1,8 +1,12 @@
 package binnenkern
 
 import (
+	"bytes"
+	"compress/zlib"
 	"fmt"
+	"io"
 	"net/url"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -156,5 +160,80 @@ func TestDaysLapse(t *testing.T) {
 		if got := a.leftOn(b, g, r, rights, right, x.uses, x.day).RatString(); got != x.want {
 			t.Errorf("on %s after %v: %s days left, want %s", x.day, fmt.Sprint(x.uses), got, x.want)
 		}
+	}
+}
+
+// pageText is what the pages of a PDF draw.
+func pageText(t *testing.T, raw []byte) string {
+	t.Helper()
+	var out strings.Builder
+	for _, part := range bytes.Split(raw, []byte("/FlateDecode>>\nstream\n"))[1:] {
+		x, e := zlib.NewReader(bytes.NewReader(part))
+		if e != nil {
+			t.Fatal(e)
+		}
+		if _, e = io.Copy(&out, x); e != nil {
+			t.Fatal(e)
+		}
+	}
+	return out.String()
+}
+
+// latin makes one letter of every byte, so a pattern can name bytes.
+func latin(s string) string {
+	out := make([]rune, len(s))
+	for i := range len(s) {
+		out[i] = rune(s[i])
+	}
+	return string(out)
+}
+
+// Letters of technical texts come from the font that has them, and paragraphs
+// in a cell stand below each other.
+func TestPDFSymbols(t *testing.T) {
+	raw, e := makePDF("Check", "A4", []byte("<table><tbody><tr><td>48 MΩ ≤ 50 Ω</td><td><p>One</p><p>Two</p></td></tr></tbody></table>"))
+	if e != nil {
+		t.Fatal(e)
+	}
+	text := pageText(t, raw)
+	if !strings.Contains(string(raw), "/BaseFont/Symbol") {
+		t.Fatal("no font for symbols")
+	}
+	for _, want := range []string{`/F3 [0-9.]+ Tf \(W\) Tj`, `/F3 [0-9.]+ Tf \(\xa3\) Tj`} {
+		if !regexp.MustCompile(`(?s)` + want).MatchString(latin(text)) {
+			t.Fatalf("no %s in %q", want, text)
+		}
+	}
+	at := func(word string) string {
+		line := text[:strings.Index(text, "("+word+")")]
+		return strings.Fields(line[strings.LastIndex(line, "rg"):])[2]
+	}
+	if at("One") == at("Two") {
+		t.Fatal("two paragraphs on one line")
+	}
+	for i := range pdfSymbols {
+		if symbolOf(symbolByte(i)) != i {
+			t.Fatal(string(pdfSymbols[i].letter))
+		}
+	}
+	if symbolAt('\u2126') != symbolAt('Ω') || symbolAt('q') >= 0 || symbolOf('A') >= 0 {
+		t.Fatal("letters are mixed up")
+	}
+}
+
+func TestHoursBack(t *testing.T) {
+	at := time.Date(2026, 7, 1, 12, 0, 0, 0, time.UTC)
+	a := &Engine{opt: Options{Now: func() time.Time { return at }}}
+	if got := a.hoursSince("2026-07-01T01:30:00Z"); got != 10.5 {
+		t.Fatal(got)
+	}
+	if a.hoursSince("2026-07-01T13:00:00Z") != 0 || a.hoursSince("") != 0 || a.hoursSince(nil) != 0 {
+		t.Fatal("a moment to come is in the past")
+	}
+	if got, ok := momentOf(a.resolveDay("last10hours")); !ok || !got.Equal(at.Add(-10*time.Hour)) {
+		t.Fatal(got)
+	}
+	if timed("last0hours") || !timed("last10hours") {
+		t.Fatal("hours")
 	}
 }

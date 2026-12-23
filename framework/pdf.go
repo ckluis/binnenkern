@@ -146,6 +146,8 @@ func winAnsi(v string) (string, error) {
 		case r == '\u2212':
 			b.WriteByte(0x96)
 		case unicode.IsControl(r) || unicode.Is(unicode.Cf, r):
+		case symbolAt(r) >= 0:
+			b.WriteByte(symbolByte(symbolAt(r)))
 		default:
 			at := strings.IndexRune(pdfExtra, r)
 			if at < 0 {
@@ -160,6 +162,69 @@ func winAnsi(v string) (string, error) {
 // The characters 128 to 159. A space marks a place without one.
 const pdfExtra = "€ ‚ƒ„…†‡ˆ‰Š‹Œ Ž  ‘’“”•–—˜™š›œ žŸ"
 
+// Letters of technical texts, such as 24 Ω ± 5 %, come from a second font that
+// every reader has. A text holds them as the bytes 1 to 8 and 14 to 31.
+var pdfSymbols = []struct {
+	letter rune
+	code   byte
+	width  int
+}{{'Ω', 87, 768}, {'Δ', 68, 612}, {'μ', 109, 576}, {'π', 112, 549}, {'α', 97, 631}, {'β', 98, 549}, {'γ', 103, 411}, {'θ', 113, 521},
+	{'λ', 108, 549}, {'σ', 115, 603}, {'φ', 102, 521}, {'Σ', 83, 592}, {'Φ', 70, 763}, {'≤', 163, 549}, {'≥', 179, 549}, {'≠', 185, 549},
+	{'≈', 187, 549}, {'∞', 165, 713}, {'√', 214, 549}, {'→', 174, 987}, {'←', 172, 987}, {'↑', 173, 603}, {'↓', 175, 603}, {'′', 162, 247}, {'″', 178, 411}}
+
+func symbolAt(r rune) int {
+	switch r {
+	case '\u2126':
+		r = 'Ω'
+	case '\u2206':
+		r = 'Δ'
+	}
+	for i, s := range pdfSymbols {
+		if s.letter == r {
+			return i
+		}
+	}
+	return -1
+}
+func symbolByte(i int) byte {
+	if i < 8 {
+		return byte(i + 1)
+	}
+	return byte(i + 6)
+}
+func symbolOf(b byte) int {
+	switch {
+	case b >= 1 && b <= 8:
+		return int(b) - 1
+	case b >= 14 && int(b)-6 < len(pdfSymbols):
+		return int(b) - 6
+	}
+	return -1
+}
+
+// pdfShow writes a text, and takes each letter from the font that has it.
+func pdfShow(v, font string, size float64) string {
+	var b strings.Builder
+	for v != "" {
+		n, symbols := 0, symbolOf(v[0]) >= 0
+		var part []byte
+		for ; n < len(v) && (symbolOf(v[n]) >= 0) == symbols; n++ {
+			if symbols {
+				part = append(part, pdfSymbols[symbolOf(v[n])].code)
+			} else {
+				part = append(part, v[n])
+			}
+		}
+		from := font
+		if symbols {
+			from = "F3"
+		}
+		fmt.Fprintf(&b, "/%s %s Tf (%s) Tj ", from, pdfNumber(size), pdfEscape(string(part)))
+		v = v[n:]
+	}
+	return b.String()
+}
+
 func pdfWidth(v string, s pdfStyle) float64 {
 	n, font := 0, 0
 	if s.bold {
@@ -168,6 +233,8 @@ func pdfWidth(v string, s pdfStyle) float64 {
 	for i := range len(v) {
 		if v[i] >= 32 {
 			n += pdfWidths[font][v[i]-32]
+		} else if at := symbolOf(v[i]); at >= 0 {
+			n += pdfSymbols[at].width
 		}
 	}
 	return float64(n) * s.size / 1000
@@ -225,9 +292,23 @@ func (l *pdfLayout) words(n *markup, s pdfStyle, lines bool, out *[]pdfWord) {
 		s.bold = true
 	case "small":
 		s.size, s.ink = s.size*.87, pdfGray
+	case "p", "div":
+		// A paragraph inside a cell stands on lines of its own.
+		newLine(s, out)
+		defer newLine(s, out)
 	}
 	for _, k := range n.kids {
 		l.words(k, s, lines, out)
+	}
+}
+
+// newLine ends the line, unless nothing stands on it yet.
+func newLine(s pdfStyle, out *[]pdfWord) {
+	for i := len(*out) - 1; i >= 0 && !(*out)[i].end; i-- {
+		if (*out)[i].text != "" {
+			*out = append(*out, pdfWord{end: true, style: s})
+			return
+		}
 	}
 }
 
@@ -713,7 +794,7 @@ func makePDF(title, paper string, src []byte) ([]byte, error) {
 				if op.style.bold {
 					font = "F2"
 				}
-				fmt.Fprintf(page, "BT %s rg /%s %s Tf %s %s Td (%s) Tj ET\n", inkOf(op.style.ink), font, pdfNumber(op.style.size), pdfNumber(op.x), pdfNumber(at), pdfEscape(op.text))
+				fmt.Fprintf(page, "BT %s rg %s %s Td %sET\n", inkOf(op.style.ink), pdfNumber(op.x), pdfNumber(at), pdfShow(op.text, font, op.style.size))
 			case 'l':
 				fmt.Fprintf(page, "%s RG %s w %s %s m %s %s l S\n", inkOf(op.style.ink), pdfNumber(op.h), pdfNumber(op.x), pdfNumber(at), pdfNumber(op.x+op.w), pdfNumber(at))
 			case 'r':
@@ -775,7 +856,7 @@ func pdfFile(title string, size [2]float64, pages []*bytes.Buffer, numbered bool
 		name += fmt.Sprintf("%04X", u)
 	}
 	object("<</Type/Catalog/Pages 2 0 R/ViewerPreferences<</DisplayDocTitle true>>>>")
-	object(fmt.Sprintf("<</Type/Pages/Count %d/Kids[%s]/MediaBox[0 0 %s %s]/Resources<</Font<</F1 3 0 R/F2 4 0 R>>>>>>", len(pages), strings.Join(kids, " "), pdfNumber(size[0]), pdfNumber(size[1])))
+	object(fmt.Sprintf("<</Type/Pages/Count %d/Kids[%s]/MediaBox[0 0 %s %s]/Resources<</Font<</F1 3 0 R/F2 4 0 R/F3 %d 0 R>>>>>>", len(pages), strings.Join(kids, " "), pdfNumber(size[0]), pdfNumber(size[1]), 6+2*len(pages)))
 	object("<</Type/Font/Subtype/Type1/BaseFont/Helvetica/Encoding/WinAnsiEncoding>>")
 	object("<</Type/Font/Subtype/Type1/BaseFont/Helvetica-Bold/Encoding/WinAnsiEncoding>>")
 	object("<</Title<" + name + ">>>")
@@ -794,6 +875,7 @@ func pdfFile(title string, size [2]float64, pages []*bytes.Buffer, numbered bool
 		object(fmt.Sprintf("<</Type/Page/Parent 2 0 R/Contents %d 0 R>>", 7+2*i))
 		object(fmt.Sprintf("<</Length %d/Filter/FlateDecode>>\nstream\n%s\nendstream", packed.Len(), packed.String()))
 	}
+	object("<</Type/Font/Subtype/Type1/BaseFont/Symbol>>")
 	at := b.Len()
 	fmt.Fprintf(&b, "xref\n0 %d\n0000000000 65535 f \n", len(starts)+1)
 	for _, n := range starts {

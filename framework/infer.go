@@ -81,6 +81,11 @@ func (p *Span) length() string { return cmp.Or(p.Days, p.Months) }
 type Lapse struct {
 	From  string `json:"from"`
 	Until string `json:"until"`
+	// Most is the longest time that counts by itself. Beyond it somebody has to
+	// give the hours, because the clock was probably forgotten.
+	Most float64 `json:"most,omitempty"`
+	// Refusal asks for the hours then, in words of the application.
+	Refusal string `json:"refusal,omitempty"`
 }
 
 // Judge says how a line of a checklist turned out. It is Pass or Fail by the

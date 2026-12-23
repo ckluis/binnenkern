@@ -186,17 +186,19 @@ func filterRows(rows []Row, key, op string, args ...any) []Row {
 }
 func (v *view) scope(rows []Row, route, name string) []Row {
 	for _, rule := range v.a.config.Views[route][name] {
-		args := []any{}
-		if rule.Op == "missing" {
-			rows = filterRows(rows, rule.Field, "eq", nil)
-			continue
-		}
-		for _, s := range rule.Values {
-			args = append(args, v.a.resolveDay(s))
-		}
-		rows = filterRows(rows, rule.Field, rule.Op, args...)
+		rows = v.scopeRule(rows, rule)
 	}
 	return rows
+}
+func (v *view) scopeRule(rows []Row, rule Condition) []Row {
+	if rule.Op == "missing" {
+		return filterRows(rows, rule.Field, "eq", nil)
+	}
+	args := []any{}
+	for _, s := range rule.Values {
+		args = append(args, v.a.resolveDay(s))
+	}
+	return filterRows(rows, rule.Field, rule.Op, args...)
 }
 func matches(r Row, q string) bool {
 	for _, value := range r {
@@ -462,6 +464,7 @@ func (v *view) functions(ctx Row) template.FuncMap {
 			}
 			return ""
 		},
+		"party":       v.party,
 		"may":         v.a.may,
 		"discussion":  func(route string, id any) Row { return v.a.discussion(route, num(id), parseID(v.args.Get("messages"))) },
 		"attachments": func(route string, id any) Row { return v.a.attachments(route, num(id)) },
@@ -513,6 +516,13 @@ func (v *view) functions(ctx Row) template.FuncMap {
 		},
 		"sentMails": func(list string) Row { return v.a.sentMails(list) },
 		"mailWords": func() []Row { return v.a.mailWords() },
+		// number is what people call a record by, such as INV-9.
+		"number": func(route string, id any) string {
+			if r := v.a.resource(route); r != nil {
+				return numberOf(r, num(id))
+			}
+			return ""
+		},
 		// linked names the record that a link to any record points at. It is
 		// empty when the caller can't read that record.
 		"linked": func(link any) Row {
@@ -569,7 +579,7 @@ func (v *view) functions(ctx Row) template.FuncMap {
 				}
 			}
 			return v.a.statement(name, num(id), period, v.a.policy == nil, newest)
-		}, "single": v.single, "printable": func(route string) bool { return v.a.config.Prints[route].Component != "" },
+		}, "single": v.single, "printable": func(route string) bool { p, ok := v.a.config.Prints[route]; return ok && v.a.opens(p.page(route)) },
 		"importable": v.importable, "suggestions": v.suggestions, "batches": v.batches, "runs": v.runs, "savedViews": v.savedViews, "spans": func() [][2]string { return spans },
 		"address":      func(path string) string { return address(path, maps.Clone(v.args)) },
 		"presentation": func(route string) Presentation { return v.a.config.Presentation[route] },
@@ -745,6 +755,7 @@ func (v *view) functions(ctx Row) template.FuncMap {
 		},
 		"sequence": func() []Resource { return v.a.model },
 		"words":    strings.Fields, "quarters": func() []string { return []string{v.a.quarter(-1), v.a.quarter(0), v.a.quarter(1), v.a.quarter(2)} },
+		"answers":    v.a.helpAnswers,
 		"principal":  func() Identity { return v.a.actor },
 		"operations": func(q string) []Row { return v.a.searchOperations(v.a.policy == nil, q) },
 		"report": func(name string, period ...string) (Row, error) {
@@ -793,7 +804,7 @@ func (v *view) functions(ctx Row) template.FuncMap {
 			}
 			return strings.ToUpper(out)
 		},
-		"date": v.a.viewerDate, "fullDate": v.a.fullDate, "moment": v.a.moment, "stamp": v.a.stamp, "choice": func(f Field, value any) int { return slices.Index(f.Enum, fmt.Sprint(value)) },
+		"date": v.a.viewerDate, "fullDate": v.a.fullDate, "moment": v.a.moment, "stamp": v.a.stamp, "hoursSince": v.a.hoursSince, "choice": func(f Field, value any) int { return slices.Index(f.Enum, fmt.Sprint(value)) },
 		"list": func(values ...string) []string { return values },
 		"dict": func(pairs ...any) Row {
 			r := Row{}

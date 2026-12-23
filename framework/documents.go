@@ -3,7 +3,6 @@ package binnenkern
 import (
 	"encoding/json"
 	"fmt"
-	"maps"
 	"slices"
 )
 
@@ -32,9 +31,9 @@ func (v *view) commands(route string, id any) []Row {
 	var out []Row
 	// A link can open a form with some of its values filled in.
 	given := Row{}
-	for _, name := range slices.Sorted(maps.Keys(v.a.config.Actions)) {
+	for _, name := range v.a.actionsOf(route) {
 		d := v.a.config.Actions[name]
-		if d.Resource != route || v.a.unavailable(name, x, v.a.policy == nil) != "" {
+		if v.a.unavailable(name, x, v.a.policy == nil) != "" {
 			continue
 		}
 		var fields []Field

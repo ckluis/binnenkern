@@ -44,6 +44,10 @@ type InboxSource struct {
 	// Link is the page of an item when that is not the page of its record. A
 	// field in braces is filled in, as in "/banks/{bkl_bnk_fk}?line={bkl_id}".
 	Link string `json:"Link,omitempty"`
+	// Open is the text of a button that opens the item, for work that needs a
+	// look first, such as answering a customer. It takes the place of the
+	// button for the first action.
+	Open string `json:"Open,omitempty"`
 	// Ahead leaves out items that are due in more than this many days.
 	Ahead *int `json:"Ahead,omitempty"`
 }
@@ -585,7 +589,7 @@ func (a *Engine) waiting(s InboxSource, r *Resource, x Row, actions []Row) Row {
 		detail = cmp.Or(detail, text(name))
 	}
 	id := num(x["id"])
-	out := Row{"key": fmt.Sprintf("%s/%d", s.Name, id), "resource": s.Resource, "id": id, "version": x["version"], "title": a.recordTitle(*r, x), "number": fmt.Sprintf("%s-%d", strings.ToUpper(r.prefix()), id), "detail": detail, "value": text(cmp.Or(s.Value, p.Value)), "due": "", "href": a.recordPath(s.Resource, id), "actions": actions}
+	out := Row{"key": fmt.Sprintf("%s/%d", s.Name, id), "resource": s.Resource, "id": id, "version": x["version"], "title": a.recordTitle(*r, x), "number": fmt.Sprintf("%s-%d", strings.ToUpper(r.prefix()), id), "detail": detail, "value": text(cmp.Or(s.Value, p.Value)), "due": "", "href": a.recordPath(s.Resource, id), "open": s.Open, "actions": actions}
 	if f := r.field(cmp.Or(s.Due, p.Due)); f != nil && f.Type == "date" && !f.protected() {
 		out["due"] = argString(x, f.Key)
 	} else if f != nil && a.main().isTarget(s.Resource, f.Name) {

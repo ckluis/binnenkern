@@ -93,8 +93,8 @@ function restoreDrafts(main){
   }
  }
 }
-function remember(){
- for(const form of all('form[data-dirty]',outlet)){
+function remember(root=outlet){
+ for(const form of all('form[data-dirty]',root)){
   if(!form.action)continue
   const key=draftKey(form),prior=drafts.get(key),data=new FormData(form)
   if(prior&&form.querySelector&&one('[data-compare]',form)){
@@ -179,7 +179,7 @@ document.addEventListener('keydown',e=>{
 })
 // A standalone record uses native navigation, so warn before leaving an unfinished note.
 window.addEventListener('beforeunload',event=>{
- if(one('body > main[record] .note[data-dirty] textarea,form[data-dirty] textarea[data-mentions]')?.value||one('form:is([data-calculate],[data-letter],[data-week])[data-dirty]:not([data-keep])')){
+ if(one('body > main[record] .note[data-dirty] textarea,form[data-dirty] textarea[data-mentions]')?.value||one('form:is([data-calculate],[data-letter],[data-week],[data-create])[data-dirty]:not([data-keep])')){
   event.preventDefault()
   event.returnValue=true
  }
@@ -238,7 +238,10 @@ async function refresh(force=false){
   const x=current.scrollLeft,y=current.scrollTop
   const scroll=one('[data-scroll]',current)
   const offsets=scroll?[scroll.scrollLeft,scroll.scrollTop]:null
+  // What somebody is still writing, such as a note, stays.
+  if(force)remember(current)
   current.replaceWith(fresh)
+  if(force){hydrateLines(fresh);restoreDrafts(fresh);syncReferences(fresh)}
   fresh.scrollLeft=x;fresh.scrollTop=y
   if(offsets)one('[data-scroll]',fresh)?.scrollTo(...offsets)
  }
@@ -248,17 +251,21 @@ async function refresh(force=false){
 // Say what an action on several records did, and keep the refusals on screen.
 function outcome(run){
  one('body > [data-outcome]')?.remove()
- const text=run.label+': '+run.done.length+' done'+(run.failed.length?', '+run.failed.length+' not done':'')
+ const text=run.done.length+run.failed.length===1&&!run.failed[0]?.title&&run.failed.length?run.label:run.label+': '+run.done.length+' done'+(run.failed.length?', '+run.failed.length+' not done':'')
  if(!run.failed.length)return notice(text)
  const box=document.createElement('section'),title=document.createElement('strong'),list=document.createElement('ul'),close=document.createElement('button')
  box.dataset.outcome='';box.setAttribute('role','alert')
  title.textContent=text
- for(const item of run.failed){const line=document.createElement('li');line.textContent=item.title+': '+item.reason;list.append(line)}
+ for(const item of run.failed){const line=document.createElement('li');line.textContent=(item.title?item.title+': ':'')+item.reason;list.append(line)}
  close.type='button';close.textContent='Close';close.onclick=()=>box.remove()
  box.append(title,list,close);document.body.append(box)
 }
 // A form marked data-once can be sent again when no answer came. The server
 // recognizes the key and does not save it a second time.
+async function refusal(response){
+ const text=await response.text()
+ return response.status===409&&/^revision conflict/.test(text)?'This record changed. Reopen it and compare your draft before saving.':text
+}
 async function send(url,body,form){
  const headers={Accept:'application/json'},once=form?.dataset&&'once' in form.dataset
  if(once)headers['Idempotency-Key']=form.sendKey||=Array.from(crypto.getRandomValues(new Uint32Array(4)),n=>n.toString(36)).join('-')
@@ -274,13 +281,106 @@ async function send(url,body,form){
   }
  }
 }
-async function submit(url,body,form,by){
+function inWords(text,name,label){
+ text=text.trim();label=label||name.slice(4).replace(/_fk$/,'').replace(/_/g,' ')
+ label=label[0].toUpperCase()+label.slice(1)
+ const wrong=text.match(/^invalid [a-z]{3}_\w+(?: on \w+ #\d+)?(?:: (.+?))?( on line \d+)?$/)
+ if(wrong)return label+(wrong[2]||'')+' '+(wrong[1]||'is not valid')+'.'
+ return text.replace(name,label).replace(/^./,x=>x.toUpperCase())
+}
+// The field that an error is about, and the error with the label of that field.
+function about(form,text){
+ const name=text.match(/\b[a-z]{3}_[a-zA-Z0-9_]+\b/)?.[0]
+ if(!name)return {said:text.replace(/^./,x=>x.toUpperCase())}
+ const line=text.match(/\bline (\d+)\b/)?.[1]
+ const control=line?one('[name$="['+(line-1)+']['+name+']"]',form):form.elements?.namedItem(name)
+ return {control,said:inWords(text,name,(control?.getAttribute?.('aria-label')||control?.labels?.[0]?.firstChild?.textContent||'').trim())}
+}
+// Say what is wrong next to the field it is about.
+function problem(form,error){
+ let said=error.message.replace(/^(?![a-z]{3}_)./,x=>x.toUpperCase())
+ if(form?.querySelector){
+  const {control,said:words}=about(form,error.message)
+  said=words
+  if(control?.focus){control.setAttribute('aria-invalid','true');control.addEventListener('input',()=>control.removeAttribute('aria-invalid'),{once:true})}
+  const errorBox=one('[data-error]',form)||document.createElement('p')
+  errorBox.dataset.error='';errorBox.setAttribute('role','alert');errorBox.textContent=said
+  // In an open dialog the message belongs there, and not behind it.
+  const place=one('dialog[open] [data-problem]',form)
+  if(place){place.textContent=said;place.hidden=false}
+  else if(control?.closest('label'))control.closest('label').after(errorBox)
+  else form.prepend(errorBox)
+ }
+ notice(said)
+}
+// Forms with unsaved changes of the record that an action in the same place is
+// about. The action would otherwise run on the record as it was.
+const isAction=form=>/\/api\/actions\/[a-z_]+$/.test(form.action)&&!('each' in form.dataset)
+const unsaved=form=>all('form:is([data-record],[data-week],[data-create=no])[data-dirty]',form.closest('main')||document).filter(f=>f!==form)
+const shownAt=()=>dialog?.open&&stack.length?stack.at(-1):location.href
+async function saveFirst(form,by){
+ if(busy)return
+ const edits=unsaved(form),wrong=edits.find(f=>!f.checkValidity())
+ if(wrong){
+  if(form.matches('[popover]:popover-open'))form.hidePopover()
+  wrong.reportValidity()
+  return notice('Finish your changes first. Nothing is saved yet.')
+ }
+ busy=true;form.inert=true
+ let at,version
+ try{
+  for(at of edits){
+   const response=await send(at.action,new URLSearchParams(new FormData(at)),at)
+   if(!response.ok)throw Error(await refusal(response))
+   version=Object.entries(await response.json().catch(()=>({}))||{}).find(([key])=>/^[a-z]{3}_version$/.test(key))?.[1]
+   delete at.dataset.dirty;drafts.delete(draftKey(at))
+  }
+ }catch(error){
+  if(form.matches('[popover]:popover-open'))form.hidePopover()
+  return problem(at,error)
+ }finally{form.inert=false;busy=false}
+ try{
+  // The record has a new version now. When the page offers the action no more,
+  // the server says why.
+  const id=form.elements.namedItem('id')?.value,next=all('form',await page(shownAt())).find(f=>f.getAttribute('action')===form.getAttribute('action')&&f.elements.namedItem('id')?.value===id)
+  version=next?.elements.namedItem('version')?.value??version
+  if(!next&&!version)throw Error('This is not possible for the record as it is now.')
+  const token=form.elements.namedItem('version')
+  if(token&&version)token.value=version
+ }catch(error){return keptEdits(form,error)}
+ return submit(form.action,new URLSearchParams(new FormData(form,by)),form,by,true)
+}
+// The changes are saved and the action is refused. Show the saved record and
+// keep the reason on the screen.
+async function keptEdits(form,error){
+ if(form.matches('[popover]:popover-open'))form.hidePopover()
+ if(dialog?.open&&stack.length)await show(stack.at(-1),false)
+ await refresh(true)
+ outcome({label:'Your changes are saved, but the next step was not done',done:[],failed:[{title:'',reason:error.message}]})
+}
+document.addEventListener('beforetoggle',e=>{
+ const form=e.target
+ if(e.newState!=='open'||!form.matches('form[popover]')||!isAction(form))return
+ let hint=one('[data-first]',form)
+ const edits=unsaved(form).length
+ if(edits&&!hint){
+  hint=document.createElement('p');hint.dataset.first='';hint.setAttribute('role','status')
+  let last=all('button',form).at(-1)
+  while(last&&last.parentElement!==form)last=last.parentElement
+  if(last)last.before(hint)
+  else form.append(hint)
+ }
+ if(!hint)return
+ hint.hidden=!edits
+ hint.textContent='Your unsaved changes are saved first.'+('preview' in form.dataset?' The amounts here do not include them yet.':'')
+},true)
+async function submit(url,body,form,by,first){
  if(busy)return
  busy=true
  if(form)form.inert=true
  try{
   const response=await send(url,body,form)
-  if(!response.ok)throw Error(response.status===409?'This record changed. Reopen it and compare your draft before saving.':await response.text())
+  if(!response.ok)throw Error(await refusal(response))
   form?.closest?.('dialog.bk-ask')?.close()
   if(form?.matches?.('[popover]:popover-open'))form.hidePopover()
   if(form){if(form.querySelector)one('[data-error]',form)?.remove();delete form.dataset.dirty;drafts.delete(draftKey(form))}
@@ -333,21 +433,8 @@ async function submit(url,body,form,by){
   if(form?.dataset.again)one('#'+CSS.escape(form.dataset.again)+' textarea',dialog?.open?dialog:document)?.focus({preventScroll:true})
   notice(form?.dataset.said||'Saved')
  }catch(error){
-  const said=/^[a-z]{3}_/.test(error.message)?error.message:error.message.replace(/^./,x=>x.toUpperCase())
-  if(form?.querySelector){
-   const name=error.message.match(/\b[a-z]{3}_[a-zA-Z0-9_]+\b/)?.[0]
-   const line=error.message.match(/\bline (\d+)\b/)?.[1]
-   const control=name&&(line?one('[name$="['+(line-1)+']['+name+']"]',form):form.elements.namedItem(name))
-   if(control?.focus){control.setAttribute('aria-invalid','true');control.addEventListener('input',()=>control.removeAttribute('aria-invalid'),{once:true})}
-   const errorBox=one('[data-error]',form)||document.createElement('p')
-   errorBox.dataset.error='';errorBox.setAttribute('role','alert');errorBox.textContent=said
-   // In an open dialog the message belongs there, and not behind it.
-   const place=one('dialog[open] [data-problem]',form)
-   if(place){place.textContent=said;place.hidden=false}
-   else if(control?.closest('label'))control.closest('label').after(errorBox)
-   else form.prepend(errorBox)
-  }
-  notice(said)
+  if(first)return await keptEdits(form,error)
+  problem(form,error)
  }
  finally{if(form)form.inert=false;busy=false}
 }
@@ -356,6 +443,7 @@ document.addEventListener('submit',e=>{
  if(form.method!=='post')return
  e.preventDefault()
  const body=new URLSearchParams(new FormData(form,e.submitter))
+ if(isAction(form)&&unsaved(form).length)return saveFirst(form,e.submitter)
  if(form.dataset.each)for(const box of picked(form.closest('[data-collection]'),form.dataset.each))body.append('_rows',box.value)
  submit(form.action,body,form,e.submitter)
 })
@@ -603,7 +691,7 @@ function installCommands(){
    try{
     const found=await ask('q='+encodeURIComponent(q),ctl.signal)
     if(ctl.signal.aborted||!popup.open)return
-    remote=found.records.filter(x=>x.href).map(x=>({group:'Records',label:x.title===x.noun+' #'+x.id?x.noun:x.title,hint:x.number+' · '+x.noun,href:new URL(pageBase+x.href,location.href).href,open:()=>location.assign(pageBase+x.href)}))
+    remote=found.records.filter(x=>x.href).map(x=>({group:'Records',label:x.title===x.noun+' #'+x.id?x.noun:x.title,hint:[x.number,x.noun,x.party].filter(Boolean).join(' · '),href:new URL(pageBase+x.href,location.href).href,open:()=>location.assign(pageBase+x.href)}))
     render()
    }catch{/* The full search link remains available. */}
   },120)

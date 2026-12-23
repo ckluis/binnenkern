@@ -25,7 +25,7 @@ func valuesFor(res *Resource, form url.Values) (Row, error) {
 		if f.Type == "integer" || f.Type == "number" || f.Type == "boolean" {
 			var v any
 			if json.Unmarshal([]byte(val), &v) != nil || !f.check(v) {
-				return nil, fmt.Errorf("invalid %s", name)
+				return nil, fmt.Errorf("invalid %s%s", name, f.because(v))
 			}
 			vals[name] = v
 		} else {

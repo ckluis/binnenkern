@@ -178,7 +178,7 @@ func TestImports(t *testing.T) {
 	a.token = "admin"
 	people := "Name,Email,Kind,VIP,Usr\nAlan,alan@example.com,Good friend,yes,Ada\nEdsger,GRACE,other,maybe,Ada\nBarbara,grace@example.com,other,no,USR-1\nGrace,new@example.com,other,no,\nAlan,again@example.com,other,no,\nTony,,enemy,no,Nobody\n"
 	seen := a.do("POST", "/import/people/preview", file(people, ""), 200)
-	has(t, seen, `"new":1`, `"duplicate":1`, `"wrong":4`, "use Yes or No", "has the same per email", "occurs twice", "enemy is not one of the choices")
+	has(t, seen, `"new":1`, `"duplicate":1`, `"wrong":4`, "use Yes or No", " is already used by another", "occurs twice", "enemy is not one of the choices")
 	a.do("POST", "/import/people", file(people, ""), 200)
 	has(t, a.do("GET", "/api/people/2", "", 200), `"per_kind":"goodFriend"`, `"per_vip":true`, `"per_usr_fk":1`)
 	a = open(t, o)

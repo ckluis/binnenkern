@@ -22,6 +22,19 @@ type Presentation struct {
 	Totals  []string `json:"Totals,omitempty"`
 	// List names the columns a list shows until a person picks others.
 	List []string `json:"List,omitempty"`
+	// Party links to who a record is about, such as the customer of an invoice.
+	// The command menu finds the record by that name too. With several links,
+	// separated by commas, any of them counts.
+	Party string `json:"Party,omitempty"`
+	// Page names another page with the same number, for roles that cannot open
+	// the page of the record itself. For a customer it can show what they owe.
+	Page string `json:"Page,omitempty"`
+	// Actions orders the buttons of a record: the usual next step first and
+	// what ends the work last. Any that are missing here come after these.
+	Actions []string `json:"Actions,omitempty"`
+	// Quick names the few fields that are enough to add a record from a field
+	// that asks for one, without leaving the form.
+	Quick []string `json:"Quick,omitempty"`
 }
 
 var namedField = regexp.MustCompile(`\{([a-z][a-zA-Z0-9_]*)\}`)
@@ -52,6 +65,22 @@ func (a *Engine) validateSemantics() error {
 			f := r.field(k)
 			if f == nil || f.historyExcluded() || kind == "value" && f.CurrencyField != "" || kind == "state" && len(f.Enum) == 0 || kind == "value" && f.Type != "number" && f.Type != "integer" || kind == "due" && f.Type != "date" || kind == "title" && f.Type != "string" {
 				return fmt.Errorf("invalid or protected %s field %s on %s", kind, k, route)
+			}
+		}
+		if err := a.validQuick(r, p.Quick); err != nil {
+			return err
+		}
+		for _, name := range p.Actions {
+			if a.config.Actions[name].Resource != route {
+				return fmt.Errorf("no action %s for %s", name, route)
+			}
+		}
+		if p.Page != "" && !a.hasPage(p.Page, "[id].html") {
+			return fmt.Errorf("no page %s for a record of %s", p.Page, route)
+		}
+		for _, k := range choices(p.Party) {
+			if f := r.field(k); p.Party != "" && (f == nil || f.Ref == "" || f.Ref == route || f.historyExcluded()) {
+				return fmt.Errorf("invalid or protected party %s of %s", k, route)
 			}
 		}
 		for _, m := range namedField.FindAllStringSubmatch(p.Named, -1) {
@@ -187,3 +216,21 @@ func (a *Engine) highlights(r Resource, x Row) []Row {
 	return out
 }
 func humanName(s string) string { return label(strings.ReplaceAll(s, "_", " ")) }
+
+// actionsOf lists the actions of a resource in the order people use them.
+func (a *Engine) actionsOf(route string) []string {
+	order := a.config.Presentation[route].Actions
+	var out, rest []string
+	for _, name := range slices.Sorted(maps.Keys(a.config.Actions)) {
+		if a.config.Actions[name].Resource != route {
+			continue
+		}
+		if slices.Contains(order, name) {
+			out = append(out, name)
+		} else {
+			rest = append(rest, name)
+		}
+	}
+	slices.SortFunc(out, func(x, y string) int { return slices.Index(order, x) - slices.Index(order, y) })
+	return append(out, rest...)
+}

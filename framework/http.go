@@ -102,7 +102,7 @@ func (root *Engine) Handler() http.Handler {
 			limit = f.limit() + formRoom
 		}
 		r.Body = http.MaxBytesReader(w, r.Body, limit)
-		readOnly := r.Method == "GET" || r.Method == "HEAD" || r.Method == "POST" && (r.URL.Path == "/query" || r.URL.Path == "/query/calculate" || r.URL.Path == "/query/references" || r.URL.Path == "/observe/capture" || isPreview(r.URL.Path) || isImportPreview(r.URL.Path))
+		readOnly := r.Method == "GET" || r.Method == "HEAD" || r.Method == "POST" && (r.URL.Path == "/query" || r.URL.Path == "/query/calculate" || r.URL.Path == "/query/references" || r.URL.Path == "/query/quick" || r.URL.Path == "/observe/capture" || isPreview(r.URL.Path) || isImportPreview(r.URL.Path))
 		if !readOnly {
 			payload, e := io.ReadAll(r.Body)
 			if e != nil {
@@ -247,6 +247,10 @@ func (root *Engine) Handler() http.Handler {
 		}
 		if path == "/query/references" && r.Method == "POST" && (!reader || a.policy != nil) {
 			a.referenceOptions(w, r)
+			return
+		}
+		if path == "/query/quick" && r.Method == "POST" && (!reader || a.policy != nil) {
+			a.quickForm(w, r)
 			return
 		}
 		if path == "/query/calculate" && r.Method == "POST" && (!reader || a.policy != nil) {
@@ -455,6 +459,11 @@ func (a *Engine) help(w http.ResponseWriter, r *http.Request, editor bool) {
 	mode := r.URL.Query().Get("mode")
 	enabled := editor || a.policy != nil
 	jsonRequest := strings.Contains(r.Header.Get("Accept"), "application/json")
+	// An application can show help in its own style, with a page of that name.
+	if enabled && !jsonRequest && mode == "" && !r.URL.Query().Has("retry") && a.hasPage("help", "index.html") {
+		a.page(w, r, []string{"help"})
+		return
+	}
 	if enabled && r.URL.Query().Has("retry") {
 		id := parseID(r.URL.Query().Get("retry"))
 		query = a.retryQuestion(id)

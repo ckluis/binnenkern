@@ -532,6 +532,14 @@ func (a *Engine) checkShares() error {
 // portion divides an amount by weight in whole units of 1/scale. What rounding
 // leaves goes to the lines that lost most by it, the first ones first.
 func portion(amount *big.Rat, weights, most []*big.Rat, places int) []*big.Rat {
+	// An amount that is taken off divides like one that is added.
+	if amount.Sign() < 0 {
+		out := portion(new(big.Rat).Neg(amount), weights, most, places)
+		for i := range out {
+			out[i].Neg(out[i])
+		}
+		return out
+	}
 	unit := new(big.Rat).SetInt(new(big.Int).Exp(big.NewInt(10), big.NewInt(int64(places)), nil))
 	out, open := make([]*big.Rat, len(weights)), make([]bool, len(weights))
 	for i, w := range weights {

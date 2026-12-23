@@ -162,7 +162,30 @@
   for(const x of all('[data-mirror]')){const from=one('[data-show="'+x.dataset.mirror+'"]:not([data-line] *)',form);if(from)x.textContent=from.textContent}
   for(const x of all('[data-units]'))x.textContent=String(round(all('[data-line]',table(form,form.dataset.entry)).reduce((n,row)=>n+Number(cell(row,form.dataset.amount)?.value||0),0)))
   offer(form)
+  if('asking' in form.dataset)askNumber(form,true)
  })
+ // Every piece with a serial number needs its own before anyone pays. Asking for
+ // it afterwards would keep the customer waiting with the money on the counter.
+ function unnumbered(form){
+  for(const row of form.dataset.numbered?all('[data-line]',table(form,form.dataset.entry)):[]){
+   const text=cell(row,form.dataset.numbered)?.value||''
+   if(row.dataset.mark!=='Serial'||text.includes('..'))continue
+   const wanted=Number(cell(row,form.dataset.amount)?.value||0),given=text.split(/[,;\n]/).filter(x=>x.trim()).length
+   if(given!==wanted)return {row,wanted,given}
+  }
+ }
+ function askNumber(form,again){
+  const open=unnumbered(form)
+  if(!open){delete form.dataset.asking;return false}
+  const input=cell(open.row,form.dataset.numbered),left=open.wanted-open.given,title=one('[data-title]',open.row)?.textContent.trim()||'This line'
+  const box=all('[data-problem]',form).find(x=>!x.closest('dialog'))
+  const text=left<0?title+' has more serial numbers than pieces.':title+' needs '+(open.given?left+' more':open.wanted)+' serial number'+((open.given?left:open.wanted)===1?'':'s')+'. Scan or type '+(left===1?'it':'them')+' first.'
+  if(box){box.textContent=text;box.hidden=false}else if(!again)notice(text)
+  form.dataset.asking=''
+  if(again)return true
+  mark(open.row);beep(false);input.focus()
+  return true
+ }
  document.addEventListener('click',e=>{
   const form=entry(),at=x=>e.target.closest?.(x)
   if(!form)return
@@ -180,6 +203,7 @@
    const box=b.closest('[data-notes]')
    pay(form,box.dataset.notes,box.dataset.title,Number(b.dataset.note)).focus()
   }else if(b=at('[data-show-dialog]')){
+   if('pay' in b.dataset&&askNumber(form))return
    const box=document.getElementById(b.dataset.showDialog)
    if(box&&!box.open){box.showModal();box.dispatchEvent(new Event('bk-open',{bubbles:true}))}
   }else if(b=at('[data-close]'))b.closest('dialog')?.close()

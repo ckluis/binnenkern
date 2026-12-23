@@ -372,7 +372,7 @@ func (a *Engine) applyLines(s *State, route string, parent Row, list []Row) (boo
 		for k, v := range values {
 			// Name the line in a refusal. A form can then mark the exact cell.
 			if f := r.field(k); f != nil && k != rev && v != nil && !f.check(v) {
-				return false, fmt.Errorf("invalid %s on line %d", k, i+1)
+				return false, fmt.Errorf("invalid %s on line %d%s", k, i+1, f.because(v))
 			}
 		}
 		x, e := a.applyOperation(s, r, id, values, false, "@lines")

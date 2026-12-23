@@ -1,9 +1,13 @@
 package binnenkern
 
 import (
+	"bytes"
 	_ "embed"
 	"fmt"
+	"html/template"
 	"net/http"
+	"net/url"
+	"slices"
 	"strings"
 )
 
@@ -12,7 +16,10 @@ var referencesJS string
 
 // Both renderers consume the same projected rows. Large sets are searched
 // without materializing record templates, nested relations or private fields.
-const referenceTemplate = `{{define "reference"}}{{if .large}}<span data-picker="{{.route}}" data-key="{{.field.Name}}" data-caption="{{.field.Label}}" data-current="{{or .current .blank}}" {{if .parent}}data-depends="{{.parent.own}}"{{end}}><input type="number" min="1" name="{{.name}}" {{with .from}}data-from="{{.}}"{{end}} value="{{.value}}" placeholder="Record ID" {{if .required}}required{{end}}><small role="status">{{.current}}</small></span>{{else}}<select {{if .required}}required {{end}}name="{{.name}}" aria-label="{{.field.Label}}" {{with .from}}data-from="{{.}}"{{end}} {{if .parent}}data-parent="{{.parent.own}}"{{end}}><option value="">{{.none}}</option>{{range .options}}<option value="{{.id}}" {{if $.parent}}data-ref="{{.parent}}"{{end}} {{if .selected}}selected{{end}}>{{.name}}</option>{{end}}</select>{{end}}{{end}}`
+const referenceTemplate = `{{define "reference"}}{{if .large}}<span data-picker="{{.route}}" data-key="{{.field.Name}}" data-caption="{{.field.Label}}" data-current="{{or .current .blank}}" {{with .add}}data-add="{{.route}}" data-noun="{{.noun}}"{{end}} {{if .parent}}data-depends="{{.parent.own}}"{{end}}><input type="number" min="1" name="{{.name}}" {{with .from}}data-from="{{.}}"{{end}} value="{{.value}}" placeholder="Record ID" {{if .required}}required{{end}}><small role="status">{{.current}}</small></span>{{else}}<select {{if .required}}required {{end}}{{if .combo}}data-combo {{end}}{{with .add}}data-add="{{.route}}" data-noun="{{.noun}}" {{end}}name="{{.name}}" aria-label="{{.field.Label}}" {{with .from}}data-from="{{.}}"{{end}} {{if .parent}}data-parent="{{.parent.own}}"{{end}}><option value="">{{.none}}</option>{{range .options}}<option value="{{.id}}" {{if $.parent}}data-ref="{{.parent}}"{{end}} {{if .selected}}selected{{end}}>{{.name}}</option>{{end}}</select>{{end}}{{end}}`
+
+// shortChoice is the longest list that needs no search.
+const shortChoice = 7
 
 // reference draws a choice of records. The last argument names the empty choice
 // where that means something, such as a new account.
@@ -23,7 +30,11 @@ func (v *view) reference(route string, f Field, selected any, required bool, non
 		id = ""
 	}
 	parent := v.dependsOn(route, f)
-	props := Row{"large": false, "name": f.Name, "from": "", "route": route, "field": f, "value": id, "required": required, "parent": parent, "current": "", "blank": "", "none": "Select…"}
+	props := Row{"large": false, "name": f.Name, "from": "", "route": route, "field": f, "value": id, "required": required, "parent": parent, "current": "", "blank": "", "none": "Select…", "combo": false, "add": nil}
+	// A field that only takes some records cannot promise to take a new one.
+	if f.Fits == "" && len(a.quickFields(f.Ref)) > 0 {
+		props["add"], props["combo"] = Row{"route": f.Ref, "noun": strings.ToLower(a.resource(f.Ref).noun())}, true
+	}
 	if f.From != "" {
 		props["from"] = v.sourceLinks(f)
 	}
@@ -49,6 +60,10 @@ func (v *view) reference(route string, f Field, selected any, required bool, non
 		choices = append(choices, item)
 	}
 	props["options"] = choices
+	// A short list is quicker as it is.
+	if len(choices) > shortChoice {
+		props["combo"] = true
+	}
 	return props
 }
 
@@ -66,7 +81,133 @@ func (v *view) offered(f Field, list []Row, selected any) Row {
 	for _, row := range list {
 		options = append(options, Row{"id": row["id"], "name": v.a.recordTitle(*r, row), "selected": row["id"] == selected})
 	}
-	return Row{"large": false, "name": f.Name, "from": "", "none": "Select…", "field": f, "required": true, "parent": nil, "options": options}
+	return Row{"large": false, "name": f.Name, "from": "", "none": "Select…", "field": f, "required": true, "parent": nil, "options": options, "combo": len(options) > shortChoice, "add": nil}
+}
+
+// quickFields are what a small form asks to add a record on the way, such as a
+// customer who is new while their order is written. It is empty when the
+// application names none or the caller cannot create these records.
+func (a *Engine) quickFields(route string) []Field {
+	r := a.resource(route)
+	if r == nil || !a.mayWrite(route, false, a.policy == nil) {
+		return nil
+	}
+	var out []Field
+	for _, name := range a.config.Presentation[route].Quick {
+		if f := r.field(name); f != nil {
+			out = append(out, *f)
+		}
+	}
+	return out
+}
+
+// validQuick checks that the small form asks for all that a new record needs.
+// The person it belongs to is whoever adds it.
+func (a *Engine) validQuick(r *Resource, quick []string) error {
+	if len(quick) == 0 {
+		return nil
+	}
+	if !a.directWrite(r.Route, false) || len(a.linesOf(r.Route)) > 0 {
+		return fmt.Errorf("a record of %s cannot be added with a small form", r.Route)
+	}
+	for _, name := range quick {
+		if f := r.field(name); f == nil || f.Private || f.Managed || f.Derived || f.Formula != "" || f.Any || f.Key == "id" || f.Key == "version" {
+			return fmt.Errorf("invalid or protected field %s in the small form of %s", name, r.Route)
+		}
+	}
+	for _, f := range r.Fields {
+		if f.Optional || f.Managed || f.Derived || f.Formula != "" || f.Default != nil || f.From != "" || f.Key == "id" || f.Key == "version" || f.Ref != "" && f.Ref == a.config.IdentityResource {
+			continue
+		}
+		if !slices.Contains(quick, f.Name) {
+			return fmt.Errorf("the small form of %s does not ask for %s", r.Route, f.Name)
+		}
+	}
+	return nil
+}
+
+const quickTemplate = `<form action="/actions/{{.route}}" method="post" data-create="yes" data-once data-title="{{.title}}">
+<h2>New {{.noun}}</h2><p data-error role="alert" hidden></p>
+{{range .hidden}}<input type="hidden" name="{{.name}}" value="{{.value}}">{{end}}
+{{range .fields}}{{$f := .field}}<label><span>{{$f.Label}}</span>{{if .choice}}{{template "reference" .choice}}{{else if $f.Enum}}<select name="{{$f.Name}}" data-label="{{$f.Label}}">{{if $f.Optional}}<option value="">Not set</option>{{end}}{{$v := .value}}{{range $f.Enum}}<option value="{{.}}" {{if eq . $v}}selected{{end}}>{{label .}}</option>{{end}}</select>{{else if eq $f.Type "boolean"}}<select name="{{$f.Name}}" data-label="{{$f.Label}}"><option value="false">No</option><option value="true" {{if eq .value "true"}}selected{{end}}>Yes</option></select>{{else}}<input name="{{$f.Name}}" data-label="{{$f.Label}}" value="{{.value}}" type="{{.type}}" {{if $f.Limit}}maxlength="{{$f.Limit}}"{{end}} {{if $f.Pattern}}pattern="{{$f.Pattern}}"{{end}} {{if eq .type "number"}}step="{{$f.Step}}" {{if not $f.Signed}}min="0"{{end}}{{end}} {{if and (not $f.Optional) (not $f.From)}}required{{end}} autocomplete="off">{{end}}</label>
+{{end}}<footer><button type="button" data-cancel>Cancel</button><button class="primary">Add {{.noun}}</button></footer></form>`
+
+// quickForm answers with the small form for one kind of record. The rest can
+// be filled in later on its own page.
+func (a *Engine) quickForm(w http.ResponseWriter, r *http.Request) {
+	if err := r.ParseForm(); err != nil {
+		http.Error(w, "Invalid form", 400)
+		return
+	}
+	args := r.PostForm
+	route := args.Get("resource")
+	fields := a.quickFields(route)
+	if len(fields) == 0 {
+		http.NotFound(w, r)
+		return
+	}
+	res, v := a.resource(route), view{a: a, args: url.Values{}}
+	title := cmpOr(a.config.Presentation[route].Title, res.prefix()+"_name")
+	given := map[string]string{title: args.Get("name")}
+	// The new contact of an order belongs to the customer of that order.
+	if from := args.Get("value"); from != "" {
+		for _, f := range res.Fields {
+			if f.Ref == "" || !strings.HasSuffix(args.Get("parent"), f.Name[len(res.prefix()):]) {
+				continue
+			}
+			if a.state.find(f.Ref, parseID(from)) != nil {
+				given[f.Name] = from
+			}
+		}
+	}
+	shown, asked := []Row{}, map[string]bool{}
+	for _, f := range fields {
+		asked[f.Name] = true
+		value := given[f.Name]
+		if value == "" && f.Default != nil {
+			value = plain(a.defaultFor(f))
+		}
+		if value == "" && f.Type == "date" && !f.Optional {
+			value = a.day(0)
+		}
+		kind := map[string]string{"date": "date", "number": "number", "integer": "number"}[f.Type]
+		if kind == "" {
+			kind = "text"
+			if f.Key == "email" {
+				kind = "email"
+			}
+		}
+		item := Row{"field": f, "value": value, "type": kind, "choice": nil}
+		if f.Ref != "" {
+			choice := v.reference(route, f, value, !f.Optional)
+			choice["add"] = nil
+			item["choice"] = choice
+		}
+		shown = append(shown, item)
+	}
+	hidden := []Row{}
+	for _, f := range res.Fields {
+		if asked[f.Name] {
+			continue
+		}
+		if value := given[f.Name]; value != "" {
+			hidden = append(hidden, Row{"name": f.Name, "value": value})
+		} else if f.Ref != "" && f.Ref == a.config.IdentityResource && !f.Optional && a.actor.User > 0 {
+			hidden = append(hidden, Row{"name": f.Name, "value": a.actor.User})
+		}
+	}
+	t, err := template.New("quick").Funcs(template.FuncMap{"label": label}).Parse(referenceTemplate + quickTemplate)
+	var html bytes.Buffer
+	if err == nil {
+		err = t.Execute(&html, Row{"route": route, "noun": strings.ToLower(res.noun()), "title": title, "fields": shown, "hidden": hidden})
+	}
+	if err != nil {
+		http.Error(w, err.Error(), 500)
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.Write(html.Bytes())
 }
 
 func (a *Engine) referenceOptions(w http.ResponseWriter, r *http.Request) {

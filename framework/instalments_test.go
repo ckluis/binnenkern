@@ -138,7 +138,7 @@ func TestDefaultsAndGathering(t *testing.T) {
 	has(t, a.do("PATCH", "/api/notes/2", `{"not_version":1,"not_rat_fk":1}`, 200), `"not_percent":0`)
 
 	// A code is unique for one party, not for all of them.
-	has(t, a.do("POST", "/api/notes", `{"not_name":"B","not_par_fk":2,"not_date":"2026-01-01","not_amount":1,"not_code":"X-1"}`, 422), "has the same code")
+	has(t, a.do("POST", "/api/notes", `{"not_name":"B","not_par_fk":2,"not_date":"2026-01-01","not_amount":1,"not_code":"X-1"}`, 422), "X-1 is already used by another")
 	a.do("POST", "/api/notes", `{"not_name":"B","not_par_fk":1,"not_date":"2026-01-01","not_amount":1,"not_code":"X-1"}`, 200)
 
 	// The input is optional and can still name a record.

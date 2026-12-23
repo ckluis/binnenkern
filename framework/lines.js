@@ -40,7 +40,7 @@
   const problem=one('[data-problem]:not(dialog *)',form)||one('[data-problem]',form)
   // Nothing is wrong yet while a required field is still empty.
   const waiting=form.dataset.create==='yes'&&!('dirty' in form.dataset)||'preview' in form.dataset&&all('input[required],select[required]',form).some(x=>!x.value)
-  if(problem){problem.textContent=waiting?'':data.problem||'';problem.hidden=waiting||!data.problem}
+  if(problem){problem.textContent=waiting||!data.problem?'':typeof about==='function'?about(form,data.problem).said:data.problem;problem.hidden=waiting||!data.problem}
   return data
  }
  // An action form shows what the action would make before it is confirmed.

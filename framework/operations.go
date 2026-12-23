@@ -1,6 +1,7 @@
 package binnenkern
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"maps"
@@ -148,7 +149,7 @@ func (a *Engine) applyOperation(s *State, r Resource, id int, input Row, runRule
 			v = a.recordLink(v)
 		}
 		if !f.check(v) && !(s.trial && v == unanswered) {
-			return nil, fmt.Errorf("invalid %s", k)
+			return nil, fmt.Errorf("invalid %s%s", k, f.because(v))
 		}
 		if x[f.Key] == v {
 			continue
@@ -159,6 +160,10 @@ func (a *Engine) applyOperation(s *State, r Resource, id int, input Row, runRule
 	a.fill(s, r, before, x, input, create)
 	for _, f := range r.Fields {
 		if n, ok := x[f.Key].(float64); ok && f.Lasts != nil {
+			// A clock that ran this long was probably forgotten.
+			if most := f.Lasts.Most; most > 0 && n > most && input[f.Name] == nil && before[f.Key] != n {
+				return nil, errors.New(cmp.Or(f.Lasts.Refusal, fmt.Sprintf("The clock ran for %s hours. Enter %s yourself", plain(n), strings.ToLower(f.Label))))
+			}
 			if err := f.bounds(n); err != nil {
 				return nil, err
 			}

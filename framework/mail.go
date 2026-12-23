@@ -56,6 +56,8 @@ type Mail struct {
 type EmailFields struct {
 	Resource, About, Author, At, To, Copy, Subject, Body, Files, Status, Detail, Tries, Next string
 	From, Key                                                                                string `json:",omitempty"`
+	// Then keeps the action that ran with the email, so that it can be undone.
+	Then string `json:",omitempty"`
 }
 
 // TemplateFields describes texts that people keep for the emails they write
@@ -74,6 +76,9 @@ type MailRecord struct {
 	// Then is an action that belongs to sending the document, such as marking
 	// a quotation as sent.
 	Then string `json:"Then,omitempty"`
+	// Back is an action that undoes Then when the writer takes the email back,
+	// such as starting the clock of an issue again.
+	Back string `json:"Back,omitempty"`
 	// Not names views of records that never go out, such as unapproved orders.
 	Not []string `json:"Not,omitempty"`
 	// Subject and Body are the text to start from before anyone writes a
@@ -172,6 +177,9 @@ func (a *Engine) checkMail() error {
 	}); err != nil {
 		return err
 	}
+	if f := a.resource(e.Resource).field(e.Then); e.Then != "" && (f == nil || f.Type != "string" || !f.Optional || f.Private) {
+		return fmt.Errorf("invalid field %q for mail", e.Then)
+	}
 	states := mailStates
 	if m.Incoming != nil {
 		states = append(slices.Clone(states), mailReceived, mailRead)
@@ -227,6 +235,9 @@ func (a *Engine) checkMail() error {
 		}
 		if d, ok := a.config.Actions[x.Then]; x.Then != "" && (!ok || d.Resource != route || len(d.Inputs) > 0) {
 			return fmt.Errorf("invalid action %q after an email about %s", x.Then, route)
+		}
+		if d, ok := a.config.Actions[x.Back]; x.Back != "" && (!ok || d.Resource != route || len(d.Inputs) > 0 || x.Then == "" || e.Then == "") {
+			return fmt.Errorf("invalid action %q for an email taken back about %s", x.Back, route)
 		}
 		for _, view := range x.Not {
 			if _, ok := a.config.Views[route][view]; !ok {
@@ -554,7 +565,8 @@ func (a *Engine) compose(route string, id, template int) Row {
 	if p, ok := a.config.Prints[route]; ok && a.opens(p.page(route)) {
 		out["document"] = Row{"name": fileName(a.printTitle(r, id) + ".pdf"), "href": "/print/" + joinRecord(route, id) + "?pdf=1&view=1"}
 	}
-	if then := m.Records[route].Then; then != "" && a.unavailable(then, x, a.policy == nil) == "" && a.permits(then, true, a.policy == nil) {
+	// An email that nobody sends does not count as sent, so nothing follows it.
+	if then := m.Records[route].Then; then != "" && a.main().opt.Mailer != nil && a.unavailable(then, x, a.policy == nil) == "" && a.permits(then, true, a.policy == nil) {
 		out["then"] = Row{"name": then, "label": a.config.Actions[then].heading(then)}
 	}
 	if files := a.attachments(route, id); files != nil {
@@ -639,8 +651,29 @@ func (a *Engine) email(form url.Values) (Row, error) {
 	if !a.mayMail(route) || a.policy != nil && num(x[m.author]) != a.actor.User && do != "read" {
 		return nil, forbidden
 	}
-	s := m.full.state.clone()
 	status := argString(x, m.status)
+	did, now := "", a
+	if m.Emails.Then != "" {
+		did = argString(x, m.r.field(m.Emails.Then).Key)
+	}
+	rule := m.Records[route]
+	next := ""
+	switch {
+	case do == "cancel" && did != "" && did == rule.Then && slices.Contains([]string{mailQueued, mailFailed}, status):
+		next = rule.Back
+	case do == "retry" && a.main().opt.Mailer != nil && (status == mailKept || status == mailCanceled && did != "" && did == rule.Then):
+		next = rule.Then
+	}
+	if y := a.state.find(route, record); next != "" && a.permits(next, true, a.policy == nil) && a.unavailable(next, y, a.policy == nil) == "" {
+		var e error
+		if now, e = a.withMail(next, route, record); e != nil {
+			return nil, e
+		}
+		m = now.mailing()
+	} else {
+		next = ""
+	}
+	s := m.full.state.clone()
 	y := s.edit(m.r.Route, id)
 	switch {
 	case do == "cancel" && slices.Contains([]string{mailQueued, mailFailed}, status):
@@ -652,6 +685,9 @@ func (a *Engine) email(form url.Values) (Row, error) {
 			return nil, fmt.Errorf("no mail server is set up yet")
 		}
 		y[m.status], y[m.tries], y[m.next] = mailQueued, 0.0, time.Now().UTC().Format(time.RFC3339Nano)
+		if next != "" && m.Emails.Then != "" {
+			y[m.r.field(m.Emails.Then).Key] = next
+		}
 		delete(y, m.detail)
 	case do == "read" && status == mailReceived:
 		y[m.status] = mailRead
@@ -661,10 +697,22 @@ func (a *Engine) email(form url.Values) (Row, error) {
 		return nil, conflict
 	}
 	y["version"] = float64(num(y["version"]) + 1)
-	if e := a.main().commit(s); e != nil {
+	if e := now.main().commit(s); e != nil {
 		return nil, e
 	}
 	return Row{"id": id, "about": x[m.about], "status": y[m.status]}, nil
+}
+
+// withMail runs the action that belongs to an email, and gives the engine as it
+// is afterwards.
+func (a *Engine) withMail(name, route string, id int) (*Engine, error) {
+	if _, e := a.act(name, Row{"id": float64(id), "version": a.state.find(route, id)["version"]}, a.policy == nil, nil); e != nil {
+		return nil, e
+	}
+	if a.root != nil {
+		return a.root.as(a.actor), nil
+	}
+	return a, nil
 }
 
 func (a *Engine) sendMail(m *mailing, form url.Values) (Row, error) {
@@ -722,20 +770,21 @@ func (a *Engine) sendMail(m *mailing, form url.Values) (Row, error) {
 		return nil, fmt.Errorf("an email holds up to %d MB of files", maxMailBytes>>20)
 	}
 	now := a
-	if then := m.Records[route].Then; then != "" && form.Get("then") == then {
-		if _, e = a.act(then, Row{"id": float64(id), "version": a.state.find(route, id)["version"]}, a.policy == nil, nil); e != nil {
-			return nil, e
-		}
-		if a.root != nil {
-			now = a.root.as(a.actor)
-		}
-		m, k = now.mailing(), now.filing()
+	then := m.Records[route].Then
+	if then == "" || form.Get("then") != then || a.main().opt.Mailer == nil {
+		then = ""
+	} else if now, e = a.withMail(then, route, id); e != nil {
+		return nil, e
 	}
+	m, k = now.mailing(), now.filing()
 	s := m.full.state.clone()
 	at := time.Now().UTC()
 	in := Row{m.Emails.About: about, m.Emails.Author: float64(a.actor.User), m.Emails.At: at.Format(time.RFC3339Nano), m.Emails.To: joinAddresses(to), m.Emails.Subject: subject, m.Emails.Body: body, m.Emails.Status: mailQueued, m.Emails.Tries: 0.0, m.Emails.Next: at.Add(mailHold).Format(time.RFC3339Nano)}
 	if len(cc) > 0 {
 		in[m.Emails.Copy] = joinAddresses(cc)
+	}
+	if then != "" && m.Emails.Then != "" {
+		in[m.Emails.Then] = then
 	}
 	x, e := m.full.applyDocument(&s, *m.r, 0, in, true, keptAction)
 	if e != nil {

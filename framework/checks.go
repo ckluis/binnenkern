@@ -1,6 +1,7 @@
 package binnenkern
 
 import (
+	"cmp"
 	"fmt"
 	"net/http"
 	"slices"
@@ -262,7 +263,7 @@ func (a *Engine) capabilities(route string, id int, editor bool) (Row, error) {
 		op["status"] = "available"
 		if !a.eligible(d, x) {
 			op["status"] = "blocked"
-			op["reason"] = "The current record does not meet the action conditions."
+			op["reason"] = cmp.Or(d.Refusal, a.refusalOf(d, x))
 			row := r.project(x, false)
 			unmet := Row{}
 			for k, required := range d.Require {

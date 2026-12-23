@@ -812,9 +812,29 @@ func (a *Engine) fill(s *State, r Resource, before, x, input Row, create bool) {
 	}
 }
 
+// ownValue is the field whose value an action copies within the record, as in
+// {"iss_before": "$iss_answered"}. It reads the value from before the action.
+func (r *Resource) ownValue(f Field, v any) *Field {
+	text, _ := v.(string)
+	if !strings.HasPrefix(text, "$") {
+		return nil
+	}
+	from := r.fieldOrNil(text[1:])
+	if from == nil || from.Type != f.Type || from.Ref != f.Ref || from.Optional && !f.Optional || from.protected() || from.Unit != f.Unit {
+		return nil
+	}
+	return from
+}
+
 // effects are the values an action sets. A date can be relative, such as $today.
-func (a *Engine) effects(d Action) Row {
+func (a *Engine) effects(d Action, x Row) Row {
 	r, out := a.resource(d.Resource), maps.Clone(d.Set)
+	if x != nil && a.root != nil {
+		// The record can hold values that this person does not see.
+		if full := a.root.state.find(d.Resource, num(x["id"])); full != nil {
+			r, x = a.root.resource(d.Resource), full
+		}
+	}
 	for k, v := range out {
 		if f := r.fieldOrNil(k); f != nil && relativeDay(*f, v) {
 			out[k] = a.relative(fmt.Sprint(v))
@@ -822,6 +842,8 @@ func (a *Engine) effects(d Action) Row {
 			out[k] = a.whoever()
 		} else if f != nil && isNow(*f, v) {
 			out[k] = a.now().Format(momentText)
+		} else if f != nil && r.ownValue(*f, v) != nil {
+			out[k] = x[r.ownValue(*f, v).Key]
 		}
 	}
 	return out

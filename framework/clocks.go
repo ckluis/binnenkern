@@ -63,6 +63,7 @@ var (
 	dayNames    = []string{"Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"}
 	clockTime   = regexp.MustCompile(`^(?:[01][0-9]|2[0-3]):[0-5][0-9]$|^24:00$`)
 	hoursAhead  = regexp.MustCompile(`^in([1-9][0-9]{0,2})hours$`)
+	hoursBack   = regexp.MustCompile(`^last([1-9][0-9]{0,2})hours$`)
 )
 
 // now is the present moment. Tests can set it.
@@ -74,7 +75,7 @@ func (a *Engine) now() time.Time {
 }
 
 // timed tells whether a value in a view changes with the time of the day.
-func timed(v string) bool { return v == "now" || hoursAhead.MatchString(v) }
+func timed(v string) bool { return v == "now" || hoursAhead.MatchString(v) || hoursBack.MatchString(v) }
 
 func (a *Engine) checkClocks() error {
 	c := a.config.Clocks
@@ -463,4 +464,13 @@ func spanText(d time.Duration) string {
 		return fmt.Sprintf("%d h", (m+30)/60)
 	}
 	return fmt.Sprintf("%d h %d min", m/60, m%60)
+}
+
+// hoursSince is how long ago a moment was, or 0 for one that is still to come.
+func (a *Engine) hoursSince(v any) float64 {
+	at, ok := momentOf(v)
+	if !ok {
+		return 0
+	}
+	return hoursOf(max(0, a.now().Sub(at)))
 }

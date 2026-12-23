@@ -460,6 +460,9 @@ func (a *Engine) resolveDay(s string) string {
 	if m := hoursAhead.FindStringSubmatch(s); m != nil {
 		return a.now().Add(time.Duration(parseID(m[1])) * time.Hour).Format(momentText)
 	}
+	if m := hoursBack.FindStringSubmatch(s); m != nil {
+		return a.now().Add(-time.Duration(parseID(m[1])) * time.Hour).Format(momentText)
+	}
 	if m := daysBack.FindStringSubmatch(s); m != nil {
 		return a.day(-parseID(m[1]))
 	}

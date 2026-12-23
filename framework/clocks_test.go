@@ -50,7 +50,7 @@ func helpdesk(t *testing.T, change ...string) string {
 		table("persons", "person_psn", "psn", field("psn_name", "string", own), field("psn_email", "string", own), field("psn_shp_fk", "integer", "")),
 		table("files", "file_fil", "fil", field("fil_about", "string", `,"any":true`), field("fil_usr_fk", "integer", `,"optional":true`), field("fil_at", "string", ""), field("fil_title", "string", own), field("fil_type", "string", ""), field("fil_size", "integer", ""), field("fil_store", "string", `,"optional":true`), field("fil_key", "string", `,"optional":true`+own), field("fil_removed", "boolean", "")),
 		table("emails", "email_eml", "eml", field("eml_about", "string", `,"any":true`), field("eml_usr_fk", "integer", `,"optional":true`), field("eml_at", "string", ""), field("eml_from", "string", `,"optional":true`+own), field("eml_key", "string", `,"optional":true`), field("eml_to", "string", own), field("eml_copy", "string", `,"optional":true`+own),
-			field("eml_subject", "string", `,"limit":250`+own), field("eml_body", "string", `,"limit":2000`+own), field("eml_files", "string", `,"optional":true`), field("eml_status", "string", `,"enum":["queued","sending","sent","kept","failed","canceled","received","read"],"default":"queued"`), field("eml_detail", "string", `,"optional":true`+own), field("eml_tries", "integer", ""), field("eml_next", "string", `,"optional":true`)),
+			field("eml_subject", "string", `,"limit":250`+own), field("eml_body", "string", `,"limit":2000`+own), field("eml_files", "string", `,"optional":true`), field("eml_status", "string", `,"enum":["queued","sending","sent","kept","failed","canceled","received","read"],"default":"queued"`), field("eml_detail", "string", `,"optional":true`+own), field("eml_tries", "integer", ""), field("eml_next", "string", `,"optional":true`), field("eml_then", "string", `,"optional":true`)),
 		table("letters", "letter_ltr", "ltr", field("ltr_name", "string", ""), field("ltr_for", "string", `,"enum":["tickets"],"default":"tickets"`), field("ltr_subject", "string", ""), field("ltr_body", "string", "")),
 		table("runs", "run_run", "run", field("run_schedule", "string", ""), field("run_status", "string", `,"enum":["Running","Ran","Paused","Resumed"]`), field("run_day", "date", ""), field("run_at", "string", ""), field("run_usr_fk", "integer", `,"optional":true`), field("run_done", "integer", ""), field("run_failed", "integer", ""), field("run_detail", "string", `,"optional":true,"limit":4000`)),
 	}, ",") + "]"
@@ -62,17 +62,17 @@ func helpdesk(t *testing.T, change ...string) string {
 		"answer":{"Label":"First answer","Resource":"tickets","Done":"answered","Target":"tic_answer_hours","Calendar":"tic_tms_fk","Since":"tic_answer_since","Spent":"tic_answer_spent","Due":"tic_answer_due","Stopped":"tic_answer_stopped","State":"tic_answer_state"},
 		"solve":{"Label":"Solution","Resource":"tickets","Done":"solved","Paused":"waiting","Target":"tic_solve_hours","Calendar":"tic_tms_fk","Since":"tic_solve_since","Spent":"tic_solve_spent","Due":"tic_solve_due","Stopped":"tic_solve_stopped","State":"tic_solve_state"}}},
 	"Files":{"Resource":"files","About":"fil_about","Author":"fil_usr_fk","At":"fil_at","Title":"fil_title","Type":"fil_type","Size":"fil_size","Store":"fil_store","Key":"fil_key","Removed":"fil_removed","MaxMegabytes":1},
-	"Mail":{"Emails":{"Resource":"emails","About":"eml_about","Author":"eml_usr_fk","At":"eml_at","From":"eml_from","Key":"eml_key","To":"eml_to","Copy":"eml_copy","Subject":"eml_subject","Body":"eml_body","Files":"eml_files","Status":"eml_status","Detail":"eml_detail","Tries":"eml_tries","Next":"eml_next"},
+	"Mail":{"Emails":{"Resource":"emails","About":"eml_about","Author":"eml_usr_fk","At":"eml_at","From":"eml_from","Key":"eml_key","To":"eml_to","Copy":"eml_copy","Subject":"eml_subject","Body":"eml_body","Files":"eml_files","Status":"eml_status","Detail":"eml_detail","Tries":"eml_tries","Next":"eml_next","Then":"eml_then"},
 		"Templates":{"Resource":"letters","Name":"ltr_name","For":"ltr_for","Subject":"ltr_subject","Body":"ltr_body"},
 		"Addresses":{"shops":"shp_email"},"People":{"Resource":"persons","Address":"psn_email","Parties":{"shops":"psn_shp_fk"}},
-		"Records":{"tickets":{"Party":"tic_shp_fk","Then":"answer","Subject":"Re: {title} [{number}]","Body":"Hello {first name},\n\n{me}"},"shops":{"Subject":"About you","Body":"Hello"}},
+		"Records":{"tickets":{"Party":"tic_shp_fk","Then":"answer","Back":"unanswer","Subject":"Re: {title} [{number}]","Body":"Hello {first name},\n\n{me}"},"shops":{"Subject":"About you","Body":"Hello"}},
 		"Incoming":{"Opens":"tickets","Values":{"tic_name":"{subject}","tic_text":"{text}","tic_from":"{address}"},"Party":"tic_shp_fk","Person":"tic_psn_fk","Then":{"tickets":"hear"},"Subject":"We have your question [{number}]","Body":"Thank you. The number is {number}."}},
 	"Schedules":{"Page":"schedules","Log":{"Resource":"runs","Schedule":"run_schedule","Status":"run_status","Day":"run_day","At":"run_at","Person":"run_usr_fk","Done":"run_done","Failed":"run_failed","Detail":"run_detail"},"Items":{
 		"late":{"Label":"Late answers","Resource":"tickets","Scope":"calm","Do":"raise","Date":"tic_answer_due"}}},
 	"Inbox":{"Sources":[{"Name":"due","Label":"Answers due","Resource":"tickets","Scope":"near","Due":"tic_answer_due","Roles":["helper"]}]},
-	"Actions":{"answer":{"Description":"Answered.","Resource":"tickets","Scope":"unsolved","Set":{"tic_status":"Waiting","tic_answered":true}},"hear":{"Description":"The customer wrote.","Resource":"tickets","Set":{"tic_status":"Open"}},
+	"Actions":{"answer":{"Description":"Answered.","Resource":"tickets","Scope":"unsolved","Set":{"tic_status":"Waiting","tic_answered":true}},"unanswer":{"Description":"The answer did not go out.","Resource":"tickets","Scope":"waiting","Set":{"tic_status":"Open","tic_answered":false}},"hear":{"Description":"The customer wrote.","Resource":"tickets","Set":{"tic_status":"Open"}},
 		"solve":{"Description":"Solved.","Resource":"tickets","Scope":"unsolved","Set":{"tic_status":"Solved","tic_answered":true}},"raise":{"Description":"Late.","Resource":"tickets","Scope":"calm","Set":{"tic_late":true}}},
-	"Policies":{"helper":{"Shared":["users","shops","persons","tickets","times","levels"],"Create":["tickets"],"Edit":["tickets"],"Email":["tickets","shops"],"Actions":["answer","solve"],"Pages":["tickets"]}}}`
+	"Policies":{"helper":{"Shared":["users","shops","persons","tickets","times","levels"],"Create":["tickets"],"Edit":["tickets"],"Email":["tickets","shops"],"Actions":["answer","unanswer","solve"],"Pages":["tickets"]}}}`
 	for i := 0; i < len(change); i += 2 {
 		if !strings.Contains(app+model, change[i]) {
 			t.Fatal("nothing to change:", change[i])
@@ -362,6 +362,44 @@ func TestClocksAndIncomingMail(t *testing.T) {
 	act("ben", "answer", 2, 200)
 	holds(t, send("From: max@bolt.example\nAuto-Submitted: auto-replied\nSubject: Away\nIn-Reply-To: <3@bolt.example>\nMessage-ID: <6@bolt.example>\n\nAway", 200), `"about":"tickets/2"`)
 	is(2, "status", "Waiting", "solve_state", clockPaused)
+
+	// Whoever takes an answer back still has to answer, so the clock goes on.
+	act("ben", "unanswer", 2, 200)
+	answer := []string{"about", "tickets/2", "to", "max@bolt.example", "subject", "Re: [TIC-2]", "body", "Try again", "then", "answer"}
+	d.form("ben", "/api/emails", 200, answer...)
+	is(2, "status", "Waiting", "answered", true, "solve_state", clockPaused)
+	taken := fmt.Sprint(a.state.last("emails"))
+	d.form("ben", "/api/emails", 200, "do", "cancel", "id", taken)
+	is(2, "status", "Open", "answered", false, "solve_state", clockRunning)
+	d.form("ben", "/api/emails", 200, "do", "retry", "id", taken)
+	is(2, "status", "Waiting", "answered", true)
+	d.form("ben", "/api/emails", 200, "do", "cancel", "id", taken)
+	// An email without the action leaves the ticket alone, also when it is
+	// taken back.
+	act("ben", "answer", 2, 200)
+	d.form("ben", "/api/emails", 200, answer[:8]...)
+	d.form("ben", "/api/emails", 200, "do", "cancel", "id", fmt.Sprint(a.state.last("emails")))
+	is(2, "status", "Waiting")
+	act("ben", "unanswer", 2, 200)
+	// Without a mail server nothing goes out, so nothing counts as answered.
+	mailer := a.opt.Mailer
+	a.opt.Mailer = nil
+	d.form("ben", "/api/emails", 200, answer...)
+	is(2, "status", "Open", "answered", false, "solve_state", clockRunning)
+	kept := fmt.Sprint(a.state.last("emails"))
+	for range 20 {
+		if _, e := a.claimMail(time.Now().Add(time.Hour)); e != nil {
+			t.Fatal(e)
+		}
+	}
+	if x := a.state.find("emails", parseID(kept)); x["status"] != mailKept {
+		t.Fatal(x)
+	}
+	a.opt.Mailer = mailer
+	d.form("ben", "/api/emails", 200, "do", "retry", "id", kept)
+	is(2, "status", "Waiting", "answered", true, "solve_state", clockPaused)
+	d.form("ben", "/api/emails", 200, "do", "cancel", "id", kept)
+	act("ben", "answer", 2, 200)
 
 	// An answer about another kind of record waits for whoever wrote.
 	d.form("ben", "/api/emails", 200, "about", "shops/1", "to", "office@acme.example", "subject", "About you", "body", "Hello")

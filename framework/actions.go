@@ -113,6 +113,29 @@ func (a *Engine) eligible(d Action, x Row) bool {
 	}
 	return len((&view{a: a}).scope([]Row{row}, d.Resource, d.Scope)) > 0
 }
+
+// refusalOf names the first condition of an action that a record does not meet,
+// in the words of the screen. It stays vague about what the caller cannot see.
+func (a *Engine) refusalOf(d Action, x Row) string {
+	r, v := a.resource(d.Resource), &view{a: a}
+	row := r.project(x, false)
+	var f *Field
+	for _, key := range sortedKeys(d.Require) {
+		if row[key] != d.Require[key] && f == nil {
+			f = r.field(key)
+		}
+	}
+	for _, rule := range a.config.Views[d.Resource][d.Scope] {
+		if f == nil && len(v.scopeRule([]Row{row}, rule)) == 0 {
+			f = r.field(rule.Field)
+		}
+	}
+	if f != nil {
+		return "Not possible while " + strings.ToLower(f.Label) + " is " + cmp.Or(v.cell(*f, row), "empty") + "."
+	}
+	return "This is not possible for the record as it is now."
+}
+
 func (a *Engine) actionSchema(d Action) Row {
 	id := Row{"type": "integer", "minimum": 1}
 	props := Row{"id": id, "version": id}
@@ -196,7 +219,7 @@ func (a *Engine) actionValues(d Action, x, in Row) (Row, error) {
 			continue
 		}
 		if v == nil || !f.check(v) {
-			return nil, fmt.Errorf("invalid %s", k)
+			return nil, fmt.Errorf("invalid %s%s", k, f.because(v))
 		}
 		if f.Ref != "" && a.state.find(f.Ref, num(v)) == nil {
 			return nil, forbidden
@@ -283,7 +306,7 @@ func (a *Engine) act(name string, in Row, editor bool, trial *State) (Row, error
 			}
 		}
 	}
-	for k, v := range a.effects(d) {
+	for k, v := range a.effects(d, x) {
 		values[k] = v
 	}
 	root := a
@@ -429,7 +452,7 @@ func (a *Engine) tick(now time.Time) error {
 		} else {
 			r := a.resource(d.Resource)
 			values := Row{r.prefix() + "_version": x["version"]}
-			for k, v := range a.effects(d) {
+			for k, v := range a.effects(d, x) {
 				values[k] = v
 			}
 			_, err := a.applyOperation(&s, *r, j.ID, values, j.Run == 0 || j.Run > 0 && strings.HasPrefix(s.Runs[j.Run-1].Name, "after/"), j.Action)
@@ -731,7 +754,7 @@ func (a *Engine) unavailable(name string, x Row, editor bool) string {
 		return reason
 	}
 	if !a.eligible(d, x) {
-		return cmp.Or(d.Refusal, "The current record does not meet the action conditions.")
+		return cmp.Or(d.Refusal, a.refusalOf(d, x))
 	}
 	for _, k := range d.Inputs {
 		if list, limited := a.chosen(d, k, x); limited && len(list) == 0 && !slices.Contains(d.Optional, k) {

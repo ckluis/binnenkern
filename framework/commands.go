@@ -1,8 +1,8 @@
 package binnenkern
 
 import (
+	"cmp"
 	"fmt"
-	"maps"
 	"net/http"
 	"regexp"
 	"slices"
@@ -16,6 +16,9 @@ import (
 const (
 	maxFound     = 12
 	maxFoundEach = 5
+	// The last documents of a customer or supplier whose name matches.
+	maxOfParty     = 9
+	maxOfPartyEach = 3
 )
 
 var recordNumber = regexp.MustCompile(`^(?:([a-z]{3})[- ]?)?#?([1-9][0-9]{0,8})$`)
@@ -56,9 +59,9 @@ func (a *Engine) recordCommands(route string, id int, editor bool) (Row, []Row, 
 		return nil, nil, missing
 	}
 	actions := []Row{}
-	for _, name := range slices.Sorted(maps.Keys(a.config.Actions)) {
+	for _, name := range a.actionsOf(route) {
 		d := a.config.Actions[name]
-		if d.Resource != route || !a.permits(name, true, editor) {
+		if !a.permits(name, true, editor) {
 			continue
 		}
 		// A page has its own form for an action with links or lines. The menu can
@@ -117,7 +120,12 @@ func (a *Engine) found(r Resource, x Row) Row {
 func (a *Engine) recordPath(route string, id int) string {
 	if a.policy == nil || len(a.policy.Pages) > 0 {
 		if !a.hasPage(route, "[id].html") || !a.opens(route) {
-			return ""
+			// Another page can show the record, such as what a customer owes.
+			also := a.config.Presentation[route].Page
+			if also == "" || !a.hasPage(also, "[id].html") || !a.opens(also) {
+				return ""
+			}
+			route = also
 		}
 	}
 	return fmt.Sprintf("/%s/%d", route, id)
@@ -190,11 +198,110 @@ func (a *Engine) lookUp(q string) []Row {
 			}
 		}
 	}
-	for _, h := range append(first, later...) {
-		if len(out) == maxFound {
-			break
+	for _, h := range first {
+		if len(out) < maxFound {
+			out = append(out, a.found(h.r, h.x))
 		}
-		out = append(out, a.found(h.r, h.x))
+	}
+	out = append(out, a.ofParty(q, out)...)
+	for _, h := range later {
+		if len(out) < maxFound {
+			out = append(out, a.found(h.r, h.x))
+		}
 	}
 	return out
+}
+
+// ofParty finds the last documents about whoever is called q, such as the
+// invoices of a customer. The caller may not have a page for the customer.
+func (a *Engine) ofParty(q string, had []Row) []Row {
+	parties := map[string][]Row{}
+	var lists [][]Row
+	for _, r := range a.model {
+		if a.config.Presentation[r.Route].Party == "" || a.recordPath(r.Route, 1) == "" {
+			continue
+		}
+		var of []Row
+		for _, name := range choices(a.config.Presentation[r.Route].Party) {
+			f := r.field(name)
+			if f == nil || f.protected() || a.resource(f.Ref) == nil {
+				continue
+			}
+			to := *a.resource(f.Ref)
+			if _, done := parties[f.Ref]; !done {
+				parties[f.Ref] = a.byName(to, q)
+			}
+			for _, party := range parties[f.Ref] {
+				for _, x := range a.lastOf(r, *f, party["id"], maxOfPartyEach) {
+					row := a.found(r, x)
+					row["party"] = a.recordTitle(to, party)
+					if !slices.ContainsFunc(append(had, of...), func(y Row) bool { return y["resource"] == row["resource"] && y["id"] == row["id"] }) {
+						of = append(of, row)
+					}
+				}
+			}
+		}
+		lists = append(lists, of[:min(len(of), maxOfPartyEach)])
+	}
+	// One of each kind first, so many invoices do not hide the order.
+	out := []Row{}
+	for n := range maxOfPartyEach {
+		for _, of := range lists {
+			if n < len(of) && len(out) < maxOfParty {
+				out = append(out, of[n])
+			}
+		}
+	}
+	return out
+}
+
+// byName finds records whose title has a word that starts with q.
+func (a *Engine) byName(r Resource, q string) []Row {
+	name := cmp.Or(a.config.Presentation[r.Route].Title, r.prefix()+"_name")
+	f := r.field(name)
+	if f == nil || f.Type != "string" || f.protected() {
+		return nil
+	}
+	var out []Row
+	for _, x := range slices.Backward(a.titled(r, *f, q)) {
+		title := strings.ToLower(argString(x, f.Key))
+		if strings.HasPrefix(title, q) || strings.Contains(title, " "+q) {
+			out = append(out, x)
+		}
+		if len(out) == maxOfPartyEach {
+			break
+		}
+	}
+	return out
+}
+
+// lastOf gives the last records that link to another one, newest first.
+func (a *Engine) lastOf(r Resource, f Field, id any, n int) []Row {
+	v := view{a: a}
+	if l := v.lazily(r.Route); l != nil {
+		return l.filter(f.Name, "eq", id).newest(n)
+	}
+	rows := a.state.where(r.Route, f.Key, id)
+	out := slices.Clone(rows[max(0, len(rows)-n):])
+	slices.Reverse(out)
+	return out
+}
+
+// party names who a record is about, such as the customer of an invoice.
+func (v *view) party(route string, id any) string {
+	r := v.a.resource(route)
+	if r == nil || v.a.config.Presentation[route].Party == "" {
+		return ""
+	}
+	x := v.a.state.find(route, idIn(id))
+	for _, name := range choices(v.a.config.Presentation[route].Party) {
+		f := r.field(name)
+		if f == nil || x == nil || x[f.Key] == nil || v.a.resource(f.Ref) == nil {
+			continue
+		}
+		if y := v.a.state.find(f.Ref, num(x[f.Key])); y != nil {
+			return v.a.recordTitle(*v.a.resource(f.Ref), y)
+		}
+	}
+	return ""
 }

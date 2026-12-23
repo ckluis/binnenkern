@@ -241,6 +241,10 @@ func (a *Engine) enforceState(r Resource, old, x Row, transition bool, action st
 			}
 			if from != "" && !draft && !(partly && action != "") {
 				for _, key := range l.Frozen {
+					// An action that asks for the field is a way to change it.
+					if slices.Contains(a.config.Actions[action].Inputs, key) {
+						continue
+					}
 					field := r.field(key)
 					if old[field.Key] != x[field.Key] {
 						if f.Follows != "" {

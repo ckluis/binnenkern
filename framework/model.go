@@ -1022,6 +1022,46 @@ func (f Field) check(v any) bool {
 	return false
 }
 
+// because says what is wrong with a value, in words that fit after the name of
+// the field. It is empty when the rule has no simple words.
+func (f Field) because(v any) string {
+	text, isText := v.(string)
+	n, isNumber := v.(float64)
+	switch {
+	case f.check(v):
+		return ""
+	case v == nil || isText && strings.TrimSpace(text) == "":
+		return ": cannot be empty"
+	case f.Type == "date":
+		return ": must be a day such as 2026-12-31"
+	case f.Type == "boolean":
+		return ": must be yes or no"
+	case f.Type == "string" && isText && f.Limit > 0 && utf8.RuneCountInString(text) > f.Limit:
+		return fmt.Sprintf(": can have %d characters at most", f.Limit)
+	case f.Type == "string" && isText && len(f.Enum) > 0:
+		return ": must be one of " + strings.Join(f.Enum, ", ")
+	case (f.Type == "integer" || f.Type == "number") && !isNumber:
+		return ": must be a number"
+	case isNumber && f.Minimum != nil && n < *f.Minimum:
+		return ": must be at least " + plain(*f.Minimum)
+	case isNumber && f.Maximum != nil && n > *f.Maximum:
+		return ": can be " + plain(*f.Maximum) + " at most"
+	case isNumber && isMoney(f.Unit) && !f.Signed && n < 0:
+		return ": cannot be below zero"
+	case isNumber && f.Type == "integer" && n != math.Trunc(n):
+		return ": must be a whole number"
+	}
+	return ""
+}
+
+// taken says that a value belongs to another record already.
+func (f Field) taken(v any, by string) error {
+	if text, ok := v.(string); ok {
+		return fmt.Errorf("%s %s is already used by another %s", f.Label, text, by)
+	}
+	return fmt.Errorf("this %s is already used by another %s", strings.ToLower(f.Label), by)
+}
+
 // minor tells whether an amount of money has no more digits than its currency.
 func (f Field) minor(n float64) bool {
 	if !isMoney(f.Unit) {
@@ -1163,7 +1203,7 @@ func (a *Engine) validateRecords(s State, r *Resource, pick map[string]map[int]b
 				}
 			}
 			if !f.check(v) || !f.currencyValid(*r, x) {
-				return fmt.Errorf("invalid %s on %s #%d", f.Name, r.Route, id)
+				return fmt.Errorf("invalid %s on %s #%d%s", f.Name, r.Route, id, f.because(v))
 			}
 			if len(f.Within) > 0 && v != nil {
 				group := f.Name
@@ -1173,11 +1213,11 @@ func (a *Engine) validateRecords(s State, r *Resource, pick map[string]map[int]b
 				if repeated(group, f.Key, v, func(y Row) bool {
 					return !slices.ContainsFunc(f.Within, func(k string) bool { return y[r.field(k).Key] != x[r.field(k).Key] })
 				}) {
-					return fmt.Errorf("another %s of this %s has the same %s", strings.ToLower(r.noun()), strings.ToLower(r.field(f.Within[0]).Label), strings.ToLower(f.Label))
+					return f.taken(v, strings.ToLower(r.noun())+" of this "+strings.ToLower(r.field(f.Within[0]).Label))
 				}
 			}
 			if f.Unique && v != nil && repeated(f.Name, f.Key, v, func(Row) bool { return true }) {
-				return fmt.Errorf("another %s has the same %s", strings.ToLower(r.noun()), f.Label)
+				return f.taken(v, strings.ToLower(r.noun()))
 			}
 			if f.Any && v != nil {
 				if route, to := splitRecord(v); a.resource(route) == nil || s.find(route, to) == nil {

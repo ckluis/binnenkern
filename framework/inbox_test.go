@@ -160,7 +160,7 @@ func TestInbox(t *testing.T) {
 	}
 
 	// The command menu names what a record allows, and why something is not.
-	has(t, a.do("GET", "/api/commands?resource=orders&id=1", "", 200), `"number":"SOR-1"`, `"label":"Ship order"`, `"name":"confirm_order"`, "does not meet")
+	has(t, a.do("GET", "/api/commands?resource=orders&id=1", "", 200), `"number":"SOR-1"`, `"label":"Ship order"`, `"name":"confirm_order"`, "Not possible while status is Confirmed.")
 	// What does not fit now comes after what does.
 	if first := a.do("GET", "/api/commands?resource=orders&id=1", "", 200); strings.Index(first, `"name":"ship_order"`) > strings.Index(first, `"name":"confirm_order"`) {
 		t.Fatalf("an action that does not fit comes before one that does: %s", first)

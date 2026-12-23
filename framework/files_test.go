@@ -713,7 +713,7 @@ func TestPDF(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	if !bytes.HasPrefix(raw, []byte("%PDF-1.4")) || !bytes.HasSuffix(bytes.TrimSpace(raw), []byte("%%EOF")) || bytes.Contains(raw, []byte("Only on")) || bytes.Count(raw, []byte("/Type/Page/")) < 2 {
+	if !bytes.HasPrefix(raw, []byte("%PDF-1.4")) || !bytes.HasSuffix(bytes.TrimSpace(raw), []byte("%%EOF")) || strings.Contains(pageText(t, raw), "Only on") || !strings.Contains(pageText(t, raw), "Draft") || bytes.Count(raw, []byte("/Type/Page/")) < 2 {
 		t.Fatalf("%.300s", raw)
 	}
 	// Each entry of the table of contents has to point at its object.

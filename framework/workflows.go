@@ -359,6 +359,12 @@ func (a *Engine) advance(s *State, run *Run, now time.Time) error {
 	var x Row
 	run.Updated = now
 	run.Waiting = ""
+	// What the lines share of an amount that just changed is there to be booked.
+	if run.Next == 0 && s.touched != nil && a.shares(run.Resource) {
+		if err := a.shareOut(s, false); err != nil {
+			return err
+		}
+	}
 	for run.Next < len(f.Steps) {
 		step := f.Steps[run.Next]
 		// An earlier step may have replaced the record it changed.
@@ -409,7 +415,7 @@ func (a *Engine) advance(s *State, run *Run, now time.Time) error {
 				continue
 			}
 			values := Row{to.prefix() + "_version": target["version"]}
-			maps.Copy(values, a.effects(d))
+			maps.Copy(values, a.effects(d, target))
 			// The action starts its own runs. What this one made stays here.
 			made := s.made
 			s.made = nil

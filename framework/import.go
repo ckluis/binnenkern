@@ -772,7 +772,7 @@ func (a *Engine) runImport(route string, in importInput, preview bool) (Row, err
 				if f := target.field(name); f.Unique && v != nil {
 					id := name + "\x00" + plain(v)
 					if taken[id] || len(full.state.where(route, f.Key, v)) > 0 {
-						fail("another %s has the same %s", strings.ToLower(target.noun()), f.Label)
+						fail("%v", f.taken(v, strings.ToLower(target.noun())))
 					}
 					taken[id] = true
 				}
