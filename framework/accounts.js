@@ -1,7 +1,85 @@
 // Small help on the pages about signing in. Every form works without it.
 (()=>{
 const all=(q,at=document)=>[...at.querySelectorAll(q)]
+// Bytes travel as text without signs that mean something in an address.
+const text=b=>btoa(String.fromCharCode(...new Uint8Array(b))).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'')
+const bytes=s=>Uint8Array.from(atob(s.replace(/-/g,'+').replace(/_/g,'/')),c=>c.charCodeAt(0))
+const known=w=>w.known.map(id=>({type:'public-key',id:bytes(id)}))
+const make=async w=>{
+ const x=await navigator.credentials.create({publicKey:{rp:{id:w.host,name:w.app},user:{id:bytes(w.user),name:w.login,displayName:w.name},challenge:bytes(w.challenge),
+  pubKeyCredParams:[-7,-8,-257].map(alg=>({type:'public-key',alg})),excludeCredentials:known(w),authenticatorSelection:{residentKey:'preferred',userVerification:'preferred'},attestation:'none'}})
+ const r=x.response
+ return {id:x.id,client:text(r.clientDataJSON),data:text(r.getAuthenticatorData()),public:text(r.getPublicKey()||new ArrayBuffer(0))}
+}
+const use=async(w,alone,more)=>{
+ const x=await navigator.credentials.get({publicKey:{rpId:w.host,challenge:bytes(w.challenge),allowCredentials:known(w),userVerification:alone?'required':'preferred'},...more})
+ const r=x.response
+ return {id:x.id,client:text(r.clientDataJSON),data:text(r.authenticatorData),signature:text(r.signature),user:r.userHandle?text(r.userHandle):''}
+}
+const ask=async(form,values)=>{
+ const answer=await fetch(form.action,{method:'POST',body:new URLSearchParams(values)})
+ const said=await answer.json().catch(()=>({wrong:'Something went wrong. Load the page again.'}))
+ if(!answer.ok)throw Object.assign(Error(said.wrong),{said:true})
+ return said
+}
+const send=(form,proof)=>{
+ for(const [name,value] of Object.entries(proof)){
+  let input=form.querySelector(`input[type=hidden][name="${name}"]`)
+  if(!input){input=document.createElement('input');input.type='hidden';input.name=name;form.append(input)}
+  input.value=value
+ }
+ form.submit()
+}
+const why=(e,adding)=>e.said?e.message:
+ e.name==='InvalidStateError'?'This device already has a passkey for you here.':
+ e.name==='SecurityError'?'Passkeys do not work at this address.':
+ e.name==='NotAllowedError'?(adding?'No passkey was made. Try again when you are ready.':'No passkey was used. Try again, or choose another way.'):
+ 'This device could not do that. Try another one.'
+let waits
+// The browser offers passkeys in the field for the login, without a question.
+const offer=async form=>{
+ if(!await PublicKeyCredential.isConditionalMediationAvailable?.())return
+ const mine=waits=new AbortController
+ // What is asked for is only good for ten minutes.
+ const again=setTimeout(()=>{mine.abort();if(waits===mine)offer(form)},9*60*1000)
+ try{const w=await ask(form,{do:'ask'});if(mine.signal.aborted)return;send(form,{...await use(w,true,{mediation:'conditional',signal:mine.signal}),token:w.token})}catch{}finally{clearTimeout(again)}
+}
+const passkey=form=>{
+ const kind=form.dataset.passkey,wrong=form.querySelector('[data-wrong]'),button=form.querySelector('button:not([type=button])')
+ if(!window.PublicKeyCredential){
+  if(kind!=='enter'){wrong.textContent='This browser cannot use passkeys. Try a newer one.';wrong.hidden=false;button.disabled=true}
+  return
+ }
+ form.hidden=false
+ form.addEventListener('submit',async e=>{
+  e.preventDefault()
+  if(button.disabled)return
+  button.disabled=true;wrong.hidden=true
+  waits?.abort();waits=null
+  const adding=kind==='add'||kind==='first'
+  try{
+   let w
+   if(kind==='enter')w=await ask(form,{do:'ask'})
+   else if(kind==='add')w=await ask(form,{do:'ready',old:form.elements.old.value})
+   else w=JSON.parse(form.dataset.wanted)
+   const proof=adding?await make(w):await use(w,kind==='enter')
+   if(w.token)proof.token=w.token
+   if(form.elements.old)form.elements.old.value=''
+   send(form,proof)
+  }catch(e){wrong.textContent=why(e,adding);wrong.hidden=false;button.disabled=false}
+ })
+ if(kind==='enter'){
+  if(form.dataset.unknown)PublicKeyCredential.signalUnknownCredential?.({rpId:form.dataset.host,credentialId:form.dataset.unknown}).catch(()=>{})
+  offer(form)
+ }
+}
 const ready=at=>{
+ for(const form of all('[data-passkey]',at))passkey(form)
+ // A device forgets passkeys that were removed here.
+ for(const card of all('[data-kept]',at)){
+  const w=JSON.parse(card.dataset.kept)
+  if(w.user&&w.host&&window.PublicKeyCredential)PublicKeyCredential.signalAllAcceptedCredentials?.({rpId:w.host,userId:w.user,allAcceptedCredentialIds:w.known}).catch(()=>{})
+ }
  for(const b of all('[data-show]',at)){
   const input=b.parentElement.querySelector('input')
   b.hidden=false

@@ -1521,11 +1521,23 @@ go run ./cmd/binnenkern -app apps/fieldwork -invite ann@example.com
 
 Somebody new gets the role `admin` and the first user, unless `-invite-role` and `-invite-person` say otherwise.
 
-**The People page** at `/app/access` is for administrators. They invite people, choose and change roles, stop somebody and let them back in, sign somebody out everywhere and read what happened. Its list of roles comes from the policies, so it always says what a role may really do. Nobody can stop or demote themselves, and the last administrator stays. Everybody has `/app/my_access` with their password and the browsers they are signed in on.
+**The People page** at `/app/access` is for administrators. They invite people, choose and change roles, stop somebody and let them back in, sign somebody out everywhere and read what happened. Its list of roles comes from the policies, so it always says what a role may really do. Nobody can stop or demote themselves, and the last administrator stays. Everybody has `/app/my_access` with their password, their passkeys and the browsers they are signed in on.
 
 **Links.** An invitation works once, for three days. The page shows the link once, so an administrator can hand it over. With a mail server and `BINNENKERN_ADDRESS`, such as `https://crm.example.com`, it also goes out by email, and people can ask for a new password themselves.
 
 **Keys.** A program signs in with `Authorization: Bearer bkk_…`. An administrator makes the key on the People page, with a role, a person whose records count as its own and an end of at most a year. It is shown once. A key is never an administrator.
+
+**Passkeys.** Everybody can add up to twenty of them under `/app/my_access`, with their password. A phone, a computer, a password manager or a security key keeps the passkey, and this server only has its public half. There are three ways to use one:
+
+- **Alone.** The sign-in page offers it as soon as anybody here has a passkey. The device has to check the person, with a finger, a face or a PIN.
+- **After the password.** Whoever has a passkey needs it from then on, unless they say that their password is enough.
+- **Because the role asks for it.** An administrator decides that on the tab with roles. Nobody of that role goes on without a passkey, whatever they chose themselves. Who has none adds one after the next right password. That first one protects as well as the password does, so ask people to add it soon.
+
+An administrator can remove the passkeys of somebody who lost the device. For their own passkeys everybody needs the password, and a link for a new password does not go around the passkey. If the last administrator loses theirs, `-invite` on the server removes the passkeys and makes a new link.
+
+Passkeys belong to a name. They work at `BINNENKERN_ADDRESS`, or at `localhost` on your own computer, and not at `127.0.0.1` or another address with numbers. If the application moves to another name, everybody adds a new one, so make the first link on the server again. With an identity provider, that provider asks for them.
+
+The checks follow [Web Authentication](https://www.w3.org/TR/webauthn-3/). They are in `framework/accounts_passkeys.go` and use only the standard library of Go. The server does not ask who made a device, so it needs no certificates of makers and no parser for their formats. If you may only accept certain devices, use an identity provider.
 
 What holds for every sign-in:
 
@@ -1536,10 +1548,11 @@ What holds for every sign-in:
 | Session | Ends after 12 hours without use, after 30 days, with a new password, and at once when somebody is stopped or gets another role |
 | Wrong attempts | Five per login and address, then a wait that grows to 15 minutes. Ten per login from strange addresses and 40 per address in 15 minutes |
 | After 100 in a row | The password no longer works until there is a new link. Strangers cannot lock out a person at an address they signed in from before |
+| Passkeys | ES256, EdDSA or RS256. Each question works once, for ten minutes, and only at this site. A device that counts backwards is refused, because it may be a copy |
 | Unknown logins | Get the same answers after the same work |
-| Log | Sign-ins, wrong passwords and changes, for 13 months. In PostgreSQL the database refuses to change it. A file keeps the last 5,000 lines |
+| Log | Sign-ins, wrong passwords, refused passkeys and changes, for 13 months. In PostgreSQL the database refuses to change it. A file keeps the last 5,000 lines |
 
-There is no second step yet. Everything lives apart from the records, in tables that start with `access_` or in `access.json` next to the state file, so no list, export, history or report holds any of it. A backup of the database does.
+Everything lives apart from the records, in tables that start with `access_` or in `access.json` next to the state file, so no list, export, history or report holds any of it. A backup of the database does.
 
 **Behind a proxy.** The server only listens to its own computer. The proxy has to end HTTPS and to add the address of the browser at the end of `X-Forwarded-For`. Without that, all visitors share one limit for wrong attempts. Cookies are sent over HTTPS only when `BINNENKERN_ADDRESS` starts with `https://`, or the proxy sets `X-Forwarded-Proto`.
 
@@ -1651,7 +1664,7 @@ Each entry in Workflows in app.json has a Resource and either an On signal or a 
 ```
 
 - An action's own `Set` takes a date relative to today as well, such as `{"rmd_sent": "$today"}`.
-- Create writes a related record with validated constants, source fields such as $opp_id, or a date: $today, $tomorrow, $lastMonthEnd or a number of days ahead such as $in30days. Once limits a named flow to one run per record. Preserve its name across releases. Existing onboarding markers and legacy fired keys still prevent duplicate kickoffs.
+- Create writes a related record with validated constants, source fields such as $opp_id, or a date: $today, $tomorrow, $monthStart, $monthEnd, $lastMonthEnd or a number of days ahead such as $in30days. Once limits a named flow to one run per record. Preserve its name across releases. Existing onboarding markers and legacy fired keys still prevent duplicate kickoffs.
 - Do runs a named action on the source, or on the record named by Of, with everything that action starts: `{"Do": "win_deal", "Of": "$quo_opp_fk"}`. The action takes no input. When the record does not meet its conditions the step is skipped, and the run says so. The app refuses to start when a workflow would start itself again.
 - `If` in a step names a value, such as `$sol_to_check`. The step runs, or a line takes part, when it is given and not zero. Of and Each with the same resource change each line of the record itself: `{"Of": "order_lines", "Each": "order_lines", "Set": {"sol_cpl_fk": "$sol_prd_fk.prd_cpl_delivery_fk"}}`.
 - Emit appends a timeline entry. When applies a named view as a step condition.

@@ -62,6 +62,7 @@ type accessPerson struct {
 	State, Kind, Seen, Until, User     string
 	Self, Program                      bool
 	Team                               map[int]bool
+	Passkeys                           int
 }
 type accessOption struct {
 	Value, Label, Note string
@@ -72,6 +73,10 @@ type accessRole struct {
 	People                        int
 	Opens, Creates, Changes, Runs []string
 	Sees                          int
+	// Second tells that the role always needs a passkey, and Ready how many of
+	// its people have one.
+	Second bool
+	Ready  int
 }
 
 // ago says when something was in the words of a person.
@@ -109,7 +114,7 @@ func timeLeft(d time.Duration) string {
 func (v *view) person(x *account, links map[int]time.Time) accessPerson {
 	a := v.a.main()
 	now := a.door.time()
-	p := accessPerson{ID: x.ID, Login: x.Login, Name: cmpOr(a.userName(x.User), x.Name), RoleKey: x.Role, Role: a.roleLabel(x.Role), Seen: v.ago(x.Seen), Program: x.Program, Team: map[int]bool{}}
+	p := accessPerson{ID: x.ID, Login: x.Login, Name: cmpOr(a.userName(x.User), x.Name), RoleKey: x.Role, Role: a.roleLabel(x.Role), Seen: v.ago(x.Seen), Program: x.Program, Team: map[int]bool{}, Passkeys: len(x.Passkeys)}
 	if x.Program {
 		p.User, p.Name = p.Name, x.Login
 	}
@@ -224,6 +229,16 @@ func (v *view) accessPage() (template.HTML, error) {
 			data["Done"] = "Your password is changed. Every other browser has to sign in again."
 		case "out":
 			data["Done"] = "Every other browser is signed out."
+		case "added":
+			data["Done"] = "Your passkey is ready. You can sign in with it from now on."
+		case "named":
+			data["Done"] = "The passkey has its new name."
+		case "remove":
+			data["Done"] = "The passkey is removed. It no longer opens this application."
+		case "single":
+			data["Done"] = "Your password is enough to sign in from now on."
+		case "both":
+			data["Done"] = "Your password needs a passkey as well from now on."
 		}
 	}
 	tab := v.args.Get("tab")
@@ -262,7 +277,7 @@ func (v *view) accessPage() (template.HTML, error) {
 	var people, programs []accessPerson
 	taken := map[int]bool{}
 	count := map[string]int{}
-	total := map[string]int{}
+	total, ready := map[string]int{}, map[string]int{}
 	var shown *accessPerson
 	var chosen *account
 	for _, x := range all {
@@ -276,6 +291,9 @@ func (v *view) accessPage() (template.HTML, error) {
 			count[p.Kind]++
 			if !x.Stopped {
 				total[x.Role]++
+				if len(x.Passkeys) > 0 {
+					ready[x.Role]++
+				}
 			}
 		}
 		if x.ID == id {
@@ -314,6 +332,19 @@ func (v *view) accessPage() (template.HTML, error) {
 	data["Link"], data["Key"] = v.visit.offer, v.visit.key
 	data["Inviting"], data["Form"] = form.Get("do") == "invite" || form.Get("do") == "key", Row{"Login": form.Get("login"), "Name": form.Get("name"), "Subject": form.Get("subject")}
 	if mine {
+		if chosen == nil {
+			return "", nil
+		}
+		type key struct {
+			ID, Name, Added, Used string
+			Synced, Elsewhere     bool
+		}
+		var keys []key
+		for _, k := range chosen.Passkeys {
+			keys = append(keys, key{k.ID, k.Name, v.a.stamp(k.Added.Format(time.RFC3339Nano)), v.ago(k.Used), k.Synced, k.Place != v.visit.at.host})
+		}
+		data["Passkeys"], data["Single"], data["Asked"], data["Able"], data["Device"] = keys, chosen.Single, b.asks(chosen.Role), v.visit.at.host != "", v.visit.device
+		data["Wanted"] = wantedText(a.wanted("", chosen, v.visit.at))
 		return a.accessPart(name, data)
 	}
 	if id > 0 && shown == nil {
@@ -368,7 +399,7 @@ func (v *view) accessPage() (template.HTML, error) {
 		var list []accessRole
 		for _, key := range a.roleNames() {
 			x := a.explainRole(key)
-			x.People = total[key]
+			x.People, x.Ready, x.Second = total[key], ready[key], b.asks(key)
 			list = append(list, x)
 		}
 		data["Explained"] = list

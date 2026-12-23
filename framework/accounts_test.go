@@ -2,6 +2,7 @@ package binnenkern
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"html"
@@ -17,6 +18,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"golang.org/x/crypto/argon2"
 )
 
 // These passwords only exist in tests.
@@ -123,7 +126,9 @@ func (g *guest) do(method, path string, form url.Values) heard {
 		r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	}
 	for k, v := range g.header {
-		if v == "" {
+		if k == "Host" {
+			r.Host = v
+		} else if v == "" {
 			r.Header.Del(k)
 		} else {
 			r.Header.Set(k, v)
@@ -577,7 +582,7 @@ func TestAccountAttacks(t *testing.T) {
 	boss = p.signed("10.0.0.1", "boss@example.com", testWords)
 	boss.says(boss.post("/app/access", 200, "do", "link", "person", p.id("boss@example.com")), "asks for the present one")
 	boss.says(boss.post("/app/my_access", 200, "do", "password", "old", "a guess", "password", otherWords), "not right")
-	boss.says(boss.get("/app/access?tab=log", 200), "Wrong password while changing it")
+	boss.says(boss.get("/app/access?tab=log", 200), "Wrong password while changing the sign-in")
 
 	// Sessions end, and a page that looks for news does not keep one alive.
 	boss = p.signed("10.0.0.1", "boss@example.com", testWords)
@@ -724,8 +729,9 @@ func TestAccountLock(t *testing.T) {
 	o := p.o
 	o.Dir = "../apps/fieldwork"
 	if a, e := Open(o); e == nil {
+		open := a.door == nil || a.open()
 		a.Close()
-		if p.a.db == nil {
+		if open || p.a.db == nil {
 			t.Fatal("the workspace is open to everybody")
 		}
 	}
@@ -855,9 +861,14 @@ func TestAccountSettings(t *testing.T) {
 			a.Close()
 		}
 	}
-	for _, address := range []string{"http://crm.example.com", "crm.example.com", "https://crm.example.com/app", "https://u:p@crm.example.com", "https://"} {
+	for _, address := range []string{"http://crm.example.com", "crm.example.com", "https://crm.example.com/app", "https://u:p@crm.example.com", "https://", "https://crm.example.com?x=1", "https://crm.example.com#x", "ftp://localhost"} {
 		if checkAddress(address) == nil {
 			t.Fatal(address)
+		}
+	}
+	for _, address := range []string{"", "https://crm.example.com", "http://localhost:8182", "http://127.0.0.1"} {
+		if e := checkAddress(address); e != nil {
+			t.Fatal(e)
 		}
 	}
 	if _, e := Open(Options{Dir: "../apps/fieldwork", Accounts: true}); e == nil {
@@ -934,5 +945,111 @@ func TestAccountsOfAProvider(t *testing.T) {
 		if strings.HasPrefix(token, keyPrefix) {
 			t.Fatal("the provider saw a key")
 		}
+	}
+}
+
+func TestAccountPasswords(t *testing.T) {
+	for password, why := range map[string]string{
+		"passwordpassword": "easy to guess", " IloveyouForever ": "easy to guess", "abcabcabcabcabcabc": "easy to guess", "abcdefghijklmno": "easy to guess",
+		"fourteen signs": "at least 15", strings.Repeat("aé9 ", 50) + "x": "at most 200",
+		"ann bakker ann bakker x": "", "Ann-Bakker 1234567": "only your name", "123456789 98 7654 2": "",
+		"seven quiet\tharbour lamps": "letters, digits", "seven quiet \xff harbour": "letters, digits", testWords: "",
+	} {
+		got := weakPassword(password, "Ann Bakker", "", "12")
+		if why == "" && got != "" || !strings.Contains(got, why) {
+			t.Errorf("%q: %q", password, got)
+		}
+	}
+	ctx := context.Background()
+	one, _ := hashPassword(ctx, testWords)
+	two, _ := hashPassword(ctx, testWords)
+	if one == two {
+		t.Fatal("two people with one password have the same hash")
+	}
+	// A hash that somebody tampered with never costs much, and never fits.
+	b := base64.RawStdEncoding
+	hash := func(kind, version string, memory, rounds uint32, salt, size int) string {
+		s := make([]byte, salt)
+		sum := argon2.IDKey([]byte(testWords), s, max(rounds, 1), max(min(memory, 1<<20), 8), 1, uint32(size))
+		return fmt.Sprintf("$%s$%s$m=%d,t=%d,p=1$%s$%s", kind, version, memory, rounds, b.EncodeToString(s), b.EncodeToString(sum))
+	}
+	for x, want := range map[string]bool{
+		hash("argon2id", "v=19", 8, 1, 8, 32): true, hash("argon2id", "v=19", 64, 20, 16, 32): true,
+		hash("argon2i", "v=19", 64, 1, 16, 32): false, hash("argon2id", "v=16", 64, 1, 16, 32): false,
+		hash("argon2id", "v=19", 7, 1, 16, 32): false, hash("argon2id", "v=19", 64, 0, 16, 32): false,
+		hash("argon2id", "v=19", 64, 21, 16, 32): false, hash("argon2id", "v=19", 64, 1, 7, 32): false,
+		hash("argon2id", "v=19", 64, 1, 16, 31): false,
+	} {
+		if got, e := passwordFits(ctx, testWords, x); got != want || e != nil {
+			t.Error(x, got, e)
+		}
+	}
+}
+
+// When a workspace is open to everybody on the computer, and when it never is.
+func TestAccountsNeverOpen(t *testing.T) {
+	p := newPorch(t, nil)
+	if !p.a.open() {
+		t.Fatal("a local try starts open")
+	}
+	for name, change := range map[string]func(o *Options){
+		"asked for":            func(o *Options) { o.Accounts = true },
+		"an identity":          func(o *Options) { o.Identities = []Identity{{Login: "x"}} },
+		"a password":           func(o *Options) { o.Password = "x" },
+		"an identity provider": func(o *Options) { o.Federation = &Federation{} },
+		"on the internet":      func(o *Options) { o.Address = "https://crm.example.com" },
+	} {
+		a := &Engine{opt: p.a.opt, door: p.a.door}
+		change(&a.opt)
+		if a.open() {
+			t.Fatal(name)
+		}
+	}
+	// Once there was an administrator, an application that forgets about its
+	// accounts does not start open.
+	p.boss()
+	p.a.Close()
+	dir := p.o.Dir
+	defer func() { p.o.Dir = dir; p.start(false) }()
+	p.o.Dir = "../apps/fieldwork"
+	if a, e := Open(p.o); e == nil {
+		// PostgreSQL keeps the application itself too, with its accounts.
+		if p.o.DatabaseURL == "" || a.door == nil || a.open() {
+			t.Error("open again")
+		}
+		a.Close()
+	} else if !strings.Contains(e.Error(), "has to ask for them") {
+		t.Fatal(e)
+	}
+	for _, more := range []func(o *Options){func(o *Options) { o.Password = "a long password for this" }, func(o *Options) {
+		o.Identities = []Identity{{Login: "x", User: 1, Role: "admin", Secret: strings.Repeat("x", 40)}}
+	}} {
+		o := p.o
+		more(&o)
+		a, e := Open(o)
+		if e != nil {
+			t.Fatal(e)
+		}
+		a.Close()
+	}
+}
+
+// An address stays known as long as a session could have lasted.
+func TestAccountPlaces(t *testing.T) {
+	now := time.Now()
+	x := &account{Secret: "x", Places: []station{{"10.0.0.1", now.Add(-sessionLife)}, {"10.0.0.2", now.Add(-sessionLife + time.Second)}}}
+	if x.knows("10.0.0.1", now) || !x.knows("10.0.0.2", now) || x.knows("10.0.0.3", now) {
+		t.Fatal("places")
+	}
+	x.Near = mostFailures
+	if !x.shut(true) || !x.shut(false) {
+		t.Fatal("wrong passwords from a known place lock everywhere")
+	}
+	x.Near, x.Failed = 0, mostFailures
+	if x.shut(true) || !x.shut(false) {
+		t.Fatal("wrong passwords of strangers lock strangers")
+	}
+	if (&account{}).live(now) || !(&account{Program: true}).live(now) || !(&account{Subject: "s"}).live(now) || !x.live(now) {
+		t.Fatal("somebody who is invited is not in yet")
 	}
 }

@@ -237,3 +237,19 @@ func TestHoursBack(t *testing.T) {
 		t.Fatal("hours")
 	}
 }
+
+func TestEndsOfMonths(t *testing.T) {
+	for day, want := range map[string][3]string{
+		"2026-12-31": {"2026-12-01", "2026-12-31", "2026-11-30"},
+		"2027-01-31": {"2027-01-01", "2027-01-31", "2026-12-31"},
+		"2028-02-01": {"2028-02-01", "2028-02-29", "2028-01-31"},
+	} {
+		at, _ := time.Parse(time.DateOnly, day)
+		a := &Engine{opt: Options{Now: func() time.Time { return at.Add(12 * time.Hour) }}}
+		for i, word := range []string{"$monthStart", "$monthEnd", "$lastMonthEnd"} {
+			if got := a.relative(word); !isRelativeDay(word) || got != want[i] {
+				t.Fatal(day, word, got)
+			}
+		}
+	}
+}

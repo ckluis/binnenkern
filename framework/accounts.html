@@ -16,10 +16,30 @@
 <p class="ac-more"><a href="{{.Base}}/login">Back to sign in</a></p>
 {{else}}<h1>Sign in</h1>{{template "says" .}}
 <form data-plain method="post" action="{{.Base}}/login"><input type="hidden" name="next" value="{{.Next}}">
-<label class="ac-field"><span>Email or login</span><input name="login" autocomplete="username" autocapitalize="none" autocorrect="off" spellcheck="false" value="{{.Login}}" required {{if not .Login}}autofocus{{end}}></label>
+<label class="ac-field"><span>Email or login</span><input name="login" autocomplete="username{{if .Passkeys}} webauthn{{end}}" autocapitalize="none" autocorrect="off" spellcheck="false" value="{{.Login}}" required {{if not .Login}}autofocus{{end}}></label>
 <label class="ac-field"><span>Password</span><span class="ac-secret"><input name="password" type="password" autocomplete="current-password" required {{if .Login}}autofocus{{end}}><button type="button" data-show hidden aria-pressed="false">Show</button></span></label>
 <button class="ac-go">Sign in</button></form>
+{{if .Passkeys}}<form data-plain data-passkey="enter" hidden method="post" action="{{.Base}}/login" class="ac-or"{{with .Unknown}} data-unknown="{{.}}" data-host="{{$.Host}}"{{end}}><input type="hidden" name="do" value="passkey"><input type="hidden" name="next" value="{{.Next}}">
+<button class="ac-second">Sign in with a passkey</button><p class="ac-say" data-bad role="alert" data-wrong hidden></p></form>{{end}}
 <p class="ac-more"><a href="{{.Base}}/login?forgot">Forgot your password?</a>{{if .Settings}}<a href="{{.Base}}/login?with=key">Use a workspace key</a>{{end}}</p>{{end}}
+</main></body></html>{{end}}
+
+{{define "step"}}<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex">
+<title>{{if .First}}Add a passkey{{else}}One more step{{end}} · {{.App}}</title>
+<link rel="stylesheet" href="/accounts.css">{{with .Style}}<link rel="stylesheet" href="/static/{{.}}">{{end}}
+<script defer src="/accounts.js"></script></head>
+{{template "door" .}}
+<h1>{{if .First}}Add a passkey{{else}}One more step{{end}}</h1>{{template "says" .}}
+{{if not .Able}}<p>Passkeys do not work at this address. Open {{.App}} at its usual address and sign in there.</p>
+{{else}}<p>{{if .First}}Your password is right. {{.Role}} needs a passkey as well. Your phone, your computer or a security key keeps it, and you use it with your finger, your face or a PIN.{{else}}Your password is right. Now use your passkey to show that it is you.{{end}}</p>
+<form data-plain data-passkey="{{if .First}}first{{else}}step{{end}}" data-wanted="{{.Wanted}}" method="post" action="{{.Base}}/login"><input type="hidden" name="do" value="{{if .First}}first{{else}}step{{end}}"><input type="hidden" name="next" value="{{.Next}}">
+{{if .First}}<label class="ac-field"><span>Name of this passkey</span><input name="name" maxlength="60" autocomplete="off" value="{{.Device}}"><small>So you recognize it later.</small></label>{{end}}
+<p class="ac-say" data-bad role="alert" data-wrong hidden></p>
+<button class="ac-go" autofocus>{{if .First}}Add a passkey{{else}}Use your passkey{{end}}</button></form>
+<noscript><p class="ac-say" data-bad>Passkeys need JavaScript. Turn it on for this page.</p></noscript>{{end}}
+<p class="ac-more"><a href="{{.Base}}/login">Back to sign in</a></p>
+{{if not .First}}<details class="ac-lost"><summary>I do not have my passkey</summary><p>Ask an administrator of {{.App}} to remove your passkeys. After that you sign in with your password and add a new one.</p></details>{{end}}
 </main></body></html>{{end}}
 
 {{define "join"}}<!doctype html>
@@ -73,6 +93,7 @@
 {{if .Keys}}<ul class="ac-list ac-keys">{{range .Keys}}<li><div>{{template "avatar" .}}<span class="ac-who"><strong>{{.Login}}</strong><small>For {{.User}}, until {{.Until}}</small></span><span class="ac-role">{{.Role}}</span>{{template "state" .}}<small class="ac-seen">{{if eq .Seen "Never"}}Never used{{else}}Used {{.Seen}}{{end}}</small>
 <details class="ac-sure"><summary>End</summary><form data-plain method="post" action="/access?tab=keys"><input type="hidden" name="person" value="{{.ID}}"><p>Programs with this key stop working at once. It cannot be brought back.</p><button name="do" value="end" data-bad>End this key</button></form></details></div></li>{{end}}</ul>{{else}}<p class="ac-none">There are no keys.</p>{{end}}
 {{else if eq .Tab "roles"}}<ul class="ac-roles">{{range .Explained}}<li class="ac-card"><h2>{{.Label}} <b>{{.People}} {{if eq .People 1}}person{{else}}people{{end}}</b></h2>{{with .Note}}<p>{{.}}</p>{{end}}
+{{if not $.Provider}}<form data-plain method="post" action="/access?tab=roles" class="ac-need"><input type="hidden" name="role" value="{{.Key}}"><input type="hidden" name="on" value="{{if .Second}}no{{else}}yes{{end}}"><span><strong>{{if .Second}}Password and passkey{{else}}Password only{{end}}</strong><small>{{if .People}}{{.Ready}} of {{.People}} {{if eq .Ready 1}}has{{else}}have{{end}} a passkey{{else}}Nobody has this role{{end}}</small></span><button name="do" value="require">{{if .Second}}No longer require{{else}}Require a passkey{{end}}</button></form>{{end}}
 {{if or .Opens .Creates .Changes .Runs}}<details><summary>Everything this role may do</summary><dl>{{with .Opens}}<dt>Opens</dt><dd>{{range $i, $x := .}}{{if $i}}, {{end}}{{$x}}{{end}}</dd>{{end}}{{with .Creates}}<dt>Makes</dt><dd>{{range $i, $x := .}}{{if $i}}, {{end}}{{$x}}{{end}}</dd>{{end}}{{with .Changes}}<dt>Changes</dt><dd>{{range $i, $x := .}}{{if $i}}, {{end}}{{$x}}{{end}}</dd>{{end}}{{with .Runs}}<dt>Does</dt><dd>{{range $i, $x := .}}{{if $i}}, {{end}}{{$x}}{{end}}</dd>{{end}}</dl></details>{{end}}</li>{{end}}</ul>
 {{else}}<div class="ac-bar"><p>Every sign-in, every wrong password and every change of a role. Nobody can edit this list.</p></div>{{template "history" .}}{{with .Older}}<p><a class="ac-button" href="/access?tab=log&amp;before={{.}}">Older</a></p>{{end}}{{end}}{{end}}</div>{{end}}
 
@@ -91,6 +112,7 @@
 <form data-plain method="post" action="/access" class="ac-acts"><input type="hidden" name="person" value="{{.Person.ID}}">
 {{if eq .Person.State "Stopped"}}<div><span><strong>Let back in</strong><small>With the same role and password as before.</small></span><button name="do" value="back">Let back in</button></div>
 {{else}}{{if not .Federated}}<div><span><strong>{{if .Invitation}}New invitation{{else}}New password{{end}}</strong><small>Makes a link with which {{.Person.Name}} chooses a password. {{if .Invitation}}The older link stops working.{{else}}The present password works until then.{{end}}</small>{{if .Mails}}<label class="ac-check"><input type="checkbox" name="mail" value="yes" checked>Send it by email</label>{{end}}</span><button name="do" value="link">Make a link</button></div>{{end}}
+{{with .Person.Passkeys}}<div><span><strong>Remove the passkeys</strong><small>{{if eq . 1}}There is 1.{{else}}There are {{.}}.{{end}} For somebody who lost the device with them. Make sure that it is really {{$.Person.Name}} who asks.</small></span><button name="do" value="unkey" data-bad>Remove</button></div>{{end}}
 {{if .Browsers}}<div><span><strong>Sign out everywhere</strong><small>For a lost phone or a shared computer.</small></span><button name="do" value="out">Sign out</button></div>{{end}}
 {{if .Invitation}}<div><span><strong>Withdraw the invitation</strong><small>The link stops working and this sign-in goes away.</small></span><button name="do" value="withdraw" data-bad>Withdraw</button></div>
 {{else}}<div><span><strong>Stop access</strong><small>Ends every session at once. Everything {{.Person.Name}} did stays, and you can let them back in.</small></span><button name="do" value="stop" data-bad>Stop access</button></div>{{end}}{{end}}</form>{{end}}</section>
@@ -102,5 +124,15 @@
 <label class="ac-field"><span>Present password</span><input name="old" type="password" autocomplete="current-password" required></label>
 <label class="ac-field"><span>New password</span><span class="ac-secret"><input name="password" type="password" autocomplete="new-password" required minlength="{{.Shortest}}" maxlength="200" aria-describedby="ac-rule"><button type="button" data-show hidden aria-pressed="false">Show</button></span><small id="ac-rule">At least {{.Shortest}} characters. Three or four words that do not belong together are strong and easy to remember.</small></label>
 <footer><small>Every other browser has to sign in again.</small><button class="ac-go">Change password</button></footer></form></section>
+<section class="ac-card ac-passkeys" data-kept="{{.Wanted}}"><h2>Passkeys</h2><p>Sign in with your finger, your face or a PIN instead of a password. A passkey cannot be guessed, and does not work on a false copy of this site.</p>
+{{if .Passkeys}}<ul class="ac-log">{{range .Passkeys}}<li><div><strong>{{.Name}}</strong><small>{{if eq .Used "Never"}}Not used yet{{else}}Used {{.Used}}{{end}}, added {{.Added}}{{if .Synced}}, kept in your password manager{{else}}, only on this device{{end}}{{if .Elsewhere}}. It belongs to another address of this application and does not work here{{end}}</small></div>
+<details class="ac-sure ac-edit"><summary>Change</summary><div><form data-plain method="post" action="/my_access"><input type="hidden" name="passkey" value="{{.ID}}"><label class="ac-field"><span>Name</span><input name="name" maxlength="60" required autocomplete="off" value="{{.Name}}"></label><button name="do" value="name">Save name</button></form>
+<form data-plain method="post" action="/my_access"><input type="hidden" name="passkey" value="{{.ID}}"><label class="ac-field"><span>Your password, to remove it</span><input name="old" type="password" autocomplete="current-password" required></label><button name="do" value="remove" data-bad>Remove this passkey</button></form></div></details></li>{{end}}</ul>{{end}}
+{{if .Able}}<details class="ac-more-keys" {{if not .Passkeys}}data-none{{end}}><summary>Add a passkey</summary><form data-plain data-passkey="add" method="post" action="/my_access" class="ac-form"><input type="hidden" name="do" value="add">
+<label class="ac-field"><span>Name</span><input name="name" maxlength="60" autocomplete="off" value="{{.Device}}"><small>So you recognize it later.</small></label>
+<label class="ac-field"><span>Your password</span><input name="old" type="password" autocomplete="current-password" required></label>
+<p class="ac-say" data-bad role="alert" data-wrong hidden></p><footer><button class="ac-go">Add a passkey</button></footer></form></details>
+{{else}}<p class="ac-none">Passkeys do not work at this address. Open the application at its usual address to add one.</p>{{end}}
+{{if .Passkeys}}{{if .Asked}}<p class="ac-rule">{{.Person.Role}} always needs a passkey after the password.</p>{{else}}<details class="ac-more-keys"><summary>{{if .Single}}A password alone is enough{{else}}A password alone is not enough{{end}}</summary><form data-plain method="post" action="/my_access" class="ac-form"><p>{{if .Single}}Let nobody in who only knows your password. Your passkey then has to follow it.{{else}}Now your passkey has to follow your password. Without that, whoever knows your password can come in.{{end}}</p><label class="ac-field"><span>Your password</span><input name="old" type="password" autocomplete="current-password" required></label><footer><button class="ac-go" name="do" value="{{if .Single}}both{{else}}single{{end}}">{{if .Single}}Ask for the passkey too{{else}}Let the password be enough{{end}}</button></footer></form></details>{{end}}{{end}}</section>
 <section class="ac-card"><h2>Signed in on</h2>{{template "browsers" .}}<form data-plain method="post" action="/my_access" class="ac-acts"><div><small>Is one of these not you? Sign out everywhere else and change your password.</small><button name="do" value="out">Sign out everywhere else</button></div></form></section>
 <section class="ac-card"><h2>What happened</h2>{{template "history" .}}{{with .Older}}<p><a class="ac-button" href="/my_access?before={{.}}">Older</a></p>{{end}}</section></div></div>{{end}}

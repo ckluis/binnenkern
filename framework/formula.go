@@ -371,9 +371,10 @@ var (
 	daysBack  = regexp.MustCompile(`^last([1-9][0-9]{0,2})days$`)
 )
 
-// isRelativeDay accepts $today, $tomorrow, $lastMonthEnd and up to $in999days.
+// isRelativeDay accepts $today, $tomorrow, the ends of this and the last month,
+// and up to $in999days.
 func isRelativeDay(v string) bool {
-	return v == "$today" || v == "$tomorrow" || v == "$lastMonthEnd" || strings.HasPrefix(v, "$") && daysAhead.MatchString(v[1:])
+	return slices.Contains([]string{"$today", "$tomorrow", "$monthStart", "$monthEnd", "$lastMonthEnd"}, v) || strings.HasPrefix(v, "$") && daysAhead.MatchString(v[1:])
 }
 
 func relativeDay(f Field, v any) bool {

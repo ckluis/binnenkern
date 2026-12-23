@@ -82,3 +82,12 @@
 .ac-form>footer{flex-wrap:wrap}.ac-form .ac-go{flex:1 1 auto}}
 @media(max-width:480px){.ac-door{padding:0;place-items:stretch;background:white}.ac-door main{width:100%;border:0;border-radius:0;box-shadow:none;padding:28px 20px}}
 @media(pointer:coarse){:is(.ac,.ac-door) :is(input:not([type=checkbox],[type=hidden]),select){font-size:16px;height:44px}.ac-secret button{top:7px}.ac :is(.ac-acts,.ac-copy) button{height:44px}.ac-team label{min-height:44px}.ac-tabs a{padding:12px 1px}.ac-sure summary{padding:12px 10px}}
+.ac-door .ac-or{margin-top:12px}.ac-door .ac-second{height:44px;border:1px solid #cdd0da;border-radius:8px;background:white;color:inherit;font-size:15px;font-weight:550}.ac-door .ac-second:hover{background:#f3f4f7}
+:is(.ac,.ac-door) button:disabled{opacity:.55;cursor:default}.ac-door [hidden]{display:none!important}.ac-door form .ac-say{margin:0!important}
+.ac-lost{margin-top:16px;font-size:14px}.ac-lost summary{cursor:pointer;color:var(--ac-deep)}.ac-lost p{margin:8px 0 0}
+.ac-passkeys>.ac-log{margin-top:14px}.ac-passkeys .ac-log>li{display:flex;justify-content:space-between;align-items:flex-start;gap:12px}.ac-passkeys .ac-log>li>div{display:grid;gap:1px;min-width:0}
+.ac-sure{flex:none}.ac-sure summary{white-space:nowrap}.ac-edit summary{color:inherit!important;border:1px solid #cdd0da}.ac-edit summary:hover{background:#f3f4f7!important}
+.ac-edit>div{position:absolute;z-index:5;right:0;top:calc(100% + 6px);width:min(290px,calc(100vw - 64px));border:1px solid var(--ac-rule);border-radius:10px;background:white;box-shadow:0 14px 44px #1b20352e}.ac-edit form{position:static;width:auto;border:0;box-shadow:none;background:none}.ac-edit form+form{border-top:1px solid var(--ac-rule);border-radius:0}
+.ac-more-keys{margin-top:14px;border-top:1px solid var(--ac-rule);padding-top:14px}.ac-more-keys>summary{cursor:pointer;font-weight:550;color:var(--ac-deep)}.ac-more-keys form{margin-top:14px}.ac-more-keys form>p{grid-column:1/-1;margin:0!important;color:var(--ac-dim)}
+.ac .ac-rule{margin-top:14px;padding-top:14px;border-top:1px solid var(--ac-rule);color:var(--ac-dim)}
+.ac-need{display:flex;align-items:center;justify-content:space-between;gap:12px;margin:12px 0 0;padding-top:12px;border-top:1px solid var(--ac-rule)}.ac-need span{display:grid;min-width:0}.ac-need strong{font-weight:550}.ac .ac-need button{flex:none;height:34px;padding:0 12px;border:1px solid #cdd0da;border-radius:8px;background:white;color:inherit;font-size:13px;font-weight:500}.ac .ac-need button:hover{background:#f3f4f7}

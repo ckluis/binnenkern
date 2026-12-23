@@ -65,6 +65,11 @@ type account struct {
 	// Places are the addresses this person signed in from. Attempts from
 	// anywhere else cannot keep the person out.
 	Places []station `json:"places,omitempty"`
+	// Handle is the name under which devices keep the passkeys of this person.
+	Handle   string    `json:"handle,omitempty"`
+	Passkeys []passkey `json:"passkeys,omitempty"`
+	// Single lets the password do without a passkey, although there is one.
+	Single bool `json:"single,omitempty"`
 }
 type station struct {
 	Address string    `json:"address"`
@@ -292,6 +297,8 @@ type book struct {
 	people  []*account
 	// closed stays true once an administrator has a password.
 	closed bool
+	// second are the roles that always need a passkey as well.
+	second []string
 	now    func() time.Time
 	mailed sync.WaitGroup
 	// name and style belong to the application. The pages for people who are not
@@ -329,10 +336,14 @@ func (b *book) look(ctx context.Context, hash string) (*session, error) {
 	b.mu.Unlock()
 	if !fresh {
 		var people []*account
+		var second []string
 		if e = b.store.change(ctx, func(t accountTx) error {
 			people, e = t.accounts()
 			if e == nil {
 				version, _, e = t.version()
+			}
+			if e == nil {
+				second, e = t.second()
 			}
 			return e
 		}); e != nil {
@@ -340,7 +351,7 @@ func (b *book) look(ctx context.Context, hash string) (*session, error) {
 		}
 		b.mu.Lock()
 		if version > b.version || b.people == nil {
-			b.version, b.people = version, people
+			b.version, b.people, b.second = version, people, second
 		}
 		b.mu.Unlock()
 	}
@@ -503,7 +514,7 @@ const wrongPassword = "This login and password do not match. If you cannot get i
 
 // signIn checks a password and starts a session. Logins that do not exist get
 // the same answers, after the same time and with the same limits.
-func (b *book) signIn(ctx context.Context, login, password string, v visitor) (string, error) {
+func (b *book) signIn(ctx context.Context, login, password string, v visitor) (token, step string, e error) {
 	login = tidyLogin(login)
 	key := tokenHash("login:" + login)
 	now := b.time()
@@ -511,7 +522,7 @@ func (b *book) signIn(ctx context.Context, login, password string, v visitor) (s
 	known := false
 	// The attempt counts before the password is checked. Many at the same time
 	// cannot slip through together.
-	e := b.store.change(ctx, func(t accountTx) error {
+	e = b.store.change(ctx, func(t accountTx) error {
 		if e := t.prune(now); e != nil {
 			return e
 		}
@@ -556,7 +567,7 @@ func (b *book) signIn(ctx context.Context, login, password string, v visitor) (s
 		return t.try(try{key, v.address, known, now})
 	})
 	if e != nil {
-		return "", e
+		return "", "", e
 	}
 	hash := ""
 	if x != nil && !x.shut(known) && len(password) <= 4*longestPassword {
@@ -567,15 +578,14 @@ func (b *book) signIn(ctx context.Context, login, password string, v visitor) (s
 	}
 	ok, e := passwordFits(ctx, password, hash)
 	if e != nil {
-		return "", e
+		return "", "", e
 	}
 	better := ""
 	if ok && !strings.HasPrefix(hash, fmt.Sprintf("$argon2id$v=19$m=%d,t=%d,p=1$", hashMemory, hashTime)) {
 		if better, e = hashPassword(ctx, password); e != nil {
-			return "", e
+			return "", "", e
 		}
 	}
-	token, id := newToken()
 	var refused error
 	e = b.store.change(ctx, func(t accountTx) error {
 		line := accountNote{At: now, What: "Wrong password", Address: v.address, Device: v.device}
@@ -613,33 +623,38 @@ func (b *book) signIn(ctx context.Context, login, password string, v visitor) (s
 			refused = refuse("Your access was stopped. Ask an administrator.")
 			return t.note(line)
 		}
-		y.Failed, y.Near = 0, 0
-		y.Seen = &now
 		if better != "" {
 			y.Secret = better
 		}
-		y.Places = slices.DeleteFunc(y.Places, func(p station) bool { return p.Address == v.address })
-		y.Places = append(y.Places, station{v.address, now})
-		y.Places = y.Places[max(0, len(y.Places)-mostPlaces):]
+		roles, e := t.second()
+		if e != nil {
+			return e
+		}
+		if step = y.step(roles); step == "" {
+			token, e = b.admit(t, y, v, "Signed in")
+			return e
+		}
+		// The password was right. That is only half of it.
+		y.Failed, y.Near = 0, 0
+		if e = b.handle(t, y); e != nil {
+			return e
+		}
 		if e = t.save(y); e != nil {
 			return e
 		}
-		if e = t.forget(key, v.address); e != nil {
+		if token, e = b.begin(t, step, y.ID, v.address); e != nil {
 			return e
 		}
-		if e = t.start(session{id, y.ID, now, now, v.address, v.device}); e != nil {
-			return e
-		}
-		line.What, line.By = "Signed in", y.Login
+		line.What = "Right password, waiting for a passkey"
 		return t.note(line)
 	})
 	if e == nil {
 		e = refused
 	}
 	if e != nil {
-		return "", e
+		return "", "", e
 	}
-	return token, nil
+	return token, step, nil
 }
 
 // invitation says for whom a link is, if it still works.
@@ -706,37 +721,11 @@ func (b *book) join(ctx context.Context, key, password string, v visitor, names 
 // newPassword changes the password of somebody who is signed in. The other
 // sessions end, and this one goes on under a new name.
 func (b *book) newPassword(ctx context.Context, s *session, old, password string, v visitor, names []string) (string, error) {
-	x := b.find(func(x *account) bool { return x.ID == s.Account })
-	if x == nil {
-		return "", forbidden
-	}
-	key := tokenHash("change:" + x.Login)
-	now := b.time()
-	if e := b.store.change(ctx, func(t accountTx) error {
-		tries, e := t.tries(key, v.address, now.Add(-tryWindow))
-		if e != nil {
-			return e
-		}
-		if n := len(slices.DeleteFunc(tries, func(y try) bool { return y.Login != key })); n >= freeTries {
-			return waiting{tryWindow}
-		}
-		return t.try(try{key, v.address, true, now})
-	}); e != nil {
-		return "", e
-	}
-	ok, e := passwordFits(ctx, old, x.Secret)
+	x, e := b.ownPassword(ctx, s.Account, old, v)
 	if e != nil {
 		return "", e
 	}
-	if !ok {
-		// Somebody else may sit at a computer that was left open.
-		if e = b.store.change(ctx, func(t accountTx) error {
-			return t.note(accountNote{At: now, Account: x.ID, Who: x.Login, By: x.Login, What: "Wrong password while changing it", Address: v.address, Device: v.device})
-		}); e != nil {
-			return "", e
-		}
-		return "", refuse("Your present password is not right.")
-	}
+	now := b.time()
 	if why := weakPassword(password, names...); why != "" {
 		return "", refuse("%s", why)
 	}
@@ -763,7 +752,6 @@ func (b *book) newPassword(ctx context.Context, s *session, old, password string
 		for _, step := range []func() error{
 			func() error { return t.end(y.ID, "", "") },
 			func() error { return t.unlink(y.ID) },
-			func() error { return t.forget(key, "") },
 			func() error { return t.start(session{id, y.ID, s.Started, now, v.address, v.device}) },
 			func() error {
 				return t.note(accountNote{At: now, Account: y.ID, Who: y.Login, By: y.Login, What: "Changed the password", Address: v.address, Device: v.device})
@@ -811,7 +799,7 @@ func (b *book) alter(ctx context.Context, id int, by visitor, what string, chang
 		if e = t.save(x); e != nil {
 			return e
 		}
-		if x.Role != was.Role || x.Stopped != was.Stopped || !slices.Equal(x.Team, was.Team) {
+		if x.Role != was.Role || x.Stopped != was.Stopped || !slices.Equal(x.Team, was.Team) || len(x.Passkeys) != len(was.Passkeys) {
 			if e = t.end(id, "", ""); e != nil {
 				return e
 			}
@@ -822,6 +810,50 @@ func (b *book) alter(ctx context.Context, id int, by visitor, what string, chang
 			}
 		}
 		return t.note(accountNote{At: now, Account: id, Who: x.Login, By: by.login, What: what + more, Address: by.address, Device: by.device})
+	})
+}
+
+func dropPasskeys(_ accountTx, x *account) (string, error) {
+	x.Passkeys, x.Single = nil, false
+	return "", nil
+}
+
+// require decides whether a role always needs a passkey as well.
+func (b *book) require(ctx context.Context, role, label string, on bool, by visitor, mine string) error {
+	return b.store.change(ctx, func(t accountTx) error {
+		roles, e := t.second()
+		if e != nil {
+			return e
+		}
+		if slices.Contains(roles, role) == on {
+			return nil
+		}
+		what := " no longer needs a passkey"
+		roles = slices.DeleteFunc(slices.Clone(roles), func(s string) bool { return s == role })
+		if on {
+			what = " now always needs a passkey"
+			roles = append(roles, role)
+			all, e := t.accounts()
+			if e != nil {
+				return e
+			}
+			for _, x := range all {
+				if x.Program || x.Role != role {
+					continue
+				}
+				if x.ID == by.account && len(x.Passkeys) == 0 {
+					return refuse("Add a passkey to your own sign-in first. Otherwise you are the first one who cannot go on.")
+				}
+				// Who came in with only a password comes in again.
+				if e = t.end(x.ID, "", mine); e != nil {
+					return e
+				}
+			}
+		}
+		if e = t.setSecond(roles); e != nil {
+			return e
+		}
+		return t.note(accountNote{At: b.time(), Who: by.login, Account: by.account, By: by.login, What: label + what, Address: by.address, Device: by.device})
 	})
 }
 
@@ -913,6 +945,12 @@ func (a *Engine) Invite(login, role string, user int) (string, error) {
 		during = invitationFor
 	} else if x.Stopped {
 		if e := b.alter(ctx, x.ID, by, "Let back in", func(_ accountTx, x *account) (string, error) { x.Stopped = false; return "", nil }); e != nil {
+			return "", e
+		}
+	}
+	// Whoever runs this may have lost the device with the passkeys too.
+	if len(x.Passkeys) > 0 {
+		if e := b.alter(ctx, x.ID, by, "Passkeys removed", dropPasskeys); e != nil {
 			return "", e
 		}
 	}

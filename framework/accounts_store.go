@@ -45,6 +45,13 @@ type accountTx interface {
 	note(accountNote) error
 	notes(account, before, limit int) ([]accountNote, error)
 	prune(now time.Time) error
+	// second are the roles that need a passkey as well.
+	second() ([]string, error)
+	setSecond([]string) error
+	pend(pending) error
+	pending(hash string, now time.Time) (*pending, error)
+	pendings(address string) (int, error)
+	settle(hash string) error
 }
 
 // accountTables keeps them in PostgreSQL, next to the records.
@@ -72,6 +79,10 @@ const accountDDL = `
  CREATE TABLE IF NOT EXISTS @access_log(id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,at timestamptz NOT NULL,account bigint NOT NULL,body jsonb NOT NULL);
  CREATE INDEX IF NOT EXISTS access_log_account ON @access_log(account,id);
  CREATE INDEX IF NOT EXISTS access_log_at ON @access_log(at);
+ ALTER TABLE @access_control ADD COLUMN IF NOT EXISTS second jsonb NOT NULL DEFAULT '[]';
+ CREATE TABLE IF NOT EXISTS @access_pending(hash text PRIMARY KEY,kind text NOT NULL,account bigint REFERENCES @access_account ON DELETE CASCADE,address text NOT NULL,expires timestamptz NOT NULL);
+ CREATE INDEX IF NOT EXISTS access_pending_address ON @access_pending(address);
+ CREATE INDEX IF NOT EXISTS access_pending_account ON @access_pending(account);
  CREATE OR REPLACE FUNCTION @keep_access_log() RETURNS trigger LANGUAGE plpgsql AS $$
  BEGIN
   IF TG_OP='DELETE' THEN IF OLD.at < now()-interval '395 days' THEN RETURN OLD; END IF; END IF;
@@ -94,7 +105,7 @@ func (s *accountTables) prepare(ctx context.Context) error {
 	// A server whose database user may not make tables starts as well, once
 	// they are there.
 	ready := false
-	if e = tx.QueryRowContext(ctx, "SELECT to_regclass($1) IS NOT NULL", s.sql("@access_log")).Scan(&ready); e != nil || ready {
+	if e = tx.QueryRowContext(ctx, "SELECT to_regclass($1) IS NOT NULL", s.sql("@access_pending")).Scan(&ready); e != nil || ready {
 		return e
 	}
 	if _, e = tx.ExecContext(ctx, s.sql(accountDDL)); e != nil {
@@ -222,6 +233,12 @@ func (t *accountRows) sessions(id int) (out []session, e error) {
 	return out, rows.Err()
 }
 func (t *accountRows) end(id int, only, but string) error {
+	// What was started before everything ended does not go on after it.
+	if only == "" {
+		if e := t.run("DELETE FROM @access_pending WHERE account=$1", id); e != nil {
+			return e
+		}
+	}
 	return t.run("DELETE FROM @access_session WHERE account=$1 AND ($2='' OR hash=$2) AND hash<>$3", id, only, but)
 }
 func (t *accountRows) link(x invitation) error {
@@ -311,16 +328,50 @@ func (t *accountRows) notes(id, before, limit int) (out []accountNote, e error) 
 }
 func (t *accountRows) prune(now time.Time) error {
 	for q, at := range map[string]time.Time{
-		"DELETE FROM @access_session WHERE seen<$1": now.Add(-sessionIdle),
-		"DELETE FROM @access_link WHERE expires<$1": now.Add(-sessionLife),
-		"DELETE FROM @access_try WHERE at<$1":       now.Add(-24 * time.Hour),
-		"DELETE FROM @access_log WHERE at<$1":       now.Add(-keepNotes),
+		"DELETE FROM @access_session WHERE seen<$1":    now.Add(-sessionIdle),
+		"DELETE FROM @access_link WHERE expires<$1":    now.Add(-sessionLife),
+		"DELETE FROM @access_pending WHERE expires<$1": now,
+		"DELETE FROM @access_try WHERE at<$1":          now.Add(-24 * time.Hour),
+		"DELETE FROM @access_log WHERE at<$1":          now.Add(-keepNotes),
 	} {
 		if e := t.run(q, at); e != nil {
 			return e
 		}
 	}
 	return nil
+}
+
+func (t *accountRows) second() (out []string, e error) {
+	var b []byte
+	if e = t.tx.QueryRowContext(t.ctx, t.s.sql("SELECT second FROM @access_control")).Scan(&b); e == nil {
+		e = json.Unmarshal(b, &out)
+	}
+	return out, e
+}
+func (t *accountRows) setSecond(roles []string) error {
+	b, e := json.Marshal(append([]string{}, roles...))
+	if e != nil {
+		return e
+	}
+	return t.run("UPDATE @access_control SET second=$1,version=version+1", string(b))
+}
+func (t *accountRows) pend(x pending) error {
+	return t.run("INSERT INTO @access_pending(hash,kind,account,address,expires) VALUES($1,$2,nullif($3::bigint,0),$4,$5)", x.Hash, x.Kind, x.Account, x.Address, x.Expires)
+}
+func (t *accountRows) pending(hash string, now time.Time) (*pending, error) {
+	x := pending{Hash: hash}
+	e := t.tx.QueryRowContext(t.ctx, t.s.sql("SELECT kind,coalesce(account,0),address,expires FROM @access_pending WHERE hash=$1 AND expires>$2"), hash, now).Scan(&x.Kind, &x.Account, &x.Address, &x.Expires)
+	if errors.Is(e, sql.ErrNoRows) {
+		return nil, nil
+	}
+	return &x, e
+}
+func (t *accountRows) pendings(address string) (n int, e error) {
+	e = t.tx.QueryRowContext(t.ctx, t.s.sql("SELECT count(*) FROM @access_pending WHERE address=$1"), address).Scan(&n)
+	return n, e
+}
+func (t *accountRows) settle(hash string) error {
+	return t.run("DELETE FROM @access_pending WHERE hash=$1", hash)
 }
 
 // accountFile keeps them in a file next to the records, for one process and a
@@ -344,6 +395,8 @@ type accountData struct {
 	Tries    []try         `json:"tries"`
 	Log      []accountNote `json:"log"`
 	Logged   int           `json:"logged"`
+	Second   []string      `json:"second,omitempty"`
+	Pending  []pending     `json:"pending,omitempty"`
 }
 type fileAccount struct {
 	ID    int     `json:"id"`
@@ -417,6 +470,7 @@ func (f *accountFile) change(_ context.Context, work func(accountTx) error) erro
 	t := &accountPage{data: f.data}
 	d := &t.data
 	d.Accounts, d.Sessions, d.Links, d.Tries, d.Log = slices.Clone(d.Accounts), slices.Clone(d.Sessions), slices.Clone(d.Links), slices.Clone(d.Tries), slices.Clone(d.Log)
+	d.Pending = slices.Clone(d.Pending)
 	if e := work(t); e != nil {
 		return e
 	}
@@ -453,7 +507,7 @@ func (t *accountPage) version() (int64, bool, error) { return t.data.Version, t.
 func (t *accountPage) close() error                  { t.data.Closed, t.wrote = true, true; return nil }
 func (x fileAccount) copy() *account {
 	y := x.Body
-	y.ID, y.Login, y.Team, y.Places = x.ID, x.Login, slices.Clone(y.Team), slices.Clone(y.Places)
+	y.ID, y.Login, y.Team, y.Places, y.Passkeys = x.ID, x.Login, slices.Clone(y.Team), slices.Clone(y.Places), slices.Clone(y.Passkeys)
 	return &y
 }
 func (t *accountPage) accounts() (out []*account, _ error) {
@@ -531,6 +585,9 @@ func (t *accountPage) sessions(id int) (out []session, _ error) {
 }
 func (t *accountPage) end(id int, only, but string) error {
 	t.wrote = true
+	if only == "" {
+		t.data.Pending = slices.DeleteFunc(t.data.Pending, func(x pending) bool { return x.Account == id })
+	}
 	t.data.Sessions = slices.DeleteFunc(t.data.Sessions, func(x session) bool {
 		return x.Account == id && (only == "" || x.Hash == only) && x.Hash != but
 	})
@@ -606,9 +663,43 @@ func (t *accountPage) notes(id, before, limit int) (out []accountNote, _ error) 
 func (t *accountPage) prune(now time.Time) error {
 	d := &t.data
 	d.Sessions = slices.DeleteFunc(d.Sessions, func(x session) bool { return now.Sub(x.Seen) > sessionIdle })
+	d.Pending = slices.DeleteFunc(d.Pending, func(x pending) bool { return x.Expires.Before(now) })
 	d.Links = slices.DeleteFunc(d.Links, func(x invitation) bool { return now.Sub(x.Expires) > sessionLife })
 	d.Tries = slices.DeleteFunc(d.Tries, func(x try) bool { return now.Sub(x.At) > 24*time.Hour })
 	d.Log = slices.DeleteFunc(d.Log, func(x accountNote) bool { return now.Sub(x.At) > keepNotes })
 	t.wrote = true
+	return nil
+}
+func (t *accountPage) second() ([]string, error) { return slices.Clone(t.data.Second), nil }
+func (t *accountPage) setSecond(roles []string) error {
+	t.wrote = true
+	t.data.Version++
+	t.data.Second = slices.Clone(roles)
+	return nil
+}
+func (t *accountPage) pend(x pending) error {
+	t.wrote = true
+	t.data.Pending = append(t.data.Pending, x)
+	return nil
+}
+func (t *accountPage) pending(hash string, now time.Time) (*pending, error) {
+	for _, x := range t.data.Pending {
+		if x.Hash == hash && x.Expires.After(now) {
+			return &x, nil
+		}
+	}
+	return nil, nil
+}
+func (t *accountPage) pendings(address string) (n int, _ error) {
+	for _, x := range t.data.Pending {
+		if x.Address == address {
+			n++
+		}
+	}
+	return n, nil
+}
+func (t *accountPage) settle(hash string) error {
+	t.wrote = true
+	t.data.Pending = slices.DeleteFunc(t.data.Pending, func(x pending) bool { return x.Hash == hash })
 	return nil
 }

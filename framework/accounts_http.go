@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	_ "embed"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"html/template"
@@ -40,6 +41,8 @@ type visit struct {
 	// once, and key the key of a program.
 	done, wrong, offer, key string
 	form                    url.Values
+	// at is where the passkeys of this browser belong, if it can use any.
+	at site
 }
 type visitKey struct{}
 
@@ -112,21 +115,25 @@ func (a *Engine) cookieName(r *http.Request, secure bool) string {
 	}
 	return name
 }
-func (a *Engine) readCookie(r *http.Request) string {
-	if c, e := r.Cookie(a.cookieName(r, true)); e == nil {
+func (a *Engine) readCookie(r *http.Request) string { return a.readNamed(r, "") }
+func (a *Engine) readNamed(r *http.Request, more string) string {
+	if c, e := r.Cookie(a.cookieName(r, true) + more); e == nil {
 		return c.Value
 	}
 	if a.overHTTPS(r) {
 		return ""
 	}
-	if c, e := r.Cookie(a.cookieName(r, false)); e == nil {
+	if c, e := r.Cookie(a.cookieName(r, false) + more); e == nil {
 		return c.Value
 	}
 	return ""
 }
 func (a *Engine) writeCookie(w http.ResponseWriter, r *http.Request, token string) {
+	a.writeNamed(w, r, "", token)
+}
+func (a *Engine) writeNamed(w http.ResponseWriter, r *http.Request, more, token string) {
 	secure := a.overHTTPS(r)
-	c := &http.Cookie{Name: a.cookieName(r, secure), Value: token, Path: "/", HttpOnly: true, SameSite: http.SameSiteLaxMode, Secure: secure}
+	c := &http.Cookie{Name: a.cookieName(r, secure) + more, Value: token, Path: "/", HttpOnly: true, SameSite: http.SameSiteLaxMode, Secure: secure}
 	if token == "" {
 		c.MaxAge = -1
 	}
@@ -167,7 +174,7 @@ func (a *Engine) enter(w http.ResponseWriter, r *http.Request) (*http.Request, b
 			return r, true
 		}
 	}
-	v := &visit{visitor: caller(r)}
+	v := &visit{visitor: caller(r), at: a.passkeySite(r)}
 	auth := r.Header.Get("Authorization")
 	token := ""
 	if auth == "" {
@@ -295,11 +302,63 @@ func formOf(w http.ResponseWriter, r *http.Request) (url.Values, bool) {
 
 func (a *Engine) mailsLinks() bool { return a.opt.Mailer != nil && a.opt.Address != "" }
 
+// stepCookie holds what somebody started with the right password, until the
+// passkey follows.
+const stepCookie = "_step"
+
+// toScript tells a script on a page what to do next, or what is wrong.
+func toScript(w http.ResponseWriter, out Row, e error) {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	if e != nil {
+		out = Row{"wrong": complain(e)}
+		w.WriteHeader(wrongCode(w, e))
+	}
+	json.NewEncoder(w).Encode(out)
+}
+func wrongCode(w http.ResponseWriter, e error) int {
+	if wait := (waiting{}); errors.As(e, &wait) {
+		w.Header().Set("Retry-After", strconv.Itoa(int(wait.Seconds())+1))
+		return http.StatusTooManyRequests
+	}
+	return http.StatusUnprocessableEntity
+}
+
+// stepPage asks for the passkey that has to follow a password. It says whether
+// there is anything to go on with.
+func (a *Engine) stepPage(w http.ResponseWriter, r *http.Request, v *visit, next, wrong string) bool {
+	token := a.readNamed(r, stepCookie)
+	p, x, e := a.door.waits(r.Context(), token)
+	if e != nil || p == nil || x == nil || p.Kind != "second" && p.Kind != "first" {
+		return false
+	}
+	code := 200
+	if wrong != "" {
+		code = http.StatusUnprocessableEntity
+	}
+	a.doorPage(w, code, "step", Row{"Next": a.inward(next), "Wrong": wrong, "First": p.Kind == "first", "Login": x.Login, "Device": v.device, "Able": v.at.host != "", "Wanted": wantedText(a.wanted(token, x, v.at)), "Role": a.roleLabel(x.Role)})
+	return true
+}
+
+// goIn lets the browser in with a new session. The one of whoever was signed in
+// on it before ends.
+func (a *Engine) goIn(w http.ResponseWriter, r *http.Request, v *visit, made, next string) {
+	if s := v.session; s != nil {
+		if e := a.door.store.change(r.Context(), func(t accountTx) error { return t.end(s.Account, s.Hash, "") }); e != nil {
+			log.Print("accounts: ", e)
+		}
+	}
+	a.writeCookie(w, r, made)
+	if a.readNamed(r, stepCookie) != "" {
+		a.writeNamed(w, r, stepCookie, "")
+	}
+	http.Redirect(w, r, a.inward(next), http.StatusSeeOther)
+}
+
 func (a *Engine) loginHTTP(w http.ResponseWriter, r *http.Request, v *visit, token string) {
 	base := "/" + a.opt.AppPrefix
 	settings := len(a.opt.Identities) > 0 || a.opt.Password != ""
 	q := r.URL.Query()
-	data := Row{"Next": a.inward(q.Get("next")), "Forgot": q.Has("forgot"), "Mails": a.mailsLinks(), "Settings": settings}
+	data := Row{"Next": a.inward(q.Get("next")), "Forgot": q.Has("forgot"), "Mails": a.mailsLinks(), "Settings": settings, "Passkeys": v.at.host != "" && a.door.find(func(x *account) bool { return len(x.Passkeys) > 0 }) != nil}
 	switch r.Method {
 	case "GET", "HEAD":
 		if settings && q.Get("with") == "key" {
@@ -318,6 +377,12 @@ func (a *Engine) loginHTTP(w http.ResponseWriter, r *http.Request, v *visit, tok
 		if v.person != nil || a.open() {
 			http.Redirect(w, r, a.inward(q.Get("next")), http.StatusSeeOther)
 			return
+		}
+		if q.Has("step") {
+			if a.stepPage(w, r, v, q.Get("next"), "") {
+				return
+			}
+			data["Wrong"] = stepOver
 		}
 		if q.Has("out") {
 			data["Done"] = "You are signed out."
@@ -353,6 +418,46 @@ func (a *Engine) loginHTTP(w http.ResponseWriter, r *http.Request, v *visit, tok
 		a.writeCookie(w, r, "")
 		http.Redirect(w, r, base+"/login?out", http.StatusSeeOther)
 		return
+	case "ask":
+		if v.at.host == "" {
+			toScript(w, nil, errPasskey)
+			return
+		}
+		token, e := a.door.ask(ctx, v.address)
+		if e != nil {
+			toScript(w, nil, e)
+			return
+		}
+		out := a.wanted(token, nil, v.at)
+		out["token"] = token
+		toScript(w, out, nil)
+		return
+	case "passkey", "step", "first":
+		// After a password the token is only in the cookie of that browser.
+		token := form.Get("token")
+		if form.Get("do") != "passkey" {
+			token = a.readNamed(r, stepCookie)
+		}
+		p, e := readProof(form)
+		made := ""
+		if e == nil && form.Get("do") == "first" {
+			made, e = a.door.addPasskey(ctx, token, p, form.Get("name"), v.at, v.visitor, 0)
+		} else if e == nil {
+			made, e = a.door.enterWith(ctx, token, p, v.at, v.visitor)
+		}
+		if e == nil {
+			a.goIn(w, r, v, made, form.Get("next"))
+			return
+		}
+		data["Wrong"] = complain(e)
+		if form.Get("do") != "passkey" && a.stepPage(w, r, v, form.Get("next"), complain(e)) {
+			return
+		}
+		if errors.Is(e, errStranger) {
+			data["Unknown"], data["Host"] = p.id, v.at.host
+		}
+		a.doorPage(w, wrongCode(w, e), "login", data)
+		return
 	case "forgot":
 		data["Forgot"] = true
 		if !a.mailsLinks() {
@@ -369,25 +474,18 @@ func (a *Engine) loginHTTP(w http.ResponseWriter, r *http.Request, v *visit, tok
 		a.doorPage(w, 200, "login", data)
 		return
 	}
-	made, e := a.door.signIn(ctx, form.Get("login"), form.Get("password"), v.visitor)
+	made, step, e := a.door.signIn(ctx, form.Get("login"), form.Get("password"), v.visitor)
 	if e != nil {
 		data["Wrong"] = complain(e)
-		code := http.StatusUnprocessableEntity
-		if wait := (waiting{}); errors.As(e, &wait) {
-			code = http.StatusTooManyRequests
-			w.Header().Set("Retry-After", strconv.Itoa(int(wait.Seconds())+1))
-		}
-		a.doorPage(w, code, "login", data)
+		a.doorPage(w, wrongCode(w, e), "login", data)
 		return
 	}
-	// The session of whoever was signed in on this browser ends.
-	if s := v.session; s != nil {
-		if e := a.door.store.change(ctx, func(t accountTx) error { return t.end(s.Account, s.Hash, "") }); e != nil {
-			log.Print("accounts: ", e)
-		}
+	if step != "" {
+		a.writeNamed(w, r, stepCookie, made)
+		http.Redirect(w, r, base+"/login?step&next="+url.QueryEscape(a.inward(form.Get("next"))), http.StatusSeeOther)
+		return
 	}
-	a.writeCookie(w, r, made)
-	http.Redirect(w, r, a.inward(form.Get("next")), http.StatusSeeOther)
+	a.goIn(w, r, v, made, form.Get("next"))
 }
 
 func (a *Engine) joinHTTP(w http.ResponseWriter, r *http.Request, v *visit) {
@@ -519,6 +617,69 @@ func (a *Engine) changeMine(w http.ResponseWriter, r *http.Request, v *visit) (*
 			a.writeCookie(w, r, token)
 			done = "password"
 		}
+	case "ready":
+		// The answer is for the script that asks the device for a passkey.
+		if v.at.host == "" {
+			toScript(w, nil, errPasskey)
+			return r, true
+		}
+		var out Row
+		_, e := b.ownPassword(ctx, v.account, form.Get("old"), v.visitor)
+		if e == nil {
+			var token string
+			var x *account
+			if token, x, e = b.ready(ctx, v.account, v.visitor); e == nil {
+				out = a.wanted(token, x, v.at)
+				out["token"] = token
+			}
+		}
+		toScript(w, out, e)
+		return r, true
+	case "add":
+		done = "added"
+		var p *proof
+		if p, e = readProof(form); e == nil {
+			_, e = b.addPasskey(ctx, form.Get("token"), p, form.Get("name"), v.at, v.visitor, v.account)
+		}
+	case "name":
+		done = "named"
+		e = b.alterMine(ctx, v.account, v.visitor, func(x *account) (string, error) {
+			i := x.passkey(form.Get("passkey"))
+			if i < 0 {
+				return "", refuse(goneKey)
+			}
+			was := x.Passkeys[i].Name
+			x.Passkeys[i].Name = tidyName(form.Get("name"), was)
+			return "Passkey " + was + " is now called " + x.Passkeys[i].Name, nil
+		})
+	case "remove", "single", "both":
+		// All of these decide who can come in, so they ask for the password.
+		done = form.Get("do")
+		if _, e = b.ownPassword(ctx, v.account, form.Get("old"), v.visitor); e != nil {
+			break
+		}
+		e = b.alterMine(ctx, v.account, v.visitor, func(x *account) (string, error) {
+			if done != "remove" {
+				x.Single = done == "single"
+				if x.Single {
+					return "The password is enough from now on", nil
+				}
+				return "The password needs a passkey as well from now on", nil
+			}
+			i := x.passkey(form.Get("passkey"))
+			if i < 0 {
+				return "", refuse(goneKey)
+			}
+			if len(x.Passkeys) == 1 && b.asks(x.Role) {
+				return "", refuse("Your role needs a passkey. Add another one before you remove this one.")
+			}
+			was := x.Passkeys[i].Name
+			x.Passkeys = slices.Delete(x.Passkeys, i, i+1)
+			if len(x.Passkeys) == 0 {
+				x.Single = false
+			}
+			return "Removed the passkey " + was, nil
+		})
 	case "out":
 		done = "out"
 		e = b.store.change(ctx, func(t accountTx) error {
@@ -760,6 +921,36 @@ func (a *Engine) administer(r *http.Request, form url.Values, v *visit) error {
 		}
 		v.done = "There is a new link for " + who + ". An older one no longer works."
 		show(x, token, x.invited(), words)
+	case "unkey":
+		if id == v.account {
+			return refuse("Look after your own passkeys under your sign-in. That asks for your password.")
+		}
+		if e := b.alter(ctx, id, v.visitor, "Passkeys removed", dropPasskeys); e != nil {
+			return e
+		}
+		v.done = "The passkeys of " + who + " are removed. The password is enough to sign in again."
+		if x := b.find(func(x *account) bool { return x.ID == id }); x != nil && b.asks(x.Role) {
+			v.done = "The passkeys of " + who + " are removed. They add a new one when they sign in with their password."
+		}
+	case "require":
+		role, on := form.Get("role"), form.Get("on") == "yes"
+		if _, ok := a.config.Policies[role]; !ok && role != "admin" {
+			return refuse("Choose a role.")
+		}
+		if on && v.at.host == "" {
+			return refuse("Passkeys do not work at this address. Open the application at localhost, or give it an address with a name.")
+		}
+		mine := ""
+		if v.session != nil {
+			mine = v.session.Hash
+		}
+		if e := b.require(ctx, role, a.roleLabel(role), on, v.visitor, mine); e != nil {
+			return e
+		}
+		v.done = a.roleLabel(role) + " can sign in with only a password again."
+		if on {
+			v.done = a.roleLabel(role) + " now always needs a passkey. Who has none yet adds one after the next sign-in."
+		}
 	case "withdraw":
 		if e := b.store.change(ctx, func(t accountTx) error {
 			x, e := t.byID(id)
