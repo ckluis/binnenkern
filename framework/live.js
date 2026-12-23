@@ -653,7 +653,8 @@ document.addEventListener('keydown',e=>{
 })
 const plainWords=text=>text.toLowerCase().normalize('NFD').replace(/\p{M}/gu,'').split(/\s+/).filter(Boolean)
 // A record can have many buttons. data-keep leaves the next step and that many
-// others in sight, and puts the rest under More.
+// others in sight, and puts the rest under More. Several buttons can be a next
+// step. They all stay, and take the places of the others.
 function gather(){
  for(const box of all('[data-keep]:not([data-gathered])')){
   box.dataset.gathered=''
@@ -661,10 +662,10 @@ function gather(){
   const flat=x=>x.localName.includes('-')?[...x.children].flatMap(flat):[x]
   const items=[...box.children].flatMap(flat).filter(x=>x.matches('a[href],button,form:not([popover])')&&!x.matches('[data-stay]')&&!x.hidden)
   const menu=one('[popover][data-more]',box),opener=menu&&items.find(x=>x.getAttribute('popovertarget')===menu.id)
-  const step=items.find(x=>x.matches('.primary,:has(.primary)')),most=items.filter(x=>x!==step&&x!==opener)
+  const steps=items.filter(x=>x.matches('.primary,[data-step],:has(.primary,[data-step])')),most=items.filter(x=>!steps.includes(x)&&x!==opener)
   // What is marked data-rare goes under More before the others do.
   const others=[...most.filter(x=>!x.matches('[data-rare]')),...most.filter(x=>x.matches('[data-rare]'))]
-  const keep=Number(box.dataset.keep)+(step?0:1),rest=others.slice(keep)
+  const keep=Math.max(Number(box.dataset.keep)+1-steps.length,0),rest=others.slice(keep)
   if(!rest.length||rest.length<2&&!menu)continue
   let list=menu,button=opener
   if(!list){
@@ -674,7 +675,7 @@ function gather(){
    button.textContent=document.documentElement.dataset.more||'More'
   }
   list.append(...rest)
-  const last=items.filter(x=>x!==step&&others.indexOf(x)<keep&&others.includes(x)).at(-1)
+  const last=items.filter(x=>others.includes(x)&&others.indexOf(x)<keep).at(-1)
   if(last)last.after(button);else box.append(button)
   button.after(list)
  }

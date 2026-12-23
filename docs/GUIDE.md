@@ -734,7 +734,7 @@ In a page, put the rows in `data-collection`, give each checkbox `data-pick`, `v
 
 ### Keep a few buttons in sight
 
-Put `data-keep="2"` on the element around the buttons of a record. The next step, which is the button with the class `primary`, and two others stay in sight. The rest moves under More. `data-rare` on a button, for example for Cancel, sends it there first, and `data-stay` keeps it out of this. Give the page its own `<div popover data-more>` with a button to decide yourself where the menu is. Without a script all buttons show.
+Put `data-keep="2"` on the element around the buttons of a record. The next step, which is the button with the class `primary`, and two others stay in sight. The rest moves under More. When several buttons can be the next step, for example taking materials and logging hours, mark them with `data-step`. All of them stay in sight and take the places of the others, so that nobody has to look for their next step. `data-rare` on a button, for example for Cancel, sends it there first, and `data-stay` keeps it out of this. Give the page its own `<div popover data-more>` with a button to decide yourself where the menu is. Without a script all buttons show.
 
 ### Answer a dead end
 
