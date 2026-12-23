@@ -361,9 +361,12 @@ type Options struct {
 	// Company is the word of a company after the first, see Companies. Only
 	// maintenance opens one by itself.
 	Company string
-	group   *group
-	seed    map[string]json.RawMessage
-	first   *State
+	// books is the currency of its books, home that of the first, and firstFile the file of the first
+	// company, when maintenance opens this one by itself.
+	books, home, firstFile string
+	group                  *group
+	seed                   map[string]json.RawMessage
+	first                  *State
 }
 type Engine struct {
 	sources       sources
@@ -525,11 +528,19 @@ func Open(o Options) (*Engine, error) {
 		return a, nil
 	}
 	if !loaded {
-		files, e := definitions(o.Dir)
+		if o.Company != "" && o.firstFile != "" && o.books == "" {
+			if e := a.learnBooks(); e != nil {
+				return nil, e
+			}
+		}
+		files, e := a.files()
 		if e != nil {
 			return nil, e
 		}
 		a.config, a.model = files.Config, files.Model
+	}
+	if o.Company != "" {
+		a.opt.books = a.config.AccountingCurrency
 	}
 	a.config.expand()
 	if e := a.checkModel(); e != nil {

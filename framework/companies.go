@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -47,6 +48,10 @@ type Companies struct {
 	// Several names fields that say something only with more than one company.
 	// Until then no list offers them as a column or a filter.
 	Several []string `json:"Several,omitempty"`
+	// Rates let a company keep its books in another currency than the first.
+	Rates *Rates `json:"Rates,omitempty"`
+	// Translation adds up the figures of such companies.
+	Translation *CurrencyTranslation `json:"Translation,omitempty"`
 	// Partners names the lists where a record can be one of the companies.
 	Partners map[string]Partner `json:"Partners,omitempty"`
 	// Dealings are what one company writes in another one.
@@ -61,6 +66,9 @@ type Company struct {
 	Word  string `json:"word"`
 	Name  string `json:"name"`
 	Since string `json:"since"`
+	// Books is the currency of its books, when it is another one than that of
+	// the first company.
+	Books string `json:"books,omitempty"`
 }
 
 // group holds the companies that this process serves.
@@ -192,6 +200,9 @@ func (a *Engine) checkCompanies() error {
 			return fmt.Errorf("invalid page %q in Companies.Together", page)
 		}
 	}
+	if e := a.checkBooks(); e != nil {
+		return e
+	}
 	if e := a.checkEliminations(); e != nil {
 		return e
 	}
@@ -235,11 +246,11 @@ func ownDir(dir, word string) string {
 }
 
 // optionsFor are the settings with which a company opens.
-func (a *Engine) optionsFor(word string) (Options, error) {
+func (a *Engine) optionsFor(word, books string) (Options, error) {
 	o := a.opt
 	o.Company, o.AppPrefix, o.group = word, word, a.group
 	o.Portfolio, o.InitDatabase, o.BootstrapFile, o.CatalogKey = nil, false, "", ""
-	o.PrivacyKey = a.initialKey
+	o.PrivacyKey, o.books, o.home = a.initialKey, books, a.config.AccountingCurrency
 	return o, o.places(true)
 }
 
@@ -267,6 +278,7 @@ func (o *Options) alone() error {
 	if !o.CheckOnly || !segment.MatchString(o.Company) {
 		return fmt.Errorf("a company opens by itself for a maintenance operation only, by its word")
 	}
+	o.firstFile = o.File
 	o.places(false)
 	if _, e := os.Stat(o.File); o.DatabaseURL == "" && e != nil {
 		return fmt.Errorf("there is no company %q", o.Company)
@@ -311,7 +323,8 @@ func (g *group) member(word string) (*Engine, http.Handler, error) {
 	if e != nil {
 		return nil, nil, e
 	}
-	if !slices.ContainsFunc(list, func(c Company) bool { return c.Word == word }) {
+	at := slices.IndexFunc(list, func(c Company) bool { return c.Word == word })
+	if at < 0 {
 		// Somebody who tries addresses does not ask the database each time.
 		if len(g.retry) > 1000 {
 			clear(g.retry)
@@ -319,7 +332,7 @@ func (g *group) member(word string) (*Engine, http.Handler, error) {
 		g.retry[word] = time.Now().Add(time.Second)
 		return nil, nil, missing
 	}
-	o, e := g.main.optionsFor(word)
+	o, e := g.main.optionsFor(word, list[at].Books)
 	var m *Engine
 	if e == nil {
 		m, e = Open(o)
@@ -485,7 +498,7 @@ func (a *Engine) changes(ctx context.Context) (map[string][]int, error) {
 		}
 		return out, nil
 	}
-	rows, e := a.db.QueryContext(ctx, "SELECT DISTINCT resource,record_id FROM "+main.db.schema+"record_changes WHERE revision>$1 AND revision<=$2 AND resource=ANY($3) ORDER BY 1,2", since, main.state.Revision, a.config.Companies.Shared)
+	rows, e := a.db.QueryContext(ctx, "SELECT DISTINCT resource,record_id FROM "+main.db.schema+"record_changes WHERE revision>$1 AND revision<=$2 AND resource=ANY($3) ORDER BY 1,2", since, main.state.Revision, main.config.Companies.Shared)
 	if e != nil {
 		return nil, e
 	}
@@ -598,6 +611,7 @@ func (a *Engine) catchUpWithFirst(ctx context.Context) error {
 	}
 	a.learnNames()
 	version, definitions := main.version, main.snapshotModel()
+	var rates []aNewRate
 	changed, e := a.changes(ctx)
 	var erased []sharedRecord
 	if e == nil {
@@ -638,6 +652,9 @@ func (a *Engine) catchUpWithFirst(ctx context.Context) error {
 	for _, route := range a.config.Companies.Shared {
 		tops[route] = max(main.state.Sequences[route], main.state.last(route))
 	}
+	if route := cmp.Or(a.config.Companies.Rates, &Rates{}).Resource; !a.sameBooks() && (changed == nil || len(changed[route]) > 0) {
+		rates = main.ratesFor(&main.state, a.config.AccountingCurrency, changed[route], changed == nil)
+	}
 	free()
 
 	principal, origin := a.principal, a.origin
@@ -645,6 +662,9 @@ func (a *Engine) catchUpWithFirst(ctx context.Context) error {
 	a.first.taking = true
 	defer func() { a.first.taking, a.principal, a.origin = false, principal, origin }()
 	if a.version != 0 && version != a.state.Follows {
+		if definitions, e = definitions.inBooks(a.config.AccountingCurrency); e != nil {
+			return e
+		}
 		if definitions.digest() != a.snapshotModel().digest() {
 			if _, e = a.publishPlan(definitions, a.version, "companies", "Follow the first company", true); e != nil {
 				return fmt.Errorf("the definitions of the first company do not fit: %w", e)
@@ -661,6 +681,18 @@ func (a *Engine) catchUpWithFirst(ctx context.Context) error {
 		}
 		if _, e = a.runCleanup(Row{"operation": "pseudonymize", "resource": x.route, "id": float64(x.id)}, a.now(), true); e != nil {
 			return e
+		}
+	}
+	if len(rates) > 0 {
+		// New records need them, so they come first. One that does not fit is
+		// tried again when the first company changes it.
+		s := a.state.clone()
+		if some, e := a.takeRates(&s, rates); e != nil {
+			log.Printf("Company %s: exchange rates of the first company: %v", a.opt.Company, e)
+		} else if some {
+			if e = a.commit(s); e != nil {
+				return e
+			}
 		}
 	}
 	start := func() State {
@@ -754,6 +786,12 @@ func (a *Engine) takeOver(s *State, told []sharedRecord) (bool, error) {
 	for _, x := range told {
 		r := a.resource(x.route)
 		old := s.find(x.route, x.id)
+		if a.follower() && !a.sameBooks() {
+			var e error
+			if x, e = a.inOwnBooks(s, x); e != nil {
+				return moved, e
+			}
+		}
 		if x.values == nil {
 			if old != nil {
 				s.remove(x.route, x.id)
@@ -829,6 +867,12 @@ func (a *Engine) passToFirst(s *State) error {
 			if before != nil {
 				x.first = nil
 			}
+			if !a.sameBooks() {
+				var e error
+				if x, e = a.inFirstBooks(s, x); e != nil {
+					return e
+				}
+			}
 			told = append(told, x)
 		}
 	}
@@ -875,8 +919,9 @@ func (a *Engine) passToFirst(s *State) error {
 }
 
 // addCompany makes a new company with a copy of the shared lists. The caller
-// may write in the first one.
-func (a *Engine) addCompany(name, word string) (string, error) {
+// may write in the first one. Its books can be in another currency, of which one
+// unit is worth so much in the first company.
+func (a *Engine) addCompany(name, word, books string, worth float64) (string, error) {
 	c := a.config.Companies
 	if c == nil || a.group == nil {
 		return "", missing
@@ -906,7 +951,38 @@ func (a *Engine) addCompany(name, word string) (string, error) {
 			return "", e
 		}
 	}
+	s := a.state.clone()
+	if books == a.config.AccountingCurrency {
+		books = ""
+	}
+	var other *Engine
+	if books != "" {
+		rates, e := a.newBooks(&s, books, worth)
+		if e != nil {
+			return "", e
+		}
+		definitions, e := a.snapshotModel().inBooks(books)
+		if e != nil {
+			return "", e
+		}
+		o := a.opt
+		o.Company, o.group, o.home = word, a.group, a.config.AccountingCurrency
+		other = &Engine{config: definitions.Config, model: definitions.Model, opt: o}
+		if e = other.checkModel(); e != nil {
+			return "", fmt.Errorf("the books cannot be in %s: %w", books, e)
+		}
+		r := other.resource(c.Rates.Resource)
+		if _, given := seed[r.Alias]; given {
+			return "", fmt.Errorf("%s has %s, which come from the first company", c.Start, r.Route)
+		}
+		seed[r.Alias] = encode(rates)
+		other.state = State{Rows: map[string][]Row{r.Route: rates}}
+		other.state.ready()
+	}
 	for _, route := range c.Shared {
+		if other != nil && !other.isShared(route) {
+			continue
+		}
 		r := a.resource(route)
 		if _, given := seed[r.Alias]; given {
 			return "", fmt.Errorf("%s has %s, which come from the first company", c.Start, route)
@@ -914,6 +990,12 @@ func (a *Engine) addCompany(name, word string) (string, error) {
 		rows := []Row{}
 		for _, x := range a.state.all(route) {
 			told := a.tellOf(route, num(x["id"]), x)
+			if other != nil {
+				var e error
+				if told, e = other.inOwnBooks(&other.state, told); e != nil {
+					return "", e
+				}
+			}
 			row := Row{"id": x["id"], "version": 1.0}
 			for _, part := range []Row{told.first, told.values} {
 				for key, v := range part {
@@ -938,7 +1020,7 @@ func (a *Engine) addCompany(name, word string) (string, error) {
 	about[r.field(c.Name).Key] = name
 	seed[r.Alias] = encode([]Row{about})
 
-	o, e := a.optionsFor(word)
+	o, e := a.optionsFor(word, books)
 	if e != nil {
 		return "", e
 	}
@@ -964,8 +1046,7 @@ func (a *Engine) addCompany(name, word string) (string, error) {
 	if !kept {
 		m.Close()
 	}
-	s := a.state.clone()
-	s.Companies = append(slices.Clone(s.Companies), Company{word, name, a.now().Format(time.RFC3339)})
+	s.Companies = append(slices.Clone(s.Companies), Company{word, name, a.now().Format(time.RFC3339), books})
 	if e = a.commit(s); e != nil {
 		return "", e
 	}
@@ -1004,6 +1085,8 @@ func (id Identity) worksIn(word string) bool {
 type branch struct {
 	Word, Name, Address string
 	Here                bool
+	// Books is the currency of its books.
+	Books string `json:",omitempty"`
 }
 
 // places lists the companies somebody may open, when there are several. The
@@ -1014,8 +1097,9 @@ func (a *Engine) places(id Identity) []branch {
 		return nil
 	}
 	list, first := root.state.Companies, ""
-	prefix := root.opt.AppPrefix
+	prefix, home := root.opt.AppPrefix, root.config.AccountingCurrency
 	if root.follower() {
+		home = root.opt.home
 		if names := root.first.names.Load(); names != nil {
 			list, first = *names, *root.first.name.Load()
 		}
@@ -1030,7 +1114,7 @@ func (a *Engine) places(id Identity) []branch {
 	var out []branch
 	for _, c := range append([]Company{{Name: first}}, list...) {
 		if id.worksIn(c.Word) {
-			out = append(out, branch{cmpOr(c.Word, "first"), c.Name, "/" + cmpOr(c.Word, prefix) + "/", c.Word == root.opt.Company})
+			out = append(out, branch{cmpOr(c.Word, "first"), c.Name, "/" + cmpOr(c.Word, prefix) + "/", c.Word == root.opt.Company, cmp.Or(c.Books, home)})
 		}
 	}
 	return out
@@ -1088,13 +1172,22 @@ func (a *Engine) companiesHTTP(w http.ResponseWriter, r *http.Request, editor bo
 		if strings.HasPrefix(r.Header.Get("Content-Type"), "application/json") {
 			in, e = parse(r)
 		} else if form, ok := formOf(w, r); ok {
-			in = Row{"name": form.Get("name"), "word": form.Get("word")}
+			in = Row{"name": form.Get("name"), "word": form.Get("word"), "currency": form.Get("currency")}
+			// The page asks for a rate next to the currency, and it may be empty.
+			if text := strings.TrimSpace(form.Get("rate")); text != "" {
+				n, bad := strconv.ParseFloat(text, 64)
+				if bad != nil || n <= 0 {
+					e = fmt.Errorf("write the rate as a number, such as 1.08")
+				}
+				in["rate"] = n
+			}
 		} else {
 			return true
 		}
 		word := ""
 		if e == nil {
-			word, e = a.main().addCompany(argString(in, "name"), argString(in, "word"))
+			worth, _ := in["rate"].(float64)
+			word, e = a.main().addCompany(argString(in, "name"), argString(in, "word"), argString(in, "currency"), worth)
 		}
 		if e == nil && strings.Contains(r.Header.Get("Accept"), "text/html") {
 			http.Redirect(w, r, "/"+word+"/"+a.config.Companies.Resource, http.StatusSeeOther)
@@ -1155,6 +1248,10 @@ func (a *Engine) readsTogether(path string) bool {
 type reportOf struct {
 	branch
 	Report Row
+	// Rate is what one unit of its currency is worth at the end of the period,
+	// when its figures are translated.
+	Rate float64
+	in   map[string]*translator
 }
 
 // reportsOf is the same report of several companies.
@@ -1225,7 +1322,7 @@ func (v *view) across(name, period string) (reportsOf, error) {
 	g := cmp.Or(root.opt.group, root.group)
 	list := v.a.places(v.a.actor)
 	if list == nil {
-		list = []branch{{"first", root.nameOfCompany(), "/" + root.opt.AppPrefix + "/", true}}
+		list = []branch{{"first", root.nameOfCompany(), "/" + root.opt.AppPrefix + "/", true, root.config.AccountingCurrency}}
 	}
 	var out reportsOf
 	for _, p := range list {
@@ -1243,7 +1340,11 @@ func (v *view) across(name, period string) (reportsOf, error) {
 		if e != nil {
 			return nil, e
 		}
-		out = append(out, reportOf{p, x})
+		one := reportOf{branch: p, Report: x}
+		if e = m.inOneCurrency(root, name, period, &one); e != nil {
+			return nil, e
+		}
+		out = append(out, one)
 	}
 	return out, nil
 }

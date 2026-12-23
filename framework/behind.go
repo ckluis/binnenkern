@@ -7,7 +7,7 @@ func (a *Engine) Behind() []string {
 	if a.db == nil {
 		return nil
 	}
-	s, err := definitions(a.opt.Dir)
+	s, err := a.files()
 	if err != nil {
 		return nil
 	}

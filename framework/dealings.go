@@ -496,8 +496,9 @@ func (a *Engine) allCompanies() []branch {
 		return nil
 	}
 	list, first := root.state.Companies, ""
-	prefix := root.opt.AppPrefix
+	prefix, home := root.opt.AppPrefix, root.config.AccountingCurrency
 	if root.follower() {
+		home = root.opt.home
 		if names := root.first.names.Load(); names != nil {
 			list, first = *names, *root.first.name.Load()
 		}
@@ -508,9 +509,9 @@ func (a *Engine) allCompanies() []branch {
 	if len(list) == 0 {
 		return nil
 	}
-	out := []branch{{"first", first, "/" + prefix + "/", !root.follower()}}
+	out := []branch{{"first", first, "/" + prefix + "/", !root.follower(), home}}
 	for _, c := range list {
-		out = append(out, branch{c.Word, c.Name, "/" + c.Word + "/", c.Word == root.opt.Company})
+		out = append(out, branch{c.Word, c.Name, "/" + c.Word + "/", c.Word == root.opt.Company, cmp.Or(c.Books, home)})
 	}
 	return out
 }

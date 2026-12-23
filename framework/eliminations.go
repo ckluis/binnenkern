@@ -25,7 +25,19 @@ type Eliminations struct {
 	// These are accounts: what customers owe, what suppliers get, goods in
 	// stock, the cost of goods sold, tax on sales, and tax to reclaim.
 	Due, Owed, Stock, Cost, Tax, Reclaim int
+	// Exchange is the account for gains and losses on exchange rates. They
+	// stay in the figures.
+	Exchange int `json:",omitempty"`
+	// Open are the invoices of the seller that the buyer has not booked. With
+	// books in two currencies the entries alone cannot tell them from a change
+	// of the rate.
+	Open *OpenInvoices `json:",omitempty"`
 }
+
+// OpenInvoices are the records of a scope that name the other company, with
+// their Date and their amount, Sum, in the currency of the books. Booked is
+// when the buyer booked one, so that earlier figures still count it.
+type OpenInvoices struct{ Resource, Scope, Company, Date, Booked, Sum string }
 
 // betweenCompanies is what to leave out, as debits less credits per account.
 type betweenCompanies struct {
@@ -81,6 +93,28 @@ func (a *Engine) checkEliminations() error {
 		}
 		seen[id] = true
 	}
+	if d.Exchange < 0 || seen[d.Exchange] {
+		return bad("Exchange is an account of its own")
+	}
+	if a.config.Companies.Rates == nil {
+		return nil
+	}
+	if d.Open == nil {
+		return bad("Open names the invoices that the buyer has not booked, because companies can have books in different currencies")
+	}
+	invoices := a.resource(d.Open.Resource)
+	if invoices == nil || a.isShared(d.Open.Resource) || a.config.Views[d.Open.Resource][d.Open.Scope] == nil {
+		return bad("Open names a list and one of its scopes")
+	}
+	word, sum := invoices.fieldOrNil(d.Open.Company), invoices.fieldOrNil(d.Open.Sum)
+	if word == nil || word.Type != "string" || word.protected() || sum == nil || sum.Type != "number" || sum.Unit != a.config.AccountingCurrency || sum.protected() {
+		return bad("Open needs the field with the other company and an amount in the currency of the books")
+	}
+	for _, name := range []string{d.Open.Date, d.Open.Booked} {
+		if f := invoices.fieldOrNil(name); f == nil || f.Type != "date" || f.protected() || name == d.Open.Booked && !f.Optional {
+			return bad("Open needs a Date, and an optional date for Booked")
+		}
+	}
 	return nil
 }
 
@@ -89,69 +123,141 @@ func (d *Eliminations) crossed(c Collection) string { return d.Company + "," + c
 
 // inside adds up the lines about each other company, by its word and by
 // account, up to and with a day. Without a day it takes them all.
-func (a *Engine) inside(c Collection, until string) (map[string]map[string]float64, error) {
-	d := a.config.Companies.Eliminations
-	r := a.resource(c.Resource)
-	sums := map[string]*big.Rat{}
-	if a.db != nil && a.state.distant(r.Route) != nil {
-		text, args := "", []any{}
-		if until != "" {
-			args = append(args, until)
+func (a *Engine) inside(c Collection, until string, t *translator) (map[string]map[string]float64, error) {
+	sums, e := a.entriesOf(c, a.config.Companies.Eliminations.crossed(c), "", until, t, false)
+	if e != nil {
+		return nil, e
+	}
+	out := map[string]map[string]float64{}
+	for key, parts := range sums {
+		i := strings.LastIndexByte(key, ':')
+		if out[key[:i]] == nil {
+			out[key[:i]] = map[string]float64{}
 		}
-		if kept := a.stored(c.Resource, c.Scope, d.crossed(c), c.Date, nil, c.Sum, c.Less); kept != nil {
-			text = fmt.Sprintf("SELECT k,sum(s%d)-sum(s%d) FROM %s WHERE k IS NOT NULL AND n<>0", kept.at(c.Sum), kept.at(c.Less), a.db.schema+q(kept.name))
-			if until != "" {
-				text += " AND d<=$1::text::date"
+		sum := parts[""]
+		if t != nil {
+			sum = decimal(t.unit.round(t.add(parts, until)))
+		}
+		out[key[:i]][key[i+1:]], _ = sum.Float64()
+	}
+	return out, nil
+}
+
+// entriesOf adds up a collection by group, as Sum less Less, from one day to
+// another. With a translator it keeps months or days apart where they count at
+// a rate of their own, and leaves out the other accounts when asked to. The
+// account is the last part of the group.
+func (a *Engine) entriesOf(c Collection, group, from, until string, t *translator, apart bool) (map[string]map[string]*big.Rat, error) {
+	r := a.resource(c.Resource)
+	out := map[string]map[string]*big.Rat{}
+	put := func(key, when string, n *big.Rat) {
+		if out[key] == nil {
+			out[key] = map[string]*big.Rat{}
+		}
+		if out[key][when] == nil {
+			out[key][when] = new(big.Rat)
+		}
+		out[key][when].Add(out[key][when], n)
+	}
+	if a.db != nil && a.state.distant(r.Route) != nil {
+		var args []any
+		var where []string
+		day := "d"
+		during := func() {
+			for _, x := range [][2]string{{from, ">="}, {until, "<="}} {
+				if x[0] != "" {
+					args = append(args, x[0])
+					where = append(where, fmt.Sprintf("%s%s$%d::text::date", day, x[1], len(args)))
+				}
+			}
+		}
+		source, amount := "", "s0-s1"
+		if kept := a.stored(c.Resource, c.Scope, group, c.Date, nil, c.Sum, c.Less); kept != nil {
+			during()
+			amount = fmt.Sprintf("s%d-s%d", kept.at(c.Sum), kept.at(c.Less))
+			source = a.db.schema + q(kept.name) + " WHERE k IS NOT NULL AND n<>0"
+			if len(where) > 0 {
+				source += " AND " + strings.Join(where, " AND ")
 			}
 		} else {
-			s := a.adding(&daily{Route: c.Resource, Rules: a.config.Views[c.Resource][c.Scope], Group: d.crossed(c), Date: c.Date, Sums: []string{c.Sum, c.Less}})
-			more := []string{"x." + q(d.Company) + " IS NOT NULL"}
-			if until != "" {
-				more = append(more, s.day+"<=$1::text::date")
+			s := a.adding(&daily{Route: c.Resource, Rules: a.config.Views[c.Resource][c.Scope], Group: group, Date: c.Date, Sums: []string{c.Sum, c.Less}})
+			day = s.day
+			during()
+			if one, _, both := strings.Cut(group, ","); both {
+				where = append(where, "x."+q(one)+" IS NOT NULL")
 			}
-			text = "SELECT k,sum(s0)-sum(s1) FROM (" + s.rows(s.table(s.d.Route)+" x"+s.joined(""), "", more...) + ") t(" + s.list + ") WHERE true"
+			source = "(" + s.rows(s.table(s.d.Route)+" x"+s.joined(""), "", where...) + ") t(" + s.list + ") WHERE k IS NOT NULL"
 		}
-		rows, e := a.db.Query("SELECT k,v::text FROM ("+text+" GROUP BY k) t(k,v)", args...)
+		when := "''"
+		if t != nil {
+			var months, days []string
+			for _, id := range slices.Sorted(maps.Keys(t.kinds)) {
+				switch t.grain(id) {
+				case 'm':
+					months = append(months, id)
+				case 'd':
+					days = append(days, id)
+				}
+			}
+			args = append(args, months, days)
+			account := "substring(k::text from '[^:]*$')"
+			when = fmt.Sprintf("CASE WHEN %s=ANY($%d::text[]) THEN to_char(d,'YYYY-MM') WHEN %s=ANY($%d::text[]) THEN to_char(d,'YYYY-MM-DD') ELSE '' END", account, len(args)-1, account, len(args))
+			if apart {
+				source += fmt.Sprintf(" AND (%s=ANY($%d::text[]) OR %s=ANY($%d::text[]))", account, len(args)-1, account, len(args))
+			}
+		}
+		rows, e := a.db.Query("SELECT k::text,coalesce(w,''),sum(v)::text FROM (SELECT k,"+when+",("+amount+")::numeric FROM "+source+") t(k,w,v) GROUP BY 1,2", args...)
 		if e != nil {
 			return nil, e
 		}
 		defer rows.Close()
 		for rows.Next() {
-			var key, amount string
-			if e = rows.Scan(&key, &amount); e != nil {
+			var key, day, amount string
+			if e = rows.Scan(&key, &day, &amount); e != nil {
 				return nil, e
 			}
-			sums[key], _ = new(big.Rat).SetString(amount)
+			if n, ok := new(big.Rat).SetString(amount); ok {
+				put(key, day, n)
+			}
 		}
-		if e = rows.Err(); e != nil {
-			return nil, e
+		return out, rows.Err()
+	}
+	one, two, both := strings.Cut(group, ",")
+	account := r.field(cmp.Or(two, one)).Key
+	plus, less := r.field(c.Sum), r.field(c.Less)
+	day, in := a.dateOf(r, c.Date), a.during(from+".."+until)
+	seen := a.inView(r, c.Scope)
+	for _, x := range a.state.all(r.Route) {
+		if x[account] == nil || c.Scope != "" && !seen(x) || from+until != "" && !in(day(x)) {
+			continue
 		}
-	} else {
-		word, account := r.field(d.Company).Key, r.field(c.NetBy[0]).Key
-		plus, less := r.field(c.Sum), r.field(c.Less)
-		day, in := a.dateOf(r, c.Date), a.during(".."+until)
-		seen := a.inView(r, c.Scope)
-		for _, x := range a.state.all(r.Route) {
-			if other, _ := x[word].(string); other != "" && (c.Scope == "" || seen(x)) && (until == "" || in(day(x))) {
-				key := other + ":" + plain(x[account])
-				if sums[key] == nil {
-					sums[key] = new(big.Rat)
-				}
-				for sign, f := range map[int64]*Field{1: plus, -1: less} {
-					n, _ := x[f.Key].(float64)
-					units, _ := minorUnits(n, f.Unit)
-					sums[key].Add(sums[key], big.NewRat(sign*units, int64(math.Pow10(moneyScale(f.Unit)))))
+		id := plain(x[account])
+		key, when := id, ""
+		if both {
+			other := x[r.field(one).Key]
+			if other == nil || other == "" {
+				continue
+			}
+			key = plain(other) + ":" + id
+		}
+		if t != nil {
+			date, _ := day(x).(string)
+			switch t.grain(id) {
+			case 'm':
+				when = date[:min(7, len(date))]
+			case 'd':
+				when = date
+			default:
+				if apart {
+					continue
 				}
 			}
 		}
-	}
-	out := map[string]map[string]float64{}
-	for key, sum := range sums {
-		i := strings.LastIndexByte(key, ':')
-		if out[key[:i]] == nil {
-			out[key[:i]] = map[string]float64{}
+		for sign, f := range map[int64]*Field{1: plus, -1: less} {
+			n, _ := x[f.Key].(float64)
+			units, _ := minorUnits(n, f.Unit)
+			put(key, when, big.NewRat(sign*units, int64(math.Pow10(moneyScale(f.Unit)))))
 		}
-		out[key[:i]][key[i+1:]], _ = sum.Float64()
 	}
 	return out, nil
 }
@@ -182,7 +288,7 @@ func (v *view) between(period string) (*betweenCompanies, error) {
 	income, spend := map[string]bool{}, map[string]bool{}
 	for _, x := range root.state.all(account.Ref) {
 		income[plain(x["id"])] = x[kind] == d.Income
-		spend[plain(x["id"])] = x[kind] == d.Expense && num(x["id"]) != d.Cost
+		spend[plain(x["id"])] = x[kind] == d.Expense && num(x["id"]) != d.Cost && num(x["id"]) != d.Exchange
 	}
 	scale := math.Pow10(moneyScale(r.field(report.Collections[d.Now].Sum).Unit))
 	// Adding zero turns a negative zero into a plain one.
@@ -201,7 +307,7 @@ func (v *view) between(period string) (*betweenCompanies, error) {
 		// held are the goods in stock, and came everything that came in.
 		held, came := make([]float64, len(all)), make([]float64, len(all))
 		for i, x := range all {
-			if books[i], e = v.memberOf(x.Word).inside(c, until); e != nil {
+			if books[i], e = v.memberOf(x.Word).inside(c, until, x.in[name]); e != nil {
 				return nil, e
 			}
 			sets, _ := x.Report["collections"].(map[string]*collectionResult)
@@ -209,6 +315,10 @@ func (v *view) between(period string) (*betweenCompanies, error) {
 			for _, b := range sets[name].Groups[c.NetBy[0]] {
 				if b.Value == stock {
 					came[i] = b.Total
+					if t := x.in[name]; t != nil {
+						n, _ := t.worth("", until).Float64()
+						came[i] *= n
+					}
 				}
 			}
 		}
@@ -219,9 +329,13 @@ func (v *view) between(period string) (*betweenCompanies, error) {
 					continue
 				}
 				less := map[string]float64{}
+				// moved is what the rate changed in the profit on goods in stock
+				// since they were sold. It is no cost of sales, but a part of the
+				// translation difference.
+				moved, abroad := 0.0, all[i].Books != all[j].Books
 				// sold leaves out what one of them sold to the other. It
 				// returns the invoices that the buyer has not booked.
-				sold := func(s, b map[string]float64, buyer int) float64 {
+				sold := func(s, b map[string]float64, seller, buyer int) float64 {
 					sales, spent, own := 0.0, 0.0, 0.0
 					for id, n := range s {
 						if income[id] {
@@ -238,6 +352,13 @@ func (v *view) between(period string) (*betweenCompanies, error) {
 					gross := sales - s[tax]
 					goods := b[stock] + b[cost]
 					open := round(gross - goods - b[reclaim] - spent)
+					then := 1.0
+					if abroad {
+						open = round(v.unbooked(all[seller], all[buyer].Word, name, until))
+						if got := goods + b[reclaim] + spent; got > 0 {
+							then = min(2, max(.5, (gross-open)/got))
+						}
+					}
 					part := 1.0
 					if gross != 0 {
 						part = sales / gross
@@ -264,10 +385,11 @@ func (v *view) between(period string) (*betweenCompanies, error) {
 					}
 					less[cost] -= own
 					less[stock] += round((open-taxed)*worth) - round(profit)
+					moved += round(profit) - round(profit*then)
 					less[reclaim] += taxed
 					return open
 				}
-				open, back := sold(ours, theirs, j), sold(theirs, ours, i)
+				open, back := sold(ours, theirs, i, j), sold(theirs, ours, j, i)
 				one := betweenPair{First: all[i].branch, Second: all[j].branch, Here: round(ours[due] + ours[owed]), There: round(-theirs[due] - theirs[owed])}
 				one.Difference = round(one.Here - one.There)
 				// An invoice that only one has booked makes the seller expect more.
@@ -286,7 +408,7 @@ func (v *view) between(period string) (*betweenCompanies, error) {
 				for _, n := range less {
 					sum += n
 				}
-				less[cost] -= sum
+				less[cost] -= sum + moved
 				for id, n := range less {
 					into[id] = round(into[id] + n)
 				}
@@ -297,6 +419,31 @@ func (v *view) between(period string) (*betweenCompanies, error) {
 		}
 	}
 	return out, nil
+}
+
+// unbooked adds up the invoices of a seller that the buyer has not booked, in
+// the currency of the viewer.
+func (v *view) unbooked(seller reportOf, buyer, name, until string) float64 {
+	m := v.memberOf(seller.Word)
+	d := m.config.Companies.Eliminations.Open
+	r := m.resource(d.Resource)
+	word, sum := r.field(d.Company).Key, r.field(d.Sum)
+	in, date, booked := m.inView(r, d.Scope), r.field(d.Date).Key, r.field(d.Booked).Key
+	total := new(big.Rat)
+	for _, x := range m.state.where(d.Resource, word, buyer) {
+		day, _ := x[date].(string)
+		if until != "" && day > until {
+			continue
+		}
+		if later, _ := x[booked].(string); in(x) || until != "" && later > until {
+			total.Add(total, decimal(x[sum.Key]))
+		}
+	}
+	if t := seller.in[name]; t != nil {
+		total.Mul(total, t.worth("", until))
+	}
+	n, _ := total.Float64()
+	return n
 }
 
 // memberOf is the company with a word, as the viewer sees it.

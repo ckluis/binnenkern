@@ -784,6 +784,10 @@ func (v *view) functions(ctx Row) template.FuncMap {
 		"between":   v.between,
 		// allCompanies lists every company, companyName names one, and deals are
 		// what the others know about a record.
+		// books is the currency of the books here, and booksIn lists those that
+		// another company can have.
+		"books":        func() string { return v.a.main().config.AccountingCurrency },
+		"booksIn":      v.a.booksIn,
 		"allCompanies": v.a.allCompanies,
 		"companyName":  v.a.nameOfOther,
 		"deals":        v.dealsWith,

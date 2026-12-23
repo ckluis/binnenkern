@@ -766,7 +766,7 @@ func (a *Engine) Catalog(op, path string, base, target int64) (any, error) {
 		if path == "" && (op == "plan" || op == "extend") {
 			// Without an export, use the definitions in the application folder.
 			var e error
-			if s, e = definitions(a.opt.Dir); e != nil {
+			if s, e = a.files(); e != nil {
 				return nil, e
 			}
 			s.Config.expand()
