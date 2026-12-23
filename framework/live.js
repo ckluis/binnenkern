@@ -585,12 +585,13 @@ function selection(root){
   const n=picked(root).reduce((n,b)=>n+Number(b.dataset.amount||0),0)
   sum.textContent=sum.dataset.sum?new Intl.NumberFormat(document.documentElement.lang||'en',{style:'currency',currency:sum.dataset.sum}).format(n):String(n)
  }
- for(const link of all('a[data-rows]',root)){
+ // A link that this person cannot open has no address.
+ for(const link of all('a[data-rows][href]',root)){
   const url=new URL(link.href)
   url.searchParams.set('rows',picked(root).map(b=>b.value.split(':')[0]).join(','))
   link.href=url
  }
- for(const link of all('a[data-export-picked]',root)){
+ for(const link of all('a[data-export-picked][href]',root)){
   const url=new URL(link.href),rows=picked(root)
   url.searchParams.delete('where')
   for(const b of rows)url.searchParams.append('where',link.dataset.exportPicked+':eq:'+b.value.split(':')[0])

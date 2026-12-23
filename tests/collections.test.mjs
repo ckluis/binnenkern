@@ -26,6 +26,18 @@ test('collection filtering, empty state, and partial selection stay local',()=>{
  assert.equal(bar.hidden,false)
  assert.equal(sum.textContent,'7.5')
 })
+test('an export of selected rows stays narrow beside a link without an address',()=>{
+ const mail={dataset:{},href:''},file={dataset:{exportPicked:'wor_id'},href:'https://erp.example/app/export/works?where=wor_status:eq:Planned'}
+ const boxes=[{checked:true,value:'4:1',dataset:{}},{checked:false,value:'5:1',dataset:{}}]
+ const links=(list,s)=>s.includes('[href]')?list.filter(l=>l.href):list
+ const root={querySelector:()=>null,querySelectorAll:s=>s.startsWith('a[data-rows]')?links([mail],s):s.startsWith('a[data-export-picked]')?links([file],s):s==='[data-pick]:checked'?boxes.filter(b=>b.checked):s==='[data-pick]:not(:disabled)'?boxes:[]}
+ const document={currentScript:{dataset:{}},documentElement:{classList:{add(){}}},querySelector:()=>null,addEventListener(){}}
+ const ctx=vm.createContext({document,window:{addEventListener(){}},URL,setInterval(){}})
+ vm.runInContext(source,ctx)
+ ctx.selection(root)
+ assert.equal(String(file.href),'https://erp.example/app/export/works?where=wor_id%3Aeq%3A4')
+ assert.equal(mail.href,'')
+})
 test('saved views exclude search terms and records, and refresh fails open on missing dependencies',()=>{
  const document={currentScript:{dataset:{}},documentElement:{classList:{add(){}}},querySelector:()=>null,addEventListener(){}}
  const ctx=vm.createContext({document,window:{addEventListener(){}},location:new URL('https://crm.example/opportunities'),URL,URLSearchParams,setInterval(){}})
