@@ -68,7 +68,17 @@ pre b{color:var(--peach);font-weight:500}pre i{color:var(--dim);font-style:norma
 .proc .row{grid-template-columns:repeat(5,minmax(0,1fr))}
 .db{border:1px solid #4a4d4b;border-radius:14px;padding:18px;display:grid;grid-template-columns:1fr 1.5fr;gap:10px}
 .db>p{grid-column:1/-1;margin:0 0 2px}
+.below{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,2fr);gap:10px}.ui{grid-template-columns:1fr;grid-template-rows:auto 1fr;border:2px solid var(--o)}
 .db code{font-size:13px;color:var(--peach);display:block;margin-top:8px;line-height:1.6}
+
+/* the files */
+.edit{margin-top:24px;background:var(--pane);border-radius:14px;overflow:hidden}
+.edit pre{margin:0;border-radius:0;background:none}
+.edit pre span{display:none}.edit pre .was{display:block}.edit[data-on] pre .was{display:none}.edit[data-on] pre .now{display:block;margin:0 -18px;padding:0 18px;background:#ff652830;color:var(--peach);width:max-content;min-width:calc(100% + 36px)}
+.edit .bar{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px 24px;padding:14px 18px;border-bottom:1px solid var(--line)}
+.edit .bar b{font-size:16px}
+.edit button{border:0;border-radius:10px;min-height:48px;padding:0 20px;font:700 16px Archivo,sans-serif;background:var(--o);color:#121311;cursor:pointer}
+.edit img{display:block;width:100%;height:auto}.edit .on,.edit[data-on] .off{display:none}.edit[data-on] .on{display:block}
 
 /* the trace */
 .key{display:flex;gap:10px 26px;flex-wrap:wrap;margin-top:28px;font-size:15px;color:var(--soft)}
@@ -106,6 +116,7 @@ td{border-top:1px solid var(--line);padding:14px 18px 14px 0;vertical-align:top;
 td:first-child{color:var(--ink);font-weight:650}
 .num td:not(:first-child),.num th:not(:first-child){text-align:right;font-variant-numeric:tabular-nums}
 
+@media(min-width:761px){#files th:first-child{width:11em}#files th:nth-child(2){width:13em}}
 .breaks{margin-top:34px}
 .breaks>div{display:grid;grid-template-columns:minmax(0,.85fr) minmax(0,1.15fr);gap:6px 40px;padding:22px 0;border-top:1px solid var(--line)}
 .breaks dt{font-size:20px;font-weight:700;line-height:1.25;letter-spacing:-.01em}
@@ -134,11 +145,12 @@ footer{padding:30px 0;font-size:15px}footer .in{display:flex;gap:10px 26px;flex-
  #top .in{grid-template-columns:auto 1fr;height:62px;gap:10px}.code,.logo span{display:none}
  .sw{justify-self:end}.sw a{padding:0 13px;font-size:14px;height:44px}
  .row,.proc .row{grid-template-columns:repeat(2,minmax(0,1fr))}.proc .row>div:last-child{grid-column:1/-1}
- .db,.two,.breaks>div,.trade>div,.files li{grid-template-columns:minmax(0,1fr)}
+ .below,.db,.two,.breaks>div,.trade>div,.files li{grid-template-columns:minmax(0,1fr)}
  .trace details{padding-left:34px}.trace .more{padding-right:0}
  .trace summary{grid-template-columns:minmax(0,1fr) 20px}.trace summary code{grid-column:1;grid-row:2}
  pre{font-size:12.5px;padding:15px}
  .stack thead{display:none}.stack tr{display:block;border-top:1px solid var(--line);padding:16px 0}.stack td{display:block;border:0;padding:0 0 5px}
+ .edit img{height:230px;object-fit:cover;object-position:56% 0}
  .btn{width:100%;justify-content:center}
 }
 @media(prefers-reduced-motion:no-preference){html{scroll-behavior:smooth}}
@@ -154,13 +166,13 @@ footer{padding:30px 0;font-size:15px}footer .in{display:flex;gap:10px 26px;flex-
 <main>
 <div class="hero"><div class="in">
  <h1>From the click to the commit</h1>
- <p class="lead">This page is for the person who has to live with the framework after the demo. It follows one write through the server, one SQL statement at a time, and then takes the parts around it: definitions, permissions, memory, a second server, agents, tenants and failure.</p>
+ <p class="lead">This page is for the person who has to live with the framework after the demo. It follows one write through the server, one SQL statement at a time, and then takes the parts around it: the HTML files, definitions, permissions, memory, a second server, agents, tenants and failure.</p>
  <p class="lead">The SQL was recorded from a real run on December 23, 2026. Links in the text open the code at the commit this page describes, so you can check any sentence you doubt.</p>
 </div></div>
 
 <div class="in page">
 <nav class="toc" aria-label="On this page">
- <a href="#machine">The whole machine</a><a href="#write">One write</a><a href="#decide">The decision in Go</a><a href="#catalog">The catalog</a><a href="#sight">Who sees what</a><a href="#memory">Memory and long lists</a><a href="#servers">A second server</a><a href="#after">After the commit</a><a href="#agents">Agents</a><a href="#tenants">Tenants</a><a href="#breaks">When things break</a><a href="#trade">What it costs</a><a href="#read">Reading the source</a>
+ <a href="#machine">The whole machine</a><a href="#files">HTML, CSS and JS</a><a href="#write">One write</a><a href="#decide">The decision in Go</a><a href="#catalog">The catalog</a><a href="#sight">Who sees what</a><a href="#memory">Memory and long lists</a><a href="#servers">A second server</a><a href="#after">After the commit</a><a href="#agents">Agents</a><a href="#tenants">Tenants</a><a href="#breaks">When things break</a><a href="#trade">What it costs</a><a href="#read">Reading the source</a>
 </nav>
 <div>
 
@@ -171,11 +183,69 @@ footer{padding:30px 0;font-size:15px}footer .in{display:flex;gap:10px 26px;flex-
   <div class="row"><div><b>Person</b>HTML pages and forms</div><div><b>Program</b>JSON, described by OpenAPI</div><div><b>Agent</b>MCP over HTTP</div><div><b>Clock</b>Timers and schedules</div></div>
   <div class="wire">They meet the same checks</div>
   <div class="proc"><p>The engine, one per application</p><div class="row"><div><b>Identify</b>Who is asking, in which role</div><div><b>Project</b>Only the records and fields that role has</div><div><b>Decide</b>Rules, effects and workflows on a copy</div><div><b>Commit</b>One transaction in PostgreSQL</div><div><b>Adopt</b>The copy becomes the current state</div></div></div>
-  <div class="wire">SQL through pgx</div>
+  <div class="wire">Reads your files on every request, and sends SQL through pgx</div>
+  <div class="below">
+  <div class="db ui"><p>Your interface, a folder of files</p><div><b>HTML, CSS and JavaScript</b>Edit one and refresh. There’s nothing to build.<code>pages/, components/, public/</code></div></div>
   <div class="db"><p>PostgreSQL</p><div><b>Schema kern</b>Every version of your definitions<code>version_ver, entity_ent, field_fld, definition_def, dependency_dep</code></div><div><b>Schema bk_fieldwork</b>Your records in typed tables, and what happened to them<code>account_acc, opportunity_opp, task_tsk, commits, record_changes, receipts, outbox</code></div></div>
+  </div>
  </div>
  <p class="cap">Fieldwork is the sample CRM in the repository. The rest of this page uses it.</p>
  <p>The framework and its command are about 58,500 lines of Go, with another 17,600 lines of Go tests. It has three direct dependencies: <code>pgx</code>, <code>x/crypto</code> and <code>x/text</code>. You can also run it without PostgreSQL, with one JSON file as the store. That mode is for trying things out, and this page is about the other one.</p>
+</section>
+
+<section id="files">
+ <h2>The interface is a folder of files, not part of the server</h2>
+ <p>Every screen of an application is ordinary HTML, CSS and JavaScript, next to the Go server and not compiled into it. There’s no npm, no bundler and no build step. <strong>Change a file, refresh the browser, and you see it.</strong> The server keeps running.</p>
+ <pre>apps/fieldwork/
+  pages/opportunities/index.html   <i>the list at /app/opportunities</i>
+  pages/opportunities/[id].html    <i>one deal</i>
+  components/opportunity-table.html
+  components/company-name.html     <i>used as &lt;company-name&gt;</i>
+  public/workspace.css
+  public/controls.js               <i>58 lines of the app’s own JavaScript</i></pre>
+ <h3>A component is one HTML file</h3>
+ <p>Its file name is its tag. A page says which list it shows with <code>source</code>, a repeated element says <code>each</code>, and <code>via</code> follows a link to another record. The server <a href="https://github.com/ckluis/binnenkern/blob/7c0db8d/framework/html.go#L31">expands these few conventions</a> into Go’s <code>html/template</code>, which escapes the values. The records are the ones this person may see.</p>
+ <div class="two">
+  <div><p>In the page and its table</p><pre>&lt;main source="opportunities" live&gt;
+
+&lt;tr each="row" key="opp_id"&gt;
+  &lt;td&gt;&lt;company-name via="opp_acc_fk"&gt;
+      &lt;/company-name&gt;&lt;/td&gt;
+  &lt;td&gt;&lt;data&gt;{{opp_amount}}&lt;/data&gt;&lt;/td&gt;</pre></div>
+  <div><p>components/company-name.html</p><pre>&lt;span class="person"&gt;
+  &lt;i class="mark m{{acc_id}}"&gt;
+    {{first .acc_name}}&lt;/i&gt;
+  {{acc_name}}
+&lt;/span&gt;</pre></div>
+ </div>
+ <h3>Edit one file, and every page that uses it follows</h3>
+ <p>The list, the board, the accounts and the deal page all use this component. These are two real screenshots of the running CRM, before and after the edit.</p>
+ <div class="edit">
+  <div class="bar"><b>components/company-name.html</b><button type="button">Save the edit and refresh</button></div>
+  <pre><span class="was">  {{acc_name}}</span><span class="now">  Customer: {{acc_name}}</span></pre>
+  <img class="off" src="../img/file-off.webp" width="1760" height="500" alt="The list of deals in Fieldwork. The Account column reads Northwind, Harbor Foods, Northwind.">
+  <img class="on" src="../img/file-on.webp" width="1760" height="500" alt="The same list after the edit. The Account column reads Customer: Northwind, Customer: Harbor Foods, Customer: Northwind.">
+ </div>
+ <h3>What updates by itself, and what doesn’t</h3>
+ <div class="wide"><table class="stack">
+  <thead><tr><th>You change</th><th>An open page shows it</th><th>How</th></tr></thead>
+  <tbody>
+  <tr><td>A record, from anywhere</td><td>By itself, in about 3 seconds</td><td>The page <a href="https://github.com/ckluis/binnenkern/blob/7c0db8d/framework/live.js#L541">asks for the current revision</a> every three seconds while its tab is visible. If something it shows has changed, it fetches its own HTML again and <a href="https://github.com/ckluis/binnenkern/blob/7c0db8d/framework/live.js#L235">swaps the regions that differ</a>.</td></tr>
+  <tr><td>A page or a component</td><td>When you refresh</td><td>The server <a href="https://github.com/ckluis/binnenkern/blob/7c0db8d/framework/html.go#L179">checks the files on every request</a>, but it doesn’t tell the browser. If a record changes first, the swapped region already has your new HTML.</td></tr>
+  <tr><td>A stylesheet or script</td><td>When you refresh</td><td>They’re served straight from <code>public/</code>.</td></tr>
+  <tr><td>A rule in the catalog</td><td>By itself, once it’s published</td><td>The same three-second question also returns the version of the definitions.</td></tr>
+  <tr><td>Your own Go code</td><td>After a rebuild and a restart</td><td>It’s compiled into the server.</td></tr>
+  </tbody></table></div>
+ <p><strong>So data is live and files are one refresh away.</strong> There’s no hot reload that pushes a saved file into an open browser. We tried it: eight seconds after an edit the open list was still the old one, and a new request had the edit. Then we changed the value of a deal through the API. The new value and the new HTML showed up together, 0.9 seconds later.</p>
+ <h3>A region is a piece of HTML with a name</h3>
+ <pre>&lt;div data-region="collection"
+     data-watch="opportunities accounts users tasks"&gt;</pre>
+ <p>With PostgreSQL the server also says which lists have changed, and a region that watches none of them is left alone. After a swap, <code>live.js</code> sends a <code>bk-refresh</code> event, so your own script can set up what it needs again.</p>
+ <h3>Nobody loses what they were typing</h3>
+ <p>A region with an unsaved form, an open menu or the cursor in it waits. We typed half a sentence into a deal while the same deal was changed elsewhere. The text stayed. Saving it was refused with “This record changed. Reopen it and compare your draft before saving.”</p>
+ <h3>JavaScript makes it nicer, not possible</h3>
+ <p>A row is a link and a form is a form. With JavaScript turned off, we opened a deal and saved a new next step. With it on, the same link opens <a href="https://github.com/ckluis/binnenkern/blob/7c0db8d/framework/live.js#L120">in a side panel</a>, forms save in place and cards on the board can be dragged. The framework’s own scripts are about 2,400 lines of plain JavaScript without a dependency, and <code>live.js</code> is the largest of them.</p>
+ <p>On a server where the files never change, <code>BINNENKERN_FIXED_PAGES=1</code> reads the templates once and skips the check.</p>
 </section>
 
 <section id="write">
@@ -349,6 +419,7 @@ SELECT * FROM jsonb_populate_record(NULL::opportunity_opp, $1)
  <div class="trade">
   <div><h3>One writer at a time</h3><p><b>What you get</b>Rules can look at several records without locking tricks, and history is one line of numbered commits.</p><p><b>What you pay</b>At 2 to 7 ms per save there’s a hard ceiling for each application. If you need thousands of writes per second, this is the wrong tool.</p></div>
   <div><h3>Rules as data</h3><p><b>What you get</b>One definition for the page, the API, the help and the agent. You can diff it, query it and break it on purpose in a test.</p><p><b>What you pay</b>A vocabulary to learn, large JSON files, and error messages instead of a type checker in your editor.</p></div>
+  <div><h3>HTML from the server</h3><p><b>What you get</b>No build step, no client-side copy of the data, and pages that work without JavaScript.</p><p><b>What you pay</b>A change can take three seconds to show up elsewhere, a swap renders the whole page again, and nothing works offline.</p></div>
   <div><h3>Working set in Go</h3><p><b>What you get</b>Most rules run without a query, and a decision sees one consistent state.</p><p><b>What you pay</b>A cold start per engine, and memory for every list under the limit. Publishing new definitions reads all records.</p></div>
   <div><h3>A journal of every change</h3><p><b>What you get</b>Who changed what, from where and under which definitions. Other servers and your own warehouse can follow along.</p><p><b>What you pay</b>Each save writes the record twice and the history keeps growing. Private fields and free text are left out of it, so it isn’t a backup.</p></div>
   <div><h3>One database per customer</h3><p><b>What you get</b>No query can mix up two customers, and you can move or delete one on its own.</p><p><b>What you pay</b>Upgrades, backups and connections multiply. Thousands of tiny free accounts would be expensive.</p></div>
@@ -357,7 +428,7 @@ SELECT * FROM jsonb_populate_record(NULL::opportunity_opp, $1)
 
 <section id="read">
  <h2>Where to start reading</h2>
- <p>It’s one Go package, <code>framework/</code>. In this order, seven files explain most of the rest.</p>
+ <p>It’s one Go package, <code>framework/</code>. In this order, nine files explain most of the rest.</p>
  <ul class="files">
   <li><a href="https://github.com/ckluis/binnenkern/blob/7c0db8d/framework/model.go#L447"><code>model.go</code></a><span>What a definition can say, how an application opens, and <a href="https://github.com/ckluis/binnenkern/blob/7c0db8d/framework/model.go#L1393">commit</a>.</span></li>
   <li><a href="https://github.com/ckluis/binnenkern/blob/7c0db8d/framework/http.go#L48"><code>http.go</code></a><span>The path of every request, from the host check to the page.</span></li>
@@ -365,6 +436,8 @@ SELECT * FROM jsonb_populate_record(NULL::opportunity_opp, $1)
   <li><a href="https://github.com/ckluis/binnenkern/blob/7c0db8d/framework/store.go#L13"><code>store.go</code></a><span>Records in memory, copies, indexes and adopting a commit.</span></li>
   <li><a href="https://github.com/ckluis/binnenkern/blob/7c0db8d/framework/actions.go#L264"><code>actions.go</code></a><span>One action from input to effect, and the timer.</span></li>
   <li><a href="https://github.com/ckluis/binnenkern/blob/7c0db8d/framework/postgres.go#L231"><code>postgres.go</code></a><span>The write transaction you followed above.</span></li>
+  <li><a href="https://github.com/ckluis/binnenkern/blob/7c0db8d/framework/html.go#L400"><code>html.go</code></a><span>From a page file and its components to the HTML of one request.</span></li>
+  <li><a href="https://github.com/ckluis/binnenkern/blob/7c0db8d/framework/live.js#L1"><code>live.js</code></a><span>Everything the browser adds: regions, drafts, the side panel and dragging.</span></li>
   <li><a href="https://github.com/ckluis/binnenkern/blob/7c0db8d/framework/kern.go#L411"><code>kern.go</code></a><span>Versions of the definitions, and how a new one is judged.</span></li>
  </ul>
  <p>Then run <code>bash tests/launch.sh --postgres</code> against a local PostgreSQL. It runs the Go tests with the race detector, then the database suites, including upgrades and restores.</p>
@@ -378,6 +451,8 @@ SELECT * FROM jsonb_populate_record(NULL::opportunity_opp, $1)
 {
 const rows=[...document.querySelectorAll('.trace details')],all=document.querySelector('.all');
 all.addEventListener('click',()=>{const open=rows.some(d=>!d.open);rows.forEach(d=>d.open=open);all.textContent=open?'Close every line':'Open every line'});
+const edit=document.querySelector('.edit'),save=edit.querySelector('button');
+save.addEventListener('click',()=>{const on=edit.toggleAttribute('data-on');save.textContent=on?'Undo the edit and refresh':'Save the edit and refresh'});
 const links=[...document.querySelectorAll('.toc a')],parts=links.map(a=>document.querySelector(a.hash));
 const mark=()=>{let n=parts.findLastIndex(p=>p.getBoundingClientRect().top<innerHeight*.35);links.forEach((a,i)=>{a.classList.toggle('now',i===n);i===n?a.setAttribute('aria-current','location'):a.removeAttribute('aria-current')})};
 addEventListener('scroll',mark,{passive:true});mark();
