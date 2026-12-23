@@ -96,7 +96,7 @@ func dealer(t *testing.T) (*suite, func(), bk.Options) {
 	t.Helper()
 	o := bk.Options{Dir: dealing(t), DatabaseURL: os.Getenv("BK_COMPANIES_TEST_DATABASE"), Identities: []bk.Identity{
 		{Login: "admin", User: 1, Role: "admin", Secret: "admin"}, {Login: "clerk", User: 2, Role: "clerk", Secret: "clerk"},
-		{Login: "north", User: 2, Role: "clerk", Secret: "north", Companies: []string{"harbour-north"}}, {Login: "both", User: 2, Role: "clerk", Secret: "both", Companies: []string{"first", "harbour-north"}}}}
+		{Login: "narrow", User: 1, Role: "admin", Secret: "narrow", Companies: []string{"first"}}, {Login: "north", User: 2, Role: "clerk", Secret: "north", Companies: []string{"harbour-north"}}, {Login: "both", User: 2, Role: "clerk", Secret: "both", Companies: []string{"first", "harbour-north"}}}}
 	if o.DatabaseURL == "" {
 		o.File = filepath.Join(t.TempDir(), "state.json")
 	} else {
@@ -288,6 +288,14 @@ func TestCompanies(t *testing.T) {
 	has(t, a.do("POST", in(n, "/api/companies"), `{"name":"South"}`, 422), "from the first one")
 	a.do("POST", "/api/companies", `{"name":"South"}`, 200)
 	edit("/south", "customers/2", `"cus_name":"Oslo Quay"`, 200)
+	edit("/south", "firm/1", `"frm_name":"South Tools"`, 200)
+	has(t, get("/app/orders", 200), "[first Tools Inc /app/ true][harbour-north Harbour Oslo /harbour-north/ false][south South Tools /south/ false]")
+	has(t, a.do("POST", "/api/companies", `{"name":"South Tools"}`, 422), "called South Tools already")
+	has(t, a.do("POST", "/api/companies", `{"name":"West","word":"a-word-of-25-letters-here"}`, 422), "choose another word")
+	a.do("PATCH", "/api/companies", `{"name":"West"}`, 405)
+	a.token = "narrow"
+	get(in(n, "/orders"), 200)
+	a.token = "admin"
 	both("customers/2", map[string]any{"cus_name": "Oslo Quay"})
 
 	// A change that does not fit one company waits there, and the others go on.

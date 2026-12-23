@@ -105,3 +105,36 @@ func TestAccountCompanies(t *testing.T) {
 	works("jo")
 	boss.get("/north-sons/access", 200)
 }
+
+// The amounts of several companies add up to the cent.
+func TestCompaniesNets(t *testing.T) {
+	report := func(net ...string) reportOf {
+		var c collectionResult
+		for i, n := range net {
+			c.Balances = append(c.Balances, Balance{Value: []string{"1000", "4000", "5000"}[i], Net: json.Number(n)})
+		}
+		return reportOf{Report: Row{"collections": map[string]*collectionResult{"now": &c}}}
+	}
+	all := reportsOf{report("0.10", "-7", "0"), report("0.20"), report()}
+	list := []Row{{"lac_id": 1000, "lac_name": "4000", "lac_txc_fk": 4000}, {"lac_id": 5000}}
+	for _, x := range []struct {
+		groups []any
+		each   []float64
+		sum    float64
+		any    bool
+	}{
+		{[]any{list}, []float64{.1, .2, 0}, .3, true},
+		{[]any{4000}, []float64{-7, 0, 0}, -7, true},
+		{[]any{list, 4000}, []float64{-6.9, .2, 0}, -6.7, true},
+		{[]any{5000}, []float64{0, 0, 0}, 0, false},
+		{nil, []float64{0, 0, 0}, 0, false},
+	} {
+		n, e := all.Nets("now", x.groups...)
+		if e != nil || !slices.Equal(n.Each, x.each) || n.Sum != x.sum || n.Any != x.any {
+			t.Error(x.groups, n, e)
+		}
+	}
+	if _, e := all.Nets("before", 1000); e == nil {
+		t.Error("a collection that is not there has amounts")
+	}
+}
