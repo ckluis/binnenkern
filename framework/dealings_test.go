@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	bk "github.com/ckluis/binnenkern/framework"
 )
@@ -409,4 +410,73 @@ func TestCompaniesTogether(t *testing.T) {
 	entry(there, "2026-03-20", "", 50, 100, 12, -100)
 	check("2026-04", "50", 180)
 	check("2026-04", "12", 420)
+}
+
+// A server can stop at any moment. What was sent arrives later, and once.
+func TestCompaniesDealOnce(t *testing.T) {
+	if os.Getenv("BK_COMPANIES_TEST_DATABASE") != "" {
+		t.Skip("changes files")
+	}
+	a, stop, o := associated(t)
+	a.do("POST", "/api/orders", `{"ord_name":"Saws","ord_cus_fk":1,"order_lines":[{"orl_god_fk":1,"orl_count":3}]}`, 200)
+	stop()
+	their := ""
+	_ = filepath.WalkDir(filepath.Dir(o.File), func(path string, d os.DirEntry, e error) error {
+		if e == nil && !d.IsDir() && strings.Contains(path, "harbour") && strings.HasSuffix(path, ".json") {
+			their = path
+		}
+		return e
+	})
+	good, e := os.ReadFile(their)
+	if e != nil {
+		t.Fatal("no file of the other company: ", e)
+	}
+	write := func(path string, b []byte) {
+		t.Helper()
+		if e := os.WriteFile(path, b, 0o600); e != nil {
+			t.Fatal(e)
+		}
+	}
+	state := func(a *suite, id int) (out string) {
+		t.Helper()
+		var x map[string]any
+		if e := json.Unmarshal([]byte(a.do("GET", fmt.Sprintf("/api/deals/%d", id), "", 200)), &x); e != nil {
+			t.Fatal(e)
+		}
+		return fmt.Sprint(x["dea_state"])
+	}
+
+	// The other company does not open. Booking here works all the same.
+	write(their, []byte("{"))
+	a, stop = trade(t, o)
+	a.do("POST", "/api/actions/book", `{"id":1,"version":1}`, 200)
+	if got := state(a, 1); got != "Sending" {
+		t.Errorf("sent to a company that is closed: %s", got)
+	}
+	stop()
+	unsent, e := os.ReadFile(o.File)
+	if e != nil {
+		t.Fatal(e)
+	}
+	write(their, good)
+	arrived := func() {
+		t.Helper()
+		a, stop = trade(t, o)
+		for range 100 {
+			if a.do("GET", "/app/orders", "", 200); state(a, 1) == "Done" {
+				break
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
+		if got := state(a, 1); got != "Done" {
+			t.Errorf("it is %s", got)
+		}
+		has(t, a.do("GET", "/harbour/api/buys/1", "", 200), `"buy_ref":"ORD-1"`)
+		a.do("GET", "/harbour/api/buys/2", "", 404)
+		stop()
+	}
+	arrived()
+	// The answer was lost, so the first company sends it again.
+	write(o.File, unsent)
+	arrived()
 }
