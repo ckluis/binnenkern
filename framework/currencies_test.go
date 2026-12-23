@@ -34,10 +34,12 @@ func exporting(t testing.TB, change ...string) string {
 		table("customers", "customer_cus", "cus", field("cus_name", "string", ""), field("cus_currency", "string", codes+`,"default":"USD"`),
 			field("cus_owes", "number", formula("sum(sal_open, booked)")+in("cus_currency")), field("cus_worth", "number", formula("sum(sal_open_home, booked)")+usd)),
 		table("goods", "good_god", "god", field("god_name", "string", ""), field("god_code", "string", codes+optional), field("god_special", "number", in("god_code")+optional), field("god_price", "number", usd), field("god_cus_fk", "integer", optional)),
+		table("piles", "pile_pil", "pil", field("pil_name", "string", ""), field("pil_currency", "string", codes), field("pil_open", "number", formula("sum(sal_open, booked)")+in("pil_currency"))),
 		table("plans", "plan_pln", "pln", field("pln_name", "string", "")),
 		table("steps", "step_stp", "stp", field("stp_pln_fk", "integer", ""), field("stp_position", "integer", ""), field("stp_share", "number", ""), field("stp_days", "integer", "")),
 		table("sales", "sale_sal", "sal", field("sal_name", "string", ""), field("sal_cus_fk", "integer", ""), field("sal_status", "string", `,"enum":["Draft","Booked","Paid"],"default":"Draft"`), field("sal_day", "date", `,"default":"$today"`), field("sal_due", "date", `,"default":"$today"`), field("sal_pln_fk", "integer", optional),
 			field("sal_currency", "string", codes+follows("sal_cus_fk.cus_currency")),
+			field("sal_pil_fk", "integer", `,"infer":{"match":{"pil_currency":"sal_currency"},"always":true,"look":true}`+derived),
 			field("sal_day_fk", "integer", `,"infer":{"match":{"day_currency":"sal_currency"},"latest":{"day_from":"sal_day"},"always":true,"look":true}`+derived),
 			field("sal_rate", "number", `,"rate":"sal_currency","from":"sal_day_fk.day_worth"`),
 			field("sal_amount", "number", `,"home":"sal_home"`+formula("sum(lne_amount)")+in("sal_currency")), field("sal_home", "number", formula("sum(lne_home)")+usd),
@@ -70,7 +72,7 @@ func exporting(t testing.TB, change ...string) string {
 	"Suggestions":{"bank":{"Resource":"notes","Scope":"new","Amount":"bnt_amount","Date":"bnt_day","Text":["bnt_name"],"Days":10,"From":[{"Resource":"sales","Scope":"booked","Amount":"sal_open","Date":"sal_due","Names":["sal_cus_fk.cus_name"],"Label":"Open sale","Action":"take_note","Inputs":{"rec_cus_fk":"$sal_cus_fk"}}]}},
 	"Actions":{
 		"book":{"Description":"Book it.","Resource":"sales","Require":{"sal_status":"Draft"},"Set":{"sal_status":"Booked"}},
-		"receive":{"Description":"Take a payment.","Resource":"customers","Inputs":["rec_amount","rec_day","rec_bnk_fk"],"Optional":["rec_bnk_fk"],"Creates":{"Create":"receipts","Values":{"rec_name":"Payment","rec_cus_fk":"$cus_id"},"Lines":[{"Into":"receipt_parts","Each":"sales","Link":"sal_cus_fk","Scope":"booked","Sort":"sal_due","Spread":"rec_amount","Rest":"rec_ahead","Inputs":["prt_amount"],"Nonzero":"prt_amount","Values":{"prt_sal_fk":"$sal_id","prt_open":"$sal_open","prt_open_home":"$sal_open_home","prt_amount":"$sal_open"}}]}},
+		"receive":{"Description":"Take a payment.","Resource":"customers","Inputs":["rec_amount","rec_day","rec_bnk_fk"],"Optional":["rec_bnk_fk"],"Suggest":{"rec_amount":"$cus_owes"},"Creates":{"Create":"receipts","Values":{"rec_name":"Payment","rec_cus_fk":"$cus_id"},"Lines":[{"Into":"receipt_parts","Each":"sales","Link":"sal_cus_fk","Scope":"booked","Sort":"sal_due","Spread":"rec_amount","Rest":"rec_ahead","Inputs":["prt_amount"],"Nonzero":"prt_amount","Values":{"prt_sal_fk":"$sal_id","prt_open":"$sal_open","prt_open_home":"$sal_open_home","prt_amount":"$sal_open"}}]}},
 		"sell":{"Description":"Sell one.","Resource":"goods","Inputs":["sal_cus_fk"],"Creates":{"Create":"sales","Values":{"sal_name":"Sold"},"Lines":[{"Into":"sale_lines","Values":{"lne_god_fk":"$god_id","lne_price":"$god_price"}},{"Into":"sale_lines","Values":{"lne_price":"$god_price"}}]}},
 		"offer":{"Description":"Offer what there is.","Resource":"customers","Creates":{"Create":"sales","Values":{"sal_name":"Offer","sal_cus_fk":"$cus_id"},"Lines":[{"Into":"sale_lines","Each":"goods","Link":"god_cus_fk","Inputs":["lne_price"],"Values":{"lne_god_fk":"$god_id","lne_price":"$god_price"}}]}},
 		"tie":{"Description":"Tie payments to a line of the bank.","Resource":"notes","Require":{"bnt_done":false},"Set":{"bnt_done":true},"Attach":{"Each":"receipts","Link":"rec_bnt_fk","Amount":"rec_amount","Equals":"bnt_amount"}},
@@ -85,6 +87,7 @@ func exporting(t testing.TB, change ...string) string {
 	}
 	seed := `{"users":[{"id":1,"version":1,"name":"Ada"}],"days":[{"id":1,"version":1,"currency":"EUR","from":"2026-01-01","worth":1.1},{"id":2,"version":1,"currency":"EUR","from":"2026-07-10","worth":1.25},{"id":3,"version":1,"currency":"JPY","from":"2026-07-01","worth":0.0064}],
 	"customers":[{"id":1,"version":1,"name":"Boston Tools","currency":"USD"},{"id":2,"version":1,"name":"Werkzeug Berlin","currency":"EUR"},{"id":3,"version":1,"name":"Osaka Kogu","currency":"JPY"},{"id":4,"version":1,"name":"New here","currency":"USD"}],
+	"piles":[{"id":1,"version":1,"name":"Euros","currency":"EUR"}],
 	"goods":[{"id":1,"version":1,"name":"Saw","price":100,"cus_fk":3},{"id":2,"version":1,"name":"Rope","price":9.99}],
 	"plans":[{"id":1,"version":1,"name":"Thirds"}],"steps":[{"id":1,"version":1,"pln_fk":1,"position":1,"share":33.333333,"days":0},{"id":2,"version":1,"pln_fk":1,"position":2,"share":66.666667,"days":30}],
 	"banks":[{"id":1,"version":1,"name":"Dollars","currency":"USD"},{"id":2,"version":1,"name":"Euros","currency":"EUR"}]}`
@@ -186,6 +189,23 @@ func TestCurrencyRules(t *testing.T) {
 		{`"name":"god_price"`, `"was":"god_id","name":"god_price"`, "cannot start with god_id"},
 		{"same(rec_bank, rec_currency)", "same(rec_bank)", "same(field, field)"},
 		{`"home":"sal_home"`, `"home":"sal_name"`, "as its home"},
+		{`"match":{"pil_currency":"sal_currency"},"always":true`, `"match":{"pil_currency":"sal_currency"}`, "of several currencies cannot be added up"},
+		{`"match":{"pil_currency":"sal_currency"}`, `"wide":["pil_currency"],"match":{"pil_currency":"sal_currency"}`, "of several currencies cannot be added up"},
+		{`"name":"prt_open_home"`, `"from":"prt_sal_fk.sal_open","name":"prt_open_home"`, "invalid source"},
+		{`"rec_amount":"$cus_owes"`, `"rec_amount":"$cus_worth"`, "receive"},
+		{`"name":"god_price"`, `"was":"god_price","name":"god_price"`, "cannot start with"},
+		{`"name":"god_price"`, `"was":"god_code","name":"god_price"`, "cannot start with"},
+		{`"name":"god_price"`, `"was":"god_id","name":"god_price"`, "cannot start with"},
+		{`"name":"lne_count"`, `"was":"lne_price","name":"lne_count"`, "cannot start with"},
+		{`"name":"sal_next"`, `"was":"sal_amount","name":"sal_next"`, "cannot start with"},
+		{`"name":"sal_home"`, `"was":"sal_open_home","name":"sal_home"`, "cannot start with"},
+		{`"name":"mov_currency","label":"currency","type":"string","description":"A field.","enum":["USD","EUR","JPY"]`, `"name":"mov_currency","label":"currency","type":"string","description":"A field.","enum":["USD","EUR","Shells"]`, "invalid currency binding"},
+		{`"name":"mov_foreign","label":"foreign","type":"number","description":"A field."`, `"name":"mov_foreign","label":"foreign","type":"integer","description":"A field."`, "mov_foreign"},
+		{`"rate":"sal_currency","from":"sal_day_fk.day_worth"`, `"rate":"sal_currency","formula":"sum(lne_count)"`, "sal_rate"},
+		{`"rate":"sal_currency","from":"sal_day_fk.day_worth"`, `"rate":"sal_currency","from":"sal_day_fk.day_worth","default":1`, "sal_rate"},
+		{`"rate":"sal_currency","from":"sal_day_fk.day_worth"`, `"rate":"sal_currency","from":"sal_day_fk.day_worth","currencyField":"sal_currency"`, "sal_rate"},
+		{`"rate":"sal_currency","from":"sal_day_fk.day_worth"`, `"rate":"sal_currency","from":"sal_day_fk.day_worth","unit":"USD"`, "sal_rate"},
+		{`"name":"sal_home"`, `"name":"sal_other","label":"Other","type":"number","description":"A field.","rate":"sal_currency"},{"name":"sal_home"`, "sal_other"},
 		{`"home":"sal_home"`, `"home":"sal_paid"`, "as its home"},
 		{`"home":"sal_home"`, `"home":"sal_worth"`, "as its home"},
 		{`"name":"sal_home"`, `"home":"sal_open_home","name":"sal_home"`, "as its home"},
@@ -273,6 +293,7 @@ func TestCurrencies(t *testing.T) {
 	book(x)
 	book(early)
 	holds(t, a.one("customers/2"), map[string]any{"cus_owes": 249.08, "cus_worth": 309.99})
+	holds(t, a.one("piles/1"), map[string]any{"pil_open": 249.08})
 	// A third paid releases a third, and the last payment takes what is left.
 	receive(2, `"rec_amount":9.08`, 200)
 	holds(t, a.one("receipts/1"), map[string]any{"rec_currency": "EUR", "rec_home": 11.35, "rec_released": 9.99, "rec_gain": 1.36, "rec_rate": 1.25})
@@ -358,6 +379,19 @@ func TestCurrencies(t *testing.T) {
 
 	has(t, a.get("/export/sales?cols=sal_name,sal_amount"), "Number,name,amount,currency", "S,240.00,EUR", "S,1561,JPY")
 	has(t, a.get("/export/sales?cols=sal_currency,sal_amount"), "Number,currency,amount\r\n")
+
+	// A typed rate stays through other changes, and goes with its currency.
+	typed := sale(2, `,"sal_rate":1.2`, `{"lne_price":100}`)
+	path := fmt.Sprint("sales/", typed["sal_id"])
+	change := func(fields string, status int) string {
+		t.Helper()
+		return a.do("PATCH", "/api/"+path, fmt.Sprintf(`{"sal_version":%v,%s}`, a.one(path)["sal_version"], fields), status)
+	}
+	change(`"sal_name":"Typed"`, 200)
+	holds(t, a.one(path), map[string]any{"sal_rate": 1.2, "sal_home": 120})
+	has(t, change(`"sal_cus_fk":3,"sal_day":"2026-06-30"`, 422), "there is no exchange rate for JPY yet")
+	change(`"sal_cus_fk":3`, 200)
+	holds(t, a.one(path), map[string]any{"sal_rate": 0.0064, "sal_home": 0.64})
 }
 
 // A new field can start with what another one held. Euros do not become dollars.
