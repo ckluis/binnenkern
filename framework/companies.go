@@ -1254,7 +1254,8 @@ func (a *Engine) allTogether(alone bool) (func(), error) {
 
 // readsTogether tells whether a page reads several companies.
 func (a *Engine) readsTogether(path string) bool {
-	return a.config.Companies != nil && (a.group != nil || a.follower()) && slices.Contains(a.config.Companies.Together, path)
+	c := a.announced.Load().Companies
+	return c != nil && (a.group != nil || a.follower()) && slices.Contains(c.Together, path)
 }
 
 // reportOf is a report of one of the companies.

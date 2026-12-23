@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -530,4 +531,43 @@ func TestOwnFieldsOfTwoServers(t *testing.T) {
 		}
 		time.Sleep(50 * time.Millisecond)
 	}
+}
+
+// People go on working while an administrator changes the fields.
+func TestOwnFieldsMeanwhile(t *testing.T) {
+	a, _ := house(t, ownHouse()...)
+	ask := func(method, path, token, body string) int {
+		r := httptest.NewRequest(method, "http://localhost"+path, strings.NewReader(body))
+		r.Header.Set("Authorization", "Bearer "+token)
+		r.Header.Set("Content-Type", "application/json")
+		w := httptest.NewRecorder()
+		a.h.ServeHTTP(w, r)
+		return w.Code
+	}
+	var people sync.WaitGroup
+	done := make(chan struct{})
+	for i, token := range []string{"admin", "clerk", "chief"} {
+		people.Go(func() {
+			for n := 0; ; n++ {
+				select {
+				case <-done:
+					return
+				default:
+				}
+				for _, path := range []string{"/api/buys", "/buys", "/export/buys", "/api/own-fields", "/", "/api/revision", "/nothing"} {
+					if code := ask("GET", path, token, ""); code >= 500 {
+						t.Error(path, code)
+					}
+				}
+				if i == 0 {
+					ask("POST", "/api/buys", token, `{"buy_name":"Rope","buy_day":"2026-07-01","buy_lines":[{"byl_act_fk":2,"byl_amount":5}]}`)
+				}
+			}
+		})
+	}
+	for i := range 8 {
+		a.own(200, fmt.Sprintf(`{"op":"add","resource":"buys","kind":"text","label":"Field %d"}`, i))
+	}
+	close(done)
+	people.Wait()
 }

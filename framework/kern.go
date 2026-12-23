@@ -521,8 +521,16 @@ func (a *Engine) versionSnapshot(id int64) (Snapshot, error) {
 	defer tx.Rollback()
 	return readVersion(ctx, tx, a.storeName(), id)
 }
+
+// announce keeps the configuration for requests that wait for the engine.
+func (a *Engine) announce() {
+	c := a.config
+	a.announced.Store(&c)
+}
+
 func (a *Engine) swap(b *Engine, id int64) {
 	a.config = b.config
+	a.announce()
 	a.model = b.model
 	a.version = id
 	a.state.ready()

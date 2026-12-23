@@ -613,8 +613,8 @@ func (a *Engine) receiveHTTP(w http.ResponseWriter, r *http.Request) bool {
 	if r.URL.Path != receivePath {
 		return false
 	}
-	set := a.opt.Mailer
-	if set == nil || set.Incoming == "" || a.config.Mail == nil || a.config.Mail.Incoming == nil || a.opt.ReadAPI {
+	set, mail := a.opt.Mailer, a.announced.Load().Mail
+	if set == nil || set.Incoming == "" || mail == nil || mail.Incoming == nil || a.opt.ReadAPI {
 		http.NotFound(w, r)
 		return true
 	}

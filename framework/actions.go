@@ -396,6 +396,7 @@ func (a *Engine) act(name string, in Row, editor bool, trial *State) (Row, error
 
 // The effects and the terminal job status commit together. No external side effects.
 func (a *Engine) startJobs() {
+	a.announce()
 	active := len(a.state.Jobs) > 0 || a.version != 0
 	for _, flow := range a.config.Workflows {
 		for _, step := range flow.Steps {

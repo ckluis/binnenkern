@@ -383,7 +383,10 @@ type Options struct {
 	own map[string][]Field
 }
 type Engine struct {
-	indexing      *background
+	indexing *background
+	// announced is the configuration for a request that does not hold the engine
+	// yet. A copy, because another version can arrive meanwhile.
+	announced     atomic.Pointer[Config]
 	sources       sources
 	roles         roleModels
 	matched       matched

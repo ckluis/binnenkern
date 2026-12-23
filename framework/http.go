@@ -46,6 +46,9 @@ func parse(r *http.Request) (Row, error) {
 	return v, nil
 }
 func (root *Engine) Handler() http.Handler {
+	if root.announced.Load() == nil {
+		root.announce()
+	}
 	files := http.StripPrefix("/static/", http.FileServer(http.Dir(filepath.Join(root.opt.Dir, "public"))))
 	serve := func(w http.ResponseWriter, r *http.Request, alone bool) {
 		started := time.Now()
@@ -108,7 +111,7 @@ func (root *Engine) Handler() http.Handler {
 		limit := int64(1024 * 1024)
 		if strings.HasPrefix(r.URL.Path, "/import/") {
 			limit = maxImportBytes
-		} else if f := root.config.Files; f != nil && r.URL.Path == "/api/attachments" {
+		} else if f := root.announced.Load().Files; f != nil && r.URL.Path == "/api/attachments" {
 			limit = f.limit() + formRoom
 		}
 		r.Body = http.MaxBytesReader(w, r.Body, limit)
