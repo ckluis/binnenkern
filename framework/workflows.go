@@ -414,20 +414,9 @@ func (a *Engine) advance(s *State, run *Run, now time.Time) error {
 				run.History = append(run.History, "skipped "+step.Do)
 				continue
 			}
-			values := Row{to.prefix() + "_version": target["version"]}
-			maps.Copy(values, a.effects(d, target))
-			// The action starts its own runs. What this one made stays here.
-			made := s.made
-			s.made = nil
-			updated, err := a.applyOperation(s, *to, num(target["id"]), values, true, step.Do)
-			if err == nil {
-				err = a.trigger(s, *to, nil, updated, step.Do)
-			}
-			s.made = made
-			if err != nil {
+			if _, err := a.runOn(s, to, target, step.Do); err != nil {
 				return err
 			}
-			s.Events = append(s.Events, Row{"kind": to.Alias, "id": target["id"], "type": "action", "text": step.Do, "actor": a.actor.User, "at": now.Format(time.RFC3339Nano)})
 			run.History = append(run.History, "ran "+step.Do)
 		case step.Book != nil:
 			id, err := a.book(s, step.Book, r, x, a.valueOf(s, step.Book.Through, run.Made, record{r, x}))
@@ -506,6 +495,26 @@ func (a *Engine) advance(s *State, run *Run, now time.Time) error {
 	}
 	run.Status = "done"
 	return nil
+}
+
+// runOn runs an action that asks for nothing, with the sequences it starts.
+func (a *Engine) runOn(s *State, to *Resource, target Row, name string) (Row, error) {
+	d := a.config.Actions[name]
+	values := Row{to.prefix() + "_version": target["version"]}
+	maps.Copy(values, a.effects(d, target))
+	// The action starts its own runs. What this one made stays here.
+	made := s.made
+	s.made = nil
+	defer func() { s.made = made }()
+	updated, err := a.applyOperation(s, *to, num(target["id"]), values, true, name)
+	if err == nil {
+		err = a.trigger(s, *to, nil, updated, name)
+	}
+	if err != nil {
+		return nil, err
+	}
+	s.Events = append(s.Events, Row{"kind": to.Alias, "id": target["id"], "type": "action", "text": name, "actor": a.actor.User, "at": time.Now().UTC().Format(time.RFC3339Nano)})
+	return updated, nil
 }
 
 // by names the action a lifecycle has to accept for the changes of a sequence.

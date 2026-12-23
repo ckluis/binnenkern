@@ -123,6 +123,10 @@ func (root *Engine) Handler() http.Handler {
 		}
 		meter := &meterWriter{ResponseWriter: w, status: 200, tick: started}
 		meter.mark("ingress")
+		if g := cmp.Or(root.group, root.opt.group); g != nil && r.Method == "GET" {
+			// Whoever changed something finds it in the other company as well.
+			g.catchUp()
+		}
 		var release func()
 		var err error
 		if readOnly && r.Method == "GET" && root.readsTogether(r.URL.Path) {
@@ -168,6 +172,7 @@ func (root *Engine) Handler() http.Handler {
 				root.principal = fmt.Sprintf("%s/%d", id.Role, id.User)
 			}
 			root.origin = r.Method + " " + r.URL.Path
+			root.acting = id.User
 		}
 		path := r.URL.Path
 		if inside && path == "/" && !reader && r.Method == "GET" {

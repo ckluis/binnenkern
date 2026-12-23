@@ -16,7 +16,9 @@ type Action struct {
 	Creates *Rule  `json:"Creates,omitempty"`
 	// Refusal says why a record outside Scope or Require cannot have this action,
 	// in words a person can act on.
-	Refusal                            string            `json:"Refusal,omitempty"`
+	Refusal string `json:"Refusal,omitempty"`
+	// Refusals says it for one of the fields that Scope or Require look at.
+	Refusals                           map[string]string `json:"Refusals,omitempty"`
 	Suggest                            Row               `json:"Suggest,omitempty"`
 	Choices                            map[string]Choice `json:"Choices,omitempty"`
 	Percent                            *int              `json:"Percent,omitempty"`
@@ -129,6 +131,12 @@ func (a *Engine) refusalOf(d Action, x Row) string {
 		if f == nil && len(v.scopeRule([]Row{row}, rule)) == 0 {
 			f = r.field(rule.Field)
 		}
+	}
+	if f != nil && d.Refusals[f.Name] != "" {
+		return d.Refusals[f.Name]
+	}
+	if d.Refusal != "" {
+		return d.Refusal
 	}
 	if f != nil {
 		return "Not possible while " + strings.ToLower(f.Label) + " is " + cmp.Or(v.cell(*f, row), "empty") + "."
@@ -754,7 +762,7 @@ func (a *Engine) unavailable(name string, x Row, editor bool) string {
 		return reason
 	}
 	if !a.eligible(d, x) {
-		return cmp.Or(d.Refusal, a.refusalOf(d, x))
+		return a.refusalOf(d, x)
 	}
 	for _, k := range d.Inputs {
 		if list, limited := a.chosen(d, k, x); limited && len(list) == 0 && !slices.Contains(d.Optional, k) {

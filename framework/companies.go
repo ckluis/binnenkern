@@ -44,6 +44,10 @@ type Companies struct {
 	Start string `json:"Start,omitempty"`
 	// Together lists pages that show figures of several companies.
 	Together []string `json:"Together,omitempty"`
+	// Partners names the lists where a record can be one of the companies.
+	Partners map[string]Partner `json:"Partners,omitempty"`
+	// Dealings are what one company writes in another one.
+	Dealings *Dealings `json:"Dealings,omitempty"`
 }
 
 // Company is one of the companies after the first. Its word is the start of
@@ -65,6 +69,12 @@ type group struct {
 	closed  bool
 	// words start the addresses of the companies, as far as a page knows them.
 	words atomic.Pointer[[]string]
+	// dealing lets one at a time carry dealings over, and waiting tells that
+	// there are some.
+	dealing          sync.Mutex
+	waiting, busy    atomic.Bool
+	rest             atomic.Int64
+	wake, stop, done chan struct{}
 }
 
 // leader is what a company knows about the first one.
@@ -172,7 +182,7 @@ func (a *Engine) checkCompanies() error {
 			return fmt.Errorf("invalid page %q in Companies.Together", page)
 		}
 	}
-	return nil
+	return a.checkDealings()
 }
 
 // follower tells whether this is a company after the first.
@@ -329,6 +339,10 @@ func (g *group) leads(path string) bool {
 
 // close ends the companies before the first one, which they follow.
 func (g *group) close() {
+	if g.stop != nil {
+		close(g.stop)
+		<-g.done
+	}
 	g.mu.Lock()
 	g.closed = true
 	members := slices.Collect(maps.Values(g.members))

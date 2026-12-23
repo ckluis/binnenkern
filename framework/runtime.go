@@ -228,6 +228,7 @@ func (a *Engine) commandDecision(parent context.Context) (func(), error) {
 		a.commandHash = ""
 		a.origin = ""
 		a.principal = ""
+		a.acting = 0
 		a.mu.Unlock()
 		cancel()
 	}

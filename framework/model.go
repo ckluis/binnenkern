@@ -2,6 +2,7 @@
 package binnenkern
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -403,19 +404,23 @@ type Engine struct {
 	repeats           []answered
 	readTx            *sql.Tx
 	principal, origin string
-	version           int64
-	compiled          *Graph
-	root              *Engine
-	actor             Identity
-	policy            *Policy
-	stop              chan struct{}
-	stopped           chan struct{}
-	mu                sync.RWMutex
-	opt               Options
-	config            Config
-	model             []Resource
-	state             State
-	db                *database
+	// acting is the person who changes something, and echo the company whose
+	// dealing is taken in, which does not have to hear of it again.
+	acting   int
+	echo     string
+	version  int64
+	compiled *Graph
+	root     *Engine
+	actor    Identity
+	policy   *Policy
+	stop     chan struct{}
+	stopped  chan struct{}
+	mu       sync.RWMutex
+	opt      Options
+	config   Config
+	model    []Resource
+	state    State
+	db       *database
 	// group holds the companies next to this one, and first what this company
 	// knows about the one it follows.
 	group      *group
@@ -696,6 +701,9 @@ func Open(o Options) (*Engine, error) {
 		a.startDelivery()
 		a.startMail()
 		a.startSchedules()
+		if a.group != nil && !o.ReadAPI {
+			a.group.startDealings()
+		}
 		if o.Portfolio != nil {
 			ctx, cancel := context.WithCancel(context.Background())
 			a.stopReports = cancel
@@ -1401,6 +1409,12 @@ func (a *Engine) commit(s State) error {
 		return e
 	}
 	a.refreshLinks(&s, false)
+	if e := a.partnersKnown(&s); e != nil {
+		return e
+	}
+	if e := a.handOver(&s); e != nil {
+		return e
+	}
 	if e := a.validate(s); e != nil {
 		return e
 	}
@@ -1428,9 +1442,13 @@ func (a *Engine) commit(s State) error {
 	s.retold, s.recast = nil, nil
 	dropped := s.dropped
 	s.dropped = nil
+	dealt := a.dealt(s)
 	a.tell(s, erased)
 	a.adopt(s)
 	a.dropBlobs(dropped)
+	if dealt {
+		cmp.Or(a.group, a.opt.group).stir()
+	}
 	return nil
 }
 

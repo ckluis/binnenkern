@@ -73,6 +73,9 @@ func (a *Engine) planEdit(r Resource, in Row) ExecutionPlan {
 	if a.main().follower() && (a.isShared(r.Route) || r.Route == a.config.Companies.Resource) {
 		return full("List of all companies")
 	}
+	if a.dealsOn(r.Route) {
+		return full("Other companies hear of it")
+	}
 	if c := a.config.Rollup; c != nil && c.Child == r.Route && c.Phase != nil {
 		return full("Parent phase")
 	}
