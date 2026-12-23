@@ -62,8 +62,12 @@ type Policy struct {
 func parseID(s string) int                { n, _ := strconv.Atoi(s); return n }
 func argString(in Row, key string) string { v, _ := in[key].(string); return v }
 func (a *Engine) authenticate(r *http.Request) (Identity, bool, bool) {
+	if v := visitOf(r); v != nil && v.person != nil {
+		id, ok := a.admit(v.person)
+		return id, id.Role != "admin", ok
+	}
 	auth := r.Header.Get("Authorization")
-	if len(a.opt.Identities) == 0 && a.opt.Password == "" {
+	if a.open() {
 		return a.actor, false, true
 	}
 	u, p, basic := r.BasicAuth()
@@ -93,7 +97,26 @@ func (a *Engine) authenticate(r *http.Request) (Identity, bool, bool) {
 			return id, id.Role != "admin", true
 		}
 	}
+	if subject, _ := r.Context().Value(subjectKey{}).(string); subject != "" && a.door != nil {
+		if x := a.door.find(func(x *account) bool { return x.Subject == subject }); x != nil && x.live(a.door.time()) {
+			if v := visitOf(r); v != nil {
+				v.person, v.login, v.account = x, x.Login, x.ID
+			}
+			id, ok := a.admit(x)
+			return id, id.Role != "admin", ok
+		}
+	}
 	return Identity{}, false, false
+}
+
+// admit turns an account into an identity, as long as its role and its person
+// still exist.
+func (a *Engine) admit(x *account) (Identity, bool) {
+	id := x.identity()
+	_, known := a.config.Policies[id.Role]
+	exists := func(user int) bool { return a.state.find(a.config.IdentityResource, user) != nil }
+	id.Team = slices.DeleteFunc(id.Team, func(user int) bool { return !exists(user) })
+	return id, (known || id.Role == "admin") && exists(id.User)
 }
 func (a *Engine) permits(name string, action, editor bool) bool {
 	key := "report:" + name
@@ -377,6 +400,9 @@ func (a *Engine) checkSight(role string, p Policy, visible func(string) bool) er
 }
 func (a *Engine) checkDefinitions() error {
 	if err := a.checkPeople(); err != nil {
+		return err
+	}
+	if err := a.checkAccounts(); err != nil {
 		return err
 	}
 	if err := a.checkLimits(); err != nil {

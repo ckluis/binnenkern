@@ -168,11 +168,11 @@ func (a *Engine) canRead(user int, route string, id int) bool {
 	if a.root != nil {
 		root = a.root
 	}
-	if len(root.opt.Identities) == 0 {
+	if root.open() {
 		return true
 	}
 	known := false
-	for _, who := range root.opt.Identities {
+	for _, who := range root.signins() {
 		if who.User != user || who.Automation != nil || who.Role == "delivery" || who.Expires != nil && !time.Now().Before(*who.Expires) {
 			continue
 		}

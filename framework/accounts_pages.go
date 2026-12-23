@@ -1,0 +1,382 @@
+package binnenkern
+
+import (
+	"bytes"
+	"cmp"
+	"context"
+	"fmt"
+	"html/template"
+	"maps"
+	"slices"
+	"strings"
+	"time"
+)
+
+// userName is the name on the record of a person.
+func (a *Engine) userName(user int) string {
+	r := a.resource(a.config.IdentityResource)
+	if r == nil {
+		return ""
+	}
+	if x := a.state.find(r.Route, user); x != nil {
+		return a.recordTitle(*r, x)
+	}
+	return ""
+}
+
+// nameField is the only thing a new person needs, or nothing when the
+// application wants to know more. Then the record has to be made first.
+func (a *Engine) nameField() string {
+	r := a.resource(a.config.IdentityResource)
+	if r == nil || slices.Contains(a.guarded(), r.Route) {
+		return ""
+	}
+	name := ""
+	for _, f := range r.Fields {
+		if f.Key == "id" || f.Key == "version" || f.Optional || f.Default != nil || f.Formula != "" || f.From != "" || f.Derived || f.Managed {
+			continue
+		}
+		if name != "" || f.Type != "string" || len(f.Enum) > 0 {
+			return ""
+		}
+		name = f.Name
+	}
+	return name
+}
+func (a *Engine) newUser(name string) (int, error) {
+	field := a.nameField()
+	if field == "" {
+		return 0, refuse("Choose a person who has a record here.")
+	}
+	x, e := a.write(*a.resource(a.config.IdentityResource), 0, Row{field: name}, "")
+	if e != nil {
+		return 0, refuse("The name cannot be used: %s", e)
+	}
+	r := a.resource(a.config.IdentityResource)
+	return num(cmp.Or(x["id"], x[r.prefix()+"_id"])), nil
+}
+
+type accessPerson struct {
+	ID                                 int
+	Login, Name, Role, RoleKey, Avatar string
+	State, Kind, Seen, Until, User     string
+	Self, Program                      bool
+	Team                               map[int]bool
+}
+type accessOption struct {
+	Value, Label, Note string
+	Chosen, Team       bool
+}
+type accessRole struct {
+	Key, Label, Note              string
+	People                        int
+	Opens, Creates, Changes, Runs []string
+	Sees                          int
+}
+
+// ago says when something was in the words of a person.
+func (v *view) ago(at *time.Time) string {
+	if at == nil {
+		return "Never"
+	}
+	d := v.a.main().door.time().Sub(*at)
+	switch {
+	case d < 5*time.Minute:
+		return "just now"
+	case d < time.Hour:
+		return fmt.Sprintf("%d minutes ago", int(d/time.Minute))
+	case d < 2*time.Hour:
+		return "1 hour ago"
+	case d < 24*time.Hour:
+		return fmt.Sprintf("%d hours ago", int(d/time.Hour))
+	}
+	return v.a.stamp(at.Format(time.RFC3339Nano))
+}
+func timeLeft(d time.Duration) string {
+	// A link of 72 hours works for 3 days, also a minute after it was made.
+	d = d.Round(time.Hour)
+	switch h := int(d / time.Hour); {
+	case h < 1:
+		return "less than an hour"
+	case h == 1:
+		return "1 hour"
+	case h < 48:
+		return fmt.Sprintf("%d hours", h)
+	default:
+		return fmt.Sprintf("%d days", (h+12)/24)
+	}
+}
+func (v *view) person(x *account, links map[int]time.Time) accessPerson {
+	a := v.a.main()
+	now := a.door.time()
+	p := accessPerson{ID: x.ID, Login: x.Login, Name: cmpOr(a.userName(x.User), x.Name), RoleKey: x.Role, Role: a.roleLabel(x.Role), Seen: v.ago(x.Seen), Program: x.Program, Team: map[int]bool{}}
+	if x.Program {
+		p.User, p.Name = p.Name, x.Login
+	}
+	p.Self = v.visit != nil && v.visit.account == x.ID
+	for _, part := range strings.Fields(p.Name) {
+		if r := []rune(part); len([]rune(p.Avatar)) < 2 {
+			p.Avatar += strings.ToUpper(string(r[0]))
+		}
+	}
+	for _, id := range x.Team {
+		p.Team[id] = true
+	}
+	until, linked := links[x.ID]
+	_, role := a.config.Policies[x.Role]
+	switch {
+	case x.Stopped:
+		p.State, p.Kind = "Stopped", "off"
+	case !role && x.Role != "admin":
+		p.State, p.Kind = "Role no longer exists", "warn"
+	case a.state.find(a.config.IdentityResource, x.User) == nil:
+		p.State, p.Kind = "Person no longer exists", "warn"
+	case x.Expires != nil && !now.Before(*x.Expires):
+		p.State, p.Kind = "Ended", "off"
+	case x.invited() && linked && now.Before(until):
+		p.State, p.Kind = "Invited, link works for "+timeLeft(until.Sub(now)), "new"
+	case x.invited():
+		p.State, p.Kind = "Invited, link is too old", "warn"
+	case x.locked():
+		p.State, p.Kind = "Locked, needs a new link", "warn"
+	default:
+		p.State, p.Kind = "Active", "on"
+	}
+	if x.Expires != nil {
+		p.Until = a.fullDate(x.Expires.Format(time.DateOnly))
+	}
+	return p
+}
+
+// signin tells a page whether its viewer has a session here, and may look after
+// the sign-ins of others.
+func (v *view) signin() Row {
+	a := v.a.main()
+	if a.door == nil || v.visit == nil {
+		return Row{"mine": false, "people": false}
+	}
+	return Row{"mine": v.visit.session != nil, "people": v.a.policy == nil && (v.visit.person == nil || v.visit.person.Role == "admin")}
+}
+
+// explain says in words what a role may do. It asks the same rules that a
+// request of the role meets.
+func (a *Engine) explainRole(role string) accessRole {
+	out := accessRole{Key: role, Label: a.roleLabel(role)}
+	if c := a.config.Accounts; c != nil {
+		out.Note = c.Roles[role].Note
+	}
+	if role == "admin" {
+		out.Note = cmpOr(out.Note, "Sees and changes everything, and decides who may sign in.")
+		return out
+	}
+	b := a.as(Identity{Login: "rights", User: -1, Role: role})
+	word := func(route string) string {
+		if r := a.resource(route); r != nil {
+			return r.noun()
+		}
+		return label(route)
+	}
+	for _, page := range b.policy.Pages {
+		if b.opens(page) {
+			out.Opens = append(out.Opens, word(page))
+		}
+	}
+	for _, r := range a.model {
+		if b.resource(r.Route) == nil || a.isLine(r.Route) {
+			continue
+		}
+		out.Sees++
+		if b.mayWrite(r.Route, false, false) {
+			out.Creates = append(out.Creates, word(r.Route))
+		}
+		if b.mayWrite(r.Route, true, false) {
+			out.Changes = append(out.Changes, word(r.Route))
+		}
+	}
+	for _, name := range slices.Sorted(maps.Keys(a.config.Actions)) {
+		if b.permits(name, true, false) {
+			out.Runs = append(out.Runs, cmpOr(a.config.Actions[name].Label, label(name)))
+		}
+	}
+	for _, list := range []*[]string{&out.Opens, &out.Creates, &out.Changes, &out.Runs} {
+		slices.Sort(*list)
+		*list = slices.Compact(*list)
+	}
+	return out
+}
+
+func (v *view) accessPage() (template.HTML, error) {
+	a := v.a.main()
+	b := a.door
+	if b == nil || v.visit == nil || v.path != "/access" && v.path != "/my_access" || v.path == "/access" && v.a.policy != nil {
+		return "", nil
+	}
+	name, data := "people", Row{"Done": v.visit.done, "Wrong": v.visit.wrong, "Shortest": shortestPassword, "App": b.name}
+	mine := v.path == "/my_access"
+	id := parseID(v.args.Get("person"))
+	if n := parseID(v.visit.form.Get("person")); n > 0 {
+		id = n
+	}
+	if mine {
+		name, id = "mine", v.visit.account
+		switch v.args.Get("done") {
+		case "password":
+			data["Done"] = "Your password is changed. Every other browser has to sign in again."
+		case "out":
+			data["Done"] = "Every other browser is signed out."
+		}
+	}
+	tab := v.args.Get("tab")
+	if !slices.Contains([]string{"keys", "roles", "log"}, tab) || id > 0 {
+		tab = "people"
+	}
+	var all []*account
+	links := map[int]time.Time{}
+	var sessions []session
+	var notes []accountNote
+	const most = 50
+	if e := b.store.change(context.Background(), func(t accountTx) (e error) {
+		if all, e = t.accounts(); e != nil {
+			return e
+		}
+		if links, e = t.links(); e != nil {
+			return e
+		}
+		if id > 0 {
+			if sessions, e = t.sessions(id); e != nil {
+				return e
+			}
+		}
+		if id > 0 || tab == "log" {
+			notes, e = t.notes(id, parseID(v.args.Get("before")), most+1)
+		}
+		return e
+	}); e != nil {
+		return "", e
+	}
+	if len(notes) > most {
+		notes = notes[:most]
+		data["Older"] = notes[most-1].ID
+	}
+	names := map[string]string{}
+	var people, programs []accessPerson
+	taken := map[int]bool{}
+	count := map[string]int{}
+	total := map[string]int{}
+	var shown *accessPerson
+	var chosen *account
+	for _, x := range all {
+		p := v.person(x, links)
+		names[x.Login] = p.Name
+		if x.Program {
+			programs = append(programs, p)
+		} else {
+			people = append(people, p)
+			taken[x.User] = true
+			count[p.Kind]++
+			if !x.Stopped {
+				total[x.Role]++
+			}
+		}
+		if x.ID == id {
+			shown, chosen = &p, x
+		}
+	}
+	order := map[string]int{"warn": 0, "new": 1, "on": 2, "off": 3}
+	slices.SortStableFunc(people, func(x, y accessPerson) int {
+		return cmp.Or(cmp.Compare(order[x.Kind], order[y.Kind]), cmp.Compare(strings.ToLower(x.Name), strings.ToLower(y.Name)))
+	})
+	type line struct{ At, Who, What, By, From string }
+	var history []line
+	for _, n := range notes {
+		x := line{At: v.a.stamp(n.At.Format(time.RFC3339Nano)), Who: cmpOr(names[n.Who], n.Who), What: n.What, By: cmpOr(names[n.By], n.By)}
+		if n.By == n.Who {
+			x.By = ""
+		}
+		x.From = strings.TrimPrefix(strings.TrimPrefix(n.Device+", "+n.Address, ", "), "A program, ")
+		x.From = strings.TrimSuffix(x.From, ", ")
+		history = append(history, x)
+	}
+	type open struct {
+		Device, Address, Seen, Started string
+		Here                           bool
+	}
+	var browsers []open
+	for _, s := range sessions {
+		if b.time().Sub(s.Seen) < sessionIdle && b.time().Sub(s.Started) < sessionLife {
+			browsers = append(browsers, open{s.Device, s.Address, v.ago(&s.Seen), v.a.stamp(s.Started.Format(time.RFC3339Nano)), v.visit.session != nil && v.visit.session.Hash == s.Hash})
+		}
+	}
+	form := v.visit.form
+	data["People"], data["Keys"], data["Log"], data["Browsers"], data["Person"] = people, programs, history, browsers, shown
+	data["Tab"], data["Active"], data["Invited"], data["Stopped"], data["Attention"] = tab, count["on"], count["new"], count["off"], count["warn"]
+	data["Open"], data["Mails"], data["Provider"] = a.open(), a.mailsLinks(), a.opt.Federation != nil
+	data["Link"], data["Key"] = v.visit.offer, v.visit.key
+	data["Inviting"], data["Form"] = form.Get("do") == "invite" || form.Get("do") == "key", Row{"Login": form.Get("login"), "Name": form.Get("name"), "Subject": form.Get("subject")}
+	if mine {
+		return a.accessPart(name, data)
+	}
+	if id > 0 && shown == nil {
+		data["Wrong"] = cmp.Or(v.visit.wrong, "This sign-in does not exist any more.")
+	} else if shown != nil {
+		name = "person"
+		data["Whole"] = chosen.live(b.time())
+		data["Invitation"] = chosen.invited()
+		data["Federated"] = chosen.Subject != ""
+	}
+	role := form.Get("role")
+	if shown != nil {
+		role = shown.RoleKey
+	}
+	var roles []accessOption
+	teams := false
+	for _, key := range a.roleNames() {
+		note := a.config.Accounts.Roles[key].Note
+		team := len(a.config.Policies[key].Owner) > 0
+		if a.open() && key != "admin" {
+			continue
+		}
+		teams = teams || team
+		roles = append(roles, accessOption{Value: key, Label: a.roleLabel(key), Note: note, Chosen: key == role, Team: team})
+	}
+	data["Roles"], data["Teams"] = roles, teams
+	r := a.resource(a.config.IdentityResource)
+	var users, others []accessOption
+	for _, x := range a.state.all(r.Route) {
+		n := num(x["id"])
+		o := accessOption{Value: fmt.Sprint(n), Label: a.recordTitle(*r, x), Chosen: parseID(form.Get("user")) == n}
+		others = append(others, o)
+		if !taken[n] {
+			users = append(users, o)
+		}
+	}
+	byLabel := func(x, y accessOption) int { return cmp.Compare(strings.ToLower(x.Label), strings.ToLower(y.Label)) }
+	slices.SortStableFunc(users, byLabel)
+	slices.SortStableFunc(others, byLabel)
+	if shown != nil {
+		others = slices.DeleteFunc(others, func(o accessOption) bool { return parseID(o.Value) == chosen.User })
+		for i := range others {
+			others[i].Chosen = shown.Team[parseID(others[i].Value)]
+		}
+	} else {
+		for i := range others {
+			others[i].Chosen = false
+		}
+	}
+	data["Users"], data["Others"], data["NewName"] = users, others, a.nameField() != ""
+	if tab == "roles" {
+		var list []accessRole
+		for _, key := range a.roleNames() {
+			x := a.explainRole(key)
+			x.People = total[key]
+			list = append(list, x)
+		}
+		data["Explained"] = list
+	}
+	return a.accessPart(name, data)
+}
+func (a *Engine) accessPart(name string, data Row) (template.HTML, error) {
+	var b bytes.Buffer
+	e := accountPages.ExecuteTemplate(&b, name, data)
+	return template.HTML(b.String()), e
+}

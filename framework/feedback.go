@@ -182,7 +182,7 @@ func (a *Engine) feedback(input Row) (Feedback, error) {
 		}
 		if text("question") != "" {
 			check := Check{Forbid: text("forbid"), Topic: text("topic"), Example: text("example"), Question: text("question"), Role: text("role"), Expect: text("expect"), Tool: text("tool"), Shape: text("shape")}
-			for _, id := range root.opt.Identities {
+			for _, id := range root.signins() {
 				if item.Reporter == id.Login && check.Role == id.Role {
 					check.User = id.User
 				}

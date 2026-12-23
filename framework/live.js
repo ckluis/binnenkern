@@ -51,8 +51,9 @@ function notice(text){
  clearTimeout(output.timeout)
  output.timeout=setTimeout(()=>output.hidden=true,4500)
 }
-async function page(url,signal){
- const response=await fetch(url,{signal,headers:{Accept:'text/html'}})
+// A page that looks for news by itself says so, because nobody may be there.
+async function page(url,signal,alone){
+ const response=await fetch(url,{signal,headers:{Accept:'text/html',...alone&&{'X-By-Itself':'1'}}})
  if(!response.ok)throw Error(await response.text())
  return new DOMParser().parseFromString(await response.text(),'text/html')
 }
@@ -210,19 +211,35 @@ async function refreshPanel(){
  const response=await fetch('/api/revision?since='+shownRevision),rev=response.ok&&await response.json(),url=stack.at(-1)
  if(!rev||rev===shownRevision)return
  shownRevision=rev
- const next=await page(url)
+ const next=await page(url,undefined,true)
  if(dialog.open&&stack.at(-1)===url)renew(outlet,next)
+}
+// What somebody is writing stays on the page when a session ends. They sign in
+// next to it and go on.
+function signedOut(response){
+ const at=response.headers.get('X-Sign-In')
+ if(response.status!==401||!at)return false
+ if(!one('body > [data-signin]')){
+  const box=document.createElement('section'),text=document.createElement('p'),link=document.createElement('a')
+  box.dataset.signin=box.dataset.outcome='';box.setAttribute('role','alert')
+  text.textContent='You are signed out. What you were writing is still here.'
+  link.href=at;link.target='_blank';link.textContent='Sign in'
+  box.append(text,link);document.body.append(box)
+ }
+ return true
 }
 // Refresh server-rendered regions. Leave focused or unsaved controls alone.
 async function refresh(force=false){
  const response=await fetch('/api/revision?since='+revision)
+ if(signedOut(response))return
  if(!response.ok)return
+ one('body > [data-signin]')?.remove()
  const rev=await response.json(),version=response.headers.get('X-Catalog-Version')
  if(!force&&rev===revision&&version===model)return
  const changed=!force&&model===version?response.headers.get('X-Changed-Resources'):null
  const existing=all('main[live] [data-region]')
  if(existing.length&&existing.every(el=>!affected(el,changed))){revision=rev;return}
- const doc=await page(location.href)
+ const doc=await page(location.href,undefined,!force)
  if(!force&&(dialog?.open||busy||drag))return
  const root=one('main[live]'),next=one('main[live]',doc)
  if(!root||!next)return
@@ -263,6 +280,7 @@ function outcome(run){
 // A form marked data-once can be sent again when no answer came. The server
 // recognizes the key and does not save it a second time.
 async function refusal(response){
+ if(signedOut(response))return 'You are signed out. Sign in in another tab, then try this again.'
  const text=await response.text()
  return response.status===409&&/^revision conflict/.test(text)?'This record changed. Reopen it and compare your draft before saving.':text
 }
@@ -438,9 +456,10 @@ async function submit(url,body,form,by,first){
  }
  finally{if(form)form.inert=false;busy=false}
 }
+// A form marked data-plain is sent by the browser itself, such as one with a password.
 document.addEventListener('submit',e=>{
  const form=e.target
- if(form.method!=='post')return
+ if(form.method!=='post'||'plain' in form.dataset)return
  e.preventDefault()
  const body=new URLSearchParams(new FormData(form,e.submitter))
  if(isAction(form)&&unsaved(form).length)return saveFirst(form,e.submitter)

@@ -111,7 +111,7 @@ func (a *Engine) suggestedCheck(item Feedback) (Check, bool) {
 	role := "admin"
 	if item.Reporter != "" {
 		role = ""
-		for _, id := range a.opt.Identities {
+		for _, id := range a.signins() {
 			if id.Login == item.Reporter {
 				user = id.User
 				role = id.Role

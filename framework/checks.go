@@ -90,7 +90,7 @@ func (a *Engine) replayFor(name string, c Check, reporter string) CheckResult {
 	identity := Identity{Role: c.Role, User: user}
 	if reporter != "" && c.User > 0 {
 		found := false
-		for _, person := range root.opt.Identities {
+		for _, person := range root.signins() {
 			if person.Login == reporter && person.Role == c.Role && person.User == c.User {
 				identity = person
 				found = true

@@ -142,11 +142,12 @@ func configError(file string, out any) error {
 }
 
 type deployment struct {
-	Bootstrap, Snapshot                                                                                                                       string
-	portfolio                                                                                                                                 *bk.Portfolio
-	KeepRows, MaxResidentRows                                                                                                                 int
-	AppPrefix, Tenant, Dir, DatabaseEnv, IdentityFile, ProviderFile, DestinationFile, KeyDirectory, ErasureDirectory, FileDirectory, MailFile string
-	StrictText                                                                                                                                bool
+	Bootstrap, Snapshot                                                                                                                                string
+	portfolio                                                                                                                                          *bk.Portfolio
+	KeepRows, MaxResidentRows                                                                                                                          int
+	AppPrefix, Tenant, Dir, DatabaseEnv, IdentityFile, ProviderFile, DestinationFile, KeyDirectory, ErasureDirectory, FileDirectory, MailFile, Address string
+	Accounts                                                                                                                                           bool
+	StrictText                                                                                                                                         bool
 }
 
 // keepRows reads how many records of one list stay in memory.
@@ -180,12 +181,14 @@ func (d deployment) options(offline bool) (bk.Options, error) {
 			return bk.Options{}, e
 		}
 	}
-	o := bk.Options{KeepRows: keep, Portfolio: d.portfolio, CheckOnly: offline, MaxResidentRows: d.MaxResidentRows, AppPrefix: d.AppPrefix, Release: os.Getenv("BINNENKERN_RELEASE"), HoldSchedules: os.Getenv("BINNENKERN_SCHEDULES") == "off", FixedPages: os.Getenv("BINNENKERN_FIXED_PAGES") == "1", DisableObservation: os.Getenv("BINNENKERN_DISABLE_OBSERVATION") == "1", Dir: d.Dir, Tenant: d.Tenant, DatabaseURL: os.Getenv(d.DatabaseEnv), KeyDirectory: d.KeyDirectory, ErasureDirectory: d.ErasureDirectory, FileDirectory: d.FileDirectory, StrictText: d.StrictText, Operations: sampleOperations()}
-	if o.DatabaseURL == "" || d.IdentityFile == "" {
-		return o, fmt.Errorf("database and identity file required")
+	o := bk.Options{Accounts: d.Accounts, Address: d.Address, KeepRows: keep, Portfolio: d.portfolio, CheckOnly: offline, MaxResidentRows: d.MaxResidentRows, AppPrefix: d.AppPrefix, Release: os.Getenv("BINNENKERN_RELEASE"), HoldSchedules: os.Getenv("BINNENKERN_SCHEDULES") == "off", FixedPages: os.Getenv("BINNENKERN_FIXED_PAGES") == "1", DisableObservation: os.Getenv("BINNENKERN_DISABLE_OBSERVATION") == "1", Dir: d.Dir, Tenant: d.Tenant, DatabaseURL: os.Getenv(d.DatabaseEnv), KeyDirectory: d.KeyDirectory, ErasureDirectory: d.ErasureDirectory, FileDirectory: d.FileDirectory, StrictText: d.StrictText, Operations: sampleOperations()}
+	if o.DatabaseURL == "" || d.IdentityFile == "" && !d.Accounts {
+		return o, fmt.Errorf("database and identity file or accounts required")
 	}
-	if e := configError(d.IdentityFile, &o.Identities); e != nil {
-		return o, e
+	if d.IdentityFile != "" {
+		if e := configError(d.IdentityFile, &o.Identities); e != nil {
+			return o, e
+		}
 	}
 	if d.ProviderFile != "" {
 		if e := configError(d.ProviderFile, &o.Federation); e != nil {

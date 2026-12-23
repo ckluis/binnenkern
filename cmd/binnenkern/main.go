@@ -45,6 +45,9 @@ func main() {
 	initDB := flag.Bool("init-db", false, "create a new PostgreSQL application schema and exit")
 	verify := flag.Bool("verify", false, "require explicit topic and regression coverage of every operation")
 	ready := flag.Bool("ready", false, "verify and require an authenticated tenant, database, row limit and healthy delivery")
+	invite := flag.String("invite", "", "print a link with which this login sets a password, also for somebody who cannot get in any more, and exit")
+	role := flag.String("invite-role", "admin", "role of somebody new")
+	person := flag.Int("invite-person", 0, "record of somebody new (default the first user)")
 	limit := flag.Int("max-resident-rows", 0, "reject a workspace above this resident row count (zero disables)")
 	check := flag.Bool("check", false, "replay guidance checks without starting HTTP or jobs")
 	totals := flag.String("totals", "", "check counts the stored daily totals again, repair also corrects them")
@@ -133,8 +136,8 @@ func main() {
 	if e != nil {
 		log.Fatal(e)
 	}
-	o := bk.Options{KeepRows: keep, MaxResidentRows: *limit, AppPrefix: *prefix, Release: os.Getenv("BINNENKERN_RELEASE"), HoldSchedules: os.Getenv("BINNENKERN_SCHEDULES") == "off", FixedPages: os.Getenv("BINNENKERN_FIXED_PAGES") == "1", DisableObservation: os.Getenv("BINNENKERN_DISABLE_OBSERVATION") == "1", StrictText: os.Getenv("BINNENKERN_STRICT_TEXT") == "1", ErasureDirectory: os.Getenv("BINNENKERN_ERASURE_DIRECTORY"), KeyDirectory: os.Getenv("BINNENKERN_KEY_DIRECTORY"), FileDirectory: os.Getenv("BINNENKERN_FILES"), PrivacyKey: keyBytes, Protect: *protect, ReadAPI: *readAPI, Tenant: os.Getenv("BINNENKERN_TENANT"), CatalogKey: *key, Adopt: *adopt, ImportState: *migrate, ReplayPrivacy: *replay, CheckOnly: *replay || *protect || *check || *totals != "" || *files != "" || *catalog != "" || *adopt, Dir: *dir, File: filepath.Join(*dir, ".data", "state.json"), DatabaseURL: os.Getenv("BINNENKERN_DATABASE_URL"), InitDatabase: *initDB, Password: os.Getenv("BINNENKERN_PASSWORD"), ReaderToken: os.Getenv("BINNENKERN_READER_TOKEN"), ReaderOwner: owner}
-	if name != "" || *inspect || *offer != "" {
+	o := bk.Options{Accounts: os.Getenv("BINNENKERN_ACCOUNTS") == "on", Address: os.Getenv("BINNENKERN_ADDRESS"), KeepRows: keep, MaxResidentRows: *limit, AppPrefix: *prefix, Release: os.Getenv("BINNENKERN_RELEASE"), HoldSchedules: os.Getenv("BINNENKERN_SCHEDULES") == "off", FixedPages: os.Getenv("BINNENKERN_FIXED_PAGES") == "1", DisableObservation: os.Getenv("BINNENKERN_DISABLE_OBSERVATION") == "1", StrictText: os.Getenv("BINNENKERN_STRICT_TEXT") == "1", ErasureDirectory: os.Getenv("BINNENKERN_ERASURE_DIRECTORY"), KeyDirectory: os.Getenv("BINNENKERN_KEY_DIRECTORY"), FileDirectory: os.Getenv("BINNENKERN_FILES"), PrivacyKey: keyBytes, Protect: *protect, ReadAPI: *readAPI, Tenant: os.Getenv("BINNENKERN_TENANT"), CatalogKey: *key, Adopt: *adopt, ImportState: *migrate, ReplayPrivacy: *replay, CheckOnly: *replay || *protect || *check || *totals != "" || *files != "" || *catalog != "" || *adopt, Dir: *dir, File: filepath.Join(*dir, ".data", "state.json"), DatabaseURL: os.Getenv("BINNENKERN_DATABASE_URL"), InitDatabase: *initDB, Password: os.Getenv("BINNENKERN_PASSWORD"), ReaderToken: os.Getenv("BINNENKERN_READER_TOKEN"), ReaderOwner: owner}
+	if name != "" || *inspect || *offer != "" || *invite != "" {
 		o.CheckOnly = true
 	}
 	if path := os.Getenv("BINNENKERN_PROVIDER"); path != "" {
@@ -178,6 +181,17 @@ func main() {
 	defer app.Close()
 	if name != "" {
 		readGuide(app.Handler(), "", payload, *raw)
+		return
+	}
+	if *invite != "" {
+		link, e := app.Invite(*invite, *role, *person)
+		if e != nil {
+			log.Fatal(e)
+		}
+		if o.Address == "" {
+			link = strings.Replace(link, "http://localhost/", fmt.Sprintf("http://localhost:%d/", *port), 1)
+		}
+		fmt.Println(link)
 		return
 	}
 	if *totals != "" {

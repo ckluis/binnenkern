@@ -169,6 +169,8 @@ type Config struct {
 	// Files keeps files with any record. Mail sends email about one.
 	Files *Files `json:"Files,omitempty"`
 	Mail  *Mail  `json:"Mail,omitempty"`
+	// Accounts lets people sign in with a password of their own.
+	Accounts *Accounts `json:"Accounts,omitempty"`
 	// Schedules run actions on a date or by the calendar.
 	Schedules *Schedules `json:"Schedules,omitempty"`
 	// Inbox lists what waits for a person. Homes has the numbers on the home
@@ -313,17 +315,22 @@ type Options struct {
 	// Now replaces the clock of this computer in tests.
 	Now func() time.Time `json:"-"`
 	// Mailer sends email. Without it, an email is written and kept.
-	Mailer                                        *Mailer
-	StrictText, ReplayPrivacy                     bool
-	PrivacyKey                                    []byte
-	Protect                                       bool
-	ReadAPI                                       bool
-	Tenant                                        string
-	CatalogKey                                    string
-	Adopt, ImportState                            bool
-	CheckOnly                                     bool
-	Identities                                    []Identity
-	ReaderOwner                                   int
+	Mailer                    *Mailer
+	StrictText, ReplayPrivacy bool
+	PrivacyKey                []byte
+	Protect                   bool
+	ReadAPI                   bool
+	Tenant                    string
+	CatalogKey                string
+	Adopt, ImportState        bool
+	CheckOnly                 bool
+	Identities                []Identity
+	ReaderOwner               int
+	// Accounts asks everybody to sign in, also before the first person has a
+	// password. Address is where people open the application, for the links in
+	// emails, such as https://crm.example.com.
+	Accounts                                      bool
+	Address                                       string
 	Dir, File, Password, ReaderToken, DatabaseURL string
 	InitDatabase                                  bool
 }
@@ -380,6 +387,8 @@ type Engine struct {
 	state             State
 	db                *database
 	ranked            ranking
+	// door holds who may sign in, when the application asks for that.
+	door *book
 	// The records a planned extension has to write.
 	upgraded *State
 }
@@ -419,11 +428,14 @@ func Open(o Options) (*Engine, error) {
 	if o.ReaderToken != "" && o.Password == "" {
 		return nil, fmt.Errorf("set an editor password when enabling reader tokens")
 	}
-	if o.Tenant != "" && (!ident.MatchString(o.Tenant) || o.DatabaseURL == "" || len(o.Identities) == 0 && o.Password == "") {
+	if o.Tenant != "" && (!ident.MatchString(o.Tenant) || o.DatabaseURL == "" || len(o.Identities) == 0 && o.Password == "" && !o.Accounts) {
 		return nil, fmt.Errorf("tenant requires a valid key, PostgreSQL and authentication")
 	}
 	if len(o.PrivacyKey) != 0 && len(o.PrivacyKey) != 32 || o.Protect && (len(o.PrivacyKey) != 32 && o.KeyDirectory == "" || o.DatabaseURL == "" || o.ReadAPI || o.InitDatabase) {
 		return nil, fmt.Errorf("privacy protection requires a 32-byte key and an existing writable database")
+	}
+	if e := checkAddress(o.Address); e != nil {
+		return nil, e
 	}
 	if o.Release != "" && !releaseLabel.MatchString(o.Release) {
 		return nil, fmt.Errorf("invalid release label")
@@ -607,6 +619,10 @@ func Open(o Options) (*Engine, error) {
 		a.compiled = &g
 	}
 	if e := a.checkArchive(); e != nil {
+		a.Close()
+		return nil, e
+	}
+	if e := a.openAccounts(); e != nil {
 		a.Close()
 		return nil, e
 	}

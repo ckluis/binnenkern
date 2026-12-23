@@ -18,7 +18,8 @@ import (
 
 // Each render gets its own projections. No global template state or app hooks.
 type view struct {
-	box Row
+	visit *visit
+	box   Row
 	// fields remembers what field found, because totals ask for every row.
 	fields      map[string]Field
 	a           *Engine
@@ -755,7 +756,10 @@ func (v *view) functions(ctx Row) template.FuncMap {
 		},
 		"sequence": func() []Resource { return v.a.model },
 		"words":    strings.Fields, "quarters": func() []string { return []string{v.a.quarter(-1), v.a.quarter(0), v.a.quarter(1), v.a.quarter(2)} },
-		"answers":    v.a.helpAnswers,
+		"answers": v.a.helpAnswers,
+		// accessPage is the content of the pages about who may sign in, and signin
+		// says what a link to them needs.
+		"accessPage": v.accessPage, "signin": v.signin,
 		"principal":  func() Identity { return v.a.actor },
 		"operations": func(q string) []Row { return v.a.searchOperations(v.a.policy == nil, q) },
 		"report": func(name string, period ...string) (Row, error) {
@@ -833,7 +837,7 @@ func (v *view) functions(ctx Row) template.FuncMap {
 	}
 }
 func (a *Engine) newView(r *http.Request) *view {
-	return &view{a: a, path: r.URL.Path, args: r.URL.Query(), cache: map[string][]Row{}}
+	return &view{a: a, path: r.URL.Path, args: r.URL.Query(), cache: map[string][]Row{}, visit: visitOf(r)}
 }
 
 // dependsOn names the field of a record that decides which linked records a

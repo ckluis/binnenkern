@@ -68,6 +68,7 @@ Open [Books](http://127.0.0.1:8188/app/books). Change the markup in `my-books/co
 | How much cash should come in and go out? | [Say how much cash to expect](docs/GUIDE.md#say-how-much-cash-to-expect) |
 | How do I warn about a budget, or stop at it? | [Keep to a budget](docs/GUIDE.md#keep-to-a-budget) |
 | How do I divide freight over goods to the cent? | [Divide an amount over lines](docs/GUIDE.md#divide-an-amount-over-lines) |
+| How do people sign in, and who decides that? | [People who sign in](docs/GUIDE.md#people-who-sign-in-with-a-password) |
 | Who may approve which amount? | [Approve up to an amount](docs/GUIDE.md#approve-up-to-an-amount) |
 | How do people see only their own records and those of their team? | [People and their manager](docs/GUIDE.md#people-and-their-manager) |
 | How do I count days off and balances that build up? | [Days in a row](docs/GUIDE.md#days-in-a-row) and [balances](docs/GUIDE.md#balances-that-build-up) |

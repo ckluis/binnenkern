@@ -4,7 +4,7 @@ This preview has no independent security certification or published support wind
 
 ## Trust boundaries for operators
 
-- Treat the local preview as a single trusted editor. Production identity, TLS, proxy host validation and rate limiting belong to the deployment. Check the tenant binding, role, record visibility and action eligibility as separate conditions. Never expose the loopback listener directly.
+- Treat the local preview as a single trusted editor. Production identity, TLS, proxy host validation and rate limiting belong to the deployment. Check the tenant binding, role, record visibility and action eligibility as separate conditions. Never expose the loopback listener directly. Applications can keep [their own sign-ins](docs/GUIDE.md#people-who-sign-in-with-a-password). These have no second step yet, and count wrong attempts by the address that the proxy adds.
 - Treat Go handlers, template authors, deployment files and catalog publishers as trusted. Deploy changes with review and rollback. A custom operation runs inside the process. A receipt records intended inputs. The agent host controls human confirmation.
 - Separate database privileges, identity directories and key material by tenant. A process compromise can affect all deployments it can reach. A shared cluster can suffer noisy neighbors. Use dedicated infrastructure where the contract requires it.
 - Classify fields before import. Review API, tool, export and history behavior. Free text can contain unexpected personal data. Configure strict text handling where needed. Restrict diagnostic access, retain only what is necessary and verify deletion after restores. Wireframe replay requires tenant enablement, user opt-in on an eligible page and a named administrator with a replay grant.

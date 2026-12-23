@@ -303,7 +303,7 @@ func (a *Engine) workspace(w http.ResponseWriter, req *http.Request) bool {
 	}
 	var buf bytes.Buffer
 	if err == nil {
-		err = t.Execute(&buf, Row{"Inbox": waiting, "Name": a.config.Name, "Quality": a.quality(v), "Login": a.actor.Login, "Role": a.actor.Role, "User": a.actor.User, "Reports": reports, "Lists": lists, "Nav": nav, "Search": v.args.Get("q")})
+		err = t.Execute(&buf, Row{"Mine": v.signin()["mine"], "People": v.signin()["people"], "Inbox": waiting, "Name": a.config.Name, "Quality": a.quality(v), "Login": a.actor.Login, "Role": a.actor.Role, "User": a.actor.User, "Reports": reports, "Lists": lists, "Nav": nav, "Search": v.args.Get("q")})
 	}
 	if err != nil {
 		http.Error(w, "Workspace template error", 500)

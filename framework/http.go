@@ -83,8 +83,14 @@ func (root *Engine) Handler() http.Handler {
 		if root.receiveHTTP(w, r) {
 			return
 		}
+		var served bool
+		if r, served = root.enter(w, r); served {
+			return
+		}
 		var authErr error
-		r, authErr = root.federate(r)
+		if v := visitOf(r); v == nil || v.person == nil {
+			r, authErr = root.federate(r)
+		}
 		if authErr != nil {
 			http.Error(w, "Invalid access token", 401)
 			return
@@ -139,6 +145,10 @@ func (root *Engine) Handler() http.Handler {
 		defer root.observe(meter, r, started, !readOnly)
 		a := root
 		id, reader, ok := a.authenticate(r)
+		if v := visitOf(r); !ok && v != nil && v.person != nil {
+			http.Error(w, "Your sign-in has no role here any more. Ask an administrator.", 403)
+			return
+		}
 		if !ok {
 			w.Header().Set("WWW-Authenticate", `Basic realm="Binnenkern"`)
 			http.Error(w, "Sign in required", 401)
@@ -220,7 +230,7 @@ func (root *Engine) Handler() http.Handler {
 			root.observeHTTP(meter, r, id, !reader)
 			return
 		}
-		if path != "/api/revision" && path != "/live.js" && path != "/commands.css" && path != "/print.css" && path != "/print.js" && path != "/studio.css" {
+		if path != "/api/revision" && path != "/live.js" && path != "/commands.css" && path != "/print.css" && path != "/print.js" && path != "/studio.css" && path != "/access" && path != "/my_access" {
 			root.beginObservation(meter, r, id)
 		}
 		if !readOnly && root.replayCommand(w, r) {
@@ -232,6 +242,9 @@ func (root *Engine) Handler() http.Handler {
 			w.Header().Set("Content-Language", a.execution().Language)
 			w.Header().Add("Vary", "Accept-Language")
 			if a.regionalHTTP(w, r) {
+				return
+			}
+			if a.accessHTTP(w, r, !reader) {
 				return
 			}
 		}

@@ -1,0 +1,106 @@
+{{define "says"}}{{with .Wrong}}<p class="ac-say" data-bad role="alert">{{.}}</p>{{end}}{{with .Done}}<p class="ac-say" role="status">{{.}}</p>{{end}}{{end}}
+{{define "door"}}<body class="ac-door"><main><a class="ac-brand" href="/"><i></i>{{.App}}</a>{{end}}
+
+{{define "login"}}<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex">
+<title>Sign in · {{.App}}</title>
+<link rel="stylesheet" href="/accounts.css">{{with .Style}}<link rel="stylesheet" href="/static/{{.}}">{{end}}
+<script defer src="/accounts.js"></script></head>
+{{template "door" .}}
+{{if .Forgot}}<h1>New password</h1>{{template "says" .}}
+{{if .Mails}}<p>Enter the email address you sign in with. If it has a sign-in here, you get a link to choose a new password.</p>
+<form data-plain method="post" action="{{.Base}}/login"><input type="hidden" name="do" value="forgot"><input type="hidden" name="next" value="{{.Next}}">
+<label class="ac-field"><span>Email address</span><input name="login" type="email" autocomplete="username" value="{{.Login}}" required autofocus></label>
+<button class="ac-go">Send the link</button></form>
+{{else}}<p>Ask an administrator of {{.App}} for a new link. With it you choose a new password yourself. Nobody else gets to see it.</p>{{end}}
+<p class="ac-more"><a href="{{.Base}}/login">Back to sign in</a></p>
+{{else}}<h1>Sign in</h1>{{template "says" .}}
+<form data-plain method="post" action="{{.Base}}/login"><input type="hidden" name="next" value="{{.Next}}">
+<label class="ac-field"><span>Email or login</span><input name="login" autocomplete="username" autocapitalize="none" autocorrect="off" spellcheck="false" value="{{.Login}}" required {{if not .Login}}autofocus{{end}}></label>
+<label class="ac-field"><span>Password</span><span class="ac-secret"><input name="password" type="password" autocomplete="current-password" required {{if .Login}}autofocus{{end}}><button type="button" data-show hidden aria-pressed="false">Show</button></span></label>
+<button class="ac-go">Sign in</button></form>
+<p class="ac-more"><a href="{{.Base}}/login?forgot">Forgot your password?</a>{{if .Settings}}<a href="{{.Base}}/login?with=key">Use a workspace key</a>{{end}}</p>{{end}}
+</main></body></html>{{end}}
+
+{{define "join"}}<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex">
+<title>{{if .Dead}}Link{{else}}Choose a password{{end}} · {{.App}}</title>
+<link rel="stylesheet" href="/accounts.css">{{with .Style}}<link rel="stylesheet" href="/static/{{.}}">{{end}}
+<script defer src="/accounts.js"></script></head>
+{{template "door" .}}
+{{if .Dead}}<h1>This link does not work</h1><p>{{.Dead}}</p><p class="ac-more"><a href="{{.Base}}/login">Go to sign in</a></p>
+{{else}}<h1>{{if .First}}Welcome{{with .Name}}, {{.}}{{end}}{{else}}Choose a new password{{end}}</h1>{{template "says" .}}
+<form data-plain method="post" action="{{.Base}}/join"><input type="hidden" name="key" value="{{.Key}}">
+<label class="ac-field"><span>Your login</span><input value="{{.Login}}" autocomplete="username" readonly tabindex="-1"></label>
+<label class="ac-field"><span>{{if .First}}Choose a password{{else}}New password{{end}}</span>
+<span class="ac-secret"><input name="password" type="password" autocomplete="new-password" required minlength="{{.Shortest}}" maxlength="200" aria-describedby="ac-rule" autofocus><button type="button" data-show hidden aria-pressed="false">Show</button></span>
+<small id="ac-rule">At least {{.Shortest}} characters. Three or four words that do not belong together are strong and easy to remember. Spaces are fine.</small></label>
+<button class="ac-go">Save password</button></form>{{end}}
+</main></body></html>{{end}}
+
+{{define "shell"}}<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>{{if .People}}People{{else}}Your sign-in{{end}} · {{.App}}</title>
+<link rel="stylesheet" href="/accounts.css">{{with .Style}}<link rel="stylesheet" href="/static/{{.}}">{{end}}
+<script defer src="/accounts.js"></script></head>
+<body class="ac-shell"><header><a class="ac-brand" href="{{.Base}}/"><i></i>{{.App}}</a>{{if .Mine}}<a href="{{.Base}}/my_access">Your sign-in</a><form data-plain method="post" action="{{.Base}}/login"><button name="do" value="leave">Sign out</button></form>{{end}}</header><main>{{.Body}}</main></body></html>{{end}}
+
+{{define "avatar"}}<i class="ac-avatar" aria-hidden="true">{{.Avatar}}</i>{{end}}
+{{define "state"}}<span class="ac-state" data-kind="{{.Kind}}">{{.State}}</span>{{end}}
+{{define "history"}}{{if .Log}}<ol class="ac-log">{{$one := .Person}}{{range .Log}}<li><span><strong>{{.What}}</strong>{{if not $one}}{{with .Who}} · {{.}}{{end}}{{end}}</span><small>{{.At}}{{with .By}}, by {{.}}{{end}}{{with .From}}, {{.}}{{end}}</small></li>{{end}}</ol>{{else}}<p class="ac-none">Nothing happened yet.</p>{{end}}{{end}}
+{{define "browsers"}}{{if .Browsers}}<ul class="ac-log">{{range .Browsers}}<li><span><strong>{{.Device}}</strong>{{if .Here}} <em>This browser</em>{{end}}</span><small>Used {{.Seen}}, since {{.Started}}, from {{.Address}}</small></li>{{end}}</ul>{{else}}<p class="ac-none">Not signed in anywhere.</p>{{end}}{{end}}
+{{define "handed"}}{{with .Link}}<div class="ac-handed"><strong>Give this link to the person yourself{{if $.Mails}}, or wait for the email{{end}}</strong><p>It works once and is only shown now. Whoever has it can choose the password.</p>
+<span class="ac-copy"><input readonly value="{{.}}" aria-label="Link"><button type="button" data-copy hidden>Copy</button></span></div>{{end}}
+{{with .Key}}<div class="ac-handed"><strong>Copy this key now</strong><p>It is only shown once. The program sends it with every request, as <code>Authorization: Bearer</code> and the key.</p>
+<span class="ac-copy"><input readonly value="{{.}}" aria-label="Key"><button type="button" data-copy hidden>Copy</button></span></div>{{end}}{{end}}
+{{define "roles"}}<label class="ac-field"><span>Role</span><select name="role" required data-role>{{if not .Person}}<option value="">Choose a role</option>{{end}}{{range .Roles}}<option value="{{.Value}}" data-note="{{.Note}}" {{if .Team}}data-team{{end}} {{if .Chosen}}selected{{end}}>{{.Label}}</option>{{end}}</select><small data-note-of>{{range .Roles}}{{if .Chosen}}{{.Note}}{{end}}{{end}}</small></label>{{end}}
+{{define "team"}}{{if .Teams}}<details class="ac-team" data-team-of><summary>Also sees the records of others</summary><small>For somebody who leads a team. It counts for roles that otherwise only see their own records.</small><div>{{range .Others}}<label><input type="checkbox" name="team" value="{{.Value}}" {{if .Chosen}}checked{{end}}>{{.Label}}</label>{{end}}</div></details>{{end}}{{end}}
+
+{{define "people"}}<div class="ac" data-tab="{{.Tab}}"><header class="ac-title"><div><h1>People</h1><p>Who may sign in, and what they may do.</p></div></header>
+{{template "says" .}}{{template "handed" .}}
+{{if .Open}}<section class="ac-card ac-first"><h2>Everybody on this computer is an administrator now</h2><p>That is fine for a try. Give yourself a sign-in to close the workspace. As soon as you have chosen a password, everybody has to sign in.</p>{{template "invite" .}}</section>
+{{else}}<nav class="ac-tabs" aria-label="Sign-ins"><a href="/access" {{if eq .Tab "people"}}aria-current="page"{{end}}>People <b>{{len .People}}</b></a><a href="/access?tab=keys" {{if eq .Tab "keys"}}aria-current="page"{{end}}>Keys <b>{{len .Keys}}</b></a><a href="/access?tab=roles" {{if eq .Tab "roles"}}aria-current="page"{{end}}>Roles</a><a href="/access?tab=log" {{if eq .Tab "log"}}aria-current="page"{{end}}>Log</a></nav>
+{{if eq .Tab "people"}}<div class="ac-bar"><p>{{.Active}} active{{with .Invited}}, {{.}} invited{{end}}{{with .Attention}}, {{.}} need attention{{end}}{{with .Stopped}}, {{.}} stopped{{end}}</p><input type="search" data-find hidden placeholder="Find a person" aria-label="Find a person"></div>
+<details class="ac-add" {{if .Inviting}}open{{end}}><summary>Invite somebody</summary>{{template "invite" .}}</details>
+{{if .People}}<ul class="ac-list">{{range .People}}<li><a href="/access?person={{.ID}}">{{template "avatar" .}}<span class="ac-who"><strong>{{.Name}}{{if .Self}} <em>You</em>{{end}}</strong><small>{{.Login}}</small></span><span class="ac-role">{{.Role}}</span>{{template "state" .}}<small class="ac-seen">{{if eq .Seen "Never"}}Never signed in{{else}}Signed in {{.Seen}}{{end}}</small></a></li>{{end}}</ul><p class="ac-none" data-nobody hidden>Nobody with that name.</p>{{else}}<p class="ac-none">Nobody has a sign-in of their own yet.</p>{{end}}
+{{else if eq .Tab "keys"}}<div class="ac-bar"><p>A key lets a program or an agent work here with the rights of one role, until a date you choose.</p></div>
+<details class="ac-add" {{if .Inviting}}open{{end}}><summary>Make a key</summary><form data-plain method="post" action="/access?tab=keys" class="ac-form"><input type="hidden" name="do" value="key">
+<label class="ac-field"><span>Name</span><input name="login" required autocapitalize="none" spellcheck="false" maxlength="60" pattern="[a-z0-9][a-z0-9._+\-]+" title="Small letters, digits and dashes" placeholder="webshop" value="{{.Form.Login}}"></label>
+{{template "roles" .}}
+<label class="ac-field"><span>Works on behalf of</span><select name="user" required><option value="">Choose a person</option>{{range .Others}}<option value="{{.Value}}">{{.Label}}</option>{{end}}</select><small>What the program does stands in the history under its own name. This person decides which records count as its own.</small></label>
+<label class="ac-field"><span>Works for</span><select name="days"><option value="30">30 days</option><option value="90" selected>90 days</option><option value="180">Half a year</option><option value="365">A year</option></select></label>
+<footer><button class="ac-go">Make the key</button></footer></form></details>
+{{if .Keys}}<ul class="ac-list ac-keys">{{range .Keys}}<li><div>{{template "avatar" .}}<span class="ac-who"><strong>{{.Login}}</strong><small>For {{.User}}, until {{.Until}}</small></span><span class="ac-role">{{.Role}}</span>{{template "state" .}}<small class="ac-seen">{{if eq .Seen "Never"}}Never used{{else}}Used {{.Seen}}{{end}}</small>
+<details class="ac-sure"><summary>End</summary><form data-plain method="post" action="/access?tab=keys"><input type="hidden" name="person" value="{{.ID}}"><p>Programs with this key stop working at once. It cannot be brought back.</p><button name="do" value="end" data-bad>End this key</button></form></details></div></li>{{end}}</ul>{{else}}<p class="ac-none">There are no keys.</p>{{end}}
+{{else if eq .Tab "roles"}}<ul class="ac-roles">{{range .Explained}}<li class="ac-card"><h2>{{.Label}} <b>{{.People}} {{if eq .People 1}}person{{else}}people{{end}}</b></h2>{{with .Note}}<p>{{.}}</p>{{end}}
+{{if or .Opens .Creates .Changes .Runs}}<details><summary>Everything this role may do</summary><dl>{{with .Opens}}<dt>Opens</dt><dd>{{range $i, $x := .}}{{if $i}}, {{end}}{{$x}}{{end}}</dd>{{end}}{{with .Creates}}<dt>Makes</dt><dd>{{range $i, $x := .}}{{if $i}}, {{end}}{{$x}}{{end}}</dd>{{end}}{{with .Changes}}<dt>Changes</dt><dd>{{range $i, $x := .}}{{if $i}}, {{end}}{{$x}}{{end}}</dd>{{end}}{{with .Runs}}<dt>Does</dt><dd>{{range $i, $x := .}}{{if $i}}, {{end}}{{$x}}{{end}}</dd>{{end}}</dl></details>{{end}}</li>{{end}}</ul>
+{{else}}<div class="ac-bar"><p>Every sign-in, every wrong password and every change of a role. Nobody can edit this list.</p></div>{{template "history" .}}{{with .Older}}<p><a class="ac-button" href="/access?tab=log&amp;before={{.}}">Older</a></p>{{end}}{{end}}{{end}}</div>{{end}}
+
+{{define "invite"}}<form data-plain method="post" action="/access" class="ac-form"><input type="hidden" name="do" value="invite">
+<label class="ac-field"><span>Person</span><select name="user" {{if .NewName}}data-user{{else}}required{{end}}><option value="">{{if .NewName}}Somebody new{{else}}Choose a person{{end}}</option>{{range .Users}}<option value="{{.Value}}" {{if .Chosen}}selected{{end}}>{{.Label}}</option>{{end}}</select></label>
+{{if .NewName}}<label class="ac-field" data-newname><span>Name</span><input name="name" maxlength="120" autocomplete="off" value="{{.Form.Name}}"><small>Only for somebody new.</small></label>{{end}}
+<label class="ac-field"><span>Email address or login</span><input name="login" required autocapitalize="none" autocomplete="off" spellcheck="false" maxlength="180" value="{{.Form.Login}}"></label>
+{{if .Provider}}<label class="ac-field"><span>Name at the identity provider</span><input name="subject" required maxlength="200" autocomplete="off" value="{{.Form.Subject}}"></label>{{end}}
+{{template "roles" .}}{{template "team" .}}
+<footer>{{if and .Mails (not .Provider)}}<label class="ac-check"><input type="checkbox" name="mail" value="yes" checked>Send the link by email</label>{{end}}<button class="ac-go">{{if .Provider}}Add{{else}}Invite{{end}}</button></footer></form>{{end}}
+
+{{define "person"}}<div class="ac"><p class="ac-back"><a href="/access">People</a></p>{{template "says" .}}{{template "handed" .}}
+{{with .Person}}<header class="ac-title">{{template "avatar" .}}<div><h1>{{.Name}}{{if .Self}} <em>You</em>{{end}}</h1><p>{{.Login}}</p></div>{{template "state" .}}</header>{{end}}
+{{if not .Person.Program}}<div class="ac-two"><section class="ac-card"><h2>What they may do</h2>{{if .Person.Self}}<p>You are {{.Person.Role}}. Another administrator can change this for you.</p>{{else}}<form data-plain method="post" action="/access" class="ac-form"><input type="hidden" name="do" value="role"><input type="hidden" name="person" value="{{.Person.ID}}">{{template "roles" .}}{{template "team" .}}<footer><small>{{.Person.Name}} has to sign in again after a change.</small><button class="ac-go">Save role</button></footer></form>{{end}}</section>
+<section class="ac-card"><h2>Access</h2>{{if .Person.Self}}<p>Change your password and see your browsers under <a href="/my_access">your sign-in</a>.</p>{{else}}
+<form data-plain method="post" action="/access" class="ac-acts"><input type="hidden" name="person" value="{{.Person.ID}}">
+{{if eq .Person.State "Stopped"}}<div><span><strong>Let back in</strong><small>With the same role and password as before.</small></span><button name="do" value="back">Let back in</button></div>
+{{else}}{{if not .Federated}}<div><span><strong>{{if .Invitation}}New invitation{{else}}New password{{end}}</strong><small>Makes a link with which {{.Person.Name}} chooses a password. {{if .Invitation}}The older link stops working.{{else}}The present password works until then.{{end}}</small>{{if .Mails}}<label class="ac-check"><input type="checkbox" name="mail" value="yes" checked>Send it by email</label>{{end}}</span><button name="do" value="link">Make a link</button></div>{{end}}
+{{if .Browsers}}<div><span><strong>Sign out everywhere</strong><small>For a lost phone or a shared computer.</small></span><button name="do" value="out">Sign out</button></div>{{end}}
+{{if .Invitation}}<div><span><strong>Withdraw the invitation</strong><small>The link stops working and this sign-in goes away.</small></span><button name="do" value="withdraw" data-bad>Withdraw</button></div>
+{{else}}<div><span><strong>Stop access</strong><small>Ends every session at once. Everything {{.Person.Name}} did stays, and you can let them back in.</small></span><button name="do" value="stop" data-bad>Stop access</button></div>{{end}}{{end}}</form>{{end}}</section>
+<section class="ac-card"><h2>Signed in on</h2>{{template "browsers" .}}</section>{{end}}
+<section class="ac-card"><h2>What happened</h2>{{template "history" .}}{{with .Older}}<p><a class="ac-button" href="/access?person={{$.Person.ID}}&amp;before={{.}}">Older</a></p>{{end}}</section>{{if not .Person.Program}}</div>{{end}}</div>{{end}}
+
+{{define "mine"}}<div class="ac">{{with .Person}}<header class="ac-title">{{template "avatar" .}}<div><h1>Your sign-in</h1><p>{{.Login}}, {{.Role}}</p></div></header>{{end}}{{template "says" .}}
+<div class="ac-two"><section class="ac-card"><h2>Change your password</h2><form data-plain method="post" action="/my_access" class="ac-form"><input type="hidden" name="do" value="password"><input type="text" value="{{.Person.Login}}" autocomplete="username" readonly hidden>
+<label class="ac-field"><span>Present password</span><input name="old" type="password" autocomplete="current-password" required></label>
+<label class="ac-field"><span>New password</span><span class="ac-secret"><input name="password" type="password" autocomplete="new-password" required minlength="{{.Shortest}}" maxlength="200" aria-describedby="ac-rule"><button type="button" data-show hidden aria-pressed="false">Show</button></span><small id="ac-rule">At least {{.Shortest}} characters. Three or four words that do not belong together are strong and easy to remember.</small></label>
+<footer><small>Every other browser has to sign in again.</small><button class="ac-go">Change password</button></footer></form></section>
+<section class="ac-card"><h2>Signed in on</h2>{{template "browsers" .}}<form data-plain method="post" action="/my_access" class="ac-acts"><div><small>Is one of these not you? Sign out everywhere else and change your password.</small><button name="do" value="out">Sign out everywhere else</button></div></form></section>
+<section class="ac-card"><h2>What happened</h2>{{template "history" .}}{{with .Older}}<p><a class="ac-button" href="/my_access?before={{.}}">Older</a></p>{{end}}</section></div></div>{{end}}

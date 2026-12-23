@@ -14,7 +14,7 @@ var segment = regexp.MustCompile("^[a-z][a-z0-9-]{0,39}$")
 
 func reserved(s string) bool {
 	switch s {
-	case "api", "actions", "mcp", "query", "static", "help", "feedback", "activity", "observe", "work", "platform", "review", "privacy", "history", "studio", "approvals", "export", "print", "attachment", "views", "login", "marketing", "site":
+	case "api", "actions", "mcp", "query", "static", "help", "feedback", "activity", "observe", "work", "platform", "review", "privacy", "history", "studio", "approvals", "export", "print", "attachment", "views", "login", "join", "access", "my_access", "marketing", "site":
 		return true
 	}
 	return false
@@ -70,12 +70,15 @@ func (a *Engine) publicPage(w http.ResponseWriter, r *http.Request, base string,
 	} else {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		b = bytes.ReplaceAll(b, []byte("{{app}}"), []byte(base))
-		if a.opt.Password == "" && len(a.opt.Identities) == 0 {
+		if a.open() {
 			b = bytes.ReplaceAll(b, []byte("{{enter}}"), []byte("Open demo"))
 			b = bytes.ReplaceAll(b, []byte("{{access}}"), []byte("This local demo opens with editor access. Use fictional data only."))
 		} else {
 			b = bytes.ReplaceAll(b, []byte("{{enter}}"), []byte("Sign in"))
 			note := "Continue to the browser sign-in prompt using your workspace credentials."
+			if a.door != nil {
+				note = "Sign in with your own login and password."
+			}
 			if a.opt.Federation != nil && a.opt.Password == "" {
 				note = "Use your organization’s authenticated gateway to open this workspace."
 			}
@@ -170,7 +173,7 @@ func (a *Engine) routePage(w http.ResponseWriter, r *http.Request) (*http.Reques
 	r = r.Clone(r.Context())
 	r.URL.Path = path
 	r.URL.RawPath = ""
-	if path == "/login" {
+	if path == "/login" && a.door == nil {
 		if a.publicPage(w, r, base, true) {
 			return r, true, true
 		}

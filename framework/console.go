@@ -118,8 +118,8 @@ func (a *Engine) overview(ctx context.Context) (Row, error) {
 			return nil, e
 		}
 	}
-	ready := map[string]bool{"postgres": a.db != nil, "authenticated": len(a.opt.Identities) > 0 || a.opt.Password != "", "tenant": a.opt.Tenant != "", "bounded resident rows": a.opt.MaxResidentRows > 0, "delivery": dead == 0 && !a.deliveryFault.Load() && late <= 60}
-	return Row{"readiness": ready, "app": a.config.Name, "tenant": a.opt.Tenant, "catalog": a.version, "revision": a.state.Revision, "postgres": a.db != nil, "authenticated": len(a.opt.Identities) > 0 || a.opt.Password != "", "federated": a.opt.Federation != nil, "entities": routes, "nodes": len(g.Nodes), "usage": usage, "stewards": a.config.Stewards, "offers": a.config.Offers, "outbox": outbox, "queued": queued, "maxResidentRows": a.opt.MaxResidentRows, "oldestDueSeconds": late, "deliveryOverdue": late > 60, "dead": dead, "deliveryFault": a.deliveryFault.Load(), "requests": trace, "findings": a.diagnostics()}, nil
+	ready := map[string]bool{"postgres": a.db != nil, "authenticated": !a.open(), "tenant": a.opt.Tenant != "", "bounded resident rows": a.opt.MaxResidentRows > 0, "delivery": dead == 0 && !a.deliveryFault.Load() && late <= 60}
+	return Row{"readiness": ready, "app": a.config.Name, "tenant": a.opt.Tenant, "catalog": a.version, "revision": a.state.Revision, "postgres": a.db != nil, "authenticated": !a.open(), "federated": a.opt.Federation != nil, "entities": routes, "nodes": len(g.Nodes), "usage": usage, "stewards": a.config.Stewards, "offers": a.config.Offers, "outbox": outbox, "queued": queued, "maxResidentRows": a.opt.MaxResidentRows, "oldestDueSeconds": late, "deliveryOverdue": late > 60, "dead": dead, "deliveryFault": a.deliveryFault.Load(), "requests": trace, "findings": a.diagnostics()}, nil
 }
 func (a *Engine) platformHTTP(w http.ResponseWriter, r *http.Request, editor bool) bool {
 	path := r.URL.Path

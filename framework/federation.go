@@ -36,7 +36,7 @@ func (a *Engine) checkDirectory() error {
 		return nil
 	}
 	u, e := url.Parse(p.Endpoint)
-	if e != nil || u.Scheme != "https" || u.Host == "" || u.User != nil || u.RawQuery != "" || p.ClientID == "" || p.ClientSecret == "" || p.Issuer == "" || p.Audience == "" || len(subjects) == 0 || a.opt.Tenant == "" || a.opt.ReaderToken != "" {
+	if e != nil || u.Scheme != "https" || u.Host == "" || u.User != nil || u.RawQuery != "" || p.ClientID == "" || p.ClientSecret == "" || p.Issuer == "" || p.Audience == "" || len(subjects) == 0 && !a.opt.Accounts || a.opt.Tenant == "" || a.opt.ReaderToken != "" {
 		return fmt.Errorf("incomplete tenant identity provider")
 	}
 	for _, id := range a.opt.Identities {
@@ -132,7 +132,8 @@ func Fleet(hosts map[string]*Engine) (http.Handler, error) {
 		req := r.Clone(r.Context())
 		req.Host = "localhost"
 		if r.Header.Get("Origin") != "" {
-			req.Header.Set("Origin", "https://localhost")
+			scheme, _, _ := strings.Cut(r.Header.Get("Origin"), ":")
+			req.Header.Set("Origin", scheme+"://localhost")
 		}
 		routes[host].ServeHTTP(w, req)
 	}), nil

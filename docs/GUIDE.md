@@ -71,7 +71,7 @@ Publish the repository's standalone `index.html` on GitHub Pages to explain the 
 
 Public HTML is read on request. Use `<a href="{{app}}/login">{{enter}}</a>` to link to the entry page and `{{access}}` for the access explanation. No application template functions, records or scripts are available there. Treat everything placed in marketing files as public. Without a marketing homepage, the root keeps the existing authenticated home redirect.
 
-The entry page links to `/app/`. A password deployment prompts for browser credentials there. Federated bearer access requires your authenticated gateway. With no identities or password, the local demo opens with editor privileges. Keep it on loopback with fictional data.
+The entry page links to `/app/`. A password deployment prompts for browser credentials there. Federated bearer access requires your authenticated gateway. An application with [accounts](#people-who-sign-in-with-a-password) has its own page to sign in. With no identities, password or administrator with a password, the local demo opens with editor privileges. Keep it on loopback with fictional data.
 
 Choose a lowercase segment with `BINNENKERN_APP_PREFIX`, the server flag below, a fleet host's `AppPrefix` or Go's `Options.AppPrefix`. Reserved services and page collisions fail startup.
 
@@ -487,7 +487,7 @@ Tools include help and list/get per resource. Named users and editors can submit
 
 ### Access and storage
 
-The default server binds to loopback and gives local callers editor privileges. Use fictional data. For an editor password, set `BINNENKERN_PASSWORD` and use HTTP Basic with the username demo. Set a distinct `BINNENKERN_READER_TOKEN` together with the password for read-only HTTP Bearer access. Optionally set `BINNENKERN_READER_OWNER=1` to restrict owned resources to owner 1. Resources without an owner are shared. Readers cannot access editor pages, snapshots, feedback, private fields or write tools. This is a local access model without OAuth, tenants or production identity management.
+The default server binds to loopback and gives local callers editor privileges. Use fictional data. For an editor password, set `BINNENKERN_PASSWORD` and use HTTP Basic with the username demo. Set a distinct `BINNENKERN_READER_TOKEN` together with the password for read-only HTTP Bearer access. Optionally set `BINNENKERN_READER_OWNER=1` to restrict owned resources to owner 1. Resources without an owner are shared. Readers cannot access editor pages, snapshots, feedback, private fields or write tools. This is a local access model. For people with their own password, see [people who sign in](#people-who-sign-in-with-a-password).
 
 The first write persists application state under `apps/<app>/.data/state.json` via atomic replacement. Run one process per app store. The seed uses illustrative dates. The new apps do not import older browser-only records. Export those from the previous workspace separately.
 
@@ -1497,6 +1497,64 @@ Some template functions help. `fullDate` always shows the year, and `stamp` adds
 
 A PDF can hold the letters of technical texts, such as Ω, μ, Δ, ≤ and ≥. Other letters outside the Western European set stop the PDF with an error that names the letter. In a page, `{{if printable "orders"}}` tells whether the caller can print such a record.
 
+### People who sign in with a password
+
+An application that names `Accounts` in `app.json` keeps its own sign-ins. Without it, only the settings of the server below decide who may come in. Both work next to each other.
+
+```json
+"Accounts": {
+  "Style": "signin.css",
+  "Roles": {
+    "admin": {"Label": "Administrator", "Note": "Sees and changes everything, and decides who may sign in."},
+    "rep": {"Label": "Account manager", "Note": "Own customers, deals and tasks."}
+  }
+}
+```
+
+`Style` is a stylesheet in the `public` directory for the pages where people sign in, and everybody can read it. Set `--ac-brand` and the other colors at the top of [accounts.css](../framework/accounts.css), and give `.ac-brand i` your mark. `Roles` puts each role into words for whoever has to choose one.
+
+**The first administrator.** A local try stays open to everybody on that computer. Open `/app/access`, invite yourself as administrator and choose a password with the link. From then on everybody has to sign in. On a server, never start open: set `BINNENKERN_ACCOUNTS=on` and make the first link there. The same command helps somebody who cannot get in any more.
+
+```bash
+go run ./cmd/binnenkern -app apps/fieldwork -invite ann@example.com
+```
+
+Somebody new gets the role `admin` and the first user, unless `-invite-role` and `-invite-person` say otherwise.
+
+**The People page** at `/app/access` is for administrators. They invite people, choose and change roles, stop somebody and let them back in, sign somebody out everywhere and read what happened. Its list of roles comes from the policies, so it always says what a role may really do. Nobody can stop or demote themselves, and the last administrator stays. Everybody has `/app/my_access` with their password and the browsers they are signed in on.
+
+**Links.** An invitation works once, for three days. The page shows the link once, so an administrator can hand it over. With a mail server and `BINNENKERN_ADDRESS`, such as `https://crm.example.com`, it also goes out by email, and people can ask for a new password themselves.
+
+**Keys.** A program signs in with `Authorization: Bearer bkk_…`. An administrator makes the key on the People page, with a role, a person whose records count as its own and an end of at most a year. It is shown once. A key is never an administrator.
+
+What holds for every sign-in:
+
+| Rule | Value |
+| --- | --- |
+| Password | 15 to 200 characters, no rules about signs, refused when it is well known, repeats itself or is only a name |
+| Kept as | Argon2id with 19 MiB and two rounds. Sessions, links and keys only as a hash |
+| Session | Ends after 12 hours without use, after 30 days, with a new password, and at once when somebody is stopped or gets another role |
+| Wrong attempts | Five per login and address, then a wait that grows to 15 minutes. Ten per login from strange addresses and 40 per address in 15 minutes |
+| After 100 in a row | The password no longer works until there is a new link. Strangers cannot lock out a person at an address they signed in from before |
+| Unknown logins | Get the same answers after the same work |
+| Log | Sign-ins, wrong passwords and changes, for 13 months. In PostgreSQL the database refuses to change it. A file keeps the last 5,000 lines |
+
+There is no second step yet. Everything lives apart from the records, in tables that start with `access_` or in `access.json` next to the state file, so no list, export, history or report holds any of it. A backup of the database does.
+
+**Behind a proxy.** The server only listens to its own computer. The proxy has to end HTTPS and to add the address of the browser at the end of `X-Forwarded-For`. Without that, all visitors share one limit for wrong attempts. Cookies are sent over HTTPS only when `BINNENKERN_ADDRESS` starts with `https://`, or the proxy sets `X-Forwarded-Proto`.
+
+**With an identity provider** the page says who has which role, and nobody has a password here. Fill in what the provider calls the person.
+
+**In your own pages.** `{{(signin).mine}}` is true for somebody with a session, and `{{(signin).people}}` for whoever may open the People page. Sign out with a form:
+
+```html
+{{if (signin).mine}}<form data-plain method="post" action="/login">
+  <a href="/my_access">Your sign-in</a><button name="do" value="leave">Sign out</button>
+</form>{{end}}
+```
+
+`data-plain` lets the browser send a form itself. To show the People page inside your own layout, add `pages/access/index.html` and `pages/my_access/index.html` with `/accounts.css`, `/accounts.js` and `{{(accessPage)}}`. When a session ends while somebody is writing, the page stays, says so and offers to sign in next to it.
+
 ### Named access
 
 Set BINNENKERN_IDENTITIES to the absolute path of an app-specific JSON file outside the project. Keep it readable only by the server account. Replace each placeholder with a unique random secret. Each user number must exist in the app's identity resource.
@@ -2072,6 +2130,8 @@ Provision each tenant with its own database, tenant name, identity directory and
 ```bash
 go run ./cmd/binnenkern -fleet /run/secrets/fleet.json -port 8182
 ```
+
+`"Accounts": true` and `"Address": "https://north.example.org"` let the people of a tenant sign in with [their own password](#people-who-sign-in-with-a-password). `IdentityFile` is then optional.
 
 The provider file contains Endpoint, Issuer, Audience, ClientID, ClientSecret and optionally RequiredACR. The HTTPS introspection service must return active, sub, iss, aud, tenant and exp. The engine checks nbf and any required acr. Map subjects locally, for example with the following identity directory.
 

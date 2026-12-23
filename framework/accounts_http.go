@@ -1,0 +1,830 @@
+package binnenkern
+
+import (
+	"bytes"
+	"context"
+	_ "embed"
+	"errors"
+	"fmt"
+	"html/template"
+	"log"
+	"mime"
+	"mime/quotedprintable"
+	"net"
+	"net/http"
+	"net/mail"
+	"net/netip"
+	"net/url"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+)
+
+//go:embed accounts.html
+var accountsHTML string
+
+//go:embed accounts.css
+var accountsCSS string
+
+//go:embed accounts.js
+var accountsJS string
+
+// visit is what a request says about who sends it, and what came of a form.
+type visit struct {
+	visitor
+	session *session
+	person  *account
+	// done and wrong are words for the page. offer is a link that is shown
+	// once, and key the key of a program.
+	done, wrong, offer, key string
+	form                    url.Values
+}
+type visitKey struct{}
+
+func visitOf(r *http.Request) *visit {
+	v, _ := r.Context().Value(visitKey{}).(*visit)
+	return v
+}
+
+// caller finds the address of the browser. The server only listens to this
+// computer, so a request from outside passed a proxy, and that one adds the
+// address it saw at the end.
+func caller(r *http.Request) visitor {
+	address := r.RemoteAddr
+	if h, _, e := net.SplitHostPort(address); e == nil {
+		address = h
+	}
+	if ip := net.ParseIP(address); ip != nil && ip.IsLoopback() {
+		all := strings.Split(strings.Join(r.Header.Values("X-Forwarded-For"), ","), ",")
+		if last := net.ParseIP(strings.TrimSpace(all[len(all)-1])); last != nil {
+			address = last.String()
+		}
+	}
+	// One connection has very many addresses of version 6. They count as one.
+	if ip, e := netip.ParseAddr(address); e == nil {
+		if ip = ip.Unmap(); ip.Is6() && !ip.IsLoopback() {
+			if near, e := ip.WithZone("").Prefix(64); e == nil {
+				address = near.String()
+			}
+		}
+	}
+	return visitor{address: address, device: device(r.UserAgent())}
+}
+
+// device says in a few words which browser this is.
+func device(agent string) string {
+	pick := func(pairs ...string) string {
+		for i := 0; i < len(pairs); i += 2 {
+			if strings.Contains(agent, pairs[i]) {
+				return pairs[i+1]
+			}
+		}
+		return ""
+	}
+	browser := pick("Edg/", "Edge", "OPR/", "Opera", "Firefox/", "Firefox", "FxiOS/", "Firefox", "CriOS/", "Chrome", "Chrome/", "Chrome", "Safari/", "Safari")
+	system := pick("iPhone", "iPhone", "iPad", "iPad", "Android", "Android", "Windows", "Windows", "Mac OS X", "Mac", "CrOS", "Chromebook", "Linux", "Linux")
+	switch {
+	case browser == "":
+		return "A program"
+	case system == "":
+		return browser
+	}
+	return browser + " on " + system
+}
+
+// overHTTPS tells whether the browser uses https. A proxy in front of this
+// server knows, and a browser says where a form comes from.
+func (a *Engine) overHTTPS(r *http.Request) bool {
+	return strings.HasPrefix(a.opt.Address, "https://") || r.Header.Get("X-Forwarded-Proto") == "https" || strings.HasPrefix(r.Header.Get("Origin"), "https://")
+}
+
+// cookieName differs per application and port, so two of them on one computer
+// do not sign each other out. Over https nobody else can set the cookie.
+func (a *Engine) cookieName(r *http.Request, secure bool) string {
+	name := "bk_" + tokenHash(a.door.name)[:10]
+	if _, port, e := net.SplitHostPort(r.Host); e == nil {
+		name += "_" + port
+	}
+	if secure {
+		return "__Host-" + name
+	}
+	return name
+}
+func (a *Engine) readCookie(r *http.Request) string {
+	if c, e := r.Cookie(a.cookieName(r, true)); e == nil {
+		return c.Value
+	}
+	if a.overHTTPS(r) {
+		return ""
+	}
+	if c, e := r.Cookie(a.cookieName(r, false)); e == nil {
+		return c.Value
+	}
+	return ""
+}
+func (a *Engine) writeCookie(w http.ResponseWriter, r *http.Request, token string) {
+	secure := a.overHTTPS(r)
+	c := &http.Cookie{Name: a.cookieName(r, secure), Value: token, Path: "/", HttpOnly: true, SameSite: http.SameSiteLaxMode, Secure: secure}
+	if token == "" {
+		c.MaxAge = -1
+	}
+	http.SetCookie(w, c)
+}
+
+// inward keeps an address to go to after signing in inside the application.
+func (a *Engine) inward(next string) string {
+	base := "/" + a.opt.AppPrefix
+	u, e := url.Parse(next)
+	if e != nil || u.Scheme != "" || u.Host != "" || u.User != nil || strings.ContainsAny(next, "\\\r\n\t") || !strings.HasPrefix(next, base+"/") || strings.Contains(u.Path, "//") || strings.Contains(u.Path, "..") || u.Path == base+"/login" || u.Path == base+"/join" {
+		return base + "/"
+	}
+	return next
+}
+
+// enter finds out who sends a request, and serves the pages for people who are
+// not signed in. It runs before the application is locked, because checking a
+// password takes time.
+func (a *Engine) enter(w http.ResponseWriter, r *http.Request) (*http.Request, bool) {
+	b := a.door
+	if b == nil {
+		return r, false
+	}
+	path := r.URL.Path
+	if r.Method == "GET" {
+		switch {
+		case path == "/accounts.css":
+			w.Header().Set("Content-Type", "text/css; charset=utf-8")
+			w.Write([]byte(accountsCSS))
+			return r, true
+		case path == "/accounts.js":
+			w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
+			w.Write([]byte(accountsJS))
+			return r, true
+		case b.style != "" && path == "/static/"+b.style:
+			http.ServeFile(struct{ http.ResponseWriter }{w}, r, filepath.Join(a.opt.Dir, "public", b.style))
+			return r, true
+		}
+	}
+	v := &visit{visitor: caller(r)}
+	auth := r.Header.Get("Authorization")
+	token := ""
+	if auth == "" {
+		token = a.readCookie(r)
+	}
+	hash := ""
+	if token != "" {
+		hash = tokenHash(token)
+	}
+	s, e := b.look(r.Context(), hash)
+	if e != nil {
+		log.Print("accounts: ", e)
+		http.Error(w, "The sign-in cannot be checked now. Try again in a moment.", http.StatusServiceUnavailable)
+		return r, true
+	}
+	now := b.time()
+	if s != nil && now.Sub(s.Seen) < sessionIdle && now.Sub(s.Started) < sessionLife {
+		if x := b.find(func(x *account) bool { return x.ID == s.Account }); x != nil && x.live(now) && !x.Program {
+			v.session, v.person, v.login, v.account = s, x, x.Login, x.ID
+			// A page that looks for news by itself is nobody at work.
+			if now.Sub(s.Seen) >= seenEvery && path != "/api/revision" && path != "/observe/capture" && r.Header.Get("X-By-Itself") == "" {
+				if e := b.store.change(r.Context(), func(t accountTx) error { return t.touch(s.Hash, now) }); e != nil {
+					log.Print("accounts: ", e)
+				}
+			}
+		}
+	}
+	if key, ok := strings.CutPrefix(auth, "Bearer "); ok && strings.HasPrefix(key, keyPrefix) {
+		h := tokenHash(key)
+		x := b.find(func(x *account) bool { return x.Program && x.Secret == h })
+		if x == nil || !x.live(now) || a.opt.ReadAPI {
+			http.Error(w, "This key is not valid, or no longer", http.StatusUnauthorized)
+			return r, true
+		}
+		if x.Seen == nil || now.Sub(*x.Seen) >= seenEvery {
+			if e := b.store.change(r.Context(), func(t accountTx) error {
+				y, e := t.byID(x.ID)
+				if e != nil || y == nil {
+					return e
+				}
+				y.Seen = &now
+				return t.save(y)
+			}); e != nil {
+				log.Print("accounts: ", e)
+			}
+		}
+		v.person, v.login, v.account = x, x.Login, x.ID
+	}
+	r = r.WithContext(context.WithValue(r.Context(), visitKey{}, v))
+	switch path {
+	case "/join":
+		if a.opt.Federation == nil {
+			a.joinHTTP(w, r, v)
+			return r, true
+		}
+	case "/login":
+		if a.opt.Federation == nil {
+			a.loginHTTP(w, r, v, token)
+			return r, true
+		}
+		http.Redirect(w, r, "/", http.StatusSeeOther)
+		return r, true
+	case "/my_access":
+		if v.session != nil && r.Method == "POST" {
+			return a.changeMine(w, r, v)
+		}
+	}
+	if v.person != nil || auth != "" || a.opt.Federation != nil || a.open() {
+		return r, false
+	}
+	if token != "" {
+		a.writeCookie(w, r, "")
+	}
+	page := r.Header.Get("Sec-Fetch-Mode") == "navigate" || r.Header.Get("Sec-Fetch-Mode") == "" && strings.Contains(r.Header.Get("Accept"), "text/html")
+	if page {
+		to := "/" + a.opt.AppPrefix + "/login"
+		if r.Method == "GET" && path != "/" {
+			to += "?next=" + url.QueryEscape("/"+a.opt.AppPrefix+r.URL.RequestURI())
+		}
+		http.Redirect(w, r, to, http.StatusSeeOther)
+		return r, true
+	}
+	// A browser that signs in with the identities file asks its user again.
+	// One with a session that ended gets the page to sign in.
+	if token == "" && (len(a.opt.Identities) > 0 || a.opt.Password != "") {
+		w.Header().Set("WWW-Authenticate", `Basic realm="Binnenkern"`)
+	}
+	w.Header().Set("X-Sign-In", "/"+a.opt.AppPrefix+"/login")
+	http.Error(w, "Sign in required", http.StatusUnauthorized)
+	return r, true
+}
+
+var accountPages = template.Must(template.New("accounts").Parse(accountsHTML))
+
+func (a *Engine) doorPage(w http.ResponseWriter, code int, name string, data Row) {
+	b := a.door
+	data["App"], data["Base"], data["Style"] = b.name, "/"+a.opt.AppPrefix, b.style
+	data["Shortest"] = shortestPassword
+	var out bytes.Buffer
+	if e := accountPages.ExecuteTemplate(&out, name, data); e != nil {
+		log.Print("accounts: ", e)
+		http.Error(w, "The page cannot be shown", 500)
+		return
+	}
+	h := w.Header()
+	h.Set("Content-Type", "text/html; charset=utf-8")
+	// The address of an invitation is a secret, so it goes nowhere else. With
+	// "no-referrer" a browser would not say where a form comes from either.
+	h.Set("Referrer-Policy", "same-origin")
+	w.WriteHeader(code)
+	w.Write(out.Bytes())
+}
+
+// formOf reads a small form. What stands in the address does not count, so a
+// password cannot end up there by a form that somebody made.
+func formOf(w http.ResponseWriter, r *http.Request) (url.Values, bool) {
+	kind, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type"))
+	r.Body = http.MaxBytesReader(w, r.Body, 64*1024)
+	if kind != "application/x-www-form-urlencoded" || r.ParseForm() != nil {
+		http.Error(w, "expected a form", http.StatusBadRequest)
+		return nil, false
+	}
+	return r.PostForm, true
+}
+
+func (a *Engine) mailsLinks() bool { return a.opt.Mailer != nil && a.opt.Address != "" }
+
+func (a *Engine) loginHTTP(w http.ResponseWriter, r *http.Request, v *visit, token string) {
+	base := "/" + a.opt.AppPrefix
+	settings := len(a.opt.Identities) > 0 || a.opt.Password != ""
+	q := r.URL.Query()
+	data := Row{"Next": a.inward(q.Get("next")), "Forgot": q.Has("forgot"), "Mails": a.mailsLinks(), "Settings": settings}
+	switch r.Method {
+	case "GET", "HEAD":
+		if settings && q.Get("with") == "key" {
+			if r.Header.Get("Authorization") == "" {
+				a.writeCookie(w, r, "")
+				w.Header().Set("WWW-Authenticate", `Basic realm="Binnenkern"`)
+				http.Error(w, "Sign in required", http.StatusUnauthorized)
+				return
+			}
+			http.Redirect(w, r, base+"/", http.StatusSeeOther)
+			return
+		}
+		if a.open() && a.publicPage(w, r, base, true) {
+			return
+		}
+		if v.person != nil || a.open() {
+			http.Redirect(w, r, a.inward(q.Get("next")), http.StatusSeeOther)
+			return
+		}
+		if q.Has("out") {
+			data["Done"] = "You are signed out."
+		}
+		a.doorPage(w, 200, "login", data)
+		return
+	case "POST":
+	default:
+		w.Header().Set("Allow", "GET, POST")
+		w.WriteHeader(http.StatusMethodNotAllowed)
+		return
+	}
+	form, ok := formOf(w, r)
+	if !ok {
+		return
+	}
+	ctx := r.Context()
+	data["Next"], data["Login"] = a.inward(form.Get("next")), form.Get("login")
+	switch form.Get("do") {
+	case "leave":
+		if s := v.session; s != nil {
+			if e := a.door.store.change(ctx, func(t accountTx) error {
+				if e := t.end(s.Account, s.Hash, ""); e != nil {
+					return e
+				}
+				return t.note(accountNote{At: a.door.time(), Account: v.account, Who: v.login, By: v.login, What: "Signed out", Address: v.address, Device: v.device})
+			}); e != nil {
+				log.Print("accounts: ", e)
+				http.Error(w, "You are still signed in. Try again in a moment.", http.StatusServiceUnavailable)
+				return
+			}
+		}
+		a.writeCookie(w, r, "")
+		http.Redirect(w, r, base+"/login?out", http.StatusSeeOther)
+		return
+	case "forgot":
+		data["Forgot"] = true
+		if !a.mailsLinks() {
+			a.doorPage(w, 200, "login", data)
+			return
+		}
+		if e := a.forgot(ctx, form.Get("login"), v.visitor); e != nil {
+			data["Wrong"] = complain(e)
+			a.doorPage(w, http.StatusTooManyRequests, "login", data)
+			return
+		}
+		data["Forgot"] = false
+		data["Done"] = "If this address has a sign-in here, an email with a link is on its way. The link works for one hour."
+		a.doorPage(w, 200, "login", data)
+		return
+	}
+	made, e := a.door.signIn(ctx, form.Get("login"), form.Get("password"), v.visitor)
+	if e != nil {
+		data["Wrong"] = complain(e)
+		code := http.StatusUnprocessableEntity
+		if wait := (waiting{}); errors.As(e, &wait) {
+			code = http.StatusTooManyRequests
+			w.Header().Set("Retry-After", strconv.Itoa(int(wait.Seconds())+1))
+		}
+		a.doorPage(w, code, "login", data)
+		return
+	}
+	// The session of whoever was signed in on this browser ends.
+	if s := v.session; s != nil {
+		if e := a.door.store.change(ctx, func(t accountTx) error { return t.end(s.Account, s.Hash, "") }); e != nil {
+			log.Print("accounts: ", e)
+		}
+	}
+	a.writeCookie(w, r, made)
+	http.Redirect(w, r, a.inward(form.Get("next")), http.StatusSeeOther)
+}
+
+func (a *Engine) joinHTTP(w http.ResponseWriter, r *http.Request, v *visit) {
+	key := r.URL.Query().Get("key")
+	var x *account
+	var e error
+	switch r.Method {
+	case "GET", "HEAD":
+		// Mail programs open links to look at them. That does not use one up.
+		if x, e = a.door.invitation(r.Context(), key); e == nil && x == nil {
+			e = refuse(deadLink)
+		}
+		if e != nil {
+			a.doorPage(w, http.StatusGone, "join", Row{"Dead": complain(e)})
+			return
+		}
+		a.doorPage(w, 200, "join", Row{"Key": key, "Login": x.Login, "Name": x.Name, "First": x.Secret == ""})
+	case "POST":
+		form, ok := formOf(w, r)
+		if !ok {
+			return
+		}
+		key = form.Get("key")
+		x, e = a.door.join(r.Context(), key, form.Get("password"), v.visitor, func(x *account) []string { return []string{x.Login, x.Name, a.door.name} })
+		if e != nil && x == nil {
+			a.doorPage(w, http.StatusGone, "join", Row{"Dead": complain(e)})
+			return
+		}
+		if e != nil {
+			a.doorPage(w, http.StatusUnprocessableEntity, "join", Row{"Key": key, "Login": x.Login, "Name": x.Name, "First": x.Secret == "", "Wrong": complain(e)})
+			return
+		}
+		// Signing in with the new password shows that it works, and lets the
+		// browser save it.
+		a.doorPage(w, 200, "login", Row{"Login": x.Login, "Done": "Your password is set. Sign in with it now.", "Next": "/" + a.opt.AppPrefix + "/", "Mails": a.mailsLinks()})
+	default:
+		w.Header().Set("Allow", "GET, POST")
+		w.WriteHeader(http.StatusMethodNotAllowed)
+	}
+}
+
+// forgot sends a link to somebody who asks for one. The answer is the same for
+// an address that has no sign-in, and does not wait for the email.
+func (a *Engine) forgot(ctx context.Context, login string, v visitor) error {
+	b := a.door
+	login = tidyLogin(login)
+	key, from := tokenHash("forgot:"+login), "forgot "+v.address
+	now := b.time()
+	if e := b.store.change(ctx, func(t accountTx) error {
+		tries, e := t.tries(key, from, now.Add(-time.Hour))
+		if e != nil {
+			return e
+		}
+		same := 0
+		for _, y := range tries {
+			if y.Login == key {
+				same++
+			}
+		}
+		if same >= 3 || len(tries) >= 10 {
+			return waiting{time.Hour}
+		}
+		return t.try(try{key, from, false, now})
+	}); e != nil {
+		return e
+	}
+	b.mailed.Add(1)
+	go func() {
+		defer b.mailed.Done()
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
+		defer cancel()
+		x := b.find(func(x *account) bool { return x.Login == login })
+		if x == nil || !x.live(b.time()) || x.Program || x.Subject != "" || !strings.Contains(login, "@") {
+			return
+		}
+		token, e := b.link(ctx, x.ID, visitor{login: "the sign-in page", address: v.address, device: v.device}, forgotFor, "Asked for a new password by email")
+		if e == nil {
+			e = a.mailLink(ctx, x, a.joinAddress(a.opt.Address, token), "one hour", false)
+		}
+		if e != nil {
+			log.Print("accounts: ", e)
+		}
+	}()
+	return nil
+}
+
+// mailLink sends a link by email. It is not one of the emails of the
+// application, because those can be read there.
+func (a *Engine) mailLink(ctx context.Context, x *account, address, during string, first bool) error {
+	from, e := mail.ParseAddress(a.opt.Mailer.From)
+	if e != nil {
+		return e
+	}
+	to, e := mail.ParseAddress(x.Login)
+	if e != nil {
+		return e
+	}
+	app := a.door.name
+	from.Name = cmpOr(from.Name, app)
+	subject, text := "A new password for "+app, "Somebody asked for a new password for "+x.Login+" at "+app+". Choose it here:"
+	if first {
+		subject, text = "Your sign-in for "+app, "You can now sign in to "+app+" as "+x.Login+". Choose a password here:"
+	}
+	text += "\r\n\r\n" + address + "\r\n\r\nThe link works once, for " + during + ". If you did not expect this email, you can ignore it. Nothing changes until the link is used.\r\n"
+	var b bytes.Buffer
+	id, _ := newToken()
+	_, domain, _ := strings.Cut(from.Address, "@")
+	fmt.Fprintf(&b, "From: %s\r\nTo: %s\r\nSubject: %s\r\nDate: %s\r\nMessage-ID: <%s@%s>\r\nAuto-Submitted: auto-generated\r\nMIME-Version: 1.0\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Transfer-Encoding: quoted-printable\r\n\r\n", from, to, mime.QEncoding.Encode("utf-8", subject), a.door.time().Format(time.RFC1123Z), id[:24], domain)
+	q := quotedprintable.NewWriter(&b)
+	q.Write([]byte(text))
+	q.Close()
+	return a.opt.Mailer.send(ctx, &letter{from: []string{from.Address}, to: []string{to.Address}, raw: b.Bytes()})
+}
+
+// changeMine is for the page where people look after their own sign-in.
+func (a *Engine) changeMine(w http.ResponseWriter, r *http.Request, v *visit) (*http.Request, bool) {
+	form, ok := formOf(w, r)
+	if !ok {
+		return r, true
+	}
+	ctx, b := r.Context(), a.door
+	done := ""
+	var e error
+	switch form.Get("do") {
+	case "password":
+		var token string
+		token, e = b.newPassword(ctx, v.session, form.Get("old"), form.Get("password"), v.visitor, []string{v.person.Login, v.person.Name, b.name})
+		if e == nil {
+			a.writeCookie(w, r, token)
+			done = "password"
+		}
+	case "out":
+		done = "out"
+		e = b.store.change(ctx, func(t accountTx) error {
+			if e := t.end(v.account, "", v.session.Hash); e != nil {
+				return e
+			}
+			return t.note(accountNote{At: b.time(), Account: v.account, Who: v.login, By: v.login, What: "Signed out everywhere else", Address: v.address, Device: v.device})
+		})
+	default:
+		e = refuse("Choose what to do.")
+	}
+	if e != nil {
+		// The page says what is wrong. It is only read from here on.
+		v.wrong = complain(e)
+		r = r.Clone(r.Context())
+		r.Method, r.Body = "GET", http.NoBody
+		return r, false
+	}
+	http.Redirect(w, r, "/"+a.opt.AppPrefix+"/my_access?done="+done, http.StatusSeeOther)
+	return r, true
+}
+
+// accessHTTP serves the page with the people who may sign in, and the page
+// everybody has about their own sign-in.
+func (a *Engine) accessHTTP(w http.ResponseWriter, r *http.Request, editor bool) bool {
+	path := r.URL.Path
+	if path != "/access" && path != "/my_access" {
+		return false
+	}
+	root := a.main()
+	v := visitOf(r)
+	if root.door == nil || v == nil {
+		http.NotFound(w, r)
+		return true
+	}
+	if path == "/my_access" {
+		if v.session == nil {
+			http.NotFound(w, r)
+			return true
+		}
+		if r.Method != "GET" && r.Method != "HEAD" {
+			w.WriteHeader(http.StatusMethodNotAllowed)
+			return true
+		}
+	} else {
+		if !editor || a.policy != nil || v.person != nil && (v.person.Program || v.person.Role != "admin") {
+			result(w, nil, forbidden)
+			return true
+		}
+		switch r.Method {
+		case "GET", "HEAD":
+		case "POST":
+			form, ok := formOf(w, r)
+			if !ok {
+				return true
+			}
+			if v.login == "" {
+				v.login = cmpOr(a.actor.Login, "the open workspace")
+			}
+			v.form = form
+			if e := root.administer(r, form, v); e != nil {
+				v.wrong = complain(e)
+			}
+		default:
+			w.WriteHeader(http.StatusMethodNotAllowed)
+			return true
+		}
+	}
+	name := path[1:]
+	w.Header().Set("Referrer-Policy", "same-origin")
+	// A role without pages of the application cannot load what those need.
+	if (a.policy == nil || len(a.policy.Pages) > 0) && a.hasPage(name, "index.html") {
+		a.page(w, r, []string{name})
+		return true
+	}
+	body, e := a.newView(r).accessPage()
+	if e != nil {
+		http.Error(w, e.Error(), 500)
+		return true
+	}
+	root.doorPage(w, 200, "shell", Row{"Body": body, "Mine": v.session != nil, "People": path == "/access"})
+	return true
+}
+
+// administer does what an administrator asks for. The caller holds the lock.
+func (a *Engine) administer(r *http.Request, form url.Values, v *visit) error {
+	b, ctx := a.door, r.Context()
+	id := parseID(form.Get("person"))
+	who := "They"
+	if x := b.find(func(x *account) bool { return x.ID == id }); x != nil {
+		who = cmpOr(x.Name, x.Login)
+	}
+	team := func(role string) (out []int) {
+		if len(a.config.Policies[role].Owner) == 0 {
+			return nil
+		}
+		for _, s := range form["team"] {
+			if n := parseID(s); n > 0 && !slices.Contains(out, n) {
+				out = append(out, n)
+			}
+		}
+		return out
+	}
+	show := func(x *account, token string, first bool, during string) {
+		base := a.opt.Address
+		if base == "" {
+			base = "http://" + r.Host
+			if a.overHTTPS(r) {
+				base = "https://" + r.Host
+			}
+		}
+		v.offer = a.joinAddress(base, token)
+		if a.mailsLinks() && strings.Contains(x.Login, "@") && form.Get("mail") != "" {
+			address := v.offer
+			b.mailed.Add(1)
+			go func() {
+				defer b.mailed.Done()
+				ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
+				defer cancel()
+				if e := a.mailLink(ctx, x, address, during, first); e != nil {
+					log.Print("accounts: ", e)
+				}
+			}()
+			v.done += " An email with the link is on its way to " + x.Login + "."
+		}
+	}
+	switch form.Get("do") {
+	case "invite":
+		x := &account{Login: tidyLogin(form.Get("login")), Role: form.Get("role"), User: parseID(form.Get("user")), Team: team(form.Get("role"))}
+		if a.open() && x.Role != "admin" {
+			return refuse("Start with an administrator. Nobody could let the others in otherwise.")
+		}
+		if a.opt.Federation != nil {
+			if x.Subject = strings.TrimSpace(form.Get("subject")); x.Subject == "" || len(x.Subject) > 200 {
+				return refuse("Fill in the name this person has at the identity provider.")
+			}
+			if slices.ContainsFunc(a.opt.Identities, func(id Identity) bool { return id.Subject == x.Subject }) {
+				return refuse("Somebody else has this name at the identity provider.")
+			}
+		}
+		name := strings.Join(strings.Fields(form.Get("name")), " ")
+		if x.User == 0 && name != "" {
+			// Everything else is checked first, so no person without a sign-in
+			// stays behind.
+			trial := *x
+			trial.User = a.config.DefaultUser
+			if e := a.checkAccount(&trial); e != nil {
+				return e
+			}
+			if y := b.find(func(y *account) bool { return y.Login == x.Login }); y != nil {
+				return refuse("%s is already in use.", x.Login)
+			}
+			user, e := a.newUser(name)
+			if e != nil {
+				return e
+			}
+			x.User = user
+		}
+		if e := a.checkAccount(x); e != nil {
+			return e
+		}
+		x.Name = a.userName(x.User)
+		if e := b.add(ctx, x, v.visitor, "Invited as "+a.roleLabel(x.Role)); e != nil {
+			return e
+		}
+		v.form = nil
+		if x.Subject != "" {
+			v.done = x.Name + " can now sign in through the identity provider."
+			break
+		}
+		token, e := b.link(ctx, x.ID, v.visitor, invitationFor, "Got a link to set a password")
+		if e != nil {
+			return e
+		}
+		v.done = x.Name + " is invited as " + a.roleLabel(x.Role) + "."
+		show(x, token, true, "three days")
+	case "role":
+		role := form.Get("role")
+		if _, ok := a.config.Policies[role]; !ok && role != "admin" {
+			return refuse("Choose a role.")
+		}
+		next := team(role)
+		e := b.alter(ctx, id, v.visitor, "Role is now "+a.roleLabel(role), func(_ accountTx, x *account) (string, error) {
+			if x.Program {
+				return "", missing
+			}
+			more := ""
+			if !slices.Equal(next, x.Team) {
+				more = ", sees the records of " + strconv.Itoa(len(next)) + " others"
+			}
+			if x.Role != role {
+				more += ", was " + a.roleLabel(x.Role)
+			}
+			x.Role, x.Team = role, next
+			return more, a.checkAccount(x)
+		})
+		if e != nil {
+			return e
+		}
+		v.done = who + " now has the role " + a.roleLabel(role) + " and has to sign in again."
+	case "stop":
+		if e := b.alter(ctx, id, v.visitor, "Access stopped", func(_ accountTx, x *account) (string, error) { x.Stopped = true; return "", nil }); e != nil {
+			return e
+		}
+		v.done = who + " can no longer come in. Everything they did stays."
+	case "back":
+		if e := b.alter(ctx, id, v.visitor, "Let back in", func(_ accountTx, x *account) (string, error) {
+			if x.Program {
+				return "", missing
+			}
+			x.Stopped = false
+			return "", nil
+		}); e != nil {
+			return e
+		}
+		v.done = who + " can sign in again with the same password."
+	case "out":
+		if e := b.alter(ctx, id, v.visitor, "Signed out everywhere", func(t accountTx, x *account) (string, error) { return "", t.end(x.ID, "", "") }); e != nil {
+			return e
+		}
+		v.done = who + " is signed out everywhere."
+	case "link":
+		x := b.find(func(x *account) bool { return x.ID == id })
+		if x == nil {
+			return missing
+		}
+		// Otherwise a computer that was left open is enough to take over the
+		// sign-in for good.
+		if id == v.account {
+			return refuse("Change your own password under your sign-in. That asks for the present one.")
+		}
+		during, words := resetFor, "one day"
+		if x.invited() {
+			during, words = invitationFor, "three days"
+		}
+		token, e := b.link(ctx, id, v.visitor, during, "Got a link to set a password")
+		if e != nil {
+			return e
+		}
+		v.done = "There is a new link for " + who + ". An older one no longer works."
+		show(x, token, x.invited(), words)
+	case "withdraw":
+		if e := b.store.change(ctx, func(t accountTx) error {
+			x, e := t.byID(id)
+			if e != nil {
+				return e
+			}
+			if x == nil || !x.invited() {
+				return missing
+			}
+			if e = t.drop(id); e != nil {
+				return e
+			}
+			return t.note(accountNote{At: b.time(), Account: id, Who: x.Login, By: v.login, What: "Invitation withdrawn", Address: v.address, Device: v.device})
+		}); e != nil {
+			return e
+		}
+		v.done = "The invitation is withdrawn."
+		form.Del("person")
+	case "key":
+		days := parseID(form.Get("days"))
+		if days < 1 || days > 366 {
+			return refuse("Choose until when the key works, at most a year.")
+		}
+		until := b.time().Add(time.Duration(days) * 24 * time.Hour)
+		x := &account{Login: tidyLogin(form.Get("login")), Program: true, Role: form.Get("role"), User: parseID(form.Get("user")), Expires: &until}
+		if strings.Contains(x.Login, "@") || !loginName.MatchString(x.Login) {
+			return refuse("Give the key a short name, such as webshop or stock-scanner.")
+		}
+		if x.Role == "admin" {
+			return refuse("A key cannot be an administrator. Choose the role that has just enough rights.")
+		}
+		if a.open() {
+			return refuse("Set up the sign-in of an administrator first.")
+		}
+		if e := a.checkAccount(x); e != nil {
+			return e
+		}
+		token, _ := newToken()
+		token = keyPrefix + token
+		x.Secret, x.Name = tokenHash(token), x.Login
+		if e := b.add(ctx, x, v.visitor, "Key made as "+a.roleLabel(x.Role)+", until "+until.Format("2 January 2006")); e != nil {
+			return e
+		}
+		v.form = nil
+		v.done, v.key = "The key "+x.Login+" is ready.", token
+	case "end":
+		x := b.find(func(x *account) bool { return x.ID == id && x.Program })
+		if x == nil {
+			return missing
+		}
+		if e := b.store.change(ctx, func(t accountTx) error {
+			if e := t.drop(id); e != nil {
+				return e
+			}
+			return t.note(accountNote{At: b.time(), Account: id, Who: x.Login, By: v.login, What: "Key ended", Address: v.address, Device: v.device})
+		}); e != nil {
+			return e
+		}
+		v.done = "The key " + x.Login + " no longer works."
+		form.Del("person")
+	default:
+		return refuse("Choose what to do.")
+	}
+	if _, e := b.look(ctx, ""); e != nil {
+		return e
+	}
+	return nil
+}
