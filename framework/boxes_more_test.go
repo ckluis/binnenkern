@@ -50,7 +50,7 @@ func TestMailboxesStayClosed(t *testing.T) {
 		})
 		return e
 	}
-	for _, in := range []Row{{"box_address": "ada@us.example"}, {"box_private": false}, {"box_seen": "1:1"}, {"box_problem": "x"}} {
+	for _, in := range []Row{{"box_address": "oak@us.example"}, {"box_private": false}, {"box_seen": "1:1"}, {"box_problem": "x"}} {
 		if e := sets("helper", 2, in); e == nil || !strings.Contains(e.Error(), "administrator") {
 			t.Error("a role sets", in, e)
 		}

@@ -73,10 +73,10 @@ type postOffice struct {
 	out string
 }
 
-func openPost(t *testing.T) *postOffice {
+func openPost(t *testing.T, change ...string) *postOffice {
 	t.Helper()
 	p := &postOffice{t: t, at: time.Date(2026, 12, 21, 9, 0, 0, 0, time.UTC), out: t.TempDir()}
-	o := Options{Dir: posted(t), DatabaseURL: os.Getenv("BK_CLOCKS_TEST_DATABASE"), HoldSchedules: true, Mailer: &Mailer{Folder: p.out, From: "Help <help@us.example>", Incoming: helpSecret}, Now: func() time.Time { return p.at }}
+	o := Options{Dir: posted(t, change...), DatabaseURL: os.Getenv("BK_CLOCKS_TEST_DATABASE"), HoldSchedules: true, Mailer: &Mailer{Folder: p.out, From: "Help <help@us.example>", Incoming: helpSecret}, Now: func() time.Time { return p.at }}
 	if o.DatabaseURL != "" {
 		first := o
 		first.InitDatabase = true

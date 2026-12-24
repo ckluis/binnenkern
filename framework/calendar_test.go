@@ -5,6 +5,8 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"io"
+	"mime/quotedprintable"
 	"net/http/httptest"
 	"net/url"
 	"os"
@@ -92,7 +94,7 @@ func newAgenda(t *testing.T, change ...string) *agenda {
 	who := func(login string, user int, role string) Identity {
 		return Identity{Login: login, User: user, Role: role, Secret: login, Purposes: []string{"help"}}
 	}
-	p.o = Options{Dir: calendarApp(t, change...), DatabaseURL: os.Getenv("BK_CALENDAR_TEST_DATABASE"), HoldSchedules: true, FileDirectory: t.TempDir(), Now: p.clock, Mailer: &Mailer{Folder: box, From: "help@shop.example", Incoming: helpSecret},
+	p.o = Options{Dir: calendarApp(t, change...), DatabaseURL: os.Getenv("BK_CALENDAR_TEST_DATABASE"), HoldSchedules: true, FileDirectory: t.TempDir(), Address: "http://localhost", Now: p.clock, Mailer: &Mailer{Folder: box, From: "help@shop.example", Incoming: helpSecret},
 		Identities: []Identity{who("boss", 1, "admin"), who("ben", 2, "helper"), who("cleo", 3, "clerk"), who("dan", 4, "helper"), who("gus", 5, "guard")}}
 	if p.o.DatabaseURL == "" {
 		p.o.File = filepath.Join(t.TempDir(), "state.json")
@@ -728,10 +730,40 @@ func TestBooking(t *testing.T) {
 		t.Fatal("booked")
 	}
 	x := take(g, key, nine, 303)
-	holds(t, g.get(x.to, 200).body, "Thank you", "Tuesday 22 December 2026, 03:00")
+	holds(t, g.get(x.to, 200).body, "Almost done", "Tuesday 22 December 2026, 03:00")
 	take(g, key, nine, 303) // sent twice
+	// Nothing is in the calendar before the address answers.
+	if c.a.state.size("meetings") != 1 {
+		t.Fatal("booked without an answer")
+	}
+	links := func() (out map[string]string) {
+		out = map[string]string{}
+		for to, raw := range c.mails() {
+			b, _ := io.ReadAll(quotedprintable.NewReader(strings.NewReader(raw)))
+			if m := regexp.MustCompile(`http://localhost(/portal/meet/\S+)`).FindSubmatch(b); m != nil {
+				out[to] = string(m[1])
+				lacks(t, string(b), "lamp", "Max Ohm")
+			}
+		}
+		return out
+	}
+	confirm := func(g *guest, link string, code int) string {
+		t.Helper()
+		holds(t, g.get(link, 200).body, "Confirm this time")
+		at, key, _ := strings.Cut(link, "?key=")
+		return g.want(g.do("POST", at, url.Values{"key": {key}}), "confirming", code).body
+	}
+	all := links()
+	link := all["max@bolt.example"]
+	if len(all) != 1 || link == "" {
+		t.Fatal(all)
+	}
+	g.get(strings.Replace(link, "ben-call", "ben-two", 1), 404)
+	g.get("/portal/meet/ben-call/confirm?key=x", 404)
+	holds(t, confirm(g, link, 200), "this time is yours", "Tuesday 22 December 2026, 03:00")
+	holds(t, g.get(link, 200).body, "this time is yours")
 	if c.a.state.size("meetings") != 2 {
-		t.Fatal("booked twice")
+		t.Fatal("not booked once")
 	}
 	sent := c.mails()
 	holds(t, unfolded(calendarIn(t, sent["max@bolt.example"])), "SUMMARY:A call with Max Ohm", "PARTSTAT=ACCEPTED")
@@ -743,6 +775,7 @@ func TestBooking(t *testing.T) {
 	holds(t, take(h, late, nine, 422, "address", "zoe@acme.example").body, "Somebody else has just taken this time")
 
 	// Many at once: one gets it.
+	c.mails()
 	keys := make([]string, 4)
 	people := make([]*guest, len(keys))
 	for i := range keys {
@@ -760,8 +793,21 @@ func TestBooking(t *testing.T) {
 		}()
 	}
 	wait.Wait()
+	all = links()
+	if !slices.Equal(codes, []int{303, 303, 303, 303}) || len(all) != 4 || c.a.state.size("meetings") != 2 {
+		t.Fatal(codes, all)
+	}
+	for i := range keys {
+		wait.Add(1)
+		go func() {
+			defer wait.Done()
+			at, key, _ := strings.Cut(all[fmt.Sprintf("guest%d@x.example", i)], "?key=")
+			codes[i] = people[i].do("POST", at, url.Values{"key": {key}}).code
+		}()
+	}
+	wait.Wait()
 	slices.Sort(codes)
-	if !slices.Equal(codes, []int{303, 422, 422, 422}) || c.a.state.size("meetings") != 3 {
+	if !slices.Equal(codes, []int{200, 422, 422, 422}) || c.a.state.size("meetings") != 3 {
 		t.Fatal(codes, c.a.state.size("meetings"))
 	}
 	// Once all together took a few in an hour, the page asks for some work.
@@ -776,7 +822,10 @@ func TestBooking(t *testing.T) {
 		n++
 	}
 	take(last, key, "2026-12-29T08:00:00Z", 303, "work", fmt.Sprint(n))
+	link = links()["max@bolt.example"]
+	g.get(link, 200)
 	c.later(2 * time.Hour)
+	g.get(link, 404)
 	for i, code := range []int{303, 429} {
 		at := []string{"2026-12-29T09:00:00Z", "2026-12-29T10:00:00Z"}[i]
 		key = open(last, at)

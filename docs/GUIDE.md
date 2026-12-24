@@ -1235,7 +1235,7 @@ The mailbox is a private circle, so its members are who reads it. It needs incom
 
 An email that arrives for the address of a mailbox joins the conversation it answers, or starts one. When it was sent to two mailboxes, each has a conversation of its own. An answer brings a conversation that was done or put off back to the inbox, and so does an email that could not leave.
 
-Only members read a mailbox. That goes for administrators too: they create it, choose its address and its members, and see `[masked]` in lists and exports. A member may change its name, its signature and what colleagues see. Whoever works with the addresses of customers sees on the page of a customer what the mailbox shares: nothing, that there was contact, the subject as well, or everything.
+Only members read a mailbox. That goes for administrators too: they create it, choose its address and its members, and see `[masked]` in lists and exports. A member may change its name, its signature and what colleagues see. Only a member can let colleagues see more than before, so an administrator from outside cannot open the mailbox of somebody else that way. With `Discussions`, the people in a mailbox get a message in their inbox when somebody else comes in, changes what colleagues see or changes the address. Give the messages a `Rule`, and nobody can remove it. Two mailboxes cannot have the same address. Whoever works with the addresses of customers sees on the page of a customer what the mailbox shares: nothing, that there was contact, the subject as well, or everything.
 
 Pages use these functions:
 
@@ -1322,7 +1322,7 @@ Give the calendar `data-calendar`, a day `data-day`, and a meeting `data-key` an
 
 The address is `/portal/meet/` with the `Word`. `Hours` are lines with a weekday and times such as `09:00`, in the `Zone` of the page. `Length` and `Buffer` are minutes, `Notice` is the hours before the first time and `Ahead` the days that can be chosen.
 
-Visitors see free times in their own time zone, and never why another time is taken. The framework looks once more when somebody takes a time, so two visitors cannot get the same one. The visitor gets an invitation by email. The rules against abuse are those of the public forms of the portal: after `Hourly` times in an hour from everybody (20 by default) the page asks each browser for some work first. One email address takes at most three times in a day.
+Visitors see free times in their own time zone, and never why another time is taken. The framework looks once more when somebody takes a time, so two visitors cannot get the same one. The visitor first gets an email with a link and confirms the time there, within two hours. Until then nothing is in the calendar, so nobody can fill it with addresses that are not theirs. After that the invitation follows. This needs a `Mailer` and the `Address` of the installation, and without them the page takes no times. The rules against abuse are those of the public forms of the portal: after `Hourly` times in an hour from everybody (20 by default) the page asks each browser for some work first. One email address takes at most three times in a day.
 
 ### Run work on a date or a schedule
 

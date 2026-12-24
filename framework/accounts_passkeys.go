@@ -51,6 +51,8 @@ type pending struct {
 	Account int       `json:"account,omitempty"`
 	Address string    `json:"address"`
 	Expires time.Time `json:"expires"`
+	// Body is what somebody asked for and has to confirm, see bookingAsked.
+	Body string `json:"body,omitempty"`
 }
 
 const (
@@ -245,7 +247,7 @@ func (b *book) asks(role string) bool {
 // begin starts something that waits for a passkey, and returns its token.
 func (b *book) begin(t accountTx, kind string, id int, address string) (string, error) {
 	token, hash := newToken()
-	return token, t.pend(pending{hash, kind, id, address, b.time().Add(pendingFor)})
+	return token, t.pend(pending{Hash: hash, Kind: kind, Account: id, Address: address, Expires: b.time().Add(pendingFor)})
 }
 
 // challenge is what a passkey signs. For a step with a cookie it is not the

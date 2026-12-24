@@ -108,7 +108,7 @@ func (a *Engine) applyOperation(s *State, r Resource, id int, input Row, runRule
 		if a.isTalk(r.Route) {
 			return nil, fmt.Errorf("conversations change in their mailbox")
 		}
-		if e := a.setsBox(r, id, input); e != nil {
+		if e := a.setsBox(s, r, id, input); e != nil {
 			return nil, e
 		}
 		for _, name := range a.ofText(r.Route) {
@@ -312,6 +312,9 @@ func (a *Engine) applyOperation(s *State, r Resource, id int, input Row, runRule
 		}
 	} else {
 		return x, nil
+	}
+	if err := a.tellsBox(s, r, before, x, create); err != nil {
+		return nil, err
 	}
 	if err := a.carry(s, r, before, x); err != nil {
 		return nil, err

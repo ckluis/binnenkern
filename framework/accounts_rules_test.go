@@ -839,7 +839,7 @@ func TestAccountStore(t *testing.T) {
 			id = two.ID
 		}
 		do(func(t accountTx) error {
-			return t.pend(pending{h, "second", id, "10.0.0.1", now.Add(time.Duration(i+1) * time.Hour)})
+			return t.pend(pending{Hash: h, Kind: "second", Account: id, Address: "10.0.0.1", Expires: now.Add(time.Duration(i+1) * time.Hour)})
 		})
 	}
 	do(func(t accountTx) error { return t.settle("p1") })
@@ -884,7 +884,9 @@ func TestAccountStore(t *testing.T) {
 	// Time takes away what nobody needs, not a moment early.
 	do(func(t accountTx) error { return t.start(session{"idle", one.ID, now, now, "10.0.0.1", "x"}) })
 	do(func(t accountTx) error { return t.end(two.ID, "", "") })
-	do(func(t accountTx) error { return t.pend(pending{"p4", "enter", 0, "10.0.0.1", now.Add(time.Hour)}) })
+	do(func(t accountTx) error {
+		return t.pend(pending{Hash: "p4", Kind: "enter", Address: "10.0.0.1", Expires: now.Add(time.Hour)})
+	})
 	kept := func() []int {
 		var pend int
 		do(func(t accountTx) (e error) { pend, e = t.pendings("10.0.0.1"); return e })

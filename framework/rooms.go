@@ -519,7 +519,7 @@ func (a *Engine) shown(t *talk, list []Row, seen int, about string) []Row {
 	before := Row{}
 	for _, x := range list {
 		author, gone, id := num(x[t.author]), x[t.removed] == true, num(x["id"])
-		item := Row{"id": x["id"], "author": author, "name": a.named(author), "at": argString(x, t.at), "text": "", "html": a.messageHTML("", nil), "mine": author == a.actor.User && !gone, "rule": "", "edited": x[t.edited] != nil && !gone, "removed": gone, "new": seen >= 0 && id > seen && !t.own(x, a.actor.User) && !gone, "remove": !gone && (author == a.actor.User || a.policy == nil), "reactions": []Row{}, "answers": 0, "answered": "", "answerers": []string{}, "newAnswers": 0, "cards": []Row{}, "closed": []string{}, "passage": "", "quote": "", "settled": ""}
+		item := Row{"id": x["id"], "author": author, "name": a.named(author), "at": argString(x, t.at), "text": "", "html": a.messageHTML("", nil), "mine": author == a.actor.User && !gone, "rule": "", "edited": x[t.edited] != nil && !gone, "removed": gone, "new": seen >= 0 && id > seen && !t.own(x, a.actor.User) && !gone, "remove": !gone && (author == a.actor.User || a.policy == nil) && (t.rule == "" || argString(x, t.rule) != boxChanged), "reactions": []Row{}, "answers": 0, "answered": "", "answerers": []string{}, "newAnswers": 0, "cards": []Row{}, "closed": []string{}, "passage": "", "quote": "", "settled": ""}
 		if name := t.Messages.Passage; name != "" {
 			item["passage"], item["quote"], item["settled"] = argString(x, t.messages.field(name).Key), a.textValue(argString(x, t.messages.field(t.Messages.Quote).Key)), argString(x, t.messages.field(t.Messages.Settled).Key)
 		}

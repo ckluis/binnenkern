@@ -98,3 +98,4 @@
 .po-days ul{display:grid;gap:6px;margin-top:10px}.po-days li a{display:block;padding:8px 4px;border:1px solid var(--bk-edge);border-radius:8px;text-align:center;text-decoration:none;font-weight:550;font-variant-numeric:tabular-nums}.po-days li a:hover{background:var(--ac-soft)}.po-days li a[aria-current]{background:var(--ac-go);color:white;border-color:var(--ac-brand)}
 .po-days p{margin-top:12px;font-size:13px;text-align:center}
 @media(max-width:760px){.po-days{grid-template-columns:1fr;gap:18px}.po-days h2{text-align:left}.po-days h2 span{display:inline}.po-days ul{grid-template-columns:repeat(auto-fill,minmax(76px,1fr))}.po-days p{text-align:left;margin-top:6px}}
+.po-who-form footer{display:flex;align-items:center;gap:14px;flex-wrap:wrap}.po-meet .po-text+h2{margin-top:18px}.po-meet form[action$="/confirm"]{margin-top:16px}

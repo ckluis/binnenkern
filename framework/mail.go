@@ -1591,7 +1591,7 @@ func (m *Mailer) send(ctx context.Context, l *letter) error {
 		if e := os.MkdirAll(m.Folder, 0700); e != nil {
 			return &mailFault{"The mail folder cannot be written.", true}
 		}
-		if e := writePrivate(filepath.Join(m.Folder, fmt.Sprintf("%d-%d.eml", l.id, time.Now().UnixNano())), l.raw); e != nil {
+		if e := writePrivate(filepath.Join(m.Folder, fmt.Sprintf("%d-%d-%s.eml", l.id, time.Now().UnixNano(), newNonce()[:6])), l.raw); e != nil {
 			return &mailFault{"The mail folder cannot be written.", true}
 		}
 		return nil

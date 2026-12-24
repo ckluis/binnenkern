@@ -211,20 +211,104 @@ func (a *Engine) closed(f Field) bool {
 }
 
 // setsBox keeps the address of a mailbox to administrators. Whoever could
-// change it would get the emails of somebody else.
-func (a *Engine) setsBox(r Resource, id int, in Row) error {
+// change it would get the emails of somebody else. Only somebody in the mailbox
+// lets colleagues see more of it, so not even an administrator from outside.
+func (a *Engine) setsBox(s *State, r Resource, id int, in Row) error {
 	m := a.config.Mail
-	// What a role writes runs on the full workspace, so only its name is left.
-	_, limited := a.config.Policies[a.actor.Role]
-	if !limited || m == nil || m.Boxes == nil || r.Route != m.Boxes.Resource {
+	if m == nil || m.Boxes == nil || r.Route != m.Boxes.Resource {
 		return nil
 	}
-	for _, name := range []string{m.Boxes.Address, m.Boxes.Seen, m.Boxes.Problem, a.config.Circles[r.Route].Private} {
-		if in[name] != nil || id == 0 {
-			return fmt.Errorf("an administrator sets up mailboxes and their addresses")
+	if share, ok := in[m.Boxes.Share].(string); ok && id > 0 {
+		was := argString(s.find(r.Route, id), r.field(m.Boxes.Share).Key)
+		if slices.Index(shares, share) > slices.Index(shares, was) && !a.member(s, r.Route, id, a.actor.User) {
+			return refused{forbidden, "Only somebody in this mailbox can let colleagues see more of it"}
+		}
+	}
+	// What a role writes runs on the full workspace, so only its name is left.
+	if _, limited := a.config.Policies[a.actor.Role]; limited {
+		for _, name := range []string{m.Boxes.Address, m.Boxes.Seen, m.Boxes.Problem, a.config.Circles[r.Route].Private} {
+			if in[name] != nil || id == 0 {
+				return fmt.Errorf("an administrator sets up mailboxes and their addresses")
+			}
+		}
+	}
+	// A second mailbox with the address of somebody would get a copy of all they
+	// receive.
+	if address := strings.TrimSpace(argString(in, m.Boxes.Address)); address != "" {
+		key := r.field(m.Boxes.Address).Key
+		for _, x := range s.all(r.Route) {
+			if num(x["id"]) != id && strings.EqualFold(strings.TrimSpace(argString(x, key)), address) {
+				return fmt.Errorf("another mailbox has this address")
+			}
 		}
 	}
 	return nil
+}
+
+// boxChanged is what the message to the people of a mailbox is signed with, so
+// that whoever caused it cannot take it back.
+const boxChanged = "Mailbox"
+
+var shareWords = map[string]string{shareNothing: "nothing", shareContact: "that there was contact", shareSubject: "the subjects as well", shareAll: "everything"}
+
+// tellsBox lets the people in a mailbox know when somebody else opens it to
+// more eyes: a new member, what colleagues see, or another address.
+func (a *Engine) tellsBox(s *State, r Resource, before, x Row, create bool) error {
+	m, t := a.config.Mail, a.talk()
+	if m == nil || m.Boxes == nil || t == nil || s.draft != "" {
+		return nil
+	}
+	c := a.config.Circles[m.Boxes.Resource]
+	who := cmp.Or(a.named(a.actor.User), a.actor.Login, "The system")
+	box, text := num(x["id"]), ""
+	switch r.Route {
+	case c.Members:
+		of, person := r.field(c.Of).Key, r.field(c.Who).Key
+		in, was := c.belongs(&r, x), !create && c.belongs(&r, before)
+		if in && was && before[of] == x[of] && before[person] == x[person] || !in && !was {
+			return nil
+		}
+		added := num(x[person])
+		box = num(x[of])
+		if !in {
+			text = who + " took " + a.named(added) + " out of this mailbox."
+			break
+		}
+		text = who + " let " + a.named(added) + " in, who now reads everything in this mailbox."
+		if added == a.actor.User {
+			text = who + " joined, and now reads everything in this mailbox."
+		}
+	case m.Boxes.Resource:
+		share, address := r.field(m.Boxes.Share).Key, r.field(m.Boxes.Address).Key
+		if create {
+			return nil
+		}
+		if before[share] != x[share] {
+			text = who + " changed what colleagues see of this mailbox: " + shareWords[argString(x, share)] + ". Before, it was " + shareWords[argString(before, share)] + "."
+		}
+		if before[address] != x[address] {
+			text = strings.TrimSpace(text + " " + who + " changed the address of this mailbox.")
+		}
+	}
+	if text == "" {
+		return nil
+	}
+	members := a.main().resource(c.Members)
+	var told []int
+	for _, y := range s.where(c.Members, members.field(c.Of).Key, float64(box)) {
+		if user := num(y[members.field(c.Who).Key]); c.belongs(members, y) && user != a.actor.User {
+			told = append(told, user)
+		}
+	}
+	// It is written down even when nobody is left in the mailbox to hear it.
+	about := joinRecord(m.Boxes.Resource, box)
+	id, e := t.write(a, s, a.actor.User, about, text, boxChanged, 0)
+	for _, user := range told {
+		if e == nil {
+			e = t.hear(s, user, about, id-1, false)
+		}
+	}
+	return e
 }
 
 // letterBox is the mailbox an email about a record leaves from, if any.

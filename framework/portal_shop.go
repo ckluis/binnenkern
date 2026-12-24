@@ -482,7 +482,7 @@ func (a *Engine) portalOrders(ctx context.Context, w http.ResponseWriter, g *pat
 		return
 	}
 	if e = b.store.change(ctx, func(t accountTx) error {
-		return t.pend(pending{hash, shopWord, g.who.ID, joinRecord(c.Resource, id), b.time().Add(formOld)})
+		return t.pend(pending{Hash: hash, Kind: shopWord, Account: g.who.ID, Address: joinRecord(c.Resource, id), Expires: b.time().Add(formOld)})
 	}); e != nil {
 		log.Print("portal: ", e)
 	}

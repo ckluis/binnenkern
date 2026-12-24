@@ -533,6 +533,9 @@ func (a *Engine) discuss(form url.Values) (Row, error) {
 	if message != nil && (message[t.removed] == true || (do == "edit" || do == "remove") && num(message[t.author]) != a.actor.User && (do == "edit" || a.policy != nil)) {
 		return nil, forbidden
 	}
+	if (do == "edit" || do == "remove") && t.rule != "" && argString(message, t.rule) == boxChanged {
+		return nil, refused{forbidden, "What changed about a mailbox stays written down"}
+	}
 	if do == "" || do == "post" || do == "edit" {
 		if limit := cmp.Or(t.messages.field(t.Messages.Text).Limit, maxMessage); text == "" || utf8.RuneCountInString(text) > limit {
 			return nil, fmt.Errorf("write a message of up to %d characters", limit)

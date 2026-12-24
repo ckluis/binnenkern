@@ -90,6 +90,7 @@ const accountDDL = `
  CREATE INDEX IF NOT EXISTS access_log_at ON @access_log(at);
  ALTER TABLE @access_control ADD COLUMN IF NOT EXISTS second jsonb NOT NULL DEFAULT '[]';
  CREATE TABLE IF NOT EXISTS @access_pending(hash text PRIMARY KEY,kind text NOT NULL,account bigint REFERENCES @access_account ON DELETE CASCADE,address text NOT NULL,expires timestamptz NOT NULL);
+ ALTER TABLE @access_pending ADD COLUMN IF NOT EXISTS body text NOT NULL DEFAULT '';
  CREATE INDEX IF NOT EXISTS access_pending_address ON @access_pending(address);
  CREATE INDEX IF NOT EXISTS access_pending_account ON @access_pending(account);
  CREATE OR REPLACE FUNCTION @keep_access_log() RETURNS trigger LANGUAGE plpgsql AS $$
@@ -365,11 +366,11 @@ func (t *accountRows) setSecond(roles []string) error {
 	return t.run("UPDATE @access_control SET second=$1,version=version+1", string(b))
 }
 func (t *accountRows) pend(x pending) error {
-	return t.run("INSERT INTO @access_pending(hash,kind,account,address,expires) VALUES($1,$2,nullif($3::bigint,0),$4,$5)", x.Hash, x.Kind, x.Account, x.Address, x.Expires)
+	return t.run("INSERT INTO @access_pending(hash,kind,account,address,expires,body) VALUES($1,$2,nullif($3::bigint,0),$4,$5,$6)", x.Hash, x.Kind, x.Account, x.Address, x.Expires, x.Body)
 }
 func (t *accountRows) pending(hash string, now time.Time) (*pending, error) {
 	x := pending{Hash: hash}
-	e := t.tx.QueryRowContext(t.ctx, t.s.sql("SELECT kind,coalesce(account,0),address,expires FROM @access_pending WHERE hash=$1 AND expires>$2"), hash, now).Scan(&x.Kind, &x.Account, &x.Address, &x.Expires)
+	e := t.tx.QueryRowContext(t.ctx, t.s.sql("SELECT kind,coalesce(account,0),address,expires,body FROM @access_pending WHERE hash=$1 AND expires>$2"), hash, now).Scan(&x.Kind, &x.Account, &x.Address, &x.Expires, &x.Body)
 	if errors.Is(e, sql.ErrNoRows) {
 		return nil, nil
 	}

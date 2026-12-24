@@ -582,21 +582,25 @@ func (a *Engine) forgot(ctx context.Context, login string, v visitor) error {
 // mailLink sends a link by email. It is not one of the emails of the
 // application, because those can be read there.
 func (a *Engine) mailLink(ctx context.Context, x *account, address, during string, first bool) error {
-	from, e := mail.ParseAddress(a.opt.Mailer.From)
-	if e != nil {
-		return e
-	}
-	to, e := mail.ParseAddress(x.Login)
-	if e != nil {
-		return e
-	}
 	app := a.door.name
-	from.Name = cmpOr(from.Name, app)
 	subject, text := "A new password for "+app, "Somebody asked for a new password for "+x.Login+" at "+app+". Choose it here:"
 	if first {
 		subject, text = "Your sign-in for "+app, "You can now sign in to "+app+" as "+x.Login+". Choose a password here:"
 	}
-	text += "\r\n\r\n" + address + "\r\n\r\nThe link works once, for " + during + ". If you did not expect this email, you can ignore it. Nothing changes until the link is used.\r\n"
+	return a.mailShort(ctx, x.Login, subject, text+"\r\n\r\n"+address+"\r\n\r\nThe link works once, for "+during+". If you did not expect this email, you can ignore it. Nothing changes until the link is used.\r\n")
+}
+
+// mailShort sends a short text right away, without keeping it.
+func (a *Engine) mailShort(ctx context.Context, address, subject, text string) error {
+	from, e := mail.ParseAddress(a.opt.Mailer.From)
+	if e != nil {
+		return e
+	}
+	to, e := mail.ParseAddress(address)
+	if e != nil {
+		return e
+	}
+	from.Name = cmpOr(from.Name, a.door.name)
 	var b bytes.Buffer
 	id, _ := newToken()
 	_, domain, _ := strings.Cut(from.Address, "@")

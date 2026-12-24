@@ -2,6 +2,8 @@ package binnenkern
 
 import (
 	"cmp"
+	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log"
@@ -37,7 +39,8 @@ type CalendarBooking struct {
 
 const (
 	bookingHourly   = 20
-	bookingPerGuest = 3 // in a day, to one address
+	bookingPerGuest = 3             // in a day, to one address
+	bookingWaits    = 2 * time.Hour // for the guest to confirm
 	mostBookable    = 180
 	bookingDays     = 7 // on one page
 )
@@ -221,9 +224,93 @@ func (v *view) bookingPath(word string) string {
 	return base + "/meet/" + word
 }
 
+// bookingAsked is a time that somebody chose and still has to confirm from the
+// address they typed. Until then nothing is in the calendar, so nobody can fill
+// it with addresses that are not theirs.
+type bookingAsked struct {
+	Word, Zone, Name, Address, Note string
+	At                              time.Time
+}
+
+const askedKind, bookedKind = "meet", "met"
+
+// asksGuest emails the link that takes the time.
+func (a *Engine) asksGuest(ctx context.Context, x bookingAsked, title, person, base string) error {
+	key, _ := newToken()
+	body, e := json.Marshal(x)
+	if e != nil {
+		return e
+	}
+	b, hash := a.lobby.door, tokenHash("meet:"+key)
+	if e = b.store.change(ctx, func(t accountTx) error {
+		return t.pend(pending{Hash: hash, Kind: askedKind, Address: "meet", Expires: b.time().Add(bookingWaits), Body: string(body)})
+	}); e != nil {
+		return e
+	}
+	zone, e := calendarZone(x.Zone)
+	if e != nil {
+		zone = time.UTC
+	}
+	// The name and the note stay out: anybody can type this address.
+	link := strings.TrimSuffix(a.lobby.opt.Address, "/") + base + "/meet/" + x.Word + "/confirm?key=" + key
+	text := "Somebody chose this time with this email address:\r\n\r\n" + title + ", with " + person + "\r\n" + x.At.In(zone).Format("Monday 2 January 2006, 15:04") + " (" + strings.ReplaceAll(zone.String(), "_", " ") + ")\r\n\r\nIf that was you, confirm it here:\r\n\r\n" + link +
+		"\r\n\r\nThe link works for two hours. The time is yours once you confirm it. If it was not you, ignore this email and nothing happens.\r\n"
+	if e = a.lobby.mailShort(ctx, x.Address, "Confirm your time: "+title, text); e != nil {
+		log.Print("portal: ", e)
+		b.store.change(context.WithoutCancel(ctx), func(t accountTx) error { return t.settle(hash) })
+		return refuse("The email to confirm this could not be sent. Try again in a few minutes.")
+	}
+	return nil
+}
+
+// confirms takes the time of a link, once. Following it again shows the same.
+func (a *Engine) confirms(r *http.Request, key string) (x *bookingAsked, booked bool, e error) {
+	b, hash := a.lobby.door, tokenHash("meet:"+key)
+	turn := func(from, to string) (changed bool, e error) {
+		e = b.store.change(r.Context(), func(t accountTx) error {
+			changed = false
+			p, e := t.pending(hash, b.time())
+			if e != nil || p == nil || p.Kind != askedKind && p.Kind != bookedKind {
+				return e
+			}
+			x = &bookingAsked{}
+			if e = json.Unmarshal([]byte(p.Body), x); e != nil {
+				return e
+			}
+			if booked = p.Kind == bookedKind; p.Kind != from {
+				return nil
+			}
+			if e = t.settle(hash); e != nil {
+				return e
+			}
+			p.Kind, changed = to, true
+			return t.pend(*p)
+		})
+		return changed, e
+	}
+	if r.Method != "POST" {
+		_, e = turn("", "")
+		return x, booked, e
+	}
+	mine, e := turn(askedKind, bookedKind)
+	if e != nil || !mine {
+		return x, booked, e
+	}
+	if e = a.takeTime(r, x.Word, x.At, x.Name, x.Address, x.Note, key); e != nil {
+		if _, e := turn(bookedKind, askedKind); e != nil {
+			log.Print("portal: ", e)
+		}
+		return x, false, e
+	}
+	return x, true, nil
+}
+
 // portalMeetHTTP shows the free times of somebody and takes one.
 func (a *Engine) portalMeetHTTP(w http.ResponseWriter, r *http.Request, c *Portal, word, base string, alone bool) {
-	word, thanks := strings.CutSuffix(word, "/thanks")
+	word, step, _ := strings.Cut(word, "/")
+	if step != "" && step != "sent" && step != "confirm" {
+		word = ""
+	}
 	if a.announced.Load().Calendar == nil || a.announced.Load().Calendar.Booking == nil || !bookingWord.MatchString(word) {
 		a.portalMissing(w, r, c, nil)
 		return
@@ -236,6 +323,7 @@ func (a *Engine) portalMeetHTTP(w http.ResponseWriter, r *http.Request, c *Porta
 			return
 		}
 	}
+	query := r.URL.Query()
 	page := func(code int, wrong string, more ...Row) {
 		release, e := a.acquire(!alone)
 		if e != nil {
@@ -247,7 +335,7 @@ func (a *Engine) portalMeetHTTP(w http.ResponseWriter, r *http.Request, c *Porta
 			// A read that another process overtook leaves here with a panic.
 			defer release()
 			if b := a.planner().bookable(&a.state, word); b != nil {
-				data, e = b.page(r.URL.Query(), form, base)
+				data, e = b.page(query, form, base)
 			}
 		}()
 		if data == nil || e != nil {
@@ -256,16 +344,38 @@ func (a *Engine) portalMeetHTTP(w http.ResponseWriter, r *http.Request, c *Porta
 		}
 		data["App"], data["Style"], data["Base"], data["Lang"], data["Dir"], data["Wrong"] = c.Title, c.Style, base, "en", "ltr", wrong
 		data["Nonce"], data["Work"], data["Busy"] = fmt.Sprintf("%d-%s", door.time().Unix(), newNonce()), 0, false
+		data["Closed"], data["Key"] = !a.lobby.mailsLinks(), ""
 		for _, x := range more {
 			maps.Copy(data, x)
 		}
-		if thanks {
-			data["Done"] = "Thank you. We sent you an invitation by email. Answer it with No if you cannot come after all."
+		if step == "sent" {
+			data["Done"] = "Almost done. We sent you an email with a link. Open it within two hours, and this time is yours."
 		}
 		showPortal(w, code, "meet", data)
 	}
+	if step == "confirm" {
+		key := cmp.Or(form.Get("key"), query.Get("key"))
+		x, booked, e := a.confirms(r, key)
+		if x == nil || x.Word != word {
+			if e != nil {
+				log.Print("portal: ", e)
+			}
+			a.portalStop(w, http.StatusNotFound, "This link no longer works", "It was not used in time. Choose a time again.")
+			return
+		}
+		query = url.Values{"at": {x.At.UTC().Format(momentText)}, "zone": {x.Zone}}
+		switch {
+		case e != nil:
+			page(wrongCode(w, e), toldOutside(e))
+		case booked:
+			page(200, "", Row{"Done": "Thank you, this time is yours. We sent you an invitation by email. Answer it with No if you cannot come after all."})
+		default:
+			page(200, "", Row{"Key": key})
+		}
+		return
+	}
 	hourly := cmp.Or(a.announced.Load().Calendar.Booking.Hourly, bookingHourly)
-	if r.Method != "POST" || thanks {
+	if r.Method != "POST" || step != "" {
 		// The browser starts early, so that nobody waits for it later.
 		work, e := door.formAsks(r.Context(), "form:meet:"+word, caller(r).address, hourly, nil)
 		if e != nil {
@@ -282,6 +392,9 @@ func (a *Engine) portalMeetHTTP(w http.ResponseWriter, r *http.Request, c *Porta
 	name, address := cleanLine(form.Get("name")), strings.TrimSpace(form.Get("address"))
 	list, e := addresses(address)
 	switch {
+	case !a.lobby.mailsLinks():
+		stop(refuse("This page cannot send emails yet, so it takes no times."))
+		return
 	case !ok:
 		stop(refuse("Choose a time first."))
 		return
@@ -301,9 +414,13 @@ func (a *Engine) portalMeetHTTP(w http.ResponseWriter, r *http.Request, c *Porta
 		if e != nil {
 			return e
 		}
+		title, person := "", ""
 		func() {
 			defer release()
-			_, e = a.planner().stillFree(&a.state, word, at)
+			var b *bookable
+			if b, e = a.planner().stillFree(&a.state, word, at); e == nil {
+				title, person = b.title, a.named(b.person)
+			}
 		}()
 		if e != nil {
 			return e
@@ -311,7 +428,7 @@ func (a *Engine) portalMeetHTTP(w http.ResponseWriter, r *http.Request, c *Porta
 		if e = door.allow(r.Context(), "meet-guest:"+address, "", 24*time.Hour, bookingPerGuest, 0); e != nil {
 			return e
 		}
-		return a.takeTime(r, word, at, name, address, note, form.Get("form"))
+		return a.asksGuest(r.Context(), bookingAsked{word, form.Get("zone"), name, address, note, at}, title, person, base)
 	})
 	if e != nil {
 		stop(e)
@@ -323,7 +440,7 @@ func (a *Engine) portalMeetHTTP(w http.ResponseWriter, r *http.Request, c *Porta
 		return
 	}
 	q := url.Values{"at": {at.UTC().Format(momentText)}, "zone": {form.Get("zone")}}
-	http.Redirect(w, r, base+"/meet/"+word+"/thanks?"+q.Encode(), http.StatusSeeOther)
+	http.Redirect(w, r, base+"/meet/"+word+"/sent?"+q.Encode(), http.StatusSeeOther)
 }
 
 // stillFree finds a page whose time can still be chosen.
@@ -415,7 +532,7 @@ func (b *book) onceOnly(r *http.Request, name string, form url.Values, free int,
 		if again = p != nil; again {
 			return nil
 		}
-		return t.pend(pending{hash, "form", 0, "form " + from, b.time().Add(formOld + time.Hour)})
+		return t.pend(pending{Hash: hash, Kind: "form", Address: "form " + from, Expires: b.time().Add(formOld + time.Hour)})
 	}); e != nil || again {
 		return 0, e
 	}
