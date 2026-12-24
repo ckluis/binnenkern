@@ -48,7 +48,8 @@ func (a *Engine) replayCommand(w http.ResponseWriter, r *http.Request) bool {
 			}
 		}
 	} else {
-		e = a.db.QueryRowContext(r.Context(), "SELECT digest,revision FROM "+a.db.schema+"receipts WHERE token=$1", a.commandKey).Scan(&hash, &rev)
+		from, ctx := a.latest(r.Context())
+		e = from.QueryRowContext(ctx, "SELECT digest,revision FROM "+a.db.schema+"receipts WHERE token=$1", a.commandKey).Scan(&hash, &rev)
 	}
 	if e == sql.ErrNoRows {
 		return false

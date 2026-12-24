@@ -78,10 +78,14 @@ type verdictStore interface {
 	ExecContext(context.Context, string, ...any) (sql.Result, error)
 }
 
-func (a *Engine) saveOutcome(ctx context.Context, tx *sql.Tx, o *Outcome, binding string) error {
+func (a *Engine) outcomeSQL(o *Outcome, binding string) (string, []any) {
 	ns := a.db.schema
-	err := tx.QueryRowContext(ctx, `INSERT INTO `+ns+`evaluation_run(expires,binding,action,source,scenario,release,revision,catalog,pass,critical,evidence)
- SELECT clock_timestamp()+keep_days*interval '1 day',$1,$2,$3,$4,$5,$6,$7,$8,$9,$10 FROM `+ns+`eval_control RETURNING id`, binding, o.Action, o.Source, o.Scenario, o.Release, o.Revision, o.Catalog, o.Pass, o.Critical, encode(o)).Scan(&o.ID)
+	return `INSERT INTO ` + ns + `evaluation_run(expires,binding,action,source,scenario,release,revision,catalog,pass,critical,evidence)
+ SELECT clock_timestamp()+keep_days*interval '1 day',$1,$2,$3,$4,$5,$6,$7,$8,$9,$10 FROM ` + ns + `eval_control`, []any{binding, o.Action, o.Source, o.Scenario, o.Release, o.Revision, o.Catalog, o.Pass, o.Critical, encode(o)}
+}
+func (a *Engine) saveOutcome(ctx context.Context, tx *sql.Tx, o *Outcome, binding string) error {
+	text, args := a.outcomeSQL(o, binding)
+	err := tx.QueryRowContext(ctx, text+" RETURNING id", args...).Scan(&o.ID)
 	if err != nil {
 		return err
 	}
@@ -156,8 +160,17 @@ func (a *Engine) changeGate(ctx context.Context, tx *sql.Tx, key, mode, who stri
 
 var shadowComplete = errors.New("shadow evaluation only")
 
-func (a *Engine) recordOutcome(ctx context.Context, tx *sql.Tx, s State) error {
+func (a *Engine) recordOutcome(w *writes, s State) error {
 	o := a.score(s)
+	if a.machine == nil {
+		text, args := a.outcomeSQL(&o, "")
+		return w.only(text, args...)
+	}
+	ctx := w.ctx
+	tx, e := w.now()
+	if e != nil {
+		return e
+	}
 	key := ""
 	if g := a.machine; g != nil {
 		if g.Action != o.Action || a.machineReceipt == "" {

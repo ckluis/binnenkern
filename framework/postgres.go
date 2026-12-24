@@ -116,7 +116,7 @@ func (a *Engine) connect(s *State) error {
 				}
 			}
 		}
-		if e = a.persistSQL(ctx, tx, *s, true); e != nil {
+		if e = a.persistSQL(directly(ctx, tx), *s, true); e != nil {
 			return e
 		}
 	} else {
@@ -229,39 +229,35 @@ func (a *Engine) connect(s *State) error {
 	}
 	return tx.Commit()
 }
-func (a *Engine) persistSQL(ctx context.Context, tx *sql.Tx, s State, init bool) error {
+func (a *Engine) persistSQL(w *writes, s State, init bool) error {
 	ns := a.db.schema
 	b := s.brief()
 	if init {
 		cfg, _ := json.Marshal(a.model)
-		if _, e := tx.ExecContext(ctx, "INSERT INTO "+ns+"registry VALUES(1,$1,$2,$3)", s.Revision, b, cfg); e != nil {
+		if e := w.add("INSERT INTO "+ns+"registry VALUES(1,$1,$2,$3)", s.Revision, b, cfg); e != nil {
 			return e
 		}
 	} else {
-		res, e := tx.ExecContext(ctx, "UPDATE "+ns+"registry SET revision=$1,meta=$2 WHERE id=1 AND revision=$3", s.Revision, b, s.Revision-1)
-		if e != nil {
+		if e := w.only("UPDATE "+ns+"registry SET revision=$1,meta=$2 WHERE id=1 AND revision=$3", s.Revision, b, s.Revision-1); e != nil {
 			return e
 		}
-		if n, _ := res.RowsAffected(); n != 1 {
-			return conflict
-		}
 		events := s.Events[min(len(a.state.Events), len(s.Events)):]
-		if _, e = tx.ExecContext(ctx, "INSERT INTO "+ns+"commits(revision,model,principal,origin,events) VALUES($1,$2,$3,$4,$5)", s.Revision, a.version, a.principal, a.origin, encode(events)); e != nil {
+		if e := w.add("INSERT INTO "+ns+"commits(revision,model,principal,origin,events) VALUES($1,$2,$3,$4,$5)", s.Revision, a.version, a.principal, a.origin, encode(events)); e != nil {
 			return e
 		}
 		if a.commandKey != "" {
-			if _, err := tx.ExecContext(ctx, "INSERT INTO "+ns+"receipts VALUES($1,$2,$3)", a.commandKey, a.commandHash, s.Revision); err != nil {
+			if err := w.add("INSERT INTO "+ns+"receipts VALUES($1,$2,$3)", a.commandKey, a.commandHash, s.Revision); err != nil {
 				return conflict
 			}
 		}
 	}
 	if !init {
-		if e := a.saveHistory(ctx, tx, s, a.state); e != nil {
+		if e := a.saveHistory(w, s, a.state); e != nil {
 			return e
 		}
 	}
 	if s.delta != nil {
-		return a.persistDelta(ctx, tx, s)
+		return a.persistDelta(w, s)
 	}
 	for _, r := range a.model {
 		r = a.physical(r)
@@ -273,7 +269,7 @@ func (a *Engine) persistSQL(ctx context.Context, tx *sql.Tx, s State, init bool)
 				if x := s.find(r.Route, id); x != nil {
 					rows = append(rows, x)
 				} else if s.before(r.Route, id) != nil {
-					if e := a.removeLine(ctx, tx, s, r, id); e != nil {
+					if e := a.removeLine(w, s, r, id); e != nil {
 						return e
 					}
 				}
@@ -288,7 +284,7 @@ func (a *Engine) persistSQL(ctx context.Context, tx *sql.Tx, s State, init bool)
 						return e
 					}
 				}
-				if _, e := tx.ExecContext(ctx, "INSERT INTO "+name+" SELECT * FROM jsonb_populate_recordset(NULL::"+name+",$1)", encode(list)); e != nil {
+				if e := w.add("INSERT INTO "+name+" SELECT * FROM jsonb_populate_recordset(NULL::"+name+",$1)", encode(list)); e != nil {
 					return e
 				}
 			}
@@ -307,7 +303,7 @@ func (a *Engine) persistSQL(ctx context.Context, tx *sql.Tx, s State, init bool)
 				return e
 			}
 			raw := encode(data)
-			if _, e := tx.ExecContext(ctx, "INSERT INTO "+ns+"record_changes VALUES($1,$2,$3,$4)", s.Revision, r.Route, num(x["id"]), encode(historyRow(r, x))); e != nil {
+			if e := w.add("INSERT INTO "+ns+"record_changes VALUES($1,$2,$3,$4)", s.Revision, r.Route, num(x["id"]), encode(historyRow(r, x))); e != nil {
 				return e
 			}
 			var update []string
@@ -317,7 +313,7 @@ func (a *Engine) persistSQL(ctx context.Context, tx *sql.Tx, s State, init bool)
 				}
 			}
 			query := "INSERT INTO " + name + " SELECT * FROM jsonb_populate_record(NULL::" + name + ",$1) ON CONFLICT (" + q(r.prefix()+"_id") + ") DO UPDATE SET " + strings.Join(update, ",")
-			if _, e := tx.ExecContext(ctx, query, raw); e != nil {
+			if e := w.add(query, raw); e != nil {
 				return e
 			}
 		}
@@ -347,16 +343,15 @@ func (a *Engine) removable(route string) bool {
 // removeLine deletes a line the document dropped, a record of an import that
 // is taken back, an emptied cell of a week, a planned part, a changed day of a series, the text of a forgotten person, an automation, a record that became another one, or a mention that a message no
 // longer has. Its last image is already in the journal, so the entry written here only marks the removal.
-func (a *Engine) removeLine(ctx context.Context, tx *sql.Tx, s State, r Resource, id int) error {
+func (a *Engine) removeLine(w *writes, s State, r Resource, id int) error {
 	if !a.removable(r.Route) {
 		return fmt.Errorf("%s records cannot be removed", r.Route)
 	}
 	ns, pk := a.db.schema, r.prefix()+"_id"
-	if _, e := tx.ExecContext(ctx, "DELETE FROM "+ns+q(r.Table)+" WHERE "+q(pk)+"=$1", id); e != nil {
+	if e := w.add("DELETE FROM "+ns+q(r.Table)+" WHERE "+q(pk)+"=$1", id); e != nil {
 		return e
 	}
-	_, e := tx.ExecContext(ctx, "INSERT INTO "+ns+"record_changes VALUES($1,$2,$3,$4)", s.Revision, r.Route, id, encode(Row{pk: id, "removed": true}))
-	return e
+	return w.add("INSERT INTO "+ns+"record_changes VALUES($1,$2,$3,$4)", s.Revision, r.Route, id, encode(Row{pk: id, "removed": true}))
 }
 func (a *Engine) storeSQL(s State) error {
 	if m := a.activeObservation; m != nil {
@@ -366,6 +361,9 @@ func (a *Engine) storeSQL(s State) error {
 	a.lastMode = "workspace"
 	if s.delta != nil {
 		a.lastMode = "row"
+	}
+	if b := a.bundle; b != nil {
+		return b.store(s)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
@@ -380,31 +378,38 @@ func (a *Engine) storeSQL(s State) error {
 	if e = a.verifyKey(ctx, tx); e != nil {
 		return e
 	}
+	if e = a.storeIn(directly(ctx, tx), s); e != nil {
+		return e
+	}
+	return tx.Commit()
+}
+
+// storeIn writes everything that belongs to one save.
+func (a *Engine) storeIn(w *writes, s State) error {
 	if s.pendingCleanup != nil {
-		if e = a.recordCleanup(ctx, tx, s); e != nil {
-			return e
+		tx, e := w.now()
+		if e == nil {
+			e = a.recordCleanup(w.ctx, tx, s)
 		}
-		if s.pendingCleanup.schedule == nil {
-			if e = a.cleanupSQL(ctx, tx, s.pendingCleanup); e != nil {
-				return e
-			}
+		if e == nil && s.pendingCleanup.schedule == nil {
+			e = a.cleanupSQL(w.ctx, tx, s.pendingCleanup)
+		}
+		if e != nil {
+			return e
 		}
 	}
 	if a.machine != nil && s.receipt == nil {
 		return forbidden
 	}
 	if s.receipt != nil {
-		if e = a.recordOutcome(ctx, tx, s); e != nil {
+		if e := a.recordOutcome(w, s); e != nil {
 			return e
 		}
 	}
-	if e = a.productEffects(ctx, tx, s); e != nil {
+	if e := a.productEffects(w, s); e != nil {
 		return e
 	}
-	if e = a.persistSQL(ctx, tx, s, false); e != nil {
-		return e
-	}
-	return tx.Commit()
+	return a.persistSQL(w, s, false)
 }
 
 // Verify that the persisted semantic model still covers the physical columns.

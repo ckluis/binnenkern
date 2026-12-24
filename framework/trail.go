@@ -73,9 +73,9 @@ func (s State) historySince(old State) []historyEntry {
 	return out
 }
 
-func (a *Engine) saveHistory(ctx context.Context, tx *sql.Tx, s, old State) error {
+func (a *Engine) saveHistory(w *writes, s, old State) error {
 	for part := range slices.Chunk(s.historySince(old), 2000) {
-		if _, e := tx.ExecContext(ctx, "INSERT INTO "+a.db.schema+"history SELECT kind,key,$1,body FROM jsonb_to_recordset($2::jsonb) AS x(kind text,key text,body jsonb) ON CONFLICT(kind,key) DO UPDATE SET revision=excluded.revision,body=excluded.body", s.Revision, encode(part)); e != nil {
+		if e := w.add("INSERT INTO "+a.db.schema+"history SELECT kind,key,$1,body FROM jsonb_to_recordset($2::jsonb) AS x(kind text,key text,body jsonb) ON CONFLICT(kind,key) DO UPDATE SET revision=excluded.revision,body=excluded.body", s.Revision, encode(part)); e != nil {
 			return e
 		}
 	}
@@ -156,7 +156,7 @@ func (a *Engine) separateHistory(ctx context.Context, tx *sql.Tx, s *State) erro
 		return e
 	}
 	s.Revision++
-	if e := a.saveHistory(ctx, tx, *s, State{}); e != nil {
+	if e := a.saveHistory(directly(ctx, tx), *s, State{}); e != nil {
 		return e
 	}
 	res, e := tx.ExecContext(ctx, "UPDATE "+ns+"registry SET revision=$1,meta=$2 WHERE id=1 AND revision=$3", s.Revision, s.brief(), s.Revision-1)

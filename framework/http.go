@@ -169,7 +169,25 @@ func (root *Engine) Handler() http.Handler {
 		} else if readOnly {
 			release, err = root.acquire(!alone)
 		} else {
-			release, err = root.commandDecision(r.Context())
+			var finish func() error
+			var shared bool
+			finish, shared, err = root.takeTurn(r.Context(), func() bool { return !alone && root.sharesSave(r) })
+			release = func() { finish() }
+			if shared {
+				kept := keepAnswer(meter.ResponseWriter)
+				meter.ResponseWriter = kept
+				release = func() {
+					v := recover()
+					e := finish()
+					if e == error(overtaken{}) {
+						panic(e)
+					}
+					if v != nil {
+						panic(v)
+					}
+					kept.give(e)
+				}
+			}
 		}
 		if err != nil {
 			http.Error(w, "Model refresh failed", 503)
@@ -505,7 +523,7 @@ func (root *Engine) Handler() http.Handler {
 		http.NotFound(w, r)
 	}
 	one := http.NewCrossOriginProtection().Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if !root.distant() || root.opt.ReadAPI {
+		if !root.distant() && (root.db == nil || r.Method != "POST" && r.Method != "PATCH") || root.opt.ReadAPI {
 			serve(w, r, false)
 			return
 		}

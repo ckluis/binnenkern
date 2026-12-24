@@ -156,7 +156,7 @@ func (a *Engine) productDDL(ctx context.Context, tx *sql.Tx) error {
  `, "@", a.db.schema))
 	return err
 }
-func (a *Engine) productEffects(ctx context.Context, tx *sql.Tx, s State) error {
+func (a *Engine) productEffects(w *writes, s State) error {
 	receipt := s.receipt
 	if receipt == nil {
 		return nil
@@ -173,7 +173,11 @@ func (a *Engine) productEffects(ctx context.Context, tx *sql.Tx, s State) error 
 		rate = a.config.Offers[plan].Features[k]
 		if rate.Limit > 0 {
 			var count int
-			if e := tx.QueryRowContext(ctx, "SELECT count(*) FROM "+ns+"product_usage WHERE feature=$1 AND recorded>=date_trunc('month',now(),'UTC')", k).Scan(&count); e != nil {
+			tx, e := w.now()
+			if e != nil {
+				return e
+			}
+			if e := tx.QueryRowContext(w.ctx, "SELECT count(*) FROM "+ns+"product_usage WHERE feature=$1 AND recorded>=date_trunc('month',now(),'UTC')", k).Scan(&count); e != nil {
 				return e
 			}
 			if count >= rate.Limit {
@@ -184,14 +188,14 @@ func (a *Engine) productEffects(ctx context.Context, tx *sql.Tx, s State) error 
 			}
 		}
 	}
-	if _, e := tx.ExecContext(ctx, "INSERT INTO "+ns+"product_usage(revision,offer,feature,cents,model) VALUES($1,$2,$3,$4,$5)", s.Revision, plan, k, rate.Cents, a.version); e != nil {
+	if e := w.add("INSERT INTO "+ns+"product_usage(revision,offer,feature,cents,model) VALUES($1,$2,$3,$4,$5)", s.Revision, plan, k, rate.Cents, a.version); e != nil {
 		return e
 	}
 	for _, delivery := range a.config.Deliveries {
 		if delivery.Action != receipt.Name {
 			continue
 		}
-		if _, e := tx.ExecContext(ctx, "INSERT INTO "+ns+"outbox(revision,destination,operation,resource,record_id,model) VALUES($1,$2,$3,$4,$5,$6) ON CONFLICT DO NOTHING", s.Revision, delivery.Destination, receipt.Name, a.config.Actions[receipt.Name].Resource, receipt.ID, a.version); e != nil {
+		if e := w.add("INSERT INTO "+ns+"outbox(revision,destination,operation,resource,record_id,model) VALUES($1,$2,$3,$4,$5,$6) ON CONFLICT DO NOTHING", s.Revision, delivery.Destination, receipt.Name, a.config.Actions[receipt.Name].Resource, receipt.ID, a.version); e != nil {
 			return e
 		}
 	}

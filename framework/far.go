@@ -76,6 +76,8 @@ type spot struct{ before, after Row }
 // overtaken stops a read that no longer sees the revision it started from.
 type overtaken struct{}
 
+func (overtaken) Error() string { return "This has to run again." }
+
 // unreachable stops a read that PostgreSQL did not answer.
 type unreachable struct{ error }
 
@@ -119,7 +121,12 @@ func (a *Engine) query(query string, args []any, row func([]byte) error) {
 	a = a.main()
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()
-	rows, e := a.db.QueryContext(ctx, "SELECT g.revision,x.body FROM "+a.db.schema+"registry g LEFT JOIN LATERAL ("+query+") x ON true WHERE g.id=1", args...)
+	query = "SELECT g.revision,x.body FROM " + a.db.schema + "registry g LEFT JOIN LATERAL (" + query + ") x ON true WHERE g.id=1"
+	if b := a.bundle; b != nil && b.tx != nil {
+		b.query(query, args, row)
+		return
+	}
+	rows, e := a.db.QueryContext(ctx, query, args...)
 	if e != nil {
 		panic(unreachable{e})
 	}

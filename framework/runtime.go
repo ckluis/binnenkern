@@ -91,7 +91,7 @@ func (a *Engine) migrateRuntime(ctx context.Context, tx *sql.Tx, s *State) error
 			}
 		}
 	}
-	if e := a.saveHistory(ctx, tx, *s, State{}); e != nil {
+	if e := a.saveHistory(directly(ctx, tx), *s, State{}); e != nil {
 		return e
 	}
 	_, e := tx.ExecContext(ctx, "UPDATE "+ns+"registry SET meta=$1 WHERE id=1", s.brief())
@@ -199,67 +199,17 @@ func (a *Engine) syncRecords(ctx context.Context) error {
 	return nil
 }
 
-// Hold a bounded transaction-scoped mutex across read/decide/write. The
-// registry CAS and catalog guard remain authoritative if the connection dies.
+// beginDecision waits for the turn to read, decide and write, and gives what
+// ends it.
 func (a *Engine) beginDecision() (func(), error) {
 	return a.commandDecision(context.Background())
 }
 func (a *Engine) commandDecision(parent context.Context) (func(), error) {
-	ctx, cancel := context.WithTimeout(parent, 30*time.Second)
-	if !a.mu.TryLock() {
-		tick := time.NewTicker(2 * time.Millisecond)
-		defer tick.Stop()
-		for !a.mu.TryLock() {
-			select {
-			case <-ctx.Done():
-				cancel()
-				return nil, ctx.Err()
-			case <-tick.C:
-			}
-		}
-	}
-	if ctx.Err() != nil {
-		a.mu.Unlock()
-		cancel()
-		return nil, ctx.Err()
-	}
-	release := func() {
-		a.commandKey = ""
-		a.commandHash = ""
-		a.origin = ""
-		a.principal = ""
-		a.acting = 0
-		a.mu.Unlock()
-		cancel()
-	}
-	if a.db == nil {
-		if e := a.catchUpWithFirst(ctx); e != nil {
-			release()
-			return nil, e
-		}
-		return release, nil
-	}
-	gate, e := a.db.BeginTx(ctx, nil)
+	finish, _, e := a.takeTurn(parent, nil)
 	if e != nil {
-		cancel()
-		release()
 		return nil, e
 	}
-	done := func() { gate.Rollback(); cancel(); release() }
-	if _, e = gate.ExecContext(ctx, "SELECT pg_advisory_xact_lock(hashtext($1))", a.db.schema); e == nil {
-		e = a.refreshCatalog(ctx)
-	}
-	if e == nil {
-		e = a.syncRecords(ctx)
-	}
-	if e == nil {
-		e = a.catchUpWithFirst(ctx)
-	}
-	if e != nil {
-		done()
-		return nil, e
-	}
-	return done, nil
+	return func() { finish() }, nil
 }
 
 func (a *Engine) recordPage(r Resource, id int, editor bool, after, limit int) (any, error) {
@@ -312,7 +262,8 @@ func (a *Engine) recordPage(r Resource, id int, editor bool, after, limit int) (
 	if limit > 0 {
 		query += " LIMIT " + bind(limit)
 	}
-	run := a.db.QueryContext
+	from, ctx := a.latest(ctx)
+	run := from.QueryContext
 	if a.readTx != nil {
 		run = a.readTx.QueryContext
 	}
@@ -404,7 +355,8 @@ func (a *Engine) linePage(ctx context.Context, r Resource, parent int, editor bo
 	if l.Position != "" {
 		order = "t." + q(l.Position) + "," + order
 	}
-	run := a.db.QueryContext
+	from, ctx := a.latest(ctx)
+	run := from.QueryContext
 	if a.readTx != nil {
 		run = a.readTx.QueryContext
 	}

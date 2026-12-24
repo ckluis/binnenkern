@@ -396,10 +396,13 @@ type Options struct {
 	KeepRows int
 	// WholeReads is told about every read of a whole list that stays in
 	// PostgreSQL, and who asked for it. Those get slower as the list grows.
-	WholeReads                     func(route, who string)
-	AppPrefix                      string
-	Release                        string
-	DisableObservation             bool
+	WholeReads         func(route, who string)
+	AppPrefix          string
+	Release            string
+	DisableObservation bool
+	// SaveApart gives every save a transaction of its own, also when many people
+	// save at the same moment.
+	SaveApart                      bool
 	Destinations                   map[string]Destination
 	Federation                     *Federation
 	Operations                     map[string]Operation
@@ -521,11 +524,15 @@ type Engine struct {
 	stop     chan struct{}
 	stopped  chan struct{}
 	mu       sync.RWMutex
-	opt      Options
-	config   Config
-	model    []Resource
-	state    State
-	db       *database
+	// line holds those who wait to save, and bundle the saves that share a
+	// transaction at this moment.
+	line   line
+	bundle *bundle
+	opt    Options
+	config Config
+	model  []Resource
+	state  State
+	db     *database
 	// group holds the companies next to this one, and first what this company
 	// knows about the one it follows.
 	group      *group
@@ -1683,9 +1690,16 @@ func (a *Engine) commit(s State) error {
 	dealt := a.dealt(s)
 	a.tell(s, erased)
 	a.adopt(s)
-	a.dropBlobs(dropped)
-	if dealt {
-		cmp.Or(a.group, a.opt.group).stir()
+	after := func() {
+		a.dropBlobs(dropped)
+		if dealt {
+			cmp.Or(a.group, a.opt.group).stir()
+		}
+	}
+	if b := a.bundle; b != nil {
+		b.after = append(b.after, after)
+	} else {
+		after()
 	}
 	return nil
 }

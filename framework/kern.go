@@ -654,7 +654,7 @@ func (a *Engine) publishPlan(s Snapshot, base int64, author, message string, ext
 	if s := b.upgraded; s != nil {
 		s.Revision = rev + 1
 		w := &Engine{config: b.config, model: b.model, state: a.state, db: a.db, opt: a.opt, actor: a.actor, version: id, principal: author, origin: "upgrade"}
-		if err = w.persistSQL(ctx, tx, *s, false); err != nil {
+		if err = w.persistSQL(directly(ctx, tx), *s, false); err != nil {
 			return 0, err
 		}
 	}

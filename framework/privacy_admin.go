@@ -46,7 +46,13 @@ func (a *Engine) access(r *http.Request, id Identity) error {
 	case "GET", "PUT", "PATCH", "POST", "DELETE", "HEAD":
 		method = r.Method
 	}
-	_, e := a.db.ExecContext(r.Context(), "INSERT INTO "+a.db.schema+"privacy_access(actor,surface,purposes) VALUES($1,$2,$3)", actor, method+" "+surface, strings.Join(id.Purposes, ", "))
+	text, args := "INSERT INTO "+a.db.schema+"privacy_access(actor,surface,purposes) VALUES($1,$2,$3)", []any{actor, method + " " + surface, strings.Join(id.Purposes, ", ")}
+	if b := a.bundle; b != nil {
+		// The answer waits until this is saved as well.
+		b.reads = append(b.reads, statement{text: text, args: args})
+		return nil
+	}
+	_, e := a.db.ExecContext(r.Context(), text, args...)
 	return e
 }
 func fake(f Field, id int) string {

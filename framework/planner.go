@@ -1,8 +1,6 @@
 package binnenkern
 
 import (
-	"context"
-	"database/sql"
 	"fmt"
 	"maps"
 	"slices"
@@ -268,7 +266,7 @@ func (a *Engine) rowDecision(r Resource, id int, receipt *actionReceipt, apply f
 	}
 	return r.project(x, true), nil
 }
-func (a *Engine) persistDelta(ctx context.Context, tx *sql.Tx, s State) error {
+func (a *Engine) persistDelta(w *writes, s State) error {
 	d := s.delta
 	r := d.resource
 	if d.before["version"] == d.after["version"] {
@@ -287,15 +285,10 @@ func (a *Engine) persistDelta(ctx context.Context, tx *sql.Tx, s State) error {
 		sets = append(sets, fmt.Sprintf("%s=$%d", q(f.Name), len(args)))
 	}
 	ns := a.db.schema
-	res, err := tx.ExecContext(ctx, "UPDATE "+ns+q(r.Table)+" SET "+strings.Join(sets, ",")+" WHERE "+q(r.prefix()+"_id")+"=$1 AND "+q(r.prefix()+"_version")+"=$2", args...)
-	if err != nil {
+	if err := w.only("UPDATE "+ns+q(r.Table)+" SET "+strings.Join(sets, ",")+" WHERE "+q(r.prefix()+"_id")+"=$1 AND "+q(r.prefix()+"_version")+"=$2", args...); err != nil {
 		return err
 	}
-	if n, _ := res.RowsAffected(); n != 1 {
-		return conflict
-	}
-	_, err = tx.ExecContext(ctx, "INSERT INTO "+ns+"record_changes VALUES($1,$2,$3,$4)", s.Revision, r.Route, num(d.after["id"]), encode(historyRow(r, d.after)))
-	return err
+	return w.add("INSERT INTO "+ns+"record_changes VALUES($1,$2,$3,$4)", s.Revision, r.Route, num(d.after["id"]), encode(historyRow(r, d.after)))
 }
 
 type sample struct {

@@ -382,7 +382,13 @@ func (i *index) sum(t total, counts func(Row) bool) *big.Rat {
 func (a *Engine) adopt(s State) {
 	i := s.index
 	touched := s.touched
-	defer func() { a.ripple(touched, i == nil || touched == nil) }()
+	defer func() {
+		if b := a.bundle; b != nil {
+			b.note(touched, i == nil || touched == nil)
+			return
+		}
+		a.ripple(touched, i == nil || touched == nil)
+	}()
 	if i == nil || s.touched == nil {
 		s.ready()
 		a.state = s
