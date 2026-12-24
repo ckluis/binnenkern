@@ -448,9 +448,15 @@ func (a *Engine) page(w http.ResponseWriter, r *http.Request, parts []string) {
 		b = bytes.ReplaceAll(b, []byte(":list"), []byte(parts[0]))
 	}
 	src := string(b)
-	if period := r.URL.Query().Get("period"); strings.Contains(src, " live>") && period != "" && period != "unknown" && period != "all" && period != "current" && !a.isPeriod(period) {
+	if period := r.URL.Query().Get("period"); strings.Contains(src, " live>") && period != "" && period != "unknown" && period != "all" && period != "current" && !a.isPeriod(period) && !(a.ownReportsPage(folder) && a.isPeriod(a.moving(period))) {
 		invalidView(w, r)
 		return
+	}
+	if a.ownReportsPage(folder) {
+		if next, ok := tidyReport(v.args); ok {
+			http.Redirect(w, r, address("/"+parts[0], next), 303)
+			return
+		}
 	}
 	fingerprint := sha256.New()
 	fingerprint.Write(b)

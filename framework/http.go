@@ -313,7 +313,7 @@ func (root *Engine) Handler() http.Handler {
 			a.calculateHTTP(w, r)
 			return
 		}
-		if a.exportHTTP(w, r, !reader) || a.importHTTP(w, r, !reader) || a.printHTTP(w, r, !reader) || a.viewsHTTP(w, r, !reader) || a.inboxHTTP(w, r, !reader) || a.discussionsHTTP(w, r, !reader) || a.filesHTTP(w, r, !reader) || a.mailHTTP(w, r, !reader) || a.schedulesHTTP(w, r, !reader) || a.automationsHTTP(w, r, !reader) || a.weekHTTP(w, r, !reader) || a.combinationsHTTP(w, r, !reader) || a.companiesHTTP(w, r, !reader) || a.ownHTTP(w, r, !reader) || a.ownListsHTTP(w, r, !reader) || a.commandsHTTP(w, r, !reader) || a.relationsHTTP(w, r, !reader) {
+		if a.exportHTTP(w, r, !reader) || a.importHTTP(w, r, !reader) || a.printHTTP(w, r, !reader) || a.viewsHTTP(w, r, !reader) || a.ownReportsHTTP(w, r, !reader) || a.inboxHTTP(w, r, !reader) || a.discussionsHTTP(w, r, !reader) || a.filesHTTP(w, r, !reader) || a.mailHTTP(w, r, !reader) || a.schedulesHTTP(w, r, !reader) || a.automationsHTTP(w, r, !reader) || a.weekHTTP(w, r, !reader) || a.combinationsHTTP(w, r, !reader) || a.companiesHTTP(w, r, !reader) || a.ownHTTP(w, r, !reader) || a.ownListsHTTP(w, r, !reader) || a.commandsHTTP(w, r, !reader) || a.relationsHTTP(w, r, !reader) {
 			return
 		}
 		if a.policy != nil && r.Method == "GET" && a.rolePage(w, r) {
@@ -395,7 +395,7 @@ func (root *Engine) Handler() http.Handler {
 				return
 			case "/commands.css":
 				w.Header().Set("Content-Type", "text/css")
-				fmt.Fprint(w, commandsCSS)
+				fmt.Fprint(w, commandsCSS, "\n", chartsCSS)
 				return
 			case "/live.js":
 				w.Header().Set("Content-Type", "application/javascript")

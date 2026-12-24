@@ -69,7 +69,7 @@ func wording(kind, op string) string {
 }
 
 // spans are periods that move with the calendar, so a saved view stays useful.
-var spans = [][2]string{{"thisMonth", "this month"}, {"lastMonth", "last month"}, {"thisQuarter", "this quarter"}, {"lastQuarter", "last quarter"}, {"thisYear", "this year"}, {"lastYear", "last year"}}
+var spans = [][2]string{{"thisMonth", "this month"}, {"lastMonth", "last month"}, {"thisQuarter", "this quarter"}, {"lastQuarter", "last quarter"}, {"thisYear", "this year"}, {"lastYear", "last year"}, {"last30Days", "last 30 days"}, {"last90Days", "last 90 days"}, {"last12Months", "last 12 months"}}
 
 func (a *Engine) moving(period string) string {
 	now, _ := time.Parse(time.DateOnly, a.day(0))
@@ -87,6 +87,13 @@ func (a *Engine) moving(period string) string {
 		return first.Format("2006")
 	case "lastYear":
 		return first.AddDate(-1, 0, 0).Format("2006")
+	case "last30Days":
+		return dayText(now.AddDate(0, 0, -29)) + ".." + dayText(now)
+	case "last90Days":
+		return dayText(now.AddDate(0, 0, -89)) + ".." + dayText(now)
+	case "last12Months":
+		// Whole months, so that a chart does not begin with half of one.
+		return dayText(first.AddDate(0, -11, 0)) + ".." + dayText(first.AddDate(0, 1, -1))
 	}
 	return period
 }
@@ -108,6 +115,23 @@ func (r *Resource) listedField(name string) *Field {
 	return nil
 }
 
+// throughField is a field of a linked record, such as the city of the customer
+// of an order. A report links to a list that is narrowed by one.
+func (v *view) throughField(r *Resource, path string) *Field {
+	own, next, linked := strings.Cut(path, ".")
+	link := r.listedField(own)
+	if !linked || link == nil || link.Ref == "" || link.Managed || link.protected() {
+		return nil
+	}
+	f := v.a.resource(link.Ref).fieldOrNil(next)
+	if !reportField(f) {
+		return nil
+	}
+	out := *f
+	out.Name, out.Label = path, link.Label+" · "+lowerFirst(f.Label)
+	return &out
+}
+
 // filters reads the conditions in the address. A condition that cannot be
 // applied is an error, because leaving it out would show too many records.
 func (v *view) filters(r *Resource) ([]listFilter, error) {
@@ -122,6 +146,11 @@ func (v *view) filters(r *Resource) ([]listFilter, error) {
 			return nil, errFilter
 		}
 		f := r.listedField(parts[0])
+		if strings.Contains(parts[0], ".") {
+			if f = v.throughField(r, parts[0]); parts[1] == "has" {
+				f = nil
+			}
+		}
 		if f == nil || wording(f.kind(), parts[1]) == "" {
 			return nil, errFilter
 		}

@@ -209,6 +209,8 @@ type Config struct {
 	// Spreads lay an amount out over months and book it part by part.
 	Spreads    map[string]Spread `json:"Spreads,omitempty"`
 	SavedViews *SavedViews       `json:"SavedViews,omitempty"`
+	// OwnReports lets people build reports and put them on dashboards.
+	OwnReports *OwnReports `json:"OwnReports,omitempty"`
 	// Discussions gives every record a conversation with mentions.
 	Discussions *Discussions `json:"Discussions,omitempty"`
 	// Files keeps files with any record. Mail sends email about one.
@@ -1017,6 +1019,9 @@ func (a *Engine) checkModel() error {
 		return err
 	}
 	if err := a.checkSavedViews(); err != nil {
+		return err
+	}
+	if err := a.checkOwnReports(); err != nil {
 		return err
 	}
 	if err := a.checkDiscussions(); err != nil {

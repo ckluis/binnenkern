@@ -181,6 +181,11 @@ func (a *Engine) internal() []string {
 	if a.config.SavedViews != nil {
 		out = append(out, a.config.SavedViews.Resource)
 	}
+	if c := a.config.OwnReports; c != nil {
+		if out = append(out, c.Resource); c.Boards != nil {
+			out = append(out, c.Boards.Resource)
+		}
+	}
 	if a.config.Inbox != nil && a.config.Inbox.Marks != nil {
 		out = append(out, a.config.Inbox.Marks.Resource)
 	}

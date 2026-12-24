@@ -76,6 +76,10 @@ func validateArguments(spec, in Row) error {
 			if max, ok := rule["maxItems"].(int); ok {
 				valid = valid && len(list) <= max
 			}
+			if item["type"] == "string" {
+				valid = valid && !slices.ContainsFunc(list, func(v any) bool { _, ok := v.(string); return !ok })
+				break
+			}
 			for i, v := range list {
 				entry, ok := v.(map[string]any)
 				if !ok {

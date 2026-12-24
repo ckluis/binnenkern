@@ -857,9 +857,10 @@ func (v *view) pick(l *list, r *Resource, filters []listFilter) *list {
 	}
 	next(func(l *list) *list { return l.found(strings.ToLower(strings.TrimSpace(v.args.Get("q")))) })
 	next(func(l *list) *list { return l.scoped(r.Route, v.args.Get("scope")) })
-	same := map[string][]any{}
+	same, fields := map[string][]any{}, map[string]*Field{}
 	for _, c := range filters {
 		key := c.field.Name
+		fields[key] = c.field
 		switch c.op {
 		case "missing", "present":
 			next(func(l *list) *list { return l.filter(key, c.op) })
@@ -877,8 +878,10 @@ func (v *view) pick(l *list, r *Resource, filters []listFilter) *list {
 			next(func(l *list) *list { return l.filter(key, c.op, v.operand(c)) })
 		}
 	}
-	for key, values := range same {
-		if f := r.field(key); f.Many != "" {
+	// The same question has the same text, so that its answer is found again.
+	for _, key := range sortedKeys(same) {
+		values := same[key]
+		if f := fields[key]; f.Many != "" {
 			var ids []string
 			for _, value := range values {
 				ids = append(ids, fmt.Sprint(value))

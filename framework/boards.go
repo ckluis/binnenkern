@@ -1,0 +1,632 @@
+package binnenkern
+
+import (
+	"cmp"
+	"encoding/json"
+	"fmt"
+	"net/url"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+)
+
+// shownTile is a report on a board as its reader sees it.
+type shownTile struct {
+	Name, Href string
+	Wide, At   int
+	Report     string
+	Answer     *reportAnswer
+	// Always tells that the report has no period, so the one of the board does
+	// not change it.
+	Always bool
+	// Gone tells the maker why there is nothing to see.
+	Gone string
+}
+type boardPage struct {
+	Board  keptReport
+	Boards []keptReport
+	Tiles  []shownTile
+	// Hidden is how many reports count what the reader cannot see.
+	Hidden  int
+	Period  string
+	Periods []reportEntry
+	Edit    bool
+	EditAt  string
+	DoneAt  string
+	// Reports can be added to the board.
+	Reports []keptReport
+	Roles   []reportEntry
+	Missing bool
+}
+
+// onBoard finds a report by its name on a board. A board shows a report to
+// everybody who sees the board, each with their own numbers.
+func (a *Engine) onBoard(id string) (keptReport, bool) {
+	c := a.config.OwnReports
+	if x, ok := c.Ready[id]; ok {
+		return keptReport{ID: id, Name: x.Name, Query: x.Query, Ready: true}, true
+	}
+	full := a.writer()
+	r := full.resource(c.Resource)
+	x := full.state.find(c.Resource, parseID(id))
+	if x == nil || x[r.field(c.Removed).Key] == true {
+		return keptReport{}, false
+	}
+	return keptReport{ID: id, Name: argString(x, r.field(c.Name).Key), Query: argString(x, r.field(c.Query).Key)}, true
+}
+
+// ownBoard is the dashboard that the address asks for, or the first one.
+func (v *view) ownBoard() (*boardPage, error) {
+	a, c := v.a, v.a.config.OwnReports
+	if c == nil || c.Boards == nil {
+		return nil, fmt.Errorf("this application has no dashboards")
+	}
+	out := &boardPage{Boards: a.ownBoards(), Period: v.args.Get("period")}
+	here := "/" + c.Boards.Page
+	if id := v.args.Get("board"); id != "" {
+		i := slices.IndexFunc(out.Boards, func(k keptReport) bool { return k.ID == id })
+		if i < 0 {
+			out.Missing = true
+			return out, nil
+		}
+		out.Board = out.Boards[i]
+	} else if len(out.Boards) > 0 {
+		// The ones for a role say more to it than those for everybody.
+		out.Board = out.Boards[0]
+		for _, k := range out.Boards {
+			if x, ok := c.Boards.Ready[k.ID]; k.Mine || ok && len(x.Roles) > 0 {
+				out.Board = k
+				break
+			}
+		}
+	} else {
+		return out, nil
+	}
+	if _, _, ok := a.span(a.moving(out.Period)); !ok {
+		out.Period = ""
+	}
+	base := url.Values{"board": {out.Board.ID}}
+	at := func(key, value string) string {
+		q := url.Values{"board": base["board"]}
+		if out.Period != "" {
+			q.Set("period", out.Period)
+		}
+		if v.args.Get("edit") == "yes" {
+			q.Set("edit", "yes")
+		}
+		q.Set(key, value)
+		return address(here, q)
+	}
+	out.Periods = append(out.Periods, reportEntry{Label: "As each report says", Href: at("period", ""), Active: out.Period == ""})
+	for _, s := range spans {
+		out.Periods = append(out.Periods, reportEntry{Label: a.spanName(s[0]), Href: at("period", s[0]), Active: out.Period == s[0]})
+	}
+	if out.Period != "" && !slices.ContainsFunc(spans, func(s [2]string) bool { return s[0] == out.Period }) {
+		out.Periods = append(out.Periods, reportEntry{Label: a.periodName(out.Period), Href: at("period", out.Period), Active: true})
+	}
+	out.Edit = out.Board.Edits && v.args.Get("edit") == "yes"
+	out.EditAt, out.DoneAt = at("edit", "yes"), at("edit", "")
+	if out.Board.Edits {
+		out.Reports = slices.DeleteFunc(a.ownReports(), func(k keptReport) bool { return k.Broken })
+		out.Roles = a.shareWith(out.Board.Shared)
+	}
+	var asks []*reportAsk
+	var tiles []shownTile
+	cache := map[string][]Row{}
+	for i, t := range out.Board.Tiles {
+		tile := shownTile{Wide: min(max(t.Wide, 1), 4), At: i, Report: t.Report}
+		k, ok := a.onBoard(t.Report)
+		var p *reportAsk
+		e := errReport
+		if ok {
+			tile.Name = k.Name
+			q, _ := url.ParseQuery(k.Query)
+			if out.Period != "" && q.Get("dated") != "" {
+				q.Set("period", out.Period)
+			}
+			tile.Always = out.Period != "" && q.Get("dated") == ""
+			p, e = a.readReport(q, cache)
+			q.Set("report", t.Report)
+			tile.Href = address("/"+c.Page, q)
+		}
+		if e != nil {
+			if !out.Board.Edits {
+				out.Hidden++
+				continue
+			}
+			if tile.Gone = "This report was removed."; ok {
+				tile.Gone = "You cannot see what this report counts."
+			}
+			p = nil
+		}
+		asks, tiles = append(asks, p), append(tiles, tile)
+	}
+	askTogether(asks)
+	for i, p := range asks {
+		if p != nil {
+			x, e := p.work()
+			if e != nil {
+				return nil, e
+			}
+			tiles[i].Answer = x
+		}
+	}
+	out.Tiles = tiles
+	return out, nil
+}
+
+// askTogether asks PostgreSQL about several reports at once. The answers are
+// remembered, so working out the reports one by one finds them.
+func askTogether(asks []*reportAsk) {
+	var work []func()
+	for _, p := range asks {
+		if p == nil {
+			continue
+		}
+		both := []*reportAsk{p}
+		if old, _, _ := p.earlier(); old != nil {
+			both = append(both, old)
+		}
+		for _, p := range both {
+			if p.v.lazily(p.r.Route) == nil {
+				continue
+			}
+			rows, e := p.v.chosen(p.r)
+			l, ok := rows.(*list)
+			if e != nil || !ok || l.read {
+				continue
+			}
+			if text, args, ok := p.question(l); ok {
+				c := l.with()
+				c.args = args
+				work = append(work, func() { c.answer("json_agg(w.body)", text) })
+			}
+		}
+	}
+	if len(work) < 2 {
+		return
+	}
+	var wait sync.WaitGroup
+	var mu sync.Mutex
+	var stopped any
+	turns := make(chan struct{}, 4)
+	for _, one := range work {
+		wait.Add(1)
+		go func() {
+			defer wait.Done()
+			turns <- struct{}{}
+			defer func() {
+				<-turns
+				if v := recover(); v != nil {
+					mu.Lock()
+					stopped = v
+					mu.Unlock()
+				}
+			}()
+			one()
+		}()
+	}
+	wait.Wait()
+	if stopped != nil {
+		// The request that asked decides what happens next.
+		panic(stopped)
+	}
+}
+
+// keepBoard makes a board or changes one thing about it.
+func (a *Engine) keepBoard(id string, form url.Values) (Row, error) {
+	c := a.config.OwnReports.Boards
+	if !a.opens(c.Page) {
+		return nil, forbidden
+	}
+	return a.put(c.shelf(), id, form, func(old string) (string, error) {
+		tiles := []BoardTile{}
+		if old != "" && json.Unmarshal([]byte(old), &tiles) != nil {
+			return "", fmt.Errorf("this dashboard cannot be read")
+		}
+		if from := form.Get("copy"); id == "" && from != "" {
+			i := slices.IndexFunc(a.ownBoards(), func(k keptReport) bool { return k.ID == from })
+			if i < 0 {
+				return "", missing
+			}
+			tiles = slices.Clone(a.ownBoards()[i].Tiles)
+		}
+		if name := form.Get("add"); name != "" {
+			k, ok := a.ownReport(name)
+			if !ok {
+				return "", errReport
+			}
+			if len(tiles) >= mostTiles {
+				return "", fmt.Errorf("a dashboard has room for %d reports", mostTiles)
+			}
+			wide := 2
+			q, _ := url.ParseQuery(k.Query)
+			if p, e := a.readReport(q, nil); e == nil && (len(p.by) == 0 || p.chart == "number") {
+				wide = 1
+			}
+			tiles = append(tiles, BoardTile{Report: name, Wide: wide})
+		}
+		if form.Has("order") {
+			var next []BoardTile
+			var seen []int
+			for _, text := range strings.Split(form.Get("order"), ",") {
+				i, e := strconv.Atoi(text)
+				if e != nil || i < 0 || i >= len(tiles) || slices.Contains(seen, i) {
+					return "", conflict
+				}
+				seen, next = append(seen, i), append(next, tiles[i])
+			}
+			if len(next) != len(tiles) {
+				return "", conflict
+			}
+			tiles = next
+		}
+		if form.Has("tile") {
+			// Somebody else may have changed the board since this page was drawn.
+			i, e := strconv.Atoi(form.Get("tile"))
+			if e != nil || i < 0 || i >= len(tiles) || tiles[i].Report != form.Get("report") {
+				return "", conflict
+			}
+			switch {
+			case form.Get("drop") == "yes":
+				tiles = slices.Delete(tiles, i, i+1)
+			case form.Has("wide"):
+				tiles[i].Wide = min(max(parseID(form.Get("wide")), 1), 4)
+			case form.Has("move"):
+				to := min(max(parseID(form.Get("move")), 0), len(tiles)-1)
+				t := tiles[i]
+				tiles = slices.Insert(slices.Delete(tiles, i, i+1), to, t)
+			}
+		}
+		return string(encode(tiles)), nil
+	})
+}
+
+// What follows is what the page of a report offers.
+
+// reportEntry is one choice in a menu.
+type reportEntry struct {
+	Key, Label, Href string
+	Active           bool
+}
+type reportMenu struct {
+	Title   string
+	Entries []reportEntry
+}
+
+// reportPick is a part of the report that has been chosen.
+type reportPick struct {
+	Label, Remove string
+	// Ways are the periods of a group, or the ways to work out a number.
+	Ways  []reportEntry
+	Menus []reportMenu
+	// First is the number that the chart shows. Lead puts another one there.
+	First bool
+	Lead  string
+}
+type reportPage struct {
+	// Here is the page of reports, and Query what is asked now.
+	Here, Query string
+	// Reports is the library, when the address asks for none.
+	Reports []keptReport
+	Asked   bool
+	Report  keptReport
+	Changed bool
+	Missing bool
+	Problem string
+	Answer  *reportAnswer
+	Sources []reportEntry
+	Scopes  []reportEntry
+	By      []reportPick
+	AddBy   []reportMenu
+	Sums    []reportPick
+	AddSum  []reportPick
+	Days    []reportEntry
+	Dated   []reportEntry
+	Periods []reportEntry
+	Compare []reportEntry
+	Charts  []reportEntry
+	Sorts   []reportEntry
+	Limits  []reportEntry
+	Filters []Row
+	Keep    []Row
+	Export  string
+	// Back is the report as it was saved.
+	Back   string
+	Boards []keptReport
+	Roles  []reportEntry
+}
+
+func (a *Engine) shareWith(shared string) []reportEntry {
+	var out []reportEntry
+	for _, role := range a.roleNames() {
+		if role != "admin" {
+			out = append(out, reportEntry{Key: role, Label: a.roleLabel(role), Active: slices.Contains(strings.Split(shared, ","), role)})
+		}
+	}
+	return out
+}
+
+// ownReportPage gives the page of reports everything it can show.
+func (v *view) ownReportPage() (*reportPage, error) {
+	a, c := v.a, v.a.config.OwnReports
+	if c == nil {
+		return nil, fmt.Errorf("this application has no reports")
+	}
+	out := &reportPage{Here: "/" + c.Page}
+	ask := v.args
+	if id := ask.Get("report"); id != "" {
+		k, ok := a.ownReport(id)
+		if !ok && !ask.Has("on") {
+			out.Missing = true
+			return out, nil
+		}
+		// A report that somebody opened from a board may not be shared itself.
+		if out.Report = k; !ask.Has("on") {
+			ask, _ = url.ParseQuery(k.Query)
+		}
+		if saved, _ := url.ParseQuery(k.Query); ok {
+			out.Changed = reportQuery(ask) != reportQuery(saved)
+			out.Back = k.Href
+		}
+	}
+	for i := range a.model {
+		if r := a.reportable(a.model[i].Route); r != nil {
+			out.Sources = append(out.Sources, reportEntry{Key: r.Route, Label: r.plural(), Href: address(out.Here, url.Values{"on": {r.Route}}), Active: r.Route == ask.Get("on")})
+		}
+	}
+	slices.SortFunc(out.Sources, func(x, y reportEntry) int { return strings.Compare(x.Label, y.Label) })
+	if !ask.Has("on") {
+		out.Reports = a.ownReports()
+		return out, nil
+	}
+	out.Asked, out.Query = true, reportQuery(ask)
+	p, e := a.readReport(ask, nil)
+	if e != nil {
+		out.Problem = e.Error()
+		return out, nil
+	}
+	now, _ := url.ParseQuery(out.Query)
+	at := func(change func(q url.Values)) string {
+		q, _ := url.ParseQuery(out.Query)
+		change(q)
+		if out.Report.ID != "" {
+			q.Set("report", out.Report.ID)
+		}
+		return address(out.Here, q)
+	}
+	set := func(key, value string) string { return at(func(q url.Values) { q.Set(key, value) }) }
+	put := func(key string, i int, value ...string) string {
+		return at(func(q url.Values) {
+			list := slices.Clone(now[key])
+			q[key] = slices.Concat(list[:i], value, list[min(i+1, len(list)):])
+		})
+	}
+	r := p.r
+	for i, b := range p.by {
+		text := strings.TrimSuffix(b.Path+":"+b.Step, ":")
+		pick := reportPick{Label: b.Label, Remove: put("by", i)}
+		if b.Step != "" {
+			for _, s := range reportSteps {
+				pick.Ways = append(pick.Ways, reportEntry{Key: s[0], Label: s[1], Href: put("by", i, b.Path+":"+s[0]), Active: s[0] == b.Step})
+			}
+		}
+		pick.Menus = v.byMenus(r, func(path string) reportEntry {
+			return reportEntry{Href: put("by", i, path), Active: path == b.Path || path+":"+b.Step == text}
+		})
+		out.By = append(out.By, pick)
+	}
+	if len(p.by) < 2 {
+		out.AddBy = v.byMenus(r, func(path string) reportEntry { return reportEntry{Href: put("by", len(p.by), path)} })
+	}
+	// The address leaves count out when it is all there is.
+	sums := now["sum"]
+	if len(sums) == 0 {
+		sums = []string{"count"}
+		now["sum"] = sums
+	}
+	for i, m := range p.sums {
+		pick := reportPick{Label: m.Label, First: i == 0}
+		if len(p.sums) > 1 {
+			pick.Remove = put("sum", i)
+		}
+		if i > 0 {
+			pick.Lead = at(func(q url.Values) {
+				q["sum"] = append([]string{m.Key}, slices.Delete(slices.Clone(sums), i, i+1)...)
+			})
+		}
+		kind := "days"
+		if m.f != nil && m.until == nil {
+			kind = m.f.kind()
+		}
+		if name, _, ok := strings.Cut(m.Key, ":"); ok {
+			for _, how := range reportHows[kind] {
+				pick.Ways = append(pick.Ways, reportEntry{Key: how[0], Label: how[1], Href: put("sum", i, name+":"+how[0]), Active: how[0] == m.How})
+			}
+		}
+		out.Sums = append(out.Sums, pick)
+	}
+	if len(p.sums) < mostSums {
+		out.AddSum = v.sumMenus(r, func(key string) reportEntry {
+			return reportEntry{Href: put("sum", len(sums), key), Active: slices.Contains(sums, key)}
+		})
+	}
+	several := v.unused()
+	for _, f := range r.listed() {
+		if f.kind() == "date" && !f.Quiet && reportField(&f) && !slices.Contains(several, f.Name) {
+			out.Days = append(out.Days, reportEntry{Key: f.Name, Label: f.Label})
+			out.Dated = append(out.Dated, reportEntry{Key: f.Name, Label: f.Label, Href: at(func(q url.Values) {
+				q.Set("dated", f.Name)
+				if q.Get("period") == "" {
+					q.Set("period", "thisYear")
+				}
+			}), Active: p.dated == f.Name})
+		}
+	}
+	// A line has the days of its document.
+	if l := a.config.Lines[r.Route]; l.Parent != "" {
+		if to := a.resource(l.Parent); to != nil && r.field(l.Link) != nil {
+			for _, f := range to.listed() {
+				if path := l.Link + "." + f.Name; f.kind() == "date" && !f.Quiet && reportField(&f) {
+					out.Dated = append(out.Dated, reportEntry{Key: path, Label: to.noun() + " · " + lowerFirst(f.Label), Href: at(func(q url.Values) {
+						q.Set("dated", path)
+						if q.Get("period") == "" {
+							q.Set("period", "thisYear")
+						}
+					}), Active: p.dated == path})
+				}
+			}
+		}
+	}
+	if p.dated != "" {
+		out.Periods = append(out.Periods, reportEntry{Label: "All time", Href: at(func(q url.Values) { q.Del("period"); q.Del("compare") }), Active: p.period == ""})
+		for _, s := range spans {
+			out.Periods = append(out.Periods, reportEntry{Key: s[0], Label: a.spanName(s[0]), Href: set("period", s[0]), Active: p.period == s[0]})
+		}
+		if p.period != "" && !slices.ContainsFunc(spans, func(s [2]string) bool { return s[0] == p.period }) {
+			out.Periods = append(out.Periods, reportEntry{Key: p.period, Label: a.periodName(p.period), Href: set("period", p.period), Active: true})
+		}
+	}
+	if p.period != "" {
+		for _, x := range [][2]string{{"", "Nothing"}, {"prior", "The period before"}, {"year", "A year earlier"}} {
+			out.Compare = append(out.Compare, reportEntry{Key: x[0], Label: x[1], Href: set("compare", x[0]), Active: p.compare == x[0]})
+		}
+	}
+	for _, name := range a.config.Presentation[r.Route].Views {
+		out.Scopes = append(out.Scopes, reportEntry{Key: name, Label: humanName(name), Href: set("scope", name), Active: name == ask.Get("scope")})
+	}
+	if len(out.Scopes) > 0 {
+		out.Scopes = slices.Insert(out.Scopes, 0, reportEntry{Label: "All " + strings.ToLower(r.plural()), Href: set("scope", ""), Active: ask.Get("scope") == ""})
+	}
+	if out.Answer, e = p.work(); e != nil {
+		return nil, e
+	}
+	for _, x := range reportCharts {
+		out.Charts = append(out.Charts, reportEntry{Key: x[0], Label: x[1], Href: set("chart", x[0]), Active: out.Answer.Chart == x[0]})
+	}
+	if len(p.by) > 0 {
+		for _, m := range p.sums {
+			out.Sorts = append(out.Sorts, reportEntry{Key: "-" + m.Key, Label: m.Label + ", highest first", Href: set("sort", "-"+m.Key), Active: p.sort == "-"+m.Key},
+				reportEntry{Key: m.Key, Label: m.Label + ", lowest first", Href: set("sort", m.Key), Active: p.sort == m.Key})
+		}
+		first, last := "A to Z", "Z to A"
+		if p.by[0].Step != "" {
+			first, last = "oldest first", "newest first"
+		}
+		out.Sorts = append(out.Sorts, reportEntry{Key: "name", Label: p.by[0].Label + ", " + first, Href: set("sort", "name"), Active: p.sort == "name"},
+			reportEntry{Key: "-name", Label: p.by[0].Label + ", " + last, Href: set("sort", "-name"), Active: p.sort == "-name"})
+		if p.sort == "" {
+			usual := "-" + p.sums[0].Key
+			if p.by[0].Step != "" || p.by[0].f.kind() == "choice" {
+				usual = "name"
+			}
+			for i := range out.Sorts {
+				out.Sorts[i].Active = out.Sorts[i].Key == usual
+			}
+		}
+		for _, n := range []int{0, 5, 10, 20, 50} {
+			text := strconv.Itoa(n)
+			label := "First " + text
+			if n == 0 {
+				text, label = "", "All"
+			}
+			out.Limits = append(out.Limits, reportEntry{Key: text, Label: label, Href: set("limit", text), Active: p.limit == n})
+		}
+	}
+	here := &view{a: a, path: out.Here, args: now, cache: map[string][]Row{}}
+	if len(now["sum"]) == 1 && now["sum"][0] == "count" {
+		now.Del("sum")
+	}
+	if out.Report.ID != "" {
+		now.Set("report", out.Report.ID)
+	}
+	if out.Filters, e = here.activeFilters(r.Route); e != nil {
+		return nil, e
+	}
+	out.Keep = here.keep()
+	out.Export = "/api/own-reports?format=csv&" + now.Encode()
+	if c.Boards != nil && a.opens(c.Boards.Page) {
+		out.Boards = slices.DeleteFunc(a.ownBoards(), func(k keptReport) bool { return !k.Edits })
+	}
+	out.Roles = a.shareWith(out.Report.Shared)
+	return out, nil
+}
+
+// byMenus lists what records can be grouped by: their own fields, and those of
+// the records they link to.
+func (v *view) byMenus(r *Resource, entry func(path string) reportEntry) []reportMenu {
+	several := v.unused()
+	own := reportMenu{}
+	var out []reportMenu
+	fits := func(r *Resource, f *Field) bool {
+		return dividing(f) && !f.Quiet && !f.Unique && !slices.Contains(several, f.Name) && f.Name != v.a.titleField(r)
+	}
+	for i := range r.Fields {
+		f := &r.Fields[i]
+		if !fits(r, f) {
+			continue
+		}
+		e := entry(f.Name)
+		e.Key, e.Label = f.Name, f.Label
+		own.Entries = append(own.Entries, e)
+		to := v.a.resource(f.Ref)
+		if f.Ref == "" || f.Managed || to == nil || to.Route == v.a.config.IdentityResource {
+			continue
+		}
+		menu := reportMenu{Title: f.Label}
+		for j := range to.Fields {
+			if g := &to.Fields[j]; fits(to, g) && (g.kind() != "date" || v.a.config.Lines[r.Route].Link == f.Name) && g.Ref != r.Route {
+				e := entry(f.Name + "." + g.Name)
+				e.Key, e.Label = f.Name+"."+g.Name, g.Label
+				menu.Entries = append(menu.Entries, e)
+			}
+		}
+		if len(menu.Entries) > 0 {
+			out = append(out, menu)
+		}
+	}
+	return append([]reportMenu{own}, out...)
+}
+
+// titleField is the name of a record, which says nothing in a group.
+func (a *Engine) titleField(r *Resource) string {
+	return cmp.Or(a.config.Presentation[r.Route].Title, r.prefix()+"_name")
+}
+
+// sumMenus lists the numbers that can be worked out, each with its ways.
+func (v *view) sumMenus(r *Resource, entry func(key string) reportEntry) []reportPick {
+	a := v.a
+	count := entry("count")
+	count.Label = "Number of " + strings.ToLower(r.plural())
+	out := []reportPick{{Label: count.Label, Ways: []reportEntry{count}}}
+	homes := map[string]bool{}
+	for _, f := range r.Fields {
+		homes[f.Home] = true
+	}
+	several := v.unused()
+	for i := range r.Fields {
+		f := &r.Fields[i]
+		kind := f.kind()
+		if f.Quiet || f.Ref == "" && homes[f.Name] || slices.Contains(several, f.Name) {
+			continue
+		}
+		pick := reportPick{Label: f.Label}
+		for _, how := range reportHows[kind] {
+			m, ok := a.readSum(r, f.Name+":"+how[0])
+			if !ok {
+				break
+			}
+			e := entry(m.Key)
+			e.Key, e.Label = m.Key, how[1]
+			if kind == "link" {
+				pick.Label = m.Label
+			}
+			pick.Ways = append(pick.Ways, e)
+		}
+		if len(pick.Ways) > 0 {
+			out = append(out, pick)
+		}
+	}
+	return out
+}

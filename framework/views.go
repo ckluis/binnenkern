@@ -640,7 +640,7 @@ func (v *view) functions(ctx Row) template.FuncMap {
 			}
 			return v.a.statement(name, idIn(id), period, v.a.policy == nil, newest)
 		}, "single": v.single, "printable": func(route string) bool { p, ok := v.a.config.Prints[route]; return ok && v.a.opens(p.page(route)) },
-		"importable": v.importable, "suggestions": v.suggestions, "batches": v.batches, "edits": v.edits, "changes": v.changes, "runs": v.runs, "savedViews": v.savedViews, "spans": func() [][2]string { return spans },
+		"importable": v.importable, "suggestions": v.suggestions, "batches": v.batches, "edits": v.edits, "changes": v.changes, "runs": v.runs, "savedViews": v.savedViews, "ownReportPage": v.ownReportPage, "ownReports": v.a.ownReports, "ownBoards": v.a.ownBoards, "ownBoard": v.ownBoard, "spans": func() [][2]string { return spans },
 		"address":      func(path string) string { return address(path, maps.Clone(v.args)) },
 		"presentation": func(route string) Presentation { return v.a.config.Presentation[route] },
 		"canReport": func(name string) bool {

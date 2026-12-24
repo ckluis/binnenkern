@@ -264,6 +264,7 @@ func (a *Engine) tools(editor bool) []Row {
 	if editor || a.policy != nil {
 		tools = append(tools, a.planningTools()...)
 		tools = append(tools, a.figureTools(editor)...)
+		tools = append(tools, a.ownReportTools()...)
 		tools = append(tools, a.traceTools()...)
 	}
 	tools = append(tools, a.operationTools(editor)...)
@@ -322,6 +323,9 @@ func (a *Engine) call(editor bool, name string, in Row) (any, error) {
 	}
 	if name == "analysis" || name == "outlook" || name == "envelope" {
 		return a.figuresCall(name, in, editor)
+	}
+	if a.config.OwnReports != nil && (name == "report" || name == "report_choices") {
+		return a.ownReportCall(name, in)
 	}
 	switch name {
 	case "number_history":
