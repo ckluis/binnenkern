@@ -52,6 +52,8 @@ type Policy struct {
 	Pages  []string `json:"Pages,omitempty"`
 	Create []string `json:"Create,omitempty"`
 	Edit   []string `json:"Edit,omitempty"`
+	// Merge lists the records of which this role can make one out of two.
+	Merge []string `json:"Merge,omitempty"`
 	// Email lists the records this role may write emails about.
 	Email []string `json:"Email,omitempty"`
 	// Notes lists the records this role writes notes and calls on. It reads the

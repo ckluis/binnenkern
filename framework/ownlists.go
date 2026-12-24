@@ -211,7 +211,7 @@ func (s *Snapshot) withoutLists() {
 	}
 	policies := maps.Clone(c.Policies)
 	for role, p := range policies {
-		for _, list := range []*[]string{&p.Shared, &p.Pages, &p.Create, &p.Edit, &p.Notes} {
+		for _, list := range []*[]string{&p.Shared, &p.Pages, &p.Create, &p.Edit, &p.Merge, &p.Notes} {
 			if slices.ContainsFunc(*list, isOwnList) {
 				*list = leaving(*list, isOwnList)
 			}
@@ -286,7 +286,7 @@ func (s Snapshot) bare() Snapshot {
 	s = s.withOwn(custom{})
 	c := &s.Config
 	for role, p := range c.Policies {
-		for _, list := range []*[]string{&p.Shared, &p.Pages, &p.Create, &p.Edit, &p.Notes} {
+		for _, list := range []*[]string{&p.Shared, &p.Pages, &p.Create, &p.Edit, &p.Merge, &p.Notes} {
 			if len(*list) == 0 {
 				*list = nil
 			}

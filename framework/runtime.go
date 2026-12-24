@@ -133,6 +133,7 @@ func (a *Engine) syncRecords(ctx context.Context) error {
 	next.Rollouts, next.Sequences, next.Subscription = fresh.Rollouts, fresh.Sequences, fresh.Subscription
 	next.Checks, next.Feedback, next.Revision = fresh.Checks, fresh.Feedback, rev
 	next.Companies, next.Taken, next.Follows, next.Behind = fresh.Companies, fresh.Taken, fresh.Follows, fresh.Behind
+	next.Merged, next.Apart = fresh.Merged, fresh.Apart
 	if err = a.loadHistory(ctx, tx, &next, a.state.Revision); err != nil {
 		return err
 	}

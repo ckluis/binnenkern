@@ -201,6 +201,9 @@ func (v *view) activity(route string, id any) []Row {
 		}
 	}
 	include(r.Alias, about)
+	for _, id := range main.state.absorbed(route, about) {
+		include(r.Alias, id)
+	}
 	for i := range v.a.model {
 		other := &v.a.model[i]
 		if v.a.policy != nil && (v.a.isLine(other.Route) || slices.Contains(v.a.internal(), other.Route)) {

@@ -568,6 +568,8 @@ type sharedRecord struct {
 	route  string
 	id     int
 	values Row
+	// into is the record that it became, when it is gone.
+	into int
 	// first are the values that every company fills in by itself, for a
 	// company that does not have the record yet.
 	first Row
@@ -648,7 +650,9 @@ func (a *Engine) catchUpWithFirst(ctx context.Context) error {
 		}
 		slices.Sort(ids)
 		for _, id := range ids {
-			told = append(told, main.tellOf(route, id, main.state.find(route, id)))
+			x := main.tellOf(route, id, main.state.find(route, id))
+			x.into = main.state.into(route, id)
+			told = append(told, x)
 		}
 	}
 	revision, tops := main.state.Revision, map[string]int{}
@@ -794,6 +798,7 @@ func (a *Engine) takeOver(s *State, told []sharedRecord) (bool, error) {
 		before, now Row
 	}
 	var steps []step
+	var lost []sharedRecord
 	moved := false
 	for _, x := range told {
 		r := a.resource(x.route)
@@ -806,8 +811,7 @@ func (a *Engine) takeOver(s *State, told []sharedRecord) (bool, error) {
 		}
 		if x.values == nil {
 			if old != nil {
-				s.remove(x.route, x.id)
-				moved = true
+				lost = append(lost, x)
 			}
 			continue
 		}
@@ -830,6 +834,16 @@ func (a *Engine) takeOver(s *State, told []sharedRecord) (bool, error) {
 			}
 		}
 		steps = append(steps, step{*r, before, row})
+	}
+	for _, x := range lost {
+		moved = true
+		if x.into > 0 && s.find(x.route, x.into) != nil {
+			if _, e := a.repoint(s, *a.resource(x.route), x.id, x.into); e != nil {
+				return moved, e
+			}
+			continue
+		}
+		s.remove(x.route, x.id)
 	}
 	for _, x := range steps {
 		if x.before != nil {
@@ -876,6 +890,7 @@ func (a *Engine) passToFirst(s *State) error {
 				continue
 			}
 			x := a.tellOf(route, id, after)
+			x.into = s.into(route, id)
 			if before != nil {
 				x.first = nil
 			}

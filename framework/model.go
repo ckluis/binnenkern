@@ -247,6 +247,8 @@ type Config struct {
 	// below each other.
 	Relations map[string]Relations `json:"Relations,omitempty"`
 	Trees     map[string]Tree      `json:"Trees,omitempty"`
+	// Merges make one record of two that stand for the same thing.
+	Merges map[string]Merge `json:"Merges,omitempty"`
 	// Rounds are periods that repeat for every team, such as cycles.
 	Rounds map[string]Rounds `json:"Rounds,omitempty"`
 	// Structures are things made of other things, over any number of levels.
@@ -357,6 +359,10 @@ type State struct {
 	Taken     int               `json:"taken,omitempty"`
 	Follows   int64             `json:"follows,omitempty"`
 	Behind    map[string]string `json:"behind,omitempty"`
+	// Merged says which record another one became, such as accounts/7: 2. Apart
+	// holds pairs that look alike and are different, such as accounts/2-7.
+	Merged map[string]int  `json:"merged,omitempty"`
+	Apart  map[string]bool `json:"apart,omitempty"`
 	// Own are the fields of an administrator, for a store in a file. With
 	// PostgreSQL they are part of the stored definitions.
 	Own      map[string][]Field `json:"own,omitempty"`
@@ -1143,6 +1149,9 @@ func (a *Engine) checkModel() error {
 		return err
 	}
 	if err := a.checkStatements(); err != nil {
+		return err
+	}
+	if err := a.checkMerges(); err != nil {
 		return err
 	}
 	if err := a.checkImports(); err != nil {

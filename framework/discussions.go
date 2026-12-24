@@ -157,7 +157,11 @@ func (a *Engine) recordLink(v any) any {
 	if m := recordNumber.FindStringSubmatch(strings.ToLower(s)); m != nil && m[1] != "" {
 		for i := range a.model {
 			if a.model[i].answersTo(m[1]) {
-				return joinRecord(a.model[i].Route, parseID(m[2]))
+				id := parseID(m[2])
+				if to := a.main().state.into(a.model[i].Route, id); to > 0 {
+					id = to
+				}
+				return joinRecord(a.model[i].Route, id)
 			}
 		}
 	}

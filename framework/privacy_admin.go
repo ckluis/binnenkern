@@ -130,6 +130,7 @@ type cleanup struct {
 	runDay    string
 	resource  string
 	id        int
+	also      []int // records that became this one
 	cutoff    time.Time
 }
 
@@ -146,8 +147,12 @@ func (a *Engine) cleanupSQL(ctx context.Context, tx *sql.Tx, c *cleanup) error {
 	} else if _, e := tx.ExecContext(ctx, "DELETE FROM "+ns+"obs_event WHERE recorded<$1", c.cutoff); e != nil {
 		return e
 	}
-	if err := a.clearLinkedEvents(ctx, tx, c); err != nil {
-		return err
+	for _, id := range append([]int{c.id}, c.also...) {
+		one := *c
+		one.id = id
+		if err := a.clearLinkedEvents(ctx, tx, &one); err != nil {
+			return err
+		}
 	}
 	if !c.cutoff.IsZero() {
 		if _, e := tx.ExecContext(ctx, "DELETE FROM "+ns+"privacy_access WHERE recorded<$1", c.cutoff); e != nil {
@@ -169,8 +174,10 @@ func (a *Engine) cleanupSQL(ctx context.Context, tx *sql.Tx, c *cleanup) error {
 		if len(names) == 0 {
 			continue
 		}
-		if _, e := tx.ExecContext(ctx, "UPDATE "+ns+"record_changes SET body=body-$1::text[] WHERE resource=$2 AND ($3::bigint=0 OR record_id=$3) AND body ?| $1::text[]", names, r.Route, c.id); e != nil {
-			return e
+		for _, id := range append([]int{c.id}, c.also...) {
+			if _, e := tx.ExecContext(ctx, "UPDATE "+ns+"record_changes SET body=body-$1::text[] WHERE resource=$2 AND ($3::bigint=0 OR record_id=$3) AND body ?| $1::text[]", names, r.Route, id); e != nil {
+				return e
+			}
 		}
 	}
 	return nil
@@ -234,13 +241,17 @@ func (a *Engine) runCleanup(in Row, now time.Time, automatic bool) (Row, error) 
 			return nil, missing
 		}
 		x["version"] = float64(num(x["version"]) + 1)
-		for i, event := range s.Events {
-			if event["kind"] == r.Alias && num(event["id"]) == c.id {
-				s.retext(i, removedText)
+		// What became this record had personal data of the same person.
+		c.also = s.absorbed(c.resource, c.id)
+		for _, id := range append([]int{c.id}, c.also...) {
+			for i, event := range s.Events {
+				if event["kind"] == r.Alias && num(event["id"]) == id {
+					s.retext(i, removedText)
+				}
 			}
-		}
-		for _, x := range a.main().pastEvents(&s, "body->>'kind'=$1 AND body->>'id'=$2", r.Alias, strconv.Itoa(c.id)) {
-			s.retell(x, removedText)
+			for _, x := range a.main().pastEvents(&s, "body->>'kind'=$1 AND body->>'id'=$2", r.Alias, strconv.Itoa(id)) {
+				s.retell(x, removedText)
+			}
 		}
 		a.forget(&s, c.resource, c.id)
 		s.event(*r, c.id, "Protected fields removed", "privacy")

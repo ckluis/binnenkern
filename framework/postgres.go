@@ -334,11 +334,14 @@ func (a *Engine) removable(route string) bool {
 	_, planned := a.config.Spreads[route]
 	c := a.config.Automations
 	rule := c != nil && (c.Rules.Resource == route || c.Runs.Resource == route)
-	return due || planned || mention || rule || a.isLine(route) || a.config.Imports[route].Batch != "" || a.config.Weeks[route].Day != "" || slices.Contains(a.relationLists(), route)
+	_, merges := a.config.Merges[route]
+	// Somebody who followed both records follows one afterwards.
+	merges = merges || d != nil && d.Follows.Resource == route && len(a.config.Merges) > 0
+	return merges || due || planned || mention || rule || a.isLine(route) || a.config.Imports[route].Batch != "" || a.config.Weeks[route].Day != "" || slices.Contains(a.relationLists(), route)
 }
 
 // removeLine deletes a line the document dropped, a record of an import that
-// is taken back, an emptied cell of a week, a planned part, an automation, or a mention that a message no
+// is taken back, an emptied cell of a week, a planned part, an automation, a record that became another one, or a mention that a message no
 // longer has. Its last image is already in the journal, so the entry written here only marks the removal.
 func (a *Engine) removeLine(ctx context.Context, tx *sql.Tx, s State, r Resource, id int) error {
 	if !a.removable(r.Route) {
