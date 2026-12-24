@@ -884,6 +884,14 @@ An administrator can also put the fields of a form in another order, under headi
   {{with index $part.Headings .Name}}<h2>{{.}}</h2>{{end}}<label>{{.Label}} …</label>{{end}}{{end}}
 ```
 
+A page of a record with an order of its own can follow an arrangement too. `laidOut .route` tells whether somebody arranged that kind of record, and `placedParts .route .id ""` gives the headings with the fields that have a value or can change on this record. The title is not among them. Name in the last argument the fields that your page shows in a place of its own, such as a long note:
+
+```html
+{{if laidOut .route}}{{range placedParts .route .id "dea_note"}}<h2>{{or .name "Details"}}</h2><dl>{{range .fields}}
+  <dt>{{.Label}}</dt><dd>{{cell . $record}}</dd>{{end}}</dl>{{end}}
+{{else}}<h2>Details</h2> …{{end}}
+```
+
 `recordParts .route` gives the same order for the page of a record. A role that does not see a field does not get it from the API, search or exports either. What a role needs for its own work can’t be hidden from it.
 
 `Unasked` and `Later` in `Presentation` keep fields out of the forms you ship. Name in `Unasked` what an action fills in, and in `Later` what makes sense only once the record exists, such as the date it was closed. The address can still give a value, as in `/create?resource=leads&lea_status=New`.

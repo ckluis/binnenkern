@@ -147,6 +147,13 @@ func (v *view) laid(route string) (Layout, bool) {
 	return l, ok
 }
 
+// laidOut tells whether an administrator arranged a kind of record, so its page
+// can follow that and not its own order.
+func (v *view) laidOut(route string) bool {
+	_, ok := v.laid(route)
+	return ok
+}
+
 // recordParts gives the fields of a record under their headings, for a page that
 // shows all of them. Added fields are among them.
 func (v *view) recordParts(route string) []Row {
@@ -162,6 +169,37 @@ func (v *view) recordParts(route string) []Row {
 			fields = append(fields, *r.field(name))
 		}
 		out = append(out, Row{"name": part.Name, "fields": fields})
+	}
+	return out
+}
+
+// placedParts gives the parts of one record that an administrator arranged, with
+// the fields that have something to show or can change. The title is not among
+// them, nor are the names in without, which the page shows in a place of its own.
+func (v *view) placedParts(route string, id any, without string) []Row {
+	r := v.a.resource(route)
+	if r == nil || !v.laidOut(route) {
+		return nil
+	}
+	raw := v.a.state.find(route, idIn(id))
+	if raw == nil {
+		return nil
+	}
+	x := v.a.context(*r, raw, 0)
+	may, not := strings.Fields(v.edits(route, idIn(id))), strings.Fields(without)
+	title := v.a.config.Presentation[route].Title
+	var out []Row
+	for _, part := range v.recordParts(route) {
+		fields := slices.DeleteFunc(part["fields"].([]Field), func(f Field) bool {
+			if f.Key == "name" || f.Name == title || slices.Contains(not, f.Name) || f.Ref != "" && v.a.resource(f.Ref) == nil {
+				return true
+			}
+			value := x[f.Name]
+			return (value == nil || plain(value) == "") && !slices.Contains(may, f.Name)
+		})
+		if len(fields) > 0 {
+			out = append(out, Row{"name": part["name"], "fields": fields})
+		}
 	}
 	return out
 }

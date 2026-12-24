@@ -454,6 +454,8 @@ func (v *view) functions(ctx Row) template.FuncMap {
 		},
 		"party":       v.party,
 		"formParts":   v.formParts,
+		"placedParts": v.placedParts,
+		"laidOut":     v.laidOut,
 		"recordParts": v.recordParts, "menuLists": v.menuLists, "linkedHere": v.linkedHere, "ownLists": v.a.ownLists, "ownVersions": v.a.ownVersions,
 		"layoutOf": func(route string) Row { return v.a.layoutRow(route, v.args.Get("_layout")) },
 		// code starts the number that people see, and prefix the names of fields.

@@ -236,7 +236,7 @@ func TestOwnListForm(t *testing.T) {
 // field that a role does not get is gone everywhere.
 func TestLayouts(t *testing.T) {
 	a, again, o := openLists(t)
-	if e := os.WriteFile(filepath.Join(o.Dir, "pages", "menu.html"), []byte(`{{range formParts (query "of") (query "id")}}{{$h := .Headings}}{{if .More}}more{{else}}first{{end}}{{range .Fields}}{{with index $h .Name}} <{{.}}>{{end}} {{.Name}}{{end}};{{end}}|{{range recordParts (query "of")}}{{.name}}:{{range .fields}} {{.Name}}{{end}};{{end}}`), 0o600); e != nil {
+	if e := os.WriteFile(filepath.Join(o.Dir, "pages", "menu.html"), []byte(`{{range formParts (query "of") (query "id")}}{{$h := .Headings}}{{if .More}}more{{else}}first{{end}}{{range .Fields}}{{with index $h .Name}} <{{.}}>{{end}} {{.Name}}{{end}};{{end}}|{{range recordParts (query "of")}}{{.name}}:{{range .fields}} {{.Name}}{{end}};{{end}}{{if query "id"}}|{{laidOut (query "of")}} {{range placedParts (query "of") (query "id") (query "but")}}{{.name}}:{{range .fields}} {{.Name}}{{end}};{{end}}{{end}}`), 0o600); e != nil {
 		t.Fatal(e)
 	}
 	a = again()
@@ -256,6 +256,21 @@ func TestLayouts(t *testing.T) {
 	}
 	look()
 	id := a.made("buys", "buy", `{"buy_name":"Rope","buy_day":"2026-07-03","buy_tem_fk":1,"buy_x_gate":"7","buy_lines":[{"byl_act_fk":2,"byl_amount":5}]}`)
+	// The page of this record has its fields under those headings. The title is
+	// not among them, and neither is what the page shows somewhere else.
+	placed := func(but string) string {
+		page := form(fmt.Sprintf("buys&id=%d&but=%s", id, but))
+		return page[strings.LastIndex(page, "|"):]
+	}
+	if got, want := placed(""), "|true When: buy_day buy_tem_fk buy_status buy_x_gate;"; got != want {
+		t.Error(got, want)
+	}
+	if got, want := placed("buy_day+buy_status"), "|true When: buy_tem_fk buy_x_gate;"; got != want {
+		t.Error(got, want)
+	}
+	if got := form("buys&id=99"); !strings.HasSuffix(got, "|true ") {
+		t.Error(got)
+	}
 	a.token = "clerk"
 	at := fmt.Sprintf("/api/buys/%d", id)
 	without(t, a.get(at), "buy_tem_fk")

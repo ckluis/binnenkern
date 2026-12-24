@@ -57,6 +57,14 @@ test('errors name the label of a field',()=>{
   ['quo_name is fixed after creation','quo_name','name','Name is fixed after creation']
  ])assert.equal(ctx.inWords(text,name,label),want)
 })
+test('a new record starts in the first field that shows and is empty',()=>{
+ const ctx=vm.createContext({document:{currentScript:{dataset:{}},documentElement:{classList:{add(){}}},querySelector:()=>null,addEventListener(){}},window:{addEventListener(){}},setInterval(){}})
+ vm.runInContext(read('live.js')+'\nthis.first=firstEmpty',ctx)
+ const field=(name,o={})=>({name,type:'text',value:'',offsetParent:{},matches:s=>s.split(',').includes(o.tag||'input'),...o})
+ const at=(...elements)=>ctx.first({elements})?.name
+ assert.equal(at(field('key',{type:'hidden'}),field('add',{tag:'button'}),field('off',{disabled:true}),field('away',{offsetParent:null}),field('tick',{type:'checkbox'}),field('customer',{value:'3'}),field('subject'),field('text')),'subject')
+ assert.equal(at(field('customer',{value:'3'})),undefined)
+})
 
 // Enough of a page to use a field that chooses a record.
 class El{

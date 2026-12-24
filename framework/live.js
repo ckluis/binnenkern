@@ -9,6 +9,8 @@ const homePath=document.currentScript.dataset.home||''
 function logicalPage(path){return pageBase&&path.startsWith(pageBase+'/')?path.slice(pageBase.length):path}
 let model=document.currentScript.dataset.model
 let revision=Number(document.currentScript.dataset.revision),busy=false,pending,stack=[],index=-1,drag,returnTo
+// The arrows of the side panel. Without a number, data-step is a next step of a record.
+const arrows='[data-step="1"],[data-step="-1"]'
 const dialog=one('[record] dialog'), outlet=dialog&&one('[outlet]',dialog)
 const drafts=new Map()
 document.documentElement.classList.add('enhanced')
@@ -117,6 +119,8 @@ function arrive(root,hash){
  else target?.scrollIntoView()
 }
 document.addEventListener('DOMContentLoaded',()=>{if(/^#[a-z]\w*-\d+$/.test(location.hash))arrive(document,location.hash)})
+// What the person fills in first: a field that shows and has no value yet.
+const firstEmpty=form=>[...form.elements].find(x=>x.type!=='hidden'&&x.type!=='checkbox'&&!x.value&&!x.disabled&&x.matches('input,select,textarea')&&x.offsetParent)
 async function show(url,push=true){
  pending?.abort()
  const controller=pending=new AbortController()
@@ -132,7 +136,7 @@ async function show(url,push=true){
   restoreDrafts(main);syncReferences(main)
   one('[data-direct]',dialog).href=url
   one('[data-back]',dialog).hidden=stack.length<2
-  for(const b of all('[data-step]',dialog))b.disabled=index<0||!records()[index+Number(b.dataset.step)]
+  for(const b of all(arrows,dialog))b.disabled=index<0||!records()[index+Number(b.dataset.step)]
   const detail=new URL(url,location.href)
   if(/^\/[a-z][\w-]*\/[1-9][0-9]*$/.test(logicalPage(detail.pathname))){
    const hash='#record='+logicalPage(detail.pathname).slice(1)
@@ -143,6 +147,9 @@ async function show(url,push=true){
   if(detail.hash)arrive(outlet,detail.hash)
   shownRevision=revision
   document.dispatchEvent(new Event('bk-refresh'))
+  // A form for a new record starts in its first empty field.
+  const fresh=!detail.hash&&one('form[data-create="yes"]',main)
+  if(fresh)firstEmpty(fresh)?.focus()
  }catch(error){if(!controller.signal.aborted)notice(error.message)}
 }
 function step(delta){
@@ -167,7 +174,7 @@ document.addEventListener('click',e=>{
  const el=e.target
  if(el.closest('[popover]'))return
  if(el.closest('[data-back]')){stack.pop();show(stack.at(-1),false);return}
- const arrow=el.closest('[data-step]')
+ const arrow=el.closest(arrows)
  if(arrow){step(Number(arrow.dataset.step));return}
  if(!dialog||el.closest('button,select,input,textarea,label'))return
  const row=el.closest('[select] [data-key]')
