@@ -2275,6 +2275,8 @@ An action that only members may do gets a gate:
 "Gates": {"end_cycle": {"Inside": true, "Explanation": "Only members of the team can end its cycle."}}
 ```
 
+A gate with a `Person` keeps an action for one user, such as whoever holds an interview: `{"finish_interview": {"Person": "itv_usr_fk", "Explanation": "Only the interviewer writes this down."}}`.
+
 Put these in `Everyone` to let every role work in its own teams.
 
 To let people follow what they asked for, add a link to a user with `"default": "$me"` and `"Near": {"tasks": {"Field": "tsk_usr_asked_fk", "Reach": "self"}}` to the role. They keep reading the record when somebody else takes it.
@@ -2626,6 +2628,8 @@ Sign-ins of customers have a book of their own. They work like [those of colleag
 
 - **What everybody sees:** the title, `Columns` and `Text` of the records in `Scope`, and nothing else. A record that leaves the view leaves the page, and a form somebody still had open is refused. `rights` lists all of this. Search engines may find these pages.
 - **Which record it becomes:** `Link` is the field of the new record that names the chosen one. It comes from the address of the page, never from what is sent along.
+- **Whose page it is:** `Brand` stands above a form instead of the title of the portal, for visitors who are no customers.
+- **Its address:** `form_path "apply" $id` returns the address while the form is open for that record, and nothing otherwise. Without a record it returns the address of the list.
 - **Files:** `Files` takes up to `Most` files of `Size` megabytes. It looks at the first bytes as well as the name, and takes `pdf`, `docx`, `odt`, `png` and `jpg`. They end up with the files of the new record, for whoever may read that. They are not checked for viruses, so open them on a computer with a scanner.
 
 #### When many people write

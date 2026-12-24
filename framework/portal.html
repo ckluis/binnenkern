@@ -166,7 +166,7 @@
 {{if .Any}}<div class="po-days">{{range .Days}}<section aria-labelledby="d{{.Date}}"><h2 id="d{{.Date}}"><span>{{.Name}}</span> {{.Label}}</h2>{{if .Times}}<ul>{{range .Times}}<li><a href="{{.Href}}"{{if eq .At $.At}} aria-current="true"{{end}}>{{.Text}}</a></li>{{end}}</ul>{{else}}<p class="po-dim">Nothing free</p>{{end}}</section>{{end}}</div>
 {{else}}<p class="po-none">Nothing is free in these days. Look later.</p>{{end}}{{end}}</section></main></body></html>{{end}}
 
-{{define "facts"}}{{if .Cells}}<dl class="po-facts">{{range .Cells}}<div><dt>{{.Label}}</dt><dd>{{.Text}}</dd></div>{{end}}</dl>{{end}}{{end}}
+{{define "facts"}}{{if .Cells}}<dl class="po-terms">{{range .Cells}}<div><dt>{{.Label}}</dt><dd>{{.Text}}</dd></div>{{end}}</dl>{{end}}{{end}}
 {{define "choice"}}{{template "head" .}}</head><body class="po po-open"><main class="po-main"><p class="ac-brand"><i></i><span>{{.App}}</span></p>
 <div class="po-title"><div><h1>{{.Title}}</h1>{{with .About.Intro}}<p>{{.}}</p>{{end}}</div></div>
 {{if .Subjects}}<ul class="po-choice">{{range .Subjects}}<li><a class="po-card" href="{{.Href}}"><strong>{{.Title}}</strong>{{template "facts" .}}</a></li>{{end}}</ul>{{else}}<section class="po-card po-none"><p>{{.About.None}}</p></section>{{end}}</main></body></html>{{end}}

@@ -214,7 +214,11 @@ func (a *Engine) valueOf(s *State, value any, made map[string]int, from ...recor
 		}
 		v := src.row[f.Key]
 		if related {
-			return s.find(f.Ref, num(v))[a.resource(f.Ref).field(next).Key]
+			// A suggestion can come from a field that the caller does not see.
+			if g := a.resource(f.Ref).fieldOrNil(next); g != nil {
+				return s.find(f.Ref, num(v))[g.Key]
+			}
+			return nil
 		}
 		return v
 	}

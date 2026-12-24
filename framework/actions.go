@@ -112,6 +112,9 @@ func (a *Engine) blockedBy(name string, x Row) string {
 			if gate.Inside && !a.belongsTo(route, x) || !a.eligible(Action{Resource: route, Scope: gate.Scope}, x) {
 				return gate.Explanation
 			}
+			if f := a.writer().resource(route).field(gate.Person); f != nil && (a.actor.User <= 0 || num(x[f.Key]) != a.actor.User) {
+				return gate.Explanation
+			}
 		}
 	}
 	return ""

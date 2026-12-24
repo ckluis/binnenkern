@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -694,7 +695,7 @@ func TestPortalHelp(t *testing.T) {
 func TestPublicFormAboutARecord(t *testing.T) {
 	shop := `"shop":{"Title":"Open a shop"`
 	c := newCustomers(t, func(o *Options) {
-		o.Dir = portalApp(t, shop, `"apply":{"Title":"Apply","Button":"Send","Opens":"tickets","Done":"Thank you.","Values":{"tic_name":"{name}"},"Inputs":[{"Name":"name","Label":"Name"}],
+		o.Dir = portalApp(t, shop, `"apply":{"Title":"Apply","Brand":"The Bakery","Button":"Send","Opens":"tickets","Done":"Thank you.","Values":{"tic_name":"{name}"},"Inputs":[{"Name":"name","Label":"Name"}],
 			"About":{"Resource":"offers","Scope":"open","Link":"tic_ofr_fk","Label":"Open jobs","None":"Nothing is open.","Columns":["ofr_price"],"Names":{"ofr_price":"Pay"},"Text":"ofr_reference"},
 			"Files":{"Label":"CV","Kinds":["pdf","docx"],"Most":1,"Size":1}},`+shop)
 	})
@@ -702,8 +703,12 @@ func TestPublicFormAboutARecord(t *testing.T) {
 	c.offer(1, "Secret plan", false)
 	g := c.guest("198.51.100.7")
 	list := g.get("/portal/form/apply", 200).body
-	holds(t, list, "Open jobs", "Baker", "Pay", "/portal/form/apply/1")
+	holds(t, list, "The Bakery", "Open jobs", "Baker", "Pay", "/portal/form/apply/1")
 	lacks(t, list, "Secret plan", "noindex", "77")
+	v := &view{a: c.a}
+	if got := []string{v.formPath("apply"), v.formPath("apply", 1), v.formPath("apply", 2), v.formPath("shop", 1), v.formPath("none")}; !slices.Equal(got, []string{"/portal/form/apply", "/portal/form/apply/1", "", "", ""}) {
+		t.Error(got)
+	}
 	page := g.get("/portal/form/apply/1", 200).body
 	holds(t, page, "Baker", "multipart/form-data", `accept=".pdf,.docx"`, "PDF, DOCX, up to 1 MB")
 	for _, at := range []string{"2", "9", "01", "x", "1/x", "0"} {

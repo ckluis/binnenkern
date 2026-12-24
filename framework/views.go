@@ -636,6 +636,7 @@ func (v *view) functions(ctx Row) template.FuncMap {
 		"feed":        func() (Row, error) { return v.a.feed("look") },
 		"zones":       func(on string) []zoneChoice { return commonZones(on, v.a.location().String()) },
 		"booking":     v.bookingPath,
+		"form_path":   v.formPath,
 		"away": func(route, month string, people ...[]Row) (Row, error) {
 			if len(people) > 0 {
 				return v.a.away(route, month, slices.Concat([]Row{}, people[0]))

@@ -36,6 +36,8 @@ type ActionGate struct {
 	Scope, Explanation string
 	// Inside keeps the action to members of the group the record belongs to.
 	Inside bool `json:"Inside,omitempty"`
+	// Person names a link to a user, and only that user may do it.
+	Person string `json:"Person,omitempty"`
 }
 type ClaimQueue struct {
 	Field, Value, Assignee string
@@ -686,8 +688,11 @@ func (a *Engine) checkDefinitions() error {
 			route := a.config.Actions[name].Resource
 			rules := a.config.Views[route][gate.Scope]
 			home, _ := a.circleOf(route)
-			if !slices.Contains(p.Actions, name) || gate.Scope == "" && !gate.Inside || gate.Scope != "" && len(rules) == 0 || gate.Inside && home == "" || gate.Explanation == "" {
+			if !slices.Contains(p.Actions, name) || gate.Scope == "" && !gate.Inside && gate.Person == "" || gate.Scope != "" && len(rules) == 0 || gate.Inside && home == "" || gate.Explanation == "" {
 				return fmt.Errorf("invalid action gate %s", name)
+			}
+			if f := a.resource(route).field(gate.Person); gate.Person != "" && (f == nil || f.Ref != a.config.IdentityResource || f.protected()) {
+				return fmt.Errorf("action gate %s needs a link to a user", name)
 			}
 			for _, rule := range rules {
 				if a.resource(route).field(rule.Field).protected() {

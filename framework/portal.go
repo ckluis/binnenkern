@@ -141,6 +141,9 @@ type PortalForm struct {
 	// Hourly is how many a public form takes in an hour before it is busy. A busy
 	// form stays open, and asks the browsers of visitors for a little work.
 	Hourly int `json:"Hourly,omitempty"`
+	// Brand stands above the form instead of the title of the portal, such as the
+	// name of the company for people who are no customers.
+	Brand string `json:"Brand,omitempty"`
 	// About lets everybody choose a record first, and Files takes files along.
 	About *PortalAbout `json:"About,omitempty"`
 	Files *PortalFiles `json:"Files,omitempty"`

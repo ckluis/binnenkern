@@ -74,7 +74,7 @@
 .po-next{position:sticky;bottom:0;display:flex;align-items:center;justify-content:flex-end;gap:16px;margin-top:16px;padding:12px 0;background:var(--ac-page);border-top:1px solid var(--ac-rule)}
 .po-pages{display:flex;justify-content:center;align-items:center;gap:18px;font-size:14px;color:var(--ac-dim)}
 .po-choice{display:grid;gap:12px}.po .po-choice .po-card{display:grid;gap:12px;margin:0;color:inherit;text-decoration:none}.po-choice .po-card:hover{border-color:var(--ac-brand)}.po-choice strong{font-size:17px;font-weight:600;letter-spacing:-.015em}
-.po-facts{display:flex;flex-wrap:wrap;gap:8px 24px;font-size:14px}.po-facts dt{color:var(--ac-dim);font-size:13px}
+.po-terms{display:flex;flex-wrap:wrap;gap:12px 28px;margin:0;font-size:14px}.po-terms dt{color:var(--ac-dim);font-size:13px}.po-terms dd{margin:0}.po-subject h1+.po-terms{margin-top:16px}.po-terms+.po-long{margin-top:20px}
 .po-subject{display:grid;gap:16px}.po-long{white-space:pre-line;overflow-wrap:anywhere}.po-open .po-form h2{font-size:19px}.po input[type=file]{width:100%;padding:8px;font:inherit;font-size:14px}
 .po-open .po-main{max-width:640px;padding-top:40px}.po-open .ac-brand{margin-bottom:18px}.po-open .po-card{padding:26px 28px}.po-open .ac-say{margin-top:14px!important}
 .po-trap{position:absolute!important;left:-9999px;width:1px;height:1px;overflow:hidden}

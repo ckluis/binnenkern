@@ -43,7 +43,7 @@ func (a *Engine) portalFormHTTP(w http.ResponseWriter, r *http.Request, c *Porta
 	b := a.lobby.door
 	action := base + "/form/" + name
 	draw := func(code int, kind string, data Row) {
-		data["App"], data["Style"], data["Base"] = c.Title, c.Style, base
+		data["App"], data["Style"], data["Base"] = cmp.Or(f.Brand, c.Title), c.Style, base
 		data["Lang"], data["Dir"] = "en", "ltr"
 		showPortal(w, code, kind, data)
 	}

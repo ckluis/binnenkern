@@ -97,7 +97,7 @@ func (a *Engine) checkPortalAbout(f *PortalForm, inside bool) error {
 
 // openTo finds a record that everybody may see. The caller holds the lock.
 func (a *Engine) openTo(c *PortalAbout, id int) Row {
-	if x := a.state.find(c.Resource, id); x != nil && a.inView(a.resource(c.Resource), c.Scope)(x) {
+	if x := a.state.find(c.Resource, id); a.eligible(Action{Resource: c.Resource, Scope: c.Scope}, x) {
 		return x
 	}
 	return nil
@@ -150,8 +150,7 @@ func (a *Engine) portalSubjects(f *PortalForm, base string, id int) ([]portalSub
 // sorted lists a view the way its page does at first.
 func (a *Engine) sorted(route, scope string) []Row {
 	r := a.resource(route)
-	rows, in := slices.Clone(a.narrowed(&a.state, route, scope)), a.inView(r, scope)
-	rows = slices.DeleteFunc(rows, func(x Row) bool { return !in(x) })
+	rows := slices.DeleteFunc(slices.Clone(a.narrowed(&a.state, route, scope)), func(x Row) bool { return !a.eligible(Action{Resource: route, Scope: scope}, x) })
 	sort := cmpOr(a.config.DefaultSort[route][scope], a.config.DefaultSort[route][""])
 	name, down := strings.CutPrefix(sort, "-")
 	if f := r.fieldOrNil(name); f != nil {
@@ -291,4 +290,29 @@ func (a *Engine) portalChoice(w http.ResponseWriter, f *PortalForm, base, name s
 		return
 	}
 	page(200, "choice", Row{"Title": f.About.Label, "About": f.About, "Subjects": all, "Found": true})
+}
+
+// formPath is the public address of a form, or of the form about one record
+// while somebody can fill it in.
+func (v *view) formPath(name string, id ...any) string {
+	c := v.a.config.Portal
+	if c == nil {
+		return ""
+	}
+	f, ok := c.Forms[name]
+	if !ok {
+		return ""
+	}
+	path := "/" + portalWord + "/form/" + name
+	if company := v.a.main().opt.Company; company != "" {
+		path = "/" + company + path
+	}
+	if len(id) == 0 {
+		return path
+	}
+	n := idIn(id[0])
+	if f.About == nil || v.a.writer().openTo(f.About, n) == nil {
+		return ""
+	}
+	return fmt.Sprintf("%s/%d", path, n)
 }

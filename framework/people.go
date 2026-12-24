@@ -252,7 +252,7 @@ func (c *Config) everyone() {
 			}
 		}
 		own := map[string]bool{}
-		for _, route := range slices.Concat(e.Shared, slices.Collect(maps.Keys(e.Owner)), slices.Collect(maps.Keys(e.Near))) {
+		for _, route := range slices.Concat(e.Shared, e.Inside, slices.Collect(maps.Keys(e.Owner)), slices.Collect(maps.Keys(e.Near))) {
 			own[route] = p.sees(route)
 		}
 		for _, route := range e.Shared {

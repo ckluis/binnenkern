@@ -108,6 +108,9 @@ func (a *Engine) Rights() []string {
 				if gate.Inside {
 					say("role %s runs %s only as a member", role, name)
 				}
+				if gate.Person != "" {
+					say("role %s runs %s only as its %s", role, name, gate.Person)
+				}
 			}
 		}
 		for _, name := range slices.Sorted(maps.Keys(a.config.Reports)) {

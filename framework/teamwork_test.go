@@ -746,6 +746,24 @@ func TestPlainCircles(t *testing.T) {
 	}
 }
 
+// A gate with a person keeps an action for whoever the record names.
+func TestGateOfAPerson(t *testing.T) {
+	gate := func(person string) string {
+		return `"Actions":{"judge":{"Label":"Judge","Resource":"jobs","Set":{"job_name":"Judged"}}},"Everyone":{"Actions":["judge"],"Gates":{"judge":{"Person":"` + person + `","Explanation":"Only whoever does it."}}},"Policies":{`
+	}
+	a, _, _ := studio(t, `"Policies":{`, gate("job_usr_fk"))
+	a.token = "bo"
+	team := a.made("teams", "tem", `{"tem_name":"North"}`)
+	job := a.job(fmt.Sprintf(`{"job_name":"Hers","job_tem_fk":%d,"job_usr_fk":2}`, team))
+	other := a.job(fmt.Sprintf(`{"job_name":"Not hers","job_tem_fk":%d,"job_usr_fk":1}`, team))
+	judge := func(id, status int) string {
+		t.Helper()
+		return a.do("POST", "/api/actions/judge", fmt.Sprintf(`{"id":%d,"version":%v}`, id, a.one(fmt.Sprintf("jobs/%d", id))["job_version"]), status)
+	}
+	has(t, judge(other, 403), "Only whoever does it.")
+	judge(job, 200)
+}
+
 // Everybody can work in their own team. Outside of it they ask.
 func TestInsideOnly(t *testing.T) {
 	a, _, _ := studio(t, `"Policies":{`, `"Actions":{"close_cycle":{"Label":"Close","Resource":"cycles","Require":{"cyc_closed":false},"Set":{"cyc_closed":true}},"take":{"Label":"Take in","Resource":"jobs","Require":{"job_stage":"Triage"},"Set":{"job_stage":"To do"}}},
