@@ -1,7 +1,8 @@
 package binnenkern
 
 import (
-	"encoding/json"
+	"cmp"
+	_ "embed"
 	"fmt"
 	"maps"
 	"net/http"
@@ -9,6 +10,9 @@ import (
 	"strings"
 	"unicode/utf8"
 )
+
+//go:embed automations.js
+var automationsJS string
 
 // mayAutomate tells whether the caller makes automations. They run without the
 // limits of a role, so only an administrator does.
@@ -22,6 +26,10 @@ func (a *Engine) automationsHTTP(w http.ResponseWriter, r *http.Request, editor 
 	}
 	if !a.mayAutomate() {
 		result(w, nil, forbidden)
+		return true
+	}
+	if route := r.URL.Query().Get("find"); route != "" && r.Method == "GET" {
+		reply(w, a.main().nameable(route, r.URL.Query().Get("q")))
 		return true
 	}
 	a.answerOwn(w, r, editor, func() any { return a.automations() }, a.changeAutomation)
@@ -50,13 +58,20 @@ func (a *Engine) changeAutomation(in Row) (Row, error) {
 		}
 		return num(x["id"]), e
 	}
-	if op == "again" {
+	if op == "again" || op == "leave" {
 		run := s.find(c.runs.Route, id)
 		if run == nil {
 			return nil, missing
 		}
 		if run[c.status] != runFailed {
 			return nil, fmt.Errorf("only a run that failed can go again")
+		}
+		if op == "leave" {
+			_, e := c.full.applyOperation(&s, *c.runs, id, Row{c.runs.prefix() + "_version": run["version"], c.Runs.Status: runSkipped}, false, keptAction)
+			if e == nil {
+				e = a.commit(s)
+			}
+			return Row{"id": id}, e
 		}
 		_, e := c.full.applyOperation(&s, *c.runs, id, Row{c.runs.prefix() + "_version": run["version"], c.Runs.Status: runWaiting, c.Runs.Detail: nil}, false, keptAction)
 		if e == nil {
@@ -71,6 +86,9 @@ func (a *Engine) changeAutomation(in Row) (Row, error) {
 	switch op {
 	case "save", "try":
 		x, e := draftOf(in["rule"])
+		if e == nil {
+			e = a.typed(&x)
+		}
 		if e != nil {
 			return nil, e
 		}
@@ -119,7 +137,62 @@ func (a *Engine) changeAutomation(in Row) (Row, error) {
 		s.remove(c.rules.Route, id)
 		return Row{"id": id}, a.commit(s)
 	}
-	return nil, fmt.Errorf("expected save, try, on, off, again or delete")
+	return nil, fmt.Errorf("expected save, try, on, off, again, leave or delete")
+}
+
+// titledIn finds records of one kind by a part of their title.
+func (a *Engine) titledIn(route, q string) []Row {
+	r := a.resource(route)
+	if r == nil {
+		return nil
+	}
+	f := r.field(cmp.Or(a.config.Presentation[route].Title, r.prefix()+"_name"))
+	if q = strings.ToLower(strings.TrimSpace(q)); f == nil || f.Type != "string" || f.protected() || q == "" || len(q) > 80 {
+		return nil
+	}
+	var out []Row
+	for _, x := range a.titled(*r, *f, q) {
+		if strings.Contains(strings.ToLower(argString(x, f.Key)), q) {
+			out = append(out, x)
+		}
+	}
+	return out
+}
+
+// nameable are the records that somebody may mean while they type.
+func (a *Engine) nameable(route, q string) []string {
+	out, r := []string{}, a.resource(route)
+	rows := a.titledIn(route, q)
+	for i := len(rows) - 1; i >= 0 && len(out) < 8; i-- {
+		out = append(out, a.numbered(r, rows[i]))
+	}
+	return out
+}
+
+func (a *Engine) numbered(r *Resource, x Row) string {
+	return numberOf(r, num(x["id"])) + " " + a.recordTitle(*r, x)
+}
+
+// meant turns ACC-12, ACC-12 Harbor or the whole name of one record into its id.
+func (a *Engine) meant(f *Field, text string) string {
+	r := a.resource(f.Ref)
+	if r == nil || parseID(text) > 0 {
+		return text
+	}
+	first, _, _ := strings.Cut(strings.TrimSpace(text), " ")
+	if m := recordNumber.FindStringSubmatch(strings.ToLower(first)); m != nil && r.answersTo(m[1]) {
+		return m[2]
+	}
+	found := ""
+	for _, x := range a.titledIn(r.Route, text) {
+		if strings.EqualFold(a.recordTitle(*r, x), strings.TrimSpace(text)) {
+			if found != "" {
+				return text
+			}
+			found = plain(x["id"])
+		}
+	}
+	return cmp.Or(found, text)
 }
 
 // draftOf reads a rule from a form, which sends text, or from an API client.
@@ -133,6 +206,66 @@ func draftOf(v any) (automation, error) {
 		return x, fmt.Errorf("the automation is not complete")
 	}
 	return x, nil
+}
+
+// typed turns the texts of a form into the values that the fields hold.
+func (a *Engine) typed(x *automation) error {
+	r := a.resource(x.Of)
+	if f := r.fieldOrNil(x.When.Field); f != nil {
+		for i, v := range x.When.To {
+			x.When.To[i] = a.meant(f, v)
+		}
+	}
+	for i := range x.If {
+		if f := r.fieldOrNil(x.If[i].Field); f != nil {
+			for n, v := range x.If[i].Values {
+				x.If[i].Values[n] = a.meant(f, v)
+			}
+		}
+		if t := &x.If[i]; t.Op == "" {
+			t.Op = "eq"
+			if f := r.fieldOrNil(t.Field); f != nil && isPlainText(f) {
+				t.Op = "contains"
+			}
+		}
+	}
+	for i := range x.Then {
+		step := &x.Then[i]
+		to := r
+		if step.Do == "create" {
+			to = a.resource(step.Create)
+		}
+		values := Row{}
+		for k, v := range step.Values {
+			values[k] = v
+			f := to.fieldOrNil(k)
+			text, ok := v.(string)
+			if f == nil || !ok {
+				continue
+			}
+			if text = strings.TrimSpace(text); f.Type == "date" && isRelativeDay("$"+text) {
+				text = "$" + text
+			}
+			if text == "" {
+				values[k] = nil
+				continue
+			}
+			if source, linked := strings.CutPrefix(text, "$"); linked && (relativeDay(*f, text) || r.fieldOrNil(source) != nil) {
+				values[k] = text
+				continue
+			}
+			typed, e := a.automaticValue(*f, a.meant(f, text))
+			if e != nil {
+				return e
+			}
+			values[k] = typed
+		}
+		if len(values) == 0 {
+			values = nil
+		}
+		step.Values = values
+	}
+	return nil
 }
 
 // tryAutomation says which records a rule would touch now, and what it would
@@ -256,7 +389,7 @@ func (a *Engine) automationRuns(id int, status string, most int) []Row {
 	return out
 }
 
-var compareWords = map[string]string{"eq": "is", "not": "is not", "gt": "is more than", "lt": "is less than", "gte": "is at least", "lte": "is at most", "missing": "is empty", "present": "is filled in"}
+var compareWords = map[string]string{"contains": "contains", "without": "does not contain", "eq": "is", "not": "is not", "gt": "is more than", "lt": "is less than", "gte": "is at least", "lte": "is at most", "missing": "is empty", "present": "is filled in"}
 
 // valueWords writes a value of a rule for people.
 func (a *Engine) valueWords(f *Field, v any) string {
@@ -264,7 +397,7 @@ func (a *Engine) valueWords(f *Field, v any) string {
 	if day := strings.TrimPrefix(text, "$"); f.Type == "date" && isRelativeDay("$"+day) {
 		switch m := daysAhead.FindStringSubmatch(day); {
 		case m != nil:
-			return "in " + m[1] + " days"
+			return m[1] + " days from now"
 		case day == "today" || day == "tomorrow":
 			return day
 		}
@@ -421,6 +554,8 @@ func (a *Engine) automation(id int, draft, of string) (Row, error) {
 		if x, e = draftOf(draft); e != nil {
 			return nil, e
 		}
+		// Whoever still types gets the reason below, not a broken page.
+		a.typed(&x)
 	}
 	lists := []Row{}
 	for _, r := range a.model {
@@ -432,38 +567,168 @@ func (a *Engine) automation(id int, draft, of string) (Row, error) {
 	if !a.automates(x.Of) {
 		r = nil
 	}
-	raw := Row{}
-	json.Unmarshal(encode(x), &raw)
-	out["rule"], out["raw"], out["lists"], out["words"], out["problem"] = raw, string(encode(x)), lists, a.ruleWords(x), ""
+	out["raw"], out["lists"], out["of"], out["any"], out["words"], out["problem"] = string(encode(x)), lists, "", x.Any, a.ruleWords(x), ""
+	if r != nil {
+		out["of"] = r.Route
+	}
 	if e := a.proveAutomation(x); e != nil {
 		out["problem"] = a.inWords(e.Error())
 	}
-	out["fields"], out["dates"], out["settable"], out["persons"], out["actions"], out["talks"] = a.ruleFields(r, testable), []Row{}, a.ruleFields(r, settable), []Row{}, []Row{}, a.config.Discussions != nil
-	if r != nil {
-		out["dates"] = a.ruleFields(r, func(f *Field) bool { return testable(f) && f.Type == "date" })
-		out["persons"] = a.ruleFields(r, func(f *Field) bool { return settable(f) && f.Ref == a.config.IdentityResource })
-		actions := []Row{}
-		for _, name := range slices.Sorted(maps.Keys(a.config.Actions)) {
-			if d := a.config.Actions[name]; d.Resource == r.Route && a.automatic(d) {
-				actions = append(actions, Row{"name": name, "label": d.heading(name), "description": d.Description})
+	fields, w := a.ruleFields(r, testable), x.When
+	out["fields"], out["talks"] = fields, a.config.Discussions != nil
+	kinds := []Row{}
+	for _, k := range [][2]string{{"created", "One is added"}, {"changed", "A field changes"}, {"fits", "One starts to meet the conditions"}, {"date", "A date comes near or passes"}, {"every", "On a fixed day"}} {
+		kinds = append(kinds, Row{"value": k[0], "label": k[1], "on": k[0] == w.Kind})
+	}
+	when := Row{"kinds": kinds, "kind": w.Kind, "field": w.Field, "every": w.Every, "on": w.On, "days": max(w.Days, -w.Days), "side": "after", "to": a.chosenIn(fields, w.Field, w.To)}
+	if w.Days <= 0 {
+		when["side"] = "before"
+	}
+	out["when"], out["dates"] = when, a.ruleFields(r, func(f *Field) bool { return testable(f) && f.Type == "date" })
+	tests := []Row{}
+	for i, t := range x.If {
+		in := a.chosenIn(fields, t.Field, t.Values)
+		ops := []Row{}
+		if in != nil {
+			names := []string{"eq", "not"}
+			if isPlainText(r.field(t.Field)) {
+				names = []string{"contains", "without", "eq", "not"}
+			}
+			if in["kind"] == "date" || in["kind"] == "number" || in["kind"] == "integer" {
+				names = append(names, "gte", "lte", "gt", "lt")
+			}
+			if in["optional"] == true {
+				names = append(names, "present", "missing")
+			}
+			for _, op := range names {
+				words := compareWords[op]
+				if in["kind"] == "date" {
+					words = cmp.Or(map[string]string{"gte": "is on or after", "lte": "is on or before", "gt": "is after", "lt": "is before"}[op], words)
+				}
+				ops = append(ops, Row{"value": op, "label": words, "on": op == t.Op})
 			}
 		}
-		out["actions"] = actions
+		tests = append(tests, Row{"n": i, "field": t.Field, "in": in, "ops": ops, "bare": t.Op == "present" || t.Op == "missing"})
 	}
-	people := []Row{}
-	for _, p := range a.people() {
-		people = append(people, Row{"id": p.id, "name": p.name})
-	}
-	out["people"] = people
-	// Each step that adds something has the fields of what it adds.
-	adds := map[string][]Row{}
-	for _, step := range x.Then {
-		if step.Do == "create" && a.automates(step.Create) {
-			adds[step.Create] = a.ruleFields(a.resource(step.Create), settable)
+	out["tests"] = tests
+	out["persons"] = a.ruleFields(r, func(f *Field) bool { return settable(f) && f.Ref == a.config.IdentityResource })
+	actions := []Row{}
+	for _, name := range slices.Sorted(maps.Keys(a.config.Actions)) {
+		if d := a.config.Actions[name]; r != nil && d.Resource == r.Route && a.automatic(d) {
+			actions = append(actions, Row{"name": name, "label": d.heading(name), "description": d.Description})
 		}
 	}
-	out["adds"] = adds
+	out["actions"] = actions
+	own := a.ruleFields(r, settable)
+	steps := []Row{}
+	for i, step := range x.Then {
+		to := own
+		if step.Do == "create" {
+			to = nil
+			if a.automates(step.Create) {
+				to = a.ruleFields(a.resource(step.Create), settable)
+			}
+		} else if step.Do != "set" {
+			to = nil
+		}
+		values, rest := []Row{}, []Row{}
+		for _, f := range to {
+			name := f["name"].(string)
+			v, given := step.Values[name]
+			if !given {
+				rest = append(rest, f)
+				continue
+			}
+			text := []string{}
+			if v != nil {
+				text = append(text, plain(v))
+			}
+			in := a.chosenIn(to, name, text)
+			// A value can come from the record that started the rule.
+			from := []Row{}
+			if target := a.resource(cmp.Or(step.Create, x.Of)).fieldOrNil(name); r != nil && target != nil {
+				for _, g := range fields {
+					source := r.field(g["name"].(string))
+					if step.Do == "set" && source.Name == name || source.Type != target.Type || source.Many != target.Many || source.Ref != target.Ref && !(source.Key == "id" && target.Ref == r.Route) {
+						continue
+					}
+					from = append(from, Row{"value": "$" + source.Name, "label": source.Label, "on": in["value"] == "$"+source.Name})
+				}
+			}
+			in["from"] = from
+			values = append(values, in)
+		}
+		people := []Row{}
+		for _, p := range a.people() {
+			people = append(people, Row{"id": p.id, "name": p.name, "on": slices.Contains(step.People, p.id)})
+		}
+		steps = append(steps, Row{"n": i, "place": i + 1, "do": step.Do, "field": step.Field, "action": step.Action, "create": step.Create, "text": step.Text, "people": people, "values": values, "rest": rest})
+	}
+	out["steps"] = steps
 	return out, nil
+}
+
+// chosenIn is a field of a form with the values that somebody chose for it.
+func (a *Engine) chosenIn(fields []Row, name string, values []string) Row {
+	at := slices.IndexFunc(fields, func(f Row) bool { return f["name"] == name })
+	if at < 0 {
+		return nil
+	}
+	out, first := maps.Clone(fields[at]), ""
+	if len(values) > 0 {
+		first = values[0]
+	}
+	choices := []Row{}
+	for _, c := range out["choices"].([]Row) {
+		c = maps.Clone(c)
+		c["on"] = slices.Contains(values, c["value"].(string))
+		choices = append(choices, c)
+	}
+	out["choices"], out["value"], out["values"] = choices, first, values
+	if out["kind"] == "record" {
+		if to := a.resource(out["to"].(string)); to != nil {
+			if x := a.state.find(to.Route, parseID(first)); x != nil {
+				out["value"] = a.numbered(to, x)
+			}
+		}
+	}
+	if out["type"] == "date" {
+		day, days := strings.TrimPrefix(first, "$"), []Row{}
+		for _, d := range [][2]string{{"today", "Today"}, {"tomorrow", "Tomorrow"}, {"in3days", "In 3 days"}, {"in7days", "In a week"}, {"in14days", "In two weeks"}, {"in30days", "In 30 days"}, {"monthEnd", "End of the month"}} {
+			days = append(days, Row{"value": d[0], "label": d[1], "on": d[0] == day})
+		}
+		// Another number of days than the usual ones stays what it is.
+		if m := daysAhead.FindStringSubmatch(day); m != nil && !slices.ContainsFunc(days, func(d Row) bool { return d["on"] == true }) {
+			days = append(days, Row{"value": day, "label": "In " + m[1] + " days", "on": true})
+		}
+		_, fixed := dated(first)
+		out["days"], out["fixed"] = days, fixed || first == "pick"
+	}
+	return out
+}
+
+// tellApart adds where a choice belongs when several have the same name, such
+// as the step To do of each team.
+func (a *Engine) tellApart(f *Field, to *Resource, choices []Row) {
+	seen := map[any]int{}
+	for _, c := range choices {
+		seen[c["label"]]++
+	}
+	if len(seen) == len(choices) {
+		return
+	}
+	for _, own := range slices.Sorted(maps.Values(f.Agrees)) {
+		g := to.fieldOrNil(own)
+		if g == nil || g.Ref == "" {
+			continue
+		}
+		for _, c := range choices {
+			if x := a.state.find(g.Ref, num(a.state.find(to.Route, parseID(c["value"].(string)))[g.Key])); x != nil && seen[c["label"]] > 1 {
+				c["label"] = fmt.Sprintf("%s · %s", c["label"], a.recordTitle(*a.resource(g.Ref), x))
+			}
+		}
+		return
+	}
 }
 
 // ruleFields lists the fields of a resource that a form offers, with the values
@@ -490,6 +755,7 @@ func (a *Engine) ruleFields(r *Resource, fits func(*Field) bool) []Row {
 				for _, y := range a.state.all(ref) {
 					choices = append(choices, Row{"value": plain(y["id"]), "label": a.recordTitle(*to, y)})
 				}
+				a.tellApart(f, to, choices)
 			}
 		case len(f.Enum) > 0:
 			kind = "choice"

@@ -340,10 +340,33 @@ func (a *Engine) attend(t *talk, s *State, form url.Values, id, last int) error 
 
 // post saves one message and tells whoever has to hear of it.
 func (t *talk) post(a *Engine, s *State, about, text string, under int) (int, error) {
+	return t.write(a, s, a.actor.User, about, text, "", under)
+}
+
+// own tells whether somebody wrote a message themselves. What an automation
+// writes in their name is news to them.
+func (t *talk) own(x Row, user int) bool {
+	return num(x[t.author]) == user && (t.rule == "" || argString(x, t.rule) == "")
+}
+
+// writer names who wrote a message, or the automation that did.
+func (t *talk) writer(a *Engine, x Row) string {
+	if t.rule != "" && argString(x, t.rule) != "" {
+		return argString(x, t.rule)
+	}
+	return a.named(num(x[t.author]))
+}
+
+// write stores a message. The caller hears nothing of what they write, and an
+// automation is nobody, so then everybody concerned hears it.
+func (t *talk) write(a *Engine, s *State, author int, about, text, rule string, under int) (int, error) {
 	route, record := splitRecord(about)
-	in := Row{t.Messages.About: about, t.Messages.Text: text, t.Messages.Author: float64(a.actor.User), t.Messages.At: a.now().Format(time.RFC3339Nano), t.Messages.Removed: false}
+	in := Row{t.Messages.About: about, t.Messages.Text: text, t.Messages.Author: float64(author), t.Messages.At: a.now().Format(time.RFC3339Nano), t.Messages.Removed: false}
 	if under > 0 {
 		in[t.Messages.Under] = float64(under)
+	}
+	if rule != "" && t.rule != "" {
+		in[t.Messages.Rule] = rule
 	}
 	x, e := t.save(s, t.messages, 0, in)
 	if e != nil {
@@ -351,14 +374,14 @@ func (t *talk) post(a *Engine, s *State, about, text string, under int) (int, er
 	}
 	id := num(x["id"])
 	if name := t.Owners[route]; name != "" {
-		owner := num(t.full.state.find(route, record)[t.full.resource(route).field(name).Key])
+		owner := num(s.find(route, record)[t.full.resource(route).field(name).Key])
 		if owner > 0 && owner != a.actor.User && a.canRead(owner, route, record) {
 			if e = t.hear(s, owner, about, id-1, false); e != nil {
 				return 0, e
 			}
 		}
 	}
-	if a.isRoom(route) {
+	if a.isRoom(route) && a.actor.User > 0 {
 		// Whoever is in a room hears what is said there, and whoever speaks in an
 		// open one joins it.
 		if e = t.seat(s, record, a.actor.User, true); e != nil {
@@ -372,6 +395,9 @@ func (t *talk) post(a *Engine, s *State, about, text string, under int) (int, er
 	}
 	if e = t.tell(a, s, id, about, text); e != nil {
 		return 0, e
+	}
+	if a.actor.User <= 0 {
+		return id, nil
 	}
 	// Whoever writes has read what came before.
 	return id, t.hear(s, a.actor.User, about, id, true)
@@ -486,12 +512,15 @@ func (a *Engine) shown(t *talk, list []Row, seen int, about string) []Row {
 	before := Row{}
 	for _, x := range list {
 		author, gone, id := num(x[t.author]), x[t.removed] == true, num(x["id"])
-		item := Row{"id": x["id"], "author": author, "name": a.named(author), "at": argString(x, t.at), "text": "", "html": a.messageHTML("", nil), "mine": author == a.actor.User && !gone, "edited": x[t.edited] != nil && !gone, "removed": gone, "new": seen >= 0 && id > seen && author != a.actor.User && !gone, "remove": !gone && (author == a.actor.User || a.policy == nil), "reactions": []Row{}, "answers": 0, "answered": "", "answerers": []string{}, "newAnswers": 0, "cards": []Row{}, "closed": []string{}}
+		item := Row{"id": x["id"], "author": author, "name": a.named(author), "at": argString(x, t.at), "text": "", "html": a.messageHTML("", nil), "mine": author == a.actor.User && !gone, "rule": "", "edited": x[t.edited] != nil && !gone, "removed": gone, "new": seen >= 0 && id > seen && !t.own(x, a.actor.User) && !gone, "remove": !gone && (author == a.actor.User || a.policy == nil), "reactions": []Row{}, "answers": 0, "answered": "", "answerers": []string{}, "newAnswers": 0, "cards": []Row{}, "closed": []string{}}
 		if !gone {
 			text := a.textValue(argString(x, t.text))
 			item["text"], item["html"] = text, a.messageHTML(text, people)
 			item["cards"], item["closed"] = a.cardsOf(t, id, text, about)
 			item["reactions"] = a.signsOf(t, signs[id])
+		}
+		if t.rule != "" {
+			item["rule"] = argString(x, t.rule)
 		}
 		var who []string
 		n, fresh := 0, 0
@@ -503,14 +532,14 @@ func (a *Engine) shown(t *talk, list []Row, seen int, about string) []Row {
 			if name := a.named(num(y[t.author])); !slices.Contains(who, name) {
 				who = append(who, name)
 			}
-			if seen >= 0 && num(y["id"]) > seen && num(y[t.author]) != a.actor.User {
+			if seen >= 0 && num(y["id"]) > seen && !t.own(y, a.actor.User) {
 				fresh++
 			}
 			item["answered"] = argString(y, t.at)
 		}
 		item["answers"], item["answerers"], item["newAnswers"] = n, who, fresh
 		// Messages of one person within some minutes read as one.
-		item["joined"] = before["author"] == item["author"] && item["new"] == before["new"] && near(argString(before, "at"), argString(item, "at"))
+		item["joined"] = before["author"] == item["author"] && before["rule"] == item["rule"] && item["new"] == before["new"] && near(argString(before, "at"), argString(item, "at"))
 		before = item
 		items = append(items, item)
 	}
@@ -641,7 +670,7 @@ func (a *Engine) waitingIn(t *talk, x Row, direct bool) (all, forMe int, last Ro
 	fresh := t.newest(about, num(x[t.seen]), mostNewest, true)
 	for i := len(fresh) - 1; i >= 0; i-- {
 		y := fresh[i]
-		if num(y[t.author]) == a.actor.User || y[t.removed] == true {
+		if t.own(y, a.actor.User) || y[t.removed] == true {
 			continue
 		}
 		all++
@@ -784,7 +813,7 @@ func (a *Engine) answeredSince(t *talk, about string, seen int) []Row {
 	at := map[int]Row{}
 	for _, x := range t.newest(about, seen, mostNewest, true) {
 		up := num(x[t.under])
-		if up == 0 || num(x[t.author]) == a.actor.User || x[t.removed] == true {
+		if up == 0 || t.own(x, a.actor.User) || x[t.removed] == true {
 			continue
 		}
 		if row := at[up]; row != nil {

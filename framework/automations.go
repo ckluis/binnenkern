@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"maps"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -95,6 +96,8 @@ const (
 	mostTests       = 10
 	// mostThrough ends a chain of rules that start each other.
 	mostThrough = 5
+	// mostRuns is how much of its history a rule keeps.
+	mostRuns = 1000
 )
 
 var automationStates = []string{runWaiting, runDone, runSkipped, runFailed}
@@ -165,6 +168,29 @@ func (c *automating) read(x Row) (automation, error) {
 	return out, e
 }
 
+// isPlainText tells whether people write a field in their own words.
+func isPlainText(f *Field) bool {
+	return f.Type == "string" && len(f.Enum) == 0 && f.Many == "" && !f.Any
+}
+
+// sought splits what somebody looks for: water, leak finds either of them.
+func sought(text string) []string {
+	var out []string
+	for _, w := range strings.FieldsFunc(strings.ToLower(text), func(r rune) bool { return r == ',' || r == '\n' }) {
+		if w = strings.TrimSpace(w); w != "" {
+			out = append(out, w)
+		}
+	}
+	return out
+}
+
+func mentions(text, words string) bool {
+	text = strings.ToLower(text)
+	return slices.ContainsFunc(sought(words), func(w string) bool {
+		return strings.Contains(text, w)
+	})
+}
+
 // settable tells whether a rule can fill in a field.
 func settable(f *Field) bool {
 	return f != nil && !f.Managed && !f.Derived && f.Formula == "" && !f.protected() && f.Key != "id" && f.Key != "version"
@@ -225,13 +251,17 @@ func (a *Engine) proveAutomation(x automation) error {
 			return fmt.Errorf("choose a field for each condition")
 		}
 		bare := t.Op == "missing" || t.Op == "present"
-		if !bare && orders[t.Op] == "" {
+		words := (t.Op == "contains" || t.Op == "without") && isPlainText(f)
+		if !bare && !words && orders[t.Op] == "" {
 			return fmt.Errorf("choose how to compare %s", f.Label)
 		}
 		if bare != (len(t.Values) == 0) {
 			return fmt.Errorf("choose a value to compare %s with", f.Label)
 		}
 		for _, v := range t.Values {
+			if words && len(sought(v)) == 0 {
+				return fmt.Errorf("write the words to look for in %s", f.Label)
+			}
 			if f.Type == "date" && (isRelativeDay("$"+v) || daysBack.MatchString(v)) {
 				continue
 			}
@@ -317,8 +347,8 @@ func (a *Engine) proveStep(r *Resource, step automationStep) error {
 		if n := utf8.RuneCountInString(strings.TrimSpace(step.Text)); n == 0 || n > 2000 {
 			return fmt.Errorf("write a message of up to 2000 characters")
 		}
-		for _, m := range namedField.FindAllString(step.Text, -1) {
-			if !testable(r.fieldOrNil(m[1 : len(m)-1])) {
+		for _, m := range inBraces.FindAllString(step.Text, -1) {
+			if !testable(r.spoken(m)) {
 				return fmt.Errorf("the message names %s, which is not on the record", m)
 			}
 		}
@@ -335,6 +365,13 @@ func (a *Engine) automatic(d Action) bool { return d.unattended() && !d.Told && 
 // automaticValue reads a text of a rule as a value of a field.
 func (a *Engine) automaticValue(f Field, text string) (any, error) {
 	var v any = text
+	if to := a.resource(f.Ref); to != nil {
+		id := parseID(text)
+		if id < 1 || a.state.find(to.Route, id) == nil {
+			return nil, fmt.Errorf("there is no %s %s for %s", inside(to.noun()), text, f.Label)
+		}
+		return float64(id), nil
+	}
 	switch f.Type {
 	case "number", "integer":
 		n := json.Number(text)
@@ -386,6 +423,10 @@ func (a *Engine) meets(r *Resource, x automation, row Row) bool {
 
 // has tests one value. One of several, such as a label, counts on its own.
 func has(f Field, rule Condition, v any) bool {
+	if rule.Op == "contains" || rule.Op == "without" {
+		text, _ := v.(string)
+		return slices.ContainsFunc(rule.Values, func(words string) bool { return mentions(text, words) }) == (rule.Op == "contains")
+	}
 	if f.Many == "" || rule.Op != "eq" && rule.Op != "not" {
 		return rule.holds(v)
 	}
@@ -610,6 +651,8 @@ func (a *Engine) automate(c *automating, id int) error {
 	run := a.state.find(c.runs.Route, id)
 	rule := a.state.find(c.rules.Route, num(run[c.of]))
 	a.origin = "automation " + argString(rule, c.name)
+	// The history of a record says which automation it was.
+	a.actor.Login = argString(rule, c.name) + " (automation)"
 	a.chain = strings.Join(append(wordsOf(argString(run, c.through)), fmt.Sprint(num(rule["id"]))), ",")
 	defer func() { a.chain = "" }()
 	finish := func(s *State, status string, lines ...string) error {
@@ -619,6 +662,9 @@ func (a *Engine) automate(c *automating, id int) error {
 			in[c.Runs.Detail] = string(text[:min(len(text), limit)])
 		}
 		_, e := c.full.applyOperation(s, *c.runs, id, in, false, keptAction)
+		if e == nil {
+			c.forget(s, num(rule["id"]))
+		}
 		return e
 	}
 	// A person who switched the rule off does not want what still waits.
@@ -639,6 +685,46 @@ func (a *Engine) automate(c *automating, id int) error {
 		return e
 	}
 	return a.commit(s)
+}
+
+// forget drops the oldest runs of a rule with a long history. What failed or
+// still waits stays.
+func (c *automating) forget(s *State, rule int) {
+	runs := s.where(c.runs.Route, c.of, float64(rule))
+	over := len(runs) - mostRuns
+	for _, x := range slices.Clone(runs) {
+		if over <= 0 {
+			return
+		}
+		if x[c.status] == runDone || x[c.status] == runSkipped {
+			s.remove(c.runs.Route, num(x["id"]))
+			over--
+		}
+	}
+}
+
+// broken lists the rules with runs that failed, for the inbox of who makes
+// them. It ends when somebody runs them again or lets them be.
+func (a *Engine) broken() []Row {
+	if !a.mayAutomate() || a.config.Automations.Page == "" {
+		return nil
+	}
+	m := a.main()
+	c := m.automating()
+	count, last, order := map[int]int{}, map[int]Row{}, []int{}
+	for _, x := range m.state.where(c.runs.Route, c.status, runFailed) {
+		rule := num(x[c.of])
+		if count[rule]++; count[rule] == 1 {
+			order = append(order, rule)
+		}
+		last[rule] = x
+	}
+	var out []Row
+	for _, id := range order {
+		detail, _, _ := strings.Cut(argString(last[id], c.detail), "\n")
+		out = append(out, Row{"key": fmt.Sprintf("automations/%d-%d", id, num(last[id]["id"])), "resource": c.rules.Route, "id": 0, "title": fmt.Sprintf("%s: %d not done", argString(m.state.find(c.rules.Route, id), c.name), count[id]), "number": "", "detail": detail, "value": "", "due": "", "href": fmt.Sprintf("/%s?id=%d&status=Failed", c.Page, id), "actions": []Row{}})
+	}
+	return out
 }
 
 // obey takes the steps of a rule on a copy of the workspace.
@@ -720,15 +806,15 @@ func (a *Engine) takeStep(s *State, c *automating, r *Resource, row, rule Row, s
 		}
 		return "Added " + numberOf(to, num(made["id"])), nil
 	case "write":
-		text := namedField.ReplaceAllStringFunc(step.Text, func(m string) string {
-			f := r.field(m[1 : len(m)-1])
+		text := inBraces.ReplaceAllStringFunc(step.Text, func(m string) string {
+			f := r.spoken(m)
 			v := row[f.Key]
 			if to := a.resource(f.Ref); to != nil && v != nil {
 				return a.recordTitle(*to, s.find(f.Ref, num(v)))
 			}
 			return plain(v)
 		})
-		return "Wrote a message", a.writeAs(s, num(rule[c.person]), joinRecord(r.Route, num(row["id"])), text)
+		return "Wrote a message", a.writeAs(s, num(rule[c.person]), joinRecord(r.Route, num(row["id"])), text, argString(rule, c.name))
 	}
 	return "", fmt.Errorf("unknown step %s", step.Do)
 }
@@ -748,8 +834,26 @@ func (a *Engine) filledIn(to, r *Resource, row, values Row) Row {
 	return out
 }
 
-// writeAs puts a message on a record in the name of whoever made the rule.
-func (a *Engine) writeAs(s *State, person int, about, text string) error {
+// inBraces finds {Due} in a message, which stands for a value of the record.
+var inBraces = regexp.MustCompile(`\{[^{}\n]{1,80}\}`)
+
+// spoken finds a field by what people call it, or by its name.
+func (r *Resource) spoken(m string) *Field {
+	name := strings.TrimSpace(strings.Trim(m, "{}"))
+	if f := r.fieldOrNil(name); f != nil {
+		return f
+	}
+	for i := range r.Fields {
+		if f := &r.Fields[i]; strings.EqualFold(f.Label, name) && testable(f) {
+			return f
+		}
+	}
+	return nil
+}
+
+// writeAs puts a message on a record in the name of whoever made the rule. The
+// message also names the rule.
+func (a *Engine) writeAs(s *State, person int, about, text, rule string) error {
 	t := a.talk()
 	if t == nil {
 		return missing
@@ -757,12 +861,15 @@ func (a *Engine) writeAs(s *State, person int, about, text string) error {
 	if a.state.find(a.config.IdentityResource, person) == nil {
 		return fmt.Errorf("whoever made this automation is not here any more. Save it again to put your name to it")
 	}
-	m := t.Messages
-	x, e := t.save(s, t.messages, 0, Row{m.About: about, m.Text: text, m.Author: float64(person), m.At: a.now().UTC().Format(time.RFC3339Nano), m.Edited: false, m.Removed: false})
-	if e != nil {
-		return e
+	if text = strings.TrimSpace(text); text == "" {
+		return fmt.Errorf("the message is empty")
 	}
-	return t.tell(a, s, num(x["id"]), about, text)
+	limit := cmp.Or(t.messages.field(t.Messages.Text).Limit, maxMessage)
+	if letters := []rune(text); len(letters) > limit {
+		text = string(letters[:limit])
+	}
+	_, e := t.write(a, s, person, about, text, rule, 0)
+	return e
 }
 
 func (a *Engine) startAutomations() {

@@ -42,6 +42,9 @@ type MessageFields struct {
 	Resource, About, Text, Author, At, Edited, Removed string
 	// Under links an answer to the message it stands under.
 	Under string `json:"Under,omitempty"`
+	// Rule holds the name of the automation that wrote a message. It then also
+	// reaches the person who made that automation.
+	Rule string `json:"Rule,omitempty"`
 }
 type MentionFields struct {
 	Resource, Message, Target string
@@ -108,6 +111,11 @@ func (a *Engine) checkDiscussions() error {
 	}
 	if f := a.resource(m.Resource).field(m.Text); f.Privacy == nil || f.Privacy.Class != "text" {
 		return fmt.Errorf("%s needs the privacy class text", m.Text)
+	}
+	if m.Rule != "" {
+		if f := a.resource(m.Resource).field(m.Rule); f == nil || f.Type != "string" || !f.Optional || f.Managed || f.protected() || len(f.Enum) > 0 {
+			return fmt.Errorf("invalid field %q for discussions", m.Rule)
+		}
 	}
 	if m.Under != "" {
 		if f := a.resource(m.Resource).field(m.Under); f == nil || f.Ref != m.Resource || !f.Optional || f.protected() {
@@ -339,6 +347,7 @@ type talk struct {
 	full                                             *Engine
 	messages, mentions, follows, reactions           *Resource
 	about, text, author, at, edited, removed, under  string
+	rule                                             string
 	message, target, person, followed, seen, silence string
 }
 
@@ -355,6 +364,9 @@ func (a *Engine) talk() *talk {
 	t.message, t.target = n.field(d.Mentions.Message).Key, n.field(d.Mentions.Target).Key
 	t.person, t.followed = w.field(d.Follows.Person).Key, w.field(d.Follows.About).Key
 	t.seen, t.silence = w.field(d.Follows.Seen).Key, w.field(d.Follows.Muted).Key
+	if d.Messages.Rule != "" {
+		t.rule = m.field(d.Messages.Rule).Key
+	}
 	if d.Messages.Under != "" {
 		t.under = m.field(d.Messages.Under).Key
 	}
@@ -683,7 +695,7 @@ func (a *Engine) unheard() []Row {
 			continue
 		}
 		r := a.resource(route)
-		who, text := a.named(num(last[t.author])), excerpt(a.textValue(argString(last, t.text)), 140)
+		who, text := t.writer(a, last), excerpt(a.textValue(argString(last, t.text)), 140)
 		detail := who + ": " + text
 		if named {
 			detail = who + " mentioned you: " + text

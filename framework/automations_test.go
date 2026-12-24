@@ -29,11 +29,18 @@ func bureau(t *testing.T) string {
 		table("rules", "rule_rul", "rul", field("rul_name", "string", ""), field("rul_on", "boolean", ""), field("rul_rule", "string", `,"limit":16000`), field("rul_usr_fk", "integer", empty), field("rul_since", "date", empty)),
 		table("rule_runs", "rule_run_rrn", "rrn", field("rrn_rul_fk", "integer", ""), field("rrn_about", "string", `,"any":true,"optional":true`), field("rrn_status", "string", `,"enum":["Waiting","Done","Skipped","Failed"]`),
 			field("rrn_at", "string", ""), field("rrn_through", "string", empty), field("rrn_detail", "string", `,"optional":true,"limit":4000`)),
+		table("messages", "message_msg", "msg", field("msg_about", "string", `,"any":true`), field("msg_text", "string", `,"limit":4000,"privacy":{"class":"text","subject":"employee","purpose":"operations"}`), field("msg_usr_fk", "integer", ""), field("msg_at", "string", ""), field("msg_edited", "string", empty), field("msg_removed", "boolean", ""), field("msg_rule", "string", empty)),
+		table("mentions", "mention_mnt", "mnt", field("mnt_msg_fk", "integer", ""), field("mnt_target", "string", `,"any":true`)),
+		table("follows", "follow_flw", "flw", field("flw_usr_fk", "integer", ""), field("flw_about", "string", `,"any":true`), field("flw_seen", "integer", ""), field("flw_muted", "boolean", "")),
 	}, ",") + "]"
 	app := `{"name":"Bureau","home":"/jobs","IdentityResource":"users","DefaultUser":1,
 	"Views":{"jobs":{"open":[{"Field":"job_status","Op":"not","Values":["Done"]}]}},
 	"Actions":{"finish":{"Description":"Finish a job.","Resource":"jobs","Scope":"open","Refusal":"This job is done already.","Set":{"job_status":"Done"}},
 		"plan":{"Description":"Plan a job.","Resource":"jobs","Inputs":["job_due"]}},
+	"Discussions":{"Messages":{"Resource":"messages","About":"msg_about","Text":"msg_text","Author":"msg_usr_fk","At":"msg_at","Edited":"msg_edited","Removed":"msg_removed","Rule":"msg_rule"},
+		"Mentions":{"Resource":"mentions","Message":"mnt_msg_fk","Target":"mnt_target"},
+		"Follows":{"Resource":"follows","Person":"flw_usr_fk","About":"flw_about","Seen":"flw_seen","Muted":"flw_muted"},
+		"Owners":{"jobs":"job_usr_fk"}},
 	"Automations":{"Page":"rules","Resources":["jobs","visits"],
 		"Rules":{"Resource":"rules","Name":"rul_name","On":"rul_on","Rule":"rul_rule","Person":"rul_usr_fk","Since":"rul_since"},
 		"Runs":{"Resource":"rule_runs","Rule":"rrn_rul_fk","About":"rrn_about","Status":"rrn_status","At":"rrn_at","Through":"rrn_through","Detail":"rrn_detail"}},
@@ -142,13 +149,14 @@ func TestAutomations(t *testing.T) {
 		`{"of":"jobs","when":{"kind":"date","field":"job_name"},"then":[{"do":"run","action":"finish"}]}`,
 		`{"of":"jobs","when":{"kind":"created"},"if":[{"field":"job_size","op":"gt","values":["many"]}],"then":[{"do":"run","action":"finish"}]}`,
 		`{"of":"jobs","when":{"kind":"created"},"then":[{"do":"turns","field":"job_usr_fk","people":[9]}]}`,
+		`{"of":"jobs","when":{"kind":"created"},"then":[{"do":"write","text":"{Colour} is wrong"}]}`,
 		`{"when":{"kind":"every","every":"week","on":"funday"},"then":[{"do":"create","create":"visits","values":{"vis_name":"X"}}]}`,
 	} {
 		d.post("boss", "/api/automations", `{"op":"save","name":"Bad","rule":`+bad+`}`, 422)
 	}
 
 	// Large new work goes to two people in turn, and opens.
-	turns := rule("Share large work", `{"of":"jobs","when":{"kind":"created"},"if":[{"field":"job_size","op":"gte","values":["10"]}],"then":[{"do":"turns","field":"job_usr_fk","people":[2,3]},{"do":"set","values":{"job_status":"Open","job_due":"$in7days"}}]}`)
+	turns := rule("Share large work", `{"of":"jobs","when":{"kind":"created"},"if":[{"field":"job_size","op":"gte","values":["10"]}],"then":[{"do":"turns","field":"job_usr_fk","people":[2,3]},{"do":"set","values":{"job_status":"Open","job_due":"in7days"}}]}`)
 	for _, size := range []int{20, 5, 30, 40} {
 		job(fmt.Sprintf(`,"job_size":%d`, size))
 	}
@@ -187,6 +195,12 @@ func TestAutomations(t *testing.T) {
 	if len(failed) != 1 || !strings.Contains(argString(failed[0], d.a.resource("rule_runs").field("rrn_detail").Key), "done already") {
 		t.Fatal(failed)
 	}
+	if list := d.a.as(Identity{Login: "boss", User: 1, Role: "admin"}).broken(); len(list) != 1 || list[0]["title"] != "Fails: 1 not done" {
+		t.Fatal(list)
+	}
+	if list := d.a.as(Identity{Login: "clerk", User: 2, Role: "clerk"}).broken(); len(list) != 0 {
+		t.Fatal(list)
+	}
 	do("off", fails, 200)
 	edit(3, "Open")
 	do("on", fails, 200)
@@ -194,6 +208,9 @@ func TestAutomations(t *testing.T) {
 	settle()
 	is(3, Row{"job_status": "Done", "job_note": "Half"})
 	do("again", num(failed[0]["id"]), 422)
+	if list := d.a.as(Identity{Login: "boss", User: 1, Role: "admin"}).broken(); len(list) != 0 {
+		t.Fatal(list)
+	}
 	do("off", fails, 200)
 
 	// Trying a rule saves nothing.
@@ -221,6 +238,31 @@ func TestAutomations(t *testing.T) {
 	is(4, Row{"job_note": "Due soon"})
 	if len(runs(soon, runDone)) != 2 || len(runs(weekly, runDone)) != 1 || d.a.state.size("visits") != 2 {
 		t.Fatal(d.a.state.all("rule_runs"))
+	}
+
+	// Words in a text count in any case, and one of several is enough.
+	c := automationTest{Field: "job_name", Op: "contains", Values: []string{"valve, PUMP"}}
+	if r := d.a.resource("jobs"); !d.a.meets(r, automation{If: []automationTest{c}}, d.a.state.find("jobs", 1)) || d.a.meets(r, automation{If: []automationTest{{Field: "job_name", Op: "without", Values: c.Values}}}, d.a.state.find("jobs", 1)) || d.a.proveAutomation(automation{Of: "jobs", When: automationWhen{Kind: "created"}, If: []automationTest{{Field: "job_name", Op: "contains", Values: []string{","}}}}) == nil {
+		t.Fatal("words do not count")
+	}
+
+	// A message names the rule that wrote it, fills in values by what people call
+	// them, and also reaches whoever made the rule.
+	do("off", soon, 200)
+	do("off", weekly, 200)
+	tell := rule("Watch notes", `{"of":"jobs","when":{"kind":"changed","field":"job_note"},"then":[{"do":"write","text":"@Ada and @Cas: {Name} is {job_status}"}]}`)
+	if _, e := d.a.write(*d.a.resource("jobs"), 1, Row{"job_version": d.a.state.find("jobs", 1)["version"], "job_note": "Look"}, ""); e != nil {
+		t.Fatal(e)
+	}
+	settle()
+	if len(runs(tell, runDone)) != 1 {
+		t.Fatal(runs(tell, runFailed))
+	}
+	if x := d.a.state.find("messages", 1); x["text"] != "@Ada and @Cas: Pump is Open" || x["rule"] != "Watch notes" {
+		t.Fatal(x)
+	}
+	if got := d.a.as(Identity{Login: "boss", User: 1, Role: "admin"}).unheard(); len(got) != 1 || got[0]["mentioned"] != true || !strings.HasPrefix(argString(got[0], "detail"), "Watch notes mentioned you") {
+		t.Fatal(got)
 	}
 
 	// What waits when somebody switches a rule off does not happen.
