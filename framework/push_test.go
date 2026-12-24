@@ -201,3 +201,51 @@ func streams(t *testing.T, o bk.Options) {
 		}
 	}
 }
+
+// A person who leaves is gone after a while, and nobody opens streams without end.
+func TestStreamLimits(t *testing.T) {
+	t.Parallel()
+	a, e := bk.Open(bk.Options{Dir: talking(t), Identities: []bk.Identity{{Login: "ben", User: 2, Role: "seller", Secret: "ben"}, {Login: "admin", User: 1, Role: "admin", Secret: "admin"}}})
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer a.Close()
+	site := httptest.NewServer(a.Handler())
+	defer site.Close()
+	defer a.Quiet()
+	r, _ := http.NewRequest("PUT", site.URL+"/api/live", nil)
+	w, e := http.DefaultClient.Do(r)
+	if e != nil || w.StatusCode != 405 || w.Header.Get("Allow") != "GET, POST" {
+		t.Fatal(e, w)
+	}
+	w.Body.Close()
+	admin := hear(t, site.URL, "admin")
+	admin.until("people [1]")
+	var open []*ear
+	for i := 0; i < 20; i++ {
+		x := hear(t, site.URL, "ben")
+		if x.code != 200 {
+			t.Fatalf("page %d: %d", i+1, x.code)
+		}
+		open = append(open, x)
+	}
+	if x := hear(t, site.URL, "ben"); x.code != 204 {
+		t.Fatalf("one page too many: %d", x.code)
+	}
+	admin.until("people [1,2]")
+	for _, x := range open[1:] {
+		x.stop()
+	}
+	// One page is enough to stay, also after the time to come back.
+	time.Sleep(7 * time.Second)
+	open[0].stop()
+	time.Sleep(6 * time.Second)
+	if s := admin.calm(); strings.Contains(s, "people [1]") {
+		t.Fatalf("gone too early:\n%s", s)
+	}
+	admin.until("people [1]")
+	if x := hear(t, site.URL, "ben"); x.code != 200 {
+		t.Fatalf("no room again: %d", x.code)
+	}
+	admin.until("people [1,2]")
+}

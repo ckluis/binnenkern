@@ -341,3 +341,74 @@ func TestRoomDefinitions(t *testing.T) {
 		}
 	}
 }
+
+// What counts as new, who hears of a message, and in which order rooms stand.
+func TestRoomNews(t *testing.T) {
+	a := chatting(t, bk.Options{})
+	a.token = "ada"
+	for _, name := range []string{"beta", "Alpha", "Closed"} {
+		a.do("POST", "/api/channels", fmt.Sprintf(`{"chn_name":%q,"chn_private":%v}`, name, name == "Closed"), 200)
+	}
+	a.say("ada", 200, "do", "invite", "about", "channels/1", "person", "2", "person", "3")
+	has(t, a.page("cy", "/channels/1"), "Added <span", "@Bo</span>, <span", "@Cy</span>")
+	a.say("ada", 422, "do", "invite", "about", "channels/1", "person", "2")
+	a.say("ada", 422, "do", "invite", "about", "channels/1", "person", "1")
+	a.say("bo", 200, "do", "leave", "about", "channels/2") // was never there
+	a.say("root", 200, "do", "invite", "about", "channels/3", "person", "2")
+	has(t, a.page("bo", "/channels/3"), "Closed private member with Ada,Bo,")
+	a.say("root", 200, "do", "join", "about", "channels/3")
+	has(t, a.page("bo", "/channels/3"), "with Ada,Bo,Eve,")
+
+	// A message that is gone is no news, and neither is what somebody wrote.
+	a.say("ada", 200, "do", "seen", "about", "channels/1", "id", "9999")
+	gone := fmt.Sprint(a.say("bo", 200, "about", "channels/1", "text", "@Ada wrong channel")["id"])
+	has(t, a.page("ada", "/channels"), "&lt;beta 1/1 Bo: ")
+	a.say("bo", 200, "do", "remove", "id", gone)
+	page := a.page("ada", "/channels")
+	has(t, page, "&lt;beta 0/0 Bo: >", "1 rooms, 0 for me")
+	without(t, page, "wrong channel")
+
+	// The answers that are new, without those that are gone or one's own.
+	first := fmt.Sprint(a.say("ada", 200, "about", "channels/1", "text", "Who packs?")["id"])
+	late := fmt.Sprint(a.say("bo", 200, "about", "channels/1", "text", "Not me", "under", first)["id"])
+	a.say("cy", 200, "about", "channels/1", "text", "I do", "under", first)
+	a.say("bo", 200, "do", "remove", "id", late)
+	has(t, a.page("ada", "/channels/1"), "(answered "+first+" Ada Who packs? 1)")
+	a.say("ada", 200, "about", "channels/1", "text", "Thanks", "under", first)
+	without(t, a.page("ada", "/channels/1"), "(answered")
+	a.say("ada", 200, "do", "react", "id", first, "sign", "eyes")
+	a.say("cy", 200, "do", "react", "id", first, "sign", "eyes")
+	a.say("cy", 200, "do", "react", "id", first, "sign", "eyes")
+	has(t, a.page("cy", "/channels/1"), "eyes1 by Ada")
+
+	// The owner of a record hears what is said about it, whoever follows it.
+	a.say("ada", 200, "about", "deals/1", "text", "They want two")
+	has(t, a.page("bo", "/api/inbox"), "They want two")
+	without(t, a.page("ada", "/api/inbox"), "They want two")
+
+	// Rooms stand by name, and people by who spoke last.
+	a.say("ada", 200, "to", "2", "text", "One")
+	a.say("ada", 200, "to", "3", "text", "Two")
+	order := func(names ...string) {
+		t.Helper()
+		page, at := a.page("ada", "/channels"), -1
+		for _, name := range names {
+			next := strings.Index(page, "&lt;"+name)
+			if next <= at {
+				t.Fatalf("%s does not follow in %s", name, page)
+			}
+			at = next
+		}
+	}
+	order("Alpha", "beta", "Closed")
+	order("Cy direct", "Bo direct")
+	a.say("bo", 200, "to", "1", "text", "Three")
+	order("Bo direct", "Cy direct")
+
+	// A record that is named often is one card, and a room is none.
+	a.say("ada", 200, "about", "channels/2", "text", "DEA-1 and DEA-1 and CHN-1")
+	page = a.page("ada", "/channels/2")
+	if strings.Count(page, "card:") != 1 {
+		t.Fatal(page)
+	}
+}

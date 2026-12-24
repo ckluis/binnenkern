@@ -1400,7 +1400,7 @@ A policy shows records because they are about the caller. `Near` names the link 
 "Near": {"payslips": {"Field": "psl_emp_fk", "Reach": "self", "Scope": "final"}, "leave": {"Field": "lea_emp_fk", "Reach": "team"}}
 ```
 
-`Everyone` is a policy that each role gets on top of its own. A resource that a role already sees on its own terms stays as it is. `Pages` go to the roles that have pages.
+`Everyone` is a policy that each role gets on top of its own. A resource that a role already sees on its own terms stays as it is, and so does an action it already has: a gate of `Everyone` does not narrow it. `Pages` go to the roles that have pages.
 
 An action with `Above` is for somebody above the person it is about, or for the roles in `Also`. Nobody can use it on themselves:
 
@@ -1891,7 +1891,15 @@ In a page, `states "tasks" $team` lists the steps in order.
   "Active": "tmb_active", "Creator": true, "Records": {"tasks": "tsk_tem_fk", "cycles": "cyc_tem_fk"}}}
 ```
 
-`Creator` makes whoever opens a team its first member. With `Active`, a yes or no on the membership, somebody who left stays in the list and sees nothing more. In `Policies`, `"Inside": ["tasks"]` gives a role the records of the teams it belongs to, next to its own.
+`Creator` makes whoever opens a team its first member. With `Active`, a yes or no on the membership, somebody who left stays in the list and sees nothing more. In `Policies`, `"Inside": ["tasks"]` gives a role the records of the teams it belongs to, next to its own. Somebody in such a role who is not a member can send work to a team that looks at new work first, but cannot let it into the plan.
+
+An action that only members may do gets a gate:
+
+```json
+"Gates": {"end_cycle": {"Inside": true, "Explanation": "Only members of the team can end its cycle."}}
+```
+
+Put these in `Everyone` to let every role work in its own teams.
 
 To let people follow what they asked for, add a link to a user with `"default": "$me"` and `"Near": {"tasks": {"Field": "tsk_usr_asked_fk", "Reach": "self"}}` to the role. They keep reading the record when somebody else takes it.
 
@@ -1919,7 +1927,7 @@ Send `id`, `kind` and `other` to `POST /api/relations/tasks`. `other` can be a n
 
 `"Trees": {"tasks": {"Parent": "tsk_tsk_above_fk", "Upward": "tem_up", "Downward": "tem_down", "Same": ["tsk_tem_fk"]}}` makes a tree of one list, up to twelve levels deep. Nothing can end up below itself. `Upward` and `Downward` name a yes or no on the team: the last record below closes the one above it, or the one above closes what is below. `Same` lists the fields that a new record takes over.
 
-`joined` puts lists of rows after each other, such as the open tasks and those of last week. `branches "tasks" .tsk_id "tsk_id"` gives what is below a record, each with `deep`, `id` and `row`, and `ancestors "tasks" .tsk_id` what is above it.
+`joined` puts lists of rows after each other, such as the open tasks and those of last week. It also takes a single row. `branches "tasks" .tsk_id "tsk_id"` gives what is below a record, each with `deep`, `id` and `row`, and `ancestors "tasks" .tsk_id` what is above it.
 
 ### Work in periods that repeat
 
@@ -1951,6 +1959,8 @@ A group or lane with `data-put="tsk_tst_fk=4"` accepts rows that have `draggable
 `Quick` in `Presentation` names the few fields that are enough to add a record. People who may add one then see *Add "Oost"* in the list. A small dialog asks for those fields, saves the record and chooses it, and what they had typed on the form stays. The title of the record has to be among the fields, and so does every field without a default. Records with lines need their own page.
 
 ### Leave no edit behind
+
+A page at `/create` starts in the first empty field of its form, as a form in a panel does.
 
 A page can hold a form with changes and a button for an action on the same record. The action saves the changes first and then runs on what was saved. The form of the action says so beforehand. When the changes are not valid, nothing is saved and the field gets the focus. When the changes are saved and the action is refused, the page says both. Leaving the page with changes asks first. This works for forms with `data-record`, `data-week` or `data-create="no"`.
 

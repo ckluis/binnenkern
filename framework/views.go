@@ -747,7 +747,11 @@ func (v *view) functions(ctx Row) template.FuncMap {
 		"joined": func(lists ...any) []Row {
 			var out []Row
 			for _, x := range lists {
-				out = append(out, rowsOf(x)...)
+				if one, ok := x.(Row); ok {
+					out = append(out, one)
+				} else {
+					out = append(out, rowsOf(x)...)
+				}
 			}
 			return out
 		},

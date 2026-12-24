@@ -659,7 +659,8 @@ func (a *Engine) waitingIn(t *talk, x Row, direct bool) (all, forMe int, last Ro
 	return all, forMe, last, named
 }
 
-// rooms lists the rooms the caller is in, with what is new in each.
+// rooms lists the rooms the caller is in, with what is new in each: channels by
+// name, then people by who spoke last.
 func (a *Engine) rooms() []Row {
 	t := a.talk()
 	if t == nil || t.Rooms == nil || a.actor.User <= 0 {
@@ -710,7 +711,10 @@ func (a *Engine) rooms() []Row {
 		out = append(out, row)
 	}
 	slices.SortStableFunc(out, func(x, y Row) int {
-		if x["direct"] == true && y["direct"] == true {
+		switch direct := x["direct"] == true; {
+		case direct != (y["direct"] == true):
+			return map[bool]int{true: 1, false: -1}[direct]
+		case direct:
 			return strings.Compare(y["at"].(string), x["at"].(string))
 		}
 		return strings.Compare(strings.ToLower(x["name"].(string)), strings.ToLower(y["name"].(string)))

@@ -161,3 +161,20 @@ test('the till asks for the numbers before the payment',()=>{
  assert.equal(ctx.askNumber(form),false)
  assert.equal('asking' in form.dataset,false)
 })
+
+test('a page for a new record starts in its first empty field, unless somebody is busy',()=>{
+ const start=(path,{hash='',active,offered=true}={})=>{
+  const went=[],field=(name,value,shown=true,type='text')=>({name,value,type,matches:()=>true,offsetParent:shown?{}:null,focus(){went.push(name)}})
+  const form={elements:[field('key','',true,'hidden'),field('kind','Usual'),field('away','',false),field('customer',''),field('note','')]}
+  const body={},ready=[]
+  const document={currentScript:{dataset:{revision:1}},documentElement:{classList:{add(){}}},body,activeElement:active||body,querySelector:q=>q.startsWith('form[data-create')&&offered?form:null,querySelectorAll:()=>[],createElement:()=>({dataset:{},setAttribute(){}}),addEventListener(){}}
+  const ctx=vm.createContext({document,location:{href:'http://x'+path,pathname:path,hash},window:{addEventListener(){}},setInterval(){},URLSearchParams})
+  vm.runInContext(read('live.js')+'\nbegin()',ctx)
+  return went
+ }
+ assert.deepEqual(start('/create'),['customer'])
+ assert.deepEqual(start('/channels'),[])
+ assert.deepEqual(start('/create',{hash:'#note'}),[])
+ assert.deepEqual(start('/create',{active:{}}),[])
+ assert.deepEqual(start('/create',{offered:false}),[])
+})

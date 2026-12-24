@@ -264,7 +264,11 @@ func (c *Config) everyone() {
 		grant(&p.Near, e.Near, own)
 		grant(&p.Hidden, e.Hidden, own)
 		grant(&p.Only, e.Only, own)
-		grant(&p.Gates, e.Gates, nil)
+		able := map[string]bool{}
+		for _, name := range p.Actions {
+			able[name] = true
+		}
+		grant(&p.Gates, e.Gates, able)
 		grant(&p.Figures, e.Figures, nil)
 		add(&p.Actions, e.Actions)
 		add(&p.Reports, e.Reports)

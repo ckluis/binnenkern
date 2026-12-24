@@ -687,6 +687,65 @@ func TestPlainCircles(t *testing.T) {
 	}
 }
 
+// Everybody can work in their own team. Outside of it they ask.
+func TestInsideOnly(t *testing.T) {
+	a, _, _ := studio(t, `"Policies":{`, `"Actions":{"close_cycle":{"Label":"Close","Resource":"cycles","Require":{"cyc_closed":false},"Set":{"cyc_closed":true}},"take":{"Label":"Take in","Resource":"jobs","Require":{"job_stage":"Triage"},"Set":{"job_stage":"To do"}}},
+		"Everyone":{"Shared":["cycles"],"Actions":["close_cycle","take"],"Gates":{"close_cycle":{"Inside":true,"Explanation":"Only members close it."},"take":{"Inside":true,"Explanation":"Only members take it in."}}},"Policies":{`,
+		`"guest":{"Shared":["users","states"],"Inside":["teams","jobs"],`, `"guest":{"Shared":["users","states","teams","members","cycles"],"Inside":["jobs"],"Create":["jobs"],`,
+		`{"name":"job_points"`, `{"name":"job_usr_asked_fk","label":"Asked by","type":"integer","description":"Who asked.","optional":true,"default":"$me"},{"name":"job_points"`,
+		`"Owner":{"jobs":"job_usr_fk"}`, `"Owner":{"jobs":"job_usr_asked_fk"}`,
+		`"Edit":["jobs","teams"]}`, `"Edit":["jobs","teams"],"Actions":["take"]}`)
+	a.token = "bo"
+	team := a.made("teams", "tem", `{"tem_name":"North","tem_triage":true,"tem_weeks":1,"tem_day":"Monday","tem_ahead":1}`)
+	run := func(who, action, route, prefix string, id, status int) string {
+		t.Helper()
+		a.token = "admin"
+		v := a.one(fmt.Sprintf("%s/%d", route, id))[prefix+"_version"]
+		a.token = who
+		return a.do("POST", "/api/actions/"+action, fmt.Sprintf(`{"id":%d,"version":%v}`, id, v), status)
+	}
+	stage := func(id int, want string) {
+		t.Helper()
+		a.token = "admin"
+		if x := a.one(fmt.Sprintf("jobs/%d", id)); x["job_stage"] != want {
+			t.Fatal(x["job_stage"], want)
+		}
+	}
+	a.token = "di"
+	job := a.job(fmt.Sprintf(`{"job_name":"Asked","job_tem_fk":%d,"job_stage":"To do","job_usr_fk":4}`, team))
+	stage(job, "Triage")
+	a.token = "admin"
+	if x := a.one(fmt.Sprintf("jobs/%d", job)); x["job_usr_fk"] != nil {
+		t.Fatal("sending work is not taking it", x)
+	}
+	a.set(fmt.Sprintf("jobs/%d", job), `{"job_usr_fk":4}`, 200)
+	// The record is theirs, but the plan is not.
+	a.token = "di"
+	has(t, a.set(fmt.Sprintf("jobs/%d", job), `{"job_stage":"To do"}`, 403), "North decides about this first.")
+	a.set(fmt.Sprintf("jobs/%d", job), fmt.Sprintf(`{"job_sta_fk":%d}`, a.state(team, "Doing")), 403)
+	a.set(fmt.Sprintf("jobs/%d", job), `{"job_name":"Asked again"}`, 200)
+	has(t, run("di", "take", "jobs", "job", job, 403), "Only members take it in.")
+	stage(job, "Triage")
+	a.token = "di"
+	a.set(fmt.Sprintf("jobs/%d", job), `{"job_stage":"Dropped"}`, 200)
+	stage(job, "Dropped")
+	cycle := num(a.all("cycles")[0]["cyc_id"])
+	has(t, run("di", "close_cycle", "cycles", "cyc", cycle, 403), "Only members close it.")
+
+	a.token = "admin"
+	a.made("members", "mem", fmt.Sprintf(`{"mem_tem_fk":%d,"mem_usr_fk":4}`, team))
+	a.token = "bo"
+	a.set(fmt.Sprintf("jobs/%d", job), `{"job_stage":"Triage"}`, 200)
+	run("di", "take", "jobs", "job", job, 200)
+	stage(job, "To do")
+	run("di", "close_cycle", "cycles", "cyc", cycle, 200)
+
+	// A role that has the action itself keeps it without the gate of everybody.
+	a.token = "bo"
+	a.set(fmt.Sprintf("jobs/%d", job), `{"job_stage":"Triage"}`, 200)
+	run("cy", "take", "jobs", "job", job, 200)
+}
+
 func TestWhoLeftIsOutside(t *testing.T) {
 	a, _, _ := studio(t)
 	a.token = "bo"

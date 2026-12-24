@@ -1060,4 +1060,9 @@ function syncReferences(root){
  }
 }
 document.addEventListener('change',e=>{if(e.target.form)syncReferences(e.target.form)})
-document.addEventListener('DOMContentLoaded',()=>{installCommands();runFromAddress();panelLocation();syncReferences(document)})
+document.addEventListener('DOMContentLoaded',()=>{installCommands();runFromAddress();panelLocation();syncReferences(document);begin()})
+// So does a page that is one form for a new record.
+function begin(){
+ const form=logicalPage(location.pathname)==='/create'&&!location.hash&&one('form[data-create="yes"]')
+ if(form&&(!document.activeElement||document.activeElement===document.body))firstEmpty(form)?.focus()
+}

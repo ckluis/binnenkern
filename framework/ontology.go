@@ -293,7 +293,7 @@ func (a *Engine) graph(editor bool) Graph {
 			}
 			for _, n := range p.Actions {
 				add("action:"+n, id, "grants")
-				if gate, ok := p.Gates[n]; ok {
+				if gate, ok := p.Gates[n]; ok && gate.Scope != "" {
 					add("concept:"+a.config.Actions[n].Resource+"."+gate.Scope, id, "limits")
 				}
 			}

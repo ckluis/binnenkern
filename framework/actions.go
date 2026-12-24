@@ -105,8 +105,11 @@ func (a *Engine) blockedBy(name string, x Row) string {
 		}
 	}
 	if a.policy != nil {
-		if gate, ok := a.policy.Gates[name]; ok && !a.eligible(Action{Resource: a.config.Actions[name].Resource, Scope: gate.Scope}, x) {
-			return gate.Explanation
+		if gate, ok := a.policy.Gates[name]; ok {
+			route := a.config.Actions[name].Resource
+			if gate.Inside && !a.belongsTo(route, x) || !a.eligible(Action{Resource: route, Scope: gate.Scope}, x) {
+				return gate.Explanation
+			}
 		}
 	}
 	return ""

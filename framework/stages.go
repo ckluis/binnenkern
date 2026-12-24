@@ -243,6 +243,18 @@ func (a *Engine) keepsStage(s *State, r Resource, before, x, input Row, create b
 	if want == "" {
 		want = c.Opens
 	}
+	if c.Outside != nil && group != nil && want != c.Outside.Kind && !c.finished(want) && slices.Contains(a.config.Policies[a.actor.Role].Inside, r.Route) && a.outside(s, r, c, group) {
+		// Whoever sees work only as a member can ask others for it, not let it in.
+		switch {
+		case create:
+			want = c.Outside.Kind
+			if f := r.field(c.Outside.Owner); f != nil && num(x[f.Key]) == a.actor.User {
+				delete(x, f.Key)
+			}
+		case (moved || staged) && before[stage.Key] == c.Outside.Kind:
+			return refused{forbidden, a.groupTitle(s, r, c, group) + " decides about this first."}
+		}
+	}
 	if !fits(at) || at[kind] != want {
 		at = nil
 		rows := a.statesOf(s, r.Route, group, false)

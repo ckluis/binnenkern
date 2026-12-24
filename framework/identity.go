@@ -32,7 +32,11 @@ type Identity struct {
 	// the first one. Without any it is the first one only. See Companies.
 	Companies []string `json:"Companies,omitempty"`
 }
-type ActionGate struct{ Scope, Explanation string }
+type ActionGate struct {
+	Scope, Explanation string
+	// Inside keeps the action to members of the group the record belongs to.
+	Inside bool `json:"Inside,omitempty"`
+}
 type ClaimQueue struct {
 	Field, Value, Assignee string
 	Due                    string `json:"Due,omitempty"`
@@ -649,7 +653,8 @@ func (a *Engine) checkDefinitions() error {
 		for name, gate := range p.Gates {
 			route := a.config.Actions[name].Resource
 			rules := a.config.Views[route][gate.Scope]
-			if !slices.Contains(p.Actions, name) || gate.Scope == "" || len(rules) == 0 || gate.Explanation == "" {
+			home, _ := a.circleOf(route)
+			if !slices.Contains(p.Actions, name) || gate.Scope == "" && !gate.Inside || gate.Scope != "" && len(rules) == 0 || gate.Inside && home == "" || gate.Explanation == "" {
 				return fmt.Errorf("invalid action gate %s", name)
 			}
 			for _, rule := range rules {

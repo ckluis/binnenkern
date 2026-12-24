@@ -97,6 +97,16 @@ func (a *Engine) member(s *State, home string, group, user int) bool {
 	return user > 0 && slices.ContainsFunc(s.where(c.Members, m.field(c.Of).Key, float64(group)), func(x Row) bool { return num(x[who]) == user && c.belongs(m, x) })
 }
 
+// belongsTo tells whether the caller is a member of the group a record belongs to.
+func (a *Engine) belongsTo(route string, x Row) bool {
+	home, link := a.circleOf(route)
+	if home == "" || x == nil {
+		return false
+	}
+	main := a.main()
+	return a.member(&main.state, home, num(x[main.resource(route).field(link).Key]), a.actor.User)
+}
+
 // encircled gives two tests for the records of a list: whether a private group
 // shuts the user out, and whether being a member lets them in.
 func (a *Engine) encircled(route string, user int) (shut, inside func(Row) bool) {
