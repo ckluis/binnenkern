@@ -74,7 +74,7 @@ func (a *Engine) counterpart(route string, source *Resource) *Field {
 	var link *Field
 	if r := a.resource(route); r != nil {
 		for i := range r.Fields {
-			if f := &r.Fields[i]; f.Unique && f.Ref == source.Route && !f.protected() {
+			if f := &r.Fields[i]; f.Unique && f.Own == nil && f.Ref == source.Route && !f.protected() {
 				if link != nil {
 					return nil
 				}
@@ -577,7 +577,7 @@ func (a *Engine) create(s *State, w *Rule, r *Resource, x Row, made map[string]i
 	wanted := a.expects(s, nil, w.Create, w.Values, made, source)
 	a.resource(w.Create).usual(values)
 	maps.Copy(values, inputs)
-	alongOwn(r, x, a.resource(w.Create), values)
+	alongOwn(s, r, x, a.resource(w.Create), values)
 	lines := map[string][]Row{}
 	marks, marking := map[*Resource]map[int]string{}, false
 	for _, rule := range w.Lines {
@@ -595,6 +595,11 @@ func (a *Engine) create(s *State, w *Rule, r *Resource, x Row, made map[string]i
 			line := Row{}
 			for k, v := range rule.Values {
 				line[k] = a.valueOf(s, v, made, from...)
+			}
+			for _, x := range from {
+				if a.isLine(x.resource.Route) {
+					alongOwn(s, x.resource, x.row, into, line)
+				}
 			}
 			wanted = a.expects(s, wanted, rule.Into, rule.Values, made, from...)
 			if chosen, ok := picks[rule.Into]; ok && len(rule.Inputs) != 0 {

@@ -209,6 +209,9 @@ func (a *Engine) choicesHTTP(w http.ResponseWriter, r *http.Request) {
 			add(nil, "No "+strings.ToLower(f.Label), "", has(is(nil)))
 		}
 		for _, option := range openChoices(f, rows[0][f.Key]) {
+			if slices.ContainsFunc(rows, func(x Row) bool { return !slices.Contains(a.picks(res, f, x, x[f.Key]), option) }) {
+				continue
+			}
 			if asks[option] == "" {
 				add(option, label(option), "", has(is(option)))
 			}

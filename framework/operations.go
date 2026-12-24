@@ -82,7 +82,12 @@ func (s *State) event(r Resource, id int, text, kind string) {
 	s.Events = append(s.Events, Row{"kind": r.Alias, "id": float64(id), "text": text, "type": kind, "at": time.Now().UTC().Format(time.RFC3339Nano), "owner": 0})
 }
 func (a *Engine) apply(s *State, r Resource, id int, input Row, runRule bool) (Row, error) {
-	return a.applyOperation(s, r, id, input, runRule, "")
+	before := maps.Clone(s.find(r.Route, id))
+	x, e := a.applyOperation(s, r, id, input, runRule, "")
+	if e == nil {
+		e = a.needsOwn(s, r, before, x, input)
+	}
+	return x, e
 }
 func (a *Engine) applyOperation(s *State, r Resource, id int, input Row, runRule bool, action string) (Row, error) {
 	pk, rev := r.prefix()+"_id", r.prefix()+"_version"
@@ -171,6 +176,9 @@ func (a *Engine) applyOperation(s *State, r Resource, id int, input Row, runRule
 		if f.Any {
 			v = a.recordLink(v)
 		}
+		if f.Own != nil && f.Unique {
+			v = tidied(v)
+		}
 		if f.Many != "" {
 			var err error
 			if v, err = severalIn(v); err != nil {
@@ -219,7 +227,7 @@ func (a *Engine) applyOperation(s *State, r Resource, id int, input Row, runRule
 		}
 	}
 	if action == "" || action == lateAction {
-		if err := refuseOwn(r, a.actor.Role, before, x, input, create); err != nil {
+		if err := a.refuseOwn(r, before, x, input); err != nil {
 			return nil, err
 		}
 	}

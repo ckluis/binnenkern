@@ -675,7 +675,7 @@ func (v *view) functions(ctx Row) template.FuncMap {
 		}, "single": v.single, "printable": func(route string) bool { p, ok := v.a.config.Prints[route]; return ok && v.a.opens(p.page(route)) },
 		"importable": v.importable, "suggestions": v.suggestions, "batches": v.batches, "edits": v.edits, "changes": v.changes, "runs": v.runs, "savedViews": v.savedViews, "ownReportPage": v.ownReportPage, "ownReports": v.a.ownReports, "ownBoards": v.a.ownBoards, "ownBoard": v.ownBoard, "spans": func() [][2]string { return spans },
 		"address":      func(path string) string { return address(path, maps.Clone(v.args)) },
-		"presentation": func(route string) Presentation { return v.a.config.Presentation[route] },
+		"presentation": v.a.presented,
 		"canReport": func(name string) bool {
 			_, ok := v.a.config.Reports[name]
 			return ok && v.a.permits(name, false, v.a.policy == nil)
@@ -885,7 +885,7 @@ func (v *view) functions(ctx Row) template.FuncMap {
 		// ownFields lists the fields an administrator added to a kind of record,
 		// takes tells whether the viewer fills one in, and choices is what they
 		// can pick. ownList is for the page that manages them.
-		"ownFields": v.ownOf, "takes": v.takes, "choices": openChoices, "ownList": v.a.ownList,
+		"ownFields": v.ownOf, "takes": v.takes, "asks": v.asks, "choices": openChoices, "ownList": v.a.ownList,
 		"operations": func(q string) []Row { return v.a.searchOperations(v.a.policy == nil, q) },
 		"report": func(name string, period ...string) (Row, error) {
 			if len(period) == 0 {

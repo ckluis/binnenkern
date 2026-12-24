@@ -137,6 +137,7 @@ func (a *Engine) inlineForm(w http.ResponseWriter, r *http.Request) {
 			item["value"] = plain(value)
 		}
 	}
+	needed := x != nil && a.main().needs(a.main().resource(route), f, a.main().state.find(route, id)) || x == nil && f.Own != nil && f.Own.Required && len(f.Own.When) == 0
 	switch {
 	case f.Type == "date":
 		item["type"] = "date"
@@ -148,7 +149,7 @@ func (a *Engine) inlineForm(w http.ResponseWriter, r *http.Request) {
 		}
 		item["several"] = props
 	case f.Ref != "":
-		item["choice"] = v.reference(route, f, value, !f.Optional || f.Own != nil && f.Own.Required)
+		item["choice"] = v.reference(route, f, value, !f.Optional || needed)
 	case f.Type == "number" || f.Type == "integer":
 		item["type"] = "number"
 	case f.Key == "email" || f.Own != nil && f.Own.Kind == "email":
@@ -158,7 +159,7 @@ func (a *Engine) inlineForm(w http.ResponseWriter, r *http.Request) {
 	case f.Own != nil && f.Own.Kind == "web":
 		item["type"] = "url"
 	}
-	if f.Own != nil && f.Own.Required {
+	if needed {
 		// Where nothing is filled in yet, it can stay that way until somebody
 		// knows. Once it is there, it cannot be emptied.
 		f.Optional = false
@@ -166,7 +167,7 @@ func (a *Engine) inlineForm(w http.ResponseWriter, r *http.Request) {
 	}
 	if len(f.Enum) > 0 {
 		choices, asks := []Row{}, a.config.Presentation[route].Asks[name]
-		for _, option := range openChoices(f, value) {
+		for _, option := range a.picks(res, f, x, value) {
 			ask := asks[option]
 			if ask != "" && (value != nil && plain(value) == option) {
 				ask = ""

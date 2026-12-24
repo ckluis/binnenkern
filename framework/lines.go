@@ -206,6 +206,17 @@ func (a *Engine) splitLines(r Resource, in Row) (Row, map[string][]Row, error) {
 // replace the current ones: a line with an identifier is updated, a line
 // without one is added, and a line left out is removed.
 func (a *Engine) applyDocument(s *State, r Resource, id int, input Row, runRule bool, action string) (Row, error) {
+	before := maps.Clone(s.find(r.Route, id))
+	x, e := a.saveDocument(s, r, id, input, runRule, action)
+	if e == nil && (action == "" || action == lateAction) {
+		e = a.needsOwn(s, r, before, x, input)
+	}
+	if e != nil {
+		return nil, e
+	}
+	return x, nil
+}
+func (a *Engine) saveDocument(s *State, r Resource, id int, input Row, runRule bool, action string) (Row, error) {
 	input, lines, e := a.splitLines(r, input)
 	if e != nil {
 		return nil, e
@@ -262,7 +273,7 @@ func (a *Engine) applyDocument(s *State, r Resource, id int, input Row, runRule 
 	changed := false
 	for _, route := range a.linesOf(r.Route) {
 		if list, ok := lines[route]; ok {
-			moved, e := a.applyLines(s, route, x, list)
+			moved, e := a.applyLines(s, route, x, list, action == "")
 			if e != nil {
 				return nil, e
 			}
@@ -331,13 +342,13 @@ func (a *Engine) filled(s *State, r Resource, before, x Row, given map[string][]
 	}
 	return out
 }
-func (a *Engine) applyLines(s *State, route string, parent Row, list []Row) (bool, error) {
+func (a *Engine) applyLines(s *State, route string, parent Row, list []Row, byPerson bool) (bool, error) {
 	l := a.config.Lines[route]
 	r := *a.resource(route)
 	pk, rev := r.prefix()+"_id", r.prefix()+"_version"
 	current := map[int]Row{}
 	for _, x := range a.lineRows(*s, route, num(parent["id"])) {
-		current[num(x["id"])] = x
+		current[num(x["id"])] = maps.Clone(x)
 	}
 	keep := map[int]bool{}
 	for i, item := range list {
@@ -400,6 +411,14 @@ func (a *Engine) applyLines(s *State, route string, parent Row, list []Row) (boo
 		x, e := a.applyOperation(s, r, id, values, false, "@lines")
 		if e != nil {
 			return false, fmt.Errorf("line %d: %w", i+1, e)
+		}
+		if byPerson {
+			if e = a.refuseOwn(r, current[id], x, values); e == nil {
+				e = a.needsOwn(s, r, current[id], x, values)
+			}
+			if e != nil {
+				return false, fmt.Errorf("line %d: %w", i+1, e)
+			}
 		}
 		for _, f := range r.Fields {
 			if s.draft == "" && !f.check(x[f.Key]) {
@@ -858,7 +877,7 @@ func (a *Engine) sheets(r Resource, id int) []Row {
 		var fields []Field
 		var columns []string
 		listed := child.Fields
-		if names := a.config.Presentation[route].Columns; len(names) > 0 {
+		if names := a.presented(route).Columns; len(names) > 0 {
 			listed = nil
 			for _, k := range names {
 				if f := child.field(k); f != nil {

@@ -373,7 +373,7 @@ func TestOwnDefinitions(t *testing.T) {
 	for want, dir := range map[string]string{
 		"kept for fields":   countingHouse(t, ownHouse(`{"name":"cus_grp_fk"`, `{"name":"cus_x_code","label":"code","type":"string","optional":true,"description":"A field."},{"name":"cus_grp_fk"`)...),
 		"OwnFields names q": countingHouse(t, ownHouse(`"Links":["users"`, `"Links":["quarrels"`)...),
-		"OwnFields names b": countingHouse(t, ownHouse(`"Resources":["customers"`, `"Resources":["buy_lines"`)...),
+		"OwnFields names b": countingHouse(t, ownHouse(`"Links":["users"`, `"Links":["buy_lines"`)...),
 	} {
 		if x, e := bk.Open(bk.Options{Dir: dir}); e == nil || !strings.Contains(e.Error(), want) {
 			if e == nil {

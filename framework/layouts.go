@@ -215,7 +215,7 @@ func (a *Engine) changeLayout(in Row) (Row, error) {
 	}
 	route := argString(in, "resource")
 	r := a.resource(route)
-	if r == nil || !a.takesOwn(route) {
+	if r == nil || !a.takesOwn(route) || a.isLine(route) {
 		return nil, fmt.Errorf("choose which form to change")
 	}
 	own := a.snapshotModel().own()
@@ -352,7 +352,7 @@ func (a *Engine) layoutRow(route, text string) Row {
 	}
 	a = a.main()
 	resources := []Row{}
-	for _, name := range a.config.OwnFields.Resources {
+	for _, name := range leaving(a.config.OwnFields.Resources, a.isLine) {
 		_, changed := a.config.Layouts[name]
 		resources = append(resources, Row{"route": name, "changed": changed})
 	}
@@ -368,7 +368,7 @@ func (a *Engine) layoutRow(route, text string) Row {
 	}
 	out := Row{"resources": resources, "first": first, "changed": false, "parts": []Row{}, "roles": []string{}, "resource": route}
 	r := a.resource(route)
-	if r == nil || !a.takesOwn(route) {
+	if r == nil || !a.takesOwn(route) || a.isLine(route) {
 		return out
 	}
 	l, changed := a.config.Layouts[route]

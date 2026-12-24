@@ -242,10 +242,29 @@ func (a *Engine) proveAutomation(x automation) error {
 	default:
 		return fmt.Errorf("choose what starts this automation")
 	}
-	if len(x.If) > mostTests {
+	if e := a.proveTests(r, x.If); e != nil {
+		return e
+	}
+	if len(x.Then) == 0 || len(x.Then) > mostSteps {
+		return fmt.Errorf("add 1 to %d things to do", mostSteps)
+	}
+	for _, step := range x.Then {
+		if r == nil && step.Do != "create" {
+			return fmt.Errorf("without records, an automation can only add something new")
+		}
+		if e := a.proveStep(r, step); e != nil {
+			return e
+		}
+	}
+	return nil
+}
+
+// proveTests refuses conditions that nobody can test on these records.
+func (a *Engine) proveTests(r *Resource, tests []automationTest) error {
+	if len(tests) > mostTests {
 		return fmt.Errorf("there is room for %d conditions", mostTests)
 	}
-	for _, t := range x.If {
+	for _, t := range tests {
 		f := r.fieldOrNil(t.Field)
 		if !testable(f) {
 			return fmt.Errorf("choose a field for each condition")
@@ -268,17 +287,6 @@ func (a *Engine) proveAutomation(x automation) error {
 			if _, e := a.automaticValue(*f, v); e != nil {
 				return e
 			}
-		}
-	}
-	if len(x.Then) == 0 || len(x.Then) > mostSteps {
-		return fmt.Errorf("add 1 to %d things to do", mostSteps)
-	}
-	for _, step := range x.Then {
-		if r == nil && step.Do != "create" {
-			return fmt.Errorf("without records, an automation can only add something new")
-		}
-		if e := a.proveStep(r, step); e != nil {
-			return e
 		}
 	}
 	return nil

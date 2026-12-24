@@ -144,7 +144,7 @@ func (root *Engine) Handler() http.Handler {
 			limit = maxMailBytes + formRoom
 		}
 		r.Body = http.MaxBytesReader(w, r.Body, limit)
-		readOnly := r.Method == "GET" || r.Method == "HEAD" || r.Method == "POST" && (r.URL.Path == "/query" || r.URL.Path == "/query/calculate" || r.URL.Path == "/query/references" || r.URL.Path == "/query/quick" || r.URL.Path == "/query/field" || r.URL.Path == "/query/choices" || r.URL.Path == "/observe/capture" || isPreview(r.URL.Path) || isImportPreview(r.URL.Path))
+		readOnly := r.Method == "GET" || r.Method == "HEAD" || r.Method == "POST" && (r.URL.Path == "/query" || r.URL.Path == "/query/calculate" || r.URL.Path == "/query/references" || r.URL.Path == "/query/quick" || r.URL.Path == "/query/rules" || r.URL.Path == "/query/field" || r.URL.Path == "/query/choices" || r.URL.Path == "/observe/capture" || isPreview(r.URL.Path) || isImportPreview(r.URL.Path))
 		if !readOnly {
 			payload, e := io.ReadAll(r.Body)
 			if e != nil {
@@ -315,6 +315,10 @@ func (root *Engine) Handler() http.Handler {
 		}
 		if path == "/query/quick" && r.Method == "POST" && (!reader || a.policy != nil) {
 			a.quickForm(w, r)
+			return
+		}
+		if path == "/query/rules" && r.Method == "POST" && (!reader || a.policy != nil) {
+			a.rulesHTTP(w, r)
 			return
 		}
 		if path == "/query/choices" && r.Method == "POST" && (!reader || a.policy != nil) {

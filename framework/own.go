@@ -31,7 +31,8 @@ import (
 // new version of the application leaves them alone. Their names contain _x_,
 // which the application cannot use, so the two never meet.
 type OwnFields struct {
-	// Resources lists the records that can have them.
+	// Resources lists the records that can have them, and the lines of documents
+	// that can.
 	Resources []string
 	// Links lists the records that such a field can point at. Without it, that
 	// is any of the Resources.
@@ -46,8 +47,18 @@ type OwnField struct {
 	// Group is the heading it stands under.
 	Group string `json:"group,omitempty"`
 	// Required asks people for a value. Records from before keep an empty one,
-	// and so do records that the application makes.
-	Required bool `json:"required,omitempty"`
+	// and so do records that the application makes. With conditions in When it
+	// only does so for a record that meets them all, or any of them.
+	Required bool             `json:"required,omitempty"`
+	When     []automationTest `json:"when,omitempty"`
+	Any      bool             `json:"any,omitempty"`
+	// Depends names another field, and Allows the choices that go with each
+	// value of it. A value that is not there goes with every choice.
+	Depends string              `json:"depends,omitempty"`
+	Allows  map[string][]string `json:"allows,omitempty"`
+	// Lowest and Highest hold for what people fill in from now on.
+	Lowest  *float64 `json:"lowest,omitempty"`
+	Highest *float64 `json:"highest,omitempty"`
 	// Late lets people change it on a document that is fixed otherwise.
 	Late bool `json:"late,omitempty"`
 	// Listed shows it as a column until somebody picks others, and Printed puts
@@ -201,7 +212,8 @@ func (s Snapshot) withOwn(all custom) Snapshot {
 			}
 		}
 		for route, list := range limits {
-			if !p.sees(route) {
+			// Who sees a document sees its lines.
+			if !p.sees(cmp.Or(s.Config.Lines[route].Parent, route)) {
 				continue
 			}
 			// A calculation tells what goes into it, so a role that does not see
@@ -269,9 +281,14 @@ func (a *Engine) checkOwn() error {
 	if c == nil {
 		return nil
 	}
-	for _, route := range slices.Concat(c.Resources, c.Links) {
+	for _, route := range c.Resources {
+		if a.resource(route) == nil {
+			return fmt.Errorf("OwnFields names %s, which cannot have one", route)
+		}
+	}
+	for _, route := range c.Links {
 		if a.resource(route) == nil || a.isLine(route) {
-			return fmt.Errorf("OwnFields names %s, which cannot have or be the subject of one", route)
+			return fmt.Errorf("OwnFields names %s, which cannot be the subject of one", route)
 		}
 	}
 	codes := map[string]bool{}
@@ -293,7 +310,7 @@ func (a *Engine) checkOwn() error {
 				continue
 			}
 			k := kindOf(f.Own.Kind)
-			if k == nil || !isOwn(f.Name) || f.Type != k.typ || !f.Optional || f.Unique || f.Private || f.Privacy != nil || (f.Own.Kind == "formula") != (f.Formula != "") || (f.Own.Kind == "link") != (f.Ref != "") || (f.Own.Kind == "choice") != (len(f.Enum) > 0) {
+			if k == nil || !isOwn(f.Name) || f.Type != k.typ || !f.Optional || f.Unique && !slices.Contains(uniqueKinds, f.Own.Kind) || f.Private || f.Privacy != nil || (f.Own.Kind == "formula") != (f.Formula != "") || (f.Own.Kind == "link") != (f.Ref != "") || (f.Own.Kind == "choice") != (len(f.Enum) > 0) {
 				return fmt.Errorf("invalid field %s", f.Name)
 			}
 			for _, v := range f.Enum {
@@ -301,23 +318,6 @@ func (a *Engine) checkOwn() error {
 					verbatim.Store(v, true)
 				}
 			}
-		}
-	}
-	return nil
-}
-
-// refuseOwn keeps to what the administrator asked for when a person writes.
-func refuseOwn(r Resource, role string, before, x, input Row, create bool) error {
-	for _, f := range r.Fields {
-		if f.Own == nil || f.Formula != "" {
-			continue
-		}
-		v, given := input[f.Name]
-		if given && v != nil && slices.Contains(f.Own.Closed, fmt.Sprint(v)) && before[f.Key] != v {
-			return fmt.Errorf("%s cannot be %v any more. Choose another one", f.Label, v)
-		}
-		if f.Own.Required && (create || given) && !present(x[f.Key]) && x[f.Key] != false && x[f.Key] != 0.0 && (role == "" || role == "admin" || f.Own.changes(role)) {
-			return fmt.Errorf("Fill in %s", f.Label)
 		}
 	}
 	return nil
@@ -345,8 +345,8 @@ const lateAction = "@late"
 
 // alongOwn copies added fields to a record that the application makes out of
 // another one, such as an order from a quotation, when both have a field with
-// that label.
-func alongOwn(from *Resource, x Row, to *Resource, values Row) {
+// that label. A value that only one record can have goes along once.
+func alongOwn(s *State, from *Resource, x Row, to *Resource, values Row) {
 	for i := range to.Fields {
 		f := &to.Fields[i]
 		if f.Own == nil || f.Formula != "" || values[f.Name] != nil {
@@ -360,7 +360,7 @@ func alongOwn(from *Resource, x Row, to *Resource, values Row) {
 			if g.Own.Personal && !f.Own.Personal || g.Own.Limited && (!f.Own.Limited || slices.ContainsFunc(f.Own.Seen, func(role string) bool { return !g.Own.sees(role) })) {
 				continue
 			}
-			if v := x[g.Key]; v != nil && f.check(v) {
+			if v := x[g.Key]; v != nil && f.check(v) && !(f.Unique && len(s.where(to.Route, f.Key, v)) > 0) {
 				values[f.Name] = v
 			}
 		}
@@ -370,6 +370,9 @@ func alongOwn(from *Resource, x Row, to *Resource, values Row) {
 // redefine takes changed fields into use. The caller holds the engine.
 func (a *Engine) redefine(own custom, message string) error {
 	s := a.snapshotModel().withOwn(own)
+	if e := a.distinct(s); e != nil {
+		return e
+	}
 	if a.version != 0 {
 		author := cmp.Or(a.actor.Login, a.userName(a.actor.User), "administrator")
 		_, e := a.publishPlan(s, a.version, author, message, true)
@@ -581,7 +584,8 @@ func (a *Engine) publishOwn(s Snapshot, base int64, author, message string) (id 
 			continue
 		}
 		for _, f := range r.Fields {
-			if was := a.physical(*a.resource(r.Route)); f.Own == nil || was.field(f.Name) != nil {
+			was := a.physical(*a.resource(r.Route))
+			if had := was.field(f.Name); f.Own == nil || had != nil && had.Unique == f.Unique {
 				continue
 			}
 			b.unicode = a.unicode
@@ -683,6 +687,9 @@ func (a *Engine) ownColumns(ctx context.Context, tx *sql.Tx, b *Engine) error {
 				if had.Type != f.Type || had.Ref != f.Ref || had.Key != f.Key || had.Limit != f.Limit {
 					return fmt.Errorf("%s keeps the kind it has", f.Label)
 				}
+				if e := a.uniqueColumn(ctx, tx, table, *had, f); e != nil {
+					return e
+				}
 				continue
 			}
 			typ := map[string]string{"integer": "bigint", "string": "text", "number": "numeric", "boolean": "boolean", "date": "date"}[f.Type]
@@ -694,6 +701,9 @@ func (a *Engine) ownColumns(ctx context.Context, tx *sql.Tx, b *Engine) error {
 			}
 			if f.Ref != "" {
 				typ += " REFERENCES " + a.db.schema + q(b.resource(f.Ref).Table) + " DEFERRABLE INITIALLY DEFERRED"
+			}
+			if f.Unique {
+				typ += " UNIQUE"
 			}
 			if _, e := tx.ExecContext(ctx, "ALTER TABLE "+table+" ADD COLUMN "+q(f.Name)+" "+typ); e != nil {
 				return e
@@ -895,7 +905,7 @@ func (a *Engine) changeOwn(in Row) (Row, error) {
 		name, message = f.Name, "Add "+f.Label+" to "+where
 	case "change":
 		f := list[at]
-		held := *f.Own
+		held, renamed := *f.Own, len(f.Own.Renames)
 		f.Own = &held
 		if f.Own.Archived != "" {
 			return nil, fmt.Errorf("take %s back into use first", f.Label)
@@ -905,12 +915,18 @@ func (a *Engine) changeOwn(in Row) (Row, error) {
 		}
 		list[at] = f
 		message = "Change " + f.Label + " of " + where
+		if f.Own.Kind == "choice" {
+			followChoices(list, f, f.Own.Renames[renamed:])
+		}
 	case "archive", "restore", "delete":
 		f := list[at]
 		held := *f.Own
 		f.Own = &held
 		if uses := a.ownFormulas(route, f.Name); op == "archive" && len(uses) > 0 {
 			return nil, fmt.Errorf("%s is part of the calculation of %s. Change that one first", f.Label, strings.Join(uses, " and "))
+		}
+		if uses := ruledBy(list, f.Name); op == "archive" && len(uses) > 0 {
+			return nil, fmt.Errorf("%s decides about %s. Change the rules of that one first", f.Label, strings.Join(uses, " and "))
 		}
 		switch {
 		case op == "archive" && held.Archived == "":
@@ -1026,6 +1042,7 @@ func (a *Engine) describeOwn(r *Resource, f *Field, in Row, fresh bool) error {
 		return e
 	}
 	flag("required", &o.Required)
+	flag("unique", &f.Unique)
 	flag("late", &o.Late)
 	flag("listed", &o.Listed)
 	flag("printed", &o.Printed)
@@ -1103,7 +1120,13 @@ func (a *Engine) describeOwn(r *Resource, f *Field, in Row, fresh bool) error {
 		}
 		f.Managed = true
 	}
-	return nil
+	if a.isLine(r.Route) {
+		// A line is open as long as its document is, and shows every field.
+		if o.Late, o.Listed = false, false; f.Unique {
+			return fmt.Errorf("a line cannot have a value that no other line has")
+		}
+	}
+	return a.describeRules(r, f, in)
 }
 
 // plainName writes a label with small letters, digits and lines alone.
@@ -1157,7 +1180,7 @@ func (a *Engine) usualMoney() string {
 
 func (a *Engine) ownTargets() []string {
 	c := a.config.OwnFields
-	out := c.Resources
+	out := leaving(c.Resources, a.isLine)
 	if len(c.Links) > 0 {
 		out = c.Links
 	}
@@ -1333,7 +1356,7 @@ func (a *Engine) ownMeasure(r *Resource, f *Field) error {
 // ownParts refuses to use a calculation while a field that it needs is away.
 func (a *Engine) ownParts(list []Field) error {
 	for _, f := range list {
-		for _, name := range tokenPattern.FindAllString(f.Formula, -1) {
+		for _, name := range append(tokenPattern.FindAllString(f.Formula, -1), f.Own.looksAt()...) {
 			if i := slices.IndexFunc(list, func(g Field) bool { return g.Name == name }); f.Own.Archived == "" && i >= 0 && list[i].Own.Archived != "" {
 				return fmt.Errorf("%s needs %s. Take that one back into use first", f.Label, list[i].Label)
 			}
@@ -1374,7 +1397,8 @@ func (a *Engine) ownRow(route string, f Field) Row {
 	out := Row{"field": f.Name, "resource": route, "label": f.Label, "description": f.Description, "kind": o.Kind, "kindLabel": kindOf(o.Kind).label,
 		"group": o.Group, "required": o.Required, "late": o.Late, "listed": o.Listed, "printed": o.Printed, "personal": o.Personal,
 		"limited": o.Limited, "seen": append([]string{}, o.Seen...), "guarded": o.Guarded, "changed": append([]string{}, o.Changed...),
-		"choices": choices, "to": f.Ref, "unit": f.Unit, "archived": o.Archived, "since": o.Since, "by": a.userName(o.By), "uses": append([]string{}, a.ownFormulas(route, f.Name)...)}
+		"choices": choices, "to": f.Ref, "unit": f.Unit, "archived": o.Archived, "since": o.Since, "by": a.userName(o.By), "uses": append([]string{}, a.ownFormulas(route, f.Name)...),
+		"unique": f.Unique, "when": append([]automationTest{}, o.When...), "any": o.Any, "depends": o.Depends, "allows": o.Allows, "lowest": o.Lowest, "highest": o.Highest, "rules": a.rulesInWords(r, f)}
 	if f.Description == f.Label {
 		out["description"] = ""
 	}
@@ -1440,7 +1464,7 @@ func (a *Engine) ownList(route string) Row {
 				n++
 			}
 		}
-		resources = append(resources, Row{"route": name, "fields": n})
+		resources = append(resources, Row{"route": name, "fields": n, "of": a.config.Lines[name].Parent})
 	}
 	fields, away := []Row{}, []Row{}
 	if r := a.resource(route); r != nil && a.takesOwn(route) {
@@ -1474,7 +1498,7 @@ func (a *Engine) ownList(route string) Row {
 	if a.follower() {
 		first = *a.first.name.Load()
 	}
-	return Row{"kinds": kinds, "resources": resources, "fields": fields, "archived": away, "inputs": inputs, "targets": a.ownTargets(), "roles": roles, "first": first, "room": mostOwnFields - len(own[route])}
+	return Row{"kinds": kinds, "resources": resources, "fields": fields, "archived": away, "inputs": inputs, "targets": a.ownTargets(), "roles": roles, "first": first, "room": mostOwnFields - len(own[route]), "of": a.config.Lines[route].Parent}
 }
 
 // ownHTTP lists the fields of an administrator and changes them.

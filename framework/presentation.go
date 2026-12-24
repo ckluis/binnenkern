@@ -177,6 +177,29 @@ func (a *Engine) quality(v *view) []Row {
 }
 func (a *Engine) qualityReport() []Row { return a.quality(&view{a: a, cache: map[string][]Row{}}) }
 
+// presented is how a page shows records. The lines of a document have the fields
+// of an administrator as well, before the amount that closes a line.
+func (a *Engine) presented(route string) Presentation {
+	p := a.config.Presentation[route]
+	r := a.resource(route)
+	if r == nil || !a.isLine(route) || len(p.Columns) == 0 {
+		return p
+	}
+	var own []string
+	for _, f := range r.Fields {
+		if f.Own != nil {
+			own = append(own, f.Name)
+		}
+	}
+	if at := len(p.Columns); len(own) > 0 {
+		if last := r.field(p.Columns[at-1]); last != nil && (last.Formula != "" || last.Derived) {
+			at--
+		}
+		p.Columns = slices.Insert(slices.Clone(p.Columns), at, own...)
+	}
+	return p
+}
+
 func (r Resource) noun() string {
 	if f := r.field(r.prefix() + "_id"); f != nil && strings.HasSuffix(f.Label, " ID") {
 		return strings.TrimSuffix(f.Label, " ID")

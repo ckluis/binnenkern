@@ -1517,7 +1517,9 @@ func (a *Engine) validateRecords(s State, r *Resource, pick map[string]map[int]b
 					return f.taken(v, by)
 				}
 			}
-			if f.Unique && v != nil && repeated(f.Name, f.Key, v, func(Row) bool { return true }) {
+			// What an administrator asks for never stops the application from
+			// starting, so that only counts for records that change.
+			if f.Unique && v != nil && (f.Own == nil || pick != nil) && repeated(f.Name, f.Key, v, func(Row) bool { return true }) {
 				return f.taken(v, strings.ToLower(r.noun()))
 			}
 			if f.Any && v != nil {

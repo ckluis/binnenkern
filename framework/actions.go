@@ -361,6 +361,13 @@ func (a *Engine) act(name string, in Row, editor bool, trial *State) (Row, error
 				defer func() { state.made = nil }()
 			}
 		}
+		// A step that a person takes counts as much as what they write, as long
+		// as the record is open for what is missing.
+		if a.writer().editable(full, x) {
+			if err = a.writer().needsOwn(state, full, a.main().state.find(d.Resource, id), updated, Row{}); err != nil {
+				return nil, err
+			}
+		}
 		if err = a.writer().trigger(state, full, nil, updated, name); err != nil {
 			return nil, err
 		}

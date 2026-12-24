@@ -216,19 +216,7 @@ func (a *Engine) typed(x *automation) error {
 			x.When.To[i] = a.meant(f, v)
 		}
 	}
-	for i := range x.If {
-		if f := r.fieldOrNil(x.If[i].Field); f != nil {
-			for n, v := range x.If[i].Values {
-				x.If[i].Values[n] = a.meant(f, v)
-			}
-		}
-		if t := &x.If[i]; t.Op == "" {
-			t.Op = "eq"
-			if f := r.fieldOrNil(t.Field); f != nil && isPlainText(f) {
-				t.Op = "contains"
-			}
-		}
-	}
+	a.typedTests(r, x.If)
 	for i := range x.Then {
 		step := &x.Then[i]
 		to := r
@@ -266,6 +254,25 @@ func (a *Engine) typed(x *automation) error {
 		step.Values = values
 	}
 	return nil
+}
+
+// typedTests does so for conditions.
+func (a *Engine) typedTests(r *Resource, tests []automationTest) {
+	for i := range tests {
+		t := &tests[i]
+		f := r.fieldOrNil(t.Field)
+		if f != nil {
+			for n, v := range t.Values {
+				t.Values[n] = a.meant(f, v)
+			}
+		}
+		if t.Op == "" {
+			t.Op = "eq"
+			if f != nil && isPlainText(f) {
+				t.Op = "contains"
+			}
+		}
+	}
 }
 
 // tryAutomation says which records a rule would touch now, and what it would
@@ -464,8 +471,26 @@ func (a *Engine) ruleWords(x automation) string {
 	case "every":
 		start = "Every " + map[string]string{"day": "day", "week": label(w.On), "month": "month on day " + w.On}[w.Every]
 	}
+	if tests := a.testWords(r, x.If, x.Any); tests != "" {
+		start += " and " + tests
+	}
+	var then []string
+	for _, step := range x.Then {
+		then = append(then, a.stepWords(r, step))
+	}
+	return start + ": " + strings.Join(then, ", then ") + "."
+}
+
+// testWords says which conditions count.
+func (a *Engine) testWords(r *Resource, list []automationTest, anyOf bool) string {
+	name := func(key string) string {
+		if f := r.fieldOrNil(key); f != nil {
+			return f.Label
+		}
+		return key
+	}
 	var tests []string
-	for _, t := range x.If {
+	for _, t := range list {
 		words := name(t.Field) + " " + compareWords[t.Op]
 		if f := r.fieldOrNil(t.Field); f != nil && len(t.Values) > 0 {
 			var values []string
@@ -476,14 +501,7 @@ func (a *Engine) ruleWords(x automation) string {
 		}
 		tests = append(tests, words)
 	}
-	if len(tests) > 0 {
-		start += " and " + strings.Join(tests, map[bool]string{true: " or ", false: " and "}[x.Any])
-	}
-	var then []string
-	for _, step := range x.Then {
-		then = append(then, a.stepWords(r, step))
-	}
-	return start + ": " + strings.Join(then, ", then ") + "."
+	return strings.Join(tests, map[bool]string{true: " or ", false: " and "}[anyOf])
 }
 
 func (a *Engine) stepWords(r *Resource, step automationStep) string {
@@ -585,32 +603,7 @@ func (a *Engine) automation(id int, draft, of string) (Row, error) {
 		when["side"] = "before"
 	}
 	out["when"], out["dates"] = when, a.ruleFields(r, func(f *Field) bool { return testable(f) && f.Type == "date" })
-	tests := []Row{}
-	for i, t := range x.If {
-		in := a.chosenIn(fields, t.Field, t.Values)
-		ops := []Row{}
-		if in != nil {
-			names := []string{"eq", "not"}
-			if isPlainText(r.field(t.Field)) {
-				names = []string{"contains", "without", "eq", "not"}
-			}
-			if in["kind"] == "date" || in["kind"] == "number" || in["kind"] == "integer" {
-				names = append(names, "gte", "lte", "gt", "lt")
-			}
-			if in["optional"] == true {
-				names = append(names, "present", "missing")
-			}
-			for _, op := range names {
-				words := compareWords[op]
-				if in["kind"] == "date" {
-					words = cmp.Or(map[string]string{"gte": "is on or after", "lte": "is on or before", "gt": "is after", "lt": "is before"}[op], words)
-				}
-				ops = append(ops, Row{"value": op, "label": words, "on": op == t.Op})
-			}
-		}
-		tests = append(tests, Row{"n": i, "field": t.Field, "in": in, "ops": ops, "bare": t.Op == "present" || t.Op == "missing"})
-	}
-	out["tests"] = tests
+	out["tests"] = a.testRows(r, fields, x.If)
 	out["persons"] = a.ruleFields(r, func(f *Field) bool { return settable(f) && f.Ref == a.config.IdentityResource })
 	actions := []Row{}
 	for _, name := range slices.Sorted(maps.Keys(a.config.Actions)) {
@@ -666,6 +659,36 @@ func (a *Engine) automation(id int, draft, of string) (Row, error) {
 	}
 	out["steps"] = steps
 	return out, nil
+}
+
+// testRows is how a form shows conditions.
+func (a *Engine) testRows(r *Resource, fields []Row, list []automationTest) []Row {
+	tests := []Row{}
+	for i, t := range list {
+		in := a.chosenIn(fields, t.Field, t.Values)
+		ops := []Row{}
+		if in != nil {
+			names := []string{"eq", "not"}
+			if isPlainText(r.field(t.Field)) {
+				names = []string{"contains", "without", "eq", "not"}
+			}
+			if in["kind"] == "date" || in["kind"] == "number" || in["kind"] == "integer" {
+				names = append(names, "gte", "lte", "gt", "lt")
+			}
+			if in["optional"] == true {
+				names = append(names, "present", "missing")
+			}
+			for _, op := range names {
+				words := compareWords[op]
+				if in["kind"] == "date" {
+					words = cmp.Or(map[string]string{"gte": "is on or after", "lte": "is on or before", "gt": "is after", "lt": "is before"}[op], words)
+				}
+				ops = append(ops, Row{"value": op, "label": words, "on": op == t.Op})
+			}
+		}
+		tests = append(tests, Row{"n": i, "field": t.Field, "in": in, "ops": ops, "bare": t.Op == "present" || t.Op == "missing"})
+	}
+	return tests
 }
 
 // chosenIn is a field of a form with the values that somebody chose for it.
