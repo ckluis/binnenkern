@@ -33,7 +33,7 @@ func (a *Engine) commandsHTTP(w http.ResponseWriter, r *http.Request, editor boo
 		return true
 	}
 	q := r.URL.Query()
-	out := Row{"actions": []Row{}, "create": a.creates(), "records": a.lookUp(q.Get("q"))}
+	out := Row{"actions": []Row{}, "create": a.creates(), "records": a.lookUp(q.Get("q")), "texts": a.inTexts(q.Get("q"), 6), "messages": a.inMessages(q.Get("q"), 4)}
 	if route := q.Get("resource"); route != "" {
 		id, _ := strconv.Atoi(q.Get("id"))
 		record, actions, e := a.recordCommands(route, id, editor)

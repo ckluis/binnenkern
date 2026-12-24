@@ -11,6 +11,7 @@ function listen(){
  stream=new EventSource(service('/api/live')+(now?'?'+query:''))
  stream.onmessage=e=>{
   const x=JSON.parse(e.data)
+  document.dispatchEvent(new CustomEvent('bk-news',{detail:x}))
   streaming=true;told=Math.max(told,x.rev)
   if(x.start){if(x.rev>revision||String(x.model)!==model){heard=null;catchUp()}return}
   if(x.more)heard=null
@@ -44,7 +45,10 @@ function showPeople(){
  for(const x of all('[data-present]'))x.hidden=!present.has(x.dataset.present)
 }
 const writers=new Map()
-function showWriting({about,name,done}){
+function showWriting(news){
+ const {about,name,done,at}=news
+ if(at||at===''&&news.done)document.dispatchEvent(new CustomEvent('bk-writer',{detail:news}))
+ if(at)return
  const key=about+' '+name
  clearTimeout(writers.get(key)?.timer)
  if(done){writers.delete(key);return paintWriting()}

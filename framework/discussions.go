@@ -45,6 +45,11 @@ type MessageFields struct {
 	// Rule holds the name of the automation that wrote a message. It then also
 	// reaches the person who made that automation.
 	Rule string `json:"Rule,omitempty"`
+	// Passage and Quote keep the paragraph of a text that a message is about and
+	// the words in it. Settled is when somebody was done with it.
+	Passage string `json:"Passage,omitempty"`
+	Quote   string `json:"Quote,omitempty"`
+	Settled string `json:"Settled,omitempty"`
 }
 type MentionFields struct {
 	Resource, Message, Target string
@@ -122,6 +127,16 @@ func (a *Engine) checkDiscussions() error {
 			return fmt.Errorf("invalid field %q for discussions", m.Under)
 		}
 	}
+	if m.Passage != "" {
+		if a.config.Writing == nil || m.Under == "" {
+			return fmt.Errorf("comments on a passage need texts and answers")
+		}
+		for _, name := range []string{m.Passage, m.Quote, m.Settled} {
+			if f := a.resource(m.Resource).field(name); f == nil || f.Type != "string" || !f.Optional || f.Private {
+				return fmt.Errorf("invalid field %q for discussions", name)
+			}
+		}
+	}
 	if e := a.checkRooms(); e != nil {
 		return e
 	}
@@ -176,7 +191,7 @@ func numberOf(r *Resource, id int) string {
 // talks tells whether the caller can read a record, and so its discussion.
 func (a *Engine) talks(route string, id int) bool {
 	d := a.config.Discussions
-	return d != nil && a.reads(route, id) && !a.shut(route, id, a.actor.User)
+	return d != nil && a.reads(route, id) && !a.shut(route, id, a.actor.User) && (!a.drafts(route) || a.writes(route, id))
 }
 
 // internal lists the resources that keep what the framework itself needs.
@@ -203,7 +218,7 @@ func (a *Engine) canRead(user int, route string, id int) bool {
 	if a.root != nil {
 		root = a.root
 	}
-	if a.shut(route, id, user) {
+	if a.shut(route, id, user) || a.drafts(route) && !a.canWrite(user, route, id) {
 		return false
 	}
 	if root.open() {
@@ -220,6 +235,17 @@ func (a *Engine) canRead(user int, route string, id int) bool {
 		}
 	}
 	return !known && root.opt.Federation != nil
+}
+
+// canWrite tells whether a person may change a record.
+func (a *Engine) canWrite(user int, route string, id int) bool {
+	root := a.main()
+	return root.open() || slices.ContainsFunc(root.signins(), func(who Identity) bool {
+		if who.User != user || who.Automation != nil || who.Expires != nil && !time.Now().Before(*who.Expires) {
+			return false
+		}
+		return who.Role == "admin" || (&view{a: root.as(who)}).editable(route, id)
+	})
 }
 
 type person struct {
@@ -468,7 +494,7 @@ func (a *Engine) discuss(form url.Values) (Row, error) {
 	about := argString(Row{"about": a.recordLink(form.Get("about"))}, "about")
 	var message Row
 	opened := false
-	if do == "edit" || do == "remove" || do == "react" {
+	if do == "edit" || do == "remove" || do == "react" || do == "settle" || do == "reopen" {
 		if message = s.find(t.messages.Route, id); message == nil {
 			return nil, missing
 		}
@@ -504,7 +530,7 @@ func (a *Engine) discuss(form url.Values) (Row, error) {
 	if !opened && !a.talks(route, record) {
 		return nil, missing
 	}
-	if message != nil && (message[t.removed] == true || do != "react" && num(message[t.author]) != a.actor.User && (do == "edit" || a.policy != nil)) {
+	if message != nil && (message[t.removed] == true || (do == "edit" || do == "remove") && num(message[t.author]) != a.actor.User && (do == "edit" || a.policy != nil)) {
 		return nil, forbidden
 	}
 	if do == "" || do == "post" || do == "edit" {
@@ -532,7 +558,27 @@ func (a *Engine) discuss(form url.Values) (Row, error) {
 			// An answer to an answer stands next to it.
 			under = cmp.Or(num(up[t.under]), under)
 		}
+		passage := form.Get("passage")
+		if passage != "" && (under > 0 || t.Messages.Passage == "" || !a.hasText(route, record) || !blockKey.MatchString(passage)) {
+			return nil, missing
+		}
 		if id, e = t.post(a, &s, about, text, under); e != nil {
+			return nil, e
+		}
+		if passage != "" {
+			if _, e = t.save(&s, t.messages, id, Row{t.Messages.Passage: passage, t.Messages.Quote: excerpt(plainText(form.Get("quote")), 200)}); e != nil {
+				return nil, e
+			}
+		}
+	case "settle", "reopen":
+		if t.Messages.Passage == "" || message[t.messages.field(t.Messages.Passage).Key] == nil {
+			return nil, missing
+		}
+		var at any
+		if do == "settle" {
+			at = now
+		}
+		if _, e = t.save(&s, t.messages, id, Row{t.Messages.Settled: at}); e != nil {
 			return nil, e
 		}
 	case "react":

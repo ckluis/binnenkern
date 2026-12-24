@@ -188,6 +188,7 @@ func (c *Config) setApart() {
 			lists = append(lists, sortedKeys(x.Records)...)
 		}
 	}
+	lists = append(lists, sortedKeys(c.Tied)...)
 	if len(lists) == 0 {
 		return
 	}

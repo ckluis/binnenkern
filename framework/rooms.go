@@ -514,7 +514,10 @@ func (a *Engine) shown(t *talk, list []Row, seen int, about string) []Row {
 	before := Row{}
 	for _, x := range list {
 		author, gone, id := num(x[t.author]), x[t.removed] == true, num(x["id"])
-		item := Row{"id": x["id"], "author": author, "name": a.named(author), "at": argString(x, t.at), "text": "", "html": a.messageHTML("", nil), "mine": author == a.actor.User && !gone, "rule": "", "edited": x[t.edited] != nil && !gone, "removed": gone, "new": seen >= 0 && id > seen && !t.own(x, a.actor.User) && !gone, "remove": !gone && (author == a.actor.User || a.policy == nil), "reactions": []Row{}, "answers": 0, "answered": "", "answerers": []string{}, "newAnswers": 0, "cards": []Row{}, "closed": []string{}}
+		item := Row{"id": x["id"], "author": author, "name": a.named(author), "at": argString(x, t.at), "text": "", "html": a.messageHTML("", nil), "mine": author == a.actor.User && !gone, "rule": "", "edited": x[t.edited] != nil && !gone, "removed": gone, "new": seen >= 0 && id > seen && !t.own(x, a.actor.User) && !gone, "remove": !gone && (author == a.actor.User || a.policy == nil), "reactions": []Row{}, "answers": 0, "answered": "", "answerers": []string{}, "newAnswers": 0, "cards": []Row{}, "closed": []string{}, "passage": "", "quote": "", "settled": ""}
+		if name := t.Messages.Passage; name != "" {
+			item["passage"], item["quote"], item["settled"] = argString(x, t.messages.field(name).Key), a.textValue(argString(x, t.messages.field(t.Messages.Quote).Key)), argString(x, t.messages.field(t.Messages.Settled).Key)
+		}
 		if !gone {
 			text := a.textValue(argString(x, t.text))
 			item["text"], item["html"] = text, a.messageHTML(text, people)
@@ -831,5 +834,68 @@ func (a *Engine) answeredSince(t *talk, about string, seen int) []Row {
 		at[up] = Row{"id": up, "new": 1, "name": a.named(num(root[t.author])), "text": excerpt(a.textValue(argString(root, t.text)), 70)}
 		out = append(out, at[up])
 	}
+	return out
+}
+
+// inMessages finds messages with the words of a search, the newest first. Only
+// what the caller can read counts, and each leads to its place.
+func (a *Engine) inMessages(query string, limit int) []Row {
+	out := []Row{}
+	t, q := a.talk(), strings.ToLower(strings.TrimSpace(query))
+	if t == nil || len([]rune(q)) < 2 || len(q) > 80 || strings.ContainsRune(q, 0) {
+		return out
+	}
+	may := map[string]bool{}
+	for _, x := range t.holding(q) {
+		about := argString(x, t.about)
+		route, id := splitRecord(about)
+		if _, known := may[about]; !known {
+			may[about] = a.talks(route, id)
+		}
+		if !may[about] || x[t.removed] == true || !strings.Contains(strings.ToLower(a.textValue(argString(x, t.text))), q) {
+			continue
+		}
+		href, own := a.recordPath(route, id), num(x["id"])
+		if href != "" {
+			root := own
+			if t.under != "" && x[t.under] != nil {
+				root = num(x[t.under])
+			}
+			mark := "#message-" + strconv.Itoa(own)
+			if root != own && a.isRoom(route) {
+				href, mark = href+"?under="+strconv.Itoa(root), mark+"-in"
+			} else if n := len(t.newest(about, root-1, mostTextHits, false)); n > messagePage {
+				href += "?messages=" + strconv.Itoa(n)
+			}
+			href += mark
+		}
+		r := a.resource(route)
+		title := a.readTitle(*r, a.state.find(route, id))
+		if room := a.room(route, id); room != nil {
+			title = argString(room, "name")
+		}
+		out = append(out, Row{"id": own, "title": title, "resource": route, "noun": r.noun(), "href": href, "person": num(x[t.author]), "name": a.named(num(x[t.author])), "at": argString(x, t.at), "text": around(plainText(a.textValue(argString(x, t.text))), q, 160)})
+		if len(out) == limit {
+			break
+		}
+	}
+	return out
+}
+
+// holding lists the messages with a text, the newest first.
+func (t *talk) holding(q string) []Row {
+	f := t.messages.field(t.Messages.Text)
+	if h := t.full.state.distant(t.messages.Route); h != nil && h.a.unicode {
+		var args []any
+		bind := func(v any) string { args = append(args, v); return "$" + strconv.Itoa(len(args)) }
+		return h.read(partOf(lowered("t."+quoted(f.Name)), q, bind)+" ORDER BY "+h.id()+" DESC LIMIT "+strconv.Itoa(mostTextHits), args...)
+	}
+	var out []Row
+	for _, x := range t.full.state.all(t.messages.Route) {
+		if strings.Contains(strings.ToLower(argString(x, t.text)), q) {
+			out = append(out, x)
+		}
+	}
+	slices.SortFunc(out, func(x, y Row) int { return num(y["id"]) - num(x["id"]) })
 	return out
 }

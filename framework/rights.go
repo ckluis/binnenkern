@@ -63,8 +63,11 @@ func (a *Engine) Rights() []string {
 			if slices.Contains(p.Inside, r.Route) {
 				how = append(how, "as a member of its group")
 			}
-			if slices.Contains(p.apart, r.Route) {
+			if home, _ := a.circleOf(r.Route); home != "" && a.config.Circles[home].Private != "" {
 				how = append(how, "not in private groups of others")
+			}
+			if name := a.config.Tied[r.Route]; name != "" {
+				how = append(how, "only with the record in "+name)
 			}
 			say("%s", strings.TrimSpace("role "+role+" reads "+r.Route+" "+strings.Join(how, ", ")))
 			for _, f := range r.Fields {

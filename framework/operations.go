@@ -100,6 +100,11 @@ func (a *Engine) applyOperation(s *State, r Resource, id int, input Row, runRule
 		if e := a.guardRooms(s, r, id, input); e != nil {
 			return nil, e
 		}
+		for _, name := range a.ofText(r.Route) {
+			if input[name] != nil {
+				return nil, fmt.Errorf("%s follows from the text", r.field(name).Label)
+			}
+		}
 	}
 	if _, kept := a.config.Instalments[r.Route]; kept {
 		return nil, fmt.Errorf("%s follow from their document", r.Route)
@@ -190,6 +195,11 @@ func (a *Engine) applyOperation(s *State, r Resource, id int, input Row, runRule
 		changed = append(changed, f.Label)
 		x[f.Key] = v
 	}
+	if action != keptAction {
+		if err := a.byKeeper(s, r, before, x, create); err != nil {
+			return nil, err
+		}
+	}
 	a.fill(s, r, before, x, input, create)
 	if err := a.grows(s, r, before, x, input, create); err != nil {
 		return nil, err
@@ -278,8 +288,10 @@ func (a *Engine) applyOperation(s *State, r Resource, id int, input Row, runRule
 	} else if len(changed) > 0 {
 		x["version"] = float64(num(x["version"]) + 1)
 		slices.Sort(changed)
-		if !a.isLine(r.Route) {
-			a.happened(s, r, id, "Updated "+strings.Join(changed, ", "), differences(r, before, x))
+		if written := a.ofText(r.Route); action == keptAction && written != nil {
+			a.happened(s, r, id, a.textActivity(r, before, x), nil)
+		} else if !a.isLine(r.Route) {
+			a.happened(s, r, id, "Updated "+strings.Join(changed, ", "), differences(r, before, x, written...))
 		}
 	} else {
 		return x, nil
@@ -310,8 +322,14 @@ func (a *Engine) applyOperation(s *State, r Resource, id int, input Row, runRule
 			}
 		}
 	}
+	if err := a.follows(r, x); err != nil {
+		return nil, err
+	}
 	if create {
 		if err := a.joins(s, r, x); err != nil {
+			return nil, err
+		}
+		if err := a.copies(s, r, x); err != nil {
 			return nil, err
 		}
 		if err := a.opensStages(s, r, x); err != nil {

@@ -124,7 +124,7 @@ func (a *Engine) main() *Engine {
 
 // guarded lists the resources that only the framework writes.
 func (a *Engine) guarded() []string {
-	out := slices.Concat(a.config.Discussions.resources(), a.config.Files.resources())
+	out := slices.Concat(a.config.Discussions.resources(), a.config.Files.resources(), a.config.Writing.resources())
 	if a.config.Mail != nil {
 		out = append(out, a.config.Mail.Emails.Resource)
 	}

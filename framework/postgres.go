@@ -330,6 +330,7 @@ func (a *Engine) persistSQL(ctx context.Context, tx *sql.Tx, s State, init bool)
 func (a *Engine) removable(route string) bool {
 	d := a.config.Discussions
 	mention := d != nil && (d.Mentions.Resource == route || d.Reactions != nil && d.Reactions.Resource == route)
+	mention = mention || a.config.Writing != nil && a.config.Writing.Blocks.Resource == route
 	_, due := a.config.Instalments[route]
 	_, planned := a.config.Spreads[route]
 	c := a.config.Automations

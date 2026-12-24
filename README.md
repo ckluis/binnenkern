@@ -86,6 +86,8 @@ Open [Books](http://127.0.0.1:8188/app/books). Change the markup in `my-books/co
 | How do people see only their own records and those of their team? | [People and their manager](docs/GUIDE.md#people-and-their-manager) |
 | How does each team get its own steps, and new work a place to wait? | [Steps per team](docs/GUIDE.md#give-every-team-its-own-steps) and [private teams](docs/GUIDE.md#keep-a-team-private) |
 | How do people talk in channels and direct messages, and share records there? | [Channels and direct messages](docs/GUIDE.md#channels-and-direct-messages) |
+| How do several people write one text, comment on it and publish it? | [Write a text together](docs/GUIDE.md#write-a-text-together) |
+| Who may rename a channel or change a team? | [Say who looks after a record](docs/GUIDE.md#say-who-looks-after-a-record) |
 | How does an open page show changes at once? | [Show changes at once](docs/GUIDE.md#show-changes-at-once) |
 | How do records block each other, or hang below each other? | [Relations](docs/GUIDE.md#relate-records-to-each-other) and [trees](docs/GUIDE.md#put-records-below-each-other) |
 | How do I plan work in cycles of two weeks? | [Periods that repeat](docs/GUIDE.md#work-in-periods-that-repeat) |

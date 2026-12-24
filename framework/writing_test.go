@@ -1,0 +1,384 @@
+package binnenkern_test
+
+import (
+	"encoding/json"
+	"fmt"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	bk "github.com/ckluis/binnenkern/framework"
+)
+
+// papers adds documents to the application with channels. Only makers change
+// them, helpers read those that are open.
+func papers(live ...string) []string {
+	const field = `{"name":%q,"label":%q,"type":%q,"description":"A field."%s}`
+	table := func(route, table, prefix string, fields ...[3]string) string {
+		out := []string{fmt.Sprintf(field, prefix+"_id", "id", "integer", ""), fmt.Sprintf(field, prefix+"_version", "version", "integer", "")}
+		for _, x := range fields {
+			out = append(out, fmt.Sprintf(field, prefix+"_"+x[0], strings.ReplaceAll(x[0], "_", " "), x[1], x[2]))
+		}
+		return fmt.Sprintf(`{"route":%q,"table":%q,"fields":[%s]}`, route, table, strings.Join(out, ","))
+	}
+	const optional, private = `,"optional":true`, `,"privacy":{"class":"text","subject":"employee","purpose":"operations"}`
+	return []string{
+		`{"route":"signs"`, table("papers", "paper_ppr", "ppr", [3]string{"name", "string", ""}, [3]string{"open", "boolean", `,"default":true`}, [3]string{"changed", "string", optional}, [3]string{"usr_fk", "integer", optional}, [3]string{"start", "string", optional}, [3]string{"live", "integer", optional}, [3]string{"ppr_from_fk", "integer", optional}, [3]string{"about", "string", `,"any":true,"optional":true`}) + "," +
+			table("blocks", "block_blk", "blk", [3]string{"about", "string", `,"any":true`}, [3]string{"key", "string", ""}, [3]string{"kind", "string", `,"enum":["text","h1","h2","bullet","check","code","line"]`}, [3]string{"text", "string", private + optional}, [3]string{"depth", "integer", ""}, [3]string{"checked", "boolean", ""}, [3]string{"place", "number", ""}, [3]string{"usr_fk", "integer", ""}, [3]string{"at", "string", ""}) + "," +
+			table("editions", "edition_edi", "edi", [3]string{"about", "string", `,"any":true`}, [3]string{"name", "string", optional}, [3]string{"usr_fk", "integer", ""}, [3]string{"at", "string", ""}, [3]string{"text", "string", private}) + `,{"route":"signs"`,
+		`"Discussions":{`, `"Tied":{"papers":"ppr_about"},"Views":{"papers":{"open":[{"Field":"ppr_open","Op":"eq","Values":["true"]}]}},"Writing":{"On":{"papers":{"At":"ppr_changed","By":"ppr_usr_fk","Excerpt":"ppr_start",` + strings.Join(live, "") + `"Copy":"ppr_ppr_from_fk"}},"Blocks":{"Resource":"blocks","About":"blk_about","Key":"blk_key","Kind":"blk_kind","Text":"blk_text","Depth":"blk_depth","Checked":"blk_checked","Place":"blk_place","Author":"blk_usr_fk","At":"blk_at"},
+			"Editions":{"Resource":"editions","About":"edi_about","Name":"edi_name","Author":"edi_usr_fk","At":"edi_at","Text":"edi_text"}},"Discussions":{`,
+		`{"maker":{"Shared":["users","deals",`, `{"maker":{"Shared":["papers","users","deals",`,
+		`"Create":["deals",`, `"Create":["papers","deals",`, `"Edit":["deals",`, `"Edit":["papers","deals",`,
+		`"helper":{"Shared":["users",`, `"helper":{"Only":{"papers":"open"},"Shared":["papers","users",`,
+	}
+}
+
+type paper struct {
+	chat
+	about string
+}
+
+// send writes in a text as a page does and gives what comes back.
+func (p paper) send(who string, want int, body map[string]any) map[string]any {
+	p.t.Helper()
+	body["about"] = p.about
+	b, _ := json.Marshal(body)
+	r := httptest.NewRequest("POST", "http://localhost/api/texts", strings.NewReader(string(b)))
+	r.Header.Set("Authorization", "Bearer "+who)
+	r.Header.Set("Content-Type", "application/json")
+	w := httptest.NewRecorder()
+	p.h.ServeHTTP(w, r)
+	if w.Code != want {
+		p.t.Fatalf("%s %s: %d %s", who, b, w.Code, w.Body.String())
+	}
+	out := map[string]any{}
+	json.Unmarshal(w.Body.Bytes(), &out)
+	return out
+}
+func (p paper) steps(who string, want int, steps ...map[string]any) map[string]any {
+	p.t.Helper()
+	return p.send(who, want, map[string]any{"steps": steps})
+}
+
+// text is the whole text for somebody, one paragraph on a line.
+func (p paper) text(who string) string {
+	p.t.Helper()
+	p.token = who
+	var x struct {
+		Items []struct {
+			Key, Kind, Text string
+			Checked         bool
+			Depth           int
+		}
+		Order []string
+	}
+	if e := json.Unmarshal([]byte(p.get("/api/texts?about="+p.about)), &x); e != nil {
+		p.t.Fatal(e)
+	}
+	var out []string
+	for i, y := range x.Items {
+		if x.Order[i] != y.Key {
+			p.t.Fatal("the order differs", x)
+		}
+		line := y.Kind + ":" + y.Text
+		if y.Checked {
+			line += " x"
+		}
+		if y.Depth > 0 {
+			line += fmt.Sprint(" >", y.Depth)
+		}
+		out = append(out, line)
+	}
+	return strings.Join(out, "|")
+}
+
+type m = map[string]any
+
+// Set BK_TALK_TEST_DATABASE to repeat the same steps on PostgreSQL.
+func TestWritingTogether(t *testing.T) {
+	now := time.Date(2026, 12, 24, 9, 0, 0, 0, time.UTC)
+	p := paper{chatting(t, bk.Options{Now: func() time.Time { now = now.Add(time.Millisecond); return now }}, papers()...), "papers/1"}
+	p.token = "ada"
+	p.do("POST", "/api/papers", `{"ppr_name":"Plan"}`, 200)
+	is := func(want string) {
+		t.Helper()
+		if got := p.text("bo"); got != want {
+			t.Fatalf("the text is\n%s\nand not\n%s", got, want)
+		}
+	}
+	is("")
+	first := p.steps("ada", 200, m{"key": "aaaaaa", "text": "The quick fox", "after": ""}, m{"key": "cccccc", "text": "Last", "kind": "check", "after": "aaaaaa"})
+	is("text:The quick fox|check:Last")
+	p.steps("bo", 200, m{"key": "bbbbbb", "text": "Middle", "kind": "bullet", "depth": 1, "after": "aaaaaa"})
+	is("text:The quick fox|bullet:Middle >1|check:Last")
+
+	// Both start from the same text. No word is lost, and sending something again
+	// changes nothing.
+	p.steps("ada", 200, m{"key": "aaaaaa", "was": "The quick fox", "text": "The quick brown fox"})
+	p.steps("bo", 200, m{"key": "aaaaaa", "was": "The quick fox", "text": "The quick fox jumps"})
+	is("text:The quick brown fox jumps|bullet:Middle >1|check:Last")
+	again := p.steps("bo", 200, m{"key": "aaaaaa", "was": "The quick brown fox jumps", "text": "The quick brown fox jumps"}, m{"key": "bbbbbb", "text": "Middle", "after": "aaaaaa"})
+	is("text:The quick brown fox jumps|bullet:Middle >1|check:Last")
+	if len(again["order"].([]any)) != 3 {
+		t.Fatal(again)
+	}
+
+	// Somebody takes away a paragraph in which another one went on: it stays.
+	p.steps("ada", 200, m{"key": "bbbbbb", "was": "Middle", "text": "Middle of it"})
+	p.steps("bo", 200, m{"key": "bbbbbb", "do": "remove", "was": "Middle"})
+	is("text:The quick brown fox jumps|bullet:Middle of it >1|check:Last")
+	p.steps("bo", 200, m{"key": "bbbbbb", "do": "remove", "was": "Middle of it"})
+	p.steps("ada", 200, m{"key": "bbbbbb", "was": "Middle of it", "text": "Middle of it"}) // nothing new
+	is("text:The quick brown fox jumps|check:Last")
+	p.steps("ada", 200, m{"key": "bbbbbb", "was": "Middle of it", "text": "Middle of it all", "after": "aaaaaa"})
+	is("text:The quick brown fox jumps|text:Middle of it all|check:Last")
+
+	// Moving, ticking, and a place for as many as somebody puts between two.
+	p.steps("ada", 200, m{"key": "cccccc", "after": ""}, m{"key": "cccccc", "checked": true, "depth": 99})
+	is("check:Last x >5|text:The quick brown fox jumps|text:Middle of it all")
+	p.steps("ada", 200, m{"key": "cccccc", "after": "bbbbbb"})
+	p.steps("ada", 200, m{"key": "aaaaaa", "after": "bbbbbb"})
+	is("text:Middle of it all|text:The quick brown fox jumps|check:Last x >5")
+	for i := 0; i < 60; i++ {
+		p.steps("ada", 200, m{"key": fmt.Sprintf("many%02d", i), "text": fmt.Sprint(i), "after": "bbbbbb"})
+	}
+	if got := p.text("bo"); !strings.HasPrefix(got, "text:Middle of it all|text:59|text:58|") || !strings.Contains(got, "|text:1|text:0|text:The quick") {
+		t.Fatal(got)
+	}
+	gone := []map[string]any{}
+	for i := 0; i < 60; i++ {
+		gone = append(gone, m{"key": fmt.Sprintf("many%02d", i), "do": "remove", "was": fmt.Sprint(i)})
+	}
+	p.steps("ada", 200, gone...)
+
+	// A page asks only for what changed since it looked.
+	now = now.Add(5 * time.Minute)
+	last := p.steps("ada", 200, m{"key": "cccccc", "checked": false})["at"].(string)
+	now = now.Add(5 * time.Minute)
+	p.steps("bo", 200, m{"key": "aaaaaa", "was": "The quick brown fox jumps", "text": "A fox jumps"})
+	p.token = "ada"
+	news := p.get("/api/texts?about=papers/1&since=" + strings.ReplaceAll(last, "+", "%2B"))
+	has(t, news, "A fox jumps", `"order":["bbbbbb","aaaaaa","cccccc"]`)
+	without(t, news, "Middle of it all")
+
+	// The record says who wrote last and how the text starts.
+	x := p.get("/api/papers/1")
+	has(t, x, `"ppr_usr_fk":2`, `"ppr_start":"Middle of it all A fox jumps Last"`, `"ppr_changed":"2026-12-24T09:`)
+
+	// Marks, people and records show for who may see them. Nothing typed is HTML.
+	p.steps("ada", 200, m{"key": "dddddd", "text": "**Ask** @Cy about _DEA-1_ `<b>` [here](https://example.com/a) [bad](javascript:x) <i>", "after": "cccccc"})
+	show := func(who string) string {
+		p.token = who
+		return strings.NewReplacer(`\u003c`, "<", `\u003e`, ">", `\"`, `"`, `\u0026`, "&").Replace(p.get("/api/texts?about=papers/1"))
+	}
+	has(t, show("ada"), "<strong>Ask</strong>", `<span class="bk-person">@Cy</span>`, "<em><a class=\"bk-record\"", "<code>&lt;b&gt;</code>", `<a href="https://example.com/a"`, "[bad](javascript:x) &lt;i&gt;")
+	has(t, show("cy"), "<em>DEA-1</em>")
+	has(t, p.page("cy", "/api/inbox"), "In the text: Ask @Cy about DEA-1")
+	p.steps("ada", 200, m{"key": "dddddd", "was": "**Ask** @Cy about _DEA-1_ `<b>` [here](https://example.com/a) [bad](javascript:x) <i>", "text": "DEA-1"})
+	has(t, show("ada"), `"card":"<a class="bk-card" data-open href="/deals/1"><strong>Boats`)
+	without(t, show("cy"), "Boats")
+
+	// Reading is not writing, and a record that is closed has no text either.
+	p.steps("cy", 403, m{"key": "eeeeee", "text": "Hi"})
+	p.steps("di", 404, m{"key": "eeeeee", "text": "Hi"})
+	p.steps("ada", 422, m{"key": "x", "text": "Hi"})
+	p.steps("ada", 422, m{"key": "eeeeee", "text": "Hi", "kind": "video"})
+	p.steps("ada", 422, m{"key": "eeeeee", "text": strings.Repeat("long", 4000)})
+	p.token = "ada"
+	p.token = "ada"
+	p.do("PATCH", "/api/papers/1", `{"ppr_version":`+fmt.Sprint(p.one("papers/1")["ppr_version"])+`,"ppr_open":false}`, 200)
+	p.token = "cy"
+	p.do("GET", "/api/texts?about=papers/1", "", 404)
+	for _, who := range []string{"ada", "root"} {
+		p.token = who
+		p.do("GET", "/api/blocks", "", 404)
+		p.do("GET", "/api/editions", "", 404)
+	}
+	if first["may"] != true {
+		t.Fatal(first)
+	}
+}
+
+// What was written before stays, by itself and by name, and readers keep what
+// was published while somebody goes on.
+func TestEditions(t *testing.T) {
+	now := time.Date(2026, 12, 24, 9, 0, 0, 0, time.UTC)
+	p := paper{chatting(t, bk.Options{Now: func() time.Time { now = now.Add(time.Millisecond); return now }}, papers(`"Live":"ppr_live",`)...), "papers/1"}
+	p.token = "ada"
+	p.do("POST", "/api/papers", `{"ppr_name":"Plan"}`, 200)
+	p.send("ada", 422, m{"do": "publish"})
+	p.steps("ada", 200, m{"key": "aaaaaa", "text": "One"}, m{"key": "bbbbbb", "text": "Two"})
+	p.send("bo", 200, m{"do": "publish"})
+	live := p.one("papers/1")["ppr_live"]
+	if num(live) == 0 {
+		t.Fatal("nothing is published")
+	}
+	now = now.Add(time.Hour)
+	p.steps("bo", 200, m{"key": "aaaaaa", "was": "One", "text": "One and a half"}, m{"key": "bbbbbb", "do": "remove", "was": "Two"}, m{"key": "cccccc", "text": "Three"})
+	p.send("bo", 200, m{"do": "keep", "name": "With three"})
+	p.send("bo", 422, m{"do": "keep", "name": " "})
+	if now := p.one("papers/1")["ppr_live"]; now != live {
+		t.Fatal("readers got the new text", now)
+	}
+	now = now.Add(time.Hour)
+	p.steps("ada", 200, m{"key": "cccccc", "was": "Three", "text": "Four"})
+	p.send("ada", 200, m{"do": "back", "id": live})
+	if got := p.text("bo"); got != "text:One|text:Two" {
+		t.Fatal(got)
+	}
+	p.send("ada", 404, m{"do": "back", "id": 99})
+	p.send("cy", 403, m{"do": "back", "id": live})
+	p.send("cy", 403, m{"do": "publish"})
+	p.send("ada", 200, m{"do": "withdraw"})
+	if p.one("papers/1")["ppr_live"] != nil {
+		t.Fatal("it is still published")
+	}
+	p.send("ada", 422, m{"do": "shred"})
+}
+
+func TestWritingDefinitions(t *testing.T) {
+	for _, x := range [][3]string{
+		{`"On":{"papers":{"At":"ppr_changed"`, `"On":{"papers":{"At":"ppr_name"`, "invalid field"},
+		{`"On":{"papers":`, `"On":{"blocks":`, "invalid list"},
+		{`"enum":["text","h1"`, `"enum":["h1","text"`, "first text"},
+		{`"enum":["text","h1"`, `"enum":["text","film"`, "first text"},
+		{`"Place":"blk_place"`, `"Place":"blk_depth"`, "invalid field"},
+		{`"packer":{"Shared":["users"]`, `"packer":{"Shared":["users","blocks"]`, "through their records only"},
+		{`"Resource":"editions"`, `"Resource":"nothing"`, "unknown resource"},
+	} {
+		if _, e := bk.Open(bk.Options{Dir: chatFiles(t, append(papers(), x[0], x[1])...)}); e == nil || !strings.Contains(e.Error(), x[2]) {
+			t.Fatalf("%s: %v", x[1], e)
+		}
+	}
+}
+
+// A paper about a record is for those who can read that record.
+func TestTied(t *testing.T) {
+	p := paper{chatting(t, bk.Options{KeepRows: -1}, papers()...), "papers/1"}
+	p.token = "ada"
+	p.do("POST", "/api/papers", `{"ppr_name":"Free"}`, 200)
+	p.do("POST", "/api/papers", `{"ppr_name":"Of the deal","ppr_about":"deals/1"}`, 200)
+	p.do("POST", "/api/papers", `{"ppr_name":"Of a paper","ppr_about":"papers/1"}`, 422)
+	has(t, p.get("/api/papers"), "Free", "Of the deal")
+	p.token = "cy"
+	all := p.get("/api/papers")
+	has(t, all, "Free")
+	without(t, all, "Of the deal")
+	p.do("GET", "/api/papers/2", "", 404)
+	p.do("GET", "/api/texts?about=papers/2", "", 404)
+}
+
+// An agent reads, finds and writes with the rights of its user.
+func TestAgentsWrite(t *testing.T) {
+	p := paper{chatting(t, bk.Options{}, papers()...), "papers/1"}
+	p.token = "ada"
+	p.do("POST", "/api/papers", `{"ppr_name":"Of the deal","ppr_about":"deals/1"}`, 200)
+	has(t, p.rpc("tools/list", `{}`), "read_text", "write_text", "search_texts")
+	call := func(name, in string) string {
+		return p.rpc("tools/call", fmt.Sprintf(`{"name":%q,"arguments":%s}`, name, in))
+	}
+	call("write_text", `{"about":"papers/1","steps":[{"key":"aaaaaa","text":"Prices rise"},{"key":"bbbbbb","kind":"check","text":"Tell Bo"}]}`)
+	p.steps("bo", 200, m{"key": "aaaaaa", "was": "Prices rise", "text": "Prices rise in May"})
+	call("write_text", `{"about":"papers/1","steps":[{"key":"aaaaaa","was":"Prices rise","text":"All prices rise"}]}`)
+	if got := p.text("bo"); got != "text:All prices rise in May|check:Tell Bo" {
+		t.Fatal(got)
+	}
+	p.token = "ada"
+	has(t, call("read_text", `{"about":"papers/1"}`), "All prices rise in May", "bbbbbb")
+	has(t, call("search_texts", `{"words":"prices rise"}`), "Of the deal")
+	p.token = "cy"
+	without(t, call("search_texts", `{"words":"prices rise"}`), "Of the deal")
+	for name, in := range map[string]string{"read_text": `{"about":"papers/1"}`, "write_text": `{"about":"papers/1","steps":[{"key":"aaaaaa","text":"Mine"}]}`} {
+		has(t, p.do("POST", "/mcp", fmt.Sprintf(`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":%q,"arguments":%s}}`, name, in), 200), `"isError":true`)
+	}
+	p.token = "ada"
+	without(t, call("read_text", `{"about":"papers/1"}`), "Mine")
+}
+
+// A new record starts with the text of its template, and goes its own way.
+func TestTextCopies(t *testing.T) {
+	p := paper{chatting(t, bk.Options{KeepRows: -1}, papers()...), "papers/1"}
+	p.token = "ada"
+	p.do("POST", "/api/papers", `{"ppr_name":"Template"}`, 200)
+	p.steps("ada", 200, m{"key": "aaaaaa", "text": "Goal", "kind": "h1"}, m{"key": "bbbbbb", "text": "First", "kind": "check", "checked": true})
+	p.token = "bo"
+	p.do("POST", "/api/papers", `{"ppr_name":"New","ppr_ppr_from_fk":1}`, 200)
+	p.about = "papers/2"
+	if got := p.text("bo"); got != "h1:Goal|check:First" {
+		t.Fatal(got)
+	}
+	p.steps("bo", 200, m{"key": "aaaaaa", "was": "Goal", "text": "Goals"})
+	p.about = "papers/1"
+	if got := p.text("bo"); got != "h1:Goal|check:First x" {
+		t.Fatal(got)
+	}
+}
+
+// Readers get what was published, also in a search, and nothing of the draft.
+func TestPublished(t *testing.T) {
+	p := paper{chatting(t, bk.Options{KeepRows: -1}, papers(`"Live":"ppr_live",`)...), "papers/1"}
+	p.token = "ada"
+	p.do("POST", "/api/papers", `{"ppr_name":"Plan"}`, 200)
+	p.steps("ada", 200, m{"key": "aaaaaa", "text": "A fox jumps"}, m{"key": "bbbbbb", "text": "For @Cy and @Bo"})
+	if got := p.text("cy"); got != "" {
+		t.Fatal("a reader gets the draft", got)
+	}
+	without(t, p.page("cy", "/api/inbox"), "In the text")
+	has(t, p.page("bo", "/api/inbox"), "In the text")
+	without(t, p.page("cy", "/api/commands?q=fox"), "Plan")
+	p.send("ada", 200, m{"do": "publish"})
+	p.steps("ada", 200, m{"key": "aaaaaa", "was": "A fox jumps", "text": "A secret plan"})
+	if got := p.text("cy"); got != "text:A fox jumps|text:For @Cy and @Bo" {
+		t.Fatal("a reader gets", got)
+	}
+	has(t, p.page("bo", "/api/commands?q=secret"), "A secret plan")
+	without(t, p.page("cy", "/api/commands?q=secret"), "Plan")
+	// Nor do the first words on the record tell a reader about the draft.
+	p.token = "cy"
+	without(t, p.do("GET", "/api/papers/1", "", 200), "secret")
+	has(t, p.do("GET", "/api/papers/1", "", 200), "A fox jumps")
+	p.token = "ada"
+	p.do("PATCH", "/api/papers/1", `{"ppr_version":4,"ppr_live":1}`, 422)
+	// An empty paragraph is where the next words go.
+	p.steps("ada", 200, m{"key": "cccccc", "text": ""}, m{"key": "bbbbbb", "was": "For @Cy and @Bo", "text": ""})
+	p.steps("ada", 200, m{"key": "cccccc", "was": "", "text": "More"})
+	if got := p.text("ada"); got != "text:A secret plan|text:|text:More" {
+		t.Fatal("empty paragraphs give", got)
+	}
+	has(t, p.page("cy", "/api/commands?q=fox%20jumps"), `"title":"Plan"`)
+	without(t, p.page("bo", "/api/commands?q=fox%20jumps"), "Plan")
+}
+
+// A comment belongs to a paragraph, collects answers and can be settled.
+func TestPassages(t *testing.T) {
+	swaps := append(papers(), `{"name":"msg_edited"`, `{"name":"msg_passage","label":"Passage","type":"string","description":"A field.","optional":true},{"name":"msg_quote","label":"Quote","type":"string","description":"A field.","optional":true},{"name":"msg_settled","label":"Settled","type":"string","description":"A field.","optional":true},{"name":"msg_edited"`,
+		`"Messages":{`, `"Messages":{"Passage":"msg_passage","Quote":"msg_quote","Settled":"msg_settled",`)
+	dir := chatFiles(t, swaps...)
+	page := `<main source="deals" live>{{range comments "papers" 1}}{{with .root}}({{.id}} {{.passage}} {{.quote}} {{.name}}: {{.text}}{{end}}, {{.count}} answers){{if .root.settled}} settled{{end}}{{end}}</main>`
+	if e := os.WriteFile(filepath.Join(dir, "pages/deals/index.html"), []byte(page), 0o600); e != nil {
+		t.Fatal(e)
+	}
+	if os.Getenv("BK_TALK_TEST_DATABASE") != "" {
+		t.Skip("the page is on files only")
+	}
+	p := paper{chatting(t, bk.Options{Dir: dir}), "papers/1"}
+	p.token = "ada"
+	p.do("POST", "/api/papers", `{"ppr_name":"Plan"}`, 200)
+	p.steps("ada", 200, m{"key": "aaaaaa", "text": "One"}, m{"key": "bbbbbb", "text": "Two **words**"})
+	p.say("bo", 200, "do", "post", "about", "papers/1", "text", "Why two", "passage", "bbbbbb", "quote", "**words**")
+	p.say("ada", 200, "do", "post", "about", "papers/1", "text", "Because", "under", "1")
+	p.say("ada", 404, "do", "post", "about", "papers/1", "text", "No", "under", "1", "passage", "aaaaaa")
+	p.say("ada", 404, "do", "post", "about", "deals/1", "text", "No", "passage", "aaaaaa")
+	p.say("ada", 404, "do", "settle", "id", "2")
+	p.say("di", 404, "do", "settle", "id", "1")
+	show := func() string { return p.page("ada", "/deals?") }
+	has(t, show(), "(1 bbbbbb words Bo: Why two, 1 answers)")
+	p.say("cy", 200, "do", "settle", "id", "1")
+	has(t, show(), "(1 bbbbbb words Bo: Why two, 1 answers) settled")
+	p.say("ada", 200, "do", "reopen", "id", "1")
+	without(t, show(), "settled")
+}

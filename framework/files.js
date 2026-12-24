@@ -97,11 +97,22 @@ document.addEventListener('DOMContentLoaded',()=>{
  const said=sessionStorage.getItem('bk-said')
  if(said){sessionStorage.removeItem('bk-said');notice(said)}
 })
+document.addEventListener('focusin',e=>{if(e.target.matches('form[id] textarea'))e.target.dataset.placed=''})
 document.addEventListener('click',e=>{
  const put=e.target.closest('button[data-put]')
  if(put){
-  const field=put.form.elements.namedItem(put.dataset.put),now=field.value.trim().replace(/,$/,'')
-  if(field.matches('textarea,[data-insert]'))field.setRangeText(put.value,field.selectionStart,field.selectionEnd,'end')
+  const into=put.dataset.into?document.getElementById(put.dataset.into):put.form
+  const field=into?.elements.namedItem(put.dataset.put)
+  if(!field)return
+  const now=field.value.trim().replace(/,$/,'')
+  // From another form the words go after the greeting, unless somebody has
+  // already chosen a place, and stand on lines of their own.
+  if(put.dataset.into&&field.matches('textarea')){
+   if(!field.dataset.placed){const gap=field.value.indexOf('\n\n');field.selectionStart=field.selectionEnd=gap<0?field.value.length:gap}
+   const before=field.value.slice(0,field.selectionStart).trimEnd(),after=field.value.slice(field.selectionEnd).trimStart()
+   field.value=(before?before+'\n\n':'')+put.value+(after?'\n\n'+after:'')
+   field.selectionStart=field.selectionEnd=(before?before.length+2:0)+put.value.length;field.dataset.placed=''
+  }else if(field.matches('textarea,[data-insert]'))field.setRangeText(put.value,field.selectionStart,field.selectionEnd,'end')
   else if(!now.includes(put.value))field.value=now?now+', '+put.value:put.value
   field.focus();field.dispatchEvent(new Event('input',{bubbles:true}))
  }

@@ -529,6 +529,9 @@ func (a *Engine) indexesOf(h *far, r Resource, f Field, names []Field, trigrams 
 		out = append(out, [2]string{"same_" + r.Table + "_" + f.Name, "((" + lowered(q(f.Name)) + "))"})
 	}
 	text := f.Privacy != nil && f.Privacy.Class == "text"
+	if !text && slices.Contains(append(a.config.Writing.resources(), a.config.Discussions.resources()...), r.Route) {
+		return out // Nobody searches those by anything but their words.
+	}
 	if trigrams != "" && (text || len(f.Enum) == 0 && f.Ref == "" && !f.Managed || slices.ContainsFunc(names, func(g Field) bool { return g.Name == f.Name })) {
 		out = append(out, [2]string{"part_" + r.Table + "_" + f.Name, partsOf(lowered(q(f.Name)), trigrams)})
 	}

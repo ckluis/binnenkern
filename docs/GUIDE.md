@@ -1007,6 +1007,60 @@ A room is a record that people talk in. Make a list for it with a [circle](#keep
 
 In a page, `rooms` lists the rooms the reader is in with `name`, `direct`, `private`, `muted`, `new`, `forMe`, `text`, `by`, `at` and `href`. `room "channels" .chn_id` returns one with its `people` and whether the reader is a `member`, and `unread` counts `rooms` with something new and messages `forMe`. Show the messages with `discussion`. Agents have the tool `rooms`, and `post_message` takes `to`, `record` and `under`.
 
+### Write a text together
+
+`Writing` gives the records of a list a text that several people write in at the same time, such as a document, a note or an article. The text is a row of paragraphs, and each is a record of its own in a list that only the framework writes.
+
+```json
+"Writing": {
+  "On": {"documents": {"At": "doc_changed", "By": "doc_usr_last_fk", "Excerpt": "doc_start", "Copy": "doc_doc_from_fk"}},
+  "Blocks": {"Resource": "blocks", "About": "blk_about", "Key": "blk_key", "Kind": "blk_kind", "Text": "blk_text", "Depth": "blk_depth",
+    "Checked": "blk_checked", "Place": "blk_place", "Author": "blk_usr_fk", "At": "blk_at"},
+  "Editions": {"Resource": "editions", "About": "edi_about", "Name": "edi_name", "Author": "edi_usr_fk", "At": "edi_at", "Text": "edi_text"}}
+```
+
+Whoever may read the record reads its text, and whoever may change the record writes in it. `At`, `By` and `Excerpt` keep on the record who changed the text last, when, and how it starts. `Copy` links a new record to the one whose text it begins with, such as a template. The choices of `Kind` decide which paragraphs there are, out of `text`, `h1`, `h2`, `h3`, `bullet`, `number`, `check`, `quote`, `code`, `line` and `file`. Make `Text` optional and give it the privacy class `text`.
+
+One element shows the text, and is the editor for whoever may write:
+
+```html
+<textarea data-title="documents/{{$id}}" name="doc_name" rows="1" data-saved="{{$name}}" aria-label="Title">{{$name}}</textarea>
+<div data-text="documents/{{$id}}" data-list="blocks" data-live="documents/{{$id}}" data-comments="yes"
+  aria-label="Text of the document">{{textHTML (written "documents" $id)}}</div>
+```
+
+- **Typing:** `# `, `- `, `1. `, `[] ` and `> ` at the start of a line make a heading, a list, a checklist or a quote. `/` opens all kinds, `@` names a colleague, who hears about it, and `#` names a record. Command B, I, E and K make words bold, italic, code or a link. On a phone the same buttons stand above the keyboard.
+- **At the same time:** the page sends what changed in a paragraph and what it said before. The server puts the words of both people together, and each page does the same below the cursor. After a lost connection the page sends what was typed in the meantime.
+- **Undo** takes back only what you did yourself.
+- **Files:** with `data-files` set to the largest number of megabytes, people drop a picture in the text. It is a [file](#keep-files-with-a-record) of the record.
+- **Fixed:** `data-fixed` shows the text without the editor.
+
+**Versions.** With `Editions`, the framework keeps the text as it was each time somebody goes on after ten minutes. Post `do=keep` with a `name` to keep one by hand and `do=back` with its `id` to take it back, which is a change like any other. `editions "documents" $id` lists them, `edition "documents" $id .id` returns one, and `textHTML (compared "documents" $id .id)` shows in `<ins>` and `<del>` what changed since.
+
+**Publishing.** Name a field in `Live`, and readers get the text only when somebody publishes it with `do=publish`. They keep that text, its first words included, while the writers go on. `do=withdraw` takes it offline. A reader who may not write finds no record without a published text.
+
+**Comments on a passage.** Give `Discussions.Messages` the fields `Passage`, `Quote` and `Settled`, and set `data-comments` on the text. People select words and write. `comments "documents" $id` returns the comments with `root`, `items`, `count`, `place` and `may`. An element with `data-passage` and `data-quote` marks the words in the text, and a button with `data-to-passage` leads there.
+
+**Finding.** `inTexts "cold room"` returns the records whose text has the words, each with `title`, `text`, `at` and an `href` to the paragraph. `inMessages` does the same for messages. Both give only what the reader may open, and Command K uses them too. `fitting "articles" .iss_name 3` ranks the texts that answer a question. `textWords` returns the text without marks, which a button can put in a letter with `data-into="id-of-the-field"`.
+
+The page sends steps to `POST /api/texts`, and so can another program: `{"about": "documents/7", "steps": [{"key": "a1b2c3", "kind": "text", "text": "New words", "was": "Old words", "after": "k9x8w7"}]}`. `GET /api/texts?about=documents/7` returns the paragraphs in their order. Agents have the tools `read_text`, `write_text` and `search_texts`, with the rights of their user.
+
+### Keep a record with what it is about
+
+A document about a deal tells what is in the deal. `"Tied": {"documents": "doc_about"}` shows it only to people who can read the record in that field, and hides it everywhere else: in lists, searches, counts, files and messages. The field takes any record and may be empty.
+
+### Say who looks after a record
+
+Everybody uses an open channel, but not everybody may rename it. `Keepers` names who may change the records of a list, for people whose role lets them edit it:
+
+```json
+"Keepers": {
+  "channels": {"Person": "chn_usr_fk", "Explanation": "Only whoever looks after the channel changes it. Ask them or an administrator."},
+  "teams": {"Members": true, "Roles": ["project_manager"], "Explanation": "Only members of the team change how it works."}}
+```
+
+`Person` is a link to a user, `Members` lets everybody in the [circle](#keep-a-team-private) of the record do it, and `Roles` do it everywhere. Administrators always can. `editable "channels" .chn_id` tells a page whether to offer the change, and the server refuses it with your `Explanation`.
+
 ### Show changes at once
 
 A page with `live` keeps one connection to `GET /api/live` open and renews its regions as soon as something changes, also when another server made the change. There is nothing to set up. The stream says only which lists changed, and only names lists the reader may see. The page then asks for its own HTML, so a value never travels past the rules of a role. Without the stream, such as behind a proxy that holds it back, the page asks every three seconds as before. Let a proxy pass `text/event-stream` without buffering.

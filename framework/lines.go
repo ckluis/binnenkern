@@ -132,6 +132,13 @@ func (a *Engine) embed(r Resource, id int, out Row, editor bool) Row {
 // editable reports whether a record accepts direct edits. A lifecycle that
 // limits changes to actions can name the states in which drafting continues.
 func (a *Engine) editable(r Resource, x Row) bool {
+	if _, ok := a.config.Keepers[r.Route]; ok {
+		main := a.main()
+		full := main.state.find(r.Route, num(x["id"]))
+		if full == nil || !a.mayKeep(&main.state, r.Route, full) {
+			return false
+		}
+	}
 	for name, l := range a.config.Lifecycles {
 		if l.Resource != r.Route || !l.ActionOnly && len(l.Frozen) == 0 {
 			continue
@@ -818,7 +825,7 @@ func (v *view) editable(route string, id any) bool {
 	if r == nil || !v.a.mayWrite(route, true, v.a.policy == nil) {
 		return false
 	}
-	x := v.a.state.find(route, num(id))
+	x := v.a.state.find(route, idIn(id))
 	return x != nil && v.a.editable(*r, x)
 }
 

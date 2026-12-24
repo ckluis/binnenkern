@@ -1,0 +1,15 @@
+[
+ ["The quick fox","The quick brown fox","The quick fox jumps","The quick brown fox jumps"],
+ ["One two three","One two three","One three","One three"],
+ ["One two three","One three","One two three four","One three four"],
+ ["","Hello","World","Hello World"],
+ ["","Same","Same","Same"],
+ ["Meet at noon","Meet at one","Meet at two","Meet at one two"],
+ ["Meet at noon","Meet at","Meet at noon sharp","Meet at sharp"],
+ ["a b c d","a X c d","a b c Y","a X c Y"],
+ ["a b c d","d","a b Z c d","Z d"],
+ ["Ring the bell.","Ring the big bell.","Ring the old bell.","Ring the big old bell."],
+ ["Ring the bell.","Ring the bell. Twice!","Ring the bell. Softly.","Ring the bell. Twice! Softly."],
+ ["één kop koffie","één grote kop koffie","één kop koffie 😀 graag","één grote kop koffie 😀 graag"],
+ ["**bold** text","**bold** new text","**bold text**","**bold new text**"]
+]

@@ -511,6 +511,16 @@ func (v *view) functions(ctx Row) template.FuncMap {
 		"discussion": func(route string, id any) Row {
 			return v.a.discussion(route, idIn(id), parseID(v.args.Get("messages")))
 		},
+		"written":     func(route string, id any) Row { return v.a.writtenText(route, idIn(id), 0) },
+		"textHTML":    textHTMLOf,
+		"fitting":     v.fitting,
+		"inMessages":  func(q string) []Row { return v.a.inMessages(q, 50) },
+		"inTexts":     func(q string) []Row { return v.a.inTexts(q, 50) },
+		"textWords":   func(route string, id, which any) string { return v.a.textWords(route, idIn(id), which) },
+		"compared":    func(route string, id, which any) Row { return Row{"items": v.a.compared(route, idIn(id), which)} },
+		"comments":    func(route string, id any) []Row { return v.a.comments(route, idIn(id)) },
+		"edition":     func(route string, id, which any) Row { return v.a.writtenText(route, idIn(id), which) },
+		"editions":    func(route string, id any) []Row { return v.a.editionsOf(route, idIn(id)) },
 		"attachments": func(route string, id any) Row { return v.a.attachments(route, idIn(id)) },
 		"emails":      func(route string, id any) Row { return v.a.emails(route, idIn(id)) },
 		"mails":       func(route string) bool { return v.a.mayMail(route) },

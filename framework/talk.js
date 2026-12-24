@@ -41,20 +41,24 @@ function typedWord(field){
  const m=/(?:^|[\s(])([@#])([^@#\n]{0,40})$/.exec(field.value.slice(0,field.selectionStart))
  return m&&field.selectionStart===field.selectionEnd&&{sign:m[1],text:m[2]}
 }
+// matching finds the colleagues after @ and the records after #.
+async function matching(word,about,signal){
+ const q=encodeURIComponent(word.text.trim())
+ const response=await fetch(word.sign==='@'?service('/api/discussions?about=')+encodeURIComponent(about)+'&people='+q:service('/api/commands?q=')+q,{signal,headers:{Accept:'application/json'}})
+ if(!response.ok)return []
+ const found=await response.json()
+ return word.sign==='@'?found.map(x=>({text:'@'+x.name,label:x.name,hint:x.reads?'':'Cannot open this record',off:!x.reads})):found.records.map(x=>({text:x.number,label:x.title,hint:x.number+' · '+x.noun}))
+}
 async function suggestFor(field){
  const word=typedWord(field)
  if(!word||word.sign==='#'&&!word.text.trim()||word.text.split(' ').length>4)return closeSuggestions()
  suggest.ask?.abort()
- const turn=++suggest.turn,ask=suggest.ask=new AbortController(),q=encodeURIComponent(word.text.trim())
- const url=word.sign==='@'?service('/api/discussions?about=')+encodeURIComponent(field.dataset.mentions)+'&people='+q:service('/api/commands?q=')+q
+ const turn=++suggest.turn,ask=suggest.ask=new AbortController()
  try{
   await new Promise(done=>setTimeout(done,word.sign==='@'?40:140))
   if(turn!==suggest.turn)return
-  const response=await fetch(url,{signal:ask.signal,headers:{Accept:'application/json'}})
-  if(!response.ok||turn!==suggest.turn)return
-  const found=await response.json()
+  const items=await matching(word,field.dataset.mentions,ask.signal)
   if(turn!==suggest.turn)return
-  const items=word.sign==='@'?found.map(x=>({text:'@'+x.name,label:x.name,hint:x.reads?'':'Cannot open this record',off:!x.reads})):found.records.map(x=>({text:x.number,label:x.title,hint:x.number+' · '+x.noun}))
   if(!items.length)return closeSuggestions()
   showSuggestions(field,items,word)
  }catch{/* The text can be typed in full. */}
@@ -71,11 +75,21 @@ function showSuggestions(field,items,word){
   row.onmousedown=e=>{e.preventDefault();choose(i)}
   box.append(row)
  })
- field.after(box)
+ // On top of everything, so that no panel or edge cuts it off.
+ box.popover='manual';field.after(box);box.showPopover();placeSuggestions(box,field)
  Object.assign(suggest,{box,field,items,at:0,word})
  field.setAttribute('aria-controls','bk-suggest');field.setAttribute('aria-expanded','true')
  point(0)
 }
+// placeSuggestions puts the list under the field, or over it when there is more room.
+function placeSuggestions(box,field){
+ const at=field.getBoundingClientRect(),under=innerHeight-at.bottom-12,over=at.top-12,up=under<Math.min(box.scrollHeight,260)&&over>under
+ const width=Math.min(Math.max(at.width,240),innerWidth-16)
+ box.style.width=width+'px';box.style.maxHeight=Math.max(90,Math.min(260,up?over:under))+'px'
+ box.style.left=Math.max(8,Math.min(at.left,innerWidth-width-8))+'px'
+ box.style.top=(up?Math.max(4,at.top-box.offsetHeight-4):Math.min(at.bottom+4,innerHeight-box.offsetHeight-4))+'px'
+}
+for(const type of ['scroll','resize'])window.addEventListener(type,e=>{if(suggest.box&&!suggest.box.contains(e.target))placeSuggestions(suggest.box,suggest.field)},true)
 function point(i){
  suggest.at=(i+suggest.items.length)%suggest.items.length
  all('button',suggest.box).forEach((b,j)=>b.setAttribute('aria-selected',String(j===suggest.at)))

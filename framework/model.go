@@ -213,6 +213,12 @@ type Config struct {
 	OwnReports *OwnReports `json:"OwnReports,omitempty"`
 	// Discussions gives every record a conversation with mentions.
 	Discussions *Discussions `json:"Discussions,omitempty"`
+	Writing     *Writing     `json:"Writing,omitempty"`
+	// Tied names lists whose records can only be seen by who sees the record in
+	// the field named here.
+	Tied map[string]string `json:"Tied,omitempty"`
+	// Keepers name who may change the records of a list that others only use.
+	Keepers map[string]Keeper `json:"Keepers,omitempty"`
 	// Files keeps files with any record. Mail sends email about one.
 	Files *Files `json:"Files,omitempty"`
 	Mail  *Mail  `json:"Mail,omitempty"`
@@ -1046,6 +1052,15 @@ func (a *Engine) checkModel() error {
 		return err
 	}
 	if err := a.checkDiscussions(); err != nil {
+		return err
+	}
+	if err := a.checkWriting(); err != nil {
+		return err
+	}
+	if err := a.checkKeepers(); err != nil {
+		return err
+	}
+	if err := a.checkTied(); err != nil {
 		return err
 	}
 	if err := a.checkFiles(); err != nil {

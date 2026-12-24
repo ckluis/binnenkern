@@ -156,10 +156,11 @@ func (a *Engine) ownerSQL(r *Resource, alias string, bind func(any) string) stri
 	if a.policy == nil {
 		return ""
 	}
+	rules := a.rulesSQL(r, alias, bind)
 	if home, _ := a.circleOf(r.Route); home != "" {
-		return a.withCircle(r.Route, alias, a.rulesSQL(r, alias, bind), bind)
+		rules = a.withCircle(r.Route, alias, rules, bind)
 	}
-	return a.rulesSQL(r, alias, bind)
+	return a.tiedSQL(r.Route, alias, rules, bind)
 }
 
 // rulesSQL is what the policy of a role says about a list.
@@ -246,11 +247,14 @@ func (a *Engine) as(id Identity) *Engine {
 		b.compiled = a.compiled
 		b.state = a.state
 		b.model = a.model
+		// What people say to each other and write together is read where they did
+		// so, also by an administrator.
+		hidden := a.config.Writing.resources()
 		if d := a.config.Discussions; d != nil && d.Rooms != nil {
-			// What people say to each other is read where they said it, also by an
-			// administrator.
-			said := d.resources()
-			b.model = slices.DeleteFunc(slices.Clone(a.model), func(r Resource) bool { return slices.Contains(said, r.Route) })
+			hidden = append(hidden, d.resources()...)
+		}
+		if len(hidden) > 0 {
+			b.model = slices.DeleteFunc(slices.Clone(a.model), func(r Resource) bool { return slices.Contains(hidden, r.Route) })
 		}
 		return b
 	}
@@ -300,6 +304,22 @@ func (a *Engine) as(id Identity) *Engine {
 		}
 	}
 	scope := &scoped{root: a.state, seen: map[string]map[int]Row{}, list: map[string][]Row{}}
+	for route := range a.config.Tied {
+		rules, f := visible[route], a.tiedTo(route)
+		if rules == nil {
+			continue
+		}
+		visible[route] = func(x Row) bool {
+			if !rules(x) {
+				return false
+			}
+			if x[f.Key] == nil {
+				return true
+			}
+			to, id := splitRecord(x[f.Key])
+			return a.config.Tied[to] == "" && visible[to] != nil && scope.find(to, id) != nil
+		}
+	}
 	// Lines carry no permission of their own. They follow their document.
 	for _, res := range catalog {
 		l := a.config.Lines[res.Route]

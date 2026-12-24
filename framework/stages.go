@@ -251,7 +251,7 @@ func (a *Engine) keepsStage(s *State, r Resource, before, x, input Row, create b
 	if want == "" {
 		want = c.Opens
 	}
-	if c.Outside != nil && group != nil && want != c.Outside.Kind && !c.finished(want) && slices.Contains(a.config.Policies[a.actor.Role].Inside, r.Route) && a.outside(s, r, c, group) {
+	if c.Outside != nil && group != nil && want != c.Outside.Kind && !c.finished(want) && a.onlyInside(r.Route) && a.outside(s, r, c, group) {
 		// Whoever sees work only as a member can ask others for it, not let it in.
 		switch {
 		case create:
@@ -322,6 +322,21 @@ func (a *Engine) groupTitle(s *State, r Resource, c Stages, group any) string {
 		}
 	}
 	return "This list"
+}
+
+// onlyInside tells whether the role takes part in such work as a member only:
+// it sees no other, or its actions on it are for members.
+func (a *Engine) onlyInside(route string) bool {
+	p := a.config.Policies[a.actor.Role]
+	if slices.Contains(p.Inside, route) {
+		return true
+	}
+	for name, gate := range p.Gates {
+		if gate.Inside && a.config.Actions[name].Resource == route {
+			return true
+		}
+	}
+	return false
 }
 
 // outside tells whether the caller is not in the team, and the team wants to

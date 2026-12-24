@@ -275,6 +275,14 @@ func rooms(t *testing.T, o bk.Options) {
 	secret := fmt.Sprint(a.say("ada", 200, "about", room.(string), "text", "Between us")["id"])
 	without(t, a.page("cy", "/channels/1?under="+secret), "Between us", "thread")
 
+	// A search finds messages only for who can read them, and leads to the place.
+	found := func(who, words string) string { return a.page(who, "/api/commands?path=/&q="+words) }
+	has(t, found("ada", "between+US"), "Between us", "#message-"+secret)
+	without(t, found("cy", "between+us"), "Between us")
+	without(t, found("root", "between+us"), "Between us")
+	has(t, found("bo", "takes+the+boats"), "Who takes the boats?")
+	has(t, found("bo", "i+do"), "channels/1?under="+first+"#message-"+reply+"-in")
+
 	// Signs under a message go on and off.
 	a.say("cy", 200, "do", "react", "id", first, "sign", "yes")
 	a.say("bo", 200, "do", "react", "id", first, "sign", "yes")

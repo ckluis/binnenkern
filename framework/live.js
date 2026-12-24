@@ -858,7 +858,10 @@ function installCommands(){
    try{
     const found=await ask('q='+encodeURIComponent(q),ctl.signal)
     if(ctl.signal.aborted||!popup.open)return
-    remote=found.records.filter(x=>x.href).map(x=>({group:'Records',label:x.title===x.noun+' #'+x.id?x.noun:x.title,hint:[x.number,x.noun,x.party].filter(Boolean).join(' · '),href:new URL(pageBase+x.href,location.href).href,open:()=>location.assign(pageBase+x.href)}))
+    const known=new Set(found.records.map(x=>x.resource+x.id))
+    const said=(found.messages||[]).filter(x=>x.href).map(x=>({group:'In messages',label:x.text,hint:x.name+' · '+x.title,href:new URL(pageBase+x.href,location.href).href,open:()=>location.assign(pageBase+x.href)}))
+    const within=(found.texts||[]).filter(x=>x.href&&!known.has(x.resource+x.id)).map(x=>({group:'In the text',label:x.title,hint:x.text,href:new URL(pageBase+x.href,location.href).href,open:()=>location.assign(pageBase+x.href)}))
+    remote=found.records.filter(x=>x.href).map(x=>({group:'Records',label:x.title===x.noun+' #'+x.id?x.noun:x.title,hint:[x.number,x.noun,x.party].filter(Boolean).join(' · '),href:new URL(pageBase+x.href,location.href).href,open:()=>location.assign(pageBase+x.href)})).concat(within,said)
     render()
    }catch{/* The full search link remains available. */}
   },120)

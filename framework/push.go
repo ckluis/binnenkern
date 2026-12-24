@@ -85,6 +85,7 @@ type note struct {
 	About    string `json:"about,omitempty"`
 	Person   int    `json:"person,omitempty"`
 	Done     bool   `json:"done,omitempty"`
+	At       string `json:"at,omitempty"`
 	Here     []int  `json:"here,omitempty"`
 	All      bool   `json:"all,omitempty"`
 }
@@ -194,6 +195,17 @@ func (a *Engine) ripple(touched map[string]map[int]bool, whole bool) {
 			}
 		}
 	}
+	texts, written := a.config.Writing.resources(), map[string]bool{}
+	if d := a.scribe(); d != nil {
+		for id := range touched[d.blocks.Route] {
+			// A paragraph that is gone does not say where it was.
+			about := "*"
+			if x := a.state.find(d.blocks.Route, id); x != nil {
+				about = argString(x, d.about)
+			}
+			written[about] = true
+		}
+	}
 	inside := a.internal()
 	for l := range p.listeners {
 		policy, known := a.config.Policies[l.who.Role]
@@ -202,7 +214,7 @@ func (a *Engine) ripple(touched map[string]map[int]bool, whole bool) {
 		l.more = l.more || whole
 		for route := range touched {
 			switch {
-			case slices.Contains(quiet, route):
+			case slices.Contains(quiet, route), slices.Contains(texts, route):
 			case !slices.Contains(inside, route) && (admin || known && policy.sees(route)):
 				l.lists[route], tell = true, true
 			case known && a.isLine(route) && policy.sees(a.config.Lines[route].Parent):
@@ -215,6 +227,9 @@ func (a *Engine) ripple(touched map[string]map[int]bool, whole bool) {
 		}
 		if len(quiet) > 0 && (l.who.User > 0 && hearers[l.who.User] || slices.ContainsFunc(l.watch, func(about string) bool { return talked[about] || talked["*"] })) {
 			l.lists[quiet[0]], tell = true, true
+		}
+		if len(written) > 0 && slices.ContainsFunc(l.watch, func(about string) bool { return written[about] || written["*"] }) {
+			l.lists[texts[0]], tell = true, true
 		}
 		if tell {
 			l.news = true
@@ -269,10 +284,10 @@ func (p *pulse) tellHere() {
 
 // tellWriting says that somebody is writing about a record, or is done, to those
 // who look at it. The caller holds the pulse.
-func (p *pulse) tellWriting(about string, person int, done bool) {
+func (p *pulse) tellWriting(about, at string, person int, done bool) {
 	for l := range p.listeners {
 		if l.who.User != person && slices.Contains(l.watch, about) && len(l.writing) < 10 {
-			l.writing = append(l.writing, Row{"about": about, "person": person, "done": done})
+			l.writing = append(l.writing, Row{"about": about, "at": at, "person": person, "done": done})
 			l.nudge()
 		}
 	}
@@ -329,10 +344,10 @@ func (a *Engine) liveHTTP(w http.ResponseWriter, r *http.Request) bool {
 			ok = false
 			return
 		}
-		if asked := r.Form["about"]; len(asked) > 0 && a.config.Discussions != nil {
+		if asked := r.Form["about"]; len(asked) > 0 {
 			me := a.as(id)
 			for _, about := range asked[:min(len(asked), mostWatched)] {
-				if route, record := splitRecord(about); me.talks(route, record) {
+				if route, record := splitRecord(about); me.talks(route, record) || me.hasText(route, record) {
 					watch = append(watch, about)
 				}
 			}
@@ -360,8 +375,12 @@ func (a *Engine) liveHTTP(w http.ResponseWriter, r *http.Request) bool {
 			return true
 		}
 		a.pulse.mu.Lock()
-		a.pulse.tellWriting(watch[0], id.User, r.Form.Get("done") != "")
-		a.pulse.mail = append(a.pulse.mail, Row{"about": watch[0], "person": id.User, "done": r.Form.Get("done") != ""})
+		at := r.Form.Get("at")
+		if at != "" && !blockKey.MatchString(at) {
+			at = ""
+		}
+		a.pulse.tellWriting(watch[0], at, id.User, r.Form.Get("done") != "")
+		a.pulse.mail = append(a.pulse.mail, Row{"about": watch[0], "at": at, "person": id.User, "done": r.Form.Get("done") != ""})
 		a.speak()
 		a.pulse.mu.Unlock()
 		w.WriteHeader(http.StatusNoContent)
@@ -445,7 +464,7 @@ func (a *Engine) liveHTTP(w http.ResponseWriter, r *http.Request) bool {
 			out += event("people", there)
 		}
 		for _, x := range writing {
-			out += event("writing", Row{"about": x["about"], "name": name(x["person"].(int)), "done": x["done"]})
+			out += event("writing", Row{"about": x["about"], "at": x["at"], "person": x["person"], "name": name(x["person"].(int)), "done": x["done"]})
 		}
 		if out != "" && !send(out) {
 			return true
@@ -560,7 +579,7 @@ func (a *Engine) tellOthers(ctx context.Context) {
 			notes = append(notes, note{From: p.name, Revision: told})
 		}
 		for _, x := range p.mail {
-			notes = append(notes, note{From: p.name, About: argString(x, "about"), Person: x["person"].(int), Done: x["done"] == true})
+			notes = append(notes, note{From: p.name, About: argString(x, "about"), At: argString(x, "at"), Person: x["person"].(int), Done: x["done"] == true})
 		}
 		p.mail = nil
 		if p.hearing {
@@ -687,7 +706,7 @@ func (a *Engine) told(n note) bool {
 	case n.Revision > 0:
 		return n.Revision > p.revision
 	case n.About != "":
-		p.tellWriting(n.About, n.Person, n.Done)
+		p.tellWriting(n.About, n.At, n.Person, n.Done)
 	default:
 		now := time.Now()
 		before := p.everyone(now)
