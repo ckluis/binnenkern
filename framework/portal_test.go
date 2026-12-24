@@ -94,7 +94,7 @@ func (c *customers) invited(person int, login, address string) *guest {
 // offer makes an offer for a customer, which only counts once it is sent.
 func (c *customers) offer(shop int, name string, sent bool) int {
 	c.t.Helper()
-	c.d.post("boss", "/api/offers", fmt.Sprintf(`{"ofr_name":%q,"ofr_shp_fk":%d,"ofr_price":120,"ofr_margin":77,"ofr_usr_fk":2,"offer_lines":[{"ofl_name":"Part of %s","ofl_price":120,"ofl_cost":43}]}`, name, shop, name), 200)
+	c.d.post("boss", "/api/offers", fmt.Sprintf(`{"ofr_name":%q,"ofr_shp_fk":%d,"ofr_price":120,"ofr_margin":77123,"ofr_usr_fk":2,"offer_lines":[{"ofl_name":"Part of %s","ofl_price":120,"ofl_cost":43219}]}`, name, shop, name), 200)
 	id := c.a.state.size("offers")
 	if sent {
 		c.d.post("boss", "/api/actions/send", fmt.Sprintf(`{"id":%d,"version":%v}`, id, c.a.state.find("offers", id)["version"]), 200)
@@ -147,7 +147,8 @@ func TestPortalShowsOnlyWhatBelongsToACustomer(t *testing.T) {
 
 	home := zoe.get("/portal/", 200).body
 	holds(t, home, "Hello Zoe", "Acme", "Lamps for Acme", "Offers to answer")
-	never := []string{"Bolt", "Hidden draft", "Nobody", "77", "43", "they pay late", "margin", "Margin", "secret"}
+	// The numbers are long, because a form also has a random code in it.
+	never := []string{"Bolt", "Hidden draft", "Nobody", "77123", "77,123", "43219", "43,219", "they pay late", "margin", "Margin", "secret"}
 	for _, path := range []string{"/portal/", "/portal/offers", "/portal/tickets", "/portal/offers?q=o", "/portal/tickets?view=solved", fmt.Sprintf("/portal/offers/%d", mine), "/portal/tickets/1", "/portal/my_access", "/portal/tickets/new", "/portal/tickets/new?about=offers/3"} {
 		lacks(t, zoe.get(path, 200).body, never...)
 	}
@@ -704,7 +705,7 @@ func TestPublicFormAboutARecord(t *testing.T) {
 	g := c.guest("198.51.100.7")
 	list := g.get("/portal/form/apply", 200).body
 	holds(t, list, "The Bakery", "Open jobs", "Baker", "Pay", "/portal/form/apply/1")
-	lacks(t, list, "Secret plan", "noindex", "77")
+	lacks(t, list, "Secret plan", "noindex", "77123", "77,123")
 	v := &view{a: c.a}
 	if got := []string{v.formPath("apply"), v.formPath("apply", 1), v.formPath("apply", 2), v.formPath("shop", 1), v.formPath("none")}; !slices.Equal(got, []string{"/portal/form/apply", "/portal/form/apply/1", "", "", ""}) {
 		t.Error(got)
