@@ -121,6 +121,11 @@ func TestLists(t *testing.T) {
 		{"2 orders: 2[confirm_order] 4", []string{"where", "sor_usr_fk:eq:1"}},
 		{"2 orders: 2[confirm_order] 3", []string{"where", "sor_date:in:2026-02"}},
 		{"2 orders: 1[confirm_order] 4", []string{"where", "sor_id:eq:1", "where", "sor_id:eq:4"}},
+		// One of the conditions with the same number is enough.
+		{"3 orders: 1[confirm_order] 2[confirm_order] 4", []string{"where", "1~sor_total:gte:1000", "where", "1~sor_total:lte:300"}},
+		{"3 orders: 1[confirm_order] 3[confirm_order] 4", []string{"where", "1~sor_total:gte:1000", "where", "1~sor_usr_fk:eq:2"}},
+		{"1 orders: 3", []string{"where", "1~sor_total:gte:1000", "where", "1~sor_usr_fk:eq:2", "where", "sor_name:has:rich"}},
+		{"1 orders: 4", []string{"where", "1~sor_total:gte:1000", "where", "1~sor_usr_fk:eq:2", "where", "2~sor_date:in:2026-03", "where", "2~sor_name:eq:nothing"}},
 		{"0 orders", []string{"where", "sor_status:not:Draft"}},
 		{"0 orders", []string{"where", "sor_date:gte:nextMonthStart"}},
 		{"4 orders: 2[confirm_order] 4[confirm_order] 1[confirm_order] 3", []string{"sort", "sor_usr_fk"}},
@@ -132,10 +137,30 @@ func TestLists(t *testing.T) {
 	has(t, list("cols", "sor_date,sor_name,nothing"), "columns sor_date sor_name;", "all sor_date sor_name sor_status")
 	has(t, list(), "columns sor_name sor_usr_fk sor_status sor_total;")
 	// A condition that does not work must not quietly show everything.
-	for _, bad := range []string{"sor_total:gte:lots", "sor_total:gte:NaN", "sor_name", "sor_name:has:", "sor_secret:eq:1", "sor_version:eq:1", "sor_status:eq:Gone", "sor_date:gte:soon", "sor_date:in:2026-13", "sor_status:has:Dr", "sor_name:missing:x"} {
+	for _, bad := range []string{"sor_total:gte:lots", "sor_total:gte:NaN", "sor_name", "sor_name:has:", "sor_secret:eq:1", "sor_version:eq:1", "sor_status:eq:Gone", "sor_date:gte:soon", "sor_date:in:2026-13", "sor_status:has:Dr", "sor_name:missing:x", "0~sor_name:has:x", "1~", "x~sor_name:has:x", "1~sor_total:gte:lots", "1~2~sor_name:has:x"} {
 		a.do("GET", "/orders?where="+url.QueryEscape(bad), "", 422)
 		a.do("GET", "/export/orders?where="+url.QueryEscape(bad), "", 422)
 	}
+	// The form puts a condition beside the one it is opened from. The values of
+	// one field go along, because they already are one condition.
+	joined := func(q, want string) {
+		t.Helper()
+		w := httptest.NewRecorder()
+		r := httptest.NewRequest("GET", "http://localhost/orders?"+q, nil)
+		r.Header.Set("Authorization", "Bearer admin")
+		a.h.ServeHTTP(w, r)
+		to, e := url.Parse(w.Header().Get("Location"))
+		if e != nil || w.Code != 303 || strings.Join(to.Query()["where"], " ") != want {
+			t.Errorf("%s gives %d %s, want %s", q, w.Code, w.Header().Get("Location"), want)
+		}
+	}
+	joined("where=sor_total:gte:900&where=sor_usr_fk:eq:1&filter=sor_name&op=has&value=x&either=1", "1~sor_name:has:x 1~sor_usr_fk:eq:1 sor_total:gte:900")
+	joined("where=1~sor_total:gte:900&where=1~sor_usr_fk:eq:1&filter=sor_name&op=missing&either=0", "1~sor_name:missing 1~sor_total:gte:900 1~sor_usr_fk:eq:1")
+	joined("where=1~sor_total:gte:900&where=sor_id:eq:1&where=sor_id:eq:2&filter=sor_name&op=has&value=x&either=2", "1~sor_total:gte:900 2~sor_id:eq:1 2~sor_id:eq:2 2~sor_name:has:x")
+	joined("where=sor_total:gte:900&filter=sor_name&op=has&value=x&either=", "sor_name:has:x sor_total:gte:900")
+	joined("where=sor_total:gte:900&filter=sor_name&op=has&value=x&either=7", "sor_name:has:x sor_total:gte:900")
+	has(t, list("where", "1~sor_total:gte:900", "where", "sor_id:eq:4", "where", "1~sor_id:eq:1"), "Total at least $900.00", `>x</a> Order ID is 1 <a`, `where=1~sor_total%3Agte%3A900&amp;where=1~sor_id%3Aeq%3A1"`)
+	has(t, a.get("/export/orders?cols=sor_date&where=1~sor_id:eq:3&where=1~sor_total:gte:1000"), "SOR-3,2026-02-15\r\nSOR-4,2026-03-31\r\n")
 	// Plain forms work without a script.
 	a.do("GET", "/orders?filter=sor_status&op=eq&value=Draft&value=Confirmed&page=3&q=x", "", 303)
 	a.do("GET", "/orders?cols=sor_name&cols=sor_date", "", 303)

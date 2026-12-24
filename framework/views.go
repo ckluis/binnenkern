@@ -894,7 +894,7 @@ func (v *view) functions(ctx Row) template.FuncMap {
 		// ownFields lists the fields an administrator added to a kind of record,
 		// takes tells whether the viewer fills one in, and choices is what they
 		// can pick. ownList is for the page that manages them.
-		"ownFields": v.ownOf, "takes": v.takes, "asks": v.asks, "listMode": v.listMode, "listBoard": v.listBoard, "listCalendar": v.listCalendar, "ownRules": v.ownRules, "choices": openChoices, "ownList": v.a.ownList,
+		"ownFields": v.ownOf, "takes": v.takes, "asks": v.asks, "listMode": v.listMode, "listBoard": v.listBoard, "listCalendar": v.listCalendar, "onCalendar": v.onCalendar, "ownRules": v.ownRules, "choices": openChoices, "ownList": v.a.ownList,
 		"operations": func(q string) []Row { return v.a.searchOperations(v.a.policy == nil, q) },
 		"report": func(name string, period ...string) (Row, error) {
 			if len(period) == 0 {

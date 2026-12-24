@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	bk "github.com/ckluis/binnenkern/framework"
 )
 
 const viewsShown = `<main id="app" source=":list" live>{{$m := listMode .route}}mode={{$m.mode}} by={{$m.by}}{{range $m.modes}} {{.name}}{{end}}
@@ -92,4 +94,39 @@ func TestOwnListViews(t *testing.T) {
 	a.own(200, `{"op":"archive","field":"x0a_x_back"}`)
 	has(t, a.get("/x_vehicles"), "mode=list by= list board\n")
 	a.lists(200, `{"op":"change","list":"x_vehicles","name":"Cars"}`)
+}
+
+// A list of the application has a calendar when people see a day in it.
+func TestListCalendars(t *testing.T) {
+	dir := listing(t)
+	page := `<main id="app" source=":p" live>{{onCalendar "orders"}} {{onCalendar "invoices"}} {{with listCalendar "orders" .allRows}}{{.month}} by {{.label}} total {{.total}}{{range .weeks}}{{range .days}}{{$d := .day}}{{range .cards}}{{if .}} {{$d}} {{.title}}/{{.about}}{{if .moves}}*{{end}}{{end}}{{end}}{{end}}{{end}}{{end}}</main>`
+	if e := os.WriteFile(filepath.Join(dir, "pages", "orders.html"), []byte(strings.Replace(page, ":p", "orders", 1)), 0o600); e != nil {
+		t.Fatal(e)
+	}
+	file := filepath.Join(dir, "app.json")
+	before, e := os.ReadFile(file)
+	if e != nil {
+		t.Fatal(e)
+	}
+	with := func(more string) bk.Options {
+		if e := os.WriteFile(file, []byte(strings.Replace(string(before), `"orders":{"List"`, `"orders":{`+more+`"List"`, 1)), 0o600); e != nil {
+			t.Fatal(e)
+		}
+		return bk.Options{Dir: dir, Identities: []bk.Identity{{Login: "admin", User: 1, Role: "admin", Secret: "admin"}}}
+	}
+	for _, bad := range []string{`"Day":"sor_name",`, `"Day":"nothing",`, `"Until":"sor_date",`, `"Day":"sor_date","Until":"sor_date",`} {
+		if x, e := bk.Open(with(bad)); e == nil {
+			x.Close()
+			t.Errorf("%s is accepted", bad)
+		}
+	}
+	a := open(t, with(`"Day":"sor_date","Party":"sor_usr_fk",`))
+	a.token = "admin"
+	a.do("POST", "/api/orders", `{"sor_name":"Paris office","sor_date":"2026-03-31","sor_usr_fk":2,"order_lines":[{"sol_prd_fk":2,"sol_quantity":1,"sol_price":5}]}`, 200)
+	has(t, a.get("/orders?month=2026-03"), "true false March 2026 by ", "2026-03-31 Paris office/Ben")
+	has(t, a.get("/orders?month=2026-03&where=sor_name:has:rome"), "total 0")
+	// Without a day in the list, the page does not offer it.
+	a = open(t, with(""))
+	a.token = "admin"
+	has(t, a.get("/orders"), "false false ")
 }

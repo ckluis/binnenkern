@@ -50,7 +50,7 @@ func (a *Engine) laneFields(r *Resource) []Field {
 func (a *Engine) dayFields(r *Resource) []Field {
 	var out []Field
 	for _, f := range r.listed() {
-		if f.kind() == "date" && !f.historyExcluded() {
+		if f.kind() == "date" && !f.Quiet && !f.historyExcluded() {
 			out = append(out, f)
 		}
 	}
@@ -117,7 +117,8 @@ func (v *view) letter(route, key string, f *Field) string {
 // the viewer may change the field that places it.
 func (v *view) card(r *Resource, x Row, by *Field, moves bool, shown []Field) Row {
 	id := x[r.prefix()+"_id"]
-	out := Row{"id": id, "title": plain(x[r.prefix()+"_name"]), "moves": moves && slices.Contains(strings.Fields(v.edits(r.Route, id)), by.Name)}
+	title := v.nameOn(r, x)
+	out := Row{"id": id, "title": title, "about": v.aboutOn(r, x, title), "moves": moves && slices.Contains(strings.Fields(v.edits(r.Route, id)), by.Name)}
 	details := []Row{}
 	for _, f := range shown {
 		if x[f.Name] == nil || x[f.Name] == "" || len(details) == 4 {
@@ -127,6 +128,37 @@ func (v *view) card(r *Resource, x Row, by *Field, moves bool, shown []Field) Ro
 	}
 	out["details"] = details
 	return out
+}
+
+// aboutOn is who a record is about, such as the customer of an invoice or the
+// person who is away. The title of the record may say that already.
+func (v *view) aboutOn(r *Resource, x Row, title string) string {
+	names := choices(v.a.config.Presentation[r.Route].Party)
+	if g, ok := v.a.config.Ranges[r.Route]; ok {
+		names = append(names, g.Person)
+	}
+	for _, name := range names {
+		if f := r.listedField(name); f != nil && x[name] != nil {
+			if text := v.cell(*f, x); !strings.Contains(title, text) {
+				return text
+			}
+		}
+	}
+	return ""
+}
+
+// nameOn is what a card calls a record: its title, or its number without one.
+func (v *view) nameOn(r *Resource, x Row) string {
+	p := v.a.config.Presentation[r.Route]
+	if f := r.field(p.Title); f != nil && p.Named == "" && x[f.Name] != nil {
+		if text := v.cell(*f, x); text != "" {
+			return text
+		}
+	}
+	if x := v.a.state.find(r.Route, num(x[r.prefix()+"_id"])); x != nil {
+		return v.a.readTitle(*r, x)
+	}
+	return numberOf(r, num(x[r.prefix()+"_id"]))
 }
 
 // listBoard divides a list over lanes. Every lane counts all its records and
@@ -228,20 +260,54 @@ func (v *view) monthIn() time.Time {
 	return time.Date(t.Year(), t.Month(), 1, 0, 0, 0, 0, time.UTC)
 }
 
+// usualDays are the first and the last day by which a calendar shows a list
+// until somebody picks another one.
+func (v *view) usualDays(r *Resource) (day, until string) {
+	if r.Own != nil {
+		return r.Own.Day, r.Own.Until
+	}
+	p := v.a.config.Presentation[r.Route]
+	if p.Day != "" {
+		return p.Day, p.Until
+	}
+	if g, ok := v.a.config.Ranges[r.Route]; ok {
+		return g.From, g.Until
+	}
+	fields := v.a.dayFields(r)
+	for _, name := range append([]string{p.Due}, p.List...) {
+		if name != "" && slices.ContainsFunc(fields, func(f Field) bool { return f.Name == name }) {
+			return name, ""
+		}
+	}
+	return "", ""
+}
+
+// onCalendar tells whether a list has a day that people see, so that a calendar
+// of it makes sense.
+func (v *view) onCalendar(route string) bool {
+	r := v.a.resource(route)
+	if r == nil {
+		return false
+	}
+	day, _ := v.usualDays(r)
+	return day != "" && r.listedField(day) != nil
+}
+
 // listCalendar puts a list on the days of a month. A record with a last day
 // takes up every day until then.
 func (v *view) listCalendar(route string, rows any) (Row, error) {
 	r := v.a.resource(route)
-	if r == nil || r.Own == nil {
+	if r == nil {
 		return nil, nil
 	}
 	fields := v.a.dayFields(r)
-	f := namedIn(fields, v.args.Get("day"), r.Own.Day)
+	day, end := v.usualDays(r)
+	f := namedIn(fields, v.args.Get("day"), day)
 	if f == nil {
 		return nil, nil
 	}
 	var last *Field
-	if i := slices.IndexFunc(fields, func(g Field) bool { return g.Name == r.Own.Until && g.Name != f.Name }); i >= 0 && f.Name == r.Own.Day {
+	if i := slices.IndexFunc(fields, func(g Field) bool { return g.Name == end && g.Name != f.Name }); i >= 0 && f.Name == day {
 		last = &fields[i]
 	}
 	month := v.monthIn()
@@ -345,7 +411,7 @@ func (v *view) listCalendar(route string, rows any) (Row, error) {
 						length = int(y.Sub(x).Hours() / 24)
 					}
 				}
-				cards = append(cards, Row{"id": one.card["id"], "title": one.card["title"], "moves": one.card["moves"], "begins": one.start == day, "ends": one.end == day, "shows": one.start == day || d == 0, "until": until, "length": length})
+				cards = append(cards, Row{"id": one.card["id"], "title": one.card["title"], "about": one.card["about"], "moves": one.card["moves"], "begins": one.start == day, "ends": one.end == day, "shows": one.start == day || d == 0, "until": until, "length": length})
 			}
 			x := Row{"day": day, "number": at.Day(), "name": at.Format("Monday, January 2"), "short": at.Format("Mon"), "here": at.Month() == month.Month(), "today": day == today, "weekend": d > 4, "cards": cards, "more": more, "every": every, "first": first, "add": "", "put": ""}
 			if may {

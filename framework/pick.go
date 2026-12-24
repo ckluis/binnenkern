@@ -854,15 +854,13 @@ func (v *view) chosen(r *Resource) (any, error) {
 	return l, nil
 }
 
-// pick applies the address of a list page in the same steps as selected.
-func (v *view) pick(l *list, r *Resource, filters []listFilter) *list {
+// fits applies conditions that all have to hold.
+func (v *view) fits(l *list, filters []listFilter) *list {
 	next := func(step func(*list) *list) {
 		if l != nil {
 			l = step(l)
 		}
 	}
-	next(func(l *list) *list { return l.found(strings.ToLower(strings.TrimSpace(v.args.Get("q")))) })
-	next(func(l *list) *list { return l.scoped(r.Route, v.args.Get("scope")) })
 	same, fields := map[string][]any{}, map[string]*Field{}
 	for _, c := range filters {
 		key := c.field.Name
@@ -896,6 +894,37 @@ func (v *view) pick(l *list, r *Resource, filters []listFilter) *list {
 			continue
 		}
 		next(func(l *list) *list { return l.filter(key, "eq", values...) })
+	}
+	return l
+}
+
+// pick applies the address of a list page in the same steps as selected.
+func (v *view) pick(l *list, r *Resource, filters []listFilter) *list {
+	next := func(step func(*list) *list) {
+		if l != nil {
+			l = step(l)
+		}
+	}
+	next(func(l *list) *list { return l.found(strings.ToLower(strings.TrimSpace(v.args.Get("q")))) })
+	next(func(l *list) *list { return l.scoped(r.Route, v.args.Get("scope")) })
+	plain, groups := grouped(filters)
+	next(func(l *list) *list { return v.fits(l, plain) })
+	for _, group := range groups {
+		next(func(l *list) *list {
+			c := l.with()
+			var either []string
+			for _, one := range group {
+				// The values go on in one row, so every text keeps its numbers.
+				part := c.with()
+				part.list = nil
+				if part = v.fits(part, []listFilter{one}); part == nil {
+					return nil
+				}
+				c.args, either = part.args, append(either, "("+part.where()+")")
+			}
+			c.add("(" + strings.Join(either, " OR ") + ")")
+			return c
+		})
 	}
 	for _, f := range r.Fields {
 		if value := v.args.Get(f.Name); value == "missing" && f.Optional {

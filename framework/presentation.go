@@ -38,6 +38,10 @@ type Presentation struct {
 	// Short names the fields a form for a new record starts with. The page puts
 	// the others under More.
 	Short []string `json:"Short,omitempty"`
+	// Day and Until name the first and the last day of a record in a calendar.
+	// Without them the calendar goes by Due, or by the first day of List.
+	Day   string `json:"Day,omitempty"`
+	Until string `json:"Until,omitempty"`
 	// Inline names the fields that people change where they see them, in a list
 	// or on the page of the record. Asks gives, for a choice of such a field,
 	// the action that takes it there because more has to be known first.
@@ -83,6 +87,11 @@ func (a *Engine) validateSemantics() error {
 			f := r.field(k)
 			if f == nil || f.historyExcluded() || kind == "state" && len(f.Enum) == 0 || kind == "value" && f.Type != "number" && f.Type != "integer" || kind == "due" && f.Type != "date" || kind == "title" && f.Type != "string" {
 				return fmt.Errorf("invalid or protected %s field %s on %s", kind, k, route)
+			}
+		}
+		for _, k := range []string{p.Day, p.Until} {
+			if f := r.field(k); k != "" && a.policy == nil && (f == nil || f.kind() != "date" || f.Private || f.historyExcluded()) || p.Until != "" && (p.Day == "" || p.Day == p.Until) {
+				return fmt.Errorf("invalid day %s on %s", k, route)
 			}
 		}
 		if err := a.validQuick(r, p.Quick); err != nil {

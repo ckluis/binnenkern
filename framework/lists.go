@@ -2,6 +2,7 @@ package binnenkern
 
 import (
 	"cmp"
+	_ "embed"
 	"encoding/csv"
 	"errors"
 	"fmt"
@@ -17,7 +18,12 @@ import (
 
 // A list keeps its whole state in the address, so it can be shared, saved and
 // exported. where=FIELD:OP:VALUE may repeat. Different fields narrow the list.
-// Several values for one field with eq widen it. cols=a,b picks the columns.
+// Several values for one field with eq widen it. Conditions that begin
+// with the same number, as in 1~FIELD:OP:VALUE, are a group of which one is
+// enough. cols=a,b picks the columns.
+
+//go:embed lists.js
+var listsJS string
 
 const maxFilters = 120
 
@@ -28,7 +34,11 @@ type listFilter struct {
 	op    string
 	value string
 	at    int
+	// group is the number of the conditions of which one is enough.
+	group string
 }
+
+var groupMark = regexp.MustCompile(`^([1-9][0-9]?)~`)
 
 // kind decides which comparisons make sense for a field.
 func (f Field) kind() string {
@@ -141,6 +151,10 @@ func (v *view) filters(r *Resource) ([]listFilter, error) {
 	}
 	var out []listFilter
 	for i, text := range list {
+		group := ""
+		if m := groupMark.FindStringSubmatch(text); m != nil {
+			group, text = m[1], text[len(m[0]):]
+		}
 		parts := strings.SplitN(text, ":", 3)
 		if len(parts) < 2 {
 			return nil, errFilter
@@ -154,7 +168,7 @@ func (v *view) filters(r *Resource) ([]listFilter, error) {
 		if f == nil || wording(f.kind(), parts[1]) == "" {
 			return nil, errFilter
 		}
-		c := listFilter{field: f, op: parts[1], at: i}
+		c := listFilter{field: f, op: parts[1], at: i, group: group}
 		if len(parts) == 3 {
 			c.value = strings.TrimSpace(parts[2])
 		}
@@ -200,6 +214,41 @@ func (v *view) narrow(r *Resource, rows []Row) ([]Row, error) {
 	if e != nil {
 		return nil, e
 	}
+	plain, groups := grouped(filters)
+	rows = v.narrowed(rows, plain)
+	for _, group := range groups {
+		// One of a group is enough. The records stay in their order.
+		has := map[any]bool{}
+		for _, c := range group {
+			for _, x := range v.narrowed(rows, []listFilter{c}) {
+				has[x[r.prefix()+"_id"]] = true
+			}
+		}
+		rows = slices.DeleteFunc(slices.Clone(rows), func(x Row) bool { return !has[x[r.prefix()+"_id"]] })
+	}
+	return rows, nil
+}
+
+// grouped takes the conditions apart that stand in a group, of which one is
+// enough.
+func grouped(filters []listFilter) (plain []listFilter, groups [][]listFilter) {
+	at := map[string]int{}
+	for _, c := range filters {
+		if c.group == "" {
+			plain = append(plain, c)
+			continue
+		}
+		i, known := at[c.group]
+		if !known {
+			i, at[c.group], groups = len(groups), len(groups), append(groups, nil)
+		}
+		groups[i] = append(groups[i], c)
+	}
+	return plain, groups
+}
+
+// narrowed applies conditions that all have to hold.
+func (v *view) narrowed(rows []Row, filters []listFilter) []Row {
 	either := map[string][]string{}
 	for _, c := range filters {
 		key := c.field.Name
@@ -243,7 +292,7 @@ func (v *view) narrow(r *Resource, rows []Row) ([]Row, error) {
 			rows = filterRows(rows, c.field.Name, "eq", args...)
 		}
 	}
-	return rows, nil
+	return rows
 }
 func (v *view) operand(c listFilter) string {
 	if c.field.kind() == "date" {
@@ -420,8 +469,32 @@ func (v *view) activeFilters(route string) ([]Row, error) {
 			filters = append(filters, listFilter{field: r.listedField(f.Name), op: op, value: value, at: -1})
 		}
 	}
+	// The conditions of a group stand next to each other.
+	first := map[string]int{}
+	for i, c := range filters {
+		if _, known := first[c.group]; !known {
+			first[c.group] = i
+		}
+	}
+	place := func(i int, c listFilter) int {
+		if c.group == "" {
+			return i
+		}
+		return first[c.group]
+	}
+	order := make([]int, len(filters))
+	for i := range order {
+		order[i] = i
+	}
+	slices.SortStableFunc(order, func(i, j int) int { return cmp.Compare(place(i, filters[i]), place(j, filters[j])) })
 	var out []Row
-	for _, c := range filters {
+	for n, i := range order {
+		c := filters[i]
+		or := false
+		if n > 0 {
+			p := filters[order[n-1]]
+			or = p.group == c.group && (c.group != "" || c.at >= 0 && p.op == "eq" && c.op == "eq" && p.field.Name == c.field.Name)
+		}
 		text := c.value
 		if c.value != "" {
 			switch c.field.kind() {
@@ -461,7 +534,7 @@ func (v *view) activeFilters(route string) ([]Row, error) {
 			q["where"] = slices.Delete(slices.Clone(q["where"]), c.at, c.at+1)
 		}
 		q.Del("page")
-		out = append(out, Row{"name": c.field.Name, "label": c.field.Label, "op": wording(c.field.kind(), c.op), "value": text, "without": address(v.path, q)})
+		out = append(out, Row{"name": c.field.Name, "label": c.field.Label, "op": wording(c.field.kind(), c.op), "value": text, "without": address(v.path, q), "at": c.at, "group": c.group, "or": or})
 	}
 	return out, nil
 }
@@ -503,12 +576,13 @@ func tidyList(q url.Values) (url.Values, bool) {
 	}
 	next := url.Values{}
 	for k, list := range q {
-		if k != "filter" && k != "op" && k != "value" && k != "page" {
+		if k != "filter" && k != "op" && k != "value" && k != "page" && k != "either" {
 			next[k] = slices.Clone(list)
 		}
 	}
 	if name := q.Get("filter"); name != "" {
-		op := q.Get("op")
+		op, mark := q.Get("op"), joinGroup(next, q.Get("either"))
+		name = mark + name
 		if op == "missing" || op == "present" {
 			next.Add("where", name+":"+op)
 		} else {
@@ -525,6 +599,33 @@ func tidyList(q url.Values) (url.Values, bool) {
 		next["cols"] = []string{strings.Join(cols, ",")}
 	}
 	return next, true
+}
+
+// joinGroup makes room next to a condition for another one of which one is
+// enough, and gives what that one begins with. At is the place of the condition
+// in the address.
+func joinGroup(q url.Values, at string) string {
+	i, e := strconv.Atoi(at)
+	list := q["where"]
+	if e != nil || i < 0 || i >= len(list) {
+		return ""
+	}
+	if mark := groupMark.FindString(list[i]); mark != "" {
+		return mark
+	}
+	n := 1
+	for slices.ContainsFunc(list, func(text string) bool { return strings.HasPrefix(text, strconv.Itoa(n)+"~") }) {
+		n++
+	}
+	mark, text := strconv.Itoa(n)+"~", list[i]
+	// Several values of one field are one condition to people.
+	parts := strings.SplitN(text, ":", 3)
+	for j, other := range list {
+		if j == i || len(parts) == 3 && parts[1] == "eq" && strings.HasPrefix(other, parts[0]+":eq:") {
+			list[j] = mark + other
+		}
+	}
+	return mark
 }
 
 // exportHTTP writes the list a person is looking at as a file. It reads the

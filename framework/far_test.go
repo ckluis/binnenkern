@@ -68,7 +68,7 @@ func TestLongLists(t *testing.T) {
 		t.Helper()
 		for _, path := range []string{
 			"/app/contacts", "/app/contacts?page=2", "/app/contacts?page=99", "/app/contacts?q=zebra", "/app/contacts?q=ANGSTROM", "/app/contacts?q=%C3%A5ng", "/app/contacts?q=50%25", "/app/contacts?q=off_", "/app/contacts?q=k%5Cs", "/app/contacts?q=northwind", "/app/contacts?q=qqzx",
-			"/app/contacts?sort=con_name", "/app/contacts?sort=-con_name", "/app/contacts?sort=con_acc_fk,-con_name", "/app/contacts?sort=-con_usr_owner_fk", "/app/contacts?con_acc_fk=2", "/app/contacts?con_acc_fk=2&sort=-con_title&page=2",
+			"/app/contacts?sort=con_name", "/app/contacts?sort=-con_name", "/app/contacts?sort=con_acc_fk,-con_name", "/app/contacts?sort=-con_usr_owner_fk", "/app/contacts?con_acc_fk=2", "/app/contacts?where=1~con_name:has:zebra&where=1~con_acc_fk:eq:2", "/app/contacts?where=1~con_name:has:zebra&where=1~con_title:eq:Buyer+3&where=2~con_acc_fk:eq:1&where=2~con_phone:missing&where=con_usr_owner_fk:eq:2&q=e&sort=-con_name", "/app/contacts?where=1~con_acc_fk.acc_name:eq:Northwind&where=1~con_title:not:Buyer+1", "/app/contacts?con_acc_fk=2&sort=-con_title&page=2",
 			"/app/accounts", "/app/accounts/1", "/app/accounts/1?tab=related", "/app/accounts/2", "/app/contacts/201",
 			"/app/opportunities", "/app/opportunities?scope=open", "/app/opportunities?scope=risk&sort=-opp_amount", "/app/opportunities?sort=opp_closeDate", "/app/opportunities?sort=-opp_nextStepDate", "/app/opportunities/100",
 			"/app/tasks", "/app/tasks?scope=open", "/app/tasks?scope=today", "/app/tasks?sort=-tsk_dueDate", "/app/today", "/app/",
