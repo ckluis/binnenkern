@@ -286,6 +286,21 @@ func (a *Engine) checkFormulas() error {
 				if src == nil || src.protected() || src.Type != f.Type || src.Ref != f.Ref || !r.copies(f, src, a.config.AccountingCurrency, at == len(f.sources())-1) {
 					return fmt.Errorf("invalid source %q for %s", from, f.Name)
 				}
+				if times, by := f.factors(from); times+by != "" && (f.Type != "number" || !r.scalable(times, by) || slices.ContainsFunc(f.scales(), func(name string) bool {
+					return slices.IndexFunc(r.Fields, func(g Field) bool { return g.Name == name }) > j
+				})) {
+					return fmt.Errorf("%s cannot be multiplied by %s. Use a number that comes before it", f.Name, times+by)
+				}
+			}
+			if f.None != "" {
+				link, key, _ := strings.Cut(f.None, ".")
+				words := r.field(link)
+				if key != "" && words != nil {
+					words = a.resource(words.Ref).fieldOrNil(key)
+				}
+				if f.Ref == "" || !f.Optional || f.Derived || len(f.Agrees) == 0 || words == nil || words.Type != "string" || words.protected() || words.Private {
+					return fmt.Errorf("%s cannot name its empty choice with %s", f.Name, f.None)
+				}
 			}
 			if f.Default != nil && (f.Managed || f.Formula != "" || f.Ref != "" && f.Type != "integer" || !relativeDay(*f, f.Default) && !a.isMe(*f) && !isNow(*f, f.Default) && !f.check(f.Default)) {
 				return fmt.Errorf("invalid default for %s", f.Name)
@@ -789,7 +804,10 @@ func (a *Engine) fill(s *State, r Resource, before, x, input Row, create bool) {
 			}
 			continue
 		}
-		if v, given := input[f.Name]; given && v != nil {
+		if v, given := input[f.Name]; given && (v != nil || f.None != "") {
+			if f.None != "" && v == 0.0 {
+				delete(x, f.Key)
+			}
 			continue
 		}
 		if f.Starts != nil {
@@ -832,6 +850,10 @@ func (a *Engine) fill(s *State, r Resource, before, x, input Row, create bool) {
 				moved = true
 			}
 		}
+		for _, name := range f.scales() {
+			g := r.field(name)
+			moved = moved || before[g.Key] != x[g.Key]
+		}
 		if f.CurrencyField != "" && !create && len(sources) > 0 && a.currencyOf(r, f.CurrencyField, before) != a.currencyOf(r, f.CurrencyField, x) {
 			moved = true
 		}
@@ -845,6 +867,11 @@ func (a *Engine) fill(s *State, r Resource, before, x, input Row, create bool) {
 		if moved {
 			if f.Derived && f.Optional && len(sources) > 0 {
 				// What the application copied does not outlive its source.
+				delete(x, f.Key)
+			} else if f.Derived && f.Default != nil && len(sources) > 0 {
+				x[f.Key] = a.defaultFor(f)
+			} else if f.None != "" && len(sources) > 0 {
+				// The unit of one product is no unit of the next.
 				delete(x, f.Key)
 			}
 			for _, from := range sources {

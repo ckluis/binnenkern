@@ -597,7 +597,7 @@ func (a *Engine) lineValues(res *Resource, form url.Values) (Row, map[string][]i
 					if !f.Optional {
 						delete(row, k)
 					}
-				} else if f.Key != "id" && (f.Default == nil || v != plain(f.Default)) {
+				} else if f.Key != "id" && (f.Default == nil || v != plain(f.Default)) && !(f.None != "" && v == "0") {
 					blank = false
 				}
 			}
@@ -681,6 +681,17 @@ func (a *Engine) calculateHTTP(w http.ResponseWriter, req *http.Request) {
 		for i, line := range full.lineRows(s, route, num(x["id"])) {
 			shown := a.written(*a.resource(route), line)
 			full.offer(s, *full.resource(route), line, shown)
+			for _, f := range a.resource(route).Fields {
+				if f.None == "" || a.resource(f.Ref) == nil {
+					continue
+				}
+				given, _ := shown[f.Name].(Row)
+				if given == nil {
+					given = Row{"input": "0", "text": ""}
+				}
+				given["options"] = full.offered(&s, *full.resource(route), f, line)
+				shown[f.Name] = given
+			}
 			if a.config.Lines[route].Position != "" && i < len(places[route]) {
 				shown["_row"] = places[route][i]
 			}
@@ -693,6 +704,50 @@ func (a *Engine) calculateHTTP(w http.ResponseWriter, req *http.Request) {
 		out["problem"] = e.Error()
 	}
 	reply(w, out)
+}
+
+// offered lists what a short choice can be on this line, such as the units of
+// its product. The empty choice comes first and has its own words.
+func (a *Engine) offered(s *State, r Resource, f Field, x Row) []Row {
+	link, key, _ := strings.Cut(f.None, ".")
+	name := argString(x, r.field(link).Key)
+	if key != "" {
+		name = ""
+		if to := s.find(r.field(link).Ref, num(x[r.field(link).Key])); to != nil {
+			name = argString(to, a.resource(r.field(link).Ref).field(key).Key)
+		}
+	}
+	out := []Row{{"id": 0, "name": name, "chosen": x[f.Key] == nil}}
+	to, want := a.resource(f.Ref), Row{}
+	for own, theirs := range f.Agrees {
+		if want[theirs] = x[r.field(own).Key]; want[theirs] == nil {
+			return out
+		}
+	}
+	for _, y := range a.sameValues(s, to, want) {
+		if chosen := y["id"] == x[f.Key]; len(out) < 50 && (chosen || f.Fits == "" || a.eligible(Action{Resource: f.Ref, Scope: f.Fits}, y)) {
+			out = append(out, Row{"id": y["id"], "name": a.recordTitle(*to, y), "chosen": chosen})
+		}
+	}
+	return out
+}
+
+// offers is that list for a template. A line that is not there yet has one
+// choice.
+func (v *view) offers(route, field string, x Row) []Row {
+	r := v.a.resource(route)
+	f := r.fieldOrNil(field)
+	if f == nil || f.None == "" || v.a.resource(f.Ref) == nil {
+		return nil
+	}
+	full := v.a.main()
+	row := Row{}
+	if x != nil {
+		if row = full.state.find(route, num(x[r.prefix()+"_id"])); row == nil {
+			row = Row{}
+		}
+	}
+	return full.offered(&full.state, *full.resource(route), *f, row)
 }
 
 // offer adds what a value would be without somebody entering it, where that
@@ -859,7 +914,8 @@ func (v *view) sourceLinks(f Field) string {
 	look = func(r *Resource, j *Infer) {
 		for _, pairs := range []map[string]string{j.Match, j.Latest, j.Until, j.Upto} {
 			for _, k := range slices.Sorted(maps.Keys(pairs)) {
-				own := r.field(pairs[k])
+				what, _, _ := scaling(pairs[k])
+				own := r.field(what)
 				if own == nil {
 					continue
 				}
@@ -883,6 +939,19 @@ func (v *view) sourceLinks(f Field) string {
 		}
 		add(link)
 		add("." + key)
+	}
+	// Another unit has another price, and another product has other units.
+	for _, name := range f.scales() {
+		for _, from := range r.field(name).sources() {
+			if link, _, _ := strings.Cut(from, "."); r.field(link) != nil && !r.field(link).Derived {
+				add(link)
+			}
+		}
+	}
+	if f.None != "" {
+		for _, own := range slices.Sorted(maps.Keys(f.Agrees)) {
+			add(own)
+		}
 	}
 	return strings.Join(out, " ")
 }

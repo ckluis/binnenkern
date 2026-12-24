@@ -240,6 +240,8 @@ One value must be the id of the source line, here `dll_sol_fk`, because it tells
 
 The suggestion is then at most the sum of these amounts. An amount of the line itself goes first. Lines that link to the same record share its amount, so two lines for one product do not both get the last units. An empty link means no limit. A caller who sends quantities is not limited by `Upto`. The minimum of the calculated fields decides about those. When nothing is available for any line, the action says so.
 
+When a line counts something that holds several, such as a box, `"Per": "$sol_size"` says how many. The limits then count pieces and the suggestion counts whole boxes. If everything fits, a part of a box can go along too.
+
 `Most` offers a line although its suggestion is zero. Give the amount that can be chosen at most, such as `"Most": "$wom_issued"` for materials that can go back into stock. The form then shows every line that has something to return.
 
 A second rule without `Each` and `Inputs` adds one line of its own to the chosen ones, such as the shipping cost of a supplier. It is left out when nothing is chosen, and with `Nonzero` when its amount is zero.
@@ -1317,6 +1319,31 @@ A form offers numbers with this markup. It works as a plain text field without J
 
 `data-with="mov_crd_fk:7"` offers what that document can move, and `data-among` limits the offer to the numbers in a text. A hand scanner types a code and presses Enter, which adds it to the list and does not save the form.
 
+### Count in boxes and in pieces
+
+A product is counted in one unit and often sold in others. Keep each other unit as a record with its size, and let the line choose one:
+
+```json
+{"name": "sol_pun_fk", "optional": true, "from": "sol_prd_fk.prd_pun_sell_fk",
+ "agrees": {"sol_prd_fk": "pun_prd_fk"}, "none": "sol_prd_fk.prd_unit"},
+{"name": "sol_size", "derived": true, "default": 1, "from": "sol_pun_fk.pun_size"},
+{"name": "sol_units", "formula": "sol_quantity * sol_size"},
+{"name": "sol_price", "from": "sol_pun_fk.pun_price, sol_prd_fk.prd_price * sol_size"}
+```
+
+- `none` names the words for an empty choice, here the unit of the product itself. 0 or `null` then means that unit, also when the product usually comes in another one. A field that is left out takes what `from` gives.
+- `agrees` leaves only the units of this product. Another product drops the unit of the one before, and `sol_size` goes back to its default.
+- Quantity and price are in the unit of the line. Rules that move stock use `sol_units`.
+
+In a line of a form, `offers` gives the choices. `/query/calculate` sends them again as `options` when the product changes:
+
+```html
+<select name="{{lineName $route $at "sol_pun_fk"}}" data-from="{{sourceOf (field "sol_pun_fk")}}">
+ {{range offers $route "sol_pun_fk" $row}}<option value="{{.id}}" {{if .chosen}}selected{{end}}>{{.name}}</option>{{end}}</select>
+```
+
+The select gets `data-only` when there is nothing to choose, so a page can show it as plain text. A box for serial numbers takes `data-each="12"` when one of the amount needs twelve of them.
+
 ### Enter lines fast
 
 A shop, a goods desk or a phone order needs lines faster than a table lets you type them. Give an ordinary document form `data-entry`, and lines come from a scanner, the keyboard or a touch. The server still makes every calculation and checks every rule, so the form is a view and not a second implementation.
@@ -1341,6 +1368,7 @@ A shop, a goods desk or a phone order needs lines faster than a table lets you t
 | `data-results`, `data-take` | The items to touch. Typing asks the server for this part of the page again with `?q=`, so the list can be of any length. |
 | `data-own` | A field that makes a line different, such as a discount. The same item then starts a new line. |
 | `data-numbered`, `data-mark` | On the form: the field for batches or serial numbers, and the field that says how the item is counted. A scanned serial number then sells exactly that unit, and each number gets a line. |
+| `data-packs`, `data-packed`, `data-each` | On the form: the resource with other units of an item, the field of the line that takes one, and the field with its size. The code on a box then adds a box, and serial numbers count what is inside. |
 | `data-by="1"`, `data-by="-1"` | Buttons in a line that count up and down |
 | `data-payments`, `data-tender`, `data-paid` | On the form: the lines that hold payments, their way to pay and their amount |
 | `data-tender`, `data-notes`, `data-note` | A button for one way to pay, and the box that offers the notes a customer is likely to hand over |
@@ -1547,6 +1575,8 @@ A price depends on the customer, the product, the quantity and the day. Keep eac
 | `until` | Leaves out records that ended before a day |
 
 `latest` and `until` also accept `$today` instead of a date of the record. `until`, `upto` and `wide` need `look`.
+
+A copied number can be multiplied and divided by fields of the record that come before it, as in `"sol_prc_fk.prc_price * sol_size / sol_prc_size"`. `upto` can do the same: `{"prc_units": "sol_quantity * sol_size"}`.
 
 The copied value follows the lookup. A line that grows from 90 to 120 pieces gets the price from 100. A price that somebody typed stays until the product changes. `POST /query/calculate` returns what the value would be on its own as `usual`. A page shows it with these two attributes:
 

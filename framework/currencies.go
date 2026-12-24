@@ -100,15 +100,19 @@ func (r *Resource) rateField(code string) *Field {
 // converted turns an amount of a linked record into the unit of the field that
 // copies it. An amount in the currency of the company is divided by the rate of
 // the record. Nothing comes from a third currency, so that the next source counts.
-func (a *Engine) converted(r Resource, f Field, x Row, from Resource, src Field, row Row) any {
+func (a *Engine) converted(r Resource, f Field, x Row, from Resource, src Field, row Row, times, by string) any {
 	v := row[src.Key]
 	n, ok := v.(float64)
 	if !ok || f.CurrencyField == "" && src.CurrencyField == "" {
 		return v
 	}
 	have, want := a.in(from, src, row).Unit, a.in(r, f, x)
+	amount := scaled(decimal(n), times, by, r.valuesOf(x))
 	if have == want.Unit {
-		return v
+		if times+by == "" {
+			return v
+		}
+		return want.round(amount)
 	}
 	rate := r.rateField(f.CurrencyField)
 	if rate == nil || have != a.config.AccountingCurrency {
@@ -118,7 +122,7 @@ func (a *Engine) converted(r Resource, f Field, x Row, from Resource, src Field,
 	if worth.Sign() <= 0 {
 		return nil
 	}
-	return want.round(new(big.Rat).Quo(decimal(n), worth))
+	return want.round(new(big.Rat).Quo(amount, worth))
 }
 
 // fillRate keeps the rate of a record. It is one in the currency of the

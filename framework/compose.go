@@ -42,6 +42,9 @@ type LineRule struct {
 	// Upto lists amounts that a suggestion cannot exceed together, such as the
 	// free stock of a product. Lines that link to one record share its amount.
 	Upto []string `json:"Upto,omitempty"`
+	// Per is how many of those one unit of the line takes, such as the pieces in
+	// a box. The suggestion then stays at whole units when not everything fits.
+	Per string `json:"Per,omitempty"`
 	// Most is what a caller could choose at most, when that is more than the
 	// suggestion, such as everything issued. The line is offered even when the
 	// suggestion is zero.
@@ -536,6 +539,9 @@ func (a *Engine) checkCreate(r *Resource, w *Rule, made []string) bool {
 		if rule.Most != "" && (len(rule.Inputs) == 0 || rule.Nonzero == "" || strings.HasPrefix(rule.Most, newRecord) || !a.checkValue(&Field{Type: "number"}, rule.Most, made, from...)) {
 			return false
 		}
+		if rule.Per != "" && (len(rule.Upto) == 0 || !a.checkValue(&Field{Type: "number"}, rule.Per, made, from...)) {
+			return false
+		}
 		for _, v := range rule.Upto {
 			if !strings.HasPrefix(v, "$") || strings.HasPrefix(v, newRecord) || !a.checkValue(&Field{Type: "number"}, v, made, from...) {
 				return false
@@ -765,7 +771,13 @@ func (a *Engine) checkFirst(r *Resource, w *Rule) ([]string, bool) {
 // upto lowers a suggestion to what is there. An amount of the line itself goes
 // first. What it takes from a shared record is gone for the next line.
 func (a *Engine) upto(s *State, rule LineRule, value any, used map[string]*big.Rat, from ...record) any {
-	want, own := decimal(value), new(big.Rat)
+	want, own, per := decimal(value), new(big.Rat), big.NewRat(1, 1)
+	if rule.Per != "" {
+		if n := decimal(a.valueOf(s, rule.Per, nil, from...)); n.Sign() > 0 {
+			per = n
+		}
+	}
+	want.Mul(want, per)
 	pools := map[string]*big.Rat{}
 	var order []string
 	for _, v := range rule.Upto {
@@ -796,6 +808,19 @@ func (a *Engine) upto(s *State, rule LineRule, value any, used map[string]*big.R
 		want.Sub(want, part)
 		return part
 	}
+	if per.Cmp(big.NewRat(1, 1)) != 0 {
+		have := new(big.Rat).Set(own)
+		for _, pool := range order {
+			if pools[pool].Sign() > 0 {
+				have.Add(have, pools[pool])
+			}
+		}
+		if have.Cmp(want) < 0 {
+			units := new(big.Rat).Quo(have, per)
+			want.SetInt(new(big.Int).Quo(units.Num(), units.Denom()))
+			want.Mul(want, per)
+		}
+	}
 	sum := take(own)
 	for _, pool := range order {
 		part := take(pools[pool])
@@ -805,7 +830,7 @@ func (a *Engine) upto(s *State, rule LineRule, value any, used map[string]*big.R
 		used[pool].Add(used[pool], part)
 		sum.Add(sum, part)
 	}
-	return a.resource(rule.Into).field(rule.Nonzero).round(sum)
+	return a.resource(rule.Into).field(rule.Nonzero).round(sum.Quo(sum, per))
 }
 
 // netted keeps the difference of two amounts on the larger side.

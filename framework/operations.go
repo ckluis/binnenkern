@@ -180,6 +180,10 @@ func (a *Engine) applyOperation(s *State, r Resource, id int, input Row, runRule
 			// Empty stands for the currency of the company, so that it has one spelling.
 			v = nil
 		}
+		if f.None != "" && v == 0.0 {
+			// It keeps the choice empty when another value would be copied.
+			v = nil
+		}
 		if x[f.Key] == v {
 			continue
 		}

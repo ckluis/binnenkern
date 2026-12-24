@@ -18,13 +18,15 @@
   for(const other of all('[data-latest]',row.closest('form')))delete other.dataset.latest
   row.dataset.latest='';row.scrollIntoView({block:'nearest'})
  }
+ const packed=(row,pack)=>{const unit=cell(row,entry().dataset.packed);return !unit||(Number(unit.value)||0)===(pack?.id||0)}
  // The same item counts up, unless its line was given something of its own.
  const plain=row=>all('[data-own]',row).every(x=>!x.value||x.value==='0')
- // With a number, such as a serial number, the line is for exactly that one.
- function put(id,title,count=1,number=''){
+ // With a number, such as a serial number, the line is for exactly that one. A
+ // pack is another unit of the item, such as a box, and has a line of its own.
+ function put(id,title,count=1,number='',pack){
   const form=entry(),name=form?.dataset.entry,lines=form&&table(form,name)
   if(!lines||!id)return
-  let row=all('[data-line]',lines).find(x=>cell(x,form.dataset.item)?.value===String(id)&&(number?cell(x,form.dataset.numbered)?.value===number:plain(x)))
+  let row=all('[data-line]',lines).find(x=>cell(x,form.dataset.item)?.value===String(id)&&packed(x,pack)&&(number?cell(x,form.dataset.numbered)?.value===number:plain(x)))
   if(row&&number&&row.dataset.mark==='Serial')return notice(number+' is in the list already.')
   if(row){
    const amount=cell(row,form.dataset.amount)
@@ -34,6 +36,8 @@
    cell(row,form.dataset.item).value=id
    cell(row,form.dataset.amount).value=round(count)
    if(number)cell(row,form.dataset.numbered).value=number
+   const unit=cell(row,form.dataset.packed)
+   if(unit&&pack){unit.replaceChildren(new Option(pack.title,pack.id));unit.value=pack.id}
    const text=one('[data-title]',row);if(text)text.textContent=title||''
   }
   mark(row);told(form)
@@ -56,7 +60,9 @@
    try{
     const response=await fetch(service('/api/codes?code=')+encodeURIComponent(code))
     const all=response.ok?await response.json():[],found=all.filter(x=>x.route===from)
-    const number=!found.length&&form.dataset.numbered&&all.filter(x=>x.ofRoute===from)
+    const pack=!found.length&&form.dataset.packed&&all.filter(x=>x.route===form.dataset.packs)
+    if(pack&&pack.length===1){beep(true);return put(pack[0].of,pack[0].about,count,'',pack[0])}
+    const number=!found.length&&form.dataset.numbered&&all.filter(x=>x.ofRoute===from&&x.route!==form.dataset.packs)
     if(number&&number.length===1){beep(true);return put(number[0].of,number[0].about,count,number[0].title)}
     // A code of another document, such as a receipt, opens that document.
     const other=!found.length&&all.find(x=>(' '+(form.dataset.opens||'')+' ').includes(' '+x.route+' '))
@@ -153,6 +159,8 @@
    for(const x of all('[data-own]',row)){const v=line?.[/\[(\w+)\]$/.exec(x.name)?.[1]];if(v)x.placeholder=v.input}
    const kind=form.dataset.mark&&line?.[form.dataset.mark]?.input
    if(kind)row.dataset.mark=kind
+   // How many pieces one of this line holds, for the numbers it needs.
+   if(form.dataset.each)row.dataset.each=line?.[form.dataset.each]?.input||1
   })
   form.dataset.state=!lines?'empty':left>0?'open':'covered'
   for(const b of all('[data-needs]')){
@@ -170,7 +178,7 @@
   for(const row of form.dataset.numbered?all('[data-line]',table(form,form.dataset.entry)):[]){
    const text=cell(row,form.dataset.numbered)?.value||''
    if(row.dataset.mark!=='Serial'||text.includes('..'))continue
-   const wanted=Number(cell(row,form.dataset.amount)?.value||0),given=text.split(/[,;\n]/).filter(x=>x.trim()).length
+   const wanted=Number(cell(row,form.dataset.amount)?.value||0)*(Number(row.dataset.each)||1),given=text.split(/[,;\n]/).filter(x=>x.trim()).length
    if(given!==wanted)return {row,wanted,given}
   }
  }

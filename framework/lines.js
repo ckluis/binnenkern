@@ -96,6 +96,13 @@
   for(const cell of all('[data-show]',row))show(cell,line[cell.dataset.show])
   for(const input of all('[data-from]',row)){
    const key=/\[(\w+)\]$/.exec(input.name)?.[1],field=line[key]
+   // A short choice that depends on the line, such as the units of its product.
+   if(field?.options&&input.localName==='select'&&input!==document.activeElement){
+    const list=field.options,was=input.value
+    if(list.map(x=>x.id+'/'+x.name).join()!==[...input.options].map(x=>x.value+'/'+x.text).join())input.replaceChildren(...list.map(x=>new Option(x.name,x.id)))
+    input.value=was;if(input.selectedIndex<0)input.value=''
+    input.toggleAttribute('data-only',list.length<2)
+   }
    // What the value would be on its own, such as the price in the list.
    if(field?.usual){
     input.dataset.usual=field.usual.input

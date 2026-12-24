@@ -44,7 +44,9 @@ type Field struct {
 	Managed    bool        `json:"managed,omitempty"`
 	Formula    string      `json:"formula,omitempty"`
 	// From copies a value when a link is set, such as the price of a product. A
-	// list separated by commas takes the first that has a value.
+	// list separated by commas takes the first that has a value. A number can be
+	// multiplied and divided by fields of this record on the way, such as the
+	// price of a piece for a line in boxes: "sol_prd_fk.prd_price * sol_size".
 	From string `json:"from,omitempty"`
 	// Derived values are written by the rules of the application. People and
 	// API clients can read them and not set them.
@@ -94,8 +96,13 @@ type Field struct {
 	// words that say what to do.
 	Refusal string `json:"refusal,omitempty"`
 	// Agrees compares the linked record with this one. A task that hours are
-	// written on has to belong to the project of those hours.
+	// written on has to belong to the project of those hours. The id of this record
+	// asks for a record of its own, such as one of the units of this product.
 	Agrees map[string]string `json:"agrees,omitempty"`
+	// None names the words for an empty choice, on a linked record or on this one,
+	// such as the unit a product is counted in. The choice is then offered while a
+	// line is written, and 0 chooses none although another value would be copied.
+	None string `json:"none,omitempty"`
 	// Cleared empties this link when the line it points at is removed.
 	Cleared       bool     `json:"cleared,omitempty"`
 	Default       any      `json:"default,omitempty"`

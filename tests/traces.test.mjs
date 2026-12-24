@@ -4,13 +4,13 @@ import {readFileSync} from 'node:fs'
 import vm from 'node:vm'
 const source=readFileSync(new URL('../framework/traces.js',import.meta.url),'utf8')
 // Enough of a page for one box with numbers and the amount next to it.
-function page(kind,value,quantity,offer){
+function page(kind,value,quantity,offer,more={}){
  const events={},notices=[],asked=[]
  class Event{constructor(type){this.type=type}}
  const element=()=>({dataset:{},children:[],classList:{toggle(name,on){this[name]=on},add(){}},setAttribute(k,v){this[k]=v},append(...x){this.children.push(...x)},replaceChildren(){this.children=[]}})
  const form={},amount={name:'n',value:quantity,max:'',form,dispatchEvent(){}},input={value,form,dispatchEvent(){box.input()},matches:s=>s==='[data-list-of]',closest:()=>box}
  const out=element(),said=element()
- const box={dataset:{numbers:'lots',item:'6',place:'2',kind,amount:'n',way:'out'},input(){events.input({target:input})},closest:s=>s==='form'?form:null}
+ const box={dataset:{numbers:'lots',item:'6',place:'2',kind,amount:'n',way:'out',...more},input(){events.input({target:input})},closest:s=>s==='form'?form:null}
  const one=(s,within)=>within===box?{'[data-list-of]':input,'[data-offer]':out,'[data-said]':said}[s]:s==='[name="n"]'?amount:null
  const document={documentElement:element(),body:element(),createElement:element,addEventListener:(name,f)=>{const before=events[name];events[name]=e=>{before?.(e);f(e)}}}
  const ctx=vm.createContext({document,window:{},service:x=>x,navigator:{},Event,CSS:{escape:x=>x},URLSearchParams,setTimeout,clearTimeout,pageBase:'/app',one,all:()=>[box],notice:x=>notices.push(x),fetch:async url=>{asked.push(url);return {ok:true,json:async()=>offer}}})
@@ -45,6 +45,16 @@ test('batches take what is left, and fill an empty quantity',async()=>{
  empty.press('B2')
  assert.equal(empty.amount.value,50)
  assert.equal(empty.input.value,'B2 x 50')
+})
+test('a box needs a number for every piece inside',async()=>{
+ const p=page('Serial','','2',{numbers:[],suggestion:''},{each:'12'})
+ await p.ready()
+ assert.match(p.asked[0],/quantity=24&/)
+ assert.equal(p.said.textContent,'Choose 24')
+ const b=page('Batch','','',{numbers:[{name:'B1',quantity:24}],suggestion:''},{each:'12'})
+ await b.ready()
+ b.press('B1')
+ assert.equal(b.amount.value,2)
 })
 test('a hand scanner adds one unit each time and never saves the form',async()=>{
  const p=page('Batch','B1','1',{numbers:[],suggestion:''})

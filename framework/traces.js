@@ -10,7 +10,9 @@
  const same=(x,y)=>x.toLowerCase()===y.toLowerCase()
  const input=box=>one('[data-list-of]',box)
  const amount=box=>one('[name="'+CSS.escape(box.dataset.amount||'')+'"]',box.closest('form'))
- const wanted=box=>Number(amount(box)?.value||box.dataset.quantity||0)
+ // One unit of the amount can hold several, such as a box with twelve pieces.
+ const each=box=>Number(box.dataset.each)||1
+ const wanted=box=>round(Number(amount(box)?.value||box.dataset.quantity||0)*each(box))
  const serial=box=>box.dataset.kind==='Serial'
  function write(box,list){
   const field=input(box)
@@ -65,7 +67,7 @@
    list.push({name,quantity:serial(box)?null:Math.max(0,Math.min(left,x?.quantity??left))||x?.quantity||1,more:''})
   }
   const field=amount(box)
-  if(field&&field.value===''&&at<0){field.value=round(list.reduce((sum,x)=>sum+(x.quantity??1),0));field.dispatchEvent(new Event('input',{bubbles:true}))}
+  if(field&&field.value===''&&at<0){field.value=round(list.reduce((sum,x)=>sum+(x.quantity??1),0)/each(box));field.dispatchEvent(new Event('input',{bubbles:true}))}
   write(box,list)
  }
  // A scanned number joins the list. Scanning a batch again counts one more.
@@ -75,7 +77,7 @@
   if(x)x.quantity=(x.quantity??1)+1
   else list.push({name:code.replace(/[,;\n]/g,' '),quantity:serial(box)?null:1,more:''})
   const field=amount(box),count=list.reduce((sum,x)=>sum+(x.quantity??x.count),0)
-  if(field&&count>Number(field.value)&&(!field.max||count<=Number(field.max))){field.value=round(count);field.dispatchEvent(new Event('input',{bubbles:true}))}
+  if(field&&count>round(Number(field.value)*each(box))&&(!field.max||count<=round(Number(field.max)*each(box)))){field.value=round(count/each(box));field.dispatchEvent(new Event('input',{bubbles:true}))}
   write(box,list)
  }
  document.addEventListener('toggle',e=>{

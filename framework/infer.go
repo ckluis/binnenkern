@@ -233,6 +233,14 @@ func (a *Engine) checkInfer() error {
 	return nil
 }
 
+// scalable tells whether fields can be factors of a copied value.
+func (r *Resource) scalable(names ...string) bool {
+	return !slices.ContainsFunc(names, func(name string) bool {
+		f := r.field(name)
+		return name != "" && (f == nil || f.Type != "number" && f.Type != "integer" || f.Ref != "" || f.Formula != "" || f.protected() || f.money())
+	})
+}
+
 // checkRates verifies how a link finds one of several records that apply.
 func (a *Engine) checkRates(r, to *Resource, f Field) bool {
 	j := f.Infer
@@ -255,7 +263,8 @@ func (a *Engine) checkRates(r, to *Resource, f Field) bool {
 		}
 	}
 	for theirs, own := range j.Upto {
-		if !pair(theirs, own, countable) || to.field(theirs).Optional {
+		what, times, by := scaling(own)
+		if !pair(theirs, what, countable) || to.field(theirs).Optional || !r.scalable(times, by) {
 			return false
 		}
 	}
@@ -324,7 +333,7 @@ func (a *Engine) checkLinks(r *Resource, f Field) error {
 	}
 	for own, theirs := range f.Agrees {
 		x, y := r.field(own), a.resource(f.Ref).fieldOrNil(theirs)
-		if f.Ref == "" || own == f.Name || x == nil || y == nil || x.protected() || y.protected() || x.Type != y.Type || x.Ref != y.Ref {
+		if f.Ref == "" || own == f.Name || x == nil || y == nil || x.protected() || y.protected() || x.Type != y.Type || x.Ref != y.Ref && !(x.Key == "id" && y.Ref == r.Route) {
 			return fmt.Errorf("%s cannot agree on %s", f.Name, own)
 		}
 	}
@@ -541,8 +550,11 @@ func (a *Engine) keep(s *State, r Resource, f Field, before, x Row, create bool)
 	}
 	for _, pairs := range []map[string]string{f.Infer.Latest, f.Infer.Until, f.Infer.Upto} {
 		for _, own := range pairs {
-			if own != todayText {
-				keys = append(keys, r.field(own).Key)
+			what, times, by := scaling(own)
+			for _, name := range []string{what, times, by} {
+				if name != "" && name != todayText {
+					keys = append(keys, r.field(name).Key)
+				}
 			}
 		}
 	}
@@ -628,8 +640,9 @@ func (a *Engine) applies(s *State, to *Resource, j *Infer, want Row, known func(
 	}
 	// Bit n of a try leaves the field with that weight empty.
 	n := len(j.Wide)
-	if n > 0 && !slices.ContainsFunc(j.Wide, func(name string) bool { return want[name] != nil }) {
-		// Nothing says what this record is about, such as a line that somebody typed.
+	if n > 0 && !slices.ContainsFunc(j.Wide, func(name string) bool { return want[name] != nil || to.field(name).None != "" && len(j.Wide) == 1 }) {
+		// Nothing says what this record is about, such as a line that somebody
+		// typed. An empty choice with a name of its own says enough.
 		return nil
 	}
 	for try := range 1 << n {
@@ -661,7 +674,8 @@ func (a *Engine) applies(s *State, to *Resource, j *Infer, want Row, known func(
 			found = slices.DeleteFunc(found, func(x Row) bool { return on == "" || argString(x, to.field(theirs).Key) > on })
 		}
 		for theirs, own := range j.Upto {
-			key, most := to.field(theirs).Key, decimal(known(own))
+			what, times, by := scaling(own)
+			key, most := to.field(theirs).Key, scaled(decimal(known(what)), times, by, known)
 			found = slices.DeleteFunc(found, func(x Row) bool { return decimal(x[key]).Cmp(most) > 0 })
 			top := new(big.Rat)
 			for _, x := range found {
@@ -729,9 +743,69 @@ func (f Field) sources() []string {
 	}
 	out := strings.Split(f.From, ",")
 	for i := range out {
-		out[i] = strings.TrimSpace(out[i])
+		out[i], _, _ = scaling(out[i])
 	}
 	return out
+}
+
+// scaling takes "a * b / c" apart. Either factor can be missing.
+func scaling(text string) (what, times, by string) {
+	text, by, _ = strings.Cut(text, "/")
+	text, times, _ = strings.Cut(text, "*")
+	return strings.TrimSpace(text), strings.TrimSpace(times), strings.TrimSpace(by)
+}
+
+// factors names the fields that a copied value is multiplied and divided by.
+func (f Field) factors(from string) (times, by string) {
+	for _, text := range strings.Split(f.From, ",") {
+		if what, times, by := scaling(text); what == from {
+			return times, by
+		}
+	}
+	return "", ""
+}
+
+// scales lists the fields of the record itself that a copied value depends on.
+func (f Field) scales() []string {
+	var out []string
+	if strings.ContainsAny(f.From, "*/") {
+		for _, from := range f.sources() {
+			times, by := f.factors(from)
+			for _, name := range []string{times, by} {
+				if name != "" && !slices.Contains(out, name) {
+					out = append(out, name)
+				}
+			}
+		}
+	}
+	return out
+}
+
+// scaled multiplies a value by the factors of its source. A factor without a
+// value counts as one.
+func scaled(n *big.Rat, times, by string, value func(string) any) *big.Rat {
+	if times != "" {
+		if v := value(times); v != nil {
+			n = new(big.Rat).Mul(n, decimal(v))
+		}
+	}
+	if by != "" {
+		if m := decimal(value(by)); m.Sign() != 0 {
+			n = new(big.Rat).Quo(n, m)
+		}
+	}
+	return n
+}
+
+// valuesOf reads fields of a record, or what they start with.
+func (r Resource) valuesOf(x Row) func(string) any {
+	return func(name string) any {
+		if f := r.field(name); x[f.Key] == nil {
+			return f.Default
+		} else {
+			return x[f.Key]
+		}
+	}
 }
 
 // copied reads one source of a copied value, such as "sol_prd_fk.prd_price".
@@ -747,8 +821,13 @@ func (a *Engine) copied(s State, r Resource, from string, x Row) any {
 
 // taken copies a value for one field. An amount changes to its currency.
 func (a *Engine) taken(s State, r Resource, f Field, from string, x Row) any {
+	times, by := f.factors(from)
 	if f.CurrencyField == "" {
-		return a.copied(s, r, from, x)
+		v := a.copied(s, r, from, x)
+		if n, ok := v.(float64); ok && times+by != "" {
+			return f.round(scaled(decimal(n), times, by, r.valuesOf(x)))
+		}
+		return v
 	}
 	link, key, _ := strings.Cut(from, ".")
 	via := r.field(link)
@@ -757,7 +836,7 @@ func (a *Engine) taken(s State, r Resource, f Field, from string, x Row) any {
 		return nil
 	}
 	to := a.resource(via.Ref)
-	return a.converted(r, f, x, *to, *to.field(key), row)
+	return a.converted(r, f, x, *to, *to.field(key), row, times, by)
 }
 
 // givenByRules refuses a value that only the rules of the application set.
