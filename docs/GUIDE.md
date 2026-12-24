@@ -2276,7 +2276,7 @@ What holds for every sign-in:
 | Unknown logins | Get the same answers after the same work |
 | Log | Sign-ins, wrong passwords, refused passkeys and changes, for 13 months. In PostgreSQL the database refuses to change it. A file keeps the last 5,000 lines |
 
-Everything lives apart from the records, in tables that start with `access_` or in `access.json` next to the state file, so no list, export, history or report holds any of it. A backup of the database does.
+Everything lives apart from the records, in tables that start with `access_` or in `access.json` next to the state file (`portal_` and `portal.json` for customers), so no list, export, history or report holds any of it. A backup of the database does.
 
 **Behind a proxy.** The server only listens to its own computer. The proxy has to end HTTPS and to add the address of the browser at the end of `X-Forwarded-For`. Without that, all visitors share one limit for wrong attempts. Cookies are sent over HTTPS only when `BINNENKERN_ADDRESS` starts with `https://`, or the proxy sets `X-Forwarded-Proto`.
 
@@ -2291,6 +2291,57 @@ Everything lives apart from the records, in tables that start with `access_` or 
 ```
 
 `data-plain` lets the browser send a form itself. To show the People page inside your own layout, add `pages/access/index.html` and `pages/my_access/index.html` with `/accounts.css`, `/accounts.js` and `{{(accessPage)}}`. When a session ends while somebody is writing, the page stays, says so and offers to sign in next to it.
+
+### Let customers sign in
+
+`Portal` opens a part of the application to people outside: the contacts of a customer sign in at `/portal/` and see what is theirs. It is the only part of an application that strangers reach, so nothing is shown by itself. Every kind of record, list, view and field has to be named, and the application does not start when one does not fit.
+
+```json
+"Portal": {
+  "Title": "Customer portal",
+  "People": "contacts", "Address": "con_email", "Party": "con_acc_fk",
+  "Stewards": ["sales", "support"],
+  "Records": [{
+    "Resource": "quotes", "Party": "quo_acc_fk", "Label": "Quotations", "One": "Quotation",
+    "Scope": "sent_out",
+    "Waits": {"Label": "Quotations to answer", "Scope": "open"},
+    "Columns": ["quo_date", "quo_amount"], "Fields": ["quo_date", "quo_until", "quo_notes"],
+    "Lines": {"Resource": "quote_lines", "Columns": ["qul_name", "qul_quantity", "qul_amount"]},
+    "Print": true, "Talk": true, "Owner": "quo_usr_owner_fk",
+    "Actions": [{"Action": "accept_quote", "Label": "Accept quotation", "Done": "Thank you for your order.",
+      "Values": {"quo_con_accept_fk": "{contact}"},
+      "Inputs": [{"Name": "quo_reference", "Label": "Your order number", "Optional": true, "Limit": 64}]}]
+  }]
+}
+```
+
+- **Who somebody is:** `People` has a record for each person, with their email address and a link to their customer. `Stewards` and administrators invite them on the page `outsiders`, with an email or a link to copy. When the address or the customer of a person changes, or their personal data is removed, their sign-in stops until somebody invites them again.
+- **What they see:** `Party` ties a record to the customer and `Scope` is a view with everything a customer may see, such as all but drafts. A record of another customer, one outside of the scope and one that does not exist give the same answer. A field that holds personal data is only shown when `Personal` repeats it. `Links` lead from an order to its deliveries, and `Open` names resources whose name may appear in a link, such as terms of payment.
+- **What they do:** `Actions` are actions of the application with their own checks. A customer fills in only what `Inputs` names. `Values` are set by the server: `{contact}` is the record of whoever is signed in and `{person}` their name. The history of the record names them.
+- **How they talk:** `Talk` shows the emails between the customer and you about a record, and takes messages and files. Notes and discussions of colleagues are never shown. `New` lets a customer open a record by writing, such as an issue. An answer goes out by email. Without a mail server it counts as sent when all it goes to can read it in the portal.
+- **Statement:** shows a [running account](#keep-a-running-account) for the year and quarters, also as a PDF.
+
+A name for a link in a record says whose it is. Give one that only records who did something a role, such as `quo_con_accept_fk`, so that it does not have to be the contact of the deal.
+
+Sign-ins of customers have a book of their own. They work like [those of colleagues](#people-who-sign-in-with-a-password), but neither opens the door of the other. An account can write 40 times in an hour. All addresses that a customer needs start with `/portal/`, so a proxy can publish those and keep the rest inside. Set `BINNENKERN_ADDRESS`, so that links in emails lead there.
+
+### Take in forms from a website
+
+`Forms` in the `Portal` are pages that everybody can fill in, such as `/portal/form/contact`. Each makes one kind of record:
+
+```json
+"Forms": {"contact": {
+  "Title": "Talk to us", "Button": "Send", "Done": "Thank you. We get back to you soon.",
+  "Opens": "leads", "Hourly": 60,
+  "Values": {"led_person": "{name}", "led_email": "{address}", "led_source": "Website"},
+  "Inputs": [
+    {"Name": "name", "Label": "Your name", "Limit": 160},
+    {"Name": "address", "Label": "Email", "Kind": "email"}
+  ]
+}}
+```
+
+`Values` can use the inputs by name, and nothing else that is sent along counts. With `Talk` the record opens the way an email does, so that people can answer; it needs the inputs `address`, `subject` and `text`. A form never says whether an address is known, and it never ties a record to a customer, because anybody can type any address. It takes 5 messages in an hour from one internet address and `Hourly` from everybody together (60 by default). It refuses a page that is sent within 3 seconds, twice or after 12 hours, and drops what fills in a field that people do not see.
 
 ### Named access
 

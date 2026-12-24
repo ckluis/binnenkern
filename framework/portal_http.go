@@ -958,7 +958,7 @@ func (a *Engine) portalAct(g *patron, c *PortalRecord, x Row, name string, form 
 		in[key] = cut(strings.ReplaceAll(text, "{person}", g.name), f.Limit)
 	}
 	who := a.actor
-	a.actor = Identity{Role: "admin"}
+	a.actor = Identity{Role: "admin", Login: portalName(g.contact)}
 	defer func() { a.actor = who }()
 	_, e = a.act(name, in, true, nil)
 	return e
@@ -989,7 +989,7 @@ func (a *Engine) portalMessage(g *patron, c *PortalRecord, x Row, form url.Value
 		author = num(x[f.Key])
 	}
 	subject := strings.TrimSpace("Re: " + g.title(c, x) + " [" + g.number(c.Resource, id) + "]")
-	_, e = a.take(m, &received{from: g.from(), subject: subject, text: argString(said, "text"), key: key, files: files}, wrote{route: c.Resource, id: id, author: author})
+	_, e = a.take(m, &received{from: g.from(), subject: subject, text: argString(said, "text"), key: key, files: files}, wrote{route: c.Resource, id: id, author: author, login: portalName(g.contact)})
 	return e
 }
 
@@ -1010,7 +1010,7 @@ func (a *Engine) portalOpens(g *patron, c *PortalRecord, about, nonce string, in
 	if name := a.config.Mail.Records[c.Resource].Person; name != "" && a.resource(c.Resource).field(name).Ref == g.c.People {
 		values[name] = float64(g.contact)
 	}
-	out, e := a.take(m, &received{from: g.from(), subject: argString(in, "subject"), text: argString(in, "text"), key: key, files: files}, wrote{values: values, ready: true})
+	out, e := a.take(m, &received{from: g.from(), subject: argString(in, "subject"), text: argString(in, "text"), key: key, files: files}, wrote{values: values, ready: true, login: portalName(g.contact)})
 	if e != nil {
 		return 0, e
 	}

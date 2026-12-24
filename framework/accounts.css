@@ -63,7 +63,7 @@
 .ac-list>li>a:hover{background:var(--ac-soft)}.ac-list>li:first-child>a{border-radius:12px 12px 0 0}.ac-list>li:last-child>a{border-radius:0 0 12px 12px}
 .ac-keys>li>div{grid-template-columns:34px minmax(0,1.5fr) minmax(0,1fr) minmax(0,1fr) minmax(0,1fr) auto}
 .ac-who{display:grid;min-width:0}.ac-who>*{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.ac-who strong{font-weight:600}
-.ac-avatar{display:inline-grid;place-items:center;flex:none;width:34px;height:34px;border-radius:50%;background:#e6e5fb;color:var(--ac-deep);font:600 12px/1 inherit;font-family:inherit;font-style:normal}
+.ac-avatar{display:inline-grid;place-items:center;flex:none;width:34px;height:34px;border-radius:50%;background:light-dark(#e6e5fb,#2f2d5e);color:var(--ac-deep);font:600 12px/1 inherit;font-family:inherit;font-style:normal}
 .ac-state{display:inline-flex;align-items:baseline;gap:8px;font-size:13px}.ac-state:before{content:"";flex:none;width:8px;height:8px;border-radius:50%;background:var(--bk-ok-dot)}
 .ac-state[data-kind=new]:before{background:var(--bk-info-dot)}.ac-state[data-kind=warn]:before{background:var(--bk-warn-dot)}.ac-state[data-kind=off]:before{background:var(--bk-mark)}.ac-state[data-kind=off]{color:var(--ac-dim)}
 .ac-sure{position:relative}.ac-sure summary{list-style:none;cursor:pointer;color:var(--ac-bad);padding:6px 10px;border-radius:7px;font-weight:500}.ac-sure summary::-webkit-details-marker{display:none}.ac-sure summary:hover{background:var(--bk-bad-soft)}

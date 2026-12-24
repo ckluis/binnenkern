@@ -129,13 +129,13 @@ func (a *Engine) portalTakes(r *http.Request, name string, said Row, nonce strin
 	if !ok {
 		return missing
 	}
-	a.principal, a.origin = portalWord+"/form", "form "+name
+	a.principal, a.origin = portalForm, "form "+name
 	who := a.actor
-	a.actor = Identity{Role: "admin"}
+	a.actor = Identity{Role: "admin", Login: portalForm}
 	defer func() { a.actor = who }()
 	values := a.formValues(&f, f.Opens, said)
 	if f.Talk {
-		_, e = a.take(a.mailing(), &received{from: &mail.Address{Name: argString(said, "name"), Address: argString(said, "address")}, subject: argString(said, "subject"), text: argString(said, "text"), key: portalWord + ":form:" + tokenHash(nonce)[:32]}, wrote{values: values, ready: true})
+		_, e = a.take(a.mailing(), &received{from: &mail.Address{Name: argString(said, "name"), Address: argString(said, "address")}, subject: argString(said, "subject"), text: argString(said, "text"), key: portalWord + ":form:" + tokenHash(nonce)[:32]}, wrote{values: values, ready: true, login: portalForm})
 		return e
 	}
 	s := a.state.clone()

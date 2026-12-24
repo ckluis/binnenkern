@@ -560,6 +560,26 @@ func (a *Engine) patron(x *account, accept string) *patron {
 // portalName is how the history calls somebody outside.
 func portalName(contact int) string { return fmt.Sprintf("%s/contact-%d", portalWord, contact) }
 
+// portalForm is how the history calls whoever filled in a public form.
+const portalForm = portalWord + "/form"
+
+// outsideName turns a login in the history into words. Only who may read the
+// contact sees which one it was.
+func (v *view) outsideName(login string) string {
+	if login == portalForm {
+		return "Public form"
+	}
+	rest, ok := strings.CutPrefix(login, portalWord+"/contact-")
+	if p := v.a.config.Portal; ok && p != nil {
+		id := parseID(rest)
+		if !v.a.reads(p.People, id) {
+			return "The customer"
+		}
+		return cmpOr(v.a.personName(v.a.state.find(p.People, id)), "The customer")
+	}
+	return login
+}
+
 // personName is the name of a contact, which is no title for everybody.
 func (a *Engine) personName(x Row) string {
 	f := a.headline(a.config.Portal.People)

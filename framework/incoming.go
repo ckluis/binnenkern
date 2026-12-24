@@ -458,6 +458,8 @@ type wrote struct {
 	// author is the colleague who hears of it when nobody wrote before.
 	author int
 	thank  bool
+	// login is who the history names, when that is known better than by email.
+	login string
 }
 
 // take saves what somebody outside wrote, by email or on a page.
@@ -466,7 +468,7 @@ func (a *Engine) take(m *mailing, x *received, of wrote) (Row, error) {
 	person, party, opened := of.person, of.party, route == ""
 	var e error
 	who := a.actor
-	a.actor = Identity{Role: "admin"}
+	a.actor = Identity{Role: "admin", Login: of.login}
 	defer func() { a.actor = who }()
 
 	at := a.now()

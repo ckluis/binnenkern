@@ -308,7 +308,7 @@ func (v *view) entry(e Row) Row {
 	case person > 0:
 		x["who"] = cmp.Or(main.userName(person), "Somebody who left")
 	case e["login"] != nil:
-		x["who"] = e["login"]
+		x["who"] = v.outsideName(argString(e, "login"))
 	case e["workflow"] != nil:
 		x["who"] = "Automatic"
 	}
