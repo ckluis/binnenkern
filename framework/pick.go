@@ -490,7 +490,7 @@ func (a *Engine) searched(r *Resource, depth int) []Field {
 	var out []Field
 	if depth == 0 {
 		for _, f := range r.Fields {
-			if f.Key != "version" && (!f.Managed || f.Key == "id") {
+			if f.Many == "" && f.Key != "version" && (!f.Managed || f.Key == "id") {
 				out = append(out, f)
 			}
 		}
@@ -870,15 +870,29 @@ func (v *view) pick(l *list, r *Resource, filters []listFilter) *list {
 		case "eq":
 			same[key] = append(same[key], v.operand(listFilter{field: c.field, value: c.value}))
 		default:
+			if c.field.Many != "" {
+				next(func(l *list) *list { return l.holding(*c.field, c.op, []string{c.value}) })
+				continue
+			}
 			next(func(l *list) *list { return l.filter(key, c.op, v.operand(c)) })
 		}
 	}
 	for key, values := range same {
+		if f := r.field(key); f.Many != "" {
+			var ids []string
+			for _, value := range values {
+				ids = append(ids, fmt.Sprint(value))
+			}
+			next(func(l *list) *list { return l.holding(*f, "eq", ids) })
+			continue
+		}
 		next(func(l *list) *list { return l.filter(key, "eq", values...) })
 	}
 	for _, f := range r.Fields {
 		if value := v.args.Get(f.Name); value == "missing" && f.Optional {
 			next(func(l *list) *list { return l.filter(f.Name, "missing") })
+		} else if value != "" && f.Many != "" {
+			next(func(l *list) *list { return l.holding(f, "eq", []string{value}) })
 		} else if value != "" {
 			next(func(l *list) *list { return l.filter(f.Name, "eq", value) })
 		}
@@ -889,14 +903,20 @@ func (v *view) pick(l *list, r *Resource, filters []listFilter) *list {
 	if key := v.args.Get("fromToday"); r.field(key) != nil {
 		next(func(l *list) *list { return l.filter(key, "gte", v.a.day(0)) })
 	}
-	parts := v.orders(r)
+	parts, group, stage := v.orders(r), v.groupField(r), v.stageOf(r)
 	for i := len(parts) - 1; i >= 0; i-- {
 		key, down := strings.CutPrefix(parts[i], "-")
 		if home := r.homeOf(key); home != key && r.field(home) != nil {
 			parts[i], key = strings.TrimSuffix(parts[i], key)+home, home
 		}
 		if f := r.field(key); f != nil && f.Ref != "" {
+			if group != nil && group.Name == f.Name {
+				next(func(l *list) *list { return l.with().by("t."+q(f.Name), down, true) })
+			}
 			next(func(l *list) *list { return l.sortedByName(*f, down) })
+			if stage != nil && group.Name == f.Name {
+				next(func(l *list) *list { return l.inOrder(*stage, down) })
+			}
 		} else if f != nil && len(f.Enum) > 0 {
 			next(func(l *list) *list { return l.inOrder(*f, down) })
 		} else if f != nil {

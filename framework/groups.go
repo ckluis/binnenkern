@@ -23,6 +23,15 @@ func groupable(f Field) bool {
 	return !f.Any && slices.Contains([]string{"link", "choice", "yesno", "date"}, f.kind())
 }
 
+// stageOf is the kind of step that comes with the step a list is grouped by.
+func (v *view) stageOf(r *Resource) *Field {
+	c, f := v.a.config.Stages[r.Route], v.groupField(r)
+	if f == nil || c.State != f.Name {
+		return nil
+	}
+	return r.field(c.Stage)
+}
+
 // orders are the fields a list is sorted by, the most important first. A minus
 // in front turns a field around. The groups come before the rest.
 func (v *view) orders(r *Resource) []string {
@@ -90,18 +99,32 @@ func (v *view) groupsOf(route string, rows []Row, all any) ([]Row, error) {
 		}
 		return x[f.Name]
 	}
+	// Work without a team has no step of its own, so the kind of step divides it.
+	stage := v.stageOf(r)
+	stageIn := func(x Row) any {
+		if stage == nil || x[f.Name] != nil {
+			return nil
+		}
+		return x[stage.Name]
+	}
 	var out []Row
 	for start := 0; start < len(rows); {
-		key, end := keyOf(rows[start]), start+1
-		for end < len(rows) && keyOf(rows[end]) == key {
+		key, kind, end := keyOf(rows[start]), stageIn(rows[start]), start+1
+		for end < len(rows) && keyOf(rows[end]) == key && stageIn(rows[end]) == kind {
 			end++
 		}
 		x := Row{"field": f.Name, "key": plain(key), "label": v.groupLabel(*f, rows[start], key), "count": end - start, "rows": rows[start:end], "all": rows[start:end]}
+		if kind != nil {
+			x["key"], x["label"] = plain(kind), v.cell(*stage, rows[start])
+		}
 		// Only the first and the last group of a page can go on elsewhere.
 		if len(rows) < total && (start == 0 || end == len(rows)) {
 			switch {
 			case key == nil:
 				x["all"] = whereOf(all, f.Name, "missing")
+				if kind != nil {
+					x["all"] = whereOf(x["all"], stage.Name, "eq", kind)
+				}
 			case f.Type == "date":
 				x["all"] = v.periodOf(all, f.Name, key.(string))
 			default:

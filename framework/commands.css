@@ -69,3 +69,7 @@ dialog.bk-quick footer{display:flex;justify-content:flex-end;gap:8px;margin-top:
 [data-edits]>td:focus{outline:2px solid var(--bk-brand);outline-offset:-2px;scroll-margin:60px 24px 60px 260px}
 [data-change-value]{display:block}
 @media(hover:none),(pointer:coarse){[data-edit-field]{opacity:.75;width:36px;height:36px;margin-block:-9px}.bk-inline :is(input:not(.bk-held),select:not(.bk-held),textarea){font-size:16px;height:42px}}
+.bk-choices p{margin:0;padding:14px 22px 0;color:var(--bk-dim);font:500 12px/1.4 system-ui}dialog.bk-choices{width:min(400px,94vw)}dialog.bk-choices input{padding:10px 22px 14px}
+dialog.bk-choices button[role=option]:before{content:"";flex:0 0 14px;text-align:center}dialog.bk-choices [data-on=yes]:before{content:"✓"!important;color:var(--bk-brand)}dialog.bk-choices [data-on=some]:before{content:"–"!important;color:var(--bk-dim)}
+dialog.bk-choices .bk-save{width:auto;margin:-5px 0 -5px auto;padding:5px 13px;color:white;background:var(--bk-go)}[data-status] [data-undo]{border:0;background:none;color:inherit;font:inherit;font-weight:650;text-decoration:underline;cursor:pointer;padding:0 4px}
+[data-dragged]{opacity:.45}

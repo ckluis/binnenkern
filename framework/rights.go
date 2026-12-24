@@ -41,7 +41,11 @@ func (a *Engine) Rights() []string {
 			case a.isLine(r.Route):
 				how = append(how, "with "+a.config.Lines[r.Route].Parent)
 			case p.Only[r.Route] != "":
-				how = append(how, "in "+p.Only[r.Route]+" "+short(a.config.Views[r.Route][p.Only[r.Route]]))
+				var views []string
+				for _, view := range strings.Fields(p.Only[r.Route]) {
+					views = append(views, "in "+view+" "+short(a.config.Views[r.Route][view]))
+				}
+				how = append(how, strings.Join(views, " or "))
 			case !slices.Contains(p.Shared, r.Route):
 				if p.Owner[r.Route] != "" {
 					how = append(how, "owned by "+p.Owner[r.Route])
@@ -55,6 +59,12 @@ func (a *Engine) Rights() []string {
 						how = append(how, "in "+near.Scope+" "+short(a.config.Views[r.Route][near.Scope]))
 					}
 				}
+			}
+			if slices.Contains(p.Inside, r.Route) {
+				how = append(how, "as a member of its group")
+			}
+			if slices.Contains(p.apart, r.Route) {
+				how = append(how, "not in private groups of others")
 			}
 			say("%s", strings.TrimSpace("role "+role+" reads "+r.Route+" "+strings.Join(how, ", ")))
 			for _, f := range r.Fields {

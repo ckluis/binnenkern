@@ -43,6 +43,12 @@ type Presentation struct {
 	// the action that takes it there because more has to be known first.
 	Inline []string                     `json:"Inline,omitempty"`
 	Asks   map[string]map[string]string `json:"Asks,omitempty"`
+	// Keys gives a field of Inline a letter. In a list, on a board and on the
+	// page of a record that letter opens the choices, for all picked rows at
+	// once. Usual lists the numbers that are offered for a field, such as the
+	// sizes a team estimates in.
+	Keys  map[string]string    `json:"Keys,omitempty"`
+	Usual map[string][]float64 `json:"Usual,omitempty"`
 	// Unasked names the fields that no form asks for, because an action sets
 	// them. Later are those that only the form of an existing record has.
 	Unasked []string `json:"Unasked,omitempty"`
@@ -89,6 +95,9 @@ func (a *Engine) validateSemantics() error {
 			if a.policy == nil && r.field(k) == nil {
 				return fmt.Errorf("no field %s on %s to leave out of its form", k, route)
 			}
+		}
+		if err := a.validKeys(r, p); err != nil {
+			return err
 		}
 		if err := a.validInline(r, p); err != nil {
 			return err

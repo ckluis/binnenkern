@@ -19,6 +19,10 @@ func valuesFor(res *Resource, form url.Values) (Row, error) {
 			return nil, fmt.Errorf("unknown field %s", name)
 		}
 		val := strings.TrimSpace(form.Get(name))
+		if f.Many != "" {
+			// Each ticked box sends one number, next to an empty value.
+			val = strings.Trim(strings.Join(form[name], ","), ", ")
+		}
 		if val == "" && f.Optional {
 			vals[name] = nil
 			continue

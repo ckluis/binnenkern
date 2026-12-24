@@ -93,7 +93,7 @@ func (a *Engine) applyOperation(s *State, r Resource, id int, input Row, runRule
 	if action != keptAction && r.Own != nil && r.Own.Archived != "" {
 		return nil, fmt.Errorf("%s is in the archive. An administrator can take it back into use", r.Own.Name)
 	}
-	if action != keptAction && slices.Contains(a.guarded(), r.Route) {
+	if action != keptAction && action != relationAction && slices.Contains(a.guarded(), r.Route) {
 		return nil, fmt.Errorf("%s are written on the record they belong to", r.Route)
 	}
 	if _, kept := a.config.Instalments[r.Route]; kept {
@@ -155,6 +155,19 @@ func (a *Engine) applyOperation(s *State, r Resource, id int, input Row, runRule
 		if f.Any {
 			v = a.recordLink(v)
 		}
+		if f.Many != "" {
+			var err error
+			if v, err = severalIn(v); err != nil {
+				return nil, fmt.Errorf("invalid %s: %w", k, err)
+			}
+			if f.Fits != "" {
+				for _, id := range several(v) {
+					if y := s.find(f.Many, id); y != nil && !slices.Contains(several(x[f.Key]), id) && !a.eligible(Action{Resource: f.Many, Scope: f.Fits}, y) {
+						return nil, fmt.Errorf("%s: %s cannot be chosen", f.Label, a.recordTitle(*a.resource(f.Many), y))
+					}
+				}
+			}
+		}
 		if !f.check(v) && !(s.trial && v == unanswered) {
 			return nil, fmt.Errorf("invalid %s%s", k, f.because(v))
 		}
@@ -169,6 +182,17 @@ func (a *Engine) applyOperation(s *State, r Resource, id int, input Row, runRule
 		x[f.Key] = v
 	}
 	a.fill(s, r, before, x, input, create)
+	if err := a.grows(s, r, before, x, input, create); err != nil {
+		return nil, err
+	}
+	if err := a.keepsStage(s, r, before, x, input, create); err != nil {
+		return nil, err
+	}
+	if !create {
+		if err := a.keepsKind(s, r, before, x); err != nil {
+			return nil, err
+		}
+	}
 	if action == "" || action == lateAction {
 		if err := refuseOwn(r, a.actor.Role, before, x, input, create); err != nil {
 			return nil, err
@@ -277,7 +301,22 @@ func (a *Engine) applyOperation(s *State, r Resource, id int, input Row, runRule
 			}
 		}
 	}
+	if create {
+		if err := a.joins(s, r, x); err != nil {
+			return nil, err
+		}
+		if err := a.opensStages(s, r, x); err != nil {
+			return nil, err
+		}
+	}
 	if err := a.pushPlan(s, r, before, x); err != nil {
+		return nil, err
+	}
+	if err := a.rounds(s, r, before, x, create); err != nil {
+		return nil, err
+	}
+	a.frees(s, r, before, x)
+	if err := a.closesTree(s, r, before, x); err != nil {
 		return nil, err
 	}
 	// Lines follow a value that an action or a sequence sets on the document.

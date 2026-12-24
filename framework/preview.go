@@ -78,7 +78,7 @@ func (a *Engine) previewAction(name string, in Row, editor bool) (Row, error) {
 	documents := Row{}
 	for route, id := range made {
 		r := a.resource(route)
-		if r == nil || a.policy != nil && !slices.Contains(a.policy.Shared, route) {
+		if r == nil || a.policy != nil && (!slices.Contains(a.policy.Shared, route) || a.state.find(route, id) == nil && slices.Contains(a.policy.apart, route)) {
 			continue
 		}
 		documents[route] = a.written(*r, s.find(route, id))

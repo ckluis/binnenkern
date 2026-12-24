@@ -12,11 +12,13 @@
   input.type='text';input.autocomplete='off';input.spellcheck=false;input.placeholder=options.none||'Select…'
   for(const [k,v] of [['role','combobox'],['aria-autocomplete','list'],['aria-expanded','false'],['aria-controls',id],['aria-label',options.label]])input.setAttribute(k,v)
   if(options.required)input.setAttribute('aria-required','true')
+  if(options.multi)list.setAttribute('aria-multiselectable','true')
   list.setAttribute('role','listbox');list.setAttribute('aria-label',options.label)
   if('popover' in list)list.popover='manual'
   box.append(input,list);holder.before(box)
   let rows=[],at=-1,open=false,ticket=0,timer
   const typed=()=>input.value!==shown?input.value:''
+  const on=x=>x.id&&(options.has?options.has(x.id):String(x.id)===String(options.value()))
   let shown=''
   const show=()=>{shown=options.current();input.value=shown;input.title=shown}
   function place(){
@@ -42,14 +44,15 @@
    const same=new Map
    for(const x of found)same.set(x.name,(same.get(x.name)||0)+1)
    rows=found.map(x=>({...x}))
-   if(!q&&!options.required&&options.current())rows.unshift({id:'',name:options.none||'Select…',quiet:true})
+   if(!q&&!options.required&&!options.multi&&options.current())rows.unshift({id:'',name:options.none||'Select…',quiet:true})
    if(options.add&&typeof send==='function'&&!found.some(x=>letters(x.name)===letters(q)))rows.push({add:true,name:q?'Add “'+q+'”':'New '+options.addNoun,q})
    list.replaceChildren(...rows.map((x,i)=>{
     const el=document.createElement('span'),text=document.createElement('span')
     el.setAttribute('role','option');el.id=id+'-'+i;text.textContent=x.name
     if(x.add)el.dataset.add=''
     if(x.quiet)el.dataset.quiet=''
-    if(x.id&&String(x.id)===String(options.value()))el.dataset.chosen=''
+    if(on(x))el.dataset.chosen=''
+    if(options.multi&&x.id)el.setAttribute('aria-checked',String(!!on(x)))
     el.append(text)
     if(x.id&&same.get(x.name)>1){const n=document.createElement('small');n.textContent='#'+x.id;el.append(n)}
     // The list must not take the focus, or a field in a table loses its place.
@@ -60,8 +63,8 @@
    }))
    if(!found.length){const p=document.createElement('small');p.setAttribute('role','status');p.textContent=q?'Nothing fits “'+q+'”.':'Nothing to choose.';list.prepend(p)}
    else if(more){const p=document.createElement('small');p.textContent='Type to see more.';list.append(p)}
-   const chosen=rows.findIndex(x=>x.id&&String(x.id)===String(options.value()))
-   mark(q?(rows.length?0:-1):chosen)
+   const chosen=rows.findIndex(on)
+   mark(q||options.multi?(rows.length?0:-1):chosen)
   }
   function look(now){
    clearTimeout(timer)
@@ -80,6 +83,15 @@
   function take(i){
    const x=rows[i]
    if(!x)return
+   // Several can be chosen one after the other, so the list stays.
+   if(options.multi&&!x.add){
+    options.choose(x)
+    const all=typed();show()
+    if(all)look(true)
+    else{x.el.toggleAttribute('data-chosen',on(x));x.el.setAttribute('aria-checked',String(!!on(x)));mark(i)}
+    input.select()
+    return
+   }
    close()
    if(x.add){show();return quick(options.add,x.q,box,options.parent?.(),row=>{options.choose(row);show();input.focus()})}
    options.choose(x);show()
@@ -87,7 +99,7 @@
   // Leaving the field with a name typed in full chooses it. Anything else goes back.
   function leave(){
    const q=letters(input.value)
-   if(input.value!==shown){
+   if(input.value!==shown&&!options.multi){
     if(!q&&!options.required)options.choose({id:'',name:''})
     else{const fits=rows.filter(x=>x.id&&letters(x.name)===q);if(q&&fits.length===1)options.choose(fits[0])}
    }
@@ -219,9 +231,31 @@
   parent()?.addEventListener?.('change',()=>{if(input.value){keep('','');input.value='';changed(input)}})
   follow(input,c.show)
  }
+ // The native list of several choices keeps the values, as above.
+ function many(select){
+  if(select.dataset.ready||!select.form&&!select.closest('[data-change-value]'))return
+  select.dataset.ready='yes'
+  const chosen=()=>[...select.selectedOptions]
+  const c=combo(select,{label:select.getAttribute('aria-label')||'',none:'None',multi:true,add:select.dataset.add,addNoun:select.dataset.noun||'',
+   value:()=>'',has:id=>chosen().some(o=>o.value===String(id)),current:()=>chosen().map(o=>o.text).join(', '),
+   items:async q=>{
+    const words=letters(q).split(/\s+/)
+    return {rows:[...select.options].filter(x=>words.every(w=>letters(x.text).includes(w))).map(x=>({id:x.value,name:x.text}))}
+   },
+   choose:row=>{
+    let o=[...select.options].find(x=>x.value===String(row.id))
+    if(!o){o=new Option(row.name,row.id);select.append(o)}
+    o.selected=!o.selected;changed(select)
+   }})
+  select.classList.add('bk-held');select.tabIndex=-1
+  select.addEventListener('focus',()=>c.input.focus())
+  select.addEventListener('change',c.show)
+  select.form?.addEventListener('reset',()=>queueMicrotask(c.show))
+  select.addEventListener('bk-show',c.show)
+ }
  const scan=el=>{
   if(el.nodeType!==1)return
-  for(const x of [el,...el.querySelectorAll('[data-picker],select[data-combo]')])if(x.matches('[data-picker]'))large(x);else if(x.matches('select[data-combo]'))small(x)
+  for(const x of [el,...el.querySelectorAll('[data-picker],select[data-combo],select[data-several]')])if(x.matches('[data-several]'))many(x);else if(x.matches('[data-picker]'))large(x);else if(x.matches('select[data-combo]'))small(x)
  }
  scan(document.documentElement)
  new MutationObserver(entries=>{for(const entry of entries)for(const node of entry.addedNodes)scan(node)}).observe(document.body,{subtree:true,childList:true})

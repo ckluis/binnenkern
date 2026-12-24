@@ -68,6 +68,17 @@ func (a *Engine) checkRoleInput(r Resource, id int, in Row) error {
 					return fmt.Errorf("%s: %w", f.Label, missing)
 				}
 			}
+			if f.Many != "" && v != nil {
+				list, e := severalIn(v)
+				if e != nil {
+					return fmt.Errorf("invalid %s: %w", k, e)
+				}
+				for _, id := range several(list) {
+					if a.state.find(f.Many, id) == nil && (old == nil || !slices.Contains(several(old[f.Key]), id)) {
+						return fmt.Errorf("%s: %w", f.Label, missing)
+					}
+				}
+			}
 			if f.Ref == "" || v == nil || old != nil && old[f.Key] == v {
 				continue
 			}
@@ -111,6 +122,7 @@ func (a *Engine) roleWrite(r Resource, id int, in Row, then string) (Row, error)
 	if e := a.checkRoleInput(r, id, in); e != nil {
 		return nil, e
 	}
+	in = a.keepUnseen(r, id, in)
 	full := a.writer()
 	s := full.state.clone()
 	x, e := full.applyDocument(&s, *full.resource(r.Route), id, in, true, "")

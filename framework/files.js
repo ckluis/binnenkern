@@ -98,7 +98,7 @@ document.addEventListener('DOMContentLoaded',()=>{
  if(said){sessionStorage.removeItem('bk-said');notice(said)}
 })
 document.addEventListener('click',e=>{
- const put=e.target.closest('[data-put]')
+ const put=e.target.closest('button[data-put]')
  if(put){
   const field=put.form.elements.namedItem(put.dataset.put),now=field.value.trim().replace(/,$/,'')
   if(field.matches('textarea,[data-insert]'))field.setRangeText(put.value,field.selectionStart,field.selectionEnd,'end')

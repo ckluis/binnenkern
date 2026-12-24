@@ -599,6 +599,13 @@ func (a *Engine) viewIndexes(ctx context.Context, tx *sql.Tx, r Resource) error 
 		}
 		return rules, apart
 	}
+	// The records that hold one of several, such as the tasks with a label.
+	for _, f := range r.Fields {
+		if f.Many != "" && !a.sealedField(f) {
+			on := " USING gin(" + severalList(q(f.Name)) + ")"
+			want[fitName(fmt.Sprintf("view_%s_%.8x", r.Table, sha256.Sum256([]byte(on))))] = on
+		}
+	}
 	pk := q(r.prefix() + "_id")
 	for _, scope := range sortedKeys(used) {
 		if rules, apart := steady(scope); used[scope] && apart && len(rules) > 0 {

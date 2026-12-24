@@ -134,7 +134,7 @@ func (a *Engine) guarded() []string {
 	for _, t := range a.config.Traces {
 		out = append(out, t.Entries.Resource, t.Places.Resource)
 	}
-	return out
+	return append(out, a.relationLists()...)
 }
 
 // reads tells whether the caller can read a record that people work with.

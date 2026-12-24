@@ -264,6 +264,8 @@ func (v *view) selected(r *Resource) ([]Row, error) {
 		if val := v.args.Get(f.Name); val != "" {
 			if val == "missing" && f.Optional {
 				rows = filterRows(rows, f.Name, "eq", nil)
+			} else if f.Many != "" {
+				rows = holdsSeveral(rows, f.Name, "eq", []string{val})
 			} else {
 				rows = filterRows(rows, f.Name, "eq", val)
 			}
@@ -276,6 +278,7 @@ func (v *view) selected(r *Resource) ([]Row, error) {
 		rows = filterRows(rows, key, "gte", v.a.day(0))
 	}
 	orders := v.orders(r)
+	group, stage := v.groupField(r), v.stageOf(r)
 	for i := len(orders) - 1; i >= 0; i-- {
 		order := orders[i]
 		key := strings.TrimPrefix(order, "-")
@@ -286,6 +289,17 @@ func (v *view) selected(r *Resource) ([]Row, error) {
 			rows = slices.Clone(rows)
 			// A linked record sorts by the name people see.
 			if f.Ref != "" {
+				// Records with the same name stay apart in groups.
+				if group != nil && group.Name == key {
+					sort.SliceStable(rows, func(i, j int) bool {
+						if order != key {
+							i, j = j, i
+						}
+						x, _ := rows[i][key].(float64)
+						y, _ := rows[j][key].(float64)
+						return x < y
+					})
+				}
 				names := map[string]string{}
 				for _, x := range rows {
 					names[fmt.Sprint(x[key])] = strings.ToLower(v.cell(*f, x))
@@ -296,6 +310,15 @@ func (v *view) selected(r *Resource) ([]Row, error) {
 					}
 					return names[fmt.Sprint(rows[i][key])] < names[fmt.Sprint(rows[j][key])]
 				})
+				// The steps of a team come in the order of the work.
+				if stage != nil && group.Name == key {
+					sort.SliceStable(rows, func(i, j int) bool {
+						if order != key {
+							i, j = j, i
+						}
+						return stage.rank(rows[i][stage.Name]) < stage.rank(rows[j][stage.Name])
+					})
+				}
 				continue
 			}
 			sort.SliceStable(rows, func(i, j int) bool {
@@ -452,11 +475,22 @@ func (v *view) functions(ctx Row) template.FuncMap {
 			}
 			return ""
 		},
-		"party":       v.party,
-		"formParts":   v.formParts,
-		"placedParts": v.placedParts,
-		"laidOut":     v.laidOut,
-		"recordParts": v.recordParts, "menuLists": v.menuLists, "linkedHere": v.linkedHere, "ownLists": v.a.ownLists, "ownVersions": v.a.ownVersions,
+		"party":         v.party,
+		"formParts":     v.formParts,
+		"placedParts":   v.placedParts,
+		"chosen":        v.severalChosen,
+		"several":       v.severalOf,
+		"states":        v.states,
+		"relations":     v.relations,
+		"relationWords": v.relationWords,
+		"branches":      v.branches,
+		"ancestors":     v.ancestors,
+		"round":         v.round,
+		"roundNow":      v.roundNow,
+		"keys":          v.keys, "puts": v.puts,
+		"severalOptions": v.severalOptions,
+		"laidOut":        v.laidOut,
+		"recordParts":    v.recordParts, "menuLists": v.menuLists, "linkedHere": v.linkedHere, "ownLists": v.a.ownLists, "ownVersions": v.a.ownVersions,
 		"layoutOf": func(route string) Row { return v.a.layoutRow(route, v.args.Get("_layout")) },
 		// code starts the number that people see, and prefix the names of fields.
 		"code": func(route string) string {
@@ -692,6 +726,14 @@ func (v *view) functions(ctx Row) template.FuncMap {
 				return r.prefix()
 			}
 			return ""
+		},
+		// joined puts lists after each other.
+		"joined": func(lists ...any) []Row {
+			var out []Row
+			for _, x := range lists {
+				out = append(out, rowsOf(x)...)
+			}
+			return out
 		},
 		"window": func(rows any) (Row, error) {
 			items, prev, next := v.windowed(rows, 40)

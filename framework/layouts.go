@@ -333,7 +333,7 @@ func (a *Engine) keepsSeeing(r *Resource, f Field, role string, p Policy) string
 	uses := func(route, view string) bool {
 		return route == r.Route && slices.ContainsFunc(a.config.Views[route][view], func(rule Condition) bool { return rule.Field == f.Name })
 	}
-	if uses(r.Route, p.Only[r.Route]) {
+	if slices.ContainsFunc(strings.Fields(p.Only[r.Route]), func(view string) bool { return uses(r.Route, view) }) {
 		return "it says which records they see"
 	}
 	for _, name := range p.Actions {

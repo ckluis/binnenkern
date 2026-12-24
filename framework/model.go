@@ -68,6 +68,9 @@ type Field struct {
 	Infer *Infer `json:"infer,omitempty"`
 	// Any makes a text a link to a record of any kind, written as orders/9.
 	Any bool `json:"any,omitempty"`
+	// Many makes a text hold any number of records of this kind, such as the
+	// labels of a task. It is written as their numbers, such as 3,7.
+	Many string `json:"many,omitempty"`
 	// Fits names a view that a linked record has to be in when it is chosen,
 	// such as the products that are kept in stock.
 	Fits string `json:"fits,omitempty"`
@@ -214,6 +217,16 @@ type Config struct {
 	// Plans put records on a timeline. Weeks let people enter a week at once.
 	Plans map[string]Plan `json:"Plans,omitempty"`
 	Weeks map[string]Week `json:"Weeks,omitempty"`
+	// Stages give each team its own steps for the same work, and Circles make the
+	// records of a team private to its members.
+	Stages  map[string]Stages `json:"Stages,omitempty"`
+	Circles map[string]Circle `json:"Circles,omitempty"`
+	// Relations tie two records of a kind to each other, and Trees put them
+	// below each other.
+	Relations map[string]Relations `json:"Relations,omitempty"`
+	Trees     map[string]Tree      `json:"Trees,omitempty"`
+	// Rounds are periods that repeat for every team, such as cycles.
+	Rounds map[string]Rounds `json:"Rounds,omitempty"`
 	// Structures are things made of other things, over any number of levels.
 	// Supply says what to make and buy, and Capacity when there is time for it.
 	Structures map[string]Structure `json:"Structures,omitempty"`
@@ -874,6 +887,9 @@ func (a *Engine) checkModel() error {
 			if f.Any && (f.Type != "string" || len(f.Enum) > 0 || f.Pattern != "" || f.Formula != "" || f.protected() || f.Unique) {
 				return fmt.Errorf("invalid link to any record %s", f.Name)
 			}
+			if err := a.checkSeveral(r, *f); err != nil {
+				return err
+			}
 			if f.Limit < 0 || f.Limit > 0 && f.Type != "string" {
 				return fmt.Errorf("invalid length on %s", f.Name)
 			}
@@ -1009,6 +1025,21 @@ func (a *Engine) checkModel() error {
 		return err
 	}
 	if err := a.checkPlans(); err != nil {
+		return err
+	}
+	if err := a.checkCircles(); err != nil {
+		return err
+	}
+	if err := a.checkStages(); err != nil {
+		return err
+	}
+	if err := a.checkRelations(); err != nil {
+		return err
+	}
+	if err := a.checkTrees(); err != nil {
+		return err
+	}
+	if err := a.checkRounds(); err != nil {
 		return err
 	}
 	if err := a.checkClocks(); err != nil {
@@ -1377,6 +1408,13 @@ func (a *Engine) validateRecords(s State, r *Resource, pick map[string]map[int]b
 					return fmt.Errorf("missing record for %s", f.Name)
 				}
 			}
+			if f.Many != "" {
+				for _, id := range several(v) {
+					if s.find(f.Many, id) == nil {
+						return fmt.Errorf("missing record for %s", f.Name)
+					}
+				}
+			}
 			if f.Ref == "" || v == nil {
 				continue
 			}
@@ -1427,7 +1465,7 @@ func (a *Engine) validateRecords(s State, r *Resource, pick map[string]map[int]b
 	rows := s.all(r.Route)
 	for i, x := range rows {
 		if i > 0 && num(rows[i-1]["id"]) == num(x["id"]) {
-			return fmt.Errorf("%s: invalid identity", r.Route)
+			return fmt.Errorf("%s: two records have ID %d", r.Route, num(x["id"]))
 		}
 		if e := check(x); e != nil {
 			return e

@@ -54,15 +54,21 @@ type Policy struct {
 	// ones of others there as well.
 	Notes []string `json:"Notes,omitempty"`
 	// Hidden lists fields this role never sees, such as what a project costs.
-	// Only names a view that shared records have to be in for this role.
+	// Only names a view that shared records have to be in for this role. With
+	// several, separated by spaces, one of them is enough.
 	Hidden map[string][]string `json:"Hidden,omitempty"`
 	Only   map[string]string   `json:"Only,omitempty"`
 	// Near lists records this role sees because of the person they are about.
 	Near map[string]Near `json:"Near,omitempty"`
+	// Inside lists records a role sees when it is a member of their group. See
+	// Circles.
+	Inside []string `json:"Inside,omitempty"`
 	// Figures lists the analyses and outlooks this role reads. They add up all
 	// records, also those the role cannot open. A subject that links to a user
 	// keeps the role to its own figures and those of its team.
 	Figures map[string]string `json:"Figures,omitempty"`
+	// apart lists what a private group can keep from this role.
+	apart []string
 }
 
 func parseID(s string) int                { n, _ := strconv.Atoi(s); return n }
@@ -144,8 +150,23 @@ func (a *Engine) ownerSQL(r *Resource, alias string, bind func(any) string) stri
 	if a.policy == nil {
 		return ""
 	}
-	if view := a.policy.Only[r.Route]; view != "" {
-		return strings.Join(a.conditionsSQL(r.Route, view, func(k string) string { return alias + "." + q(k) }, bind), " AND ")
+	if home, _ := a.circleOf(r.Route); home != "" {
+		return a.withCircle(r.Route, alias, a.rulesSQL(r, alias, bind), bind)
+	}
+	return a.rulesSQL(r, alias, bind)
+}
+
+// rulesSQL is what the policy of a role says about a list.
+func (a *Engine) rulesSQL(r *Resource, alias string, bind func(any) string) string {
+	if views := strings.Fields(a.policy.Only[r.Route]); len(views) > 0 {
+		var any []string
+		for _, view := range views {
+			any = append(any, strings.Join(a.conditionsSQL(r.Route, view, func(k string) string { return alias + "." + q(k) }, bind), " AND "))
+		}
+		if len(any) == 1 {
+			return any[0]
+		}
+		return "((" + strings.Join(any, ") OR (") + "))"
 	}
 	if slices.Contains(a.policy.Shared, r.Route) {
 		return ""
@@ -233,7 +254,7 @@ func (a *Engine) as(id Identity) *Engine {
 		close := func(Row) bool { return false }
 		if n := policy.Near[res.Route]; n.Field != "" {
 			close = b.nearby(id.User, n, a.resource(res.Route), a.resource(res.Route).field(n.Field))
-		} else if !shared && owner == nil {
+		} else if !shared && owner == nil && !slices.Contains(policy.Inside, res.Route) {
 			continue
 		}
 		queue, queued := policy.Queue[res.Route]
@@ -241,8 +262,8 @@ func (a *Engine) as(id Identity) *Engine {
 		if queued && !shared {
 			stage, assignee = res.field(queue.Field).Key, res.field(queue.Assignee).Key
 		}
-		only := a.inView(a.resource(res.Route), policy.Only[res.Route])
-		visible[res.Route] = func(x Row) bool {
+		only := a.inSome(a.resource(res.Route), policy.Only[res.Route])
+		rules := func(x Row) bool {
 			if shared {
 				return only == nil || only(x)
 			}
@@ -259,6 +280,11 @@ func (a *Engine) as(id Identity) *Engine {
 				}
 			}
 			return num(assigned) == id.User || slices.Contains(id.Team, num(assigned)) || slices.Contains(id.Grants[res.Route], num(x["id"]))
+		}
+		visible[res.Route] = rules
+		if shut, member := a.encircled(res.Route, id.User); shut != nil {
+			inside := slices.Contains(policy.Inside, res.Route)
+			visible[res.Route] = func(x Row) bool { return inside && member(x) || rules(x) && !shut(x) }
 		}
 	}
 	scope := &scoped{root: a.state, seen: map[string]map[int]Row{}, list: map[string][]Row{}}
@@ -332,7 +358,7 @@ func (a *Engine) roleModel(role string, policy Policy) (catalog, model []Resourc
 		if a.isLine(res.Route) {
 			continue
 		}
-		if slices.Contains(policy.Shared, res.Route) || res.field(policy.Owner[res.Route]) != nil || policy.Near[res.Route].Field != "" {
+		if slices.Contains(policy.Shared, res.Route) || res.field(policy.Owner[res.Route]) != nil || policy.Near[res.Route].Field != "" || slices.Contains(policy.Inside, res.Route) {
 			sees[res.Route] = true
 			key.trims = append(key.trims, policy.trim(res))
 		}
@@ -362,7 +388,7 @@ func (p Policy) trim(r Resource) Resource {
 
 // whole tells whether a role reads every record and field of a resource.
 func (p *Policy) whole(route string) bool {
-	return p == nil || slices.Contains(p.Shared, route) && p.Only[route] == "" && len(p.Hidden[route]) == 0
+	return p == nil || slices.Contains(p.Shared, route) && !slices.Contains(p.apart, route) && p.Only[route] == "" && len(p.Hidden[route]) == 0
 }
 
 func (a *Engine) checkSight(role string, p Policy, visible func(string) bool) error {
@@ -379,8 +405,16 @@ func (a *Engine) checkSight(role string, p Policy, visible func(string) bool) er
 			}
 		}
 	}
-	for route, view := range p.Only {
-		rules := a.config.Views[route][view]
+	for route, names := range p.Only {
+		var rules []Condition
+		view := names
+		for _, name := range strings.Fields(names) {
+			if len(a.config.Views[route][name]) == 0 {
+				rules, view = nil, name
+				break
+			}
+			rules = append(rules, a.config.Views[route][name]...)
+		}
 		if !slices.Contains(p.Shared, route) || len(rules) == 0 {
 			return fmt.Errorf("role %s needs a view of the shared %s", role, route)
 		}

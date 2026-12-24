@@ -80,6 +80,10 @@ Open [Books](http://127.0.0.1:8188/app/books). Change the markup in `my-books/co
 | How do people sign in, and who decides that? | [People who sign in](docs/GUIDE.md#people-who-sign-in-with-a-password) |
 | Who may approve which amount? | [Approve up to an amount](docs/GUIDE.md#approve-up-to-an-amount) |
 | How do people see only their own records and those of their team? | [People and their manager](docs/GUIDE.md#people-and-their-manager) |
+| How does each team get its own steps, and new work a place to wait? | [Steps per team](docs/GUIDE.md#give-every-team-its-own-steps) and [private teams](docs/GUIDE.md#keep-a-team-private) |
+| How do records block each other, or hang below each other? | [Relations](docs/GUIDE.md#relate-records-to-each-other) and [trees](docs/GUIDE.md#put-records-below-each-other) |
+| How do I plan work in cycles of two weeks? | [Periods that repeat](docs/GUIDE.md#work-in-periods-that-repeat) |
+| How do people change many records with one key? | [One letter](docs/GUIDE.md#change-records-with-one-letter) |
 | How do I count days off and balances that build up? | [Days in a row](docs/GUIDE.md#days-in-a-row) and [balances](docs/GUIDE.md#balances-that-build-up) |
 | Can users write their own calculation rules? | [Rules that users write](docs/GUIDE.md#rules-that-users-write) |
 | How do I follow batches and serial numbers? | [Numbers, scanning and checks](docs/GUIDE.md#follow-batches-and-serial-numbers) |

@@ -125,7 +125,7 @@ func (root *Engine) Handler() http.Handler {
 			limit = f.limit() + formRoom
 		}
 		r.Body = http.MaxBytesReader(w, r.Body, limit)
-		readOnly := r.Method == "GET" || r.Method == "HEAD" || r.Method == "POST" && (r.URL.Path == "/query" || r.URL.Path == "/query/calculate" || r.URL.Path == "/query/references" || r.URL.Path == "/query/quick" || r.URL.Path == "/query/field" || r.URL.Path == "/observe/capture" || isPreview(r.URL.Path) || isImportPreview(r.URL.Path))
+		readOnly := r.Method == "GET" || r.Method == "HEAD" || r.Method == "POST" && (r.URL.Path == "/query" || r.URL.Path == "/query/calculate" || r.URL.Path == "/query/references" || r.URL.Path == "/query/quick" || r.URL.Path == "/query/field" || r.URL.Path == "/query/choices" || r.URL.Path == "/observe/capture" || isPreview(r.URL.Path) || isImportPreview(r.URL.Path))
 		if !readOnly {
 			payload, e := io.ReadAll(r.Body)
 			if e != nil {
@@ -298,6 +298,10 @@ func (root *Engine) Handler() http.Handler {
 			a.quickForm(w, r)
 			return
 		}
+		if path == "/query/choices" && r.Method == "POST" && (!reader || a.policy != nil) {
+			a.choicesHTTP(w, r)
+			return
+		}
 		if path == "/query/field" && r.Method == "POST" && (!reader || a.policy != nil) {
 			a.inlineForm(w, r)
 			return
@@ -306,7 +310,7 @@ func (root *Engine) Handler() http.Handler {
 			a.calculateHTTP(w, r)
 			return
 		}
-		if a.exportHTTP(w, r, !reader) || a.importHTTP(w, r, !reader) || a.printHTTP(w, r, !reader) || a.viewsHTTP(w, r, !reader) || a.inboxHTTP(w, r, !reader) || a.discussionsHTTP(w, r, !reader) || a.filesHTTP(w, r, !reader) || a.mailHTTP(w, r, !reader) || a.schedulesHTTP(w, r, !reader) || a.weekHTTP(w, r, !reader) || a.companiesHTTP(w, r, !reader) || a.ownHTTP(w, r, !reader) || a.ownListsHTTP(w, r, !reader) || a.commandsHTTP(w, r, !reader) {
+		if a.exportHTTP(w, r, !reader) || a.importHTTP(w, r, !reader) || a.printHTTP(w, r, !reader) || a.viewsHTTP(w, r, !reader) || a.inboxHTTP(w, r, !reader) || a.discussionsHTTP(w, r, !reader) || a.filesHTTP(w, r, !reader) || a.mailHTTP(w, r, !reader) || a.schedulesHTTP(w, r, !reader) || a.weekHTTP(w, r, !reader) || a.companiesHTTP(w, r, !reader) || a.ownHTTP(w, r, !reader) || a.ownListsHTTP(w, r, !reader) || a.commandsHTTP(w, r, !reader) || a.relationsHTTP(w, r, !reader) {
 			return
 		}
 		if a.policy != nil && r.Method == "GET" && a.rolePage(w, r) {
@@ -392,7 +396,7 @@ func (root *Engine) Handler() http.Handler {
 				return
 			case "/live.js":
 				w.Header().Set("Content-Type", "application/javascript")
-				fmt.Fprint(w, live, "\n", linesJS, "\n", referencesJS, "\n", inlineJS, "\n", importJS, "\n", talkJS, "\n", filesJS, "\n", plansJS, "\n", tracesJS, "\n", entryJS, "\n", layoutsJS)
+				fmt.Fprint(w, live, "\n", linesJS, "\n", referencesJS, "\n", inlineJS, "\n", keysJS, "\n", importJS, "\n", talkJS, "\n", filesJS, "\n", plansJS, "\n", tracesJS, "\n", entryJS, "\n", layoutsJS)
 				return
 			}
 		}

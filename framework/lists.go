@@ -35,6 +35,8 @@ func (f Field) kind() string {
 	switch {
 	case f.Ref != "":
 		return "link"
+	case f.Many != "":
+		return "several"
 	case len(f.Enum) > 0:
 		return "choice"
 	case f.Type == "boolean":
@@ -48,12 +50,13 @@ func (f Field) kind() string {
 }
 
 var comparisons = map[string][][2]string{
-	"text":   {{"has", "contains"}, {"eq", "is"}, {"not", "is not"}, {"missing", "is empty"}, {"present", "is filled in"}},
-	"link":   {{"has", "contains"}, {"eq", "is"}, {"not", "is not"}, {"missing", "is empty"}, {"present", "is filled in"}},
-	"number": {{"gte", "at least"}, {"lte", "at most"}, {"eq", "is"}, {"not", "is not"}, {"gt", "above"}, {"lt", "below"}, {"missing", "is empty"}, {"present", "is filled in"}},
-	"date":   {{"gte", "from"}, {"lte", "until"}, {"eq", "on"}, {"in", "in"}, {"missing", "is empty"}, {"present", "is filled in"}},
-	"choice": {{"eq", "is"}, {"not", "is not"}, {"missing", "is empty"}, {"present", "is filled in"}},
-	"yesno":  {{"eq", "is"}, {"missing", "is empty"}, {"present", "is filled in"}},
+	"text":    {{"has", "contains"}, {"eq", "is"}, {"not", "is not"}, {"missing", "is empty"}, {"present", "is filled in"}},
+	"link":    {{"has", "contains"}, {"eq", "is"}, {"not", "is not"}, {"missing", "is empty"}, {"present", "is filled in"}},
+	"several": {{"eq", "has"}, {"not", "does not have"}, {"has", "contains"}, {"missing", "is empty"}, {"present", "is filled in"}},
+	"number":  {{"gte", "at least"}, {"lte", "at most"}, {"eq", "is"}, {"not", "is not"}, {"gt", "above"}, {"lt", "below"}, {"missing", "is empty"}, {"present", "is filled in"}},
+	"date":    {{"gte", "from"}, {"lte", "until"}, {"eq", "on"}, {"in", "in"}, {"missing", "is empty"}, {"present", "is filled in"}},
+	"choice":  {{"eq", "is"}, {"not", "is not"}, {"missing", "is empty"}, {"present", "is filled in"}},
+	"yesno":   {{"eq", "is"}, {"missing", "is empty"}, {"present", "is filled in"}},
 }
 
 func wording(kind, op string) string {
@@ -152,7 +155,7 @@ func (v *view) comparable(c listFilter) bool {
 		}
 		_, e := time.Parse(time.DateOnly, v.a.resolveDay(c.value))
 		return e == nil
-	case "link":
+	case "link", "several":
 		return c.op == "has" || parseID(c.value) > 0
 	case "choice":
 		return slices.Contains(c.field.Enum, c.value)
@@ -190,17 +193,25 @@ func (v *view) narrow(r *Resource, rows []Row) ([]Row, error) {
 		case "eq":
 			either[key] = append(either[key], c.value)
 		default:
+			if c.field.Many != "" {
+				rows = holdsSeveral(rows, key, c.op, []string{c.value})
+				continue
+			}
 			rows = filterRows(rows, key, c.op, v.operand(c))
 		}
 	}
 	for _, c := range filters {
 		if values := either[c.field.Name]; c.op == "eq" && values != nil {
+			delete(either, c.field.Name)
+			if c.field.Many != "" {
+				rows = holdsSeveral(rows, c.field.Name, "eq", values)
+				continue
+			}
 			args := []any{}
 			for _, value := range values {
 				args = append(args, v.operand(listFilter{field: c.field, value: value}))
 			}
 			rows = filterRows(rows, c.field.Name, "eq", args...)
-			delete(either, c.field.Name)
 		}
 	}
 	return rows, nil
@@ -236,6 +247,8 @@ func (v *view) cell(f Field, x Row) string {
 			}
 		}
 		return "#" + plain(value)
+	case "several":
+		return severalNames(v.severalShown(f, value))
 	case "choice":
 		return label(plain(value))
 	case "yesno":
@@ -392,6 +405,10 @@ func (v *view) activeFilters(route string) ([]Row, error) {
 			case "link":
 				if c.op != "has" {
 					text = v.cell(*c.field, Row{c.field.Name: float64(parseID(c.value))})
+				}
+			case "several":
+				if c.op != "has" {
+					text = v.cell(*c.field, Row{c.field.Name: c.value})
 				}
 			case "choice":
 				text = label(c.value)

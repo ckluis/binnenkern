@@ -375,3 +375,58 @@ func TestTimelineScales(t *testing.T) {
 		}
 	}
 }
+
+// Bars can stand under the record they belong to, with days of their own.
+func TestTimelineGroupsAndMarks(t *testing.T) {
+	marks := `"Weekdays":true,"Group":"stp_job_fk","Marks":{"Resource":"hours","Link":"hrs_stp_fk","Date":"hrs_day","Done":"free"}}}`
+	a, e := Open(Options{Dir: workshop(t, "", `"Weekdays":true}}`, marks), File: filepath.Join(t.TempDir(), "s.json"), Now: func() time.Time { return time.Date(2026, 7, 15, 9, 0, 0, 0, time.UTC) }})
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer a.Close()
+	add := func(route string, x Row) {
+		t.Helper()
+		if _, e := a.write(*a.resource(route), 0, x, ""); e != nil {
+			t.Fatal(e)
+		}
+	}
+	for _, name := range []string{"Late job", "Early job"} {
+		add("jobs", Row{"job_name": name})
+	}
+	step := func(name string, job any, from, until string) {
+		add("steps", Row{"stp_name": name, "stp_job_fk": job, "stp_start": from, "stp_end": until})
+	}
+	step("Alone", nil, "2026-07-01", "2026-07-02")
+	step("Second", 1.0, "2026-07-20", "2026-07-22")
+	step("First", 2.0, "2026-07-10", "2026-07-30")
+	step("Third", 1.0, "2026-07-13", "2026-07-14")
+	add("hours", Row{"hrs_day": "2026-08-20", "hrs_job_fk": 1.0, "hrs_stp_fk": 2.0, "hrs_amount": 2.0, "hrs_usr_fk": 1.0})
+	var rows []Row
+	for _, x := range a.state.all("steps") {
+		rows = append(rows, a.context(*a.resource("steps"), x, 0))
+	}
+	l, e := a.laidOut("steps", rows, "days")
+	if e != nil {
+		t.Fatal(e)
+	}
+	var got []string
+	for _, b := range l.Bars {
+		got = append(got, fmt.Sprintf("%s|%s|%d", b.Heading, b.Title, b.Index))
+	}
+	if text := strings.Join(got, " "); text != "Early job|First|1 Late job|Third|3 |Second|4 Without job fk|Alone|6" || l.Rows != 7 {
+		t.Fatal(text, l.Rows)
+	}
+	b := l.Bars[2]
+	from, _ := dated(l.From)
+	day, _ := dated("2026-08-20")
+	if len(b.Marks) != 1 || !b.Marks[0].Done || b.Marks[0].X != int(day.Sub(from).Hours()/24)*30+15 || b.Marks[0].Y != planHead+4*planRow+planRow/2 || l.Until < "2026-08-20" {
+		t.Fatal(b.Marks, l.Until)
+	}
+	for _, change := range []string{`"Group":"stp_name"`, `"Group":"stp_stp_after_fk"`, `"Link":"hrs_job_fk"`, `"Date":"hrs_amount"`, `"Done":"nothing"`} {
+		was := map[string]string{"Gr": `"Group":"stp_job_fk"`, "Li": `"Link":"hrs_stp_fk"`, "Da": `"Date":"hrs_day"`, "Do": `"Done":"free"`}[change[1:3]]
+		if x, e := Open(Options{Dir: workshop(t, "", `"Weekdays":true}}`, strings.Replace(marks, was, change, 1)), File: filepath.Join(t.TempDir(), "s.json")}); e == nil {
+			x.Close()
+			t.Error("accepted", change)
+		}
+	}
+}

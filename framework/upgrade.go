@@ -36,6 +36,7 @@ func (a *Engine) upgrade(old State, all bool) (State, error) {
 	if e := a.fillRequired(&s); e != nil {
 		return old, e
 	}
+	a.sameStages(&s)
 	all = all || len(s.touched) > 0
 	for _, r := range a.model {
 		for _, f := range r.Fields {
@@ -259,6 +260,7 @@ func definitions(dir string) (Snapshot, error) {
 }
 func (c *Config) expand() {
 	c.everyone()
+	c.setApart()
 	if w := c.Workflow; w != nil {
 		if c.Workflows == nil {
 			c.Workflows = map[string]Flow{}

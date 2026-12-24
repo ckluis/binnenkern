@@ -91,6 +91,9 @@ func (a *Engine) planEdit(r Resource, in Row) ExecutionPlan {
 	if _, planned := a.config.Plans[r.Route]; planned {
 		return full("Dates that depend on each other")
 	}
+	if a.teamwork(r.Route) {
+		return full("Work of a team that belongs together")
+	}
 	if len(a.clocks(r.Route)) > 0 {
 		return full("Clocks that follow the record")
 	}

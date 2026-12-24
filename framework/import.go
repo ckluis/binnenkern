@@ -219,6 +219,9 @@ func (a *Engine) used(s *State, r *Resource, x Row) bool {
 			if f.Ref == r.Route && len(s.where(other.Route, f.Key, x["id"])) > 0 {
 				return true
 			}
+			if f.Many == r.Route && slices.ContainsFunc(s.all(other.Route), func(y Row) bool { return slices.Contains(several(y[f.Key]), num(x["id"])) }) {
+				return true
+			}
 		}
 	}
 	return false
@@ -902,6 +905,16 @@ func (a *Engine) readCell(links map[string]map[string]int, f Field, text, order,
 			return nil, fmt.Errorf("there is no single record called %s", text)
 		}
 		return float64(id), nil
+	case "several":
+		var ids []int
+		for _, name := range strings.FieldsFunc(text, func(c rune) bool { return c == ',' || c == ';' }) {
+			id, ok := a.linked(links, f.Many, strings.TrimSpace(name))
+			if !ok {
+				return nil, fmt.Errorf("there is no single record called %s", strings.TrimSpace(name))
+			}
+			ids = append(ids, id)
+		}
+		return joinSeveral(ids), nil
 	case "choice":
 		for _, v := range f.Enum {
 			if strings.EqualFold(v, text) || strings.EqualFold(label(v), text) {

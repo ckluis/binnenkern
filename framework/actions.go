@@ -588,7 +588,7 @@ func (a *Engine) handleOperations(w http.ResponseWriter, r *http.Request, editor
 		reply(w, a.describe(editor))
 		return true
 	}
-	if path == "/api/jobs" && r.Method == "GET" && editor {
+	if path == "/api/jobs" && r.Method == "GET" && editor && a.resource("jobs") == nil {
 		reply(w, a.state.Jobs)
 		return true
 	}

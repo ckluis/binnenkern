@@ -163,11 +163,10 @@ func (a *Engine) syncRecords(ctx context.Context) error {
 			return err
 		}
 	}
-	// Only lines are ever removed. Drop those a journal entry names but the
-	// table no longer holds.
-	for route := range a.config.Lines {
-		r := a.resource(route)
-		if next.far(route) != nil {
+	// Drop the records that a journal entry names but the table no longer holds.
+	for _, r := range a.model {
+		route := r.Route
+		if !a.removable(route) || next.far(route) != nil {
 			continue
 		}
 		pk := q(r.prefix() + "_id")

@@ -118,6 +118,12 @@ func house(t *testing.T, change ...string) (a *suite, check func(paths ...string
 	for i, role := range []string{"admin", "seller", "chief", "clerk"} {
 		o.Identities = append(o.Identities, bk.Identity{Login: role, User: i + 1, Role: role, Secret: role})
 	}
+	return bothWays(t, o)
+}
+
+// bothWays opens an application on files, or twice on PostgreSQL.
+func bothWays(t *testing.T, o bk.Options) (a *suite, check func(paths ...string)) {
+	t.Helper()
 	if o.DatabaseURL == "" {
 		o.File = filepath.Join(t.TempDir(), "state.json")
 		a = open(t, o)

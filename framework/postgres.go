@@ -325,14 +325,20 @@ func (a *Engine) persistSQL(ctx context.Context, tx *sql.Tx, s State, init bool)
 	return nil
 }
 
+// removable tells whether records of a list can disappear. All others stay for
+// good.
+func (a *Engine) removable(route string) bool {
+	mention := a.config.Discussions != nil && a.config.Discussions.Mentions.Resource == route
+	_, due := a.config.Instalments[route]
+	_, planned := a.config.Spreads[route]
+	return due || planned || mention || a.isLine(route) || a.config.Imports[route].Batch != "" || a.config.Weeks[route].Day != "" || slices.Contains(a.relationLists(), route)
+}
+
 // removeLine deletes a line the document dropped, a record of an import that
 // is taken back, an emptied cell of a week, a planned part, or a mention that a message no
 // longer has. Its last image is already in the journal, so the entry written here only marks the removal.
 func (a *Engine) removeLine(ctx context.Context, tx *sql.Tx, s State, r Resource, id int) error {
-	mention := a.config.Discussions != nil && a.config.Discussions.Mentions.Resource == r.Route
-	_, due := a.config.Instalments[r.Route]
-	_, planned := a.config.Spreads[r.Route]
-	if !due && !planned && !a.isLine(r.Route) && a.config.Imports[r.Route].Batch == "" && !mention && a.config.Weeks[r.Route].Day == "" {
+	if !a.removable(r.Route) {
 		return fmt.Errorf("%s records cannot be removed", r.Route)
 	}
 	ns, pk := a.db.schema, r.prefix()+"_id"

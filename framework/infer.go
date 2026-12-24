@@ -269,7 +269,7 @@ func (a *Engine) checkRates(r, to *Resource, f Field) bool {
 
 // checkLinks verifies the rules a link can carry.
 func (a *Engine) checkLinks(r *Resource, f Field) error {
-	if f.Fits != "" && (f.Ref == "" || a.config.Views[f.Ref][f.Fits] == nil) {
+	if to := cmp.Or(f.Ref, f.Many); f.Fits != "" && (to == "" || a.config.Views[to][f.Fits] == nil) {
 		return fmt.Errorf("%s names unknown view %s", f.Name, f.Fits)
 	}
 	if f.Differs != "" {
@@ -516,7 +516,7 @@ func (a *Engine) fitting(s *State, r Resource, before, x Row) error {
 				return fmt.Errorf("%s: %s has another %s", f.Label, a.recordTitle(*target, to), strings.ToLower(g.Label))
 			}
 		}
-		if f.Fits == "" || x[f.Key] == nil || x[f.Key] == before[f.Key] {
+		if f.Fits == "" || f.Ref == "" || x[f.Key] == nil || x[f.Key] == before[f.Key] {
 			continue
 		}
 		if to := s.find(f.Ref, num(x[f.Key])); to != nil && !a.eligible(Action{Resource: f.Ref, Scope: f.Fits}, to) {

@@ -43,7 +43,7 @@ document.addEventListener('beforetoggle',event=>{
  update()
 },true)
 
-function notice(text){
+function notice(text,undo){
  let output=one(':scope > [data-status]',dialog?.open?dialog:document.body)
  if(!output){
   output=document.createElement('output')
@@ -53,8 +53,14 @@ function notice(text){
  }
  output.hidden=false
  output.textContent=text
+ if(undo){
+  const button=document.createElement('button')
+  button.type='button';button.textContent='Undo';button.dataset.undo=''
+  button.onclick=()=>{output.hidden=true;undo()}
+  output.append(' ',button)
+ }
  clearTimeout(output.timeout)
- output.timeout=setTimeout(()=>output.hidden=true,4500)
+ output.timeout=setTimeout(()=>output.hidden=true,undo?9000:4500)
 }
 // A page that looks for news by itself says so, because nobody may be there.
 async function page(url,signal,alone){
@@ -70,6 +76,8 @@ document.addEventListener('reset',e=>{
  if(form.querySelector)one("[data-compare]",form)?.remove()
  if(form.action){drafts.delete(draftKey(form));delete form.dataset.dirty}
 })
+// A list of several choices is worth all of them.
+const worth=x=>x.multiple?[...x.selectedOptions].map(o=>o.value).join():x.value
 function restoreDrafts(main){
  for(const form of all('form',main)){
   const values=drafts.get(draftKey(form))
@@ -81,9 +89,9 @@ function restoreDrafts(main){
    review.setAttribute('role','alert')
    review.append('This record changed since you started editing.')
    for(const input of all('input:not([type=hidden]),[data-picker] input[name],textarea,select',form)){
-    if(!input.name||!values.has(input.name)||values.get(input.name)===input.value)continue
+    if(!input.name||!values.has(input.name)||(input.multiple?values.getAll(input.name).filter(Boolean).join()===worth(input):values.get(input.name)===input.value))continue
     const line=document.createElement('p')
-    line.textContent=input.name+' now reads '+(input.selectedOptions?.[0]?.text||input.value||'(empty)')
+    line.textContent=input.name+' now reads '+(input.multiple&&[...input.selectedOptions].map(x=>x.text).join(', ')||input.selectedOptions?.[0]?.text||input.value||'(empty)')
     review.append(line)
    }
    confirm.type='checkbox';confirm.required=true
@@ -95,6 +103,7 @@ function restoreDrafts(main){
   if(values)for(const input of all('input:not([type=hidden]),[data-picker] input[name],textarea,select',form)){
    if(input.name&&values.has(input.name)){
     if(input.type==='checkbox'||input.type==='radio')input.checked=values.getAll(input.name).includes(input.value)
+    else if(input.multiple){for(const o of input.options)o.selected=values.getAll(input.name).includes(o.value);input.dispatchEvent(new Event('bk-show'))}
     else input.value=values.get(input.name);form.dataset.dirty=''}
   }
  }
@@ -879,7 +888,8 @@ function installCommands(){
  function open(){
   search.value='';remote=[];actions=[];record=null
   const list=pinned(),url=viewURL(location.href),at=atHand()
-  items=[]
+  const about=subjects()
+  items=(about?.keys||[]).map(k=>({group:about.ids.length>1?'Change '+about.ids.length+' records':'Change',label:'Change '+k.label.toLowerCase()+'…',hint:k.key.toUpperCase(),open:()=>pickFor(about,k)}))
   const seen=new Set()
   if(url)seen.add(new URL(url,location.href).href)
   for(const v of list)items.push({group:'Go to',label:v,hint:'Pinned',open:()=>location.assign(v)})
@@ -937,7 +947,7 @@ function shortcuts(){
  const box=document.createElement('dialog'),title=document.createElement('strong'),list=document.createElement('dl'),close=document.createElement('button')
  box.className='bk-ask bk-keys';title.textContent='Keyboard shortcuts'
  const rows=rowsAt().length>0,own=new Map(all('[data-hotkey]').filter(x=>!x.closest('dialog')).map(x=>[x.dataset.hotkey,x.getAttribute('aria-label')||x.title||x.textContent.trim()]))
- for(const [key,text] of [['⌘ K','Commands and search'],...rows?[['J K','Next and previous row'],['Enter','Open the row']]:[],...one('[data-pick]')?[['X','Select the row']]:[],...one('[data-key][data-edits]:not([data-edits=""])')?[['E','Edit the row, and Tab to the next field'],['← →','Go from value to value, Enter edits']]:[],...own,...quickSearch()?[['/','Search this list']]:[],...createLink()?[['C','Create a record']]:[],...dialog?[['J K','Next and previous record in the side panel']]:[],['Esc','Close'],['?','This list']]){
+ for(const [key,text] of [['⌘ K','Commands and search'],...rows?[['J K','Next and previous row'],['Enter','Open the row']]:[],...one('[data-pick]')?[['X','Select the row']]:[],...one('[data-key][data-edits]:not([data-edits=""])')?[['E','Edit the row, and Tab to the next field'],['← →','Go from value to value, Enter edits']]:[],...(subjects()?.keys||[]).map(k=>[k.key,'Change: '+k.label]),...own,...quickSearch()?[['/','Search this list']]:[],...createLink()?[['C','Create a record']]:[],...dialog?[['J K','Next and previous record in the side panel']]:[],['Esc','Close'],['?','This list']]){
   const line=document.createElement('div'),dt=document.createElement('dt'),dd=document.createElement('dd')
   for(const k of key.split(' ')){const kbd=document.createElement('kbd');kbd.textContent=k.length===1?k.toUpperCase():k;dt.append(kbd)}
   dd.textContent=text;line.append(dt,dd);list.append(line)

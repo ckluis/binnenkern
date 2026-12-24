@@ -98,7 +98,7 @@ func (v *view) changes(route string) []Field {
 	return slices.DeleteFunc(v.a.inlineFields(route), func(f Field) bool { return f.Unique || f.Key == "name" || f.Name == title })
 }
 
-const inlineTemplate = `{{define "control"}}{{$f := .field}}{{if .choice}}{{template "reference" .choice}}{{else if .enum}}<select name="{{$f.Name}}" aria-label="{{$f.Label}}">{{if $f.Optional}}<option value="">Not set</option>{{end}}{{$v := .value}}{{range .enum}}<option value="{{.value}}" {{if eq .value $v}}selected{{end}} {{with .ask}}data-ask="{{.}}"{{end}}>{{label .value}}</option>{{end}}</select>{{else if eq $f.Type "boolean"}}<select name="{{$f.Name}}" aria-label="{{$f.Label}}">{{if $f.Optional}}<option value="">Not set</option>{{end}}<option value="false" {{if eq .value "false"}}selected{{end}}>No</option><option value="true" {{if eq .value "true"}}selected{{end}}>Yes</option></select>{{else if .long}}<textarea name="{{$f.Name}}" aria-label="{{$f.Label}}" rows="4" maxlength="{{$f.Limit}}" {{if not $f.Optional}}required{{end}}>{{.value}}</textarea>{{else}}<input name="{{$f.Name}}" aria-label="{{$f.Label}}" value="{{.value}}" type="{{.type}}" {{if $f.Limit}}maxlength="{{$f.Limit}}"{{end}} {{if $f.Pattern}}pattern="{{$f.Pattern}}"{{end}} {{if eq .type "number"}}step="{{$f.Step}}" {{if $f.Minimum}}min="{{$f.Minimum}}"{{else if and $f.Unit (not $f.Signed)}}min="0"{{end}}{{end}} {{if not $f.Optional}}required{{end}} autocomplete="off">{{end}}{{end}}{{if .id}}<form class="bk-inline" action="/actions/{{.route}}/{{.id}}" method="post" data-create="no"><input type="hidden" name="{{.version}}" value="{{.at}}">{{template "control" .}}</form>{{else}}{{template "control" .}}{{end}}`
+const inlineTemplate = `{{define "control"}}{{$f := .field}}{{if .choice}}{{template "reference" .choice}}{{else if .several}}{{template "several" .several}}{{else if .enum}}<select name="{{$f.Name}}" aria-label="{{$f.Label}}">{{if $f.Optional}}<option value="">Not set</option>{{end}}{{$v := .value}}{{range .enum}}<option value="{{.value}}" {{if eq .value $v}}selected{{end}} {{with .ask}}data-ask="{{.}}"{{end}}>{{label .value}}</option>{{end}}</select>{{else if eq $f.Type "boolean"}}<select name="{{$f.Name}}" aria-label="{{$f.Label}}">{{if $f.Optional}}<option value="">Not set</option>{{end}}<option value="false" {{if eq .value "false"}}selected{{end}}>No</option><option value="true" {{if eq .value "true"}}selected{{end}}>Yes</option></select>{{else if .long}}<textarea name="{{$f.Name}}" aria-label="{{$f.Label}}" rows="4" maxlength="{{$f.Limit}}" {{if not $f.Optional}}required{{end}}>{{.value}}</textarea>{{else}}<input name="{{$f.Name}}" aria-label="{{$f.Label}}" value="{{.value}}" type="{{.type}}" {{if $f.Limit}}maxlength="{{$f.Limit}}"{{end}} {{if $f.Pattern}}pattern="{{$f.Pattern}}"{{end}} {{if eq .type "number"}}step="{{$f.Step}}" {{if $f.Minimum}}min="{{$f.Minimum}}"{{else if and $f.Unit (not $f.Signed)}}min="0"{{end}}{{end}} {{if not $f.Optional}}required{{end}} autocomplete="off">{{end}}{{end}}{{if .id}}<form class="bk-inline" action="/actions/{{.route}}/{{.id}}" method="post" data-create="no"><input type="hidden" name="{{.version}}" value="{{.at}}">{{template "control" .}}</form>{{else}}{{template "control" .}}{{end}}`
 
 // inlineForm answers with the control for one field, with the value it has
 // now. Without a record it is an empty one, for several records together.
@@ -129,7 +129,7 @@ func (a *Engine) inlineForm(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	f := fields[i]
-	item := Row{"field": f, "value": "", "type": "text", "choice": nil, "enum": nil, "long": f.Limit >= 400, "route": route, "id": id, "version": res.prefix() + "_version", "at": 0}
+	item := Row{"field": f, "value": "", "type": "text", "choice": nil, "several": nil, "enum": nil, "long": f.Limit >= 400, "route": route, "id": id, "version": res.prefix() + "_version", "at": 0}
 	var value any
 	if x != nil {
 		value, item["at"] = x[f.Key], x["version"]
@@ -140,6 +140,13 @@ func (a *Engine) inlineForm(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case f.Type == "date":
 		item["type"] = "date"
+	case f.Many != "":
+		props, e := v.severalOf(route, f, value)
+		if e != nil {
+			http.Error(w, e.Error(), 500)
+			return
+		}
+		item["several"] = props
 	case f.Ref != "":
 		item["choice"] = v.reference(route, f, value, !f.Optional || f.Own != nil && f.Own.Required)
 	case f.Type == "number" || f.Type == "integer":
@@ -215,6 +222,12 @@ func (a *Engine) changeMany(route string, in Row, editor bool) (Row, error) {
 	done, failed, e := a.eachOne(route, in["rows"], func(b *Engine, r *Resource, x Row) (string, error) {
 		given := Row{r.prefix() + "_version": x["version"]}
 		for name, value := range values {
+			if change, ok := value.(map[string]any); ok && r.field(name).Many != "" {
+				var e error
+				if value, e = severalChanged(x[r.field(name).Key], change); e != nil {
+					return "", e
+				}
+			}
 			given[name] = value
 		}
 		_, e := b.write(*r, num(x["id"]), given, "")
@@ -313,6 +326,12 @@ func (a *Engine) changeHTTP(w http.ResponseWriter, r *http.Request, res *Resourc
 		r.PostForm.Del("_rows")
 		var values Row
 		if values, e = valuesFor(res, r.PostForm); e == nil {
+			for name, value := range values {
+				// The rows have others already, which stay.
+				if res.field(name).Many != "" {
+					values[name] = map[string]any{"add": value}
+				}
+			}
 			in = Row{"rows": rows, "values": map[string]any(values)}
 		}
 	} else {

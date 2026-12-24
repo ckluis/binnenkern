@@ -103,13 +103,13 @@
   box.innerHTML=html
   const form=mine.form=box.content.querySelector('form')
   old.hidden=true;old.append(...spot.childNodes);spot.append(old,form);spot.dataset.editing=''
-  const control=[...form.elements].find(x=>x.type!=='hidden'&&x.name),before=control.value
+  const control=[...form.elements].find(x=>x.type!=='hidden'&&x.name),before=worth(control)
   let was=before
-  const changed=()=>control.value!==was
+  const changed=()=>worth(control)!==was
   let byKey=false
   // This choice needs more than itself, such as a reason.
   const asks=()=>{
-   const name=control.selectedOptions?.[0]?.dataset.ask
+   const name=!control.multiple&&control.selectedOptions?.[0]?.dataset.ask
    if(!name)return false
    close()
    ask('resource='+resource+'&id='+id).then(found=>{
@@ -169,7 +169,7 @@
     fresh=box.content.querySelector('form')
    }catch(error){return now===mine?problem(form,error):notice(error.message)}
    if(now!==mine)return
-   const version=[...form.elements].find(x=>x.type==='hidden'),other=[...fresh.elements].find(x=>x.name===control.name),theirs=other.value
+   const version=[...form.elements].find(x=>x.type==='hidden'),other=[...fresh.elements].find(x=>x.name===control.name),theirs=worth(other)
    version.value=[...fresh.elements].find(x=>x.name===version.name).value
    if(theirs===was)return save(next)
    const settled=async()=>{
@@ -177,11 +177,11 @@
     const at=find(target,name)
     if(at)rest(at.holder,at.spot)
    }
-   if(theirs===control.value)return settled()
+   if(theirs===worth(control))return settled()
    was=theirs
    const said=one('[data-error]',form)||document.createElement('p'),shown=document.createElement('strong')
    const lang=document.documentElement.lang||undefined
-   shown.textContent=theirs===''?'nothing':other.type==='number'?Number(theirs).toLocaleString(lang):other.type==='date'?new Date(theirs+'T00:00').toLocaleDateString(lang,{day:'numeric',month:'short',year:'numeric'}):(other.selectedOptions?.[0]?.textContent||theirs).trim()
+   shown.textContent=theirs===''?'nothing':other.type==='number'?Number(theirs).toLocaleString(lang):other.type==='date'?new Date(theirs+'T00:00').toLocaleDateString(lang,{day:'numeric',month:'short',year:'numeric'}):(other.multiple&&[...other.selectedOptions].map(x=>x.text).join(', ')||other.selectedOptions?.[0]?.textContent||theirs).trim()
    said.dataset.error='';said.setAttribute('role','alert')
    const mineButton=document.createElement('button'),theirButton=document.createElement('button')
    mineButton.type=theirButton.type='button'
@@ -198,6 +198,7 @@
   form.addEventListener('submit',e=>{e.preventDefault();e.stopPropagation();asks()||(changed()?save():close(true))})
   form.addEventListener('pointerdown',()=>{byKey=false})
   form.addEventListener('change',e=>{
+   if(control.multiple)return e.stopPropagation()
    if(control.localName!=='select'&&!control.closest('[data-picker]'))return
    e.stopPropagation()
    // Letters and arrows go through the choices of a closed list. Enter, Tab or
@@ -226,6 +227,7 @@
   field.focus()
   if(field.type==='text'||field.type==='number')field.select()
   // The choices are open at once, where the browser allows it.
+  if(control.multiple)field.click()
   if(field.localName==='select')try{field.showPicker()}catch{/* The list opens with a click. */}
  }
  // One value for all picked rows: the control follows the chosen field.

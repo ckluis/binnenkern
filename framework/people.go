@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"strings"
 )
 
 // People ties the users of an application to records about them, such as
@@ -36,7 +37,7 @@ type Above struct {
 
 // sees tells whether a role reads any record of a resource.
 func (p Policy) sees(route string) bool {
-	return slices.Contains(p.Shared, route) || p.Owner[route] != "" || p.Near[route].Field != ""
+	return slices.Contains(p.Shared, route) || p.Owner[route] != "" || p.Near[route].Field != "" || slices.Contains(p.Inside, route)
 }
 
 func (a *Engine) checkPeople() error {
@@ -139,6 +140,18 @@ func (a *Engine) nearby(user int, n Near, route *Resource, field *Field) func(Ro
 	}
 	in := a.inView(route, n.Scope)
 	return func(x Row) bool { return x[field.Key] != nil && about[num(x[field.Key])] && (in == nil || in(x)) }
+}
+
+// inSome tests whether a record is in one of several views.
+func (a *Engine) inSome(r *Resource, views string) func(Row) bool {
+	var tests []func(Row) bool
+	for _, view := range strings.Fields(views) {
+		tests = append(tests, a.inView(r, view))
+	}
+	if len(tests) == 0 {
+		return nil
+	}
+	return func(x Row) bool { return slices.ContainsFunc(tests, func(in func(Row) bool) bool { return in(x) }) }
 }
 
 // nearSQL is the same test for PostgreSQL.
@@ -262,6 +275,11 @@ func (c *Config) everyone() {
 		add(&p.Create, e.Create)
 		add(&p.Edit, e.Edit)
 		add(&p.Email, e.Email)
+		for _, route := range e.Inside {
+			if !slices.Contains(p.Shared, route) {
+				add(&p.Inside, []string{route})
+			}
+		}
 		c.Policies[role] = p
 	}
 }

@@ -22,6 +22,17 @@ type Plan struct {
 	Done string `json:"Done,omitempty"`
 	// Weekdays leaves Saturdays and Sundays out when records are moved along.
 	Weekdays bool `json:"Weekdays,omitempty"`
+	// Marks are days of their own on the bar, such as the milestones of a
+	// project. Group is a link that puts the bars under headings.
+	Marks *PlanMarks `json:"Marks,omitempty"`
+	Group string     `json:"Group,omitempty"`
+}
+
+// PlanMarks are records with a day in Date that belong to a planned one by Link.
+type PlanMarks struct {
+	Resource, Link, Date string
+	// Done names a view of those that were reached.
+	Done string `json:"Done,omitempty"`
 }
 
 const planAction = "@plan"
@@ -49,6 +60,15 @@ func (a *Engine) checkPlans() error {
 		}
 		if p.Done != "" && a.config.Views[route][p.Done] == nil {
 			return fmt.Errorf("plan %s needs a view of what is done", route)
+		}
+		if f := own(p.Group, "integer"); p.Group != "" && (f == nil || f.Ref == "" || f.Ref == route) {
+			return fmt.Errorf("plan %s needs a link to group by", route)
+		}
+		if m := p.Marks; m != nil {
+			on := a.resource(m.Resource)
+			if on == nil || on.field(m.Link) == nil || on.field(m.Link).Ref != route || on.field(m.Date) == nil || on.field(m.Date).Type != "date" || m.Done != "" && a.config.Views[m.Resource][m.Done] == nil {
+				return fmt.Errorf("invalid marks for the plan %s", route)
+			}
 		}
 	}
 	return nil
@@ -195,6 +215,15 @@ type Bar struct {
 	// Free is false when dates of this record cannot change.
 	Done, Late, Free bool
 	Record           Row
+	// Heading starts a group with this bar, and Group is its record.
+	Heading string
+	Group   int
+	Marks   []PlanMark
+}
+type PlanMark struct {
+	ID, X, Y   int
+	Title, Day string
+	Done, Late bool
 }
 
 const planRow, planHead, mostPlanned = 36, 46, 400
@@ -224,9 +253,29 @@ func (a *Engine) laidOut(route string, rows []Row, scale string) (*Timeline, err
 			continue
 		}
 		first, last = min(first, from), max(last, until)
+		var marks []PlanMark
+		if m := p.Marks; m != nil && a.resource(m.Resource) != nil {
+			on := a.resource(m.Resource)
+			link, date := on.field(m.Link), on.field(m.Date)
+			if link != nil && date != nil {
+				for _, y := range a.state.where(m.Resource, link.Key, float64(id)) {
+					day := argString(y, date.Key)
+					if day == "" {
+						continue
+					}
+					first, last = min(first, day), max(last, day)
+					reached := m.Done != "" && a.eligible(Action{Resource: m.Resource, Scope: m.Done}, y)
+					marks = append(marks, PlanMark{ID: num(y["id"]), Title: a.recordTitle(*on, y), Day: day, Done: reached, Late: !reached && day < today})
+				}
+			}
+		}
+		group := 0
+		if f := r.field(p.Group); f != nil {
+			group = num(x[f.Key])
+		}
 		done := a.finished(p, r, x)
 		t.Bars = append(t.Bars, Bar{ID: id, Version: num(x["version"]), Index: len(t.Bars), Title: a.recordTitle(*r, x), From: from, Until: until, Done: done, Late: !done && until < today,
-			Free: a.mayWrite(route, true, a.policy == nil) && a.editable(*r, x), Record: row})
+			Free: a.mayWrite(route, true, a.policy == nil) && a.editable(*r, x), Record: row, Marks: marks, Group: group})
 	}
 	// Records that wait for each other stay together, below the first of them.
 	where := map[int]Bar{}
@@ -246,9 +295,26 @@ func (a *Engine) laidOut(route string, rows []Row, scale string) (*Timeline, err
 		}
 		head[b.ID] = at
 	}
+	// The groups come in the order in which their work begins, and what has no
+	// group comes last.
+	places, begins := map[int]int{}, map[int]string{}
+	for _, b := range t.Bars {
+		if was, ok := begins[b.Group]; !ok || b.From < was {
+			begins[b.Group] = b.From
+		}
+	}
+	groups := slices.SortedFunc(maps.Keys(begins), func(x, y int) int {
+		if (x == 0) != (y == 0) {
+			return cmp.Compare(y, x)
+		}
+		return cmp.Or(strings.Compare(begins[x], begins[y]), x-y)
+	})
+	for i, g := range groups {
+		places[g] = i
+	}
 	slices.SortStableFunc(t.Bars, func(x, y Bar) int {
 		p, q := head[x.ID], head[y.ID]
-		return cmp.Or(strings.Compare(p.From, q.From), p.ID-q.ID, strings.Compare(x.From, y.From), strings.Compare(x.Until, y.Until))
+		return cmp.Or(cmp.Compare(places[x.Group], places[y.Group]), strings.Compare(p.From, q.From), p.ID-q.ID, strings.Compare(x.From, y.From), strings.Compare(x.Until, y.Until))
 	})
 	begin, _ := dated(first)
 	end, _ := dated(last)
@@ -278,7 +344,20 @@ func (a *Engine) laidOut(route string, rows []Row, scale string) (*Timeline, err
 		return int(math.Round(d.Sub(begin).Hours()/24)) * t.Day
 	}
 	t.From, t.Until = dayText(begin), dayText(end)
-	t.Rows, t.Width, t.Height, t.Today = len(t.Bars), days*t.Day, planHead+max(1, len(t.Bars))*planRow, x(today)+t.Day/2
+	if f := r.field(p.Group); f != nil && a.resource(f.Ref) != nil {
+		for i := range t.Bars {
+			if i > 0 && t.Bars[i].Group == t.Bars[i-1].Group {
+				continue
+			}
+			t.Rows++
+			t.Bars[i].Heading = "Without " + strings.ToLower(f.Label)
+			if y := a.state.find(f.Ref, t.Bars[i].Group); y != nil {
+				t.Bars[i].Heading = a.recordTitle(*a.resource(f.Ref), y)
+			}
+		}
+	}
+	t.Rows += len(t.Bars)
+	t.Width, t.Height, t.Today = days*t.Day, planHead+max(1, t.Rows)*planRow, x(today)+t.Day/2
 	for d := begin; !d.After(end); d = d.AddDate(0, 0, 1) {
 		at := x(dayText(d))
 		if len(t.Months) == 0 || d.Day() == 1 {
@@ -303,10 +382,18 @@ func (a *Engine) laidOut(route string, rows []Row, scale string) (*Timeline, err
 			t.Months[i].Label = ""
 		}
 	}
+	line := 0
 	for i := range t.Bars {
 		b := &t.Bars[i]
-		b.Index = i
-		b.X, b.Y, b.Height = x(b.From), planHead+i*planRow+7, planRow-14
+		if b.Heading != "" {
+			line++
+		}
+		b.Index = line
+		b.X, b.Y, b.Height = x(b.From), planHead+line*planRow+7, planRow-14
+		line++
+		for j := range b.Marks {
+			b.Marks[j].X, b.Marks[j].Y = x(b.Marks[j].Day)+t.Day/2, b.Y+b.Height/2
+		}
 		b.Width = x(b.Until) + t.Day - b.X
 		b.Edge = b.X + b.Width - 8
 		b.Length = b.Width / t.Day

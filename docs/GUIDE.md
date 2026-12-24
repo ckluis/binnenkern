@@ -1140,6 +1140,8 @@ Set `BINNENKERN_SCHEDULES=off`, or `HoldSchedules` in the Go options, for a copy
 - `Done` names a view of finished records. They hold up nothing and stay where they were.
 - `Weekdays` skips Saturdays and Sundays when records move along.
 
+`"Group": "prj_ini_fk"` puts the bars under headings, one for each record that this link names. `"Marks": {"Resource": "milestones", "Link": "mls_prj_fk", "Date": "mls_date", "Done": "reached"}` draws days of their own on a bar, and `Done` names the view of those that were reached.
+
 In a page, `timeline "tasks" .rows .args.zoom` returns bars with their place in pixels, the paths between them, the marks for days, weeks and months, and the rows without dates. Records that wait for each other stay together. Draw each bar as a `<g data-span data-key="…">` with a `data-bar` inside a `data-plan` element. People then drag a bar or its end, or use the arrow keys, Shift for the end, Enter to save and Escape to leave it. The ERP has a complete example in `app/components/plan-view.html`.
 
 ### Measure time against a promise
@@ -1819,6 +1821,87 @@ Set `Party` in `Presentation` to the link with the customer or supplier of a doc
 
 `Actions` orders the buttons of a record: the usual next step first and what ends the work last. Any that you leave out come after these.
 
+### Give every team its own steps
+
+`Stages` lets each group of people name the steps of its work, while the application keeps one set of kinds that every page understands:
+
+```json
+"Stages": {"tasks": {"State": "tsk_tst_fk", "Stage": "tsk_stage", "Group": "tsk_tem_fk", "Of": "tst_tem_fk",
+  "Name": "tst_name", "Kind": "tst_kind", "Order": "tst_place",
+  "Done": "tsk_done", "Finished": ["Done", "Cancelled"], "Opens": "To do",
+  "Started": "tsk_begun", "Active": ["In progress"], "Ended": "tsk_ended",
+  "Outside": {"Flag": "tem_triage", "Kind": "Triage", "Owner": "tsk_usr_owner_fk"},
+  "First": [{"Name": "To do", "Kind": "To do"}, {"Name": "Done", "Kind": "Done"}]}}
+```
+
+`State` links a record to a step, `Stage` holds the kind of that step, and `Done` is a yes or no. Change any of the three and the others follow. A record that goes to another team gets the step of the same kind there. A new team starts with the steps in `First`. Without `Group` everybody shares the same steps.
+
+`Outside` is for a team that looks at new work first. When its `Flag` is on, a record from somebody who is not a member starts in `Kind`. `Owner` takes the sender's own name out of the record, because sending work is not taking it.
+
+In a page, `states "tasks" $team` lists the steps in order.
+
+### Keep a team private
+
+`Circles` names a group with members. In a private one only the members see the group and its records, whatever their role shows them otherwise. Administrators see everything.
+
+```json
+"Circles": {"teams": {"Private": "tem_private", "Members": "team_members", "Of": "tmb_tem_fk", "Who": "tmb_usr_fk",
+  "Active": "tmb_active", "Creator": true, "Records": {"tasks": "tsk_tem_fk", "cycles": "cyc_tem_fk"}}}
+```
+
+`Creator` makes whoever opens a team its first member. With `Active`, a yes or no on the membership, somebody who left stays in the list and sees nothing more. In `Policies`, `"Inside": ["tasks"]` gives a role the records of the teams it belongs to, next to its own.
+
+To let people follow what they asked for, add a link to a user with `"default": "$me"` and `"Near": {"tasks": {"Field": "tsk_usr_asked_fk", "Reach": "self"}}` to the role. They keep reading the record when somebody else takes it.
+
+### Choose several records in one field
+
+A text field with `"many": "labels"` holds any number of records of one list, such as the labels of a task. `"fits"` limits the choice to a view. Send the numbers as `"3,7"`, or change them without knowing the rest with `{"add": [3], "remove": [7]}`. A filter with `eq` finds the records that have one of them. `chosen "tasks" "tsk_labels" .tsk_labels` gives a page the records themselves, each with `id`, `name` and `row`.
+
+### Relate records to each other
+
+`Relations` ties two records of one kind, such as a task that blocks another:
+
+```json
+"Relations": {"tasks": {"List": "task_ties", "From": "tre_tsk_from_fk", "To": "tre_tsk_to_fk", "Kind": "tre_kind",
+  "Blocked": "tsk_blocked", "Done": "tsk_done", "Kinds": [
+    {"Name": "Blocks", "Inverse": "Blocked by", "Straight": true, "Holds": true},
+    {"Name": "Duplicate of", "Inverse": "Duplicated by", "Straight": true, "Stage": "Cancelled"},
+    {"Name": "Related to"}]}}
+```
+
+Both sides show the tie, each in its own words. `Straight` kinds never go around in a circle. `Holds` keeps `Blocked` on yes until what comes first is done. `Stage` closes the first record, such as a duplicate.
+
+Send `id`, `kind` and `other` to `POST /api/relations/tasks`. `other` can be a number such as *TSK-12*. `"remove": true` takes the tie away, and a form sends `remove=yes`. In a page, `relations "tasks" .tsk_id` lists the ties per kind and `relationWords "tasks"` the words to choose from.
+
+### Put records below each other
+
+`"Trees": {"tasks": {"Parent": "tsk_tsk_above_fk", "Upward": "tem_up", "Downward": "tem_down", "Same": ["tsk_tem_fk"]}}` makes a tree of one list, up to twelve levels deep. Nothing can end up below itself. `Upward` and `Downward` name a yes or no on the team: the last record below closes the one above it, or the one above closes what is below. `Same` lists the fields that a new record takes over.
+
+`joined` puts lists of rows after each other, such as the open tasks and those of last week. `branches "tasks" .tsk_id "tsk_id"` gives what is below a record, each with `deep`, `id` and `row`, and `ancestors "tasks" .tsk_id` what is above it.
+
+### Work in periods that repeat
+
+`Rounds` makes a period for every team ahead of time, such as cycles of two weeks:
+
+```json
+"Rounds": {"cycles": {"Group": "cyc_tem_fk", "Number": "cyc_number", "Name": "cyc_name", "From": "cyc_from", "Until": "cyc_until",
+  "Closed": "cyc_closed", "Weeks": "tem_weeks", "Day": "tem_day", "Ahead": "tem_ahead",
+  "Work": "tasks", "Link": "tsk_cyc_fk", "Stay": ["Triage", "Backlog"], "Points": "tsk_points",
+  "Totals": {"Count": "cyc_count", "Done": "cyc_done", "Moved": "cyc_moved"}}}
+```
+
+The team sets how many weeks a period takes, the day it starts and how many wait. An action or a schedule sets `Closed` when it is over. What is open then moves to the next period, except the kinds in `Stay`, and the numbers in `Totals` keep what was achieved.
+
+`roundNow "cycles" $team` is the period of today. `round "cycles" .cyc_id` gives its `state`, `left`, `count`, `done`, `points` and `donePoints`, and `days` for a chart: what was done by the end of each day, and whether it is a day of rest.
+
+### Change records with one letter
+
+`"Keys": {"s": "tsk_tst_fk", "a": "tsk_usr_owner_fk"}` in `Presentation` lets people press S on a row and choose a step. With ticked rows it changes all of them. The message that follows offers to undo it, which gives every record back what it had. Every field needs a place in `Inline`, and J, K, X, E and C are taken. `"Usual": {"tsk_points": [1, 2, 3, 5, 8]}` offers numbers to choose from.
+
+Put `data-keys="{{keys "tasks"}}"` on the list, or on a record together with `data-for="tasks/12"`. A button with `data-key-for="tsk_tst_fk"` opens the same choices for people without a keyboard.
+
+A group or lane with `data-put="tsk_tst_fk=4"` accepts rows that have `draggable="true"` and `data-key`. `data-put-label` says where they went. `puts "tasks" .` gives the value for a group of a list.
+
 ### Choose or add a record
 
 `{{template "reference" ...}}` gives one field to search and choose from. It matches any part of a name, also without accents, and works with the arrows and Enter. Up to seven records without a small form stay a plain list. The form keeps a native control with the value, so scripts, drafts and a reset go on working.
@@ -2016,7 +2099,7 @@ Set BINNENKERN_IDENTITIES to the absolute path of an app-specific JSON file outs
 
 Use Basic with login and secret or Bearer with the secret. Leave the demo password and legacy reader token unset for named-only access. Without credentials the loopback demo grants full access. Secrets are stored in plaintext in the local configuration. This setup is for local development.
 
-A role in `Policies` can share a resource without all of it. `"Hidden": {"projects": ["prj_margin"]}` leaves fields out of pages, the API, exports, search and Help. A field the role needs for its work cannot be hidden, and the app says so at the start. `"Only": {"tasks": "project_work"}` limits a shared resource to the records in a view.
+A role in `Policies` can share a resource without all of it. `"Hidden": {"projects": ["prj_margin"]}` leaves fields out of pages, the API, exports, search and Help. A field the role needs for its work cannot be hidden, and the app says so at the start. `"Only": {"tasks": "project_work"}` limits a shared resource to the records in a view. Name several views with a space between them for the records in any of them.
 
 ### Project decisions and their examples
 
