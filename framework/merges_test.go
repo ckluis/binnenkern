@@ -173,6 +173,7 @@ func TestMerges(t *testing.T) {
 
 	// Everything belongs to the first one, with its totals.
 	has(t, a.do("POST", "/api/merges/customers", body(1, 2, `,"take":["cus_rank"]`), 200), `"merged":2`)
+	has(t, a.get("/customers/1"), "[CUS-2 Merged CUS-2 into CUS-1 name=Harbour Foods Ltd")
 	a.token = "admin"
 	holds(t, a.one("customers/1"), map[string]any{"cus_name": "Harbor Foods", "cus_city": "Boston", "cus_site": "harbor.example", "cus_rank": "B", "cus_owes": 700, "cus_most": 300, "cus_limit": nil})
 	holds(t, a.one("customers/3"), map[string]any{"cus_cus_parent_fk": 1})

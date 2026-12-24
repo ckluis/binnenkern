@@ -258,8 +258,10 @@ type Config struct {
 	Capacity   map[string]Capacity  `json:"Capacity,omitempty"`
 	// Analyses compare figures by any subject. Outlooks say what is expected per
 	// week, and Envelopes how much of an amount is used.
-	Analyses  map[string]Analysis `json:"Analyses,omitempty"`
-	Outlooks  map[string]Outlook  `json:"Outlooks,omitempty"`
+	Analyses map[string]Analysis `json:"Analyses,omitempty"`
+	Outlooks map[string]Outlook  `json:"Outlooks,omitempty"`
+	// Forecasts say how a period will end next to its goals.
+	Forecasts map[string]Forecast `json:"Forecasts,omitempty"`
 	Envelopes map[string]Envelope `json:"Envelopes,omitempty"`
 	// Traces give goods batches and serial numbers that follow every move.
 	// Codes are the fields a scanner finds records by.
@@ -1128,6 +1130,9 @@ func (a *Engine) checkModel() error {
 		return err
 	}
 	if err := a.checkAnalyses(); err != nil {
+		return err
+	}
+	if err := a.checkForecasts(); err != nil {
 		return err
 	}
 	if err := a.checkOutlooks(); err != nil {

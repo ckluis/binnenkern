@@ -122,7 +122,7 @@ func (a *Engine) checkAnalyses() error {
 }
 
 // askedWith are words in the address that are not subjects.
-var askedWith = []string{"by", "period", "compare", "limit", "format", "sort", "page", "q", "scope"}
+var askedWith = []string{"by", "since", "period", "compare", "limit", "format", "sort", "page", "q", "scope"}
 
 func (d Analysis) subject(name string) *Subject {
 	if i := slices.IndexFunc(d.Subjects, func(x Subject) bool { return x.Name == name }); i >= 0 {
@@ -155,7 +155,8 @@ func (a *Engine) addedUp() []Source {
 func (a *Engine) mayFigure(name string, editor bool) bool {
 	_, one := a.config.Analyses[name]
 	_, two := a.config.Outlooks[name]
-	if !one && !two {
+	_, three := a.config.Forecasts[name]
+	if !one && !two && !three {
 		return false
 	}
 	if a.policy == nil {
@@ -168,6 +169,12 @@ func (a *Engine) mayFigure(name string, editor bool) bool {
 func (a *Engine) checkFigures(p Policy) error {
 	for _, name := range sortedKeys(p.Figures) {
 		own := p.Figures[name]
+		if d, ok := a.config.Forecasts[name]; ok {
+			if x := d.subject(own); own != "" && (x == nil || x.Circle != "" || !a.leadsToPerson(d.Resource, x.Path)) {
+				return fmt.Errorf("cannot be kept to its own %s by %s", name, own)
+			}
+			continue
+		}
 		d, ok := a.config.Analyses[name]
 		if _, outlook := a.config.Outlooks[name]; !ok && !(outlook && own == "") {
 			return fmt.Errorf("reads unknown figures %s", name)
@@ -180,6 +187,12 @@ func (a *Engine) checkFigures(p Policy) error {
 		}
 	}
 	return nil
+}
+
+// leadsToPerson tells whether a path ends at whoever can sign in.
+func (a *Engine) leadsToPerson(route, path string) bool {
+	_, f, _ := a.way(a.resource(route), path)
+	return f != nil && a.config.IdentityResource != "" && f.Ref == a.config.IdentityResource
 }
 
 // mine are the caller and the people of the team.
@@ -576,6 +589,11 @@ func (a *Engine) figuresHTTP(w http.ResponseWriter, r *http.Request, editor bool
 		result(w, v, e)
 		return true
 	}
+	if name, ok := strings.CutPrefix(r.URL.Path, "/api/forecasts/"); ok {
+		v, e := a.forecast(name, ask, editor)
+		result(w, v, e)
+		return true
+	}
 	if name, ok := strings.CutPrefix(r.URL.Path, "/api/envelopes/"); ok {
 		v, e := a.figuresCall("envelope", Row{"name": name, "resource": ask.Get("resource"), "id": float64(parseID(ask.Get("id")))}, editor)
 		result(w, v, e)
@@ -638,6 +656,8 @@ func (a *Engine) figuresCall(kind string, in Row, editor bool) (any, error) {
 		return a.analysis(name, ask, editor)
 	case "outlook":
 		return a.outlook(name, ask, editor)
+	case "forecast":
+		return a.forecast(name, ask, editor)
 	}
 	if route := argString(in, "resource"); route != "" {
 		return a.affects(name, route, in["id"])
@@ -650,7 +670,7 @@ func (a *Engine) figuresCall(kind string, in Row, editor bool) (any, error) {
 
 // figureTools offers only what this caller can read.
 func (a *Engine) figureTools(editor bool) []Row {
-	var analyses, outlooks, envelopes []string
+	var analyses, outlooks, forecasts, envelopes []string
 	for _, name := range sortedKeys(a.config.Analyses) {
 		if a.mayFigure(name, editor) {
 			analyses = append(analyses, name)
@@ -659,6 +679,11 @@ func (a *Engine) figureTools(editor bool) []Row {
 	for _, name := range sortedKeys(a.config.Outlooks) {
 		if a.mayFigure(name, editor) {
 			outlooks = append(outlooks, name)
+		}
+	}
+	for _, name := range sortedKeys(a.config.Forecasts) {
+		if a.mayFigure(name, editor) {
+			forecasts = append(forecasts, name)
 		}
 	}
 	for _, name := range sortedKeys(a.config.Envelopes) {
@@ -673,6 +698,9 @@ func (a *Engine) figureTools(editor bool) []Row {
 	}
 	if len(outlooks) > 0 {
 		out = append(out, tool("outlook", "Say what is expected to come in and go out per week or month, and the balance after each. Late is how many days later others pay than agreed.", schema(Row{"name": Row{"type": "string", "enum": outlooks}, "by": Row{"type": "string", "enum": []string{"week", "month"}}, "count": Row{"type": "integer", "minimum": 1, "maximum": mostBuckets}, "late": Row{"type": "integer", "minimum": 0, "maximum": 365}}, "name")))
+	}
+	if len(forecasts) > 0 {
+		out = append(out, tool("forecast", "Say how a period will end next to its goal: what is won, what people are sure of, what may come on top, and what changed in the last days. Only keeps to chosen subjects, by their number.", schema(Row{"name": Row{"type": "string", "enum": forecasts}, "by": text, "period": text, "since": Row{"type": "integer", "minimum": 1, "maximum": 366}, "only": Row{"type": "object"}}, "name")))
 	}
 	if len(envelopes) > 0 {
 		out = append(out, tool("envelope", "Say how much of an amount such as a budget is used and left. With a resource, id is a document, and the answer says what that document does to it.", schema(Row{"name": Row{"type": "string", "enum": envelopes}, "resource": text, "id": Row{"type": "integer", "minimum": 1}}, "name")))

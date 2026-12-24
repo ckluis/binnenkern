@@ -321,7 +321,7 @@ func (a *Engine) call(editor bool, name string, in Row) (any, error) {
 		n, _ := in["quantity"].(float64)
 		return a.planning(name, argString(in, "name"), num(in["id"]), num(in["days"]), n)
 	}
-	if name == "analysis" || name == "outlook" || name == "envelope" {
+	if name == "analysis" || name == "outlook" || name == "forecast" || name == "envelope" {
 		return a.figuresCall(name, in, editor)
 	}
 	if a.config.OwnReports != nil && (name == "report" || name == "report_choices") {
@@ -518,7 +518,7 @@ func readRPC(raw []byte) bool {
 		return true
 	case "tools/call":
 		switch m.Params.Name {
-		case "execution_context", "convert_measure", "inbox", "discussion", "rooms", "record_files", "record_emails", "statement", "suggestions", "structure", "supply", "capacity", "analysis", "outlook", "envelope", "evaluations", "replay_evaluations", "guide", "ask", "explore", "explain", "inspect", "plan", "help", "help_goal", "ontology", "semantic_query", "capabilities", "describe_operations", "feedback_targets", "list_feedback", "list_workflows", "get_activity":
+		case "execution_context", "convert_measure", "inbox", "discussion", "rooms", "record_files", "record_emails", "statement", "suggestions", "structure", "supply", "capacity", "analysis", "outlook", "forecast", "envelope", "evaluations", "replay_evaluations", "guide", "ask", "explore", "explain", "inspect", "plan", "help", "help_goal", "ontology", "semantic_query", "capabilities", "describe_operations", "feedback_targets", "list_feedback", "list_workflows", "get_activity":
 			return true
 		}
 		return strings.HasPrefix(m.Params.Name, "get_") || strings.HasPrefix(m.Params.Name, "list_") || strings.HasPrefix(m.Params.Name, "report_")

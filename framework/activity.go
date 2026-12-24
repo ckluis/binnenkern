@@ -306,7 +306,7 @@ func (v *view) entry(e Row) Row {
 	main := v.a.main()
 	person, _ := strconv.Atoi(plain(e["actor"]))
 	// A template stops at a name that is not there.
-	x["who"], x["route"], x["record"], x["number"], x["changes"] = "", "", 0, "", []Row{}
+	x["who"], x["route"], x["record"], x["number"], x["changes"], x["merged"] = "", "", 0, "", []Row{}, false
 	switch {
 	case person > 0:
 		x["who"] = cmp.Or(main.userName(person), "Somebody who left")
@@ -320,6 +320,7 @@ func (v *view) entry(e Row) Row {
 		if r := &v.a.model[i]; r.Alias == e["kind"] {
 			x["route"], x["record"] = r.Route, num(e["id"])
 			x["number"] = numberOf(r, num(e["id"]))
+			x["merged"] = strings.HasPrefix(argString(e, "text"), "Merged "+numberOf(r, num(e["id"]))+" into ")
 		}
 	}
 	return x
@@ -350,7 +351,7 @@ func (v *view) discreet(x Row, changed int) {
 	delete(x, "step")
 	delete(x, "save")
 	switch {
-	case route == "" || !v.a.reads(route, id):
+	case route == "" || !v.a.reads(route, cmp.Or(v.a.main().state.into(route, id), id)):
 		x["hidden"] = true
 	case changed > 0 && len(list) == 0:
 		// Only fields changed that this role does not see.

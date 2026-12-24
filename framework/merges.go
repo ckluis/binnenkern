@@ -368,7 +368,7 @@ func (a *Engine) likeness(r Resource, x Row) []string {
 // twins lists the visible records that are probably the same as this one.
 func (v *view) twins(route string, id any) []Row {
 	r, at := v.a.resource(route), idIn(id)
-	if r == nil || !v.a.mayMerge(route, v.a.policy == nil) || v.a.main().state.distant(route) != nil {
+	if r == nil || !v.a.mayMerge(route, v.a.policy == nil) {
 		return nil
 	}
 	x := v.a.state.find(route, at)
@@ -378,7 +378,7 @@ func (v *view) twins(route string, id any) []Row {
 	apart := v.a.main().state.Apart
 	mine := v.a.likeness(*r, x)
 	var out []Row
-	for _, y := range v.a.state.all(route) {
+	for _, y := range v.a.maybeTwins(r, x) {
 		if n := num(y["id"]); n == at || apart[pairKey(route, at, n)] {
 			continue
 		}
@@ -386,6 +386,28 @@ func (v *view) twins(route string, id any) []Row {
 			out = append(out, v.a.context(*r, y, 0))
 		}
 	}
+	return out
+}
+
+// maybeTwins are the records worth comparing with one. A list that stays in
+// PostgreSQL is not read whole for one page, so there only the ones with a
+// value that is exactly the same count.
+func (a *Engine) maybeTwins(r *Resource, x Row) []Row {
+	if a.main().state.distant(r.Route) == nil {
+		return a.state.all(r.Route)
+	}
+	found := map[int]Row{}
+	for _, set := range a.config.Merges[r.Route].Alike {
+		f := r.field(set[0])
+		if f == nil || !present(x[f.Key]) || a.masks(*f) {
+			continue
+		}
+		for _, y := range a.state.where(r.Route, f.Key, x[f.Key]) {
+			found[num(y["id"])] = y
+		}
+	}
+	out := slices.Collect(maps.Values(found))
+	inOrder(out)
 	return out
 }
 
