@@ -489,8 +489,9 @@ func (a *Engine) advance(s *State, run *Run, now time.Time) error {
 				continue
 			}
 			event["workflow"] = run.Name
-			event["run"] = run.ID
-			event["step"] = run.Next
+			// The type that a restarted server reads.
+			event["run"] = float64(run.ID)
+			event["step"] = float64(run.Next)
 		}
 	}
 	run.Status = "done"
