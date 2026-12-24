@@ -557,9 +557,15 @@ func (v *view) functions(ctx Row) template.FuncMap {
 		"numberTrail":   func(name string, id any) (Row, error) { return v.a.numberTrail(name, int(quantityOf(id))) },
 		"numberHistory": func(name string, id any) (Row, error) { return v.a.numberHistory(name, int(quantityOf(id))) },
 		"proposals":     v.a.proposals, "workload": v.a.workload,
-		"week":      v.weekPage,
-		"schedules": func() []Row { return v.a.schedules() },
-		"upcoming":  func(name string, id any, n int) []string { return v.a.upcoming(name, idIn(id), n) },
+		"week":        v.weekPage,
+		"schedules":   func() []Row { return v.a.schedules() },
+		"automations": func() []Row { return v.a.automations() },
+		// automation has one rule for a form, or the draft on the page.
+		"automation": func(id any) (Row, error) {
+			return v.a.automation(int(quantityOf(id)), v.args.Get("_rule"), v.args.Get("of"))
+		},
+		"automationRuns": func(id any) []Row { return v.a.automationRuns(int(quantityOf(id)), v.args.Get("status"), 50) },
+		"upcoming":       func(name string, id any, n int) []string { return v.a.upcoming(name, idIn(id), n) },
 		"letters": func(route, rows, template string) Row {
 			ids := []int{}
 			for part := range strings.SplitSeq(rows, ",") {

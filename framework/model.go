@@ -207,6 +207,8 @@ type Config struct {
 	Companies *Companies `json:"Companies,omitempty"`
 	// Schedules run actions on a date or by the calendar.
 	Schedules *Schedules `json:"Schedules,omitempty"`
+	// Automations are rules that an administrator makes.
+	Automations *Automations `json:"Automations,omitempty"`
 	// Inbox lists what waits for a person. Homes has the numbers on the home
 	// page of each role, and of the administrator under "admin".
 	Inbox  *Inbox              `json:"Inbox,omitempty"`
@@ -419,6 +421,11 @@ type Engine struct {
 	mailDone      chan struct{}
 	stopSchedules context.CancelFunc
 	schedulesDone chan struct{}
+	// automatedAt is the state in which no automation had anything to do, and
+	// chain lists the rules behind the change that is made now.
+	stopAutomations    context.CancelFunc
+	automationsDone    chan struct{}
+	automatedAt, chain string
 	// quietAt is the state in which no schedule had anything to do, and tried
 	// names the records that failed in this version today.
 	quietAt string
@@ -767,6 +774,7 @@ func Open(o Options) (*Engine, error) {
 		a.startDelivery()
 		a.startMail()
 		a.startSchedules()
+		a.startAutomations()
 		if a.group != nil && !o.ReadAPI {
 			a.group.startDealings()
 		}
@@ -792,6 +800,11 @@ func (a *Engine) Close() {
 		a.stopReports()
 		<-a.reportsDone
 		a.stopReports = nil
+	}
+	if a.stopAutomations != nil {
+		a.stopAutomations()
+		<-a.automationsDone
+		a.stopAutomations = nil
 	}
 	if a.stopSchedules != nil {
 		a.stopSchedules()
@@ -997,6 +1010,9 @@ func (a *Engine) checkModel() error {
 		return err
 	}
 	if err := a.checkSchedules(); err != nil {
+		return err
+	}
+	if err := a.checkAutomations(); err != nil {
 		return err
 	}
 	if err := a.checkInbox(); err != nil {
@@ -1502,6 +1518,9 @@ func (a *Engine) commit(s State) error {
 	}
 	a.clean(&s)
 	if e := a.settle(&s, false, false); e != nil {
+		return e
+	}
+	if e := a.queueRuns(&s); e != nil {
 		return e
 	}
 	a.refreshLinks(&s, false)

@@ -1,0 +1,792 @@
+package binnenkern
+
+import (
+	"cmp"
+	"context"
+	"encoding/json"
+	"fmt"
+	"maps"
+	"slices"
+	"strings"
+	"time"
+	"unicode/utf8"
+)
+
+// Automations are rules that an administrator makes while the application runs:
+// when this happens to a record, and it looks like that, then do these things.
+//
+// A rule and every run of it are records of ordinary resources, so they are
+// stored and backed up with the rest, and each company has its own. What starts
+// a run is saved together with the change that caused it. The run itself comes
+// right after, in a transaction of its own, so a rule that fails never stops
+// anybody from saving.
+type Automations struct {
+	Rules AutomationRules
+	Runs  AutomationRuns
+	// Page is the page that lists the rules, such as automations.
+	Page string `json:"Page,omitempty"`
+	// Resources are the records that rules can follow and change. The lists
+	// that an administrator added take part as well.
+	Resources []string
+}
+type AutomationRules struct {
+	Resource, Name, On, Rule, Person string
+	// Since is the day the rule was last switched on. Days before it do not count.
+	Since string
+}
+type AutomationRuns struct {
+	Resource, Rule, About, Status, At string
+	// Through lists the rules that led to this run. None of them starts again.
+	Through string
+	// Detail says what a run did, or why it could not.
+	Detail string
+}
+
+// automation is a rule as it is stored.
+type automation struct {
+	// Of names the records. It is empty for a rule that follows the calendar and
+	// only adds something new.
+	Of   string           `json:"of,omitempty"`
+	When automationWhen   `json:"when"`
+	Any  bool             `json:"any,omitempty"`
+	If   []automationTest `json:"if,omitempty"`
+	Then []automationStep `json:"then"`
+}
+type automationWhen struct {
+	// Kind is created, changed, fits, date or every. With fits a run starts when
+	// a record begins to meet the conditions.
+	Kind  string `json:"kind"`
+	Field string `json:"field,omitempty"`
+	// To limits a change to these new values.
+	To []string `json:"to,omitempty"`
+	// Days moves a run away from the date: -3 is three days before it.
+	Days  int    `json:"days,omitempty"`
+	Every string `json:"every,omitempty"`
+	On    string `json:"on,omitempty"`
+}
+type automationTest struct {
+	Field  string   `json:"field"`
+	Op     string   `json:"op"`
+	Values []string `json:"values,omitempty"`
+}
+type automationStep struct {
+	// Do is set, turns, run, create or write.
+	Do string `json:"do"`
+	// Values are what set and create fill in. A text such as $tsk_name takes a
+	// value of the record, and $in7days a day from now.
+	Values Row `json:"values,omitempty"`
+	// Field and People give the next record to the next person in turn.
+	Field  string `json:"field,omitempty"`
+	People []int  `json:"people,omitempty"`
+	Action string `json:"action,omitempty"`
+	Create string `json:"create,omitempty"`
+	// Text is a message on the record. {tsk_name} stands for a value of it.
+	Text string `json:"text,omitempty"`
+}
+
+const (
+	runWaiting = "Waiting"
+	runDone    = "Done"
+	runSkipped = "Skipped"
+	runFailed  = "Failed"
+
+	mostAutomations = 200
+	mostSteps       = 10
+	mostTests       = 10
+	// mostThrough ends a chain of rules that start each other.
+	mostThrough = 5
+)
+
+var automationStates = []string{runWaiting, runDone, runSkipped, runFailed}
+
+func (a *Engine) checkAutomations() error {
+	c := a.config.Automations
+	if c == nil {
+		return nil
+	}
+	if a.config.IdentityResource == "" {
+		return fmt.Errorf("automations need people")
+	}
+	u, n := c.Rules, c.Runs
+	if e := a.checkKept("automations", u.Resource, []wantedField{
+		{u.Name, "string", "", false, false, ""}, {u.On, "boolean", "", false, false, ""}, {u.Rule, "string", "", false, false, ""},
+		{u.Person, "integer", a.config.IdentityResource, false, true, ""}, {u.Since, "date", "", false, true, ""},
+	}); e != nil {
+		return e
+	}
+	if e := a.checkKept("automations", n.Resource, []wantedField{
+		{n.Rule, "integer", u.Resource, false, false, ""}, {n.About, "string", "", true, true, ""}, {n.Status, "string", "", false, false, ""},
+		{n.At, "string", "", false, false, ""}, {n.Through, "string", "", false, true, ""}, {n.Detail, "string", "", false, true, ""},
+	}); e != nil {
+		return e
+	}
+	if states := a.resource(n.Resource).field(n.Status).Enum; !slices.Equal(states, automationStates) {
+		return fmt.Errorf("%s needs the values %v", n.Status, automationStates)
+	}
+	for _, route := range c.Resources {
+		if a.resource(route) == nil || a.isLine(route) || slices.Contains(a.guarded(), route) {
+			return fmt.Errorf("automations cannot follow %s", route)
+		}
+	}
+	return nil
+}
+
+// automates tells whether rules can follow and change these records.
+func (a *Engine) automates(route string) bool {
+	c, r := a.config.Automations, a.resource(route)
+	return c != nil && r != nil && (slices.Contains(c.Resources, route) || r.Own != nil && r.Own.Archived == "")
+}
+
+// automating reads and writes the rules and their runs.
+type automating struct {
+	*Automations
+	full                                   *Engine
+	rules, runs                            *Resource
+	name, on, rule, person, since          string
+	of, about, status, at, through, detail string
+}
+
+func (a *Engine) automating() *automating {
+	c := a.config.Automations
+	if c == nil {
+		return nil
+	}
+	full := a.writer()
+	u, n := full.resource(c.Rules.Resource), full.resource(c.Runs.Resource)
+	k := func(r *Resource, name string) string { return r.field(name).Key }
+	return &automating{Automations: c, full: full, rules: u, runs: n,
+		name: k(u, c.Rules.Name), on: k(u, c.Rules.On), rule: k(u, c.Rules.Rule), person: k(u, c.Rules.Person), since: k(u, c.Rules.Since),
+		of: k(n, c.Runs.Rule), about: k(n, c.Runs.About), status: k(n, c.Runs.Status), at: k(n, c.Runs.At), through: k(n, c.Runs.Through), detail: k(n, c.Runs.Detail)}
+}
+
+func (c *automating) read(x Row) (automation, error) {
+	var out automation
+	e := json.Unmarshal([]byte(argString(x, c.rule)), &out)
+	return out, e
+}
+
+// settable tells whether a rule can fill in a field.
+func settable(f *Field) bool {
+	return f != nil && !f.Managed && !f.Derived && f.Formula == "" && !f.protected() && f.Key != "id" && f.Key != "version"
+}
+
+// testable tells whether a rule can look at a field.
+func testable(f *Field) bool { return f != nil && !f.protected() && f.Key != "version" }
+
+// proveAutomation refuses a rule that cannot work, in words for its maker.
+func (a *Engine) proveAutomation(x automation) error {
+	w := x.When
+	r := a.resource(x.Of)
+	if x.Of == "" {
+		if w.Kind != "every" || len(x.If) > 0 {
+			return fmt.Errorf("choose which records this is about")
+		}
+	} else if !a.automates(x.Of) {
+		return fmt.Errorf("automations cannot follow %s", inside(a.labelOf(x.Of)))
+	}
+	switch w.Kind {
+	case "created":
+	case "fits":
+		if len(x.If) == 0 {
+			return fmt.Errorf("add a condition, so that it is clear when a record starts to fit")
+		}
+	case "changed":
+		f := r.fieldOrNil(w.Field)
+		if !testable(f) {
+			return fmt.Errorf("choose the field that has to change")
+		}
+		for _, v := range w.To {
+			if _, e := a.automaticValue(*f, v); e != nil {
+				return e
+			}
+		}
+	case "date":
+		f := r.fieldOrNil(w.Field)
+		if !testable(f) || f.Type != "date" {
+			return fmt.Errorf("choose a date to follow")
+		}
+		if w.Days < -365 || w.Days > 365 {
+			return fmt.Errorf("stay within a year of the date")
+		}
+	case "every":
+		n := parseID(w.On)
+		if !(w.Every == "day" && w.On == "" || w.Every == "week" && slices.Contains(weekdays, w.On) || w.Every == "month" && n >= 1 && n <= 31) {
+			return fmt.Errorf("choose every day, a day of the week or a day of the month")
+		}
+	default:
+		return fmt.Errorf("choose what starts this automation")
+	}
+	if len(x.If) > mostTests {
+		return fmt.Errorf("there is room for %d conditions", mostTests)
+	}
+	for _, t := range x.If {
+		f := r.fieldOrNil(t.Field)
+		if !testable(f) {
+			return fmt.Errorf("choose a field for each condition")
+		}
+		bare := t.Op == "missing" || t.Op == "present"
+		if !bare && orders[t.Op] == "" {
+			return fmt.Errorf("choose how to compare %s", f.Label)
+		}
+		if bare != (len(t.Values) == 0) {
+			return fmt.Errorf("choose a value to compare %s with", f.Label)
+		}
+		for _, v := range t.Values {
+			if f.Type == "date" && (isRelativeDay("$"+v) || daysBack.MatchString(v)) {
+				continue
+			}
+			if _, e := a.automaticValue(*f, v); e != nil {
+				return e
+			}
+		}
+	}
+	if len(x.Then) == 0 || len(x.Then) > mostSteps {
+		return fmt.Errorf("add 1 to %d things to do", mostSteps)
+	}
+	for _, step := range x.Then {
+		if r == nil && step.Do != "create" {
+			return fmt.Errorf("without records, an automation can only add something new")
+		}
+		if e := a.proveStep(r, step); e != nil {
+			return e
+		}
+	}
+	return nil
+}
+
+func (a *Engine) proveStep(r *Resource, step automationStep) error {
+	fill := func(to *Resource) error {
+		for _, k := range slices.Sorted(maps.Keys(step.Values)) {
+			f := to.fieldOrNil(k)
+			if !settable(f) {
+				return fmt.Errorf("an automation cannot fill in %s", k)
+			}
+			v := step.Values[k]
+			if source, ok := strings.CutPrefix(fmt.Sprint(v), "$"); ok && r != nil && r.fieldOrNil(source) != nil {
+				g := r.field(source)
+				if !testable(g) || g.Type != f.Type || g.Ref != f.Ref && !(g.Key == "id" && f.Ref == r.Route) || g.Many != f.Many {
+					return fmt.Errorf("%s cannot take over %s", f.Label, g.Label)
+				}
+				continue
+			}
+			if relativeDay(*f, v) || v == nil && f.Optional {
+				continue
+			}
+			if !f.check(v) {
+				return fmt.Errorf("%s cannot be %v%s", f.Label, v, f.because(v))
+			}
+			if f.Ref != "" && a.main().state.find(f.Ref, num(v)) == nil {
+				return fmt.Errorf("%s names a record that is not there", f.Label)
+			}
+		}
+		return nil
+	}
+	switch step.Do {
+	case "set":
+		if len(step.Values) == 0 {
+			return fmt.Errorf("choose what to fill in")
+		}
+		return fill(r)
+	case "turns":
+		f := r.fieldOrNil(step.Field)
+		if !settable(f) || f.Ref != a.config.IdentityResource {
+			return fmt.Errorf("choose the field for the person")
+		}
+		if len(step.People) == 0 {
+			return fmt.Errorf("choose who takes turns")
+		}
+		for _, id := range step.People {
+			if a.main().state.find(f.Ref, id) == nil {
+				return fmt.Errorf("somebody who takes turns is not there any more")
+			}
+		}
+	case "run":
+		d, ok := a.config.Actions[step.Action]
+		if !ok || d.Resource != r.Route || !a.automatic(d) {
+			return fmt.Errorf("choose an action that needs nothing from a person")
+		}
+	case "create":
+		if !a.automates(step.Create) {
+			return fmt.Errorf("choose what to add")
+		}
+		return fill(a.resource(step.Create))
+	case "write":
+		if a.config.Discussions == nil {
+			return fmt.Errorf("this application has no messages")
+		}
+		if n := utf8.RuneCountInString(strings.TrimSpace(step.Text)); n == 0 || n > 2000 {
+			return fmt.Errorf("write a message of up to 2000 characters")
+		}
+		for _, m := range namedField.FindAllString(step.Text, -1) {
+			if !testable(r.fieldOrNil(m[1 : len(m)-1])) {
+				return fmt.Errorf("the message names %s, which is not on the record", m)
+			}
+		}
+	default:
+		return fmt.Errorf("choose what to do")
+	}
+	return nil
+}
+
+// automatic tells whether a rule can run an action. It needs nothing from a
+// person, and it does not matter who does it.
+func (a *Engine) automatic(d Action) bool { return d.unattended() && !d.Told && d.Self == "" }
+
+// automaticValue reads a text of a rule as a value of a field.
+func (a *Engine) automaticValue(f Field, text string) (any, error) {
+	var v any = text
+	switch f.Type {
+	case "number", "integer":
+		n := json.Number(text)
+		x, e := n.Float64()
+		if e != nil {
+			return nil, fmt.Errorf("%s needs a number", f.Label)
+		}
+		v = x
+	case "boolean":
+		if text != "true" && text != "false" {
+			return nil, fmt.Errorf("%s is yes or no", f.Label)
+		}
+		v = text == "true"
+	case "date":
+		if _, ok := dated(text); !ok {
+			return nil, fmt.Errorf("%s needs a date", f.Label)
+		}
+	}
+	if len(f.Enum) > 0 && !slices.Contains(f.Enum, text) {
+		return nil, fmt.Errorf("%s cannot be %s", f.Label, text)
+	}
+	return v, nil
+}
+
+// meets tells whether a record looks the way a rule asks for.
+func (a *Engine) meets(r *Resource, x automation, row Row) bool {
+	if row == nil {
+		return false
+	}
+	if len(x.If) == 0 {
+		return true
+	}
+	for _, t := range x.If {
+		f := r.fieldOrNil(t.Field)
+		held := false
+		if f != nil {
+			values := slices.Clone(t.Values)
+			for i := range values {
+				values[i] = a.resolveDay(values[i])
+			}
+			held = has(*f, Condition{Field: t.Field, Op: t.Op, Values: values}, row[f.Key])
+		}
+		if held == x.Any {
+			return held
+		}
+	}
+	return !x.Any
+}
+
+// has tests one value. One of several, such as a label, counts on its own.
+func has(f Field, rule Condition, v any) bool {
+	if f.Many == "" || rule.Op != "eq" && rule.Op != "not" {
+		return rule.holds(v)
+	}
+	found := slices.ContainsFunc(several(v), func(id int) bool { return slices.Contains(rule.Values, fmt.Sprint(id)) })
+	return found == (rule.Op == "eq")
+}
+
+// starts tells whether a change of a record starts a rule.
+func (a *Engine) starts(r *Resource, x automation, before, after Row) bool {
+	if after == nil {
+		return false
+	}
+	switch x.When.Kind {
+	case "created":
+		return before == nil && a.meets(r, x, after)
+	case "fits":
+		return !a.meets(r, x, before) && a.meets(r, x, after)
+	case "changed":
+		f := r.fieldOrNil(x.When.Field)
+		if f == nil || before == nil || before[f.Key] == after[f.Key] {
+			return false
+		}
+		if len(x.When.To) > 0 && !has(*f, Condition{Op: "eq", Values: x.When.To}, after[f.Key]) {
+			return false
+		}
+		return a.meets(r, x, after)
+	}
+	return false
+}
+
+// active lists the rules that are on, by what they follow.
+func (c *automating) active(s *State) map[string][]Row {
+	out := map[string][]Row{}
+	for _, x := range s.all(c.rules.Route) {
+		if x[c.on] != true {
+			continue
+		}
+		if rule, e := c.read(x); e == nil {
+			out[rule.Of] = append(out[rule.Of], x)
+		}
+	}
+	return out
+}
+
+// followedByRules tells whether a change of these records can start a rule. It
+// then has to go through the whole workspace.
+func (a *Engine) followedByRules(route string) bool {
+	m := a.main()
+	c := m.automating()
+	return c != nil && m.automates(route) && len(c.active(&m.state)[route]) > 0
+}
+
+// queueRuns notes which rules the changes of a transaction start.
+func (a *Engine) queueRuns(s *State) error {
+	c := a.automating()
+	if c == nil || s.touched == nil || s.index == nil {
+		return nil
+	}
+	rules := c.active(s)
+	if len(rules) == 0 {
+		return nil
+	}
+	through := wordsOf(a.chain)
+	if len(through) >= mostThrough {
+		return nil
+	}
+	for _, route := range slices.Sorted(maps.Keys(rules)) {
+		if route == "" || !a.automates(route) {
+			continue
+		}
+		r := a.resource(route)
+		for _, id := range slices.Sorted(maps.Keys(s.touched[route])) {
+			before, after := s.before(route, id), s.find(route, id)
+			for _, rule := range rules[route] {
+				x, _ := c.read(rule)
+				if slices.Contains(through, fmt.Sprint(num(rule["id"]))) || !a.starts(r, x, before, after) {
+					continue
+				}
+				if e := c.queue(s, rule, joinRecord(route, id), a.chain); e != nil {
+					return e
+				}
+			}
+		}
+	}
+	return nil
+}
+
+func wordsOf(text string) []string {
+	return strings.FieldsFunc(text, func(r rune) bool { return r == ',' })
+}
+
+func (c *automating) queue(s *State, rule Row, about, through string) error {
+	in := Row{c.Runs.Rule: rule["id"], c.Runs.Status: runWaiting, c.Runs.At: c.full.now().UTC().Format(time.RFC3339Nano)}
+	if about != "" {
+		in[c.Runs.About] = about
+	}
+	if through != "" {
+		in[c.Runs.Through] = through
+	}
+	_, e := c.full.applyOperation(s, *c.runs, 0, in, false, keptAction)
+	return e
+}
+
+// automaticKey marks that a rule ran for a day, so that nothing runs twice.
+func automaticKey(rule, id int, day string) string {
+	return fmt.Sprintf("automation/%d/%d/%s", rule, id, day)
+}
+
+// queueDays notes the runs that a date or the calendar starts today. Days
+// that passed while the server was off are made up for.
+func (a *Engine) queueDays(c *automating) error {
+	today, _ := dated(a.day(0))
+	s, found := a.state.clone(), false
+	mark := func(key string) {
+		s.Fired = maps.Clone(s.Fired)
+		if s.Fired == nil {
+			s.Fired = map[string]bool{}
+		}
+		s.Fired[key], found = true, true
+	}
+	for _, rows := range c.active(&a.state) {
+		for _, rule := range rows {
+			x, _ := c.read(rule)
+			since, id, w := argString(rule, c.since), num(rule["id"]), x.When
+			r := a.resource(x.Of)
+			switch {
+			case w.Kind == "every":
+				on := dayText(Routine{Every: w.Every, On: w.On}.occurrence(today))
+				if key := automaticKey(id, 0, on); on >= since && !s.Fired[key] {
+					mark(key)
+					if x.Of == "" {
+						if e := c.queue(&s, rule, "", ""); e != nil {
+							return e
+						}
+						continue
+					}
+					for _, row := range a.state.all(x.Of) {
+						if a.meets(r, x, row) {
+							if e := c.queue(&s, rule, joinRecord(x.Of, num(row["id"])), ""); e != nil {
+								return e
+							}
+						}
+					}
+				}
+			case w.Kind == "date" && r != nil && r.fieldOrNil(w.Field) != nil:
+				date := r.field(w.Field).Key
+				last := dayText(today.AddDate(0, 0, -w.Days))
+				first := ""
+				if t, ok := dated(since); ok {
+					first = dayText(t.AddDate(0, 0, -w.Days))
+				}
+				for _, row := range a.narrowedBy(&a.state, x.Of, []Condition{{Field: w.Field, Op: "gte", Values: []string{first}}, {Field: w.Field, Op: "lte", Values: []string{last}}}) {
+					on := argString(row, date)
+					key := automaticKey(id, num(row["id"]), on)
+					if on == "" || on < first || on > last || s.Fired[key] || !a.meets(r, x, row) {
+						continue
+					}
+					mark(key)
+					if e := c.queue(&s, rule, joinRecord(x.Of, num(row["id"])), ""); e != nil {
+						return e
+					}
+				}
+			}
+		}
+	}
+	if !found {
+		return nil
+	}
+	return a.commit(s)
+}
+
+// waitingRuns lists the runs that did not happen yet, the oldest first.
+func (c *automating) waitingRuns(s *State) []Row {
+	return slices.Clone(s.where(c.runs.Route, c.status, runWaiting))
+}
+
+// runAutomations does a part of what waits, and tells whether there is more.
+func (a *Engine) runAutomations() (bool, error) {
+	release, e := a.acquire(true)
+	if e != nil {
+		return false, e
+	}
+	at := fmt.Sprintf("%d %d %s", a.version, a.state.Revision, a.day(0))
+	idle := a.config.Automations == nil || a.automatedAt == at
+	release()
+	if idle {
+		return false, nil
+	}
+	done, e := a.beginDecision()
+	if e != nil {
+		return false, e
+	}
+	defer done()
+	c := a.automating()
+	if c == nil {
+		return false, nil
+	}
+	who := a.actor
+	a.actor = Identity{Role: "admin", Login: "automation"}
+	a.principal = "worker"
+	defer func() { a.actor, a.chain = who, "" }()
+	a.origin, a.chain = "automations", ""
+	if e = a.queueDays(c); e != nil {
+		return false, e
+	}
+	list := c.waitingRuns(&a.state)
+	for _, run := range list[:min(len(list), atOnce)] {
+		if e = a.automate(c, num(run["id"])); e != nil {
+			return false, e
+		}
+	}
+	if len(c.waitingRuns(&a.state)) > 0 {
+		return true, nil
+	}
+	a.automatedAt = fmt.Sprintf("%d %d %s", a.version, a.state.Revision, a.day(0))
+	return false, nil
+}
+
+// automate does one run. Everything it changes is saved at once with the
+// outcome, or nothing is.
+func (a *Engine) automate(c *automating, id int) error {
+	run := a.state.find(c.runs.Route, id)
+	rule := a.state.find(c.rules.Route, num(run[c.of]))
+	a.origin = "automation " + argString(rule, c.name)
+	a.chain = strings.Join(append(wordsOf(argString(run, c.through)), fmt.Sprint(num(rule["id"]))), ",")
+	defer func() { a.chain = "" }()
+	finish := func(s *State, status string, lines ...string) error {
+		text := []rune(strings.Join(lines, "\n"))
+		in := Row{c.runs.prefix() + "_version": s.find(c.runs.Route, id)["version"], c.Runs.Status: status, c.Runs.At: a.now().UTC().Format(time.RFC3339Nano), c.Runs.Detail: nil}
+		if limit := cmp.Or(c.runs.field(c.Runs.Detail).Limit, 4000); len(text) > 0 {
+			in[c.Runs.Detail] = string(text[:min(len(text), limit)])
+		}
+		_, e := c.full.applyOperation(s, *c.runs, id, in, false, keptAction)
+		return e
+	}
+	// A person who switched the rule off does not want what still waits.
+	status, lines, failure := runSkipped, []string{"The automation was switched off"}, error(nil)
+	s := a.state.clone()
+	if rule[c.on] == true {
+		status, lines, failure = a.obey(&s, c, run, rule)
+	}
+	if failure == nil {
+		if failure = finish(&s, status, lines...); failure == nil {
+			if failure = a.commit(s); failure == nil {
+				return nil
+			}
+		}
+	}
+	s = a.state.clone()
+	if e := finish(&s, runFailed, a.inWords(failure.Error())); e != nil {
+		return e
+	}
+	return a.commit(s)
+}
+
+// obey takes the steps of a rule on a copy of the workspace.
+func (a *Engine) obey(s *State, c *automating, run, rule Row) (string, []string, error) {
+	x, e := c.read(rule)
+	if e == nil {
+		// Fields and lists can go away after somebody made the rule.
+		e = a.proveAutomation(x)
+	}
+	if e != nil {
+		return "", nil, e
+	}
+	route, id := splitRecord(run[c.about])
+	r := a.resource(route)
+	if x.Of != "" {
+		row := s.find(route, id)
+		if row == nil {
+			return runSkipped, []string{"The record is not there any more"}, nil
+		}
+		// Somebody may have changed it since.
+		if !a.meets(r, x, row) {
+			return runSkipped, []string{"The record did not meet the conditions any more"}, nil
+		}
+	}
+	lines := []string{}
+	for _, step := range x.Then {
+		var row Row
+		if r != nil {
+			row = s.find(route, id)
+		}
+		line, e := a.takeStep(s, c, r, row, rule, step)
+		if e != nil {
+			return "", nil, e
+		}
+		lines = append(lines, line)
+	}
+	return runDone, lines, nil
+}
+
+func (a *Engine) takeStep(s *State, c *automating, r *Resource, row, rule Row, step automationStep) (string, error) {
+	w := a.writer()
+	set := func(values Row) error {
+		values[r.prefix()+"_version"] = row["version"]
+		_, e := w.applyDocument(s, *r, num(row["id"]), values, true, "")
+		return e
+	}
+	labels := func(to *Resource) string {
+		var out []string
+		for _, k := range slices.Sorted(maps.Keys(step.Values)) {
+			out = append(out, to.field(k).Label)
+		}
+		return strings.Join(out, ", ")
+	}
+	switch step.Do {
+	case "set":
+		return "Filled in " + labels(r), set(a.filledIn(r, r, row, step.Values))
+	case "turns":
+		// Every run of this rule that went well moves the turn on.
+		turn := 0
+		for _, y := range s.where(c.runs.Route, c.of, rule["id"]) {
+			if y[c.status] == runDone {
+				turn++
+			}
+		}
+		person := step.People[turn%len(step.People)]
+		return "Gave it to " + a.named(person), set(Row{step.Field: float64(person)})
+	case "run":
+		d := a.config.Actions[step.Action]
+		if why := a.unavailable(step.Action, row, true); why != "" {
+			return "", fmt.Errorf("%s: %s", d.heading(step.Action), why)
+		}
+		_, e := w.runOn(s, r, row, step.Action)
+		return d.heading(step.Action), e
+	case "create":
+		to := w.resource(step.Create)
+		made, e := w.applyDocument(s, *to, 0, a.filledIn(to, r, row, step.Values), true, "")
+		if e != nil {
+			return "", e
+		}
+		return "Added " + numberOf(to, num(made["id"])), nil
+	case "write":
+		text := namedField.ReplaceAllStringFunc(step.Text, func(m string) string {
+			f := r.field(m[1 : len(m)-1])
+			v := row[f.Key]
+			if to := a.resource(f.Ref); to != nil && v != nil {
+				return a.recordTitle(*to, s.find(f.Ref, num(v)))
+			}
+			return plain(v)
+		})
+		return "Wrote a message", a.writeAs(s, num(rule[c.person]), joinRecord(r.Route, num(row["id"])), text)
+	}
+	return "", fmt.Errorf("unknown step %s", step.Do)
+}
+
+// filledIn works out the values of a step for one record.
+func (a *Engine) filledIn(to, r *Resource, row, values Row) Row {
+	out := Row{}
+	for k, v := range values {
+		f := to.field(k)
+		if source, ok := strings.CutPrefix(fmt.Sprint(v), "$"); ok && r != nil && r.fieldOrNil(source) != nil {
+			v = row[r.field(source).Key]
+		} else if relativeDay(*f, v) {
+			v = a.relative(fmt.Sprint(v))
+		}
+		out[k] = v
+	}
+	return out
+}
+
+// writeAs puts a message on a record in the name of whoever made the rule.
+func (a *Engine) writeAs(s *State, person int, about, text string) error {
+	t := a.talk()
+	if t == nil {
+		return missing
+	}
+	if a.state.find(a.config.IdentityResource, person) == nil {
+		return fmt.Errorf("whoever made this automation is not here any more. Save it again to put your name to it")
+	}
+	m := t.Messages
+	x, e := t.save(s, t.messages, 0, Row{m.About: about, m.Text: text, m.Author: float64(person), m.At: a.now().UTC().Format(time.RFC3339Nano), m.Edited: false, m.Removed: false})
+	if e != nil {
+		return e
+	}
+	return t.tell(a, s, num(x["id"]), about, text)
+}
+
+func (a *Engine) startAutomations() {
+	if a.config.Automations == nil || a.opt.ReadAPI || a.opt.HoldSchedules {
+		return
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	a.stopAutomations, a.automationsDone = cancel, make(chan struct{})
+	go func() {
+		defer close(a.automationsDone)
+		tick := time.NewTicker(time.Second)
+		defer tick.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-tick.C:
+			}
+			for ctx.Err() == nil {
+				var more bool
+				if e := steady(func() (e error) { more, e = a.runAutomations(); return }); !more || e != nil {
+					break
+				}
+			}
+		}
+	}()
+}

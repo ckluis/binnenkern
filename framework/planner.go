@@ -73,6 +73,9 @@ func (a *Engine) planEdit(r Resource, in Row) ExecutionPlan {
 	if a.main().follower() && (a.isShared(r.Route) || r.Route == a.config.Companies.Resource) {
 		return full("List of all companies")
 	}
+	if a.followedByRules(r.Route) {
+		return full("Automations that follow the record")
+	}
 	if a.dealsOn(r.Route) {
 		return full("Other companies hear of it")
 	}
