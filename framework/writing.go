@@ -744,23 +744,26 @@ var textMarks = regexp.MustCompile("(?s)`([^`\n]+)`|\\*\\*(.+?)\\*\\*|~~(.+?)~~|
 // textHTML shows a text with its marks, people and records. Everything else
 // stays what was typed.
 func (a *Engine) textHTML(text string, people []person) template.HTML {
+	return markedHTML(text, func(text string) template.HTML { return a.messageHTML(text, people) })
+}
+func markedHTML(text string, words func(string) template.HTML) template.HTML {
 	var b strings.Builder
 	for text != "" {
 		m := textMarks.FindStringSubmatchIndex(text)
 		if m == nil {
 			break
 		}
-		b.WriteString(string(a.messageHTML(text[:m[0]], people)))
+		b.WriteString(string(words(text[:m[0]])))
 		part := func(i int) string { return text[m[2*i]:m[2*i+1]] }
 		switch {
 		case m[2] >= 0:
 			b.WriteString("<code>" + template.HTMLEscapeString(part(1)) + "</code>")
 		case m[4] >= 0:
-			b.WriteString("<strong>" + string(a.textHTML(part(2), people)) + "</strong>")
+			b.WriteString("<strong>" + string(markedHTML(part(2), words)) + "</strong>")
 		case m[6] >= 0:
-			b.WriteString("<s>" + string(a.textHTML(part(3), people)) + "</s>")
+			b.WriteString("<s>" + string(markedHTML(part(3), words)) + "</s>")
 		case m[8] >= 0:
-			b.WriteString("<em>" + string(a.textHTML(part(4), people)) + "</em>")
+			b.WriteString("<em>" + string(markedHTML(part(4), words)) + "</em>")
 		default:
 			link := part(6)
 			if u, e := url.Parse(link); e != nil || u.Host == "" {
@@ -771,7 +774,7 @@ func (a *Engine) textHTML(text string, people []person) template.HTML {
 		}
 		text = text[m[1]:]
 	}
-	b.WriteString(string(a.messageHTML(text, people)))
+	b.WriteString(string(words(text)))
 	return template.HTML(b.String())
 }
 

@@ -35,6 +35,8 @@ type Portal struct {
 	Records []PortalRecord
 	// Statement is the running account that a customer can see.
 	Statement *PortalStatement `json:"Statement,omitempty"`
+	// Help are texts that answer questions.
+	Help *PortalHelp `json:"Help,omitempty"`
 	// Forms are pages that everybody can fill in without signing in.
 	Forms map[string]PortalForm `json:"Forms,omitempty"`
 }
@@ -213,6 +215,11 @@ func (a *Engine) checkPortal() error {
 	if s := p.Statement; s != nil {
 		if x, ok := a.config.Statements[s.Statement]; !ok || x.Party != party.Ref || s.Label == "" || s.Print && a.config.Prints[party.Ref].Component == "" {
 			return fmt.Errorf("invalid statement for the portal")
+		}
+	}
+	if p.Help != nil {
+		if e := a.checkPortalHelp(p, p.Help); e != nil {
+			return fmt.Errorf("the help of the portal: %w", e)
 		}
 	}
 	for _, name := range sortedKeys(p.Forms) {

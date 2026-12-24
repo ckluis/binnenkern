@@ -40,3 +40,16 @@ document.addEventListener("click", e => {
 document.addEventListener("keydown", e => {
   if (e.key === "Escape") for (const d of document.querySelectorAll(".po-me[open]")) d.open = false;
 });
+// Whoever writes a question sees what may answer it already.
+for (const box of document.querySelectorAll("[data-likely]")) {
+  const inputs = box.closest("form").querySelectorAll("input:not([type]),textarea");
+  let timer, last = "";
+  const look = async () => {
+    const words = [...inputs].map(x => x.value.trim()).join(" ").trim().slice(0, 500);
+    if (words === last) return;
+    last = words;
+    const r = words.length > 5 ? await fetch(box.dataset.likely + "?like=" + encodeURIComponent(words)).catch(() => null) : null;
+    if (words === last) box.innerHTML = r?.ok ? await r.text() : "";
+  };
+  for (const x of inputs) x.addEventListener("input", () => { clearTimeout(timer); timer = setTimeout(look, 500); });
+}

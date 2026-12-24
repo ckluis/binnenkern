@@ -198,6 +198,8 @@ func (a *Engine) portalInside(w http.ResponseWriter, r *http.Request, v *visit, 
 		g.show(w, 200, "mine", Row{"Title": "Your sign-in", "At": "my_access", "Wrong": v.wrong, "Done": map[string]string{"password": "Your password is changed. You are signed out everywhere else.", "out": "You are signed out everywhere else."}[q.Get("done")], "Shortest": shortestPassword})
 	case parts[0] == "statement" && g.c.Statement != nil && (len(parts) == 1 || len(parts) == 2 && parts[1] == "pdf" && g.c.Statement.Print):
 		g.statementPage(w, r, len(parts) == 2)
+	case g.c.Help != nil && parts[0] == g.c.Help.Resource:
+		g.helpHTTP(w, r, parts)
 	case c == nil:
 		a.portalMissing(w, r, g.c, g)
 	case len(parts) == 1:
@@ -292,6 +294,9 @@ func (g *patron) show(w http.ResponseWriter, code int, name string, data Row) {
 	}
 	if s := g.c.Statement; s != nil {
 		menu = append(menu, link{g.base + "/statement", s.Label, at == "statement", 0})
+	}
+	if h := g.c.Help; h != nil {
+		menu = append(menu, link{g.base + "/" + h.Resource, h.Label, at == h.Resource, 0})
 	}
 	data["Menu"], data["Base"], data["App"], data["Style"] = menu, g.base, g.c.Title, g.c.Style
 	data["Customer"], data["Person"], data["Login"] = g.customer, g.name, g.address
@@ -430,7 +435,11 @@ func (g *patron) homePage() Row {
 	if strings.Contains(first, "@") {
 		first = ""
 	}
-	return Row{"Title": "Home", "First": first, "Text": g.c.Text, "Waits": waits, "Latest": latest, "New": news}
+	out := Row{"Title": "Home", "First": first, "Text": g.c.Text, "Waits": waits, "Latest": latest, "New": news}
+	if h := g.c.Help; h != nil && len(g.toldAll()) > 0 {
+		out["Help"] = Row{"Href": g.base + "/" + h.Resource, "Label": h.Label, "Text": h.Text}
+	}
+	return out
 }
 
 func (g *patron) listPage(c *PortalRecord, q url.Values) Row {
@@ -771,6 +780,9 @@ func (g *patron) statementPage(w http.ResponseWriter, r *http.Request, pdf bool)
 
 func (g *patron) writePage(c *PortalRecord, about string, sent url.Values, wrong string) Row {
 	out := Row{"Title": c.New.Title, "At": c.Resource, "Form": *c.New, "Asked": portalAsks(c.New.Inputs, sent), "Action": g.base + "/" + c.Resource, "Back": Row{"Href": g.base + "/" + c.Resource, "Label": c.Label}, "Nonce": newNonce(), "Wrong": wrong, "Upload": g.upload()}
+	if h := g.c.Help; h != nil {
+		out["Likely"] = g.base + "/" + h.Resource
+	}
 	if route, id := splitRecord(about); c.About[route] != "" {
 		if x := g.sees(route, id); x != nil {
 			out["About"], out["AboutItem"] = about, g.item(g.c.record(route), x)

@@ -30,6 +30,7 @@
 {{if .Waits}}<section class="po-card po-waits"><h2>Waiting for you</h2>{{range .Waits}}<h3>{{.Label}} <b>{{.Count}}</b></h3><ul class="po-list">{{range .Items}}{{template "row" .}}{{end}}</ul>{{if gt .Count 5}}<p><a href="{{.Href}}">Show all {{.Count}}</a></p>{{end}}{{end}}</section>
 {{else if .Latest}}<section class="po-card po-calm"><h2>Nothing waits for you</h2><p>Everything we need from you is done.</p></section>{{end}}
 <div class="po-two">{{range .Latest}}<section class="po-card"><header><h2>{{.Label}}</h2><a href="{{.Href}}">Show all {{.Count}}</a></header><ul class="po-list po-short">{{range .Items}}{{template "row" .}}{{end}}</ul></section>{{end}}</div>
+{{with .Help}}<section class="po-card po-seek"><h2>{{.Label}}</h2>{{with .Text}}<p class="po-dim">{{.}}</p>{{end}}<form method="get" action="{{.Href}}" role="search"><input type="search" name="q" placeholder="What do you want to know?" aria-label="Search the help" maxlength="200"><button class="po-quiet">Search</button></form></section>{{end}}
 {{if not .Latest}}<section class="po-card po-none"><h2>Nothing here yet</h2><p>As soon as we send you something, you find it here.</p></section>{{end}}
 {{template "bottom" .}}{{end}}
 
@@ -73,9 +74,26 @@
 <section class="po-card po-form"><form method="post" action="{{.Action}}" enctype="multipart/form-data"><input type="hidden" name="form" value="{{.Nonce}}">
 {{with .AboutItem}}<input type="hidden" name="about" value="{{$.About}}"><p class="po-about">About <strong>{{.Number}}</strong> {{.Title}}</p>{{end}}
 {{range .Asked}}{{template "input" .}}{{end}}
+{{with .Likely}}<div class="po-likely" data-likely="{{.}}" aria-live="polite"></div>{{end}}
 {{with .Upload}}<label class="ac-field"><span>Files <small>optional</small></span><input type="file" name="files" multiple><small>Up to 5 files, {{.}} in all. A photo often helps.</small></label>{{end}}
 <footer><a href="{{.Back.Href}}">Cancel</a><button class="po-go">{{.Form.Button}}</button></footer></form></section>
 {{template "bottom" .}}{{end}}
+
+{{define "help"}}{{template "top" .}}
+<div class="po-title"><div><h1>{{.Title}}</h1>{{with .Text}}<p>{{.}}</p>{{end}}</div></div>
+<form class="po-search" method="get" role="search"><input type="search" name="q" value="{{.Search}}" placeholder="What do you want to know?" aria-label="Search the help" maxlength="200"><button class="po-quiet">Search</button></form>
+{{if .Search}}{{if .Found}}<section class="po-card"><ul class="po-answers">{{range .Found}}{{template "answer" .}}{{end}}</ul></section>{{else}}<section class="po-card po-none"><h2>Nothing found</h2><p>Nothing here fits “{{.Search}}”. Try other words, or ask us.</p></section>{{end}}<p class="po-back"><a href="{{.Base}}/{{.At}}">Show everything</a></p>
+{{else if .Shelves}}<div class="po-two">{{range .Shelves}}<section class="po-card">{{with .Label}}<h2>{{.}}</h2>{{end}}{{with .Note}}<p class="po-dim">{{.}}</p>{{end}}<ul class="po-answers">{{range .Items}}{{template "answer" .}}{{end}}</ul></section>{{end}}</div>
+{{else}}<section class="po-card po-none"><h2>Nothing here yet</h2><p>As soon as we publish an answer, you find it here.</p></section>{{end}}
+{{template "stuck" .}}{{template "bottom" .}}{{end}}
+{{define "answer"}}<li><a href="{{.Href}}"><strong>{{.Title}}</strong><small>{{.Text}}</small></a></li>{{end}}
+{{define "stuck"}}{{with .New}}<section class="po-card po-stuck"><p><strong>Is your answer not here?</strong> Tell us, and we get back to you.</p>{{range .}}<a class="po-quiet" href="{{.Href}}">{{.Label}}</a>{{end}}</section>{{end}}{{end}}
+{{define "likely"}}{{if .Items}}<strong>This may help you right away</strong><ul class="po-answers">{{range .Items}}<li><a href="{{.Href}}" target="_blank" rel="noopener"><strong>{{.Title}}</strong><small>{{.Text}}</small></a></li>{{end}}</ul>{{end}}{{end}}
+
+{{define "text"}}{{template "top" .}}<div class="po-read">
+<p class="po-back"><a href="{{.Back.Href}}">{{.Back.Label}}</a></p>
+<article class="po-card"><h1>{{.Title}}</h1><p class="po-dim">{{with .Topic}}{{.}} · {{end}}Changed {{.Changed}}</p><div class="po-written">{{.HTML}}</div></article>
+{{template "stuck" .}}</div>{{template "bottom" .}}{{end}}
 
 {{define "statement"}}{{template "top" .}}
 <div class="po-title"><div><h1>{{.Title}}</h1>{{with .Text}}<p>{{.}}</p>{{end}}</div>{{with .PDF}}<a class="po-quiet" href="{{.}}" download>Download PDF</a>{{end}}</div>

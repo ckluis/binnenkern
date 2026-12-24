@@ -20,18 +20,11 @@ func (v *view) fitting(route, question string, most int, scope ...string) []Row 
 		return nil
 	}
 	on, ok := d.On[route]
-	asked := keyWords(question)
-	if !ok || len(asked) == 0 {
+	if !ok || len(keyWords(question)) == 0 {
 		return nil
 	}
-	type found struct {
-		row         Row
-		title, text map[string]bool
-		score       float64
-		hits        int
-	}
-	var list []found
-	uses := map[string]int{}
+	var rows []Row
+	var texts []answering
 	for _, x := range v.scope(v.rows(route), route, strings.Join(scope, "")) {
 		id := num(x[r.prefix()+"_id"])
 		if !a.hasText(route, id) {
@@ -52,8 +45,36 @@ func (v *view) fitting(route, question string, most int, scope ...string) []Row 
 				words.WriteString(plainText(y.Text) + "\n")
 			}
 		}
-		one := found{row: x, title: keyWords(a.recordTitle(*r, a.state.find(route, id))), text: keyWords(words.String())}
-		for w := range asked {
+		rows, texts = append(rows, x), append(texts, answering{a.recordTitle(*r, a.state.find(route, id)), words.String()})
+	}
+	var out []Row
+	for _, i := range answersTo(question, texts, most) {
+		out = append(out, rows[i])
+	}
+	return out
+}
+
+// answering is a text that may answer a question.
+type answering struct{ title, text string }
+
+// answersTo gives the places of the texts that answer a question, the best
+// first.
+func answersTo(question string, texts []answering, most int) []int {
+	words := keyWords(question)
+	if len(words) == 0 {
+		return nil
+	}
+	type found struct {
+		at          int
+		title, text map[string]bool
+		score       float64
+		hits        int
+	}
+	var list []found
+	uses := map[string]int{}
+	for i, x := range texts {
+		one := found{at: i, title: keyWords(x.title), text: keyWords(x.text)}
+		for w := range words {
 			if one.title[w] || one.text[w] {
 				uses[w]++
 			}
@@ -62,7 +83,7 @@ func (v *view) fitting(route, question string, most int, scope ...string) []Row 
 	}
 	for i := range list {
 		x := &list[i]
-		for _, w := range sortedKeys(asked) {
+		for _, w := range sortedKeys(words) {
 			rare := math.Log(1 + float64(len(list))/float64(max(uses[w], 1)))
 			if x.title[w] {
 				x.score, x.hits = x.score+3*rare, x.hits+2
@@ -74,13 +95,13 @@ func (v *view) fitting(route, question string, most int, scope ...string) []Row 
 	// One word somewhere in a text says little.
 	list = slices.DeleteFunc(list, func(x found) bool { return x.hits < 2 })
 	slices.SortStableFunc(list, func(x, y found) int { return cmp.Compare(y.score, x.score) })
-	var out []Row
+	var out []int
 	for _, x := range list[:min(most, len(list))] {
 		// Far behind the best answer is no answer.
 		if x.score < list[0].score/3 {
 			break
 		}
-		out = append(out, x.row)
+		out = append(out, x.at)
 	}
 	return out
 }

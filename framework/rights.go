@@ -218,6 +218,9 @@ func (a *Engine) Rights() []string {
 				say("portal runs %s with %s and %s", x.Action, short(x.Values), short(inputs))
 			}
 		}
+		if h := p.Help; h != nil {
+			say("portal shows the published texts of %s in %s %s", h.Resource, h.Scope, short(a.config.Views[h.Resource][h.Scope]))
+		}
 		if p.Statement != nil {
 			say("portal shows the statement %s", p.Statement.Statement)
 		}
