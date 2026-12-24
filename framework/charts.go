@@ -60,6 +60,11 @@ func (x *reportAnswer) lanes() ([]lane, bool) {
 			l := lane{label: s.Label, class: "bk-c" + strconv.Itoa(i+1)}
 			if s.Rest {
 				l.class = "bk-c0"
+			} else if f := x.ask.by[1].f; len(f.Enum) <= mostSeries {
+				// A choice keeps its color when a filter leaves others out.
+				if n := slices.Index(f.Enum, s.key); n >= 0 {
+					l.class = "bk-c" + strconv.Itoa(n+1)
+				}
 			}
 			for _, row := range x.Rows {
 				l.cells = append(l.cells, row.Cells[i])

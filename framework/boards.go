@@ -350,7 +350,9 @@ type reportPage struct {
 	// Back is the report as it was saved.
 	Back   string
 	Boards []keptReport
-	Roles  []reportEntry
+	// Boarding tells that the reader may keep dashboards.
+	Boarding bool
+	Roles    []reportEntry
 }
 
 // Yours, Others and Ones are the three parts of a library: what the reader made,
@@ -603,6 +605,7 @@ func (v *view) ownReportPage() (*reportPage, error) {
 	out.Keep = here.keep()
 	out.Export = "/api/own-reports?format=csv&" + now.Encode()
 	if c.Boards != nil && a.opens(c.Boards.Page) {
+		out.Boarding = true
 		out.Boards = slices.DeleteFunc(a.ownBoards(), func(k keptReport) bool { return !k.Edits })
 	}
 	out.Roles = a.shareWith(out.Report.Shared)
