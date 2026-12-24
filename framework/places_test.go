@@ -146,7 +146,7 @@ func TestPlaceDefinitions(t *testing.T) {
 		"condition without kept":       {`"always":true,"if"`, `"if"`},
 		"condition that is a number":   {`"if":"ask_kept"`, `"if":"ask_left"`},
 		"limit without a dollar sign":  {`"Upto":["$ask_spt_fk`, `"Upto":["ask_spt_fk`},
-		"limit without an input":       {`"Inputs":["pln_count"],"Nonzero":"pln_count","Upto"`, `"Nonzero":"pln_count","Upto"`},
+		"limit without an amount":      {`"Nonzero":"pln_count","Upto"`, `"Upto"`},
 		"title from an unknown field":  {`{spt_gds_fk} in`, `{spt_good} in`},
 		"negative into a positive one": {`"name":"pln_count","label":"pln count","type":"number","description":"A field."`, `"name":"pln_count","label":"pln count","type":"number","description":"A field.","minimum":0`},
 	} {

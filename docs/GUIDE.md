@@ -238,7 +238,7 @@ One value must be the id of the source line, here `dll_sol_fk`, because it tells
 "Nonzero": "dll_quantity", "Inputs": ["dll_quantity"], "Upto": ["$sol_reserved", "$sol_bin_fk.bin_free"]
 ```
 
-The suggestion is then at most the sum of these amounts. An amount of the line itself goes first. Lines that link to the same record share its amount, so two lines for one product do not both get the last units. An empty link means no limit. A caller who sends quantities is not limited by `Upto`. The minimum of the calculated fields decides about those. When nothing is available for any line, the action says so.
+The suggestion is then at most the sum of these amounts. An amount of the line itself goes first. Lines that link to the same record share its amount, so two lines for one product do not both get the last units. An empty link means no limit. A caller who sends quantities is not limited by `Upto`. The minimum of the calculated fields decides about those. Without `Inputs` nobody chooses, and `Upto` limits the amount itself. A list made in one press, or by a workflow, then holds what is there. When nothing is available for any line, the action says so.
 
 When a line counts something that holds several, such as a box, `"Per": "$sol_size"` says how many. The limits then count pieces and the suggestion counts whole boxes. If everything fits, a part of a box can go along too.
 
@@ -1403,6 +1403,30 @@ A shop, a goods desk or a phone order needs lines faster than a table lets you t
 | `data-pieces="shf_counted"`, `data-worth="20"` | Fields that count notes and coins and add up to an amount |
 
 `data-then="/till"` on the page that follows takes the next scan too, and starts a new document with it. `data-scan="enter"` on a button lets the camera of a phone fill the same field.
+
+### Count along a list
+
+Somebody who picks an order or unpacks a delivery walks along lines that exist already and says how many are there. Mark an ordinary document form with `data-counts`:
+
+```html
+<form action="/actions/picks/4" method="post" data-counts data-record="4" data-keep="pick-4">
+ <input data-count-code type="search"> <button type="button" data-scan="count">Scan</button>
+ <progress data-counted-bar></progress> <span data-counted-lines></span> lines
+ <ol data-lines="pick_lines">
+  <li data-line data-item="6" data-mark="Batch" data-codes="0850012340061&#10;0850012340078 x 12">
+   <button type="button" data-count-by="-1">−</button>
+   <input type="number" name="…" max="20" data-count>
+   <button type="button" data-count-by="1">+</button>
+   <button type="button" data-count-all>All</button>
+   <input name="…" data-count-numbers>
+  </li>
+ </ol>
+</form>
+```
+
+- `data-codes` holds the codes of a line, one on each row. A scanned code counts the line up by one, or by the number behind it, such as 12 for a box. `3*code` counts three.
+- The code of a batch or serial number goes to the line of its item, in `data-item`, and is written in `data-count-numbers`, or in the field of a `data-numbers` box. With `data-mark="Serial"` each number counts once, and the code of the product alone asks for the number. With `data-mark="Batch"` a batch counts one of the line, or names what is counted already, and what follows belongs to the batch that was scanned last. `data-each` says how many units one of the line holds.
+- `max` is how many the list asks for. Nothing counts beyond it, and `data-counted` on a line and on the form says `none`, `part` or `all`, for the design.
 
 ### Save a record and act on it
 

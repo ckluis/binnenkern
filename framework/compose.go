@@ -41,6 +41,7 @@ type LineRule struct {
 	Net []string `json:"Net,omitempty"`
 	// Upto lists amounts that a suggestion cannot exceed together, such as the
 	// free stock of a product. Lines that link to one record share its amount.
+	// Without Inputs it limits the amount itself.
 	Upto []string `json:"Upto,omitempty"`
 	// Per is how many of those one unit of the line takes, such as the pieces in
 	// a box. The suggestion then stays at whole units when not everything fits.
@@ -533,7 +534,7 @@ func (a *Engine) checkCreate(r *Resource, w *Rule, made []string) bool {
 				return false
 			}
 		}
-		if len(rule.Upto) != 0 && (len(rule.Inputs) == 0 || rule.Nonzero == "" || rule.Spread != "") {
+		if len(rule.Upto) != 0 && (rule.Nonzero == "" || rule.Spread != "") {
 			return false
 		}
 		if rule.Most != "" && (len(rule.Inputs) == 0 || rule.Nonzero == "" || strings.HasPrefix(rule.Most, newRecord) || !a.checkValue(&Field{Type: "number"}, rule.Most, made, from...)) {
@@ -641,7 +642,7 @@ func (a *Engine) create(s *State, w *Rule, r *Resource, x Row, made map[string]i
 				lines[rule.Into] = append(lines[rule.Into], line)
 			}
 		}
-		if len(rule.Upto) != 0 && len(added) > 0 && len(lines[rule.Into]) == 0 && picks[rule.Into] == nil {
+		if len(rule.Upto) != 0 && !w.Filled && len(added) > 0 && len(lines[rule.Into]) == 0 && picks[rule.Into] == nil {
 			return nil, fmt.Errorf("nothing for %s is available now", a.recordTitle(*r, x))
 		}
 	}
