@@ -1857,6 +1857,36 @@ The parts are rounded to the cent and always add up to the whole. `choose` names
 
 Amounts below zero are divided the same way. When an action changes the amount, the shares are ready before its workflow starts, so a step with `Each` can book them.
 
+### Let people build reports and dashboards
+
+`OwnReports` lets everybody count and add up the records they can see, save the result and share it. Two lists keep what they save:
+
+```json
+"OwnReports": {
+  "Resource": "kept_reports", "Name": "rpt_name", "Query": "rpt_query", "Owner": "rpt_usr_fk",
+  "Shared": "rpt_shared", "Removed": "rpt_removed", "Page": "reports",
+  "Ready": {"cycle_time": {"Name": "Days from start to finish", "About": "How long work takes once somebody begins.",
+    "Query": "on=tasks&by=tsk_ended:week&sum=tsk_begun..tsk_ended:med&dated=tsk_ended&period=last90Days"}},
+  "Boards": {
+    "Resource": "kept_dashboards", "Name": "dsh_name", "Tiles": "dsh_tiles", "Owner": "dsh_usr_fk",
+    "Shared": "dsh_shared", "Removed": "dsh_removed", "Page": "dashboards",
+    "Ready": {"work": {"Name": "How long work takes", "Roles": ["team"], "Tiles": [{"report": "cycle_time", "wide": 2}]}}}}
+```
+
+A report is an address, as a list is:
+
+- `on=orders` names the records. `where`, `scope` and `q` narrow them as they do on the list.
+- `by=sor_acc_fk` makes groups, twice at most. A path such as `sor_acc_fk.acc_country` follows links, and `by=sor_date:month` takes days together by `day`, `week`, `month`, `quarter` or `year`.
+- `sum=sor_total:sum` works out a number, up to six times. A number has `sum`, `avg`, `med`, `min` and `max`, a yes or no has `share`, and a link has `unique`. `sum=tsk_begun..tsk_ended:avg` counts the days between two dates, and `sum=count` the records.
+- `dated=sor_date&period=thisQuarter` counts one period, and `compare=prior` or `year` sets an earlier one next to it.
+- `chart` is `bar`, `column`, `line`, `share`, `number` or `table`. `sort` and `limit` choose the order and how many groups show.
+
+Every reader gets their own answer. A report counts only the records and fields that the role of the reader opens, also when somebody else made it, and a dashboard leaves out the reports that count what the reader cannot see. A role needs the two pages in `Pages`. A total on a dashboard and the list behind it are always the same records.
+
+PostgreSQL adds up long lists itself, and uses the totals per day that the framework keeps when they answer the question.
+
+`ownReportPage` and `ownBoard` give a page what it needs to draw. `{{.Answer.Draw 20}}` draws the chart with at most 20 groups. Give the scrolling part of the page `data-build`, so that a choice does not load the whole page again. `GET /api/own-reports` answers the same address as JSON, or as a file with `format=csv`. Agents have the tools `report_choices` and `report`. `binnenkern verify` checks every ready report.
+
 ### Compare figures by any subject
 
 `Analyses` adds up figures from several lists and tells them apart by subject, for a period next to an earlier one:
@@ -1959,7 +1989,7 @@ Set `Party` in `Presentation` to the link with the customer or supplier of a doc
 "Stages": {"tasks": {"State": "tsk_tst_fk", "Stage": "tsk_stage", "Group": "tsk_tem_fk", "Of": "tst_tem_fk",
   "Name": "tst_name", "Kind": "tst_kind", "Order": "tst_place",
   "Done": "tsk_done", "Finished": ["Done", "Cancelled"], "Opens": "To do",
-  "Started": "tsk_begun", "Active": ["In progress"], "Ended": "tsk_ended",
+  "Added": "tsk_added", "Started": "tsk_begun", "Active": ["In progress"], "Ended": "tsk_ended",
   "Outside": {"Flag": "tem_triage", "Kind": "Triage", "Owner": "tsk_usr_owner_fk"},
   "First": [{"Name": "To do", "Kind": "To do"}, {"Name": "Done", "Kind": "Done"}]}}
 ```
@@ -1967,6 +1997,8 @@ Set `Party` in `Presentation` to the link with the customer or supplier of a doc
 `State` links a record to a step, `Stage` holds the kind of that step, and `Done` is a yes or no. Change any of the three and the others follow. A record that goes to another team gets the step of the same kind there. A new team starts with the steps in `First`. Without `Group` everybody shares the same steps.
 
 `Outside` is for a team that looks at new work first. When its `Flag` is on, a record from somebody who is not a member starts in `Kind`. `Owner` takes the sender's own name out of the record, because sending work is not taking it.
+
+`Added`, `Started` and `Ended` are dates that fill themselves in when a record is made, when it first reaches a step in `Active` and when it is finished. Together they tell how long work takes.
 
 In a page, `states "tasks" $team` lists the steps in order.
 
