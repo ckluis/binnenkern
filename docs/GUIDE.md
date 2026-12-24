@@ -1342,7 +1342,7 @@ In a line of a form, `offers` gives the choices. `/query/calculate` sends them a
  {{range offers $route "sol_pun_fk" $row}}<option value="{{.id}}" {{if .chosen}}selected{{end}}>{{.name}}</option>{{end}}</select>
 ```
 
-The select gets `data-only` when there is nothing to choose, so a page can show it as plain text. A box for serial numbers takes `data-each="12"` when one of the amount needs twelve of them.
+The select gets `data-only` when there is nothing to choose, so a page can show it as plain text. A box for serial numbers takes `data-each="12"` when one of the amount needs twelve of them. `up` rounds to the next whole number, such as the boxes that hold it all: `{{up (ratio $needed $size)}}`.
 
 ### Make one record per combination
 
