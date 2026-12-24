@@ -157,10 +157,11 @@ func (v *view) person(x *account, links map[int]time.Time) accessPerson {
 // the sign-ins of others.
 func (v *view) signin() Row {
 	a := v.a.main()
+	outsiders := v.a.invites(v.a.policy == nil)
 	if a.door == nil || v.visit == nil {
-		return Row{"mine": false, "people": false}
+		return Row{"mine": false, "people": false, "outsiders": outsiders}
 	}
-	return Row{"mine": v.visit.session != nil, "people": v.a.policy == nil && (v.visit.person == nil || v.visit.person.Role == "admin")}
+	return Row{"outsiders": outsiders, "mine": v.visit.session != nil, "people": v.a.policy == nil && (v.visit.person == nil || v.visit.person.Role == "admin")}
 }
 
 // explain says in words what a role may do. It asks the same rules that a

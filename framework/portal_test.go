@@ -490,6 +490,15 @@ func TestPortalFormsTakeLittle(t *testing.T) {
 	h.want(h.do("POST", "/portal/form/shop", url.Values{"company": {strings.Repeat("x", 70000)}}), "a large form", 400)
 }
 
+func TestPortalRights(t *testing.T) {
+	a, e := Open(Options{Dir: portalApp(t)})
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer a.Close()
+	holds(t, strings.Join(a.Rights(), "\n")+"\n", "portal lets helper invite people\n", "portal shows ofr_price\n", "portal shows offers by ofr_shp_fk in sent [", "portal takes messages about tickets\n", `portal runs accept with {"ofr_signer":"{person}"} and ["ofr_reference"]`, `everybody makes shops with the form shop and {"shp_name":"{company}"}`)
+}
+
 func TestPortalIsChecked(t *testing.T) {
 	for _, x := range [][3]string{
 		{`"Fields":["ofr_price"]`, `"Fields":["ofr_price","psn_name"]`, "unknown field"},
@@ -503,6 +512,7 @@ func TestPortalIsChecked(t *testing.T) {
 		{`"Opens":"shops"`, `"Opens":"emails"`, "cannot make"},
 		{`"Values":{"shp_name":"{company}"}`, `"Values":{"shp_name":"{firm}"}`, "unknown word"},
 		{`"Title":"Help for customers"`, `"Title":"Help"`, "title of its own"},
+		{`"ofr_signer":"{person}"`, `"ofr_signer":"{contact}"`, "does not take ofr_signer"},
 		{`"Stewards":["helper"]`, `"Stewards":["boss"]`, "unknown role"},
 	} {
 		if _, e := Open(Options{Dir: portalApp(t, x[0], x[1])}); e == nil || !strings.Contains(e.Error(), x[2]) {

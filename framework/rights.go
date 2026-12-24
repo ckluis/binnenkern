@@ -178,6 +178,47 @@ func (a *Engine) Rights() []string {
 			say("lock %s closes %s through %s of %s %s", name, field, l.Date, l.Resource, l.Scope)
 		}
 	}
+	if p := a.config.Portal; p != nil {
+		for _, role := range slices.Sorted(slices.Values(p.Stewards)) {
+			say("portal lets %s invite people", role)
+		}
+		for _, name := range slices.Sorted(slices.Values(p.Open)) {
+			say("portal names %s", name)
+		}
+		for _, c := range p.Records {
+			say("portal shows %s by %s in %s %s", c.Resource, c.Party, c.Scope, short(a.config.Views[c.Resource][c.Scope]))
+			for _, field := range slices.Compact(slices.Sorted(slices.Values(slices.Concat(c.Columns, c.Fields, c.Totals)))) {
+				say("portal shows %s", field)
+			}
+			if c.Lines != nil {
+				for _, field := range slices.Sorted(slices.Values(c.Lines.Columns)) {
+					say("portal shows %s", field)
+				}
+			}
+			if c.Print {
+				say("portal prints %s", c.Resource)
+			}
+			if c.Talk {
+				say("portal takes messages about %s", c.Resource)
+			}
+			if c.New != nil {
+				say("portal makes %s with %s", c.Resource, short(c.New.Values))
+			}
+			for _, x := range c.Actions {
+				var inputs []string
+				for _, in := range x.Inputs {
+					inputs = append(inputs, in.Name)
+				}
+				say("portal runs %s with %s and %s", x.Action, short(x.Values), short(inputs))
+			}
+		}
+		if p.Statement != nil {
+			say("portal shows the statement %s", p.Statement.Statement)
+		}
+		for _, name := range slices.Sorted(maps.Keys(p.Forms)) {
+			say("everybody makes %s with the form %s and %s", p.Forms[name].Opens, name, short(p.Forms[name].Values))
+		}
+	}
 	for i := range out {
 		out[i] = strings.TrimSpace(strings.ReplaceAll(out[i], "\n", " "))
 	}

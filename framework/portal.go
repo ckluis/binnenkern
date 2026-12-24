@@ -107,7 +107,7 @@ type PortalAction struct {
 	Action, Label string
 	Text          string `json:"Text,omitempty"`
 	// Values fill inputs that the customer does not see. {person} is the name of
-	// whoever is signed in.
+	// whoever is signed in, and {contact} their record.
 	Values map[string]string `json:"Values,omitempty"`
 	Inputs []PortalInput     `json:"Inputs,omitempty"`
 	// Done is what the page says afterwards.
@@ -194,7 +194,7 @@ func (a *Engine) checkPortal() error {
 		}
 	}
 	for _, route := range p.Open {
-		if a.resource(route) == nil || route == a.config.IdentityResource || route == p.People || slices.Contains(a.internal(), route) || slices.Contains(a.guarded(), route) || a.titleField(route) != nil && a.titleField(route).protected() {
+		if a.resource(route) == nil || route == a.config.IdentityResource || route == p.People || slices.Contains(a.internal(), route) || slices.Contains(a.guarded(), route) || a.headline(route) != nil && a.headline(route).protected() {
 			return fmt.Errorf("the portal cannot name records of %s", route)
 		}
 	}
@@ -227,7 +227,7 @@ func (a *Engine) checkPortal() error {
 }
 
 // titleField is the field that names a record.
-func (a *Engine) titleField(route string) *Field {
+func (a *Engine) headline(route string) *Field {
 	r := a.resource(route)
 	return r.fieldOrNil(cmpOr(a.config.Presentation[route].Title, r.prefix()+"_name"))
 }
@@ -243,7 +243,7 @@ func (a *Engine) checkPortalRecord(p *Portal, c *PortalRecord, customers string)
 	if f := r.field(c.Party); f == nil || f.Ref != customers {
 		return fmt.Errorf("%q is no link to the customer", c.Party)
 	}
-	if t := a.titleField(c.Resource); t != nil && (t.Private || t.protected() && !slices.Contains(c.Personal, t.Name)) {
+	if t := a.headline(c.Resource); t != nil && (t.Private || t.protected() && !slices.Contains(c.Personal, t.Name)) {
 		return fmt.Errorf("its name is protected")
 	}
 	views := a.config.Views[c.Resource]
@@ -373,10 +373,13 @@ func (a *Engine) checkPortalAction(c *PortalRecord, x PortalAction) error {
 		return fmt.Errorf("%s is not for people outside", x.Action)
 	}
 	given := map[string]bool{}
+	var who []string
 	for name, text := range x.Values {
 		given[name] = true
 		for _, w := range incomingWord.FindAllStringSubmatch(text, -1) {
-			if w[1] != "person" {
+			if w[1] == "contact" && text == "{contact}" {
+				who = append(who, name)
+			} else if w[1] != "person" {
 				return fmt.Errorf("unknown word %q for %s", w[1], x.Action)
 			}
 		}
@@ -395,7 +398,7 @@ func (a *Engine) checkPortalAction(c *PortalRecord, x PortalAction) error {
 	}
 	for name := range given {
 		f := a.input(d, name)
-		if !slices.Contains(d.Inputs, name) || f == nil || f.Type != "string" || f.Private {
+		if !slices.Contains(d.Inputs, name) || f == nil || f.Private || slices.Contains(who, name) && f.Ref != a.config.Portal.People || !slices.Contains(who, name) && f.Type != "string" {
 			return fmt.Errorf("%s does not take %s from people outside", x.Action, name)
 		}
 	}
@@ -559,7 +562,7 @@ func portalName(contact int) string { return fmt.Sprintf("%s/contact-%d", portal
 
 // personName is the name of a contact, which is no title for everybody.
 func (a *Engine) personName(x Row) string {
-	f := a.titleField(a.config.Portal.People)
+	f := a.headline(a.config.Portal.People)
 	if f == nil || strings.HasPrefix(argString(x, f.Key), "[") {
 		return ""
 	}

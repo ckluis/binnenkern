@@ -366,7 +366,7 @@ func (g *patron) state(c *PortalRecord, x Row) (text, tone string) {
 	return label(value), ""
 }
 func (g *patron) title(c *PortalRecord, x Row) string {
-	if f := g.a.titleField(c.Resource); f != nil {
+	if f := g.a.headline(c.Resource); f != nil {
 		return argString(x, f.Key)
 	}
 	return ""
@@ -932,6 +932,10 @@ func (a *Engine) portalAct(g *patron, c *PortalRecord, x Row, name string, form 
 		in[key] = v
 	}
 	for key, text := range way.Values {
+		if text == "{contact}" {
+			in[key] = float64(g.contact)
+			continue
+		}
 		f := a.input(a.config.Actions[name], key)
 		in[key] = cut(strings.ReplaceAll(text, "{person}", g.name), f.Limit)
 	}

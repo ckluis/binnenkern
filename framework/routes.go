@@ -14,7 +14,7 @@ var segment = regexp.MustCompile("^[a-z][a-z0-9-]{0,39}$")
 
 func reserved(s string) bool {
 	switch s {
-	case "api", "actions", "mcp", "query", "static", "help", "feedback", "activity", "observe", "work", "platform", "review", "privacy", "history", "studio", "approvals", "export", "print", "attachment", "views", "own-reports", "own-boards", "login", "join", "access", "my_access", outsidersPath[1:], "marketing", "site", portalWord:
+	case "api", "actions", "mcp", "query", "static", "help", "feedback", "activity", "observe", "work", "platform", "review", "privacy", "history", "studio", "approvals", "export", "print", "attachment", "views", "own-reports", "own-boards", "login", "join", "access", "my_access", "marketing", "site", portalWord:
 		return true
 	}
 	return false
@@ -100,7 +100,7 @@ func mounted(base, path string) string {
 	head := strings.FieldsFunc(path, func(r rune) bool { return strings.ContainsRune("/?#", r) })
 	if len(head) > 0 {
 		switch head[0] {
-		case "api", "actions", "static", "mcp", "query":
+		case "api", "actions", "static", "mcp", "query", portalWord:
 			return path
 		}
 		if "/"+head[0] == base || strings.Contains(head[0], ".") {
