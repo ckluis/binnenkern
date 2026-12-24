@@ -6,6 +6,7 @@ import (
 	"html/template"
 	"net/http"
 	"net/url"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -245,31 +246,30 @@ func (g *patron) helpText(x *told) Row {
 }
 
 // outsideHTML shows words of a text to a customer. The names of people and the
-// numbers of records stay words, unless the number is of another text here or a
-// record of this customer.
+// numbers of records stay words, unless the number is of another text here.
 func (g *patron) outsideHTML(text string) template.HTML {
 	var b strings.Builder
 	for _, p := range g.a.pieces(text, nil) {
-		words := template.HTMLEscapeString(p.text)
-		href := ""
-		switch p.kind {
-		case "web":
-			fmt.Fprintf(&b, `<a href="%s" target="_blank" rel="noopener noreferrer nofollow">%s</a>`, template.HTMLEscapeString(p.target), words)
+		if p.kind == "web" {
+			fmt.Fprintf(&b, `<a href="%s" target="_blank" rel="noopener noreferrer nofollow">%s</a>`, template.HTMLEscapeString(p.target), template.HTMLEscapeString(p.text))
 			continue
-		case "record":
-			if route, id := splitRecord(p.target); route == g.c.Help.Resource {
-				if to := g.tells(id); to != nil {
-					href, words = fmt.Sprintf("%s/%s/%d", g.base, route, id), template.HTMLEscapeString(to.title)
-				}
+		}
+		b.WriteString(typedNumber.ReplaceAllStringFunc(template.HTMLEscapeString(p.text), func(word string) string {
+			route, id := splitRecord(g.a.recordLink(word))
+			if route != g.c.Help.Resource {
+				return word
 			}
-		}
-		if href != "" {
-			words = `<a href="` + href + `">` + words + `</a>`
-		}
-		b.WriteString(words)
+			to := g.tells(id)
+			if to == nil {
+				return word
+			}
+			return fmt.Sprintf(`<a href="%s/%s/%d">%s</a>`, g.base, route, id, template.HTMLEscapeString(to.title))
+		}))
 	}
 	return template.HTML(b.String())
 }
+
+var typedNumber = regexp.MustCompile(`\b[a-zA-Z]{3}-[1-9][0-9]{0,8}\b`)
 
 // toldFile is a file that is part of a published text. One that was only added
 // to the record, or taken out of the text since, has no address here.

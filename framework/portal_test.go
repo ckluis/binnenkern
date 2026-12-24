@@ -569,3 +569,124 @@ func TestPortalIsChecked(t *testing.T) {
 		}
 	}
 }
+
+// shopApp is a portal where customers order goods, and read answers.
+func shopApp(t *testing.T, change ...string) string {
+	field := func(name, kind, more string) string {
+		return fmt.Sprintf(`{"name":%q,"label":%q,"type":%q,"description":"A field."%s}`, name, label(name[4:]), kind, more)
+	}
+	table := func(route, table, p string, fields ...string) string {
+		return fmt.Sprintf(`{"route":%q,"table":%q,"fields":[%s]},`, route, table, strings.Join(append([]string{field(p+"_id", "integer", ""), field(p+"_version", "integer", "")}, fields...), ","))
+	}
+	const private = `,"optional":true,"privacy":{"class":"text","subject":"employee","purpose":"operations"}`
+	return portalApp(t, append([]string{
+		`{"route":"offer_lines"`, table("goods", "good_gds", "gds", field("gds_name", "string", ""), field("gds_price", "number", ""), field("gds_open", "boolean", `,"default":false`), field("gds_cost", "number", `,"optional":true,"private":true`)) +
+			table("answers", "answer_ans", "ans", field("ans_name", "string", ""), field("ans_open", "boolean", `,"default":false`), field("ans_live", "integer", `,"optional":true`)) +
+			table("blocks", "block_blk", "blk", field("blk_about", "string", `,"any":true`), field("blk_key", "string", ""), field("blk_kind", "string", `,"enum":["text","h1","bullet"]`), field("blk_text", "string", private), field("blk_depth", "integer", ""), field("blk_checked", "boolean", ""), field("blk_place", "number", ""), field("blk_usr_fk", "integer", ""), field("blk_at", "string", "")) +
+			table("editions", "edition_edi", "edi", field("edi_about", "string", `,"any":true`), field("edi_name", "string", `,"optional":true`), field("edi_usr_fk", "integer", ""), field("edi_at", "string", ""), field("edi_text", "string", strings.Replace(private, `,"optional":true`, "", 1))) + `{"route":"offer_lines"`,
+		field("ofr_reason", "string", `,"optional":true`), field("ofr_reason", "string", `,"optional":true`) + "," + field("ofr_psn_from_fk", "integer", `,"optional":true`) + "," + field("ofr_day", "date", `,"optional":true`) + "," + field("ofr_total", "number", `,"formula":"sum(ofl_price)"`),
+		field("ofl_name", "string", ""), field("ofl_gds_fk", "integer", `,"optional":true`) + "," + field("ofl_count", "number", `,"default":1,"minimum":0`) + "," + field("ofl_name", "string", `,"from":"ofl_gds_fk.gds_name"`),
+		field("ofl_price", "number", ""), field("ofl_price", "number", `,"from":"ofl_gds_fk.gds_price"`),
+		`"offers":{"sent":`, `"goods":{"open":[{"Field":"gds_open","Op":"eq","Values":["true"]}]},"answers":{"open":[{"Field":"ans_open","Op":"eq","Values":["true"]}]},"offers":{"placed":[{"Field":"ofr_psn_from_fk","Op":"present"}],"sent":`,
+		`"Lines":{"Resource":"offer_lines","Columns":["ofl_name","ofl_price"]},`, `"Lines":{"Resource":"offer_lines","Columns":["ofl_name","ofl_price"]},"Totals":["ofr_total"],
+			"Shop":{"Title":"Order goods","Button":"Order","Placed":"placed","Contact":"ofr_psn_from_fk","Item":"ofl_gds_fk","Scope":"open","Quantity":"ofl_count","Price":"ofl_price","Columns":["ofl_name","ofl_count","ofl_price"],"Again":"Again","Values":{"ofr_name":"{items}","ofr_day":"{day}","ofr_price":0},"Inputs":[{"Name":"day","Label":"Day","Kind":"date","Optional":true}]},`,
+		`"Forms":{"question"`, `"Help":{"Resource":"answers","Label":"Answers","Scope":"open"},"Forms":{"question"`,
+		portalWriting[0], portalWriting[1],
+	}, change...)...)
+}
+
+var portalWriting = [2]string{`"Schedules":{"Page"`, `"Writing":{"On":{"answers":{"Live":"ans_live"}},"Blocks":{"Resource":"blocks","About":"blk_about","Key":"blk_key","Kind":"blk_kind","Text":"blk_text","Depth":"blk_depth","Checked":"blk_checked","Place":"blk_place","Author":"blk_usr_fk","At":"blk_at"},"Editions":{"Resource":"editions","About":"edi_about","Name":"edi_name","Author":"edi_usr_fk","At":"edi_at","Text":"edi_text"}},"Schedules":{"Page"`}
+
+func TestPortalShop(t *testing.T) {
+	c := newCustomers(t, func(o *Options) { o.Dir = shopApp(t) })
+	c.d.post("boss", "/api/goods", `{"gds_name":"Lamp","gds_price":40,"gds_open":true,"gds_cost":11}`, 200)
+	c.d.post("boss", "/api/goods", `{"gds_name":"Plan","gds_price":7000}`, 200)
+	c.d.post("boss", "/api/goods", `{"gds_name":"Rope","gds_price":3,"gds_open":true}`, 200)
+	zoe, max := c.invited(1, "zoe@acme.example", "203.0.113.5"), c.invited(2, "max@bolt.example", "203.0.113.6")
+	holds(t, zoe.get("/portal/", 200).body, "Order goods", "Answers")
+	page := zoe.get("/portal/offers/order", 200).body
+	holds(t, page, "Lamp", "Rope", `name="i1"`)
+	lacks(t, page, "Plan", "7", "11")
+	value := func(name string) string {
+		t.Helper()
+		m := regexp.MustCompile(`name="` + name + `" value="([^"]*)"`).FindStringSubmatch(page)
+		if m == nil {
+			t.Fatal("no", name, said(page))
+		}
+		return m[1]
+	}
+	page = zoe.get("/portal/offers/order?go=check&i1=2&i2=1&i3=4", 200).body
+	holds(t, page, "43", "One product cannot be ordered here")
+	lacks(t, page, "Plan")
+	send := []string{"do", "order", "i1", "2", "i3", "4", "form", value("form"), "total", value("total"), "day", "2026-12-28", "ofr_shp_fk", "2", "ofl_price", "1", "ofr_margin", "5", "ofr_status", "Accepted"}
+	zoe.post("/portal/offers", 409, append(append([]string{}, send...), "i2", "1")...)
+	// More offers than sign-ins, so that the two numbers differ.
+	for range 4 {
+		c.offer(2, "Theirs", false)
+	}
+	size := c.a.state.size("offers")
+	zoe.post("/portal/offers", 303, send...)
+	zoe.post("/portal/offers", 303, send...)
+	if c.a.state.size("offers") != size+1 {
+		t.Fatal(c.a.state.size("offers"))
+	}
+	x := c.a.state.find("offers", size+1)
+	if x["shp_fk"] != 1.0 || x["psn_from_fk"] != 1.0 || x["status"] != "Draft" || x["margin"] != nil || x["day"] != "2026-12-28" || x["name"] != "Lamp and 1 more" || x["total"] != 43.0 {
+		t.Fatal(x)
+	}
+	at := fmt.Sprintf("/portal/offers/%d", size+1)
+	holds(t, zoe.get(at, 200).body, "Lamp", "Again")
+	max.get(at, 404)
+	lacks(t, max.get(fmt.Sprintf("/portal/offers/order?from=%d", size+1), 200).body, "before you send it")
+	holds(t, zoe.get(fmt.Sprintf("/portal/offers/order?from=%d", size+1), 200).body, "before you send it")
+	// The customer keeps seeing it, and a draft from here stays inside.
+	zoe.get(fmt.Sprintf("/portal/offers/%d", c.offer(1, "Ours", false)), 404)
+	zoe.post("/portal/tickets", 422, "do", "order", "i1", "1")
+}
+
+func TestPortalShopIsChecked(t *testing.T) {
+	for _, x := range [][3]string{
+		{`"Placed":"placed"`, `"Placed":"nothing"`, "what customers placed"},
+		{`"Contact":"ofr_psn_from_fk"`, `"Contact":"ofr_usr_fk"`, "no person of a customer"},
+		{`"Item":"ofl_gds_fk"`, `"Item":"ofl_price"`, "no link to a product"},
+		{`"ofl_gds_fk","Scope":"open"`, `"ofl_gds_fk","Scope":"all"`, "customers may choose"},
+		{`"Quantity":"ofl_count"`, `"Quantity":"ofl_name"`, "no quantity"},
+		{`"Columns":["ofl_name","ofl_count","ofl_price"]`, `"Columns":["ofl_name","ofl_margin"]`, "unknown field"},
+		{`"Price":"ofl_price","Columns"`, `"Fields":["gds_cost"],"Price":"ofl_price","Columns"`, "private"},
+		{`"ofr_price":0`, `"ofr_price":"{day}"`, "cannot set"},
+		{`"Name":"day"`, `"Name":"items"`, "invalid form"},
+		{`"Help":{"Resource":"answers"`, `"Help":{"Resource":"offers"`, "a list of its own"},
+		{`"Help":{"Resource":"answers"`, `"Help":{"Resource":"goods"`, "no published texts"},
+		{`"Label":"Answers","Scope":"open"`, `"Label":"Answers","Scope":"all"`, "what customers see"},
+		{`"Label":"Answers",`, `"Label":"Answers","Topic":"ans_live",`, "invalid topic"},
+	} {
+		if _, e := Open(Options{Dir: shopApp(t, x[0], x[1])}); e == nil || !strings.Contains(e.Error(), x[2]) {
+			t.Errorf("%s: %v", x[1], e)
+		}
+	}
+}
+
+func TestPortalHelp(t *testing.T) {
+	c := newCustomers(t, func(o *Options) { o.Dir = shopApp(t) })
+	c.d.post("boss", "/api/answers", `{"ans_name":"Change a bulb","ans_open":true}`, 200)
+	c.d.post("boss", "/api/answers", `{"ans_name":"Margins","ans_open":false}`, 200)
+	for id, text := range map[int]string{1: "Unscrew the old bulb, see ANS-2 and ANS-1", 2: "Never tell a margin"} {
+		c.d.post("boss", "/api/texts", fmt.Sprintf(`{"about":"answers/%d","steps":[{"key":"aaaaaa","text":%q}]}`, id, text), 200)
+	}
+	zoe := c.invited(1, "zoe@acme.example", "203.0.113.5")
+	zoe.get("/portal/answers/1", 404)
+	c.d.post("boss", "/api/texts", `{"about":"answers/1","do":"publish"}`, 200)
+	c.d.post("boss", "/api/texts", `{"about":"answers/2","do":"publish"}`, 200)
+	c.d.post("boss", "/api/texts", `{"about":"answers/1","steps":[{"key":"bbbbbb","text":"Not said yet"}]}`, 200)
+	page := zoe.get("/portal/answers/1", 200).body
+	holds(t, page, "Unscrew the old bulb", "ANS-2", `<a href="/portal/answers/1">Change a bulb</a>`)
+	lacks(t, page, "Not said yet", "Margins")
+	page = zoe.get("/portal/answers", 200).body
+	holds(t, page, "Change a bulb")
+	lacks(t, page, "Margins")
+	lacks(t, zoe.get("/portal/answers?q=margin", 200).body, "Never tell")
+	holds(t, zoe.get("/portal/answers?like=my+bulb+has+to+change", 200).body, "Change a bulb")
+	zoe.get("/portal/answers/2", 404)
+	zoe.get("/portal/answers/01", 404)
+	c.guest("203.0.113.9").get("/portal/answers", 303)
+}

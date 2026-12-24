@@ -210,6 +210,14 @@ func (a *Engine) Rights() []string {
 			if c.New != nil {
 				say("portal makes %s with %s", c.Resource, short(c.New.Values))
 			}
+			if s := c.Shop; s != nil {
+				of := a.resource(c.Lines.Resource).field(s.Item).Ref
+				say("portal shows %s in %s %s", c.Resource, s.Placed, short(a.config.Views[c.Resource][s.Placed]))
+				say("portal orders %s in %s %s with %s", of, s.Scope, short(a.config.Views[of][s.Scope]), short(s.Values))
+				for _, field := range slices.Sorted(slices.Values(slices.Concat(s.Fields, s.Columns, []string{s.Price}))) {
+					say("portal shows %s", field)
+				}
+			}
 			for _, x := range c.Actions {
 				var inputs []string
 				for _, in := range x.Inputs {

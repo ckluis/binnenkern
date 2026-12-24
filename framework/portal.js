@@ -40,6 +40,19 @@ document.addEventListener("click", e => {
 document.addEventListener("keydown", e => {
   if (e.key === "Escape") for (const d of document.querySelectorAll(".po-me[open]")) d.open = false;
 });
+// The list of products sends only what somebody chose, and Enter in the search
+// finds products.
+for (const form of document.querySelectorAll("form[data-shop]")) {
+  form.querySelector("[data-find]").addEventListener("keydown", e => {
+    if (e.key !== "Enter") return;
+    e.preventDefault();
+    form.requestSubmit(form.querySelector("[value=find]"));
+  });
+  form.addEventListener("submit", () => {
+    for (const x of form.querySelectorAll("input[type=number]")) x.disabled = !(+x.value);
+  });
+  addEventListener("pageshow", () => { for (const x of form.elements) x.disabled = false; });
+}
 // Whoever writes a question sees what may answer it already.
 for (const box of document.querySelectorAll("[data-likely]")) {
   const inputs = box.closest("form").querySelectorAll("input:not([type]),textarea");

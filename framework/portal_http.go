@@ -206,11 +206,13 @@ func (a *Engine) portalInside(w http.ResponseWriter, r *http.Request, v *visit, 
 		g.show(w, 200, "list", g.listPage(c, q))
 	case len(parts) == 2 && parts[1] == "new" && c.New != nil:
 		g.show(w, 200, "write", g.writePage(c, q.Get("about"), nil, ""))
+	case len(parts) == 2 && parts[1] == shopWord && c.Shop != nil:
+		g.shopHTTP(w, c, q)
 	case id == 0 || parts[1] != strconv.Itoa(id) || g.sees(c.Resource, id) == nil:
 		a.portalMissing(w, r, g.c, g)
 	case len(parts) == 2:
 		g.show(w, 200, "record", g.recordPage(c, id, doneWord(g.c, c, q.Get("done")), "", nil, ""))
-	case len(parts) == 3 && parts[2] == "pdf" && c.Print:
+	case len(parts) == 3 && parts[2] == "pdf" && c.Print && g.fits(c.Resource, c.Scope, g.sees(c.Resource, id)):
 		name, raw, e := g.a.printPDF(c.Resource, id)
 		g.send(w, r, name, "application/pdf", raw, e)
 	case len(parts) == 4 && parts[2] == "file" && c.Talk:
@@ -427,6 +429,9 @@ func (g *patron) homePage() Row {
 		if len(rows) > 0 {
 			latest = append(latest, p)
 		}
+		if g.sells(c) {
+			news = append(news, Row{"Href": g.base + "/" + c.Resource + "/" + shopWord, "Label": c.Shop.Title})
+		}
 		if c.New != nil {
 			news = append(news, Row{"Href": g.base + "/" + c.Resource + "/new", "Label": c.New.Title})
 		}
@@ -511,6 +516,8 @@ func (g *patron) listPage(c *PortalRecord, q url.Values) Row {
 	}
 	if c.New != nil {
 		out["New"] = Row{"Href": base + "/new", "Label": c.New.Title}
+	} else if g.sells(c) {
+		out["New"] = Row{"Href": base + "/" + shopWord, "Label": c.Shop.Title}
 	}
 	var heads []portalCell
 	r := g.a.resource(c.Resource)
@@ -554,6 +561,10 @@ func doneWord(p *Portal, c *PortalRecord, name string) string {
 		return ""
 	case "sent":
 		return "Your message is sent. The answer appears here."
+	case shopWord:
+		if c.Shop != nil {
+			return cmpOr(c.Shop.Done, "Thank you. We have your order.")
+		}
 	case "new":
 		if c.New != nil {
 			return cmpOr(c.New.Done, "Thank you. We have your message.")
@@ -570,7 +581,7 @@ func doneWord(p *Portal, c *PortalRecord, name string) string {
 func (g *patron) recordPage(c *PortalRecord, id int, done, wrong string, sent url.Values, do string) Row {
 	x, r := g.sees(c.Resource, id), g.a.resource(c.Resource)
 	item := g.item(c, x)
-	out := Row{"Title": item.Number + " " + item.Title, "At": c.Resource, "Item": item, "One": c.One, "Back": Row{"Href": g.base + "/" + c.Resource, "Label": c.Label}, "Version": num(x["version"]), "Done": done, "Print": c.Print, "Nonce": newNonce()}
+	out := Row{"Title": item.Number + " " + item.Title, "At": c.Resource, "Item": item, "One": c.One, "Back": Row{"Href": g.base + "/" + c.Resource, "Label": c.Label}, "Version": num(x["version"]), "Done": done, "Print": c.Print && g.fits(c.Resource, c.Scope, x), "Nonce": newNonce()}
 	var fields, totals, texts []portalCell
 	for _, name := range c.Fields {
 		y := g.cell(c, r, name, x)
@@ -619,6 +630,11 @@ func (g *patron) recordPage(c *PortalRecord, id int, done, wrong string, sent ur
 		out["Heads"], out["Lines"] = heads, lines
 	}
 	out["Related"] = g.related(c, x)
+	if c.Shop != nil && c.Shop.Again != "" {
+		if picks, _ := g.repeats(c, id); len(picks) > 0 {
+			out["Again"] = Row{"Href": fmt.Sprintf("%s/%s/%s?from=%d", g.base, c.Resource, shopWord, id), "Label": c.Shop.Again}
+		}
+	}
 	var ways []portalWay
 	for _, way := range c.Actions {
 		if g.a.unavailable(way.Action, x, true) != "" {
@@ -808,6 +824,10 @@ func saidIn(inputs []PortalInput, form url.Values) (Row, error) {
 			return nil, refuse("%q takes up to %d characters.", in.Label, in.most())
 		case len(in.Choices) > 0 && !slices.Contains(in.Choices, text):
 			return nil, refuse("Choose one of the choices for %q.", in.Label)
+		case in.Kind == "date":
+			if _, e := time.Parse(time.DateOnly, text); e != nil {
+				return nil, refuse("%q is not a day.", in.Label)
+			}
 		case in.Kind == "email":
 			x, e := mail.ParseAddress(text)
 			if e != nil || x.Address != text || !strings.Contains(text[strings.LastIndex(text, "@"):], ".") {
@@ -832,8 +852,13 @@ func (a *Engine) portalWrite(w http.ResponseWriter, r *http.Request, g *patron, 
 	if r.MultipartForm != nil {
 		form = r.MultipartForm.Value
 	}
-	if c == nil || len(parts) > 2 || len(parts) == 1 && c.New == nil {
+	orders := c != nil && c.Shop != nil && len(parts) == 1 && form.Get("do") == shopWord
+	if c == nil || len(parts) > 2 || len(parts) == 1 && c.New == nil && !orders {
 		a.portalMissing(w, r, g.c, g)
+		return
+	}
+	if orders {
+		a.portalOrders(r.Context(), w, g, c, form)
 		return
 	}
 	files, wrong := readFiles(r, a)

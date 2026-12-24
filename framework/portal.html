@@ -18,7 +18,7 @@
 {{define "input"}}<label class="ac-field"><span>{{.Label}}{{if .Optional}} <small>optional</small>{{end}}</span>
 {{if .Choices}}<select name="{{.Name}}">{{$v := .Value}}{{range .Choices}}<option{{if eq . $v}} selected{{end}}>{{.}}</option>{{end}}</select>
 {{else if eq .Kind "long"}}<textarea name="{{.Name}}" rows="6" maxlength="{{.Most}}"{{if not .Optional}} required{{end}}>{{.Value}}</textarea>
-{{else}}<input name="{{.Name}}" value="{{.Value}}" maxlength="{{.Most}}"{{if eq .Kind "email"}} type="email" autocomplete="email"{{else if eq .Kind "phone"}} type="tel" autocomplete="tel"{{end}}{{if eq .Name "name"}} autocomplete="name"{{else if eq .Name "company"}} autocomplete="organization"{{end}}{{if not .Optional}} required{{end}}>{{end}}
+{{else}}<input name="{{.Name}}" value="{{.Value}}" maxlength="{{.Most}}"{{if eq .Kind "date"}} type="date"{{else if eq .Kind "email"}} type="email" autocomplete="email"{{else if eq .Kind "phone"}} type="tel" autocomplete="tel"{{end}}{{if eq .Name "name"}} autocomplete="name"{{else if eq .Name "company"}} autocomplete="organization"{{end}}{{if not .Optional}} required{{end}}>{{end}}
 {{with .Hint}}<small>{{.}}</small>{{end}}</label>{{end}}
 {{define "cell"}}{{if .Href}}<a href="{{.Href}}">{{.Text}}</a>{{else}}{{.Text}}{{end}}{{end}}
 
@@ -47,7 +47,7 @@
 
 {{define "record"}}{{template "top" .}}
 <p class="po-back"><a href="{{.Back.Href}}">{{.Back.Label}}</a></p>
-<div class="po-title"><div><h1>{{or .Item.Title .Item.Number}}</h1><p>{{.One}} {{.Item.Number}} {{template "state" .Item}}</p></div>{{if .Print}}<a class="po-quiet" href="{{.Item.Href}}/pdf" download>Download PDF</a>{{end}}</div>
+<div class="po-title"><div><h1>{{or .Item.Title .Item.Number}}</h1><p>{{.One}} {{.Item.Number}} {{template "state" .Item}}</p></div>{{with .Again}}<a class="po-quiet" href="{{.Href}}">{{.Label}}</a>{{end}}{{if .Print}}<a class="po-quiet" href="{{.Item.Href}}/pdf" download>Download PDF</a>{{end}}</div>
 {{template "says" .}}
 {{if .Ways}}<section class="po-card po-ways">{{$href := .Item.Href}}{{$version := .Version}}{{range $i, $way := .Ways}}<details{{if .Wrong}} open{{end}}{{if .Quiet}} data-quiet{{end}} name="ways"><summary>{{.Label}}</summary>
 <form method="post" action="{{$href}}">{{with .Wrong}}<p class="ac-say" data-bad role="alert">{{.}}</p>{{end}}{{with .Text}}<p>{{.}}</p>{{end}}<input type="hidden" name="version" value="{{$version}}">{{range .Asked}}{{template "input" .}}{{end}}<button class="{{if .Quiet}}po-quiet{{else}}po-go{{end}}" name="do" value="{{.Action}}">{{.Label}}</button></form></details>{{end}}</section>{{end}}
@@ -77,6 +77,30 @@
 {{with .Likely}}<div class="po-likely" data-likely="{{.}}" aria-live="polite"></div>{{end}}
 {{with .Upload}}<label class="ac-field"><span>Files <small>optional</small></span><input type="file" name="files" multiple><small>Up to 5 files, {{.}} in all. A photo often helps.</small></label>{{end}}
 <footer><a href="{{.Back.Href}}">Cancel</a><button class="po-go">{{.Form.Button}}</button></footer></form></section>
+{{template "bottom" .}}{{end}}
+
+{{define "shop"}}{{template "top" .}}
+<p class="po-back"><a href="{{.Back.Href}}">{{.Back.Label}}</a></p>
+<div class="po-title"><div><h1>{{.Title}}</h1>{{with .Text}}<p>{{.}}</p>{{end}}</div></div>{{template "says" .}}
+{{if .Whole}}<form method="get" action="{{.Action}}" data-shop><button name="go" value="check" class="po-unseen" tabindex="-1" aria-hidden="true">Go on</button><input type="hidden" name="page" value="{{.Page}}">
+<div class="po-search"><input type="search" name="q" value="{{.Search}}" placeholder="Find a product" aria-label="Find a product" maxlength="100" data-find><button class="po-quiet" name="go" value="find">Search</button></div>
+{{if .Kept}}<section class="po-card"><h2>Also chosen</h2><ul class="po-wares">{{range .Kept}}{{template "ware" .}}{{end}}</ul></section>{{end}}
+{{if .Items}}<section class="po-card"><ul class="po-wares">{{range .Items}}{{template "ware" .}}{{end}}</ul></section>
+{{else}}<section class="po-card po-none"><h2>Nothing found</h2><p>No product fits “{{.Search}}”.</p></section>{{end}}
+{{if gt .Pages 1}}<nav class="po-pages" aria-label="Pages">{{if gt .Page 1}}<button class="po-quiet" name="go" value="before">Before</button>{{end}}<span>Page {{.Page}} of {{.Pages}}</span>{{if lt .Page .Pages}}<button class="po-quiet" name="go" value="after">Next</button>{{end}}</nav>{{end}}
+<footer class="po-next"><p class="po-dim">You see the total before you order.</p><button class="po-go" name="go" value="check">Go on</button></footer></form>
+{{else}}<section class="po-card po-none"><h2>Nothing to order here yet</h2><p>Ask your contact, and we add what you need.</p></section>{{end}}
+{{template "bottom" .}}{{end}}
+{{define "ware"}}<li><label><span class="po-name"><strong>{{.Title}}</strong>{{with .Text}}<small>{{.}}</small>{{end}}</span>{{if .Price}}<span class="po-price">{{.Price}}{{with .Per}} <small>{{if ne . "each"}}per {{end}}{{.}}</small>{{end}}</span>{{end}}<input type="number" name="{{.Name}}" value="{{.Quantity}}" min="0" max="1000000" step="any" inputmode="decimal" placeholder="0" aria-label="How many of {{.Title}}"></label></li>{{end}}
+
+{{define "check"}}{{template "top" .}}
+<p class="po-back"><a href="{{.Back.Href}}">{{.Back.Label}}</a></p>
+<div class="po-title"><div><h1>{{.Title}}</h1><p>Look at your order before you send it.</p></div></div>{{template "says" .}}
+{{if .Gone}}<p class="po-card po-gone" role="status">{{.Gone}} cannot be ordered here and {{if .Many}}are{{else}}is{{end}} left out. Ask us if you need {{if .Many}}them{{else}}it{{end}}.</p>{{end}}
+{{if not .Failed}}<div class="po-page"><section class="po-card po-table po-lines"><table><thead><tr>{{range .Heads}}<th{{if .Number}} data-number{{end}}>{{.Label}}</th>{{end}}</tr></thead><tbody>{{range .Lines}}<tr>{{range $i, $c := .}}<td{{if $i}} data-label="{{.Label}}"{{end}} class="{{if not $i}}po-name{{else if not .Text}}po-empty{{end}}"{{if .Number}} data-number{{end}}>{{.Text}}</td>{{end}}</tr>{{end}}</tbody></table>
+<dl class="po-sums">{{range .Totals}}<div><dt>{{.Label}}</dt><dd>{{.Text}}</dd></div>{{end}}</dl></section>
+<aside><section class="po-card po-form"><form method="post" action="{{.Action}}"><input type="hidden" name="form" value="{{.Nonce}}"><input type="hidden" name="total" value="{{.Total}}">{{range .Hidden}}<input type="hidden" name="{{.Name}}" value="{{.Quantity}}">{{end}}
+{{range .Asked}}{{template "input" .}}{{end}}<footer><button class="po-go" name="do" value="order">{{.Form.Button}}</button></footer></form></section></aside></div>{{end}}
 {{template "bottom" .}}{{end}}
 
 {{define "help"}}{{template "top" .}}

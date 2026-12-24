@@ -88,6 +88,8 @@ type PortalRecord struct {
 	// they came from.
 	New   *PortalForm       `json:"New,omitempty"`
 	About map[string]string `json:"About,omitempty"`
+	// Shop lets a customer make one from products and quantities.
+	Shop *PortalShop `json:"Shop,omitempty"`
 }
 type PortalView struct{ Label, Scope string }
 type PortalState struct {
@@ -143,7 +145,7 @@ type PortalForm struct {
 type PortalInput struct {
 	Name, Label string
 	Hint        string `json:"Hint,omitempty"`
-	// Kind is text, which is the default, email, phone or long.
+	// Kind is text, which is the default, email, phone, long or date.
 	Kind     string   `json:"Kind,omitempty"`
 	Choices  []string `json:"Choices,omitempty"`
 	Optional bool     `json:"Optional,omitempty"`
@@ -299,7 +301,7 @@ func (a *Engine) checkPortalRecord(p *Portal, c *PortalRecord, customers string)
 		}
 	}
 	for name := range c.Names {
-		if !slices.Contains(slices.Concat(c.Columns, c.Fields, c.Totals), name) && (c.Lines == nil || !slices.Contains(c.Lines.Columns, name)) {
+		if !slices.Contains(slices.Concat(c.Columns, c.Fields, c.Totals), name) && (c.Lines == nil || !slices.Contains(c.Lines.Columns, name)) && (c.Shop == nil || !slices.Contains(slices.Concat(c.Shop.Columns, c.Shop.Fields), name)) {
 			return fmt.Errorf("%s has a name but is not shown", name)
 		}
 	}
@@ -325,6 +327,11 @@ func (a *Engine) checkPortalRecord(p *Portal, c *PortalRecord, customers string)
 			if e := shows(a.resource(l.Resource), name); e != nil {
 				return e
 			}
+		}
+	}
+	if c.Shop != nil {
+		if e := a.checkPortalShop(p, c, shows); e != nil {
+			return e
 		}
 	}
 	for _, name := range c.Links {
@@ -418,7 +425,7 @@ func (a *Engine) checkPortalAction(c *PortalRecord, x PortalAction) error {
 	return nil
 }
 func (in PortalInput) check() error {
-	if !portalInput.MatchString(in.Name) || in.Label == "" || !slices.Contains([]string{"", "text", "email", "phone", "long"}, in.Kind) || slices.Contains([]string{"do", "version", "form", "website", "files", "about"}, in.Name) {
+	if !portalInput.MatchString(in.Name) || in.Label == "" || !slices.Contains([]string{"", "text", "email", "phone", "long", "date"}, in.Kind) || pickName.MatchString(in.Name) || slices.Contains([]string{"do", "version", "form", "website", "files", "about"}, in.Name) {
 		return fmt.Errorf("invalid input %q", in.Name)
 	}
 	return nil
@@ -451,11 +458,13 @@ func (a *Engine) checkPortalForm(f *PortalForm, inside bool) error {
 		}
 		names[in.Name] = in
 	}
+	// This word is for ordering.
+	names["items"] = PortalInput{Name: "items", Optional: true}
 	for name, v := range f.Values {
 		x := r.field(name)
 		text, _ := v.(string)
 		words := incomingWord.FindAllStringSubmatch(text, -1)
-		if x == nil || x.Derived || x.Formula != "" || x.Managed || x.Private || len(words) == 0 && !x.check(v) || len(words) > 0 && x.Type != "string" {
+		if x == nil || x.Derived || x.Formula != "" || x.Managed || x.Private || len(words) == 0 && !x.check(v) || len(words) > 0 && x.Type != "string" && !(x.Type == "date" && text == "{"+words[0][1]+"}" && names[words[0][1]].Kind == "date") {
 			return fmt.Errorf("a form cannot set %s", name)
 		}
 		for _, w := range words {
@@ -605,7 +614,7 @@ func (g *patron) sees(route string, id int) Row {
 		return nil
 	}
 	x := g.a.state.find(route, id)
-	if x == nil || !g.owns(c, x) || !g.fits(route, c.Scope, x) {
+	if x == nil || !g.owns(c, x) || !g.may(c, x) {
 		return nil
 	}
 	return x
@@ -613,6 +622,11 @@ func (g *patron) sees(route string, id int) Row {
 func (g *patron) owns(c *PortalRecord, x Row) bool {
 	n, ok := x[g.a.resource(c.Resource).field(c.Party).Key].(float64)
 	return ok && n == float64(g.party)
+}
+
+// may tells whether a record is one for customers: we sent it, or they did.
+func (g *patron) may(c *PortalRecord, x Row) bool {
+	return g.fits(c.Resource, c.Scope, x) || c.Shop != nil && g.fits(c.Resource, c.Shop.Placed, x)
 }
 func (g *patron) fits(route, view string, x Row) bool {
 	return view != "" && len(g.a.config.Views[route][view]) > 0 && g.a.eligible(Action{Resource: route, Scope: view}, x)
@@ -623,7 +637,7 @@ func (g *patron) all(c *PortalRecord, view string) []Row {
 	r := g.a.resource(c.Resource)
 	var out []Row
 	for _, x := range g.a.state.where(c.Resource, r.field(c.Party).Key, float64(g.party)) {
-		if g.owns(c, x) && g.fits(c.Resource, c.Scope, x) && (view == "" || g.fits(c.Resource, view, x)) {
+		if g.owns(c, x) && g.may(c, x) && (view == "" || g.fits(c.Resource, view, x)) {
 			out = append(out, x)
 		}
 	}

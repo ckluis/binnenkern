@@ -2426,11 +2426,36 @@ Everything lives apart from the records, in tables that start with `access_` or 
 - **What they see:** `Party` ties a record to the customer and `Scope` is a view with everything a customer may see, such as all but drafts. A record of another customer, one outside of the scope and one that does not exist give the same answer. A field that holds personal data is only shown when `Personal` repeats it. `Links` lead from an order to its deliveries, and `Open` names resources whose name may appear in a link, such as terms of payment.
 - **What they do:** `Actions` are actions of the application with their own checks. A customer fills in only what `Inputs` names. `Values` are set by the server: `{contact}` is the record of whoever is signed in and `{person}` their name. The history of the record names them.
 - **How they talk:** `Talk` shows the emails between the customer and you about a record, and takes messages and files. Notes and discussions of colleagues are never shown. `New` lets a customer open a record by writing, such as an issue. An answer goes out by email. Without a mail server it counts as sent when all it goes to can read it in the portal.
+- **Help:** shows the published texts of a list, as in `"Help": {"Resource": "articles", "Label": "Help", "Scope": "customers", "Topic": "art_atp_fk"}`. `Scope` is a view with what is meant for customers. Drafts, comments, files that are not in the published text, and other texts it mentions stay inside. The page to ask something shows the texts that may answer it already.
 - **Statement:** shows a [running account](#keep-a-running-account) for the year and quarters, also as a PDF.
 
 A name for a link in a record says whose it is. Give one that only records who did something a role, such as `quo_con_accept_fk`, so that it does not have to be the contact of the deal.
 
 Sign-ins of customers have a book of their own. They work like [those of colleagues](#people-who-sign-in-with-a-password), but neither opens the door of the other. An account can write 40 times in an hour. All addresses that a customer needs start with `/portal/`, so a proxy can publish those and keep the rest inside. Set `BINNENKERN_ADDRESS`, so that links in emails lead there.
+
+### Let customers order
+
+`Shop` on a record of the portal lets a customer make one from products and quantities, such as an order:
+
+```json
+"Shop": {
+  "Title": "Order products", "Button": "Send the order", "Again": "Order again",
+  "Placed": "ordered_here", "Contact": "sor_con_ordered_fk",
+  "Item": "sol_prd_fk", "Scope": "orderable", "Fields": ["prd_code"],
+  "Quantity": "sol_quantity", "Unit": "sol_pun_fk", "Per": "sol_unit", "Price": "sol_amount",
+  "Columns": ["sol_name", "sol_quantity", "sol_unit", "sol_price", "sol_amount"],
+  "Values": {"sor_name": "{items}", "sor_reference": "{reference}", "sor_due": "{day}"},
+  "Inputs": [
+    {"Name": "reference", "Label": "Your order number", "Optional": true, "Limit": 64},
+    {"Name": "day", "Label": "When do you need it?", "Kind": "date", "Optional": true}
+  ]
+}
+```
+
+- **What they can order:** `Item` is the link of a line to a product, and `Scope` a view of the products that customers may choose. A product outside of it has no name and no price here.
+- **What it costs:** the customer sends products and quantities. Prices, units, tax and terms come from the same fields and rules as when a colleague writes the order, so an agreement of one customer never shows to another. They see the total before they send it. When a price changed in the meantime, they look at it again.
+- **What happens then:** the record starts like every other one, for example as a draft. Limits, approvals and whoever confirms it stay as they are. `Placed` is a view of what customers sent, and `Contact` the link to who did. They see such a record at once, next to those in the `Scope` of the list, and can print it once it is in that scope.
+- **Order again:** `Again` starts a new one with the lines of an earlier one, at the prices of today. The page names what can no longer be ordered.
 
 ### Take in forms from a website
 
@@ -2448,7 +2473,14 @@ Sign-ins of customers have a book of their own. They work like [those of colleag
 }}
 ```
 
-`Values` can use the inputs by name, and nothing else that is sent along counts. With `Talk` the record opens the way an email does, so that people can answer; it needs the inputs `address`, `subject` and `text`. A form never says whether an address is known, and it never ties a record to a customer, because anybody can type any address. It takes 5 messages in an hour from one internet address and `Hourly` from everybody together (60 by default). It refuses a page that is sent within 3 seconds, twice or after 12 hours, and drops what fills in a field that people do not see.
+`Values` can use the inputs by name, and nothing else that is sent along counts. With `Talk` the record opens the way an email does, so that people can answer; it needs the inputs `address`, `subject` and `text`. A form never says whether an address is known, and it never ties a record to a customer, because anybody can type any address. It refuses a page that is sent within 3 seconds, twice or after 12 hours, and drops what fills in a field that people do not see.
+
+A form slows down whoever floods it, and stays open for everybody else:
+
+- One internet address gets 5 messages in an hour, and addresses next to each other 20 together.
+- After `Hourly` messages in an hour from everybody (60 by default) the form is busy. It then asks each browser to find a number, which takes work. The browser starts while somebody writes, so a visitor waits a second or a few. The work doubles as more messages arrive, and with each one from the same address. No outside service is involved. A visitor without JavaScript has to wait until the form is quiet again.
+
+This makes a flood slow and costly. It does not stop somebody with thousands of addresses, and such an attack is for the proxy in front of the server.
 
 ### Named access
 
