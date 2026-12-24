@@ -250,12 +250,18 @@ func (a *Engine) printTitle(r *Resource, id int) string {
 
 // printPDF is the document of one record as the caller sees it, for an email.
 func (a *Engine) printPDF(route string, id int) (name string, raw []byte, e error) {
+	return a.printWith(route, id, url.Values{})
+}
+
+// printWith does the same with what an address can say, such as the period of
+// a statement.
+func (a *Engine) printWith(route string, id int, args url.Values) (name string, raw []byte, e error) {
 	p, known := a.config.Prints[route]
 	r := a.resource(route)
 	if !known || r == nil || !a.opens(p.page(route)) || a.state.find(route, id) == nil {
 		return "", nil, missing
 	}
-	v := &view{a: a, path: "/print/" + joinRecord(route, id), args: url.Values{}, cache: map[string][]Row{}}
+	v := &view{a: a, path: "/print/" + joinRecord(route, id), args: args, cache: map[string][]Row{}}
 	t, e := a.templates(v, Row{"route": route, "id": id}, io.Discard)
 	if e == nil {
 		e = t.use(p.Component)

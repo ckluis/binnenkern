@@ -218,6 +218,8 @@ type Config struct {
 	Mail  *Mail  `json:"Mail,omitempty"`
 	// Accounts lets people sign in with a password of their own.
 	Accounts *Accounts `json:"Accounts,omitempty"`
+	// Portal lets the people of customers see and answer what is theirs.
+	Portal *Portal `json:"Portal,omitempty"`
 	// Companies lets one workspace keep several companies.
 	Companies *Companies `json:"Companies,omitempty"`
 	// Schedules run actions on a date or by the calendar.
@@ -503,6 +505,10 @@ type Engine struct {
 	ranked     ranking
 	// door holds who may sign in, when the application asks for that.
 	door *book
+	// lobby is the same for people outside, who have a book of their own.
+	// external marks the engine that only serves their sign-in.
+	lobby    *Engine
+	external bool
 	// The records a planned extension has to write.
 	upgraded *State
 }
@@ -769,6 +775,10 @@ func Open(o Options) (*Engine, error) {
 		a.Close()
 		return nil, e
 	}
+	if e := a.openLobby(); e != nil {
+		a.Close()
+		return nil, e
+	}
 	if o.InitDatabase {
 		if e := a.scatter(context.Background()); e != nil {
 			a.Close()
@@ -815,6 +825,9 @@ func (a *Engine) Close() {
 	}
 	if a.door != nil && a.opt.group == nil {
 		a.door.finish(10 * time.Second)
+	}
+	if a.lobby != nil && a.opt.group == nil {
+		a.lobby.door.finish(10 * time.Second)
 	}
 	a.pauseIndexes()
 	if a.stopReports != nil {
@@ -1031,6 +1044,9 @@ func (a *Engine) checkModel() error {
 		return err
 	}
 	if err := a.checkMail(); err != nil {
+		return err
+	}
+	if err := a.checkPortal(); err != nil {
 		return err
 	}
 	if err := a.checkSchedules(); err != nil {

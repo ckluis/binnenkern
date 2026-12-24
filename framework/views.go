@@ -846,6 +846,9 @@ func (v *view) functions(ctx Row) template.FuncMap {
 		// accessPage is the content of the pages about who may sign in, and signin
 		// says what a link to them needs.
 		"accessPage": v.accessPage, "signin": v.signin,
+		// outsidersPage is the content of the page about people outside, and
+		// outsider what one of them can do.
+		"outsidersPage": v.outsidersPage, "outsider": v.a.outsider,
 		"principal": func() Identity { return v.a.actor },
 		// ownFields lists the fields an administrator added to a kind of record,
 		// takes tells whether the viewer fills one in, and choices is what they

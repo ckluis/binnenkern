@@ -45,6 +45,25 @@ func parse(r *http.Request) (Row, error) {
 	}
 	return v, nil
 }
+
+// rightPlace refuses a request for another host, and one that a page of another
+// site sends.
+func rightPlace(w http.ResponseWriter, r *http.Request) bool {
+	host := r.Host
+	if h, _, e := net.SplitHostPort(host); e == nil {
+		host = h
+	}
+	if host != "localhost" && host != "127.0.0.1" && host != "::1" {
+		http.Error(w, "Unexpected host", 403)
+		return false
+	}
+	if origin := r.Header.Get("Origin"); origin != "" && origin != "http://"+r.Host && origin != "https://"+r.Host {
+		http.Error(w, "Invalid origin", 403)
+		return false
+	}
+	return true
+}
+
 func (root *Engine) Handler() http.Handler {
 	if root.announced.Load() == nil {
 		root.announce()
@@ -55,6 +74,10 @@ func (root *Engine) Handler() http.Handler {
 		w.Header().Set("Cache-Control", "no-store")
 		w.Header().Set("Content-Security-Policy", "default-src 'self'; frame-ancestors 'none'; object-src 'none'; base-uri 'none'; form-action 'self'")
 		w.Header().Set("X-Content-Type-Options", "nosniff")
+		// People outside get nothing else from here on, whatever they ask for.
+		if root.portalHTTP(w, r, alone) {
+			return
+		}
 		dead := &deadEnd{ResponseWriter: w, solved: root.opt.ReadAPI || !navigates(r)}
 		if !dead.solved {
 			w = dead
@@ -65,16 +88,7 @@ func (root *Engine) Handler() http.Handler {
 				dead.finish(root, r)
 			}()
 		}
-		host := r.Host
-		if h, _, e := net.SplitHostPort(host); e == nil {
-			host = h
-		}
-		if host != "localhost" && host != "127.0.0.1" && host != "::1" {
-			http.Error(w, "Unexpected host", 403)
-			return
-		}
-		if origin := r.Header.Get("Origin"); origin != "" && origin != "http://"+r.Host && origin != "https://"+r.Host {
-			http.Error(w, "Invalid origin", 403)
+		if !rightPlace(w, r) {
 			return
 		}
 		if root.developHTTP(w, r) {
@@ -275,7 +289,7 @@ func (root *Engine) Handler() http.Handler {
 			if a.regionalHTTP(w, r) {
 				return
 			}
-			if a.accessHTTP(w, r, !reader) {
+			if a.accessHTTP(w, r, !reader) || a.outsidersHTTP(w, r, !reader) {
 				return
 			}
 		}

@@ -524,6 +524,9 @@ func (a *Engine) compose(route string, id, template int) Row {
 	out := Row{"about": joinRecord(route, id), "route": route, "id": id, "number": numberOf(r, id), "title": a.recordTitle(*r, x), "href": a.mailPath(route, id), "people": people, "to": "", "copy": "", "subject": "", "body": "", "template": 0, "templates": []Row{}, "document": nil, "then": nil, "files": []Row{}, "from": a.sender(), "ready": a.main().opt.Mailer != nil, "hold": int(mailHold / time.Second)}
 	if len(who) > 0 {
 		out["to"] = who[0].String()
+		if out["ready"] == false {
+			out["ready"] = a.reaches(route, id, who[0].String())
+		}
 		// Only a person has a first name. A company is greeted without one.
 		if m.People != nil && a.resource(m.People.Resource) != nil {
 			for _, p := range a.state.all(m.People.Resource) {
@@ -566,7 +569,7 @@ func (a *Engine) compose(route string, id, template int) Row {
 		out["document"] = Row{"name": fileName(a.printTitle(r, id) + ".pdf"), "href": "/print/" + joinRecord(route, id) + "?pdf=1&view=1"}
 	}
 	// An email that nobody sends does not count as sent, so nothing follows it.
-	if then := m.Records[route].Then; then != "" && a.main().opt.Mailer != nil && a.unavailable(then, x, a.policy == nil) == "" && a.permits(then, true, a.policy == nil) {
+	if then := m.Records[route].Then; then != "" && out["ready"] == true && a.unavailable(then, x, a.policy == nil) == "" && a.permits(then, true, a.policy == nil) {
 		out["then"] = Row{"name": then, "label": a.config.Actions[then].heading(then)}
 	}
 	if files := a.attachments(route, id); files != nil {
@@ -771,7 +774,7 @@ func (a *Engine) sendMail(m *mailing, form url.Values) (Row, error) {
 	}
 	now := a
 	then := m.Records[route].Then
-	if then == "" || form.Get("then") != then || a.main().opt.Mailer == nil {
+	if then == "" || form.Get("then") != then || a.main().opt.Mailer == nil && !a.reaches(route, id, joinAddresses(slices.Concat(to, cc))) {
 		then = ""
 	} else if now, e = a.withMail(then, route, id); e != nil {
 		return nil, e
@@ -1030,7 +1033,7 @@ func (a *Engine) emails(route string, id int) Row {
 		items = append(items, Row{"id": x["id"], "closed": closed, "from": show(argString(x, m.from)), "incoming": !inside, "fresh": status == mailReceived && a.mayMail(route), "to": show(argString(x, m.to)), "copy": show(argString(x, m.copy)), "subject": argString(x, m.subject), "body": body, "files": files, "status": status, "detail": argString(x, m.detail), "at": argString(x, m.at), "author": author, "by": by, "href": href, "erased": erased, "cancel": mine && (status == mailQueued || status == mailFailed), "retry": mine && !erased && a.main().opt.Mailer != nil && slices.Contains([]string{mailFailed, mailKept, mailCanceled}, status)})
 	}
 	slices.Reverse(items)
-	return Row{"about": about, "count": len(items), "items": items, "may": a.goesOut(route, id), "ready": a.main().opt.Mailer != nil}
+	return Row{"about": about, "count": len(items), "items": items, "may": a.goesOut(route, id), "ready": a.main().opt.Mailer != nil || a.reaches(route, id, "")}
 }
 
 // mayOpen tells whether the caller sees an email with its addresses. That
@@ -1398,6 +1401,10 @@ func (a *Engine) claimMail(now time.Time) (*letter, error) {
 		return stop(mailFailed, "Sending was interrupted. The email may have arrived, so ask before you send it again.")
 	}
 	if a.opt.Mailer == nil {
+		if route, about := splitRecord(x[m.about]); a.reaches(route, about, argString(x, m.to)+","+argString(x, m.copy)) {
+			// They read it in the portal, so it did arrive.
+			return stop(mailSent, "")
+		}
 		return stop(mailKept, "")
 	}
 	l, e := a.writeLetter(m, x)

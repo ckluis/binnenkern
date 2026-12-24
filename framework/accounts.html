@@ -1,11 +1,11 @@
 {{define "says"}}{{with .Wrong}}<p class="ac-say" data-bad role="alert">{{.}}</p>{{end}}{{with .Done}}<p class="ac-say" role="status">{{.}}</p>{{end}}{{end}}
-{{define "door"}}<body class="ac-door"><main><a class="ac-brand" href="/"><i></i>{{.App}}</a>{{end}}
+{{define "door"}}<body class="ac-door"><main><a class="ac-brand" href="{{or .Start "/"}}"><i></i>{{.App}}</a>{{end}}
 
 {{define "login"}}<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex">
 <title>Sign in · {{.App}}</title>
-<link rel="stylesheet" href="/accounts.css">{{with .Style}}<link rel="stylesheet" href="/static/{{.}}">{{end}}
-<script defer src="/accounts.js"></script></head>
+<link rel="stylesheet" href="{{.Assets}}/accounts.css">{{with .Style}}<link rel="stylesheet" href="{{$.Assets}}/static/{{.}}">{{end}}
+<script defer src="{{.Assets}}/accounts.js"></script></head>
 {{template "door" .}}
 {{if .Forgot}}<h1>New password</h1>{{template "says" .}}
 {{if .Mails}}<p>Enter the email address you sign in with. If it has a sign-in here, you get a link to choose a new password.</p>
@@ -27,8 +27,8 @@
 {{define "step"}}<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex">
 <title>{{if .First}}Add a passkey{{else}}One more step{{end}} · {{.App}}</title>
-<link rel="stylesheet" href="/accounts.css">{{with .Style}}<link rel="stylesheet" href="/static/{{.}}">{{end}}
-<script defer src="/accounts.js"></script></head>
+<link rel="stylesheet" href="{{.Assets}}/accounts.css">{{with .Style}}<link rel="stylesheet" href="{{$.Assets}}/static/{{.}}">{{end}}
+<script defer src="{{.Assets}}/accounts.js"></script></head>
 {{template "door" .}}
 <h1>{{if .First}}Add a passkey{{else}}One more step{{end}}</h1>{{template "says" .}}
 {{if not .Able}}<p>Passkeys do not work at this address. Open {{.App}} at its usual address and sign in there.</p>
@@ -45,8 +45,8 @@
 {{define "join"}}<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex">
 <title>{{if .Dead}}Link{{else}}Choose a password{{end}} · {{.App}}</title>
-<link rel="stylesheet" href="/accounts.css">{{with .Style}}<link rel="stylesheet" href="/static/{{.}}">{{end}}
-<script defer src="/accounts.js"></script></head>
+<link rel="stylesheet" href="{{.Assets}}/accounts.css">{{with .Style}}<link rel="stylesheet" href="{{$.Assets}}/static/{{.}}">{{end}}
+<script defer src="{{.Assets}}/accounts.js"></script></head>
 {{template "door" .}}
 {{if .Dead}}<h1>This link does not work</h1><p>{{.Dead}}</p><p class="ac-more"><a href="{{.Base}}/login">Go to sign in</a></p>
 {{else}}<h1>{{if .First}}Welcome{{with .Name}}, {{.}}{{end}}{{else}}Choose a new password{{end}}</h1>{{template "says" .}}
@@ -61,7 +61,7 @@
 {{define "dead"}}<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex">
 <title>{{.Title}} · {{.App}}</title>
-<link rel="stylesheet" href="/accounts.css">{{with .Style}}<link rel="stylesheet" href="/static/{{.}}">{{end}}</head>
+<link rel="stylesheet" href="{{.Assets}}/accounts.css">{{with .Style}}<link rel="stylesheet" href="{{$.Assets}}/static/{{.}}">{{end}}</head>
 {{template "door" .}}
 <h1>{{.Title}}</h1><p>{{.Text}}</p><p class="ac-more"><a href="{{.Base}}/">Go to the start page</a><a href="{{.Base}}/login?out">Sign in as somebody else</a></p>
 </main></body></html>{{end}}
@@ -69,8 +69,8 @@
 {{define "shell"}}<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>{{if .People}}People{{else}}Your sign-in{{end}} · {{.App}}</title>
-<link rel="stylesheet" href="/accounts.css">{{with .Style}}<link rel="stylesheet" href="/static/{{.}}">{{end}}
-<script defer src="/accounts.js"></script></head>
+<link rel="stylesheet" href="{{.Assets}}/accounts.css">{{with .Style}}<link rel="stylesheet" href="{{$.Assets}}/static/{{.}}">{{end}}
+<script defer src="{{.Assets}}/accounts.js"></script></head>
 <body class="ac-shell"><header><a class="ac-brand" href="{{.Base}}/"><i></i>{{.App}}</a>{{if .Mine}}<a href="{{.Base}}/my_access">Your sign-in</a><form data-plain method="post" action="{{.Base}}/login"><button name="do" value="leave">Sign out</button></form>{{end}}</header><main>{{.Body}}</main></body></html>{{end}}
 
 {{define "avatar"}}<i class="ac-avatar" aria-hidden="true">{{.Avatar}}</i>{{end}}

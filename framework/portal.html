@@ -1,0 +1,120 @@
+{{define "head"}}<!doctype html>
+<html lang="{{or .Lang "en"}}" dir="{{or .Dir "ltr"}}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex">
+<title>{{.Title}} · {{.App}}</title>
+<link rel="stylesheet" href="{{.Base}}/accounts.css"><link rel="stylesheet" href="{{.Base}}/portal.css">{{with .Style}}<link rel="stylesheet" href="{{$.Base}}/static/{{.}}">{{end}}{{end}}
+
+{{define "top"}}{{template "head" .}}</head><body class="po"><a class="po-skip" href="#content">Go to the content</a>
+<header class="po-bar"><div><a class="ac-brand" href="{{.Base}}/"><i></i><span>{{.App}}</span></a>
+<details class="po-me"><summary><span class="po-who"><strong>{{.Person}}</strong><small>{{.Customer}}</small></span></summary><div>
+<p><strong>{{.Person}}</strong><small>{{.Login}}</small><small>{{.Customer}}</small></p>
+{{if .Places}}<nav aria-label="Companies">{{range .Places}}<a href="{{.Href}}"{{if .Here}} aria-current="true"{{end}}>{{.Name}}</a>{{end}}</nav>{{end}}
+<a href="{{.Base}}/my_access">Your sign-in</a><form method="post" action="{{.Base}}/login"><button name="do" value="leave">Sign out</button></form></div></details></div>
+<nav class="po-menu" aria-label="Portal">{{range .Menu}}<a href="{{.Href}}"{{if .On}} aria-current="page"{{end}}>{{.Label}}{{if .Count}} <b aria-label="{{.Count}} waiting for you">{{.Count}}</b>{{end}}</a>{{end}}</nav></header>
+<main id="content" class="po-main">{{end}}
+{{define "bottom"}}</main></body></html>{{end}}
+
+{{define "says"}}{{with .Wrong}}<p class="ac-say" data-bad role="alert">{{.}}</p>{{end}}{{with .Done}}<p class="ac-say" role="status">{{.}}</p>{{end}}{{end}}
+{{define "state"}}{{if .State}}<span class="po-state" data-tone="{{.Tone}}">{{.State}}</span>{{end}}{{end}}
+{{define "input"}}<label class="ac-field"><span>{{.Label}}{{if .Optional}} <small>optional</small>{{end}}</span>
+{{if .Choices}}<select name="{{.Name}}">{{$v := .Value}}{{range .Choices}}<option{{if eq . $v}} selected{{end}}>{{.}}</option>{{end}}</select>
+{{else if eq .Kind "long"}}<textarea name="{{.Name}}" rows="6" maxlength="{{.Most}}"{{if not .Optional}} required{{end}}>{{.Value}}</textarea>
+{{else}}<input name="{{.Name}}" value="{{.Value}}" maxlength="{{.Most}}"{{if eq .Kind "email"}} type="email" autocomplete="email"{{else if eq .Kind "phone"}} type="tel" autocomplete="tel"{{end}}{{if eq .Name "name"}} autocomplete="name"{{else if eq .Name "company"}} autocomplete="organization"{{end}}{{if not .Optional}} required{{end}}>{{end}}
+{{with .Hint}}<small>{{.}}</small>{{end}}</label>{{end}}
+{{define "cell"}}{{if .Href}}<a href="{{.Href}}">{{.Text}}</a>{{else}}{{.Text}}{{end}}{{end}}
+
+{{define "row"}}<li><a href="{{.Href}}"><span class="po-name"><strong>{{or .Title .Number}}</strong><small>{{.Number}}</small></span>
+<span class="po-cells">{{range .Cells}}{{if .Text}}<span{{if .Number}} data-number{{end}}>{{if .Label}}<small>{{.Label}}</small> {{end}}{{.Text}}</span>{{end}}{{end}}</span>{{template "state" .}}</a></li>{{end}}
+
+{{define "home"}}{{template "top" .}}
+<div class="po-title"><div><h1>{{if .First}}Hello {{.First}}{{else}}Welcome{{end}}</h1>{{with .Text}}<p>{{.}}</p>{{end}}</div>{{range .New}}<a class="po-go" href="{{.Href}}">{{.Label}}</a>{{end}}</div>
+{{if .Waits}}<section class="po-card po-waits"><h2>Waiting for you</h2>{{range .Waits}}<h3>{{.Label}} <b>{{.Count}}</b></h3><ul class="po-list">{{range .Items}}{{template "row" .}}{{end}}</ul>{{if gt .Count 5}}<p><a href="{{.Href}}">Show all {{.Count}}</a></p>{{end}}{{end}}</section>
+{{else if .Latest}}<section class="po-card po-calm"><h2>Nothing waits for you</h2><p>Everything we need from you is done.</p></section>{{end}}
+<div class="po-two">{{range .Latest}}<section class="po-card"><header><h2>{{.Label}}</h2><a href="{{.Href}}">Show all {{.Count}}</a></header><ul class="po-list po-short">{{range .Items}}{{template "row" .}}{{end}}</ul></section>{{end}}</div>
+{{if not .Latest}}<section class="po-card po-none"><h2>Nothing here yet</h2><p>As soon as we send you something, you find it here.</p></section>{{end}}
+{{template "bottom" .}}{{end}}
+
+{{define "list"}}{{template "top" .}}
+<div class="po-title"><div><h1>{{.Title}}</h1></div>{{with .New}}<a class="po-go" href="{{.Href}}">{{.Label}}</a>{{end}}</div>
+{{if .Whole}}<div class="po-tools"><nav class="po-tabs" aria-label="Parts of the list">{{range .Tabs}}<a href="{{.Href}}"{{if .On}} aria-current="true"{{end}}>{{.Label}} <b>{{.Count}}</b></a>{{end}}</nav>
+<form method="get" role="search">{{with .View}}<input type="hidden" name="view" value="{{.}}">{{end}}<input type="search" name="q" value="{{.Search}}" placeholder="Search" aria-label="Search {{.Title}}" maxlength="100"></form></div>{{end}}
+{{if .Items}}<section class="po-card po-table"><table><thead><tr><th>Name</th>{{range .Heads}}<th{{if .Number}} data-number{{end}}>{{.Label}}</th>{{end}}<th>Status</th></tr></thead>
+<tbody>{{range .Items}}<tr><td class="po-name"><a href="{{.Href}}"><strong>{{or .Title .Number}}</strong></a><small>{{.Number}}</small></td>{{range .Cells}}<td data-label="{{.Label}}"{{if .Number}} data-number{{end}}{{if not .Text}} class="po-empty"{{end}}>{{.Text}}</td>{{end}}<td class="po-where">{{template "state" .}}</td></tr>{{end}}</tbody></table></section>
+{{if gt .Pages 1}}<nav class="po-pages" aria-label="Pages">{{with .Before}}<a href="{{.}}" rel="prev">Newer</a>{{end}}<span>Page {{.Page}} of {{.Pages}}</span>{{with .After}}<a href="{{.}}" rel="next">Older</a>{{end}}</nav>{{end}}
+{{else if .Search}}<section class="po-card po-none"><h2>Nothing found</h2><p>Nothing here fits “{{.Search}}”. Try a number, such as the one on your document.</p></section>
+{{else}}<section class="po-card po-none"><h2>Nothing here{{if not .Whole}} yet{{end}}</h2>{{if not .Whole}}{{with .Empty}}<p>{{.}}</p>{{end}}{{end}}</section>{{end}}
+{{template "bottom" .}}{{end}}
+
+{{define "record"}}{{template "top" .}}
+<p class="po-back"><a href="{{.Back.Href}}">{{.Back.Label}}</a></p>
+<div class="po-title"><div><h1>{{or .Item.Title .Item.Number}}</h1><p>{{.One}} {{.Item.Number}} {{template "state" .Item}}</p></div>{{if .Print}}<a class="po-quiet" href="{{.Item.Href}}/pdf" download>Download PDF</a>{{end}}</div>
+{{template "says" .}}
+{{if .Ways}}<section class="po-card po-ways">{{$href := .Item.Href}}{{$version := .Version}}{{range $i, $way := .Ways}}<details{{if .Wrong}} open{{end}}{{if .Quiet}} data-quiet{{end}} name="ways"><summary>{{.Label}}</summary>
+<form method="post" action="{{$href}}">{{with .Wrong}}<p class="ac-say" data-bad role="alert">{{.}}</p>{{end}}{{with .Text}}<p>{{.}}</p>{{end}}<input type="hidden" name="version" value="{{$version}}">{{range .Asked}}{{template "input" .}}{{end}}<button class="{{if .Quiet}}po-quiet{{else}}po-go{{end}}" name="do" value="{{.Action}}">{{.Label}}</button></form></details>{{end}}</section>{{end}}
+<div class="po-page"><div>
+{{if .Lines}}<section class="po-card po-table po-lines"><table><thead><tr>{{range .Heads}}<th{{if .Number}} data-number{{end}}>{{.Label}}</th>{{end}}</tr></thead><tbody>{{range .Lines}}<tr>{{range $i, $c := .}}<td{{if $i}} data-label="{{.Label}}"{{else}} class="po-name"{{end}}{{if .Number}} data-number{{end}}>{{template "cell" .}}</td>{{end}}</tr>{{end}}</tbody></table>
+{{if .Totals}}<dl class="po-sums">{{range .Totals}}<div><dt>{{.Label}}</dt><dd>{{.Text}}</dd></div>{{end}}</dl>{{end}}</section>{{end}}
+{{range .Texts}}<section class="po-card"><h2>{{.Label}}</h2><p class="po-text">{{.Text}}</p></section>{{end}}
+{{if .Talk}}<section class="po-card po-talk" id="messages"><h2>Messages</h2>
+{{if .Mails}}<ol>{{range .Mails}}<li{{if .Mine}} data-mine{{end}}><header><strong>{{.By}}</strong><small>{{.At}}</small></header><p class="po-text">{{.Body}}</p>{{if .Files}}<ul>{{range .Files}}<li><a href="{{.Href}}" download>{{.Name}}</a> <small>{{.Size}}</small></li>{{end}}</ul>{{end}}</li>{{end}}</ol>{{else}}<p class="po-dim">No messages yet. Ask us anything about this.</p>{{end}}
+<form method="post" action="{{.Item.Href}}" enctype="multipart/form-data">{{with .TalkWrong}}<p class="ac-say" data-bad role="alert">{{.}}</p>{{end}}<input type="hidden" name="form" value="{{.Nonce}}">
+<label class="ac-field"><span>Write a message</span><textarea name="text" rows="4" required>{{.Text}}</textarea></label>
+<footer>{{with .Upload}}<label class="po-file"><span>Add files</span><input type="file" name="files" multiple><small>Up to 5, {{.}} in all</small></label>{{end}}<button class="po-go" name="do" value="message">Send</button></footer></form></section>{{end}}
+</div><aside>
+{{if .Fields}}<section class="po-card"><h2>Details</h2><dl class="po-facts">{{range .Fields}}<div><dt>{{.Label}}</dt><dd>{{template "cell" .}}</dd></div>{{end}}</dl></section>{{end}}
+{{if and .Totals (not .Lines)}}<section class="po-card"><dl class="po-facts">{{range .Totals}}<div><dt>{{.Label}}</dt><dd>{{.Text}}</dd></div>{{end}}</dl></section>{{end}}
+{{if .Related}}<section class="po-card"><h2>Belongs together</h2><ul class="po-list po-short po-related">{{range .Related}}<li><a href="{{.Href}}"><span class="po-name"><strong>{{range .Cells}}{{.Text}}{{end}} {{.Number}}</strong><small>{{.Title}}</small></span>{{template "state" .}}</a></li>{{end}}</ul></section>{{end}}
+{{with .Ask}}<section class="po-card po-ask"><h2>Is something wrong?</h2><p>Tell us, and we get back to you.</p><a class="po-quiet" href="{{.Href}}">{{.Label}}</a></section>{{end}}
+</aside></div>
+{{template "bottom" .}}{{end}}
+
+{{define "write"}}{{template "top" .}}
+<p class="po-back"><a href="{{.Back.Href}}">{{.Back.Label}}</a></p>
+<div class="po-title"><div><h1>{{.Form.Title}}</h1>{{with .Form.Text}}<p>{{.}}</p>{{end}}</div></div>{{template "says" .}}
+<section class="po-card po-form"><form method="post" action="{{.Action}}" enctype="multipart/form-data"><input type="hidden" name="form" value="{{.Nonce}}">
+{{with .AboutItem}}<input type="hidden" name="about" value="{{$.About}}"><p class="po-about">About <strong>{{.Number}}</strong> {{.Title}}</p>{{end}}
+{{range .Asked}}{{template "input" .}}{{end}}
+{{with .Upload}}<label class="ac-field"><span>Files <small>optional</small></span><input type="file" name="files" multiple><small>Up to 5 files, {{.}} in all. A photo often helps.</small></label>{{end}}
+<footer><a href="{{.Back.Href}}">Cancel</a><button class="po-go">{{.Form.Button}}</button></footer></form></section>
+{{template "bottom" .}}{{end}}
+
+{{define "statement"}}{{template "top" .}}
+<div class="po-title"><div><h1>{{.Title}}</h1>{{with .Text}}<p>{{.}}</p>{{end}}</div>{{with .PDF}}<a class="po-quiet" href="{{.}}" download>Download PDF</a>{{end}}</div>
+<div class="po-tools"><nav class="po-tabs" aria-label="Period">{{range .Choices}}<a href="{{.Href}}"{{if .On}} aria-current="true"{{end}}>{{.Label}}</a>{{end}}</nav></div>
+<dl class="po-figures"><div><dt>Opening balance</dt><dd>{{.Opening}}</dd></div><div><dt>Charged</dt><dd>{{.Plus}}</dd></div><div><dt>Paid or credited</dt><dd>{{.Less}}</dd></div><div><dt>Balance</dt><dd>{{.Closing}}</dd></div></dl>
+{{if .Lines}}<section class="po-card po-table"><table><thead><tr><th>Document</th><th>Date</th><th data-number>Charged</th><th data-number>Paid or credited</th><th data-number>Balance</th></tr></thead><tbody>
+{{range .Lines}}<tr><td class="po-name">{{if .Href}}<a href="{{.Href}}"><strong>{{.Label}} {{.Number}}</strong></a>{{else}}<strong>{{.Label}}</strong>{{end}}</td><td data-label="Date">{{.Date}}</td><td data-number data-label="Charged"{{if not .Plus}} class="po-empty"{{end}}>{{.Plus}}</td><td data-number data-label="Paid or credited"{{if not .Less}} class="po-empty"{{end}}>{{.Less}}</td><td data-number data-label="Balance">{{.Balance}}</td></tr>{{end}}</tbody></table></section>
+{{else}}<section class="po-card po-none"><h2>Nothing in this period</h2><p>There is no invoice and no payment. Choose another one above.</p></section>{{end}}
+{{template "bottom" .}}{{end}}
+
+{{define "mine"}}{{template "top" .}}
+<div class="po-title"><div><h1>Your sign-in</h1><p>You sign in as {{.Login}}.</p></div></div>{{template "says" .}}
+<div class="po-two"><section class="po-card po-form"><h2>Change your password</h2><form method="post" action="{{.Base}}/my_access"><input type="hidden" name="do" value="password"><input type="hidden" autocomplete="username" value="{{.Login}}">
+<label class="ac-field"><span>Present password</span><input type="password" name="old" autocomplete="current-password" required></label>
+<label class="ac-field"><span>New password</span><input type="password" name="password" autocomplete="new-password" minlength="{{.Shortest}}" required><small>At least {{.Shortest}} characters. A few words that do not belong together are easy to remember.</small></label>
+<footer><button class="po-go">Change password</button></footer></form></section>
+<section class="po-card po-form"><h2>Other browsers</h2><p class="po-dim">Did you sign in on a computer that is not yours? Sign out everywhere except here.</p><form method="post" action="{{.Base}}/my_access"><footer><button class="po-quiet" name="do" value="out">Sign out everywhere else</button></footer></form></section></div>
+{{template "bottom" .}}{{end}}
+
+{{define "lost"}}{{template "top" .}}<section class="po-card po-none"><h1>{{.Title}}</h1><p>{{.Text}}</p><p><a class="po-quiet" href="{{.Base}}/">Go to the start page</a></p></section>{{template "bottom" .}}{{end}}
+
+{{define "form"}}{{template "head" .}}</head><body class="po po-open"><main class="po-main"><p class="ac-brand"><i></i><span>{{.App}}</span></p>
+<section class="po-card po-form"><h1>{{.Title}}</h1>{{if .Done}}<p class="ac-say" role="status">{{.Done}}</p>
+{{else}}{{with .Form.Text}}<p class="po-dim">{{.}}</p>{{end}}{{template "says" .}}
+<form method="post" action="{{.Action}}"><input type="hidden" name="form" value="{{.Nonce}}">{{range .Asked}}{{template "input" .}}{{end}}
+<p class="po-trap" aria-hidden="true"><label>Leave this empty <input name="website" tabindex="-1" autocomplete="off"></label></p>
+<footer><button class="po-go">{{.Form.Button}}</button></footer></form>{{end}}</section></main></body></html>{{end}}
+
+{{define "outsiders"}}<div class="ac po-staff"><header class="ac-title"><div><h1>Customer portal</h1><p>People at your customers who can sign in and see what is theirs. They never see anything of another customer.</p></div><a class="ac-button" href="{{.Home}}" target="_blank" rel="noopener">Open the portal</a></header>
+{{template "says" .}}
+{{with .Link}}<div class="ac-handed"><strong>Give this link to the person yourself</strong><p>It works once and is only shown now. Whoever has it can choose the password.</p><div class="ac-copy"><input readonly value="{{.}}" aria-label="Link"></div></div>{{end}}
+{{with .One}}<section class="ac-card po-one"><h2>{{.Name}}</h2><p>{{.Customer}}{{with .Address}} · {{.}}{{end}}</p><p><span class="ac-state" data-kind="{{.Kind}}">{{.State}}</span>{{if .Account}} <small>Last seen: {{.Seen}}</small>{{end}}</p>{{template "outsiderdo" .}}</section>{{end}}
+<form method="get" action="/outsiders" class="ac-bar"><p>Invite somebody who is a contact of a customer.</p><input type="search" name="find" value="{{.Find}}" placeholder="Find a contact" aria-label="Find a contact"></form>
+{{if .Find}}{{if .Found}}<ul class="ac-list">{{range .Found}}{{template "outsiderrow" .}}{{end}}</ul>{{else}}<p class="ac-none">No contact fits. Add the person to the customer first, with an email address.</p>{{end}}{{end}}
+<h2 class="po-part">People with access</h2>
+{{if .People}}<ul class="ac-list">{{range .People}}{{template "outsiderrow" .}}{{end}}</ul>{{else}}<p class="ac-none">Nobody is invited yet.</p>{{end}}
+{{if .Forms}}<h2 class="po-part">Public forms</h2><p class="po-dim">Link to these from your website. Everybody can fill them in without a sign-in.</p><ul class="ac-list">{{range .Forms}}<li><a href="{{.Href}}" target="_blank" rel="noopener"><span></span><span class="ac-who"><strong>{{.Title}}</strong></span><small>{{.Href}}</small></a></li>{{end}}</ul>{{end}}</div>{{end}}
+{{define "outsiderrow"}}<li><a href="/outsiders?person={{.ID}}"><i class="ac-avatar" aria-hidden="true">{{.Initial}}</i><span class="ac-who"><strong>{{.Name}}</strong><small>{{.Address}}</small></span><span>{{.Customer}}</span><span class="ac-state" data-kind="{{.Kind}}">{{.State}}</span><small class="ac-seen">{{if .Account}}{{.Seen}}{{end}}</small></a></li>{{end}}
+{{define "outsiderdo"}}<form data-plain method="post" action="/outsiders" class="po-do"><input type="hidden" name="person" value="{{.ID}}">
+{{if eq .State "Stopped"}}<button class="ac-go" name="do" value="back">Let back in</button>
+{{else}}{{if .Mails}}<button class="ac-go" name="mail" value="yes">{{if .Account}}Email a new link{{else}}Invite by email{{end}}</button>{{end}}<button class="{{if .Mails}}ac-button{{else}}ac-go{{end}}" name="do" value="invite">{{if .Account}}Make a new link{{else}}Make a link to invite{{end}}</button>
+{{if .Account}}<button class="ac-button" name="do" value="stop" data-bad>Stop access</button>{{end}}{{end}}</form>{{end}}

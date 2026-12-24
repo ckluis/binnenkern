@@ -319,6 +319,11 @@ func (a *Engine) runCleanup(in Row, now time.Time, automatic bool) (Row, error) 
 	if a.db != nil && a.opt.ErasureDirectory != "" && a.replayTicket == "" {
 		out["archivePending"] = a.archiveOrders() != nil
 	}
+	if op == "pseudonymize" {
+		if e := a.main().shutOut(c.resource, c.id); e != nil {
+			return nil, e
+		}
+	}
 	out["applied"] = true
 	out["revision"] = a.state.Revision
 	return out, nil

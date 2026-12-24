@@ -271,12 +271,20 @@ var accountPages = template.Must(template.New("accounts").Parse(accountsHTML))
 func (a *Engine) doorPage(w http.ResponseWriter, code int, name string, data Row) {
 	b := a.door
 	data["App"], data["Base"], data["Style"] = b.name, "/"+a.opt.AppPrefix, b.style
-	data["Shortest"] = shortestPassword
+	data["Shortest"], data["Assets"] = shortestPassword, ""
+	if a.external {
+		data["Assets"], data["Start"] = data["Base"], "/"+a.opt.AppPrefix+"/"
+	}
 	var out bytes.Buffer
 	if e := accountPages.ExecuteTemplate(&out, name, data); e != nil {
 		log.Print("accounts: ", e)
 		http.Error(w, "The page cannot be shown", 500)
 		return
+	}
+	if a.external {
+		// Nobody outside knows who the administrator is.
+		text := bytes.ReplaceAll(out.Bytes(), []byte("an administrator of"), []byte("your contact at"))
+		out = *bytes.NewBuffer(bytes.ReplaceAll(text, []byte("an administrator"), []byte("your contact")))
 	}
 	h := w.Header()
 	h.Set("Content-Type", "text/html; charset=utf-8")

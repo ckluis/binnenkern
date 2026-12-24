@@ -1,0 +1,512 @@
+package binnenkern
+
+import (
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"io"
+	"mime/multipart"
+	"net/http/httptest"
+	"net/url"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"testing"
+	"time"
+)
+
+const portalConfig = `"Portal":{"Title":"Help for customers","People":"persons","Address":"psn_email","Party":"psn_shp_fk","Stewards":["helper"],"Records":[
+	{"Resource":"tickets","Party":"tic_shp_fk","Label":"Questions","One":"Question","Scope":"anything","State":"tic_status","States":{"Waiting":{"Label":"Your turn","Tone":"wait"}},"Waits":{"Label":"Questions to answer","Scope":"waiting"},"Views":[{"Label":"Solved","Scope":"solved"}],
+		"Columns":["tic_priority"],"Fields":["tic_text","tic_priority","tic_ofr_fk"],"Talk":true,"About":{"offers":"tic_ofr_fk"},"Links":["tic_ofr_fk"],
+		"New":{"Title":"Ask a question","Button":"Send","Talk":true,"Values":{"tic_name":"{subject}","tic_text":"{text}","tic_from":"{subject}"},"Inputs":[{"Name":"subject","Label":"Subject","Limit":40},{"Name":"text","Label":"Question","Kind":"long"}]}},
+	{"Resource":"offers","Party":"ofr_shp_fk","Label":"Offers","One":"Offer","Scope":"sent","State":"ofr_status","Waits":{"Label":"Offers to answer","Scope":"open"},"Columns":["ofr_price"],"Fields":["ofr_price"],"Lines":{"Resource":"offer_lines","Columns":["ofl_name","ofl_price"]},
+		"Actions":[{"Action":"accept","Label":"Accept","Values":{"ofr_signer":"{person}"},"Inputs":[{"Name":"ofr_reference","Label":"Your reference","Optional":true,"Limit":20}],"Done":"Thank you for the order."},{"Action":"decline","Label":"Decline","Quiet":true,"Inputs":[{"Name":"ofr_reason","Label":"Why","Kind":"long","Limit":60}]}]}],
+	"Forms":{"question":{"Title":"Ask us","Button":"Send","Opens":"tickets","Talk":true,"Values":{"tic_name":"{subject}","tic_text":"{text}","tic_from":"{address}"},"Inputs":[{"Name":"name","Label":"Name"},{"Name":"address","Label":"Email","Kind":"email"},{"Name":"subject","Label":"Subject","Limit":40},{"Name":"text","Label":"Question","Kind":"long"}],"Hourly":8},
+		"shop":{"Title":"Open a shop","Button":"Send","Opens":"shops","Done":"We call you.","Values":{"shp_name":"{company}"},"Inputs":[{"Name":"company","Label":"Company","Limit":30}]}}},`
+
+func portalApp(t *testing.T, change ...string) string {
+	field := func(name, kind, more string) string {
+		return fmt.Sprintf(`{"name":%q,"label":%q,"type":%q,"description":"A field."%s}`, name, label(name[4:]), kind, more)
+	}
+	offers := `{"route":"offers","table":"offer_ofr","fields":[` + strings.Join([]string{field("ofr_id", "integer", ""), field("ofr_version", "integer", ""), field("ofr_name", "string", ""), field("ofr_shp_fk", "integer", ""), field("ofr_status", "string", `,"enum":["Draft","Sent","Accepted","Declined"],"default":"Draft"`), field("ofr_price", "number", ""), field("ofr_margin", "number", `,"optional":true`), field("ofr_usr_fk", "integer", `,"optional":true`), field("ofr_signer", "string", `,"optional":true`), field("ofr_reference", "string", `,"optional":true,"limit":20`), field("ofr_reason", "string", `,"optional":true`)}, ",") + `]},
+		{"route":"offer_lines","table":"offer_line_ofl","fields":[` + strings.Join([]string{field("ofl_id", "integer", ""), field("ofl_version", "integer", ""), field("ofl_ofr_fk", "integer", ""), field("ofl_position", "integer", ""), field("ofl_name", "string", ""), field("ofl_price", "number", ""), field("ofl_cost", "number", `,"optional":true`)}, ",") + `]},{"route":"runs"`
+	return helpdesk(t, append([]string{
+		`{"route":"runs"`, offers,
+		`{"name":"tic_shp_fk"`, field("tic_ofr_fk", "integer", `,"optional":true`) + `,` + field("tic_secret", "string", `,"optional":true`) + `,{"name":"tic_shp_fk"`,
+		`"Schedules":{"Page"`, portalConfig + `"Schedules":{"Page"`,
+		`"Lines":{`, `"Lines":{"offer_lines":{"Parent":"offers","Link":"ofl_ofr_fk","Position":"ofl_position"},`,
+		`"Views":{`, `"Views":{"offers":{"sent":[{"Field":"ofr_status","Op":"not","Values":["Draft"]}],"open":[{"Field":"ofr_status","Op":"eq","Values":["Sent"]}]},`,
+		`"tickets":{"open":`, `"tickets":{"anything":[{"Field":"tic_id","Op":"gte","Values":["1"]}],"open":`,
+		`"Actions":{`, `"Actions":{"accept":{"Description":"Accept.","Resource":"offers","Scope":"open","Inputs":["ofr_signer","ofr_reference"],"Optional":["ofr_signer","ofr_reference"],"Set":{"ofr_status":"Accepted"}},"decline":{"Description":"Decline.","Resource":"offers","Scope":"open","Inputs":["ofr_reason"],"Set":{"ofr_status":"Declined"}},"send":{"Description":"Send.","Resource":"offers","Set":{"ofr_status":"Sent"}},`,
+		`{"name":"tic_text","label":"Text","type":"string","description":"A field.","optional":true}`, `{"name":"tic_text","label":"Text","type":"string","description":"A field.","optional":true,"limit":2000}`,
+	}, change...)...)
+}
+
+// customers is a workspace with two customers: Zoe at Acme, and Max at Bolt.
+type customers struct {
+	*porch
+	d desk
+}
+
+func newCustomers(t *testing.T, more func(*Options)) *customers {
+	t.Helper()
+	mostTries := mailHold
+	mailHold = 0
+	t.Cleanup(func() { mailHold = mostTries })
+	p := &porch{t: t, now: time.Date(2026, 12, 21, 9, 0, 0, 0, time.UTC)}
+	p.o = Options{Dir: portalApp(t), DatabaseURL: os.Getenv("BK_PORTAL_TEST_DATABASE"), HoldSchedules: true, FileDirectory: t.TempDir(), Now: p.clock,
+		Identities: []Identity{{Login: "boss", User: 1, Role: "admin", Secret: "boss"}, {Login: "ben", User: 2, Role: "helper", Secret: "ben", Purposes: []string{"help"}}, {Login: "eve", User: 1, Role: "helper", Secret: "eve"}}}
+	if p.o.DatabaseURL == "" {
+		p.o.File = filepath.Join(t.TempDir(), "state.json")
+	}
+	if more != nil {
+		more(&p.o)
+	}
+	p.start(true)
+	t.Cleanup(func() { p.a.Close() })
+	c := &customers{p, desk{t, p.a}}
+	c.d.post("boss", "/api/shops", `{"shp_name":"Bolt","shp_email":"office@bolt.example"}`, 200)
+	c.d.post("boss", "/api/persons", `{"psn_name":"Max Ohm","psn_email":"max@bolt.example","psn_shp_fk":2}`, 200)
+	return c
+}
+
+var handed = regexp.MustCompile(`value="http://localhost(/[^"]*join\?key=[^"]+)"`)
+
+// invited signs somebody in who was invited to the portal.
+func (c *customers) invited(person int, login, address string) *guest {
+	c.t.Helper()
+	body := c.d.form("boss", "/outsiders", 200, "person", fmt.Sprint(person), "do", "invite")
+	link := handed.FindStringSubmatch(body)
+	if link == nil {
+		c.t.Fatal("no link in", said(body))
+	}
+	g := c.guest(address)
+	g.get(link[1], 200)
+	key := strings.TrimPrefix(link[1], "/portal/join?key=")
+	g.post("/portal/join", 200, "key", key, "password", testWords)
+	g.post("/portal/login", 303, "login", login, "password", testWords)
+	g.get("/portal/", 200)
+	return g
+}
+
+// offer makes an offer for a customer, which only counts once it is sent.
+func (c *customers) offer(shop int, name string, sent bool) int {
+	c.t.Helper()
+	c.d.post("boss", "/api/offers", fmt.Sprintf(`{"ofr_name":%q,"ofr_shp_fk":%d,"ofr_price":120,"ofr_margin":77,"ofr_usr_fk":2,"offer_lines":[{"ofl_name":"Part of %s","ofl_price":120,"ofl_cost":43}]}`, name, shop, name), 200)
+	id := c.a.state.size("offers")
+	if sent {
+		c.d.post("boss", "/api/actions/send", fmt.Sprintf(`{"id":%d,"version":%v}`, id, c.a.state.find("offers", id)["version"]), 200)
+	}
+	return id
+}
+
+func (g *guest) upload(path string, code int, files map[string]string, form ...string) heard {
+	g.p.t.Helper()
+	var b bytes.Buffer
+	w := multipart.NewWriter(&b)
+	for i := 0; i < len(form); i += 2 {
+		w.WriteField(form[i], form[i+1])
+	}
+	for name, text := range files {
+		f, _ := w.CreateFormFile("files", name)
+		io.WriteString(f, text)
+	}
+	w.Close()
+	r := httptest.NewRequest("POST", "http://localhost"+path, &b)
+	r.Header.Set("Content-Type", w.FormDataContentType())
+	r.Header.Set("Sec-Fetch-Site", "same-origin")
+	r.Header.Set("Sec-Fetch-Mode", "navigate")
+	for k, v := range g.cookies {
+		r.Header.Add("Cookie", k+"="+v)
+	}
+	out := httptest.NewRecorder()
+	g.p.a.Handler().ServeHTTP(out, r)
+	return g.want(heard{out.Code, out.Body.String(), out.Header().Get("Location"), out.Header()}, "POST "+path, code)
+}
+
+func (c *customers) deliver() {
+	c.t.Helper()
+	for {
+		if more, e := c.a.mailNext(c.t.Context(), c.clock()); e != nil {
+			c.t.Fatal(e)
+		} else if !more {
+			return
+		}
+	}
+}
+
+func TestPortalShowsOnlyWhatBelongsToACustomer(t *testing.T) {
+	c := newCustomers(t, nil)
+	zoe, max := c.invited(1, "zoe@acme.example", "203.0.113.5"), c.invited(2, "max@bolt.example", "203.0.113.6")
+	mine, draft, theirs := c.offer(1, "Lamps for Acme", true), c.offer(1, "Hidden draft", false), c.offer(2, "Bolts for Bolt", true)
+	c.d.post("boss", "/api/tickets", `{"tic_name":"Acme question","tic_shp_fk":1,"tic_ofr_fk":2,"tic_secret":"they pay late"}`, 200)
+	c.d.post("boss", "/api/tickets", `{"tic_name":"Bolt question","tic_shp_fk":2}`, 200)
+	c.d.post("boss", "/api/tickets", `{"tic_name":"Nobody's question"}`, 200)
+
+	home := zoe.get("/portal/", 200).body
+	holds(t, home, "Hello Zoe", "Acme", "Lamps for Acme", "Offers to answer")
+	never := []string{"Bolt", "Hidden draft", "Nobody", "77", "43", "they pay late", "margin", "Margin", "secret"}
+	for _, path := range []string{"/portal/", "/portal/offers", "/portal/tickets", "/portal/offers?q=o", "/portal/tickets?view=solved", fmt.Sprintf("/portal/offers/%d", mine), "/portal/tickets/1", "/portal/my_access", "/portal/tickets/new", "/portal/tickets/new?about=offers/3"} {
+		lacks(t, zoe.get(path, 200).body, never...)
+	}
+	holds(t, zoe.get(fmt.Sprintf("/portal/offers/%d", mine), 200).body, "Part of Lamps for Acme", "Accept", "Decline")
+
+	// A record of somebody else, a draft, and one that never was look the same.
+	gone := zoe.get("/portal/offers/999", 404).body
+	for _, path := range []string{fmt.Sprintf("/portal/offers/%d", draft), fmt.Sprintf("/portal/offers/%d", theirs), "/portal/tickets/2", "/portal/tickets/3", "/portal/tickets/02", "/portal/offers/0", "/portal/offers/-1", "/portal/offers/1x"} {
+		if body := zoe.get(path, 404).body; body != gone {
+			t.Fatal("another answer for", path)
+		}
+	}
+	// Acme's question is about a draft, which shows neither name nor number.
+	lacks(t, zoe.get("/portal/tickets/1", 200).body, "Hidden", "OFR-2", "offers/2")
+	lacks(t, max.get("/portal/tickets/2", 200).body, "Lamps", "Acme")
+	lacks(t, zoe.get(fmt.Sprintf("/portal/offers/%d", mine), 200).body, "Bolt question", "TIC-2")
+
+	// Nothing else has an address, whatever it is called.
+	for _, path := range []string{"/portal/shops", "/portal/shops/1", "/portal/users", "/portal/persons/2", "/portal/emails", "/portal/emails/1", "/portal/files/1", "/portal/offer_lines/1", "/portal/runs", "/portal/api/tickets", "/portal/api/offers/3", "/portal/query", "/portal/mcp", "/portal/export/offers", "/portal/print/offers/1", "/portal/help", "/portal/access", "/portal/outsiders", "/portal/history", "/portal/observe", "/portal/openapi.json", "/portal/offers/1/pdf", "/portal/offers/1/file/1", "/portal/offers/new", "/portal/statement", "/portal/tickets/1/file/1", "/portal/tickets/1/edit", "/portal/attachment/1", "/portal/live.js", "/portal/api/live", "/portal/../api/tickets", "/portal//api"} {
+		if x := zoe.do("GET", path, nil); x.code != 404 {
+			t.Fatalf("%s answers %d: %.200s", path, x.code, said(x.body))
+		}
+	}
+	// The sign-in of the portal is none for the application, by any door.
+	for _, path := range []string{"/app/", "/app/tickets", "/app/tickets/1", "/api/tickets", "/api/offers/1", "/api/emails?about=tickets/1", "/attachment/1", "/api/snapshot", "/api/graph", "/openapi.json", "/query", "/help", "/history", "/outsiders", "/app/outsiders", "/export/offers", "/print/offers/1", "/api/changes", "/api/revision", "/live.js", "/observe"} {
+		if x := zoe.do("GET", path, nil); x.code < 400 && x.code != 303 && (x.code != 307 || !strings.HasPrefix(x.to, "/app/")) || strings.Contains(x.body, "Lamps") {
+			t.Fatalf("%s answers %d: %.200s", path, x.code, said(x.body))
+		}
+	}
+	for _, path := range []string{"/api/tickets", "/actions/accept/1", "/api/actions/accept", "/mcp", "/api/batch", "/outsiders", "/api/emails", "/api/attachments", "/query"} {
+		if x := zoe.do("POST", path, url.Values{"id": {"1"}}); x.code < 400 {
+			t.Fatalf("POST %s answers %d", path, x.code)
+		}
+	}
+	// And the keys of the application open nothing in the portal.
+	for _, key := range []string{"Bearer boss", "Bearer bkk_x", "Basic Ym9zczpib3Nz"} {
+		stranger := c.guest("203.0.113.9")
+		stranger.header["Authorization"] = key
+		stranger.get("/portal/offers", 401)
+		stranger.get("/portal/", 401)
+	}
+	if x := c.guest("203.0.113.9").do("GET", "/portal/offers", nil); x.code != 303 || !strings.HasPrefix(x.to, "/portal/login") {
+		t.Fatal(x)
+	}
+	foreign := c.guest("203.0.113.9")
+	foreign.cookies = zoe.cookies
+	foreign.header["Host"] = "evil.example"
+	foreign.get("/portal/", 403)
+}
+
+func TestPortalWritesOnlyToWhatBelongsToACustomer(t *testing.T) {
+	c := newCustomers(t, nil)
+	zoe, max := c.invited(1, "zoe@acme.example", "203.0.113.5"), c.invited(2, "max@bolt.example", "203.0.113.6")
+	mine, theirs, other := c.offer(1, "Lamps", true), c.offer(2, "Bolts", true), c.offer(1, "Shades", true)
+	draft := c.offer(1, "Draft", false)
+	row := func(id int) Row { return c.a.state.find("offers", id) }
+	version := func(id int) string { return fmt.Sprint(num(row(id)["version"])) }
+	at := func(id int) string { return fmt.Sprintf("/portal/offers/%d", id) }
+
+	before := c.a.state.Revision
+	zoe.post(at(theirs), 404, "do", "accept", "version", version(theirs))
+	zoe.post(at(draft), 404, "do", "accept", "version", version(draft))
+	zoe.post(at(mine), 422, "do", "send", "version", version(mine))
+	zoe.post(at(mine), 422, "do", "message", "text", "hello")
+	zoe.post(at(mine), 409, "do", "accept", "version", "0")
+	zoe.post(at(mine), 409, "do", "accept")
+	zoe.post(at(mine), 422, "do", "accept", "version", version(mine), "ofr_reference", strings.Repeat("x", 21))
+	zoe.post(at(mine), 422, "do", "decline", "version", version(mine))
+	zoe.post("/portal/offers", 404, "ofr_name", "Mine now")
+	zoe.post("/portal/shops", 404, "shp_name", "Mine now")
+	zoe.post("/portal/persons/2", 404, "psn_shp_fk", "1")
+	zoe.post("/portal/", 404, "do", "accept")
+	c.guest("203.0.113.7").post(at(mine), 303, "do", "accept", "version", version(mine))
+	evil := c.guest("203.0.113.5")
+	evil.cookies = zoe.cookies
+	evil.header["Sec-Fetch-Site"], evil.header["Origin"] = "cross-site", "https://evil.example"
+	evil.post(at(mine), 403, "do", "accept", "version", version(mine))
+	if c.a.state.Revision != before {
+		t.Fatal("something was saved")
+	}
+
+	// The name comes from the sign-in, and nothing else in the form counts.
+	zoe.post(at(mine), 303, "do", "accept", "version", version(mine), "ofr_reference", " PO 7 ", "ofr_signer", "Somebody else", "ofr_price", "1", "ofr_shp_fk", "2")
+	if x := row(mine); x["status"] != "Accepted" || x["signer"] != "Zoe Ash" || x["reference"] != "PO 7" || x["price"] != 120.0 || num(x["shp_fk"]) != 1 {
+		t.Fatal(x)
+	}
+	holds(t, zoe.get(at(mine)+"?done=accept", 200).body, "Thank you for the order.")
+	lacks(t, zoe.get(at(mine)+"?done=%3Cb%3Ehello", 200).body, "hello")
+	lacks(t, zoe.get(at(mine), 200).body, `value="accept"`)
+	zoe.post(at(mine), 409, "do", "accept", "version", version(mine))
+	zoe.post(at(other), 303, "do", "decline", "version", version(other), "ofr_reason", "Too <b>dear</b>")
+	if x := row(other); x["status"] != "Declined" || x["reason"] != "Too <b>dear</b>" {
+		t.Fatal(x)
+	}
+	if x := row(theirs); x["status"] != "Sent" {
+		t.Fatal(x)
+	}
+
+	// A question belongs to whoever is signed in, and the form cannot say
+	// otherwise. A link to somebody else's offer is left out.
+	nonce := func(g *guest, path string) string {
+		m := regexp.MustCompile(`name="form" value="([^"]+)"`).FindStringSubmatch(g.get(path, 200).body)
+		if m == nil {
+			t.Fatal("no form at", path)
+		}
+		return m[1]
+	}
+	key := nonce(zoe, "/portal/tickets/new")
+	send := []string{"form", key, "subject", "Broken {text}", "text", "It is <i>dark</i>.", "tic_shp_fk", "2", "tic_secret", "x", "about", fmt.Sprintf("offers/%d", theirs), "tic_priority", "High"}
+	to := zoe.upload("/portal/tickets", 303, map[string]string{"photo.txt": "the lamp"}, send...).to
+	if to != "/portal/tickets/1?done=new" {
+		t.Fatal(to)
+	}
+	x := c.a.state.find("tickets", 1)
+	if num(x["shp_fk"]) != 1 || num(x["psn_fk"]) != 1 && x["psn_fk"] != nil || x["secret"] != nil || x["ofr_fk"] != nil || x["name"] != "Broken {text}" || x["priority"] != "Low" {
+		t.Fatal(x)
+	}
+	// Sent twice, it is there once.
+	if again := zoe.upload("/portal/tickets", 303, nil, send...).to; again != to || c.a.state.size("tickets") != 1 {
+		t.Fatal(again, c.a.state.size("tickets"))
+	}
+	page := zoe.get("/portal/tickets/1", 200).body
+	holds(t, page, "It is &lt;i&gt;dark&lt;/i&gt;.", "photo.txt", "/portal/tickets/1/file/1")
+	if got := zoe.get("/portal/tickets/1/file/1", 200); got.body != "the lamp" || !strings.Contains(got.h.Get("Content-Disposition"), "attachment") {
+		t.Fatal(got)
+	}
+	max.get("/portal/tickets/1/file/1", 404)
+	max.get("/portal/tickets/1", 404)
+	before = c.a.state.Revision
+	max.post("/portal/tickets/1", 404, "do", "message", "text", "me too")
+	if c.a.state.Revision != before {
+		t.Fatal("somebody else wrote")
+	}
+
+	// People here answer, and only what went to this customer shows.
+	c.d.form("ben", "/api/emails", 200, "about", "tickets/1", "to", "zoe@acme.example", "subject", "Re: Broken", "body", "Which lamp is it?", "then", "answer")
+	c.d.form("ben", "/api/emails", 200, "about", "tickets/1", "to", "maker@lamps.example", "subject", "Acme again", "body", "They always complain.")
+	c.d.upload("ben", "tickets/1", 200, "internal.txt", "our cost is 43")
+	lacks(t, zoe.get("/portal/tickets/1", 200).body, "always complain")
+	c.deliver()
+	if a, b := c.a.state.find("emails", 2), c.a.state.find("emails", 3); a["status"] != mailSent || b["status"] != mailKept {
+		t.Fatal(a["status"], b["status"])
+	}
+	page = zoe.get("/portal/tickets/1", 200).body
+	holds(t, page, "Which lamp is it?", "Your turn", "Ben")
+	lacks(t, page, "always complain", "internal.txt", "maker@")
+	zoe.get("/portal/tickets/1/file/2", 404)
+	if x := c.a.state.find("tickets", 1); x["status"] != "Waiting" {
+		t.Fatal(x)
+	}
+	key = nonce(zoe, "/portal/tickets/1")
+	zoe.upload("/portal/tickets/1", 303, nil, "do", "message", "form", key, "text", "The green one.")
+	zoe.upload("/portal/tickets/1", 303, nil, "do", "message", "form", key, "text", "The green one.")
+	if x := c.a.state.find("tickets", 1); x["status"] != "Open" || c.a.state.size("emails") != 4 {
+		t.Fatal(x, c.a.state.size("emails"))
+	}
+	if x := c.a.state.find("emails", 4); !strings.Contains(argString(x, "from"), "zoe@acme.example") || num(x["usr_fk"]) != 2 {
+		t.Fatal(x)
+	}
+	// A question about an own offer keeps the link.
+	holds(t, zoe.get(at(mine), 200).body, fmt.Sprintf("/portal/tickets/new?about=offers/%d", mine))
+	zoe.upload("/portal/tickets", 303, nil, "subject", "About it", "text", "When?", "about", fmt.Sprintf("offers/%d", mine))
+	if x := c.a.state.find("tickets", 2); num(x["ofr_fk"]) != mine {
+		t.Fatal(x)
+	}
+	holds(t, zoe.get(at(mine), 200).body, "TIC-2")
+	// A question that moves to another customer takes along nothing they wrote.
+	c.d.send("boss", "PATCH", "/api/tickets/1", "application/json", strings.NewReader(fmt.Sprintf(`{"tic_shp_fk":2,"tic_version":%v}`, c.a.state.find("tickets", 1)["version"])), 200)
+	zoe.get("/portal/tickets/1", 404)
+	zoe.get("/portal/tickets/1/file/1", 404)
+	lacks(t, max.get("/portal/tickets/1", 200).body, "green", "photo.txt", "Which lamp")
+	max.get("/portal/tickets/1/file/1", 404)
+}
+
+func TestPortalLetsInOnlyWhoWasInvited(t *testing.T) {
+	c := newCustomers(t, nil)
+	// Who cannot read an address cannot invite, and nobody else sees the page.
+	holds(t, c.d.form("eve", "/outsiders", 200, "person", "1", "do", "invite"), "email address you can see")
+	if len(c.a.lobby.door.list()) != 0 {
+		t.Fatal("invited")
+	}
+	zoe := c.invited(1, "zoe@acme.example", "203.0.113.5")
+	holds(t, c.d.get("ben", "/outsiders", 200), "Zoe Ash", "Has access")
+	lacks(t, c.d.get("eve", "/outsiders", 200), "zoe@")
+	if c.a.signins() != nil && len(c.a.signins()) != 3 {
+		t.Fatal("a customer is among the people who work here")
+	}
+	change := func(path, body string) {
+		t.Helper()
+		route, id := splitRecord(path)
+		c.d.send("boss", "PATCH", "/api/"+path, "application/json", strings.NewReader(fmt.Sprintf(`{%s,%q:%v}`, body, c.a.resource(route).prefix()+"_version", c.a.state.find(route, id)["version"])), 200)
+	}
+	// Another customer, or another address, ends the access at once.
+	c.offer(1, "Lamps", true)
+	change("persons/1", `"psn_shp_fk":2`)
+	holds(t, zoe.get("/portal/offers", 403).body, "no longer works")
+	zoe = c.guest("203.0.113.5")
+	zoe.post("/portal/login", 303, "login", "zoe@acme.example", "password", testWords)
+	zoe.get("/portal/offers", 403)
+	change("persons/1", `"psn_shp_fk":1,"psn_email":"zoe@home.example"`)
+	zoe.post("/portal/login", 303, "login", "zoe@acme.example", "password", testWords)
+	zoe.get("/portal/offers", 403)
+	holds(t, c.d.get("boss", "/outsiders?person=1", 200), "Invite again")
+	zoe = c.invited(1, "zoe@home.example", "203.0.113.5")
+	holds(t, zoe.get("/portal/offers", 200).body, "Lamps")
+	c.guest("203.0.113.5").post("/portal/login", 422, "login", "zoe@acme.example", "password", testWords)
+
+	// Stopping works at once as well, and a program or a role is no way in.
+	c.d.form("ben", "/outsiders", 200, "person", "1", "do", "stop")
+	zoe.get("/portal/offers", 303)
+	x := c.guest("203.0.113.5").post("/portal/login", 422, "login", "zoe@home.example", "password", testWords)
+	holds(t, x.body, "stopped")
+	lacks(t, x.body, "administrator")
+	for _, do := range []string{"ask", "passkey", "step", "first"} {
+		c.guest("203.0.113.8").post("/portal/login", 400, "do", do)
+	}
+	c.d.form("ben", "/outsiders", 200, "person", "1", "do", "back")
+	zoe.post("/portal/login", 303, "login", "zoe@home.example", "password", testWords, "next", "https://evil.example/")
+	for _, do := range []string{"add", "ready", "single", "remove", ""} {
+		zoe.post("/portal/my_access", 400, "do", do)
+	}
+	zoe.post("/portal/my_access", 303, "do", "password", "old", testWords, "password", otherWords)
+	zoe.get("/portal/offers", 200)
+	// Guessing gets slow.
+	g := c.guest("203.0.113.10")
+	for range freeTries {
+		g.post("/portal/login", 422, "login", "zoe@home.example", "password", "wrong words here")
+	}
+	g.post("/portal/login", 429, "login", "zoe@home.example", "password", otherWords)
+	if x := g.do("GET", "/portal/login?next=https://evil.example/", nil); strings.Contains(x.body, "evil") {
+		t.Fatal("leads away")
+	}
+	// Removing the personal data of somebody removes the sign-in as well.
+	max := c.invited(2, "max@bolt.example", "203.0.113.6")
+	max.get("/portal/offers", 200)
+	ask := func(more string) string {
+		return c.d.post("boss", "/api/privacy/cleanup", `{"operation":"pseudonymize","resource":"persons","id":2`+more+`}`, 200)
+	}
+	var plan struct {
+		Confirmation string
+		Revision     int
+	}
+	if e := json.Unmarshal([]byte(ask("")), &plan); e != nil {
+		t.Fatal(e)
+	}
+	ask(fmt.Sprintf(`,"revision":%d,"confirm":%q`, plan.Revision, plan.Confirmation))
+	max.get("/portal/offers", 303)
+	if n := len(c.a.lobby.door.list()); n != 1 {
+		t.Fatal(n)
+	}
+	// It all holds after a restart.
+	c.a.Close()
+	c.start(false)
+	c.d.a = c.a
+	zoe.get("/portal/offers", 200)
+}
+
+func TestPortalFormsTakeLittle(t *testing.T) {
+	c := newCustomers(t, nil)
+	zoe := c.invited(1, "zoe@acme.example", "203.0.113.5")
+	stamp := regexp.MustCompile(`name="form" value="([^"]+)"`)
+	open := func(g *guest, name string) string {
+		t.Helper()
+		return stamp.FindStringSubmatch(g.get("/portal/form/"+name, 200).body)[1]
+	}
+	g := c.guest("198.51.100.1")
+	key := open(g, "question")
+	ask := func(g *guest, key string, code int, more ...string) heard {
+		t.Helper()
+		form := twos([]string{"form", key, "name", "Zoe", "address", "zoe@acme.example", "subject", "Hello", "text", "Can you help?"})
+		for i := 0; i < len(more); i += 2 {
+			form.Set(more[i], more[i+1])
+		}
+		return g.want(g.do("POST", "/portal/form/question", form), "the form", code)
+	}
+	ask(g, key, 422) // too quick
+	c.later(time.Minute)
+	ask(g, "", 422)
+	ask(g, "12-abc", 422)
+	ask(g, key, 422, "website", "http://spam.example")
+	ask(g, key, 422, "address", "nobody")
+	ask(g, key, 422, "address", "a@b.example, c@d.example")
+	ask(g, key, 422, "text", " ")
+	ask(g, key, 422, "text", strings.Repeat("x", 5001))
+	holds(t, ask(g, key, 422, "subject", strings.Repeat("y", 41)).body, "up to 40 characters", "Can you help?")
+	if c.a.state.size("tickets") != 0 {
+		t.Fatal("saved")
+	}
+	ask(g, key, 303, "tic_shp_fk", "1", "tic_secret", "x")
+	ask(g, key, 303)
+	x := c.a.state.find("tickets", 1)
+	if c.a.state.size("tickets") != 1 || x["shp_fk"] != nil || x["psn_fk"] != nil || x["secret"] != nil || x["from"] != "zoe@acme.example" {
+		t.Fatal(c.a.state.size("tickets"), x)
+	}
+	// Typing the address of a customer shows nothing to that customer, and
+	// sends no email to anybody.
+	lacks(t, zoe.get("/portal/tickets", 200).body, "Hello")
+	zoe.get("/portal/tickets/1", 404)
+	if c.a.state.size("emails") != 1 || c.a.state.find("emails", 1)["status"] != mailRead {
+		t.Fatal("an email went out")
+	}
+	// People here can write back.
+	holds(t, fmt.Sprint(c.a.as(Identity{User: 2, Role: "helper", Purposes: []string{"help"}}).compose("tickets", 1, 0)["to"]), "zoe@acme.example")
+
+	// One address gets a few an hour, and everybody together not many more.
+	for range formPerHour - 2 {
+		key = open(g, "question")
+		c.later(5 * time.Second)
+		ask(g, key, 303)
+	}
+	key = open(g, "question")
+	c.later(5 * time.Second)
+	if x := ask(g, key, 429); x.h.Get("Retry-After") == "" {
+		t.Fatal(x.h)
+	}
+	for i := range 6 {
+		h := c.guest(fmt.Sprintf("198.51.100.%d", 10+i))
+		key = open(h, "question")
+		c.later(5 * time.Second)
+		code := 303
+		if formPerHour+i >= 8 {
+			code = 429
+		}
+		ask(h, key, code)
+	}
+	c.later(2 * time.Hour)
+	key = open(g, "question")
+	c.later(5 * time.Second)
+	ask(g, key, 303)
+
+	h := c.guest("198.51.100.99")
+	key = open(h, "shop")
+	c.later(5 * time.Second)
+	h.post("/portal/form/shop", 303, "form", key, "company", "  Nut   and Co ", "shp_email", "x@y.example")
+	if x := c.a.state.find("shops", 3); x["name"] != "Nut and Co" || x["email"] != nil {
+		t.Fatal(x)
+	}
+	holds(t, h.get("/portal/form/shop/thanks", 200).body, "We call you.")
+	h.get("/portal/form/users", 404)
+	h.get("/portal/form/", 404)
+	h.want(h.do("POST", "/portal/form/shop", url.Values{"company": {strings.Repeat("x", 70000)}}), "a large form", 400)
+}
+
+func TestPortalIsChecked(t *testing.T) {
+	for _, x := range [][3]string{
+		{`"Fields":["ofr_price"]`, `"Fields":["ofr_price","psn_name"]`, "unknown field"},
+		{`"Fields":["ofr_price"]`, `"Fields":["ofr_usr_fk"]`, "customers cannot see"},
+		{`"Fields":["tic_text",`, `"Fields":["tic_from",`, "personal"},
+		{`"Scope":"sent"`, `"Scope":"nothing"`, "what customers see"},
+		{`"Party":"ofr_shp_fk"`, `"Party":"ofr_usr_fk"`, "no link to the customer"},
+		{`"Action":"accept"`, `"Action":"solve"`, "unknown action"},
+		{`"Resource":"offers","Party"`, `"Resource":"offer_lines","Party"`, "cannot see"},
+		{`"Opens":"shops"`, `"Opens":"users"`, "cannot make"},
+		{`"Opens":"shops"`, `"Opens":"emails"`, "cannot make"},
+		{`"Values":{"shp_name":"{company}"}`, `"Values":{"shp_name":"{firm}"}`, "unknown word"},
+		{`"Title":"Help for customers"`, `"Title":"Help"`, "title of its own"},
+		{`"Stewards":["helper"]`, `"Stewards":["boss"]`, "unknown role"},
+	} {
+		if _, e := Open(Options{Dir: portalApp(t, x[0], x[1])}); e == nil || !strings.Contains(e.Error(), x[2]) {
+			t.Errorf("%s: %v", x[1], e)
+		}
+	}
+}

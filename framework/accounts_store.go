@@ -55,9 +55,18 @@ type accountTx interface {
 }
 
 // accountTables keeps them in PostgreSQL, next to the records.
-type accountTables struct{ db *database }
+// Those of customers have a word of their own instead of access.
+type accountTables struct {
+	db   *database
+	word string
+}
 
-func (s *accountTables) sql(q string) string { return strings.ReplaceAll(q, "@", s.db.schema) }
+func (s *accountTables) sql(q string) string {
+	if s.word != "" {
+		q = strings.NewReplacer("access_", s.word+"_", "sign-ins", "sign-ins from outside").Replace(q)
+	}
+	return strings.ReplaceAll(q, "@", s.db.schema)
+}
 func (s *accountTables) exists(ctx context.Context) (found bool, e error) {
 	e = s.db.QueryRowContext(ctx, "SELECT to_regclass($1) IS NOT NULL", s.sql("@access_account")).Scan(&found)
 	if e == nil && found {
@@ -99,7 +108,7 @@ func (s *accountTables) prepare(ctx context.Context) error {
 		return e
 	}
 	defer tx.Rollback()
-	if _, e = tx.ExecContext(ctx, "SELECT pg_advisory_xact_lock(hashtext($1))", s.db.schema+"access"); e != nil {
+	if _, e = tx.ExecContext(ctx, "SELECT pg_advisory_xact_lock(hashtext($1))", s.db.schema+cmpOr(s.word, "access")); e != nil {
 		return e
 	}
 	// A server whose database user may not make tables starts as well, once
@@ -404,11 +413,12 @@ type fileAccount struct {
 	Body  account `json:"body"`
 }
 
-func (a *Engine) accountPath() string {
+func (a *Engine) accountPath() string { return a.besideFile("access.json") }
+func (a *Engine) besideFile(name string) string {
 	if a.opt.File == "" {
 		return ""
 	}
-	return filepath.Join(filepath.Dir(a.opt.File), "access.json")
+	return filepath.Join(filepath.Dir(a.opt.File), name)
 }
 func (f *accountFile) exists() bool {
 	if f.path == "" {

@@ -51,6 +51,8 @@ type account struct {
 	Team    []int  `json:"team,omitempty"`
 	// Companies are those somebody works in, see Identity.
 	Companies []string `json:"companies,omitempty"`
+	// Party is the customer of somebody from outside, see Portal.
+	Party int `json:"party,omitempty"`
 	// Secret is the hash of a password, or of the key of a program.
 	Secret string `json:"secret,omitempty"`
 	// Subject is what the identity provider calls this person.

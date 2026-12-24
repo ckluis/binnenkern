@@ -436,10 +436,35 @@ func (a *Engine) receive(raw []byte) (Row, error) {
 	}
 	person, party := m.knownSender(x.from.Address)
 	route, id, answered := m.belongs(x, party)
-	opened := route == ""
-	if opened && x.automatic {
+	if route == "" && x.automatic {
 		return Row{"ignored": "sent by a program"}, nil
 	}
+	return a.take(m, x, wrote{person: person, party: party, route: route, id: id, answered: answered, values: c.Values, thank: c.Subject != ""})
+}
+
+// wrote says what is known about something that somebody outside wrote.
+type wrote struct {
+	person Row
+	party  record
+	// route and id are the record it is about. Without them it opens one with
+	// these values.
+	route    string
+	id       int
+	answered Row
+	values   Row
+	// ready values are used as they are, so nothing somebody wrote counts as a
+	// word to replace.
+	ready bool
+	// author is the colleague who hears of it when nobody wrote before.
+	author int
+	thank  bool
+}
+
+// take saves what somebody outside wrote, by email or on a page.
+func (a *Engine) take(m *mailing, x *received, of wrote) (Row, error) {
+	c, route, id, answered := m.Incoming, of.route, of.id, of.answered
+	person, party, opened := of.person, of.party, route == ""
+	var e error
 	who := a.actor
 	a.actor = Identity{Role: "admin"}
 	defer func() { a.actor = who }()
@@ -456,11 +481,11 @@ func (a *Engine) receive(raw []byte) (Row, error) {
 	stored := []string{}
 	add := func(s *State) error {
 		in := Row{m.Emails.About: joinRecord(route, id), m.Emails.At: at.Format(time.RFC3339Nano), m.Emails.From: x.from.String(), m.Emails.Key: x.key, m.Emails.Status: status, m.Emails.Tries: 0.0,
-			m.Emails.To: cut(cmp.Or(x.to, a.opt.Mailer.From), cmp.Or(m.r.field(m.Emails.To).Limit, 2000)), m.Emails.Subject: cut(subject, cmp.Or(m.r.field(m.Emails.Subject).Limit, 250))}
+			m.Emails.To: cut(cmp.Or(x.to, a.sender(), a.main().lobbyName(), "-"), cmp.Or(m.r.field(m.Emails.To).Limit, 2000)), m.Emails.Subject: cut(subject, cmp.Or(m.r.field(m.Emails.Subject).Limit, 250))}
 		if x.copy != "" {
 			in[m.Emails.Copy] = cut(x.copy, cmp.Or(m.r.field(m.Emails.Copy).Limit, 2000))
 		}
-		if author := num(m.lastAuthor(route, id, answered)); author > 0 {
+		if author := cmp.Or(num(m.lastAuthor(route, id, answered)), of.author); author > 0 {
 			in[m.Emails.Author] = float64(author)
 		}
 		y, e := m.full.applyDocument(s, *m.r, 0, withBody(in, m, text), true, keptAction)
@@ -508,8 +533,8 @@ func (a *Engine) receive(raw []byte) (Row, error) {
 	if opened {
 		r := a.resource(c.Opens)
 		in := Row{}
-		for name, v := range c.Values {
-			if text, ok := v.(string); ok && incomingWord.MatchString(text) {
+		for name, v := range of.values {
+			if text, ok := v.(string); ok && !of.ready && incomingWord.MatchString(text) {
 				v = cut(strings.TrimSpace(strings.NewReplacer("{subject}", subject, "{text}", cmp.Or(x.text, "(no text)"), "{address}", x.from.Address, "{name}", x.from.Name).Replace(text)), r.field(name).Limit)
 				if v == "" {
 					continue
@@ -529,7 +554,7 @@ func (a *Engine) receive(raw []byte) (Row, error) {
 		}
 		route, id, status = r.Route, num(y["id"]), mailRead
 	}
-	if e = add(&s); e == nil && opened && c.Subject != "" {
+	if e = add(&s); e == nil && opened && of.thank {
 		e = a.acknowledge(&s, m, x, route, id)
 	}
 	if e == nil {

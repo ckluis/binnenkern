@@ -84,7 +84,7 @@ func (v *view) ago(at *time.Time) string {
 	if at == nil {
 		return "Never"
 	}
-	d := v.a.main().door.time().Sub(*at)
+	d := v.a.now().Sub(*at)
 	switch {
 	case d < 5*time.Minute:
 		return "just now"
