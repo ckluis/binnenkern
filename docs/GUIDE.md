@@ -502,7 +502,7 @@ Use an empty development database. Set `BINNENKERN_DATABASE_URL` to its connecti
 
 Then run the normal command with that environment variable still set. The initializer creates a dedicated bk_fieldwork schema with typed tables, primary keys, foreign keys, registry and revision metadata. It refuses to replace an existing schema. On subsequent starts the stored definition is read and physical column coverage checked. Schema evolution requires an explicit database migration. There is no automatic migration of the old crm schema.
 
-The engine keeps small lists in memory and reads long ones from PostgreSQL when a request needs them, as [Operating envelopes](#operating-envelopes) explains. It validates a candidate state, and stores changed records and shared metadata in one transaction. PostgreSQL servers coordinate mutations through an application lock, then verify both catalog version and record revision. File mode assumes a single writer. External SQL updates are not streamed. Reports use SQL aggregates, ownership filters, foreign-key joins and a repeatable-read transaction checked against the loaded revision.
+The engine keeps small lists in memory and reads long ones from PostgreSQL when a request needs them, as [Operating envelopes](#operating-envelopes) explains. It validates a candidate state, and stores changed records and shared metadata in one transaction. PostgreSQL servers coordinate mutations through an application lock, then verify both catalog version and record revision. [Saves at the same moment share a transaction](#many-people-who-save-at-once). File mode assumes a single writer. External SQL updates are not streamed. Reports use SQL aggregates, ownership filters, foreign-key joins and a repeatable-read transaction checked against the loaded revision.
 
 ## Catalog-driven workspaces
 
@@ -2962,6 +2962,18 @@ Stop all older writers before the first upgrade. Back up PostgreSQL first. A nor
 Use separate databases and credentials per tenant. A [bounded fleet](TENANCY.md) can share one Go process, loopback listener and PostgreSQL cluster. On a fresh database set BINNENKERN_TENANT to a stable lowercase key before initialization. Keep it set on subsequent starts and CLI operations. A tenant requires a password or configured identities. The runtime rejects a mismatched key. Existing unnamed databases remain unnamed. There is no request header to switch tenants. This is deployment isolation, without shared-table row-level tenant security. Use fictional data on the default unauthenticated local editor.
 
 The full server still keeps a working set for HTML, workflow decisions and validation. PostgreSQL coordinates decisions per application, checks revisions at commit and journals changed rows, actor, interface, business events and catalog version. Other processes apply missed record images. Concurrent requests can originate from different servers, but decisions serialize. This is a correctness boundary and a throughput limit. File mode has no shared lock or journal.
+
+#### Many people who save at once
+
+Every save is decided on its own, in the order in which it came, and sees all that was decided before it. Document numbers, stock, balances and closed months therefore come out as if people had saved one by one. What they share is the transaction. Saves that wait for each other go to PostgreSQL together, up to 64 saves or 25 milliseconds in one transaction, and the next one is decided while PostgreSQL writes the one before. Each save keeps its own revision, receipt and lines in the history.
+
+- Nobody gets an answer or reads a change before PostgreSQL has it for good. Open pages hear of it after that.
+- When PostgreSQL refuses one of them, or the connection breaks, none of that transaction is saved. The server runs its requests again, each in a transaction of its own, so only the refused one fails.
+- When the connection breaks during the commit, the server asks PostgreSQL what became of it. If it cannot find out within ten seconds, people get status 503 and a message to look before they try again. A request with an Idempotency-Key can simply be sent again.
+- Records, actions without an extension and messages share transactions. Imports, changes of many records at once, requests of assistants, timers, changes of the definitions, removal of personal data and saves in companies after the first each have a transaction of their own.
+- The time that a server needs to decide is what limits it now. More servers on one database do not add to it.
+
+`SaveApart: true` in the options gives each save its own transaction, for example to compare.
 
 ### Pages and components in memory
 
