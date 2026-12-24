@@ -4,6 +4,29 @@ for (const nav of document.querySelectorAll(".po-menu,.po-tabs")) {
   const on = nav.querySelector("[aria-current]");
   if (on) nav.scrollLeft = on.offsetLeft - nav.offsetLeft - (nav.clientWidth - on.offsetWidth) / 2;
 }
+// A busy public form asks for a number that takes a little work to find. It
+// is looked for while somebody writes, so sending rarely has to wait.
+for (const form of document.querySelectorAll("form[data-work]")) {
+  const work = form.elements.work, button = form.querySelector("button:not([type=button])"), words = button.textContent;
+  let wanted = "go" in form.dataset;
+  const wait = () => { button.disabled = true; button.textContent = "One moment…"; };
+  const worker = new Worker(form.dataset.worker);
+  worker.onmessage = e => {
+    work.value = e.data;
+    button.disabled = false;
+    button.textContent = words;
+    if (wanted) form.requestSubmit(button);
+  };
+  worker.postMessage([form.elements.form.value, +form.dataset.work]);
+  if (wanted) wait();
+  form.addEventListener("submit", e => {
+    if (work.value) return;
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    wanted = true;
+    wait();
+  });
+}
 document.addEventListener("submit", e => {
   if (e.target.dataset.sent) return e.preventDefault();
   if (e.target.method === "post") e.target.dataset.sent = "yes";

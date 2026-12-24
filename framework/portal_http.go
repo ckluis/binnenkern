@@ -29,6 +29,9 @@ var portalCSS string
 //go:embed portal.js
 var portalJS string
 
+//go:embed work.js
+var workJS string
+
 var portalTemplates = template.Must(template.New("portal").Parse(portalHTML))
 
 const (
@@ -81,9 +84,9 @@ func (a *Engine) portalHTTP(w http.ResponseWriter, r *http.Request, alone bool) 
 		w.Write([]byte(portalCSS))
 		return true
 	}
-	if path == "/portal.js" && r.Method != "POST" {
+	if script := map[string]string{"/portal.js": portalJS, "/work.js": workJS}[path]; script != "" && r.Method != "POST" {
 		w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
-		w.Write([]byte(portalJS))
+		w.Write([]byte(script))
 		return true
 	}
 	// Only the choice of light or dark comes from this writer.

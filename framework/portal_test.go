@@ -451,7 +451,7 @@ func TestPortalFormsTakeLittle(t *testing.T) {
 	// People here can write back.
 	holds(t, fmt.Sprint(c.a.as(Identity{User: 2, Role: "helper", Purposes: []string{"help"}}).compose("tickets", 1, 0)["to"]), "zoe@acme.example")
 
-	// One address gets a few an hour, and everybody together not many more.
+	// One address gets a few an hour.
 	for range formPerHour - 2 {
 		key = open(g, "question")
 		c.later(5 * time.Second)
@@ -462,15 +462,52 @@ func TestPortalFormsTakeLittle(t *testing.T) {
 	if x := ask(g, key, 429); x.h.Get("Retry-After") == "" {
 		t.Fatal(x.h)
 	}
-	for i := range 6 {
-		h := c.guest(fmt.Sprintf("198.51.100.%d", 10+i))
-		key = open(h, "question")
+	// Many together make a form busy. It then asks each browser for some work,
+	// and stays open for everybody who does it.
+	size := c.a.state.size("tickets")
+	for i := range 40 {
+		h := c.guest(fmt.Sprintf("192.0.%d.9", i))
+		page := h.get("/portal/form/question", 200).body
+		key = stamp.FindStringSubmatch(page)[1]
 		c.later(5 * time.Second)
-		code := 303
-		if formPerHour+i >= 8 {
-			code = 429
+		busy := formPerHour+i >= 8
+		if strings.Contains(page, "data-work=") != busy {
+			t.Fatal(i, page)
 		}
-		ask(h, key, code)
+		if !busy {
+			ask(h, key, 303)
+			continue
+		}
+		x := ask(h, key, 422).body
+		holds(t, x, "Can you help?", `value="`+key+`"`, "data-go", "Many messages")
+		ask(h, key, 422, "work", "1")
+		bits := parseID(regexp.MustCompile(`data-work="(\d+)"`).FindStringSubmatch(x)[1])
+		if want := formWork + map[bool]int{false: 0, true: 1}[formPerHour+i >= 16] + map[bool]int{false: 0, true: 1}[formPerHour+i >= 32]; bits != want {
+			t.Fatal(i, bits, want)
+		}
+		if i%9 == 0 {
+			n := 0
+			for workDone(key, fmt.Sprint(n)) < bits {
+				n++
+			}
+			ask(h, key, 303, "work", fmt.Sprint(n))
+			ask(h, strings.Replace(key, "-", "-x", 1), 422, "work", fmt.Sprint(n))
+			continue
+		}
+		c.a.lobby.door.store.change(t.Context(), func(s accountTx) error {
+			return s.try(try{tokenHash("portal:form:question"), "elsewhere", false, c.clock()})
+		})
+	}
+	if n := c.a.state.size("tickets") - size; n < 5 {
+		t.Fatal("the form was closed", n)
+	}
+	// Neighbors count together.
+	c.later(2 * time.Hour)
+	for i := range formPerNet + 1 {
+		h := c.guest(fmt.Sprintf("192.0.2.%d", i+1))
+		key = open(h, "shop")
+		c.later(5 * time.Second)
+		h.post("/portal/form/shop", map[bool]int{true: 303, false: 429}[i < formPerNet], "form", key, "company", fmt.Sprint("Row ", i))
 	}
 	c.later(2 * time.Hour)
 	key = open(g, "question")
@@ -481,13 +518,25 @@ func TestPortalFormsTakeLittle(t *testing.T) {
 	key = open(h, "shop")
 	c.later(5 * time.Second)
 	h.post("/portal/form/shop", 303, "form", key, "company", "  Nut   and Co ", "shp_email", "x@y.example")
-	if x := c.a.state.find("shops", 3); x["name"] != "Nut and Co" || x["email"] != nil {
+	if x := c.a.state.find("shops", 3+formPerNet); x["name"] != "Nut and Co" || x["email"] != nil {
 		t.Fatal(x)
 	}
 	holds(t, h.get("/portal/form/shop/thanks", 200).body, "We call you.")
 	h.get("/portal/form/users", 404)
 	h.get("/portal/form/", 404)
 	h.want(h.do("POST", "/portal/form/shop", url.Values{"company": {strings.Repeat("x", 70000)}}), "a large form", 400)
+}
+
+func TestNeighbors(t *testing.T) {
+	for in, want := range map[string]string{"192.0.2.77": "192.0.2.0/24", "2001:db8:1:2::/64": "2001:db8:1::/48", "2001:db8:1:ff::1": "2001:db8:1::/48", "odd": "odd"} {
+		if got := neighbors(in); got != want {
+			t.Error(in, got)
+		}
+	}
+	// work.js finds the same.
+	if workDone("abc", "") != 0 || workDone("1766600000-abcdef0123456789abcdef08", "297360") < 18 {
+		t.Error("work")
+	}
 }
 
 func TestPortalRights(t *testing.T) {

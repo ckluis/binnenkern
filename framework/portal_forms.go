@@ -2,10 +2,15 @@ package binnenkern
 
 import (
 	"cmp"
+	"context"
+	"crypto/sha256"
+	"errors"
 	"fmt"
 	"log"
+	"math/bits"
 	"net/http"
 	"net/mail"
+	"net/netip"
 	"strconv"
 	"strings"
 	"time"
@@ -17,7 +22,13 @@ const (
 	formQuick   = 3 * time.Second
 	formOld     = 12 * time.Hour
 	formPerHour = 5
-	formHourly  = 60
+	// Addresses next to each other often belong to one sender.
+	formPerNet = 20
+	formHourly = 60
+	// A busy form asks the browser for a number that takes work to find. The
+	// work doubles with each step, from a blink to several seconds.
+	formWork     = 18
+	formMostWork = 22
 	// trap is an input that people do not see. Programs fill in everything.
 	trap = "website"
 )
@@ -38,7 +49,9 @@ func (a *Engine) portalFormHTTP(w http.ResponseWriter, r *http.Request, c *Porta
 		if data["Asked"] == nil {
 			data["Asked"] = portalAsks(f.Inputs, r.PostForm)
 		}
-		data["Nonce"] = fmt.Sprintf("%d-%s", b.time().Unix(), newNonce())
+		if data["Nonce"] == nil {
+			data["Nonce"] = fmt.Sprintf("%d-%s", b.time().Unix(), newNonce())
+		}
 		showPortal(w, code, "form", data)
 	}
 	if thanks && r.Method != "POST" {
@@ -46,7 +59,15 @@ func (a *Engine) portalFormHTTP(w http.ResponseWriter, r *http.Request, c *Porta
 		return
 	}
 	if r.Method != "POST" || thanks {
-		page(200, Row{})
+		// The browser starts early, so that nobody waits for it later.
+		work, e := b.formAsks(r.Context(), "form:"+name, caller(r).address, cmp.Or(f.Hourly, formHourly), nil)
+		if e != nil {
+			var w waiting
+			if !errors.As(e, &w) {
+				log.Print("portal: ", e)
+			}
+		}
+		page(200, Row{"Work": work})
 		return
 	}
 	form, ok := formOf(w, r)
@@ -80,8 +101,15 @@ func (a *Engine) portalFormHTTP(w http.ResponseWriter, r *http.Request, c *Porta
 	// The limits come before the lock of the records, so a flood does not keep
 	// the people who work here waiting.
 	from := caller(r).address
-	if e = b.allow(r.Context(), "form:"+name, from, time.Hour, cmp.Or(f.Hourly, formHourly), formPerHour); e != nil {
+	done := workDone(form.Get("form"), form.Get("work"))
+	work, e := b.formAsks(r.Context(), "form:"+name, from, cmp.Or(f.Hourly, formHourly), &done)
+	if e != nil {
 		refused(e)
+		return
+	}
+	if done < work {
+		// Nothing is lost: the browser finds the number and sends it again.
+		page(http.StatusUnprocessableEntity, Row{"Work": work, "Busy": true, "Nonce": form.Get("form")})
 		return
 	}
 	// A page works once. Sending it again leads to the same thanks.
@@ -110,6 +138,96 @@ func (a *Engine) portalFormHTTP(w http.ResponseWriter, r *http.Request, c *Porta
 		}
 	}
 	http.Redirect(w, r, base+"/form/"+name+"/thanks", http.StatusSeeOther)
+}
+
+// formAsks tells how much work a browser has to do before a form takes
+// something from this address. A form never closes for everybody: one address
+// and its neighbors get a few an hour, and once many arrive the others only pay
+// with a little work. With done it also counts the message, when that is enough.
+func (b *book) formAsks(ctx context.Context, key, from string, free int, done *int) (work int, e error) {
+	now := b.time()
+	key = tokenHash("portal:" + key)
+	here, near := "form "+from, "form near "+neighbors(from)
+	e = b.store.change(ctx, func(t accountTx) error {
+		work = 0
+		if done != nil {
+			if e := t.prune(now); e != nil {
+				return e
+			}
+		}
+		tries, e := t.tries(key, here, now.Add(-time.Hour))
+		if e != nil {
+			return e
+		}
+		around, e := t.tries(near, near, now.Add(-time.Hour))
+		if e != nil {
+			return e
+		}
+		total, own := 0, 0
+		for _, y := range tries {
+			if y.Login == key {
+				total++
+			}
+			if y.Address == here {
+				own++
+			}
+		}
+		if own >= formPerHour || len(around) >= formPerNet {
+			return waiting{time.Hour}
+		}
+		if total >= free {
+			work = formWork + own
+			for n := total / free; n > 1; n /= 2 {
+				work++
+			}
+			work = min(work, formMostWork)
+		}
+		if done == nil || *done < work {
+			return nil
+		}
+		if e := t.try(try{near, near, false, now}); e != nil {
+			return e
+		}
+		return t.try(try{key, here, false, now})
+	})
+	return
+}
+
+// neighbors is the network an address belongs to.
+func neighbors(address string) string {
+	p, e := netip.ParsePrefix(address)
+	if e != nil {
+		ip, e := netip.ParseAddr(address)
+		if e != nil {
+			return address
+		}
+		p = netip.PrefixFrom(ip, ip.BitLen())
+	}
+	size := 48
+	if p.Addr().Is4() {
+		size = 24
+	}
+	near, e := p.Addr().Prefix(size)
+	if e != nil {
+		return address
+	}
+	return near.String()
+}
+
+// workDone counts the zeros that a number gives the hash of a form. Finding one
+// with many takes long, and checking it takes nothing.
+func workDone(stamp, number string) int {
+	if number == "" || len(number) > 20 {
+		return 0
+	}
+	n := 0
+	for _, c := range sha256.Sum256([]byte(stamp + ":" + number)) {
+		n += bits.LeadingZeros8(c)
+		if c != 0 {
+			break
+		}
+	}
+	return n
 }
 
 // portalTakes makes the record of a public form. It never ties it to a

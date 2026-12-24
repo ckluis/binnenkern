@@ -100,8 +100,9 @@
 {{define "form"}}{{template "head" .}}</head><body class="po po-open"><main class="po-main"><p class="ac-brand"><i></i><span>{{.App}}</span></p>
 <section class="po-card po-form"><h1>{{.Title}}</h1>{{if .Done}}<p class="ac-say" role="status">{{.Done}}</p>
 {{else}}{{with .Form.Text}}<p class="po-dim">{{.}}</p>{{end}}{{template "says" .}}
-<form method="post" action="{{.Action}}"><input type="hidden" name="form" value="{{.Nonce}}">{{range .Asked}}{{template "input" .}}{{end}}
-<p class="po-trap" aria-hidden="true"><label>Leave this empty <input name="website" tabindex="-1" autocomplete="off"></label></p>
+{{if .Busy}}<p class="ac-say" role="status" data-busy>Many messages are coming in. We check that this one comes from a browser, and then send it. That takes a few seconds.</p>{{end}}
+<form method="post" action="{{.Action}}"{{if .Work}} data-work="{{.Work}}" data-worker="{{.Base}}/work.js"{{if .Busy}} data-go{{end}}{{end}}><input type="hidden" name="form" value="{{.Nonce}}"><input type="hidden" name="work">{{range .Asked}}{{template "input" .}}{{end}}
+{{if .Work}}<noscript><p class="ac-say" data-bad>Many messages are coming in. Turn on JavaScript to send yours now, or try again in an hour.</p></noscript>{{end}}<p class="po-trap" aria-hidden="true"><label>Leave this empty <input name="website" tabindex="-1" autocomplete="off"></label></p>
 <footer><button class="po-go">{{.Form.Button}}</button></footer></form>{{end}}</section></main></body></html>{{end}}
 
 {{define "outsiders"}}<div class="ac po-staff"><header class="ac-title"><div><h1>Customer portal</h1><p>People at your customers who can sign in and see what is theirs. They never see anything of another customer.</p></div><a class="ac-button" href="{{.Home}}" target="_blank" rel="noopener">Open the portal</a></header>

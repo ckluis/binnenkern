@@ -134,7 +134,8 @@ type PortalForm struct {
 	// Talk opens the record the way an email does, so that people here can
 	// answer. It needs the inputs subject and text, and for strangers address.
 	Talk bool `json:"Talk,omitempty"`
-	// Hourly is how many a form takes in an hour from everybody together.
+	// Hourly is how many a public form takes in an hour before it is busy. A busy
+	// form stays open, and asks the browsers of visitors for a little work.
 	Hourly int `json:"Hourly,omitempty"`
 }
 type PortalInput struct {
