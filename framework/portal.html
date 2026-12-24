@@ -141,7 +141,7 @@
 
 {{define "form"}}{{template "head" .}}</head><body class="po po-open"><main class="po-main"><p class="ac-brand"><i></i><span>{{.App}}</span></p>
 {{with .Back}}<p class="po-back"><a href="{{.Href}}">{{.Label}}</a></p>{{end}}
-{{with .Subject}}<article class="po-card po-subject"><h1>{{.Title}}</h1>{{template "facts" .}}{{with .Text}}<p class="po-long">{{.}}</p>{{end}}{{if not $.Done}}<p><a class="po-go" href="#form">{{$.Form.Title}}</a></p>{{end}}</article>{{end}}
+{{with .Subject}}<article class="po-card po-subject"><h1>{{.Title}}</h1>{{if not $.Done}}{{template "facts" .}}{{with .Text}}<p class="po-long">{{.}}</p>{{end}}<p><a class="po-go" href="#form">{{$.Form.Title}}</a></p>{{end}}</article>{{end}}
 <section class="po-card po-form" id="form">{{if .Subject}}<h2>{{.Form.Title}}</h2>{{else}}<h1>{{.Form.Title}}</h1>{{end}}{{if .Done}}<p class="ac-say" role="status">{{.Done}}</p>
 {{else}}{{with .Form.Text}}<p class="po-dim">{{.}}</p>{{end}}{{template "says" .}}
 {{if .Busy}}<p class="ac-say" role="status" data-busy>Many messages are coming in. We check that this one comes from a browser, and then send it. That takes a few seconds.</p>{{end}}
