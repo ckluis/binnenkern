@@ -44,7 +44,7 @@ func bureau(t *testing.T) string {
 	"Automations":{"Page":"rules","Resources":["jobs","visits"],
 		"Rules":{"Resource":"rules","Name":"rul_name","On":"rul_on","Rule":"rul_rule","Person":"rul_usr_fk","Since":"rul_since"},
 		"Runs":{"Resource":"rule_runs","Rule":"rrn_rul_fk","About":"rrn_about","Status":"rrn_status","At":"rrn_at","Through":"rrn_through","Detail":"rrn_detail"}},
-	"Policies":{"clerk":{"Shared":["jobs","visits","users"],"Create":["jobs"],"Edit":["jobs"],"Pages":["jobs"]}}}`
+	"Policies":{"clerk":{"Shared":["jobs","visits","users"],"Create":["jobs"],"Edit":["jobs"],"Pages":["jobs"]},"solo":{"Shared":["users"],"Owner":{"jobs":"job_usr_fk"},"Pages":["jobs"]}}}`
 	for name, text := range map[string]string{"registry.json": model, "app.json": app, "seed.json": `{"users":[{"id":1,"version":1,"name":"Ada"},{"id":2,"version":1,"name":"Ben"},{"id":3,"version":1,"name":"Cas"}]}`,
 		"pages/jobs/index.html": `<main source="jobs" live>{{len .rows}}{{range automations}}{{.words}}{{end}}</main>`} {
 		path := filepath.Join(dir, name)
@@ -61,7 +61,7 @@ func bureau(t *testing.T) string {
 func TestAutomations(t *testing.T) {
 	now := time.Date(2026, 12, 23, 12, 0, 0, 0, time.UTC)
 	o := Options{Dir: bureau(t), DatabaseURL: os.Getenv("BK_AUTOMATIONS_TEST_DATABASE"), HoldSchedules: true, Now: func() time.Time { return now }, Identities: []Identity{
-		{Login: "boss", User: 1, Role: "admin", Secret: "boss"}, {Login: "clerk", User: 2, Role: "clerk", Secret: "clerk"}}}
+		{Login: "boss", User: 1, Role: "admin", Secret: "boss"}, {Login: "clerk", User: 2, Role: "clerk", Secret: "clerk"}, {Login: "solo", User: 3, Role: "solo", Secret: "solo"}}}
 	if o.DatabaseURL == "" {
 		o.File = filepath.Join(t.TempDir(), "state.json")
 	} else {
@@ -265,11 +265,27 @@ func TestAutomations(t *testing.T) {
 		t.Fatal(got)
 	}
 
+	// Somebody who sees only their own work hears about it when the same rule
+	// gives them the record, and hears nothing about what they still cannot open.
+	do("off", turns, 200)
+	give := rule("Hand over", `{"of":"jobs","when":{"kind":"created"},"then":[{"do":"write","text":"@Cas look at {Name}"},{"do":"set","values":{"job_usr_fk":3}},{"do":"write","text":"This one is yours"}]}`)
+	mine := job("")
+	settle()
+	do("off", give, 200)
+	other := rule("Elsewhere", `{"of":"jobs","when":{"kind":"created"},"then":[{"do":"write","text":"@Cas look at {Name}"}]}`)
+	job("")
+	settle()
+	do("off", other, 200)
+	do("on", turns, 200)
+	if got := d.a.as(Identity{Login: "solo", User: 3, Role: "solo"}).unheard(); len(got) != 1 || got[0]["id"] != mine || got[0]["messages"] != 2 {
+		t.Fatal(got)
+	}
+
 	// What waits when somebody switches a rule off does not happen.
 	job(`,"job_size":50`)
 	do("off", turns, 200)
 	settle()
-	is(5, Row{"job_status": "New"})
+	is(jobs, Row{"job_status": "New"})
 	if len(runs(turns, runSkipped)) != 1 {
 		t.Fatal(runs(turns, runSkipped))
 	}

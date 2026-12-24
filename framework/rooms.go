@@ -375,8 +375,10 @@ func (t *talk) write(a *Engine, s *State, author int, about, text, rule string, 
 	id := num(x["id"])
 	if name := t.Owners[route]; name != "" {
 		owner := num(s.find(route, record)[t.full.resource(route).field(name).Key])
-		if owner > 0 && owner != a.actor.User && a.canRead(owner, route, record) {
-			if e = t.hear(s, owner, about, id-1, false); e != nil {
+		if owner > 0 && owner != a.actor.User {
+			if !a.canRead(owner, route, record) {
+				a.tellLater(owner, about, id-1)
+			} else if e = t.hear(s, owner, about, id-1, false); e != nil {
 				return 0, e
 			}
 		}
@@ -712,7 +714,7 @@ func (a *Engine) rooms() []Row {
 		}
 		about := joinRecord(w.Resource, id)
 		direct := x[r.field(w.Direct).Key] == true
-		row := Row{"id": id, "about": about, "name": argString(x, r.field(w.Name).Key), "direct": direct, "private": x[r.field(c.Private).Key] == true, "archived": w.Archived != "" && x[r.field(w.Archived).Key] == true, "muted": false, "new": 0, "forMe": 0, "at": "", "text": "", "by": "", "href": href, "people": []Row{}}
+		row := Row{"id": id, "about": about, "name": argString(x, r.field(w.Name).Key), "direct": direct, "private": x[r.field(c.Private).Key] == true, "archived": w.Archived != "" && x[r.field(w.Archived).Key] == true, "muted": false, "new": 0, "forMe": 0, "last": 0, "at": "", "text": "", "by": "", "href": href, "people": []Row{}}
 		if direct {
 			peers := a.peersOf(w.Resource, x)
 			row["name"] = a.directName(peers)
@@ -721,6 +723,7 @@ func (a *Engine) rooms() []Row {
 		last := 0
 		if y := t.newest(about, 0, 1, true); len(y) == 1 {
 			last = num(y[0]["id"])
+			row["last"] = last
 			row["at"], row["by"] = argString(y[0], t.at), a.named(num(y[0][t.author]))
 			if y[0][t.removed] != true {
 				row["text"] = excerpt(a.textValue(argString(y[0], t.text)), 90)
@@ -744,7 +747,8 @@ func (a *Engine) rooms() []Row {
 		case direct != (y["direct"] == true):
 			return map[bool]int{true: 1, false: -1}[direct]
 		case direct:
-			return strings.Compare(y["at"].(string), x["at"].(string))
+			// Two messages can carry the same time, but never the same number.
+			return y["last"].(int) - x["last"].(int)
 		}
 		return strings.Compare(strings.ToLower(x["name"].(string)), strings.ToLower(y["name"].(string)))
 	})

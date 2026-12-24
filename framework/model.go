@@ -426,6 +426,9 @@ type Engine struct {
 	stopAutomations    context.CancelFunc
 	automationsDone    chan struct{}
 	automatedAt, chain string
+	// untold are the people who could not open a record when an automation wrote
+	// to them. The same run may give it to them.
+	untold []untold
 	// quietAt is the state in which no schedule had anything to do, and tried
 	// names the records that failed in this version today.
 	quietAt string

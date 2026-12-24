@@ -670,19 +670,56 @@ func (a *Engine) automate(c *automating, id int) error {
 	// A person who switched the rule off does not want what still waits.
 	status, lines, failure := runSkipped, []string{"The automation was switched off"}, error(nil)
 	s := a.state.clone()
+	a.untold = nil
 	if rule[c.on] == true {
 		status, lines, failure = a.obey(&s, c, run, rule)
 	}
 	if failure == nil {
 		if failure = finish(&s, status, lines...); failure == nil {
 			if failure = a.commit(s); failure == nil {
-				return nil
+				return a.tellNow()
 			}
 		}
 	}
 	s = a.state.clone()
 	if e := finish(&s, runFailed, a.inWords(failure.Error())); e != nil {
 		return e
+	}
+	return a.commit(s)
+}
+
+type untold struct {
+	user  int
+	about string
+	seen  int
+}
+
+// tellLater keeps who has to hear of a message of an automation, but cannot
+// open the record as it is stored now.
+func (a *Engine) tellLater(user int, about string, seen int) {
+	if a.chain != "" {
+		a.untold = append(a.untold, untold{user, about, seen})
+	}
+}
+
+// tellNow lets them hear it after all, when the run gave them the record.
+func (a *Engine) tellNow() error {
+	list, t := a.untold, a.talk()
+	a.untold = nil
+	if len(list) == 0 || t == nil {
+		return nil
+	}
+	s, told := a.state.clone(), false
+	for _, x := range list {
+		if route, id := splitRecord(x.about); a.canRead(x.user, route, id) && t.follow(&s, x.user, x.about) == nil {
+			if e := t.hear(&s, x.user, x.about, x.seen, false); e != nil {
+				return e
+			}
+			told = true
+		}
+	}
+	if !told {
+		return nil
 	}
 	return a.commit(s)
 }

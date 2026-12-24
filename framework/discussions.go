@@ -434,7 +434,11 @@ func (t *talk) tell(a *Engine, s *State, id int, about, text string) error {
 		if _, e := t.save(s, t.mentions, 0, Row{t.Mentions.Message: float64(id), t.Mentions.Target: target}); e != nil {
 			return e
 		}
-		if to, user := splitRecord(target); to == a.config.IdentityResource && user != a.actor.User && a.canRead(user, route, record) {
+		if to, user := splitRecord(target); to == a.config.IdentityResource && user != a.actor.User {
+			if !a.canRead(user, route, record) {
+				a.tellLater(user, about, id-1)
+				continue
+			}
 			if e := t.hear(s, user, about, id-1, false); e != nil {
 				return e
 			}
