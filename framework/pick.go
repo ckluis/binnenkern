@@ -536,17 +536,23 @@ func (a *Engine) mentions(r *Resource, x Row, word string, depth int) bool {
 const firstMatches = 200
 
 // titled lists the records whose title has a part of a text, the newest last.
-func (a *Engine) titled(r Resource, f Field, text string) []Row {
+// It reads up to a number of those that begin with it, and as many of the others.
+func (a *Engine) titled(r Resource, f Field, text string, most int) []Row {
 	v := view{a: a}
 	l := v.lazily(r.Route)
 	if l == nil || !a.unicodeText() || !l.plain(f) || strings.ContainsRune(text, 0) {
 		return a.state.all(r.Route)
 	}
+	if text == "" {
+		out := l.newest(most)
+		inOrder(out)
+		return out
+	}
 	title := lowered("t." + q(f.Name))
 	begins, inside := l.with(), l.with()
 	begins.add(partOf(title, text, begins.bind) + " AND " + partOf("(' '||"+title+")", " "+text, begins.bind))
 	inside.add(partOf(title, text, inside.bind) + " AND NOT " + partOf("(' '||"+title+")", " "+text, inside.bind))
-	out := slices.Concat(begins.newest(maxFoundEach), inside.newest(maxFoundEach))
+	out := slices.Concat(begins.newest(most), inside.newest(most))
 	inOrder(out)
 	return out
 }

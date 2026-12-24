@@ -54,7 +54,8 @@
     if(on(x))el.dataset.chosen=''
     if(options.multi&&x.id)el.setAttribute('aria-checked',String(!!on(x)))
     el.append(text)
-    if(x.id&&same.get(x.name)>1){const n=document.createElement('small');n.textContent='#'+x.id;el.append(n)}
+    if(x.number){const n=document.createElement('small');n.textContent=x.number+(x.done?' · done':'');el.append(n)}
+    else if(x.id&&same.get(x.name)>1){const n=document.createElement('small');n.textContent='#'+x.id;el.append(n)}
     // The list must not take the focus, or a field in a table loses its place.
     el.addEventListener('pointerdown',e=>e.preventDefault())
     el.addEventListener('click',e=>{e.preventDefault();e.stopPropagation();take(i)})
@@ -101,7 +102,7 @@
    const q=letters(input.value)
    if(input.value!==shown&&!options.multi){
     if(!q&&!options.required)options.choose({id:'',name:''})
-    else{const fits=rows.filter(x=>x.id&&letters(x.name)===q);if(q&&fits.length===1)options.choose(fits[0])}
+    else{const fits=rows.filter(x=>x.id&&(letters(x.name)===q||x.number&&letters(x.number)===q));if(q&&fits.length===1)options.choose(fits[0])}
    }
    close();show()
   }
@@ -211,7 +212,7 @@
    if(id&&!text)find(String(id)).then(rows=>{const x=rows.find(x=>String(x.id)===String(id));if(x&&input.value===String(id)){keep(id,x.name);c.show()}}).catch(()=>{})
   }
   const find=async q=>{
-   const response=await fetch(service('/query/references'),{method:'POST',body:new URLSearchParams({resource:box.dataset.picker,field:box.dataset.key,q,parent:parent()?.value||''})})
+   const response=await fetch(service('/query/references'),{method:'POST',body:new URLSearchParams({resource:box.dataset.picker,field:box.dataset.key,q,parent:parent()?.value||'',...(box.dataset.relates?{relates:box.dataset.relates,kind:form.elements.namedItem('kind')?.value||''}:{})})})
    if(!response.ok)throw Error()
    return response.json()
   }

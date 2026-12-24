@@ -151,7 +151,7 @@ func (a *Engine) titledIn(route, q string) []Row {
 		return nil
 	}
 	var out []Row
-	for _, x := range a.titled(*r, *f, q) {
+	for _, x := range a.titled(*r, *f, q, maxFoundEach) {
 		if strings.Contains(strings.ToLower(argString(x, f.Key)), q) {
 			out = append(out, x)
 		}

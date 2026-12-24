@@ -16,7 +16,7 @@ var referencesJS string
 
 // Both renderers consume the same projected rows. Large sets are searched
 // without materializing record templates, nested relations or private fields.
-const referenceTemplate = severalTemplate + `{{define "reference"}}{{if .large}}<span data-picker="{{.route}}" data-key="{{.field.Name}}" data-caption="{{.field.Label}}" data-current="{{or .current .blank}}" {{with .add}}data-add="{{.route}}" data-noun="{{.noun}}"{{end}} {{if .parent}}data-depends="{{.parent.own}}"{{end}}><input type="number" min="1" name="{{.name}}" {{with .from}}data-from="{{.}}"{{end}} value="{{.value}}" placeholder="Record ID" {{if .required}}required{{end}}><small role="status">{{.current}}</small></span>{{else}}<select {{if .required}}required {{end}}{{if .combo}}data-combo {{end}}{{with .add}}data-add="{{.route}}" data-noun="{{.noun}}" {{end}}name="{{.name}}" aria-label="{{.field.Label}}" {{with .from}}data-from="{{.}}"{{end}} {{if .parent}}data-parent="{{.parent.own}}"{{end}}><option value="">{{.none}}</option>{{range .options}}<option value="{{.id}}" {{if $.parent}}data-ref="{{.parent}}"{{end}} {{if .selected}}selected{{end}}>{{.name}}</option>{{end}}</select>{{end}}{{end}}`
+const referenceTemplate = severalTemplate + `{{define "reference"}}{{if .large}}<span data-picker="{{.route}}" data-key="{{.field.Name}}" data-caption="{{.field.Label}}" data-current="{{or .current .blank}}" {{with .add}}data-add="{{.route}}" data-noun="{{.noun}}"{{end}} {{if .parent}}data-depends="{{.parent.own}}"{{end}} {{with .relates}}data-relates="{{.}}" data-none="{{$.none}}"{{end}}><input {{if .relates}}type="text" autocomplete="off" aria-label="{{.field.Label}}"{{else}}type="number" min="1"{{end}} name="{{.name}}" {{with .from}}data-from="{{.}}"{{end}} value="{{.value}}" placeholder="{{or .example "Record ID"}}" {{if .required}}required{{end}}><small role="status">{{.current}}</small></span>{{else}}<select {{if .required}}required {{end}}{{if .combo}}data-combo {{end}}{{with .add}}data-add="{{.route}}" data-noun="{{.noun}}" {{end}}name="{{.name}}" aria-label="{{.field.Label}}" {{with .from}}data-from="{{.}}"{{end}} {{if .parent}}data-parent="{{.parent.own}}"{{end}}><option value="">{{.none}}</option>{{range .options}}<option value="{{.id}}" {{if $.parent}}data-ref="{{.parent}}"{{end}} {{if .selected}}selected{{end}}>{{.name}}</option>{{end}}</select>{{end}}{{end}}`
 
 // shortChoice is the longest list that needs no search.
 const shortChoice = 7
@@ -30,7 +30,7 @@ func (v *view) reference(route string, f Field, selected any, required bool, non
 		id = ""
 	}
 	parent := v.dependsOn(route, f)
-	props := Row{"large": false, "name": f.Name, "from": "", "route": route, "field": f, "value": id, "required": required, "parent": parent, "current": "", "blank": "", "none": "Select…", "combo": false, "add": nil}
+	props := Row{"large": false, "name": f.Name, "from": "", "route": route, "field": f, "value": id, "required": required, "parent": parent, "current": "", "blank": "", "none": "Select…", "combo": false, "add": nil, "relates": nil, "example": ""}
 	// A field that only takes some records cannot promise to take a new one.
 	if f.Fits == "" && len(a.quickFields(f.Ref)) > 0 {
 		props["add"], props["combo"] = Row{"route": f.Ref, "noun": strings.ToLower(a.resource(f.Ref).noun())}, true
@@ -334,6 +334,10 @@ func (a *Engine) referenceOptions(w http.ResponseWriter, r *http.Request) {
 	}
 	args := r.PostForm
 	route := args.Get("resource")
+	if id := parseID(args.Get("relates")); id > 0 {
+		a.relatable(w, r, route, id)
+		return
+	}
 	res := a.resource(route)
 	if res == nil {
 		http.NotFound(w, r)

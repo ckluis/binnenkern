@@ -184,7 +184,7 @@ func (a *Engine) lookUp(q string) []Row {
 		}
 		begins, contains := 0, 0
 		// New records come first: people look for what they just worked on.
-		rows := a.titled(r, *f, q)
+		rows := a.titled(r, *f, q, maxFoundEach)
 		for i := len(rows) - 1; i >= 0 && begins < maxFoundEach; i-- {
 			title := strings.ToLower(argString(rows[i], f.Key))
 			at := strings.Index(title, q)
@@ -263,7 +263,7 @@ func (a *Engine) byName(r Resource, q string) []Row {
 		return nil
 	}
 	var out []Row
-	for _, x := range slices.Backward(a.titled(r, *f, q)) {
+	for _, x := range slices.Backward(a.titled(r, *f, q, maxFoundEach)) {
 		title := strings.ToLower(argString(x, f.Key))
 		if strings.HasPrefix(title, q) || strings.Contains(title, " "+q) {
 			out = append(out, x)

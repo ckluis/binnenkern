@@ -4,8 +4,10 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -361,6 +363,63 @@ func TestRelations(t *testing.T) {
 	a.relate(404, two, "Related to", quiet, "")
 	a.token = "di"
 	a.relate(404, one, "Related to", two, "")
+}
+
+// The other record of a tie is found by its title, by whoever may see it.
+func TestFindRelated(t *testing.T) {
+	a, check, _ := studio(t)
+	find := func(id int, kind, text string, want ...int) {
+		t.Helper()
+		r := httptest.NewRequest("POST", "http://localhost/query/references", strings.NewReader(url.Values{"resource": {"jobs"}, "relates": {fmt.Sprint(id)}, "kind": {kind}, "q": {text}}.Encode()))
+		r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		r.Header.Set("Authorization", "Bearer "+a.token)
+		w := httptest.NewRecorder()
+		a.h.ServeHTTP(w, r)
+		var rows []struct{ ID int }
+		if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &rows) != nil {
+			t.Fatal(w.Code, w.Body)
+		}
+		got := []int{}
+		for _, x := range rows {
+			got = append(got, x.ID)
+		}
+		if !slices.Equal(got, append([]int{}, want...)) {
+			t.Fatalf("%q as %s: got %v, want %v: %s", text, a.token, got, want, w.Body)
+		}
+	}
+	secret := a.made("teams", "tem", `{"tem_name":"Secret","tem_private":true}`)
+	one, two, three := a.job(`{"job_name":"Paint the door"}`), a.job(`{"job_name":"Order red paint"}`), a.job(`{"job_name":"Paint is dry"}`)
+	quiet := a.job(fmt.Sprintf(`{"job_name":"Paint in secret","job_tem_fk":%d}`, secret))
+	a.set(fmt.Sprintf("jobs/%d", three), `{"job_done":true}`, 200)
+	for range 2 {
+		a.token = "admin"
+		find(one, "Blocks", "PAINT", quiet, two, three)
+		find(one, "Blocks", "paint red", two)
+		find(one, "Blocks", "", quiet, two, three)
+		find(one, "Blocks", "100%")
+		a.token = "cy"
+		find(one, "Blocks", "paint", two, three)
+		find(one, "Blocks", fmt.Sprintf("job-%d", quiet))
+		find(one, "Blocks", fmt.Sprintf("JOB-%d", three), three)
+		find(one, "Blocks", fmt.Sprint(two), two)
+		find(one, "Blocks", fmt.Sprintf("tem-%d", two))
+		find(one, "Blocks", fmt.Sprint(one))
+		check("/app/jobs")
+	}
+	// What is tied like that already is left out, and can be tied otherwise.
+	a.relate(200, one, "Blocks", two, "")
+	find(one, "Blocks", "red")
+	find(one, "Related to", "red", two)
+	find(two, "Blocked by", "door")
+	for body, status := range map[string]int{fmt.Sprintf("resource=jobs&relates=%d", quiet): 404, "resource=teams&relates=1": 404, "resource=jobs&relates=1&q=" + strings.Repeat("a", 300): 400} {
+		r := httptest.NewRequest("POST", "http://localhost/query/references", strings.NewReader(body))
+		r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		r.Header.Set("Authorization", "Bearer cy")
+		w := httptest.NewRecorder()
+		if a.h.ServeHTTP(w, r); w.Code != status {
+			t.Fatal(body, w.Code, w.Body)
+		}
+	}
 }
 
 func TestTrees(t *testing.T) {

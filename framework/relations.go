@@ -294,6 +294,91 @@ func (v *view) relationWords(route string) []string {
 	return out
 }
 
+// mostRelatable is how many records a choice offers at once.
+const mostRelatable = 25
+
+// relatable draws the choice of the other record of a tie: type a part of its
+// title or its number. Without scripts it takes the number.
+func (v *view) relatable(route string, id any) (Row, error) {
+	r := v.a.resource(route)
+	if _, ok := v.a.config.Relations[route]; !ok || r == nil {
+		return nil, fmt.Errorf("%s has no relations", route)
+	}
+	noun := strings.ToLower(r.noun())
+	return Row{"large": true, "relates": idIn(id), "route": route, "field": Field{Label: "Other " + noun}, "name": "other", "value": "", "current": "", "blank": "",
+		"none": "Find a " + noun, "example": numberOf(r, 12), "required": true, "from": "", "parent": nil, "add": nil}, nil
+}
+
+// relatable answers a search for the other record of a tie. It has what the
+// caller may read, without the record itself and what is tied to it like that
+// already. What is not done yet comes first, and the newest before the older.
+func (a *Engine) relatable(w http.ResponseWriter, r *http.Request, route string, id int) {
+	c, known := a.config.Relations[route]
+	if !known || !a.reads(route, id) {
+		http.NotFound(w, r)
+		return
+	}
+	res, text := a.resource(route), strings.ToLower(strings.TrimSpace(r.PostForm.Get("q")))
+	if len(text) > 256 {
+		http.Error(w, "Search too long", 400)
+		return
+	}
+	left := map[int]bool{id: true}
+	rows, e := (&view{a: a}).relations(route, id)
+	if e != nil {
+		result(w, nil, e)
+		return
+	}
+	for _, x := range rows {
+		if strings.EqualFold(x["word"].(string), r.PostForm.Get("kind")) {
+			for _, y := range x["rows"].([]Row) {
+				left[num(y[res.prefix()+"_id"])] = true
+			}
+		}
+	}
+	var open, done []Row
+	add := func(x Row) {
+		at := num(x["id"])
+		if left[at] || !a.reads(route, at) {
+			return
+		}
+		left[at] = true
+		item := Row{"id": at, "name": a.readTitle(*res, x), "number": numberOf(res, at)}
+		if f := res.field(c.Done); f != nil && x[f.Key] == true {
+			item["done"] = true
+			done = append(done, item)
+		} else {
+			open = append(open, item)
+		}
+	}
+	var out []Row
+	if m := recordNumber.FindStringSubmatch(text); m != nil && (m[1] == "" || res.answersTo(m[1])) {
+		// Whoever types a number means that one.
+		if x := a.state.find(route, parseID(m[2])); x != nil {
+			add(x)
+			out, open, done = slices.Concat(open, done), nil, nil
+		}
+	}
+	title := res.field(cmpText(a.config.Presentation[route].Title, res.prefix()+"_name"))
+	if title != nil && title.Type == "string" && !title.protected() {
+		words, longest := strings.Fields(text), ""
+		for _, word := range words {
+			if len(word) > len(longest) {
+				longest = word
+			}
+		}
+		for _, x := range slices.Backward(a.titled(*res, *title, longest, 4*mostRelatable)) {
+			name := strings.ToLower(argString(x, title.Key))
+			if !slices.ContainsFunc(words, func(word string) bool { return !strings.Contains(name, word) }) {
+				add(x)
+			}
+		}
+	}
+	out = slices.Concat(out, open, done)
+	w.Header().Set("Cache-Control", "no-store")
+	reply(w, append([]Row{}, out[:min(len(out), mostRelatable)]...))
+}
+
 // relationsHTTP adds and takes away ties: POST /api/relations/tasks with id,
 // kind, other and remove.
 func (a *Engine) relationsHTTP(w http.ResponseWriter, r *http.Request, editor bool) bool {

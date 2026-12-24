@@ -2183,6 +2183,8 @@ Both sides show the tie, each in its own words. `Straight` kinds never go around
 
 Send `id`, `kind` and `other` to `POST /api/relations/tasks`. `other` can be a number such as *TSK-12*. `"remove": true` takes the tie away, and a form sends `remove=yes`. In a page, `relations "tasks" .tsk_id` lists the ties per kind and `relationWords "tasks"` the words to choose from.
 
+`{{template "reference" (relatable "tasks" .tsk_id)}}` is the field for the other record, next to a choice named `kind`. People type a part of its title, words in any order, or its number. It offers only what they may see, open records first, and leaves out what is related like that already. Without scripts it takes a number.
+
 ### Put records below each other
 
 `"Trees": {"tasks": {"Parent": "tsk_tsk_above_fk", "Upward": "tem_up", "Downward": "tem_down", "Same": ["tsk_tem_fk"]}}` makes a tree of one list, up to twelve levels deep. Nothing can end up below itself. `Upward` and `Downward` name a yes or no on the team: the last record below closes the one above it, or the one above closes what is below. `Same` lists the fields that a new record takes over.
