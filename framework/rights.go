@@ -136,6 +136,9 @@ func (a *Engine) Rights() []string {
 		if d.DifferentFrom != "" {
 			say("action %s needs another person than %s", name, d.DifferentFrom)
 		}
+		if d.Forgets != nil {
+			say("action %s forgets %s", name, short(d.Forgets))
+		}
 		if d.Above != nil {
 			say("action %s needs the manager %s", name, short(d.Above))
 		}
@@ -240,6 +243,9 @@ func (a *Engine) Rights() []string {
 		}
 		for _, name := range slices.Sorted(maps.Keys(p.Forms)) {
 			say("everybody makes %s with the form %s and %s", p.Forms[name].Opens, name, short(p.Forms[name].Values))
+			if c := p.Forms[name].About; c != nil {
+				say("everybody sees %s in %s %s with %s", c.Resource, c.Scope, short(a.config.Views[c.Resource][c.Scope]), short(append(slices.Clone(c.Columns), c.Text)))
+			}
 		}
 	}
 	for i := range out {

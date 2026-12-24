@@ -618,6 +618,9 @@ func (a *Engine) checkDefinitions() error {
 		if e := a.checkChoices(k, d); e != nil {
 			return e
 		}
+		if e := a.checkForgets(k, d); e != nil {
+			return e
+		}
 		if e := a.checkAttach(k, d); e != nil {
 			return e
 		}

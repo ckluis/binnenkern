@@ -43,6 +43,8 @@ type Action struct {
 	// Told keeps the action for what another company tells, so nobody here
 	// starts it by hand.
 	Told bool `json:"Told,omitempty"`
+	// Forgets erases what the record says about a person.
+	Forgets *Forgets `json:"Forgets,omitempty"`
 }
 
 // watched tells that it matters who runs the action, so nothing does it alone.
@@ -381,6 +383,16 @@ func (a *Engine) act(name string, in Row, editor bool, trial *State) (Row, error
 			if err = root.also(state); err != nil {
 				return nil, err
 			}
+		}
+		if d.Forgets != nil {
+			c, err := a.writer().erase(state, d.Resource, id, d.Forgets)
+			if err != nil {
+				return nil, err
+			}
+			if trial == nil {
+				state.pendingCleanup = c
+			}
+			updated = state.find(d.Resource, id)
 		}
 		a.ran(state, *r, id, name)
 		return updated, nil

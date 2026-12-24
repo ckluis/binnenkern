@@ -1,5 +1,5 @@
 {{define "head"}}<!doctype html>
-<html lang="{{or .Lang "en"}}" dir="{{or .Dir "ltr"}}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex">
+<html lang="{{or .Lang "en"}}" dir="{{or .Dir "ltr"}}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">{{if not .Found}}<meta name="robots" content="noindex">{{end}}
 <title>{{.Title}} · {{.App}}</title>
 <link rel="stylesheet" href="{{.Base}}/accounts.css"><link rel="stylesheet" href="{{.Base}}/portal.css">{{with .Style}}<link rel="stylesheet" href="{{$.Base}}/static/{{.}}">{{end}}<script defer src="{{.Base}}/portal.js"></script>{{end}}
 
@@ -140,10 +140,12 @@
 {{define "lost"}}{{template "top" .}}<section class="po-card po-none"><h1>{{.Title}}</h1><p>{{.Text}}</p><p><a class="po-quiet" href="{{.Base}}/">Go to the start page</a></p></section>{{template "bottom" .}}{{end}}
 
 {{define "form"}}{{template "head" .}}</head><body class="po po-open"><main class="po-main"><p class="ac-brand"><i></i><span>{{.App}}</span></p>
-<section class="po-card po-form"><h1>{{.Title}}</h1>{{if .Done}}<p class="ac-say" role="status">{{.Done}}</p>
+{{with .Back}}<p class="po-back"><a href="{{.Href}}">{{.Label}}</a></p>{{end}}
+{{with .Subject}}<article class="po-card po-subject"><h1>{{.Title}}</h1>{{template "facts" .}}{{with .Text}}<p class="po-long">{{.}}</p>{{end}}{{if not $.Done}}<p><a class="po-go" href="#form">{{$.Form.Title}}</a></p>{{end}}</article>{{end}}
+<section class="po-card po-form" id="form">{{if .Subject}}<h2>{{.Form.Title}}</h2>{{else}}<h1>{{.Form.Title}}</h1>{{end}}{{if .Done}}<p class="ac-say" role="status">{{.Done}}</p>
 {{else}}{{with .Form.Text}}<p class="po-dim">{{.}}</p>{{end}}{{template "says" .}}
 {{if .Busy}}<p class="ac-say" role="status" data-busy>Many messages are coming in. We check that this one comes from a browser, and then send it. That takes a few seconds.</p>{{end}}
-<form method="post" action="{{.Action}}"{{if .Work}} data-work="{{.Work}}" data-worker="{{.Base}}/work.js"{{if .Busy}} data-go{{end}}{{end}}><input type="hidden" name="form" value="{{.Nonce}}"><input type="hidden" name="work">{{range .Asked}}{{template "input" .}}{{end}}
+<form method="post" action="{{.Action}}"{{if .Files}} enctype="multipart/form-data"{{end}}{{if .Work}} data-work="{{.Work}}" data-worker="{{.Base}}/work.js"{{if .Busy}} data-go{{end}}{{end}}><input type="hidden" name="form" value="{{.Nonce}}"><input type="hidden" name="work">{{range .Asked}}{{template "input" .}}{{end}}{{with .Files}}<label class="ac-field"><span>{{.Label}}{{if .Optional}} <small>optional</small>{{end}}</span><input type="file" name="files" accept="{{.Accept}}"{{if gt .Most 1}} multiple{{end}}{{if not .Optional}} required{{end}}><small>{{.Rule}}{{if $.Again}} Choose it again, because a browser does not keep it.{{end}}</small></label>{{end}}
 {{if .Work}}<noscript><p class="ac-say" data-bad>Many messages are coming in. Turn on JavaScript to send yours now, or try again in an hour.</p></noscript>{{end}}<p class="po-trap" aria-hidden="true"><label>Leave this empty <input name="website" tabindex="-1" autocomplete="off"></label></p>
 <footer><button class="po-go">{{.Form.Button}}</button></footer></form>{{end}}</section></main></body></html>{{end}}
 
@@ -163,6 +165,14 @@
 <nav class="po-weeks" aria-label="Weeks">{{if .Before}}<a class="po-quiet" href="{{.Before}}">Earlier</a>{{end}}{{if .After}}<a class="po-quiet" href="{{.After}}">Later</a>{{end}}</nav>
 {{if .Any}}<div class="po-days">{{range .Days}}<section aria-labelledby="d{{.Date}}"><h2 id="d{{.Date}}"><span>{{.Name}}</span> {{.Label}}</h2>{{if .Times}}<ul>{{range .Times}}<li><a href="{{.Href}}"{{if eq .At $.At}} aria-current="true"{{end}}>{{.Text}}</a></li>{{end}}</ul>{{else}}<p class="po-dim">Nothing free</p>{{end}}</section>{{end}}</div>
 {{else}}<p class="po-none">Nothing is free in these days. Look later.</p>{{end}}{{end}}</section></main></body></html>{{end}}
+
+{{define "facts"}}{{if .Cells}}<dl class="po-facts">{{range .Cells}}<div><dt>{{.Label}}</dt><dd>{{.Text}}</dd></div>{{end}}</dl>{{end}}{{end}}
+{{define "choice"}}{{template "head" .}}</head><body class="po po-open"><main class="po-main"><p class="ac-brand"><i></i><span>{{.App}}</span></p>
+<div class="po-title"><div><h1>{{.Title}}</h1>{{with .About.Intro}}<p>{{.}}</p>{{end}}</div></div>
+{{if .Subjects}}<ul class="po-choice">{{range .Subjects}}<li><a class="po-card" href="{{.Href}}"><strong>{{.Title}}</strong>{{template "facts" .}}</a></li>{{end}}</ul>{{else}}<section class="po-card po-none"><p>{{.About.None}}</p></section>{{end}}</main></body></html>{{end}}
+
+{{define "closed"}}{{template "head" .}}</head><body class="po po-open"><main class="po-main"><p class="ac-brand"><i></i><span>{{.App}}</span></p>
+<section class="po-card po-none"><h1>{{.Title}}</h1><p>{{.Text}}</p><p><a class="po-quiet" href="{{.Back.Href}}">{{.Back.Label}}</a></p></section></main></body></html>{{end}}
 
 {{define "outsiders"}}<div class="ac po-staff"><header class="ac-title"><div><h1>Customer portal</h1><p>People at your customers who can sign in and see what is theirs. They never see anything of another customer.</p></div><a class="ac-button" href="{{.Home}}" target="_blank" rel="noopener">Open the portal</a></header>
 {{template "says" .}}

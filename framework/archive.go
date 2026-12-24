@@ -195,7 +195,7 @@ func (a *Engine) replayEntry(item archiveEntry) error {
 		}
 		now = item.Cutoff.AddDate(0, 0, 1)
 		in["days"] = float64(1)
-	case "pseudonymize":
+	case "pseudonymize", "forget":
 		if a.state.find(item.Resource, item.ID) == nil {
 			// A record created after the backup has no restored values.
 			_, e = a.db.ExecContext(context.Background(), "INSERT INTO "+a.db.schema+"privacy_replayed VALUES($1,now()) ON CONFLICT DO NOTHING", item.Ticket)

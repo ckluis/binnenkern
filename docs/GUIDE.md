@@ -2605,6 +2605,31 @@ Sign-ins of customers have a book of their own. They work like [those of colleag
 
 `Values` can use the inputs by name, and nothing else that is sent along counts. With `Talk` the record opens the way an email does, so that people can answer; it needs the inputs `address`, `subject` and `text`. A form never says whether an address is known, and it never ties a record to a customer, because anybody can type any address. It refuses a page that is sent within 3 seconds, twice or after 12 hours, and drops what fills in a field that people do not see.
 
+#### A form for each open job
+
+`About` lets everybody choose a record first. `/portal/form/apply` then lists the records of one view, and `/portal/form/apply/3` shows one of them with the form below it:
+
+```json
+"Forms": {"apply": {
+  "Title": "Apply for this job", "Button": "Send", "Done": "Thank you. We get back to you soon.",
+  "Opens": "applicants",
+  "About": {
+    "Resource": "openings", "Scope": "published", "Link": "apl_jop_fk",
+    "Label": "Open jobs", "Intro": "Come and work with us.", "None": "There are no open jobs now.",
+    "Columns": ["jop_place", "jop_hours"], "Names": {"jop_hours": "Hours a week"}, "Text": "jop_text"
+  },
+  "Files": {"Label": "Your CV", "Kinds": ["pdf", "docx"], "Most": 1, "Size": 5},
+  "Values": {"apl_name": "{name}", "apl_email": "{address}"},
+  "Inputs": [{"Name": "name", "Label": "Your name"}, {"Name": "address", "Label": "Email", "Kind": "email"}]
+}}
+```
+
+- **What everybody sees:** the title, `Columns` and `Text` of the records in `Scope`, and nothing else. A record that leaves the view leaves the page, and a form somebody still had open is refused. `rights` lists all of this. Search engines may find these pages.
+- **Which record it becomes:** `Link` is the field of the new record that names the chosen one. It comes from the address of the page, never from what is sent along.
+- **Files:** `Files` takes up to `Most` files of `Size` megabytes. It looks at the first bytes as well as the name, and takes `pdf`, `docx`, `odt`, `png` and `jpg`. They end up with the files of the new record, for whoever may read that. They are not checked for viruses, so open them on a computer with a scanner.
+
+#### When many people write
+
 A form slows down whoever floods it, and stays open for everybody else:
 
 - One internet address gets 5 messages in an hour, and addresses next to each other 20 together.
@@ -3050,7 +3075,27 @@ To apply, include the returned revision and copy the exact confirmation string i
 
 - Pseudonymization replaces required identifying strings, removes optional protected values, clears linked activity text and removes protected and screened columns from that record’s PostgreSQL journal images. IDs, foreign keys and unrelated references remain.
 - History scrubbing removes protected and screened fields from all old PostgreSQL record images. Use this explicitly after upgrading. The upgrade does not purge prior records.
+- An action with `Forgets` does the same for one person and what belongs to that person. See "Forget a person" below.
 - Expiry uses midnight UTC and removes old access entries, clears old commit events and replaces older live activity and closed feedback text. Open feedback, accepted aliases, checks, undated items, audit identities in the commit journal and business records remain. The expiry schedule is opt-in.
+
+#### Forget a person
+
+Some people should only be known for a while, such as an applicant who was not hired. `Forgets` makes that an action, for whoever may use it and only for records in its `Scope`:
+
+```json
+"forget_applicant": {
+  "Description": "Delete the personal data.", "Resource": "applicants", "Scope": "closed",
+  "Set": {"apl_forgotten": true},
+  "Forgets": {
+    "Fields": ["apl_name", "apl_email", "apl_motivation"],
+    "With": {"interviews": {"Link": "itv_apl_fk", "Fields": ["itv_notes"]}}
+  }
+}
+```
+
+The record stays, so that counts and links still fit. The `Fields` lose their value, and a text that has to be there says "Removed 12". Protected fields always go. Its files, its emails, its meetings, what people wrote about it, and the old values and texts in its history go as well, and the same happens to the records in `With`. Tasks about it stay, so do not write names in them. The commit keeps an erasure instruction, so a restored backup forgets the person again.
+
+A field that another list copies has to be forgotten there too, and the app says so at the start. Name the action in `Schedules` with a date field to do it when the time is over. It cannot be undone.
 
 These controls cannot guarantee complete erasure or regulatory compliance. Review downstream copies, exports, backups, retention obligations and restoration procedures separately. Test upgrades against an isolated database first.
 

@@ -141,6 +141,9 @@ type PortalForm struct {
 	// Hourly is how many a public form takes in an hour before it is busy. A busy
 	// form stays open, and asks the browsers of visitors for a little work.
 	Hourly int `json:"Hourly,omitempty"`
+	// About lets everybody choose a record first, and Files takes files along.
+	About *PortalAbout `json:"About,omitempty"`
+	Files *PortalFiles `json:"Files,omitempty"`
 }
 type PortalInput struct {
 	Name, Label string
@@ -447,6 +450,9 @@ func (a *Engine) checkPortalForm(f *PortalForm, inside bool) error {
 	}
 	if f.Title == "" || f.Button == "" || len(f.Inputs) == 0 || len(f.Inputs) > 20 || f.Hourly < 0 {
 		return fmt.Errorf("a form needs a title, a button and up to 20 inputs")
+	}
+	if e := a.checkPortalAbout(f, inside); e != nil {
+		return e
 	}
 	names := map[string]PortalInput{}
 	for _, in := range f.Inputs {

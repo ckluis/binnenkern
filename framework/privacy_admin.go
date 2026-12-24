@@ -132,6 +132,8 @@ type cleanup struct {
 	id        int
 	also      []int // records that became this one
 	cutoff    time.Time
+	// erased are the records that an action made forget a person.
+	erased []erased
 }
 
 func (a *Engine) cleanupSQL(ctx context.Context, tx *sql.Tx, c *cleanup) error {
@@ -146,6 +148,17 @@ func (a *Engine) cleanupSQL(ctx context.Context, tx *sql.Tx, c *cleanup) error {
 		}
 	} else if _, e := tx.ExecContext(ctx, "DELETE FROM "+ns+"obs_event WHERE recorded<$1", c.cutoff); e != nil {
 		return e
+	}
+	for _, x := range c.erased {
+		if err := a.clearLinkedEvents(ctx, tx, &cleanup{resource: x.resource, id: x.id}); err != nil {
+			return err
+		}
+		if _, e := tx.ExecContext(ctx, "UPDATE "+ns+"record_changes SET body=body-$1::text[] WHERE resource=$2 AND record_id=$3 AND body ?| $1::text[]", x.fields, x.resource, x.id); e != nil {
+			return e
+		}
+	}
+	if len(c.erased) > 0 {
+		return nil
 	}
 	for _, id := range append([]int{c.id}, c.also...) {
 		one := *c
@@ -256,6 +269,19 @@ func (a *Engine) runCleanup(in Row, now time.Time, automatic bool) (Row, error) 
 		a.forget(&s, c.resource, c.id)
 		s.event(*r, c.id, "Protected fields removed", "privacy")
 		affected = 1
+		confirm += fmt.Sprintf(" %s/%d", c.resource, c.id)
+	case "forget":
+		// The same as the action does, such as for a backup that is restored.
+		c.resource, c.id = argString(in, "resource"), num(in["id"])
+		g := a.forgetter(c.resource)
+		if g == nil || c.id < 1 || in["id"] != float64(c.id) {
+			return nil, missing
+		}
+		var e error
+		if c, e = a.erase(&s, c.resource, c.id, g); e != nil {
+			return nil, e
+		}
+		fields, affected = c.erased[0].fields, len(c.erased)
 		confirm += fmt.Sprintf(" %s/%d", c.resource, c.id)
 	case "expire":
 		days := num(in["days"])

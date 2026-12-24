@@ -60,7 +60,9 @@ func (a *Engine) recordCleanup(ctx context.Context, tx *sql.Tx, s State) error {
 		cutoff = c.cutoff
 	}
 	fields := []string{}
-	if cutoff == nil {
+	if len(c.erased) > 0 {
+		fields = c.erased[0].fields
+	} else if cutoff == nil {
 		for _, r := range a.model {
 			if c.resource != "" && r.Route != c.resource {
 				continue

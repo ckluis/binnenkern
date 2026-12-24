@@ -207,6 +207,9 @@ func (a *Engine) actionPlan(name string, values Row) ExecutionPlan {
 			return full("Workflow writes related records")
 		}
 	}
+	if d.Forgets != nil {
+		return full("Erase a person")
+	}
 	if d.Creates != nil || d.Attach != nil || a.calculated(*a.resource(d.Resource)) {
 		return full("Related documents")
 	}

@@ -690,3 +690,54 @@ func TestPortalHelp(t *testing.T) {
 	zoe.get("/portal/answers/01", 404)
 	c.guest("203.0.113.9").get("/portal/answers", 303)
 }
+
+func TestPublicFormAboutARecord(t *testing.T) {
+	shop := `"shop":{"Title":"Open a shop"`
+	c := newCustomers(t, func(o *Options) {
+		o.Dir = portalApp(t, shop, `"apply":{"Title":"Apply","Button":"Send","Opens":"tickets","Done":"Thank you.","Values":{"tic_name":"{name}"},"Inputs":[{"Name":"name","Label":"Name"}],
+			"About":{"Resource":"offers","Scope":"open","Link":"tic_ofr_fk","Label":"Open jobs","None":"Nothing is open.","Columns":["ofr_price"],"Names":{"ofr_price":"Pay"},"Text":"ofr_reference"},
+			"Files":{"Label":"CV","Kinds":["pdf","docx"],"Most":1,"Size":1}},`+shop)
+	})
+	c.offer(1, "Baker", true)
+	c.offer(1, "Secret plan", false)
+	g := c.guest("198.51.100.7")
+	list := g.get("/portal/form/apply", 200).body
+	holds(t, list, "Open jobs", "Baker", "Pay", "/portal/form/apply/1")
+	lacks(t, list, "Secret plan", "noindex", "77")
+	page := g.get("/portal/form/apply/1", 200).body
+	holds(t, page, "Baker", "multipart/form-data", `accept=".pdf,.docx"`, "PDF, DOCX, up to 1 MB")
+	for _, at := range []string{"2", "9", "01", "x", "1/x", "0"} {
+		lacks(t, g.get("/portal/form/apply/"+at, 404).body, "Secret plan")
+	}
+	key := regexp.MustCompile(`name="form" value="([^"]+)"`).FindStringSubmatch(page)[1]
+	c.later(time.Minute)
+	pdf := "%PDF-1.4 my life"
+	send := func(at string, code int, files map[string]string) heard {
+		t.Helper()
+		return g.upload("/portal/form/apply/"+at, code, files, "form", key, "name", "Zoe Quill", "tic_ofr_fk", "2")
+	}
+	holds(t, send("1", 422, nil).body, "Choose a file", "Zoe Quill")
+	holds(t, send("1", 422, map[string]string{"cv.exe": pdf}).body, "does not fit")
+	holds(t, send("1", 422, map[string]string{"cv.pdf": "<html>"}).body, "does not fit", "Choose it again")
+	send("1", 422, map[string]string{"a.pdf": pdf, "b.pdf": pdf})
+	send("1", 422, map[string]string{"a.pdf": pdf + strings.Repeat("x", 1<<20)})
+	send("1", 413, map[string]string{"a.pdf": pdf + strings.Repeat("x", 2<<20)})
+	send("2", 404, map[string]string{"cv.pdf": pdf})
+	if left, _ := filepath.Glob(c.o.FileDirectory + "/*/*"); c.a.state.size("tickets") != 0 || len(left) != 0 {
+		t.Fatal("kept", c.a.state.size("tickets"), left)
+	}
+	if x := send("1", 303, map[string]string{"cv.pdf": pdf}); x.to != "/portal/form/apply/1/thanks" {
+		t.Fatal(x.to)
+	}
+	send("1", 303, map[string]string{"cv.pdf": pdf})
+	holds(t, g.get("/portal/form/apply/1/thanks", 200).body, "Thank you.")
+	k := c.a.filing()
+	if x := c.a.state.find("tickets", 1); c.a.state.size("tickets") != 1 || num(x["ofr_fk"]) != 1 || c.a.state.size("files") != 1 || c.a.state.find("files", 1)[k.about] != "tickets/1" {
+		t.Fatal(x, c.a.state.size("files"))
+	}
+	c.d.post("boss", "/api/actions/decline", fmt.Sprintf(`{"id":1,"version":%v,"ofr_reason":"No"}`, c.a.state.find("offers", 1)["version"]), 200)
+	holds(t, g.get("/portal/form/apply", 200).body, "Nothing is open.")
+	holds(t, g.get("/portal/form/apply/1", 404).body, "no longer open", "Open jobs")
+	send("1", 404, map[string]string{"cv.pdf": pdf})
+	holds(t, g.get("/portal/form/apply/1/thanks", 200).body, "Thank you.")
+}

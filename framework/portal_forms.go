@@ -11,7 +11,7 @@ import (
 	"net/http"
 	"net/mail"
 	"net/netip"
-	"strings"
+	"strconv"
 	"time"
 )
 
@@ -35,23 +35,60 @@ const (
 // portalFormHTTP shows and takes a public form. It needs no sign-in, and does
 // not look whether there is one.
 func (a *Engine) portalFormHTTP(w http.ResponseWriter, r *http.Request, c *Portal, name, base string) {
-	name, thanks := strings.CutSuffix(name, "/thanks")
-	f, ok := c.Forms[name]
+	name, f, id, thanks, ok := formAddress(name, c.Forms)
 	if !ok {
 		a.portalMissing(w, r, c, nil)
 		return
 	}
 	b := a.lobby.door
-	page := func(code int, data Row) {
-		data["Title"], data["App"], data["Style"], data["Base"], data["Form"], data["Action"] = f.Title, c.Title, c.Style, base, f, base+"/form/"+name
+	action := base + "/form/" + name
+	draw := func(code int, kind string, data Row) {
+		data["App"], data["Style"], data["Base"] = c.Title, c.Style, base
 		data["Lang"], data["Dir"] = "en", "ltr"
+		showPortal(w, code, kind, data)
+	}
+	var about *portalSubject
+	if f.About != nil {
+		if id == 0 {
+			if r.Method == "POST" {
+				a.portalMissing(w, r, c, nil)
+				return
+			}
+			a.portalChoice(w, &f, base, name, draw)
+			return
+		}
+		found, e := a.portalSubjects(&f, action, id)
+		if e != nil {
+			log.Print("portal: ", e)
+			a.portalStop(w, http.StatusServiceUnavailable, "This page does not answer now", "Try again in a moment.")
+			return
+		}
+		if len(found) > 0 {
+			about = &found[0]
+		} else if !thanks {
+			draw(http.StatusNotFound, "closed", Row{"Title": "This is no longer open", "Text": "It may have closed in the meantime. Look at what else is open.", "Back": Row{"Href": action, "Label": f.About.Label}})
+			return
+		}
+		action += "/" + strconv.Itoa(id)
+	}
+	page := func(code int, data Row) {
+		data["Title"], data["Form"], data["Action"] = f.Title, f, action
+		if f.About != nil {
+			data["Back"] = Row{"Href": base + "/form/" + name, "Label": f.About.Label}
+			if about != nil {
+				data["Subject"], data["Title"], data["Found"] = about, about.Title, true
+			}
+		}
+		if f.Files != nil {
+			data["Files"] = f.Files
+		}
 		if data["Asked"] == nil {
 			data["Asked"] = portalAsks(f.Inputs, r.PostForm)
 		}
 		if data["Nonce"] == nil {
 			data["Nonce"] = fmt.Sprintf("%d-%s", b.time().Unix(), newNonce())
 		}
-		showPortal(w, code, "form", data)
+		draw(code, "form", data)
 	}
 	if thanks && r.Method != "POST" {
 		page(200, Row{"Done": cmpOr(f.Done, "Thank you. We have your message.")})
@@ -69,12 +106,18 @@ func (a *Engine) portalFormHTTP(w http.ResponseWriter, r *http.Request, c *Porta
 		page(200, Row{"Work": work})
 		return
 	}
-	form, ok := formOf(w, r)
+	form, ok := openForm(w, r, &f)
 	if !ok {
 		return
 	}
+	if r.MultipartForm != nil {
+		defer r.MultipartForm.RemoveAll()
+		// What somebody wrote stays in the form when something is wrong.
+		r.PostForm = form
+	}
+	sent := r.MultipartForm != nil && len(r.MultipartForm.File["files"]) > 0
 	refused := func(e error) {
-		data := Row{"Wrong": toldOutside(e)}
+		data := Row{"Wrong": toldOutside(e), "Again": sent}
 		page(wrongCode(w, e), data)
 	}
 	if e := b.fair(form); e != nil {
@@ -86,9 +129,19 @@ func (a *Engine) portalFormHTTP(w http.ResponseWriter, r *http.Request, c *Porta
 		refused(e)
 		return
 	}
-	work, e := b.onceOnly(r, name, form, cmp.Or(f.Hourly, formHourly), func() error { return a.portalTakes(r, name, said, form.Get("form")) })
+	files, e := openFiles(r, f.Files)
 	if e != nil {
 		refused(e)
+		return
+	}
+	work, e := b.onceOnly(r, name, form, cmp.Or(f.Hourly, formHourly), func() error { return a.portalTakes(r, name, id, said, files, form.Get("form")) })
+	if e != nil {
+		refused(e)
+		return
+	}
+	if work > 0 && len(files) > 0 {
+		// A page cannot keep a file, so somebody has to choose it once more.
+		page(http.StatusUnprocessableEntity, Row{"Work": work, "Again": true, "Wrong": "Many messages are coming in, so we check that this one comes from a browser. Choose your file again and send it once more."})
 		return
 	}
 	if work > 0 {
@@ -96,7 +149,7 @@ func (a *Engine) portalFormHTTP(w http.ResponseWriter, r *http.Request, c *Porta
 		page(http.StatusUnprocessableEntity, Row{"Work": work, "Busy": true, "Nonce": form.Get("form")})
 		return
 	}
-	http.Redirect(w, r, base+"/form/"+name+"/thanks", http.StatusSeeOther)
+	http.Redirect(w, r, action+"/thanks", http.StatusSeeOther)
 }
 
 // formAsks tells how much work a browser has to do before a form takes
@@ -192,7 +245,7 @@ func workDone(stamp, number string) int {
 // portalTakes makes the record of a public form. It never ties it to a
 // customer who is here already: anybody can type an address, and an answer
 // would then show in the portal of somebody else.
-func (a *Engine) portalTakes(r *http.Request, name string, said Row, nonce string) error {
+func (a *Engine) portalTakes(r *http.Request, name string, about int, said Row, files []receivedFile, nonce string) error {
 	done, e := a.commandDecision(r.Context())
 	if e != nil {
 		return e
@@ -211,13 +264,27 @@ func (a *Engine) portalTakes(r *http.Request, name string, said Row, nonce strin
 	a.actor = Identity{Role: "admin", Login: portalForm}
 	defer func() { a.actor = who }()
 	values := a.formValues(&f, f.Opens, said)
+	if f.About != nil {
+		if a.openTo(f.About, about) == nil {
+			return refuse("This is no longer open.")
+		}
+		values[f.About.Link] = float64(about)
+	}
 	if f.Talk {
 		_, e = a.take(a.mailing(), &received{from: &mail.Address{Name: argString(said, "name"), Address: argString(said, "address")}, subject: argString(said, "subject"), text: argString(said, "text"), key: portalWord + ":form:" + tokenHash(nonce)[:32]}, wrote{values: values, ready: true, login: portalForm})
 		return e
 	}
 	s := a.state.clone()
-	if _, e = a.applyDocument(&s, *a.resource(f.Opens), 0, values, true, ""); e == nil {
-		e = a.commit(s)
+	x, e := a.applyDocument(&s, *a.resource(f.Opens), 0, values, true, "")
+	if e != nil {
+		return e
+	}
+	stores, e := a.filesAlong(&s, joinRecord(f.Opens, num(x["id"])), files)
+	if e != nil {
+		return e
+	}
+	if e = a.commit(s); e != nil {
+		a.dropBlobs(stores)
 	}
 	return e
 }
