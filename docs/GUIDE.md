@@ -1359,6 +1359,18 @@ The family links to up to three lists, such as Size and Color, and `Choices` hol
 
 The new records take their other values from the family with `from`. Two attributes help with that. `join` puts all sources in one text instead of the first: `"from": "prd_fam_fk.fam_name, prd_opv_one_fk.opv_name", "join": ", "` names a product *Shirt, M*. With `"once": true` a value is copied only into a new record, so a product that joins the family later keeps its own name and price. Add `within` to the first choice, so that each combination exists once.
 
+The same grid takes quantities for a document. Put a box with `data-fills` in its form and name the fields of a line. The person chooses a family, the grid of that page comes in its place, and every quantity becomes a line:
+
+```html
+<div data-fills="order_lines" data-item="sol_prd_fk" data-amount="sol_quantity" data-unit="sol_pun_fk">
+ <select data-grid-from="/families/{id}?take=1">…</select>
+ <div data-grid></div>
+ <button type="button" data-fill-lines>Add lines</button>
+</div>
+```
+
+On the page of the family, the element with `data-grid` holds a number field per cell: `<input type="number" min="0" data-fill="{{.Record.prd_id}}" data-title="{{.Record.prd_name}}">`. These fields have no name, so they are not part of the document. A product that has a line already counts up.
+
 ### Enter lines fast
 
 A shop, a goods desk or a phone order needs lines faster than a table lets you type them. Give an ordinary document form `data-entry`, and lines come from a scanner, the keyboard or a touch. The server still makes every calculation and checks every rule, so the form is a view and not a second implementation.

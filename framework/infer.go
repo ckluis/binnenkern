@@ -247,7 +247,7 @@ func (a *Engine) checkRates(r, to *Resource, f Field) bool {
 	if len(j.Until)+len(j.Upto)+len(j.Wide) == 0 {
 		return true
 	}
-	if !j.Look || j.Live || len(j.Until) > 1 || len(j.Upto) > 1 || len(j.Wide) > 3 || len(j.Wide) == len(j.Match) {
+	if !j.Look || j.Live || len(j.Until) > 1 || len(j.Upto) > 1 || len(j.Wide) > 5 || len(j.Wide) == len(j.Match) {
 		return false
 	}
 	pair := func(theirs, own string, fits func(*Field) bool) bool {

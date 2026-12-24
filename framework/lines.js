@@ -125,6 +125,57 @@
    ;(next&&one('[data-remove-line]',next)||one('[data-add-line]',form))?.focus()
   }
  })
+ // A grid of quantities, such as the sizes and colors of a shirt, becomes one
+ // line for each quantity in it. What has a line already counts up.
+ async function pour(grid){
+  const table=one('[data-lines="'+grid.dataset.fills+'"]',grid.closest('form')),filled=all('[data-fill]',grid).filter(x=>Number(x.value)>0)
+  if(!table||!filled.length)return one('[data-fill]',grid)?.focus()
+  const bad=filled.find(x=>!x.checkValidity())
+  if(bad)return bad.reportValidity()
+  const at=(row,name)=>one('[name$="['+name+']"]',row),{item,amount,unit}=grid.dataset
+  // The grid counts pieces, so a line in boxes stays apart.
+  const loose=row=>!Number(at(row,unit)?.value)
+  for(const x of filled){
+   const there=rows(table).find(row=>at(row,item)?.value===x.dataset.fill&&loose(row)&&all('[data-own]',row).every(y=>!y.value))
+   const row=there||rows(table).find(row=>!at(row,item)?.value&&!all('input:not([type=hidden])',row).some(y=>y.value&&!y.closest('.bk-combo')&&y.value!==y.defaultValue))||add(table,false)
+   const what=at(row,item),many=at(row,amount)
+   many.value=Math.round(((there?Number(many.value)||0:0)+Number(x.value))*1e6)/1e6
+   if(!there){
+    // A new row gets its list of products a moment later.
+    if(!row.isConnected)return
+    const box=what.closest('[data-picker]')
+    if(box){await new Promise(done=>setTimeout(done));box.dispatchEvent(new CustomEvent('bk-choose',{detail:{id:x.dataset.fill,name:x.dataset.title}}))}
+    else{
+     if(![...what.options].some(o=>o.value===x.dataset.fill))what.add(new Option(x.dataset.title,x.dataset.fill))
+     what.value=x.dataset.fill
+     what.dispatchEvent(new Event('change',{bubbles:true}))
+    }
+    const count=at(row,unit)
+    if(count){count.replaceChildren(new Option('',0));count.value=0}
+   }
+   x.value=''
+  }
+  grid.closest('[popover]')?.hidePopover()
+  changed(table.closest('form'))
+ }
+ document.addEventListener('click',e=>{const b=e.target.closest('[data-fills] [data-fill-lines]');if(b)pour(b.closest('[data-fills]'))})
+ // What is typed in the grid is no value of the document.
+ for(const kind of ['input','change','keydown'])window.addEventListener(kind,e=>{
+  const grid=e.target.closest?.('[data-fills]')
+  if(!grid)return
+  e.stopPropagation()
+  if(kind==='keydown'&&e.key==='Enter'&&e.target.matches('input')){e.preventDefault();pour(grid)}
+  if(kind==='change'&&e.target.matches('[data-grid-from]'))load(grid,e.target)
+ },true)
+ async function load(grid,select){
+  const place=one('[data-grid]',grid)
+  place.replaceChildren()
+  if(!select.value)return
+  try{
+   const found=one('[data-grid]',await page(pageBase+select.dataset.gridFrom.replace('{id}',encodeURIComponent(select.value))))
+   if(found&&grid.isConnected&&select.selectedOptions[0]){place.replaceChildren(...found.childNodes);one('[data-fill]',place)?.focus()}
+  }catch{notice('The server did not answer. Choose it again.')}
+ }
  // One amount covers several lines in order, and the lines add up to it.
  function spread(input){
   const total=input.form?.querySelector('[data-spread]'),parts=total?all('[data-part]',input.form):[]
