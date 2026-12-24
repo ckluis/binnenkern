@@ -267,3 +267,49 @@ func TestOwnBounds(t *testing.T) {
 	a.own(200, `{"op":"change","field":"cus_x_score","lowest":"","highest":null}`)
 	a.patch("customers/1", 200, `"cus_x_score":-5`)
 }
+
+// The lines of a document have fields of an administrator as well, with the
+// same rules, and they go along to a document that is made out of it.
+func TestOwnLines(t *testing.T) {
+	a, check := house(t, ownHouse(
+		`"Resources":["customers","buys","bills","goods"]`, `"Resources":["customers","buys","bills","goods","buy_lines","sale_lines"]`,
+		`"Presentation":{`, `"Presentation":{"buy_lines":{"Columns":["byl_act_fk","byl_amount"]},`,
+		`"Lifecycles":{`, `"Workflows":{"again":{"Resource":"buys","On":"approve","Steps":[{"Create":{"Create":"sales","Values":{"sal_cus_fk":1},"Lines":[{"Into":"sale_lines","Each":"buy_lines","Values":{"sln_god_fk":1,"sln_count":1,"sln_amount":"$byl_amount"}}]}}]}},"Lifecycles":{`)...)
+	color := a.own(200, `{"op":"add","resource":"buy_lines","kind":"choice","label":"Color","choices":["Red","Blue"],"printed":true}`)
+	if color.Field != "byl_x_color" {
+		t.Fatal(color)
+	}
+	a.own(200, `{"op":"add","resource":"buy_lines","kind":"text","label":"Engraving","needed":"when","when":[{"field":"byl_x_color","op":"eq","values":["Red"]}]}`)
+	a.own(200, `{"op":"add","resource":"sale_lines","kind":"choice","label":"Color","choices":["Red","Blue"]}`)
+	a.own(200, `{"op":"add","resource":"buy_lines","kind":"formula","label":"Twice","formula":"[amount] × 2"}`)
+	says(t, a.own(422, `{"op":"add","resource":"buy_lines","kind":"text","label":"Code","unique":true}`).Label, "no other line")
+
+	buy := func(status int, lines string) string {
+		t.Helper()
+		return a.do("POST", "/api/buys", `{"buy_name":"Rope","buy_day":"2026-07-01","buy_lines":[`+lines+`]}`, status)
+	}
+	says(t, buy(422, `{"byl_act_fk":2,"byl_amount":5,"byl_x_color":"Red"}`), "Fill in Engraving")
+	says(t, buy(422, `{"byl_act_fk":2,"byl_amount":5,"byl_x_color":"Green"}`), "on line 1: must be one of Red, Blue")
+	id := a.made("buys", "buy", `{"buy_name":"Rope","buy_day":"2026-07-01","buy_lines":[{"byl_act_fk":2,"byl_amount":5,"byl_x_color":"Red","byl_x_engraving":"Ada"},{"byl_act_fk":3,"byl_amount":7}]}`)
+	text := a.get(fmt.Sprintf("/api/buy_lines?where=byl_buy_fk:eq:%d", id))
+	has(t, text, `"byl_x_color":"Red"`, `"byl_x_engraving":"Ada"`, `"byl_x_twice":10`)
+	has(t, a.do("POST", "/query/rules", "_resource=buys&buy_lines[0][byl_x_color]=Red&buy_lines[1][byl_x_color]=Blue", 200), `"buy_lines[0][byl_x_engraving]":{"needed":true}`, `"buy_lines[1][byl_x_engraving]":{"needed":false}`)
+
+	a.do("POST", "/api/actions/approve", fmt.Sprintf(`{"id":%d,"version":1}`, id), 200)
+	has(t, a.get("/api/sale_lines"), `"sln_x_color":"Red"`)
+
+	file := a.get("/export/buys?_lines=buy_lines&where=buy_name:eq:Rope")
+	has(t, file, "Number,Buy,act,amount,Color,Engraving,Twice\r\nBUY-1,Rope,Travel,5.00,Red,Ada,10.00\r\n", "BUY-1,Rope,Tools,7.00,,,14.00")
+	a.do("GET", "/export/buys?_lines=sale_lines", "", 404)
+
+	// Whoever may not see a field does not see it on a line either.
+	a.own(200, `{"op":"change","field":"byl_x_engraving","limited":true}`)
+	a.token = "clerk"
+	without(t, a.get("/api/buy_lines"), "engraving", "Ada")
+	has(t, a.get("/api/buy_lines"), "byl_x_color")
+	a.token = "admin"
+	a.own(200, `{"op":"add","resource":"buy_lines","kind":"text","label":"Remark","required":true,"also":["sale_lines"]}`)
+	has(t, a.get("/api/own-fields?resource=sale_lines"), `"sln_x_remark"`, `"alike":["buy_lines"]`)
+	a.own(422, `{"op":"add","resource":"buy_lines","kind":"text","label":"Color 2","also":["users"]}`)
+	check("/api/buy_lines", "/api/sale_lines")
+}

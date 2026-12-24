@@ -3,6 +3,7 @@ package binnenkern
 import (
 	"context"
 	"database/sql"
+	_ "embed"
 	"errors"
 	"fmt"
 	"maps"
@@ -17,6 +18,9 @@ import (
 // record has, one that depends on the rest of the record, or a number within
 // bounds. People hear it when they save. Records from before stay as they are
 // until somebody changes what the rule is about.
+
+//go:embed ownrules.js
+var ownrulesJS string
 
 // uniqueKinds can differ for every record.
 var uniqueKinds = []string{"text", "number", "email", "phone", "web", "link"}
@@ -605,5 +609,86 @@ func (v *view) asks(route string, id any, f Field) Row {
 		// It was empty before, and can stay so until somebody knows.
 		must = false
 	}
-	return Row{"must": must, "live": len(o.When) > 0 || o.Depends != "", "choices": v.a.picks(r, f, x, x[f.Key])}
+	first := ""
+	if g := r.fieldOrNil(o.Depends); g != nil && len(o.Allows) > 0 && x[g.Key] == nil {
+		first = g.Label
+	}
+	return Row{"must": must, "live": len(o.When) > 0 || o.Depends != "", "first": first, "choices": v.a.picks(r, f, x, x[f.Key])}
+}
+
+// ownDraft is what the page about a field has so far.
+type ownDraft struct {
+	Needed  string              `json:"needed"`
+	Any     bool                `json:"any,omitempty"`
+	When    []automationTest    `json:"when"`
+	Depends string              `json:"depends"`
+	Allows  map[string][]string `json:"allows"`
+}
+
+// ownRules is what the page needs to show the rules of a field: the rules and
+// what can be chosen. A draft goes before what is stored. A name that is empty
+// stands for a new field.
+func (v *view) ownRules(route, name string) Row {
+	a := v.a.main()
+	r := a.resource(route)
+	if v.a.policy != nil || r == nil || !a.takesOwn(route) {
+		return nil
+	}
+	var x ownDraft
+	f := r.fieldOrNil(name)
+	if f != nil && f.Own != nil {
+		o := f.Own
+		x = ownDraft{Any: o.Any, When: slices.Clone(o.When), Depends: o.Depends, Allows: o.Allows}
+		if o.Required {
+			if x.Needed = "always"; len(o.When) > 0 {
+				x.Needed = "when"
+			}
+		}
+	}
+	if text := v.args.Get("_rules"); text != "" && len(text) < 16000 {
+		var draft ownDraft
+		if strictJSON([]byte(text), &draft) == nil {
+			x = draft
+			for i := range x.When {
+				x.When[i].Values = slices.Clone(x.When[i].Values)
+			}
+			a.typedTests(r, x.When)
+		}
+	}
+	if x.Needed == "when" && len(x.When) == 0 {
+		x.When = []automationTest{{}}
+	}
+	if x.Needed != "when" {
+		x.When, x.Any = []automationTest{}, false
+	}
+	line := a.config.Lines[route]
+	fields := a.ruleFields(r, func(g *Field) bool {
+		return testable(g) && g.Name != name && g.Name != line.Link && g.Name != line.Position && g.Key != "id"
+	})
+	deciders, grid := []Row{}, []Row{}
+	for i := range r.Fields {
+		g := &r.Fields[i]
+		if len(deciding(g)) == 0 || g.Name == name || g.Quiet || g.Own != nil && g.Own.Depends == name {
+			continue
+		}
+		deciders = append(deciders, Row{"name": g.Name, "label": g.Label})
+		if g.Name != x.Depends || f == nil {
+			continue
+		}
+		for _, by := range deciding(g) {
+			if g.Own != nil && slices.Contains(g.Own.Closed, by) {
+				continue
+			}
+			list, limited := x.Allows[by]
+			choices := []Row{}
+			for _, one := range openChoices(*f, nil) {
+				choices = append(choices, Row{"value": one, "on": !limited || slices.Contains(list, one)})
+			}
+			grid = append(grid, Row{"value": by, "label": a.valueWords(g, by), "choices": choices})
+		}
+	}
+	if x.Allows == nil {
+		x.Allows = map[string][]string{}
+	}
+	return Row{"raw": string(encode(x)), "needed": x.Needed, "any": x.Any, "fields": fields, "tests": a.testRows(r, fields, x.When), "depends": x.Depends, "deciders": deciders, "grid": grid, "words": a.testWords(r, slices.DeleteFunc(slices.Clone(x.When), func(t automationTest) bool { return t.Field == "" }), x.Any)}
 }

@@ -353,6 +353,17 @@ func (v *view) columns(route string) []Row {
 	return out
 }
 
+// lineColumns lists what a file with lines has: what their table shows.
+func (v *view) lineColumns(r *Resource) []Row {
+	out := []Row{}
+	for _, name := range v.a.presented(r.Route).Columns {
+		if f := r.listedField(name); f != nil {
+			out = append(out, Row{"name": name, "label": f.Label, "field": *f})
+		}
+	}
+	return out
+}
+
 // unused are the fields that say nothing in a workspace with one company.
 func (v *view) unused() []string {
 	if c := v.a.config.Companies; c != nil && len(c.Several) > 0 && len(v.a.allCompanies()) == 0 {
@@ -530,25 +541,40 @@ func (a *Engine) exportHTTP(w http.ResponseWriter, r *http.Request, editor bool)
 		return true
 	}
 	v := a.newView(r)
+	// With the name of its lines, the file has a row for every line instead of
+	// one for every document.
+	lines := v.args.Get("_lines")
+	delete(v.args, "_lines")
+	child := a.resource(lines)
+	if lines != "" && (child == nil || a.config.Lines[lines].Parent != route) {
+		http.NotFound(w, r)
+		return true
+	}
 	rows, e := v.chosen(res)
 	if e != nil {
 		result(w, nil, e)
 		return true
 	}
-	columns := v.columns(route)
+	columns, name, of := v.columns(route), route, res
+	if child != nil {
+		columns, name, of = v.lineColumns(child), lines, child
+	}
 	w.Header().Set("Content-Type", "text/csv; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
-	w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="%s-%s.csv"`, route, a.day(0)))
+	w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="%s-%s.csv"`, name, a.day(0)))
 	// Spreadsheets need the mark to read accents correctly.
 	fmt.Fprint(w, "\ufeff")
 	out := csv.NewWriter(w)
 	out.UseCRLF = true
 	line := []string{"Number"}
+	if child != nil {
+		line = append(line, sheetText(res.noun()))
+	}
 	var codes []*Field
 	for _, c := range columns {
 		line = append(line, sheetText(c["label"].(string)))
 		// A plain number does not say which currency it is in.
-		if code := res.field(c["field"].(Field).CurrencyField); code != nil && !slices.Contains(codes, code) && !slices.ContainsFunc(columns, func(c Row) bool { return c["field"].(Field).Name == code.Name }) {
+		if code := of.field(c["field"].(Field).CurrencyField); code != nil && !slices.Contains(codes, code) && !slices.ContainsFunc(columns, func(c Row) bool { return c["field"].(Field).Name == code.Name }) {
 			codes = append(codes, code)
 		}
 	}
@@ -556,8 +582,7 @@ func (a *Engine) exportHTTP(w http.ResponseWriter, r *http.Request, editor bool)
 		line = append(line, sheetText(code.Label))
 	}
 	out.Write(line)
-	each(rows, func(x Row) {
-		line = []string{res.code() + "-" + plain(x[res.prefix()+"_id"])}
+	write := func(line []string, x Row) {
 		for _, c := range columns {
 			f := c["field"].(Field)
 			switch value := x[f.Name]; f.kind() {
@@ -573,6 +598,18 @@ func (a *Engine) exportHTTP(w http.ResponseWriter, r *http.Request, editor bool)
 			line = append(line, cmp.Or(plain(x[code.Name]), a.config.AccountingCurrency))
 		}
 		out.Write(line)
+	}
+	each(rows, func(x Row) {
+		id := x[res.prefix()+"_id"]
+		number := res.code() + "-" + plain(id)
+		if child == nil {
+			write([]string{number}, x)
+			return
+		}
+		list, _ := v.lines(lines, id)
+		for _, y := range list {
+			write([]string{number, sheetText(v.a.readTitle(*res, a.state.find(route, num(id))))}, y)
+		}
 	})
 	out.Flush()
 	return true

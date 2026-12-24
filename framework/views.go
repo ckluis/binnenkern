@@ -463,7 +463,7 @@ func (v *view) functions(ctx Row) template.FuncMap {
 	return template.FuncMap{
 		"float":    func(n any) (float64, error) { return strconv.ParseFloat(fmt.Sprint(n), 64) },
 		"decimal":  func(n json.Number) (float64, error) { return n.Float64() },
-		"commands": v.commands, "related": v.related, "alike": v.alike, "lines": v.lines, "editable": v.editable, "fixed": v.fixed, "lineName": lineName, "offers": v.offers, "lineReference": v.lineReference, "running": running, "exact": v.exact, "inputAmount": inputAmount, "lineRoutes": v.a.linesOf,
+		"commands": v.commands, "related": v.related, "alike": v.alike, "lines": v.lines, "editable": v.editable, "fixed": v.fixed, "lineName": lineName, "offers": v.offers, "lineReference": v.lineReference, "running": running, "exact": v.exact, "inputAmount": inputAmount, "lineRoutes": v.a.linesOf, "lineParent": func(route string) string { return v.a.config.Lines[route].Parent },
 		"position": func(i int) int { return i + 1 },
 		"latest":   v.latest,
 		"sourceOf": v.sourceLinks,
@@ -674,7 +674,15 @@ func (v *view) functions(ctx Row) template.FuncMap {
 			return v.a.statement(name, idIn(id), period, v.a.policy == nil, newest)
 		}, "single": v.single, "printable": func(route string) bool { p, ok := v.a.config.Prints[route]; return ok && v.a.opens(p.page(route)) },
 		"importable": v.importable, "suggestions": v.suggestions, "batches": v.batches, "edits": v.edits, "changes": v.changes, "runs": v.runs, "savedViews": v.savedViews, "ownReportPage": v.ownReportPage, "ownReports": v.a.ownReports, "ownBoards": v.a.ownBoards, "ownBoard": v.ownBoard, "spans": func() [][2]string { return spans },
-		"address":      func(path string) string { return address(path, maps.Clone(v.args)) },
+		// address leads to another path with what this address asks for, and with
+		// what the pairs say.
+		"address": func(path string, pairs ...string) string {
+			q := maps.Clone(v.args)
+			for i := 0; i+1 < len(pairs); i += 2 {
+				q[pairs[i]] = []string{pairs[i+1]}
+			}
+			return address(path, q)
+		},
 		"presentation": v.a.presented,
 		"canReport": func(name string) bool {
 			_, ok := v.a.config.Reports[name]
@@ -885,7 +893,7 @@ func (v *view) functions(ctx Row) template.FuncMap {
 		// ownFields lists the fields an administrator added to a kind of record,
 		// takes tells whether the viewer fills one in, and choices is what they
 		// can pick. ownList is for the page that manages them.
-		"ownFields": v.ownOf, "takes": v.takes, "asks": v.asks, "choices": openChoices, "ownList": v.a.ownList,
+		"ownFields": v.ownOf, "takes": v.takes, "asks": v.asks, "ownRules": v.ownRules, "choices": openChoices, "ownList": v.a.ownList,
 		"operations": func(q string) []Row { return v.a.searchOperations(v.a.policy == nil, q) },
 		"report": func(name string, period ...string) (Row, error) {
 			if len(period) == 0 {

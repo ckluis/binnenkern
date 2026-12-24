@@ -903,6 +903,34 @@ func (a *Engine) changeOwn(in Row) (Row, error) {
 		}
 		own[route] = append(list, f)
 		name, message = f.Name, "Add "+f.Label+" to "+where
+		// The same field on other records as well, so that a value goes along
+		// from one document to the next.
+		for _, other := range wordsIn(in["also"]) {
+			to := a.resource(other)
+			if to == nil || other == route || !a.takesOwn(other) || f.Own.Kind == "formula" {
+				return nil, fmt.Errorf("choose where else the field goes")
+			}
+			if len(own[other]) >= mostOwnFields {
+				return nil, fmt.Errorf("%s have room for %d fields of your own, with the archived ones", to.plural(), mostOwnFields)
+			}
+			// Conditions are about fields that the other records may not have.
+			alike := maps.Clone(in)
+			for _, key := range []string{"when", "any", "depends", "allows"} {
+				delete(alike, key)
+			}
+			if alike["needed"] == "when" {
+				delete(alike, "needed")
+			}
+			g := Field{Optional: true, Own: &OwnField{Since: f.Own.Since, By: f.Own.By}}
+			if e := a.describeOwn(to, &g, alike, true); e != nil {
+				return nil, fmt.Errorf("%s: %w", to.plural(), e)
+			}
+			own[other] = append(slices.Clone(own[other]), g)
+			if e := a.ownParts(own[other]); e != nil {
+				return nil, e
+			}
+			message += ", " + inside(to.plural())
+		}
 	case "change":
 		f := list[at]
 		held, renamed := *f.Own, len(f.Own.Renames)
@@ -1498,7 +1526,12 @@ func (a *Engine) ownList(route string) Row {
 	if a.follower() {
 		first = *a.first.name.Load()
 	}
-	return Row{"kinds": kinds, "resources": resources, "fields": fields, "archived": away, "inputs": inputs, "targets": a.ownTargets(), "roles": roles, "first": first, "room": mostOwnFields - len(own[route]), "of": a.config.Lines[route].Parent}
+	// The lines of other documents, which can have the same field.
+	alike := []string{}
+	if a.isLine(route) {
+		alike = leaving(a.config.OwnFields.Resources, func(name string) bool { return name == route || !a.isLine(name) || len(own[name]) >= mostOwnFields })
+	}
+	return Row{"kinds": kinds, "resources": resources, "fields": fields, "archived": away, "inputs": inputs, "targets": a.ownTargets(), "roles": roles, "first": first, "room": mostOwnFields - len(own[route]), "of": a.config.Lines[route].Parent, "alike": alike}
 }
 
 // ownHTTP lists the fields of an administrator and changes them.
@@ -1530,6 +1563,13 @@ func ownForm(form url.Values) Row {
 			list = append(list, row)
 		}
 		in["choices"] = list
+	}
+	if form.Has("_rules") {
+		// The page keeps the rules of a field together as text.
+		var rules Row
+		if strictJSON([]byte(form.Get("_rules")), &rules) == nil {
+			maps.Copy(in, rules)
+		}
 	}
 	for _, key := range form["_map"] {
 		// A choice for each of several things, such as what every role may do.
@@ -1576,6 +1616,10 @@ func (v *view) ownOf(route string) []Row {
 func (v *view) takes(route string, id any, f Field) bool {
 	if f.Own == nil || f.Formula != "" || v.a.policy != nil && !f.Own.changes(v.a.actor.Role) {
 		return false
+	}
+	if v.a.isLine(route) {
+		// Whoever changes a document changes its lines.
+		return true
 	}
 	if num(id) == 0 && parseID(plain(id)) == 0 {
 		return v.a.mayWrite(route, false, v.a.policy == nil)
