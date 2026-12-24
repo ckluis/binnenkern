@@ -28,7 +28,7 @@
 .bk-slot:is(:hover,:focus-visible) circle,.bk-slot:only-child circle{opacity:1}
 .bk-tip{position:absolute;z-index:5;bottom:calc(100% - 40px);left:50%;display:grid;gap:3px;width:max-content;max-width:260px;padding:9px 11px;border:1px solid var(--bk-edge);border-radius:9px;background:var(--bk-page);color:var(--bk-quiet);box-shadow:0 8px 30px #1b203526;opacity:0;visibility:hidden;pointer-events:none;text-align:left}
 .bk-late .bk-tip{left:auto;right:50%}
-.bk-tip strong{color:var(--bk-ink);font-weight:600}.bk-tip span{display:flex;align-items:center;gap:6px}.bk-tip b{margin-left:auto;padding-left:12px;color:var(--bk-ink);font-weight:600;font-variant-numeric:tabular-nums}
+.bk-tip strong{color:var(--bk-ink);font-weight:600}.bk-tip span{display:flex;align-items:center;gap:6px}.bk-chart b{background:none;border:0;padding:0}.bk-tip b{margin-left:auto;padding-left:12px;color:var(--bk-ink);font-weight:600;font-variant-numeric:tabular-nums}
 :is(.bk-slot,.bk-bar):is(:hover,:focus-visible)>.bk-tip{opacity:1;visibility:visible}
 .bk-ticks{grid-column:2;display:flex;height:22px;padding-top:6px;color:var(--bk-dim)}
 .bk-ticks span{flex:1 1 0;min-width:0;display:flex;justify-content:center;white-space:nowrap}

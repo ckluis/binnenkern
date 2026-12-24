@@ -119,7 +119,7 @@ func (v *view) ownBoard() (*boardPage, error) {
 	out.EditAt, out.DoneAt = at("edit", "yes"), at("edit", "")
 	if out.Board.Edits {
 		out.Reports = slices.DeleteFunc(a.ownReports(), func(k keptReport) bool { return k.Broken })
-		out.Roles = a.shareWith(out.Board.Shared)
+		out.Roles = a.shareWith(c.Page, out.Board.Shared)
 	}
 	var asks []*reportAsk
 	var tiles []shownTile
@@ -393,10 +393,10 @@ func ones(all []keptReport) []keptReport {
 	return some(all, func(k keptReport) bool { return k.Ready })
 }
 
-func (a *Engine) shareWith(shared string) []reportEntry {
+func (a *Engine) shareWith(page, shared string) []reportEntry {
 	var out []reportEntry
 	for _, role := range a.roleNames() {
-		if role != "admin" {
+		if role != "admin" && slices.Contains(a.config.Policies[role].Pages, page) {
 			out = append(out, reportEntry{Key: role, Label: a.roleLabel(role), Active: slices.Contains(strings.Split(shared, ","), role)})
 		}
 	}
@@ -608,7 +608,7 @@ func (v *view) ownReportPage() (*reportPage, error) {
 		out.Boarding = true
 		out.Boards = slices.DeleteFunc(a.ownBoards(), func(k keptReport) bool { return !k.Edits })
 	}
-	out.Roles = a.shareWith(out.Report.Shared)
+	out.Roles = a.shareWith(c.Page, out.Report.Shared)
 	return out, nil
 }
 
