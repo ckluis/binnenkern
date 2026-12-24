@@ -230,10 +230,10 @@ footer{padding:30px 0;font-size:15px}footer .in{display:flex;gap:10px 26px;flex-
  <div class="wide"><table class="stack">
   <thead><tr><th>You change</th><th>An open page shows it</th><th>How</th></tr></thead>
   <tbody>
-  <tr><td>A record, from anywhere</td><td>By itself, in about 3 seconds</td><td>The page <a href="https://github.com/ckluis/binnenkern/blob/f3dbc1c/framework/live.js#L541">asks for the current revision</a> every three seconds while its tab is visible. If something it shows has changed, it fetches its own HTML again and <a href="https://github.com/ckluis/binnenkern/blob/f3dbc1c/framework/live.js#L235">swaps the regions that differ</a>.</td></tr>
+  <tr><td>A record, from anywhere</td><td>By itself, at once</td><td>The server <a href="https://github.com/ckluis/binnenkern/blob/main/framework/push.go">tells the open page</a> which lists changed, and only names lists the reader may see. If something the page shows has changed, it fetches its own HTML again and <a href="https://github.com/ckluis/binnenkern/blob/main/framework/live.js">swaps the regions that differ</a>. Where a proxy holds the connection back, the page asks every three seconds instead.</td></tr>
   <tr><td>A stylesheet</td><td>By itself, in about a second</td><td>With <code>binnenkern dev</code>, a small script <a href="https://github.com/ckluis/binnenkern/blob/f3dbc1c/framework/develop.js#L33">puts the new stylesheet in place</a>. The page doesn’t load again.</td></tr>
   <tr><td>A page, component or script</td><td>By itself, in about a second</td><td>The same script <a href="https://github.com/ckluis/binnenkern/blob/f3dbc1c/framework/develop.js#L46">loads the page again</a>. You keep your scroll position and the record in the side panel.</td></tr>
-  <tr><td>A rule in the catalog</td><td>By itself, once it’s published</td><td>The same three-second question also returns the version of the definitions.</td></tr>
+  <tr><td>A rule in the catalog</td><td>By itself, once it’s published</td><td>The same message also carries the version of the definitions.</td></tr>
   <tr><td>Your own Go code</td><td>After a rebuild and a restart</td><td>It’s compiled into the server.</td></tr>
   </tbody></table></div>
  <p>The two scripts are separate. The first one is part of every live page. The second one is only there <a href="https://github.com/ckluis/binnenkern/blob/f3dbc1c/framework/develop.go#L27">when you start the server with <code>dev</code></a>, so your customers never load it. On any other server a saved file shows on the next request.</p>

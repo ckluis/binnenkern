@@ -13,6 +13,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"unicode"
 )
 
@@ -454,6 +455,8 @@ func (a *Engine) newestOf(r *Resource, f Field, id any) []Row {
 	return a.state.where(r.Route, f.Key, id)
 }
 func (v *view) functions(ctx Row) template.FuncMap {
+	// The navigation, the list and the chat itself all ask for the rooms.
+	rooms := sync.OnceValue(v.a.rooms)
 	return template.FuncMap{
 		"float":    func(n any) (float64, error) { return strconv.ParseFloat(fmt.Sprint(n), 64) },
 		"decimal":  func(n json.Number) (float64, error) { return n.Float64() },
@@ -501,16 +504,29 @@ func (v *view) functions(ctx Row) template.FuncMap {
 		},
 		"problem": v.problem,
 		"groups":  v.groupsOf, "groupBy": v.groupBy, "sorting": v.sorting,
-		"sortedBy":    func(name string) Row { return v.sortedBy(fmt.Sprint(ctx["route"]), name) },
-		"may":         v.a.may,
-		"discussion":  func(route string, id any) Row { return v.a.discussion(route, num(id), parseID(v.args.Get("messages"))) },
-		"attachments": func(route string, id any) Row { return v.a.attachments(route, num(id)) },
-		"emails":      func(route string, id any) Row { return v.a.emails(route, num(id)) },
+		"sortedBy": func(name string) Row { return v.sortedBy(fmt.Sprint(ctx["route"]), name) },
+		"may":      v.a.may,
+		"discussion": func(route string, id any) Row {
+			return v.a.discussion(route, idIn(id), parseID(v.args.Get("messages")))
+		},
+		"attachments": func(route string, id any) Row { return v.a.attachments(route, idIn(id)) },
+		"emails":      func(route string, id any) Row { return v.a.emails(route, idIn(id)) },
 		"mails":       func(route string) bool { return v.a.mayMail(route) },
-		"writes":      func(route string, id any) bool { return v.a.goesOut(route, num(id)) },
+		"writes":      func(route string, id any) bool { return v.a.goesOut(route, idIn(id)) },
 		"compose": func(about, template string) Row {
 			route, id := splitRecord(v.a.recordLink(about))
 			return v.a.compose(route, id, parseID(template))
+		},
+		"answersTo": func(id any) Row { return v.a.answersTo(idIn(id)) },
+		"rooms":     rooms, "unread": func() Row { return unread(rooms()) },
+		"room": func(route string, id any) Row { return v.a.room(route, idIn(id)) },
+		// highlights are the state, the amount and the date of a record.
+		"highlights": func(route string, id any) []Row {
+			r, x := v.a.resource(route), v.a.state.find(route, idIn(id))
+			if r == nil || x == nil {
+				return nil
+			}
+			return v.a.highlights(*r, x)
 		},
 		"timeline": v.a.laidOut,
 		"clocks":   v.a.clocksOf,
@@ -543,7 +559,7 @@ func (v *view) functions(ctx Row) template.FuncMap {
 		"proposals":     v.a.proposals, "workload": v.a.workload,
 		"week":      v.weekPage,
 		"schedules": func() []Row { return v.a.schedules() },
-		"upcoming":  func(name string, id any, n int) []string { return v.a.upcoming(name, num(id), n) },
+		"upcoming":  func(name string, id any, n int) []string { return v.a.upcoming(name, idIn(id), n) },
 		"letters": func(route, rows, template string) Row {
 			ids := []int{}
 			for part := range strings.SplitSeq(rows, ",") {
@@ -556,7 +572,7 @@ func (v *view) functions(ctx Row) template.FuncMap {
 		// number is what people call a record by, such as INV-9.
 		"number": func(route string, id any) string {
 			if r := v.a.resource(route); r != nil {
-				return numberOf(r, num(id))
+				return numberOf(r, idIn(id))
 			}
 			return ""
 		},
@@ -570,7 +586,7 @@ func (v *view) functions(ctx Row) template.FuncMap {
 			r := v.a.resource(route)
 			return Row{"route": route, "id": id, "number": numberOf(r, id), "title": v.a.readTitle(*r, v.a.state.find(route, id)), "href": v.a.recordPath(route, id)}
 		},
-		"mentionedIn": func(route string, id any) []Row { return v.a.mentionedIn(route, num(id)) },
+		"mentionedIn": func(route string, id any) []Row { return v.a.mentionedIn(route, idIn(id)) },
 		"inbox":       v.inbox, "figures": v.a.figures, "tally": v.a.tally, "tallied": v.a.tallied,
 		"columns": v.columns, "listFields": v.listFields, "activeFilters": v.activeFilters, "keep": v.keep, "cell": func(field Field, row Row) string { return v.cell(field, row) },
 		"subtotals": v.subtotals, "top": top, "daysSince": func(date any, on ...any) int {
@@ -615,7 +631,7 @@ func (v *view) functions(ctx Row) template.FuncMap {
 					newest = parseID(fmt.Sprint(x))
 				}
 			}
-			return v.a.statement(name, num(id), period, v.a.policy == nil, newest)
+			return v.a.statement(name, idIn(id), period, v.a.policy == nil, newest)
 		}, "single": v.single, "printable": func(route string) bool { p, ok := v.a.config.Prints[route]; return ok && v.a.opens(p.page(route)) },
 		"importable": v.importable, "suggestions": v.suggestions, "batches": v.batches, "edits": v.edits, "changes": v.changes, "runs": v.runs, "savedViews": v.savedViews, "spans": func() [][2]string { return spans },
 		"address":      func(path string) string { return address(path, maps.Clone(v.args)) },
@@ -626,7 +642,7 @@ func (v *view) functions(ctx Row) template.FuncMap {
 		},
 		"available": func(name string, id any) bool {
 			d, ok := v.a.config.Actions[name]
-			return ok && v.a.unavailable(name, v.a.state.find(d.Resource, num(id)), v.a.policy == nil) == ""
+			return ok && v.a.unavailable(name, v.a.state.find(d.Resource, idIn(id)), v.a.policy == nil) == ""
 		},
 		// ready keeps the rows an action can run on with nothing left to choose.
 		"ready": func(name string, rows []Row) []Row {

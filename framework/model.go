@@ -410,6 +410,7 @@ type Engine struct {
 	// announced is the configuration for a request that does not hold the engine
 	// yet. A copy, because another version can arrive meanwhile.
 	announced     atomic.Pointer[Config]
+	pulse         pulse
 	sources       sources
 	roles         roleModels
 	matched       matched
@@ -779,6 +780,7 @@ func Open(o Options) (*Engine, error) {
 	return a, nil
 }
 func (a *Engine) Close() {
+	a.Quiet()
 	if a.group != nil {
 		a.group.close()
 	}

@@ -381,6 +381,8 @@ func (i *index) sum(t total, counts func(Row) bool) *big.Rat {
 // engine lock, and nothing after this point can fail.
 func (a *Engine) adopt(s State) {
 	i := s.index
+	touched := s.touched
+	defer func() { a.ripple(touched, i == nil || touched == nil) }()
 	if i == nil || s.touched == nil {
 		s.ready()
 		a.state = s

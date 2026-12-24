@@ -96,6 +96,11 @@ func (a *Engine) applyOperation(s *State, r Resource, id int, input Row, runRule
 	if action != keptAction && action != relationAction && slices.Contains(a.guarded(), r.Route) {
 		return nil, fmt.Errorf("%s are written on the record they belong to", r.Route)
 	}
+	if action != keptAction {
+		if e := a.guardRooms(s, r, id, input); e != nil {
+			return nil, e
+		}
+	}
 	if _, kept := a.config.Instalments[r.Route]; kept {
 		return nil, fmt.Errorf("%s follow from their document", r.Route)
 	}

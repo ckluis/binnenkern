@@ -240,6 +240,12 @@ func (a *Engine) as(id Identity) *Engine {
 		b.compiled = a.compiled
 		b.state = a.state
 		b.model = a.model
+		if d := a.config.Discussions; d != nil && d.Rooms != nil {
+			// What people say to each other is read where they said it, also by an
+			// administrator.
+			said := d.resources()
+			b.model = slices.DeleteFunc(slices.Clone(a.model), func(r Resource) bool { return slices.Contains(said, r.Route) })
+		}
 		return b
 	}
 	catalog, model := a.roleModel(id.Role, policy)

@@ -29,6 +29,10 @@ type Discussions struct {
 	// Owners names the field with the person who is responsible for a record.
 	// They hear about messages without being mentioned.
 	Owners map[string]string `json:"Owners,omitempty"`
+	// Reactions are the signs that people put under a message.
+	Reactions *ReactionFields `json:"Reactions,omitempty"`
+	// Rooms are the channels and direct messages.
+	Rooms *Rooms `json:"Rooms,omitempty"`
 }
 
 //go:embed talk.js
@@ -36,6 +40,8 @@ var talkJS string
 
 type MessageFields struct {
 	Resource, About, Text, Author, At, Edited, Removed string
+	// Under links an answer to the message it stands under.
+	Under string `json:"Under,omitempty"`
 }
 type MentionFields struct {
 	Resource, Message, Target string
@@ -58,7 +64,11 @@ func (d *Discussions) resources() []string {
 	if d == nil {
 		return nil
 	}
-	return []string{d.Messages.Resource, d.Mentions.Resource, d.Follows.Resource}
+	out := []string{d.Messages.Resource, d.Mentions.Resource, d.Follows.Resource}
+	if d.Reactions != nil {
+		out = append(out, d.Reactions.Resource)
+	}
+	return out
 }
 
 func (a *Engine) checkDiscussions() error {
@@ -98,6 +108,14 @@ func (a *Engine) checkDiscussions() error {
 	}
 	if f := a.resource(m.Resource).field(m.Text); f.Privacy == nil || f.Privacy.Class != "text" {
 		return fmt.Errorf("%s needs the privacy class text", m.Text)
+	}
+	if m.Under != "" {
+		if f := a.resource(m.Resource).field(m.Under); f == nil || f.Ref != m.Resource || !f.Optional || f.protected() {
+			return fmt.Errorf("invalid field %q for discussions", m.Under)
+		}
+	}
+	if e := a.checkRooms(); e != nil {
+		return e
 	}
 	for route, name := range d.Owners {
 		r := a.resource(route)
@@ -146,7 +164,7 @@ func numberOf(r *Resource, id int) string {
 // talks tells whether the caller can read a record, and so its discussion.
 func (a *Engine) talks(route string, id int) bool {
 	d := a.config.Discussions
-	return d != nil && a.reads(route, id)
+	return d != nil && a.reads(route, id) && !a.shut(route, id, a.actor.User)
 }
 
 // internal lists the resources that keep what the framework itself needs.
@@ -167,6 +185,9 @@ func (a *Engine) canRead(user int, route string, id int) bool {
 	root := a
 	if a.root != nil {
 		root = a.root
+	}
+	if a.shut(route, id, user) {
+		return false
 	}
 	if root.open() {
 		return true
@@ -316,8 +337,8 @@ func (a *Engine) messageHTML(text string, people []person) template.HTML {
 type talk struct {
 	*Discussions
 	full                                             *Engine
-	messages, mentions, follows                      *Resource
-	about, text, author, at, edited, removed         string
+	messages, mentions, follows, reactions           *Resource
+	about, text, author, at, edited, removed, under  string
 	message, target, person, followed, seen, silence string
 }
 
@@ -334,6 +355,12 @@ func (a *Engine) talk() *talk {
 	t.message, t.target = n.field(d.Mentions.Message).Key, n.field(d.Mentions.Target).Key
 	t.person, t.followed = w.field(d.Follows.Person).Key, w.field(d.Follows.About).Key
 	t.seen, t.silence = w.field(d.Follows.Seen).Key, w.field(d.Follows.Muted).Key
+	if d.Messages.Under != "" {
+		t.under = m.field(d.Messages.Under).Key
+	}
+	if d.Reactions != nil {
+		t.reactions = full.resource(d.Reactions.Resource)
+	}
 	return t
 }
 func (t *talk) said(s *State, about string) []Row {
@@ -415,17 +442,44 @@ func (a *Engine) discuss(form url.Values) (Row, error) {
 	id, do, text := parseID(form.Get("id")), form.Get("do"), strings.TrimSpace(strings.ReplaceAll(form.Get("text"), "\r\n", "\n"))
 	about := argString(Row{"about": a.recordLink(form.Get("about"))}, "about")
 	var message Row
-	if do == "edit" || do == "remove" {
+	opened := false
+	if do == "edit" || do == "remove" || do == "react" {
 		if message = s.find(t.messages.Route, id); message == nil {
 			return nil, missing
 		}
 		about = argString(message, t.about)
 	}
+	// A direct message names its people, and a shared record comes with the text.
+	if to := form["to"]; about == "" && t.Rooms != nil && (do == "" || do == "post" || do == "direct") {
+		if route, _ := splitRecord(form.Get("to")); len(to) == 1 && a.isRoom(route) {
+			about = form.Get("to")
+		} else {
+			peers, e := a.peers(to)
+			if e != nil {
+				return nil, e
+			}
+			if len(peers) == 1 && do != "direct" {
+				return nil, fmt.Errorf("choose who gets it")
+			}
+			room, e := t.direct(a, &s, peers)
+			if e != nil {
+				return nil, e
+			}
+			about, opened = joinRecord(t.Rooms.Resource, room), true
+		}
+	}
+	if shared := argString(Row{"record": a.recordLink(form.Get("record"))}, "record"); shared != "" && (do == "" || do == "post") {
+		at, id := splitRecord(shared)
+		if !a.talks(at, id) {
+			return nil, missing
+		}
+		text = strings.TrimSpace(text + "\n" + numberOf(a.resource(at), id))
+	}
 	route, record := splitRecord(about)
-	if !a.talks(route, record) {
+	if !opened && !a.talks(route, record) {
 		return nil, missing
 	}
-	if message != nil && (message[t.removed] == true || num(message[t.author]) != a.actor.User && (do == "edit" || a.policy != nil)) {
+	if message != nil && (message[t.removed] == true || do != "react" && num(message[t.author]) != a.actor.User && (do == "edit" || a.policy != nil)) {
 		return nil, forbidden
 	}
 	if do == "" || do == "post" || do == "edit" {
@@ -435,30 +489,37 @@ func (a *Engine) discuss(form url.Values) (Row, error) {
 	}
 	now := a.now().Format(time.RFC3339Nano)
 	last := 0
-	if said := t.said(&s, about); len(said) > 0 {
-		last = num(said[len(said)-1]["id"])
+	if said := t.newest(about, 0, 1, true); len(said) > 0 {
+		last = num(said[0]["id"])
 	}
 	var e error
 	switch do {
 	case "", "post":
-		x, e := t.save(&s, t.messages, 0, Row{t.Messages.About: about, t.Messages.Text: text, t.Messages.Author: float64(a.actor.User), t.Messages.At: now, t.Messages.Removed: false})
-		if e != nil {
-			return nil, e
+		if t.ended(about) {
+			return nil, fmt.Errorf("this is archived, so nobody writes here any more")
 		}
-		id = num(x["id"])
-		if name := t.Owners[route]; name != "" {
-			owner := num(t.full.state.find(route, record)[t.full.resource(route).field(name).Key])
-			if owner > 0 && owner != a.actor.User && a.canRead(owner, route, record) {
-				if e = t.hear(&s, owner, about, id-1, false); e != nil {
-					return nil, e
-				}
+		under := parseID(form.Get("under"))
+		if under > 0 {
+			up := s.find(t.messages.Route, under)
+			if t.under == "" || up == nil || argString(up, t.about) != about {
+				return nil, missing
 			}
+			// An answer to an answer stands next to it.
+			under = cmp.Or(num(up[t.under]), under)
 		}
-		if e = t.tell(a, &s, id, about, text); e != nil {
+		if id, e = t.post(a, &s, about, text, under); e != nil {
 			return nil, e
 		}
-		// Whoever answers has read what came before.
-		if e = t.hear(&s, a.actor.User, about, id, true); e != nil {
+	case "react":
+		if e = t.react(a, &s, id, form.Get("sign")); e != nil {
+			return nil, e
+		}
+	case "direct":
+	case "join", "leave", "invite":
+		if !a.isRoom(route) {
+			return nil, missing
+		}
+		if e = a.attend(t, &s, form, record, last); e != nil {
 			return nil, e
 		}
 	case "edit":
@@ -480,15 +541,18 @@ func (a *Engine) discuss(form url.Values) (Row, error) {
 	case "follow", "mute":
 		x := t.follow(&s, a.actor.User, about)
 		if x == nil {
-			if do == "mute" {
+			// Members of a room hear it without having followed it.
+			if do == "mute" && !a.isRoom(route) {
 				return Row{"about": about}, nil
 			}
-			e = t.hear(&s, a.actor.User, about, last, false)
+			if e = t.hear(&s, a.actor.User, about, last, false); e == nil && do == "mute" {
+				_, e = t.save(&s, t.follows, num(t.follow(&s, a.actor.User, about)["id"]), Row{t.Follows.Muted: true})
+			}
 		} else {
 			_, e = t.save(&s, t.follows, num(x["id"]), Row{t.Follows.Muted: do == "mute"})
 		}
 	default:
-		return nil, fmt.Errorf("choose post, edit, remove, seen, follow or mute")
+		return nil, fmt.Errorf("choose post, edit, remove, react, direct, join, leave, invite, seen, follow or mute")
 	}
 	if e != nil {
 		return nil, e
@@ -500,7 +564,7 @@ func (a *Engine) discuss(form url.Values) (Row, error) {
 	if e = root.commit(s); e != nil {
 		return nil, e
 	}
-	return Row{"id": id, "about": about}, nil
+	return Row{"id": id, "about": about, "href": a.recordPath(route, record)}, nil
 }
 
 // discussion is the conversation of one record, the last messages of it, for a
@@ -510,36 +574,35 @@ func (a *Engine) discussion(route string, id, size int) Row {
 		return nil
 	}
 	t, about := a.talk(), joinRecord(route, id)
-	all := t.said(&t.full.state, about)
-	shown := all[max(0, len(all)-cmp.Or(max(size, 0), messagePage)):]
-	out := Row{"about": about, "count": len(all), "older": len(all) - len(shown), "next": len(shown) + messagePage, "may": a.actor.User > 0, "following": false, "new": 0, "last": 0, "items": []Row{}}
+	total := t.amount(about)
+	shown := t.newest(about, 0, cmp.Or(max(size, 0), messagePage), false)
+	out := Row{"about": about, "count": total, "older": total - len(shown), "next": len(shown) + messagePage, "may": a.actor.User > 0 && !t.ended(about), "following": false, "new": 0, "last": 0, "items": []Row{}, "answers": t.under != "", "signs": []string{}}
 	seen := -1
 	if a.actor.User > 0 {
 		if x := t.follow(&t.full.state, a.actor.User, about); x != nil {
 			seen, out["following"] = num(x[t.seen]), x[t.silence] != true
 		}
 	}
-	people, items, fresh := a.people(), []Row{}, 0
-	before := Row{}
-	for _, x := range shown {
-		author, gone := num(x[t.author]), x[t.removed] == true
-		item := Row{"id": x["id"], "author": author, "name": a.named(author), "at": argString(x, t.at), "text": "", "html": template.HTML(""), "mine": author == a.actor.User && !gone, "edited": x[t.edited] != nil && !gone, "removed": gone, "new": seen >= 0 && num(x["id"]) > seen && author != a.actor.User && !gone, "remove": !gone && (author == a.actor.User || a.policy == nil)}
-		if !gone {
-			text := a.textValue(argString(x, t.text))
-			item["text"], item["html"] = text, a.messageHTML(text, people)
-		}
+	if len(shown) > 0 {
+		out["last"] = num(shown[len(shown)-1]["id"])
+	}
+	if all := t.newest(about, 0, 1, true); len(all) == 1 {
+		out["last"] = num(all[0]["id"])
+	}
+	items, fresh := a.shown(t, shown, seen, about), 0
+	for _, item := range items {
 		if item["new"] == true {
 			fresh++
 		}
-		// Messages of one person within some minutes read as one.
-		item["joined"] = before["author"] == item["author"] && item["new"] == before["new"] && near(argString(before, "at"), argString(item, "at"))
-		before = item
-		items = append(items, item)
 	}
-	if len(all) > 0 {
-		out["last"] = num(all[len(all)-1]["id"])
+	answered := a.answeredSince(t, about, seen)
+	for _, x := range answered {
+		fresh += x["new"].(int)
 	}
-	out["items"], out["new"] = items, fresh
+	out["items"], out["new"], out["answered"] = items, fresh, answered
+	if t.Reactions != nil {
+		out["signs"] = t.reactions.field(t.Reactions.Sign).Enum
+	}
 	return out
 }
 func near(x, y string) bool {
@@ -567,7 +630,7 @@ func (a *Engine) mentionedIn(route string, id int) []Row {
 			continue
 		}
 		r := a.resource(at)
-		out = append(out, Row{"title": a.recordTitle(*r, a.state.find(at, record)), "number": numberOf(r, record), "noun": r.noun(), "href": a.talkPath(at, record), "name": a.named(num(x[t.author])), "at": argString(x, t.at), "html": a.messageHTML(excerpt(a.textValue(argString(x, t.text)), 160), people)})
+		out = append(out, Row{"title": a.recordTitle(*r, a.state.find(at, record)), "number": numberOf(r, record), "route": at, "noun": r.noun(), "href": a.talkPath(at, record), "name": a.named(num(x[t.author])), "at": argString(x, t.at), "html": a.messageHTML(excerpt(a.textValue(argString(x, t.text)), 160), people)})
 	}
 	return out
 }
@@ -598,7 +661,6 @@ func (a *Engine) unheard() []Row {
 		return nil
 	}
 	s := &t.full.state
-	me := joinRecord(a.config.IdentityResource, a.actor.User)
 	var out []Row
 	for _, x := range s.where(t.follows.Route, t.person, float64(a.actor.User)) {
 		about := argString(x, t.followed)
@@ -606,25 +668,17 @@ func (a *Engine) unheard() []Row {
 		if !a.talks(route, id) {
 			continue
 		}
-		said := t.said(s, about)
-		var last Row
-		n, named := 0, false
-		for i := len(said) - 1; i >= 0 && num(said[i]["id"]) > num(x[t.seen]); i-- {
-			if num(said[i][t.author]) == a.actor.User || said[i][t.removed] == true {
+		room := a.isRoom(route)
+		direct := !room
+		if room {
+			// Only a member hears of a room. What nobody in particular is asked
+			// waits in the room itself.
+			if !t.full.member(s, route, id, a.actor.User) {
 				continue
 			}
-			mentions := s.where(t.mentions.Route, t.message, said[i]["id"])
-			to := slices.ContainsFunc(mentions, func(m Row) bool { return m[t.target] == me })
-			if x[t.silence] == true && !to {
-				continue
-			}
-			// Show the message that names the caller before any other.
-			if last == nil || to && !named {
-				last = said[i]
-			}
-			named = named || to
-			n++
+			direct = len(a.peersOf(route, s.find(route, id))) > 0
 		}
+		_, n, last, named := a.waitingIn(t, x, direct)
 		if last == nil {
 			continue
 		}
@@ -634,7 +688,11 @@ func (a *Engine) unheard() []Row {
 		if named {
 			detail = who + " mentioned you: " + text
 		}
-		out = append(out, Row{"key": discussionTag + about, "resource": route, "id": id, "title": a.recordTitle(*r, a.state.find(route, id)), "number": numberOf(r, id), "detail": detail, "value": "", "due": "", "href": a.talkPath(route, id), "actions": []Row{}, "mentioned": named, "messages": n, "at": argString(last, t.at)})
+		number := numberOf(r, id)
+		if room {
+			number = ""
+		}
+		out = append(out, Row{"key": discussionTag + about, "resource": route, "id": id, "title": a.recordTitle(*r, a.state.find(route, id)), "number": number, "detail": detail, "value": "", "due": "", "href": a.talkPath(route, id), "actions": []Row{}, "mentioned": named, "messages": n, "at": argString(last, t.at)})
 	}
 	slices.SortStableFunc(out, func(x, y Row) int { return strings.Compare(y["at"].(string), x["at"].(string)) })
 	return out

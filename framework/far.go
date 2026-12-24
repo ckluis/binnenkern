@@ -1024,6 +1024,7 @@ func (a *Engine) overtake(ctx context.Context, tx *sql.Tx, h *far, r Resource) e
 		return e
 	}
 	h.forget(ids, top)
+	a.pulse.elsewhere(r.Route, ids)
 	i := a.state.index
 	i.mu.Lock()
 	defer i.mu.Unlock()

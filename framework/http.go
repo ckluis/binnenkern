@@ -87,6 +87,9 @@ func (root *Engine) Handler() http.Handler {
 			if served {
 				return
 			}
+			if root.liveHTTP(w, r) {
+				return
+			}
 			output := &mountedWriter{ResponseWriter: w, base: "/" + root.opt.AppPrefix, own: root.opt.Company != "", others: cmp.Or(root.opt.group, root.group), theme: themeOf(r)}
 			defer func() {
 				// Half a page is not an answer.
@@ -396,7 +399,7 @@ func (root *Engine) Handler() http.Handler {
 				return
 			case "/live.js":
 				w.Header().Set("Content-Type", "application/javascript")
-				fmt.Fprint(w, live, "\n", linesJS, "\n", referencesJS, "\n", inlineJS, "\n", keysJS, "\n", importJS, "\n", talkJS, "\n", filesJS, "\n", plansJS, "\n", tracesJS, "\n", entryJS, "\n", layoutsJS)
+				fmt.Fprint(w, live, "\n", pushJS, "\n", linesJS, "\n", referencesJS, "\n", inlineJS, "\n", keysJS, "\n", importJS, "\n", talkJS, "\n", filesJS, "\n", plansJS, "\n", tracesJS, "\n", entryJS, "\n", layoutsJS)
 				return
 			}
 		}

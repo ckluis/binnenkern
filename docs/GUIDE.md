@@ -95,7 +95,7 @@ Fieldwork is a directory of templates, styles and registration files. The main i
 
 The sidebar, toolbar, table, board and drawer are separate components. The table and board select a record through a real link. The framework opens its HTML in a native dialog. Without JavaScript the link opens the same record as a full page. Try [a deal](http://127.0.0.1:8182/opportunities/100) directly. Both the native stage form and a Kanban drop post a revision-checked change through the same Go write path used by the API and MCP.
 
-`framework/live.js` enhances links, forms, drag-and-drop and server-rendered region refreshes. It polls the revision every three seconds and defers background refresh while the drawer is open or inputs are active. `apps/fieldwork/public/controls.js` manages workspace shortcuts, sidebar collapse and locally saved links. Command/Ctrl K opens search. J and K navigate the drawer. Escape or an outside click dismisses it. The server owns record data. Favorites and saved views use browser storage.
+`framework/live.js` enhances links, forms, drag-and-drop and server-rendered region refreshes. It hears from the server when something changed (see *Show changes at once*) and defers background refresh while the drawer is open or inputs are active. `apps/fieldwork/public/controls.js` manages workspace shortcuts, sidebar collapse and locally saved links. Command/Ctrl K opens search. J and K navigate the drawer. Escape or an outside click dismisses it. The server owns record data. Favorites and saved views use browser storage.
 
 ## Documents with lines
 
@@ -982,11 +982,53 @@ In a page, `discussion "orders" .sor_id` returns the last 50 messages with `coun
 
 Programs use `GET /api/discussions?about=orders/9`. `POST` takes `do` (`post`, `edit`, `remove`, `seen`, `follow` or `mute`) with `about` and `text`, or the `id` of a message. Agents have the tools `discussion` and `post_message`.
 
+**Answers and signs.** `"Under": "msg_msg_under_fk"` in `Messages`, an optional link to the same list, lets people answer below a message. The message then carries `answers`, `answered`, `answerers` and `newAnswers`, and `answersTo ID` returns it with its answers as `root`, `items` and `count`. Post one with `under`. `"Reactions": {"Resource": "reactions", "Message": "rct_msg_fk", "Person": "rct_usr_fk", "Sign": "rct_sign"}` adds signs, where the choices of the field are the signs people can pick. `do=react` with `id` and `sign` puts one there and takes it back.
+
+**Records as cards.** Each message lists the records it names in `cards`, with `route`, `id`, `number`, `noun`, `title` and `href`. Every reader gets the cards of the records they may open, and only the numbers of the others, in `closed`. In a card, `highlights .route .id` gives the state, the amount and the date, and `commands .route .id` what this reader can do with it, so someone can approve a purchase in the conversation about it. Post with `record=orders/9` to share one.
+
+### Channels and direct messages
+
+A room is a record that people talk in. Make a list for it with a [circle](#keep-a-team-private), and name its fields:
+
+```json
+"Circles": {"channels": {"Private": "chn_private", "Members": "channel_members", "Of": "cmb_chn_fk",
+  "Who": "cmb_usr_fk", "Active": "cmb_active", "Creator": true}},
+"Discussions": {
+  "Rooms": {"Resource": "channels", "Name": "chn_name", "Direct": "chn_direct", "Key": "chn_key", "Archived": "chn_archived"}}
+```
+
+- **Channels:** everybody whose role reads the list finds the open ones, reads them and can join. A private one exists only for its members and for administrators. Whoever makes a channel is in it.
+- **Direct messages:** a room of two to nine people that nobody else reads, administrators included. The framework makes it with the first message, and the same people always find the same one, whoever starts. An administrator can see in the list of rooms that it exists and who is in it. Whoever runs the database can read everything, as in any system without encryption between the people themselves.
+- **Who is in it:** `do=join`, `leave` and `invite` with `person`. The ordinary forms and the API refuse to change members, or anything of a direct message, so nobody can seat themselves next to others.
+- **To whom:** `to=channels/3` writes in a channel and `to=users/5` to a person. Repeat `to` for several people. `do=direct` only opens the conversation and returns its address as `href`, which suits a form with `data-leave`.
+- **The inbox** brings a channel only when a message names you or answers something you are part of, and a direct message always. A muted room brings only your name.
+
+In a page, `rooms` lists the rooms the reader is in with `name`, `direct`, `private`, `muted`, `new`, `forMe`, `text`, `by`, `at` and `href`. `room "channels" .chn_id` returns one with its `people` and whether the reader is a `member`, and `unread` counts `rooms` with something new and messages `forMe`. Show the messages with `discussion`. Agents have the tool `rooms`, and `post_message` takes `to`, `record` and `under`.
+
+### Show changes at once
+
+A page with `live` keeps one connection to `GET /api/live` open and renews its regions as soon as something changes, also when another server made the change. There is nothing to set up. The stream says only which lists changed, and only names lists the reader may see. The page then asks for its own HTML, so a value never travels past the rules of a role. Without the stream, such as behind a proxy that holds it back, the page asks every three seconds as before. Let a proxy pass `text/event-stream` without buffering.
+
+`data-watch="messages orders"` on a region renews it only for those lists. Mark other parts of the page to show who is there:
+
+| Attribute | Effect |
+| --- | --- |
+| `data-live="channels/3"` | Hears who writes about this record |
+| `data-writing="channels/3"` | Filled with *Ann is writing* |
+| `data-person="5"` | Gets `data-here` while that person has a page open |
+| `data-present="5"` | Hidden while that person has no page open |
+| `data-stick="NAME"` | A list that stays at its end when something is added, unless somebody scrolled up |
+
+A role hears who is present only when it may read the list of people.
+
 These attributes work on any form in a live page:
 
 | Attribute | Effect |
 | --- | --- |
 | `data-said="Sent"` | The words shown after saving |
+| `data-said=""` | Says nothing after saving |
+| `data-flow` | For one line after another, as in a chat: the form is empty at once, lines arrive in order, and a refused one comes back |
+| `data-enter` | On a text area: Enter sends and Shift Enter starts a new line. On a phone Enter stays a new line |
 | `data-again="FORM-ID"` | Puts the cursor back in that form, for the next message |
 | `data-fresh="KEY"` | Keeps this part of the page up to date while the rest waits for an unsent draft |
 

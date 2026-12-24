@@ -2,6 +2,33 @@
 document.addEventListener('keydown',e=>{
  if(e.key==='Enter'&&(e.metaKey||e.ctrlKey)&&e.target.matches?.('textarea[data-mentions]')){e.preventDefault();e.target.form.requestSubmit()}
 })
+// In a chat Enter sends, and Shift with Enter starts a new line. A phone has no
+// second key for it, so there Enter stays a new line.
+document.addEventListener('keydown',e=>{
+ if(e.key!=='Enter'||e.shiftKey||e.metaKey||e.ctrlKey||e.altKey||e.isComposing||e.defaultPrevented||!e.target.matches?.('textarea[data-enter]')||matchMedia('(pointer:coarse)').matches)return
+ e.preventDefault()
+ if(e.target.value.trim())e.target.form.requestSubmit(one('button[value=post]',e.target.form))
+})
+// A list of messages marked data-stick shows its end, and stays there when
+// something is added, unless somebody has scrolled up to read.
+const stuck=new Map()
+document.addEventListener('scroll',e=>{
+ const box=e.target
+ if(box.dataset?.stick!==undefined)stuck.set(box.dataset.stick,box.scrollHeight-box.scrollTop-box.clientHeight<60)
+},true)
+function stick(){
+ for(const box of all('[data-stick]')){
+  const key=box.dataset.stick,first=!stuck.has(key)
+  if(first){
+   const goal=location.hash.startsWith('#message-')&&box.contains(document.getElementById(location.hash.slice(1)))&&document.getElementById(location.hash.slice(1))||one('.newline',box)
+   stuck.set(key,!goal)
+   if(goal){goal.scrollIntoView({block:location.hash?'start':'center'});continue}
+  }
+  if(stuck.get(key))box.scrollTop=box.scrollHeight
+ }
+}
+document.addEventListener('bk-refresh',stick)
+document.addEventListener('DOMContentLoaded',stick)
 // Typing @ lists colleagues and # lists records. Choosing one writes the name or
 // the number, so the text stays readable everywhere.
 const suggest={box:null,field:null,items:[],at:0,turn:0,ask:null}

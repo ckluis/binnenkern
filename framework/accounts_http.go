@@ -195,7 +195,7 @@ func (a *Engine) enter(w http.ResponseWriter, r *http.Request) (*http.Request, b
 		if x := b.find(func(x *account) bool { return x.ID == s.Account }); x != nil && x.live(now) && !x.Program {
 			v.session, v.person, v.login, v.account = s, x, x.Login, x.ID
 			// A page that looks for news by itself is nobody at work.
-			if now.Sub(s.Seen) >= seenEvery && path != "/api/revision" && path != "/observe/capture" && r.Header.Get("X-By-Itself") == "" {
+			if now.Sub(s.Seen) >= seenEvery && path != "/api/revision" && path != "/api/live" && path != "/observe/capture" && r.Header.Get("X-By-Itself") == "" {
 				if e := b.store.change(r.Context(), func(t accountTx) error { return t.touch(s.Hash, now) }); e != nil {
 					log.Print("accounts: ", e)
 				}

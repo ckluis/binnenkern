@@ -227,9 +227,14 @@ function renew(root,next){
   if(fresh&&!old.isEqualNode(fresh)&&!one(':popover-open,:focus',old)){old.replaceWith(fresh);document.dispatchEvent(new Event('bk-refresh'))}
  }
 }
-async function refreshPanel(){
- if(!one('[data-fresh]',outlet))return
- const response=await fetch(service('/api/revision?since=')+shownRevision),rev=response.ok&&await response.json(),url=stack.at(-1)
+async function refreshPanel(news){
+ if(!one('[data-fresh]',outlet)){shownRevision=told;return}
+ let rev=news?.rev
+ if(!rev){
+  const response=await fetch(service('/api/revision?since=')+shownRevision)
+  rev=response.ok&&await response.json()
+ }
+ const url=stack.at(-1)
  if(!rev||rev===shownRevision)return
  shownRevision=rev
  const next=await page(url,undefined,true)
@@ -250,16 +255,23 @@ function signedOut(response){
  return true
 }
 // Refresh server-rendered regions. Leave focused or unsaved controls alone.
-async function refresh(force=false){
- const response=await fetch(service('/api/revision?since=')+revision)
- if(signedOut(response))return
- if(!response.ok)return
- one('body > [data-signin]')?.remove()
- const rev=await response.json(),version=response.headers.get('X-Catalog-Version')
- if(!force&&rev===revision&&version===model)return
- const changed=!force&&model===version?response.headers.get('X-Changed-Resources'):null
+async function refresh(force=false,news){
+ let rev,version,changed
+ if(news){
+  rev=news.rev;version=String(news.model);changed=version===model&&heard?[...heard].join(','):null
+ }else{
+  const response=await fetch(service('/api/revision?since=')+revision)
+  if(signedOut(response))return
+  if(!response.ok)return
+  one('body > [data-signin]')?.remove()
+  rev=await response.json();version=response.headers.get('X-Catalog-Version')
+  if(!force&&rev===revision&&version===model)return
+  changed=!force&&model===version?response.headers.get('X-Changed-Resources'):null
+ }
+ if(rev<revision)return
+ const known=heard
  const existing=all('main[live] [data-region]')
- if(existing.length&&existing.every(el=>!affected(el,changed))){revision=rev;return}
+ if(existing.length&&existing.every(el=>!affected(el,changed))){revision=rev;heard=new Set();return}
  const doc=await page(location.href,undefined,!force)
  if(!force&&(dialog?.open||busy||drag))return
  const root=one('main[live]'),next=one('main[live]',doc)
@@ -283,7 +295,8 @@ async function refresh(force=false){
   fresh.scrollLeft=x;fresh.scrollTop=y
   if(offsets)one('[data-scroll]',fresh)?.scrollTo(...offsets)
  }
- if(!defer){revision=rev;model=version}
+ // What arrived while the page was on its way counts next time.
+ if(!defer){revision=rev;model=version;if(known===heard&&told<=rev)heard=new Set()}
  document.dispatchEvent(new Event('bk-refresh'))
 }
 // Say what an action on several records did, and keep the refusals on screen.
@@ -415,7 +428,27 @@ document.addEventListener('beforetoggle',e=>{
  hint.hidden=!edits
  hint.textContent='Your unsaved changes are saved first.'+('preview' in form.dataset?' The amounts here do not include them yet.':'')
 },true)
+// A form marked data-flow is for one line after another, as in a chat. It is empty
+// at once, so nobody waits for the server, and lines leave in the order they were
+// written. A line that was refused comes back.
+let sending=Promise.resolve()
+function flow(url,body,form){
+ const typed=all('textarea,input[type=text]',form).map(x=>[x,x.value])
+ one('[data-error]',form)?.remove()
+ form.reset();delete form.dataset.dirty;drafts.delete(draftKey(form))
+ sending=sending.then(async()=>{
+  try{
+   const response=await send(url,body,form)
+   if(!response.ok)throw Error(await refusal(response))
+   await refresh(true)
+  }catch(error){
+   for(const [x,value] of typed){x.value=value+(x.value?'\n'+x.value:'');x.dispatchEvent(new Event('input',{bubbles:true}))}
+   problem(form,error)
+  }
+ })
+}
 async function submit(url,body,form,by,first){
+ if(form&&'flow' in form.dataset)return flow(url,body,form)
  if(busy)return
  busy=true
  if(form)form.inert=true
@@ -446,7 +479,7 @@ async function submit(url,body,form,by,first){
   }
   if(form&&'leave' in form.dataset){
    const saved=await response.json()
-   sessionStorage.setItem('bk-said',form.dataset.said||'Saved')
+   if(form.dataset.said!=='')sessionStorage.setItem('bk-said',form.dataset.said||'Saved')
    form.removeAttribute('data-dirty')
    location.assign(pageBase+saved.href+(form.dataset.leave||''))
    return
@@ -477,8 +510,10 @@ async function submit(url,body,form,by,first){
    dialog.scrollTop=top
   }
   await refresh(true)
+  // What just arrived in the same form can take the next line at once.
+  if(form)form.inert=false
   if(form?.dataset.again)one('#'+CSS.escape(form.dataset.again)+' textarea',dialog?.open?dialog:document)?.focus({preventScroll:true})
-  notice(form?.dataset.said||'Saved')
+  if(form?.dataset.said!=='')notice(form?.dataset.said||'Saved')
  }catch(error){
   if(first)return await keptEdits(form,error)
   problem(form,error)
@@ -558,7 +593,6 @@ document.addEventListener('drop',e=>{
  else submit(drag.dataset.action,new URLSearchParams([[drag.dataset.version,drag.dataset.revision],[lane.dataset.field,lane.dataset.lane],...new URLSearchParams(lane.dataset.with||'')]))
 })
 document.addEventListener('dragend',()=>{drag=null;for(const el of all('.over'))el.classList.remove('over')})
-setInterval(()=>{if(!busy&&!drag&&!document.hidden)(dialog?.open?refreshPanel():refresh()).catch(()=>{})},3000)
 
 // Progressive collection controls. Each instance owns its filter and counts.
 function syncCollection(root) {

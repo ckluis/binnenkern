@@ -542,6 +542,7 @@ func (a *Engine) swap(b *Engine, id int64) {
 	g := b.graph(true)
 	g.Version = id
 	a.compiled = &g
+	a.ripple(nil, true)
 }
 
 // Called with the engine lock. Use a small pointer read so missed notifications

@@ -194,6 +194,9 @@ func (a *Engine) recordTitle(r Resource, x Row) string { return a.titleFor(r, x,
 func (a *Engine) readTitle(r Resource, x Row) string { return a.titleFor(r, x, true) }
 
 func (a *Engine) titleFor(r Resource, x Row, reader bool) string {
+	if peers := a.peersOf(r.Route, x); peers != nil && a.actor.User > 0 {
+		return a.directName(peers)
+	}
 	if pattern := a.config.Presentation[r.Route].Named; pattern != "" {
 		known := true
 		text := namedField.ReplaceAllStringFunc(pattern, func(m string) string {

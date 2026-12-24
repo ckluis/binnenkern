@@ -328,7 +328,8 @@ func (a *Engine) persistSQL(ctx context.Context, tx *sql.Tx, s State, init bool)
 // removable tells whether records of a list can disappear. All others stay for
 // good.
 func (a *Engine) removable(route string) bool {
-	mention := a.config.Discussions != nil && a.config.Discussions.Mentions.Resource == route
+	d := a.config.Discussions
+	mention := d != nil && (d.Mentions.Resource == route || d.Reactions != nil && d.Reactions.Resource == route)
 	_, due := a.config.Instalments[route]
 	_, planned := a.config.Spreads[route]
 	return due || planned || mention || a.isLine(route) || a.config.Imports[route].Batch != "" || a.config.Weeks[route].Day != "" || slices.Contains(a.relationLists(), route)

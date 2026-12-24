@@ -24,7 +24,7 @@ func (a *Engine) directWrite(route string, update bool) bool {
 func (v *view) commands(route string, id any) []Row {
 	a := v.a
 	r := v.a.resource(route)
-	x := v.a.state.find(route, num(id))
+	x := v.a.state.find(route, idIn(id))
 	if x == nil || r == nil {
 		return nil
 	}
