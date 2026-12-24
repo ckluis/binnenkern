@@ -1625,6 +1625,15 @@ A price depends on the customer, the product, the quantity and the day. Keep eac
 | `latest` | The last record that started by a day |
 | `until` | Leaves out records that ended before a day |
 
+`"live": true` looks again when a record that could match is added, changed or removed. It works with `match` and `wide`. Rules of a territory can use it: a rule for Germany, one for Hamburg, and every customer moves as soon as somebody changes them. A choice by hand can go before the rule, because a link can copy the number of a linked record:
+
+```json
+{"name": "cus_rul_fk", "derived": true, "optional": true, "infer": {
+  "match": {"rul_town": "cus_town", "rul_land": "cus_land"}, "wide": ["rul_town", "rul_land"],
+  "always": true, "look": true, "live": true}},
+{"name": "cus_are_fk", "derived": true, "optional": true, "from": "cus_are_own_fk.are_id, cus_rul_fk.rul_are_fk"}
+```
+
 `latest` and `until` also accept `$today` instead of a date of the record. `until`, `upto` and `wide` need `look`.
 
 A copied number can be multiplied and divided by fields of the record that come before it, as in `"sol_prc_fk.prc_price * sol_size / sol_prc_size"`. `upto` can do the same: `{"prc_units": "sol_quantity * sol_size"}`.
@@ -1973,6 +1982,32 @@ Nothing is saved, so the answer is always that of the documents that are open no
 
 `outlook "cash"` gives `Opening`, `Buckets` with `In`, `Out` and `Balance`, `Sources`, `Lowest`, and `Below` for the first week under zero. With `at=2027-01-04` it lists what that week is made of. The page also reads `by` and `count`, and `GET /api/outlooks/cash` answers the same. The right is in `Figures` too.
 
+### Say how a period will end
+
+`Forecasts` puts what is won and what is still open next to a goal, and tells it apart by person, team or any other subject:
+
+```json
+"Forecasts": {"outlook": {"Label": "Forecast", "Resource": "deals", "Value": "dea_amount",
+  "Open": "open", "Won": "won", "Due": "dea_close", "On": "dea_won_at", "Weight": "dea_stage",
+  "Judgment": "dea_said", "Sure": ["commit"], "Likely": ["upside"], "Apart": ["excluded"],
+  "Subjects": [
+    {"Name": "person", "Label": "Person", "Path": "dea_usr_fk", "Goal": "gol_usr_fk"},
+    {"Name": "team", "Label": "Team", "Path": "dea_usr_fk", "Circle": "teams", "Goal": "gol_tem_fk"},
+    {"Name": "area", "Label": "Territory", "Path": "dea_cus_fk.cus_are_fk", "Goal": "gol_are_fk"}],
+  "Goals": {"Resource": "goals", "Period": "gol_period", "Amount": "gol_amount", "Call": "gol_call"}}}
+```
+
+- `Open` and `Won` are views. An open deal counts on the day in `Due`, a won one on the day in `On`.
+- `Weight` is a choice with `probabilities`. `Judgment` is what a person says about a deal, in the words of `Sure`, `Likely` and `Apart`. What is `Apart` stays out of every total.
+- `Path` leads from a deal to the subject. With `Circle` it leads to a person, and the subject is each team that person is in. Private teams only show to their members.
+- A goal is an ordinary record with a period such as `2026-Q4`, `2026-11` or `2026`. One without a subject is for everybody. A quarter without a goal adds up its months, a year its quarters, and everybody together adds up the people. `Call` is what a person expects in their own words.
+
+`{{with forecast "outlook"}}` reads `period`, `by`, `since` and one chosen subject from the address, such as `team=3`. `Total` and each of `Rows` have `Goal`, `Won`, `Sure`, `Likely`, `Rest`, `Expected` (won and sure), `Best`, `Weighted`, `Reached` in percent, `Left` and `Cover`, which says how many times the open deals are what is left. `Gone` is how much of the period has passed. `Late` counts open deals past their day.
+
+`Moved` lists what changed in the last days, from the history: deals that are new, came in from another period, went out, were won or lost, or changed their amount or judgment. `Effect` adds up each kind.
+
+`GET /api/forecasts/outlook` and the tool `forecast` answer the same. `Figures` in a policy gives the right. `"outlook": "person"` keeps a role to its own figures and those of the people below it.
+
 ### Keep to a budget
 
 `Envelopes` compares an amount that somebody set with what is used:
@@ -2062,6 +2097,21 @@ To let people follow what they asked for, add a link to a user with `"default": 
 ### Choose several records in one field
 
 A text field with `"many": "labels"` holds any number of records of one list, such as the labels of a task. `"fits"` limits the choice to a view. Send the numbers as `"3,7"`, or change them without knowing the rest with `{"add": [3], "remove": [7]}`. A filter with `eq` finds the records that have one of them. `chosen "tasks" "tsk_labels" .tsk_labels` gives a page the records themselves, each with `id`, `name` and `row`.
+
+### Make one record of two
+
+A customer who was added twice becomes one again with `Merges`:
+
+```json
+"Merges": {"accounts": {"Alike": [["acc_name"], ["acc_email"], ["acc_taxid"]],
+  "Typos": ["acc_name"], "Same": ["acc_currency"]}}
+```
+
+`Alike` lists what gives two of them away. The fields of one set have to agree together. `Typos` allows one wrong letter in a text. `Same` keeps two records apart that differ there. `"Merge": ["accounts"]` in a policy gives a role the right, and it needs `Edit` as well.
+
+The record that stays gets every link, message, file and follower of the other one, and fills its own empty fields from it. Totals are worked out again. The other record is gone, its history stays readable, and its old address leads to the one that stays. This cannot be undone, so show both first.
+
+In a page, `duplicates "accounts"` lists the pairs, `twins "accounts" .acc_id` those of one record, and `merging "accounts" 7 12` compares two field by field and counts what moves. Send `keep`, `other`, `keep_version`, `other_version` and `take.acc_city=other` for each field to take from the other one to `POST /api/merges/accounts`. `apart=yes` notes that they are different, and the pair does not come back.
 
 ### Relate records to each other
 

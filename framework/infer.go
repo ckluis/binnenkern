@@ -247,7 +247,9 @@ func (a *Engine) checkRates(r, to *Resource, f Field) bool {
 	if len(j.Until)+len(j.Upto)+len(j.Wide) == 0 {
 		return true
 	}
-	if !j.Look || j.Live || len(j.Until) > 1 || len(j.Upto) > 1 || len(j.Wide) > 5 || len(j.Wide) == len(j.Match) {
+	// What looks again finds the records by the fields that a changed one fills
+	// in, so all of them can be empty. Dates and quantities do not work that way.
+	if !j.Look || j.Live && len(j.Until)+len(j.Upto) > 0 || len(j.Until) > 1 || len(j.Upto) > 1 || len(j.Wide) > 5 || len(j.Wide) == len(j.Match) && !j.Live {
 		return false
 	}
 	pair := func(theirs, own string, fits func(*Field) bool) bool {
@@ -443,15 +445,34 @@ func (a *Engine) lookAgain(s *State, r, child Resource, f Field, before, x Row) 
 		return nil
 	}
 	ids := map[int]bool{}
-	for theirs, own := range f.Infer.Match {
-		for _, side := range []Row{before, x} {
-			if v := side[r.field(theirs).Key]; v != nil {
-				for _, row := range s.where(child.Route, child.field(own).Key, v) {
-					ids[num(row["id"])] = true
-				}
-			}
+	add := func(rows []Row) {
+		for _, row := range rows {
+			ids[num(row["id"])] = true
 		}
 	}
+	for _, side := range []Row{before, x} {
+		if len(f.Infer.Wide) == 0 {
+			for theirs, own := range f.Infer.Match {
+				if v := side[r.field(theirs).Key]; v != nil {
+					add(s.where(child.Route, child.field(own).Key, v))
+				}
+			}
+			continue
+		}
+		// A field that this record leaves empty stands for all.
+		want := Row{}
+		for theirs, own := range f.Infer.Match {
+			if v := side[r.field(theirs).Key]; v != nil {
+				want[own] = v
+			}
+		}
+		add(a.sameValues(s, &child, want))
+	}
+	return a.linkAgain(s, child, f, ids)
+}
+
+// linkAgain finds the link of some records anew.
+func (a *Engine) linkAgain(s *State, child Resource, f Field, ids map[int]bool) error {
 	for _, id := range slices.Sorted(maps.Keys(ids)) {
 		row := maps.Clone(s.find(child.Route, id))
 		var found any
@@ -728,12 +749,26 @@ func (a *Engine) infer(s *State) error {
 							to[a.resource(f.Ref).field(k).Key] = v
 						}
 					}
-					s.edit(r.Route, id)[f.Key] = to["id"]
+					x := s.edit(r.Route, id)
+					if x[f.Key] = to["id"]; f.Infer.Live {
+						a.takeFrom(s, *r, f, x)
+					}
 				}
 			}
 		}
 	}
 	return nil
+}
+
+// takeFrom fills what the application copies through a link that it just found.
+func (a *Engine) takeFrom(s *State, r Resource, link Field, x Row) {
+	for _, f := range r.Fields {
+		if f.Derived && x[f.Key] == nil && slices.ContainsFunc(f.sources(), func(from string) bool { return strings.HasPrefix(from, link.Name+".") }) {
+			if v := a.inherited(*s, r, f, x); v != nil {
+				x[f.Key] = v
+			}
+		}
+	}
 }
 
 // sources lists where a copied value can come from, in order.

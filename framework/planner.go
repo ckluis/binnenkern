@@ -132,6 +132,9 @@ func (a *Engine) planEdit(r Resource, in Row) ExecutionPlan {
 		if f.Ref != "" || f.Unique || len(f.Within) > 0 || f.Derived || f.historyExcluded() {
 			return full("Relationship, uniqueness or protected value")
 		}
+		if r.looksBy(key) {
+			return full("Link found by this value")
+		}
 		for _, dep := range a.dependencies() {
 			if f.Name == dep.source || f.Name == dep.target {
 				return full(dep.kind)
@@ -149,6 +152,28 @@ func (a *Engine) planEdit(r Resource, in Row) ExecutionPlan {
 		}
 	}
 	return p
+}
+
+// looksBy tells whether a link of the record is found by one of its values.
+func (r *Resource) looksBy(name string) bool {
+	return slices.ContainsFunc(r.Fields, func(f Field) bool {
+		j := f.Infer
+		if j == nil || !j.Always {
+			return false
+		}
+		if j.If == name {
+			return true
+		}
+		for _, pairs := range []map[string]string{j.Match, j.Latest, j.Until, j.Upto} {
+			for _, own := range pairs {
+				what, times, by := scaling(own)
+				if name == what || name == times || name == by {
+					return true
+				}
+			}
+		}
+		return false
+	})
 }
 
 // Only called inside the decision lock. Adopt the change in memory after

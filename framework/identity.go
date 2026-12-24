@@ -624,7 +624,7 @@ func (a *Engine) checkDefinitions() error {
 		for i, values := range []Row{d.Require, d.Set} {
 			for key, v := range values {
 				f := r.field(key)
-				if f == nil || f.protected() || f.Managed || !f.check(v) && !relativeDay(*f, v) && !(i == 1 && (a.isWho(*f, v) || isNow(*f, v) || r.ownValue(*f, v) != nil)) || f.Key == "id" || f.Key == "version" {
+				if f == nil || f.protected() || f.Managed || !f.check(v) && !relativeDay(*f, v) && !(i == 1 && (a.isWho(*f, v) || isNow(*f, v) || r.ownValue(*f, v, a.alwaysFilled(d, v)) != nil)) || f.Key == "id" || f.Key == "version" {
 					return fmt.Errorf("invalid action value %s", key)
 				}
 			}
@@ -814,4 +814,12 @@ func (a *Engine) checkDefinitions() error {
 		secrets[id.Secret] = true
 	}
 	return nil
+}
+
+// alwaysFilled tells whether the view of an action only has records with a value
+// in the field that it copies.
+func (a *Engine) alwaysFilled(d Action, v any) bool {
+	return slices.ContainsFunc(a.config.Views[d.Resource][d.Scope], func(rule Condition) bool {
+		return rule.Op == "present" && "$"+rule.Field == v
+	})
 }

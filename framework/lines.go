@@ -418,6 +418,15 @@ func (a *Engine) applyLines(s *State, route string, parent Row, list []Row) (boo
 func (a *Engine) letGo(s *State, route string, id int) error {
 	for _, r := range a.model {
 		for _, f := range r.Fields {
+			if f.Ref == route && f.Infer != nil && f.Infer.Live {
+				ids := map[int]bool{}
+				for _, x := range s.where(r.Route, f.Key, float64(id)) {
+					ids[num(x["id"])] = true
+				}
+				if e := a.linkAgain(s, r, f, ids); e != nil {
+					return e
+				}
+			}
 			if f.Ref != route || !f.Cleared {
 				continue
 			}

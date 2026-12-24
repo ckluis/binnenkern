@@ -283,7 +283,7 @@ func (a *Engine) checkFormulas() error {
 					return fmt.Errorf("invalid source %q for %s", from, f.Name)
 				}
 				src := a.resource(via.Ref).field(key)
-				if src == nil || src.protected() || src.Type != f.Type || src.Ref != f.Ref || !r.copies(f, src, a.config.AccountingCurrency, at == len(f.sources())-1) {
+				if src == nil || src.protected() || src.Type != f.Type || (src.Ref != f.Ref && !(src.Key == "id" && r.field(link).Ref == f.Ref)) || !r.copies(f, src, a.config.AccountingCurrency, at == len(f.sources())-1) {
 					return fmt.Errorf("invalid source %q for %s", from, f.Name)
 				}
 				if times, by := f.factors(from); times+by != "" && (f.Type != "number" || !r.scalable(times, by) || slices.ContainsFunc(f.scales(), func(name string) bool {
@@ -892,13 +892,14 @@ func (a *Engine) fill(s *State, r Resource, before, x, input Row, create bool) {
 
 // ownValue is the field whose value an action copies within the record, as in
 // {"iss_before": "$iss_answered"}. It reads the value from before the action.
-func (r *Resource) ownValue(f Field, v any) *Field {
+// Filled says that the other field has a value whenever the action runs.
+func (r *Resource) ownValue(f Field, v any, filled bool) *Field {
 	text, _ := v.(string)
 	if !strings.HasPrefix(text, "$") {
 		return nil
 	}
 	from := r.fieldOrNil(text[1:])
-	if from == nil || from.Type != f.Type || from.Ref != f.Ref || from.Optional && !f.Optional || from.protected() || !from.alike(f) {
+	if from == nil || from.Type != f.Type || from.Ref != f.Ref || from.Optional && !f.Optional && !filled || from.protected() || !from.alike(f) {
 		return nil
 	}
 	return from
@@ -920,8 +921,8 @@ func (a *Engine) effects(d Action, x Row) Row {
 			out[k] = a.whoever()
 		} else if f != nil && isNow(*f, v) {
 			out[k] = a.now().Format(momentText)
-		} else if f != nil && r.ownValue(*f, v) != nil {
-			out[k] = x[r.ownValue(*f, v).Key]
+		} else if f != nil && r.ownValue(*f, v, true) != nil {
+			out[k] = x[r.ownValue(*f, v, true).Key]
 		}
 	}
 	return out
