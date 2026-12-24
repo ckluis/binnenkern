@@ -462,6 +462,9 @@ func (a *Engine) CheckTotals(ctx context.Context, repair bool) (checked int, wro
 	if a.db == nil {
 		return 0, nil, fmt.Errorf("stored totals need PostgreSQL")
 	}
+	// Another version of the configuration waits until this is done.
+	a.mu.RLock()
+	defer a.mu.RUnlock()
 	tx, e := a.db.BeginTx(ctx, nil)
 	if e != nil {
 		return 0, nil, e
