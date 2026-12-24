@@ -392,6 +392,7 @@ These settings belong to a field that refers to another record.
 - `"fits": "places"` accepts only records in that view of the other resource, and offers only those in forms and searches. Links that were saved before keep working.
 - `"differs": "trf_whs_from_fk"` refuses the record that the other field already names, such as a transfer to the warehouse it starts from. With the id of the record itself, such as `"differs": "iss_id"`, a record cannot name itself. An action that offers `Choices` leaves it out.
 - `"unless": "tim_iss_fk"` asks for this optional field or the other one, such as hours on a project or on an issue. Without either, the server refuses the record.
+- `"loose": true` says that the link is a habit. When two records link to the same kind of record, such as a delivery and its order to a customer, the server refuses them if they name different ones. The usual supplier of a product is loose, so a price or a problem can name another supplier.
 - `"cleared": true` lets people remove a document line that this optional link refers to. The link becomes empty and the record stays.
 
 A link can also follow other fields. This one names the stock record of a product in a warehouse:

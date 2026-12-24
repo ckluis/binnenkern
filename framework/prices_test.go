@@ -450,3 +450,41 @@ func (a *suite) calculated(form url.Values) string {
 	}
 	return w.Body.String()
 }
+
+// A record agrees with the firm its good belongs to, unless that link is loose
+// and only names the usual one.
+func TestLooseLinks(t *testing.T) {
+	with := func(more string) []string {
+		return []string{
+			`{"name":"god_price"`, `{"name":"god_frm_fk","label":"firm","type":"integer","description":"A field.","optional":true` + more + `},{"name":"god_price"`,
+			`{"name":"ofr_extra"`, `{"name":"ofr_god_fk","label":"good","type":"integer","description":"A field.","optional":true},{"name":"ofr_extra"`,
+		}
+	}
+	for _, status := range []int{200, 422} {
+		more := `,"loose":true`
+		if status != 200 {
+			// The second application has no database of its own.
+			more = ""
+			t.Setenv("BK_PRICES_TEST_DATABASE", "")
+		}
+		a, _ := bazaar(t, with(more)...)
+		a.do("PATCH", "/api/goods/1", `{"god_version":1,"god_frm_fk":1}`, 200)
+		ask := a.made("asks", "ask", `{"ask_name":"Saws","ask_lines":[{"akl_god_fk":1,"akl_count":1}],"ask_firms":[{"akf_frm_fk":1}]}`)
+		offer := func(firm, status int) {
+			t.Helper()
+			a.do("POST", "/api/offers", fmt.Sprintf(`{"ofr_name":"Saws","ofr_ask_fk":%d,"ofr_god_fk":1,"ofr_frm_fk":%d,"offer_lines":[{"ofl_god_fk":1,"ofl_count":1}]}`, ask, firm), status)
+		}
+		offer(1, 200)
+		offer(2, status)
+		// The usual firm can change afterwards only when nothing depends on it.
+		a.do("PATCH", "/api/goods/1", `{"god_version":2,"god_frm_fk":2}`, status)
+	}
+	for _, x := range [][2]string{{`"name":"god_price"`, `"loose":true,"name":"god_price"`}, {`"name":"oln_pri_fk"`, `"loose":true,"name":"oln_pri_fk"`}} {
+		if a, e := bk.Open(bk.Options{Dir: trading(t, x[0], x[1]), CheckOnly: true}); e == nil {
+			a.Close()
+			t.Errorf("%s was accepted", x[1])
+		} else if !strings.Contains(e.Error(), "cannot be loose") {
+			t.Error(e)
+		}
+	}
+}

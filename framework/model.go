@@ -105,6 +105,9 @@ type Field struct {
 	// written on has to belong to the project of those hours. The id of this record
 	// asks for a record of its own, such as one of the units of this product.
 	Agrees map[string]string `json:"agrees,omitempty"`
+	// Loose is a link that says nothing about the records that link here. A
+	// product has a usual supplier, and others can sell it too.
+	Loose bool `json:"loose,omitempty"`
 	// None names the words for an empty choice, on a linked record or on this one,
 	// such as the unit a product is counted in. The choice is then offered while a
 	// line is written, and 0 chooses none although another value would be copied.
@@ -1544,7 +1547,7 @@ func (a *Engine) validateRecords(s State, r *Resource, pick map[string]map[int]b
 					// An optional link left empty, here or on the parent, makes no claim, and
 					// neither does a link with a role, such as the account it was booked to.
 					// A link that the application sets says nothing about the others.
-					if own.Derived || parent.Derived || own.Optional && x[own.Key] == nil || parent.Optional && own.Optional && ref[parent.Key] == nil {
+					if own.Derived || parent.Derived || parent.Loose || own.Optional && x[own.Key] == nil || parent.Optional && own.Optional && ref[parent.Key] == nil {
 						continue
 					}
 					if own.Ref == parent.Ref && own.From == "" && own.Name == r.prefix()+"_"+a.resource(parent.Ref).prefix()+"_fk" && parent.Name == target.prefix()+"_"+a.resource(parent.Ref).prefix()+"_fk" && ref[parent.Key] != x[own.Key] {

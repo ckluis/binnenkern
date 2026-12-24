@@ -339,6 +339,9 @@ func (a *Engine) checkLinks(r *Resource, f Field) error {
 			return fmt.Errorf("%s cannot agree on %s", f.Name, own)
 		}
 	}
+	if f.Loose && (f.Ref == "" || f.Derived) {
+		return fmt.Errorf("%s cannot be loose", f.Name)
+	}
 	if f.Cleared && (!f.Optional || !a.isLine(f.Ref)) {
 		return fmt.Errorf("%s cannot be cleared", f.Name)
 	}
