@@ -65,6 +65,23 @@ func (a *Engine) prior(period string) string {
 	return first.AddDate(0, 0, -days).Format(time.DateOnly) + ".." + first.AddDate(0, 0, -1).Format(time.DateOnly)
 }
 
+// following is the period after a month, quarter or year.
+func (a *Engine) following(period string) string {
+	from, _, ok := a.span(period)
+	first, e := time.Parse(time.DateOnly, from)
+	switch {
+	case !ok || e != nil:
+		return ""
+	case quarterPattern.MatchString(period):
+		return a.quarterAt(first, 1)
+	case monthPattern.MatchString(period):
+		return first.AddDate(0, 1, 0).Format("2006-01")
+	case yearPattern.MatchString(period):
+		return first.AddDate(1, 0, 0).Format("2006")
+	}
+	return ""
+}
+
 // periodName writes a period for a heading.
 func (a *Engine) periodName(period string) string {
 	from, until, ok := a.span(period)
@@ -101,8 +118,15 @@ func (a *Engine) periods(kind string, count int) ([]string, error) {
 	default:
 		return nil, fmt.Errorf("expected month, quarter or year")
 	}
+	if count < 0 {
+		// Those that still come, the last one first.
+		count = min(-count, 60)
+		for range count {
+			period = a.following(period)
+		}
+	}
 	out := []string{}
-	for range min(max(count, 0), 60) {
+	for range min(count, 60) {
 		out = append(out, period)
 		period = a.prior(period)
 	}

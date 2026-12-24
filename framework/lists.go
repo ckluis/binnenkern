@@ -594,8 +594,16 @@ func (v *view) batches(route string) []Row {
 	for _, name := range v.a.batchable(route) {
 		d := v.a.config.Actions[name]
 		var fields, own []Field
+		choices := map[string][]Row{}
 		for _, k := range d.Inputs {
 			f := *v.a.input(d, k)
+			if v.a.sameForAll(d, k) {
+				choices[k] = []Row{}
+				list, _ := v.a.chosen(d, k, Row{})
+				for _, row := range list {
+					choices[k] = append(choices[k], v.a.context(*v.a.resource(f.Ref), row, 0))
+				}
+			}
 			_, suggested := d.Suggest[k]
 			if suggested || slices.ContainsFunc(d.lineRules(), func(rule LineRule) bool { return rule.Spread == k }) {
 				own = append(own, f)
@@ -608,7 +616,7 @@ func (v *view) batches(route string) []Row {
 				fields = append(fields, f)
 			}
 		}
-		out = append(out, Row{"name": name, "label": d.caption(name), "description": d.Description, "fields": fields, "own": own, "lines": len(d.lineRules()) > 0})
+		out = append(out, Row{"name": name, "label": d.caption(name), "description": d.Description, "fields": fields, "choices": choices, "own": own, "lines": len(d.lineRules()) > 0})
 	}
 	return out
 }
@@ -648,8 +656,15 @@ func (a *Engine) alone(d Action, x Row) bool {
 	}
 	return !d.Attach.asks() || a.sure(d, x) > 0
 }
+
+// sameForAll tells whether an action offers the same records for an input,
+// whatever record it runs on.
+func (a *Engine) sameForAll(d Action, key string) bool {
+	c, limited := d.Choices[key]
+	return limited && !c.First && len(c.Match) == 0 && a.input(d, key).Differs == ""
+}
 func (a *Engine) checkBatch(name string, d Action) error {
-	if d.Batch && (d.Event != "" || d.Extension != nil || slices.ContainsFunc(slices.Collect(maps.Values(d.Choices)), func(c Choice) bool { return !c.First }) || d.Attach.asks() && d.Attach.Suggest == "") {
+	if d.Batch && (d.Event != "" || d.Extension != nil || slices.ContainsFunc(slices.Collect(maps.Keys(d.Choices)), func(k string) bool { return !d.Choices[k].First && !a.sameForAll(d, k) }) || d.Attach.asks() && d.Attach.Suggest == "") {
 		return fmt.Errorf("action %s cannot run on several records", name)
 	}
 	return nil

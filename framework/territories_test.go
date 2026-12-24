@@ -117,3 +117,27 @@ func TestPlacesByRules(t *testing.T) {
 	a.do("POST", "/api/actions/hand_over", `{"id":3,"version":`+version(3)+`}`, 409)
 	check("/api/customers/1", "/api/customers/4")
 }
+
+// Several records at once can choose from a view, as long as the choice is the
+// same for each of them.
+func TestChoicesForSeveral(t *testing.T) {
+	give := `"hand_over":{`
+	choose := func(choice string) string {
+		return `"give":{"Description":"Put customers in an area.","Resource":"customers","Inputs":["cus_are_own_fk"],"Choices":{"cus_are_own_fk":` + choice + `},"Batch":true},` + give
+	}
+	views := []string{`"Views":{`, `"Views":{"areas":{"kept":[{"Field":"are_usr_fk","Op":"present"}]},`}
+	dir := placed(t, append(views, give, choose(`{"Scope":"kept"}`))...)
+	page := `<main id="content">{{range batches "customers"}}{{.name}}:{{range index .choices "cus_are_own_fk"}} {{.are_name}}{{end}};{{end}}</main>`
+	if e := os.WriteFile(filepath.Join(dir, "pages/several.html"), []byte(page), 0o600); e != nil {
+		t.Fatal(e)
+	}
+	a := open(t, bk.Options{Dir: dir, HoldSchedules: true})
+	has(t, a.get("/several"), "give: North;", "hand_over:;")
+	has(t, a.do("POST", "/api/actions/give/each", `{"rows":[{"id":3,"version":1},{"id":4,"version":1}],"cus_are_own_fk":1}`, 200), `"done":[`, `"failed":[]`)
+	refused := a.do("POST", "/api/actions/give/each", `{"rows":[{"id":3,"version":2}],"cus_are_own_fk":2}`, 200)
+	has(t, refused, `"done":[]`)
+	_, e := bk.Open(bk.Options{Dir: placed(t, append(views, give, choose(`{"Match":{"are_usr_fk":"$cus_usr_fk"}}`))...), HoldSchedules: true})
+	if e == nil || !strings.Contains(e.Error(), "cannot run on several records") {
+		t.Error(e)
+	}
+}

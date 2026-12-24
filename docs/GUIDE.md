@@ -658,7 +658,7 @@ A period is one of these, in the API, in MCP and in the `period` parameter of a 
 }}
 ```
 
-The answer has the first and last day in `from` and `until`. In a page, `report "balance" "2026-11"` asks for one period whatever the address says. `periods "month" 12` lists this month and the eleven before it, and also takes `quarter` or `year`. `prior`, `periodName` and `periodSpan` give the period before, its name and its days. `Less` and `NetBy` also work for quantities, such as units in and out of a warehouse. In a page, `.Of` reads the balance or the sum of one group: `($sets.units.Of .bin_id)`. `orderBy` sorts rows by a field, and a minus in front, as in `"-per_end"`, puts the highest first.
+The answer has the first and last day in `from` and `until`. In a page, `report "balance" "2026-11"` asks for one period whatever the address says. `periods "month" 12` lists this month and the eleven before it, and also takes `quarter` or `year`. A negative number lists those that still come, the last one first. `prior`, `periodName` and `periodSpan` give the period before, its name and its days. `Less` and `NetBy` also work for quantities, such as units in and out of a warehouse. In a page, `.Of` reads the balance or the sum of one group: `($sets.units.Of .bin_id)`. `orderBy` sorts rows by a field, and a minus in front, as in `"-per_end"`, puts the highest first.
 
 ### Close a period
 
@@ -720,7 +720,7 @@ Templates build the controls from `listFields`, `activeFilters`, `columns`, `cel
 
 Each record is its own decision with its own version check, so one that no longer fits does not stop the rest. The answer lists `done` and `failed`, with a reason for each refusal. An input with a `Suggest` that you leave out gets the suggestion of each record, such as its own balance. Lines go in full. A text that must be unique ends with the number of its record. Because of the versions, sending the same request again does nothing twice, also without an idempotency key.
 
-In a page, put the rows in `data-collection`, give each checkbox `data-pick`, `value="ID:VERSION"` and `data-runs="{{runs .route .id}}"`, and add a form with `data-each="NAME"` for each entry of `batches`. An element with `data-when="NAME"` shows when that action fits a selected row.
+In a page, put the rows in `data-collection`, give each checkbox `data-pick`, `value="ID:VERSION"` and `data-runs="{{runs .route .id}}"`, and add a form with `data-each="NAME"` for each entry of `batches`. An element with `data-when="NAME"` shows when that action fits a selected row. An input with `Choices` works here when they are a view alone, the same for every row. The entry then has them in `choices`.
 
 **The same value for several records.** `POST /api/ROUTE/each` with `{"rows": [...], "values": {"tsk_usr_owner_fk": 4}}` changes fields instead of running an action, under the same rules and with the same answer. `null` empties a field. It needs the right to edit the record kind. Values that must be unique are refused, and so are choices that need an action. In a page, `data-when="-change"` and `data-each="-change"` mark the button and the form, `changes .route` lists the fields, `data-change-field="ROUTE"` goes on the select and `data-change-value` on an empty element that receives the right input.
 
@@ -2006,7 +2006,7 @@ Nothing is saved, so the answer is always that of the documents that are open no
 
 `Moved` lists what changed in the last days, from the history: deals that are new, came in from another period, went out, were won or lost, or changed their amount or judgment. `Effect` adds up each kind.
 
-`GET /api/forecasts/outlook` and the tool `forecast` answer the same. `Figures` in a policy gives the right. `"outlook": "person"` keeps a role to its own figures and those of the people below it.
+`GET /api/forecasts/outlook` and the tool `forecast` answer the same. `Figures` in a policy gives the right. `"outlook": "person"` keeps a role to its own figures and those of the team that its login has.
 
 ### Keep to a budget
 

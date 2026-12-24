@@ -375,7 +375,10 @@ func (a *Engine) forecast(name string, ask url.Values, editor bool) (Row, error)
 	main := a.main()
 	d := main.config.Forecasts[name]
 	r := main.resource(d.Resource)
-	period := cmp.Or(ask.Get("period"), a.quarter(0))
+	period := cmp.Or(ask.Get("period"), "current")
+	if period == "current" {
+		period = a.quarter(0)
+	}
 	from, until, ok := a.span(period)
 	if !ok || from == "" || until == "" {
 		return nil, fmt.Errorf("use a period such as 2026-11, 2026-Q4, 2026 or 2026-11-01..2026-11-15")

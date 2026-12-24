@@ -228,3 +228,22 @@ func TestForecasts(t *testing.T) {
 	is(fmt.Sprint(ask("").Moved), "[{Up 2 60}]")
 	check("/api/forecasts/sales", "/api/forecasts/sales?by=team")
 }
+
+// A forecast can ask for the quarter of today, a page can offer periods that
+// still come, and a refused repeat names everything that two records share.
+func TestComingPeriods(t *testing.T) {
+	o := bk.Options{Dir: aiming(t), HoldSchedules: true, Now: func() time.Time { return time.Date(2026, 11, 15, 12, 0, 0, 0, time.UTC) }}
+	page := `<main id="content">{{range periods "quarter" -2}}{{.}} {{end}}| {{range periods "month" -2}}{{.}} {{end}}| {{range periods "year" -1}}{{.}} {{end}}</main>`
+	if e := os.WriteFile(filepath.Join(o.Dir, "pages/coming.html"), []byte(page), 0o600); e != nil {
+		t.Fatal(e)
+	}
+	a := open(t, o)
+	has(t, a.get("/coming"), "2027-Q2 2027-Q1 | 2027-01 2026-12 | 2027 ")
+	has(t, a.get("/api/forecasts/sales?period=current"), `"Period":"2026-Q4"`)
+	has(t, a.do("POST", "/api/goals", `{"gol_period":"2026-Q4","gol_usr_fk":1,"gol_amount":1}`, 422), "is already used by another goal of this ")
+	refused := a.do("POST", "/api/goals", `{"gol_period":"2026-Q1","gol_amount":1}`, 422)
+	has(t, refused, "is already used by another goal")
+	if strings.Contains(refused, "of this") {
+		t.Error("names an empty field: ", refused)
+	}
+}

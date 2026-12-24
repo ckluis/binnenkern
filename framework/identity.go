@@ -522,7 +522,7 @@ func (a *Engine) checkDefinitions() error {
 					return fmt.Errorf("unknown scope %s", c.Scope)
 				}
 				for _, rule := range rules {
-					if r.field(rule.Field) == nil || r.field(rule.Field).protected() || len(rule.Values) == 0 || !slices.Contains([]string{"eq", "not", "lt", "gt", "gte", "lte"}, rule.Op) {
+					if r.field(rule.Field) == nil || r.field(rule.Field).protected() || rule.Op != "missing" && rule.Op != "present" && (len(rule.Values) == 0 || !slices.Contains([]string{"eq", "not", "lt", "gt", "gte", "lte"}, rule.Op)) {
 						return fmt.Errorf("invalid condition in %s", c.Scope)
 					}
 				}

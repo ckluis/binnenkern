@@ -1472,7 +1472,18 @@ func (a *Engine) validateRecords(s State, r *Resource, pick map[string]map[int]b
 				if repeated(group, f.Key, v, func(y Row) bool {
 					return !slices.ContainsFunc(f.Within, func(k string) bool { return y[r.field(k).Key] != x[r.field(k).Key] })
 				}) {
-					return f.taken(v, strings.ToLower(r.noun())+" of this "+strings.ToLower(r.field(f.Within[0]).Label))
+					// Name what they share. What both leave empty says nothing.
+					by := strings.ToLower(r.noun())
+					var same []string
+					for _, k := range f.Within {
+						if x[r.field(k).Key] != nil {
+							same = append(same, strings.ToLower(r.field(k).Label))
+						}
+					}
+					if len(same) > 0 {
+						by += " of this " + strings.Join(same, " and ")
+					}
+					return f.taken(v, by)
 				}
 			}
 			if f.Unique && v != nil && repeated(f.Name, f.Key, v, func(Row) bool { return true }) {
