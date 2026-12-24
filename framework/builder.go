@@ -55,6 +55,24 @@ type reportSum struct {
 // adds tells whether the numbers of the groups add up to the total.
 func (m reportSum) adds() bool { return m.How == "count" || m.How == "sum" }
 
+// watches lists the records whose changes can change the answer.
+func (p *reportAsk) watches() []string {
+	out := []string{p.r.Route}
+	for _, b := range p.by {
+		if b.link != nil {
+			out = append(out, b.link.Ref)
+		}
+		if b.f.Ref != "" {
+			out = append(out, b.f.Ref)
+		}
+	}
+	if l := p.a.config.Lines[p.r.Route]; l.Parent != "" {
+		out = append(out, l.Parent)
+	}
+	slices.Sort(out)
+	return slices.Compact(out)
+}
+
 type reportAsk struct {
 	a     *Engine
 	r     *Resource
@@ -90,9 +108,6 @@ func howLabel(kind, how string) string {
 func (a *Engine) reportable(route string) *Resource {
 	r := a.resource(route)
 	if r == nil || slices.Contains(a.internal(), route) || slices.Contains(a.config.Singles, route) {
-		return nil
-	}
-	if a.policy != nil && slices.Contains(a.policy.Inside, route) {
 		return nil
 	}
 	at := route
@@ -163,7 +178,7 @@ func (a *Engine) readSum(r *Resource, text string) (reportSum, bool) {
 		if !reportField(m.f) || !reportField(m.until) || m.f.kind() != "date" || m.until.kind() != "date" || howLabel("days", how) == "" {
 			return m, false
 		}
-		m.Unit, m.Label = "days", howLabel("days", how)+" days from "+lowerFirst(m.f.Label)+" to "+lowerFirst(m.until.Label)
+		m.Unit, m.Label = "days", howLabel("days", how)+" days from "+dayName(m.f)+" to "+dayName(m.until)
 		return m, true
 	}
 	f := r.field(name)
@@ -176,6 +191,9 @@ func (a *Engine) readSum(r *Resource, text string) (reportSum, bool) {
 			return m, false
 		}
 		m.Unit, m.Label = m.f.Unit, howLabel(kind, how)+" "+lowerFirst(f.Label)
+		if how == "sum" && strings.HasPrefix(f.Label, "Total") {
+			m.Label = f.Label
+		}
 	case "yesno":
 		if m.f = f; how != "share" {
 			return m, false
@@ -199,6 +217,9 @@ func (a *Engine) behind(f *Field) string {
 	}
 	return f.Label
 }
+
+// dayName says Started on as started, so two of them read well in a row.
+func dayName(f *Field) string { return lowerFirst(strings.TrimSuffix(f.Label, " on")) }
 
 // lowerFirst leaves a word in capitals, such as ARR, as it is.
 func lowerFirst(s string) string {
@@ -1038,6 +1059,9 @@ func (p *reportAsk) work() (*reportAnswer, error) {
 	keys := p.keys(first, got, eachFirst)
 	if len(p.by) == 2 {
 		p.series(out, got)
+		for _, x := range out.Series {
+			out.Total.Cells = append(out.Total.Cells, x.Values[0])
+		}
 	}
 	start := ""
 	if from, _, ok := p.a.span(p.a.moving(p.period)); ok && from != "" {

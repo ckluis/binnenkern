@@ -219,13 +219,14 @@ func TestOwnReports(t *testing.T) {
 	has(t, a.get("/report?on=sales&by=sal_status&chart=share"), "bk-whole", "87.5%")
 	has(t, a.get("/report?on=customers&by=cus_gone"), "problem:")
 	has(t, a.do("GET", "/report?on=sales&daysFrom=sal_day&daysUntil=sal_done", "", 303))
+	without(t, a.get("/report?on=sales&by=sal_day:month&by=sal_status"), "style=")
 	csv := a.get("/api/own-reports?format=csv&" + lines + "&by=sln_sal_fk.sal_day:month&by=sln_status")
 	has(t, csv, "\ufeffsal · day,Draft,Sent,Total\r\n2025-07-01,0,600,600\r\n", "\r\nWithout sal · day,0,20,20\r\n")
 
 	var paths []string
 	for _, on := range []string{
 		"on=sales&by=sal_cus_fk&by=sal_status&sum=count&sum=sal_day..sal_done:med", "on=sales&by=sal_day:week&by=sal_usr_fk", "on=sales&q=mill&by=sal_status", "on=sales&where=sal_usr_fk:has:bo", "on=sales&where=sal_cus_fk.cus_grp_fk:missing", "on=sales&where=sal_cus_fk.cus_name:eq:Mill&by=sal_paid", "on=sales&where=sal_cus_fk.cus_grp_fk:not:1",
-		lines + "&by=sln_god_fk&by=sln_sal_fk.sal_day:month&sum=sln_count:min", lines + "&scope=sent&by=sln_sal_fk.sal_day:quarter&by=sln_sal_fk.sal_cus_fk", lines + "&scope=sent&dated=sln_sal_fk.sal_day&period=2026-07-02..2026-07-14&compare=prior", lines + "&scope=sent&by=sln_sal_fk.sal_usr_fk&dated=sln_sal_fk.sal_day&period=lastMonth", "on=sales&dated=sal_day&period=2030", "on=sales&by=sal_status&dated=sal_day&period=2030", "on=backs&by=bak_day:day", "on=goods&by=god_kind&by=god_name",
+		lines + "&by=sln_god_fk&by=sln_sal_fk.sal_day:month&sum=sln_count:min", lines + "&scope=sent&by=sln_sal_fk.sal_day:quarter&by=sln_sal_fk.sal_cus_fk", lines + "&scope=sent&dated=sln_sal_fk.sal_day&period=2026-07-02..2026-07-14&compare=prior", lines + "&scope=sent&by=sln_sal_fk.sal_usr_fk&dated=sln_sal_fk.sal_day&period=lastMonth", "on=sales&dated=sal_day&period=2030", "on=sales&by=sal_status&dated=sal_day&period=2030", "on=buys&by=buy_day:day", "on=customers&by=cus_name&by=cus_grp_fk",
 	} {
 		paths = append(paths, "/api/own-reports?"+on)
 	}

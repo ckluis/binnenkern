@@ -27,6 +27,9 @@ type Stages struct {
 	Done     string   `json:"Done,omitempty"`
 	Finished []string `json:"Finished"`
 	Opens    string
+	// Added is the day a record was made. With it reports can tell how long work
+	// waits before somebody starts.
+	Added string `json:"Added,omitempty"`
 	// Started is the day a record first reached one of the kinds in Active.
 	Started string   `json:"Started,omitempty"`
 	Active  []string `json:"Active,omitempty"`
@@ -115,6 +118,11 @@ func (a *Engine) checkStages() error {
 		}
 		if (c.Started == "") != (len(c.Active) == 0) {
 			return fmt.Errorf("the stages of %s need both Started and Active", route)
+		}
+		if c.Added != "" {
+			if f := r.field(c.Added); f == nil || f.Type != "date" || !f.Optional || !f.Derived {
+				return wrong(c.Added)
+			}
 		}
 		if c.Started != "" {
 			if f := r.field(c.Started); f == nil || f.Type != "date" || !f.Optional || !f.Derived {
@@ -281,6 +289,9 @@ func (a *Engine) keepsStage(s *State, r Resource, before, x, input Row, create b
 	x[stage.Key] = want
 	if done != "" {
 		x[done] = c.finished(want)
+	}
+	if f := r.field(c.Added); f != nil && create && x[f.Key] == nil {
+		x[f.Key] = a.day(0)
 	}
 	if c.Started != "" {
 		if f := r.field(c.Started); x[f.Key] == nil && slices.Contains(c.Active, want) {

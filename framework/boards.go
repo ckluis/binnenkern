@@ -22,7 +22,16 @@ type shownTile struct {
 	Always bool
 	// Gone tells the maker why there is nothing to see.
 	Gone string
+	Last bool
 }
+
+// Back and On are the places before and after this one, and Less and More the
+// widths next to its own.
+func (t shownTile) Back() int { return t.At - 1 }
+func (t shownTile) On() int   { return t.At + 1 }
+func (t shownTile) Less() int { return t.Wide - 1 }
+func (t shownTile) More() int { return t.Wide + 1 }
+
 type boardPage struct {
 	Board  keptReport
 	Boards []keptReport
@@ -72,10 +81,11 @@ func (v *view) ownBoard() (*boardPage, error) {
 		}
 		out.Board = out.Boards[i]
 	} else if len(out.Boards) > 0 {
-		// The ones for a role say more to it than those for everybody.
+		// The ones for a role say more to it than those for everybody. An
+		// administrator has them all, and starts with what is for everybody.
 		out.Board = out.Boards[0]
 		for _, k := range out.Boards {
-			if x, ok := c.Boards.Ready[k.ID]; k.Mine || ok && len(x.Roles) > 0 {
+			if x, ok := c.Boards.Ready[k.ID]; k.Mine || ok && (len(x.Roles) > 0) == (a.policy != nil) {
 				out.Board = k
 				break
 			}
@@ -151,6 +161,9 @@ func (v *view) ownBoard() (*boardPage, error) {
 			}
 			tiles[i].Answer = x
 		}
+	}
+	if len(tiles) > 0 {
+		tiles[len(tiles)-1].Last = true
 	}
 	out.Tiles = tiles
 	return out, nil
@@ -289,6 +302,8 @@ func (a *Engine) keepBoard(id string, form url.Values) (Row, error) {
 type reportEntry struct {
 	Key, Label, Href string
 	Active           bool
+	// Line tells that these are the lines of a document.
+	Line bool
 }
 type reportMenu struct {
 	Title   string
@@ -338,6 +353,44 @@ type reportPage struct {
 	Roles  []reportEntry
 }
 
+// Yours, Others and Ones are the three parts of a library: what the reader made,
+// what others share, and what comes with the application.
+func (p *reportPage) Yours() []keptReport  { return yours(p.Reports) }
+func (p *reportPage) Others() []keptReport { return others(p.Reports) }
+func (p *reportPage) Ones() []keptReport   { return ones(p.Reports) }
+func (p *boardPage) Yours() []keptReport   { return yours(p.Boards) }
+func (p *boardPage) Others() []keptReport  { return others(p.Boards) }
+func (p *boardPage) Ones() []keptReport    { return ones(p.Boards) }
+
+// Watch names the records of the page for data-watch, so it draws itself again
+// when they change and not for anything else.
+func (p *reportPage) Watch() string {
+	if p.Answer == nil {
+		return "none"
+	}
+	return strings.Join(p.Answer.ask.watches(), " ")
+}
+func (p *boardPage) Watch() string {
+	out := []string{"none"}
+	for _, t := range p.Tiles {
+		if t.Answer != nil {
+			out = append(out, t.Answer.ask.watches()...)
+		}
+	}
+	slices.Sort(out)
+	return strings.Join(slices.Compact(out), " ")
+}
+
+func yours(all []keptReport) []keptReport {
+	return some(all, func(k keptReport) bool { return k.Mine })
+}
+func others(all []keptReport) []keptReport {
+	return some(all, func(k keptReport) bool { return !k.Mine && !k.Ready })
+}
+func ones(all []keptReport) []keptReport {
+	return some(all, func(k keptReport) bool { return k.Ready })
+}
+
 func (a *Engine) shareWith(shared string) []reportEntry {
 	var out []reportEntry
 	for _, role := range a.roleNames() {
@@ -373,7 +426,7 @@ func (v *view) ownReportPage() (*reportPage, error) {
 	}
 	for i := range a.model {
 		if r := a.reportable(a.model[i].Route); r != nil {
-			out.Sources = append(out.Sources, reportEntry{Key: r.Route, Label: r.plural(), Href: address(out.Here, url.Values{"on": {r.Route}}), Active: r.Route == ask.Get("on")})
+			out.Sources = append(out.Sources, reportEntry{Key: r.Route, Label: r.plural(), Href: address(out.Here, url.Values{"on": {r.Route}}), Active: r.Route == ask.Get("on"), Line: a.isLine(r.Route)})
 		}
 	}
 	slices.SortFunc(out.Sources, func(x, y reportEntry) int { return strings.Compare(x.Label, y.Label) })
@@ -497,6 +550,9 @@ func (v *view) ownReportPage() (*reportPage, error) {
 		out.Scopes = append(out.Scopes, reportEntry{Key: name, Label: humanName(name), Href: set("scope", name), Active: name == ask.Get("scope")})
 	}
 	if len(out.Scopes) > 0 {
+		if name := ask.Get("scope"); name != "" && !slices.ContainsFunc(out.Scopes, func(x reportEntry) bool { return x.Active }) {
+			out.Scopes = append(out.Scopes, reportEntry{Key: name, Label: humanName(name), Href: set("scope", name), Active: true})
+		}
 		out.Scopes = slices.Insert(out.Scopes, 0, reportEntry{Label: "All " + strings.ToLower(r.plural()), Href: set("scope", ""), Active: ask.Get("scope") == ""})
 	}
 	if out.Answer, e = p.work(); e != nil {

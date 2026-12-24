@@ -2,6 +2,7 @@ package binnenkern
 
 import (
 	"cmp"
+	_ "embed"
 	"encoding/csv"
 	"encoding/json"
 	"fmt"
@@ -12,6 +13,9 @@ import (
 	"strings"
 	"unicode/utf8"
 )
+
+//go:embed reports.js
+var reportsJS string
 
 // OwnReports lets people build reports and keep them. A report is an address,
 // so what is kept is its name, that address, who made it and who else sees it.
@@ -180,8 +184,13 @@ func tidyReport(q url.Values) (url.Values, bool) {
 	}
 	if q.Has("daysFrom") {
 		if from, until := q.Get("daysFrom"), q.Get("daysUntil"); from != "" && until != "" && from != until {
-			next["sum"] = append(slices.Clone(next["sum"]), from+".."+until+":avg")
+			sums := slices.Clone(next["sum"])
+			if len(sums) == 0 {
+				sums = []string{"count"}
+			}
+			next["sum"] = append(sums, from+".."+until+":"+cmp.Or(q.Get("daysHow"), "avg"))
 		}
+		next.Del("daysHow")
 		next.Del("daysFrom")
 		next.Del("daysUntil")
 		tidy = true
@@ -201,8 +210,10 @@ func tidyReport(q url.Values) (url.Values, bool) {
 type keptReport struct {
 	// ID is a number, or the name of one that comes with the application.
 	ID, Name, About, Query, By string
-	Href                       string
-	Mine, Ready                bool
+	// On is what it counts, such as orders.
+	On          string
+	Href        string
+	Mine, Ready bool
 	// Shared is who else sees it, and Roles the same in words.
 	Shared string
 	Roles  []string
@@ -273,6 +284,9 @@ func (a *Engine) onShelf(s shelf) []keptReport {
 func (a *Engine) readyFor(roles []string) bool {
 	return len(roles) == 0 || a.policy == nil || slices.Contains(roles, a.actor.Role)
 }
+func some(all []keptReport, fits func(k keptReport) bool) []keptReport {
+	return slices.DeleteFunc(slices.Clone(all), func(k keptReport) bool { return !fits(k) })
+}
 func byName(x, y keptReport) int {
 	return strings.Compare(strings.ToLower(x.Name), strings.ToLower(y.Name))
 }
@@ -294,6 +308,8 @@ func (a *Engine) ownReports() []keptReport {
 	for i := range out {
 		out[i].Href = "/" + c.Page + "?report=" + out[i].ID
 		out[i].Broken = !a.canAsk(out[i].Query)
+		q, _ := url.ParseQuery(out[i].Query)
+		out[i].On = q.Get("on")
 	}
 	slices.SortStableFunc(out, byName)
 	return out
@@ -359,6 +375,10 @@ func (a *Engine) ownReportsHTTP(w http.ResponseWriter, r *http.Request, editor b
 		if r.URL.Path != "/api/own-reports" {
 			return false
 		}
+		if !a.opens(c.Page) {
+			http.NotFound(w, r)
+			return true
+		}
 		ask := r.URL.Query()
 		if !ask.Has("on") && !ask.Has("report") {
 			result(w, a.reportList(), nil)
@@ -387,18 +407,13 @@ func (a *Engine) ownReportsHTTP(w http.ResponseWriter, r *http.Request, editor b
 	}
 	var x Row
 	var e error
-	page := c.Page
 	if root == "own-reports" {
 		x, e = a.keepReport(id, r.PostForm)
 	} else {
-		page = c.Boards.Page
 		x, e = a.keepBoard(id, r.PostForm)
 	}
 	if e == nil && r.Header.Get("Accept") != "application/json" {
-		next := "/" + page
-		if x["removed"] != true {
-			next = fmt.Sprintf("/%s?%s=%d", page, map[string]string{"own-reports": "report", "own-boards": "board"}[root], num(x["id"]))
-		}
+		next := x["href"].(string)
 		if r.PostForm.Get("stay") == "yes" {
 			next = a.formReturn(r)
 		}
@@ -581,7 +596,11 @@ func (a *Engine) put(s shelf, id string, form url.Values, body func(old string) 
 	if e = a.main().commit(state); e != nil {
 		return nil, e
 	}
-	return Row{"id": x["id"], "name": x[key(s.name)], "shared": argString(x, key(s.shared)), "removed": x[key(s.removed)] == true}, nil
+	href := "/" + s.page
+	if x[key(s.removed)] != true {
+		href += "?" + map[bool]string{true: "report", false: "board"}[s.page == a.config.OwnReports.Page] + "=" + plain(x["id"])
+	}
+	return Row{"id": x["id"], "href": href, "name": x[key(s.name)], "shared": argString(x, key(s.shared)), "removed": x[key(s.removed)] == true}, nil
 }
 func (a *Engine) keepReport(id string, form url.Values) (Row, error) {
 	c := a.config.OwnReports

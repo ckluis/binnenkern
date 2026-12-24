@@ -15,6 +15,7 @@ import (
 	"strings"
 	"sync"
 	"unicode"
+	"unicode/utf8"
 )
 
 // Each render gets its own projections. No global template state or app hooks.
@@ -707,6 +708,16 @@ func (v *view) functions(ctx Row) template.FuncMap {
 		// up gives the next whole number, such as the boxes that hold it all.
 		"up":    func(x float64) float64 { return math.Ceil(tidy(x)) },
 		"lower": func(s string) string { return strings.ToLower(s) },
+		// sentence and lowerFirst change the first letter only, and leave words
+		// such as VAT alone.
+		"sentence": func(s string) string {
+			first, size := utf8.DecodeRuneInString(s)
+			if size == 0 {
+				return s
+			}
+			return string(unicode.ToUpper(first)) + s[size:]
+		},
+		"lowerFirst": lowerFirst,
 		// average leaves out the records without a value. It is nothing when
 		// none has one.
 		"average": func(rows []Row, key string) any {

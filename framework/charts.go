@@ -10,8 +10,9 @@ import (
 	"strings"
 )
 
-// Charts are drawn on the server from plain elements and styles, so they show
-// at once, fit any width, follow the colors of the reader and need no script.
+// Charts are drawn on the server, so they show at once, fit any width, follow
+// the colors of the reader and need no script. Sizes are in SVG, because a page
+// allows no styles in its text.
 // Every mark has its number in the page, and every chart has its table.
 
 //go:embed charts.css
@@ -172,7 +173,7 @@ func (x *reportAnswer) Draw(most int) template.HTML {
 	case "table":
 		return ""
 	default:
-		if len(x.Rows) == 0 {
+		if len(x.Rows) == 0 || !x.known() {
 			w.add(`<p class="bk-none">%s</p>`, "Nothing to show for these choices.")
 			break
 		}
@@ -198,6 +199,15 @@ func (x *reportAnswer) Draw(most int) template.HTML {
 		w.add(`</div>`)
 	}
 	return template.HTML(w.String())
+}
+
+// known tells whether the chart has a number at all. How long work took is
+// empty until some of it is finished.
+func (x *reportAnswer) known() bool {
+	lanes, _ := x.lanes()
+	return slices.ContainsFunc(lanes, func(l lane) bool {
+		return slices.ContainsFunc(l.cells, func(v reportValue) bool { return v.Number != nil })
+	})
 }
 
 func (x *reportAnswer) legend(w *page, lanes []lane) {
@@ -304,15 +314,15 @@ func (x *reportAnswer) drawColumns(w *page) {
 			widest = text
 		}
 	}
-	w.add(`<div class="bk-plot"><div class="bk-scale" aria-hidden="true"><span>%s</span>`, widest)
+	w.add(`<div class="bk-plot"><div class="bk-scale" aria-hidden="true"><span>%s</span><svg>`, widest)
 	for _, n := range marks {
-		w.add(`<b style="bottom:%s">%s</b>`, styled(at(n)), x.ask.a.compact(x.Sums[0].Unit, n))
+		w.add(`<text x="100%%" y="%s">%s</text>`, styled(100-at(n)), x.ask.a.compact(x.Sums[0].Unit, n))
 	}
-	w.add(`</div><div class="bk-field"><div class="bk-grid" aria-hidden="true">`)
+	w.add(`</svg></div><div class="bk-field"><svg class="bk-grid" aria-hidden="true">`)
 	for _, n := range marks {
-		w.add(`<i style="bottom:%s"%s></i>`, styled(at(n)), template.HTML(map[bool]string{true: ` class="bk-zero"`}[n == 0]))
+		w.add(`<line x2="100%%" y1="%s" y2="%s"%s/>`, styled(100-at(n)), styled(100-at(n)), template.HTML(map[bool]string{true: ` class="bk-zero"`}[n == 0]))
 	}
-	w.add(`</div>`)
+	w.add(`</svg>`)
 	count := len(x.Rows)
 	if line {
 		w.add(`<svg class="bk-lines" viewBox="0 0 1000 1000" preserveAspectRatio="none" aria-hidden="true">`)
@@ -342,21 +352,23 @@ func (x *reportAnswer) drawColumns(w *page) {
 		end := w.open(class, row.Href)
 		switch {
 		case line:
+			w.add(`<svg class="bk-dots" aria-hidden="true">`)
 			for _, l := range lanes {
 				if n, ok := l.cells[i].Number.(float64); ok {
-					w.add(`<i class="bk-dot %s" style="bottom:%s"></i>`, l.class, styled(at(n)))
+					w.add(`<circle class="%s" cx="50%%" cy="%s" r="4"/>`, l.class, styled(100-at(n)))
 				}
 			}
+			w.add(`</svg>`)
 		case stack:
-			w.add(`<span class="bk-pile">`)
+			w.add(`<svg class="bk-pile" aria-hidden="true">`)
 			from := 0.0
 			for _, l := range lanes {
 				if n := asFloat(l.cells[i].Number); n > 0 {
-					w.add(`<i class="%s" style="bottom:%s;height:%s"></i>`, l.class, styled(at(from)), styled(at(from+n)-at(from)))
+					w.add(`<rect class="%s" width="100%%" y="%s" height="%s"/>`, l.class, styled(100-at(from+n)), styled(at(from+n)-at(from)))
 					from += n
 				}
 			}
-			w.add(`</span>`)
+			w.add(`</svg>`)
 		default:
 			for _, l := range lanes {
 				n := asFloat(l.cells[i].Number)
@@ -364,7 +376,7 @@ func (x *reportAnswer) drawColumns(w *page) {
 				if n < 0 {
 					below = " bk-below"
 				}
-				w.add(`<span class="bk-pile"><i class="%s" style="bottom:%s;height:%s"></i></span>`, l.class+below, styled(at(min(n, 0))), styled(at(max(n, 0))-at(min(n, 0))))
+				w.add(`<svg class="bk-pile" aria-hidden="true"><rect class="%s" width="100%%" y="%s" height="%s"/></svg>`, l.class+below, styled(100-at(max(n, 0))), styled(at(max(n, 0))-at(min(n, 0))))
 			}
 		}
 		x.tip(w, i, lanes, stack)
@@ -401,15 +413,15 @@ func (x *reportAnswer) drawBars(w *page) {
 		end := w.open("bk-bar", row.Href)
 		w.add(`<span class="bk-name">%s</span><span class="bk-track">`, row.Label)
 		if stack {
-			w.add(`<span class="bk-pile">`)
+			w.add(`<svg class="bk-pile" aria-hidden="true">`)
 			from := 0.0
 			for _, l := range lanes {
 				if n := asFloat(l.cells[i].Number); n > 0 {
-					w.add(`<i class="%s" style="left:%s;width:%s"></i>`, l.class, styled(wide(from)), styled(wide(n)))
+					w.add(`<rect class="%s" height="100%%" x="%s" width="%s"/>`, l.class, styled(wide(from)), styled(wide(n)))
 					from += n
 				}
 			}
-			w.add(`</span>`)
+			w.add(`</svg>`)
 		} else {
 			for _, l := range lanes {
 				n := asFloat(l.cells[i].Number)
@@ -417,10 +429,17 @@ func (x *reportAnswer) drawBars(w *page) {
 				if n < 0 {
 					below = " bk-below"
 				}
-				w.add(`<span class="bk-pile"><i class="%s" style="left:%s;width:%s"></i></span>`, l.class+below, styled(wide(min(n, 0)-low)), styled(wide(math.Abs(n))))
+				w.add(`<svg class="bk-pile" aria-hidden="true"><rect class="%s" height="100%%" x="%s" width="%s"/></svg>`, l.class+below, styled(wide(min(n, 0)-low)), styled(wide(math.Abs(n))))
 			}
 		}
-		w.add(`</span><span class="bk-value">%s</span>`, row.Values[0].Text)
+		value := row.Values[0].Text
+		if !stack && len(x.Series) == 0 && x.Against == "" {
+			// Every bar that lies in the row has its number behind it.
+			for _, l := range lanes[1:] {
+				value += " · " + l.cells[i].Text
+			}
+		}
+		w.add(`</span><span class="bk-value">%s</span>`, value)
 		if len(lanes) > 1 {
 			x.tip(w, i, lanes, stack)
 		}
@@ -455,13 +474,15 @@ func (x *reportAnswer) drawShare(w *page, most int) {
 		}
 		return "bk-c" + strconv.Itoa(i+1)
 	}
-	w.add(`<div class="bk-whole" aria-hidden="true">`)
+	w.add(`<svg class="bk-whole" aria-hidden="true">`)
+	from := 0.0
 	for i, row := range rows {
-		if n := asFloat(row.Values[0].Number); n > 0 {
-			w.add(`<i class="%s" style="flex-grow:%s" title="%s"></i>`, class(i, row), strconv.FormatFloat(n*1000/all, 'f', 3, 64), row.Label+" "+row.Values[0].Text)
+		if n := asFloat(row.Values[0].Number) * 100 / all; n > 0 {
+			w.add(`<rect class="%s" height="100%%" x="%s" width="%s"><title>%s</title></rect>`, class(i, row), styled(from), styled(n), row.Label+" "+row.Values[0].Text)
+			from += n
 		}
 	}
-	w.add(`</div><div class="bk-parts">`)
+	w.add(`</svg><div class="bk-parts">`)
 	for i, row := range rows {
 		end := w.open("bk-part", row.Href)
 		w.add(`<i class="%s"></i><span>%s</span><b>%s</b><em>%s</em>`, class(i, row), row.Label, row.Values[0].Text, x.ask.a.reportText("%", asFloat(row.Values[0].Number)*100/all, false))
