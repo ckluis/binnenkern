@@ -828,9 +828,17 @@ In a form, `takes .route .id $field` tells whether this person may fill it in, a
 | `delete` | Drops an archived field with its values. Send its label as `sure`. |
 
 - **Needed** (`required`) asks people and imports for a value. Records that a flow makes and records that were there before still save without it.
+- **Needed when** (`when`) asks for a value only while other fields of the record have certain values, such as `[{"field": "acc_x_region", "op": "eq", "values": ["Overseas"]}]`. The tests are those of automations. All of them have to hold, or one of them with `any`.
+- **Depends on** (`depends` with `allows`) limits a choice by another choice: `{"North": ["Oslo"], "South": ["Rome", "Lima"]}`. A value that goes with nothing the other field has is refused.
+- **Lowest and highest** (`lowest`, `highest`) are the limits of a number or an amount.
+- **Differs for every record** (`unique`) refuses a value that another record has, also when two people save at the same moment. It works for texts, numbers and links.
 - **Some roles only** (`limited` with `seen`, `guarded` with `changed`) holds in every way in. A calculation is hidden by itself from roles that do not see everything that goes into it.
 - **Stays open** (`late`) leaves the field open when the rest of a document is fixed.
 - **Personal** keeps values out of the history and clears them when you erase a person. It can’t change later.
+
+The server keeps these rules in every way in. To show them while somebody types, put `data-rules` with the name of the list on the input, and `data-rules-of` with the number of the record. `ownrules.js` then asks `POST /query/rules` which fields are needed and which choices are left. `asks .route .id $field` tells how a field starts: `must`, `live` when it follows another field, the `choices` that are left, and in `first` the field to fill in before. On the settings page, `ownRules .route $name` has the rules of a field and everything they can be made of. The ERP shows how in `own-rules.html`.
+
+**Lines of documents.** Name the lines in `Resources` as well, such as `order_lines`, and an administrator adds fields to them, such as an engraving. Such a field shows in `presentation "order_lines"` before the amount, so a table of lines picks it up, and it goes along when one document is made from another. `/export/orders?_lines=order_lines` gives a file with one row for each line, and the report builder can group and add up by it. `lineParent "order_lines"` names the document.
 
 A calculation such as `[Total] / 2` is in the currency of the record. Where it does not work out, it is empty, and the record still saves. A list has room for 60 of these fields, counting the archived ones. Renaming a choice changes at most 200,000 records at once. Every company has the same fields, and the first one manages them.
 
@@ -873,6 +881,17 @@ The settings page sends its changes to `/api/own-lists`:
 | `order` | Puts the names in `lists` first, in that order. |
 | `archive`, `restore` | Takes a list away from everybody and keeps its records, or brings it back. |
 | `delete` | Drops an archived list that never had a record. |
+
+**A board or a calendar.** With a choice, a yes or no, or a link among its fields, a list can also show as a board, and with a date as a calendar. The administrator says how it opens with `opens` (`list`, `board` or `calendar`), `lanes` for the field that divides the board, and `day` with an optional `until` for the first and the last day in the calendar. People switch with `?mode=board`, `?mode=calendar` or `?mode=list` in the address, and pick another field with `group` or `day`. Filters, search and saved views work in all three.
+
+`listMode .route` gives a page the `mode` to show now and the `modes` there are, each with `name`, `href` and `active`. It is empty for the lists of the application. The other two take the rows of the page:
+
+| Function | What it gives |
+|---|---|
+| `listBoard .route .allRows` | `lanes` with `label`, `count`, the first 60 `cards`, `more` for the address with all of them, `add` for a new record in this lane, and `put`. Every open choice has a lane, also an empty one. A link divides a board while it points at a list of 30 records at most. |
+| `listCalendar .route .allRows` | `month`, `weeks` with `days` and their `cards`, the addresses `before`, `after` and `now`, and how many records are `undated`. A card that lasts several days is on each of them, with `begins`, `ends` and `shows` where its name belongs. An empty card keeps a line free. |
+
+Put `keys` in `data-keys` around it and `put` in `data-put` on each lane or day, and make the cards with `moves` draggable. Dragging then saves, with a way back. For a record with a last day, `data-put-also` names that field, `data-until` has its value and `data-length` the days between, so that it stays as long as it was. The ERP has both in `own-board.html` and `own-calendar.html`.
 
 `roles` says who works with it, such as `{"sales": "write", "support": "read", "rep": "own"}`. With `own`, people see and change only the records they own. Everybody else does not see the list. With several companies each one has records of its own, unless the list is `shared`. That can’t change later.
 

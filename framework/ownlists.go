@@ -42,6 +42,13 @@ type OwnList struct {
 	// Roles says what each role may do: read, write, or work with its own
 	// records alone. A role that is missing here does not know the list.
 	Roles map[string]string `json:"roles,omitempty"`
+	// Opens is board or calendar when the list does not open as a table. Lanes
+	// is the field that divides a board, and Day and Until are the first and the
+	// last day of a record in a calendar.
+	Opens string `json:"opens,omitempty"`
+	Lanes string `json:"lanes,omitempty"`
+	Day   string `json:"day,omitempty"`
+	Until string `json:"until,omitempty"`
 	// Shared lists are the same in every company.
 	Shared bool   `json:"shared,omitempty"`
 	Since  string `json:"since"`
@@ -521,6 +528,9 @@ func (a *Engine) describeList(o *OwnList, route string, in Row, fresh bool) erro
 	if e := a.freeName(o.Name, route); e != nil {
 		return e
 	}
+	if e := a.describeViews(o, route, in); e != nil {
+		return e
+	}
 	c := a.config.OwnFields.Lists
 	if o.Icon != "" && !slices.Contains(c.Icons, o.Icon) {
 		return fmt.Errorf("there is no picture %s", o.Icon)
@@ -655,7 +665,14 @@ func (a *Engine) listRow(r Resource) Row {
 	for role, level := range o.Roles {
 		roles[role] = level
 	}
-	return Row{"list": r.Route, "name": o.Name, "one": o.One, "code": o.Code, "about": o.About, "icon": o.Icon, "place": o.Place, "roles": roles, "shared": o.Shared,
+	lanes, days := []Row{}, []Row{}
+	for _, f := range a.laneFields(&r) {
+		lanes = append(lanes, Row{"name": f.Name, "label": f.Label})
+	}
+	for _, f := range a.dayFields(&r) {
+		days = append(days, Row{"name": f.Name, "label": f.Label})
+	}
+	return Row{"list": r.Route, "opens": o.Opens, "lanes": o.Lanes, "day": o.Day, "until": o.Until, "laneFields": lanes, "dayFields": days, "name": o.Name, "one": o.One, "code": o.Code, "about": o.About, "icon": o.Icon, "place": o.Place, "roles": roles, "shared": o.Shared,
 		"archived": o.Archived, "since": o.Since, "by": a.userName(o.By), "fields": fields, "records": a.state.size(r.Route), "empty": a.state.last(r.Route) == 0 && a.state.Sequences[r.Route] == 0}
 }
 

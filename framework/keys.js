@@ -25,11 +25,12 @@ function subjects(row=place.row?.isConnected?place.row:null){
 }
 // Rows that get a value. An answer names those that could not take it, and what
 // the others had can come back.
-async function putInto(route,field,rows,value,label,quiet){
+// Also and back are what else changes with it, now and when somebody undoes it.
+async function putInto(route,field,rows,value,label,quiet,also={},back={}){
  if(busy)return
  busy=true
  try{
-  const response=await fetch(service('/api/'+route+'/each'),{method:'POST',headers:{'Content-Type':'application/json',Accept:'application/json'},body:JSON.stringify({rows:rows.map(x=>({id:x.id,version:x.version})),values:{[field]:value}})})
+  const response=await fetch(service('/api/'+route+'/each'),{method:'POST',headers:{'Content-Type':'application/json',Accept:'application/json'},body:JSON.stringify({rows:rows.map(x=>({id:x.id,version:x.version})),values:{[field]:value,...also}})})
   if(!response.ok)throw Error(await refusal(response))
   const run=await response.json()
   if(dialog?.open&&stack.length){
@@ -41,7 +42,7 @@ async function putInto(route,field,rows,value,label,quiet){
   if(run.failed.length)return rows.length===1?notice(run.failed[0].reason):outcome(run)
   if(quiet)return
   const done=new Set(run.done.map(x=>x.id)),n=run.done.length
-  notice(n===1?label:label+' · '+n+' records',()=>takeBack(route,field,rows.filter(x=>done.has(x.id))))
+  notice(n===1?label:label+' · '+n+' records',()=>takeBack(route,field,rows.filter(x=>done.has(x.id)),back))
  }catch(error){notice(error.message)}
  finally{busy=false}
 }
@@ -50,7 +51,7 @@ async function choices(route,field,ids,q=''){
  if(!response.ok)throw Error(await refusal(response))
  return response.json()
 }
-async function takeBack(route,field,rows){
+async function takeBack(route,field,rows,back={}){
  try{
   const now=new Map((await choices(route,field,rows.map(x=>x.id))).rows.map(x=>[x.id,x.version])),by=new Map()
   for(const x of rows){
@@ -59,7 +60,7 @@ async function takeBack(route,field,rows){
   }
   for(const [key,list] of by){
    const [name,was]=JSON.parse(key)
-   await putInto(route,name,list,was,'',true)
+   await putInto(route,name,list,was,'',true,back)
   }
   notice('Undone')
  }catch(error){notice(error.message)}
@@ -124,7 +125,8 @@ async function pickFor(about,key){
  popup.onclick=e=>{if(e.target===popup)close()}
  function take(value,label){
   close()
-  putInto(found.route,found.field,found.rows,value,found.label+': '+label)
+  const card=found.kind==='date'&&found.rows.length===1&&one('[data-put-also][data-key="'+found.rows[0].id+'"]')
+  putInto(found.route,found.field,found.rows,value,found.label+': '+label,false,...card?lasting(card,value):[])
  }
  function finish(){
   const add=[],remove=[]
@@ -181,6 +183,13 @@ document.addEventListener('click',e=>{
  const about=subjects(button.closest('[data-key]')||undefined),key=about?.keys.find(k=>k.field===button.dataset.keyFor)
  if(key)pickFor(about,key)
 },true)
+// A record with a first and a last day keeps its length on another day.
+function lasting(row,day){
+ const {putAlso:field,until,length}=row.dataset
+ if(!field||!until)return []
+ const to=new Date(day+'T00:00:00Z');to.setUTCDate(to.getUTCDate()+Number(length))
+ return [{[field]:to.toISOString().slice(0,10)},{[field]:until}]
+}
 // Rows and cards go to another group or lane. A picked one takes the others along.
 function putting(target){return target.closest?.('[data-put]:not(button,[data-put=""])')}
 document.addEventListener('dragstart',e=>{
@@ -213,7 +222,7 @@ document.addEventListener('drop',async e=>{
   const found=await choices(known.route,field,ids)
   // A step of one team does not fit a record of another. The server says so.
   const now=found.rows.map(x=>({...x})),worth=value===''?null:/^-?\d+(\.\d+)?$/.test(value)&&!place.hasAttribute('data-text')?Number(value):{true:true,false:false}[value]??value
-  await putInto(known.route,field,now,worth,place.dataset.putLabel?'Moved to '+place.dataset.putLabel:found.label+' changed')
+  await putInto(known.route,field,now,worth,place.dataset.putLabel?'Moved to '+place.dataset.putLabel:found.label+' changed',false,...lasting(row,value))
  }catch(error){notice(error.message)}
 })
 document.addEventListener('dragend',()=>{for(const x of all('[data-dragged]'))x.removeAttribute('data-dragged')})

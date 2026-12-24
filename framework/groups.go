@@ -206,8 +206,13 @@ func (v *view) sortedBy(route, name string) Row {
 func (v *view) groupBy(route string) []Row {
 	var out []Row
 	now := v.args.Get("group")
+	// The lanes of a board are its groups.
+	lanes, board := []Field(nil), false
+	if r := v.a.resource(route); r != nil && v.shows(r) == "board" {
+		lanes, board = v.a.laneFields(r), true
+	}
 	for _, c := range v.listFields(route) {
-		if f := c["field"].(Field); groupable(f) && !f.historyExcluded() {
+		if f := c["field"].(Field); groupable(f) && !f.historyExcluded() && (!board || slices.ContainsFunc(lanes, func(g Field) bool { return g.Name == f.Name })) {
 			out = append(out, Row{"name": f.Name, "label": f.Label, "active": f.Name == now, "href": v.url("group", f.Name)})
 		}
 	}
