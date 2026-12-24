@@ -1,7 +1,7 @@
 {{define "head"}}<!doctype html>
 <html lang="{{or .Lang "en"}}" dir="{{or .Dir "ltr"}}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex">
 <title>{{.Title}} · {{.App}}</title>
-<link rel="stylesheet" href="{{.Base}}/accounts.css"><link rel="stylesheet" href="{{.Base}}/portal.css">{{with .Style}}<link rel="stylesheet" href="{{$.Base}}/static/{{.}}">{{end}}{{end}}
+<link rel="stylesheet" href="{{.Base}}/accounts.css"><link rel="stylesheet" href="{{.Base}}/portal.css">{{with .Style}}<link rel="stylesheet" href="{{$.Base}}/static/{{.}}">{{end}}<script defer src="{{.Base}}/portal.js"></script>{{end}}
 
 {{define "top"}}{{template "head" .}}</head><body class="po"><a class="po-skip" href="#content">Go to the content</a>
 <header class="po-bar"><div><a class="ac-brand" href="{{.Base}}/"><i></i><span>{{.App}}</span></a>
@@ -106,13 +106,13 @@
 
 {{define "outsiders"}}<div class="ac po-staff"><header class="ac-title"><div><h1>Customer portal</h1><p>People at your customers who can sign in and see what is theirs. They never see anything of another customer.</p></div><a class="ac-button" href="{{.Home}}" target="_blank" rel="noopener">Open the portal</a></header>
 {{template "says" .}}
-{{with .Link}}<div class="ac-handed"><strong>Give this link to the person yourself</strong><p>It works once and is only shown now. Whoever has it can choose the password.</p><div class="ac-copy"><input readonly value="{{.}}" aria-label="Link"></div></div>{{end}}
-{{with .One}}<section class="ac-card po-one"><h2>{{.Name}}</h2><p>{{.Customer}}{{with .Address}} · {{.}}{{end}}</p><p><span class="ac-state" data-kind="{{.Kind}}">{{.State}}</span>{{if .Account}} <small>Last seen: {{.Seen}}</small>{{end}}</p>{{template "outsiderdo" .}}</section>{{end}}
+{{with .Link}}<div class="ac-handed"><strong>Give this link to the person yourself</strong><p>It works once and is only shown now. Whoever has it can choose the password.</p><span class="ac-copy"><input readonly value="{{.}}" aria-label="Link"><button type="button" data-copy hidden>Copy</button></span></div>{{end}}
+{{with .One}}<section class="ac-card po-one"><h2>{{.Name}}</h2><p>{{.Customer}}{{with .Address}} · {{.}}{{end}}</p><p><span class="ac-state" data-kind="{{.Kind}}">{{.State}}</span>{{if .Account}} <small>· Last seen: {{.Seen}}</small>{{end}}</p>{{template "outsiderdo" .}}</section>{{end}}
 <form method="get" action="/outsiders" class="ac-bar"><p>Invite somebody who is a contact of a customer.</p><input type="search" name="find" value="{{.Find}}" placeholder="Find a contact" aria-label="Find a contact"></form>
 {{if .Find}}{{if .Found}}<ul class="ac-list">{{range .Found}}{{template "outsiderrow" .}}{{end}}</ul>{{else}}<p class="ac-none">No contact fits. Add the person to the customer first, with an email address.</p>{{end}}{{end}}
 <h2 class="po-part">People with access</h2>
 {{if .People}}<ul class="ac-list">{{range .People}}{{template "outsiderrow" .}}{{end}}</ul>{{else}}<p class="ac-none">Nobody is invited yet.</p>{{end}}
-{{if .Forms}}<h2 class="po-part">Public forms</h2><p class="po-dim">Link to these from your website. Everybody can fill them in without a sign-in.</p><ul class="ac-list">{{range .Forms}}<li><a href="{{.Href}}" target="_blank" rel="noopener"><span></span><span class="ac-who"><strong>{{.Title}}</strong></span><small>{{.Href}}</small></a></li>{{end}}</ul>{{end}}</div>{{end}}
+{{if .Forms}}<h2 class="po-part">Public forms</h2><p class="po-dim">Link to these from your website. Everybody can fill them in without a sign-in.</p><ul class="po-links">{{range .Forms}}<li><a href="{{.Href}}" target="_blank" rel="noopener">{{.Title}}</a><small>{{.Href}}</small></li>{{end}}</ul>{{end}}</div>{{end}}
 {{define "outsiderrow"}}<li><a href="/outsiders?person={{.ID}}"><i class="ac-avatar" aria-hidden="true">{{.Initial}}</i><span class="ac-who"><strong>{{.Name}}</strong><small>{{.Address}}</small></span><span>{{.Customer}}</span><span class="ac-state" data-kind="{{.Kind}}">{{.State}}</span><small class="ac-seen">{{if .Account}}{{.Seen}}{{end}}</small></a></li>{{end}}
 {{define "outsiderdo"}}<form data-plain method="post" action="/outsiders" class="po-do"><input type="hidden" name="person" value="{{.ID}}">
 {{if eq .State "Stopped"}}<button class="ac-go" name="do" value="back">Let back in</button>

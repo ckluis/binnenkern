@@ -26,6 +26,9 @@ var portalHTML string
 //go:embed portal.css
 var portalCSS string
 
+//go:embed portal.js
+var portalJS string
+
 var portalTemplates = template.Must(template.New("portal").Parse(portalHTML))
 
 const (
@@ -76,6 +79,11 @@ func (a *Engine) portalHTTP(w http.ResponseWriter, r *http.Request, alone bool) 
 	if path == "/portal.css" && r.Method != "POST" {
 		w.Header().Set("Content-Type", "text/css; charset=utf-8")
 		w.Write([]byte(portalCSS))
+		return true
+	}
+	if path == "/portal.js" && r.Method != "POST" {
+		w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
+		w.Write([]byte(portalJS))
 		return true
 	}
 	// Only the choice of light or dark comes from this writer.
@@ -585,6 +593,16 @@ func (g *patron) recordPage(c *PortalRecord, id int, done, wrong string, sent ur
 				line = append(line, g.cell(c, of, name, y))
 			}
 			lines = append(lines, line)
+		}
+		// A column without anything in it, such as the unit, is left out.
+		for i := len(heads) - 1; i > 0 && len(lines) > 0; i-- {
+			if slices.ContainsFunc(lines, func(line []portalCell) bool { return line[i].Text != "" }) {
+				continue
+			}
+			heads = slices.Delete(heads, i, i+1)
+			for j := range lines {
+				lines[j] = slices.Delete(lines[j], i, i+1)
+			}
 		}
 		out["Heads"], out["Lines"] = heads, lines
 	}
