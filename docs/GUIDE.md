@@ -1170,6 +1170,49 @@ In a page, `schedules` returns each schedule with its next day, how many records
 
 Set `BINNENKERN_SCHEDULES=off`, or `HoldSchedules` in the Go options, for a copy of a database that should not do any work by itself. People can still run a schedule there. Tests need it too when their data has dates that pass.
 
+### Let an administrator make automations
+
+`Automations` lets an administrator decide what happens by itself, without a new version: new urgent work goes to the next person, a task gets a message two days before its date, or every Monday brings a new one. Two ordinary lists keep the rules and what they did:
+
+```json
+"Automations": {"Page": "automations", "Resources": ["tasks", "leads"],
+  "Rules": {"Resource": "automations", "Name": "aut_name", "On": "aut_on", "Rule": "aut_rule",
+    "Person": "aut_usr_fk", "Since": "aut_since"},
+  "Runs": {"Resource": "automation_runs", "Rule": "aur_aut_fk", "About": "aur_about", "Status": "aur_status",
+    "At": "aur_at", "Through": "aur_through", "Detail": "aur_detail"}}
+```
+
+`Resources` are the records that rules can follow and change. Lists that an administrator added count by themselves. The field for the status has the choices `Waiting`, `Done`, `Skipped` and `Failed`, and nobody writes in either list directly.
+
+A rule has a start, conditions and up to ten steps:
+
+```json
+{"op": "save", "name": "Urgent work skips triage", "rule": {"of": "tasks", "when": {"kind": "fits"},
+  "if": [{"field": "tsk_priority", "op": "eq", "values": ["High"]}],
+  "then": [{"do": "turns", "field": "tsk_usr_owner_fk", "people": [2, 4]},
+    {"do": "set", "values": {"tsk_dueDate": "$tomorrow"}}]}}
+```
+
+| Part | What it takes |
+|---|---|
+| `when.kind` | `created`; `changed` with `field` and maybe the new values in `to`; `fits` for a record that begins to meet the conditions; `date` with `field` and `days`, where `-2` is two days before; or `every` with `day`, `week` or `month` and the day in `on`. |
+| `if` | Fields compared with `eq`, `not`, `gt`, `gte`, `lt`, `lte`, `present` or `missing`. In a text, `contains` and `without` look for words with commas between them. `"any": true` lets one condition be enough. |
+| `then.do` | `set` fills in `values`. `turns` gives the record to the next of `people`. `run` does an `action` that asks nothing. `create` adds a record to the list in `create`. `write` puts `text` on the record as a message, where `{Due}` stands for a value and `@Name` tells somebody. |
+
+A value such as `$tsk_name` comes from the record, and `$in7days` is a day from now.
+
+A change is saved first, together with the runs it starts. A server then does each run on its own, usually within a second. So a rule never stops anybody from saving. All steps of a run are saved together, or none of them, and the rules of your application hold for each. A record that no longer meets the conditions is skipped. A rule can start another one, but never itself again, and a chain ends after five. A rule on a date or a day also makes up for the time the server was off, from the day it was switched on. A rule keeps its last 1,000 runs.
+
+Only an administrator makes rules, because they work without the limits of a role. What fails waits in the inbox of administrators with the reason, when `Page` names a page of yours. The history of a record names the automation. Add an optional text field to your messages and name it as `Rule` under `Discussions.Messages`, so that a message says which automation wrote it.
+
+| Function | What it gives |
+|---|---|
+| `automations` | Every rule with `name`, `on`, `words` that say what it does, `done`, `failed`, `last` and `problem` when it can no longer work. |
+| `automation ID` | What a form needs for one rule, or for a new one with 0. It follows the rule in the `_rule` parameter of the page. |
+| `automationRuns ID` | The last runs of one rule, or of all with 0, with `status`, `at`, `lines` and the record. |
+
+Send changes to `/api/automations` with `op`: `save`, `on`, `off` and `delete` for a rule, `again` and `leave` for a run that failed, and `try` to see which records a rule fits and what it would do with the latest, without saving. In a form with `data-rule`, the framework keeps the rule while somebody makes it.
+
 ### Put records on a timeline
 
 `Plans` gives a resource a start, an end and an order. The framework then keeps the dates sensible wherever they change: on the timeline, in a form or through the API.
