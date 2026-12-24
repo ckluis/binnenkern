@@ -7,6 +7,7 @@ import (
 	"maps"
 	"path/filepath"
 	"slices"
+	"strings"
 )
 
 // An updated application opens the records an earlier version saved. A new
@@ -228,12 +229,27 @@ func (a *Engine) catchUp(s *State) {
 	}
 }
 func (a *Engine) inherited(s State, r Resource, f Field, x Row) any {
+	var parts []string
 	for _, from := range f.sources() {
-		if v := a.taken(s, r, f, from, x); v != nil {
+		v := a.taken(s, r, f, from, x)
+		if v == nil {
+			continue
+		}
+		if f.Join == "" {
 			return v
 		}
+		if text := strings.TrimSpace(plain(v)); text != "" {
+			parts = append(parts, text)
+		}
 	}
-	return nil
+	if len(parts) == 0 {
+		return nil
+	}
+	text := []rune(strings.Join(parts, f.Join))
+	if f.Limit > 0 && len(text) > f.Limit {
+		text = text[:f.Limit]
+	}
+	return string(text)
 }
 
 // recalculate is calculateAll for saved records. It copies the ones it changes.

@@ -1344,6 +1344,21 @@ In a line of a form, `offers` gives the choices. `/query/calculate` sends them a
 
 The select gets `data-only` when there is nothing to choose, so a page can show it as plain text. A box for serial numbers takes `data-each="12"` when one of the amount needs twelve of them.
 
+### Make one record per combination
+
+A shirt in four sizes and three colors is twelve products, each with its own code, price and stock. `Combinations` makes them from lists of choices:
+
+```json
+"Combinations": {"families": {
+  "Creates": "products", "Link": "prd_fam_fk", "Choices": "option_values", "Active": "active",
+  "Axes": [{"List": "fam_opt_one_fk", "Field": "prd_opv_one_fk"}, {"List": "fam_opt_two_fk", "Field": "prd_opv_two_fk"}]
+}}
+```
+
+The family links to up to three lists, such as Size and Color, and `Choices` holds what is on them, in the order of their position. `combinations "families" .id` gives a page `Columns` for the first list, `Blocks` for the third and `Rows` with `Cells` for the second. A cell has its `Record`, or only a `Key` such as `3-7`. Post the keys as `make` to `/api/combinations/families/12`. All of them are made, or none.
+
+The new records take their other values from the family with `from`. Two attributes help with that. `join` puts all sources in one text instead of the first: `"from": "prd_fam_fk.fam_name, prd_opv_one_fk.opv_name", "join": ", "` names a product *Shirt, M*. With `"once": true` a value is copied only into a new record, so a product that joins the family later keeps its own name and price. Add `within` to the first choice, so that each combination exists once.
+
 ### Enter lines fast
 
 A shop, a goods desk or a phone order needs lines faster than a table lets you type them. Give an ordinary document form `data-entry`, and lines come from a scanner, the keyboard or a touch. The server still makes every calculation and checks every rule, so the form is a view and not a second implementation.

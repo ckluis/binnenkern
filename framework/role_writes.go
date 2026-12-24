@@ -79,7 +79,7 @@ func (a *Engine) checkRoleInput(r Resource, id int, in Row) error {
 					}
 				}
 			}
-			if f.Ref == "" || v == nil || old != nil && old[f.Key] == v {
+			if f.Ref == "" || v == nil || f.None != "" && v == 0.0 || old != nil && old[f.Key] == v {
 				continue
 			}
 			if n := num(v); v != float64(n) || a.state.find(f.Ref, n) == nil {

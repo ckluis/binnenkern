@@ -292,6 +292,9 @@ func (a *Engine) checkFormulas() error {
 					return fmt.Errorf("%s cannot be multiplied by %s. Use a number that comes before it", f.Name, times+by)
 				}
 			}
+			if f.Join != "" && (f.Type != "string" || f.From == "" || f.Enum != nil || f.Ref != "") || f.Once && (f.From == "" || f.Derived) {
+				return fmt.Errorf("invalid source for %s", f.Name)
+			}
 			if f.None != "" {
 				link, key, _ := strings.Cut(f.None, ".")
 				words := r.field(link)
@@ -837,6 +840,9 @@ func (a *Engine) fill(s *State, r Resource, before, x, input Row, create bool) {
 			x[f.Key] = f.Judges.of(r, x)
 			continue
 		}
+		if f.Once && !create {
+			continue
+		}
 		sources, moved, looked := f.sources(), create, false
 		for _, from := range sources {
 			link, _, _ := strings.Cut(from, ".")
@@ -874,11 +880,8 @@ func (a *Engine) fill(s *State, r Resource, before, x, input Row, create bool) {
 				// The unit of one product is no unit of the next.
 				delete(x, f.Key)
 			}
-			for _, from := range sources {
-				if v := a.taken(*s, r, f, from, x); v != nil {
-					x[f.Key] = v
-					break
-				}
+			if v := a.inherited(*s, r, f, x); v != nil {
+				x[f.Key] = v
 			}
 		}
 		if create && f.Default != nil && x[f.Key] == nil {

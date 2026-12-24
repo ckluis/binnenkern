@@ -48,6 +48,12 @@ type Field struct {
 	// multiplied and divided by fields of this record on the way, such as the
 	// price of a piece for a line in boxes: "sol_prd_fk.prd_price * sol_size".
 	From string `json:"from,omitempty"`
+	// Join puts all of those values in one text instead of the first, with this
+	// between them, such as a name made of the product, its size and its color.
+	Join string `json:"join,omitempty"`
+	// Once copies only into a new record. Linking one that is there already
+	// leaves what it has.
+	Once bool `json:"once,omitempty"`
 	// Derived values are written by the rules of the application. People and
 	// API clients can read them and not set them.
 	Derived bool `json:"derived,omitempty"`
@@ -226,6 +232,9 @@ type Config struct {
 	// Plans put records on a timeline. Weeks let people enter a week at once.
 	Plans map[string]Plan `json:"Plans,omitempty"`
 	Weeks map[string]Week `json:"Weeks,omitempty"`
+	// Combinations make a record for each combination of choices, such as the
+	// sizes and colors of a shirt.
+	Combinations map[string]Combination `json:"Combinations,omitempty"`
 	// Stages give each team its own steps for the same work, and Circles make the
 	// records of a team private to its members.
 	Stages  map[string]Stages `json:"Stages,omitempty"`
@@ -1104,6 +1113,9 @@ func (a *Engine) checkModel() error {
 		return err
 	}
 	if err := a.checkCodes(); err != nil {
+		return err
+	}
+	if err := a.checkCombinations(); err != nil {
 		return err
 	}
 	if err := a.checkWeeks(); err != nil {

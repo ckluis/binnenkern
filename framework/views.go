@@ -557,9 +557,10 @@ func (v *view) functions(ctx Row) template.FuncMap {
 		"numberTrail":   func(name string, id any) (Row, error) { return v.a.numberTrail(name, int(quantityOf(id))) },
 		"numberHistory": func(name string, id any) (Row, error) { return v.a.numberHistory(name, int(quantityOf(id))) },
 		"proposals":     v.a.proposals, "workload": v.a.workload,
-		"week":        v.weekPage,
-		"schedules":   func() []Row { return v.a.schedules() },
-		"automations": func() []Row { return v.a.automations() },
+		"combinations": func(route string, id any) (*combinationGrid, error) { return v.a.combinations(route, num(id)) },
+		"week":         v.weekPage,
+		"schedules":    func() []Row { return v.a.schedules() },
+		"automations":  func() []Row { return v.a.automations() },
 		// automation has one rule for a form, or the draft on the page.
 		"automation": func(id any) (Row, error) {
 			return v.a.automation(idIn(id), v.args.Get("_rule"), v.args.Get("of"))
@@ -703,7 +704,9 @@ func (v *view) functions(ctx Row) template.FuncMap {
 			return tidy(x / y)
 		},
 		"difference": func(x, y float64) float64 { return tidy(x - y) },
-		"lower":      func(s string) string { return strings.ToLower(s) },
+		// up gives the next whole number, such as the boxes that hold it all.
+		"up":    func(x float64) float64 { return math.Ceil(tidy(x)) },
+		"lower": func(s string) string { return strings.ToLower(s) },
 		// average leaves out the records without a value. It is nothing when
 		// none has one.
 		"average": func(rows []Row, key string) any {
