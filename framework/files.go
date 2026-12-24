@@ -70,22 +70,8 @@ type wantedField struct {
 // checkKept checks a resource that only the framework writes: its fields, and
 // that no role can list it.
 func (a *Engine) checkKept(what, route string, fields []wantedField) error {
-	r := a.resource(route)
-	if r == nil {
-		return fmt.Errorf("%s name unknown resource %q", what, route)
-	}
-	for _, x := range fields {
-		f := r.field(x.name)
-		if f == nil || f.Type != x.kind || f.Ref != x.ref || f.Any != x.any || f.Optional != x.optional || f.Managed || f.Private {
-			return fmt.Errorf("invalid field %q for %s", x.name, what)
-		}
-		class := ""
-		if f.Privacy != nil {
-			class = f.Privacy.Class
-		}
-		if class != x.class && !(x.class == "" && class == "internal") {
-			return fmt.Errorf("%s needs the privacy class %q", x.name, x.class)
-		}
+	if e := a.checkFields(what, route, fields); e != nil {
+		return e
 	}
 	for role, p := range a.config.Policies {
 		if p.sees(route) {
@@ -124,9 +110,12 @@ func (a *Engine) main() *Engine {
 
 // guarded lists the resources that only the framework writes.
 func (a *Engine) guarded() []string {
-	out := slices.Concat(a.config.Discussions.resources(), a.config.Files.resources(), a.config.Writing.resources())
+	out := slices.Concat(a.config.Discussions.resources(), a.config.Files.resources(), a.config.Writing.resources(), a.config.Calendar.kept())
 	if a.config.Mail != nil {
 		out = append(out, a.config.Mail.Emails.Resource)
+		if b := a.config.Mail.Boxes; b != nil {
+			out = append(out, b.Others.Resource)
+		}
 	}
 	if a.config.Schedules != nil {
 		out = append(out, a.config.Schedules.Log.Resource)
@@ -409,8 +398,11 @@ func (a *Engine) opened(id int) Row {
 	route, record := splitRecord(x[k.about])
 	if m := a.mailing(); m != nil && route == m.r.Route {
 		route, record = splitRecord(m.full.state.find(route, record)[m.about])
+		if a.isTalk(route) && a.readsMail(route, record) {
+			return x
+		}
 	}
-	if !a.reads(route, record) {
+	if !a.readsMail(route, record) {
 		return nil
 	}
 	return x
@@ -437,7 +429,7 @@ func weight(n int) string {
 // when the caller cannot read the record.
 func (a *Engine) attachments(route string, id int) Row {
 	k := a.filing()
-	if k == nil || !a.reads(route, id) {
+	if k == nil || !a.readsMail(route, id) {
 		return nil
 	}
 	about := joinRecord(route, id)
@@ -482,7 +474,7 @@ func (a *Engine) keepFiles(r *http.Request) (Row, error) {
 		return commit(Row{"id": id, "about": about}, nil)
 	}
 	about := argString(Row{"about": a.recordLink(r.PostForm.Get("about"))}, "about")
-	if !a.reads(splitRecord(about)) {
+	if !a.readsMail(splitRecord(about)) {
 		return nil, missing
 	}
 	if r.MultipartForm == nil || len(r.MultipartForm.File["file"]) == 0 {

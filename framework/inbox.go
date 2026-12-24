@@ -94,7 +94,7 @@ func (a *Engine) checkInbox() error {
 	seen := map[string]bool{}
 	for _, s := range a.config.Inbox.Sources {
 		r := a.resource(s.Resource)
-		if !ident.MatchString(s.Name) || seen[s.Name] || s.Name == "approvals" || s.Name == "queue" || s.Name == "discussions" || s.Name == "mail" || s.Name == "answers" || s.Name == "schedules" || s.Name == "automations" || s.Label == "" || r == nil || a.isLine(s.Resource) || !view(s.Resource, s.Scope) {
+		if !ident.MatchString(s.Name) || seen[s.Name] || s.Name == "approvals" || s.Name == "queue" || s.Name == "discussions" || s.Name == "mail" || s.Name == "answers" || s.Name == "schedules" || s.Name == "automations" || s.Name == "calendar" || s.Label == "" || r == nil || a.isLine(s.Resource) || !view(s.Resource, s.Scope) {
 			return fmt.Errorf("invalid inbox source %q", s.Name)
 		}
 		seen[s.Name] = true
@@ -443,6 +443,13 @@ func (a *Engine) inbox() Row {
 		}
 	}
 	finish(heard)
+	if a.config.Calendar != nil {
+		meets := begin("calendar", "Meetings", "/inbox?source=calendar")
+		for _, x := range a.awaited(marks) {
+			add(meets, x)
+		}
+		finish(meets)
+	}
 	unsent := begin("mail", "Emails that did not go out", "/inbox?source=mail")
 	for _, x := range a.undelivered() {
 		add(unsent, x)

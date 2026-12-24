@@ -131,7 +131,12 @@ type received struct {
 	to, copy, subject, text string
 	key                     string
 	refs                    []string
-	at                      time.Time
+	// reached are the addresses it was delivered to, which can differ from
+	// those in To.
+	reached []string
+	// read tells that somebody read it in another program.
+	read bool
+	at   time.Time
 	// automatic marks answers of programs, such as an absence note.
 	automatic bool
 	files     []receivedFile
@@ -279,6 +284,13 @@ func takeApart(raw []byte) (*received, error) {
 	for _, x := range slices.Backward(others[max(0, len(others)-50):]) {
 		out.refs = append(out.refs, x[1])
 	}
+	for _, name := range []string{"Delivered-To", "X-Original-To", "Envelope-To"} {
+		for _, v := range m.Header[textproto.CanonicalMIMEHeaderKey(name)] {
+			if y, e := mail.ParseAddress(v); e == nil && len(out.reached) < maxRecipients {
+				out.reached = append(out.reached, y.Address)
+			}
+		}
+	}
 	auto := strings.ToLower(m.Header.Get("Auto-Submitted"))
 	out.automatic = auto != "" && auto != "no" || slices.Contains([]string{"bulk", "junk", "list", "auto_reply"}, strings.ToLower(m.Header.Get("Precedence"))) || m.Header.Get("X-Autoreply") != "" || strings.HasPrefix(strings.ToLower(from[0].Address), "mailer-daemon@")
 	var text, page string
@@ -368,19 +380,26 @@ func (m *mailing) knownSender(address string) (person Row, party record) {
 	return person, record{}
 }
 
+// ownEmail finds an email of ours by the name it left with.
+func (m *mailing) ownEmail(ref string) Row {
+	n := ownMessage.FindStringSubmatch(ref)
+	if n == nil {
+		return nil
+	}
+	if y := m.full.state.find(m.r.Route, parseID(n[2])); y != nil && y[m.key] == nil {
+		if at, e := time.Parse(time.RFC3339Nano, argString(y, m.at)); e == nil && strconv.FormatInt(at.UnixNano(), 10) == n[1] {
+			return y
+		}
+	}
+	return nil
+}
+
 // belongs finds the record an email is about. An answer names the email it
 // answers. A number in the subject counts only from somebody who already took
 // part, because anyone can write a number.
 func (m *mailing) belongs(x *received, party record) (route string, id int, answered Row) {
 	for _, ref := range x.refs {
-		var before Row
-		if n := ownMessage.FindStringSubmatch(ref); n != nil {
-			if y := m.full.state.find(m.r.Route, parseID(n[2])); y != nil && y[m.key] == nil {
-				if at, e := time.Parse(time.RFC3339Nano, argString(y, m.at)); e == nil && strconv.FormatInt(at.UnixNano(), 10) == n[1] {
-					before = y
-				}
-			}
-		}
+		before := m.ownEmail(ref)
 		if before == nil {
 			if list := m.full.state.where(m.r.Route, m.key, ref); len(list) > 0 {
 				before = list[0]
@@ -428,18 +447,54 @@ func (a *Engine) receive(raw []byte) (Row, error) {
 	}
 	m := a.mailing()
 	c := m.Incoming
-	if list := a.state.where(m.r.Route, m.key, x.key); len(list) > 0 {
-		return Row{"about": list[0][m.about], "opened": false, "repeated": true}, nil
+	if boxes := a.post().boxesOf(x); len(boxes) > 0 {
+		route, _, answered := m.belongs(x, record{})
+		if answered == nil || a.isTalk(route) {
+			var out Row
+			for _, box := range boxes {
+				// Each mailbox has the email once, whatever happens to the others.
+				if out, e = a.boxed(box, x, false); e != nil {
+					return nil, e
+				}
+			}
+			if !x.reaches(a.opt.Mailer) {
+				return out, nil
+			}
+		}
+	}
+	for _, y := range a.state.where(m.r.Route, m.key, x.key) {
+		if route, _ := splitRecord(y[m.about]); !a.isTalk(route) {
+			return Row{"about": y[m.about], "opened": false, "repeated": true}, nil
+		}
 	}
 	if own, e := mail.ParseAddress(a.opt.Mailer.From); e == nil && strings.EqualFold(own.Address, x.from.Address) {
 		return Row{"ignored": "sent from this application"}, nil
 	}
+	if said, done, e := a.takesAnswer(m, x); done {
+		return said, e
+	}
 	person, party := m.knownSender(x.from.Address)
 	route, id, answered := m.belongs(x, party)
+	if a.isTalk(route) {
+		// The mailbox has it. What reached the general address starts there.
+		route, id, answered = "", 0, nil
+	}
 	if route == "" && x.automatic {
 		return Row{"ignored": "sent by a program"}, nil
 	}
 	return a.take(m, x, wrote{person: person, party: party, route: route, id: id, answered: answered, values: c.Values, thank: c.Subject != ""})
+}
+
+// reaches tells whether an email also went to the address of the application.
+func (x *received) reaches(set *Mailer) bool {
+	list, _ := addresses(x.to + "," + x.copy)
+	for _, y := range []string{set.From, set.ReplyTo} {
+		own, e := mail.ParseAddress(y)
+		if e == nil && slices.ContainsFunc(list, func(z *mail.Address) bool { return strings.EqualFold(z.Address, own.Address) }) {
+			return true
+		}
+	}
+	return false
 }
 
 // wrote says what is known about something that somebody outside wrote.
@@ -460,6 +515,12 @@ type wrote struct {
 	thank  bool
 	// login is who the history names, when that is known better than by email.
 	login string
+	// box is the mailbox it came to, and sent tells that it left from there.
+	box  int
+	sent bool
+	// fetched is an email from a mailbox elsewhere or a call, whose time
+	// counts however old it is.
+	fetched bool
 }
 
 // take saves what somebody outside wrote, by email or on a page.
@@ -472,13 +533,19 @@ func (a *Engine) take(m *mailing, x *received, of wrote) (Row, error) {
 	defer func() { a.actor = who }()
 
 	at := a.now()
-	if e := m.r.field(m.Emails.At); e != nil && !x.at.IsZero() && x.at.Before(at) && at.Sub(x.at) < 7*24*time.Hour {
+	if e := m.r.field(m.Emails.At); e != nil && !x.at.IsZero() && x.at.Before(at) && (of.fetched || at.Sub(x.at) < 7*24*time.Hour) {
 		// The clock of the sender can be wrong, so only a likely time counts.
 		at = x.at.UTC()
 	}
 	text := cmp.Or(x.text, "(no text)")
 	subject := cmp.Or(x.subject, "(no subject)")
 	status := mailReceived
+	if of.sent {
+		status = mailSent
+	} else if x.read {
+		status = mailRead
+	}
+	p := a.post()
 	k := a.filing()
 	stored := []string{}
 	add := func(s *State) error {
@@ -487,7 +554,12 @@ func (a *Engine) take(m *mailing, x *received, of wrote) (Row, error) {
 		if x.copy != "" {
 			in[m.Emails.Copy] = cut(x.copy, cmp.Or(m.r.field(m.Emails.Copy).Limit, 2000))
 		}
-		if author := cmp.Or(num(m.lastAuthor(route, id, answered)), of.author); author > 0 {
+		if of.box > 0 {
+			// A conversation has readers of its own, who see what is new there.
+			if y := s.find(p.talks.Route, id); p.taker != "" && y[p.taker] != nil && !of.sent {
+				in[m.Emails.Author] = y[p.taker]
+			}
+		} else if author := cmp.Or(num(m.lastAuthor(route, id, answered)), of.author); author > 0 {
 			in[m.Emails.Author] = float64(author)
 		}
 		y, e := m.full.applyDocument(s, *m.r, 0, withBody(in, m, text), true, keptAction)
@@ -513,6 +585,15 @@ func (a *Engine) take(m *mailing, x *received, of wrote) (Row, error) {
 			// Whoever reads it should know that something is missing.
 			z[m.body] = cut(text, cmp.Or(m.r.field(m.Emails.Body).Limit, 10000)-200) + "\n\n" + cut("Not kept: "+strings.Join(left, ", "), 190)
 		}
+		if of.box > 0 {
+			people, _ := addresses(x.to + "," + x.copy)
+			if e := p.said(s, id, of.sent, append([]*mail.Address{x.from}, people...), x.text, at); e != nil {
+				return e
+			}
+			if !of.sent && !x.read {
+				p.fresh(s, id)
+			}
+		}
 		return nil
 	}
 	out := Row{"opened": opened}
@@ -532,7 +613,12 @@ func (a *Engine) take(m *mailing, x *received, of wrote) (Row, error) {
 		}
 	}
 	s := a.state.clone()
-	if opened {
+	if opened && of.box > 0 {
+		if id, e = p.opens(&s, of.box, x.subject, at); e != nil {
+			return nil, e
+		}
+		route = p.talks.Route
+	} else if opened {
 		r := a.resource(c.Opens)
 		in := Row{}
 		for name, v := range of.values {

@@ -87,3 +87,11 @@
 .po-open .po-main{padding:20px 0}.po-open .ac-brand{margin:0 20px 14px}.po-open .po-card{border-width:1px 0;border-radius:0;padding:22px 20px}.po-form footer .po-go{flex:1}
 .po-talk ol>li{margin-right:0}.po-talk ol>li[data-mine]{margin-left:0}}
 @media(pointer:coarse){.po :is(input:not([type=checkbox],[type=hidden],[type=file]),select,textarea){font-size:16px;min-height:44px}.po :is(.po-go,.po-quiet),.po-ways summary{min-height:44px}.po-me>div :is(a,button){min-height:44px}.po-back a,.po-pages a{display:inline-block;padding:10px 0}}
+.po-main.po-meet{max-width:980px}.po-meet .po-text{margin-top:10px}.po-meet .ac-say{margin-top:14px}
+.po-zone{display:flex;align-items:center;flex-wrap:wrap;gap:8px;margin-top:16px;font-size:14px;color:var(--ac-dim)}.po-zone label{display:flex;align-items:center;flex-wrap:wrap;gap:8px}.po-zone select{width:auto;max-width:100%}
+.po-who-form{display:grid;gap:14px;max-width:480px;margin-top:18px;padding:18px 20px;border:1px solid var(--ac-rule);border-radius:12px;background:var(--ac-soft);scroll-margin-top:16px}.po-who-form footer{text-align:right}
+.po-weeks{display:flex;gap:8px;margin-top:16px}
+.po-days{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:10px;margin-top:14px}.po-days h2{font-size:13px;font-weight:550;text-align:center}.po-days h2 span{display:block;color:var(--ac-dim);font-weight:400}
+.po-days ul{display:grid;gap:6px;margin-top:10px}.po-days li a{display:block;padding:8px 4px;border:1px solid var(--bk-edge);border-radius:8px;text-align:center;text-decoration:none;font-weight:550;font-variant-numeric:tabular-nums}.po-days li a:hover{background:var(--ac-soft)}.po-days li a[aria-current]{background:var(--ac-go);color:white;border-color:var(--ac-brand)}
+.po-days p{margin-top:12px;font-size:13px;text-align:center}
+@media(max-width:760px){.po-days{grid-template-columns:1fr;gap:18px}.po-days h2{text-align:left}.po-days h2 span{display:inline}.po-days ul{grid-template-columns:repeat(auto-fill,minmax(76px,1fr))}.po-days p{text-align:left;margin-top:6px}}

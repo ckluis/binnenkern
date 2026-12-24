@@ -66,3 +66,17 @@ for (const box of document.querySelectorAll("[data-likely]")) {
   };
   for (const x of inputs) x.addEventListener("input", () => { clearTimeout(timer); timer = setTimeout(look, 500); });
 }
+// A visitor sees the times of a booking page on their own clock.
+{
+  const zones = document.querySelector("select[data-zone]"), own = Intl.DateTimeFormat().resolvedOptions().timeZone;
+  if (zones && own) {
+    if (![...zones.options].some(x => x.value === own)) zones.add(new Option(own.replaceAll("_", " "), own), 0);
+    zones.value = zones.dataset.zone;
+    const at = new URL(location.href);
+    if (!at.searchParams.has("zone") && own !== zones.dataset.zone && !document.querySelector("[role=alert]")) {
+      at.searchParams.set("zone", own);
+      location.replace(at);
+    }
+    zones.addEventListener("change", () => zones.form.requestSubmit());
+  }
+}

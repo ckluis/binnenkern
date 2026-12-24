@@ -1,0 +1,7 @@
+/* A day is 96 rows, one for each quarter of an hour. The rules for them follow. */
+[data-calendar] [data-day]{display:grid;grid-template:repeat(96,minmax(0,1fr))/minmax(0,1fr);position:relative}[data-calendar] [data-day]>*{grid-column:1;min-width:0;box-sizing:border-box}
+[data-calendar] [data-stretch]{position:absolute;inset:auto 0 0;height:7px;cursor:ns-resize}
+[data-calendar] [data-steers]{cursor:grab;touch-action:manipulation}[data-calendar][data-dragging],[data-calendar][data-dragging] *{cursor:grabbing;user-select:none}[data-calendar][data-dragging=stretch] *{cursor:ns-resize}
+[data-calendar] [data-lifted]{opacity:.35}[data-calendar] [data-drop]{outline:2px solid var(--bk-brand);outline-offset:-2px}
+.bk-ghost{z-index:4;pointer-events:none;padding:2px 6px;border:1px solid var(--bk-brand);border-radius:6px;background:var(--bk-tint);color:var(--bk-brand);font:550 11px/1.4 system-ui;box-shadow:0 6px 18px #1b20352e}
+@media(prefers-reduced-motion:no-preference){.bk-ghost{animation:bk-ghost .12s ease-out}}@keyframes bk-ghost{from{opacity:0}}

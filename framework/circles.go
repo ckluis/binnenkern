@@ -189,6 +189,7 @@ func (c *Config) setApart() {
 		}
 	}
 	lists = append(lists, sortedKeys(c.Tied)...)
+	lists = append(lists, c.Calendar.resources()...)
 	if len(lists) == 0 {
 		return
 	}

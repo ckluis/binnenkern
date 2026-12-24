@@ -1,6 +1,6 @@
 // Discussions. Without this script a message is an ordinary form.
 document.addEventListener('keydown',e=>{
- if(e.key==='Enter'&&(e.metaKey||e.ctrlKey)&&e.target.matches?.('textarea[data-mentions]')){e.preventDefault();e.target.form.requestSubmit()}
+ if(e.key==='Enter'&&(e.metaKey||e.ctrlKey)&&e.target.matches?.('textarea:is([data-mentions],[data-send])')){e.preventDefault();e.target.form.requestSubmit()}
 })
 // In a chat Enter sends, and Shift with Enter starts a new line. A phone has no
 // second key for it, so there Enter stays a new line.
@@ -136,6 +136,16 @@ const watcher=new IntersectionObserver(list=>{
   },2000))
  }
 },{threshold:.2})
+// Whoever opens a conversation of a mailbox has read it.
+function opened(){
+ for(const x of all('[data-opened]')){
+  if(document.hidden)return
+  const id=x.dataset.opened
+  x.removeAttribute('data-opened')
+  fetch(service('/api/mailbox'),{method:'POST',headers:{Accept:'application/json'},body:new URLSearchParams({do:'read',id})}).catch(()=>{})
+ }
+}
+for(const when of ['DOMContentLoaded','bk-refresh','visibilitychange'])document.addEventListener(when,opened)
 const watchRead=()=>all('[data-seen]').forEach(x=>watcher.observe(x))
 document.addEventListener('bk-refresh',watchRead)
 document.addEventListener('DOMContentLoaded',watchRead)

@@ -280,6 +280,7 @@ func (a *Engine) tools(editor bool) []Row {
 		tools = append(tools, a.ownReportTools()...)
 		tools = append(tools, a.traceTools()...)
 	}
+	tools = append(tools, a.calendarTools()...)
 	tools = append(tools, a.operationTools(editor)...)
 	if a.actor.Automation != nil {
 		allowed := map[string]bool{"execution_context": true, "convert_measure": true, "guide": true, "inspect": true, "explore": true, "explain": true, "plan": true, "execute": true, "ask": true, "help": true, "capabilities": true}
@@ -351,6 +352,9 @@ func (a *Engine) call(editor bool, name string, in Row) (any, error) {
 	case "find_code":
 		return a.scanned(argString(in, "code")), nil
 	}
+	if out, known, e := a.calendarCall(name, in); known {
+		return out, e
+	}
 	if name == "suggestions" {
 		return a.suggestionsFor(argString(in, "name"), num(in["id"]), editor)
 	}
@@ -366,7 +370,7 @@ func (a *Engine) call(editor bool, name string, in Row) (any, error) {
 			return nil, missing
 		case "search_texts":
 			words := argString(in, "words")
-			return Row{"texts": a.inTexts(words, 20), "messages": a.inMessages(words, 20)}, nil
+			return Row{"texts": a.inTexts(words, 20), "messages": a.inMessages(words, 20), "emails": a.inMails(words, 20)}, nil
 		case "write_text":
 			raw, e := json.Marshal(Row{"about": in["about"], "steps": in["steps"]})
 			if e != nil {
@@ -553,7 +557,7 @@ func readRPC(raw []byte) bool {
 		return true
 	case "tools/call":
 		switch m.Params.Name {
-		case "execution_context", "convert_measure", "inbox", "discussion", "rooms", "read_text", "search_texts", "record_files", "record_emails", "statement", "suggestions", "structure", "supply", "capacity", "analysis", "outlook", "forecast", "envelope", "evaluations", "replay_evaluations", "guide", "ask", "explore", "explain", "inspect", "plan", "help", "help_goal", "ontology", "semantic_query", "capabilities", "describe_operations", "feedback_targets", "list_feedback", "list_workflows", "get_activity":
+		case "execution_context", "convert_measure", "inbox", "discussion", "rooms", "read_text", "search_texts", "record_files", "record_emails", "statement", "suggestions", "structure", "supply", "capacity", "analysis", "outlook", "forecast", "envelope", "calendar", "find_free_time", "evaluations", "replay_evaluations", "guide", "ask", "explore", "explain", "inspect", "plan", "help", "help_goal", "ontology", "semantic_query", "capabilities", "describe_operations", "feedback_targets", "list_feedback", "list_workflows", "get_activity":
 			return true
 		}
 		return strings.HasPrefix(m.Params.Name, "get_") || strings.HasPrefix(m.Params.Name, "list_") || strings.HasPrefix(m.Params.Name, "report_")

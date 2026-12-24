@@ -32,6 +32,8 @@ type view struct {
 	cache       map[string][]Row
 	lists       map[string]*list
 	byReference map[reference][]Row
+	// chosenZone is the time zone somebody looks at the calendar from.
+	chosenZone string
 }
 type reference struct {
 	key string
@@ -512,20 +514,28 @@ func (v *view) functions(ctx Row) template.FuncMap {
 		"discussion": func(route string, id any) Row {
 			return v.a.discussion(route, idIn(id), parseID(v.args.Get("messages")))
 		},
-		"written":     func(route string, id any) Row { return v.a.writtenText(route, idIn(id), 0) },
-		"textHTML":    textHTMLOf,
-		"fitting":     v.fitting,
-		"inMessages":  func(q string) []Row { return v.a.inMessages(q, 50) },
-		"inTexts":     func(q string) []Row { return v.a.inTexts(q, 50) },
-		"textWords":   func(route string, id, which any) string { return v.a.textWords(route, idIn(id), which) },
-		"compared":    func(route string, id, which any) Row { return Row{"items": v.a.compared(route, idIn(id), which)} },
-		"comments":    func(route string, id any) []Row { return v.a.comments(route, idIn(id)) },
-		"edition":     func(route string, id, which any) Row { return v.a.writtenText(route, idIn(id), which) },
-		"editions":    func(route string, id any) []Row { return v.a.editionsOf(route, idIn(id)) },
-		"attachments": func(route string, id any) Row { return v.a.attachments(route, idIn(id)) },
-		"emails":      func(route string, id any) Row { return v.a.emails(route, idIn(id)) },
-		"mails":       func(route string) bool { return v.a.mayMail(route) },
-		"writes":      func(route string, id any) bool { return v.a.goesOut(route, idIn(id)) },
+		"written":      func(route string, id any) Row { return v.a.writtenText(route, idIn(id), 0) },
+		"textHTML":     textHTMLOf,
+		"fitting":      v.fitting,
+		"inMessages":   func(q string) []Row { return v.a.inMessages(q, 50) },
+		"inTexts":      func(q string) []Row { return v.a.inTexts(q, 50) },
+		"textWords":    func(route string, id, which any) string { return v.a.textWords(route, idIn(id), which) },
+		"compared":     func(route string, id, which any) Row { return Row{"items": v.a.compared(route, idIn(id), which)} },
+		"comments":     func(route string, id any) []Row { return v.a.comments(route, idIn(id)) },
+		"edition":      func(route string, id, which any) Row { return v.a.writtenText(route, idIn(id), which) },
+		"editions":     func(route string, id any) []Row { return v.a.editionsOf(route, idIn(id)) },
+		"attachments":  func(route string, id any) Row { return v.a.attachments(route, idIn(id)) },
+		"emails":       func(route string, id any) Row { return v.a.emails(route, idIn(id)) },
+		"mailboxes":    func() []Row { return v.a.mailboxes() },
+		"contacted":    func(route string, id any) Row { return v.a.contacted(route, idIn(id)) },
+		"draft":        func(box any, to string) Row { return v.a.draft(idIn(box), to) },
+		"inBoxes":      func(box any, scope string) Row { return v.inBoxes(idIn(box), scope) },
+		"around":       func(box any, scope string, id any) Row { return v.a.around(idIn(box), scope, idIn(id)) },
+		"glance":       func(id any) Row { return v.a.glance(idIn(id)) },
+		"inMails":      func(q string) []Row { return v.a.inMails(q, 50) },
+		"conversation": func(id any) Row { return v.a.conversation(idIn(id)) },
+		"mails":        func(route string) bool { return v.a.mayMail(route) },
+		"writes":       func(route string, id any) bool { return v.a.goesOut(route, idIn(id)) },
 		"compose": func(about, template string) Row {
 			route, id := splitRecord(v.a.recordLink(about))
 			return v.a.compose(route, id, parseID(template))
@@ -617,6 +627,15 @@ func (v *view) functions(ctx Row) template.FuncMap {
 			}
 			return n
 		},
+		// calendar lays out a day, a week, a month or a list of meetings.
+		"calendar":    v.calendar,
+		"meeting":     v.meeting,
+		"new_meeting": v.newMeeting,
+		"meetings_of": v.meetingsOf,
+		"agenda":      v.agenda,
+		"feed":        func() (Row, error) { return v.a.feed("look") },
+		"zones":       func(on string) []zoneChoice { return commonZones(on, v.a.location().String()) },
+		"booking":     v.bookingPath,
 		"away": func(route, month string, people ...[]Row) (Row, error) {
 			if len(people) > 0 {
 				return v.a.away(route, month, slices.Concat([]Row{}, people[0]))
@@ -961,7 +980,11 @@ func (v *view) functions(ctx Row) template.FuncMap {
 	}
 }
 func (a *Engine) newView(r *http.Request) *view {
-	return &view{a: a, path: r.URL.Path, args: r.URL.Query(), cache: map[string][]Row{}, visit: visitOf(r), trouble: troubleOf(r)}
+	zone := ""
+	if c, e := r.Cookie(calendarCookie); e == nil && a.config.Calendar != nil {
+		zone, _ = url.QueryUnescape(c.Value)
+	}
+	return &view{a: a, path: r.URL.Path, args: r.URL.Query(), cache: map[string][]Row{}, visit: visitOf(r), trouble: troubleOf(r), chosenZone: zone}
 }
 
 // dependsOn names the field of a record that decides which linked records a

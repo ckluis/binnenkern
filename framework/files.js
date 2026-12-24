@@ -95,7 +95,9 @@ document.addEventListener('input',e=>{const form=e.target.form;if(form?.matches(
 document.addEventListener('DOMContentLoaded',()=>{
  for(const form of all('form[data-letter]')){mirror(form);sums(form)}
  const said=sessionStorage.getItem('bk-said')
- if(said){sessionStorage.removeItem('bk-said');notice(said)}
+ const back=sessionStorage.getItem('bk-undo')
+ sessionStorage.removeItem('bk-undo')
+ if(said){sessionStorage.removeItem('bk-said');notice(said,back&&(()=>undoStep(JSON.parse(back))))}
 })
 document.addEventListener('focusin',e=>{if(e.target.matches('form[id] textarea'))e.target.dataset.placed=''})
 document.addEventListener('click',e=>{

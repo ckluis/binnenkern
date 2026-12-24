@@ -80,6 +80,11 @@ func validateArguments(spec, in Row) error {
 				valid = valid && !slices.ContainsFunc(list, func(v any) bool { _, ok := v.(string); return !ok })
 				break
 			}
+			if item["type"] == "integer" {
+				min, _ := item["minimum"].(int)
+				valid = valid && !slices.ContainsFunc(list, func(v any) bool { n, ok := v.(float64); return !ok || math.Trunc(n) != n || n < float64(min) })
+				break
+			}
 			for i, v := range list {
 				entry, ok := v.(map[string]any)
 				if !ok {

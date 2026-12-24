@@ -217,6 +217,7 @@ type Config struct {
 	// Discussions gives every record a conversation with mentions.
 	Discussions *Discussions `json:"Discussions,omitempty"`
 	Writing     *Writing     `json:"Writing,omitempty"`
+	Calendar    *Calendar    `json:"Calendar,omitempty"`
 	// Tied names lists whose records can only be seen by who sees the record in
 	// the field named here.
 	Tied map[string]string `json:"Tied,omitempty"`
@@ -456,6 +457,9 @@ type Engine struct {
 	stopReports   context.CancelFunc
 	stopMail      context.CancelFunc
 	mailDone      chan struct{}
+	stopBoxes     context.CancelFunc
+	boxesDone     chan struct{}
+	troubled      map[string]int // emails from elsewhere that could not be saved
 	stopSchedules context.CancelFunc
 	schedulesDone chan struct{}
 	// automatedAt is the state in which no automation had anything to do, and
@@ -821,6 +825,7 @@ func Open(o Options) (*Engine, error) {
 		a.startJobs()
 		a.startDelivery()
 		a.startMail()
+		a.startBoxes()
 		a.startSchedules()
 		a.startAutomations()
 		if a.group != nil && !o.ReadAPI {
@@ -861,6 +866,11 @@ func (a *Engine) Close() {
 		a.stopSchedules()
 		<-a.schedulesDone
 		a.stopSchedules = nil
+	}
+	if a.stopBoxes != nil {
+		a.stopBoxes()
+		<-a.boxesDone
+		a.stopBoxes = nil
 	}
 	if a.stopMail != nil {
 		a.stopMail()
@@ -1058,6 +1068,9 @@ func (a *Engine) checkModel() error {
 		return err
 	}
 	if err := a.checkWriting(); err != nil {
+		return err
+	}
+	if err := a.checkCalendar(); err != nil {
 		return err
 	}
 	if err := a.checkKeepers(); err != nil {
@@ -1610,6 +1623,9 @@ func (a *Engine) commit(s State) error {
 		return e
 	}
 	a.refreshLinks(&s, false)
+	if e := a.informs(&s); e != nil {
+		return e
+	}
 	if e := a.partnersKnown(&s); e != nil {
 		return e
 	}

@@ -219,7 +219,7 @@ func (l *list) column(key string) (place, bool) {
 
 // plain tells whether the caller reads a field just as it is stored.
 func (l *list) plain(f Field) bool {
-	return !l.h.sealed(f) && (l.v.a.policy == nil || !f.protected())
+	return !l.h.sealed(f) && !l.v.a.closed(f) && (l.v.a.policy == nil || !f.protected())
 }
 
 // filter is filterRows. The result is nil when PostgreSQL cannot do it.
@@ -516,7 +516,7 @@ func (a *Engine) searched(r *Resource, depth int) []Field {
 func (a *Engine) mentions(r *Resource, x Row, word string, depth int) bool {
 	for _, f := range a.searched(r, depth) {
 		value := x[f.Key]
-		if value == nil || a.policy != nil && f.protected() {
+		if value == nil || a.closed(f) || a.policy != nil && f.protected() {
 			continue
 		}
 		if to := a.resource(f.Ref); f.Ref != "" {

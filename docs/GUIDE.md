@@ -1189,6 +1189,117 @@ binnenkern receive -server http://127.0.0.1:8181 < email
 
 It reads `BINNENKERN_MAIL`, and it asks the mail server to try again when the application cannot be reached. In Postfix or Exim that is a line in `/etc/aliases`, such as `support: "|/usr/local/bin/binnenkern receive -server http://127.0.0.1:8181"`. A mail service can post the whole email to `/api/mail/incoming` itself. `X-BK-Time` holds the time in seconds and `X-BK-Signature` the HMAC-SHA256 of that time, a dot and the body, in hexadecimal. A call older than five minutes is refused.
 
+### Give people and teams a mailbox
+
+An email about an order belongs to the order. Most other emails belong to a person or a team. `Boxes` in `Mail` gives them a mailbox with conversations:
+
+```json
+"Circles": {
+  "mailboxes": {"Private": "mbx_private", "Members": "mailbox_members", "Of": "mbm_mbx_fk", "Who": "mbm_usr_fk", "Records": {"conversations": "cnv_mbx_fk"}}
+},
+"Mail": {
+  "Records": {"conversations": {"Subject": "", "Body": ""}},
+  "Boxes": {
+    "Resource": "mailboxes", "Address": "mbx_address", "Share": "mbx_share", "Signature": "mbx_signature", "Seen": "mbx_seen", "Problem": "mbx_problem",
+    "Conversations": {"Resource": "conversations", "Box": "cnv_mbx_fk", "Subject": "cnv_name", "With": "cnv_with", "Start": "cnv_start", "Last": "cnv_last", "State": "cnv_state", "Until": "cnv_until", "Unread": "cnv_unread", "Ours": "cnv_ours", "Share": "cnv_share", "Taker": "cnv_usr_fk", "About": "cnv_about"},
+    "Others": {"Resource": "correspondents", "Conversation": "cor_cnv_fk", "Address": "cor_address", "Name": "cor_name"}
+  }
+}
+```
+
+The mailbox is a private circle, so its members are who reads it. It needs incoming email. `Subject`, `With` and `Start`, and the address and the name in `Others`, have the privacy class `personal`. `State` is `open` or `done`. Both `Share` fields take `nothing`, `contact`, `subject` or `everything`; the one of a conversation is optional and goes before the one of its mailbox. Nobody edits a conversation or its people as a record. They change when an email arrives or leaves, and through `/api/mailbox`.
+
+An email that arrives for the address of a mailbox joins the conversation it answers, or starts one. When it was sent to two mailboxes, each has a conversation of its own. An answer brings a conversation that was done or put off back to the inbox, and so does an email that could not leave.
+
+Only members read a mailbox. That goes for administrators too: they create it, choose its address and its members, and see `[masked]` in lists and exports. A member may change its name, its signature and what colleagues see. Whoever works with the addresses of customers sees on the page of a customer what the mailbox shares: nothing, that there was contact, the subject as well, or everything.
+
+Pages use these functions:
+
+- `mailboxes`: the mailboxes of the caller, with `unread`, `members` and `team`.
+- `inBoxes BOX PART`: 50 conversations in `items`, with `prev` and `next`. A box of 0 means all. The part is `open`, `later`, `waiting`, `mine`, `done` or `all`.
+- `conversation ID`, `glance ID` and `around BOX PART ID`: a conversation with its people, what the caller may know of it, and its neighbours in the list. `emails` gives its emails.
+- `draft`: the sender, the people, the subject and the signature of an answer or a new email.
+- `contacted ROUTE ID`: the conversations with a customer or a person, or about another record.
+- `inMails TEXT`: a search in the caller's own emails. The command search and `search_texts` look there as well.
+
+A form changes conversations with a post to `/api/mailbox`. `do` is `done`, `open`, `later` with `until`, `read`, `unread`, `take`, `leave`, `link` with `about`, or `share` with `share`. `id` names one conversation and `rows` several. A new email is a post to `/api/emails` with `do=send` and `box`, and an answer has `about` instead. `after=done` finishes the conversation at the same time.
+
+#### Read a mailbox at a mail provider
+
+When the mailbox lives elsewhere, add it to the mail settings. They stay on the server, never in the application folder:
+
+```json
+"boxes": [
+  {"address": "sales@example.com", "imap": "imap.example.com:993", "user": "sales@example.com", "password": "...", "server": "smtp.example.com:587", "sent": "Sent", "days": 30}
+]
+```
+
+Every minute the server fetches what is new in the inbox, and in `sent` what somebody wrote in another program. It only reads: nothing is marked, moved or deleted at the provider. The first time it goes back `days`. An email from this mailbox leaves through `server`. When something is wrong, such as a changed password, the reason stands in the field `Problem`, and the next try follows.
+
+### Keep a calendar
+
+`Calendar` makes a list a calendar. A meeting is an ordinary record, and the people in it are its [lines](#documents-with-lines), so both are saved, checked and backed up with the rest.
+
+```json
+"Calendar": {
+  "Meetings": {"Resource": "meetings", "Title": "mee_name", "Start": "mee_start", "End": "mee_end", "Zone": "mee_zone", "Whole": "mee_whole",
+    "Place": "mee_place", "Text": "mee_text", "About": "mee_about", "Organizer": "mee_usr_fk", "Private": "mee_private", "Free": "mee_free",
+    "Repeat": "mee_repeat", "Last": "mee_last", "Uid": "mee_uid", "Sequence": "mee_sequence", "Canceled": "mee_canceled"},
+  "People": {"Resource": "meeting_people", "Meeting": "mep_mee_fk", "User": "mep_usr_fk", "Contact": "mep_con_fk",
+    "Address": "mep_address", "Name": "mep_name", "Answer": "mep_answer", "For": "mep_for"},
+  "Changes": {"Resource": "meeting_changes", "Meeting": "mec_mee_fk", "Was": "mec_was", "Start": "mec_start", "End": "mec_end",
+    "Skipped": "mec_skipped", "Person": "mec_mep_fk", "Answer": "mec_answer"},
+  "Feeds": {"Resource": "calendar_feeds", "Person": "cfd_usr_fk", "Hash": "cfd_hash", "At": "cfd_at"},
+  "Email": "eml_calendar", "Hours": "emp_cal_fk", "Usual": 1, "Address": "emp_email", "Away": "leave", "Remind": 15, "Page": "calendar"}
+```
+
+- `Start` and `End` are moments in UTC, and `Zone` is where the clock of the meeting hangs. A meeting at nine stays at nine when the clocks change. A meeting of `Whole` days ends at midnight after its last day. A meeting lasts at most 31 days.
+- `About` takes any record. `Free` marks a meeting that leaves the time free, such as a birthday.
+- `Last`, `Uid`, `Sequence`, `Canceled`, `Answer` and `For` are derived. The answers are `Open`, `Yes`, `No` and `Maybe`, and one counts only for the time it was given for. When the meeting moves, people are asked again.
+- `Changes` keeps what differs on one day of a series: another time, none at all, or another answer. Nobody opens this list, nor `Feeds`.
+- `Hours` is the field with the [opening hours](#measure-time-against-a-promise) of a person, on the record that [People](#people-and-their-manager) ties to the user, and `Address` the one with the address at work. `Usual` is for everybody without hours. `Away` names [Ranges](#days-in-a-row), such as leave.
+- `Remind` is how many minutes before the start a meeting is in the inbox.
+
+**Who sees what.** The people in a meeting read it. Whoever reads the record a meeting is about, reads the meeting too. One about nothing follows the policy of the role. A private meeting is only for the people in it, and an administrator is no exception. Everybody else sees that somebody is busy, without a title, a place or a reason. Only the organizer changes a meeting. The local demo without identities has no such limits.
+
+**Repeating.** `Repeat` holds a rule such as `FREQ=WEEKLY;BYDAY=MO,WE;UNTIL=20270630`. It can be daily, weekly on some days, monthly on a date or on a weekday such as `BYDAY=2TU`, or yearly, with `INTERVAL`, and with `UNTIL` or a `COUNT` up to 1,000. A page or a request reads only the days it shows, so a series without an end costs no more than another one.
+
+**Pages.** These functions return what the caller may see:
+
+- `calendar "week" "2027-01-05" "2,3"` lays out a `day`, `week`, `month` or `list` for up to eight people.
+- `meeting $id (query "was")` returns one meeting, and `new_meeting "accounts/1"` the start of a new one: the next half hour in which you are free, and the people of that customer.
+- `meetings_of "accounts/1"` returns the next and past meetings about a record, and `agenda` those of today.
+- `feed`, `zones` and `booking $id` fill the settings.
+
+Give the calendar `data-calendar`, a day `data-day`, and a meeting `data-key` and `data-steers`. The framework then lets people drag and stretch it, and Shift with an arrow does the same. Alt and Shift with up or down change the end. A form with `data-meeting-form` also works without a script. Moving shows a message with *Undo*.
+
+**Invitations.** Set `Email` to an optional field of the [emails](#send-emails-about-a-record) with the privacy class `personal`. Contacts and addresses outside then get an invitation that their calendar program understands, again when the time, the place or the title changes, and a cancellation when it is off. Colleagues hear of it in their inbox. Guests see no addresses of other guests. An email waits ten seconds, so what you undo at once tells nobody anything. An answer comes in like other [email](#take-in-email). It counts only from the address that was invited, and any other stays an ordinary email.
+
+**An address for other programs.** With `Feeds`, everybody can make a secret address that a phone or another calendar program reads. It is shown once, because only a hash of it is kept, and it is not written to the log. Make a new one or turn it off at any time. Without identities there are no feeds.
+
+**Over HTTP.** `GET /api/calendar?view=week&date=2027-01-05&people=2,3` returns the days. `/api/calendar/free?people=2,3&minutes=30&from=2027-01-05&days=14` returns times in which everybody works and is free. `POST /api/calendar` plans and changes:
+
+```json
+{"do": "plan", "title": "Demo", "start": "2027-01-12T10:00", "minutes": 45, "zone": "Europe/Berlin", "about": "leads/4",
+  "people": [2, {"contact": 201}, {"address": "guest@example.com"}], "repeat": "FREQ=WEEKLY;COUNT=4"}
+```
+
+`do` is `plan`, `change`, `move`, `cancel`, `restore`, `reset` or `answer`. For a series, `was` names the day and `scope` is `one`, `following` or `all`. Agents have the tools `calendar`, `get_meeting`, `find_free_time`, `plan_meeting`, `move_meeting`, `cancel_meeting` and `answer_meeting`, with the rights of their user.
+
+### Let people outside choose a time
+
+`Booking` in the calendar gives somebody a page in the [portal](#let-customers-sign-in) that needs no sign-in:
+
+```json
+"Booking": {"Resource": "booking_pages", "Person": "bkp_usr_fk", "Word": "bkp_word", "Title": "bkp_name", "Text": "bkp_text", "Place": "bkp_place",
+  "Zone": "bkp_zone", "Length": "bkp_length", "Buffer": "bkp_buffer", "Notice": "bkp_notice", "Ahead": "bkp_ahead", "Active": "bkp_active",
+  "Hours": {"Resource": "booking_hours", "Day": "bkh_day", "From": "bkh_from", "To": "bkh_to"}, "Hourly": 20}
+```
+
+The address is `/portal/meet/` with the `Word`. `Hours` are lines with a weekday and times such as `09:00`, in the `Zone` of the page. `Length` and `Buffer` are minutes, `Notice` is the hours before the first time and `Ahead` the days that can be chosen.
+
+Visitors see free times in their own time zone, and never why another time is taken. The framework looks once more when somebody takes a time, so two visitors cannot get the same one. The visitor gets an invitation by email. The rules against abuse are those of the public forms of the portal: after `Hourly` times in an hour from everybody (20 by default) the page asks each browser for some work first. One email address takes at most three times in a day.
+
 ### Run work on a date or a schedule
 
 `Schedules` runs an action without a person. One kind follows a date of each record, such as the next bill of a contract. The other follows the calendar, such as every Monday.

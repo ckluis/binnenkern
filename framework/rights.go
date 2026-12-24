@@ -69,6 +69,12 @@ func (a *Engine) Rights() []string {
 			if name := a.config.Tied[r.Route]; name != "" {
 				how = append(how, "only with the record in "+name)
 			}
+			if c := a.config.Calendar; c != nil && r.Route == c.Meetings.Resource {
+				how = append(how, "or in it through "+c.People.Resource)
+				if about := c.Meetings.About; about != "" {
+					how = append(how, "or with the record in "+about+" unless "+c.Meetings.Private)
+				}
+			}
 			say("%s", strings.TrimSpace("role "+role+" reads "+r.Route+" "+strings.Join(how, ", ")))
 			for _, f := range r.Fields {
 				if seen.field(f.Name) == nil {

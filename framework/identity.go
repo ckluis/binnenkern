@@ -160,6 +160,9 @@ func (a *Engine) ownerSQL(r *Resource, alias string, bind func(any) string) stri
 	if home, _ := a.circleOf(r.Route); home != "" {
 		rules = a.withCircle(r.Route, alias, rules, bind)
 	}
+	if c := a.planner(); c != nil && r.Route == c.meetings.Route {
+		return c.openSQL(a, alias, rules, bind)
+	}
 	return a.tiedSQL(r.Route, alias, rules, bind)
 }
 
@@ -248,8 +251,9 @@ func (a *Engine) as(id Identity) *Engine {
 		b.state = a.state
 		b.model = a.model
 		// What people say to each other and write together is read where they did
-		// so, also by an administrator.
-		hidden := a.config.Writing.resources()
+		// so, also by an administrator. The same goes for meetings, of which the
+		// calendar shows that somebody is busy.
+		hidden := slices.Concat(a.config.Writing.resources(), a.config.Calendar.resources(), a.config.Calendar.kept())
 		if d := a.config.Discussions; d != nil && d.Rooms != nil {
 			hidden = append(hidden, d.resources()...)
 		}
@@ -304,6 +308,9 @@ func (a *Engine) as(id Identity) *Engine {
 		}
 	}
 	scope := &scoped{root: a.state, seen: map[string]map[int]Row{}, list: map[string][]Row{}}
+	if c := a.planner(); c != nil {
+		c.openTo(id.User, visible, scope)
+	}
 	for route := range a.config.Tied {
 		rules, f := visible[route], a.tiedTo(route)
 		if rules == nil {

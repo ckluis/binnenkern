@@ -100,6 +100,12 @@ func (a *Engine) applyOperation(s *State, r Resource, id int, input Row, runRule
 		if e := a.guardRooms(s, r, id, input); e != nil {
 			return nil, e
 		}
+		if a.isTalk(r.Route) {
+			return nil, fmt.Errorf("conversations change in their mailbox")
+		}
+		if e := a.setsBox(r, id, input); e != nil {
+			return nil, e
+		}
 		for _, name := range a.ofText(r.Route) {
 			if input[name] != nil {
 				return nil, fmt.Errorf("%s follows from the text", r.field(name).Label)
@@ -243,6 +249,9 @@ func (a *Engine) applyOperation(s *State, r Resource, id int, input Row, runRule
 		return nil, err
 	}
 	if err := a.countDays(s, r, before, x); err != nil {
+		return nil, err
+	}
+	if err := a.keepsCalendar(s, r, before, x, create, action); err != nil {
 		return nil, err
 	}
 	if create || len(changed) > 0 {

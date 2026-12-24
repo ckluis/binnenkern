@@ -53,12 +53,24 @@ func (a *Engine) tiedSQL(route, alias, rules string, bind func(any) string) stri
 		return rules
 	}
 	at := alias + "." + q(f.Name)
-	var b strings.Builder
-	b.WriteString("(" + at + " IS NULL OR CASE split_part(" + at + ",'/',1)")
 	guarded := a.guarded()
+	b := "(" + at + " IS NULL OR " + a.aboutSQL(at, func(route string) bool {
+		return !a.isLine(route) && a.config.Tied[route] == "" && !slices.Contains(guarded, route)
+	}, bind) + ")"
+	if rules != "" {
+		return "((" + rules + ") AND " + b + ")"
+	}
+	return b
+}
+
+// aboutSQL tells whether the role reads the record that a field for any record
+// names. It goes through the lists that may be named and that the role sees.
+func (a *Engine) aboutSQL(at string, may func(route string) bool, bind func(any) string) string {
+	var b strings.Builder
+	b.WriteString("CASE split_part(" + at + ",'/',1)")
 	for i := range a.model {
 		r := &a.model[i]
-		if a.isLine(r.Route) || a.config.Tied[r.Route] != "" || slices.Contains(guarded, r.Route) {
+		if !may(r.Route) {
 			continue
 		}
 		o := "tied" + strconv.Itoa(i)
@@ -68,9 +80,6 @@ func (a *Engine) tiedSQL(route, alias, rules string, bind func(any) string) stri
 		}
 		b.WriteString(" WHEN " + bind(r.Route) + " THEN EXISTS(SELECT FROM " + a.db.schema + q(r.Table) + " " + o + " WHERE " + o + "." + q(r.prefix()+"_id") + "=split_part(" + at + ",'/',2)::int" + visible + ")")
 	}
-	b.WriteString(" ELSE false END)")
-	if rules != "" {
-		return "((" + rules + ") AND " + b.String() + ")"
-	}
+	b.WriteString(" ELSE false END")
 	return b.String()
 }

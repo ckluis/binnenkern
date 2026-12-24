@@ -91,6 +91,11 @@ func (a *Engine) expand(src string) string {
 }
 func (a *Engine) context(r Resource, x Row, depth int) Row {
 	out := r.project(x, true)
+	for _, f := range r.Fields {
+		if out[f.Name] != nil && a.closed(f) {
+			out[f.Name] = "[masked]"
+		}
+	}
 	if c := a.config.Rollup; c != nil && c.Child == r.Route {
 		out["onHold"] = a.held(r.Route, x)
 	}
@@ -462,6 +467,14 @@ func (a *Engine) page(w http.ResponseWriter, r *http.Request, parts []string) {
 	fingerprint.Write(b)
 	m := source.FindStringSubmatch(src)
 	ctx := Row{"route": "", "id": 0}
+	if m == nil && id > 0 {
+		// A page without a source finds its record itself, as that of a meeting.
+		if c := a.planner(); c != nil && folder == c.meetings.Route && !c.may(a.main().state.find(folder, id)) {
+			http.NotFound(w, r)
+			return
+		}
+		ctx["id"] = float64(id)
+	}
 	if m != nil {
 		res := a.resource(m[1])
 		if res == nil && a.policy != nil {

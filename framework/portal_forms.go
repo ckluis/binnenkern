@@ -11,7 +11,6 @@ import (
 	"net/http"
 	"net/mail"
 	"net/netip"
-	"strconv"
 	"strings"
 	"time"
 )
@@ -78,19 +77,8 @@ func (a *Engine) portalFormHTTP(w http.ResponseWriter, r *http.Request, c *Porta
 		data := Row{"Wrong": toldOutside(e)}
 		page(wrongCode(w, e), data)
 	}
-	if form.Get(trap) != "" {
-		refused(refuse("Leave the last box empty. It only catches programs."))
-		return
-	}
-	stamp, nonce, _ := strings.Cut(form.Get("form"), "-")
-	at, e := strconv.ParseInt(stamp, 10, 64)
-	age := b.time().Sub(time.Unix(at, 0))
-	switch {
-	case e != nil || len(nonce) != 24 || age < -time.Minute || age > formOld:
-		refused(refuse("This page was open for a long time. Look at what you wrote and send it again."))
-		return
-	case age < formQuick:
-		refused(refuse("That was very quick. Look at what you wrote and send it again."))
+	if e := b.fair(form); e != nil {
+		refused(e)
 		return
 	}
 	said, e := saidIn(f.Inputs, form)
@@ -98,44 +86,15 @@ func (a *Engine) portalFormHTTP(w http.ResponseWriter, r *http.Request, c *Porta
 		refused(e)
 		return
 	}
-	// The limits come before the lock of the records, so a flood does not keep
-	// the people who work here waiting.
-	from := caller(r).address
-	done := workDone(form.Get("form"), form.Get("work"))
-	work, e := b.formAsks(r.Context(), "form:"+name, from, cmp.Or(f.Hourly, formHourly), &done)
+	work, e := b.onceOnly(r, name, form, cmp.Or(f.Hourly, formHourly), func() error { return a.portalTakes(r, name, said, form.Get("form")) })
 	if e != nil {
 		refused(e)
 		return
 	}
-	if done < work {
+	if work > 0 {
 		// Nothing is lost: the browser finds the number and sends it again.
 		page(http.StatusUnprocessableEntity, Row{"Work": work, "Busy": true, "Nonce": form.Get("form")})
 		return
-	}
-	// A page works once. Sending it again leads to the same thanks.
-	again := false
-	hash := tokenHash("form:" + name + ":" + form.Get("form"))
-	if e = b.store.change(r.Context(), func(t accountTx) error {
-		p, e := t.pending(hash, b.time())
-		if e != nil {
-			return e
-		}
-		if again = p != nil; again {
-			return nil
-		}
-		return t.pend(pending{hash, "form", 0, "form " + from, b.time().Add(formOld + time.Hour)})
-	}); e != nil {
-		refused(e)
-		return
-	}
-	if !again {
-		if e = a.portalTakes(r, name, said, form.Get("form")); e != nil {
-			if e := b.store.change(r.Context(), func(t accountTx) error { return t.settle(hash) }); e != nil {
-				log.Print("portal: ", e)
-			}
-			refused(e)
-			return
-		}
 	}
 	http.Redirect(w, r, base+"/form/"+name+"/thanks", http.StatusSeeOther)
 }

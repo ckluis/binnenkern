@@ -102,6 +102,10 @@ func (a *Engine) portalHTTP(w http.ResponseWriter, r *http.Request, alone bool) 
 		a.portalFormHTTP(w, r, c, name, base)
 		return true
 	}
+	if word, ok := strings.CutPrefix(path, "/meet/"); ok {
+		a.portalMeetHTTP(w, r, c, word, base, alone)
+		return true
+	}
 	if r.Method == "POST" && (path == "/login" || path == "/my_access") {
 		// Passkeys, keys and roles are not for people outside.
 		form, ok := formOf(w, r)

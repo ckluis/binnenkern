@@ -60,7 +60,7 @@ test('mounted home pins the configured view and keeps only view options',()=>{
 })
 test('the command menu reads the record from its address, and keys with a modifier never move the panel',()=>{
  const heard={}
- const document={currentScript:{dataset:{base:'/desk'}},documentElement:{classList:{add(){}}},querySelector:s=>s==='[record] dialog'?panel:null,querySelectorAll:()=>[],addEventListener:(type,run)=>(heard[type]||=[]).push(run)}
+ const document={currentScript:{dataset:{base:'/desk'}},documentElement:{classList:{add(){}}},querySelector:s=>s==='[record] dialog:has([outlet])'?panel:null,querySelectorAll:()=>[],addEventListener:(type,run)=>(heard[type]||=[]).push(run)}
  const panel={open:true,querySelector:()=>null,addEventListener(){}}
  const ctx=vm.createContext({document,window:{addEventListener(){}},location:new URL('https://crm.example/desk/orders'),URL,URLSearchParams,setInterval(){}})
  vm.runInContext(source,ctx)

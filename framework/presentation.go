@@ -223,7 +223,7 @@ func (a *Engine) titleFor(r Resource, x Row, reader bool) string {
 	if k == "" {
 		k = r.prefix() + "_name"
 	}
-	if f := r.field(k); f != nil && (!f.historyExcluded() || reader && f.personal() && !f.Private) {
+	if f := r.field(k); f != nil && !a.closed(*f) && (!f.historyExcluded() || reader && f.personal() && !f.Private) {
 		if s := strings.TrimSpace(argString(x, f.Key)); s != "" && s != "[masked]" && s != "[withheld]" && s != "[redacted]" {
 			return s
 		}

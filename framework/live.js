@@ -11,7 +11,7 @@ let model=document.currentScript.dataset.model
 let revision=Number(document.currentScript.dataset.revision),busy=false,pending,stack=[],index=-1,drag,returnTo
 // The arrows of the side panel. Without a number, data-step is a next step of a record.
 const arrows='[data-step="1"],[data-step="-1"]'
-const dialog=one('[record] dialog'), outlet=dialog&&one('[outlet]',dialog)
+const dialog=one('[record] dialog:has([outlet])'), outlet=dialog&&one('[outlet]',dialog)
 const drafts=new Map()
 document.documentElement.classList.add('enhanced')
 
@@ -447,6 +447,20 @@ function flow(url,body,form){
   }
  })
 }
+// What a form sent, with other values in some fields.
+function undoing(url,body,change){
+ const fields=new URLSearchParams([...body].filter(([,v])=>typeof v==='string'))
+ for(const [k,v] of new URLSearchParams(change))fields.set(k,v)
+ return{url,body:fields.toString()}
+}
+async function undoStep(back){
+ try{
+  const response=await send(back.url,new URLSearchParams(back.body))
+  if(!response.ok)throw Error(await refusal(response))
+  await refresh(true)
+  notice('Taken back')
+ }catch(error){notice(error.message)}
+}
 async function submit(url,body,form,by,first){
  if(form&&'flow' in form.dataset)return flow(url,body,form)
  if(busy)return
@@ -457,7 +471,7 @@ async function submit(url,body,form,by,first){
   if(!response.ok)throw Error(await refusal(response))
   form?.closest?.('dialog.bk-ask')?.close()
   if(form?.matches?.('[popover]:popover-open'))form.hidePopover()
-  if(form){if(form.querySelector)one('[data-error]',form)?.remove();delete form.dataset.dirty;drafts.delete(draftKey(form))}
+  if(form){if(form.querySelector)one('[data-error]',form)?.remove();delete form.dataset.dirty;drafts.delete(draftKey(form));if(form.dataset?.keep){clearTimeout(form.keeping);sessionStorage.removeItem(keepKey(form))}}
   if(form?.matches('[data-report]')){
    form.reset()
    form.closest('[popover]')?.hidePopover()
@@ -484,12 +498,16 @@ async function submit(url,body,form,by,first){
    location.assign(pageBase+saved.href+(form.dataset.leave||''))
    return
   }
+  // data-undo names the fields that take the step back.
+  const back=form?.dataset?.undo&&(by?.dataset?.undo??form.dataset.undo)&&undoing(url,body,by?.dataset?.undo??form.dataset.undo)
   // A form can name the page that comes next, such as an empty one for the
   // following customer. {id} stands for the record.
   const next=by?.dataset?.next??form?.dataset?.next
   if(next!==undefined){
    const saved=await response.json(),id=Object.entries(saved).find(([key])=>/^[a-z][a-z0-9]{2}_id$/.test(key))
    forgetKept(form)
+   if(form?.dataset.said)sessionStorage.setItem('bk-said',form.dataset.said)
+   if(back)sessionStorage.setItem('bk-undo',JSON.stringify(back))
    location.assign(pageBase+next.replace('{id}',id?.[1]||''))
    return
   }
@@ -509,11 +527,13 @@ async function submit(url,body,form,by,first){
    await show(stack.at(-1),false)
    dialog.scrollTop=top
   }
+  // The form is empty again for the next one, also when the cursor is in it.
+  if(form&&'reset' in form.dataset){form.reset();if(form.contains(document.activeElement))document.activeElement.blur()}
   await refresh(true)
   // What just arrived in the same form can take the next line at once.
   if(form)form.inert=false
   if(form?.dataset.again)one('#'+CSS.escape(form.dataset.again)+' textarea',dialog?.open?dialog:document)?.focus({preventScroll:true})
-  if(form?.dataset.said!=='')notice(form?.dataset.said||'Saved')
+  if(form?.dataset.said!=='')notice(by?.dataset?.said||form?.dataset.said||'Saved',back&&(()=>undoStep(back)))
  }catch(error){
   if(first)return await keptEdits(form,error)
   problem(form,error)
@@ -525,8 +545,10 @@ document.addEventListener('submit',e=>{
  const form=e.target
  if(form.method!=='post'||'plain' in form.dataset)return
  e.preventDefault()
- const body=new URLSearchParams(new FormData(form,e.submitter))
+ const body=form.enctype==='multipart/form-data'?new FormData(form,e.submitter):new URLSearchParams(new FormData(form,e.submitter))
  if(isAction(form)&&unsaved(form).length)return saveFirst(form,e.submitter)
+ // The rows that somebody picked go along as well.
+ if('picked' in form.dataset)for(const box of picked(form.closest('[data-collection]')||document))body.append('rows',box.value)
  if(form.dataset.each)for(const box of picked(form.closest('[data-collection]'),form.dataset.each))body.append('_rows',box.value)
  submit(form.action,body,form,e.submitter)
 })
@@ -543,7 +565,7 @@ document.addEventListener('input',e=>{
 function keep(form){
  if(form.sent||!form.isConnected)return
  const list=[]
- for(const input of form.elements)if(input.name&&!/(^|_)version$/.test(input.name)&&(!/checkbox|radio/.test(input.type)||input.checked)&&input.type!=='submit'){
+ for(const input of form.elements)if(input.name&&!/(^|_)version$/.test(input.name)&&(!/checkbox|radio/.test(input.type)||input.checked)&&!/submit|file/.test(input.type)){
   const chosen=input.closest('[data-picker]')&&one('select',input.closest('[data-picker]'))
   list.push([input.name,input.value,chosen?.selectedOptions[0]?.text||''])
  }
@@ -860,8 +882,9 @@ function installCommands(){
     if(ctl.signal.aborted||!popup.open)return
     const known=new Set(found.records.map(x=>x.resource+x.id))
     const said=(found.messages||[]).filter(x=>x.href).map(x=>({group:'In messages',label:x.text,hint:x.name+' · '+x.title,href:new URL(pageBase+x.href,location.href).href,open:()=>location.assign(pageBase+x.href)}))
+    const mails=(found.mails||[]).filter(x=>x.href).map(x=>({group:'In emails',label:x.title,hint:x.name+' · '+x.text,href:new URL(pageBase+x.href,location.href).href,open:()=>location.assign(pageBase+x.href)}))
     const within=(found.texts||[]).filter(x=>x.href&&!known.has(x.resource+x.id)).map(x=>({group:'In the text',label:x.title,hint:x.text,href:new URL(pageBase+x.href,location.href).href,open:()=>location.assign(pageBase+x.href)}))
-    remote=found.records.filter(x=>x.href).map(x=>({group:'Records',label:x.title===x.noun+' #'+x.id?x.noun:x.title,hint:[x.number,x.noun,x.party].filter(Boolean).join(' · '),href:new URL(pageBase+x.href,location.href).href,open:()=>location.assign(pageBase+x.href)})).concat(within,said)
+    remote=found.records.filter(x=>x.href).map(x=>({group:'Records',label:x.title===x.noun+' #'+x.id?x.noun:x.title,hint:[x.number,x.noun,x.party].filter(Boolean).join(' · '),href:new URL(pageBase+x.href,location.href).href,open:()=>location.assign(pageBase+x.href)})).concat(within,said,mails)
     render()
    }catch{/* The full search link remains available. */}
   },120)
@@ -984,7 +1007,8 @@ function shortcuts(){
  const box=document.createElement('dialog'),title=document.createElement('strong'),list=document.createElement('dl'),close=document.createElement('button')
  box.className='bk-ask bk-keys';title.textContent='Keyboard shortcuts'
  const rows=rowsAt().length>0,own=new Map(all('[data-hotkey]').filter(x=>!x.closest('dialog')).map(x=>[x.dataset.hotkey,x.getAttribute('aria-label')||x.title||x.textContent.trim()]))
- for(const [key,text] of [['⌘ K','Commands and search'],...rows?[['J K','Next and previous row'],['Enter','Open the row']]:[],...one('[data-pick]')?[['X','Select the row']]:[],...one('[data-key][data-edits]:not([data-edits=""])')?[['E','Edit the row, and Tab to the next field'],['← →','Go from value to value, Enter edits']]:[],...(subjects()?.keys||[]).map(k=>[k.key,'Change: '+k.label]),...own,...quickSearch()?[['/','Search this list']]:[],...createLink()?[['C','Create a record']]:[],...dialog?[['J K','Next and previous record in the side panel']]:[],['Esc','Close'],['?','This list']]){
+ const pressed=new Map(all('[data-press]').filter(x=>x.offsetParent&&!x.closest('dialog,[popover]')).map(x=>[x.dataset.press,x.title||x.getAttribute('aria-label')||x.textContent.trim()]))
+ for(const [key,text] of [['⌘ K','Commands and search'],...rows?[['J K','Next and previous row'],['Enter','Open the row']]:[],...one('[data-pick]')?[['X','Select the row']]:[],...one('[data-key][data-edits]:not([data-edits=""])')?[['E','Edit the row, and Tab to the next field'],['← →','Go from value to value, Enter edits']]:[],...(subjects()?.keys||[]).map(k=>[k.key,'Change: '+k.label]),...own,...pressed,...quickSearch()?[['/','Search this list']]:[],...createLink()?[['C','Create a record']]:[],...dialog?[['J K','Next and previous record in the side panel']]:[],['Esc','Close'],['?','This list']]){
   const line=document.createElement('div'),dt=document.createElement('dt'),dd=document.createElement('dd')
   for(const k of key.split(' ')){const kbd=document.createElement('kbd');kbd.textContent=k.length===1?k.toUpperCase():k;dt.append(kbd)}
   dd.textContent=text;line.append(dt,dd);list.append(line)
@@ -1008,6 +1032,9 @@ document.addEventListener('keydown',e=>{
   const at=row?rows.indexOf(row):-1
   return done(()=>stand(rows[at<0?0:Math.max(0,Math.min(rows.length-1,at+(key==='j'?1:-1)))]))
  }
+ // A letter of the page itself. A row at hand that knows the letter goes first.
+ const press=!row||!one('[data-hotkey="'+key+'"]',row)?all('[data-press]').find(x=>x.dataset.press===key&&x.offsetParent&&!x.disabled&&!x.closest('dialog,[popover]')):null
+ if(press)return done(()=>press.matches('textarea,input')?press.focus():press.click())
  if(!row)return
  if(key==='x'){
   const box=one('[data-pick]:not(:disabled)',row)

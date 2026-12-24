@@ -147,6 +147,23 @@
 {{if .Work}}<noscript><p class="ac-say" data-bad>Many messages are coming in. Turn on JavaScript to send yours now, or try again in an hour.</p></noscript>{{end}}<p class="po-trap" aria-hidden="true"><label>Leave this empty <input name="website" tabindex="-1" autocomplete="off"></label></p>
 <footer><button class="po-go">{{.Form.Button}}</button></footer></form>{{end}}</section></main></body></html>{{end}}
 
+{{define "meet"}}{{template "head" .}}</head><body class="po po-open"><main class="po-main po-meet"><p class="ac-brand"><i></i><span>{{.App}}</span></p>
+<section class="po-card"><h1>{{.Title}}</h1><p class="po-dim">With {{.Person}} · {{.Long}}{{with .Place}} · {{.}}{{end}}</p>{{with .Text}}<p class="po-text">{{.}}</p>{{end}}
+{{if .Done}}<p class="ac-say" role="status">{{.Done}}</p>{{with .When}}<p><strong>{{.}}</strong><br><small>{{$.ZoneText}}</small></p>{{end}}
+{{else}}{{template "says" .}}
+<form method="get" action="{{.Action}}" class="po-zone">{{with .At}}<input type="hidden" name="at" value="{{.}}">{{end}}<label>Times are shown for <select name="zone" data-zone="{{.Zone}}">{{range .Zones}}<option value="{{.Name}}"{{if .On}} selected{{end}}>{{.Text}}</option>{{end}}</select></label><button class="po-quiet">Show</button></form>
+{{if .At}}{{if .Busy}}<p class="ac-say" role="status" data-busy>Many people choose a time now. We check that you use a browser, and then take your time. That takes a few seconds.</p>{{end}}
+<form method="post" action="{{.Action}}"{{if .Work}} data-work="{{.Work}}" data-worker="{{.Base}}/work.js"{{if .Busy}} data-go{{end}}{{end}} id="who" class="po-who-form"><h2>{{.When}}</h2><p class="po-dim">{{.ZoneText}}</p>
+<input type="hidden" name="form" value="{{.Nonce}}"><input type="hidden" name="work"><input type="hidden" name="at" value="{{.At}}"><input type="hidden" name="zone" value="{{.Zone}}">
+<label class="ac-field"><span>Your name</span><input name="name" value="{{.Name}}" maxlength="80" autocomplete="name" required></label>
+<label class="ac-field"><span>Your email address</span><input name="address" type="email" value="{{.Address}}" maxlength="200" autocomplete="email" required></label>
+{{if .Notes}}<label class="ac-field"><span>What is it about? <small>optional</small></span><textarea name="note" rows="4" maxlength="2000">{{.Note}}</textarea></label>{{end}}
+<p class="po-trap" aria-hidden="true"><label>Leave this empty <input name="website" tabindex="-1" autocomplete="off"></label></p>
+{{if .Work}}<noscript><p class="ac-say" data-bad>Many people choose a time now. Turn on JavaScript to take yours, or try again in an hour.</p></noscript>{{end}}<footer><button class="po-go">Take this time</button></footer></form><h2 class="po-part">Or choose another time</h2>{{end}}
+<nav class="po-weeks" aria-label="Weeks">{{if .Before}}<a class="po-quiet" href="{{.Before}}">Earlier</a>{{end}}{{if .After}}<a class="po-quiet" href="{{.After}}">Later</a>{{end}}</nav>
+{{if .Any}}<div class="po-days">{{range .Days}}<section aria-labelledby="d{{.Date}}"><h2 id="d{{.Date}}"><span>{{.Name}}</span> {{.Label}}</h2>{{if .Times}}<ul>{{range .Times}}<li><a href="{{.Href}}"{{if eq .At $.At}} aria-current="true"{{end}}>{{.Text}}</a></li>{{end}}</ul>{{else}}<p class="po-dim">Nothing free</p>{{end}}</section>{{end}}</div>
+{{else}}<p class="po-none">Nothing is free in these days. Look later.</p>{{end}}{{end}}</section></main></body></html>{{end}}
+
 {{define "outsiders"}}<div class="ac po-staff"><header class="ac-title"><div><h1>Customer portal</h1><p>People at your customers who can sign in and see what is theirs. They never see anything of another customer.</p></div><a class="ac-button" href="{{.Home}}" target="_blank" rel="noopener">Open the portal</a></header>
 {{template "says" .}}
 {{with .Link}}<div class="ac-handed"><strong>Give this link to the person yourself</strong><p>It works once and is only shown now. Whoever has it can choose the password.</p><span class="ac-copy"><input readonly value="{{.}}" aria-label="Link"><button type="button" data-copy hidden>Copy</button></span></div>{{end}}

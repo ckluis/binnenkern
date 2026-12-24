@@ -33,6 +33,7 @@ func (f Field) validatePolicy() error {
 }
 func (a *Engine) projection(r Resource, x Row, editor, short bool) Row {
 	y := maps.Clone(x)
+	sealed := a.sealedMail(r, x, short)
 	for _, f := range r.Fields {
 		k := f.Name
 		if short {
@@ -42,6 +43,10 @@ func (a *Engine) projection(r Resource, x Row, editor, short bool) Row {
 			if v, ok := y[k].(string); ok {
 				y[k] = a.fieldText(f, v)
 			}
+		}
+		if sealed && f.personal() && y[k] != nil {
+			y[k] = "[masked]"
+			continue
 		}
 		if editor {
 			continue

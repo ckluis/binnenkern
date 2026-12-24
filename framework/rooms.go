@@ -106,6 +106,11 @@ func (a *Engine) isRoom(route string) bool {
 // shut tells whether a direct room is closed to somebody. An administrator sees
 // every record, and still does not read what others say to each other.
 func (a *Engine) shut(route string, id, user int) bool {
+	if a.isTalk(route) {
+		p := a.post()
+		x := p.full.state.find(route, id)
+		return x != nil && p.level(x) != shareAll && !a.member(&p.full.state, p.Resource, num(x[p.box]), user)
+	}
 	if !a.isRoom(route) {
 		return false
 	}

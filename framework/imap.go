@@ -1,0 +1,505 @@
+package binnenkern
+
+import (
+	"bufio"
+	"cmp"
+	"context"
+	"crypto/tls"
+	"errors"
+	"fmt"
+	"io"
+	"log"
+	"net"
+	"net/mail"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+)
+
+// BoxServer is a mailbox elsewhere that belongs to a mailbox of the
+// application. It is a setting of the server, like the mail server itself, so
+// its password never gets into the database or on a page.
+type BoxServer struct {
+	// Address is the one of the mailbox in the application.
+	Address string `json:"address"`
+	// IMAP is the host and port emails are read from. Nothing changes there.
+	IMAP           string `json:"imap"`
+	User, Password string
+	// Security is tls, which is the default, or starttls. A server on this
+	// computer may use none.
+	Security string `json:"security,omitempty"`
+	// Sent is the folder with what left by another program. Without it, the
+	// server says which one that is.
+	Sent string `json:"sent,omitempty"`
+	// Days is how far back the first round goes.
+	Days int `json:"days,omitempty"`
+	// Server is the host and port its emails leave by, with the same user.
+	// Without it they leave like all others. SendSecurity belongs to it.
+	Server       string `json:"server,omitempty"`
+	SendSecurity string `json:"sendSecurity,omitempty"`
+}
+
+const (
+	fetchEvery  = time.Minute
+	mostFetched = 100 // emails of one folder in one round
+	mostDays    = 3650
+	mostAnswer  = 1 << 20 // of an answer that is not an email
+)
+
+func (m *Mailer) checkBoxes() error {
+	seen := map[string]bool{}
+	for _, b := range m.Boxes {
+		if list, e := addresses(b.Address); e != nil || len(list) != 1 || seen[strings.ToLower(b.Address)] {
+			return fmt.Errorf("each mailbox in the mail settings needs an address of its own")
+		}
+		seen[strings.ToLower(b.Address)] = true
+		host, port, e := net.SplitHostPort(b.IMAP)
+		if e != nil || host == "" || port == "" {
+			return fmt.Errorf("the mailbox %s needs a host and a port, such as imap.example.com:993", b.Address)
+		}
+		if !slices.Contains([]string{"", "tls", "starttls", "none"}, b.Security) || b.Security == "none" && !localHost(host) {
+			return fmt.Errorf("use tls or starttls for a mailbox on another computer")
+		}
+		if strings.ContainsAny(b.User+b.Password+b.Sent, "\r\n\x00") || b.User == "" || b.Days < 0 || b.Days > mostDays {
+			return fmt.Errorf("check the user, the folder and the days of the mailbox %s", b.Address)
+		}
+		if b.Server != "" {
+			if e := (&Mailer{Server: b.Server, Security: b.SendSecurity, From: b.Address}).check(); e != nil {
+				return e
+			}
+		}
+	}
+	return nil
+}
+
+// outlet is the server a letter leaves by.
+func (m *Mailer) outlet(from []string) *Mailer {
+	if m == nil || len(from) == 0 {
+		return m
+	}
+	for _, b := range m.Boxes {
+		if b.Server != "" && strings.EqualFold(b.Address, from[0]) {
+			return &Mailer{Server: b.Server, User: b.User, Password: b.Password, Security: b.SendSecurity, From: b.Address}
+		}
+	}
+	return m
+}
+
+// imapLink is a connection to a mailbox elsewhere.
+type imapLink struct {
+	conn net.Conn
+	r    *bufio.Reader
+	n    int
+}
+
+// imapAnswer is one line of a server, with the texts it holds apart.
+type imapAnswer struct {
+	line  string
+	texts [][]byte
+}
+
+// imapRefusal is what the server says no to.
+type imapRefusal struct{ text string }
+
+func (e *imapRefusal) Error() string { return e.text }
+
+func (b BoxServer) open(ctx context.Context) (*imapLink, error) {
+	host, _, _ := net.SplitHostPort(b.IMAP)
+	secure := &tls.Config{ServerName: host, MinVersion: tls.VersionTLS12}
+	var conn net.Conn
+	var e error
+	if b.Security == "" || b.Security == "tls" {
+		conn, e = (&tls.Dialer{Config: secure}).DialContext(ctx, "tcp", b.IMAP)
+	} else {
+		conn, e = (&net.Dialer{}).DialContext(ctx, "tcp", b.IMAP)
+	}
+	if e != nil {
+		return nil, fmt.Errorf("The mailbox cannot be reached.")
+	}
+	if at, ok := ctx.Deadline(); ok {
+		conn.SetDeadline(at)
+	}
+	c := &imapLink{conn: conn, r: bufio.NewReader(conn)}
+	fail := func(e error) (*imapLink, error) { conn.Close(); return nil, e }
+	hello, e := c.answer(mostAnswer)
+	if e != nil {
+		return fail(e)
+	}
+	if !strings.HasPrefix(strings.ToUpper(hello.line), "* OK") {
+		return fail(fmt.Errorf("The mailbox does not answer as expected."))
+	}
+	if b.Security == "starttls" {
+		if _, e := c.do("STARTTLS"); e != nil {
+			return fail(fmt.Errorf("The mailbox offers no secure connection."))
+		}
+		if c.r.Buffered() > 0 {
+			// Something was said before the connection was secure.
+			return fail(fmt.Errorf("The connection to the mailbox could not be secured."))
+		}
+		safe := tls.Client(conn, secure)
+		if e := safe.HandshakeContext(ctx); e != nil {
+			return fail(fmt.Errorf("The connection to the mailbox could not be secured."))
+		}
+		c.conn, c.r = safe, bufio.NewReader(safe)
+	}
+	if _, e := c.do("LOGIN " + imapText(b.User) + " " + imapText(b.Password)); e != nil {
+		if refusal := (&imapRefusal{}); errors.As(e, &refusal) {
+			e = fmt.Errorf("The mailbox refuses the user or the password.")
+		}
+		return fail(e)
+	}
+	return c, nil
+}
+
+func imapText(v string) string {
+	return `"` + strings.NewReplacer(`\`, `\\`, `"`, `\"`).Replace(v) + `"`
+}
+
+var imapSize = regexp.MustCompile(`\{(\d+)\}$`)
+
+// answer reads one line, together with the texts whose length it announces.
+func (c *imapLink) answer(limit int) (*imapAnswer, error) {
+	out := &imapAnswer{}
+	size := 0
+	for {
+		var line []byte
+		for {
+			part, e := c.r.ReadSlice('\n')
+			line = append(line, part...)
+			if size += len(part); size > limit {
+				return nil, fmt.Errorf("The mailbox sent more than it should.")
+			}
+			if e == nil {
+				break
+			}
+			if !errors.Is(e, bufio.ErrBufferFull) {
+				return nil, fmt.Errorf("The connection to the mailbox broke off.")
+			}
+		}
+		text := strings.TrimRight(string(line), "\r\n")
+		out.line += text
+		n := imapSize.FindStringSubmatch(text)
+		if n == nil {
+			return out, nil
+		}
+		length, e := strconv.Atoi(n[1])
+		if size += length; e != nil || length > limit || size > limit {
+			return nil, fmt.Errorf("The mailbox sent more than it should.")
+		}
+		raw := make([]byte, length)
+		if _, e := io.ReadFull(c.r, raw); e != nil {
+			return nil, fmt.Errorf("The connection to the mailbox broke off.")
+		}
+		out.texts = append(out.texts, raw)
+	}
+}
+
+// do gives the server a command and collects what it answers.
+func (c *imapLink) do(command string) ([]*imapAnswer, error) { return c.ask(command, mostAnswer) }
+func (c *imapLink) ask(command string, limit int) ([]*imapAnswer, error) {
+	c.n++
+	tag := fmt.Sprintf("b%d", c.n)
+	if _, e := io.WriteString(c.conn, tag+" "+command+"\r\n"); e != nil {
+		return nil, fmt.Errorf("The connection to the mailbox broke off.")
+	}
+	var out []*imapAnswer
+	for lines := 0; ; lines++ {
+		x, e := c.answer(limit)
+		if e != nil {
+			return nil, e
+		}
+		if lines > 100000 {
+			return nil, fmt.Errorf("The mailbox sent more than it should.")
+		}
+		rest, ok := strings.CutPrefix(x.line, tag+" ")
+		if !ok {
+			out = append(out, x)
+			continue
+		}
+		if word, text, _ := strings.Cut(rest, " "); !strings.EqualFold(word, "OK") {
+			return nil, &imapRefusal{text}
+		}
+		return out, nil
+	}
+}
+
+var (
+	imapValidity = regexp.MustCompile(`(?i)\[UIDVALIDITY (\d+)\]`)
+	imapFolder   = regexp.MustCompile(`(?i)^\* LIST \(([^)]*)\) (?:"(?:[^"\\]|\\.)*"|NIL) (.+)$`)
+)
+
+// fetched is an email from a mailbox elsewhere.
+type fetched struct {
+	raw        []byte
+	sent, read bool
+	place      string // where it is, to know it again
+}
+
+// sentFolder asks the server for the folder with what was sent.
+func (c *imapLink) sentFolder() string {
+	list, e := c.do(`LIST "" "*"`)
+	if e != nil {
+		return ""
+	}
+	for _, x := range list {
+		m := imapFolder.FindStringSubmatch(x.line)
+		if m == nil || !slices.ContainsFunc(strings.Fields(m[1]), func(v string) bool { return strings.EqualFold(v, `\Sent`) }) {
+			continue
+		}
+		name := m[2]
+		if len(x.texts) > 0 {
+			return string(x.texts[0])
+		}
+		if len(name) > 1 && name[0] == '"' {
+			name = strings.NewReplacer(`\\`, `\`, `\"`, `"`).Replace(name[1 : len(name)-1])
+		}
+		return name
+	}
+	return ""
+}
+
+// folder reads what is new in a folder. The place is the validity of its
+// numbers and the last number that was read.
+func (c *imapLink) folder(name, place string, sent bool, since time.Time, take func(fetched) error) (string, error) {
+	list, e := c.do("EXAMINE " + imapText(name))
+	if e != nil {
+		return place, e
+	}
+	validity := ""
+	for _, x := range list {
+		if m := imapValidity.FindStringSubmatch(x.line); m != nil {
+			validity = m[1]
+		}
+	}
+	if validity == "" {
+		return place, fmt.Errorf("The mailbox does not answer as expected.")
+	}
+	before, text, _ := strings.Cut(place, ":")
+	last := 0
+	search := "UID SEARCH SINCE " + since.UTC().Format("2-Jan-2006")
+	if before == validity {
+		last = parseID(text)
+		search = fmt.Sprintf("UID SEARCH UID %d:*", last+1)
+	}
+	if list, e = c.do(search); e != nil {
+		return place, e
+	}
+	var ids []int
+	for _, x := range list {
+		if rest, ok := strings.CutPrefix(strings.ToUpper(x.line), "* SEARCH"); ok {
+			for _, v := range strings.Fields(rest) {
+				if n := parseID(v); n > last {
+					ids = append(ids, n)
+				}
+			}
+		}
+	}
+	slices.Sort(ids)
+	place = validity + ":" + strconv.Itoa(last)
+	for _, id := range ids[:min(len(ids), mostFetched)] {
+		next := validity + ":" + strconv.Itoa(id)
+		size, _, e := c.message(id, "RFC822.SIZE")
+		if e != nil {
+			return place, e
+		}
+		if n := imapWord(size, "RFC822.SIZE"); parseID(n) > maxIncoming {
+			place = next
+			continue
+		}
+		line, raw, e := c.message(id, "FLAGS BODY.PEEK[]")
+		if e != nil {
+			return place, e
+		}
+		if len(raw) > 0 {
+			if e := take(fetched{raw: raw, sent: sent, read: strings.Contains(strings.ToLower(line), `\seen`), place: name + " " + next}); e != nil {
+				return place, e
+			}
+		}
+		place = next
+	}
+	return place, nil
+}
+
+// message asks for parts of one email. It can be gone in the meantime.
+func (c *imapLink) message(id int, parts string) (string, []byte, error) {
+	list, e := c.ask(fmt.Sprintf("UID FETCH %d (UID %s)", id, parts), maxIncoming+mostAnswer)
+	if e != nil {
+		return "", nil, e
+	}
+	for _, x := range list {
+		if strings.Contains(strings.ToUpper(x.line), " FETCH ") && imapWord(x.line, "UID") == strconv.Itoa(id) {
+			if len(x.texts) > 0 {
+				return x.line, x.texts[0], nil
+			}
+			return x.line, nil, nil
+		}
+	}
+	return "", nil, nil
+}
+func imapWord(line, name string) string {
+	fields := strings.FieldsFunc(strings.ToUpper(line), func(r rune) bool { return r == ' ' || r == '(' || r == ')' })
+	if i := slices.Index(fields, name); i >= 0 && i+1 < len(fields) {
+		return fields[i+1]
+	}
+	return ""
+}
+
+// startBoxes reads the mailboxes elsewhere every minute.
+func (a *Engine) startBoxes() {
+	if a.config.Mail == nil || a.config.Mail.Boxes == nil || a.opt.ReadAPI || a.opt.Mailer == nil || len(a.opt.Mailer.Boxes) == 0 {
+		return
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	a.stopBoxes, a.boxesDone = cancel, make(chan struct{})
+	go func() {
+		defer close(a.boxesDone)
+		wait := time.NewTimer(2 * time.Second)
+		defer wait.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-wait.C:
+			}
+			for _, b := range a.opt.Mailer.Boxes {
+				if ctx.Err() == nil {
+					steady(func() error { return a.collect(ctx, b) })
+				}
+			}
+			wait.Reset(fetchEvery)
+		}
+	}()
+}
+
+// collect reads what is new in one mailbox elsewhere. The connection stays
+// outside of the decisions of the application, so nobody waits for it.
+func (a *Engine) collect(ctx context.Context, b BoxServer) error {
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
+	defer cancel()
+	release, e := a.acquire(!a.distant())
+	if e != nil {
+		return e
+	}
+	id, seen := 0, ""
+	if p := a.post(); p != nil {
+		if box := p.find(b.Address); box != nil {
+			id, seen = num(box["id"]), p.kept(box, p.Seen)
+		}
+	}
+	release()
+	if id == 0 {
+		return nil // Nobody made this mailbox yet.
+	}
+	inbox, sent, _ := strings.Cut(seen, " ")
+	since := a.now().AddDate(0, 0, -cmp.Or(b.Days, 30))
+	problem := ""
+	c, e := b.open(ctx)
+	if e == nil {
+		defer c.conn.Close()
+		take := func(x fetched) error {
+			e := a.fetchedMail(id, x)
+			key := b.Address + " " + x.place
+			if e == nil {
+				delete(a.troubled, key)
+				return nil
+			}
+			if a.troubled == nil {
+				a.troubled = map[string]int{}
+			}
+			if a.troubled[key]++; a.troubled[key] < 4 {
+				return fmt.Errorf("An email could not be saved. The next round tries again.")
+			}
+			// One email does not keep all later ones out.
+			log.Printf("An email in %s cannot be saved and is left out: %v", b.Address, e)
+			delete(a.troubled, key)
+			return nil
+		}
+		if inbox, e = c.folder("INBOX", inbox, false, since, take); e == nil {
+			if name := cmp.Or(b.Sent, c.sentFolder()); name != "" {
+				sent, e = c.folder(name, sent, true, since, take)
+			}
+		}
+		if e == nil {
+			c.do("LOGOUT")
+		}
+	}
+	if e != nil {
+		problem = e.Error()
+		if refusal := (&imapRefusal{}); errors.As(e, &refusal) {
+			problem = "The mailbox answers: " + refusal.text
+		}
+	}
+	if e := a.boxNote(id, strings.TrimSpace(inbox+" "+sent), problem); e != nil {
+		return e
+	}
+	return e
+}
+
+// fetchedMail saves one email from elsewhere.
+func (a *Engine) fetchedMail(box int, f fetched) error {
+	x, e := takeApart(f.raw)
+	if e != nil {
+		return nil // Some things in a mailbox are no emails.
+	}
+	done, e := a.beginDecision()
+	if e != nil {
+		return e
+	}
+	defer done()
+	a.principal, a.origin = "worker", "mail"
+	at := a.post().full.state.find(a.config.Mail.Boxes.Resource, box)
+	if at == nil {
+		return missing
+	}
+	x.read = f.read
+	_, e = a.boxed(at, x, f.sent)
+	return e
+}
+
+// boxNote keeps how far a mailbox was read, and what is wrong with it.
+func (a *Engine) boxNote(id int, seen, problem string) error {
+	done, e := a.beginDecision()
+	if e != nil {
+		return e
+	}
+	defer done()
+	a.principal, a.origin = "worker", "mail"
+	p := a.post()
+	box := p.full.state.find(p.Resource, id)
+	if box == nil || p.kept(box, p.Seen) == seen && p.kept(box, p.Problem) == problem {
+		return nil
+	}
+	s := a.state.clone()
+	x := s.edit(p.Resource, id)
+	for name, v := range map[string]string{p.Seen: seen, p.Problem: problem} {
+		if f := p.boxes.fieldOrNil(name); f != nil {
+			if x[f.Key] = cut(v, cmp.Or(f.Limit, 300)); v == "" {
+				delete(x, f.Key)
+			}
+		}
+	}
+	x["version"] = float64(num(x["version"]) + 1)
+	return a.commit(s)
+}
+
+// find gives the mailbox with an address.
+func (p *post) find(address string) Row {
+	list := p.full.state.all(p.Resource)
+	if i := slices.IndexFunc(list, func(x Row) bool { return strings.EqualFold(argString(x, p.address), address) }); i >= 0 {
+		return list[i]
+	}
+	return nil
+}
+func (p *post) kept(box Row, name string) string {
+	if f := p.boxes.fieldOrNil(name); f != nil {
+		return argString(box, f.Key)
+	}
+	return ""
+}
+
+// fromBox tells whether an email left from a mailbox itself.
+func (p *post) fromBox(box Row, from *mail.Address) bool {
+	return strings.EqualFold(argString(box, p.address), from.Address)
+}

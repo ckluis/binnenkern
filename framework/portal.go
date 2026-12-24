@@ -158,7 +158,7 @@ var (
 	portalInput = regexp.MustCompile(`^[a-z][a-z_]{0,40}$`)
 	portalTones = []string{"", "wait", "good", "bad", "off"}
 	// These are words of the portal itself.
-	portalPages = []string{"login", "join", "my_access", "static", "form", "statement"}
+	portalPages = []string{"login", "join", "my_access", "static", "form", "meet", "statement"}
 )
 
 func (p *Portal) record(route string) *PortalRecord {

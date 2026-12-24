@@ -11,7 +11,7 @@ test('activity and next-step drafts are independent across forms and records',as
  const dialog={addEventListener(){},querySelector:()=>outlet,open:false}
  const document={
   currentScript:{dataset:{revision:1}},documentElement:{classList:{add(){}}},
-  querySelector:q=>q==='[record] dialog'?dialog:null,
+  querySelector:q=>q==='[record] dialog:has([outlet])'?dialog:null,
   addEventListener:(name,fn)=>events[name]=fn
  }
  const ctx=vm.createContext({document,window:{addEventListener(){}},setInterval(){},
