@@ -5,6 +5,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 )
 
 // boxTalk gives the helpdesk with mailboxes a place for messages.
@@ -88,5 +89,71 @@ func TestMailboxGuard(t *testing.T) {
 		}); e == nil {
 			t.Fatal(do, "of what happened to a mailbox")
 		}
+	}
+}
+
+// TestMailboxesApart keeps what a stranger puts in the headers of an email
+// from joining a conversation in somebody else's mailbox.
+func TestMailboxesApart(t *testing.T) {
+	p := openPost(t)
+	p.comes("zoe@acme.example", "ada@us.example", "Salary", "Between us", "Message-ID: <1@acme.example>")
+	before := p.talk(1)["start"]
+	x := p.comes("eve@else.example", "ben@us.example", "Re: Salary", "Tell me more", "Message-ID: <2@else.example>", "In-Reply-To: <1@acme.example>", "References: <1@acme.example>")
+	if x["opened"] != true || x["about"] != "talks/2" || p.talk(2)["box_fk"] != 2.0 || p.talk(1)["start"] != before {
+		t.Fatalf("an email to Ben that names one of Ada: %v %v", x, p.talk(1))
+	}
+	if p.as(2, "helper").reads("talks", 1) || p.as(1, "helper").reads("talks", 2) {
+		t.Fatal("two mailboxes became one")
+	}
+	// The same email can reach a second mailbox later, once.
+	x = p.comes("zoe@acme.example", "ben@us.example", "Salary", "Between us", "Message-ID: <1@acme.example>")
+	if x["repeated"] == true || p.talk(3)["box_fk"] != 2.0 {
+		t.Fatalf("an email that another mailbox has already: %v", x)
+	}
+	if x = p.comes("zoe@acme.example", "ben@us.example", "Salary", "Between us", "Message-ID: <1@acme.example>"); x["repeated"] != true || x["about"] != "talks/3" {
+		t.Fatalf("the same email again: %v", x)
+	}
+	// Everybody counts only what is unread in their own mailboxes.
+	for user, want := range map[int]float64{1: 1, 2: 2} {
+		if n := p.as(user, "helper").mailboxes(); n[0]["unread"] != want || n[1]["unread"] != 0.0 {
+			t.Errorf("unread for %d: %v", user, n)
+		}
+	}
+}
+
+// TestMailboxAnswerLater keeps a conversation put off when its owner answers
+// from a phone before its time, and settles it with an answer after that.
+func TestMailboxAnswerLater(t *testing.T) {
+	p := openPost(t)
+	p.comes("zoe@acme.example", "ada@us.example", "One", "One", "Message-ID: <1@acme.example>")
+	later := func() {
+		t.Helper()
+		if _, e := p.step(1, "do", "later", "id", "1", "until", "tomorrow"); e != nil {
+			t.Fatal(e)
+		}
+	}
+	phone := func(key string) {
+		t.Helper()
+		if x := p.comes("ada@us.example", "zoe@acme.example, ada@us.example", "Re: One", "Soon.", "Message-ID: <"+key+"@phone.example>", "References: <1@acme.example>"); x["about"] != "talks/1" || p.talk(1)["ours"] != true {
+			t.Fatalf("an answer from a phone: %v %v", x, p.talk(1))
+		}
+	}
+	later()
+	phone("2")
+	if p.talk(1)["until"] != "2026-12-22T07:00:00Z" {
+		t.Error("an answer before its time:", p.talk(1)["until"])
+	}
+	p.at = p.at.Add(26 * time.Hour)
+	phone("3")
+	if p.talk(1)["until"] != nil {
+		t.Error("an answer after it came back:", p.talk(1)["until"])
+	}
+	// An answer written here settles it at once.
+	later()
+	if _, e := p.writes(1, "helper", "about", "talks/1", "to", "zoe@acme.example", "subject", "Re: One", "body", "Now."); e != nil {
+		t.Fatal(e)
+	}
+	if p.talk(1)["until"] != nil {
+		t.Error("an answer written here:", p.talk(1)["until"])
 	}
 }
