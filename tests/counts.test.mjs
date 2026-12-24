@@ -8,7 +8,7 @@ function page(rows,found={}){
  const events={},said=[],form={dataset:{}}
  form.lines=rows.map(({max,...data})=>{
   const count={value:'0',max:String(max),dispatchEvent(){for(const f of events.input)f({target:{closest:()=>form}})}}
-  const numbers=data.mark&&data.mark!=='None'?{value:'',dispatchEvent(){}}:null
+  const numbers=data.mark&&data.mark!=='None'?{value:'',dispatchEvent(){},closest:()=>data.offer&&{offer:data.offer}}:null
   const row={dataset:{...data},count,numbers,closest:()=>form,scrollIntoView(){}}
   row.find=q=>q==='[data-count]'?count:numbers
   return row
@@ -64,4 +64,10 @@ test('a serial number counts once',async()=>{
  assert.deepEqual(p.said,['Scan the serial number of this one.','S-1 is counted already.'])
  p.click(p.rows[0],{countBy:'-1'})
  assert.equal(p.rows[0].numbers.value,'S-1')
+})
+test('a number that lies somewhere else is refused',async()=>{
+ const p=page([{max:5,item:'6',mark:'Batch',codes:'S',offer:{numbers:[{name:'B-1'},{name:'B-3',held:'On hold'}]}}],{'B-1':[{of:6,title:'B-1'}],'B-2':[{of:6,title:'B-2'}],'B-3':[{of:6,title:'B-3'}]})
+ await p.scan('B-2','B-3','B-1')
+ assert.deepEqual([p.rows[0].count.value,p.rows[0].numbers.value],[1,'B-1 x 1'])
+ assert.deepEqual(p.said,['B-2 is not in stock here.','B-3 is not in stock here.'])
 })

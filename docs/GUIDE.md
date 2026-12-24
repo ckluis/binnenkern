@@ -1425,7 +1425,7 @@ Somebody who picks an order or unpacks a delivery walks along lines that exist a
 ```
 
 - `data-codes` holds the codes of a line, one on each row. A scanned code counts the line up by one, or by the number behind it, such as 12 for a box. `3*code` counts three.
-- The code of a batch or serial number goes to the line of its item, in `data-item`, and is written in `data-count-numbers`, or in the field of a `data-numbers` box. With `data-mark="Serial"` each number counts once, and the code of the product alone asks for the number. With `data-mark="Batch"` a batch counts one of the line, or names what is counted already, and what follows belongs to the batch that was scanned last. `data-each` says how many units one of the line holds.
+- The code of a batch or serial number goes to the line of its item, in `data-item`, and is written in `data-count-numbers`, or in the field of a `data-numbers` box, which also refuses a number that lies somewhere else. With `data-mark="Serial"` each number counts once, and the code of the product alone asks for the number. With `data-mark="Batch"` a batch counts one of the line, or names what is counted already, and what follows belongs to the batch that was scanned last. `data-each` says how many units one of the line holds.
 - `max` is how many the list asks for. Nothing counts beyond it, and `data-counted` on a line and on the form says `none`, `part` or `all`, for the design.
 
 ### Save a record and act on it

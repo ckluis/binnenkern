@@ -70,6 +70,9 @@
     for(const x of found){
      row=pick(lines(form).filter(row=>row.dataset.item===String(x.of)&&numbers(row)))
      if(!row)continue
+     // The numbers in this place are known once the field has loaded them.
+     const offer=numbers(row).closest?.('[data-numbers]')?.offer
+     if(offer&&!offer.numbers.some(y=>same(y.name,x.title)&&!y.held)){wrong();mark(row);return notice(x.title+' is not in stock here.')}
      if(row.dataset.mark==='Serial'){
       const field=numbers(row),list=read(field.value).map(y=>y.name)
       if(list.some(y=>same(y,x.title))){wrong();return notice(x.title+' is counted already.')}
