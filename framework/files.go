@@ -348,7 +348,7 @@ func (k *filing) add(a *Engine, s *State, about, name string, raw []byte) (int, 
 	if e != nil {
 		return 0, e
 	}
-	in := Row{k.About: about, k.At: time.Now().UTC().Format(time.RFC3339Nano), k.Title: name, k.Type: fileType(name, raw), k.Size: float64(len(raw)), k.Store: store, k.Key: key, k.Removed: false}
+	in := Row{k.About: about, k.At: a.now().Format(time.RFC3339Nano), k.Title: name, k.Type: fileType(name, raw), k.Size: float64(len(raw)), k.Store: store, k.Key: key, k.Removed: false}
 	if a.actor.User > 0 {
 		in[k.Author] = float64(a.actor.User)
 	}

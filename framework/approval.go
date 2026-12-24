@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
-	"time"
 )
 
 // Approval is a continuation of one particular run and step, never a general
@@ -57,7 +56,7 @@ func (a *Engine) decide(in Row) error {
 	if decision != "approve" && decision != "reject" {
 		return fmt.Errorf("choose approve or reject")
 	}
-	now := time.Now().UTC()
+	now := a.now()
 	detail := fmt.Sprintf("%s · run %d step %d · user %d", decision, id, run.Next, a.actor.User)
 	run.History = append(run.History, detail)
 	run.Updated = now

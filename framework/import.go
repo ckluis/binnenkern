@@ -967,7 +967,7 @@ func (a *Engine) batchName(s *State, r Resource, field, file string) string {
 	if file == "" || file == "." || file == "/" {
 		file = "CSV file"
 	}
-	stamp := " · " + time.Now().In(a.location()).Format("2006-01-02 15:04")
+	stamp := " · " + a.now().In(a.location()).Format("2006-01-02 15:04")
 	most := 120
 	if f.Limit > 0 {
 		most = min(most, f.Limit)

@@ -76,7 +76,7 @@ func (a *Engine) transitions(s *State, r Resource, old, x Row) error {
 			if t.Assign != "" {
 				x[t.Assign] = x[t.Require]
 			}
-			x[t.Stamp] = time.Now().UTC().Format(time.RFC3339Nano)
+			x[t.Stamp] = a.now().Format(time.RFC3339Nano)
 		} else {
 			delete(x, t.Stamp)
 			if old[t.Key] == t.Value {

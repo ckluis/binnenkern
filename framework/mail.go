@@ -684,7 +684,7 @@ func (a *Engine) email(form url.Values) (Row, error) {
 		if a.main().opt.Mailer == nil {
 			return nil, fmt.Errorf("no mail server is set up yet")
 		}
-		y[m.status], y[m.tries], y[m.next] = mailQueued, 0.0, time.Now().UTC().Format(time.RFC3339Nano)
+		y[m.status], y[m.tries], y[m.next] = mailQueued, 0.0, a.now().Format(time.RFC3339Nano)
 		if next != "" && m.Emails.Then != "" {
 			y[m.r.field(m.Emails.Then).Key] = next
 		}
@@ -778,7 +778,7 @@ func (a *Engine) sendMail(m *mailing, form url.Values) (Row, error) {
 	}
 	m, k = now.mailing(), now.filing()
 	s := m.full.state.clone()
-	at := time.Now().UTC()
+	at := a.now()
 	in := Row{m.Emails.About: about, m.Emails.Author: float64(a.actor.User), m.Emails.At: at.Format(time.RFC3339Nano), m.Emails.To: joinAddresses(to), m.Emails.Subject: subject, m.Emails.Body: body, m.Emails.Status: mailQueued, m.Emails.Tries: 0.0, m.Emails.Next: at.Add(mailHold).Format(time.RFC3339Nano)}
 	if len(cc) > 0 {
 		in[m.Emails.Copy] = joinAddresses(cc)
@@ -1319,7 +1319,7 @@ func (a *Engine) startMail() {
 			}
 			for ctx.Err() == nil {
 				var sent bool
-				if e := steady(func() (e error) { sent, e = a.mailNext(ctx, time.Now()); return }); !sent || e != nil {
+				if e := steady(func() (e error) { sent, e = a.mailNext(ctx, a.now()); return }); !sent || e != nil {
 					break
 				}
 			}
@@ -1345,7 +1345,7 @@ func (a *Engine) mailNext(ctx context.Context, now time.Time) (bool, error) {
 		return e == nil, e
 	}
 	sent := a.opt.Mailer.send(ctx, l)
-	return true, a.settleMail(l.id, sent, time.Now())
+	return true, a.settleMail(l.id, sent, a.now())
 }
 func (a *Engine) dueMail(now time.Time) Row {
 	m := a.mailing()

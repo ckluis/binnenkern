@@ -433,7 +433,7 @@ func (a *Engine) discuss(form url.Values) (Row, error) {
 			return nil, fmt.Errorf("write a message of up to %d characters", limit)
 		}
 	}
-	now := time.Now().UTC().Format(time.RFC3339Nano)
+	now := a.now().Format(time.RFC3339Nano)
 	last := 0
 	if said := t.said(&s, about); len(said) > 0 {
 		last = num(said[len(said)-1]["id"])

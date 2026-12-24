@@ -365,7 +365,7 @@ func (c *scheduling) standing(s *State, name string) (on bool, since string) {
 }
 
 func (c *scheduling) write(s *State, name, status, day string, person int) (Row, error) {
-	in := Row{c.Log.Schedule: name, c.Log.Status: status, c.Log.Day: day, c.Log.At: time.Now().UTC().Format(time.RFC3339Nano), c.Log.Done: 0.0, c.Log.Failed: 0.0}
+	in := Row{c.Log.Schedule: name, c.Log.Status: status, c.Log.Day: day, c.Log.At: c.full.now().Format(time.RFC3339Nano), c.Log.Done: 0.0, c.Log.Failed: 0.0}
 	if person > 0 {
 		in[c.Log.Person] = float64(person)
 	}
@@ -409,7 +409,7 @@ func (c *scheduling) note(x Row, title, reason string) {
 	if len(lines) > 0 {
 		x[c.detail] = strings.Join(lines, "\n")
 	}
-	x[c.at] = time.Now().UTC().Format(time.RFC3339Nano)
+	x[c.at] = c.full.now().Format(time.RFC3339Nano)
 	x["version"] = float64(num(x["version"]) + 1)
 }
 

@@ -282,7 +282,7 @@ func (a *Engine) hasSignal(resource, name string) bool {
 	return false
 }
 func (a *Engine) trigger(s *State, r Resource, before, x Row, signal string) error {
-	now := time.Now().UTC()
+	now := a.now()
 	id := num(x["id"])
 	if signal != "" {
 		for i := range s.Runs {
