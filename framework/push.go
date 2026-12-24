@@ -195,7 +195,8 @@ func (a *Engine) ripple(touched map[string]map[int]bool, whole bool) {
 			}
 		}
 	}
-	texts, written := a.config.Writing.resources(), map[string]bool{}
+	texts, written := slices.Concat(a.config.Writing.resources(), a.config.Canvas.resources()), map[string]bool{}
+	drawn := map[string]bool{}
 	if d := a.scribe(); d != nil {
 		for id := range touched[d.blocks.Route] {
 			// A paragraph that is gone does not say where it was.
@@ -204,6 +205,15 @@ func (a *Engine) ripple(touched map[string]map[int]bool, whole bool) {
 				about = argString(x, d.about)
 			}
 			written[about] = true
+		}
+	}
+	if d := a.easel(); d != nil {
+		for id := range touched[d.r.Route] {
+			about := "*"
+			if x := a.state.find(d.r.Route, id); x != nil {
+				about = argString(x, d.about)
+			}
+			drawn[about] = true
 		}
 	}
 	inside := a.internal()
@@ -230,6 +240,9 @@ func (a *Engine) ripple(touched map[string]map[int]bool, whole bool) {
 		}
 		if len(written) > 0 && slices.ContainsFunc(l.watch, func(about string) bool { return written[about] || written["*"] }) {
 			l.lists[texts[0]], tell = true, true
+		}
+		if len(drawn) > 0 && slices.ContainsFunc(l.watch, func(about string) bool { return drawn[about] || drawn["*"] }) {
+			l.lists[a.config.Canvas.Pieces.Resource], tell = true, true
 		}
 		if tell {
 			l.news = true
@@ -347,7 +360,7 @@ func (a *Engine) liveHTTP(w http.ResponseWriter, r *http.Request) bool {
 		if asked := r.Form["about"]; len(asked) > 0 {
 			me := a.as(id)
 			for _, about := range asked[:min(len(asked), mostWatched)] {
-				if route, record := splitRecord(about); me.talks(route, record) || me.hasText(route, record) {
+				if route, record := splitRecord(about); me.talks(route, record) || me.hasText(route, record) || me.hasCanvas(route, record) {
 					watch = append(watch, about)
 				}
 			}

@@ -217,6 +217,7 @@ type Config struct {
 	// Discussions gives every record a conversation with mentions.
 	Discussions *Discussions `json:"Discussions,omitempty"`
 	Writing     *Writing     `json:"Writing,omitempty"`
+	Canvas      *Canvas      `json:"Canvas,omitempty"`
 	Calendar    *Calendar    `json:"Calendar,omitempty"`
 	// Tied names lists whose records can only be seen by who sees the record in
 	// the field named here.
@@ -1065,6 +1066,9 @@ func (a *Engine) checkModel() error {
 		return err
 	}
 	if err := a.checkDiscussions(); err != nil {
+		return err
+	}
+	if err := a.checkCanvas(); err != nil {
 		return err
 	}
 	if err := a.checkWriting(); err != nil {

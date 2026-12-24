@@ -330,7 +330,7 @@ func (a *Engine) persistSQL(ctx context.Context, tx *sql.Tx, s State, init bool)
 func (a *Engine) removable(route string) bool {
 	d := a.config.Discussions
 	mention := d != nil && (d.Mentions.Resource == route || d.Reactions != nil && d.Reactions.Resource == route)
-	mention = mention || a.config.Writing != nil && a.config.Writing.Blocks.Resource == route
+	mention = mention || a.config.Writing != nil && a.config.Writing.Blocks.Resource == route || slices.Contains(a.config.Canvas.resources(), route)
 	// A day of a series that is back at its usual time needs no record.
 	mention = mention || a.config.Calendar != nil && a.config.Calendar.Changes.Resource == route
 	_, due := a.config.Instalments[route]

@@ -516,6 +516,8 @@ func (v *view) functions(ctx Row) template.FuncMap {
 		},
 		"written":      func(route string, id any) Row { return v.a.writtenText(route, idIn(id), 0) },
 		"textHTML":     textHTMLOf,
+		"sketch":       func(route string, id any) template.HTML { return v.a.sketch(route, idIn(id)) },
+		"drawing":      func(route string, id any) Row { return v.a.drawing(route, idIn(id), "") },
 		"fitting":      v.fitting,
 		"inMessages":   func(q string) []Row { return v.a.inMessages(q, 50) },
 		"inTexts":      func(q string) []Row { return v.a.inTexts(q, 50) },

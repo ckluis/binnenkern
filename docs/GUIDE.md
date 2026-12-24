@@ -1074,6 +1074,35 @@ The page sends steps to `POST /api/texts`, and so can another program: `{"about"
 
 A document about a deal tells what is in the deal. `"Tied": {"documents": "doc_about"}` shows it only to people who can read the record in that field, and hides it everywhere else: in lists, searches, counts, files and messages. The field takes any record and may be empty.
 
+### Draw together on a canvas
+
+`Canvas` gives the records of a list a board on which several people draw at once. A canvas is an ordinary record, and so is each piece on it, so both are saved, checked and backed up with the rest.
+
+```json
+"Canvas": {
+  "On": {"canvases": {"At": "cvs_changed", "By": "cvs_usr_last_fk", "Copy": "cvs_cvs_from_fk"}},
+  "Pieces": {"Resource": "pieces", "About": "pie_about", "Key": "pie_key", "Kind": "pie_kind", "Text": "pie_text",
+    "X": "pie_x", "Y": "pie_y", "Width": "pie_width", "Height": "pie_height", "Color": "pie_color",
+    "Record": "pie_record", "From": "pie_from", "To": "pie_to", "Place": "pie_place", "Author": "pie_usr_fk", "At": "pie_at"}
+}
+```
+
+`On` names the lists with a canvas. `At` and `By` tell who drew last. A record whose `Copy` names another one starts with a copy of what is on it, such as a template. The kinds and colors are the choices of the fields `Kind` and `Color`. The page knows `note`, `text`, `box`, `oval`, `frame`, `line`, `record` and `file`. A canvas holds up to 3,000 pieces.
+
+```html
+<div data-canvas="canvases/{{$id}}" data-list="pieces" data-live="canvases/{{$id}}"
+  data-files="{{with attachments "canvases" $id}}{{.limit}}{{end}}" aria-label="{{$name}}"></div>
+<span data-canvas-state="canvases/{{$id}}" aria-live="polite"></span>
+```
+
+The element takes the height your page gives it. Everything else comes with it: tools, zoom, undo, copying, keys and touch. `data-files` lets people drop pictures and files, up to that size. `data-fixed="yes"` only shows the canvas. `data-make` offers to turn a note into a record: `[{"route": "tasks", "field": "tsk_name", "label": "Task", "limit": 120, "with": {"tsk_about": "projects/1"}}]`. `sketch "canvases" $id` draws a small picture of a canvas for a list.
+
+**Together.** Two people who move different pieces, or who write in the same note, keep what both did. Undo takes back only what you did yourself. A piece shows who is working on it.
+
+**Rights.** Whoever reads the record sees its canvas, and whoever may change the record draws. A card shows its record as it is now, with the title, state and amount, to people who may read that record. Others see its number and kind. The pieces have no list of their own that goes around this, and `inTexts` finds the words on a canvas next to those in texts.
+
+The page sends steps to `POST /api/canvas`, and so can another program: `{"about": "canvases/7", "steps": [{"key": "a1b2c3", "kind": "note", "text": "Ask the driver", "x": 0, "y": 0, "w": 200, "h": 120}, {"key": "k9x8w7", "do": "remove"}]}`. `GET /api/canvas?about=canvases/7` returns the pieces. Agents have the tools `read_canvas` and `draw_canvas`, with the rights of their user.
+
 ### Say who looks after a record
 
 Everybody uses an open channel, but not everybody may rename it. `Keepers` names who may change the records of a list, for people whose role lets them edit it:

@@ -587,6 +587,9 @@ func orNil(text string) any {
 
 // ofText lists the fields that a text keeps on its record.
 func (a *Engine) ofText(route string) []string {
+	return append(a.ofCanvas(route), a.ofWriting(route)...)
+}
+func (a *Engine) ofWriting(route string) []string {
 	if a.config.Writing == nil {
 		return nil
 	}
@@ -600,6 +603,9 @@ func (a *Engine) ofText(route string) []string {
 // textActivity says in the history what somebody did with a text. The words
 // stay out of it, because not every reader of the record may read them.
 func (a *Engine) textActivity(r Resource, before, x Row) string {
+	if a.ofWriting(r.Route) == nil || slices.ContainsFunc(a.ofCanvas(r.Route), func(name string) bool { return before[r.field(name).Key] != x[r.field(name).Key] }) {
+		return "Drew on the canvas"
+	}
 	on := a.config.Writing.On[r.Route]
 	if f := r.field(on.Live); f != nil && before[f.Key] != x[f.Key] {
 		if x[f.Key] == nil {
@@ -963,8 +969,11 @@ func (a *Engine) inTexts(query string, limit int) []Row {
 	out := []Row{}
 	d := a.scribe()
 	q := strings.ToLower(strings.TrimSpace(query))
-	if d == nil || len([]rune(q)) < 2 || len(q) > 80 || strings.ContainsRune(q, 0) {
+	if len([]rune(q)) < 2 || len(q) > 80 || strings.ContainsRune(q, 0) {
 		return out
+	}
+	if d == nil {
+		return a.onCanvas(q, limit)
 	}
 	type hit struct{ key, text, at string }
 	found := map[string]hit{}
@@ -976,7 +985,7 @@ func (a *Engine) inTexts(query string, limit int) []Row {
 			found[about] = hit{text: text, at: at, key: key}
 		}
 	}
-	for _, x := range d.holding(q) {
+	for _, x := range holding(d.blocks, d.full, d.Blocks.Text, d.kind, q) {
 		about := argString(x, d.about)
 		route, id := splitRecord(about)
 		if on, ok := d.On[route]; ok && a.hasText(route, id) && (on.Live == "" || a.writes(route, id)) {
@@ -1014,7 +1023,7 @@ func (a *Engine) inTexts(query string, limit int) []Row {
 		}
 		out = append(out, row)
 	}
-	return out
+	return append(out, a.onCanvas(q, limit-len(out))...)
 }
 
 // around cuts a text to the words near what somebody looked for.
@@ -1039,23 +1048,26 @@ func around(text, q string, size int) string {
 	return cut
 }
 
-// holding lists the paragraphs with a text, the newest first when there are many.
-func (d *scribe) holding(q string) []Row {
-	if h := d.full.state.distant(d.blocks.Route); h != nil {
+// holding lists the paragraphs or pieces of a canvas with a text, the newest
+// first when there are many.
+func holding(r *Resource, full *Engine, field, kind, q string) []Row {
+	if h := full.state.distant(r.Route); h != nil {
 		if h.a.unicode {
 			var args []any
 			bind := func(v any) string { args = append(args, v); return "$" + strconv.Itoa(len(args)) }
-			return h.read(partOf(lowered("t."+quoted(d.Blocks.Text)), q, bind)+" ORDER BY "+h.id()+" DESC LIMIT "+strconv.Itoa(mostTextHits), args...)
+			return h.read(partOf(lowered("t."+quoted(field)), q, bind)+" ORDER BY "+h.id()+" DESC LIMIT "+strconv.Itoa(mostTextHits), args...)
 		}
 	}
 	var out []Row
-	for _, x := range d.full.state.all(d.blocks.Route) {
-		if argString(x, d.kind) != "file" && strings.Contains(strings.ToLower(argString(x, d.text)), q) {
+	key := r.field(field).Key
+	for _, x := range full.state.all(r.Route) {
+		if argString(x, kind) != "file" && strings.Contains(strings.ToLower(argString(x, key)), q) {
 			out = append(out, x)
 		}
 	}
 	return out
 }
+
 func quoted(name string) string { return q(name) }
 
 func fileHTML(x Row) template.HTML {

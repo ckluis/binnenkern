@@ -352,6 +352,9 @@ func (a *Engine) applyOperation(s *State, r Resource, id int, input Row, runRule
 		if err := a.copies(s, r, x); err != nil {
 			return nil, err
 		}
+		if err := a.copiesCanvas(s, r, x); err != nil {
+			return nil, err
+		}
 		if err := a.opensStages(s, r, x); err != nil {
 			return nil, err
 		}

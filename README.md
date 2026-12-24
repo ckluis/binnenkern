@@ -87,6 +87,7 @@ Open [Books](http://127.0.0.1:8188/app/books). Change the markup in `my-books/co
 | How does each team get its own steps, and new work a place to wait? | [Steps per team](docs/GUIDE.md#give-every-team-its-own-steps) and [private teams](docs/GUIDE.md#keep-a-team-private) |
 | How do people talk in channels and direct messages, and share records there? | [Channels and direct messages](docs/GUIDE.md#channels-and-direct-messages) |
 | How do several people write one text, comment on it and publish it? | [Write a text together](docs/GUIDE.md#write-a-text-together) |
+| How do people draw together on a canvas? | [Draw together on a canvas](docs/GUIDE.md#draw-together-on-a-canvas) |
 | How do I give people and teams a mailbox? | [Give people and teams a mailbox](docs/GUIDE.md#give-people-and-teams-a-mailbox) |
 | How do I add a calendar with invitations and free times? | [Keep a calendar](docs/GUIDE.md#keep-a-calendar) |
 | How can people outside choose a time with us? | [Let people outside choose a time](docs/GUIDE.md#let-people-outside-choose-a-time) |
