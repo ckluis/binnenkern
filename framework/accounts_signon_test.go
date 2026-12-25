@@ -211,6 +211,7 @@ func TestAccountSignOn(t *testing.T) {
 		t.Fatal(out.code, said(out.body))
 	}
 	page = boss.get("/app/access?tab=provider&done=connect", 200).body
+	holds(t, page, "/app/login/provider?next=%2fapp%2faccess%3ftab%3dprovider")
 	holds(t, page, "nobody came in with it yet")
 	lacks(t, page, "the secret")
 	if on := p.a.door.house(); on.Secret == "" || strings.Contains(on.Secret, "secret") || on.Proven {
