@@ -371,3 +371,15 @@ func TestOutsideKeepsSecrets(t *testing.T) {
 		t.Fatal(said)
 	}
 }
+
+// The key of a call survives the rules that take private things out of a text.
+func TestCallKeysStay(t *testing.T) {
+	seen := map[string]bool{}
+	for range 2000 {
+		key := callKey()
+		if len(key) != 32 || screen(key) != key || seen[key] {
+			t.Fatal(key)
+		}
+		seen[key] = true
+	}
+}

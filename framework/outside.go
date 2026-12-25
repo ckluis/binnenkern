@@ -497,10 +497,19 @@ func (a *Engine) callFor(s *State, c *automating, r *Resource, row, run, rule Ro
 	return a.queueCall(s, d, run, step.Service, q)
 }
 
-func (a *Engine) queueCall(s *State, d *dialing, run Row, service int, q callRequest) (string, error) {
-	key := make([]byte, 16)
+// callKey tells one call from another. It has letters only, because the text it
+// is kept in loses what looks like a telephone number.
+func callKey() string {
+	key := make([]byte, 32)
 	rand.Read(key)
-	q.Key = hex.EncodeToString(key)
+	for i, b := range key {
+		key[i] = 'a' + b%16
+	}
+	return string(key)
+}
+
+func (a *Engine) queueCall(s *State, d *dialing, run Row, service int, q callRequest) (string, error) {
+	q.Key = callKey()
 	raw := string(encode(q))
 	if len(raw) > min(mostCallBytes, cmp.Or(d.calls.field(d.Calls.Request).Limit, mostCallBytes)) {
 		return "", fmt.Errorf("this is too much for one call")
