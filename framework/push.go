@@ -226,8 +226,17 @@ func (a *Engine) ripple(touched map[string]map[int]bool, whole bool) {
 		}
 	}
 	// A call reaches those whom it is for, and those who look at its record.
-	ringing, called := a.config.Calls.resources(), map[string]map[int]bool{}
+	ringing, called := []string{}, map[string]map[int]bool{}
 	if c := a.callBook(); c != nil {
+		ringing = append(ringing, a.config.Calls.resources()...)
+		if d := a.recordingBook(); d != nil {
+			for id := range touched[d.r.Route] {
+				if x := a.state.find(d.r.Route, id); x != nil {
+					about := argString(x, d.about)
+					called[about] = a.concerned(about)
+				}
+			}
+		}
 		for id := range touched[c.r.Route] {
 			if x := a.state.find(c.r.Route, id); x != nil {
 				about := argString(x, c.about)

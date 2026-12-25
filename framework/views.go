@@ -540,6 +540,8 @@ func (v *view) functions(ctx Row) template.FuncMap {
 		"hasAssistant": func() bool { return v.a.asks() || v.a.connects() },
 		"assisted":     func(id any) Row { return v.a.assisted(idIn(id)) },
 		"cardOf":       v.a.namedRecord,
+		"recordings":   func(about ...any) []Row { return v.a.recordingsOf(about) },
+		"recording":    func(id any) Row { return v.a.recordingOf(id) },
 		"callOn":       func(about any) Row { return v.a.callOn(splitRecord(v.a.recordLink(about))) },
 		"callsNow":     v.a.callsNow,
 		"mailboxes":    func() []Row { return v.a.mailboxes() },

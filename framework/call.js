@@ -108,8 +108,9 @@ async function connectCall(){
  call.events?.close();call.line?.close()
  // Networks that let only websites through need another way. The browser tries
  // all of them and takes the best.
- const {ways,wait}=await callPost({do:'ways',name:guestName()})
+ const {ways,wait,recorded}=await callPost({do:'ways',seat:call.seat,allow:taping.ahead?.id,name:guestName()})
  if(turn!==call.again)return
+ if(recorded)return tellTape(recorded)
  if(wait)return waitCall(turn)
  if(call.state==='waiting'){callIs('joining','');giveCallTime()}
  const line=call.line=new RTCPeerConnection({bundlePolicy:'max-bundle',iceServers:ways})
@@ -126,10 +127,11 @@ async function connectCall(){
  await line.setLocalDescription()
  // The server has one address and waits for us, so our own addresses need not
  // be complete.
- const answer=await callPost({do:'enter',seat:call.seat,offer:line.localDescription.sdp,mic:micOn(),camera:!!call.camera,name:guestName()})
+ const answer=await callPost({do:'enter',seat:call.seat,offer:line.localDescription.sdp,allow:taping.ahead?.id,mic:micOn(),camera:!!call.camera,name:guestName()})
  if(turn!==call.again){return}
  if(answer.wait){line.close();return waitCall(turn)}
- call.seat=answer.seat
+ if(answer.recorded){line.close();return tellTape(answer.recorded)}
+ call.seat=answer.seat;taping.ahead=null
  await line.setRemoteDescription({type:'answer',sdp:answer.answer})
  for(const x of all('audio[data-call-sound]',call.box))x.remove()
  for(const x of line.getTransceivers())if(x.receiver.track.kind==='audio'&&x.direction==='recvonly'){
@@ -143,10 +145,17 @@ async function connectCall(){
   if(call.screen&&!x.people.some(p=>p.me&&p.screen)){const s=call.screen;call.screen=null;s.stop()}
   if(call.alone!==x.alone&&call.state==='in')callSays(x.alone?say('Everybody from the company has left. The call ends in a minute, unless they come back.'):'')
   call.alone=x.alone
+  tapeIs(x.tape)
   fillLines();paintCall()
  }
  events.addEventListener('over',()=>{endCall('over','')})
  events.onerror=()=>{if(call.events===events&&events.readyState===EventSource.CLOSED)comeBack()}
+}
+// Whoever comes in while a call is recorded reads so first, and joins again.
+function tellTape(t){
+ clearTimeout(call.wait);call.line?.close();call.events?.close();call.line=call.events=null
+ call.seat='';call.people=[];call.places={};call.joined=false;taping.ahead=t;taping.now=null
+ callIs('ready','')
 }
 // A guest comes in as soon as somebody from the company is there.
 function waitCall(turn){
@@ -194,6 +203,7 @@ function comeBack(){
 }
 function endCall(state,text){
  const seat=call.seat
+ stopTape();taping.now=taping.ahead=null
  clearTimeout(call.timer);clearTimeout(call.wait);call.timer=0
  call.joined=false;call.again++
  call.events?.close();call.line?.close();call.line=call.events=null;call.out=[]
@@ -217,6 +227,7 @@ function paintCall(){
   if(other)x.title=say('{1} is showing a screen',other.name);else x.removeAttribute('title')
  }
  for(const x of all('[data-call-self]',box))showTrack(x,call.camera)
+ paintTape()
  const tiles=one('[data-call-tiles]',box),model=one('template[data-call-tile]',box)
  if(!tiles||!model)return
  const track=(seat,kind)=>{
@@ -296,7 +307,7 @@ document.addEventListener('click',e=>{
  e.preventDefault()
  if(b.dataset.callDo==='out')return takeOut(b.closest('[data-seat]')?.dataset.seat)
  const on=b.getAttribute('aria-pressed')!=='true'
- ;({join:joinCall,mic:()=>setMic(on),camera:()=>setCamera(on),screen:()=>setScreen(on),leave:()=>endCall('left',''),again:readyCall})[b.dataset.callDo]?.()
+ ;({join:joinCall,mic:()=>setMic(on),camera:()=>setCamera(on),screen:()=>setScreen(on),leave:()=>endCall('left',''),again:readyCall,record:askTape,allow:()=>answerTape(true),refuse:()=>answerTape(false),stop:endTape})[b.dataset.callDo]?.()
 })
 function takeOut(seat){
  const p=call.people.find(x=>x.seat===seat)

@@ -1189,7 +1189,7 @@ In a page, `assistant` gives the name of the model, `chats` of the caller, `spen
 
 ### Call each other
 
-People talk with each other from a channel, a direct message or a meeting, with sound, cameras and one shared screen, up to eight at a time. Nothing needs another service: the server passes everything on itself. It records nothing.
+People talk with each other from a channel, a direct message or a meeting, with sound, cameras and one shared screen, up to eight at a time. Nothing needs another service: the server passes everything on itself. It records nothing, unless you [allow it](#record-calls) and everybody in the call agrees.
 
 Give the server a port, and open it in the firewall for UDP and TCP:
 
@@ -1236,11 +1236,53 @@ In a page, `callOn "channels/3"` tells about the call on a record: `title`, `hre
 
 `data-call-when` shows a part only in these states: `ready`, `joining`, `in`, `back` while a lost connection is repaired, `left`, `over` and `lost`. A button has `aria-pressed` when its microphone, camera or screen is on. A tile has `data-seen` with a picture, `data-silent` without a microphone, `data-speaking`, `data-waiting`, `data-me`, and `data-kind` with `camera` or `screen`. `select` with `data-call-device` as `mic`, `camera` or `speaker` offers the devices, `data-call-time` shows how long the call goes on, and `data-call-alone` shows while nobody else is there. Command or Control with D turns the microphone on and off, and with E the camera.
 
-**What it needs.** Each person sends their picture once and gets one from everybody else. For eight people the server receives about 2.5 and sends about 17 megabits a second. The more people there are, the smaller the pictures. When a line is slow, the browser sends less by itself. A network that lets only websites through needs the [second way](#calls-on-networks-that-allow-only-websites). All people of a call use the same server, so with several servers behind one address, send `/api/call` always to the same one. After a restart the browsers come back within a few seconds.
+**What it needs.** Each person sends their picture once and gets one from everybody else. For eight people the server receives about 2.5 and sends about 17 megabits a second. The more people there are, the smaller the pictures. When a line is slow, the browser sends less by itself. A network that lets only websites through needs the [second way](#calls-on-networks-that-allow-only-websites). All people of a call use the same server, so with several servers behind one address, send `/api/call` and `/api/recording` always to the same one. After a restart the browsers come back within a few seconds.
 
 **Privacy.** Sound and pictures are encrypted between each browser and your server, and never leave it for anybody else. The server could read them, as it must to pass them on. The framework keeps when a call began and ended, who began it, and who was in it at the end.
 
 The package `calls` does the work with [Pion](https://github.com/pion/webrtc). A program that opens the framework sets `Options.Calls` to `calls.Listen(calls.Options{Port: 3478})`, or to anything else that is a `CallServer`.
+
+### Record calls
+
+With `Recordings` in `Calls`, people who work here can record a call:
+
+```json
+"Recordings": {
+  "Resource": "call_recordings", "About": "crc_about", "By": "crc_usr_fk", "At": "crc_at", "Seconds": "crc_seconds",
+  "Picture": "crc_picture", "Wide": "crc_wide", "People": "crc_people", "Names": "crc_names", "Until": "crc_until",
+  "Size": "crc_size", "Store": "crc_store", "Key": "crc_key", "Days": 30
+}
+```
+
+`About` is text with `any`, `By` a link to a user, `Picture` and `Wide` are yes or no, `At` and `Until` text, `Seconds` and `Size` optional numbers, and `People`, `Names`, `Store` and `Key` optional text. `Names` and `Key` have the privacy class `personal`. No role lists these records, and an administrator does not either.
+
+**Everybody agrees first.** The server asks everybody in the call, guests included, and begins when all of them said yes. One no ends it, and nobody hears whose it was. Without an answer from everybody within a minute nothing is recorded. Whoever comes in later reads that the call is recorded and has to agree before they join. Anybody in the call can stop it. It also stops when the one who records leaves, and after four hours. The question shows what is recorded, who can open it and after how many days it is deleted. Ask a lawyer whether the law where you and your guests are needs more than this.
+
+**Who can open it.** Whoever records chooses between the people who work here and were in the call, and everybody who may open the meeting or conversation. That cannot be made wider afterwards. Guests cannot open a recording, and neither can an administrator who was not in the call, unless they may open its meeting or conversation and the wider choice was made. The one who recorded can delete it early, and so can an administrator who can open it.
+
+**How long it is kept.** `Days` is 30 unless you say otherwise, and at most 365. A recording keeps the day that people agreed to, also when you change the number. After that day it cannot be opened, and within a minute the file is gone. A backup that you made keeps it for as long as you keep the backup. When a person is forgotten, the recordings of meetings about them go as well. Recordings of other calls in which they speak are not found that way, so look at the names under `recordings`.
+
+Put this on the call page, next to the buttons it has. `data-tape-when` shows a part in these states: `none`, `asks` for whoever has to answer, `waits` for the others until everybody did, `on`, and `ahead` for somebody who has to agree before they join:
+
+```html
+<div data-tape-when="asks on waits ahead" hidden><strong data-tape-title></strong> <span data-tape-text></span></div>
+<div data-tape-when="asks" hidden><button type="button" data-call-do="refuse">No</button> <button type="button" data-call-do="allow">Allow it</button></div>
+<button type="button" data-call-do="stop" data-tape-when="waits on" hidden>Stop</button>
+{{if .records}}<div data-tape-when="none">
+  <label><input type="checkbox" data-tape-choice="picture" checked> Cameras and screens too</label>
+  <label><input type="radio" name="wide" value="no" data-tape-choice="wide" checked> For who is in this call</label>
+  <label><input type="radio" name="wide" value="yes" data-tape-choice="wide"> For everybody who can open this</label>
+  <button type="button" data-call-do="record">Ask everybody</button></div>{{end}}
+```
+
+The title and the text come from the framework, so that everybody reads what really happens. Always show them. `callOn` has `records` when calls can be recorded, and `keeps` with the number of days. `recordings "meetings/4"` lists the recordings of a record that the reader can open, `recordings` without a record lists all of them, and `recording 7` is one: `title`, `at`, `until`, `by`, `names`, `long`, `picture`, `wide`, `back` to the record, `delete` when the reader may delete it, and `src` for a player:
+
+```html
+{{with recording (query "id")}}<video controls src="{{.src}}"></video> <a href="{{.src}}&amp;download" download>Download</a>
+  {{if .delete}}<button type="button" data-delete-recording="{{.src}}">Delete</button> <a href="/recordings" data-recordings>All recordings</a>{{end}}{{end}}
+```
+
+**What it needs.** The browser of whoever records puts everything into one picture and sends it to the server, which takes up to about a megabit a second more from their line. Chrome, Edge, Firefox and new versions of Safari can do it. An hour takes about 400 megabytes, or 30 with the sound alone. The server keeps recordings encrypted beside the [files](#keep-files-with-a-record), each with its own key in the database, so a copy of the directory alone opens none of them. If the server stops, what had arrived is kept.
 
 ### Let guests into a call
 

@@ -191,3 +191,14 @@ document.addEventListener('click',e=>{
  if(confirm(say('Replace the text you wrote with this template?')))letter.removeAttribute('data-dirty')
  else e.preventDefault()
 })
+// A recording of a call is deleted from its own page, and the list is next.
+document.addEventListener('click',async e=>{
+ const button=e.target.closest?.('[data-delete-recording]')
+ if(!button)return
+ button.disabled=true
+ try{
+  const a=await fetch(button.dataset.deleteRecording,{method:'DELETE'})
+  if(!a.ok)throw Error((await a.text()).trim())
+  location.assign(one('a[data-recordings]')?.href||location.pathname)
+ }catch(x){button.disabled=false;notice(x.message)}
+})

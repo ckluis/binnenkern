@@ -261,6 +261,11 @@ func (a *Engine) FileCheck(clean bool) (map[string]any, error) {
 			out[kind] = append(out[kind].([]int), num(x["id"]))
 		}
 	}
+	if d := a.recordingBook(); d != nil {
+		for _, x := range a.state.all(d.r.Route) {
+			known[argString(x, d.store)] = true
+		}
+	}
 	paths, e := filepath.Glob(filepath.Join(a.fileDir(), "??", "*"))
 	if e != nil {
 		return nil, e

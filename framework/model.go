@@ -515,6 +515,7 @@ type Engine struct {
 	// chain lists the rules behind the change that is made now.
 	stopAutomations    context.CancelFunc
 	automationsDone    chan struct{}
+	stopRecordings     func()
 	stopSends          context.CancelFunc
 	sendsDone          chan struct{}
 	stopOutside        context.CancelFunc
@@ -905,6 +906,7 @@ func Open(o Options) (*Engine, error) {
 		a.startSchedules()
 		a.startAutomations()
 		a.startSends()
+		a.startRecordings()
 		a.startOutsideCalendars()
 		a.startOutside()
 		if a.group != nil && !o.ReadAPI {
@@ -955,6 +957,10 @@ func (a *Engine) Close() {
 		a.stopSchedules()
 		<-a.schedulesDone
 		a.stopSchedules = nil
+	}
+	if a.stopRecordings != nil {
+		a.stopRecordings()
+		a.stopRecordings = nil
 	}
 	a.thinking.close()
 	if a.opt.Calls != nil {

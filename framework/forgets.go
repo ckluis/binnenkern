@@ -174,6 +174,7 @@ func (a *Engine) eraseMeetings(s *State, about string) (out []erased) {
 			a.hush(s, p.people.Route, at)
 			s.remove(p.people.Route, at)
 		}
+		a.forgetRecordings(s, joinRecord(p.meetings.Route, id))
 		a.forget(s, p.meetings.Route, id)
 		a.hush(s, p.meetings.Route, id)
 		y := s.edit(p.meetings.Route, id)

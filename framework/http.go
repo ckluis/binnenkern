@@ -105,7 +105,7 @@ func (root *Engine) Handler() http.Handler {
 			if served {
 				return
 			}
-			if root.liveHTTP(w, r) || root.callHTTP(w, r) {
+			if root.liveHTTP(w, r) || root.callHTTP(w, r) || root.recordingHTTP(w, r) {
 				return
 			}
 			output := &mountedWriter{ResponseWriter: w, base: "/" + root.opt.AppPrefix, own: root.opt.Company != "", others: cmp.Or(root.opt.group, root.group), theme: themeOf(r)}
