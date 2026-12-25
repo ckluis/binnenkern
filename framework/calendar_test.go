@@ -761,7 +761,7 @@ func TestBooking(t *testing.T) {
 	g.get(strings.Replace(link, "ben-call", "ben-two", 1), 404)
 	g.get("/portal/meet/ben-call/confirm?key=x", 404)
 	holds(t, confirm(g, link, 200), "this time is yours", "Tuesday 22 December 2026, 03:00")
-	holds(t, g.get(link, 200).body, "this time is yours")
+	holds(t, g.get(link, 200).body, "This time is yours")
 	if c.a.state.size("meetings") != 2 {
 		t.Fatal("not booked once")
 	}
@@ -838,6 +838,93 @@ func TestBooking(t *testing.T) {
 	page := c.a.state.find("booking_pages", 1)
 	c.d.send("ben", "PATCH", "/api/booking_pages/1", "application/json", strings.NewReader(fmt.Sprintf(`{"bkp_active":false,"bkp_version":%v}`, page["version"])), 200)
 	g.get("/portal/meet/ben-call", 404)
+}
+
+// TestBookingChanges follows the link in the email after the time was taken.
+func TestBookingChanges(t *testing.T) {
+	c := newAgenda(t)
+	c.d.post("ben", "/api/booking_pages", `{"bkp_usr_fk":2,"bkp_word":"ben-call","bkp_name":"A call","bkp_length":30,"bkp_buffer":15,"bkp_notice":2,"bkp_ahead":10,"booking_hours":[{"bkh_day":"Tuesday","bkh_from":"09:00","bkh_to":"12:00"}]}`, 200)
+	g := c.guest("198.51.100.1")
+	stamp := regexp.MustCompile(`name="form" value="([^"]+)"`)
+	const page, nine, eleven = "/portal/meet/ben-call", "2026-12-22T08:00:00Z", "2026-12-22T10:00:00Z"
+	// book takes a time and returns the secret of its link.
+	book := func(at, address string) string {
+		t.Helper()
+		key := stamp.FindStringSubmatch(g.get(page+"?zone=Europe/Berlin&at="+at, 200).body)[1]
+		c.later(time.Minute)
+		g.want(g.do("POST", page, twos([]string{"form", key, "at", at, "name", "Max Ohm", "address", address, "zone", "Europe/Berlin"})), "booking", 303)
+		b, _ := io.ReadAll(quotedprintable.NewReader(strings.NewReader(c.mails()[address])))
+		holds(t, string(b), "With the same link you can choose another time later, or cancel")
+		secret := regexp.MustCompile(`confirm\?key=(\S+)`).FindSubmatch(b)
+		return string(secret[1])
+	}
+	do := func(code int, pairs ...string) string {
+		t.Helper()
+		return g.want(g.do("POST", page+"/confirm", twos(pairs)), "changing", code).body
+	}
+	key := book(nine, "max@bolt.example")
+	look := func(more string) string { t.Helper(); return g.get(page+"/confirm?key="+key+more, 200).body }
+	// Nothing moves before the address answered.
+	do(200, "key", key)
+	c.mails()
+	holds(t, look(""), "Tuesday 22 December 2026, 09:00 to 09:30", "Choose another time", "Cancel it")
+	list := look("&do=move")
+	holds(t, list, "Now: Tuesday 22 December 2026, 09:00", ">10:00<", ">09:30<", "do=move")
+	lacks(t, list, ">09:00<")
+	holds(t, look("&do=move&at="+eleven), "Move it to this time", "11:00 to 11:30")
+	do(404, "key", "x", "do", "move", "at", eleven)
+	do(422, "key", key, "do", "move", "at", "2026-12-22T10:07:00Z")
+	c.do("ben", 200, `{"do":"plan","title":"Dentist","start":"2026-12-22T10:00","minutes":30}`)
+	holds(t, do(422, "key", key, "do", "move", "at", "2026-12-22T09:00:00Z"), "Somebody else has just taken", "Now: Tuesday")
+	holds(t, do(200, "key", key, "do", "move", "at", eleven), "another time now", "11:00 to 11:30")
+	do(200, "key", key, "do", "move", "at", eleven) // sent twice
+	c.sees("ben", "view=day&date=2026-12-22", "2026-12-22 10:00 to 10:30 Dentist", "2026-12-22 11:00 to 11:30 A call with Max Ohm")
+	sent := unfolded(calendarIn(t, c.mails()["max@bolt.example"]))
+	holds(t, sent, "PARTSTAT=ACCEPTED", "DTSTART:20261222T100000Z")
+	told := func(want string) {
+		t.Helper()
+		for _, x := range c.a.state.all("emails") {
+			if strings.Contains(fmt.Sprint(x), want) && strings.Contains(fmt.Sprint(x), "max@bolt.example") {
+				return
+			}
+		}
+		t.Fatal("ben does not hear: ", want)
+	}
+	told("I moved this meeting from Tuesday 22 December 2026, 09:00 to 09:30")
+
+	// Ben invites somebody else too. The guest stays the same, and canceling
+	// only keeps the guest away.
+	id := c.a.state.size("meetings") - 1
+	c.do("ben", 200, fmt.Sprintf(`{"do":"change","id":%d,"title":"Secret plan","people":[{"address":"max@bolt.example","name":"Max Ohm"},{"user":4}]}`, id))
+	body := look("")
+	holds(t, body, "A call", "11:00 to 11:30", "Cancel it")
+	lacks(t, body, "Secret")
+	holds(t, do(200, "key", key, "do", "cancel", "note", "I am ill"), "is canceled", "Choose a new time")
+	told("I am ill")
+	if c.a.state.find("meetings", id)["mee_canceled"] == true {
+		t.Fatal("canceled for everybody")
+	}
+	holds(t, look(""), "does not take place")
+	holds(t, do(422, "key", key, "do", "move", "at", nine), "cannot move here")
+
+	// Alone with Ben, the meeting is off and the time is free again.
+	key = book(nine, "zoe@acme.example")
+	do(200, "key", key)
+	do(200, "key", key, "do", "cancel")
+	do(200, "key", key, "do", "cancel")
+	holds(t, g.get(page+"?zone=Europe/Berlin", 200).body, ">09:00<")
+
+	// With the page closed, the guest can still cancel. Afterwards it has been.
+	key = book(nine, "ann@acme.example")
+	do(200, "key", key)
+	x := c.a.state.find("booking_pages", 1)
+	c.d.send("ben", "PATCH", "/api/booking_pages/1", "application/json", strings.NewReader(fmt.Sprintf(`{"bkp_active":false,"bkp_version":%v}`, x["version"])), 200)
+	body = look("")
+	holds(t, body, "Cancel it")
+	lacks(t, body, "Choose another time")
+	c.later(30 * 24 * time.Hour)
+	holds(t, look(""), "This meeting has been")
+	do(200, "key", key, "do", "cancel")
 }
 
 func TestCalendarTools(t *testing.T) {

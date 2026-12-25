@@ -155,7 +155,7 @@
 {{else if .Key}}{{template "says" .}}<h2>{{.When}}</h2><p class="po-dim">{{.ZoneText}}</p><form method="post" action="{{.Action}}/confirm"><input type="hidden" name="key" value="{{.Key}}"><button class="po-go">Confirm this time</button></form>
 {{else if .Closed}}<p class="ac-say" role="status">This page cannot send emails yet, so it takes no times.</p>
 {{else}}{{template "says" .}}
-<form method="get" action="{{.Action}}" class="po-zone">{{with .At}}<input type="hidden" name="at" value="{{.}}">{{end}}<label>Times are shown for <select name="zone" data-zone="{{.Zone}}">{{range .Zones}}<option value="{{.Name}}"{{if .On}} selected{{end}}>{{.Text}}</option>{{end}}</select></label><button class="po-quiet">Show</button></form>
+{{template "zone" .}}
 {{if .At}}{{if .Busy}}<p class="ac-say" role="status" data-busy>Many people choose a time now. We check that you use a browser, and then take your time. That takes a few seconds.</p>{{end}}
 <form method="post" action="{{.Action}}"{{if .Work}} data-work="{{.Work}}" data-worker="{{.Base}}/work.js"{{if .Busy}} data-go{{end}}{{end}} id="who" class="po-who-form"><h2>{{.When}}</h2><p class="po-dim">{{.ZoneText}}</p>
 <input type="hidden" name="form" value="{{.Nonce}}"><input type="hidden" name="work"><input type="hidden" name="at" value="{{.At}}"><input type="hidden" name="zone" value="{{.Zone}}">
@@ -164,9 +164,25 @@
 {{if .Notes}}<label class="ac-field"><span>What is it about? <small>optional</small></span><textarea name="note" rows="4" maxlength="2000">{{.Note}}</textarea></label>{{end}}
 <p class="po-trap" aria-hidden="true"><label>Leave this empty <input name="website" tabindex="-1" autocomplete="off"></label></p>
 {{if .Work}}<noscript><p class="ac-say" data-bad>Many people choose a time now. Turn on JavaScript to take yours, or try again in an hour.</p></noscript>{{end}}<footer><button class="po-go">Take this time</button><small class="po-dim">We email you a link to confirm it.</small></footer></form><h2 class="po-part">Or choose another time</h2>{{end}}
-<nav class="po-weeks" aria-label="Weeks">{{if .Before}}<a class="po-quiet" href="{{.Before}}">Earlier</a>{{end}}{{if .After}}<a class="po-quiet" href="{{.After}}">Later</a>{{end}}</nav>
+{{template "times" .}}{{end}}</section></main></body></html>{{end}}
+
+{{define "zone"}}<form method="get" action="{{.Action}}" class="po-zone">{{with .Key}}<input type="hidden" name="key" value="{{.}}"><input type="hidden" name="do" value="move">{{end}}{{with .At}}<input type="hidden" name="at" value="{{.}}">{{end}}<label>Times are shown for <select name="zone" data-zone="{{.Zone}}">{{range .Zones}}<option value="{{.Name}}"{{if .On}} selected{{end}}>{{.Text}}</option>{{end}}</select></label><button class="po-quiet">Show</button></form>{{end}}
+{{define "times"}}<nav class="po-weeks" aria-label="Weeks">{{if .Before}}<a class="po-quiet" href="{{.Before}}">Earlier</a>{{end}}{{if .After}}<a class="po-quiet" href="{{.After}}">Later</a>{{end}}</nav>
 {{if .Any}}<div class="po-days">{{range .Days}}<section aria-labelledby="d{{.Date}}"><h2 id="d{{.Date}}"><span>{{.Name}}</span> {{.Label}}</h2>{{if .Times}}<ul>{{range .Times}}<li><a href="{{.Href}}"{{if eq .At $.At}} aria-current="true"{{end}}>{{.Text}}</a></li>{{end}}</ul>{{else}}<p class="po-dim">Nothing free</p>{{end}}</section>{{end}}</div>
-{{else}}<p class="po-none">Nothing is free in these days. Look later.</p>{{end}}{{end}}</section></main></body></html>{{end}}
+{{else}}<p class="po-none">Nothing is free in these days. Look later.</p>{{end}}{{end}}
+
+{{define "held"}}{{template "head" .}}</head><body class="po po-open"><main class="po-main po-meet"><p class="ac-brand"><i></i><span>{{.App}}</span></p>
+<section class="po-card"><h1>{{.Title}}</h1>{{with .Person}}<p class="po-dim">With {{.}}{{with $.Place}} · {{.}}{{end}}</p>{{end}}{{template "says" .}}
+{{if .On}}{{if .Moving}}<p class="po-held">Now: {{.When}}</p>
+{{if .At}}<form method="post" action="{{.Action}}" id="who" class="po-who-form"><h2>{{.Next}}</h2><p class="po-dim">{{.ZoneText}}</p><input type="hidden" name="key" value="{{.Key}}"><input type="hidden" name="at" value="{{.At}}"><input type="hidden" name="zone" value="{{.Zone}}"><footer><button class="po-go" name="do" value="move">Move it to this time</button></footer></form><h2 class="po-part">Or choose another time</h2>{{end}}
+{{template "zone" .}}
+{{template "times" .}}
+<p class="po-back"><a href="{{.Back}}">Leave it as it is</a></p>
+{{else}}{{if not (or .Done .Wrong)}}<p class="ac-say" role="status">This time is yours.</p>{{end}}<h2 class="po-held">{{.When}}</h2>
+{{if .Repeats}}<p class="po-dim">This meeting repeats now. To change something, write back to our email.</p>
+{{else}}<div class="po-held-do">{{if .Moves}}<a class="po-go" href="{{.Move}}">Choose another time</a>{{end}}
+<details><summary class="po-quiet">Cancel this meeting</summary><form method="post" action="{{.Action}}"><input type="hidden" name="key" value="{{.Key}}">{{if .Notes}}<label class="ac-field"><span>Do you want to say why? <small>optional</small></span><textarea name="note" rows="3" maxlength="2000"></textarea></label>{{end}}<button class="po-go" name="do" value="cancel">Cancel it</button></form></details></div>{{end}}{{end}}
+{{else}}{{if not .Done}}<p class="ac-say" role="status">{{if .Past}}This meeting has been.{{else}}This meeting does not take place.{{end}}</p>{{end}}{{with .Again}}<p><a class="po-quiet" href="{{.}}">Choose a new time</a></p>{{end}}{{end}}</section></main></body></html>{{end}}
 
 {{define "facts"}}{{if .Cells}}<dl class="po-terms">{{range .Cells}}<div><dt>{{.Label}}</dt><dd>{{.Text}}</dd></div>{{end}}</dl>{{end}}{{end}}
 {{define "choice"}}{{template "head" .}}</head><body class="po po-open"><main class="po-main"><p class="ac-brand"><i></i><span>{{.App}}</span></p>

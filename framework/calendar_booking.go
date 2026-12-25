@@ -42,7 +42,9 @@ const (
 	bookingPerGuest = 3             // in a day, to one address
 	bookingWaits    = 2 * time.Hour // for the guest to confirm
 	mostBookable    = 180
-	bookingDays     = 7 // on one page
+	bookingDays     = 7                   // on one page
+	bookingKept     = 90 * 24 * time.Hour // a link, after the meeting
+	bookingChanges  = 10                  // in a day, with one link
 )
 
 var (
@@ -93,6 +95,16 @@ type bookable struct {
 	hours                     openings
 	word                      string
 	resource, linesOfResource *Resource
+	// moves is the meeting that gets another time, and key the secret of the link
+	// that its guest came with.
+	moves *meeting
+	key   string
+}
+
+// moving looks for another time for a meeting that was taken before.
+func (b *bookable) moving(m *meeting, key string) *bookable {
+	b.moves, b.key, b.long = m, key, m.end.Sub(m.start)
+	return b
 }
 
 // keepsBooking checks a page when it is saved.
@@ -187,7 +199,11 @@ func (b *bookable) slots(s *State, from, to time.Time) ([]span, error) {
 	if !to.After(from) {
 		return nil, nil
 	}
-	taken, e := b.c.busy(s, []int{b.person}, from.Add(-b.buffer), to.Add(b.long+b.buffer), 0)
+	not := 0
+	if b.moves != nil {
+		not = b.moves.id
+	}
+	taken, e := b.c.busy(s, []int{b.person}, from.Add(-b.buffer), to.Add(b.long+b.buffer), not)
 	if e != nil {
 		return nil, e
 	}
@@ -227,9 +243,15 @@ func (v *view) bookingPath(word string) string {
 // bookingAsked is a time that somebody chose and still has to confirm from the
 // address they typed. Until then nothing is in the calendar, so nobody can fill
 // it with addresses that are not theirs.
+//
+// The same link stays the key to the meeting. With it the guest can choose
+// another time or cancel, so what they typed is dropped once it is used.
 type bookingAsked struct {
-	Word, Zone, Name, Address, Note string
-	At                              time.Time
+	Word, Zone          string
+	Name, Address, Note string `json:",omitempty"`
+	Title               string `json:",omitempty"`
+	At                  time.Time
+	Meeting, Guest      int `json:",omitempty"`
 }
 
 const askedKind, bookedKind = "meet", "met"
@@ -254,7 +276,7 @@ func (a *Engine) asksGuest(ctx context.Context, x bookingAsked, title, person, b
 	// The name and the note stay out: anybody can type this address.
 	link := strings.TrimSuffix(a.lobby.opt.Address, "/") + base + "/meet/" + x.Word + "/confirm?key=" + key
 	text := p.say("Somebody chose this time with this email address:") + "\r\n\r\n" + p.with("{1}, with {2}", title, person) + "\r\n" + p.when(x.At.In(zone), "Monday 2 January 2006, 15:04") + " (" + strings.ReplaceAll(zone.String(), "_", " ") + ")\r\n\r\n" + p.say("If that was you, confirm it here:") + "\r\n\r\n" + link +
-		"\r\n\r\n" + p.say("The link works for two hours. The time is yours once you confirm it. If it was not you, ignore this email and nothing happens.") + "\r\n"
+		"\r\n\r\n" + p.say("The link works for two hours. The time is yours once you confirm it. If it was not you, ignore this email and nothing happens.") + "\r\n\r\n" + p.say("Keep this email. With the same link you can choose another time later, or cancel.") + "\r\n"
 	if e = a.lobby.mailShort(ctx, x.Address, p.with("Confirm your time: {1}", title), text); e != nil {
 		log.Print("portal: ", e)
 		b.store.change(context.WithoutCancel(ctx), func(t accountTx) error { return t.settle(hash) })
@@ -296,11 +318,25 @@ func (a *Engine) confirms(r *http.Request, key string) (x *bookingAsked, booked 
 	if e != nil || !mine {
 		return x, booked, e
 	}
-	if e = a.takeTime(r, x.Word, x.At, x.Name, x.Address, x.Note, key); e != nil {
+	meeting, guest, e := a.takeTime(r, x.Word, x.At, x.Name, x.Address, x.Note, key)
+	if e != nil {
 		if _, e := turn(bookedKind, askedKind); e != nil {
 			log.Print("portal: ", e)
 		}
 		return x, false, e
+	}
+	x.Meeting, x.Guest, x.Name, x.Address, x.Note = meeting, guest, "", "", ""
+	if body, e := json.Marshal(x); e == nil {
+		e = b.store.change(r.Context(), func(t accountTx) error {
+			if e := t.settle(hash); e != nil {
+				return e
+			}
+			return t.pend(pending{Hash: hash, Kind: bookedKind, Address: "meet", Expires: x.At.Add(bookingKept), Body: string(body)})
+		})
+		if e != nil {
+			// The time is taken. Only the link cannot change it later.
+			log.Print("portal: ", e)
+		}
 	}
 	return x, true, nil
 }
@@ -368,6 +404,10 @@ func (a *Engine) portalMeetHTTP(w http.ResponseWriter, r *http.Request, c *Porta
 		case e != nil:
 			page(wrongCode(w, e), toldOutside(e))
 		case booked:
+			if x.Meeting > 0 {
+				a.portalHeld(w, r, c, x, key, base, form, alone)
+				return
+			}
 			page(200, "", Row{"Done": "Thank you, this time is yours. We sent you an invitation by email. Answer it with No if you cannot come after all."})
 		default:
 			page(200, "", Row{"Key": key})
@@ -418,7 +458,7 @@ func (a *Engine) portalMeetHTTP(w http.ResponseWriter, r *http.Request, c *Porta
 		func() {
 			defer release()
 			var b *bookable
-			if b, e = a.planner().stillFree(&a.state, word, at); e == nil {
+			if b, e = a.planner().stillFree(&a.state, word, at, nil); e == nil {
 				title, person = b.title, a.named(b.person)
 			}
 		}()
@@ -428,7 +468,7 @@ func (a *Engine) portalMeetHTTP(w http.ResponseWriter, r *http.Request, c *Porta
 		if e = door.allow(r.Context(), "meet-guest:"+address, "", 24*time.Hour, bookingPerGuest, 0); e != nil {
 			return e
 		}
-		return a.asksGuest(r.Context(), bookingAsked{word, form.Get("zone"), name, address, note, at}, title, person, base, textsOf(w))
+		return a.asksGuest(r.Context(), bookingAsked{Word: word, Zone: form.Get("zone"), Name: name, Address: address, Note: note, Title: title, At: at}, title, person, base, textsOf(w))
 	})
 	if e != nil {
 		stop(e)
@@ -443,14 +483,18 @@ func (a *Engine) portalMeetHTTP(w http.ResponseWriter, r *http.Request, c *Porta
 	http.Redirect(w, r, base+"/meet/"+word+"/sent?"+q.Encode(), http.StatusSeeOther)
 }
 
-// stillFree finds a page whose time can still be chosen.
-func (c *planner) stillFree(s *State, word string, at time.Time) (*bookable, error) {
+// stillFree finds a page whose time can still be chosen, for a new meeting or
+// for one that moves.
+func (c *planner) stillFree(s *State, word string, at time.Time, m *meeting) (*bookable, error) {
 	if c == nil {
 		return nil, missing
 	}
 	b := c.bookable(s, word)
 	if b == nil {
 		return nil, refuse("This page is closed.")
+	}
+	if m != nil {
+		b.moving(m, "")
 	}
 	free, e := b.slots(s, at, at.Add(time.Minute))
 	if e == nil && (len(free) == 0 || !free[0].from.Equal(at)) {
@@ -459,53 +503,239 @@ func (c *planner) stillFree(s *State, word string, at time.Time) (*bookable, err
 	return b, e
 }
 
-// takeTime plans the meeting, if the time is still free.
-func (a *Engine) takeTime(r *http.Request, word string, at time.Time, name, address, note, nonce string) error {
+// fromOutside changes the calendar for a visitor of a booking page.
+func (a *Engine) fromOutside(r *http.Request, word string, change func(c *planner, s *State) error) error {
 	done, e := a.commandDecision(r.Context())
 	if e != nil {
 		return e
 	}
 	defer done()
 	c := a.planner()
+	if c == nil {
+		return missing
+	}
 	a.principal, a.origin = portalForm, "meet "+word
 	who := a.actor
 	a.actor = Identity{Role: "admin", Login: portalForm}
 	defer func() { a.actor = who }()
 	s := a.state.clone()
-	b, e := c.stillFree(&s, word, at)
-	if e != nil {
+	if e = change(c, &s); e != nil {
 		return e
-	}
-	f, p := c.Meetings, c.People
-	with := " with "
-	if strings.Contains(strings.ToLower(b.title), with) {
-		// Such as Call with Ada.
-		with = " and "
-	}
-	in := Row{f.Title: cut(b.title+with+name, cmp.Or(c.meetings.field(f.Title).Limit, 200)), f.Start: at.UTC().Format(momentText), f.End: at.Add(b.long).UTC().Format(momentText), f.Zone: b.zone.String(), f.Organizer: float64(b.person)}
-	if b.place != "" {
-		in[f.Place] = b.place
-	}
-	x, e := c.save(&s, 0, nil, in, []Row{{p.Address: address, p.Name: name}})
-	if e != nil {
-		return e
-	}
-	id := num(x["id"])
-	// Whoever chose the time comes.
-	m := c.load(&s, id)
-	if e = c.says(&s, m, m.people[0], answerYes, ""); e != nil {
-		return e
-	}
-	if box := a.mailing(); note != "" && box != nil && box.from != "" {
-		// What a visitor writes is for the person here, and never goes into an
-		// email to the address that was typed.
-		in := Row{box.Emails.About: joinRecord(c.meetings.Route, id), box.Emails.At: a.now().Format(time.RFC3339Nano), box.Emails.From: (&recipient{name: name, address: address}).String(), box.Emails.Key: portalWord + ":meet:" + tokenHash(nonce)[:32], box.Emails.Status: mailReceived, box.Emails.Tries: 0.0,
-			box.Emails.To: cut(cmp.Or(a.sender(), a.lobbyName(), "-"), 200), box.Emails.Subject: cut(b.title, 200), box.Emails.Author: float64(b.person)}
-		if _, e = box.full.applyDocument(&s, *box.r, 0, withBody(in, box, note), true, keptAction); e != nil {
-			return e
-		}
 	}
 	return a.commit(s)
+}
+
+// takeTime plans the meeting, if the time is still free.
+func (a *Engine) takeTime(r *http.Request, word string, at time.Time, name, address, note, nonce string) (meeting, guest int, e error) {
+	e = a.fromOutside(r, word, func(c *planner, s *State) error {
+		b, e := c.stillFree(s, word, at, nil)
+		if e != nil {
+			return e
+		}
+		f, p := c.Meetings, c.People
+		with := " with "
+		if strings.Contains(strings.ToLower(b.title), with) {
+			// Such as Call with Ada.
+			with = " and "
+		}
+		in := Row{f.Title: cut(b.title+with+name, cmp.Or(c.meetings.field(f.Title).Limit, 200)), f.Start: at.UTC().Format(momentText), f.End: at.Add(b.long).UTC().Format(momentText), f.Zone: b.zone.String(), f.Organizer: float64(b.person)}
+		if b.place != "" {
+			in[f.Place] = b.place
+		}
+		x, e := c.save(s, 0, nil, in, []Row{{p.Address: address, p.Name: name}})
+		if e != nil {
+			return e
+		}
+		// Whoever chose the time comes.
+		m := c.load(s, num(x["id"]))
+		meeting, guest = m.id, num(m.people[0]["id"])
+		if e = c.says(s, m, m.people[0], answerYes, ""); e != nil {
+			return e
+		}
+		return c.hears(s, m, m.people[0], b.title, note, nonce)
+	})
+	return meeting, guest, e
+}
+
+// hears keeps what a visitor says as an email of theirs, for the person here.
+// It never goes into an email to the address that was typed.
+func (c *planner) hears(s *State, m *meeting, guest Row, subject, text, nonce string) error {
+	box := c.a.mailing()
+	if text == "" || box == nil || box.from == "" {
+		return nil
+	}
+	in := Row{box.Emails.About: joinRecord(c.meetings.Route, m.id), box.Emails.At: c.a.now().Format(time.RFC3339Nano), box.Emails.From: (&recipient{name: argString(guest, c.name), address: argString(guest, c.address)}).String(), box.Emails.Key: portalWord + ":meet:" + tokenHash(nonce)[:32], box.Emails.Status: mailReceived, box.Emails.Tries: 0.0,
+		box.Emails.To: cut(cmp.Or(c.a.sender(), c.a.lobbyName(), "-"), 200), box.Emails.Subject: cut(subject, 200), box.Emails.Author: m.row[c.organizer]}
+	_, e := box.full.applyDocument(s, *box.r, 0, withBody(in, box, text), true, keptAction)
+	return e
+}
+
+// heldMeeting is what a guest took before, as it is now.
+type heldMeeting struct {
+	m     *meeting
+	guest Row
+	b     *bookable // nothing when the page is closed
+	// on tells that it still takes place with this guest, and moves that the
+	// guest can choose another time.
+	on, moves bool
+}
+
+func (c *planner) held(s *State, x *bookingAsked, key string) *heldMeeting {
+	out := &heldMeeting{b: c.bookable(s, x.Word)}
+	if s.find(c.meetings.Route, x.Meeting) == nil {
+		return out
+	}
+	out.m = c.load(s, x.Meeting)
+	for _, p := range out.m.people {
+		if num(p["id"]) == x.Guest && p[c.user] == nil {
+			out.guest = p
+		}
+	}
+	// Whoever answered No does not come, and a series is for its organizer.
+	out.on = out.guest != nil && !out.m.canceled() && out.m.answerOf(out.guest, time.Time{}) != answerNo && (out.m.repeat != nil || out.m.end.After(c.a.now()))
+	out.moves = out.on && out.b != nil && out.m.repeat == nil && !out.m.whole() && num(out.m.row[c.organizer]) == out.b.person
+	if out.moves {
+		out.b.moving(out.m, key)
+	}
+	return out
+}
+
+// moveTime gives the meeting of a guest another time, and cancelTime calls it
+// off. When others come too, only the guest stays away.
+func (a *Engine) moveTime(r *http.Request, x *bookingAsked, at time.Time, key string) error {
+	return a.fromOutside(r, x.Word, func(c *planner, s *State) error {
+		h := c.held(s, x, key)
+		if !h.moves {
+			return refuse("This meeting cannot move here. Write back to our email instead.")
+		}
+		if at.Equal(h.m.start) {
+			return nil
+		}
+		if _, e := c.stillFree(s, x.Word, at, h.m); e != nil {
+			return e
+		}
+		f, was := c.Meetings, h.m
+		if _, e := c.save(s, was.id, was.row, Row{f.Start: at.UTC().Format(momentText), f.End: at.Add(was.end.Sub(was.start)).UTC().Format(momentText)}, nil); e != nil {
+			return e
+		}
+		m := c.load(s, was.id)
+		if e := c.says(s, m, h.guest, answerYes, ""); e != nil {
+			return e
+		}
+		p := c.speech(Row{c.user: m.row[c.organizer]})
+		return c.hears(s, m, h.guest, h.b.title, p.with("I moved this meeting from {1} to {2}.", was.when(was.start, was.end, p), m.when(m.start, m.end, p)), fmt.Sprint(key, m.row[c.sequence]))
+	})
+}
+func (a *Engine) cancelTime(r *http.Request, x *bookingAsked, note, key string) error {
+	return a.fromOutside(r, x.Word, func(c *planner, s *State) error {
+		h := c.held(s, x, key)
+		if !h.on {
+			return nil
+		}
+		if h.m.repeat != nil {
+			return refuse("This meeting cannot move here. Write back to our email instead.")
+		}
+		p := c.speech(Row{c.user: h.m.row[c.organizer]})
+		text := strings.TrimSpace(p.with("I canceled this meeting on {1}.", h.m.when(h.m.start, h.m.end, p)) + "\n\n" + note)
+		if e := c.hears(s, h.m, h.guest, cmp.Or(x.Title, argString(h.m.row, c.title)), text, key+" off"); e != nil {
+			return e
+		}
+		if len(h.m.people) > 1 {
+			return c.says(s, h.m, h.guest, answerNo, "")
+		}
+		_, e := c.save(s, h.m.id, h.m.row, Row{c.Meetings.Canceled: true}, nil)
+		return e
+	})
+}
+
+// portalHeld shows a guest the time they took, and changes it.
+func (a *Engine) portalHeld(w http.ResponseWriter, r *http.Request, c *Portal, x *bookingAsked, key, base string, form url.Values, alone bool) {
+	query, do := r.URL.Query(), form.Get("do")
+	done, wrong, code := "", "", 200
+	var e error
+	switch do {
+	case "move", "cancel":
+		if e = a.lobby.door.allow(r.Context(), "meet-change:"+tokenHash(key), "", 24*time.Hour, bookingChanges, 0); e != nil {
+			break
+		}
+		if do == "cancel" {
+			if e = a.cancelTime(r, x, cut(cleanText(form.Get("note")), 2000), key); e == nil {
+				done = "Your meeting is canceled. We told {1}."
+			}
+			break
+		}
+		at, ok := momentOf(form.Get("at"))
+		if !ok {
+			e = refuse("Choose a time first.")
+		} else if e = a.moveTime(r, x, at, key); e == nil {
+			done = "Your meeting has another time now. We email you the change."
+		}
+	case "":
+		if r.Method == "POST" {
+			done = "Thank you, this time is yours. We sent you an invitation by email."
+		}
+	}
+	if e != nil {
+		code, wrong = wrongCode(w, e), toldOutside(e)
+	}
+	moving := do == "move" && e != nil || query.Get("do") == "move" && done == ""
+	release, e := a.acquire(!alone)
+	if e != nil {
+		a.portalStop(w, http.StatusServiceUnavailable, "This page does not answer now", "Try again in a moment.")
+		return
+	}
+	p, data := textsOf(w), Row{}
+	func() {
+		defer release()
+		n := a.planner()
+		h := n.held(&a.state, x, key)
+		zone, bad := calendarZone(cmp.Or(query.Get("zone"), x.Zone))
+		if bad != nil {
+			zone = a.location()
+		}
+		if moving = moving && h.moves; moving {
+			if data, e = h.b.page(query, form, base, p); e != nil {
+				return
+			}
+			if data["At"] == h.m.start.UTC().Format(momentText) {
+				data["At"] = ""
+			}
+			data["Next"] = data["When"]
+			zone, _ = calendarZone(data["Zone"].(string))
+		}
+		person := ""
+		if h.m != nil {
+			person = a.named(num(h.m.row[n.organizer]))
+			shown := *h.m
+			if !h.m.whole() {
+				shown.zone = zone
+			}
+			data["When"], data["Repeats"] = shown.when(h.m.start, h.m.end, p), h.m.repeat != nil
+			data["Place"] = ""
+			if h.on {
+				data["Place"] = argString(h.m.row, n.place)
+			}
+		}
+		again := ""
+		if h.b != nil {
+			again = base + "/meet/" + x.Word
+		}
+		data["Title"], data["Person"], data["On"], data["Moves"], data["Moving"], data["Again"] = x.Title, person, h.on, h.moves, moving, again
+		data["Past"] = h.m != nil && h.m.repeat == nil && !h.m.end.After(a.now()) && !h.m.canceled()
+		data["Notes"] = a.config.Mail.Incoming != nil
+		if done != "" {
+			done = p.with(done, person)
+		}
+	}()
+	if e != nil {
+		log.Print("portal: ", e)
+		a.portalStop(w, http.StatusServiceUnavailable, "This page does not answer now", "Try again in a moment.")
+		return
+	}
+	at := base + "/meet/" + x.Word + "/confirm"
+	data["App"], data["Style"], data["Base"], data["Lang"], data["Dir"], data["Wrong"], data["Done"] = c.Title, c.Style, base, p.code(), p.side(), wrong, done
+	data["Key"], data["Action"], data["Back"], data["Move"] = key, at, at+"?"+url.Values{"key": {key}}.Encode(), at+"?"+url.Values{"key": {key}, "do": {"move"}}.Encode()
+	showPortal(w, code, "held", data)
 }
 
 // onceOnly guards a form that everybody can send: against programs, against
@@ -593,12 +823,20 @@ func (b *bookable) page(q, form url.Values, base string, p *phrases) (Row, error
 		from = first
 	}
 	midnight := func(day time.Time) time.Time { return wallTime(zone, day.Year(), day.Month(), day.Day(), 0, 0, 0) }
+	path := base + "/meet/" + b.word
+	if b.key != "" {
+		path += "/confirm"
+	}
 	link := func(pairs ...string) string {
 		out := url.Values{"zone": {zone.String()}}
+		if b.key != "" {
+			out.Set("key", b.key)
+			out.Set("do", "move")
+		}
 		for i := 0; i+1 < len(pairs); i += 2 {
 			out.Set(pairs[i], pairs[i+1])
 		}
-		return base + "/meet/" + b.word + "?" + out.Encode()
+		return path + "?" + out.Encode()
 	}
 	s := &b.c.a.main().state
 	next, e := b.slots(s, midnight(from), midnight(from.AddDate(0, 0, bookingDays)))
@@ -617,7 +855,7 @@ func (b *bookable) page(q, form url.Values, base string, p *phrases) (Row, error
 		day := from.AddDate(0, 0, i)
 		x := bookingDay{Name: p.when(day, "Mon"), Label: p.when(day, "2 January"), Date: day.Format(time.DateOnly)}
 		for _, t := range next {
-			if dayOf(t.from.In(zone)).Equal(day) {
+			if dayOf(t.from.In(zone)).Equal(day) && (b.moves == nil || !t.from.Equal(b.moves.start)) {
 				at := t.from.Format(momentText)
 				x.Times = append(x.Times, bookingTime{t.from.In(zone).Format("15:04"), at, link("at", at) + "#who"})
 			}
@@ -625,7 +863,7 @@ func (b *bookable) page(q, form url.Values, base string, p *phrases) (Row, error
 		days = append(days, x)
 	}
 	out := Row{"Title": b.title, "Text": b.text, "Person": b.c.a.named(b.person), "Long": spanText(p, b.long), "Place": b.place, "Days": days, "Any": len(next) > 0, "Zone": zone.String(), "ZoneText": strings.ReplaceAll(zone.String(), "_", " "), "Zones": commonZones(zone.String(), b.zone.String()),
-		"Before": "", "After": "", "Action": base + "/meet/" + b.word, "At": "", "Name": form.Get("name"), "Address": form.Get("address"), "Note": form.Get("note"), "When": "", "Notes": b.c.a.config.Mail.Incoming != nil, "Done": ""}
+		"Before": "", "After": "", "Action": path, "Key": b.key, "At": "", "Name": form.Get("name"), "Address": form.Get("address"), "Note": form.Get("note"), "When": "", "Notes": b.c.a.config.Mail.Incoming != nil, "Done": ""}
 	if from.After(first) {
 		back := from.AddDate(0, 0, -bookingDays)
 		if back.Before(first) {

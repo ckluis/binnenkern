@@ -100,3 +100,4 @@
 .po-days p{margin-top:12px;font-size:13px;text-align:center}
 @media(max-width:760px){.po-days{grid-template-columns:1fr;gap:18px}.po-days h2{text-align:left}.po-days h2 span{display:inline}.po-days ul{grid-template-columns:repeat(auto-fill,minmax(76px,1fr))}.po-days p{text-align:left;margin-top:6px}}
 .po-who-form footer{display:flex;align-items:center;gap:14px;flex-wrap:wrap}.po-meet .po-text+h2{margin-top:18px}.po-meet form[action$="/confirm"]{margin-top:16px}
+.po-held{margin-top:14px}.po-held-do{display:flex;align-items:flex-start;flex-wrap:wrap;gap:10px;margin-top:18px}.po-held-do summary{list-style:none;cursor:pointer}.po-held-do summary::-webkit-details-marker{display:none}.po-held-do details[open]{flex-basis:100%}.po-held-do form{margin-top:14px;max-width:520px}

@@ -677,7 +677,7 @@ func (c *planner) news(s *State, now time.Time, zone *time.Location, marks map[s
 			if user := num(p[c.user]); user > 0 {
 				name = c.a.named(user)
 			}
-			out = append(out, row(key, o, name+" does not come"))
+			out = append(out, row(key, o, c.a.sayWith("{1} does not come", name)))
 		}
 	}
 	return out
