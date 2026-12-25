@@ -153,7 +153,7 @@ func main() {
 	if path := os.Getenv("BINNENKERN_MAIL"); path != "" {
 		readConfig(path, &o.Mailer)
 	}
-	o.InsideServices = strings.Fields(strings.ReplaceAll(os.Getenv("BINNENKERN_INSIDE_SERVICES"), ",", " "))
+	o.InsideServices = insideServices()
 	switch kind := os.Getenv("BINNENKERN_ASSISTANT"); kind {
 	case "":
 	case "practice":
@@ -344,4 +344,10 @@ func main() {
 	}
 	log.Printf("%s at http://%s", *dir, addr)
 	log.Fatal(s.ListenAndServe())
+}
+
+// insideServices names the computers in the own network that automations may
+// call, such as "10.0.0.8:8080, 10.0.0.9:443".
+func insideServices() []string {
+	return strings.Fields(strings.ReplaceAll(os.Getenv("BINNENKERN_INSIDE_SERVICES"), ",", " "))
 }

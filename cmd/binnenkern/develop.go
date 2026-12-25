@@ -186,6 +186,7 @@ func (d deployment) options(offline bool) (bk.Options, error) {
 		}
 	}
 	o := bk.Options{Accounts: d.Accounts, Address: d.Address, KeepRows: keep, Portfolio: d.portfolio, CheckOnly: offline, MaxResidentRows: d.MaxResidentRows, AppPrefix: d.AppPrefix, Release: os.Getenv("BINNENKERN_RELEASE"), HoldSchedules: os.Getenv("BINNENKERN_SCHEDULES") == "off", FixedPages: os.Getenv("BINNENKERN_FIXED_PAGES") == "1", DisableObservation: os.Getenv("BINNENKERN_DISABLE_OBSERVATION") == "1", Dir: d.Dir, Tenant: d.Tenant, DatabaseURL: os.Getenv(d.DatabaseEnv), KeyDirectory: d.KeyDirectory, ErasureDirectory: d.ErasureDirectory, FileDirectory: d.FileDirectory, StrictText: d.StrictText, Operations: sampleOperations()}
+	o.InsideServices = insideServices()
 	if o.DatabaseURL == "" || d.IdentityFile == "" && !d.Accounts {
 		return o, fmt.Errorf("database and identity file or accounts required")
 	}

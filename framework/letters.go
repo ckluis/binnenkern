@@ -130,7 +130,7 @@ func (a *Engine) writeFor(s *State, c *automating, r *Resource, row, rule Row, s
 	}
 	for _, view := range m.Records[r.Route].Not {
 		if now.eligible(Action{Resource: r.Route, Scope: view}, row) {
-			return "", fmt.Errorf("%s does not go out by email yet", numberOf(r, id))
+			return "", fmt.Errorf("%s cannot go out by email in this state. Let the automation wait for a change of the record that makes it ready", numberOf(r, id))
 		}
 	}
 	to, first := step.To, ""

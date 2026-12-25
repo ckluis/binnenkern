@@ -1459,7 +1459,7 @@ Set `BINNENKERN_SCHEDULES=off`, or `HoldSchedules` in the Go options, for a copy
 
 `Resources` are the records that rules can follow and change. Lists that an administrator added count by themselves. The field for the status has the choices `Waiting`, `Done`, `Skipped` and `Failed`, and nobody writes in either list directly.
 
-A rule has a start, conditions and up to ten steps:
+A rule has a start, conditions and up to twenty steps, with those in branches included:
 
 ```json
 {"op": "save", "name": "Urgent work skips triage", "rule": {"of": "tasks", "when": {"kind": "fits"},
@@ -1472,7 +1472,7 @@ A rule has a start, conditions and up to ten steps:
 |---|---|
 | `when.kind` | `created`; `changed` with `field` and maybe the new values in `to`; `fits` for a record that begins to meet the conditions; `date` with `field` and `days`, where `-2` is two days before; or `every` with `day`, `week` or `month` and the day in `on`. |
 | `if` | Fields compared with `eq`, `not`, `gt`, `gte`, `lt`, `lte`, `present` or `missing`. In a text, `contains` and `without` look for words with commas between them. `"any": true` lets one condition be enough. |
-| `then.do` | `set` fills in `values`. `turns` gives the record to the next of `people`. `run` does an `action` that asks nothing. `create` adds a record to the list in `create`. `write` puts `text` on the record as a message, where `{Due}` stands for a value and `@Name` tells somebody. |
+| `then.do` | `set` fills in `values`. `turns` gives the record to the next of `people`. `run` does an `action` that asks nothing. `create` adds a record to the list in `create`. `write` puts `text` on the record as a message, where `{Due}` stands for a value and `@Name` tells somebody. `choose`, `email` and `call` are below. |
 
 A value such as `$tsk_name` comes from the record, and `$in7days` is a day from now.
 
@@ -1487,6 +1487,35 @@ Only an administrator makes rules, because they work without the limits of a rol
 | `automationRuns ID` | The last runs of one rule, or of all with 0, with `status`, `at`, `lines` and the record. |
 
 Send changes to `/api/automations` with `op`: `save`, `on`, `off` and `delete` for a rule, `again` and `leave` for a run that failed, and `try` to see which records a rule fits and what it would do with the latest, without saving. In a form with `data-rule`, the framework keeps the rule while somebody makes it.
+
+**Branches.** `choose` does the steps of the first branch that fits, and only those. The last branch may leave out its conditions, and then it stands for everything else. A rule has up to six branches in one place, and a branch holds no other choice.
+
+```json
+{"do": "choose", "branches": [
+  {"if": [{"field": "sor_amount", "op": "gte", "values": ["1000"]}], "then": [{"do": "write", "text": "@Alex, a large one."}]},
+  {"then": [{"do": "set", "values": {"sor_due": "$in7days"}}]}]}
+```
+
+**Emails.** `email` needs the emails of the section above. It takes a `subject` and a `text` with values in braces, `"document": true` for the PDF, and addresses in `to`. Without `to` it goes to the contact of the record. The email waits in the same queue as one that somebody writes, and it is saved together with the other steps, so it never goes out for a change that failed. A rule sends up to 500 emails a day and three about one record. They carry `Auto-Submitted: auto-generated`, so that answering machines keep quiet. Add an optional text field to your emails and name it as `Rule` under `Mail.Emails`, so that an email says which automation wrote it. The step is offered only with that field.
+
+**Calls to other services.** `call` sends JSON to a service outside, such as a chat program or a carrier. It needs two more lists:
+
+```json
+"Services": {"Resource": "automation_services", "Name": "svc_name", "Host": "svc_host",
+  "Secret": "svc_secret", "Repeats": "svc_repeats"},
+"Calls": {"Resource": "automation_calls", "Run": "acl_aur_fk", "Service": "acl_svc_fk", "Status": "acl_status",
+  "At": "acl_at", "Next": "acl_next", "Tries": "acl_tries", "Request": "acl_request", "Detail": "acl_detail"}
+```
+
+`Secret` is a private field. The status has the choices `Waiting`, `Calling`, `Done`, `Failed` and `Left`. The run is optional, because a test has none.
+
+- An administrator names a service once, with its address and maybe a header with a key. A rule only chooses it: `{"do": "call", "service": 1, "path": "/orders/{number}", "send": [{"name": "text", "text": "New order {number}"}]}`. `method` is `POST`, `PUT`, `PATCH` or `DELETE`. A name with a dot, such as `order.amount`, makes an object in the object.
+- The address and the key are encrypted with `services.key` in the directory of the files, and nobody can read them again. Several servers need the same directory. Without that file somebody has to fill in each service again, so keep it in a backup, apart from the one of the database.
+- Addresses in your own network, on the server itself and of cloud machines are refused, when somebody types them and again when the call connects. Redirects are not followed. `BINNENKERN_INSIDE_SERVICES=10.0.0.8:8080` allows one after all, for whoever runs the server.
+- A call leaves after the change is saved, so a slow service holds up nobody. Each has an `Idempotency-Key` that stays the same. It goes again by itself, up to six times in about six hours, when certainly nothing arrived or when a repeat does no harm: with `PUT` and `DELETE`, or with a service that is marked to skip what it already had. After any other failure it waits in the inbox, because the service may have had it, and an administrator decides.
+- What was sent is deleted as soon as the call is done. The first part of the answer stays with the run.
+
+`services` lists them with `id`, `name`, `host`, `header`, `repeats`, `rules`, `failed`, `last`, `problem` and `tested`. A run has its `calls`. The operations are `service-save`, `service-test`, `service-delete`, `call-again` and `call-leave`.
 
 ### Put records on a timeline
 
