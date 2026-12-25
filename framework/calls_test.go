@@ -40,6 +40,9 @@ func (s *switchboard) Enter(_ context.Context, room, seat, offer string, changed
 	return "answer to " + offer, nil
 }
 func (s *switchboard) Leave(room, seat string) {
+	// A real server needs a moment to let somebody go. The others hear of it
+	// before that, and may not get a place without a person.
+	time.Sleep(30 * time.Millisecond)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.rooms[room] = slices.DeleteFunc(s.rooms[room], func(x string) bool { return x == seat }); len(s.rooms[room]) == 0 {
@@ -157,7 +160,8 @@ func (p phone) hears(site, who, seat string) (next func() string, hang func()) {
 					}
 					return strings.Join(out, ", ") + fmt.Sprintf(" /%d", len(v.Places))
 				}
-			case <-time.After(20 * time.Second):
+			case <-time.After(10 * time.Second):
+				// Sooner than the stream repeats itself, which would hide a change that nobody heard of.
 				return "nothing"
 			}
 		}

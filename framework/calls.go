@@ -495,6 +495,8 @@ func (a *Engine) leaveCall(about, seat string) {
 	l.tell()
 	c.mu.Unlock()
 	a.opt.Calls.Leave(a.callRoom(about), seat)
+	// Whoever looked in between saw the server as it was before.
+	a.callMoved(about)
 	a.keepLater(about, l)
 }
 
@@ -738,6 +740,9 @@ func (a *Engine) callState(about, seat string) Row {
 	}
 	at := Row{}
 	for mid, p := range places {
+		if l.seats[p.Seat] == nil {
+			continue // They left, and the server is about to let them go.
+		}
 		at[mid] = Row{"seat": p.Seat, "kind": []string{"sound", "camera", "screen"}[p.Kind]}
 	}
 	return Row{"people": people, "places": at}
