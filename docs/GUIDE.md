@@ -1211,7 +1211,7 @@ A server behind a router or in a container also needs `BINNENKERN_CALLS_ADDRESS`
 
 `About` is text with `any`, `By` a link to a user, `Going` a yes or no, and `Ended` and `People` are optional text. No role lists these records.
 
-**Who can join.** Whoever can open the record: the people of a direct message, whoever may read a channel, and whoever may read the meeting. A private meeting is for its own people, and an archived channel has no calls. The server checks this at the start and every twenty seconds after that. People outside your company cannot join.
+**Who can join.** Whoever can open the record: the people of a direct message, whoever may read a channel, and whoever may read the meeting. A private meeting is for its own people, and an archived channel has no calls. The server checks this at the start and every twenty seconds after that. People outside your company join a [meeting they are invited to](#let-guests-into-a-call), and nothing else.
 
 In a page, `callOn "channels/3"` tells about the call on a record: `title`, `href` of the call page, `back` to the record, `going`, `since`, `by`, `in` when the reader is in it, and `people` with `id` and `name`. It is empty when the reader cannot have a call there. `callsNow` lists the calls that go on and are for the reader, because they are in the channel or invited to the meeting. A part with `data-watch="calls"` renews itself when a call begins or ends:
 
@@ -1236,11 +1236,43 @@ In a page, `callOn "channels/3"` tells about the call on a record: `title`, `hre
 
 `data-call-when` shows a part only in these states: `ready`, `joining`, `in`, `back` while a lost connection is repaired, `left`, `over` and `lost`. A button has `aria-pressed` when its microphone, camera or screen is on. A tile has `data-seen` with a picture, `data-silent` without a microphone, `data-speaking`, `data-waiting`, `data-me`, and `data-kind` with `camera` or `screen`. `select` with `data-call-device` as `mic`, `camera` or `speaker` offers the devices, `data-call-time` shows how long the call goes on, and `data-call-alone` shows while nobody else is there. Command or Control with D turns the microphone on and off, and with E the camera.
 
-**What it needs.** Each person sends their picture once and gets one from everybody else. For eight people the server receives about 2.5 and sends about 17 megabits a second. The more people there are, the smaller the pictures. When a line is slow, the browser sends less by itself. A network that blocks both UDP and TCP to your port cannot take part. All people of a call use the same server, so with several servers behind one address, send `/api/call` always to the same one. After a restart the browsers come back within a few seconds.
+**What it needs.** Each person sends their picture once and gets one from everybody else. For eight people the server receives about 2.5 and sends about 17 megabits a second. The more people there are, the smaller the pictures. When a line is slow, the browser sends less by itself. A network that lets only websites through needs the [second way](#calls-on-networks-that-allow-only-websites). All people of a call use the same server, so with several servers behind one address, send `/api/call` always to the same one. After a restart the browsers come back within a few seconds.
 
 **Privacy.** Sound and pictures are encrypted between each browser and your server, and never leave it for anybody else. The server could read them, as it must to pass them on. The framework keeps when a call began and ended, who began it, and who was in it at the end.
 
 The package `calls` does the work with [Pion](https://github.com/pion/webrtc). A program that opens the framework sets `Options.Calls` to `calls.Listen(calls.Options{Port: 3478})`, or to anything else that is a `CallServer`.
+
+### Let guests into a call
+
+A meeting can be a call for people outside too. Name a yes or no in the [calendar](#keep-a-calendar) as `Online`. In a meeting with that field on, every guest gets a link of their own in the invitation and in the entry in their calendar. This needs calls, a `Mailer`, the `Address` of the installation and people who sign in. Without one of them the choice is not offered.
+
+The link opens a page of the [portal](#let-customers-sign-in) without signing in. It opens fifteen minutes before the meeting and closes an hour after it, or when the call is over if that is later. Before that the page says when to come back, and goes on by itself. Guests choose the name that others see, and try their camera first. They wait until somebody from your company is in the call. When the last colleague leaves, the call ends for the guests after a minute.
+
+A link is for one guest and one meeting. It stops working when the meeting is canceled, when the guest is taken off the list, or when `Online` is turned off. Whoever has the link can come in, so a guest who passes it on lets somebody else in, on two devices at most. That is why colleagues see who is a guest and can take them out. A guest who was taken out cannot come back into that call. Guests see the title of the meeting and the names of the people in the call, and nothing else of your records.
+
+On your call page, a tile of a guest has `data-guest`. A button in the tile with `data-call-do="out"` takes that guest out, after a question:
+
+```html
+<template data-call-tile><figure><video autoplay playsinline muted></video><figcaption><span data-call-name></span> <em>Guest</em></figcaption>
+  <button type="button" data-call-do="out">Take out</button></figure></template>
+```
+
+Hide both with `figure:not([data-guest])` for colleagues. In a form for meetings, `.calls` tells whether to offer the choice and `.online` is its value. Send `asksOnline` next to the checkbox `online`, so that the form also works without scripts.
+
+### Calls on networks that allow only websites
+
+Some offices and hotels let nothing through but websites. For them the server offers a second way that looks like one: TLS at port 443. Give it a name of its own, such as `calls.example.com`, that leads to this server.
+
+With a certificate, the server answers there itself. It reads the files again when they are renewed:
+
+```sh
+BINNENKERN_CALLS=3478 BINNENKERN_CALLS_RELAY=calls.example.com:443 \
+  BINNENKERN_CALLS_RELAY_CERTIFICATE=/etc/calls/cert.pem BINNENKERN_CALLS_RELAY_KEY=/etc/calls/key.pem binnenkern -app app
+```
+
+When a proxy already uses port 443, let it end TLS for that name and pass the plain connection on, as HAProxy or the stream module of nginx do. It cannot be a rule for websites, because this is not HTTP. Leave out the certificate, and the server waits at `127.0.0.1:3479`, or at `BINNENKERN_CALLS_RELAY_LISTEN`.
+
+Browsers try the direct way first and use this one when nothing else works. It leads to the calls of this server and to no other computer, with a password that each browser gets when it joins. It uses IPv4 between the two parts, so the server needs an IPv4 address in `BINNENKERN_CALLS_ADDRESS` or of its own. A program that opens the framework sets `Relay` in `calls.Options`.
 
 ### Say who looks after a record
 
@@ -1447,7 +1479,7 @@ Every minute the server fetches what is new in the inbox, and in `sent` what som
 ```json
 "Calendar": {
   "Meetings": {"Resource": "meetings", "Title": "mee_name", "Start": "mee_start", "End": "mee_end", "Zone": "mee_zone", "Whole": "mee_whole",
-    "Place": "mee_place", "Text": "mee_text", "About": "mee_about", "Organizer": "mee_usr_fk", "Private": "mee_private", "Free": "mee_free",
+    "Place": "mee_place", "Text": "mee_text", "About": "mee_about", "Organizer": "mee_usr_fk", "Private": "mee_private", "Free": "mee_free", "Online": "mee_online",
     "Repeat": "mee_repeat", "Last": "mee_last", "Uid": "mee_uid", "Sequence": "mee_sequence", "Canceled": "mee_canceled"},
   "People": {"Resource": "meeting_people", "Meeting": "mep_mee_fk", "User": "mep_usr_fk", "Contact": "mep_con_fk",
     "Address": "mep_address", "Name": "mep_name", "Answer": "mep_answer", "For": "mep_for"},
@@ -1506,12 +1538,12 @@ The server reads each address every half hour, and an hour after a problem, whic
 `Booking` in the calendar gives somebody a page in the [portal](#let-customers-sign-in) that needs no sign-in:
 
 ```json
-"Booking": {"Resource": "booking_pages", "Person": "bkp_usr_fk", "Word": "bkp_word", "Title": "bkp_name", "Text": "bkp_text", "Place": "bkp_place",
+"Booking": {"Resource": "booking_pages", "Person": "bkp_usr_fk", "Word": "bkp_word", "Title": "bkp_name", "Text": "bkp_text", "Place": "bkp_place", "Online": "bkp_online",
   "Zone": "bkp_zone", "Length": "bkp_length", "Buffer": "bkp_buffer", "Notice": "bkp_notice", "Ahead": "bkp_ahead", "Active": "bkp_active",
   "Hours": {"Resource": "booking_hours", "Day": "bkh_day", "From": "bkh_from", "To": "bkh_to"}, "Hourly": 20}
 ```
 
-The address is `/portal/meet/` with the `Word`. `Hours` are lines with a weekday and times such as `09:00`, in the `Zone` of the page. `Length` and `Buffer` are minutes, `Notice` is the hours before the first time and `Ahead` the days that can be chosen.
+The address is `/portal/meet/` with the `Word`. `Hours` are lines with a weekday and times such as `09:00`, in the `Zone` of the page. `Length` and `Buffer` are minutes, `Notice` is the hours before the first time and `Ahead` the days that can be chosen. `Online` is an optional yes or no: these meetings are [calls](#let-guests-into-a-call), and the visitor gets a link to theirs.
 
 Visitors see free times in their own time zone, and never why another time is taken. The framework looks once more when somebody takes a time, so two visitors cannot get the same one. The visitor first gets an email with a link and confirms the time there, within two hours. Until then nothing is in the calendar, so nobody can fill it with addresses that are not theirs. After that the invitation follows. This needs a `Mailer` and the `Address` of the installation, and without them the page takes no times. The rules against abuse are those of the public forms of the portal: after `Hourly` times in an hour from everybody (20 by default) the page asks each browser for some work first. One email address takes at most three times in a day.
 

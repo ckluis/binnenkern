@@ -1056,6 +1056,9 @@ func (o *ownPage) in(p *phrases) *template.Template {
 // that the framework wrote.
 var headings = []string{"Title", "Text", "Wrong", "Done", "Note", "Problem", "Error", "Empty", "Button", "Heading", "Says"}
 
+// asWritten is a heading that somebody wrote, so it stays in their words.
+type asWritten string
+
 func (o *ownPage) execute(w io.Writer, name string, data Row, p *phrases) error {
 	if p != nil {
 		data = maps.Clone(data)

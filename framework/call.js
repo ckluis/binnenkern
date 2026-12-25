@@ -140,11 +140,11 @@ async function connectCall(){
   const x=JSON.parse(e.data);call.people=x.people;call.places=x.places
   // A screen that the server does not know any more is not shared.
   if(call.screen&&!x.people.some(p=>p.me&&p.screen)){const s=call.screen;call.screen=null;s.stop()}
-  if(call.alone!==x.alone&&call.state==='in')callSays(x.alone?say('Everybody else from here has left. The call ends in a minute, unless they come back.'):'')
+  if(call.alone!==x.alone&&call.state==='in')callSays(x.alone?say('Everybody from the company has left. The call ends in a minute, unless they come back.'):'')
   call.alone=x.alone
   fillLines();paintCall()
  }
- events.addEventListener('over',()=>{endCall('over',say('The call is over for you.'))})
+ events.addEventListener('over',()=>{endCall('over','')})
  events.onerror=()=>{if(call.events===events&&events.readyState===EventSource.CLOSED)comeBack()}
 }
 // A guest comes in as soon as somebody from the company is there.
@@ -155,7 +155,7 @@ function waitCall(turn){
   call.timer=0
   try{await connectCall()}catch(e){
    if(turn+1!==call.again)return
-   if(e.status===404||e.status===403)return endCall('over',say('The call is over for you.'))
+   if(e.status===404||e.status===403)return endCall('over','')
    if(e.status)return endCall('ready',e.message)
    waitCall(call.again)
   }
@@ -184,7 +184,7 @@ function comeBack(){
  call.timer=setTimeout(async()=>{
   call.timer=0
   try{await connectCall()}catch(e){
-   if(e.status===404||e.status===403)return endCall('over',say('The call is over for you.'))
+   if(e.status===404||e.status===403)return endCall('over','')
    return comeBack()
   }
   clearTimeout(call.wait)

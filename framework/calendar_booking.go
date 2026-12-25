@@ -736,7 +736,7 @@ func (a *Engine) portalHeld(w http.ResponseWriter, r *http.Request, c *Portal, x
 		if h.b != nil {
 			again = base + "/meet/" + x.Word
 		}
-		data["Title"], data["Person"], data["On"], data["Moves"], data["Moving"], data["Again"] = x.Title, person, h.on, h.moves, moving, again
+		data["Title"], data["Person"], data["On"], data["Moves"], data["Moving"], data["Again"] = asWritten(x.Title), person, h.on, h.moves, moving, again
 		data["Past"] = h.m != nil && h.m.repeat == nil && !h.m.end.After(a.now()) && !h.m.canceled()
 		data["Notes"] = a.config.Mail.Incoming != nil
 		if done != "" {
@@ -878,7 +878,7 @@ func (b *bookable) page(q, form url.Values, base string, p *phrases) (Row, error
 		}
 		days = append(days, x)
 	}
-	out := Row{"Title": b.title, "Text": b.text, "Person": b.c.a.named(b.person), "Long": spanText(p, b.long), "Place": b.place, "Online": b.online, "Days": days, "Any": len(next) > 0, "Zone": zone.String(), "ZoneText": strings.ReplaceAll(zone.String(), "_", " "), "Zones": commonZones(zone.String(), b.zone.String()),
+	out := Row{"Title": asWritten(b.title), "Text": asWritten(b.text), "Person": b.c.a.named(b.person), "Long": spanText(p, b.long), "Place": b.place, "Online": b.online, "Days": days, "Any": len(next) > 0, "Zone": zone.String(), "ZoneText": strings.ReplaceAll(zone.String(), "_", " "), "Zones": commonZones(zone.String(), b.zone.String()),
 		"Before": "", "After": "", "Action": path, "Key": b.key, "At": "", "Name": form.Get("name"), "Address": form.Get("address"), "Note": form.Get("note"), "When": "", "Notes": b.c.a.config.Mail.Incoming != nil, "Done": ""}
 	if from.After(first) {
 		back := from.AddDate(0, 0, -bookingDays)

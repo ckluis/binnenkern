@@ -84,6 +84,8 @@ func (a *Engine) portalHTTP(w http.ResponseWriter, r *http.Request, alone bool) 
 		w.Write([]byte(portalCSS))
 		return true
 	}
+	// Scripts speak to customers like the pages do.
+	speakTo(w, textsOf(w).customers())
 	if script := map[string]string{"/portal.js": portalJS, "/work.js": workJS, "/call.js": guestCallJS + callJS}[path]; script != "" && r.Method != "POST" {
 		w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
 		w.Write([]byte(sayJS + script))
@@ -98,7 +100,6 @@ func (a *Engine) portalHTTP(w http.ResponseWriter, r *http.Request, alone bool) 
 	inCall = inCall && a.opt.Calls != nil
 	if token, ok := strings.CutSuffix(guest, "/line"); ok && inCall {
 		// This goes on as long as the call, so nothing may hold it back.
-		speakTo(w, textsOf(w).customers())
 		a.guestLineHTTP(w, r, token)
 		return true
 	}
@@ -111,7 +112,6 @@ func (a *Engine) portalHTTP(w http.ResponseWriter, r *http.Request, alone bool) 
 		out.flush()
 	}()
 	w = out
-	speakTo(w, textsOf(w).customers())
 	c = c.in(textsOf(w))
 	if name, ok := strings.CutPrefix(path, "/form/"); ok {
 		a.portalFormHTTP(w, r, c, name, base)

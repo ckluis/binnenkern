@@ -166,7 +166,7 @@ func (a *Engine) portalCallHTTP(w http.ResponseWriter, r *http.Request, c *Porta
 		if g == nil {
 			return
 		}
-		data = Row{"Title": argString(g.row, g.c.title), "Person": a.named(num(g.row[g.c.organizer])), "Company": cmp.Or(a.companyName(), c.Title), "When": g.when(g.start, g.end, p), "Name": argString(g.guest, g.c.name), "Phase": g.phase,
+		data = Row{"Title": asWritten(argString(g.row, g.c.title)), "Person": a.named(num(g.row[g.c.organizer])), "Company": cmp.Or(a.companyName(), c.Title), "When": g.when(g.start, g.end, p), "Name": argString(g.guest, g.c.name), "Phase": g.phase,
 			"Opens": g.start.Add(-guestsEarly).In(g.zone).Format("15:04"), "Line": base + "/call/" + token + "/line", "Places": MostInCall - 1}
 		if g.phase == "early" {
 			// The page looks again when it is time.
