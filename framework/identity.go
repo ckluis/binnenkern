@@ -393,7 +393,15 @@ func (a *Engine) roleModel(role string, policy Policy) (catalog, model []Resourc
 			return k.catalog, k.trims
 		}
 	}
-	key.catalog = a.catalog(false)
+	// The words are the same for every role, so the roles share them.
+	for _, k := range c.known {
+		if k.model == key.model && k.words == key.words {
+			key.catalog = k.catalog
+		}
+	}
+	if key.catalog == nil {
+		key.catalog = a.catalog(false)
+	}
 	sees := map[string]bool{}
 	for _, res := range key.catalog {
 		if a.isLine(res.Route) {

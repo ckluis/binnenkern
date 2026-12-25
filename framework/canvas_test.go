@@ -215,6 +215,13 @@ func TestCardsOnACanvas(t *testing.T) {
 	if got := b.seen("bo"); got != "a:note:Narwhal plan@0,0|b:box:@0,0|c:a>b" {
 		t.Error("the copy has", got)
 	}
+	// An administrator copies too, although the pieces have no list there.
+	b.token = "root"
+	b.do("POST", "/api/boards", `{"brd_name":"Of the office","brd_brd_from_fk":2}`, 200)
+	b.about = "boards/4"
+	if got := b.seen("root"); got != "a:note:Narwhal plan@0,0|b:box:@0,0|c:a>b" {
+		t.Error("the copy of an administrator has", got)
+	}
 }
 
 // An agent reads and draws with the rights of its user.

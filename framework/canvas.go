@@ -537,7 +537,7 @@ func (a *Engine) copiesCanvas(s *State, r Resource, x Row) error {
 		for name, key := range map[string]string{p.Key: d.key, p.Kind: d.kind, p.Text: d.text, p.X: d.x, p.Y: d.y, p.Width: d.w, p.Height: d.h, p.Color: d.color, p.Record: d.record, p.From: d.from, p.To: d.to, p.Place: d.place} {
 			in[name] = y[key]
 		}
-		if _, e := a.applyOperation(s, *a.resource(p.Resource), 0, in, false, keptAction); e != nil {
+		if _, e := d.full.applyOperation(s, *d.r, 0, in, false, keptAction); e != nil {
 			return e
 		}
 	}

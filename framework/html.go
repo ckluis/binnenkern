@@ -13,12 +13,14 @@ import (
 	"path/filepath"
 	"reflect"
 	"regexp"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
 	"sync"
 	syntax "text/template/parse"
 	"time"
+	"weak"
 )
 
 var source = regexp.MustCompile(`<main[^>]* source="([a-zA-Z0-9_]+)"`)
@@ -152,10 +154,51 @@ type sources struct {
 	found map[string]bool
 }
 type parsedText struct {
-	trees map[string]*syntax.Tree
+	*parsedTrees
 	// varies marks a text that depends on the fields a role sees. The expanded
 	// text has its own entry.
 	varies bool
+}
+
+// parsedTrees never change, so every company on a server that uses the same
+// text shares them. When the last one lets go, they are gone.
+type parsedTrees struct{ trees map[string]*syntax.Tree }
+
+var sharedTrees struct {
+	mu    sync.Mutex
+	known map[[sha256.Size]byte]weak.Pointer[parsedTrees]
+}
+
+func sharedText(key string, parse func() (*parsedTrees, error)) (*parsedTrees, error) {
+	sum, c := sha256.Sum256([]byte(key)), &sharedTrees
+	c.mu.Lock()
+	p := c.known[sum].Value()
+	c.mu.Unlock()
+	if p != nil {
+		return p, nil
+	}
+	p, e := parse()
+	if e != nil {
+		return nil, e
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if other := c.known[sum].Value(); other != nil {
+		return other, nil
+	}
+	if c.known == nil {
+		c.known = map[[sha256.Size]byte]weak.Pointer[parsedTrees]{}
+	}
+	c.known[sum] = weak.Make(p)
+	runtime.AddCleanup(p, func(sum [sha256.Size]byte) {
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		// Somebody could have parsed the same text again meanwhile.
+		if c.known[sum].Value() == nil {
+			delete(c.known, sum)
+		}
+	}, sum)
+	return p, nil
 }
 
 // hasPage reports whether the application has a file for a page.
@@ -252,18 +295,25 @@ func (a *Engine) parsed(funcs template.FuncMap, name, text string) (parsedText, 
 		text = a.expand(text)
 	}
 	if !ok {
-		one, e := template.New(name).Funcs(funcs).Parse(text)
+		trees, e := sharedText(name+"\x01"+text, func() (*parsedTrees, error) {
+			one, e := template.New(name).Funcs(funcs).Parse(text)
+			if e != nil {
+				return nil, e
+			}
+			followLinks(one)
+			whenNeeded(one)
+			p := &parsedTrees{trees: map[string]*syntax.Tree{}}
+			for _, part := range one.Templates() {
+				if part.Tree != nil {
+					p.trees[part.Name()] = part.Tree
+				}
+			}
+			return p, nil
+		})
 		if e != nil {
 			return p, e
 		}
-		followLinks(one)
-		whenNeeded(one)
-		p = parsedText{trees: map[string]*syntax.Tree{}}
-		for _, part := range one.Templates() {
-			if part.Tree != nil {
-				p.trees[part.Name()] = part.Tree
-			}
-		}
+		p = parsedText{parsedTrees: trees}
 		keep(key, p)
 	}
 	return p, nil

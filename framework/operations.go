@@ -34,27 +34,33 @@ func (r Resource) project(row Row, editor bool) Row {
 	return result
 }
 func (a *Engine) catalog(editor bool) []Resource {
-	var out []Resource
+	out := make([]Resource, 0, len(a.model))
 	for _, r := range a.model {
-		public := r
-		public.Fields = nil
-		for _, f := range r.Fields {
-			if f.Private && !editor {
-				continue
-			}
-			if a.policy == nil {
-				f.Synonyms = append(slices.Clone(f.Synonyms), a.config.FieldTerms[f.Name]...)
-			}
-			for _, p := range a.state.Feedback {
-				if p.Field == f.Name && p.Status == "accepted" && p.Alias != "" && !slices.Contains(f.Synonyms, p.Alias) {
-					f.Synonyms = append(f.Synonyms, p.Alias)
-				}
-			}
-			public.Fields = append(public.Fields, a.localized(f))
-		}
-		out = append(out, public)
+		out = append(out, a.public(r, editor))
 	}
 	return out
+}
+
+// public is a resource with the words that people and programs know its fields
+// by. Without editor it leaves out private fields.
+func (a *Engine) public(r Resource, editor bool) Resource {
+	fields := make([]Field, 0, len(r.Fields))
+	for _, f := range r.Fields {
+		if f.Private && !editor {
+			continue
+		}
+		if a.policy == nil {
+			f.Synonyms = append(slices.Clone(f.Synonyms), a.config.FieldTerms[f.Name]...)
+		}
+		for _, p := range a.state.Feedback {
+			if p.Field == f.Name && p.Status == "accepted" && p.Alias != "" && !slices.Contains(f.Synonyms, p.Alias) {
+				f.Synonyms = append(f.Synonyms, p.Alias)
+			}
+		}
+		fields = append(fields, a.localized(f))
+	}
+	r.Fields = fields
+	return r
 }
 func (a *Engine) fields(editor bool, query string) []Field {
 	result := []Field{}

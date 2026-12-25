@@ -906,7 +906,7 @@ func (a *Engine) copies(s *State, r Resource, x Row) error {
 		}
 		place++
 		in := Row{b.About: joinRecord(r.Route, num(x["id"])), b.Key: argString(y, d.key), b.Kind: y[d.kind], b.Text: y[d.text], b.Depth: y[d.depth], b.Checked: false, b.Place: place, b.Author: float64(a.actor.User), b.At: now}
-		if _, e := a.applyOperation(s, *a.resource(b.Resource), 0, in, false, keptAction); e != nil {
+		if _, e := d.full.applyOperation(s, *d.blocks, 0, in, false, keptAction); e != nil {
 			return e
 		}
 	}

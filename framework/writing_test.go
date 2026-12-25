@@ -311,6 +311,13 @@ func TestTextCopies(t *testing.T) {
 	if got := p.text("bo"); got != "h1:Goal|check:First" {
 		t.Fatal(got)
 	}
+	p.token = "root"
+	p.do("POST", "/api/papers", `{"ppr_name":"Of the office","ppr_ppr_from_fk":1}`, 200)
+	p.about = "papers/3"
+	if got := p.text("root"); got != "h1:Goal|check:First" {
+		t.Fatal(got)
+	}
+	p.about = "papers/2"
 	p.steps("bo", 200, m{"key": "aaaaaa", "was": "Goal", "text": "Goals"})
 	p.about = "papers/1"
 	if got := p.text("bo"); got != "h1:Goal|check:First x" {

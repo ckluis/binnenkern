@@ -558,12 +558,7 @@ func (a *Engine) shape(r Resource, op string) Row {
 	props := out["properties"].(Row)
 	for _, route := range a.linesOf(r.Route) {
 		l := a.config.Lines[route]
-		child := *a.resource(route)
-		for _, public := range a.catalog(a.policy == nil) {
-			if public.Route == route {
-				child = public
-			}
-		}
+		child := a.public(*a.resource(route), a.policy == nil)
 		item := child.shape(map[string]string{"read": "read"}[op])
 		fields := item["properties"].(Row)
 		text := "The lines of this record in order."
