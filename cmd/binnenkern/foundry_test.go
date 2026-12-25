@@ -71,7 +71,7 @@ func TestFoundry(t *testing.T) {
 	if e != nil || p.Targets[0].Operation != "verify" {
 		t.Fatal(p, e)
 	}
-	pool, e := newPool(hosts, 1)
+	pool, e := newPool(hosts, 1, nil)
 	if e != nil {
 		t.Fatal(e)
 	}

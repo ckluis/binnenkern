@@ -35,6 +35,7 @@ func main() {
 	capacity := flag.Int("fleet-capacity", 0, "maximum resident request engines, plus one maintenance slot (zero keeps all warm)")
 	sweep := flag.Duration("fleet-sweep", time.Minute, "delay between bounded fleet maintenance passes")
 	fleet := flag.String("fleet", "", "tenant deployment directory JSON")
+	signup := flag.String("signup", "", "settings with which people make a workspace without help (needs -fleet-capacity)")
 	impact := flag.String("impact", "", "show dependencies of one catalog node")
 	inspect := flag.Bool("inspect", false, "show operational readiness and version")
 	offer := flag.String("subscribe", "", "assign a catalog offer to a tenant")
@@ -94,15 +95,18 @@ func main() {
 			log.Fatal("send reviewed feedback to a running application with -server URL")
 		}
 	}
-	if *capacity < 0 || *sweep <= 0 || (*fleet == "" && *capacity != 0) || (*capacity == 0 && *sweep != time.Minute) {
+	if *capacity < 0 || *sweep <= 0 || (*fleet == "" && *signup == "" && *capacity != 0) || (*capacity == 0 && *sweep != time.Minute) {
 		log.Fatal("invalid fleet capacity or sweep interval")
 	}
-	if *fleet != "" {
+	if *signup != "" && *capacity == 0 {
+		log.Fatal("signing up needs -fleet-capacity, because the number of workspaces grows")
+	}
+	if *fleet != "" || *signup != "" {
 		if *initDB || *adopt || *catalog != "" || *check || *protect || *inspect || *replay || *offer != "" || *readAPI {
-			log.Fatal("run -fleet alone")
+			log.Fatal("run -fleet and -signup without maintenance operations")
 		}
 		defer startCalls()()
-		serveFleet(*fleet, *port, *capacity, *sweep)
+		serveFleet(*fleet, *signup, *port, *capacity, *sweep)
 		return
 	}
 	if (*inspect || *offer != "") && (*initDB || *adopt || *check || *catalog != "" || *protect || *replay || *readAPI || *inspect && *offer != "") {

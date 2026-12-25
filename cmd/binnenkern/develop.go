@@ -35,6 +35,8 @@ func commands() {
 		os.Exit(rightsCommand(args, os.Stdout, os.Stderr))
 	case "mistakes":
 		os.Exit(mistakesCommand(args, os.Stdout, os.Stderr))
+	case "workspaces":
+		os.Exit(workspacesCommand(args, os.Stdout, os.Stderr))
 	case "fleet":
 		fleetCommand(args)
 		os.Exit(0)
@@ -152,6 +154,9 @@ type deployment struct {
 	AppPrefix, Tenant, Dir, DatabaseEnv, IdentityFile, ProviderFile, DestinationFile, KeyDirectory, ErasureDirectory, FileDirectory, MailFile, Address string
 	Accounts                                                                                                                                           bool
 	StrictText                                                                                                                                         bool
+	// A workspace that somebody made without help has its settings from there.
+	hall  *bk.Hall
+	space bk.Workspace
 }
 
 // keepRows reads how many records of one list stay in memory.
@@ -178,6 +183,11 @@ func (d deployment) open(offline bool) (*bk.Engine, error) {
 	return bk.Open(o)
 }
 func (d deployment) options(offline bool) (bk.Options, error) {
+	if d.hall != nil {
+		o, e := d.hall.Options(d.space)
+		o.CheckOnly = offline
+		return o, e
+	}
 	keep := d.KeepRows
 	if keep == 0 {
 		var e error
@@ -271,9 +281,11 @@ func fleetHandler(deployments map[string]deployment) (http.Handler, error) {
 		h.(http.Handler).ServeHTTP(w, r)
 	}), nil
 }
-func serveFleet(file string, port, limit int, interval time.Duration) {
+func serveFleet(file, signup string, port, limit int, interval time.Duration) {
 	var deployments map[string]deployment
-	readConfig(file, &deployments)
+	if file != "" {
+		readConfig(file, &deployments)
+	}
 	var operators bk.OperatorDirectory
 	hasDesk := os.Getenv("BINNENKERN_OPERATORS") != ""
 	if hasDesk {
@@ -293,8 +305,13 @@ func serveFleet(file string, port, limit int, interval time.Duration) {
 	}
 	var h http.Handler
 	var e error
+	var hall *bk.Hall
+	if signup != "" {
+		hall = mustHall(signup, deployments)
+		defer hall.Close()
+	}
 	if limit > 0 {
-		pool, err := newPool(deployments, limit)
+		pool, err := newPool(deployments, limit, hall)
 		if err != nil {
 			log.Fatal(err)
 		}
@@ -305,6 +322,9 @@ func serveFleet(file string, port, limit int, interval time.Duration) {
 	}
 	if e != nil {
 		log.Fatal(e)
+	}
+	if hall != nil {
+		h = besideHall(hall, h)
 	}
 	if hasDesk {
 		hosts := map[string]string{}

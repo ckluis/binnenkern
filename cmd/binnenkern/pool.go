@@ -28,7 +28,9 @@ type tenantPool struct {
 	live  map[string]*resident
 	retry map[string]time.Time
 	hosts map[string]deployment
-	load  func(string, deployment) (http.Handler, func(), error)
+	// hall knows the workspaces that people made without help.
+	hall *bk.Hall
+	load func(string, deployment) (http.Handler, func(), error)
 }
 
 func openHost(host string, d deployment) (http.Handler, func(), error) {
@@ -44,9 +46,11 @@ func openHost(host string, d deployment) (http.Handler, func(), error) {
 	return h, app.Close, nil
 }
 
-func newPool(hosts map[string]deployment, limit int) (*tenantPool, error) {
-	if err := validateFleet(hosts); err != nil {
-		return nil, err
+func newPool(hosts map[string]deployment, limit int, hall *bk.Hall) (*tenantPool, error) {
+	if hall == nil || len(hosts) > 0 {
+		if err := validateFleet(hosts); err != nil {
+			return nil, err
+		}
 	}
 	if limit < 1 {
 		return nil, fmt.Errorf("positive fleet limit required")
@@ -56,10 +60,51 @@ func newPool(hosts map[string]deployment, limit int) (*tenantPool, error) {
 			return nil, fmt.Errorf("%s needs MaxResidentRows in bounded mode", host)
 		}
 	}
-	return &tenantPool{limit: limit, hosts: hosts, live: map[string]*resident{}, retry: map[string]time.Time{}, load: openHost}, nil
+	return &tenantPool{limit: limit, hosts: hosts, hall: hall, live: map[string]*resident{}, retry: map[string]time.Time{}, load: openHost}, nil
 }
 
-func (p *tenantPool) acquire(ctx context.Context, host string) *resident {
+// find tells what belongs to a host, and whether it is stopped.
+func (p *tenantPool) find(ctx context.Context, host string) (d deployment, stopped, ok bool) {
+	if d, ok = p.hosts[host]; ok || p.hall == nil {
+		return d, false, ok
+	}
+	w, ok := p.hall.Find(ctx, host)
+	return deployment{hall: p.hall, space: w}, ok && p.hall.Stopped(w), ok
+}
+
+// all are the hosts that are open now.
+func (p *tenantPool) all(ctx context.Context) map[string]deployment {
+	if p.hall == nil {
+		return p.hosts
+	}
+	out := map[string]deployment{}
+	for host, w := range p.hall.Hosts(ctx) {
+		out[host] = deployment{hall: p.hall, space: w}
+	}
+	for host, d := range p.hosts {
+		out[host] = d
+	}
+	return out
+}
+
+// release closes the engines of hosts that are no longer open, once nobody
+// uses them.
+func (p *tenantPool) release(open map[string]deployment) {
+	var old []*resident
+	p.mu.Lock()
+	for host, r := range p.live {
+		if _, ok := open[host]; !ok && r.ready == nil && r.users == 0 {
+			old = append(old, r)
+			delete(p.live, host)
+		}
+	}
+	p.mu.Unlock()
+	for _, r := range old {
+		r.close()
+	}
+}
+
+func (p *tenantPool) acquire(ctx context.Context, host string, d deployment) *resident {
 	for ctx.Err() == nil {
 		p.mu.Lock()
 		if r := p.live[host]; r != nil {
@@ -100,7 +145,7 @@ func (p *tenantPool) acquire(ctx context.Context, host string) *resident {
 		if old != nil {
 			old.close()
 		}
-		h, stop, err := p.load(host, p.hosts[host])
+		h, stop, err := p.load(host, d)
 		p.mu.Lock()
 		close(r.ready)
 		r.ready = nil
@@ -121,11 +166,16 @@ func (p *tenantPool) acquire(ctx context.Context, host string) *resident {
 
 func (p *tenantPool) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 	host := strings.ToLower(strings.Split(req.Host, ":")[0])
-	if _, ok := p.hosts[host]; !ok {
+	d, stopped, ok := p.find(req.Context(), host)
+	if !ok {
 		http.NotFound(w, req)
 		return
 	}
-	r := p.acquire(req.Context(), host)
+	if stopped {
+		stoppedPage(w)
+		return
+	}
+	r := p.acquire(req.Context(), host, d)
 	if r == nil {
 		w.Header().Set("Retry-After", "5")
 		http.Error(w, "Workspace unavailable", 503)
@@ -138,8 +188,10 @@ func (p *tenantPool) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 // A separate, sequential maintenance slot prevents a busy tenant from
 // starving parked tenants. The sweep does not displace the request cache.
 func (p *tenantPool) sweep(ctx context.Context) {
-	names := make([]string, 0, len(p.hosts))
-	for k := range p.hosts {
+	hosts := p.all(ctx)
+	p.release(hosts)
+	names := make([]string, 0, len(hosts))
+	for k := range hosts {
 		names = append(names, k)
 	}
 	sort.Strings(names)
@@ -154,7 +206,7 @@ func (p *tenantPool) sweep(ctx context.Context) {
 		if warm {
 			continue
 		}
-		a, e := p.hosts[host].open(true)
+		a, e := hosts[host].open(true)
 		if e == nil {
 			e = a.ServiceTenant(ctx)
 			a.Close()
@@ -174,6 +226,6 @@ func (p *tenantPool) run(ctx context.Context, interval time.Duration) {
 		}
 		start := time.Now()
 		p.sweep(ctx)
-		log.Printf("Fleet maintenance pass duration=%s hosts=%d", time.Since(start), len(p.hosts))
+		log.Printf("Fleet maintenance pass duration=%s hosts=%d", time.Since(start), len(p.all(ctx)))
 	}
 }

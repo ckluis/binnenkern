@@ -237,6 +237,8 @@ type Config struct {
 	Portal *Portal `json:"Portal,omitempty"`
 	// Companies lets one workspace keep several companies.
 	Companies *Companies `json:"Companies,omitempty"`
+	// SignUp says with what a workspace starts that somebody makes without help.
+	SignUp *SignUp `json:"SignUp,omitempty"`
 	// Schedules run actions on a date or by the calendar.
 	Schedules *Schedules `json:"Schedules,omitempty"`
 	// Automations are rules that an administrator makes.
@@ -1151,6 +1153,9 @@ func (a *Engine) checkModel() error {
 		return err
 	}
 	if err := a.checkCompanies(); err != nil {
+		return err
+	}
+	if err := a.checkSignUp(); err != nil {
 		return err
 	}
 	if err := a.checkLocks(); err != nil {

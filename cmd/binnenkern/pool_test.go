@@ -17,7 +17,7 @@ import (
 
 func TestBoundedFleet(t *testing.T) {
 	hosts := map[string]deployment{"a.test": {Tenant: "a", MaxResidentRows: 100}, "b.test": {Tenant: "b", MaxResidentRows: 100}}
-	p, e := newPool(hosts, 1)
+	p, e := newPool(hosts, 1, nil)
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -46,7 +46,7 @@ func TestBoundedFleet(t *testing.T) {
 		})
 	}
 	wg.Wait()
-	busy := p.acquire(t.Context(), "a.test")
+	busy := p.acquire(t.Context(), "a.test", hosts["a.test"])
 	if busy == nil || run("b.test") != 503 || closed.Load() != 0 || opens.Load() != 1 {
 		t.Fatal("busy slot stolen")
 	}
@@ -56,11 +56,11 @@ func TestBoundedFleet(t *testing.T) {
 	}
 	p.live["b.test"].close()
 	hosts["a.test"] = deployment{Tenant: "b", MaxResidentRows: 10}
-	if _, err := newPool(hosts, 1); err == nil {
+	if _, err := newPool(hosts, 1, nil); err == nil {
 		t.Fatal("duplicate tenant accepted")
 	}
 	hosts["a.test"] = deployment{Tenant: "a"}
-	if _, err := newPool(hosts, 1); err == nil {
+	if _, err := newPool(hosts, 1, nil); err == nil {
 		t.Fatal("missing row limit accepted")
 	}
 }
@@ -84,7 +84,7 @@ func TestFleetDatabases(t *testing.T) {
 		a.Close()
 		hosts[name+".test"] = deployment{Tenant: name, MaxResidentRows: 1000, Dir: dir, DatabaseEnv: key, IdentityFile: file}
 	}
-	p, e := newPool(hosts, 1)
+	p, e := newPool(hosts, 1, nil)
 	if e != nil {
 		t.Fatal(e)
 	}

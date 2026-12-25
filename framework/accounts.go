@@ -445,7 +445,7 @@ func checkAddress(s string) error {
 		return nil
 	}
 	u, e := url.Parse(s)
-	if e != nil || u.Host == "" || u.User != nil || u.Path != "" || u.RawQuery != "" || u.Fragment != "" || u.Scheme != "https" && !(u.Scheme == "http" && slices.Contains([]string{"localhost", "127.0.0.1"}, u.Hostname())) {
+	if e != nil || u.Host == "" || u.User != nil || u.Path != "" || u.RawQuery != "" || u.Fragment != "" || u.Scheme != "https" && !(u.Scheme == "http" && (slices.Contains([]string{"localhost", "127.0.0.1"}, u.Hostname()) || strings.HasSuffix(u.Hostname(), ".localhost"))) {
 		return fmt.Errorf("the address of the application is its https address without a path")
 	}
 	return nil

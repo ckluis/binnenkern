@@ -277,7 +277,7 @@ func (a *Engine) enter(w http.ResponseWriter, r *http.Request) (*http.Request, b
 	return r, true
 }
 
-var accountPages = template.Must(template.New("accounts").Parse(accountsHTML))
+var accountPages = template.Must(template.New("accounts").Parse(accountsHTML + signupHTML))
 
 func (a *Engine) doorPage(w http.ResponseWriter, code int, name string, data Row) {
 	b := a.door

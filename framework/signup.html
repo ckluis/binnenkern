@@ -1,0 +1,36 @@
+{{define "hall-top"}}<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">{{end}}
+{{define "hall-look"}}<link rel="stylesheet" href="/accounts.css">{{with .Style}}<link rel="stylesheet" href="/static/{{.}}">{{end}}{{end}}
+
+{{define "hall"}}{{template "hall-top"}}<title>{{.Title}}</title>{{template "hall-look" .}}<script defer src="/portal.js"></script></head>
+{{template "door" .}}<h1>{{.Title}}</h1>{{template "says" .}}<p>{{.Text}}</p>
+<form method="post" action="/"{{if .Work}} data-work="{{.Work}}" data-worker="/work.js"{{if .Busy}} data-go{{end}}{{end}}><input type="hidden" name="form" value="{{.Nonce}}"><input type="hidden" name="work">
+<label class="ac-field"><span>Email address</span><input name="email" type="email" required maxlength="180" autocomplete="email" autocapitalize="none" value="{{.Email}}" {{if not .Busy}}autofocus{{end}}></label>
+<label class="ac-trap" aria-hidden="true">Leave this empty<input name="website" tabindex="-1" autocomplete="off"></label>
+<button class="ac-go">Send me the link</button></form>
+<p class="ac-more"><span>Do you have a workspace already? Enter your address here too. The email says where it is.</span></p>
+</main></body></html>{{end}}
+
+{{define "hall-sent"}}{{template "hall-top"}}<meta name="robots" content="noindex"><title>Look at your email · {{.App}}</title>{{template "hall-look" .}}</head>
+{{template "door" .}}<h1>Look at your email</h1><p>We sent you a link. Open it to go on. It works for 24 hours.</p><p>Nothing there after a few minutes? Look in the folder for unwanted email, and check that you wrote the address correctly.</p>
+<p class="ac-more"><a href="/">Enter the address again</a></p></main></body></html>{{end}}
+
+{{define "hall-start"}}{{template "hall-top"}}<meta name="robots" content="noindex"><title>Your workspace · {{.App}}</title>{{template "hall-look" .}}<script defer src="/signup.js"></script></head>
+{{template "door" .}}<h1>Your workspace</h1>{{template "says" .}}
+<form method="post" action="/start" data-once><input type="hidden" name="key" value="{{.Key}}">
+<label class="ac-field"><span>Name of your company</span><input name="company" required maxlength="80" autocomplete="organization" value="{{.Company}}" autofocus></label>
+<label class="ac-field"><span>Your own name</span><input name="person" required maxlength="80" autocomplete="name" value="{{.Person}}"></label>
+<label class="ac-field"><span>Address of your workspace</span><span class="ac-after"><input name="word" maxlength="24" autocapitalize="none" autocorrect="off" autocomplete="off" spellcheck="false" pattern="[A-Za-z][A-Za-z0-9\-]{2,23}" title="3 to 24 letters, digits and hyphens" value="{{.Word}}"><i>.{{.Domain}}</i></span><small>You cannot change this later.</small></label>
+<button class="ac-go">Make my workspace</button></form>
+<p class="ac-more"><span>You will sign in as {{.Login}}.</span></p></main></body></html>{{end}}
+
+{{define "hall-made"}}{{template "hall-top"}}<meta name="robots" content="noindex">{{if or (eq .Status "waiting") (eq .Status "making")}}<meta http-equiv="refresh" content="2">{{end}}<title>{{.Company}} · {{.App}}</title>{{template "hall-look" .}}</head>
+{{template "door" .}}{{if eq .Status "ready"}}<h1>{{.Company}} is ready</h1><p>Your workspace is at <strong>{{.Where}}</strong>. Keep that address.</p>
+<form method="post" action="/start"><input type="hidden" name="key" value="{{.Key}}"><button class="ac-go" autofocus>Go to my workspace</button></form>
+{{else if eq .Status "stopped"}}<h1>{{.Company}} is stopped</h1><p>This workspace is not open at the moment. Ask whoever runs {{.App}}.</p>
+{{else if eq .Status "failed"}}<h1>This did not work</h1><p>We could not make the workspace for {{.Company}}. That is our fault, and not something you did. We keep what you entered, and send you an email once it is ready.</p>
+{{else}}<h1>Making your workspace</h1><p role="status">This takes less than a minute. The page goes on by itself. You can also close it: we send you an email when {{.Company}} is ready.</p><p class="ac-busy" aria-hidden="true"><i></i></p>{{end}}
+</main></body></html>{{end}}
+
+{{define "hall-dead"}}{{template "hall-top"}}<meta name="robots" content="noindex"><title>{{.Heading}} · {{.App}}</title>{{template "hall-look" .}}</head>
+{{template "door" .}}<h1>{{.Heading}}</h1><p>{{.Says}}</p><p class="ac-more"><a href="{{.Again}}">Try again</a></p></main></body></html>{{end}}

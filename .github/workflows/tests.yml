@@ -47,4 +47,4 @@ jobs:
       - if: matrix.part == 'stores'
         run: for x in integrity catalog long history upgrade privacy restore; do echo "== $x"; bash "tests/$x.sh"; done
       - if: matrix.part == 'processes'
-        run: for x in evaluations foundry fleet platform product observe resilience; do echo "== $x"; bash "tests/$x.sh"; done
+        run: for x in evaluations foundry fleet signup platform product observe resilience; do echo "== $x"; bash "tests/$x.sh"; done
