@@ -76,6 +76,8 @@ func (a *Engine) openReader() error {
 		return err
 	}
 	db.SetMaxOpenConns(12)
+	db.SetMaxIdleConns(12)
+	db.SetConnMaxIdleTime(time.Minute)
 	a.db = &database{DB: db, schema: q("bk_"+a.storeName()) + "."}
 	a.actor = Identity{User: a.config.DefaultUser, Role: "admin"}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
