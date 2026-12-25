@@ -643,6 +643,14 @@ type sendForm struct {
 	Post bool
 }
 
+// zoneWords names a time zone, such as New York time.
+func zoneWords(zone string) string {
+	if at := strings.LastIndex(zone, "/"); at >= 0 {
+		return strings.ReplaceAll(zone[at+1:], "_", " ") + " time"
+	}
+	return zone
+}
+
 func (a *Engine) sendForm(kind string, k keptReport) *sendForm {
 	what := kind + "/" + k.ID
 	if a.sending() == nil || a.actor.User <= 0 || k.ID == "" {
@@ -651,7 +659,7 @@ func (a *Engine) sendForm(kind string, k keptReport) *sendForm {
 	if _, ok := a.thing(what); !ok {
 		return nil
 	}
-	out := &sendForm{Kind: kind, ID: k.ID, Sends: a.sends(what), Zone: a.location().String(), Post: a.main().opt.Mailer != nil}
+	out := &sendForm{Kind: kind, ID: k.ID, Sends: a.sends(what), Zone: zoneWords(a.location().String()), Post: a.main().opt.Mailer != nil}
 	page := a.pageOf(what)
 	out.New = shownSend{Rule: sendRule{Every: "week", On: "monday", At: "07:00", People: []int{a.actor.User}}}
 	out.New.People, out.New.Roles = a.sendTo(a.readers(page), page, out.New.Rule)

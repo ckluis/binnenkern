@@ -1230,7 +1230,13 @@ func (p *reportAsk) rest(out *reportAnswer, got *gatheredAll, rows []reportGroup
 	return x
 }
 func (p *reportAsk) value(m reportSum, n any) reportValue {
-	return reportValue{Number: n, Text: p.a.reportText(m.Unit, n, m.How != "avg" && m.How != "med" && (m.calc == nil || m.calc.plain))}
+	exact := m.How != "avg" && m.How != "med"
+	if m.calc != nil && !m.calc.plain {
+		// What a small part costs can be less than a cent.
+		v, _ := n.(float64)
+		exact = math.Abs(v) >= 1
+	}
+	return reportValue{Number: n, Text: p.a.reportText(m.Unit, n, exact)}
 }
 func (p *reportAsk) group(g, all *gathered, at spotOf, label string) reportGroup {
 	x := reportGroup{Label: label, key: at.a + at.b}

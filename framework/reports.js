@@ -22,6 +22,7 @@ async function build(url,back){
   // The keyboard goes on from the button that opened the menu.
   if(by)one('[popovertarget="'+CSS.escape(by)+'"]',here)?.focus({preventScroll:true})
   document.dispatchEvent(new Event('bk-refresh'))
+  wrongly()
  }catch(error){
   if(error.name!=='AbortError')notice(error.message)
  }finally{if(turn===building)here.removeAttribute('aria-busy')}
@@ -36,6 +37,22 @@ document.addEventListener('submit',e=>{
  if(form.method!=='get'||!form.closest('[data-build]')||!builds(new URL(form.action)))return
  e.preventDefault()
  build(form.action.split('?')[0]+'?'+new URLSearchParams(new FormData(form,e.submitter)))
+})
+// A box with something wrong in it opens again.
+function wrongly(){
+ const box=one('main [data-build] [popover][data-open]')
+ if(box&&!box.matches(':popover-open'))box.showPopover({source:one('[popovertarget="'+CSS.escape(box.id)+'"]')||undefined})
+}
+wrongly()
+// A button puts a sign or a number in the calculation, where the cursor is.
+document.addEventListener('click',e=>{
+ const put=e.target.closest?.('[data-put]'),text=put&&one('textarea',put.form||put.closest('form'))
+ if(!text)return
+ const from=text.selectionStart,until=text.selectionEnd,before=text.value.slice(0,from),after=text.value.slice(until)
+ const word=(before&&!/[\s(]$/.test(before)&&put.dataset.put!==')'?' ':'')+put.dataset.put
+ text.focus();text.setRangeText(word,from,until,'end')
+ if(/^[^\s)]/.test(after)&&put.dataset.put!=='(')text.setRangeText(' ',text.selectionEnd,text.selectionEnd,'end')
+ text.dispatchEvent(new Event('input',{bubbles:true}))
 })
 addEventListener('popstate',()=>{if(one('main [data-build]')&&!location.hash)build(location.href,true)})
 

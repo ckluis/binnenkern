@@ -153,7 +153,7 @@ func (a *Engine) reportMail(k keptReport, what string, tiles []shownTile, rule s
 	}
 	kind, id, _ := strings.Cut(what, "/")
 	out, w, text := &digest{}, &page{}, &strings.Builder{}
-	w.add(`<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><meta name="color-scheme" content="light dark"><style>@media(prefers-color-scheme:dark){.page{background:#17181c!important}.ink{color:#eceef3!important}.dim{color:#a2a6b3!important}.rule{border-color:#343741!important}.track{background:#17181c!important}}</style></head>`)
+	w.add(`<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><meta name="color-scheme" content="light dark"><style>@media(prefers-color-scheme:dark){.page{background:#17181c!important}.ink{color:#eceef3!important}.dim{color:#a2a6b3!important}.rule{border-color:#343741!important}.track{background:#17181c!important}}@media(max-width:520px){.bar{display:none!important}}</style></head>`)
 	w.add(`<body class="page" style="margin:0;padding:0;background:#ffffff"><table role="presentation" width="100%%" cellpadding="0" cellspacing="0"><tr><td align="center" style="padding:24px 14px"><table role="presentation" width="100%%" cellpadding="0" cellspacing="0" style="max-width:680px;font-family:-apple-system,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;font-size:14px;line-height:1.45"><tr><td align="left">`)
 	day := readableDay(a.day(0))
 	if kind == "board" {
@@ -258,7 +258,17 @@ func (x *reportAnswer) mail(w *page, text *strings.Builder, link func(string) st
 	w.add(`<table width="100%%" cellpadding="0" cellspacing="0" style="margin-top:8px;border-collapse:collapse;font-size:13px"><tr>`)
 	head := `<th class="dim rule" align="%s" style="padding:4px 0 4px %s;border-bottom:1px solid #e3e5ec;color:#666b7c;font-weight:500;font-size:12px">%s</th>`
 	w.add(head, "left", "0", x.By[0].Label)
-	w.add(head, "left", "0", "")
+	// A phone has no room for bars next to several numbers.
+	bars := map[bool]string{true: "rule bar", false: "rule"}[len(x.Sums) > 1 || x.Against != ""]
+	w.add(`<th class="%s" style="border-bottom:1px solid #e3e5ec"></th>`, bars)
+	names := []string{}
+	for _, m := range x.Sums {
+		names = append(names, m.Label)
+	}
+	if x.Against != "" {
+		names = append(names, "Change")
+	}
+	fmt.Fprintf(text, "%s: %s\n", x.By[0].Label, strings.Join(names, " · "))
 	for _, m := range x.Sums {
 		w.add(head, "right", "12px", m.Label)
 	}
@@ -273,7 +283,7 @@ func (x *reportAnswer) mail(w *page, text *strings.Builder, link func(string) st
 		} else {
 			w.add(`%s`, row.Label)
 		}
-		w.add(`</td><td class="rule" width="34%%" style="border-bottom:1px solid #e3e5ec">`)
+		w.add(`</td><td class="%s" width="%d%%" style="border-bottom:1px solid #e3e5ec">`, bars, map[bool]int{true: 20, false: 34}[len(names) > 3])
 		if n := asFloat(row.Values[0].Number); high > 0 && n > 0 {
 			w.add(`<table role="presentation" width="100%%" cellpadding="0" cellspacing="0"><tr>`)
 			used := 0
@@ -316,7 +326,7 @@ func (x *reportAnswer) mail(w *page, text *strings.Builder, link func(string) st
 		w.add(`</tr>`)
 		fmt.Fprintf(text, "%s: %s\n", row.Label, strings.Join(said, " · "))
 	}
-	w.add(`<tr><td class="ink" style="padding:6px 0;color:#1a1e3a;font-weight:600">Total</td><td></td>`)
+	w.add(`<tr><td class="ink" style="padding:6px 0;color:#1a1e3a;font-weight:600">Total</td><td class="%s" style="border:0"></td>`, bars)
 	var said []string
 	for _, v := range x.Total.Values {
 		w.add(`<td class="ink" align="right" style="padding:6px 0 6px 12px;color:#1a1e3a;font-weight:600;white-space:nowrap">%s</td>`, v.Text)
