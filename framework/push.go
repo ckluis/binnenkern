@@ -216,7 +216,15 @@ func (a *Engine) ripple(touched map[string]map[int]bool, whole bool) {
 			drawn[about] = true
 		}
 	}
-	inside := a.internal()
+	asked, inside := a.config.Assistant.resources(), a.internal()
+	askers := map[int]bool{}
+	if d := a.clerk(); d != nil {
+		for id := range touched[d.chats.Route] {
+			if x := a.state.find(d.chats.Route, id); x != nil {
+				askers[num(x[d.owner])] = true
+			}
+		}
+	}
 	for l := range p.listeners {
 		policy, known := a.config.Policies[l.who.Role]
 		admin := l.who.Role == "admin"
@@ -224,7 +232,7 @@ func (a *Engine) ripple(touched map[string]map[int]bool, whole bool) {
 		l.more = l.more || whole
 		for route := range touched {
 			switch {
-			case slices.Contains(quiet, route), slices.Contains(texts, route):
+			case slices.Contains(quiet, route), slices.Contains(texts, route), slices.Contains(asked, route):
 			case !slices.Contains(inside, route) && (admin || known && policy.sees(route)):
 				l.lists[route], tell = true, true
 			case known && a.isLine(route) && policy.sees(a.config.Lines[route].Parent):
@@ -243,6 +251,9 @@ func (a *Engine) ripple(touched map[string]map[int]bool, whole bool) {
 		}
 		if len(drawn) > 0 && slices.ContainsFunc(l.watch, func(about string) bool { return drawn[about] || drawn["*"] }) {
 			l.lists[a.config.Canvas.Pieces.Resource], tell = true, true
+		}
+		if askers[l.who.User] {
+			l.lists[asked[0]], tell = true, true
 		}
 		if tell {
 			l.news = true

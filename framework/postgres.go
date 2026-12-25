@@ -331,6 +331,7 @@ func (a *Engine) removable(route string) bool {
 	d := a.config.Discussions
 	mention := d != nil && (d.Mentions.Resource == route || d.Reactions != nil && d.Reactions.Resource == route)
 	mention = mention || slices.Contains(a.config.Writing.resources(), route) || slices.Contains(a.config.Canvas.resources(), route)
+	mention = mention || a.config.Assistant != nil && (a.config.Assistant.Chats.Resource == route || a.config.Assistant.Turns.Resource == route)
 	// A day of a series that is back at its usual time needs no record.
 	mention = mention || a.config.Calendar != nil && a.config.Calendar.Changes.Resource == route
 	_, due := a.config.Instalments[route]

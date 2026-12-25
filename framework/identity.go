@@ -255,7 +255,7 @@ func (a *Engine) as(id Identity) *Engine {
 		// What people say to each other and write together is read where they did
 		// so, also by an administrator. The same goes for meetings, of which the
 		// calendar shows that somebody is busy.
-		hidden := slices.Concat(a.config.Writing.resources(), a.config.Canvas.resources(), a.config.Calendar.resources(), a.config.Calendar.kept())
+		hidden := slices.Concat(a.config.Writing.resources(), a.config.Canvas.resources(), a.config.Assistant.resources(), a.config.Calendar.resources(), a.config.Calendar.kept())
 		if d := a.config.Discussions; d != nil && d.Rooms != nil {
 			hidden = append(hidden, d.resources()...)
 		}

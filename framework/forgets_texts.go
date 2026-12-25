@@ -154,8 +154,51 @@ func (a *Engine) erasePapers(s *State, about string) (out []erased) {
 	return out
 }
 
-// eraseNames takes the names out of all documents, canvases and messages, and
-// out of the history.
+// eraseAsked removes what people asked an assistant about a record.
+func (a *Engine) eraseAsked(s *State, about string) (out []erased) {
+	d := a.clerk()
+	if d == nil || d.about == "" {
+		return nil
+	}
+	drop := func(r *Resource, id int, texts ...string) {
+		out = append(out, erased{r.Route, id, texts})
+		a.hush(s, r.Route, id)
+		s.remove(r.Route, id)
+	}
+	for _, x := range slices.Clone(s.where(d.chats.Route, d.about, about)) {
+		id := num(x["id"])
+		a.main().thinking.end(id)
+		for _, y := range d.of(s, id) {
+			drop(d.turns, num(y["id"]), d.Turns.Text, d.Turns.Data)
+		}
+		drop(d.chats, id, d.Chats.Title)
+	}
+	return out
+}
+
+// namelessIn takes the names out of every text in a value.
+func namelessIn(x any, names []alias) (any, bool) {
+	changed := false
+	switch y := x.(type) {
+	case string:
+		text := nameless(y, names)
+		return text, text != y
+	case []any:
+		for i := range y {
+			one, other := namelessIn(y[i], names)
+			y[i], changed = one, changed || other
+		}
+	case map[string]any:
+		for k := range y {
+			one, other := namelessIn(y[k], names)
+			y[k], changed = one, changed || other
+		}
+	}
+	return x, changed
+}
+
+// eraseNames takes the names out of all documents, canvases, messages and
+// conversations with an assistant, and out of the history.
 func (a *Engine) eraseNames(s *State, names []alias) (out []erased) {
 	if len(names) == 0 {
 		return nil
@@ -225,6 +268,21 @@ func (a *Engine) eraseNames(s *State, names []alias) (out []erased) {
 	}
 	if t := a.talk(); t != nil {
 		clean(t.messages, "", plain, t.Messages.Text, t.Messages.Quote)
+	}
+	if d := a.clerk(); d != nil {
+		clean(d.chats, "", plain, d.Chats.Title)
+		clean(d.turns, "", plain, d.Turns.Text)
+		clean(d.turns, "", func(text string) string {
+			var data any
+			if json.Unmarshal([]byte(text), &data) != nil {
+				return plain(text)
+			}
+			data, changed := namelessIn(data, names)
+			if !changed {
+				return text
+			}
+			return string(encode(data))
+		}, d.Turns.Data)
 	}
 	if k := a.filing(); k != nil {
 		clean(k.r, "", plain, k.Title)

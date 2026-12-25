@@ -1118,6 +1118,45 @@ The element takes the height your page gives it. Everything else comes with it: 
 
 The page sends steps to `POST /api/canvas`, and so can another program: `{"about": "canvases/7", "steps": [{"key": "a1b2c3", "kind": "note", "text": "Ask the driver", "x": 0, "y": 0, "w": 200, "h": 120}, {"key": "k9x8w7", "do": "remove"}]}`. `GET /api/canvas?about=canvases/7` returns the pieces. Agents have the tools `read_canvas` and `draw_canvas`, with the rights of their user.
 
+### Add an assistant
+
+`Assistant` lets people ask a language model about their records, and have it prepare changes. It works with the rights of the person who asks, and it changes nothing by itself: each change waits until that person approves it.
+
+```json
+"Singles": ["assistant_limits"],
+"Assistant": {
+  "Chats": {"Resource": "assistant_chats", "Owner": "ach_usr_fk", "Title": "ach_title", "About": "ach_about", "State": "ach_state", "At": "ach_at"},
+  "Turns": {"Resource": "assistant_turns", "Chat": "atn_ach_fk", "Kind": "atn_kind", "Text": "atn_text", "Data": "atn_data", "State": "atn_state", "At": "atn_at"},
+  "Spent": {"Resource": "assistant_use", "Month": "asu_month", "Person": "asu_usr_fk", "Questions": "asu_questions", "Read": "asu_read", "Written": "asu_written", "Cost": "asu_cost"},
+  "Limit": {"Resource": "assistant_limits", "Field": "asl_budget"},
+  "Words": "An opportunity is a possible sale. People also call it a deal."
+}
+```
+
+The choices of `State` in `Chats` are `idle`, `working` and `waiting`. Those of `Kind` are `question`, `answer`, `look`, `change` and `problem`, and those of `State` in `Turns` are `waiting`, `started`, `done`, `failed` and `declined`. The title, the text and the data need the privacy class `text`. `Words` explains your own terms to the model.
+
+**The model** is a setting of the server. A program that opens the framework sets `Options.Model` to anything with `Name()` and `Answer(ctx, question)`. `BINNENKERN_ASSISTANT=practice` chooses a practice model, which follows a few fixed rules, costs nothing and sends nothing anywhere. It is for trying out pages, not for real questions. Without a model there is no assistant, and `hasAssistant` is false in templates.
+
+**What the model gets.** It searches for lists, reports and actions, reads what the person could open, and gets at most 20,000 characters of each result. Private fields never go to it. Text in a record can try to give the model orders, so remember what protects you: it has no more rights than the person, it cannot change anything without a yes, and its answers show no links to other sites. With a model of another company, what it reads leaves your server.
+
+**Changes.** A proposal is checked before anybody sees it. It runs once, as the person who approved it, with the same rules as a form. When the record has changed meanwhile, it fails and says so. A new question instead of an answer means no.
+
+**The budget** is in dollars for a month, for everybody together, and counts what the model says each answer cost. The assistant checks it before every answer of the model, so the last one can go slightly over. Zero turns it off.
+
+**Privacy.** A conversation belongs to one person, who can delete it. Nobody else reads it in the application, administrators included. They see how many questions each person asked, and the cost. What the model found is not kept, only which list it read.
+
+In a page, `assistant` gives the name of the model, `chats` of the caller, `spent`, and for administrators `used`, `limit` and `people`. `assisted (query "chat")` gives one conversation with its `state` and `items`. Forms post to `/api/assistant`:
+
+```html
+<form action="/api/assistant" method="post" data-leave data-said="">
+  <textarea name="text" required data-enter></textarea><button>Ask</button></form>
+<form action="/api/assistant" method="post" data-said="">
+  <input type="hidden" name="chat" value="{{$chat.id}}"><input type="hidden" name="turn" value="{{.id}}">
+  <button name="do" value="approve">Approve</button><button name="do" value="decline">No</button></form>
+```
+
+`do` can also be `stop` and `remove`, and `about` starts a conversation on a record, such as `orders/9`. The page is `/assistant` unless `Page` names another. A part with `data-watch="assistant_chats"` shows an answer as soon as it is there.
+
 ### Say who looks after a record
 
 Everybody uses an open channel, but not everybody may rename it. `Keepers` names who may change the records of a list, for people whose role lets them edit it:
@@ -3147,9 +3186,9 @@ Some people should only be known for a while, such as an applicant who was not h
 }
 ```
 
-The record stays, so that counts and links still fit. The `Fields` lose their value, and a text that has to be there says "Removed 12". Protected fields always go. Its files, its emails, its meetings, what people wrote about it, and the old values and texts in its history go as well, and the same happens to the records in `With`. Documents and canvases that belong to it, by the field in `Tied`, are emptied.
+The record stays, so that counts and links still fit. The `Fields` lose their value, and a text that has to be there says "Removed 12". Protected fields always go. Its files, its emails, its meetings, what people wrote about it, and the old values and texts in its history go as well, and the same happens to the records in `With`. Documents and canvases that belong to it, by the field in `Tied`, are emptied. Conversations with an assistant that started on it are removed.
 
-The name also leaves every other document, canvas and message, older versions and the names of files included, and "[removed]" takes its place. The same goes for an email address and a phone number among the `Fields`. This looks for the whole name as it was in the record, in small or capital letters. It does not find a first name alone or a nickname, and it leaves a name of one word, because that is often an ordinary word. A name stays in the texts while another record of the same list has it, or a user, or somebody in a list in `Unless`, such as an applicant who works here now.
+The name also leaves every other document, canvas, message and conversation with an assistant, older versions and the names of files included, and "[removed]" takes its place. The same goes for an email address and a phone number among the `Fields`. This looks for the whole name as it was in the record, in small or capital letters. It does not find a first name alone or a nickname, and it leaves a name of one word, because that is often an ordinary word. A name stays in the texts while another record of the same list has it, or a user, or somebody in a list in `Unless`, such as an applicant who works here now.
 
 Tasks and meetings elsewhere stay as they are, so do not write names in them, and what is inside a file is not searched. The commit keeps an erasure instruction, so a restored backup forgets the person again.
 

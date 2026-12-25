@@ -153,6 +153,13 @@ func main() {
 	if path := os.Getenv("BINNENKERN_MAIL"); path != "" {
 		readConfig(path, &o.Mailer)
 	}
+	switch kind := os.Getenv("BINNENKERN_ASSISTANT"); kind {
+	case "":
+	case "practice":
+		o.Model = bk.PracticeModel{}
+	default:
+		log.Fatal("BINNENKERN_ASSISTANT can be practice")
+	}
 	if path := os.Getenv("BINNENKERN_DESTINATIONS"); path != "" {
 		readConfig(path, &o.Destinations)
 	}

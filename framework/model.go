@@ -218,6 +218,7 @@ type Config struct {
 	Discussions *Discussions `json:"Discussions,omitempty"`
 	Writing     *Writing     `json:"Writing,omitempty"`
 	Canvas      *Canvas      `json:"Canvas,omitempty"`
+	Assistant   *Assistant   `json:"Assistant,omitempty"`
 	Calendar    *Calendar    `json:"Calendar,omitempty"`
 	// Tied names lists whose records can only be seen by who sees the record in
 	// the field named here.
@@ -418,7 +419,9 @@ type Options struct {
 	// Now replaces the clock of this computer in tests.
 	Now func() time.Time `json:"-"`
 	// Mailer sends email. Without it, an email is written and kept.
-	Mailer                    *Mailer
+	Mailer *Mailer
+	// Model answers in the assistant. Without it there is none.
+	Model                     Model `json:"-"`
 	StrictText, ReplayPrivacy bool
 	PrivacyKey                []byte
 	Protect                   bool
@@ -458,6 +461,7 @@ type Engine struct {
 	roles         roleModels
 	matched       matched
 	stopReports   context.CancelFunc
+	thinking      thinking
 	stopMail      context.CancelFunc
 	mailDone      chan struct{}
 	stopBoxes     context.CancelFunc
@@ -872,6 +876,7 @@ func (a *Engine) Close() {
 		<-a.schedulesDone
 		a.stopSchedules = nil
 	}
+	a.thinking.close()
 	if a.stopBoxes != nil {
 		a.stopBoxes()
 		<-a.boxesDone
@@ -1070,6 +1075,9 @@ func (a *Engine) checkModel() error {
 		return err
 	}
 	if err := a.checkDiscussions(); err != nil {
+		return err
+	}
+	if err := a.checkAssistant(); err != nil {
 		return err
 	}
 	if err := a.checkCanvas(); err != nil {

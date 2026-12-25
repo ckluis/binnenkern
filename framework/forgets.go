@@ -134,6 +134,7 @@ func (a *Engine) erase(s *State, route string, id int, g *Forgets) (*cleanup, er
 	}
 	for _, x := range slices.Clone(c.erased) {
 		c.erased = append(c.erased, a.erasePapers(s, joinRecord(x.resource, x.id))...)
+		c.erased = append(c.erased, a.eraseAsked(s, joinRecord(x.resource, x.id))...)
 	}
 	for _, x := range slices.Clone(c.erased) {
 		c.erased = append(c.erased, a.eraseMeetings(s, joinRecord(x.resource, x.id))...)

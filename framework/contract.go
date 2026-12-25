@@ -586,6 +586,15 @@ type rpcMessage struct {
 	}
 }
 
+// onlyReads names the tools that never change anything.
+func onlyReads(name string) bool {
+	switch name {
+	case "execution_context", "convert_measure", "inbox", "discussion", "rooms", "read_text", "search_texts", "record_files", "record_emails", "statement", "suggestions", "structure", "supply", "capacity", "analysis", "outlook", "forecast", "envelope", "calendar", "find_free_time", "evaluations", "replay_evaluations", "guide", "ask", "explore", "explain", "inspect", "plan", "help", "help_goal", "ontology", "semantic_query", "capabilities", "describe_operations", "feedback_targets", "list_feedback", "list_workflows", "get_activity", "read_canvas", "report", "number_history", "number_trail", "numbers_available", "find_code":
+		return true
+	}
+	return strings.HasPrefix(name, "get_") || strings.HasPrefix(name, "list_") || strings.HasPrefix(name, "report_")
+}
+
 // Opt in only methods whose implementations never mutate engine state.
 // Classification and dispatch use the very same decoder and request type.
 func readRPC(raw []byte) bool {
@@ -597,11 +606,7 @@ func readRPC(raw []byte) bool {
 	case "initialize", "ping", "tools/list", "resources/list", "resources/read", "notifications/initialized":
 		return true
 	case "tools/call":
-		switch m.Params.Name {
-		case "execution_context", "convert_measure", "inbox", "discussion", "rooms", "read_text", "search_texts", "record_files", "record_emails", "statement", "suggestions", "structure", "supply", "capacity", "analysis", "outlook", "forecast", "envelope", "calendar", "find_free_time", "evaluations", "replay_evaluations", "guide", "ask", "explore", "explain", "inspect", "plan", "help", "help_goal", "ontology", "semantic_query", "capabilities", "describe_operations", "feedback_targets", "list_feedback", "list_workflows", "get_activity":
-			return true
-		}
-		return strings.HasPrefix(m.Params.Name, "get_") || strings.HasPrefix(m.Params.Name, "list_") || strings.HasPrefix(m.Params.Name, "report_")
+		return onlyReads(m.Params.Name)
 	}
 	return false
 }
