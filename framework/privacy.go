@@ -142,9 +142,14 @@ func (a *Engine) clean(s *State) {
 		stored = min(len(a.state.Events), len(s.Events))
 	}
 	recheck := partial && !a.opt.StrictText && len(added.count) > 0
-	for i, x := range s.Events {
+	first := stored
+	if recheck {
+		first = 0
+	}
+	for i := first; i < len(s.Events); i++ {
+		x := s.Events[i]
 		v, ok := x["text"].(string)
-		if !ok || i < stored && !recheck {
+		if !ok {
 			continue
 		}
 		clean := scrub

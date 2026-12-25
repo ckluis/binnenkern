@@ -479,12 +479,22 @@ func (a *Engine) letGo(s *State, route string, id int) error {
 // checkDocuments holds at every commit, whichever path wrote the lines. A
 // transaction checks the documents it changed. Nil means all of them.
 func (a *Engine) checkDocuments(s State) error {
+	partial := s.touched != nil && s.index != nil
+	changed := map[string]bool{}
+	for route, ids := range s.touched {
+		if len(ids) > 0 {
+			changed[route] = true
+			if l := a.config.Lines[route]; l.Parent != "" {
+				changed[l.Parent] = true
+			}
+		}
+	}
 	for _, r := range a.model {
-		if len(a.linesOf(r.Route)) == 0 {
+		if partial && !changed[r.Route] || len(a.linesOf(r.Route)) == 0 {
 			continue
 		}
 		var ids map[int]bool
-		if s.touched != nil && s.index != nil {
+		if partial {
 			ids = maps.Clone(s.touched[r.Route])
 			if ids == nil {
 				ids = map[int]bool{}

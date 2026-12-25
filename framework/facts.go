@@ -607,11 +607,11 @@ func (f Field) places() int {
 // shareOut divides the amounts of the documents that changed over their lines.
 func (a *Engine) shareOut(s *State, all bool) error {
 	for i := range a.model {
-		r := a.model[i]
-		for _, f := range r.Fields {
-			if f.Share == nil {
+		for j := range a.model[i].Fields {
+			if a.model[i].Fields[j].Share == nil {
 				continue
 			}
+			r, f := a.model[i], a.model[i].Fields[j]
 			l := a.config.Lines[r.Route]
 			doc, link := a.resource(l.Parent), r.field(l.Link).Key
 			ids := map[int]bool{}

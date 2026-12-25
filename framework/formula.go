@@ -586,9 +586,10 @@ func (a *Engine) carry(s *State, r Resource, before, after Row) error {
 		s.held = append(s.held, change{r, before, after})
 		return nil
 	}
-	for _, parent := range a.model {
+	for i := range a.model {
 		var link *Field
-		for _, f := range parent.Fields {
+		for j := range a.model[i].Fields {
+			f := &a.model[i].Fields[j]
 			if f.Formula == "" {
 				continue
 			}
@@ -598,13 +599,14 @@ func (a *Engine) carry(s *State, r Resource, before, after Row) error {
 			}
 			n.walk(func(n *formula) {
 				if n.over() && r.field(n.name) != nil {
-					_, _, link = a.summed(parent.Route, n.name)
+					_, _, link = a.summed(a.model[i].Route, n.name)
 				}
 			})
 		}
-		if link == nil || s.draft != "" && s.draft != parent.Route {
+		if link == nil || s.draft != "" && s.draft != a.model[i].Route {
 			continue
 		}
+		parent := a.model[i]
 		targets := []any{before[link.Key]}
 		if after[link.Key] != before[link.Key] {
 			targets = append(targets, after[link.Key])

@@ -1468,6 +1468,9 @@ func (a *Engine) validate(s State) error {
 	pick := a.affected(s)
 	for i := range a.model {
 		r := &a.model[i]
+		if pick != nil && len(pick[r.Route]) == 0 {
+			continue // Nothing to check, and there are many lists.
+		}
 		if e := a.validateRecords(s, r, pick); e != nil {
 			return e
 		}

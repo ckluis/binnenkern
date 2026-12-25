@@ -399,7 +399,11 @@ func (a *Engine) keepUp(s *State, r Resource, before, x Row) error {
 	}
 	for i := range a.model {
 		child := &a.model[i]
-		for _, f := range child.Fields {
+		for j := range child.Fields {
+			if child.Fields[j].Infer == nil && child.Fields[j].Follows == "" {
+				continue
+			}
+			f := child.Fields[j]
 			if f.Infer != nil && f.Infer.Live && f.Ref == r.Route {
 				if e := a.lookAgain(s, r, *child, f, before, x); e != nil {
 					return e
