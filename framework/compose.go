@@ -59,6 +59,20 @@ type LineRule struct {
 	// Marks names a link on each record that takes the new document, so that a
 	// later one leaves the record out.
 	Marks string `json:"Marks,omitempty"`
+	// Parts divides a line over what the record it names is made of, such as the
+	// tax of a sale over the state and the city.
+	Parts *LineParts `json:"Parts,omitempty"`
+}
+
+// LineParts names what divides a line. Of is its link to a record with Lines.
+// Each of those names another such record in As, and takes its Share of the
+// Amounts. Everything else on the line stays the same on every part.
+type LineParts struct {
+	Of      string   `json:"Of"`
+	Lines   string   `json:"Lines"`
+	As      string   `json:"As"`
+	Share   string   `json:"Share"`
+	Amounts []string `json:"Amounts"`
 }
 type record struct {
 	resource *Resource
@@ -514,6 +528,9 @@ func (a *Engine) checkCreate(r *Resource, w *Rule, made []string) bool {
 		if len(rule.Net) != 0 && (len(rule.Net) != 2 || !numeric(into.field(rule.Net[0])) || !numeric(into.field(rule.Net[1])) || len(rule.Inputs) != 0) {
 			return false
 		}
+		if rule.Parts != nil && (len(rule.Inputs) != 0 || !rule.Merge || !a.checkParts(into, *rule.Parts)) {
+			return false
+		}
 		if len(rule.Inputs) != 0 {
 			if a.lineKey(rule) == "" || rule.Merge || slices.ContainsFunc(w.Lines, func(x LineRule) bool {
 				return x.Into == rule.Into && !x.fixed() && !slices.Equal(x.Inputs, rule.Inputs)
@@ -648,6 +665,9 @@ func (a *Engine) create(s *State, w *Rule, r *Resource, x Row, made map[string]i
 		}
 		if len(rule.Net) == 2 {
 			added = netted(into, rule.Net, added)
+		}
+		if rule.Parts != nil {
+			added = a.inParts(s, into, *rule.Parts, added)
 		}
 		var entered []string
 		if picks[rule.Into] != nil {
@@ -849,6 +869,68 @@ func (a *Engine) upto(s *State, rule LineRule, value any, used map[string]*big.R
 		sum.Add(sum, part)
 	}
 	return a.resource(rule.Into).field(rule.Nonzero).round(sum.Quo(sum, per))
+}
+
+// checkParts verifies that a line can be divided that way.
+func (a *Engine) checkParts(into *Resource, p LineParts) bool {
+	of, each := into.field(p.Of), a.resource(p.Lines)
+	if of == nil || each == nil || of.Ref == "" || of.protected() || a.config.Lines[p.Lines].Parent != of.Ref || len(p.Amounts) == 0 {
+		return false
+	}
+	as, share := each.field(p.As), each.field(p.Share)
+	return as != nil && as.Ref == of.Ref && as.Name != a.config.Lines[p.Lines].Link && numeric(share) && !slices.ContainsFunc(p.Amounts, func(name string) bool {
+		f := into.field(name)
+		return !numeric(f) || f.Formula != ""
+	})
+}
+
+// inParts divides lines over the parts of the record they name. What rounding
+// leaves goes to the last part, so the parts are exactly the whole. Lines of the
+// same part come together again, such as a state tax in two codes.
+func (a *Engine) inParts(s *State, into *Resource, p LineParts, lines []Row) []Row {
+	each := a.resource(p.Lines)
+	as, share := each.field(p.As), each.field(p.Share)
+	var out []Row
+	for _, line := range lines {
+		var parts []Row
+		whole := new(big.Rat)
+		if id := num(line[p.Of]); id > 0 {
+			for _, x := range a.lineRows(*s, p.Lines, id) {
+				if v := decimal(x[share.Key]); v.Sign() > 0 && num(x[as.Key]) > 0 {
+					parts = append(parts, x)
+					whole.Add(whole, v)
+				}
+			}
+		}
+		if len(parts) == 0 {
+			if !merge(into, out, line) {
+				out = append(out, line)
+			}
+			continue
+		}
+		so, before := new(big.Rat), map[string]*big.Rat{}
+		for _, x := range parts {
+			so.Add(so, decimal(x[share.Key]))
+			one := maps.Clone(line)
+			one[p.Of] = x[as.Key]
+			for _, name := range p.Amounts {
+				if line[name] == nil {
+					continue
+				}
+				upto := new(big.Rat).Mul(decimal(line[name]), so)
+				now := decimal(into.field(name).round(upto.Quo(upto, whole)))
+				if before[name] == nil {
+					before[name] = new(big.Rat)
+				}
+				one[name] = into.field(name).round(new(big.Rat).Sub(now, before[name]))
+				before[name] = now
+			}
+			if !merge(into, out, one) {
+				out = append(out, one)
+			}
+		}
+	}
+	return out
 }
 
 // netted keeps the difference of two amounts on the larger side.

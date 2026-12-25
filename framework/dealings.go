@@ -363,7 +363,7 @@ func (a *Engine) checkDealing(pairs map[[2]string]bool, d Dealing) error {
 	lines := func(rules []LineRule, parent string) error {
 		for _, rule := range rules {
 			from := a.lineSource(r, rule, nil)
-			if a.config.Lines[rule.Into].Parent != parent || from == nil || len(rule.Inputs)+len(rule.Upto)+len(rule.Net)+len(rule.Until) > 0 || rule.Merge || rule.Spread+rule.Marks+rule.Most != "" {
+			if a.config.Lines[rule.Into].Parent != parent || from == nil || len(rule.Inputs)+len(rule.Upto)+len(rule.Net)+len(rule.Until) > 0 || rule.Merge || rule.Parts != nil || rule.Spread+rule.Marks+rule.Most != "" {
 				return fmt.Errorf("invalid lines for %q", rule.Into)
 			}
 			for name, v := range rule.Values {

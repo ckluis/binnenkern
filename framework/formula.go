@@ -308,6 +308,11 @@ func (a *Engine) checkFormulas() error {
 			if f.Default != nil && (f.Managed || f.Formula != "" || f.Ref != "" && f.Type != "integer" || !relativeDay(*f, f.Default) && !a.isMe(*f) && !isNow(*f, f.Default) && !f.check(f.Default)) {
 				return fmt.Errorf("invalid default for %s", f.Name)
 			}
+			if f.Yields != "" {
+				if to := r.fieldOrNil(f.Yields); to == nil || to.Formula == "" || to.Unit != f.Unit || to.CurrencyField != f.CurrencyField || !numeric(f) || f.Formula != "" || f.Managed || f.Derived || f.protected() || slices.Contains(formulaNames(to.Formula), f.Name) {
+					return fmt.Errorf("%s cannot yield to %s", f.Name, f.Yields)
+				}
+			}
 			if f.Formula == "" {
 				continue
 			}
@@ -507,6 +512,11 @@ func (a *Engine) calculate(s *State, r Resource, x Row) (bool, error) {
 		return combine(n.op, left, right)
 	}
 	field = func(f *Field) (*big.Rat, error) {
+		if f.Yields != "" {
+			if v, e := field(r.field(f.Yields)); e != nil || v.Sign() != 0 {
+				return v, e
+			}
+		}
 		if f.Formula == "" {
 			return decimal(x[f.Key]), nil
 		}
@@ -527,7 +537,11 @@ func (a *Engine) calculate(s *State, r Resource, x Row) (bool, error) {
 	changed := false
 	for i := range r.Fields {
 		f := &r.Fields[i]
-		if f.Formula == "" {
+		if f.Yields != "" {
+			if v, e := field(r.field(f.Yields)); e == nil && v.Sign() == 0 {
+				continue
+			}
+		} else if f.Formula == "" {
 			continue
 		}
 		v, e := field(f)
@@ -553,6 +567,19 @@ func (a *Engine) calculate(s *State, r Resource, x Row) (bool, error) {
 		}
 	}
 	return changed, nil
+}
+
+// formulaNames lists the fields of the record itself that a formula reads.
+func formulaNames(src string) []string {
+	var names []string
+	if x, e := parseFormula(src); e == nil {
+		x.walk(func(n *formula) {
+			if n.op == 'f' {
+				names = append(names, n.name)
+			}
+		})
+	}
+	return names
 }
 
 func rounded(v *big.Rat) float64 { n, _ := v.Float64(); return n }

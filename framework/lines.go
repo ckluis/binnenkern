@@ -280,6 +280,11 @@ func (a *Engine) saveDocument(s *State, r Resource, id int, input Row, runRule b
 			changed = changed || moved
 		}
 	}
+	if changed {
+		if e = a.typedAgain(s, r, x, input); e != nil {
+			return nil, e
+		}
+	}
 	if !create {
 		moved, e := a.passOn(s, r, before, s.find(r.Route, id))
 		if e != nil {
@@ -317,6 +322,29 @@ func (a *Engine) saveDocument(s *State, r Resource, id int, input Row, runRule b
 		}
 	}
 	return x, nil
+}
+
+// typedAgain keeps what somebody typed in a field that yields, when the same save
+// takes away the lines it yielded to.
+func (a *Engine) typedAgain(s *State, r Resource, x, input Row) error {
+	for _, f := range r.Fields {
+		v, given := input[f.Name]
+		if now := s.find(r.Route, num(x["id"])); f.Yields == "" || !given || now[f.Key] == v || decimal(now[r.field(f.Yields).Key]).Sign() != 0 {
+			continue
+		}
+		before, after := maps.Clone(x), s.edit(r.Route, num(x["id"]))
+		after[f.Key] = v
+		if _, e := a.calculate(s, r, after); e != nil {
+			return e
+		}
+		if e := a.carry(s, r, before, after); e != nil {
+			return e
+		}
+		if e := a.keepUp(s, r, before, after); e != nil {
+			return e
+		}
+	}
+	return nil
 }
 
 // filled copies lines from the template a document has just been given.

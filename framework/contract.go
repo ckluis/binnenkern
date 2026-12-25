@@ -38,6 +38,9 @@ func (f Field) schema() Row {
 	if f.Formula != "" {
 		v["x-formula"] = f.Formula
 	}
+	if f.Yields != "" {
+		v["x-yields-to"] = f.Yields
+	}
 	if f.From != "" {
 		v["x-copied-from"] = f.From
 	}

@@ -123,6 +123,8 @@ Four registry properties fill in the numbers.
 
 Formulas also accept `min(a, b)`, `max(a, b)` and `ratio(a, b)`, which is a divided by b, or zero when b is zero, and `up(x)`, which rounds up to whole units. A yes/no field counts as 1 or 0, so `dll_quantity * dll_stocked` is the part of a delivery that leaves stock.
 
+A number can be typed until its lines say it. With `"yields": "cod_parts"`, where `cod_parts` is `sum(cop_rate)`, the rate of a tax code is what somebody enters, and the sum of its parts once it has any. Put `data-live` on its input, and the form shows the sum while the lines are written.
+
 Set `minimum` to 0 on a calculated field to refuse any change that would take it below zero. A balance such as `inv_amount - inv_paid` then stops an overpayment, and stock on hand stops a delivery of goods you do not have. The refusal names the record that ran out. Set `refusal` on a field to say it in your own words.
 
 A view inside a total has to depend on stored fields of the child records. The app refuses to start when it uses a relative day such as `today`, because the total would change without any record changing. To count lines by the state of their document, copy the state to the line with `from` and `derived`. Lines follow their document, also when an action changes it.
@@ -149,6 +151,16 @@ Add `data-calculate="orders"` to the form and `data-lines="order_lines"` to the 
 ### Create documents from actions
 
 A workflow `Create` step takes `Lines` to copy or compose child rows. `Each` repeats over the lines of the source, `Merge` adds rows that share the given fields, and `Nonzero` drops empty amounts. `$new.invoices` refers to a record created earlier in the same run. An action with `Creates` and `Inputs` collects the fields of the new record, and `Suggest` fills in a starting value. A failure in any step undoes all of them.
+
+`Parts` divides a merged line over what the record it names is made of. A sale with a combined tax code then books the tax of the state and the tax of the city on lines of their own:
+
+```json
+{"Into": "posting_lines", "Each": "invoice_lines", "Merge": true, "Nonzero": "jln_net",
+ "Values": {"jln_lac_fk": 2200, "jln_txc_fk": "$ivl_txc_fk", "jln_net": "$ivl_home", "jln_credit": "$ivl_tax_home"},
+ "Parts": {"Of": "jln_txc_fk", "Lines": "tax_parts", "As": "txp_txc_part_fk", "Share": "txp_rate", "Amounts": ["jln_debit", "jln_credit"]}}
+```
+
+`Of` is the link of the line, `Lines` are the lines of the record behind it, and each of those names a part in `As`. The `Amounts` are divided by `Share`, and the last part takes what rounding leaves. Other values, such as the taxed amount, are the same on every part. A record without parts leaves the line as it is.
 
 Two more keys belong to a workflow `Create`. `Each` with a line resource creates one record per line, such as a stock movement for every delivered product. The lines may belong to the source record or to a document made earlier in the same run. `If` names a value, and nothing is created when that value is zero, false or empty.
 

@@ -43,6 +43,9 @@ type Field struct {
 	Privacy    *DataPolicy `json:"privacy,omitempty"`
 	Managed    bool        `json:"managed,omitempty"`
 	Formula    string      `json:"formula,omitempty"`
+	// Yields names a calculated field of this record that takes over once it is
+	// not zero. The rate of a tax code is typed, until it is made up of others.
+	Yields string `json:"yields,omitempty"`
 	// From copies a value when a link is set, such as the price of a product. A
 	// list separated by commas takes the first that has a value. A number can be
 	// multiplied and divided by fields of this record on the way, such as the
