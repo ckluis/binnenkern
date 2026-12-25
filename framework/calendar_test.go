@@ -934,6 +934,8 @@ func TestBookingChanges(t *testing.T) {
 // TestOutsideCalendar shows a calendar from another server.
 func TestOutsideCalendar(t *testing.T) {
 	c := newAgenda(t)
+	// The test reads by itself, when it wants to.
+	c.a.outsideRead.close()
 	text, status, asked, tagged := "", 200, 0, 0
 	event := func(lines ...string) string {
 		return "BEGIN:VEVENT\r\n" + strings.Join(lines, "\r\n") + "\r\nEND:VEVENT\r\n"
