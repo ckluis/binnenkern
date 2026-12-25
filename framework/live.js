@@ -638,7 +638,9 @@ function syncCollection(root) {
  if(count)count.textContent=String(visible)
  if(empty)empty.hidden=visible!==0
 }
-const picked=(root,action)=>all('[data-pick]:checked',root).filter(box=>!action||box.dataset.runs?.split(' ').includes(action))
+// A row can stand in more than one group, and counts once.
+const once=boxes=>{const seen=new Set();return boxes.filter(b=>!b.value||!seen.has(b.value)&&seen.add(b.value))}
+const picked=(root,action)=>once(all('[data-pick]:checked',root)).filter(box=>!action||box.dataset.runs?.split(' ').includes(action))
 let lastPick
 // Shift and a click select every row in between.
 document.addEventListener('click',e=>{
@@ -649,8 +651,8 @@ document.addEventListener('click',e=>{
  lastPick=box
 })
 function selection(root){
- const boxes=all('[data-pick]:not(:disabled)',root)
- const checked=boxes.filter(box=>box.checked).length
+ const boxes=once(all('[data-pick]:not(:disabled)',root))
+ const checked=picked(root).length
  const control=one('[data-pick-all]',root)
  if(control){control.checked=checked>0&&checked===boxes.length;control.indeterminate=checked>0&&checked<boxes.length}
  const count=one('[data-selected]',root)
@@ -692,6 +694,9 @@ document.addEventListener('change',e=>{
  const root=e.target.closest('[data-collection]')
  if(!root)return
  if(e.target.matches('[data-pick-all]'))for(const b of all('[data-pick]:not(:disabled)',root))b.checked=e.target.checked&&!b.closest('[data-folded]')
+ else if(e.target.matches('[data-pick]')){
+  for(const b of all('[data-pick]:not(:disabled)',root))if(b.value===e.target.value&&!b.closest('[data-folded]'))b.checked=e.target.checked
+ }
  selection(root)
 })
 // Groups of rows that somebody folded stay folded while they work on.

@@ -97,7 +97,7 @@ func countingHouse(t testing.TB, change ...string) string {
 	for name, text := range map[string]string{"registry.json": model, "app.json": app, "seed.json": seed,
 		"pages/customers/index.html": `{{if canFigure "sales"}}{{$a := analysis "sales"}}<p>{{range $a.Rows}}{{.Title}}={{.Values.net}};{{end}}</p>{{end}}{{if canFigure "cash"}}<b>{{(outlook "cash").Closing}}</b>{{end}}`,
 		"pages/customers/[id].html":  `<p>One</p>`,
-		"pages/buys/index.html":      `<p>Buys</p>`} {
+		"pages/buys/index.html":      `<main source="buys"><p>Buys</p>{{if query "group"}}{{range groups "buys" .rows .allRows}}[{{.label}} {{.count}}] {{puts "buys" .}} {{.more}}{{range .rows}} {{.buy_name}}{{end}}\n{{end}}{{.next}}{{range groupBy "buys"}} {{.name}}{{end}}{{end}}</main>`} {
 		file := filepath.Join(dir, name)
 		if e := os.MkdirAll(filepath.Dir(file), 0o700); e != nil {
 			t.Fatal(e)

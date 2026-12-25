@@ -26,6 +26,22 @@ test('collection filtering, empty state, and partial selection stay local',()=>{
  assert.equal(bar.hidden,false)
  assert.equal(sum.textContent,'7.5')
 })
+test('a row that stands in two groups counts once',()=>{
+ const boxes=['1:1','2:1','1:1'].map(value=>({checked:true,value,dataset:{runs:'approve',amount:'5'},matches:s=>s==='[data-pick]',closest:s=>s==='[data-collection]'?root:null}))
+ const sum={dataset:{}},elements={'[data-selected]':{}},heard=[]
+ const root={querySelector:s=>elements[s],querySelectorAll:s=>s==='[data-pick]:not(:disabled)'?boxes:s==='[data-pick]:checked'?boxes.filter(b=>b.checked):s==='[data-sum]'?[sum]:[]}
+ const document={currentScript:{dataset:{}},documentElement:{classList:{add(){}}},querySelector:()=>null,addEventListener:(name,run)=>name==='change'&&heard.push(run)}
+ const ctx=vm.createContext({document,window:{addEventListener(){}},setInterval(){}})
+ vm.runInContext(source,ctx)
+ ctx.selection(root)
+ assert.equal(elements['[data-selected]'].textContent,'2')
+ assert.equal(sum.textContent,'10')
+ // Both boxes of the row go along.
+ boxes[2].checked=false
+ for(const run of heard)try{run({target:boxes[2]})}catch{}
+ assert.deepEqual(boxes.map(b=>b.checked),[false,true,false])
+ assert.equal(elements['[data-selected]'].textContent,'1')
+})
 test('an export of selected rows stays narrow beside a link without an address',()=>{
  const mail={dataset:{},href:''},file={dataset:{exportPicked:'wor_id'},href:'https://erp.example/app/export/works?where=wor_status:eq:Planned'}
  const boxes=[{checked:true,value:'4:1',dataset:{}},{checked:false,value:'5:1',dataset:{}}]

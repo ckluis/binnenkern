@@ -13,6 +13,30 @@ func severalHouse(change ...string) []string {
 	), change...)
 }
 
+// A row stands in the group of each record it holds, the same in memory as in
+// PostgreSQL. A long group leads to the rest.
+func TestSeveralGroups(t *testing.T) {
+	a, check := house(t, severalHouse()...)
+	a.made("teams", "tem", `{"tem_name":"Nobody"}`)
+	for i := range 60 {
+		id, teams := a.buy(fmt.Sprintf("Thing%02d", i)), `"2"`
+		if i < 3 {
+			teams = `"1,2"`
+		} else if i > 56 {
+			continue
+		}
+		a.do("PATCH", fmt.Sprintf("/api/buys/%d", id), fmt.Sprintf(`{"buy_version":1,"buy_teams":%s}`, teams), 200)
+	}
+	path := "/buys?group=buy_teams&sort=buy_name"
+	check(path, path+"&page=2", "/buys?group=buy_teams&sort=-buy_name", "/buys?group=buy_teams&where=buy_teams:eq:1")
+	text := a.get(path)
+	for part, n := range map[string]int{"Thing01": 2, "Thing49": 1, "Thing50": 0, "Thing58": 1, "[Nobody": 0, "[North 3] buy_teams=1": 1, "[South 57] buy_teams=2": 1, "[Without teams 3]": 1, "filter=buy_teams": 1, "page=": 0, " buy_teams": 4} {
+		if got := strings.Count(text, part); got != n {
+			t.Errorf("%q %d times, wanted %d in %s", part, got, n, text)
+		}
+	}
+}
+
 // A field can hold several records, and a list finds what holds one of them,
 // the same in memory as in PostgreSQL.
 func TestSeveral(t *testing.T) {

@@ -8,19 +8,43 @@ import (
 
 // A list can be put in groups with ?group=field in its address: by a choice, a
 // linked record, yes or no, or the month of a day. The groups come in the order
-// of the choices, of the names or of the months.
+// of the choices, of the names or of the months. In a field that holds several
+// records, such as labels, a row stands in the group of each of them.
 
 // groupField is the field a list is grouped by, or nil.
 func (v *view) groupField(r *Resource) *Field {
 	f := r.listedField(v.args.Get("group"))
-	if f == nil || !groupable(*f) || f.historyExcluded() {
+	if f == nil || !v.groupable(*f) {
 		return nil
 	}
 	return f
 }
 
-func groupable(f Field) bool {
-	return !f.Any && slices.Contains([]string{"link", "choice", "yesno", "date"}, f.kind())
+const (
+	// With more records to choose from than this, groups help nobody.
+	mostGroupRecords = 100
+	// Rows that stand in more than one group have no pages. Each group shows the
+	// first ones and leads to the rest.
+	mostInGroup = 50
+)
+
+func (v *view) groupable(f Field) bool {
+	if f.Any || f.historyExcluded() {
+		return false
+	}
+	if f.Many != "" {
+		return v.a.resource(f.Many) != nil && len(v.a.state.all(f.Many)) <= mostGroupRecords
+	}
+	return slices.Contains([]string{"link", "choice", "yesno", "date"}, f.kind())
+}
+
+// pages divides a list. Groups that share rows take it as a whole.
+func (v *view) pages(r *Resource, rows any, size int) ([]Row, string, string) {
+	out, prev, next := v.windowed(rows, size)
+	if f := v.groupField(r); f != nil && f.Many != "" {
+		prev, next = "", ""
+	}
+	return out, prev, next
 }
 
 // stageOf is the kind of step that comes with the step a list is grouped by.
@@ -45,7 +69,7 @@ func (v *view) orders(r *Resource) []string {
 			out = append(out, key)
 		}
 	}
-	if f := v.groupField(r); f != nil {
+	if f := v.groupField(r); f != nil && f.Many == "" {
 		first := f.Name
 		if slices.Contains(out, "-"+f.Name) {
 			first = "-" + f.Name
@@ -80,7 +104,7 @@ func (l *list) inOrder(f Field, down bool) *list {
 // group, also those on other pages, so a page can count and add them up.
 // Without groups it answers with one that has no field.
 func (v *view) groupsOf(route string, rows []Row, all any) ([]Row, error) {
-	whole := Row{"field": "", "key": "", "label": "", "count": 0, "rows": rows, "all": all}
+	whole := Row{"field": "", "key": "", "label": "", "count": 0, "rows": rows, "all": all, "more": ""}
 	r := v.a.resource(route)
 	if r == nil {
 		return []Row{whole}, nil
@@ -88,6 +112,9 @@ func (v *view) groupsOf(route string, rows []Row, all any) ([]Row, error) {
 	f := v.groupField(r)
 	if f == nil || len(rows) == 0 {
 		return []Row{whole}, nil
+	}
+	if f.Many != "" {
+		return v.sharedGroups(*f, all)
 	}
 	total, e := length(all)
 	if e != nil {
@@ -113,7 +140,7 @@ func (v *view) groupsOf(route string, rows []Row, all any) ([]Row, error) {
 		for end < len(rows) && keyOf(rows[end]) == key && stageIn(rows[end]) == kind {
 			end++
 		}
-		x := Row{"field": f.Name, "key": plain(key), "label": v.groupLabel(*f, rows[start], key), "count": end - start, "rows": rows[start:end], "all": rows[start:end]}
+		x := Row{"field": f.Name, "key": plain(key), "label": v.groupLabel(*f, rows[start], key), "count": end - start, "rows": rows[start:end], "all": rows[start:end], "more": ""}
 		if kind != nil {
 			x["key"], x["label"] = plain(kind), v.cell(*stage, rows[start])
 		}
@@ -138,6 +165,49 @@ func (v *view) groupsOf(route string, rows []Row, all any) ([]Row, error) {
 		start = end
 	}
 	return out, nil
+}
+
+// sharedGroups has a group for each record that some row holds, by name, and one
+// for the rows that hold none.
+func (v *view) sharedGroups(f Field, all any) ([]Row, error) {
+	var out []Row
+	add := func(key, label, op string, rows any) error {
+		n, e := length(rows)
+		if e != nil || n == 0 {
+			return e
+		}
+		x := Row{"field": f.Name, "key": key, "label": label, "count": n, "all": rows, "more": ""}
+		if l, ok := rows.(*list); ok && !l.read {
+			x["rows"] = l.some(mostInGroup, 0)
+		} else {
+			x["rows"] = rowsOf(rows)[:min(n, mostInGroup)]
+		}
+		if n > mostInGroup {
+			x["more"] = v.url("group", "", "filter", f.Name, "op", op, "value", key)
+		}
+		out = append(out, x)
+		return nil
+	}
+	to := *v.a.resource(f.Many)
+	names := []Row{}
+	for _, x := range v.a.state.all(f.Many) {
+		names = append(names, Row{"key": plain(x["id"]), "label": v.a.readTitle(to, x)})
+	}
+	slices.SortStableFunc(names, func(x, y Row) int {
+		return strings.Compare(strings.ToLower(plain(x["label"])), strings.ToLower(plain(y["label"])))
+	})
+	for _, x := range names {
+		key := x["key"].(string)
+		if e := add(key, plain(x["label"]), "eq", holdingOf(all, f, key)); e != nil {
+			return nil, e
+		}
+	}
+	e := add("", v.groupLabel(f, nil, nil), "missing", whereOf(all, f.Name, "missing"))
+	return out, e
+}
+
+func holdingOf(rows any, f Field, id string) any {
+	return either(rows, func(l *list) *list { return l.holding(f, "eq", []string{id}) }, func(rows []Row) []Row { return holdsSeveral(rows, f.Name, "eq", []string{id}) })
 }
 
 func (v *view) groupLabel(f Field, x Row, key any) string {
@@ -212,7 +282,7 @@ func (v *view) groupBy(route string) []Row {
 		lanes, board = v.a.laneFields(r), true
 	}
 	for _, c := range v.listFields(route) {
-		if f := c["field"].(Field); groupable(f) && !f.historyExcluded() && (!board || slices.ContainsFunc(lanes, func(g Field) bool { return g.Name == f.Name })) {
+		if f := c["field"].(Field); v.groupable(f) && (!board || slices.ContainsFunc(lanes, func(g Field) bool { return g.Name == f.Name })) {
 			out = append(out, Row{"name": f.Name, "label": f.Label, "active": f.Name == now, "href": v.url("group", f.Name)})
 		}
 	}

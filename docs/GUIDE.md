@@ -687,7 +687,7 @@ A page with `source="orders"` keeps the whole state of its list in the address, 
 | `where=1~sor_amount:gte:1000&where=1~sor_status:eq:Draft` | Conditions that begin with the same number, from 1 to 99, are a group, and one of them is enough. Several groups and the conditions without a number all have to hold. |
 | `cols=sor_name,sor_amount` | The columns and their order. Without it the list shows `List` from `Presentation`. |
 | `scope`, `q`, `sort` | A named view, a search and an order. `sort=sor_status,-sor_amount` sorts by several fields, the most important first. A linked record sorts by its name, a choice by its place among the choices. |
-| `group=sor_status` | The list in groups, by a choice, a linked record, yes or no, or the month of a date. |
+| `group=sor_status` | The list in groups, by a choice, a linked record, yes or no, the month of a date, or a field that holds several records, such as labels. |
 
 The comparisons are `eq`, `not`, `gte`, `lte`, `gt`, `lt`, `has` for text and linked names, `in` for a period such as `2026-11` or `thisMonth`, and `missing` or `present`. A named view uses `eq`, `not`, `gte`, `lte`, `gt`, `lt`, `missing` and `present`, and its dates can move along with `today`, `in30days` or `last13days`. A condition that does not fit its field is refused with 422, because skipping it would show too many records.
 
@@ -697,7 +697,7 @@ Templates build the controls from `listFields`, `activeFilters`, `columns`, `cel
 
 **A calendar.** `onCalendar .route` tells whether a list has a day that people see, and `listCalendar .route .allRows` gives a month of it, or the one in `month`. `Day` and `Until` in `Presentation` name the first and the last day of a record. Without them it goes by `Due`, or by the first day in `List`. People can pick another day with `day`. A card also has `about`, the `Party` of the record. A record moves to another day only where `Inline` lets people change that field.
 
-**Groups and orders.** `groups .route .rows .allRows` divides the rows of a page. Each group has `field`, `key`, `label`, `count`, its `rows` on this page, and `all` for its totals. `all` also has the records of the group on other pages, so `total .all "sor_amount"` is right for the whole group. A list without groups gives one group with an empty `field`, so one loop serves both:
+**Groups and orders.** `groups .route .rows .allRows` divides the rows of a page. Each group has `field`, `key`, `label`, `count`, its `rows` on this page, and `all` for its totals. `all` also has the records of the group on other pages, so `total .all "sor_amount"` is right for the whole group. In a field with `many`, a row stands in the group of each record it holds. That list has no pages: each group shows its first 50 rows, and `more` is the address of all of them when there are more. A list without groups gives one group with an empty `field`, so one loop serves both:
 
 ```html
 {{range $group := groups "orders" .rows .allRows}}<tbody {{if .field}}data-group="{{.key}}"{{end}}>

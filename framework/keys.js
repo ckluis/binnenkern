@@ -222,7 +222,10 @@ document.addEventListener('drop',async e=>{
   const found=await choices(known.route,field,ids)
   // A step of one team does not fit a record of another. The server says so.
   const now=found.rows.map(x=>({...x})),worth=value===''?null:/^-?\d+(\.\d+)?$/.test(value)&&!place.hasAttribute('data-text')?Number(value):{true:true,false:false}[value]??value
-  await putInto(known.route,field,now,worth,place.dataset.putLabel?'Moved to '+place.dataset.putLabel:found.label+' changed',false,...lasting(row,value))
+  // A label comes in the place of the one whose group the row was in.
+  const from=new URLSearchParams(putting(row)?.dataset.put||'').get(field)
+  const several=found.kind==='several'&&value?{add:value,...from?{remove:from}:{}}:null
+  await putInto(known.route,field,now,several||worth,place.dataset.putLabel?'Moved to '+place.dataset.putLabel:found.label+' changed',false,...lasting(row,value))
  }catch(error){notice(error.message)}
 })
 document.addEventListener('dragend',()=>{for(const x of all('[data-dragged]'))x.removeAttribute('data-dragged')})

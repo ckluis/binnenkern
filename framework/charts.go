@@ -256,20 +256,39 @@ func (x *reportAnswer) drawNumber(w *page) {
 }
 
 // open starts a mark, which leads to its records when the reader may open them.
-func (w *page) open(class, href string) string {
+func (w *page) open(class, href, said string) string {
 	if href == "" {
-		w.add(`<span class="%s" tabindex="0">`, class)
+		w.add(`<span class="%s" tabindex="0" role="img" aria-label="%s">`, class, said)
 		return "</span>"
 	}
-	w.add(`<a class="%s" href="%s">`, class, href)
+	w.add(`<a class="%s" href="%s" aria-label="%s">`, class, href, said)
 	return "</a>"
 }
 
-// tip has the numbers of a mark. It shows on a pointer and with the keyboard,
-// and a screen reader always finds it.
+// said is what a screen reader tells about a mark: its name and its numbers.
+func (x *reportAnswer) said(i int, lanes []lane, stack bool) string {
+	row := x.Rows[i]
+	parts := []string{}
+	for _, l := range lanes {
+		label := x.Sums[0].Label
+		if len(lanes) > 1 {
+			label = l.label
+		}
+		parts = append(parts, label+" "+l.cells[i].Text)
+	}
+	if stack && len(lanes) > 1 {
+		parts = append(parts, "Total "+row.Values[0].Text)
+	}
+	if x.Against != "" && len(row.Change) > 0 && row.Change[0].Number != nil {
+		parts = append(parts, "Change "+row.Change[0].Text)
+	}
+	return row.Label + ": " + strings.Join(parts, ", ")
+}
+
+// tip shows the same on a pointer and with the keyboard.
 func (x *reportAnswer) tip(w *page, i int, lanes []lane, stack bool) {
 	row := x.Rows[i]
-	w.add(`<span class="bk-tip"><strong>%s</strong>`, row.Label)
+	w.add(`<span class="bk-tip" aria-hidden="true"><strong>%s</strong>`, row.Label)
 	for _, l := range lanes {
 		if len(lanes) > 1 {
 			w.add(`<span><i class="%s"></i>%s <b>%s</b></span>`, l.class, l.label, l.cells[i].Text)
@@ -354,7 +373,7 @@ func (x *reportAnswer) drawColumns(w *page) {
 		if i*2 >= count {
 			class += " bk-late"
 		}
-		end := w.open(class, row.Href)
+		end := w.open(class, row.Href, x.said(i, lanes, stack))
 		switch {
 		case line:
 			w.add(`<svg class="bk-dots" aria-hidden="true">`)
@@ -415,7 +434,7 @@ func (x *reportAnswer) drawBars(w *page) {
 	x.legend(w, lanes)
 	w.add(`<div class="bk-bars">`)
 	for i, row := range x.Rows {
-		end := w.open("bk-bar", row.Href)
+		end := w.open("bk-bar", row.Href, x.said(i, lanes, stack))
 		w.add(`<span class="bk-name">%s</span><span class="bk-track">`, row.Label)
 		if stack {
 			w.add(`<svg class="bk-pile" aria-hidden="true">`)
@@ -489,8 +508,9 @@ func (x *reportAnswer) drawShare(w *page, most int) {
 	}
 	w.add(`</svg><div class="bk-parts">`)
 	for i, row := range rows {
-		end := w.open("bk-part", row.Href)
-		w.add(`<i class="%s"></i><span>%s</span><b>%s</b><em>%s</em>`, class(i, row), row.Label, row.Values[0].Text, x.ask.a.reportText("%", asFloat(row.Values[0].Number)*100/all, false))
+		part := x.ask.a.reportText("%", asFloat(row.Values[0].Number)*100/all, false)
+		end := w.open("bk-part", row.Href, row.Label+": "+row.Values[0].Text+", "+part)
+		w.add(`<i class="%s"></i><span>%s</span><b>%s</b><em>%s</em>`, class(i, row), row.Label, row.Values[0].Text, part)
 		w.WriteString(end)
 	}
 	w.add(`</div>`)

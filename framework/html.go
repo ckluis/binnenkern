@@ -553,7 +553,7 @@ func (a *Engine) page(w http.ResponseWriter, r *http.Request, parts []string) {
 				return
 			}
 			ctx["allRows"] = rows
-			ctx["rows"], ctx["prev"], ctx["next"] = v.windowed(rows, 100)
+			ctx["rows"], ctx["prev"], ctx["next"] = v.pages(res, rows, 100)
 		}
 		ctx["route"] = res.Route
 		ctx["id"] = float64(id)
