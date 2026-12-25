@@ -286,6 +286,26 @@ func (k stretchKeys) span(x Row) (start, end time.Time, ok bool) {
 	return start, end, ok
 }
 
+// meeting lists the stretches of the same person that can touch the time of x.
+// Moments are texts in UTC, so they compare as they are.
+func (k stretchKeys) meeting(s *State, r Resource, x Row) []Row {
+	begins, ends := argString(x, k.start), argString(x, k.end)
+	at := func(name string) string { return "coalesce(t." + q(r.field(name).Name) + `,'') COLLATE "C"` }
+	return s.narrowed(r.Route, k.person, x[k.person], func(y Row) bool {
+		from, to := argString(y, k.start), argString(y, k.end)
+		return (to == "" || to > begins) && (ends == "" || from < ends)
+	}, "("+at(k.End)+"='' OR "+at(k.End)+">$2) AND ($3='' OR "+at(k.Start)+"<$3)", begins, ends)
+}
+
+// planned lists the stretches on some days that link to a person or a team.
+func (k stretchKeys) planned(s *State, r *Resource, key string, id int, first, last string) []Row {
+	day := "t." + q(r.field(k.Day).Name)
+	return s.narrowed(r.Route, key, float64(id), func(x Row) bool {
+		on := argString(x, k.day)
+		return on >= first && on <= last
+	}, day+">=$2::text::date AND "+day+"<=$3::text::date", first, last)
+}
+
 // clash says why a person cannot have a stretch: another one at that time, a
 // team they are not in, or a day away.
 func (a *Engine) clash(s *State, r Resource, k stretchKeys, x Row) error {
@@ -294,7 +314,7 @@ func (a *Engine) clash(s *State, r Resource, k stretchKeys, x Row) error {
 		return nil
 	}
 	open := a.inView(&r, k.Open)
-	for _, y := range s.where(r.Route, k.person, x[k.person]) {
+	for _, y := range k.meeting(s, r, x) {
 		from, to, ok := k.span(y)
 		if !ok || y["id"] == x["id"] || !open(y) || !end.IsZero() && !from.Before(end) || !to.IsZero() && !start.Before(to) {
 			continue
@@ -551,8 +571,8 @@ func (a *Engine) roster(route string, team any, day string) (Row, error) {
 	draft := a.inView(r, p.Draft)
 	open := a.inView(r, k.Open)
 	shifts := map[int][]Row{}
-	for _, x := range orderBy(slices.Clone(a.state.where(route, r.field(link).Key, float64(group))), k.start) {
-		if on := argString(x, k.day); on >= at(0) && on <= at(6) && open(x) {
+	for _, x := range orderBy(k.planned(&a.state, r, r.field(link).Key, group, at(0), at(6)), k.start) {
+		if open(x) {
 			shifts[num(x[k.person])] = append(shifts[num(x[k.person])], x)
 		}
 	}
@@ -577,10 +597,7 @@ func (a *Engine) roster(route string, team any, day string) (Row, error) {
 		var all []Row
 		if user > 0 {
 			// Work for another team counts for the rest in between as well.
-			all = orderBy(slices.DeleteFunc(slices.Clone(a.state.where(route, k.person, float64(user))), func(x Row) bool {
-				on := argString(x, k.day)
-				return on < at(-2) || on > at(8) || !open(x)
-			}), k.start)
+			all = orderBy(slices.DeleteFunc(k.planned(&a.state, r, k.person, user, at(-2), at(8)), func(x Row) bool { return !open(x) }), k.start)
 		}
 		for _, x := range shifts[user] {
 			on, _ := dated(x[k.day])

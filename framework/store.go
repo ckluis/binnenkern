@@ -299,6 +299,25 @@ func (s State) where(route, key string, value any) []Row {
 	return out
 }
 
+// narrowed lists the records with a value that also fit. When a long list has
+// many of them, PostgreSQL leaves out the others by the test, which has to say
+// the same as fits. Its first argument is $2, and the record is called t.
+func (s State) narrowed(route, key string, value any, fits func(Row) bool, test string, args ...any) []Row {
+	if s.scope != nil {
+		return s.scope.narrowed(route, key, value, fits, test, args...)
+	}
+	if h := s.far(route); h != nil && !h.few(key, value) {
+		f := h.byKey(key)
+		same, arg, ok := sameSQL(*f, "t."+q(f.Name), value, "$1")
+		if !ok {
+			return nil
+		}
+		rows := h.read(same+" AND "+test+" ORDER BY "+h.id(), append([]any{arg}, args...)...)
+		return s.corrected(route, rows, func(x Row) bool { return x[key] == value && fits(x) })
+	}
+	return slices.DeleteFunc(slices.Clone(s.where(route, key, value)), func(x Row) bool { return !fits(x) })
+}
+
 // sum adds one amount over the records that link to id and that count.
 func (s State) sum(t total, counts func(Row) bool) *big.Rat {
 	out := new(big.Rat)
@@ -579,6 +598,16 @@ func (v *scoped) where(route, key string, value any) []Row {
 	for _, x := range v.root.where(route, key, value) {
 		// A masked or private key must not reveal which records match.
 		if y := v.project(route, x); y != nil && y[key] == value {
+			out = append(out, y)
+		}
+	}
+	return out
+}
+
+func (v *scoped) narrowed(route, key string, value any, fits func(Row) bool, test string, args ...any) []Row {
+	var out []Row
+	for _, x := range v.root.narrowed(route, key, value, fits, test, args...) {
+		if y := v.project(route, x); y != nil && y[key] == value && fits(y) {
 			out = append(out, y)
 		}
 	}

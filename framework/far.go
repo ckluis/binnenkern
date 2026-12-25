@@ -507,6 +507,10 @@ func (h *far) count() int {
 
 // many tells whether a list is too long to keep in memory.
 func (a *Engine) many(ctx context.Context, tx *sql.Tx, r Resource) (many bool, e error) {
+	// One record, such as the company, is asked for with every word of a page.
+	if slices.Contains(a.config.Singles, r.Route) {
+		return false, nil
+	}
 	if a.opt.CheckOnly {
 		return false, nil
 	}
