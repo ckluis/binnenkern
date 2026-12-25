@@ -91,6 +91,7 @@ The local event probe measured a median of 1.20 ms at 25,008 accounts. Running t
 
 - tests/starter.sh builds a portable binary and generates a new project outside the checkout with an empty environment.
 - tests/fleet.sh checks simultaneous cold requests, saturation, eviction, identity separation, persistence, wrong database binding, parked timers, delivery and expired diagnostics. Pass --measure for the two-tenant timing experiment.
+- tests/signup.sh lets somebody sign up on a real database: the email, the questions, a workspace that opens and belongs to one person, floods, an attempt that breaks off halfway, and stopping a workspace while the server runs. TestAccountSignOn and the tests next to it sign in at a practice identity provider, with false signatures, wrong recipients, old tokens and swapped people.
 - tests/foundry.sh exercises two products and an independent portfolio store. A one-slot pool remains empty for dashboard reads. It checks stale plans, repeated samples, rollout retries, disabled actions, recovery, stale data, anonymous delivery summaries and request limits.
 - tests/observe.sh checks grant-bound snapshots alongside the tenant viewing policy. New frames stay outside earlier grants.
 - The generated starter rejects a duplicate prefix and deliberately fails a mutated Help expectation before restoring the original example.

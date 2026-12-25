@@ -24,6 +24,10 @@ The separate maintenance pass visits parked and recently opened tenants sequenti
 
 **Budget for the entire sweep.** A minute between passes plus 30 seconds of work means approximately 90 seconds between visits under steady load. Slow databases, integrations and failing hosts delay the rest. Startup, restarts and sustained overload can lengthen this further. Use warm deployments for strict deadlines. Keep observation enabled when retained observations need pruning.
 
+## Workspaces that people make themselves
+
+With `-signup` a [workspace that somebody made](GUIDE.md#let-companies-sign-up) joins the pool within a few seconds, without a new start. Each one is a database that every sweep visits, so set `Most` to what the sweep and your backups can carry. `binnenkern workspaces` lists them. Run one server with the same sign-up file: a second one would keep workspaces open that the first one also serves.
+
 ## Size by activity
 
 - Measure peak distinct organizations with overlapping requests. Include polling, bots and dashboards. A single busy organization can still consume CPU. Rate-limit at the proxy before a cold request allocates a slot.

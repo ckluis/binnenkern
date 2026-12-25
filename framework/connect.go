@@ -219,6 +219,13 @@ func (a *Engine) localSecret(create bool) (string, error) {
 	}
 	if path == "" {
 		path = filepath.Join(ownDir(filepath.Join(a.opt.Dir, ".data"), a.opt.Company), "assistant.key")
+		// Tenants can share the folder of the application, so a new key goes
+		// to the files of the tenant. One that is there already stays in use.
+		if a.opt.FileDirectory != "" {
+			if _, e := os.Stat(path); os.IsNotExist(e) {
+				path = filepath.Join(a.opt.FileDirectory, "assistant.key")
+			}
+		}
 	}
 	raw, e := os.ReadFile(path)
 	if os.IsNotExist(e) && create {

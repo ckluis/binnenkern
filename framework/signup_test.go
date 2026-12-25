@@ -199,6 +199,13 @@ func (x *lobbyTest) enter(w Workspace) *porch {
 		x.Fatal(e)
 	}
 	x.Cleanup(a.Close)
+	// Workspaces share the folder of the application, but no secret in it.
+	if _, e = a.localSecret(true); e != nil {
+		x.Fatal(e)
+	}
+	if _, e = os.Stat(filepath.Join(o.FileDirectory, "assistant.key")); e != nil {
+		x.Error("the key of the assistant is with somebody else: ", e)
+	}
 	return &porch{t: x.T, a: a, o: o, now: x.clock()}
 }
 

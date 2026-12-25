@@ -2716,7 +2716,84 @@ Everything lives apart from the records, in tables that start with `access_` or 
 
 **Behind a proxy.** The server only listens to its own computer. The proxy has to end HTTPS and to add the address of the browser at the end of `X-Forwarded-For`. Without that, all visitors share one limit for wrong attempts. Cookies are sent over HTTPS only when `BINNENKERN_ADDRESS` starts with `https://`, or the proxy sets `X-Forwarded-Proto`.
 
-**With an identity provider** the page says who has which role, and nobody has a password here. Fill in what the provider calls the person.
+**When a gateway in front of the server checks who somebody is**, see [host and identity configuration](#host-and-identity-configuration). The page then says who has which role, and nobody has a password here. Fill in what the gateway calls the person.
+
+### Sign in through the company
+
+A company that has an identity provider can use it here. An administrator opens *Company sign-in* on the People page. No setting of the server is needed, except its `BINNENKERN_ADDRESS`, or the `Address` of a tenant in a fleet.
+
+1. Make an application for a website at the provider. Give it the address to return to that the page shows. It ends in `/app/login/provider`.
+2. Enter a name for the button, the address of the provider, the client ID and the client secret. The framework asks the provider about itself before it keeps anything.
+3. Try it with your own account. Then you can close the passwords.
+
+The provider says who somebody is, and the People page still says who may come in. Invite people as before, with the email address they have at the provider. At the first sign-in the address decides, and after that the number that the provider gave the person, so somebody who later gets an old address does not get the old account. Use *Take in again* when a colleague got a new account there. Nobody comes in who was not invited.
+
+With **passwords closed**, everybody comes in through the provider and has to do so again after 24 hours, so whoever loses the account there is out within a day. Stop somebody on the People page to end it at once. Administrators keep their password for when the provider does not work, so give those a passkey too. A role that has to use a passkey is still asked for it.
+
+| | |
+| --- | --- |
+| Way of signing in | OpenID Connect with a code, PKCE, `state` and `nonce`. Tokens signed with RS256 or ES256 |
+| Email address | The provider has to say that it is confirmed. An administrator can accept a provider that says nothing about it, which is only safe when nobody can choose their own address there |
+| Client secret | Encrypted with a key in the folder with files, and never shown again. Keep that folder with your backup |
+| Provider in your own network | Refused, until the operator names it in `BINNENKERN_INSIDE_SERVICES` |
+| Changes | Need the password of the administrator, and are in the log |
+
+There is no SAML, and people are not added or removed automatically (SCIM).
+
+### Let companies sign up
+
+Somebody enters an email address, opens the link in the email, names the company and gets a workspace with a database of its own. It is off until the operator turns it on, and the application has to say what a new workspace starts with:
+
+```json
+"SignUp": {
+  "Start": ["company.json", "workspace.json"],
+  "Title": "Run your company from one place",
+  "Text": "Enter your email address, and we send you a link."
+}
+```
+
+`Start` names files in the application directory, written like `seed.json`. No list is in two of them. Put in what every company needs before the first page works, and nothing of your example. `Resource` and `Name` say which single record describes the company and which field is its name. Without them they are those of `Companies`. The first person becomes number `DefaultUser` in the list of `IdentityResource`, with the role `admin`.
+
+The operator writes a file outside the application:
+
+```json
+{
+  "Address": "https://start.example.com", "Domain": "example.com",
+  "DatabaseEnv": "SIGNUP_DATABASE_URL", "Directory": "/srv/workspaces",
+  "Most": 100, "Daily": 20, "Each": 3, "Reserved": ["shop"],
+  "Workspace": {"Dir": "app", "MailFile": "/run/secrets/mail.json", "MaxResidentRows": 100000}
+}
+```
+
+```sh
+binnenkern -signup /run/secrets/signup.json -fleet-capacity 8 -port 8182
+```
+
+It works alone or next to `-fleet`. People sign up at `Address`, and a workspace gets a word in front of `Domain`, such as `harbor.example.com`. You need:
+
+- A DNS record for `*.example.com` and a certificate for it at the proxy. The proxy keeps the host.
+- An empty database at `DatabaseEnv`, whose user may create databases. Every workspace is owned by that user, so it is not for a customer who needs credentials of their own.
+- A private folder, `Directory`, for the files and keys of the workspaces. Back it up with the databases.
+- A way to send email. Without it nobody can sign up.
+
+What holds against floods and misuse:
+
+| Rule | Value |
+| --- | --- |
+| Workspaces | At most `Most` in all, `Daily` in 24 hours and `Each` for one email address |
+| Emails | Three a day for one address. The answer on the page is the same for everybody, so nobody can find out who has a workspace |
+| The form | A hidden field, a time stamp, limits per address and network, and a small calculation in the browser when many write at once |
+| The link | Works for 24 hours. Opening it changes nothing, so a program that checks emails does no harm |
+| Names | Words such as `www` and `mail`, your `Reserved` ones and the hosts of the fleet are taken. The word cannot change later |
+
+Making a workspace takes some seconds. When it is interrupted, the next attempt removes what is half done and starts again, and after three failures it waits for you:
+
+```sh
+binnenkern workspaces -signup /run/secrets/signup.json
+binnenkern workspaces -signup /run/secrets/signup.json stop harbor
+```
+
+`start` opens a workspace again and `retry` makes a failed one again. Nothing deletes a workspace, and nothing charges for one.
 
 **In your own pages.** `{{(signin).mine}}` is true for somebody with a session, and `{{(signin).people}}` for whoever may open the People page. Sign out with a form:
 
@@ -3461,7 +3538,7 @@ Provision each tenant with its own database, tenant name, identity directory and
 go run ./cmd/binnenkern -fleet /run/secrets/fleet.json -port 8182
 ```
 
-`"Accounts": true` and `"Address": "https://north.example.org"` let the people of a tenant sign in with [their own password](#people-who-sign-in-with-a-password). `IdentityFile` is then optional.
+`"Accounts": true` and `"Address": "https://north.example.org"` let the people of a tenant sign in with [their own password](#people-who-sign-in-with-a-password) or [through their company](#sign-in-through-the-company). `IdentityFile` is then optional. Tenants can also [make themselves](#let-companies-sign-up).
 
 The provider file contains Endpoint, Issuer, Audience, ClientID, ClientSecret and optionally RequiredACR. The HTTPS introspection service must return active, sub, iss, aud, tenant and exp. The engine checks nbf and any required acr. Map subjects locally, for example with the following identity directory.
 

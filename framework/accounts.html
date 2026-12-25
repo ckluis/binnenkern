@@ -22,8 +22,8 @@
 <button class="{{if .Through}}ac-second{{else}}ac-go{{end}}">Sign in</button></form>
 {{if .Passkeys}}<form data-plain data-passkey="enter" hidden method="post" action="{{.Base}}/login" class="ac-or"{{with .Unknown}} data-unknown="{{.}}" data-host="{{$.Host}}"{{end}}><input type="hidden" name="do" value="passkey"><input type="hidden" name="next" value="{{.Next}}">
 <button class="ac-second">Sign in with a passkey</button><p class="ac-say" data-bad role="alert" data-wrong hidden></p></form>{{end}}
-{{if .Through}}{{if .Through.Only}}</details>{{end}}{{end}}
-<p class="ac-more"><a href="{{.Base}}/login?forgot">Forgot your password?</a>{{if .Settings}}<a href="{{.Base}}/login?with=key">Use a workspace key</a>{{end}}</p>{{end}}
+{{$only := false}}{{with .Through}}{{$only = .Only}}{{end}}{{if $only}}<p class="ac-more"><a href="{{.Base}}/login?forgot">Forgot your password?</a></p></details>{{end}}
+{{if or .Settings (not $only)}}<p class="ac-more">{{if not $only}}<a href="{{.Base}}/login?forgot">Forgot your password?</a>{{end}}{{if .Settings}}<a href="{{.Base}}/login?with=key">Use a workspace key</a>{{end}}</p>{{end}}{{end}}
 </main></body></html>{{end}}
 
 {{define "step"}}<!doctype html>
