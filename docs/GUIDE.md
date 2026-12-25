@@ -673,6 +673,35 @@ A period is one of these, in the API, in MCP and in the `period` parameter of a 
 
 The answer has the first and last day in `from` and `until`. In a page, `report "balance" "2026-11"` asks for one period whatever the address says. `periods "month" 12` lists this month and the eleven before it, and also takes `quarter` or `year`. A negative number lists those that still come, the last one first. `prior`, `periodName` and `periodSpan` give the period before, its name and its days. `Less` and `NetBy` also work for quantities, such as units in and out of a warehouse. In a page, `.Of` reads the balance or the sum of one group: `($sets.units.Of .bin_id)`. `orderBy` sorts rows by a field, and a minus in front, as in `"-per_end"`, puts the highest first.
 
+`yearBefore` gives the same period a year earlier, and `monthsOf` the months in a period, twelve at most, for a column each.
+
+### Let people choose the number of a record
+
+Records are numbered by themselves. Some numbers mean something, such as those of ledger accounts, where 6350 stands between rent and bank fees. `"chosen": true` on the `_id` field lets whoever adds a record give it, in a form, the API and MCP alike. Without one the next number after the highest follows. A number that is taken is refused with the name of the record that has it, and it never changes afterwards.
+
+### Let people arrange a report
+
+A bank, a parent company or a board often wants the same figures in an order of its own. `Arrangements` turns a document with lines into the layout of a report, so people build it without a developer:
+
+```json
+"Arrangements": {"layouts": {
+  "Lines": "layout_lines", "Groups": "ledger",
+  "Name": "lyl_name", "Kind": "lyl_kind", "From": "lyl_lac_fk", "Until": "lyl_lac_to_fk",
+  "Kinds": {"Heading": "heading", "Accounts": "groups", "One amount": "sum", "Total": "total", "Result": "result", "Percentage": "share"},
+  "Side": "lac_type", "Turned": ["Liability", "Equity", "Income"]
+}}
+```
+
+`Groups` are the records the report groups by. A line with the meaning `groups` shows every one from `From` through `Until`, and `sum` adds them up. `total` is everything since the last heading or total, `result` everything above, and `share` the last total or result as a percentage of the first total. The values of `Side` in `Turned` count the other way around, so income and costs are both positive. What a total adds up is shown from the side of its first line, so debts among possessions are negative, and a result starts from the side of the first line of all. In a page, `arrange` takes the layout, a report, one of its collections, and the periods that each get a column. A list such as `monthsOf "2026"` gives a column to each of them, and an empty period none:
+
+```html
+{{$a := arrange "layouts" .lay_id "income" "now" "2026-11" (yearBefore "2026-11")}}
+<tr><th></th>{{range $a.Periods}}<th>{{periodName .}}</th>{{end}}</tr>
+{{range $a.Lines}}<tr><td>{{.Name}}</td>{{range .Amounts}}<td>{{exact "jln_debit" .}}</td>{{end}}</tr>{{end}}
+```
+
+A line has `Kind` with its meaning, `Name`, `Amounts`, and `Group` with the record when it is one. `Empty` tells for each column of a share that there is nothing to divide by. Show `$a.Missing` too: these have an amount and the same side as others in the layout, but no place in it. `$a.Twice` are counted more than once. Without those two a statement can be wrong and look right.
+
 ### Close a period
 
 `Locks` in app.json closes a stretch of time for the whole app:

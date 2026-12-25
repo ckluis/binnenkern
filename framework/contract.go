@@ -90,6 +90,10 @@ func (r Resource) shape(op string) Row {
 		if (f.Managed || f.Derived) && op != "read" {
 			continue
 		}
+		if f.Key == "id" && op == "create" && f.Chosen {
+			props[f.Name] = f.schema()
+			continue
+		}
 		if f.Key == "id" && op != "read" && op != "tool" {
 			continue
 		}

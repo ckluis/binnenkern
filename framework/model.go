@@ -46,6 +46,9 @@ type Field struct {
 	// Yields names a calculated field of this record that takes over once it is
 	// not zero. The rate of a tax code is typed, until it is made up of others.
 	Yields string `json:"yields,omitempty"`
+	// Chosen is for the number of a record. Whoever adds one can give it, such
+	// as the number of a ledger account. Without it the next one follows.
+	Chosen bool `json:"chosen,omitempty"`
 	// From copies a value when a link is set, such as the price of a product. A
 	// list separated by commas takes the first that has a value. A number can be
 	// multiplied and divided by fields of this record on the way, such as the
@@ -220,8 +223,10 @@ type Config struct {
 	Instalments map[string]Instalments `json:"Instalments,omitempty"`
 	Locks       map[string]Lock        `json:"Locks,omitempty"`
 	// Spreads lay an amount out over months and book it part by part.
-	Spreads    map[string]Spread `json:"Spreads,omitempty"`
-	SavedViews *SavedViews       `json:"SavedViews,omitempty"`
+	Spreads map[string]Spread `json:"Spreads,omitempty"`
+	// Arrangements let people arrange the groups of a report, such as accounts.
+	Arrangements map[string]Arrangement `json:"Arrangements,omitempty"`
+	SavedViews   *SavedViews            `json:"SavedViews,omitempty"`
 	// OwnReports lets people build reports and put them on dashboards.
 	OwnReports *OwnReports `json:"OwnReports,omitempty"`
 	// Discussions gives every record a conversation with mentions.
@@ -1030,7 +1035,7 @@ func (a *Engine) checkModel() error {
 		if r.Route == "" {
 			r.Route = strings.TrimSuffix(r.Table, "_"+r.prefix()) + "s"
 		}
-		if slices.Contains([]string{"operator", "context", "measure", "evaluations", "quality", "diagnostics", "checks", "capabilities", "operations", "reports", "actions", "workflows", "improvements", "platform", "plan", "usage", "privacy", "history", "approvals", "changes", "contract", "fields", "snapshot", "revision", "batch"}, r.Route) {
+		if slices.Contains([]string{"operator", "context", "measure", "evaluations", "quality", "diagnostics", "checks", "capabilities", "operations", "reports", "actions", "workflows", "improvements", "platform", "plan", "usage", "privacy", "history", "approvals", "changes", "contract", "fields", "snapshot", "revision", "batch", "layouts", "observe", "commands", "live", "language", "mailbox"}, r.Route) || r.Route == "texts" && a.config.Writing != nil {
 			return fmt.Errorf("reserved API route %s", r.Route)
 		}
 		if r.Alias == "" {
@@ -1048,6 +1053,9 @@ func (a *Engine) checkModel() error {
 			if f.Ref == "" && strings.HasSuffix(f.Name, "_fk") {
 				f.Ref = refs[strings.Split(f.Name, "_")[1]]
 
+			}
+			if f.Chosen && (f.Key != "id" || a.isLine(r.Route)) {
+				return fmt.Errorf("only the number of a record can be chosen, not %s", f.Name)
 			}
 			if f.Pattern != "" {
 				if c := browserClass(f.Pattern); c != "" {
@@ -1221,6 +1229,9 @@ func (a *Engine) checkModel() error {
 		return err
 	}
 	if err := a.checkLocks(); err != nil {
+		return err
+	}
+	if err := a.checkArrangements(); err != nil {
 		return err
 	}
 	if err := a.checkSpreads(); err != nil {

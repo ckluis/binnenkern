@@ -23,7 +23,7 @@ func valuesFor(res *Resource, form url.Values) (Row, error) {
 			// Each ticked box sends one number, next to an empty value.
 			val = strings.Trim(strings.Join(form[name], ","), ", ")
 		}
-		if val == "" && f.Optional {
+		if val == "" && (f.Optional || f.Chosen) {
 			vals[name] = nil
 			continue
 		}

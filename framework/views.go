@@ -743,7 +743,7 @@ func (v *view) functions(ctx Row) template.FuncMap {
 			f := v.a.feature(name)
 			k, n, _ := strings.Cut(f.Target, ":")
 			return f.Enabled && v.a.permits(n, k == "action", v.a.policy == nil)
-		}, "goal": v.a.objective, "topics": v.a.topics, "quarter": v.a.quarter, "prior": v.a.prior, "periods": v.a.periods, "periodName": v.a.periodName, "closedThrough": v.closedThrough, "periodSpan": func(period string) (Row, error) {
+		}, "goal": v.a.objective, "topics": v.a.topics, "quarter": v.a.quarter, "prior": v.a.prior, "yearBefore": v.a.yearBefore, "monthsOf": v.a.monthsOf, "arrange": v.arrange, "periods": v.a.periods, "periodName": v.a.periodName, "closedThrough": v.closedThrough, "periodSpan": func(period string) (Row, error) {
 			from, until, ok := v.a.span(period)
 			if !ok {
 				return nil, fmt.Errorf("use a period such as 2026-11")

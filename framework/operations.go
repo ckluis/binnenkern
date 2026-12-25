@@ -95,6 +95,10 @@ func (a *Engine) apply(s *State, r Resource, id int, input Row, runRule bool) (R
 	}
 	return x, e
 }
+
+// highestChosen leaves room for the numbers that follow by themselves.
+const highestChosen = 999999999
+
 func (a *Engine) applyOperation(s *State, r Resource, id int, input Row, runRule bool, action string) (Row, error) {
 	pk, rev := r.prefix()+"_id", r.prefix()+"_version"
 	create := id == 0
@@ -148,6 +152,20 @@ func (a *Engine) applyOperation(s *State, r Resource, id int, input Row, runRule
 	var x Row
 	if create {
 		id = max(s.Sequences[r.Route], s.last(r.Route)) + 1
+		if f := r.field(pk); f.Chosen && input[pk] != nil {
+			n := num(input[pk])
+			if input[pk] != float64(n) || n < 1 || n > highestChosen {
+				return nil, fmt.Errorf("%s is a whole number from 1 to %d", f.Label, highestChosen)
+			}
+			if y := s.find(r.Route, n); y != nil {
+				return nil, fmt.Errorf("%d is already %s", n, a.recordTitle(r, y))
+			}
+			id = n
+		}
+		if r.field(pk).Chosen {
+			input = maps.Clone(input)
+			delete(input, pk)
+		}
 		x = Row{"id": float64(id), "version": float64(1)}
 	} else {
 		x = s.edit(r.Route, id)
