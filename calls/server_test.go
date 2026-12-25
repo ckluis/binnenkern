@@ -53,10 +53,11 @@ type browser struct {
 	mu     sync.Mutex
 	got    map[string][]*rtp.Packet // by the name of the place
 	stop   chan struct{}
+	with   webrtc.Configuration
 }
 
 func (b *browser) offer(places int) string {
-	c, e := webrtc.NewPeerConnection(webrtc.Configuration{})
+	c, e := webrtc.NewPeerConnection(b.with)
 	if e != nil {
 		b.t.Fatal(e)
 	}
@@ -115,9 +116,12 @@ func (b *browser) offer(places int) string {
 }
 
 // enter joins and sends until the browser goes.
-func enter(t *testing.T, s *Server, id string, first uint16) *browser {
+func enter(t *testing.T, s *Server, id string, first uint16, with ...webrtc.Configuration) *browser {
 	t.Helper()
 	b := &browser{t: t, s: s, id: id}
+	if len(with) > 0 {
+		b.with = with[0]
+	}
 	answer, e := s.Enter(context.Background(), "room", id, b.offer(3), func() { b.news.Add(1) })
 	if e != nil {
 		t.Fatal(e)

@@ -38,11 +38,14 @@ type Options struct {
 	// Address is the public address, when this computer does not have it itself,
 	// such as behind a router or in a container.
 	Address []string
+	// Relay is a second way for networks that let only websites through.
+	Relay *Relay
 }
 
 // Server holds the calls that go on.
 type Server struct {
 	api   *webrtc.API
+	relay *relay
 	close []func() error
 
 	mu    sync.Mutex
@@ -181,8 +184,23 @@ func Listen(o Options) (*Server, error) {
 	mux := webrtc.NewICETCPMux(quiet.NewLogger("ice"), tcp, 64)
 	s.close = append(s.close, mux.Close)
 	e.SetICETCPMux(mux)
+	if o.Relay != nil {
+		if s.relay, x = o.Relay.start(o.Port, quiet); x != nil {
+			s.Close()
+			return nil, x
+		}
+		s.close = append(s.close, s.relay.server.Close)
+	}
 	s.api = webrtc.NewAPI(webrtc.WithMediaEngine(m), webrtc.WithInterceptorRegistry(i), webrtc.WithSettingEngine(e))
 	return s, nil
+}
+
+// Ways are the other ways to this server, with a password for one browser.
+func (s *Server) Ways() []bk.CallWay {
+	if s.relay == nil {
+		return nil
+	}
+	return []bk.CallWay{s.relay.way()}
 }
 
 // Close ends all calls.

@@ -58,6 +58,15 @@ type CallServer interface {
 	Close() error
 }
 
+// CallWay is another way for browsers to a CallServer that has the method Ways,
+// for networks that let nothing but websites through. It is what a browser
+// wants to know about a TURN server.
+type CallWay struct {
+	URLs       []string `json:"urls"`
+	Username   string   `json:"username"`
+	Credential string   `json:"credential"`
+}
+
 //go:embed call.js
 var callJS string
 
@@ -395,8 +404,14 @@ func (a *Engine) callHTTP(w http.ResponseWriter, r *http.Request) bool {
 			a.leaveCall(about, me.id)
 		}
 		reply(w, Row{"ok": true})
+	case "ways":
+		ways := []CallWay{}
+		if x, ok := a.opt.Calls.(interface{ Ways() []CallWay }); ok {
+			ways = append(ways, x.Ways()...)
+		}
+		reply(w, Row{"ways": ways})
 	default:
-		result(w, nil, fmt.Errorf("choose enter, say or leave"))
+		result(w, nil, fmt.Errorf("choose ways, enter, say or leave"))
 	}
 	return true
 }

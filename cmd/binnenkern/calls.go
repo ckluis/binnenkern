@@ -25,7 +25,11 @@ func startCalls() (stop func()) {
 	// The address is only needed where this computer does not have its public
 	// address itself.
 	address := strings.FieldsFunc(os.Getenv("BINNENKERN_CALLS_ADDRESS"), func(r rune) bool { return r == ',' || r == ' ' })
-	s, e := calls.Listen(calls.Options{Port: n, Address: address})
+	o := calls.Options{Port: n, Address: address}
+	if way := os.Getenv("BINNENKERN_CALLS_RELAY"); way != "" {
+		o.Relay = &calls.Relay{Public: way, Listen: os.Getenv("BINNENKERN_CALLS_RELAY_LISTEN"), Certificate: os.Getenv("BINNENKERN_CALLS_RELAY_CERTIFICATE"), Key: os.Getenv("BINNENKERN_CALLS_RELAY_KEY")}
+	}
+	s, e := calls.Listen(o)
 	if e != nil {
 		log.Fatal(e)
 	}

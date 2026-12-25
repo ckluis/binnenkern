@@ -104,7 +104,11 @@ function limitLine(i,[bits,scale],frames){
 async function connectCall(){
  const turn=++call.again
  call.events?.close();call.line?.close()
- const line=call.line=new RTCPeerConnection({bundlePolicy:'max-bundle'})
+ // Networks that let only websites through need another way. The browser tries
+ // all of them and takes the best.
+ const {ways}=await callPost({do:'ways'})
+ if(turn!==call.again)return
+ const line=call.line=new RTCPeerConnection({bundlePolicy:'max-bundle',iceServers:ways})
  call.out=['audio','video','video'].map(kind=>line.addTransceiver(kind,{direction:'sendonly'}))
  const places=+(call.box.dataset.places||7)
  for(let i=0;i<places;i++){line.addTransceiver('audio',{direction:'recvonly'});line.addTransceiver('video',{direction:'recvonly'})}
