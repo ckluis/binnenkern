@@ -16,7 +16,10 @@ type slot struct {
 	kind webrtc.RTPCodecType
 	name string
 
-	mu    sync.Mutex
+	mu sync.Mutex
+	// open is set when the connection is there. A picture that goes out before
+	// is lost, and the ones after it would need it.
+	open  bool
 	out   webrtc.TrackLocalWriter
 	ssrc  uint32
 	codec uint8
@@ -68,10 +71,11 @@ func (s *slot) play(from *source) {
 	}
 }
 
-// anew waits for a whole picture and asks for one.
+// anew waits for a whole picture and asks for one, as soon as there is a
+// connection.
 func (s *slot) anew() {
 	s.mu.Lock()
-	s.fresh = true
+	s.fresh, s.open = true, true
 	from := s.source
 	s.mu.Unlock()
 	if from != nil {
@@ -83,7 +87,7 @@ func (s *slot) anew() {
 func (s *slot) pass(from *source, p *rtp.Packet, starts bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.out == nil || s.source != from {
+	if s.out == nil || s.source != from || s.kind == webrtc.RTPCodecTypeVideo && !s.open {
 		return
 	}
 	now := time.Now()

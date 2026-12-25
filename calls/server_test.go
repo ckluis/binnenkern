@@ -27,6 +27,13 @@ func freePort(t *testing.T) int {
 }
 func serving(t *testing.T) *Server {
 	s, e := Listen(Options{Port: freePort(t)})
+	for range 5 {
+		if e == nil {
+			break
+		}
+		// Another program took the port meanwhile.
+		s, e = Listen(Options{Port: freePort(t)})
+	}
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -221,7 +228,7 @@ func TestCall(t *testing.T) {
 	}
 
 	// Whoever comes next takes the place, and the stream goes on.
-	before := len(b.packets(sound))
+	before := map[string]int{sound: len(b.packets(sound)), seen: len(b.packets(seen))}
 	s.Leave("room", "a")
 	a.away()
 	d := enter(t, s, "d", 30000)
@@ -231,7 +238,7 @@ func TestCall(t *testing.T) {
 	b.hears("d", bk.CallCamera)
 	for _, mid := range []string{sound, seen} {
 		list := b.packets(mid)
-		if len(list) <= before/2 {
+		if len(list) <= before[mid] {
 			t.Fatal("nothing new arrived")
 		}
 		for i := 1; i < len(list); i++ {
