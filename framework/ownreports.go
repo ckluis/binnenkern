@@ -3,7 +3,6 @@ package binnenkern
 import (
 	"cmp"
 	_ "embed"
-	"encoding/csv"
 	"encoding/json"
 	"fmt"
 	"maps"
@@ -31,6 +30,8 @@ type OwnReports struct {
 	// Ready are the reports that come with the application.
 	Ready  map[string]ReadyReport `json:"Ready,omitempty"`
 	Boards *OwnBoards             `json:"Boards,omitempty"`
+	// Sends lets people send them by email at fixed times.
+	Sends *ReportSends `json:"Sends,omitempty"`
 }
 type OwnBoards struct {
 	Resource, Name, Tiles, Owner, Shared, Removed string
@@ -108,6 +109,9 @@ func (a *Engine) checkOwnReports() error {
 			return fmt.Errorf("ready report %q: %w", name, e)
 		}
 	}
+	if e := a.checkSends(); e != nil {
+		return e
+	}
 	b := c.Boards
 	if b == nil {
 		return nil
@@ -140,7 +144,11 @@ func (a *Engine) checkReport(r *Resource, q url.Values) error {
 		}
 	}
 	for _, text := range q["sum"] {
-		if _, ok := a.readSum(r, text); !ok {
+		if strings.HasPrefix(text, "=") {
+			if _, e := (&reportAsk{a: a, r: r}).calc(text); e != nil {
+				return fmt.Errorf("cannot work out %q: %w", text, e)
+			}
+		} else if _, ok := a.readSum(r, text); !ok {
 			return fmt.Errorf("cannot work out %q", text)
 		}
 	}
@@ -177,7 +185,12 @@ func reportQuery(q url.Values) string {
 }
 
 // tidyReport turns the plain fields of a form into the address of a report.
-func tidyReport(q url.Values) (url.Values, bool) {
+// A calculation with a mistake stays, so that the page can say what it is.
+func (a *Engine) tidyReport(q url.Values) (url.Values, bool) {
+	if q.Has("calcText") {
+		next, e := a.addCalc(q)
+		return next, e == nil
+	}
 	next, tidy := tidyList(q)
 	if !tidy {
 		next = maps.Clone(q)
@@ -393,7 +406,7 @@ func (a *Engine) ownReportsHTTP(w http.ResponseWriter, r *http.Request, editor b
 		return true
 	}
 	root, id, _ := strings.Cut(strings.TrimPrefix(r.URL.Path, "/"), "/")
-	if root != "own-reports" && (root != "own-boards" || c.Boards == nil) {
+	if root != "own-reports" && (root != "own-boards" || c.Boards == nil) && (root != "own-sends" || c.Sends == nil) {
 		return false
 	}
 	if r.Method != "POST" {
@@ -407,10 +420,13 @@ func (a *Engine) ownReportsHTTP(w http.ResponseWriter, r *http.Request, editor b
 	}
 	var x Row
 	var e error
-	if root == "own-reports" {
+	switch root {
+	case "own-reports":
 		x, e = a.keepReport(id, r.PostForm)
-	} else {
+	case "own-boards":
 		x, e = a.keepBoard(id, r.PostForm)
+	default:
+		x, e = a.keepSend(id, r.PostForm)
 	}
 	if e == nil && r.Header.Get("Accept") != "application/json" {
 		next := x["href"].(string)
@@ -462,64 +478,7 @@ func (a *Engine) reportCSV(w http.ResponseWriter, name string, x *reportAnswer) 
 	w.Header().Set("Content-Type", "text/csv; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="%s-%s.csv"`, cmp.Or(plainName(name, 60), "report"), a.day(0)))
-	fmt.Fprint(w, "\ufeff")
-	out := csv.NewWriter(w)
-	out.UseCRLF = true
-	var head []string
-	if len(x.By) > 0 {
-		head = append(head, sheetText(x.By[0].Label))
-	}
-	unit := func(m reportHead) string {
-		if m.Unit != "" && m.Unit != "days" {
-			return m.Label + " (" + m.Unit + ")"
-		}
-		return m.Label
-	}
-	for _, s := range x.Series {
-		head = append(head, sheetText(s.Label))
-	}
-	for i, m := range x.Sums {
-		if len(x.Series) > 0 && i == 0 {
-			head = append(head, "Total")
-		} else {
-			head = append(head, sheetText(unit(m)))
-		}
-		if x.Against != "" {
-			head = append(head, sheetText(unit(m)+", "+x.Against))
-		}
-	}
-	out.Write(head)
-	line := func(row reportGroup, label string) {
-		var cells []string
-		if len(x.By) > 0 {
-			cells = append(cells, sheetText(label))
-		}
-		for _, cell := range row.Cells {
-			cells = append(cells, plain(cell.Number))
-		}
-		for i := range x.Sums {
-			cells = append(cells, plain(row.Values[i].Number))
-			if x.Against != "" {
-				was := ""
-				if len(row.Before) > 0 {
-					was = plain(row.Before[i].Number)
-				}
-				cells = append(cells, was)
-			}
-		}
-		out.Write(cells)
-	}
-	for _, row := range x.Rows {
-		label := row.Label
-		if key, ok := row.Key.(string); ok && x.Timed {
-			label = key
-		}
-		line(row, label)
-	}
-	if len(x.By) == 0 {
-		line(x.Total, "")
-	}
-	out.Flush()
+	x.csv(w)
 }
 
 // put writes a report or a board. Its maker changes it, and an administrator
@@ -645,7 +604,7 @@ func (a *Engine) ownReportTools() []Row {
 	on := Row{"type": "string", "enum": routes}
 	return []Row{
 		tool("report_choices", "List the reports that are kept, or with on what records of that kind can be grouped by and what can be worked out.", schema(Row{"on": on})),
-		tool("report", "Count and add up records in groups. by is a field, or a day such as sor_booked:month, twice at most. sum is count, FIELD:sum, avg, med, min or max, or DAY..DAY:avg for how many days lie between two days. where is FIELD:OP:VALUE as on a list. dated names the day that period is about, such as thisMonth, 2026-Q3 or 2026-01-05..2026-02-04, and compare is prior or year. report gives the number or name of a kept one instead.", schema(Row{"on": on, "report": text, "by": list, "sum": list, "where": list, "scope": text, "q": text, "dated": text, "period": text, "compare": Row{"type": "string", "enum": []string{"prior", "year"}}, "sort": text, "limit": Row{"type": "integer", "minimum": 0, "maximum": mostGroups}})),
+		tool("report", "Count and add up records in groups. by is a field, or a day such as sor_booked:month, twice at most. sum is count, FIELD:sum, avg, med, min or max, or DAY..DAY:avg for how many days lie between two days. A sum can also be worked out from others: =([a:sum]-[b:sum])/[a:sum]|%|Margin has a calculation with + - * / min, max, up and total([a:sum]), then % for a percentage or nothing, then its name. where is FIELD:OP:VALUE as on a list. dated names the day that period is about, such as thisMonth, 2026-Q3 or 2026-01-05..2026-02-04, and compare is prior or year. report gives the number or name of a kept one instead.", schema(Row{"on": on, "report": text, "by": list, "sum": list, "where": list, "scope": text, "q": text, "dated": text, "period": text, "compare": Row{"type": "string", "enum": []string{"prior", "year"}}, "sort": text, "limit": Row{"type": "integer", "minimum": 0, "maximum": mostGroups}})),
 	}
 }
 func (a *Engine) ownReportCall(name string, in Row) (any, error) {

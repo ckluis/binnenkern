@@ -490,6 +490,8 @@ type Engine struct {
 	// chain lists the rules behind the change that is made now.
 	stopAutomations    context.CancelFunc
 	automationsDone    chan struct{}
+	stopSends          context.CancelFunc
+	sendsDone          chan struct{}
 	stopOutside        context.CancelFunc
 	outsideDone        chan struct{}
 	automatedAt, chain string
@@ -861,6 +863,7 @@ func Open(o Options) (*Engine, error) {
 		a.startBoxes()
 		a.startSchedules()
 		a.startAutomations()
+		a.startSends()
 		a.startOutside()
 		if a.group != nil && !o.ReadAPI {
 			a.group.startDealings()
@@ -895,6 +898,11 @@ func (a *Engine) Close() {
 		a.stopOutside()
 		<-a.outsideDone
 		a.stopOutside = nil
+	}
+	if a.stopSends != nil {
+		a.stopSends()
+		<-a.sendsDone
+		a.stopSends = nil
 	}
 	if a.stopAutomations != nil {
 		a.stopAutomations()

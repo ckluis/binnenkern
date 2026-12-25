@@ -454,6 +454,9 @@ func (a *Engine) inbox() Row {
 	for _, x := range a.undelivered() {
 		add(unsent, x)
 	}
+	for _, x := range a.unsentReports() {
+		add(unsent, x)
+	}
 	finish(unsent)
 	undone := begin("schedules", "Schedules with a problem", "/inbox?source=schedules")
 	for _, x := range a.stuck() {

@@ -405,7 +405,9 @@ func (m *mailing) belongs(x *received, party record) (route string, id int, answ
 				before = list[0]
 			}
 		}
-		if before != nil {
+		// An answer to a report that was sent is like any other new email, since
+		// nobody can open the schedule it came from.
+		if before != nil && !m.full.isDigest(m, before) {
 			if route, id = splitRecord(before[m.about]); m.full.state.find(route, id) != nil {
 				return route, id, before
 			}

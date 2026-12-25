@@ -2312,12 +2312,30 @@ A report is an address, as a list is:
 - `on=orders` names the records. `where`, `scope` and `q` narrow them as they do on the list.
 - `by=sor_acc_fk` makes groups, twice at most. A path such as `sor_acc_fk.acc_country` follows links, and `by=sor_date:month` takes days together by `day`, `week`, `month`, `quarter` or `year`.
 - `sum=sor_total:sum` works out a number, up to six times. A number has `sum`, `avg`, `med`, `min` and `max`, a yes or no has `share`, and a link has `unique`. `sum=tsk_begun..tsk_ended:avg` counts the days between two dates, and `sum=count` the records.
+- `sum==([ivl_amount:sum]-[ivl_cost:sum])/[ivl_amount:sum]|%|Margin` works a number out from others. Names in brackets are sums as above, and need not show in the report. It knows `+ - * /`, `min`, `max`, `up` to round up, and `total([ivl_amount:sum])` for the number of the whole report. After the first bar comes `%`, `1` for a plain number, or nothing to let the framework choose, and then the name. In a web address the signs `+`, `%` and `=` have to be written as `%2B`, `%25` and `%3D`.
 - `dated=sor_date&period=thisQuarter` counts one period, and `compare=prior` or `year` sets an earlier one next to it.
 - `chart` is `bar`, `column`, `line`, `share`, `number` or `table`. `sort` and `limit` choose the order and how many groups show.
+
+A calculation is done for each group and once more for the total, so the margin of the total is right and not a sum of margins. Without one of its numbers, or divided by nothing, there is no answer. Adding days to money is refused. A role that cannot see the cost gets no margin either, so the whole report stays closed for it. A form with `calcText`, `calcName`, `calcShow` and `calcAt` takes the names that people read, such as `([Sales] - [Cost]) / [Sales]`, and `ownReportPage` gives what it needs in `Formula` and `Numbers`.
 
 Every reader gets their own answer. A report counts only the records and fields that the role of the reader opens, also when somebody else made it, and a dashboard leaves out the reports that count what the reader cannot see. A role needs the two pages in `Pages`. A total on a dashboard and the list behind it are always the same records.
 
 PostgreSQL adds up long lists itself, and uses the totals per day that the framework keeps when they answer the question.
+
+`Sends` lets people send a report or a dashboard by email at fixed times. It needs `Mail`, and a list that no role opens:
+
+```json
+"Sends": {"Resource": "report_schedules", "Owner": "rps_usr_fk", "What": "rps_what", "Rule": "rps_rule",
+  "Next": "rps_next", "Last": "rps_last", "Detail": "rps_detail", "Removed": "rps_removed"}
+```
+
+- It goes every day, every working day, every week or every month, at a time in `TimeZone`. It can go to people and to whole roles, and a role means whoever has it at that moment. Only people with a sign-in that opens the page can get it, at the address they sign in with or the one in `Calendar.Address`.
+- The numbers are worked out when the email leaves, once for each receiver and with the rights they have then. The list of emails says that a report went out, and never what was in it. Somebody who lost a role in between gets nothing.
+- The emails and the next time are saved together, so nothing goes twice. After a server was off, a report goes once and not for every day that was missed.
+- Whoever gets a report can stop it for themselves. It ends by itself when the report is removed or its maker can no longer sign in, and the maker finds that in the inbox.
+- Links in the email need the address of the server, in `BINNENKERN_ADDRESS`.
+
+A page posts to `/own-sends` with `report` or `board`, `every`, `weekday`, `monthday`, `at`, `to`, `file` and `some`, and to `/own-sends/4` with `now`, `stop` or `remove`. `ownReportPage` and `ownBoard` give the choices in `Send`.
 
 `ownReportPage` and `ownBoard` give a page what it needs to draw. `{{.Answer.Draw 20}}` draws the chart with at most 20 groups. Give the scrolling part of the page `data-build`, so that a choice does not load the whole page again. `GET /api/own-reports` answers the same address as JSON, or as a file with `format=csv`. Agents have the tools `report_choices` and `report`. `binnenkern verify` checks every ready report.
 

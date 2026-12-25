@@ -1213,10 +1213,13 @@ type letter struct {
 	id       int
 	from, to []string
 	raw      []byte
+	// digest tells that raw is not what leaves. The report is worked out first.
+	digest bool
 }
 
-// writeLetter builds the message of an email.
-func (a *Engine) writeLetter(m *mailing, x Row) (*letter, error) {
+// writeLetter builds the message of an email. A report goes along only on its
+// way to who it is for, so nobody else can open it.
+func (a *Engine) writeLetter(m *mailing, x Row, report ...*digest) (*letter, error) {
 	k := a.filing()
 	to, e := addresses(argString(x, m.to))
 	if e != nil {
@@ -1281,7 +1284,7 @@ func (a *Engine) writeLetter(m *mailing, x Row) (*letter, error) {
 		if x[m.author] == nil {
 			// No program answers this one, so two of them never write in turns.
 			header("Auto-Submitted", "auto-replied")
-		} else if argString(x, m.rule) != "" {
+		} else if argString(x, m.rule) != "" || a.isDigest(m, x) {
 			header("Auto-Submitted", "auto-generated")
 		}
 		if m.Incoming != nil {
@@ -1304,6 +1307,11 @@ func (a *Engine) writeLetter(m *mailing, x Row) (*letter, error) {
 		q := quotedprintable.NewWriter(&b)
 		q.Write([]byte(strings.ReplaceAll(argString(x, m.body), "\n", "\r\n") + "\r\n"))
 		q.Close()
+	}
+	if len(report) > 0 {
+		report[0].write(&b, random)
+		out.raw = b.Bytes()
+		return out, nil
 	}
 	if a.withInvitation(&b, m, x, random, text) {
 		out.raw = b.Bytes()
@@ -1487,7 +1495,13 @@ func (a *Engine) mailNext(ctx context.Context, now time.Time) (bool, error) {
 	if e != nil || l == nil {
 		return e == nil, e
 	}
-	sent := a.opt.Mailer.outlet(l.from).send(ctx, l)
+	var sent error
+	if l.digest {
+		sent = a.fillDigest(l)
+	}
+	if sent == nil {
+		sent = a.opt.Mailer.outlet(l.from).send(ctx, l)
+	}
 	return true, a.settleMail(l.id, sent, a.now())
 }
 func (a *Engine) dueMail(now time.Time) Row {
@@ -1555,6 +1569,9 @@ func (a *Engine) claimMail(now time.Time) (*letter, error) {
 		return stop(mailKept, "")
 	}
 	l, e := a.writeLetter(m, x)
+	if e == nil {
+		l.digest = a.isDigest(m, x)
+	}
 	if e != nil {
 		return stop(mailFailed, e.Error())
 	}
@@ -1587,6 +1604,10 @@ func (a *Engine) settleMail(id int, sent error, now time.Time) error {
 		}
 		detail := []rune(sent.Error())
 		y[m.detail] = string(detail[:min(len(detail), cmp.Or(m.r.field(m.Emails.Detail).Limit, 300))])
+		if omitted := (mailOmitted{}); errors.As(sent, &omitted) {
+			y[m.status] = mailCanceled
+			return
+		}
 		fault := &mailFault{}
 		if tries := num(y[m.tries]); errors.As(sent, &fault) && fault.again && tries < mailTries && argString(y, m.to) != erasedMail {
 			// After 1, 4, 16, 64 and 256 minutes.

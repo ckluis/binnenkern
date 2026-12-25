@@ -508,7 +508,7 @@ func (a *Engine) page(w http.ResponseWriter, r *http.Request, parts []string) {
 		return
 	}
 	if a.ownReportsPage(folder) {
-		if next, ok := tidyReport(v.args); ok {
+		if next, ok := a.tidyReport(v.args); ok {
 			http.Redirect(w, r, address("/"+parts[0], next), 303)
 			return
 		}

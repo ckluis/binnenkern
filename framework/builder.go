@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"math/big"
 	"net/url"
 	"slices"
@@ -24,6 +25,8 @@ import (
 // counts only what the person who reads it can see.
 //
 //	on=orders&by=sor_booked:month&by=sor_status&sum=sor_amount:sum
+// A sum can also be worked out from others, see calculations.go.
+//
 //	on=tasks&by=tsk_tem_fk&sum=tsk_begun..tsk_ended:med&dated=tsk_ended&period=lastQuarter
 
 const (
@@ -50,6 +53,10 @@ type reportBy struct {
 type reportSum struct {
 	Key, How, Label, Unit string
 	f, until              *Field
+	// part is its place in what is gathered. A calculation has none, and works
+	// with several.
+	part int
+	calc *reportCalc
 }
 
 // adds tells whether the numbers of the groups add up to the total.
@@ -74,11 +81,13 @@ func (p *reportAsk) watches() []string {
 }
 
 type reportAsk struct {
-	a     *Engine
-	r     *Resource
-	v     *view
-	by    []reportBy
-	sums  []reportSum
+	a    *Engine
+	r    *Resource
+	v    *view
+	by   []reportBy
+	sums []reportSum
+	// parts are the numbers to gather, for the sums and for calculations.
+	parts []reportSum
 	dated string
 	// period is what the address says, such as thisMonth.
 	period, compare, chart, sort string
@@ -262,15 +271,23 @@ func (a *Engine) readReport(ask url.Values, cache map[string][]Row) (*reportAsk,
 		if text == "" || slices.ContainsFunc(p.sums, func(m reportSum) bool { return m.Key == text }) {
 			continue
 		}
-		m, ok := a.readSum(r, text)
-		if !ok || len(p.sums) == mostSums {
+		if len(p.sums) == mostSums {
 			return nil, errReport
 		}
-		p.sums = append(p.sums, m)
+		if strings.HasPrefix(text, "=") {
+			m, e := p.calc(text)
+			if e != nil {
+				return nil, e
+			}
+			p.sums = append(p.sums, m)
+		} else if i := p.part(text); i >= 0 {
+			p.sums = append(p.sums, p.parts[i])
+		} else {
+			return nil, errReport
+		}
 	}
 	if len(p.sums) == 0 {
-		m, _ := a.readSum(r, "count")
-		p.sums = []reportSum{m}
+		p.sums = []reportSum{p.parts[p.part("count")]}
 	}
 	if p.dated != "" {
 		f, _ := a.path(r, p.dated)
@@ -314,6 +331,9 @@ const (
 type gathered struct {
 	n  int
 	of []gatheredSum
+	// rest tells that these are the groups that are left out together, so only
+	// what adds up is known.
+	rest bool
 }
 type gatheredSum struct {
 	count          int
@@ -327,45 +347,6 @@ type gatheredAll struct {
 	at map[spotOf]*gathered
 	// first is how many groups there are, also those that are left out.
 	first, second int
-}
-
-// number gives a value, or nothing when no record has one.
-func (g *gathered) number(i int, m reportSum) any {
-	if g == nil {
-		if m.adds() || m.How == "unique" {
-			return 0.0
-		}
-		return nil
-	}
-	if m.How == "count" {
-		return float64(g.n)
-	}
-	s := g.of[i]
-	if m.How == "unique" {
-		return float64(s.count)
-	}
-	var n *big.Rat
-	switch m.How {
-	case "sum":
-		return asAmount(s.sum)
-	case "min":
-		n = s.low
-	case "max":
-		n = s.high
-	case "med":
-		n = s.mid
-	default:
-		if s.count > 0 {
-			n = new(big.Rat).Quo(s.sum, big.NewRat(int64(s.count), 1))
-			if m.How == "share" {
-				n.Mul(n, big.NewRat(100, 1))
-			}
-		}
-	}
-	if n == nil {
-		return nil
-	}
-	return asAmount(n)
 }
 
 // bucket is the first day of the week, month, quarter or year of a day.
@@ -473,7 +454,7 @@ func (p *reportAsk) reading(b reportBy) func(Row) string {
 	}
 }
 func (p *reportAsk) addUp(rows []Row) *gatheredAll {
-	out := &gatheredAll{at: map[spotOf]*gathered{{level: inAll}: {of: make([]gatheredSum, len(p.sums))}}}
+	out := &gatheredAll{at: map[spotOf]*gathered{{level: inAll}: {of: make([]gatheredSum, len(p.parts))}}}
 	var keys []func(Row) string
 	for _, b := range p.by {
 		keys = append(keys, p.reading(b))
@@ -488,8 +469,8 @@ func (p *reportAsk) addUp(rows []Row) *gatheredAll {
 				spots = append(spots, spotOf{level: eachSecond, b: second}, spotOf{a: first, b: second})
 			}
 		}
-		values := make([]*big.Rat, len(p.sums))
-		for i, m := range p.sums {
+		values := make([]*big.Rat, len(p.parts))
+		for i, m := range p.parts {
 			switch {
 			case m.f == nil || x[m.f.Name] == nil:
 			case m.until != nil:
@@ -508,7 +489,7 @@ func (p *reportAsk) addUp(rows []Row) *gatheredAll {
 		for _, at := range spots {
 			g := out.at[at]
 			if g == nil {
-				g = &gathered{of: make([]gatheredSum, len(p.sums))}
+				g = &gathered{of: make([]gatheredSum, len(p.parts))}
 				out.at[at] = g
 				if at.level == eachFirst {
 					out.first++
@@ -517,7 +498,7 @@ func (p *reportAsk) addUp(rows []Row) *gatheredAll {
 				}
 			}
 			g.n++
-			for i, m := range p.sums {
+			for i, m := range p.parts {
 				s := &g.of[i]
 				if m.How == "unique" {
 					if value := x[m.f.Name]; value != nil && !s.seen[plain(value)] {
@@ -562,6 +543,12 @@ func (p *reportAsk) addUp(rows []Row) *gatheredAll {
 	return out
 }
 
+// sorted is the number that puts the groups in order.
+func (p *reportAsk) sorted() int {
+	key := strings.TrimPrefix(p.sort, "-")
+	return max(0, slices.IndexFunc(p.sums, func(m reportSum) bool { return m.Key == key }))
+}
+
 // question writes the report in SQL, or tells that PostgreSQL cannot answer
 // it. The stored totals of a list are smaller than the list itself.
 func (p *reportAsk) question(l *list) (string, []any, bool) {
@@ -584,7 +571,8 @@ func (p *reportAsk) question(l *list) (string, []any, bool) {
 		count = "coalesce(sum(n),0)"
 	}
 	order, cols, picked := count, "", ""
-	for i, m := range p.sums {
+	ranks := make([]string, len(p.parts))
+	for i, m := range p.parts {
 		c, one, sorted := "", "m"+strconv.Itoa(i), ""
 		switch m.How {
 		case "count":
@@ -610,9 +598,14 @@ func (p *reportAsk) question(l *list) (string, []any, bool) {
 		}
 		cols += fmt.Sprintf(",json_build_array(%s) AS o%d", c, i)
 		picked += fmt.Sprintf(",z.o%d", i)
-		if i == 0 && p.sort == "" || strings.TrimPrefix(p.sort, "-") == m.Key {
-			order = sorted
+		if ranks[i] = sorted; m.How == "sum" {
+			ranks[i] = "coalesce(" + sorted + ",0)"
 		}
+	}
+	if m := p.sums[p.sorted()]; m.calc == nil {
+		order = ranks[m.part]
+	} else if !m.calc.wholes() {
+		order = m.calc.rankSQL(m.calc.x, ranks)
 	}
 	for i := range 2 {
 		name := string(rune('a' + i))
@@ -659,7 +652,7 @@ func (p *reportAsk) fromRecords(l *list) (from string, keys, values []string, ok
 		}
 		keys = append(keys, "("+expr+")::text AS k"+string(rune('a'+i)))
 	}
-	for i, m := range p.sums {
+	for i, m := range p.parts {
 		if m.f == nil {
 			continue
 		}
@@ -713,7 +706,7 @@ func (p *reportAsk) fromStored(l *list) (from string, keys, values []string, mor
 		}
 	}
 	var sums []string
-	for _, m := range p.sums {
+	for _, m := range p.parts {
 		switch m.How {
 		case "count":
 		case "sum", "avg":
@@ -762,7 +755,7 @@ func (p *reportAsk) fromStored(l *list) (from string, keys, values []string, mor
 		keys = append(keys, expr+" AS k"+string(rune('a'+i)))
 	}
 	values = []string{"x.n"}
-	for i, m := range p.sums {
+	for i, m := range p.parts {
 		if m.f != nil {
 			at := strconv.Itoa(kept.at(m.f.Name))
 			values = append(values, fmt.Sprintf("x.s%s AS m%d,x.c%s AS c%d", at, i, at, i))
@@ -798,8 +791,8 @@ func (p *reportAsk) answered(l *list, text string, args []any) (*gatheredAll, er
 				at.b, out.second = key(x[2]), num(x[4])
 			}
 			n, _ := x[3].(string)
-			g := &gathered{n: parseID(n), of: make([]gatheredSum, len(p.sums))}
-			for i, m := range p.sums {
+			g := &gathered{n: parseID(n), of: make([]gatheredSum, len(p.parts))}
+			for i, m := range p.parts {
 				pair, _ := x[5+i].([]any)
 				if len(pair) != 2 {
 					continue
@@ -829,7 +822,7 @@ func (p *reportAsk) answered(l *list, text string, args []any) (*gatheredAll, er
 		}
 	}
 	if all := (spotOf{level: inAll}); out.at[all] == nil {
-		out.at[all] = &gathered{of: make([]gatheredSum, len(p.sums))}
+		out.at[all] = &gathered{of: make([]gatheredSum, len(p.parts))}
 	}
 	return out, nil
 }
@@ -1048,9 +1041,11 @@ func (p *reportAsk) work() (*reportAnswer, error) {
 	}
 	all := got.at[spotOf{level: inAll}]
 	out.Count, out.Groups = all.n, got.first
-	out.Total = p.group(all, spotOf{level: inAll}, "Total")
+	out.Total = p.group(all, all, spotOf{level: inAll}, "Total")
+	var then *gathered
 	if before != nil {
-		p.against(&out.Total, before.at[spotOf{level: inAll}], true)
+		then = before.at[spotOf{level: inAll}]
+		p.against(&out.Total, then, then, true)
 	}
 	if len(p.by) == 0 {
 		out.Groups = 0
@@ -1072,21 +1067,21 @@ func (p *reportAsk) work() (*reportAnswer, error) {
 	}
 	for _, key := range keys {
 		at := spotOf{level: eachFirst, a: key}
-		row := p.group(got.at[at], at, "")
+		row := p.group(got.at[at], all, at, "")
 		if len(p.by) == 2 {
 			row.Cells = p.cells(out, got, key)
 		}
 		if before != nil {
-			then, ok := at, first.Step == ""
+			was, ok := at, first.Step == ""
 			if first.Step != "" && first.Path == p.dated && key != noGroup && start != "" {
 				// The third week is compared with the third week.
-				then.a, ok = after(p.a.bucket(oldFrom, first.Step), first.Step, bucketsBetween(start, key, first.Step)), true
+				was.a, ok = after(p.a.bucket(oldFrom, first.Step), first.Step, bucketsBetween(start, key, first.Step)), true
 			}
-			p.against(&row, before.at[then], ok)
+			p.against(&row, before.at[was], then, ok)
 		}
 		out.Rows = append(out.Rows, row)
 	}
-	p.name(out)
+	p.name(out, got)
 	out.Chart = p.shape(out)
 	return out, nil
 }
@@ -1148,11 +1143,11 @@ func (p *reportAsk) keys(b reportBy, got *gatheredAll, level int) []string {
 			return cmp.Compare(names[x], names[y])
 		})
 	} else {
-		i := max(0, slices.IndexFunc(p.sums, func(m reportSum) bool { return m.Key == order }))
+		sum, all := p.sums[p.sorted()], got.at[spotOf{level: inAll}]
 		up := order != "" && !down
 		slices.SortStableFunc(keys, func(x, y string) int {
-			m, a := of(x).number(i, p.sums[i]).(float64)
-			n, b := of(y).number(i, p.sums[i]).(float64)
+			m, a := p.figure(of(x), all, sum).(float64)
+			n, b := p.figure(of(y), all, sum).(float64)
 			switch {
 			case a != b:
 				// A group without a value comes last either way.
@@ -1184,13 +1179,13 @@ func (p *reportAsk) ahead(b reportBy, keys []string) {
 }
 
 // name gives the rows that are shown their names and links.
-func (p *reportAsk) name(out *reportAnswer) {
+func (p *reportAsk) name(out *reportAnswer, got *gatheredAll) {
 	b := p.by[0]
 	limit := len(out.Rows)
 	if p.limit > 0 && p.limit < limit {
 		limit = p.limit
 		rest := out.Rows[limit:]
-		out.Rows = append(out.Rows[:limit:limit], p.rest(out, rest))
+		out.Rows = append(out.Rows[:limit:limit], p.rest(out, got, rest))
 	}
 	var keys []string
 	for _, x := range out.Rows[:limit] {
@@ -1206,63 +1201,67 @@ func (p *reportAsk) name(out *reportAnswer) {
 
 // rest adds up the groups that are left out. An average of averages is wrong,
 // so only what adds up has a number.
-func (p *reportAsk) rest(out *reportAnswer, rows []reportGroup) reportGroup {
-	x := reportGroup{Label: "Other", Short: "Other", Rest: true, key: noGroup + "rest"}
+func (p *reportAsk) rest(out *reportAnswer, got *gatheredAll, rows []reportGroup) reportGroup {
+	all := got.at[spotOf{level: inAll}]
+	var shown []*gathered
+	for _, x := range out.Rows[:len(out.Rows)-len(rows)] {
+		shown = append(shown, got.at[spotOf{level: eachFirst, a: x.key}])
+	}
+	x := p.group(p.left(all, shown), all, spotOf{level: inAll}, "Other")
+	x.Short, x.Rest, x.key = "Other", true, noGroup+"rest"
 	if n := out.Groups - len(out.Rows) + len(rows); n > 0 {
 		x.Label = "Other (" + p.a.whole(float64(n)) + ")"
 	}
-	for i, m := range p.sums {
-		var left any
-		if m.adds() {
-			n := asFloat(out.Total.Values[i].Number)
-			for _, shown := range out.Rows[:len(out.Rows)-len(rows)] {
-				n -= asFloat(shown.Values[i].Number)
-			}
-			left = tidy(n)
-		}
-		x.Values = append(x.Values, p.value(m, left))
-	}
-	for i := range out.Series {
-		var left any
-		if p.sums[0].adds() {
+	for i, y := range out.Series {
+		if y.Rest {
 			n := 0.0
 			for _, row := range rows {
 				n += asFloat(row.Cells[i].Number)
 			}
-			left = tidy(n)
+			x.Cells = append(x.Cells, p.value(p.sums[0], tidy(n)))
+			continue
 		}
-		x.Cells = append(x.Cells, p.value(p.sums[0], left))
+		var shown []*gathered
+		for _, row := range out.Rows[:len(out.Rows)-len(rows)] {
+			shown = append(shown, got.at[spotOf{a: row.key, b: y.key}])
+		}
+		x.Cells = append(x.Cells, p.value(p.sums[0], p.figure(p.left(got.at[spotOf{level: eachSecond, b: y.key}], shown), all, p.sums[0])))
 	}
 	return x
 }
 func (p *reportAsk) value(m reportSum, n any) reportValue {
-	return reportValue{Number: n, Text: p.a.reportText(m.Unit, n, m.How != "avg" && m.How != "med")}
+	return reportValue{Number: n, Text: p.a.reportText(m.Unit, n, m.How != "avg" && m.How != "med" && (m.calc == nil || m.calc.plain))}
 }
-func (p *reportAsk) group(g *gathered, at spotOf, label string) reportGroup {
+func (p *reportAsk) group(g, all *gathered, at spotOf, label string) reportGroup {
 	x := reportGroup{Label: label, key: at.a + at.b}
 	if at.level != inAll && x.key != noGroup {
 		x.Key = x.key
 	}
-	for i, m := range p.sums {
-		x.Values = append(x.Values, p.value(m, g.number(i, m)))
+	for _, m := range p.sums {
+		x.Values = append(x.Values, p.value(m, p.figure(g, all, m)))
 	}
 	return x
 }
 
 // against adds what the group had before, and how much it grew.
-func (p *reportAsk) against(x *reportGroup, g *gathered, known bool) {
+func (p *reportAsk) against(x *reportGroup, g, all *gathered, known bool) {
 	for i, m := range p.sums {
 		var was, grew any
 		if known {
-			was = g.number(i, m)
+			was = p.figure(g, all, m)
 			if now := x.Values[i].Number; now != nil && was != nil {
-				grew = grown(now, was)
+				if grew = grown(now, was); m.Unit == "%" {
+					// From 20% to 25% is five points.
+					grew = tidy(asFloat(now) - asFloat(was))
+				}
 			}
 		}
 		x.Before = append(x.Before, p.value(m, was))
 		change := reportValue{Number: grew, Text: "—"}
 		if n, ok := grew.(float64); ok {
-			change.Text = p.a.reportText("%", n, false)
+			if change.Text = p.a.reportText("%", n, false); m.Unit == "%" {
+				change.Text = p.a.reportText("", math.Round(n*10)/10, false) + " pt"
+			}
 			if n > 0 {
 				change.Text = "+" + change.Text
 			}
@@ -1274,10 +1273,10 @@ func (p *reportAsk) against(x *reportGroup, g *gathered, known bool) {
 // series picks the groups that get a color of their own.
 func (p *reportAsk) series(out *reportAnswer, got *gatheredAll) {
 	b, m := p.by[1], p.sums[0]
-	keys := p.keys(b, got, eachSecond)
+	keys, all := p.keys(b, got, eachSecond), got.at[spotOf{level: inAll}]
 	if len(keys) > mostSeries {
 		size := func(key string) float64 {
-			return asFloat(got.at[spotOf{level: eachSecond, b: key}].number(0, m))
+			return asFloat(p.figure(got.at[spotOf{level: eachSecond, b: key}], all, m))
 		}
 		largest := slices.Clone(keys)
 		slices.SortStableFunc(largest, func(x, y string) int { return cmp.Compare(size(y), size(x)) })
@@ -1292,7 +1291,7 @@ func (p *reportAsk) series(out *reportAnswer, got *gatheredAll) {
 	}
 	p.ahead(b, keys)
 	for _, key := range keys {
-		x := p.group(got.at[spotOf{level: eachSecond, b: key}], spotOf{level: eachSecond, b: key}, "")
+		x := p.group(got.at[spotOf{level: eachSecond, b: key}], all, spotOf{level: eachSecond, b: key}, "")
 		x.Label, x.Short = p.groupName(b, key)
 		x.Href = p.records(p.condition(b, key))
 		out.Series = append(out.Series, x)
@@ -1306,15 +1305,15 @@ func (p *reportAsk) series(out *reportAnswer, got *gatheredAll) {
 	}
 }
 func (p *reportAsk) cells(out *reportAnswer, got *gatheredAll, key string) []reportValue {
-	m := p.sums[0]
-	left := asFloat(got.at[spotOf{level: eachFirst, a: key}].number(0, m))
+	m, all := p.sums[0], got.at[spotOf{level: inAll}]
+	left := asFloat(p.figure(got.at[spotOf{level: eachFirst, a: key}], all, m))
 	var cells []reportValue
 	for _, x := range out.Series {
 		if x.Rest {
 			cells = append(cells, p.value(m, tidy(left)))
 			break
 		}
-		n := got.at[spotOf{a: key, b: x.key}].number(0, m)
+		n := p.figure(got.at[spotOf{a: key, b: x.key}], all, m)
 		left -= asFloat(n)
 		cells = append(cells, p.value(m, n))
 	}

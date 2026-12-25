@@ -47,6 +47,8 @@ type boardPage struct {
 	Reports []keptReport
 	Roles   []reportEntry
 	Missing bool
+	// Send is there when the reader can send the board by email.
+	Send *sendForm
 }
 
 // onBoard finds a report by its name on a board. A board shows a report to
@@ -121,10 +123,20 @@ func (v *view) ownBoard() (*boardPage, error) {
 		out.Reports = slices.DeleteFunc(a.ownReports(), func(k keptReport) bool { return k.Broken })
 		out.Roles = a.shareWith(c.Page, out.Board.Shared)
 	}
+	var e error
+	out.Tiles, out.Hidden, e = a.tilesOf(out.Board.Tiles, out.Period, out.Board.Edits)
+	out.Send = a.sendForm("board", out.Board)
+	return out, e
+}
+
+// tilesOf works out the reports of a board for the caller. Hidden counts those
+// that the caller cannot see. Whoever may change the board finds them as gone.
+func (a *Engine) tilesOf(list []BoardTile, period string, edits bool) ([]shownTile, int, error) {
+	c, hidden := a.config.OwnReports, 0
 	var asks []*reportAsk
 	var tiles []shownTile
 	cache := map[string][]Row{}
-	for i, t := range out.Board.Tiles {
+	for i, t := range list {
 		tile := shownTile{Wide: min(max(t.Wide, 1), 4), At: i, Report: t.Report}
 		k, ok := a.onBoard(t.Report)
 		var p *reportAsk
@@ -132,17 +144,17 @@ func (v *view) ownBoard() (*boardPage, error) {
 		if ok {
 			tile.Name = k.Name
 			q, _ := url.ParseQuery(k.Query)
-			if out.Period != "" && q.Get("dated") != "" {
-				q.Set("period", out.Period)
+			if period != "" && q.Get("dated") != "" {
+				q.Set("period", period)
 			}
-			tile.Always = out.Period != "" && q.Get("dated") == ""
+			tile.Always = period != "" && q.Get("dated") == ""
 			p, e = a.readReport(q, cache)
 			q.Set("report", t.Report)
 			tile.Href = address("/"+c.Page, q)
 		}
 		if e != nil {
-			if !out.Board.Edits {
-				out.Hidden++
+			if !edits {
+				hidden++
 				continue
 			}
 			if tile.Gone = "This report was removed."; ok {
@@ -157,7 +169,7 @@ func (v *view) ownBoard() (*boardPage, error) {
 		if p != nil {
 			x, e := p.work()
 			if e != nil {
-				return nil, e
+				return nil, 0, e
 			}
 			tiles[i].Answer = x
 		}
@@ -165,8 +177,7 @@ func (v *view) ownBoard() (*boardPage, error) {
 	if len(tiles) > 0 {
 		tiles[len(tiles)-1].Last = true
 	}
-	out.Tiles = tiles
-	return out, nil
+	return tiles, hidden, nil
 }
 
 // askTogether asks PostgreSQL about several reports at once. The answers are
@@ -319,6 +330,8 @@ type reportPick struct {
 	// First is the number that the chart shows. Lead puts another one there.
 	First bool
 	Lead  string
+	// Formula is there for a calculation.
+	Formula *reportFormula
 }
 type reportPage struct {
 	// Here is the page of reports, and Query what is asked now.
@@ -337,6 +350,9 @@ type reportPage struct {
 	AddBy   []reportMenu
 	Sums    []reportPick
 	AddSum  []reportPick
+	// Formula is the form for a new calculation, and Numbers what it can use.
+	Formula *reportFormula
+	Numbers []calcNumber
 	Days    []reportEntry
 	Dated   []reportEntry
 	Periods []reportEntry
@@ -353,6 +369,12 @@ type reportPage struct {
 	// Boarding tells that the reader may keep dashboards.
 	Boarding bool
 	Roles    []reportEntry
+	// Send is there when the reader can send the report by email, and Sends lists
+	// all that the reader sends or gets.
+	Send  *sendForm
+	Sends []shownSend
+	// CalcProblem is what is wrong with a calculation that was sent.
+	CalcProblem string
 }
 
 // Yours, Others and Ones are the three parts of a library: what the reader made,
@@ -433,7 +455,7 @@ func (v *view) ownReportPage() (*reportPage, error) {
 	}
 	slices.SortFunc(out.Sources, func(x, y reportEntry) int { return strings.Compare(x.Label, y.Label) })
 	if !ask.Has("on") {
-		out.Reports = a.ownReports()
+		out.Reports, out.Sends = a.ownReports(), a.sends("")
 		return out, nil
 	}
 	out.Asked, out.Query = true, reportQuery(ask)
@@ -481,8 +503,24 @@ func (v *view) ownReportPage() (*reportPage, error) {
 		sums = []string{"count"}
 		now["sum"] = sums
 	}
+	out.Numbers = v.calcNumbers(r, p.sums)
+	sent, problem := (*reportFormula)(nil), error(nil)
+	if ask := v.args; ask.Has("calcText") {
+		_, problem = a.addCalc(ask)
+		sent = &reportFormula{Text: ask.Get("calcText"), Name: ask.Get("calcName"), Show: ask.Get("calcShow"), At: ask.Get("calcAt")}
+		if problem != nil {
+			sent.Problem = problem.Error()
+			out.CalcProblem = sent.Problem
+		}
+	}
 	for i, m := range p.sums {
 		pick := reportPick{Label: m.Label, First: i == 0}
+		if m.calc != nil {
+			pick.Formula = &reportFormula{Text: calcText(m.calc.src, out.Numbers), Name: m.Label, Show: m.calc.show, At: strconv.Itoa(i)}
+			if sent != nil && sent.At == pick.Formula.At {
+				pick.Formula = sent
+			}
+		}
 		if len(p.sums) > 1 {
 			pick.Remove = put("sum", i)
 		}
@@ -495,7 +533,7 @@ func (v *view) ownReportPage() (*reportPage, error) {
 		if m.f != nil && m.until == nil {
 			kind = m.f.kind()
 		}
-		if name, _, ok := strings.Cut(m.Key, ":"); ok {
+		if name, _, ok := strings.Cut(m.Key, ":"); ok && m.calc == nil {
 			for _, how := range reportHows[kind] {
 				pick.Ways = append(pick.Ways, reportEntry{Key: how[0], Label: how[1], Href: put("sum", i, name+":"+how[0]), Active: how[0] == m.How})
 			}
@@ -503,6 +541,9 @@ func (v *view) ownReportPage() (*reportPage, error) {
 		out.Sums = append(out.Sums, pick)
 	}
 	if len(p.sums) < mostSums {
+		if out.Formula = (&reportFormula{}); sent != nil && sent.At == "" {
+			out.Formula = sent
+		}
 		out.AddSum = v.sumMenus(r, func(key string) reportEntry {
 			return reportEntry{Href: put("sum", len(sums), key), Active: slices.Contains(sums, key)}
 		})
@@ -608,7 +649,7 @@ func (v *view) ownReportPage() (*reportPage, error) {
 		out.Boarding = true
 		out.Boards = slices.DeleteFunc(a.ownBoards(), func(k keptReport) bool { return !k.Edits })
 	}
-	out.Roles = a.shareWith(c.Page, out.Report.Shared)
+	out.Roles, out.Send = a.shareWith(c.Page, out.Report.Shared), a.sendForm("report", out.Report)
 	return out, nil
 }
 

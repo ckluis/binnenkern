@@ -305,10 +305,14 @@ func startCorrespondence(t *testing.T, o Options) desk {
 		x.Close()
 	}
 	o.FileDirectory = t.TempDir()
+	people := o.Identities
 	o.Identities = []Identity{
 		{Login: "admin", User: 1, Role: "admin", Secret: "admin"}, {Login: "ada", User: 1, Role: "seller", Secret: "ada"},
 		{Login: "ben", User: 2, Role: "seller", Secret: "ben"}, {Login: "sam", User: 2, Role: "seller", Secret: "sam", Purposes: []string{"sales"}},
 		{Login: "books", User: 1, Role: "books", Secret: "books"}}
+	if people != nil {
+		o.Identities = people
+	}
 	a, e := Open(o)
 	if e != nil {
 		t.Fatal(e)

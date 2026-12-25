@@ -38,7 +38,7 @@ func reporting(t testing.TB, change ...string) string {
 	for name, text := range map[string]string{
 		"pages/sales/index.html": `<main id="app" source="sales" live>{{len .allRows}} sales{{range activeFilters "sales"}} [{{.label}} {{.op}} {{.value}}]{{end}}</main>`,
 		"pages/report.html": `<main id="app" live>{{$p := ownReportPage}}{{range $p.Reports}}<a href="{{.Href}}">{{.Name}}</a>{{if .Mine}} mine{{end}}{{range .Roles}} {{.}}{{end}};{{end}}
-{{with $p.Problem}}problem: {{.}}{{end}}{{if $p.Missing}}missing{{end}}{{if $p.Changed}}changed{{end}}
+{{with $p.Problem}}problem: {{.}}{{end}}{{with $p.CalcProblem}}calculation: {{.}}{{end}}{{if $p.Missing}}missing{{end}}{{if $p.Changed}}changed{{end}}
 {{with $p.Answer}}<h1>{{.Title}}</h1>{{.Draw 5}}{{.Href}}{{range .Rows}}<li><a href="{{.Href}}">{{.Label}}</a>{{range .Values}} {{.Text}}{{end}}</li>{{end}}{{end}}
 sources{{range $p.Sources}} {{.Key}}{{end}}; by{{range $p.AddBy}} {{.Title}}:{{range .Entries}} {{.Key}}{{end}}{{end}}; sum{{range $p.AddSum}} {{.Label}}:{{range .Ways}} {{.Key}}{{end}}{{end}};</main>`,
 		"pages/board.html": `<main id="app" live>{{$b := ownBoard}}{{$b.Board.Name}}{{if $b.Missing}}missing{{end}} hidden {{$b.Hidden}}{{range $b.Tiles}} [{{.At}} {{.Name}} {{.Wide}} {{.Gone}}{{if .Always}}always{{end}}{{with .Answer}}{{.Draw 4}}{{range .Total.Values}}={{.Text}}{{end}}{{end}}]{{end}}</main>`,
@@ -254,7 +254,8 @@ func TestOwnReportsAgree(t *testing.T) {
 		a.sale(1+dice.IntN(3), dice.IntN(4), day, []string{"Sent", "Sent", "Draft"}[i%3], lines...)
 	}
 	bys := []string{"sln_god_fk", "sln_god_fk.god_kind", "sln_sal_fk.sal_cus_fk", "sln_sal_fk.sal_usr_fk", "sln_sal_fk.sal_day:month", "sln_sal_fk.sal_day:week", "sln_sal_fk.sal_day:quarter", "sln_status", "sln_sal_fk.sal_paid"}
-	sums := []string{"count", "sln_amount:sum", "sln_amount:avg", "sln_amount:med", "sln_count:max", "sln_count:min", "sln_god_fk:unique"}
+	sums := []string{"count", "sln_amount:sum", "sln_amount:avg", "sln_amount:med", "sln_count:max", "sln_count:min", "sln_god_fk:unique",
+		"=[sln_amount:sum]/[sln_count:sum]||Each", "=[sln_amount:sum]/total([sln_amount:sum])|%|Part", "=max([sln_amount:avg],[sln_amount:med])-[sln_amount:min]*2|1|Odd", "=up([count]/3)||Boxes"}
 	var paths []string
 	for range 120 {
 		q := url.Values{"on": {"sale_lines"}}
@@ -287,6 +288,70 @@ func TestOwnReportsAgree(t *testing.T) {
 		a.token = who
 		check(paths...)
 	}
+}
+
+// A report works numbers out from others, for each group and again for the total.
+func TestCalculatedNumbers(t *testing.T) {
+	a, check := reportingHouse(t)
+	a.sale(1, 2, "2026-07-01", "Sent", sold(1, 2, 200, 120), sold(3, 10, 50, 20))
+	a.sale(2, 1, "2026-07-10", "Sent", sold(2, 1, 300, 180))
+	a.sale(3, 2, "2026-06-01", "Sent", sold(3, 4, 0, 8))
+	ask := func(sum string, more ...string) string {
+		q := url.Values{"on": {"sale_lines"}, "sum": {sum}}
+		for i := 0; i < len(more); i += 2 {
+			q.Add(more[i], more[i+1])
+		}
+		return q.Encode()
+	}
+	const margin = "=([sln_amount:sum]-[sln_cost:sum])/[sln_amount:sum]||Margin"
+	by := []string{"by", "sln_sal_fk.sal_cus_fk"}
+	var paths []string
+	for _, x := range [][2]string{
+		// The margin of everything is no sum of margins, and nothing sold has none.
+		{ask(margin), "Total 40.363636"},
+		{ask(margin, by...), "Harbor 44; Mill 40; Walk in -"},
+		{ask(margin, append(by, "sort", margin)...), "Mill 40; Harbor 44; Walk in -"},
+		{ask("=[sln_amount:sum]-[sln_cost:sum]||Profit", by...), "Mill 120; Harbor 110; Walk in -8"},
+		{ask("=[sln_amount:sum]/total([sln_amount:sum])||Part", by...), "Mill 54.545455; Harbor 45.454545; Walk in 0"},
+		{ask("=[sln_amount:sum]/[sln_count:sum]||Each", by...), "Mill 300; Harbor 20.833333; Walk in 0"},
+		{ask("=[sln_amount:sum]/[sln_cost:sum]|1|Times", by...), "Harbor 1.785714; Mill 1.666667; Walk in 0"},
+		{ask("=up([count]*3/2)||Boxes", by...), "Harbor 3; Mill 2; Walk in 2"},
+		{ask("=max([sln_count:max],3)||Most", by...), "Harbor 10; Walk in 4; Mill 3"},
+		{ask("sln_amount:sum", append(by, "sum", margin, "dated", "sln_sal_fk.sal_day", "period", "thisMonth")...), "Mill 300/40; Harbor 250/44"},
+	} {
+		if got := a.asked(x[0]); got != x[1] {
+			t.Errorf("%s\n got %s\nwant %s", x[0], got, x[1])
+		}
+		paths = append(paths, "/api/own-reports?"+x[0])
+	}
+	// What makes no sense says why.
+	for _, x := range [][2]string{
+		{"=[sln_amount:sum]*[sln_cost:sum]||x", "means nothing"},
+		{"=[sln_amount:sum]|%|x", "cannot be a percentage"},
+		{"=[sln_amount:sum]/||x", "does not work"},
+		{"=[sln_gone:sum]/2||x", ""}, {"=5||x", ""}, {"=[count]+sln_amount||x", ""}, {"=" + strings.Repeat("(", 300) + "[count]||x", ""}, {"=[count]|9|x", ""}, {"=[=[count]||y]||x", ""},
+	} {
+		has(t, a.do("GET", "/api/own-reports?"+ask(x[0]), "", 422), x[1])
+	}
+	// The form turns what people write into an address.
+	form := func(text, name string, more ...string) string {
+		return "/report?" + ask("sln_amount:sum", append([]string{"calcText", text, "calcName", name, "calcShow", ""}, more...)...)
+	}
+	a.do("GET", form("([Total amount] − [Total cost]) ÷ [Total amount]", "Margin"), "", 303)
+	has(t, a.get(form("[Total gold] / 2", "Odd")), "Total gold")
+	has(t, a.get(form("[Total amount] / 2", "")), "name")
+
+	// Who cannot see what something cost gets no margin, not even by its address.
+	a.token = "agent"
+	for _, sum := range []string{margin, "=[sln_cost:sum]||x", "=[count]/total([sln_cost:sum])||x"} {
+		has(t, a.do("GET", "/api/own-reports?"+ask(sum), "", 422), "no longer exists or that you cannot see")
+	}
+	without(t, a.get(form("[Total cost]", "Cost")), "20.00", "120.00")
+	if got := a.asked(ask("=[sln_amount:sum]/total([sln_amount:sum])||Part", by...)); got != "#1 100; #3 0" {
+		t.Error("the whole holds what the agent cannot see:", got)
+	}
+	a.token = "admin"
+	check(paths...)
 }
 
 func TestKeptReports(t *testing.T) {

@@ -214,6 +214,9 @@ func (a *Engine) internal() []string {
 		if out = append(out, c.Resource); c.Boards != nil {
 			out = append(out, c.Boards.Resource)
 		}
+		if c.Sends != nil {
+			out = append(out, c.Sends.Resource)
+		}
 	}
 	if a.config.Inbox != nil && a.config.Inbox.Marks != nil {
 		out = append(out, a.config.Inbox.Marks.Resource)
