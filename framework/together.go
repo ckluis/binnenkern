@@ -200,13 +200,23 @@ func (b *bundle) start() error {
 			return e
 		}
 		b.tx = tx
-		if e = tx.QueryRowContext(b.ctx, "SELECT txid_current()").Scan(&b.number); e != nil {
+		if b.a.version == 0 {
+			if e = tx.QueryRowContext(b.ctx, "SELECT txid_current()").Scan(&b.number); e != nil {
+				return e
+			}
+			return b.a.verifyKey(b.ctx, tx)
+		}
+		// This is guardVersion and verifyKey in one question, because other
+		// servers wait for the answer.
+		var active int64
+		var key string
+		if e = tx.QueryRowContext(b.ctx, "SELECT txid_current(),app_active,(SELECT fingerprint FROM "+b.a.db.schema+"privacy_settings WHERE singleton) FROM kern.application_app WHERE app_key=$1 FOR SHARE", b.a.storeName()).Scan(&b.number, &active, &key); e != nil {
 			return e
 		}
-		if e = b.a.guardVersion(b.ctx, tx); e != nil {
-			return e
+		if active != b.a.version {
+			return conflict
 		}
-		return b.a.verifyKey(b.ctx, tx)
+		return b.a.sameKey(key)
 	}()
 	if e != nil {
 		b.breaks(e)

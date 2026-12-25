@@ -86,6 +86,9 @@ func (a *Engine) verifyKey(ctx context.Context, tx *sql.Tx) error {
 	if err := tx.QueryRowContext(ctx, "SELECT fingerprint FROM "+a.db.schema+"privacy_settings WHERE singleton").Scan(&key); err != nil {
 		return err
 	}
+	return a.sameKey(key)
+}
+func (a *Engine) sameKey(key string) error {
 	if key != a.keyID() {
 		return fmt.Errorf("database privacy key mismatch. Use -protect offline to enable encryption")
 	}
