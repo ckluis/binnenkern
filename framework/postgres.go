@@ -23,14 +23,16 @@ func q(v string) string { return `"` + strings.ReplaceAll(v, `"`, `""`) + `"` }
 
 // openPostgres asks PostgreSQL to plan each query for its values. A plan for
 // any value takes a rare state for a common one, and walks through millions of
-// records to find the few that are in it.
+// records to find the few that are in it. It does not compile queries either:
+// the rules on who may see what make them long, and compiling one can take
+// seconds where running it takes less than a millisecond.
 func openPostgres(url string) (*sql.DB, error) {
 	c, e := pgx.ParseConfig(url)
 	if e != nil {
 		return nil, e
 	}
 	return stdlib.OpenDB(*c, stdlib.OptionAfterConnect(func(ctx context.Context, conn *pgx.Conn) error {
-		_, e := conn.Exec(ctx, "SET plan_cache_mode=force_custom_plan")
+		_, e := conn.Exec(ctx, "SELECT set_config('plan_cache_mode','force_custom_plan',false),set_config('jit','off',false)")
 		return e
 	})), nil
 }
