@@ -899,7 +899,7 @@ func (a *Engine) runImport(route string, in importInput, preview bool) (Row, err
 	if e := root.commit(s); e != nil {
 		return nil, e
 	}
-	return Row{"route": route, "counts": counts, "rows": slices.DeleteFunc(shown, func(x Row) bool { return x["state"] != "wrong" }), "batch": batch, "first": made[0], "last": made[len(made)-1]}, nil
+	return Row{"route": route, "counts": counts, "rows": slices.DeleteFunc(shown, func(x Row) bool { return x["state"] != "wrong" }), "batch": batch, "first": made[0], "last": made[len(made)-1], "followed": a.afterImport(route, made)}, nil
 }
 
 // readCell turns the text of a cell into the value of a field.

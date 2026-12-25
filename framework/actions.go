@@ -634,6 +634,27 @@ func (a *Engine) handleOperations(w http.ResponseWriter, r *http.Request, editor
 		result(w, v, e)
 		return true
 	}
+	if name, ok := strings.CutPrefix(path, "/api/suggestions/"); ok && r.Method == "POST" && strings.HasSuffix(name, "/follow") {
+		var in, out Row
+		var e error
+		form := strings.HasPrefix(r.Header.Get("Content-Type"), "application/x-www-form-urlencoded")
+		if form {
+			if e = r.ParseForm(); e == nil {
+				in = Row{"rows": pickedRows(r.PostForm["_rows"])}
+			}
+		} else {
+			in, e = parse(r)
+		}
+		if e == nil {
+			out, e = a.followRules(strings.TrimSuffix(name, "/follow"), in["rows"], false, editor)
+		}
+		if e == nil && form && r.Header.Get("Accept") != "application/json" {
+			http.Redirect(w, r, a.formReturn(r), 303)
+			return true
+		}
+		result(w, out, e)
+		return true
+	}
 	if name, ok := strings.CutPrefix(path, "/api/numbers/"); ok && r.Method == "GET" {
 		q := r.URL.Query()
 		if id := parseID(q.Get("id")); id > 0 {

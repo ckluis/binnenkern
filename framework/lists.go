@@ -826,37 +826,43 @@ func (a *Engine) runEach(name string, in Row, editor bool) (Row, error) {
 		}
 	}
 	done, failed, e := a.eachOne(d.Resource, rows, func(b *Engine, r *Resource, x Row) (string, error) {
-		if reason := b.unavailable(name, x, editor); reason != "" {
-			return reason, nil
-		}
-		args := Row{"id": x["id"], "version": x["version"]}
-		for _, k := range d.Inputs {
-			if value, given := in[k]; given {
-				// A text that must be unique ends with the number of its record.
-				if f := b.input(d, k); f.Unique && f.Type == "string" {
-					value = fmt.Sprintf("%v-%s-%d", value, r.code(), num(x["id"]))
-				}
-				args[k] = value
-			} else if value = b.suggest(d, k, x); value != nil {
-				args[k] = value
-			} else if k == d.Self && b.policy != nil {
-				args[k] = float64(b.actor.User)
-			}
-		}
-		if _, e := b.runAction(name, args, editor); e != nil {
-			reason := e.Error()
-			if e == conflict {
-				reason = staleRow
-			}
-			for _, k := range d.Inputs {
-				reason = strings.ReplaceAll(reason, k, b.input(d, k).Label)
-			}
-			return reason, nil
-		}
-		return "", nil
+		return b.doOne(name, d, r, x, in, editor), nil
 	})
 	if e != nil {
 		return nil, e
 	}
 	return Row{"action": name, "label": a.caption(d, name), "done": done, "failed": failed}, nil
+}
+
+// doOne runs an action on one record with these inputs, and with the usual
+// ones for what is not given. It answers why it could not.
+func (b *Engine) doOne(name string, d Action, r *Resource, x, in Row, editor bool) string {
+	if reason := b.unavailable(name, x, editor); reason != "" {
+		return reason
+	}
+	args := Row{"id": x["id"], "version": x["version"]}
+	for _, k := range d.Inputs {
+		if value, given := in[k]; given {
+			// A text that must be unique ends with the number of its record.
+			if f := b.input(d, k); f.Unique && f.Type == "string" {
+				value = fmt.Sprintf("%v-%s-%d", value, r.code(), num(x["id"]))
+			}
+			args[k] = value
+		} else if value = b.suggest(d, k, x); value != nil {
+			args[k] = value
+		} else if k == d.Self && b.policy != nil {
+			args[k] = float64(b.actor.User)
+		}
+	}
+	if _, e := b.runAction(name, args, editor); e != nil {
+		reason := e.Error()
+		if e == conflict {
+			reason = staleRow
+		}
+		for _, k := range d.Inputs {
+			reason = strings.ReplaceAll(reason, k, b.input(d, k).Label)
+		}
+		return reason
+	}
+	return ""
 }

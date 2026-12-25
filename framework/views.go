@@ -704,7 +704,7 @@ func (v *view) functions(ctx Row) template.FuncMap {
 			}
 			return v.a.statement(name, idIn(id), period, v.a.policy == nil, newest)
 		}, "single": v.single, "printable": func(route string) bool { p, ok := v.a.config.Prints[route]; return ok && v.a.opens(p.page(route)) },
-		"importable": v.importable, "suggestions": v.suggestions, "batches": v.batches, "edits": v.edits, "changes": v.changes, "runs": v.runs, "savedViews": v.savedViews, "ownReportPage": v.ownReportPage, "ownReports": v.a.ownReports, "ownBoards": v.a.ownBoards, "ownBoard": v.ownBoard, "spans": func() [][2]string { return spans },
+		"importable": v.importable, "suggestions": v.suggestions, "followed": v.followed, "steady": steadyText, "batches": v.batches, "edits": v.edits, "changes": v.changes, "runs": v.runs, "savedViews": v.savedViews, "ownReportPage": v.ownReportPage, "ownReports": v.a.ownReports, "ownBoards": v.a.ownBoards, "ownBoard": v.ownBoard, "spans": func() [][2]string { return spans },
 		// address leads to another path with what this address asks for, and with
 		// what the pairs say.
 		"address": func(path string, pairs ...string) string {

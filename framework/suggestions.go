@@ -27,6 +27,10 @@ type Suggestion struct {
 	// Days is how far apart two records with the same amount can be.
 	Days int
 	From []Lead
+	// Rules are written by people and say what to do with a record. Before
+	// proposes what was done with an earlier one like it.
+	Rules  *Following `json:"Rules,omitempty"`
+	Before *Repeating `json:"Before,omitempty"`
 }
 
 // Lead is one place to look. A path such as inv_acc_fk.acc_name reads a
@@ -116,6 +120,9 @@ func (a *Engine) checkSuggestions() error {
 				}
 			}
 		}
+		if !a.checkFollowing(s) {
+			return fmt.Errorf("invalid rules of suggestions %s", name)
+		}
 	}
 	return nil
 }
@@ -188,9 +195,7 @@ func (a *Engine) suggestions(name string) map[int][]Row {
 	rivals := map[[2]int]int{}
 	texts := map[int][]string{}
 	for _, x := range open {
-		for _, path := range s.Text {
-			texts[num(x["id"])] = append(texts[num(x["id"])], words(plain(a.follow(r, x, path)))...)
-		}
+		texts[num(x["id"])] = a.wordsOf(r, s, x)
 	}
 	for at, c := range s.From {
 		to := a.resource(c.Resource)
@@ -322,7 +327,7 @@ func (a *Engine) suggestions(name string) map[int][]Row {
 			}
 		}
 	}
-	for id, list := range out {
+	for _, list := range out {
 		slices.SortStableFunc(list, func(x, y Row) int { return cmp.Compare(y["score"].(float64), x["score"].(float64)) })
 		// Doubt remains while a second record or a second line fits as well.
 		first := list[0]
@@ -336,6 +341,9 @@ func (a *Engine) suggestions(name string) map[int][]Row {
 			}
 			first["sure"] = alone || first["certain"] == true
 		}
+	}
+	a.proposed(s, r, open, texts, out)
+	for id, list := range out {
 		for _, row := range list {
 			delete(row, "certain")
 			delete(row, "attaches")

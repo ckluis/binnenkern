@@ -318,6 +318,24 @@ An entry that is added later with a date in that period has no link yet, so the 
 
 `Codes` are unique texts such as a payment reference, `Names` are a customer or a title, and `Number` looks for the number of the record, such as INV-12. `Less` turns the sign, because a bill is money that leaves. Read them with `GET /api/suggestions/bank/7`, with the MCP tool `suggestions`, or with `suggestions "bank" 7` in a template. Each has `reasons`, and `sure` when the amount fits, something else agrees and no other record fits as well. A caller sees only records it may read. In a template, `ready "match_line" ROWS` keeps the rows the action can run on with nothing left to choose.
 
+### Let people write rules for what comes back
+
+Bank fees, a phone bill or interest return every month with no other record to find. `Rules` in `Suggestions` names a list in which people say what to do with them, and `Before` learns from what was done earlier.
+
+```json
+"Rules": {"Resource": "bank_rules", "Scope": "active", "Contains": "bru_text", "Match": {"bru_bnk_fk": "$bkl_bnk_fk"}, "Least": "bru_least", "Most": "bru_most", "Way": "bru_way", "Less": "Money out",
+  "Label": "Rule", "Action": "book_line", "Inputs": {"bkl_lac_booked_fk": "$bru_lac_fk"}, "Alone": "bru_alone"},
+"Before": {"Scope": "matched", "Label": "Booked before", "Action": "book_line", "Inputs": {"bkl_lac_booked_fk": "$bkl_lac_booked_fk"}}
+```
+
+- `Contains` is a text field of the rule. Its words have to stand in the text next to each other, whatever the case and punctuation. Commas separate texts of which one is enough.
+- `Match`, `Least`, `Most` and `Way` narrow a rule down. What is empty in the rule fits everything. The amounts have no sign, and `Less` is the choice of `Way` that means a negative amount.
+- When several rules fit, the longest text decides, then the most limits, then the newest rule.
+- `Alone` is a yes or no in the rule. With yes, the rule runs on new records as soon as they are imported. The answer of the import has their number in `followed`.
+- `Before` takes the newest earlier record with the same words and the same sign, without words that have digits in them. It only proposes.
+
+They appear among the other suggestions, with `rule`, `alone` and `inputs`. A record with the same amount goes first, because the books may have it already, and then no rule runs without a person. `POST /api/suggestions/bank/follow` with `{"rows": [{"id": 7, "version": 1}]}` does what the rules say with each record, and lists those that were refused, such as in a closed month. In a template, `followed "bank" ROWS` keeps the rows on which a rule decides, and `steady TEXT` leaves out the words with digits, to start a rule from a record. Everything runs with the rights of the caller, so an import by somebody who may not book leaves the lines open.
+
 ### Show the outcome first
 
 Send the same body to `POST /api/actions/NAME/preview` and the server runs the action, with its workflow, on a copy of the workspace. Nothing is saved.
