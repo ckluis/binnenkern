@@ -60,6 +60,9 @@ var mergeJS string
 //go:embed texts.js
 var textsJS string
 
+//go:embed tables.js
+var tablesJS string
+
 const (
 	mostBlocks     = 5000
 	mostWriteSteps = 1000
@@ -72,7 +75,7 @@ const (
 
 // The kinds of paragraphs that the editor knows. An application lists the ones
 // it wants in the choices of Kind. The first is the usual one.
-var blockKinds = []string{"text", "h1", "h2", "h3", "bullet", "number", "check", "quote", "code", "line", "file"}
+var blockKinds = []string{"text", "h1", "h2", "h3", "bullet", "number", "check", "quote", "code", "line", "file", "table"}
 
 func (w *Writing) resources() []string {
 	if w == nil {
@@ -284,12 +287,33 @@ func (d *scribe) put(a *Engine, s *State, about string, steps []writeStep) error
 			}
 			in = Row{b.About: about, b.Key: x.Key, b.Kind: kinds[0], b.Text: nil, b.Depth: 0.0, b.Checked: false}
 		}
+		kind := argString(old, d.kind)
+		if x.Kind != nil {
+			kind = *x.Kind
+		}
+		if old != nil && old[d.kind] == "table" && kind != "table" && x.Was != argString(old, d.text) {
+			continue // somebody still works in the table that would be gone
+		}
+		if kind == "table" && x.Text == nil && (old == nil || old[d.kind] != "table") {
+			return fmt.Errorf("a table needs a row. Send it as Markdown, with | between the cells")
+		}
 		if x.Text != nil {
 			text := cleaned(*x.Text)
-			if old != nil {
-				text = merged(x.Was, argString(old, d.text), text)
+			if kind == "table" {
+				var e error
+				if text, x.Was, e = tabled(text, x.Was, argString(old, d.text)); e != nil {
+					return e
+				}
+			}
+			if old != nil && (old[d.kind] != "table" || kind == "table") {
+				text = mergedAs(kind, x.Was, argString(old, d.text), text)
 				if runes := []rune(text); len(runes) > limit {
 					return fmt.Errorf("a paragraph has up to %d characters", limit)
+				}
+			}
+			if kind == "table" {
+				if e := readGrid(text).fits(limit); e != nil {
+					return e
 				}
 			}
 			if old == nil || text != argString(old, d.text) {
@@ -624,7 +648,7 @@ func (a *Engine) startOf(d *scribe, rows []Row) string {
 		if kind := argString(x, d.kind); kind == "line" || kind == "file" || kind == "h1" && size == 0 {
 			continue
 		}
-		text := plainText(argString(x, d.text))
+		text := plainText(spoken(argString(x, d.kind), argString(x, d.text)))
 		if parts, size = append(parts, text), size+len(text); size > 400 {
 			break
 		}
@@ -662,7 +686,7 @@ func (a *Engine) callIn(s *State, d *scribe, about string, before, after []Row) 
 		if old[target] != nil || user == a.actor.User || !a.canRead(user, route, id) {
 			continue
 		}
-		said := "In the text: " + excerpt(plainText(argString(now[target]["in"].(Row), d.text)), 300)
+		said := "In the text: " + excerpt(plainText(spoken(argString(now[target]["in"].(Row), d.kind), argString(now[target]["in"].(Row), d.text))), 300)
 		if !strings.Contains(said, now[target]["text"].(string)) {
 			said = now[target]["text"].(string) + " is named in the text."
 		}
@@ -722,6 +746,9 @@ func (d *scribe) leaf(x Row) leaf { return d.leaves([]Row{x})[0] }
 
 func (a *Engine) paragraph(x leaf, people []person, about string) Row {
 	text := a.textValue(x.Text)
+	if g := readGrid(x.Text); x.Kind == "table" && g != nil {
+		text = g.each(a.textValue).String()
+	}
 	out := Row{"key": x.Key, "kind": x.Kind, "text": text, "depth": x.Depth, "checked": x.Checked, "html": template.HTML(""), "card": template.HTML(""), "missing": false}
 	switch x.Kind {
 	case "line":
@@ -735,6 +762,8 @@ func (a *Engine) paragraph(x leaf, people []person, about string) Row {
 				out["html"], out["missing"] = fileHTML(a.fileRow(k, y)), false
 			}
 		}
+	case "table":
+		out["html"] = a.tableHTML(text, people)
 	default:
 		out["html"] = a.textHTML(text, people)
 		if m := strings.TrimSpace(text); recordNumber.MatchString(strings.ToLower(m)) {
@@ -859,6 +888,14 @@ func (a *Engine) writingHTTP(w http.ResponseWriter, r *http.Request, editor bool
 			result(w, nil, missing)
 			return true
 		}
+		if r.URL.Query().Get("as") == "markdown" {
+			title := a.recordTitle(*a.resource(route), a.state.find(route, id))
+			w.Header().Set("Content-Type", "text/markdown; charset=utf-8")
+			w.Header().Set("Content-Disposition", disposition("attachment", cmp.Or(plainName(title, 80), "Text")+".md"))
+			w.Header().Set("X-Content-Type-Options", "nosniff")
+			fmt.Fprint(w, a.markdownOf(title, x))
+			return true
+		}
 		reply(w, x)
 	case "POST":
 		var in writeRequest
@@ -939,8 +976,8 @@ func (a *Engine) textWords(route string, id int, which any) string {
 	}
 	n := map[int]int{}
 	for _, y := range x["items"].([]Row) {
-		text, depth, sign := plainText(argString(y, "text")), y["depth"].(int), ""
 		kind := argString(y, "kind")
+		text, depth, sign := plainText(spoken(kind, argString(y, "text"))), y["depth"].(int), ""
 		if kind != "number" {
 			delete(n, depth)
 		}
@@ -989,7 +1026,7 @@ func (a *Engine) inTexts(query string, limit int) []Row {
 		about := argString(x, d.about)
 		route, id := splitRecord(about)
 		if on, ok := d.On[route]; ok && a.hasText(route, id) && (on.Live == "" || a.writes(route, id)) {
-			add(about, argString(x, d.key), argString(x, d.text), argString(x, d.wrote))
+			add(about, argString(x, d.key), spoken(argString(x, d.kind), argString(x, d.text)), argString(x, d.wrote))
 		}
 	}
 	for _, route := range sortedKeys(d.On) {
@@ -1006,7 +1043,7 @@ func (a *Engine) inTexts(query string, limit int) []Row {
 			row, leaves := d.edition(&d.full.state, joinRecord(route, id), num(x[live]))
 			for _, y := range leaves {
 				if y.Kind != "file" {
-					add(joinRecord(route, id), y.Key, y.Text, argString(row, d.editions.field(d.Editions.At).Key))
+					add(joinRecord(route, id), y.Key, spoken(y.Kind, y.Text), argString(row, d.editions.field(d.Editions.At).Key))
 				}
 			}
 		}
@@ -1212,7 +1249,10 @@ func (a *Engine) compared(route string, id int, which any) []Row {
 		if was, ok := then[y.Key]; !ok {
 			row["change"] = "new"
 		} else if was.Text != y.Text && y.Kind != "file" {
-			row["change"], row["html"] = "changed", differs(plainText(was.Text), plainText(y.Text))
+			row["change"], row["html"] = "changed", differs(plainText(spoken(was.Kind, was.Text)), plainText(spoken(y.Kind, y.Text)))
+			if was.Kind == "table" && y.Kind == "table" {
+				row["html"] = differsTable(was.Text, y.Text)
+			}
 		} else if was.Kind != y.Kind || was.Checked != y.Checked {
 			row["change"] = "changed"
 		}

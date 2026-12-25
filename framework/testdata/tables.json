@@ -1,0 +1,15 @@
+[
+ {"Name":"two cells","Base":["head|aaaa|bbbb","rrrr|Part|Price","ssss|Hub|10"],"Theirs":["head|aaaa|bbbb","rrrr|Part|Price","ssss|Hub|12"],"Mine":["head|aaaa|bbbb","rrrr|Part|Price","ssss|Big Hub|10"],"Want":["head|aaaa|bbbb","rrrr|Part|Price","ssss|Big Hub|12"]},
+ {"Name":"the same cell","Base":["head|aaaa","rrrr|cold room"],"Theirs":["head|aaaa","rrrr|a cold room"],"Mine":["head|aaaa","rrrr|cold room two"],"Want":["head|aaaa","rrrr|a cold room two"]},
+ {"Name":"a row each","Base":["head|aaaa","rrrr|one"],"Theirs":["head|aaaa","rrrr|one","tttt|theirs"],"Mine":["head|aaaa","rrrr|one","mmmm|mine"],"Want":["head|aaaa","rrrr|one","mmmm|mine","tttt|theirs"]},
+ {"Name":"a column and a cell","Base":["head|aaaa","rrrr|one","ssss|two"],"Theirs":["head|aaaa|cccc>","rrrr|one|1","ssss|two|2"],"Mine":["head|aaaa","rrrr|one","ssss|three"],"Want":["head|aaaa|cccc>","rrrr|one|1","ssss|three|2"]},
+ {"Name":"a row taken away","Base":["head|aaaa","rrrr|one","ssss|two"],"Theirs":["head|aaaa","rrrr|one"],"Mine":["head|aaaa","rrrr|uno","ssss|two"],"Want":["head|aaaa","rrrr|uno"]},
+ {"Name":"a row taken away that the other wrote in","Base":["head|aaaa","rrrr|one","ssss|two"],"Theirs":["head|aaaa","rrrr|one"],"Mine":["head|aaaa","rrrr|one","ssss|two and a half"],"Want":["head|aaaa","rrrr|one","ssss|two and a half"]},
+ {"Name":"a column taken away that the other wrote in","Base":["head|aaaa|bbbb","rrrr|one|1"],"Theirs":["head|aaaa|bbbb","rrrr|one|11"],"Mine":["head|aaaa","rrrr|one"],"Want":["head|aaaa|bbbb","rrrr|one|11"]},
+ {"Name":"a column taken away and a new row","Base":["head|aaaa|bbbb","rrrr|one|1"],"Theirs":["head|aaaa","rrrr|one"],"Mine":["head|aaaa|bbbb","rrrr|one|1","ssss|two|2"],"Want":["head|aaaa","rrrr|one","ssss|two"]},
+ {"Name":"moved here, written there","Base":["head|aaaa","rrrr|one","ssss|two","tttt|three"],"Theirs":["head|aaaa","rrrr|one","ssss|two","xxxx|new","tttt|drei"],"Mine":["head|aaaa","tttt|three","rrrr|one","ssss|two"],"Want":["head|aaaa","tttt|drei","rrrr|one","ssss|two","xxxx|new"]},
+ {"Name":"moved there, written here","Base":["head|aaaa|bbbb","rrrr|one|1"],"Theirs":["head|bbbb|aaaa","rrrr|1|one"],"Mine":["head|aaaa|bbbb","rrrr|one|2"],"Want":["head|bbbb|aaaa","rrrr|2|one"]},
+ {"Name":"heading and side","Base":["head|aaaa|bbbb","rrrr|one|1"],"Theirs":["plain|aaaa|bbbb","rrrr|one|1"],"Mine":["head|aaaa|bbbb>","rrrr|one|1"],"Want":["plain|aaaa|bbbb>","rrrr|one|1"]},
+ {"Name":"both took away the last rows","Base":["head|aaaa","rrrr|one","ssss|two"],"Theirs":["head|aaaa","rrrr|one"],"Mine":["head|aaaa","ssss|two"],"Want":["head|aaaa","rrrr|one"]},
+ {"Name":"a line that became a table","Base":[],"Theirs":["words"],"Mine":["head|aaaa|bbbb","rrrr||"],"Want":["head|aaaa|bbbb","rrrr||","zzzz|words|"]}
+]

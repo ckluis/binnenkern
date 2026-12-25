@@ -1044,7 +1044,7 @@ In a page, `rooms` lists the rooms the reader is in with `name`, `direct`, `priv
   "Editions": {"Resource": "editions", "About": "edi_about", "Name": "edi_name", "Author": "edi_usr_fk", "At": "edi_at", "Text": "edi_text"}}
 ```
 
-Whoever may read the record reads its text, and whoever may change the record writes in it. `At`, `By` and `Excerpt` keep on the record who changed the text last, when, and how it starts. `Copy` links a new record to the one whose text it begins with, such as a template. The choices of `Kind` decide which paragraphs there are, out of `text`, `h1`, `h2`, `h3`, `bullet`, `number`, `check`, `quote`, `code`, `line` and `file`. Make `Text` optional and give it the privacy class `text`.
+Whoever may read the record reads its text, and whoever may change the record writes in it. `At`, `By` and `Excerpt` keep on the record who changed the text last, when, and how it starts. `Copy` links a new record to the one whose text it begins with, such as a template. The choices of `Kind` decide which paragraphs there are, out of `text`, `h1`, `h2`, `h3`, `bullet`, `number`, `check`, `quote`, `code`, `line`, `file` and `table`. Make `Text` optional and give it the privacy class `text`.
 
 One element shows the text, and is the editor for whoever may write:
 
@@ -1056,6 +1056,7 @@ One element shows the text, and is the editor for whoever may write:
 
 - **Typing:** `# `, `- `, `1. `, `[] ` and `> ` at the start of a line make a heading, a list, a checklist or a quote. `/` opens all kinds, `@` names a colleague, who hears about it, and `#` names a record. Command B, I, E and K make words bold, italic, code or a link. On a phone the same buttons stand above the keyboard.
 - **At the same time:** the page sends what changed in a paragraph and what it said before. The server puts the words of both people together, and each page does the same below the cursor. After a lost connection the page sends what was typed in the meantime.
+- **Tables:** `/table` starts one, and a table copied from a spreadsheet, a page or Markdown becomes one. Tab goes to the next cell and adds a row after the last, Enter goes down, Shift Enter breaks the line, and the arrows walk through. The buttons above add, move, sort and delete rows and columns. Two people can fill in one table: their changes come together cell by cell, also when somebody adds or moves a row or a column meanwhile. A table has up to 300 rows and 20 columns.
 - **Undo** takes back only what you did yourself.
 - **Files:** with `data-files` set to the largest number of megabytes, people drop a picture in the text. It is a [file](#keep-files-with-a-record) of the record.
 - **Fixed:** `data-fixed` shows the text without the editor.
@@ -1068,7 +1069,9 @@ One element shows the text, and is the editor for whoever may write:
 
 **Finding.** `inTexts "cold room"` returns the records whose text has the words, each with `title`, `text`, `at` and an `href` to the paragraph. `inMessages` does the same for messages. Both give only what the reader may open, and Command K uses them too. `fitting "articles" .iss_name 3` ranks the texts that answer a question. `textWords` returns the text without marks, which a button can put in a letter with `data-into="id-of-the-field"`.
 
-The page sends steps to `POST /api/texts`, and so can another program: `{"about": "documents/7", "steps": [{"key": "a1b2c3", "kind": "text", "text": "New words", "was": "Old words", "after": "k9x8w7"}]}`. `GET /api/texts?about=documents/7` returns the paragraphs in their order. Agents have the tools `read_text`, `write_text` and `search_texts`, with the rights of their user.
+**Taking it elsewhere.** `GET /api/texts?about=documents/7&as=markdown` returns the text as a Markdown file. For paper and PDF, name the list in [`Prints`](#print-documents) and put `{{textHTML (written .route .id)}}` in the component. A button with `data-bring-text="documents/7"` lets a writer choose a Markdown, text or CSV file, which goes to the end of the text.
+
+The page sends steps to `POST /api/texts`, and so can another program: `{"about": "documents/7", "steps": [{"key": "a1b2c3", "kind": "text", "text": "New words", "was": "Old words", "after": "k9x8w7"}]}`. `GET /api/texts?about=documents/7` returns the paragraphs in their order. Agents have the tools `read_text`, `write_text` and `search_texts`, with the rights of their user. They read and write a table as Markdown. Another program may send Markdown or cells with tabs between them as well.
 
 ### Keep a record with what it is about
 

@@ -50,7 +50,7 @@ func (a *Engine) aliases(s *State, route string, ids []int, g *Forgets) (out []a
 					rare = word
 				}
 			}
-			out = append(out, alias{regexp.MustCompile(`(?i)` + strings.Join(quoted, `[\s\x{a0}]+`)), rare})
+			out = append(out, alias{regexp.MustCompile(`(?i)` + strings.Join(quoted, `[\s\x{a0}\x{2028}|]+`)), rare})
 		}
 	}
 	return out
@@ -73,6 +73,14 @@ func (a *Engine) otherwise(s *State, route, key, value string, ids []int, g *For
 // nameless takes the names out of a text. A longer word that has one in it is
 // another word.
 func nameless(text string, names []alias) string {
+	if g := readGrid(text); g != nil {
+		for _, row := range g.rows {
+			for i, cell := range strings.Split(nameless(strings.Join(g.line(row), "\t"), names), "\t") {
+				g.cells[[2]string{row, g.cols[i]}] = cell
+			}
+		}
+		return g.String()
+	}
 	for _, name := range names {
 		var b strings.Builder
 		at := 0
@@ -82,7 +90,8 @@ func nameless(text string, names []alias) string {
 			if wordy(before) || wordy(after) {
 				continue
 			}
-			b.WriteString(text[at:m[0]] + removedText)
+			// A name over two cells of a table leaves both cells.
+			b.WriteString(text[at:m[0]] + removedText + strings.Repeat("\t", strings.Count(text[m[0]:m[1]], "\t")))
 			at = m[1]
 		}
 		text = b.String() + text[at:]

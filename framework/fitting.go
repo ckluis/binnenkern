@@ -42,7 +42,7 @@ func (v *view) fitting(route, question string, most int, scope ...string) []Row 
 		var words strings.Builder
 		for _, y := range leaves {
 			if y.Kind != "file" {
-				words.WriteString(plainText(y.Text) + "\n")
+				words.WriteString(plainText(spoken(y.Kind, y.Text)) + "\n")
 			}
 		}
 		rows, texts = append(rows, x), append(texts, answering{a.recordTitle(*r, a.state.find(route, id)), words.String()})

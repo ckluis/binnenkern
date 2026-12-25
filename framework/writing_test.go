@@ -27,7 +27,7 @@ func papers(live ...string) []string {
 	const optional, private = `,"optional":true`, `,"privacy":{"class":"text","subject":"employee","purpose":"operations"}`
 	return []string{
 		`{"route":"signs"`, table("papers", "paper_ppr", "ppr", [3]string{"name", "string", ""}, [3]string{"open", "boolean", `,"default":true`}, [3]string{"changed", "string", optional}, [3]string{"usr_fk", "integer", optional}, [3]string{"start", "string", optional}, [3]string{"live", "integer", optional}, [3]string{"ppr_from_fk", "integer", optional}, [3]string{"about", "string", `,"any":true,"optional":true`}) + "," +
-			table("blocks", "block_blk", "blk", [3]string{"about", "string", `,"any":true`}, [3]string{"key", "string", ""}, [3]string{"kind", "string", `,"enum":["text","h1","h2","bullet","check","code","line"]`}, [3]string{"text", "string", private + optional}, [3]string{"depth", "integer", ""}, [3]string{"checked", "boolean", ""}, [3]string{"place", "number", ""}, [3]string{"usr_fk", "integer", ""}, [3]string{"at", "string", ""}) + "," +
+			table("blocks", "block_blk", "blk", [3]string{"about", "string", `,"any":true`}, [3]string{"key", "string", ""}, [3]string{"kind", "string", `,"enum":["text","h1","h2","bullet","check","code","line","table"]`}, [3]string{"text", "string", private + optional}, [3]string{"depth", "integer", ""}, [3]string{"checked", "boolean", ""}, [3]string{"place", "number", ""}, [3]string{"usr_fk", "integer", ""}, [3]string{"at", "string", ""}) + "," +
 			table("editions", "edition_edi", "edi", [3]string{"about", "string", `,"any":true`}, [3]string{"name", "string", optional}, [3]string{"usr_fk", "integer", ""}, [3]string{"at", "string", ""}, [3]string{"text", "string", private}) + `,{"route":"signs"`,
 		`"Discussions":{`, `"Tied":{"papers":"ppr_about"},"Views":{"papers":{"open":[{"Field":"ppr_open","Op":"eq","Values":["true"]}]}},"Writing":{"On":{"papers":{"At":"ppr_changed","By":"ppr_usr_fk","Excerpt":"ppr_start",` + strings.Join(live, "") + `"Copy":"ppr_ppr_from_fk"}},"Blocks":{"Resource":"blocks","About":"blk_about","Key":"blk_key","Kind":"blk_kind","Text":"blk_text","Depth":"blk_depth","Checked":"blk_checked","Place":"blk_place","Author":"blk_usr_fk","At":"blk_at"},
 			"Editions":{"Resource":"editions","About":"edi_about","Name":"edi_name","Author":"edi_usr_fk","At":"edi_at","Text":"edi_text"}},"Discussions":{`,
@@ -358,6 +358,84 @@ func TestPublished(t *testing.T) {
 	}
 	has(t, p.page("cy", "/api/commands?q=fox%20jumps"), `"title":"Plan"`)
 	without(t, p.page("bo", "/api/commands?q=fox%20jumps"), "Plan")
+}
+
+// A table is one paragraph in which several people work at once.
+func TestTablesTogether(t *testing.T) {
+	now := time.Date(2026, 12, 24, 9, 0, 0, 0, time.UTC)
+	p := paper{chatting(t, bk.Options{Now: func() time.Time { now = now.Add(time.Millisecond); return now }}, papers(`"Live":"ppr_live",`)...), "papers/1"}
+	p.token = "ada"
+	p.do("POST", "/api/papers", `{"ppr_name":"Costs: fair/March"}`, 200)
+	cells := func(lines ...string) string { return strings.ReplaceAll(strings.Join(lines, "\n"), "|", "\t") }
+	is := func(who string, want ...string) {
+		t.Helper()
+		if got := p.text(who); got != "table:"+cells(want...) {
+			t.Fatalf("%s has\n%s\nand not\n%s", who, got, cells(want...))
+		}
+	}
+	start := cells("head|aaaa|bbbb>", "rrrr|Item|Cost", "ssss|Stand|3000", "tttt|Hotel|900")
+	p.steps("ada", 200, m{"key": "aaaaaa", "kind": "table", "text": start, "after": ""})
+	p.steps("ada", 200, m{"key": "aaaaaa", "was": start, "text": cells("head|aaaa|bbbb>|cccc", "rrrr|Item|Cost|Who", "ssss|Stand|3000|@Bo", "tttt|Hotel|900|")})
+	p.steps("bo", 200, m{"key": "aaaaaa", "was": start, "text": cells("head|aaaa|bbbb>", "rrrr|Item|Cost", "tttt|Hotel|950", "ssss|Stand|3000", "uuuu|**Food**|200")})
+	is("bo", "head|aaaa|bbbb>|cccc", "rrrr|Item|Cost|Who", "tttt|Hotel|950|", "ssss|Stand|3000|@Bo", "uuuu|**Food**|200|")
+
+	// The words are found and told without the names that only the table needs.
+	inbox := p.page("bo", "/api/inbox")
+	has(t, inbox, "In the text", "@Bo")
+	without(t, inbox, "aaaa", "ssss")
+	has(t, p.page("bo", "/api/commands?q=stand"), "Costs")
+	without(t, p.page("bo", "/api/commands?q=ssss"), "Costs")
+	without(t, p.get("/api/papers/1"), "uuuu")
+	p.token = "ada"
+	has(t, p.get("/api/texts?about=papers/1"), `data-right`, `\u003cstrong\u003eFood`, `class=\"bk-person\"`)
+
+	// A program reads and writes Markdown, and what others did meanwhile stays.
+	call := func(name, in string) string {
+		return p.rpc("tools/call", fmt.Sprintf(`{"name":%q,"arguments":%s}`, name, in))
+	}
+	has(t, call("read_text", `{"about":"papers/1"}`), `| Hotel | 950 |  |`)
+	p.steps("bo", 200, m{"key": "aaaaaa", "was": cells("head|aaaa|bbbb>|cccc", "rrrr|Item|Cost|Who", "tttt|Hotel|950|", "ssss|Stand|3000|@Bo", "uuuu|**Food**|200|"),
+		"text": cells("head|aaaa|bbbb>|cccc", "rrrr|Item|Cost|Who", "tttt|Hotel|950|", "ssss|Stand|3100|@Bo", "uuuu|**Food**|200|")})
+	const read = `| Item | Cost | Who |\n|---|---:|---|\n| Hotel | 950 | |\n| Stand | 3000 | @Bo |\n| **Food** | 200 | |`
+	out := call("write_text", fmt.Sprintf(`{"about":"papers/1","steps":[{"key":"aaaaaa","was":"%s","text":"%s"}]}`, read, strings.Replace(read, "950 | |", "950 | @Cy |", 1)))
+	has(t, out, "3100", "@Cy")
+	is("bo", "head|aaaa|bbbb>|cccc", "rrrr|Item|Cost|Who", "tttt|Hotel|950|@Cy", "ssss|Stand|3100|@Bo", "uuuu|**Food**|200|")
+
+	// A version shows what changed in it, and comes back whole.
+	p.send("ada", 200, m{"do": "publish"})
+	live := p.one("papers/1")["ppr_live"]
+	now = now.Add(time.Hour)
+	then := cells("head|aaaa|bbbb>|cccc", "rrrr|Item|Cost|Who", "tttt|Hotel|950|@Cy", "ssss|Stand|3100|@Bo", "uuuu|**Food**|200|")
+	p.steps("ada", 200, m{"key": "aaaaaa", "was": then, "text": cells("plain|aaaa|bbbb>", "rrrr|Item|Cost", "ssss|Stand|3100", "uuuu|Food|250")})
+	is("cy", strings.Split(strings.ReplaceAll(then, "\t", "|"), "\n")...)
+	p.send("ada", 200, m{"do": "back", "id": live})
+	is("ada", strings.Split(strings.ReplaceAll(then, "\t", "|"), "\n")...)
+
+	// Somebody turns it into words while another one writes in it: it stays.
+	p.steps("ada", 200, m{"key": "aaaaaa", "was": start, "text": "Words", "kind": "text"})
+	is("ada", strings.Split(strings.ReplaceAll(then, "\t", "|"), "\n")...)
+	p.steps("ada", 200, m{"key": "aaaaaa", "was": then, "text": "Words", "kind": "text"})
+	if got := p.text("ada"); got != "text:Words" {
+		t.Fatal(got)
+	}
+	p.steps("ada", 422, m{"key": "aaaaaa", "kind": "table"})
+	p.steps("ada", 422, m{"key": "bbbbbb", "kind": "table", "text": strings.Repeat("a\tb\n", 301)})
+	p.steps("ada", 422, m{"key": "bbbbbb", "kind": "table", "text": strings.Repeat("a\t", 20) + "b\nc"})
+}
+
+func TestTextAsMarkdown(t *testing.T) {
+	p := paper{chatting(t, bk.Options{KeepRows: -1}, papers()...), "papers/1"}
+	p.token = "ada"
+	p.do("POST", "/api/papers", `{"ppr_name":"Fair","ppr_about":"deals/1"}`, 200)
+	p.steps("ada", 200, m{"key": "aaaaaa", "kind": "h2", "text": "Costs"}, m{"key": "bbbbbb", "text": "# no **heading**\nsecond"}, m{"key": "cccccc", "kind": "bullet", "text": "one"},
+		m{"key": "dddddd", "kind": "check", "text": "two", "depth": 1, "checked": true}, m{"key": "eeeeee", "text": ""}, m{"key": "ffffff", "kind": "code", "text": "a ``` b"},
+		m{"key": "gggggg", "kind": "line"}, m{"key": "hhhhhh", "kind": "table", "text": "| a | b |\n|---|--:|\n| 1 \\| 2 | 3 |"})
+	const want = "# Fair\n\n## Costs\n\n\\# no **heading**  \nsecond\n\n- one\n    - [x] two\n\n````\na ``` b\n````\n\n---\n\n| a | b |\n| --- | ---: |\n| 1 \\| 2 | 3 |\n"
+	if got := p.get("/api/texts?as=markdown&about=papers/1"); got != want {
+		t.Fatalf("%s\nand not\n%s", got, want)
+	}
+	p.token = "cy"
+	p.do("GET", "/api/texts?as=markdown&about=papers/1", "", 404)
 }
 
 // A comment belongs to a paragraph, collects answers and can be settled.
