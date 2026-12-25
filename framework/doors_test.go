@@ -30,12 +30,12 @@ func TestDoorIsChecked(t *testing.T) {
 
 func TestDoorCodes(t *testing.T) {
 	for code, fine := range map[string]bool{"": false, "12345": false, "1234567": false, "12345a": false, "123456": false, "654321": false, "000000": false, "121212": false, "427427": false, "804715": true, "100200": true} {
-		if (weakCode(code) == "") != fine {
-			t.Fatalf("%q: %q", code, weakCode(code))
+		if (weakCode(code) == nil) != fine {
+			t.Fatalf("%q: %v", code, weakCode(code))
 		}
 	}
 	for range 200 {
-		if code := newCode(); weakCode(code) != "" {
+		if code := newCode(); weakCode(code) != nil {
 			t.Fatal(code)
 		}
 	}

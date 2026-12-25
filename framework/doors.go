@@ -6,7 +6,6 @@ import (
 	"crypto/rand"
 	"errors"
 	"fmt"
-	"html/template"
 	"log"
 	"math/big"
 	"net/http"
@@ -35,8 +34,8 @@ type Door struct {
 	// administrator always can.
 	Keepers []string `json:"Keepers,omitempty"`
 	Style   string   `json:"Style,omitempty"`
-	// Help says where people correct a time, because that is not possible here.
-	Help string `json:"Help,omitempty"`
+	// Note says where people correct a time, because that is not possible here.
+	Note string `json:"Note,omitempty"`
 }
 
 const (
@@ -130,9 +129,9 @@ func (b *book) code(u int) *account {
 }
 
 // weakCode says why a code is refused, or nothing.
-func weakCode(code string) string {
+func weakCode(code string) error {
 	if len(code) != codeDigits || strings.Trim(code, "0123456789") != "" {
-		return fmt.Sprintf("Use %d digits.", codeDigits)
+		return refuse("Use %d digits.", codeDigits)
 	}
 	same, up, down := true, true, true
 	for i := 1; i < len(code); i++ {
@@ -140,9 +139,9 @@ func weakCode(code string) string {
 		same, up, down = same && step == 0, up && step == 1, down && step == -1
 	}
 	if same || up || down || code[:3] == code[3:] || code[:2] == code[2:4] && code[:2] == code[4:] {
-		return "This code is easy to guess. Choose another one."
+		return refuse("This code is easy to guess. Choose another one.")
 	}
-	return ""
+	return nil
 }
 func newCode() string {
 	for {
@@ -150,7 +149,7 @@ func newCode() string {
 		if e != nil {
 			panic(e)
 		}
-		if code := fmt.Sprintf("%06d", n); weakCode(code) == "" {
+		if code := fmt.Sprintf("%06d", n); weakCode(code) == nil {
 			return code
 		}
 	}
@@ -158,8 +157,8 @@ func newCode() string {
 
 // setCode gives a person a code. The old one stops working.
 func (b *book) setCode(ctx context.Context, user int, code string, by visitor, what string) error {
-	if why := weakCode(code); why != "" {
-		return refuse("%s", why)
+	if e := weakCode(code); e != nil {
+		return e
 	}
 	hash, e := hashPassword(ctx, code)
 	if e != nil {
@@ -183,11 +182,6 @@ func (b *book) setCode(ctx context.Context, user int, code string, by visitor, w
 		return t.note(accountNote{At: b.time(), Account: x.ID, Who: x.Login, By: by.login, What: what, Address: by.address, Device: by.device})
 	})
 }
-
-const (
-	codeWrong = "This code is not right. Try again."
-	noCode    = "This code no longer works. Ask personnel for a new one."
-)
 
 // codeFits checks a code at a device. The attempt counts before the code is
 // checked, so that many at the same time cannot slip through together.
@@ -234,7 +228,7 @@ func (b *book) codeFits(ctx context.Context, device *account, user int, code str
 	var said error
 	e = b.store.change(ctx, func(t accountTx) error {
 		if x == nil {
-			said = refuse(codeWrong)
+			said = refuse("This code is not right. Try again.")
 			return nil
 		}
 		y, e := t.byID(x.ID)
@@ -250,13 +244,13 @@ func (b *book) codeFits(ctx context.Context, device *account, user int, code str
 			}
 			return t.forget(key, here)
 		}
-		said = refuse(codeWrong)
+		said = refuse("This code is not right. Try again.")
 		if y == nil {
 			return nil
 		}
 		what := "Wrong code at the door"
 		if y.Failed++; y.Failed >= codeEnds {
-			what, said = "Code stopped after many wrong attempts", refuse(noCode)
+			what, said = "Code stopped after many wrong attempts", refuse("This code no longer works. Ask personnel for a new one.")
 		}
 		if e = t.save(y); e != nil {
 			return e
@@ -363,9 +357,16 @@ func (a *Engine) doorHTTP(w http.ResponseWriter, r *http.Request, alone bool) bo
 		return true
 	}
 	page := func(code int, name string, data Row) {
-		data["Base"], data["Title"], data["Style"], data["App"] = base, d.Title, d.Style, conf.Name
+		data["Base"], data["Style"], data["App"] = base, d.Style, conf.Name
+		if data["Title"] == nil {
+			data["Title"] = d.Title
+		}
+		if name == "names" {
+			// The language stays with the device.
+			data["Tongues"] = tongues(w)
+		}
 		var out bytes.Buffer
-		if e := doorPages.ExecuteTemplate(&out, name, data); e != nil {
+		if e := doorPages.execute(&out, name, data, textsOf(w)); e != nil {
 			log.Print("door: ", e)
 			http.Error(w, "The page cannot be shown", 500)
 			return
@@ -379,7 +380,7 @@ func (a *Engine) doorHTTP(w http.ResponseWriter, r *http.Request, alone bool) bo
 		return true
 	}
 	if path != "/" && path != "/set" {
-		page(http.StatusNotFound, "stop", Row{"Head": "This page does not exist", "Text": "Go back to the clock."})
+		page(http.StatusNotFound, "stop", Row{"Title": "This page does not exist", "Text": "Go back to the clock."})
 		return true
 	}
 	var form url.Values
@@ -391,7 +392,7 @@ func (a *Engine) doorHTTP(w http.ResponseWriter, r *http.Request, alone bool) bo
 	token := h.readCookie(r)
 	if _, e := b.look(r.Context(), ""); e != nil {
 		log.Print("door: ", e)
-		page(http.StatusServiceUnavailable, "stop", Row{"Head": "The clock does not answer", "Text": "Nothing is saved. Try again in a moment."})
+		page(http.StatusServiceUnavailable, "stop", Row{"Title": "The clock does not answer", "Text": "Nothing is saved. Try again in a moment."})
 		return true
 	}
 	if path == "/set" {
@@ -404,7 +405,7 @@ func (a *Engine) doorHTTP(w http.ResponseWriter, r *http.Request, alone bool) bo
 		device = b.find(func(x *account) bool { return isDevice(x) && x.Secret == hash })
 	}
 	if device == nil {
-		page(http.StatusForbidden, "stop", Row{"Head": "This device is not a clock", "Text": "Ask personnel to set it up. They get a link that you open here once."})
+		page(http.StatusForbidden, "stop", Row{"Title": "This device is not a clock", "Text": "Ask personnel to set it up. They get a link that you open here once."})
 		return true
 	}
 	if now := b.time(); device.Seen == nil || now.Sub(*device.Seen) >= time.Hour {
@@ -426,7 +427,7 @@ func (a *Engine) doorHTTP(w http.ResponseWriter, r *http.Request, alone bool) bo
 		}
 		release, e := a.acquire(!alone)
 		if e != nil {
-			page(http.StatusServiceUnavailable, "stop", Row{"Head": "The clock does not answer", "Text": "Nothing is saved. Try again in a moment."})
+			page(http.StatusServiceUnavailable, "stop", Row{"Title": "The clock does not answer", "Text": "Nothing is saved. Try again in a moment."})
 			return true
 		}
 		list, zone := a.atDoor(d), a.location().String()
@@ -461,7 +462,7 @@ func (a *Engine) atClockDoor(w http.ResponseWriter, r *http.Request, d *Door, de
 	}
 	release, e := a.acquire(true)
 	if e != nil {
-		page(http.StatusServiceUnavailable, "stop", Row{"Head": "The clock does not answer", "Text": "Nothing is saved. Try again in a moment."})
+		page(http.StatusServiceUnavailable, "stop", Row{"Title": "The clock does not answer", "Text": "Nothing is saved. Try again in a moment."})
 		return
 	}
 	list := a.atDoor(d)
@@ -490,7 +491,7 @@ func (a *Engine) atClockDoor(w http.ResponseWriter, r *http.Request, d *Door, de
 	}
 	said, e := a.clockAtDoor(r.Context(), d, who, do == "in")
 	if e != nil {
-		data := Row{"Head": "Not saved", "Person": who, "Text": toldAtDoor(e), "Help": d.Help, "Bad": true}
+		data := Row{"Title": "Not saved", "Person": who, "Text": toldAtDoor(e), "Note": d.Note, "Bad": true}
 		page(http.StatusConflict, "done", data)
 		return
 	}
@@ -537,7 +538,10 @@ func (a *Engine) clockAtDoor(ctx context.Context, d *Door, who doorPerson, in bo
 	now := running()
 	if in == (now != nil) {
 		if in {
-			return nil, refuse("You are already clocked in, since %s.", momentAt(now, k, dayText(a.now().In(a.location()))))
+			if day := argString(now, k.day); day != dayText(a.now().In(a.location())) {
+				return nil, refuse("You are already clocked in, since %s on %s.", argString(now, k.from), readableDay(day))
+			}
+			return nil, refuse("You are already clocked in, since %s.", argString(now, k.from))
 		}
 		return nil, refuse("You are not clocked in.")
 	}
@@ -561,16 +565,9 @@ func (a *Engine) clockAtDoor(ctx context.Context, d *Door, who doorPerson, in bo
 		if y == nil {
 			return nil, errors.New("the clock did not start")
 		}
-		return Row{"Head": "Clocked in", "At": argString(y, k.from), "Person": who}, nil
+		return Row{"Title": "Clocked in", "At": argString(y, k.from), "Person": who}, nil
 	}
-	return Row{"Head": "Clocked out", "At": argString(a.state.find(route, num(id)), k.to), "Person": who}, nil
-}
-
-func momentAt(x Row, k stretchKeys, today string) string {
-	if day := argString(x, k.day); day != today {
-		return argString(x, k.from) + " on " + readableDay(day)
-	}
-	return argString(x, k.from)
+	return Row{"Title": "Clocked out", "At": argString(a.state.find(route, num(id)), k.to), "Person": who}, nil
 }
 
 // setDoor turns the device that opens a link into a clock, once.
@@ -581,7 +578,6 @@ func (a *Engine) setDoor(w http.ResponseWriter, r *http.Request, form url.Values
 	if form != nil {
 		key = form.Get("key")
 	}
-	const gone = "It was used already, or it is more than an hour old. Ask personnel for a new one."
 	// Whoever is signed in here would leave that open for everybody.
 	open := a.door != nil && a.readCookie(r) != ""
 	if form == nil {
@@ -591,7 +587,7 @@ func (a *Engine) setDoor(w http.ResponseWriter, r *http.Request, form url.Values
 			return e
 		})
 		if e != nil || x == nil {
-			page(http.StatusGone, "stop", Row{"Head": "This link no longer works", "Text": gone})
+			page(http.StatusGone, "stop", Row{"Title": "This link no longer works", "Text": "It was used already, or it is more than an hour old. Ask personnel for a new one."})
 			return
 		}
 		page(200, "set", Row{"Name": x.Name, "Key": key, "Open": open})
@@ -618,7 +614,7 @@ func (a *Engine) setDoor(w http.ResponseWriter, r *http.Request, form url.Values
 		return t.note(accountNote{At: now, Account: x.ID, Who: x.Name, What: "Device set up", Address: by.address, Device: by.device})
 	})
 	if e != nil {
-		page(http.StatusGone, "stop", Row{"Head": "This link no longer works", "Text": gone})
+		page(http.StatusGone, "stop", Row{"Title": "This link no longer works", "Text": "It was used already, or it is more than an hour old. Ask personnel for a new one."})
 		return
 	}
 	if open {
@@ -715,12 +711,12 @@ func (a *Engine) doorsHTTP(w http.ResponseWriter, r *http.Request) bool {
 	said := &doorSaid{}
 	var e error
 	if name == codePage {
-		e = root.ownCode(r, d, a.actor.User, form, by, said)
+		e = root.ownCode(r, d, a.actor.User, form, by, said, a.words())
 	} else {
-		e = root.keepDoors(r, d, form, by, said)
+		e = root.keepDoors(r, d, form, by, said, a.words())
 	}
 	if e != nil {
-		said.Wrong = toldAtDoor(e)
+		said.Wrong = a.words().said(toldAtDoor(e))
 	}
 	// The answer holds a link or a code that is shown once, so it is the page
 	// itself and not another address.
@@ -731,7 +727,7 @@ func (a *Engine) doorsHTTP(w http.ResponseWriter, r *http.Request) bool {
 }
 
 // ownCode lets somebody choose their own code.
-func (a *Engine) ownCode(r *http.Request, d *Door, user int, form url.Values, by visitor, said *doorSaid) error {
+func (a *Engine) ownCode(r *http.Request, d *Door, user int, form url.Values, by visitor, said *doorSaid, p *phrases) error {
 	if !slices.ContainsFunc(a.atDoor(d), func(p doorPerson) bool { return p.user == user }) {
 		return refuse("You do not use the clock. Ask personnel.")
 	}
@@ -741,12 +737,12 @@ func (a *Engine) ownCode(r *http.Request, d *Door, user int, form url.Values, by
 	if e := a.hall.door.setCode(r.Context(), user, form.Get("code"), by, "Chose a code"); e != nil {
 		return e
 	}
-	said.Done = "Your code is saved. Use it at the clock at the door."
+	said.Done = p.say("Your code is saved. Use it at the clock at the door.")
 	return nil
 }
 
 // keepDoors sets up devices and hands out codes.
-func (a *Engine) keepDoors(r *http.Request, d *Door, form url.Values, by visitor, said *doorSaid) error {
+func (a *Engine) keepDoors(r *http.Request, d *Door, form url.Values, by visitor, said *doorSaid, p *phrases) error {
 	b, ctx := a.hall.door, r.Context()
 	id := parseID(form.Get("id"))
 	device := func(work func(t accountTx, x *account) (string, error)) (name string, e error) {
@@ -811,15 +807,15 @@ func (a *Engine) keepDoors(r *http.Request, d *Door, form url.Values, by visitor
 		}
 		id = x.ID
 		_, e := link()
-		said.Done = name + " is ready to be set up."
+		said.Done = p.with("{1} is ready to be set up.", name)
 		return e
 	case "link":
 		name, e := link()
-		said.Done = name + " has a new link."
+		said.Done = p.with("{1} has a new link.", name)
 		return e
 	case "remove":
 		name, e := device(func(t accountTx, x *account) (string, error) { return "Removed", t.drop(x.ID) })
-		said.Done = name + " is no longer a clock."
+		said.Done = p.with("{1} is no longer a clock.", name)
 		return e
 	case "code":
 		list := a.atDoor(d)
@@ -837,12 +833,12 @@ func (a *Engine) keepDoors(r *http.Request, d *Door, form url.Values, by visitor
 	return refuse("Choose what to do.")
 }
 
-var doorPages = template.Must(template.New("door").Parse(doorHTML))
+var doorPages = &ownPage{name: "door", text: doorHTML}
 
 const doorHTML = `{{define "top"}}<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex">
 <title>{{.Title}} · {{.App}}</title><link rel="stylesheet" href="{{.Base}}/door.css">{{if .Style}}<link rel="stylesheet" href="{{.Base}}/style.css">{{end}}{{end}}
 {{define "body"}}<script defer src="{{.Base}}/door.js"></script></head>{{end}}
-{{define "stop"}}{{template "top" .}}{{template "body" .}}<body class="ac-door"><main><h1>{{.Head}}</h1><p>{{.Text}}</p><p><a href="{{.Base}}/">Open the clock</a></p></main></body></html>{{end}}
+{{define "stop"}}{{template "top" .}}{{template "body" .}}<body class="ac-door"><main><h1>{{.Title}}</h1><p>{{.Text}}</p><p><a href="{{.Base}}/">Open the clock</a></p></main></body></html>{{end}}
 {{define "set"}}{{template "top" .}}{{template "body" .}}<body class="ac-door"><main><h1>Use this device as a clock</h1><p>It becomes “{{.Name}}”. Everybody who uses the clock can start and stop it here, with a code of their own.</p>
 <p>The device shows the names of those people. It never shows their times.{{if .Open}} You are signed in to {{.App}} on this device. That ends now, so that nobody can use it in your name.{{end}}</p>
 <form method="post" action="{{.Base}}/set"><input type="hidden" name="key" value="{{.Key}}"><button class="ac-go">Use this device</button></form></main></body></html>{{end}}
@@ -851,10 +847,10 @@ const doorHTML = `{{define "top"}}<!doctype html><html lang="en"><head><meta cha
 {{define "code"}}{{template "top" .}}<noscript><meta http-equiv="refresh" content="60;url={{.Base}}/"></noscript>{{template "body" .}}<body class="dr dr-one" data-back="{{.Base}}/" data-after="45"><main><p class="dr-back"><a href="{{.Base}}/">Not you? Choose another name</a></p><h1>{{.Person.Name}}</h1>
 {{with .Wrong}}<p class="ac-say" data-bad role="alert">{{.}}</p>{{end}}<form method="post" action="{{.Base}}/" autocomplete="off"><input type="hidden" name="who" value="{{.Person.ID}}"><input type="hidden" name="form" value="{{.Form}}">
 <label><span>Your code</span><input class="dr-code" type="password" name="code" inputmode="numeric" pattern="[0-9]+" minlength="{{.Digits}}" maxlength="{{.Digits}}" title="{{.Digits}} digits" autocomplete="off" required autofocus></label>
-<div class="dr-pad" hidden>{{range $n := .Pad}}<button type="button" data-key="{{$n}}">{{$n}}</button>{{end}}</div>
+<div class="dr-pad" hidden>{{range $n := .Pad}}<button type="button" data-key="{{$n}}">{{if eq $n "Clear"}}Clear{{else}}{{$n}}{{end}}</button>{{end}}</div>
 <p class="ac-say" data-bad data-offline role="alert" hidden>There is no connection, so nothing was saved. Try again, or tell your manager when you started or stopped.</p>
 <div class="dr-do"><button class="dr-in" name="do" value="in">Clock in</button><button class="dr-out" name="do" value="out">Clock out</button></div></form></main></body></html>{{end}}
-{{define "done"}}{{template "top" .}}<meta http-equiv="refresh" content="{{if .Bad}}15{{else}}6{{end}};url={{.Base}}/">{{template "body" .}}<body class="dr dr-one" data-back="{{.Base}}/" data-after="{{if .Bad}}12{{else}}4{{end}}"><main class="dr-said"{{if .Bad}} data-bad{{end}} role="status"><p>{{.Person.Name}}</p><h1>{{.Head}}</h1>{{with .At}}<strong>{{.}}</strong>{{end}}{{with .Text}}<p>{{.}}</p>{{end}}{{with .Help}}<p>{{.}}</p>{{end}}<a class="dr-ready" href="{{.Base}}/">Done</a></main></body></html>{{end}}`
+{{define "done"}}{{template "top" .}}<meta http-equiv="refresh" content="{{if .Bad}}15{{else}}6{{end}};url={{.Base}}/">{{template "body" .}}<body class="dr dr-one" data-back="{{.Base}}/" data-after="{{if .Bad}}12{{else}}4{{end}}"><main class="dr-said"{{if .Bad}} data-bad{{end}} role="status"><p>{{.Person.Name}}</p><h1>{{.Title}}</h1>{{with .At}}<strong>{{.}}</strong>{{end}}{{with .Text}}<p>{{.}}</p>{{end}}{{with .Note}}<p>{{.}}</p>{{end}}<a class="dr-ready" href="{{.Base}}/">Done</a></main></body></html>{{end}}`
 
 const doorCSS = `
 :root{color-scheme:light dark}

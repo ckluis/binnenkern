@@ -514,7 +514,7 @@ func (a *Engine) extraTrial(route string, given func(string) string) (Row, error
 		end, _ = atClock(day.AddDate(0, 0, 1), to, zone)
 	}
 	if from == to {
-		out["problem"] = "Choose two different times."
+		out["problem"] = a.say("Choose two different times.")
 		return out, nil
 	}
 	closed := map[string]bool{}
