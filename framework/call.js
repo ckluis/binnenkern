@@ -102,12 +102,13 @@ function limitLine(i,[bits,scale],frames){
  Object.assign(x,{maxBitrate:bits,scaleResolutionDownBy:scale,maxFramerate:frames})
  s.setParameters(p).catch(()=>{})
 }
+function guestName(){return one('[data-call-guest]',call.box)?.value}
 async function connectCall(){
  const turn=++call.again
  call.events?.close();call.line?.close()
  // Networks that let only websites through need another way. The browser tries
  // all of them and takes the best.
- const {ways,wait}=await callPost({do:'ways'})
+ const {ways,wait}=await callPost({do:'ways',name:guestName()})
  if(turn!==call.again)return
  if(wait)return waitCall(turn)
  if(call.state==='waiting'){callIs('joining','');giveCallTime()}
@@ -125,7 +126,7 @@ async function connectCall(){
  await line.setLocalDescription()
  // The server has one address and waits for us, so our own addresses need not
  // be complete.
- const answer=await callPost({do:'enter',seat:call.seat,offer:line.localDescription.sdp,mic:micOn(),camera:!!call.camera,name:one('[data-call-guest]',call.box)?.value})
+ const answer=await callPost({do:'enter',seat:call.seat,offer:line.localDescription.sdp,mic:micOn(),camera:!!call.camera,name:guestName()})
  if(turn!==call.again){return}
  if(answer.wait){line.close();return waitCall(turn)}
  call.seat=answer.seat

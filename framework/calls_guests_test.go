@@ -37,17 +37,18 @@ func (x *exchange) Close() error { return nil }
 // TestGuestsInCalls lets people from outside into the call of a meeting.
 func TestGuestsInCalls(t *testing.T) {
 	alone := guestsAlone
-	t.Cleanup(func() { guestsAlone = alone })
+	wait := guestsWait
+	t.Cleanup(func() { guestsAlone, guestsWait = alone, wait })
 	field := func(name, kind, more string) string {
 		return fmt.Sprintf(`{"name":%q,"label":%q,"type":%q,"description":"A field."%s}`, name, label(name[4:]), kind, more)
 	}
-	calls := `{"route":"calls","table":"call_cal","fields":[` + strings.Join([]string{field("cal_id", "integer", ""), field("cal_version", "integer", ""), field("cal_about", "string", `,"any":true`), field("cal_usr_fk", "integer", ""), field("cal_at", "string", ""), field("cal_ended", "string", `,"optional":true`), field("cal_people", "string", `,"optional":true`), field("cal_going", "boolean", "")}, ",") + `]}`
+	calls := `{"route":"calls","table":"call_cal","fields":[` + strings.Join([]string{field("cal_id", "integer", ""), field("cal_version", "integer", ""), field("cal_about", "string", `,"any":true`), field("cal_usr_fk", "integer", ""), field("cal_at", "string", ""), field("cal_ended", "string", `,"optional":true`), field("cal_people", "string", `,"optional":true`), field("cal_going", "boolean", ""), field("cal_waiting", "string", `,"optional":true`)}, ",") + `]}`
 	board := &exchange{seats: map[string]string{}}
 	c := newAgendaWith(t, board, `{"route":"offers"`, calls+`,{"route":"offers"`,
 		field("mee_free", "boolean", `,"default":false`), field("mee_free", "boolean", `,"default":false`)+","+field("mee_online", "boolean", `,"default":false`),
 		field("bkp_active", "boolean", `,"default":true`), field("bkp_active", "boolean", `,"default":true`)+","+field("bkp_online", "boolean", `,"default":false`),
 		`"Canceled":"mee_canceled"}`, `"Canceled":"mee_canceled","Online":"mee_online"}`, `"Active":"bkp_active"`, `"Active":"bkp_active","Online":"bkp_online"`,
-		`"Calendar":{"Meetings"`, `"Calls":{"Resource":"calls","About":"cal_about","By":"cal_usr_fk","At":"cal_at","Ended":"cal_ended","People":"cal_people","Going":"cal_going","On":["meetings"]},"Calendar":{"Meetings"`)
+		`"Calendar":{"Meetings"`, `"Calls":{"Resource":"calls","About":"cal_about","By":"cal_usr_fk","At":"cal_at","Ended":"cal_ended","People":"cal_people","Going":"cal_going","Waiting":"cal_waiting","On":["meetings"]},"Calendar":{"Meetings"`)
 	link := regexp.MustCompile(`http://localhost(/portal/call/[0-9]+-[0-9]+-[0-9a-f]{40})`)
 	// mailed is the link in the email to an address, which its calendar has too.
 	mailed := func(address string) string {
@@ -120,7 +121,41 @@ func TestGuestsInCalls(t *testing.T) {
 	if call(line, "", 200, `{'do':'ways'}`)["wait"] != true || call(line, "", 200, `{'do':'enter','offer':'x'}`)["wait"] != true || len(board.seats) != 0 {
 		t.Fatal("a guest is in alone")
 	}
+	// Those in the meeting see who waits, until the guest gives up.
+	waits := func(want string) {
+		t.Helper()
+		got := ""
+		for range 200 {
+			c.a.nowWith(func() {
+				got = ""
+				for _, x := range c.a.as(Identity{User: 2, Role: "helper"}).callsNow() {
+					got += fmt.Sprint(x["waiting"], x["going"], len(x["people"].([]Row)))
+				}
+			})
+			if got == want {
+				return
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
+		t.Fatalf("waiting: %s, not %s", got, want)
+	}
+	waits("[Max Ohm] false 0")
+	call(line, "", 200, `{'do':'ways','name':'Boss'}`)
+	c.a.nowWith(func() {
+		if x := c.a.as(Identity{User: 4, Role: "helper"}).callsNow(); len(x) > 0 {
+			t.Error("tells somebody who is not in the meeting", x)
+		}
+	})
+	c.a.calling.mu.Lock()
+	guestsWait = 50 * time.Millisecond
+	c.a.calling.mu.Unlock()
+	call(line, "", 200, `{'do':'ways'}`)
+	waits("")
+	guestsWait = wait
+	call(line, "", 200, `{'do':'ways'}`)
+	waits("[Max Ohm] false 0")
 	ben, _ := call(here, "ben", 200, `{'do':'enter','offer':'x'}`)["seat"].(string)
+	waits("[Max Ohm] true 1")
 	if call(line, "", 200, `{'do':'ways'}`)["wait"] != nil {
 		t.Fatal("still waits")
 	}
@@ -128,13 +163,14 @@ func TestGuestsInCalls(t *testing.T) {
 	if in == "" || ben == "" {
 		t.Fatal("not in")
 	}
+	waits("[] true 1")
 	holds(t, hears(here, "ben", ben), `"guest":true`, `"name":"Max Ohm"`, `"name":"Ben"`, `"id":2`, `"alone":false`)
 	seen := hears(line, "", in)
 	holds(t, seen, `"name":"Ben"`, `"guest":false`)
 	lacks(t, seen, `"id":2`)
 	// The list of those in the call has only people from here.
 	for _, x := range c.a.state.all("calls") {
-		if x["people"] != "2" {
+		if x["going"] == true && x["people"] != "2" {
 			t.Error(x)
 		}
 	}

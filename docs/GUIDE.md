@@ -1209,7 +1209,7 @@ A server behind a router or in a container also needs `BINNENKERN_CALLS_ADDRESS`
 }
 ```
 
-`About` is text with `any`, `By` a link to a user, `Going` a yes or no, and `Ended` and `People` are optional text. No role lists these records.
+`About` is text with `any`, `By` a link to a user, `Going` a yes or no, and `Ended` and `People` are optional text. `Waiting` is another one, for the names of [guests](#let-guests-into-a-call) who wait. No role lists these records.
 
 **Who can join.** Whoever can open the record: the people of a direct message, whoever may read a channel, and whoever may read the meeting. A private meeting is for its own people, and an archived channel has no calls. The server checks this at the start and every twenty seconds after that. People outside your company join a [meeting they are invited to](#let-guests-into-a-call), and nothing else.
 
@@ -1246,7 +1246,7 @@ The package `calls` does the work with [Pion](https://github.com/pion/webrtc). A
 
 A meeting can be a call for people outside too. Name a yes or no in the [calendar](#keep-a-calendar) as `Online`. In a meeting with that field on, every guest gets a link of their own in the invitation and in the entry in their calendar. This needs calls, a `Mailer`, the `Address` of the installation and people who sign in. Without one of them the choice is not offered.
 
-The link opens a page of the [portal](#let-customers-sign-in) without signing in. It opens fifteen minutes before the meeting and closes an hour after it, or when the call is over if that is later. Before that the page says when to come back, and goes on by itself. Guests choose the name that others see, and try their camera first. They wait until somebody from your company is in the call. When the last colleague leaves, the call ends for the guests after a minute.
+The link opens a page of the [portal](#let-customers-sign-in) without signing in. It opens fifteen minutes before the meeting and closes an hour after it, or when the call is over if that is later. Before that the page says when to come back, and goes on by itself. Guests choose the name that others see, and try their camera first. They wait until somebody from your company is in the call. With `Waiting` in `Calls`, `callsNow` and `callOn` tell the people in the meeting at once who is waiting: `waiting` lists the names, and `going` stays false until a colleague is in. When the last colleague leaves, the call ends for the guests after a minute.
 
 A link is for one guest and one meeting. It stops working when the meeting is canceled, when the guest is taken off the list, or when `Online` is turned off. Whoever has the link can come in, so a guest who passes it on lets somebody else in, on two devices at most. That is why colleagues see who is a guest and can take them out. A guest who was taken out cannot come back into that call. Guests see the title of the meeting and the names of the people in the call, and nothing else of your records.
 

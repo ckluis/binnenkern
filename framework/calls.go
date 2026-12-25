@@ -82,6 +82,9 @@ type Calls struct {
 	// People are the numbers of those in the call, or of the last ones when it
 	// is over.
 	People string
+	// Waiting is optional text with the names of guests who wait until somebody
+	// from the company comes.
+	Waiting string `json:"Waiting,omitempty"`
 	// On names the lists that have calls.
 	On []string
 	// Page shows a call, "call" unless it says otherwise.
@@ -113,6 +116,11 @@ func (a *Engine) checkCalls() error {
 	if e := a.checkKept("calls", c.Resource, []wantedField{{c.About, "string", "", true, false, ""}, {c.By, "integer", a.config.IdentityResource, false, false, ""},
 		{c.At, "string", "", false, false, ""}, {c.Ended, "string", "", false, true, ""}, {c.People, "string", "", false, true, ""}, {c.Going, "boolean", "", false, false, ""}}); e != nil {
 		return e
+	}
+	if c.Waiting != "" {
+		if e := a.checkKept("calls", c.Resource, []wantedField{{c.Waiting, "string", "", false, true, ""}}); e != nil {
+			return e
+		}
 	}
 	for _, route := range c.On {
 		if a.resource(route) == nil || a.isLine(route) || slices.Contains(a.guarded(), route) {
@@ -187,6 +195,7 @@ type callBook struct {
 	full                            *Engine
 	r                               *Resource
 	about, by, at, end, party, open string
+	waits                           string
 }
 
 func (a *Engine) callBook() *callBook {
@@ -197,7 +206,11 @@ func (a *Engine) callBook() *callBook {
 	full := a.writer()
 	r := full.resource(c.Resource)
 	k := func(name string) string { return r.field(name).Key }
-	return &callBook{c, full, r, k(c.About), k(c.By), k(c.At), k(c.Ended), k(c.People), k(c.Going)}
+	out := &callBook{Calls: c, full: full, r: r, about: k(c.About), by: k(c.By), at: k(c.At), end: k(c.Ended), party: k(c.People), open: k(c.Going)}
+	if c.Waiting != "" {
+		out.waits = k(c.Waiting)
+	}
+	return out
 }
 
 // going is the call on a record that is not over.
@@ -225,7 +238,7 @@ func (a *Engine) callOn(route string, id int) Row {
 		return nil
 	}
 	c, about := a.callBook(), joinRecord(route, id)
-	out := Row{"about": about, "route": route, "title": name, "back": href, "href": c.page(about), "going": false, "people": []Row{}, "in": false, "most": MostInCall, "places": MostInCall - 1}
+	out := Row{"about": about, "route": route, "title": name, "back": href, "href": c.page(about), "going": false, "people": []Row{}, "in": false, "waiting": []string{}, "most": MostInCall, "places": MostInCall - 1}
 	if x := c.going(&c.full.state, about); x != nil {
 		people := []Row{}
 		for _, user := range peopleIn(argString(x, c.party)) {
@@ -234,7 +247,13 @@ func (a *Engine) callOn(route string, id int) Row {
 				out["in"] = true
 			}
 		}
-		out["going"], out["people"], out["since"], out["by"] = true, people, argString(x, c.at), a.named(num(x[c.by]))
+		waiting := []string{}
+		if text := argString(x, c.waits); text != "" {
+			waiting = strings.Split(text, betweenNames)
+		}
+		// Without anybody from here it is no call yet.
+		out["going"], out["people"], out["waiting"] = len(people) > 0 || len(waiting) == 0, people, waiting
+		out["since"], out["by"] = argString(x, c.at), a.named(num(x[c.by]))
 	}
 	return out
 }
@@ -261,6 +280,7 @@ func (a *Engine) callsNow() []Row {
 type calling struct {
 	mu   sync.Mutex
 	on   map[string]*liveCall
+	wait map[string]map[int]*waiter // guests outside, by call
 	shut bool
 	all  sync.WaitGroup
 }
@@ -434,6 +454,7 @@ func (a *Engine) callLine(w http.ResponseWriter, r *http.Request, about string, 
 		result(w, Row{"ok": true}, a.takeOut(about, in.Seat))
 	case "ways":
 		if a.waitsOutside(about, who) {
+			a.knocks(about, who, in.Name)
 			reply(w, Row{"ways": []CallWay{}, "wait": true})
 			return
 		}
@@ -481,6 +502,7 @@ func (a *Engine) enterCall(ctx context.Context, about, seat, offer string, who t
 		c.mu.Unlock()
 		return nil, forbidden
 	}
+	c.comesIn(about, who)
 	fresh := me == nil
 	if fresh {
 		if len(l.seats) >= MostInCall {
@@ -585,8 +607,10 @@ func (a *Engine) keepLater(about string, l *liveCall) {
 
 // keepCall writes down who is in a call, so that others see it and can join.
 func (a *Engine) keepCall(about string, l *liveCall, by int) error {
-	l.saving.Lock()
-	defer l.saving.Unlock()
+	if l != nil {
+		l.saving.Lock()
+		defer l.saving.Unlock()
+	}
 	var e error
 	for range 3 {
 		// Another server may have saved something at the same moment.
@@ -609,41 +633,57 @@ func (a *Engine) writeCall(about string, l *liveCall, by int) error {
 		}
 		a.calling.mu.Lock()
 		now := a.calling.on[about]
-		over := now == nil
+		waiting := ""
+		if d.waits != "" {
+			waiting = a.calling.outside(about)
+		}
+		over := now == nil && waiting == ""
 		users := []int{}
-		for _, x := range l.seats {
-			if x.user > 0 {
-				users = append(users, x.user)
+		if l != nil {
+			for _, x := range l.seats {
+				if x.user > 0 {
+					users = append(users, x.user)
+				}
 			}
 		}
 		a.calling.mu.Unlock()
-		if !over && now != l {
+		if now != nil && now != l {
 			return nil // The next call goes on with the same record.
 		}
 		slices.Sort(users)
 		users = slices.Compact(users)
 		x := d.going(&d.full.state, about)
-		if x == nil && (over || len(users) == 0 || by == 0) {
+		if x == nil && waiting != "" && by == 0 {
+			by = a.hostOf(about)
+		}
+		if x == nil && (over || len(users) == 0 && waiting == "" || by == 0) {
 			return nil
 		}
 		s := d.full.state.clone()
 		at := d.full.now().UTC().Format(time.RFC3339)
 		if x == nil {
-			_, e := a.as(Identity{User: by, Role: "admin"}).callBook().full.applyOperation(&s, *d.r, 0, Row{d.About: about, d.By: float64(by), d.At: at, d.People: joined(users), d.Going: true}, false, keptAction)
+			row := Row{d.About: about, d.By: float64(by), d.At: at, d.People: joined(users), d.Going: true}
+			if waiting != "" {
+				row[d.Waiting] = waiting
+			}
+			_, e := a.as(Identity{User: by, Role: "admin"}).callBook().full.applyOperation(&s, *d.r, 0, row, false, keptAction)
 			if e != nil {
 				return e
 			}
 			return a.commit(s)
 		}
 		text := joined(users)
-		if !over && text == argString(x, d.party) {
+		if !over && text == argString(x, d.party) && waiting == argString(x, d.waits) {
 			return nil
 		}
 		y := s.edit(d.r.Route, num(x["id"]))
 		if over {
 			y[d.end], y[d.open] = at, false
-		} else if text != "" {
+		} else if text != "" || waiting != "" {
 			y[d.party] = text
+		}
+		if d.waits != "" {
+			y[d.waits] = waiting
 		}
 		y["version"] = float64(num(y["version"]) + 1)
 		return a.commit(s)
@@ -670,6 +710,9 @@ func (a *Engine) endCalls() {
 		for _, x := range slices.Clone(open) {
 			y := s.edit(d.r.Route, num(x["id"]))
 			y[d.end], y[d.open] = a.now().UTC().Format(time.RFC3339), false
+			if d.waits != "" {
+				y[d.waits] = ""
+			}
 			y["version"] = float64(num(y["version"]) + 1)
 		}
 		return a.commit(s)
@@ -686,6 +729,11 @@ func (c *calling) close(server CallServer, room func(string) string) {
 	c.shut = true
 	type one struct{ room, seat string }
 	var all []one
+	for _, list := range c.wait {
+		for _, x := range list {
+			x.gone.Stop()
+		}
+	}
 	for about, l := range c.on {
 		if l.alone != nil {
 			l.alone.Stop()

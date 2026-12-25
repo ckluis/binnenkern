@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"log"
+	"maps"
 	"net/http"
 	"slices"
 	"strconv"
@@ -28,6 +29,9 @@ const (
 
 // guestsAlone is how long guests stay without anybody who works here.
 var guestsAlone = time.Minute
+
+// guestsWait is how long a guest counts as waiting after their browser asked.
+var guestsWait = 12 * time.Second
 
 //go:embed portal_call.css
 var portalCallCSS string
@@ -251,6 +255,93 @@ func (a *Engine) waitsOutside(about string, who talker) bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return who.guest > 0 && !c.on[about].hosted()
+}
+
+const betweenNames = "|"
+
+// waiter is a guest outside. Their browser asks every few seconds whether
+// somebody is there, and they are gone when it stops.
+type waiter struct {
+	name string
+	gone *time.Timer
+}
+
+// knocks lets the company know that a guest waits.
+func (a *Engine) knocks(about string, who talker, name string) {
+	if a.announced.Load().Calls.Waiting == "" {
+		return
+	}
+	if who.name != "" {
+		name = who.name
+	}
+	if name = cut(cleanLine(strings.ReplaceAll(name, betweenNames, " ")), 80); name == "" {
+		return
+	}
+	c := &a.calling
+	c.mu.Lock()
+	if x := c.wait[about][who.guest]; x != nil || c.shut {
+		if x != nil {
+			x.gone.Reset(guestsWait)
+		}
+		c.mu.Unlock()
+		return
+	}
+	if c.wait == nil {
+		c.wait = map[string]map[int]*waiter{}
+	}
+	if c.wait[about] == nil {
+		c.wait[about] = map[int]*waiter{}
+	}
+	x := &waiter{name: name}
+	x.gone = time.AfterFunc(guestsWait, func() {
+		c.mu.Lock()
+		here := c.wait[about][who.guest] == x
+		if here {
+			c.comesIn(about, who)
+		}
+		l := c.on[about]
+		c.mu.Unlock()
+		if here {
+			a.keepLater(about, l)
+		}
+	})
+	c.wait[about][who.guest] = x
+	l := c.on[about]
+	c.mu.Unlock()
+	a.keepLater(about, l)
+}
+
+// comesIn ends the waiting of a guest. The caller holds the calls.
+func (c *calling) comesIn(about string, who talker) {
+	if x := c.wait[about][who.guest]; x != nil {
+		x.gone.Stop()
+		if delete(c.wait[about], who.guest); len(c.wait[about]) == 0 {
+			delete(c.wait, about)
+		}
+	}
+}
+
+// outside are the names of those who wait. The caller holds the calls.
+func (c *calling) outside(about string) string {
+	names, waiting := []string{}, c.wait[about]
+	for _, id := range slices.Sorted(maps.Keys(waiting)) {
+		if len(names) < MostInCall {
+			names = append(names, waiting[id].name)
+		}
+	}
+	return strings.Join(names, betweenNames)
+}
+
+// hostOf is who planned the meeting.
+func (a *Engine) hostOf(about string) int {
+	if p := a.planner(); p != nil {
+		if route, id := splitRecord(about); route == p.meetings.Route {
+			if x := a.main().state.find(route, id); x != nil {
+				return num(x[p.organizer])
+			}
+		}
+	}
+	return 0
 }
 
 // takeOut ends a call for a guest, on all their devices and until it is over.
