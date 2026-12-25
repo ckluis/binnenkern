@@ -318,7 +318,11 @@ func (a *Engine) checkFormulas() error {
 			if !numeric(f) || f.Key == "id" || f.Key == "version" || f.Unique {
 				return fmt.Errorf("%s cannot be calculated", f.Name)
 			}
-			f.Managed = true
+			// Companies can share these definitions, and another one may read them
+			// now.
+			if !f.Managed {
+				f.Managed = true
+			}
 			x.walk(func(n *formula) {
 				var src *Field
 				switch n.op {
