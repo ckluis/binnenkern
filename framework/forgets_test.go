@@ -17,9 +17,9 @@ func forgetApp(t *testing.T, change ...string) string {
 }
 
 func TestActionForgetsAPerson(t *testing.T) {
-	o := Options{Dir: forgetApp(t), DatabaseURL: os.Getenv("BK_PORTAL_TEST_DATABASE"), HoldSchedules: true, FileDirectory: t.TempDir(),
+	o := Options{Dir: forgetApp(t, `"Actions":["answer","unanswer","solve"]`, `"Actions":["answer","unanswer","solve","wipe"]`), DatabaseURL: os.Getenv("BK_PORTAL_TEST_DATABASE"), HoldSchedules: true, FileDirectory: t.TempDir(),
 		Now:        func() time.Time { return time.Date(2026, 12, 21, 9, 0, 0, 0, time.UTC) },
-		Identities: []Identity{{Login: "boss", User: 1, Role: "admin", Secret: "boss"}}}
+		Identities: []Identity{{Login: "boss", User: 1, Role: "admin", Secret: "boss"}, {Login: "ada", User: 1, Role: "helper", Secret: "ada"}}}
 	if o.DatabaseURL == "" {
 		o.File = filepath.Join(t.TempDir(), "state.json")
 	}
@@ -47,9 +47,16 @@ func TestActionForgetsAPerson(t *testing.T) {
 		d.post("boss", "/api/notes", fmt.Sprintf(`{"not_tic_fk":%d,"not_name":"%s talks well"}`, a.state.size("tickets"), name), 200)
 	}
 	d.upload("boss", "tickets/1", 200, "quill.txt", "My life")
+	// A server that starts now can leave the history in PostgreSQL.
+	a.Close()
+	if a, e = Open(o); e != nil {
+		t.Fatal(e)
+	}
+	d = desk{t, a}
 	version := func() any { return a.state.find("tickets", 1)["version"] }
+	// Somebody with a role can do it as well.
 	do := func(name string, code int) string {
-		return d.post("boss", "/api/actions/"+name, fmt.Sprintf(`{"id":1,"version":%v}`, version()), code)
+		return d.post("ada", "/api/actions/"+name, fmt.Sprintf(`{"id":1,"version":%v}`, version()), code)
 	}
 	do("wipe", 409)
 	do("solve", 200)
