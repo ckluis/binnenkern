@@ -750,7 +750,7 @@ func (a *Engine) calculateHTTP(w http.ResponseWriter, req *http.Request) {
 				if given == nil {
 					given = Row{"input": "0", "text": ""}
 				}
-				given["options"] = full.offered(&s, *full.resource(route), f, line)
+				given["options"] = full.offered(&s, *full.resource(route), f, line, a)
 				shown[f.Name] = given
 			}
 			if a.config.Lines[route].Position != "" && i < len(places[route]) {
@@ -768,14 +768,18 @@ func (a *Engine) calculateHTTP(w http.ResponseWriter, req *http.Request) {
 }
 
 // offered lists what a short choice can be on this line, such as the units of
-// its product. The empty choice comes first and has its own words.
-func (a *Engine) offered(s *State, r Resource, f Field, x Row) []Row {
+// its product. The empty choice comes first and has its own words, in the
+// language of the reader.
+func (a *Engine) offered(s *State, r Resource, f Field, x Row, reader *Engine) []Row {
 	link, key, _ := strings.Cut(f.None, ".")
 	name := argString(x, r.field(link).Key)
 	if key != "" {
 		name = ""
 		if to := s.find(r.field(link).Ref, num(x[r.field(link).Key])); to != nil {
-			name = argString(to, a.resource(r.field(link).Ref).field(key).Key)
+			said := a.resource(r.field(link).Ref).field(key)
+			if name = argString(to, said.Key); said.kind() == "choice" {
+				name = reader.say(name)
+			}
 		}
 	}
 	out := []Row{{"id": 0, "name": name, "chosen": x[f.Key] == nil}}
@@ -808,7 +812,7 @@ func (v *view) offers(route, field string, x Row) []Row {
 			row = Row{}
 		}
 	}
-	return full.offered(&full.state, *full.resource(route), *f, row)
+	return full.offered(&full.state, *full.resource(route), *f, row, v.a)
 }
 
 // offer adds what a value would be without somebody entering it, where that
