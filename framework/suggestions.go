@@ -264,7 +264,7 @@ func (a *Engine) suggestions(name string) map[int][]Row {
 				score := 0.0
 				if same {
 					score += 4
-					reasons = append(reasons, "Same amount")
+					reasons = append(reasons, a.say("Same amount"))
 				}
 				coded := false
 				for _, code := range k.codes {
@@ -273,11 +273,11 @@ func (a *Engine) suggestions(name string) map[int][]Row {
 					}
 				}
 				if coded {
-					reasons = append(reasons, "Same reference")
+					reasons = append(reasons, a.say("Same reference"))
 				}
 				if k.number != "" && (strings.Contains(line, " "+k.number+" ") || strings.Contains(line, " "+strings.ReplaceAll(k.number, " ", "")+" ")) {
 					coded = true
-					reasons = append(reasons, strings.ReplaceAll(k.number, " ", "-")+" is in the text")
+					reasons = append(reasons, a.sayWith("{1} is in the text", strings.ReplaceAll(k.number, " ", "-")))
 				}
 				if coded {
 					score += 4
@@ -287,7 +287,7 @@ func (a *Engine) suggestions(name string) map[int][]Row {
 					if named(text, name) {
 						known = true
 						score += 2
-						reasons = append(reasons, name+" is in the text")
+						reasons = append(reasons, a.sayWith("{1} is in the text", name))
 						break
 					}
 				}

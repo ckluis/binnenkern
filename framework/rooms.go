@@ -147,7 +147,7 @@ func (a *Engine) directName(peers []int) string {
 		}
 	}
 	if len(names) == 0 {
-		return "Notes to yourself"
+		return a.say("Notes to yourself")
 	}
 	slices.Sort(names)
 	return strings.Join(names, ", ")

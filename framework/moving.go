@@ -271,7 +271,7 @@ func (v *view) moving(route string, id, to any) (Row, error) {
 		if reason == "" {
 			free++
 		}
-		rows = append(rows, Row{"route": w.Route, "id": w.ID, "number": numberOf(child, w.ID), "title": v.a.recordTitle(*child, full.state.find(w.Route, w.ID)), "key": joinRecord(w.Route, w.ID), "reason": reason})
+		rows = append(rows, Row{"route": w.Route, "id": w.ID, "number": numberOf(child, w.ID), "title": v.a.recordTitle(*child, full.state.find(w.Route, w.ID)), "key": joinRecord(w.Route, w.ID), "reason": v.a.words().message(reason)})
 	}
 	out["along"], out["hidden"], out["free"] = rows, hidden, free
 	return out, nil

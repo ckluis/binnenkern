@@ -905,7 +905,7 @@ func (a *Engine) letters(route string, ids []int, template int) Row {
 		r := a.resource(route)
 		item := Row{"id": id, "about": joinRecord(route, id), "number": numberOf(r, id), "title": a.recordTitle(*r, x), "href": a.mailPath(route, id), "to": "", "subject": "", "body": "", "document": nil, "problem": ""}
 		if l := a.compose(route, id, template); l == nil {
-			item["problem"] = "It cannot go out at this step"
+			item["problem"] = a.say("It cannot go out at this step")
 		} else {
 			for _, k := range []string{"to", "subject", "body", "document"} {
 				item[k] = l[k]
@@ -917,9 +917,9 @@ func (a *Engine) letters(route string, ids []int, template int) Row {
 				out["then"] = l["then"]
 			}
 			if l["to"] == "" {
-				item["problem"] = "There is no email address"
+				item["problem"] = a.say("There is no email address")
 			} else if l["subject"] == "" || l["body"] == "" {
-				item["problem"] = "The template has no text"
+				item["problem"] = a.say("The template has no text")
 			}
 		}
 		if item["problem"] == "" {
@@ -983,7 +983,7 @@ func (a *Engine) sendEach(form url.Values) (Row, error) {
 			done = append(done, Row{"id": id, "title": title})
 		} else {
 			left = append(left, strconv.Itoa(id))
-			failed = append(failed, Row{"id": id, "title": title, "reason": reason})
+			failed = append(failed, Row{"id": id, "title": title, "reason": a.words().message(reason)})
 		}
 	}
 	if len(done) == 0 {
@@ -1033,7 +1033,7 @@ func (a *Engine) sentMails(list string) Row {
 		if x[m.status] == mailQueued {
 			waiting = append(waiting, id)
 		}
-		items = append(items, Row{"id": x["id"], "to": argString(x, m.to), "subject": argString(x, m.subject), "status": x[m.status], "detail": argString(x, m.detail), "number": numberOf(a.resource(route), record), "href": a.mailPath(route, record) + "#emails"})
+		items = append(items, Row{"id": x["id"], "to": argString(x, m.to), "subject": argString(x, m.subject), "status": x[m.status], "detail": a.words().message(argString(x, m.detail)), "number": numberOf(a.resource(route), record), "href": a.mailPath(route, record) + "#emails"})
 	}
 	return Row{"items": items, "waiting": strings.Join(waiting, ","), "count": len(waiting)}
 }
@@ -1068,7 +1068,7 @@ func (a *Engine) emails(route string, id int) Row {
 		}
 		by := a.named(author)
 		if author == 0 {
-			by = cmpOr(a.companyName(), "This application")
+			by = cmpOr(a.companyName(), a.say("This application"))
 		}
 		if !inside {
 			from := argString(x, m.from)
@@ -1089,7 +1089,7 @@ func (a *Engine) emails(route string, id int) Row {
 		if open {
 			href = fmt.Sprintf("/api/emails/%v", x["id"])
 		}
-		items = append(items, Row{"id": x["id"], "closed": closed, "from": show(argString(x, m.from)), "incoming": !inside, "fresh": status == mailReceived && a.mayMail(route), "to": show(argString(x, m.to)), "copy": show(argString(x, m.copy)), "toNames": namesOf(show(argString(x, m.to))), "copyNames": namesOf(show(argString(x, m.copy))), "subject": argString(x, m.subject), "rule": argString(x, m.rule), "body": body, "files": files, "status": status, "detail": argString(x, m.detail), "at": argString(x, m.at), "author": author, "by": by, "href": href, "erased": erased, "cancel": mine && (status == mailQueued || status == mailFailed), "retry": mine && !erased && a.main().opt.Mailer != nil && slices.Contains([]string{mailFailed, mailKept, mailCanceled}, status)})
+		items = append(items, Row{"id": x["id"], "closed": closed, "from": show(argString(x, m.from)), "incoming": !inside, "fresh": status == mailReceived && a.mayMail(route), "to": show(argString(x, m.to)), "copy": show(argString(x, m.copy)), "toNames": namesOf(show(argString(x, m.to))), "copyNames": namesOf(show(argString(x, m.copy))), "subject": argString(x, m.subject), "rule": argString(x, m.rule), "body": body, "files": files, "status": status, "detail": a.words().message(argString(x, m.detail)), "at": argString(x, m.at), "author": author, "by": by, "href": href, "erased": erased, "cancel": mine && (status == mailQueued || status == mailFailed), "retry": mine && !erased && a.main().opt.Mailer != nil && slices.Contains([]string{mailFailed, mailKept, mailCanceled}, status)})
 	}
 	slices.Reverse(items)
 	return Row{"about": about, "count": len(items), "items": items, "may": a.goesOut(route, id), "ready": a.main().opt.Mailer != nil || a.reaches(route, id, "")}
@@ -1158,7 +1158,7 @@ func (a *Engine) undelivered() []Row {
 		if path != "" {
 			path += "#emails"
 		}
-		out = append(out, Row{"key": joinRecord(m.r.Route, num(x["id"])), "resource": route, "id": id, "title": argString(x, m.subject), "number": numberOf(a.resource(route), id), "detail": argString(x, m.detail), "value": "", "due": "", "href": path, "actions": []Row{}})
+		out = append(out, Row{"key": joinRecord(m.r.Route, num(x["id"])), "resource": route, "id": id, "title": argString(x, m.subject), "number": numberOf(a.resource(route), id), "detail": a.words().message(argString(x, m.detail)), "value": "", "due": "", "href": path, "actions": []Row{}})
 	}
 	return out
 }

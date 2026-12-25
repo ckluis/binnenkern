@@ -651,7 +651,7 @@ func (c *planner) describe(m *meeting, was string, zone *time.Location) Row {
 			_, domain, _ := strings.Cut(address, "@")
 			// Only the organizer sees the whole address of a guest.
 			if y["name"] = argString(p, c.name); y["name"] == "" {
-				y["name"] = "Someone at " + domain
+				y["name"] = a.sayWith("Someone at {1}", domain)
 			}
 			y["detail"] = domain
 			if steers {

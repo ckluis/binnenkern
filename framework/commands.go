@@ -83,7 +83,7 @@ func (a *Engine) recordCommands(route string, id int, editor bool) (Row, []Row, 
 			}
 			fields = append(fields, Row{"name": k, "label": f.Label, "type": f.Type, "optional": f.Optional || slices.Contains(d.Optional, k), "choices": f.Enum, "value": plain(value)})
 		}
-		actions = append(actions, Row{"name": name, "label": a.heading(d, name), "description": d.Description, "reason": a.unavailable(name, x, editor), "fields": fields, "event": d.Event != "", "own": own})
+		actions = append(actions, Row{"name": name, "label": a.heading(d, name), "description": d.Description, "reason": a.words().message(a.unavailable(name, x, editor)), "fields": fields, "event": d.Event != "", "own": own})
 	}
 	// The menu starts on its first entry, so that is the step the work waits for
 	// and never one that ends it, such as closing an order. What does not fit now

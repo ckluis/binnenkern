@@ -57,7 +57,7 @@ func frameworkWords(t *testing.T) []string {
 			if e != nil {
 				t.Fatal(e)
 			}
-			goWords(f, found, format, each)
+			goWords(f, found, format, notSpokenFiles.MatchString(name), each)
 		}
 	}
 	calendarWords(found)
@@ -83,7 +83,68 @@ var pieced = []string{
 	"Invitation: {1}, {2}", "Changed: {1}, {2}", "Canceled: {1}, {2}",
 }
 
-func goWords(f *ast.File, found, format func(string), each func(string) string) {
+// Texts in capitals and with several words are for people, unless one of these
+// says otherwise: they are for the assistant or another program, for whoever
+// builds an application, or they go into the history, which stays in English.
+var notSpoken = regexp.MustCompile(`^(SELECT|INSERT|UPDATE|DELETE|CREATE|DROP|ALTER|WITH|WHERE|ORDER|LOCK|SET|Mac OS X|Content|MIME|Basic|Bearer|Mozilla|Bar code|Propose up to|What this found|The person (approved|did not want|is looking)|Waiting for the person|You are the assistant|Not kept:|Wrote |Published |Took the |Drew |In the text:|Gave it |Filled in |Updated lines|Removed \{|Change the (form|list) |Add the list |Archive the list |Delete the list |Order the |Go back to: |Before the first change|Workflow definition changed|Import field privacy|Follow the first company|Personal data removed$|The system$|Numbers of the |The lines of this record|The complete lines|Their amounts |Leave it out |Moment such as |For one day of a series|Open /observe/|Two or more failures|Not numbered$|This has to run again)`)
+var dayLayout = regexp.MustCompile(`^(Mon|Monday|Jan|January)\b.*\b(2|2006)\b`)
+var notSpokenFiles = regexp.MustCompile(`^(guide|guidance|planner|eliminations|feedback|history|lifecycle)\.go$`)
+var builderCalls = map[string]bool{"bad": true, "text": true, "tool": true, "Print": true, "Printf": true, "Fatal": true, "MustCompile": true, "NewReplacer": true, "Parse": true}
+
+// sentences finds each text that starts with a capital and has several words.
+// What the source adds in between becomes a gap.
+func sentences(d ast.Decl, format func(string)) {
+	var chain func(ast.Expr) string
+	taken := map[ast.Node]bool{}
+	chain = func(e ast.Expr) string {
+		switch x := e.(type) {
+		case *ast.BasicLit:
+			if s, e := strconv.Unquote(x.Value); x.Kind == token.STRING && e == nil {
+				taken[x] = true
+				return s
+			}
+		case *ast.BinaryExpr:
+			if x.Op == token.ADD {
+				taken[x] = true
+				return chain(x.X) + chain(x.Y)
+			}
+		}
+		return "%v"
+	}
+	ast.Inspect(d, func(n ast.Node) bool {
+		if taken[n] {
+			return true
+		}
+		switch x := n.(type) {
+		case *ast.CallExpr:
+			name := ""
+			switch y := x.Fun.(type) {
+			case *ast.Ident:
+				name = y.Name
+			case *ast.SelectorExpr:
+				name = y.Sel.Name
+			}
+			return !builderCalls[name]
+		case *ast.KeyValueExpr:
+			if key, ok := x.Key.(*ast.BasicLit); ok && (key.Value == `"description"` || key.Value == `"instructions"`) {
+				return false
+			}
+		case *ast.BasicLit, *ast.BinaryExpr:
+			s := strings.TrimSpace(chain(x.(ast.Expr)))
+			if strings.HasPrefix(s, "%v ") && len(s) > 3 && s[3] >= 'A' && s[3] <= 'Z' {
+				s = s[3:]
+			}
+			if severalWords.MatchString(s) && !notSpoken.MatchString(s) && !dayLayout.MatchString(s) && !strings.ContainsAny(s, "\n<>") {
+				format(s)
+			}
+		}
+		return true
+	})
+}
+
+var severalWords = regexp.MustCompile(`^[A-Z][a-z']*,? [^ ]`)
+
+func goWords(f *ast.File, found, format func(string), quiet bool, each func(string) string) {
 	text := func(e ast.Expr) (string, bool) {
 		if l, ok := e.(*ast.BasicLit); ok && l.Kind == token.STRING {
 			s, e := strconv.Unquote(l.Value)
@@ -124,6 +185,9 @@ func goWords(f *ast.File, found, format func(string), each func(string) string) 
 	for _, d := range f.Decls {
 		if x, ok := d.(*ast.FuncDecl); ok && englishFuncs.MatchString(x.Name.Name) {
 			continue
+		}
+		if !quiet {
+			sentences(d, format)
 		}
 		ast.Inspect(d, func(n ast.Node) bool {
 			switch x := n.(type) {

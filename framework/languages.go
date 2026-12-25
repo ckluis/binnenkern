@@ -1033,7 +1033,7 @@ func (o *ownPage) in(p *phrases) *template.Template {
 
 // headings are the parts of the data for such a page that people read, and
 // that the framework wrote.
-var headings = []string{"Title", "Text", "Wrong", "Done", "Note", "Problem", "Error", "Empty", "Button"}
+var headings = []string{"Title", "Text", "Wrong", "Done", "Note", "Problem", "Error", "Empty", "Button", "Heading", "Says"}
 
 func (o *ownPage) execute(w io.Writer, name string, data Row, p *phrases) error {
 	if p != nil {

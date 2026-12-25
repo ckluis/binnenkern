@@ -417,7 +417,7 @@ func (g *patron) checkPage(c *PortalRecord, picks []pick, gone []string, sent ur
 		hidden = append(hidden, shopItem{Name: x.name(), Quantity: x.amount()})
 	}
 	base := g.base + "/" + c.Resource
-	out := Row{"Title": s.Title, "At": c.Resource, "Form": s.PortalForm, "Asked": portalAsks(s.Inputs, sent), "Action": base, "Back": Row{"Href": base + "/" + shopWord + "?" + back.Encode(), "Label": "Change what you order"}, "Nonce": newNonce(), "Hidden": hidden, "Gone": strings.Join(gone, ", "), "Many": len(gone) > 1, "Wrong": wrong}
+	out := Row{"Title": s.Title, "At": c.Resource, "Form": s.PortalForm, "Asked": portalAsks(s.Inputs, sent), "Action": base, "Back": Row{"Href": base + "/" + shopWord + "?" + back.Encode(), "Label": g.a.say("Change what you order")}, "Nonce": newNonce(), "Hidden": hidden, "Gone": strings.Join(gone, ", "), "Many": len(gone) > 1, "Wrong": wrong}
 	doc, lines, e := g.priced(c, Row{}, picks, false)
 	if e != nil {
 		log.Print("portal: ", e)

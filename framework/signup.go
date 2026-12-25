@@ -578,7 +578,8 @@ func (h *Hall) post(address, subject, text string) {
 	}()
 }
 func (h *Hall) tellReady(w *Workspace) {
-	h.post(w.Login, w.Company+" is ready", fmt.Sprintf("Your workspace for %s is ready. This is its address:\n\n%s\n\nYou sign in there with %s. If you have no password yet, open the link in our first email once more.\n", w.Company, h.address(w.Word), w.Login))
+	p := h.app.words()
+	h.post(w.Login, p.with("{1} is ready", w.Company), p.with("Your workspace for {1} is ready. This is its address:", w.Company)+"\n\n"+h.address(w.Word)+"\n\n"+p.with("You sign in there with {1}. If you have no password yet, open the link in our first email once more.", w.Login)+"\n")
 }
 
 // The pages
@@ -691,7 +692,7 @@ func (h *Hall) ask(w http.ResponseWriter, r *http.Request) {
 	}
 	work := 0
 	if e == nil {
-		work, e = h.book.onceOnly(r, hallKind, form, formHourly, func() error { return h.letter(r.Context(), address) })
+		work, e = h.book.onceOnly(r, hallKind, form, formHourly, func() error { return h.letter(r.Context(), address, textsOf(w)) })
 	}
 	if e != nil {
 		data["Wrong"] = toldOutside(e)
@@ -710,7 +711,7 @@ func (h *Hall) ask(w http.ResponseWriter, r *http.Request) {
 // once they are answered the workspace.
 type hallStep struct{ Login, Word string }
 
-func (h *Hall) letter(ctx context.Context, address string) error {
+func (h *Hall) letter(ctx context.Context, address string, p *phrases) error {
 	// Nobody can fill the mailbox of somebody else from here.
 	if e := h.book.allow(ctx, "letter:"+address, "", 24*time.Hour, hallLetters, 0); e != nil {
 		if errors.As(e, &waiting{}) {
@@ -724,7 +725,7 @@ func (h *Hall) letter(ctx context.Context, address string) error {
 	}
 	text := ""
 	if len(mine) > 0 {
-		text = "You have this already:\n\n"
+		text = p.say("You have this already:") + "\n\n"
 		for _, w := range mine {
 			text += w.Company + "\n" + h.address(w.Word) + "\n\n"
 		}
@@ -734,7 +735,7 @@ func (h *Hall) letter(ctx context.Context, address string) error {
 		return e
 	}
 	if full != nil {
-		h.post(address, "Your workspace in "+h.book.name, "Somebody, probably you, asked for a new workspace in "+h.book.name+" with this email address.\n\n"+full.Error()+"\n\n"+text)
+		h.post(address, p.with("Your workspace in {1}", h.book.name), p.with("Somebody, probably you, asked for a new workspace in {1} with this email address.", h.book.name)+"\n\n"+p.message(full.Error())+"\n\n"+text)
 		return nil
 	}
 	token, hash := newToken()
@@ -746,7 +747,7 @@ func (h *Hall) letter(ctx context.Context, address string) error {
 	}); e != nil {
 		return e
 	}
-	h.post(address, "Make your workspace in "+h.book.name, "Open this link to make your workspace in "+h.book.name+". It works for 24 hours:\n\n"+h.o.Address+"/start?key="+token+"\n\n"+text+"If you did not ask for this, you can ignore this email. Nothing happens without the link.\n")
+	h.post(address, p.with("Make your workspace in {1}", h.book.name), p.with("Open this link to make your workspace in {1}. It works for 24 hours:", h.book.name)+"\n\n"+h.o.Address+"/start?key="+token+"\n\n"+text+p.say("If you did not ask for this, you can ignore this email. Nothing happens without the link.")+"\n")
 	return nil
 }
 

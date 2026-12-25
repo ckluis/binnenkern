@@ -102,7 +102,7 @@ func (a *Engine) calendarDo(in Row) (Row, error) {
 		if m.repeat == nil {
 			return nil, badRequest("only a meeting of a series can go back to its usual time")
 		}
-		out["said"], out["undo"] = "Back at the usual time", c.backTo(m, o.was)
+		out["said"], out["undo"] = c.a.say("Back at the usual time"), c.backTo(m, o.was)
 		e = c.dropChange(&s, m, o.was)
 	case "move", "change":
 		if !there {

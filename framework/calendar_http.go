@@ -608,7 +608,7 @@ func (a *Engine) awaited(marks map[string]mark) []Row {
 		if c.Remind > 0 && !o.whole() && o.start.After(now) && !o.start.After(soon) {
 			key := fmt.Sprintf("soon-%d-%s", o.id, o.was.Format(compactMoment))
 			if !marks[calendarTag+key].read {
-				x := row(key, o, cmp.Or(argString(o.row, c.place), "Starts soon"))
+				x := row(key, o, cmp.Or(argString(o.row, c.place), a.say("Starts soon")))
 				x["value"] = a.sayWith("Starts at {1}", o.start.In(zone).Format("15:04"))
 				out = append(out, x)
 			}

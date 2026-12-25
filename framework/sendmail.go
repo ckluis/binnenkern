@@ -197,12 +197,12 @@ func (a *Engine) reportMail(k keptReport, what string, tiles []shownTile, rule s
 	fmt.Fprintf(text, "\n--\n%s\n", foot)
 	if at := link("/" + a.config.OwnReports.Page); at != "" {
 		w.add(` <a href="%s" class="dim" style="color:#666b7c">Change or stop it</a>`, at)
-		fmt.Fprintf(text, "Change or stop it: %s\n", at)
+		fmt.Fprintf(text, "%s: %s\n", a.say("Change or stop it"), at)
 	}
 	w.add(`</p></td></tr></table></td></tr></table></body></html>`)
 	if at := link(address("/"+a.pageOf(what), url.Values{kind: {id}})); kind == "board" && at != "" {
 		if _, ok := a.thing(what); ok {
-			fmt.Fprintf(text, "Open the dashboard: %s\n", at)
+			fmt.Fprintf(text, "%s: %s\n", a.say("Open the dashboard"), at)
 		}
 	}
 	out.text, out.html = text.String(), w.String()

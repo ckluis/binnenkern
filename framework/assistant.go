@@ -1339,6 +1339,9 @@ func (a *Engine) assisted(id int) Row {
 	people, items := a.people(), []Row{}
 	for _, y := range d.of(s, id) {
 		text, kind := a.textValue(argString(y, d.text)), argString(y, d.kind)
+		if kind == turnProblem {
+			text = a.words().message(text)
+		}
 		item := Row{"id": y["id"], "kind": kind, "text": text, "html": template.HTML(""), "at": y[d.said], "state": argString(y, d.done), "change": Row(nil)}
 		var c ModelCall
 		if raw := argString(y, d.data); raw != "" && json.Unmarshal([]byte(raw), &c) != nil {

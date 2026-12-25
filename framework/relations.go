@@ -306,7 +306,7 @@ func (v *view) relatable(route string, id any) (Row, error) {
 	}
 	noun := strings.ToLower(r.noun())
 	return Row{"large": true, "relates": idIn(id), "route": route, "field": Field{Label: v.a.sayWith("Other {1}", noun)}, "name": "other", "value": "", "current": "", "blank": "",
-		"none": "Find a " + noun, "example": numberOf(r, 12), "required": true, "from": "", "parent": nil, "add": nil}, nil
+		"none": v.a.sayWith("Find a {1}", noun), "example": numberOf(r, 12), "required": true, "from": "", "parent": nil, "add": nil}, nil
 }
 
 // relatable answers a search for the other record of a tie. It has what the

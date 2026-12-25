@@ -156,7 +156,7 @@ func (a *Engine) refusalOf(d Action, x Row) string {
 		return d.Refusal
 	}
 	if f != nil {
-		return "Not possible while " + strings.ToLower(f.Label) + " is " + cmp.Or(v.cell(*f, row), "empty") + "."
+		return "Not possible while " + strings.ToLower(f.Label) + " is " + cmp.Or(v.cell(*f, row), a.say("empty")) + "."
 	}
 	return "This is not possible for the record as it is now."
 }
@@ -811,7 +811,7 @@ func (a *Engine) unavailable(name string, x Row, editor bool) string {
 				continue
 			}
 			empty := len(root.lineRecords(&root.state, record{root.resource(d.Resource), x}, rule, nil, root.planned(d, x, nil))) == 0
-			reason := "There are no " + strings.ToLower(label(rule.Each)) + " to include."
+			reason := "There are no " + strings.ToLower(a.word(rule.Each)) + " to include."
 			switch {
 			case empty && rule.Marks == "":
 				return reason

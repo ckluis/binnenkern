@@ -301,7 +301,7 @@ func (a *Engine) eachOne(route string, rows any, visit func(*Engine, *Resource, 
 			return nil, nil, err
 		}
 		if reason != "" {
-			failed = append(failed, Row{"id": p.id, "title": title, "reason": reason})
+			failed = append(failed, Row{"id": p.id, "title": title, "reason": a.words().message(reason)})
 		} else {
 			done = append(done, Row{"id": p.id, "title": title})
 		}

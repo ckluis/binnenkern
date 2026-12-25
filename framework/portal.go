@@ -599,15 +599,15 @@ const portalForm = portalWord + "/form"
 // contact sees which one it was.
 func (v *view) outsideName(login string) string {
 	if login == portalForm {
-		return "Public form"
+		return v.a.say("Public form")
 	}
 	rest, ok := strings.CutPrefix(login, portalWord+"/contact-")
 	if p := v.a.config.Portal; ok && p != nil {
 		id := parseID(rest)
 		if !v.a.reads(p.People, id) {
-			return "The customer"
+			return v.a.say("The customer")
 		}
-		return cmpOr(v.a.personName(v.a.state.find(p.People, id)), "The customer")
+		return cmpOr(v.a.personName(v.a.state.find(p.People, id)), v.a.say("The customer"))
 	}
 	return login
 }

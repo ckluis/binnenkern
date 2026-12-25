@@ -861,7 +861,7 @@ func (a *Engine) administer(r *http.Request, form url.Values, v *visit) error {
 					log.Print("accounts: ", e)
 				}
 			}()
-			v.done += " An email with the link is on its way to " + x.Login + "."
+			v.done += " " + p.with("An email with the link is on its way to {1}.", x.Login)
 		}
 	}
 	switch form.Get("do") {
@@ -920,7 +920,7 @@ func (a *Engine) administer(r *http.Request, form url.Values, v *visit) error {
 			v.done = p.with("{1} can now sign in with {2}.", x.Name, on.Name)
 			if a.mailsLinks() && form.Get("mail") != "" {
 				a.mailWelcome(x, on, p)
-				v.done += " An email is on its way to " + x.Login + "."
+				v.done += " " + p.with("An email is on its way to {1}.", x.Login)
 			}
 			break
 		}
@@ -1094,11 +1094,11 @@ func (a *Engine) administer(r *http.Request, form url.Values, v *visit) error {
 		token, _ := newToken()
 		token = keyPrefix + token
 		x.Secret, x.Name = tokenHash(token), x.Login
-		if e := b.add(ctx, x, v.visitor, "Key made as "+a.roleLabel(x.Role)+", until "+until.Format("2 January 2006")); e != nil {
+		if e := b.add(ctx, x, v.visitor, "Key made as "+a.roleLabel(x.Role)+", until "+until.Format("Jan 2, 2006")); e != nil {
 			return e
 		}
 		v.form = nil
-		v.done, v.key = "The key "+x.Login+" is ready.", token
+		v.done, v.key = p.with("The key {1} is ready.", x.Login), token
 	case "end":
 		x := b.find(func(x *account) bool { return x.ID == id && x.Program })
 		if x == nil {

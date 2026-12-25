@@ -235,7 +235,7 @@ func (a *Engine) queueReport(s *State, m *mailing, id, author int, k keptReport,
 	_, e := m.full.applyDocument(s, *m.r, 0, Row{
 		f.About: joinRecord(a.config.OwnReports.Sends.Resource, id), f.Author: float64(author), f.At: now, f.Next: now, f.To: to.String(),
 		f.Subject: cut(cleanLine(k.Name)+", "+a.readableDay(a.day(0)), cmp.Or(m.r.field(f.Subject).Limit, 250)),
-		f.Body:    "The numbers are worked out for " + to.name + " when this email leaves. They are not kept here.",
+		f.Body:    a.sayWith("The numbers are worked out for {1} when this email leaves. They are not kept here.", to.name),
 		f.Status:  mailQueued, f.Tries: 0.0}, true, keptAction)
 	return e
 }
@@ -564,7 +564,7 @@ func (a *Engine) sends(what string) []shownSend {
 			y.Href = k.Href
 		}
 		if y.Name = k.Name; !there {
-			y.Name = "Something that was removed"
+			y.Name = a.say("Something that was removed")
 		}
 		if y.Mine {
 			y.People, y.Roles = a.sendTo(readers[page], page, rule)
