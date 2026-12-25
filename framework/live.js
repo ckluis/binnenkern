@@ -1051,7 +1051,7 @@ document.addEventListener('keydown',e=>{
  }
  // A letter of the page itself. A row at hand that knows the letter goes first.
  const press=!row||!one('[data-hotkey="'+key+'"]',row)?all('[data-press]').find(x=>x.dataset.press===key&&x.offsetParent&&!x.disabled&&!x.closest('dialog,[popover]')):null
- if(press)return done(()=>press.matches('textarea,input')?press.focus():press.click())
+ if(press)return done(()=>press.matches('textarea,input,[contenteditable]')?press.focus():press.click())
  if(key==='c'&&!(row&&one('[data-hotkey=c]',row))&&one('[data-commands]'))return done(()=>document.dispatchEvent(new Event('bk-create')))
  if(!row)return
  if(key==='x'){

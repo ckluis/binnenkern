@@ -45,6 +45,9 @@ type Files struct {
 //go:embed files.js
 var filesJS string
 
+//go:embed letters.js
+var lettersJS string
+
 const (
 	defaultFileMegabytes = 25
 	mostFileMegabytes    = 100

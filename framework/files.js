@@ -172,6 +172,7 @@ document.addEventListener('click',e=>{
   const into=put.dataset.into?document.getElementById(put.dataset.into):put.form
   const field=into?.elements.namedItem(put.dataset.put)
   if(!field)return
+  if(field.puts&&put.dataset.put!=='to')return field.puts(put.value)
   const now=field.value.trim().replace(/,$/,'')
   // From another form the words go after the greeting, unless somebody has
   // already chosen a place, and stand on lines of their own.

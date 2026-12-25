@@ -56,7 +56,7 @@
 {{if .Totals}}<dl class="po-sums">{{range .Totals}}<div><dt>{{.Label}}</dt><dd>{{.Text}}</dd></div>{{end}}</dl>{{end}}</section>{{end}}
 {{range .Texts}}<section class="po-card"><h2>{{.Label}}</h2><p class="po-text">{{.Text}}</p></section>{{end}}
 {{if .Talk}}<section class="po-card po-talk" id="messages"><h2>Messages</h2>
-{{if .Mails}}<ol>{{range .Mails}}<li{{if .Mine}} data-mine{{end}}><header><strong>{{.By}}</strong><small>{{.At}}</small></header><p class="po-text">{{.Body}}</p>{{if .Files}}<ul>{{range .Files}}<li><a href="{{.Href}}" download>{{.Name}}</a> <small>{{.Size}}</small></li>{{end}}</ul>{{end}}</li>{{end}}</ol>{{else}}<p class="po-dim">No messages yet. Ask us anything about this.</p>{{end}}
+{{if .Mails}}<ol>{{range .Mails}}<li{{if .Mine}} data-mine{{end}}><header><strong>{{.By}}</strong><small>{{.At}}</small></header>{{if .Styled}}<div class="po-text po-styled">{{.Styled}}</div>{{else}}<p class="po-text">{{.Body}}</p>{{end}}{{if .Files}}<ul>{{range .Files}}<li><a href="{{.Href}}" download>{{.Name}}</a> <small>{{.Size}}</small></li>{{end}}</ul>{{end}}</li>{{end}}</ol>{{else}}<p class="po-dim">No messages yet. Ask us anything about this.</p>{{end}}
 <form method="post" action="{{.Item.Href}}" enctype="multipart/form-data">{{with .TalkWrong}}<p class="ac-say" data-bad role="alert">{{.}}</p>{{end}}<input type="hidden" name="form" value="{{.Nonce}}">
 <label class="ac-field"><span>Write a message</span><textarea name="text" rows="4" required>{{.Text}}</textarea></label>
 <footer>{{with .Upload}}<label class="po-file"><span>Add files</span><input type="file" name="files" multiple><small>Up to 5, {{.}} in all</small></label>{{end}}<button class="po-go" name="do" value="message">Send</button></footer></form></section>{{end}}

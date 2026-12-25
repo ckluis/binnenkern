@@ -1347,6 +1347,14 @@ An email waits ten seconds, and its author can take it back until then. If the m
 
 In a page, `compose "quotes/5" ""` returns everything the form needs, `emails "quotes" .quo_id` lists what was written, and `writes "quotes" .quo_id` tells whether to offer the button. A form with `data-letter` shows what is typed in elements with `data-mirror="FIELD"`. Programs use `/api/emails`, and agents read emails with `record_emails`.
 
+**Formatting.** Name an optional text field of the emails as `Styled`, with the privacy class `personal` and a limit such as 60000, and put `data-styled` on the text field `body` of a form. People then get buttons for bold, italic, headings, lists, quotes and links, and the usual keys. Typing `- `, `1. `, `# ` or `> ` at the start of a line works too. Put `<textarea name="styled" hidden></textarea>` right after the field, so that a draft keeps its formatting. Such an email goes out both as plain text and with its formatting, and one without formatting stays plain. `emails` returns the formatted text as `styled`, ready to show, and `body` always holds the plain text:
+
+```html
+{{if .styled}}<div class="bk-styled">{{.styled}}</div>{{else}}<p>{{.body}}</p>{{end}}
+```
+
+The server reads formatting anew, from people inside as well as outside, and keeps only headings, lists, quotes, links and emphasis. Pictures are left out, because loading one tells the sender that somebody reads the email. When the text of a link names another address than the one it opens, the real one stands beside it.
+
 **The mail server** is a setting of the installation. Put it in a file that only the server can read, outside the project, and set `BINNENKERN_MAIL` to its path, or `MailFile` in a deployment:
 
 ```json
@@ -1471,6 +1479,17 @@ Give the calendar `data-calendar`, a day `data-day`, and a meeting `data-key` an
 
 **Invitations.** Set `Email` to an optional field of the [emails](#send-emails-about-a-record) with the privacy class `personal`. Contacts and addresses outside then get an invitation that their calendar program understands, again when the time, the place or the title changes, and a cancellation when it is off. Colleagues hear of it in their inbox. Guests see no addresses of other guests. An email waits ten seconds, so what you undo at once tells nobody anything. An answer comes in like other [email](#take-in-email). It counts only from the address that was invited, and any other stays an ordinary email.
 
+**A calendar from elsewhere.** With `Outside`, people add the address of a calendar that they keep in another program, and its events stand beside their meetings:
+
+```json
+"Outside": {"Resource": "outside_calendars", "Person": "ocl_usr_fk", "Name": "ocl_name", "Address": "ocl_address", "At": "ocl_at", "Problem": "ocl_problem",
+  "Events": {"Resource": "outside_events", "Calendar": "oev_ocl_fk", "Key": "oev_key", "Title": "oev_title", "Place": "oev_place",
+    "Start": "oev_start", "End": "oev_end", "Zone": "oev_zone", "Whole": "oev_whole", "Free": "oev_free",
+    "Repeat": "oev_repeat", "Last": "oev_last", "Skip": "oev_skip"}}
+```
+
+The server reads each address every half hour, and an hour after a problem, which then stands in `Problem`. The address is kept encrypted and never shown again, because it is often the only key to that calendar. An address inside the own network is refused, also when a server outside points to one. Only its owner sees what an event is. Colleagues, the search for a free time and the booking page only learn that the person is busy. The events cannot be changed here, and nobody opens the two lists. A person can add up to five calendars. `outside_calendars` returns them for the settings, and `POST /api/calendar/outside` adds and removes them.
+
 **An address for other programs.** With `Feeds`, everybody can make a secret address that a phone or another calendar program reads. It is shown once, because only a hash of it is kept, and it is not written to the log. Make a new one or turn it off at any time. Without identities there are no feeds.
 
 **Over HTTP.** `GET /api/calendar?view=week&date=2027-01-05&people=2,3` returns the days. `/api/calendar/free?people=2,3&minutes=30&from=2027-01-05&days=14` returns times in which everybody works and is free. `POST /api/calendar` plans and changes:
@@ -1495,6 +1514,8 @@ Give the calendar `data-calendar`, a day `data-day`, and a meeting `data-key` an
 The address is `/portal/meet/` with the `Word`. `Hours` are lines with a weekday and times such as `09:00`, in the `Zone` of the page. `Length` and `Buffer` are minutes, `Notice` is the hours before the first time and `Ahead` the days that can be chosen.
 
 Visitors see free times in their own time zone, and never why another time is taken. The framework looks once more when somebody takes a time, so two visitors cannot get the same one. The visitor first gets an email with a link and confirms the time there, within two hours. Until then nothing is in the calendar, so nobody can fill it with addresses that are not theirs. After that the invitation follows. This needs a `Mailer` and the `Address` of the installation, and without them the page takes no times. The rules against abuse are those of the public forms of the portal: after `Hourly` times in an hour from everybody (20 by default) the page asks each browser for some work first. One email address takes at most three times in a day.
+
+The link that confirmed the time stays the key to it. With it the visitor can later choose another time or cancel, without signing in. A new time replaces the old one in the same meeting, so everybody keeps one entry in their calendar, and the person who was booked hears about both.
 
 ### Run work on a date or a schedule
 

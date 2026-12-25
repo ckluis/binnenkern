@@ -448,7 +448,7 @@ func (root *Engine) Handler() http.Handler {
 				return
 			case "/live.js":
 				w.Header().Set("Content-Type", "application/javascript")
-				fmt.Fprint(w, sayJS, live, "\n", pushJS, "\n", linesJS, "\n", referencesJS, "\n", inlineJS, "\n", keysJS, "\n", importJS, "\n", talkJS, "\n", mergeJS, "\n", textsJS, "\n", tablesJS, "\n", canvasJS, "\n", callJS, "\n", filesJS, "\n", plansJS, "\n", calendarJS, "\n", tracesJS, "\n", entryJS, "\n", countsJS, "\n", layoutsJS, "\n", automationsJS, "\n", ownrulesJS, "\n", listsJS, "\n", reportsJS)
+				fmt.Fprint(w, sayJS, live, "\n", pushJS, "\n", linesJS, "\n", referencesJS, "\n", inlineJS, "\n", keysJS, "\n", importJS, "\n", talkJS, "\n", mergeJS, "\n", textsJS, "\n", tablesJS, "\n", canvasJS, "\n", callJS, "\n", filesJS, "\n", lettersJS, "\n", plansJS, "\n", calendarJS, "\n", tracesJS, "\n", entryJS, "\n", countsJS, "\n", layoutsJS, "\n", automationsJS, "\n", ownrulesJS, "\n", listsJS, "\n", reportsJS)
 				return
 			}
 		}

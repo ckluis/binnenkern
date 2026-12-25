@@ -7,6 +7,7 @@ import (
 	_ "embed"
 	"errors"
 	"fmt"
+	"html/template"
 	"io"
 	"log"
 	"net/http"
@@ -571,6 +572,7 @@ func portalAsks(inputs []PortalInput, sent url.Values) []portalAsk {
 type portalFile struct{ Name, Size, Href string }
 type portalMail struct {
 	By, At, Subject, Body string
+	Styled                template.HTML
 	Mine                  bool
 	Files                 []portalFile
 }
@@ -719,7 +721,7 @@ func (g *patron) thread(c *PortalRecord, id int) []portalMail {
 	m, k := g.a.mailing(), g.a.filing()
 	var out []portalMail
 	for _, x := range g.emails(c.Resource, id) {
-		y := portalMail{At: g.a.moment(argString(x, m.at)), Subject: argString(x, m.subject), Body: argString(x, m.body)}
+		y := portalMail{At: g.a.moment(argString(x, m.at)), Subject: argString(x, m.subject), Body: argString(x, m.body), Styled: m.styledIn(x)}
 		if s := argString(x, m.status); s == mailReceived || s == mailRead {
 			from, e := mail.ParseAddress(argString(x, m.from))
 			if e == nil {

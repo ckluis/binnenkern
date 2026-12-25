@@ -140,6 +140,8 @@ type received struct {
 	// automatic marks answers of programs, such as an absence note.
 	automatic bool
 	files     []receivedFile
+	// styled is the text with its formatting, if it has any.
+	styled *letterText
 }
 type receivedFile struct {
 	name string
@@ -200,6 +202,12 @@ func plainOf(page string) string {
 // above an answer. An answer between the quoted lines stays as it is.
 func answerOf(text string) string {
 	lines := strings.Split(text, "\n")
+	from, to := answerIn(lines)
+	return cleanText(strings.Join(lines[from:to], "\n"))
+}
+
+// answerIn finds the lines of the answer.
+func answerIn(lines []string) (from, to int) {
 	quoted := func(i int) bool { return strings.HasPrefix(lines[i], ">") || lines[i] == "" }
 	cut := len(lines)
 	for i := range lines {
@@ -226,17 +234,17 @@ func answerOf(text string) string {
 				break
 			}
 			if i == 0 && rest > n {
-				return cleanText(strings.Join(lines[rest:], "\n"))
+				return rest, len(lines)
 			}
 		}
 	}
 	for cut > 0 && quoted(cut-1) {
 		cut--
 	}
-	if out := cleanText(strings.Join(lines[:cut], "\n")); out != "" {
-		return out
+	if cut == 0 {
+		return 0, len(lines)
 	}
-	return text
+	return 0, cut
 }
 
 func takeApart(raw []byte) (*received, error) {
@@ -346,6 +354,11 @@ func takeApart(raw []byte) (*received, error) {
 		out.text = plainOf(page)
 	}
 	out.text = answerOf(out.text)
+	if page != "" {
+		if d := readStyled(page).answer(); d.shaped() {
+			out.styled = d
+		}
+	}
 	return out, nil
 }
 
@@ -564,6 +577,7 @@ func (a *Engine) take(m *mailing, x *received, of wrote) (Row, error) {
 		} else if author := cmp.Or(num(m.lastAuthor(route, id, answered)), of.author); author > 0 {
 			in[m.Emails.Author] = float64(author)
 		}
+		m.keepsStyled(in, x.styled)
 		y, e := m.full.applyDocument(s, *m.r, 0, withBody(in, m, text), true, keptAction)
 		if e != nil {
 			return e
@@ -585,7 +599,11 @@ func (a *Engine) take(m *mailing, x *received, of wrote) (Row, error) {
 		}
 		if len(left) > 0 {
 			// Whoever reads it should know that something is missing.
-			z[m.body] = cut(text, cmp.Or(m.r.field(m.Emails.Body).Limit, 10000)-200) + "\n\n" + cut("Not kept: "+strings.Join(left, ", "), 190)
+			note := cut("Not kept: "+strings.Join(left, ", "), 190)
+			z[m.body] = cut(text, cmp.Or(m.r.field(m.Emails.Body).Limit, 10000)-200) + "\n\n" + note
+			if m.styled != "" && z[m.styled] != nil {
+				z[m.styled] = argString(z, m.styled) + "<p>" + html.EscapeString(note) + "</p>"
+			}
 		}
 		if of.box > 0 {
 			people, _ := addresses(x.to + "," + x.copy)

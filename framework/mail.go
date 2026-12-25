@@ -10,6 +10,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"html/template"
 	"io"
 	"maps"
 	"mime"
@@ -63,6 +64,8 @@ type EmailFields struct {
 	Then string `json:",omitempty"`
 	// Rule holds the name of the automation that wrote an email.
 	Rule string `json:",omitempty"`
+	// Styled keeps the text with its formatting, next to the plain text.
+	Styled string `json:",omitempty"`
 }
 
 // TemplateFields describes texts that people keep for the emails they write
@@ -190,6 +193,9 @@ func (a *Engine) checkMail() error {
 	if f := a.resource(e.Resource).field(e.Rule); e.Rule != "" && (f == nil || f.Type != "string" || !f.Optional || f.Private || f.protected()) {
 		return fmt.Errorf("invalid field %q for mail", e.Rule)
 	}
+	if f := a.resource(e.Resource).field(e.Styled); e.Styled != "" && (f == nil || f.Type != "string" || !f.Optional || f.Private || f.Privacy == nil || f.Privacy.Class != "personal") {
+		return fmt.Errorf("invalid field %q for mail", e.Styled)
+	}
 	states := mailStates
 	if m.Incoming != nil {
 		states = append(slices.Clone(states), mailReceived, mailRead)
@@ -292,8 +298,9 @@ type mailing struct {
 	about, author, at, to, copy, subject, body, files, status, detail, tries, next string
 	// from and key are empty in an application that takes no email.
 	from, key string
-	// rule is empty in an application whose automations write no email.
-	rule string
+	// rule is empty in an application whose automations write no email, and
+	// styled in one that keeps no formatting.
+	rule, styled string
 }
 
 func (a *Engine) mailing() *mailing {
@@ -310,6 +317,9 @@ func (a *Engine) mailing() *mailing {
 	}
 	if e.Rule != "" {
 		out.rule = k(e.Rule)
+	}
+	if e.Styled != "" {
+		out.styled = k(e.Styled)
 	}
 	return out
 }
@@ -771,6 +781,13 @@ func (a *Engine) sendMail(m *mailing, form url.Values, uploads ...receivedFile) 
 	}
 	subject := strings.Join(strings.Fields(form.Get("subject")), " ")
 	body := strings.TrimSpace(strings.ReplaceAll(form.Get("body"), "\r\n", "\n"))
+	var shape *letterText
+	if text := form.Get("styled"); text != "" && m.styled != "" {
+		// The plain text follows from the formatted one, so both say the same.
+		if shape = readStyled(text).trimmed(); shape.shaped() {
+			body = shape.plain()
+		}
+	}
 	for _, x := range []struct{ field, label, text string }{{m.Emails.Subject, "a subject", subject}, {m.Emails.Body, "a text", body}, {m.Emails.To, "addresses", joinAddresses(to)}} {
 		if limit := cmp.Or(m.r.field(x.field).Limit, 10000); x.text == "" || utf8.RuneCountInString(x.text) > limit {
 			return nil, fmt.Errorf("the email needs %s of up to %d characters", x.label, limit)
@@ -828,6 +845,9 @@ func (a *Engine) sendMail(m *mailing, form url.Values, uploads ...receivedFile) 
 	}
 	if then != "" && m.Emails.Then != "" {
 		in[m.Emails.Then] = then
+	}
+	if !m.keepsStyled(in, shape) {
+		return nil, refuse("This email has too much formatting. Make it shorter, or send a part as a file.")
 	}
 	x, e := m.full.applyDocument(&s, *m.r, 0, in, true, keptAction)
 	if e != nil {
@@ -1085,11 +1105,15 @@ func (a *Engine) emails(route string, id int) Row {
 		if closed {
 			body = ""
 		}
+		var shaped template.HTML
+		if !closed && !erased {
+			shaped = m.styledIn(x)
+		}
 		href := ""
 		if open {
 			href = fmt.Sprintf("/api/emails/%v", x["id"])
 		}
-		items = append(items, Row{"id": x["id"], "closed": closed, "from": show(argString(x, m.from)), "incoming": !inside, "fresh": status == mailReceived && a.mayMail(route), "to": show(argString(x, m.to)), "copy": show(argString(x, m.copy)), "toNames": namesOf(show(argString(x, m.to))), "copyNames": namesOf(show(argString(x, m.copy))), "subject": argString(x, m.subject), "rule": argString(x, m.rule), "body": body, "files": files, "status": status, "detail": a.words().message(argString(x, m.detail)), "at": argString(x, m.at), "author": author, "by": by, "href": href, "erased": erased, "cancel": mine && (status == mailQueued || status == mailFailed), "retry": mine && !erased && a.main().opt.Mailer != nil && slices.Contains([]string{mailFailed, mailKept, mailCanceled}, status)})
+		items = append(items, Row{"id": x["id"], "closed": closed, "from": show(argString(x, m.from)), "incoming": !inside, "fresh": status == mailReceived && a.mayMail(route), "to": show(argString(x, m.to)), "copy": show(argString(x, m.copy)), "toNames": namesOf(show(argString(x, m.to))), "copyNames": namesOf(show(argString(x, m.copy))), "subject": argString(x, m.subject), "rule": argString(x, m.rule), "body": body, "styled": shaped, "files": files, "status": status, "detail": a.words().message(argString(x, m.detail)), "at": argString(x, m.at), "author": author, "by": by, "href": href, "erased": erased, "cancel": mine && (status == mailQueued || status == mailFailed), "retry": mine && !erased && a.main().opt.Mailer != nil && slices.Contains([]string{mailFailed, mailKept, mailCanceled}, status)})
 	}
 	slices.Reverse(items)
 	return Row{"about": about, "count": len(items), "items": items, "may": a.goesOut(route, id), "ready": a.main().opt.Mailer != nil || a.reaches(route, id, "")}
@@ -1195,6 +1219,9 @@ func (m *mailing) forget(a *Engine, s *State, route string, id int) {
 		y[m.to], y[m.subject], y[m.body] = erasedMail, erasedMail, erasedMail
 		delete(y, m.copy)
 		delete(y, m.from)
+		if m.styled != "" {
+			delete(y, m.styled)
+		}
 		delete(y, m.detail)
 		a.forgetInvitation(m, y)
 		if status := argString(y, m.status); status == mailQueued || status == mailFailed {
@@ -1302,11 +1329,22 @@ func (a *Engine) writeLetter(m *mailing, x Row, report ...*digest) (*letter, err
 		}
 	}
 	header("MIME-Version", "1.0")
-	text := func() {
+	plain := func() {
 		b.WriteString("Content-Type: text/plain; charset=utf-8\r\nContent-Transfer-Encoding: quoted-printable\r\n\r\n")
 		q := quotedprintable.NewWriter(&b)
 		q.Write([]byte(strings.ReplaceAll(argString(x, m.body), "\n", "\r\n") + "\r\n"))
 		q.Close()
+	}
+	text := plain
+	if m.styled != "" && argString(x, m.styled) != "" {
+		text = func() {
+			edge := "bk-text-" + hex.EncodeToString(random)
+			fmt.Fprintf(&b, "Content-Type: multipart/alternative; boundary=%q\r\n\r\n--%s\r\n", edge, edge)
+			plain()
+			fmt.Fprintf(&b, "\r\n--%s\r\n", edge)
+			writeStyled(&b, readStyled(argString(x, m.styled)))
+			fmt.Fprintf(&b, "\r\n--%s--\r\n", edge)
+		}
 	}
 	if len(report) > 0 {
 		report[0].write(&b, random)
