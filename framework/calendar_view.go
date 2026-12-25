@@ -426,13 +426,12 @@ func (v *view) calendar(name, date, people string) (Row, error) {
 		gone := []Row{}
 		for _, id := range who {
 			for _, x := range c.awayOn(s, id, day, day) {
-				text := "{1} is away"
+				text := v.a.sayWith("{1} is away", names[id])
 				if x.first {
-					text = "{1} is away in the morning"
+					text = v.a.sayWith("{1} is away in the morning", names[id])
 				} else if x.last {
-					text = "{1} is away in the afternoon"
+					text = v.a.sayWith("{1} is away in the afternoon", names[id])
 				}
-				text = v.a.sayWith(text, names[id])
 				gone = append(gone, Row{"name": names[id], "text": text, "color": color[id], "half": x.first || x.last})
 			}
 		}

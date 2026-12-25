@@ -399,6 +399,48 @@ document.addEventListener('click',async e=>{
   else notice(say('The address is off'))
  }catch(error){notice(error.message)}
 })
+// Calendars from elsewhere. A worker reads them, so the page looks again until
+// it is done.
+const outsideAsk=async body=>{
+ const response=await fetch(service('/api/calendar/outside'),body?{method:'POST',headers:{'Content-Type':'application/json',Accept:'application/json'},body:JSON.stringify(body)}:{headers:{Accept:'application/json'}})
+ if(!response.ok)throw Error(await refusal(response))
+ return response.json()
+}
+// The settings stay open meanwhile, and the days behind them follow when they
+// close.
+const outsideShow=async()=>{
+ const now=one('[data-outside-calendars]'),panel=now?.closest('[popover]:popover-open')
+ if(!panel)return refresh(true)
+ const next=one('[data-outside-calendars]',await page(location.href))
+ if(next)now.replaceWith(next)
+ if(!panel.dataset.stale){panel.dataset.stale='yes';panel.addEventListener('toggle',()=>refresh(true),{once:true})}
+}
+let outsideWaits
+const outsideLook=(left=40)=>{
+ clearTimeout(outsideWaits)
+ if(!one('[data-outside-calendars] [data-reading]')||!left)return
+ outsideWaits=setTimeout(async()=>{
+  try{if((await outsideAsk()).list.some(x=>x.reading))return outsideLook(left-1);await outsideShow()}catch(_){outsideLook(left-1)}
+ },1500)
+}
+document.addEventListener('submit',async e=>{
+ const form=e.target
+ if(!form.matches?.('[data-outside-add]'))return
+ e.preventDefault()
+ const button=one('button',form)
+ button.disabled=true
+ try{await outsideAsk({do:'add',address:form.elements.address.value,name:form.elements.name.value});form.reset();await outsideShow();outsideLook()}
+ catch(error){notice(error.message)}
+ finally{button.disabled=false}
+})
+document.addEventListener('click',async e=>{
+ const button=e.target.closest?.('[data-outside-remove]')
+ if(!button)return
+ button.disabled=true
+ try{await outsideAsk({do:'remove',id:Number(button.dataset.outsideRemove)});await outsideShow()}
+ catch(error){notice(error.message);button.disabled=false}
+})
+document.addEventListener('DOMContentLoaded',()=>outsideLook())
 // Start at the hours people work, and keep the line of now in its place.
 const startOfDay=()=>{const box=one('[data-calendar] [data-scroll]');if(box&&!box.dataset.placed){box.dataset.placed='yes';box.scrollTop=box.scrollHeight*Number(box.dataset.scroll||28)/quarters}}
 document.addEventListener('DOMContentLoaded',startOfDay)

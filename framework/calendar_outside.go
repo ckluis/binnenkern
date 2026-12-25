@@ -818,12 +818,13 @@ func icsLength(text string) time.Duration {
 	return out
 }
 
-// officeZones are names that office programs give to zones.
+// officeZones are names that office programs give to zones, without the words
+// "Standard Time" that end them.
 var officeZones = map[string]string{
-	"GMT Standard Time": "Europe/London", "Greenwich Standard Time": "Atlantic/Reykjavik", "W. Europe Standard Time": "Europe/Berlin", "Central Europe Standard Time": "Europe/Budapest", "Central European Standard Time": "Europe/Warsaw", "Romance Standard Time": "Europe/Paris", "E. Europe Standard Time": "Europe/Chisinau", "FLE Standard Time": "Europe/Kyiv", "GTB Standard Time": "Europe/Bucharest", "Turkey Standard Time": "Europe/Istanbul", "Russian Standard Time": "Europe/Moscow",
-	"Eastern Standard Time": "America/New_York", "Central Standard Time": "America/Chicago", "Mountain Standard Time": "America/Denver", "US Mountain Standard Time": "America/Phoenix", "Pacific Standard Time": "America/Los_Angeles", "Alaskan Standard Time": "America/Anchorage", "Hawaiian Standard Time": "Pacific/Honolulu", "Atlantic Standard Time": "America/Halifax", "E. South America Standard Time": "America/Sao_Paulo", "Argentina Standard Time": "America/Buenos_Aires", "SA Pacific Standard Time": "America/Bogota",
-	"South Africa Standard Time": "Africa/Johannesburg", "Egypt Standard Time": "Africa/Cairo", "Israel Standard Time": "Asia/Jerusalem", "Arab Standard Time": "Asia/Riyadh", "Arabian Standard Time": "Asia/Dubai", "Pakistan Standard Time": "Asia/Karachi", "India Standard Time": "Asia/Kolkata", "SE Asia Standard Time": "Asia/Bangkok", "Singapore Standard Time": "Asia/Singapore", "China Standard Time": "Asia/Shanghai", "Tokyo Standard Time": "Asia/Tokyo", "Korea Standard Time": "Asia/Seoul",
-	"AUS Eastern Standard Time": "Australia/Sydney", "E. Australia Standard Time": "Australia/Brisbane", "W. Australia Standard Time": "Australia/Perth", "New Zealand Standard Time": "Pacific/Auckland", "UTC": "UTC",
+	"gmt": "Europe/London", "greenwich": "Atlantic/Reykjavik", "w. europe": "Europe/Berlin", "central europe": "Europe/Budapest", "central european": "Europe/Warsaw", "romance": "Europe/Paris", "e. europe": "Europe/Chisinau", "fle": "Europe/Kyiv", "gtb": "Europe/Bucharest", "turkey": "Europe/Istanbul", "russian": "Europe/Moscow",
+	"eastern": "America/New_York", "central": "America/Chicago", "mountain": "America/Denver", "us mountain": "America/Phoenix", "pacific": "America/Los_Angeles", "alaskan": "America/Anchorage", "hawaiian": "Pacific/Honolulu", "atlantic": "America/Halifax", "e. south america": "America/Sao_Paulo", "argentina": "America/Buenos_Aires", "sa pacific": "America/Bogota",
+	"south africa": "Africa/Johannesburg", "egypt": "Africa/Cairo", "israel": "Asia/Jerusalem", "arab": "Asia/Riyadh", "arabian": "Asia/Dubai", "pakistan": "Asia/Karachi", "india": "Asia/Kolkata", "se asia": "Asia/Bangkok", "singapore": "Asia/Singapore", "china": "Asia/Shanghai", "tokyo": "Asia/Tokyo", "korea": "Asia/Seoul",
+	"aus eastern": "Australia/Sydney", "e. australia": "Australia/Brisbane", "w. australia": "Australia/Perth", "new zealand": "Pacific/Auckland", "utc": "UTC",
 }
 
 // icsZone finds the zone that a calendar names, or nothing.
@@ -831,7 +832,7 @@ func icsZone(name string) *time.Location {
 	if name == "" {
 		return nil
 	}
-	list := []string{name, officeZones[name]}
+	list := []string{name, officeZones[strings.TrimSuffix(strings.ToLower(name), " standard time")]}
 	// Such as /example.org/2026/Europe/Berlin.
 	if parts := strings.Split(name, "/"); len(parts) > 2 {
 		list = append(list, strings.Join(parts[len(parts)-2:], "/"), strings.Join(parts[len(parts)-3:], "/"))
