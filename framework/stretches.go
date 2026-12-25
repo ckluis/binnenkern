@@ -370,21 +370,30 @@ func (a *Engine) swaps(s *State, r Resource, before, x Row, create bool, action 
 			if !k.moved(before, x) && a.inView(&r, p.Shared)(x) {
 				continue
 			}
-			t := *a.resource(w.Resource)
-			open := a.inView(&t, w.Open)
-			for _, name := range []string{w.Of, w.Back} {
-				for _, y := range s.where(w.Resource, t.field(name).Key, x["id"]) {
-					if !open(y) {
-						continue
-					}
-					if _, e := a.applyOperation(s, t, num(y["id"]), Row{t.prefix() + "_version": y["version"], w.State: w.Lapsed}, false, swapAction); e != nil {
-						return e
-					}
-				}
+			if e := a.lapse(s, w, x["id"]); e != nil {
+				return e
 			}
 		}
 		if r.Route == w.Resource {
 			if e := a.changeHands(s, r, *a.resource(route), w, before, x, create); e != nil {
+				return e
+			}
+		}
+	}
+	return nil
+}
+
+// lapse ends the open swaps about a stretch, since it is no longer the one that
+// was offered.
+func (a *Engine) lapse(s *State, w *SwapRules, id any) error {
+	t := *a.resource(w.Resource)
+	open := a.inView(&t, w.Open)
+	for _, name := range []string{w.Of, w.Back} {
+		for _, y := range s.where(w.Resource, t.field(name).Key, id) {
+			if !open(y) {
+				continue
+			}
+			if _, e := a.applyOperation(s, t, num(y["id"]), Row{t.prefix() + "_version": y["version"], w.State: w.Lapsed}, false, swapAction); e != nil {
 				return e
 			}
 		}
@@ -416,6 +425,9 @@ func (a *Engine) changeHands(s *State, r, of Resource, w *SwapRules, before, x R
 	}
 	if from == to {
 		return fmt.Errorf("choose somebody else")
+	}
+	if asked := before[r.field(w.To).Key]; !create && asked != nil && asked != to {
+		return fmt.Errorf("this was asked of somebody else")
 	}
 	if back != nil && (!shared(back) || to == nil || back[k.person] != to) {
 		return fmt.Errorf("the %s in return has to be one of the person you ask", label)
@@ -451,7 +463,18 @@ func (a *Engine) changeHands(s *State, r, of Resource, w *SwapRules, before, x R
 			return e
 		}
 	}
-	return hand(give["id"], to)
+	if e := hand(give["id"], to); e != nil {
+		return e
+	}
+	// Whoever was asked as well is too late.
+	for _, y := range []Row{give, back} {
+		if y != nil {
+			if e := a.lapse(s, w, y["id"]); e != nil {
+				return e
+			}
+		}
+	}
+	return nil
 }
 
 // plansFor tells whether the caller may plan for a team.

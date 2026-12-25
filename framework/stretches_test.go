@@ -47,12 +47,12 @@ func rosterApp(t *testing.T, change ...string) string {
 				"Roster":{"Team":"shi_tem_fk","Draft":"draft","Shared":"shared","Publish":"share","Changed":"shi_changed","Away":"leave","Rest":11,
 				"Swaps":{"Resource":"swaps","Of":"swa_shi_fk","Back":"swa_shi_back_fk","From":"swa_usr_from_fk","To":"swa_usr_to_fk","State":"swa_state","Open":"open","Done":"Done","Lapsed":"Lapsed"}}}},
 			"Views":{"clock":{"counted":` + eq("clk_off", "false") + `,"running":[{"Field":"clk_off","Op":"eq","Values":["false"]},{"Field":"clk_end","Op":"missing"}]},"shifts":{"draft":` + eq("shi_state", "Draft") + `,"shared":` + eq("shi_state", "Shared") + `,"open":[{"Field":"shi_state","Op":"eq","Values":["Draft","Shared"]}],"changed":` + eq("shi_changed", "true") + `},"swaps":{"open":[{"Field":"swa_state","Op":"eq","Values":["Asked","Taken"]}]},`,
-		`"Actions":{`, `"Actions":{"share":{"Description":"Share it.","Resource":"shifts","Scope":"draft","Set":{"shi_state":"Shared"}},"seen":{"Description":"Seen.","Resource":"shifts","Scope":"changed","Set":{"shi_changed":false}},"finish":{"Description":"Do it.","Resource":"swaps","Scope":"open","Set":{"swa_state":"Done"}},
+		`"Actions":{`, `"Actions":{"share":{"Description":"Share it.","Resource":"shifts","Scope":"draft","Set":{"shi_state":"Shared"}},"seen":{"Description":"Seen.","Resource":"shifts","Scope":"changed","Set":{"shi_changed":false}},"finish":{"Description":"Do it.","Resource":"swaps","Scope":"open","Set":{"swa_state":"Done"}},"grab":{"Description":"Mine.","Resource":"swaps","Scope":"open","Set":{"swa_usr_to_fk":"$me"}},
 			"begin":{"Description":"In.","Resource":"staff","Creates":{"Create":"clock","Values":{"clk_start":"$now"}}},"end":{"Description":"Out.","Resource":"clock","Scope":"running","Set":{"clk_end":"$now"}},"correct":{"Description":"Correct.","Resource":"clock","Inputs":["clk_date","clk_from","clk_to"]},`,
 		`"Everyone":{"Near":{`, `"Everyone":{"Near":{"clock":{"Field":"clk_usr_fk","Reach":"team"},`,
 		`"Owner":{"hours":"hou_usr_fk"}`, `"Owner":{"hours":"hou_usr_fk","shifts":"shi_usr_lead_fk"},"Inside":["shifts"],"Gates":{"begin":{"Person":"sta_usr_fk","Explanation":"This is somebody else."},"share":{"Person":"shi_usr_lead_fk","Explanation":"Only the lead plans."}}`,
 		`"Shared":["users",`, `"Shared":["teams","mates","swaps","users",`,
-		`"Actions":["approve",`, `"Actions":["share","seen","finish","begin","end","correct","approve",`,
+		`"Actions":["approve",`, `"Actions":["share","seen","finish","grab","begin","end","correct","approve",`,
 		`"Create":["leave","hours"],"Edit":["hours"]`, `"Create":["leave","hours","shifts","swaps"],"Edit":["hours","shifts"]`,
 	}, change...)...)
 }
@@ -269,18 +269,22 @@ func TestRoster(t *testing.T) {
 	holds(t, swap("tim", 6, 3, `,"swa_usr_to_fk":5`, 422), "not in this team")
 	holds(t, swap("tim", 6, 3, `,"swa_usr_to_fk":4,"swa_shi_back_fk":4`, 422), "one of the person you ask")
 	swap("tim", 6, 3, `,"swa_usr_to_fk":4,"swa_shi_back_fk":5`, 200)
+	swap("tim", 6, 3, "", 200)
+	holds(t, act("lea", "grab", "swaps", 1, 422), "asked of somebody else")
 	act("una", "finish", "swaps", 1, 200)
 	is("shifts", 5, "who", 3.0)
 	is("shifts", 6, "who", 4.0)
 	is("shifts", 6, "changed", false)
+	is("swaps", 1, "state", "Done")
+	is("swaps", 2, "state", "Lapsed")
 	// One that nobody took cannot be done, and a change of the plan ends the rest.
 	swap("tim", 1, 3, "", 200)
-	holds(t, act("una", "finish", "swaps", 2, 422), "nobody takes")
+	holds(t, act("una", "finish", "swaps", 3, 422), "nobody takes")
 	d.send("lea", "PATCH", "/api/shifts/1", "application/json", strings.NewReader(fmt.Sprintf(`{"shi_version":%v,"shi_from":"08:00"}`, row("shifts", 1)["version"])), 200)
-	is("swaps", 2, "state", "Lapsed")
+	is("swaps", 3, "state", "Lapsed")
 	// Who has work at that time cannot take it.
 	swap("tim", 5, 3, `,"swa_usr_to_fk":4`, 200)
-	holds(t, act("una", "finish", "swaps", 3, 422), "from 10:00 to 16:00")
+	holds(t, act("una", "finish", "swaps", 4, 422), "from 10:00 to 16:00")
 	is("shifts", 5, "who", 3.0)
 
 	// The next weeks look the same. Whoever is away leaves an open shift.
