@@ -57,7 +57,10 @@ type account struct {
 	Secret string `json:"secret,omitempty"`
 	// Subject is what the identity provider calls this person.
 	Subject string `json:"subject,omitempty"`
-	Stopped bool   `json:"stopped,omitempty"`
+	// Provider is who this is for the identity provider of the company, see
+	// signOn: its address, and its name for the person.
+	Provider string `json:"provider,omitempty"`
+	Stopped  bool   `json:"stopped,omitempty"`
 	// Failed counts wrong passwords in a row from strange addresses, and Near
 	// those from an address this person signed in from. Strangers who guess
 	// until the password locks do not lock out the person at the usual place.
@@ -137,8 +140,10 @@ const (
 	keyPrefix    = "bkk_"
 )
 
-func (x *account) invited() bool { return !x.Program && x.Secret == "" && x.Subject == "" }
-func (x *account) locked() bool  { return x.Failed >= mostFailures || x.Near >= mostFailures }
+func (x *account) invited() bool {
+	return !x.Program && x.Secret == "" && x.Subject == "" && x.Provider == ""
+}
+func (x *account) locked() bool { return x.Failed >= mostFailures || x.Near >= mostFailures }
 
 // shut tells whether the password no longer works from where somebody is.
 func (x *account) shut(known bool) bool {
@@ -303,8 +308,12 @@ type book struct {
 	closed bool
 	// second are the roles that always need a passkey as well.
 	second []string
-	now    func() time.Time
-	mailed sync.WaitGroup
+	// through is the identity provider of the company, and issuers what it said
+	// about itself.
+	through *signOn
+	issuers issuerKnown
+	now     func() time.Time
+	mailed  sync.WaitGroup
 	// name and style belong to the application. The pages for people who are not
 	// signed in use them without waiting for it.
 	name, style string
@@ -341,6 +350,7 @@ func (b *book) look(ctx context.Context, hash string) (*session, error) {
 	if !fresh {
 		var people []*account
 		var second []string
+		var through *signOn
 		if e = b.store.change(ctx, func(t accountTx) error {
 			people, e = t.accounts()
 			if e == nil {
@@ -349,13 +359,16 @@ func (b *book) look(ctx context.Context, hash string) (*session, error) {
 			if e == nil {
 				second, e = t.second()
 			}
+			if e == nil {
+				through, e = t.signOn()
+			}
 			return e
 		}); e != nil {
 			return nil, e
 		}
 		b.mu.Lock()
 		if version > b.version || b.people == nil {
-			b.version, b.people, b.second = version, people, second
+			b.version, b.people, b.second, b.through = version, people, second, through
 		}
 		b.mu.Unlock()
 	}
@@ -634,6 +647,14 @@ func (b *book) signIn(ctx context.Context, login, password string, v visitor) (t
 			refused = refuse("Your access was stopped. Ask an administrator.")
 			return t.note(line)
 		}
+		on, e := t.signOn()
+		if e != nil {
+			return e
+		}
+		if on.closes(y) {
+			line.What, refused = "Right password, but passwords are closed", on.refusal()
+			return t.note(line)
+		}
 		if better != "" {
 			y.Secret = better
 		}
@@ -704,6 +725,13 @@ func (b *book) join(ctx context.Context, key, password string, v visitor, names 
 		if y == nil {
 			x = nil
 			return refuse(deadLink)
+		}
+		on, e := t.signOn()
+		if e != nil {
+			return e
+		}
+		if on.closes(y) {
+			return on.refusal()
 		}
 		y.Secret, y.Failed, y.Near = hash, 0, 0
 		if e = t.save(y); e != nil {
@@ -881,6 +909,13 @@ func (b *book) link(ctx context.Context, id int, by visitor, during time.Duratio
 		}
 		if x.Stopped {
 			return refuse("Let this person back in first.")
+		}
+		on, e := t.signOn()
+		if e != nil {
+			return e
+		}
+		if on.closes(x) {
+			return refuse("%s signs in with %s and needs no password.", cmpOr(x.Name, x.Login), on.Name)
 		}
 		if e = t.unlink(id); e != nil {
 			return e

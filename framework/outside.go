@@ -178,6 +178,12 @@ func (a *Engine) serviceKey(create bool) (string, error) {
 // sealAccess binds what it encrypts to the host, so that nobody can send a key
 // to another place by changing a word in the database.
 func (a *Engine) sealAccess(host string, x access) (string, error) {
+	return a.seal(a.accessContext(host), x)
+}
+
+// seal encrypts something with the key for services. It can only be read again
+// in the same context.
+func (a *Engine) seal(context []byte, x any) (string, error) {
 	key, e := a.serviceKey(true)
 	if e != nil {
 		return "", fmt.Errorf("the key for services cannot be written")
@@ -186,7 +192,25 @@ func (a *Engine) sealAccess(host string, x access) (string, error) {
 	if e != nil {
 		return "", e
 	}
-	return base64.StdEncoding.EncodeToString(box.Seal(nil, nil, encode(x), a.accessContext(host))), nil
+	return base64.StdEncoding.EncodeToString(box.Seal(nil, nil, encode(x), context)), nil
+}
+func (a *Engine) unseal(context []byte, sealed string, x any) error {
+	key, e := a.serviceKey(false)
+	if e != nil {
+		return e
+	}
+	box, e := sealer(strings.TrimSpace(key))
+	if e != nil {
+		return e
+	}
+	raw, e := base64.StdEncoding.DecodeString(sealed)
+	if e != nil {
+		return e
+	}
+	if raw, e = box.Open(nil, nil, raw, context); e != nil {
+		return e
+	}
+	return json.Unmarshal(raw, x)
 }
 
 func (a *Engine) accessContext(host string) []byte {
@@ -195,21 +219,8 @@ func (a *Engine) accessContext(host string) []byte {
 
 func (a *Engine) openAccess(host, sealed string) (access, error) {
 	var x access
-	lost := fmt.Errorf("the address of this service cannot be read any more. An administrator can enter it again")
-	key, e := a.serviceKey(false)
-	if e != nil {
-		return x, lost
-	}
-	box, e := sealer(strings.TrimSpace(key))
-	if e != nil {
-		return x, lost
-	}
-	raw, e := base64.StdEncoding.DecodeString(sealed)
-	if e != nil {
-		return x, lost
-	}
-	if raw, e = box.Open(nil, nil, raw, a.accessContext(host)); e != nil || json.Unmarshal(raw, &x) != nil {
-		return x, lost
+	if a.unseal(a.accessContext(host), sealed, &x) != nil {
+		return access{}, fmt.Errorf("the address of this service cannot be read any more. An administrator can enter it again")
 	}
 	return x, nil
 }

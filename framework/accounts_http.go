@@ -43,6 +43,8 @@ type visit struct {
 	form                    url.Values
 	// at is where the passkeys of this browser belong, if it can use any.
 	at site
+	// back is where an identity provider sends people back to.
+	back string
 }
 type visitKey struct{}
 
@@ -174,7 +176,7 @@ func (a *Engine) enter(w http.ResponseWriter, r *http.Request) (*http.Request, b
 			return r, true
 		}
 	}
-	v := &visit{visitor: caller(r), at: a.passkeySite(r)}
+	v := &visit{visitor: caller(r), at: a.passkeySite(r), back: a.signOnBack(r)}
 	auth := r.Header.Get("Authorization")
 	token := ""
 	if auth == "" {
@@ -191,8 +193,8 @@ func (a *Engine) enter(w http.ResponseWriter, r *http.Request) (*http.Request, b
 		return r, true
 	}
 	now := b.time()
-	if s != nil && now.Sub(s.Seen) < sessionIdle && now.Sub(s.Started) < sessionLife {
-		if x := b.find(func(x *account) bool { return x.ID == s.Account }); x != nil && x.live(now) && !x.Program {
+	if s != nil && now.Sub(s.Seen) < sessionIdle {
+		if x := b.find(func(x *account) bool { return x.ID == s.Account }); x != nil && x.live(now) && !x.Program && now.Sub(s.Started) < b.lasts(x) {
 			v.session, v.person, v.login, v.account = s, x, x.Login, x.ID
 			// A page that looks for news by itself is nobody at work.
 			if now.Sub(s.Seen) >= seenEvery && path != "/api/revision" && path != "/api/live" && path != "/observe/capture" && r.Header.Get("X-By-Itself") == "" {
@@ -237,6 +239,15 @@ func (a *Engine) enter(w http.ResponseWriter, r *http.Request) (*http.Request, b
 		}
 		http.Redirect(w, r, "/", http.StatusSeeOther)
 		return r, true
+	case "/login/provider":
+		if a.opt.Federation == nil {
+			a.signOnHTTP(w, r, v)
+			return r, true
+		}
+	case "/access/provider":
+		if v.session != nil && v.person.Role == "admin" && r.Method == "POST" && a.opt.Federation == nil && !a.external {
+			return a.changeSignOn(w, r, v)
+		}
 	case "/my_access":
 		if v.session != nil && r.Method == "POST" {
 			return a.changeMine(w, r, v)
@@ -272,6 +283,9 @@ func (a *Engine) doorPage(w http.ResponseWriter, code int, name string, data Row
 	b := a.door
 	data["App"], data["Base"], data["Style"] = b.name, "/"+a.opt.AppPrefix, b.style
 	data["Shortest"], data["Assets"] = shortestPassword, ""
+	if on := b.house(); on != nil {
+		data["Through"] = on
+	}
 	if a.external {
 		data["Assets"], data["Start"] = data["Base"], "/"+a.opt.AppPrefix+"/"
 	}
@@ -349,6 +363,10 @@ func (a *Engine) stepPage(w http.ResponseWriter, r *http.Request, v *visit, next
 // goIn lets the browser in with a new session. The one of whoever was signed in
 // on it before ends.
 func (a *Engine) goIn(w http.ResponseWriter, r *http.Request, v *visit, made, next string) {
+	a.settleIn(w, r, v, made)
+	http.Redirect(w, r, a.inward(next), http.StatusSeeOther)
+}
+func (a *Engine) settleIn(w http.ResponseWriter, r *http.Request, v *visit, made string) {
 	if s := v.session; s != nil {
 		if e := a.door.store.change(r.Context(), func(t accountTx) error { return t.end(s.Account, s.Hash, "") }); e != nil {
 			log.Print("accounts: ", e)
@@ -358,7 +376,6 @@ func (a *Engine) goIn(w http.ResponseWriter, r *http.Request, v *visit, made, ne
 	if a.readNamed(r, stepCookie) != "" {
 		a.writeNamed(w, r, stepCookie, "")
 	}
-	http.Redirect(w, r, a.inward(next), http.StatusSeeOther)
 }
 
 func (a *Engine) loginHTTP(w http.ResponseWriter, r *http.Request, v *visit, token string) {
@@ -565,7 +582,7 @@ func (a *Engine) forgot(ctx context.Context, login string, v visitor) error {
 		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 		defer cancel()
 		x := b.find(func(x *account) bool { return x.Login == login })
-		if x == nil || !x.live(b.time()) || x.Program || x.Subject != "" || !strings.Contains(login, "@") {
+		if x == nil || !x.live(b.time()) || x.Program || x.Subject != "" || !strings.Contains(login, "@") || b.house().closes(x) {
 			return
 		}
 		token, e := b.link(ctx, x.ID, visitor{login: "the sign-in page", address: v.address, device: v.device}, forgotFor, "Asked for a new password by email")
@@ -588,6 +605,20 @@ func (a *Engine) mailLink(ctx context.Context, x *account, address, during strin
 		subject, text = "Your sign-in for "+app, "You can now sign in to "+app+" as "+x.Login+". Choose a password here:"
 	}
 	return a.mailShort(ctx, x.Login, subject, text+"\r\n\r\n"+address+"\r\n\r\nThe link works once, for "+during+". If you did not expect this email, you can ignore it. Nothing changes until the link is used.\r\n")
+}
+
+// mailWelcome tells somebody who needs no password where to go.
+func (a *Engine) mailWelcome(x *account, on *signOn) {
+	a.door.mailed.Add(1)
+	go func() {
+		defer a.door.mailed.Done()
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
+		defer cancel()
+		app := a.door.name
+		if e := a.mailShort(ctx, x.Login, "Your sign-in for "+app, "You can now sign in to "+app+" with "+on.Name+", as "+x.Login+":\r\n\r\n"+a.opt.Address+"/"+a.opt.AppPrefix+"/login\r\n\r\nYou need no password of its own.\r\n"); e != nil {
+			log.Print("accounts: ", e)
+		}
+	}()
 }
 
 // mailShort sends a short text right away, without keeping it.
@@ -814,14 +845,7 @@ func (a *Engine) administer(r *http.Request, form url.Values, v *visit) error {
 		return out, nil
 	}
 	show := func(x *account, token string, first bool, during string) {
-		base := a.opt.Address
-		if base == "" {
-			base = "http://" + r.Host
-			if a.overHTTPS(r) {
-				base = "https://" + r.Host
-			}
-		}
-		v.offer = a.joinAddress(base, token)
+		v.offer = a.joinAddress(a.publicBase(r), token)
 		if a.mailsLinks() && strings.Contains(x.Login, "@") && form.Get("mail") != "" {
 			address := v.offer
 			b.mailed.Add(1)
@@ -854,6 +878,10 @@ func (a *Engine) administer(r *http.Request, form url.Values, v *visit) error {
 				return refuse("Somebody else has this name at the identity provider.")
 			}
 		}
+		on := b.house()
+		if on.closes(x) && !strings.Contains(x.Login, "@") {
+			return refuse("Use the email address that this person has at %s.", on.Name)
+		}
 		name := strings.Join(strings.Fields(form.Get("name")), " ")
 		if x.User == 0 && name != "" {
 			// Everything else is checked first, so no person without a sign-in
@@ -882,6 +910,14 @@ func (a *Engine) administer(r *http.Request, form url.Values, v *visit) error {
 		v.form = nil
 		if x.Subject != "" {
 			v.done = x.Name + " can now sign in through the identity provider."
+			break
+		}
+		if on.closes(x) {
+			v.done = x.Name + " can now sign in with " + on.Name + "."
+			if a.mailsLinks() && form.Get("mail") != "" {
+				a.mailWelcome(x, on)
+				v.done += " An email is on its way to " + x.Login + "."
+			}
 			break
 		}
 		token, e := b.link(ctx, x.ID, v.visitor, invitationFor, "Got a link to set a password")
@@ -996,6 +1032,20 @@ func (a *Engine) administer(r *http.Request, form url.Values, v *visit) error {
 		if on {
 			v.done = a.roleLabel(role) + " now always needs a passkey. Who has none yet adds one after the next sign-in."
 		}
+	case "forget":
+		if id == v.account {
+			return refuse("Another administrator has to do this for you.")
+		}
+		if e := b.alter(ctx, id, v.visitor, "Has to show again who they are at the provider", func(t accountTx, x *account) (string, error) {
+			if x.Provider == "" {
+				return "", missing
+			}
+			x.Provider = ""
+			return "", t.end(x.ID, "", "")
+		}); e != nil {
+			return e
+		}
+		v.done = who + " is taken in again at the next sign-in, by email address."
 	case "withdraw":
 		if e := b.store.change(ctx, func(t accountTx) error {
 			x, e := t.byID(id)

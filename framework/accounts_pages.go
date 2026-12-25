@@ -243,7 +243,7 @@ func (v *view) accessPage() (template.HTML, error) {
 		}
 	}
 	tab := v.args.Get("tab")
-	if !slices.Contains([]string{"keys", "roles", "log"}, tab) || id > 0 {
+	if !slices.Contains([]string{"keys", "roles", "log", "provider"}, tab) || id > 0 {
 		tab = "people"
 	}
 	var all []*account
@@ -322,7 +322,7 @@ func (v *view) accessPage() (template.HTML, error) {
 	}
 	var browsers []open
 	for _, s := range sessions {
-		if b.time().Sub(s.Seen) < sessionIdle && b.time().Sub(s.Started) < sessionLife {
+		if b.time().Sub(s.Seen) < sessionIdle && b.time().Sub(s.Started) < b.lasts(chosen) {
 			browsers = append(browsers, open{s.Device, s.Address, v.ago(&s.Seen), v.a.stamp(s.Started.Format(time.RFC3339Nano)), v.visit.session != nil && v.visit.session.Hash == s.Hash})
 		}
 	}
@@ -332,10 +332,13 @@ func (v *view) accessPage() (template.HTML, error) {
 	data["Open"], data["Mails"], data["Provider"] = a.open(), a.mailsLinks(), a.opt.Federation != nil
 	data["Link"], data["Key"] = v.visit.offer, v.visit.key
 	data["Inviting"], data["Form"] = form.Get("do") == "invite" || form.Get("do") == "key", Row{"Login": form.Get("login"), "Name": form.Get("name"), "Subject": form.Get("subject")}
+	on := b.house()
+	data["House"] = on
 	if mine {
 		if chosen == nil {
 			return "", nil
 		}
+		data["Words"] = chosen.Secret != "" && !on.closes(chosen)
 		type key struct {
 			ID, Name, Added, Used string
 			Synced, Elsewhere     bool
@@ -348,13 +351,41 @@ func (v *view) accessPage() (template.HTML, error) {
 		data["Wanted"] = wantedText(a.wanted("", chosen, v.visit.at))
 		return a.accessPart(name, data)
 	}
+	data["Houses"], data["Return"], data["Can"], data["Closed"] = a.opt.Federation == nil && !a.external, v.visit.back, v.visit.session != nil, on != nil && on.Only
+	if tab == "provider" {
+		if on == nil {
+			on = &signOn{}
+		}
+		if form.Get("do") == "connect" {
+			on = &signOn{Name: form.Get("name"), Issuer: form.Get("issuer"), Client: form.Get("client"), Trust: form.Get("trust") == "yes"}
+		}
+		data["Asked"] = on
+		switch v.args.Get("done") {
+		case "connect":
+			data["Done"] = "The provider answered and is set up. Now try it yourself."
+		case "only":
+			data["Done"] = "Passwords are closed. Administrators keep theirs."
+		case "both":
+			data["Done"] = "People can use a password again."
+		case "remove":
+			data["Done"] = "The provider is removed. Who never had a password needs a link for one, from their page under People."
+		}
+		through := 0
+		for _, x := range all {
+			if b.house() != nil && strings.HasPrefix(x.Provider, b.house().Issuer+" ") {
+				through++
+			}
+		}
+		data["Came"] = through
+	}
 	if id > 0 && shown == nil {
 		data["Wrong"] = cmp.Or(v.visit.wrong, "This sign-in does not exist any more.")
 	} else if shown != nil {
 		name = "person"
 		data["Whole"] = chosen.live(b.time())
 		data["Invitation"] = chosen.invited()
-		data["Federated"] = chosen.Subject != ""
+		data["Federated"] = chosen.Subject != "" || on.closes(chosen)
+		data["Comes"] = on != nil && strings.HasPrefix(chosen.Provider, on.Issuer+" ")
 	}
 	role := form.Get("role")
 	if shown != nil {

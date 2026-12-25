@@ -349,6 +349,14 @@ func (b *book) enterWith(ctx context.Context, token string, p *proof, at site, v
 			line.What, refused = "Refused, access is stopped", refuse("Your access was stopped. Ask an administrator.")
 			return t.note(line)
 		}
+		on, e := t.signOn()
+		if e != nil {
+			return e
+		}
+		if alone && on.closes(x) {
+			line.What, refused = "Right passkey, but only the provider counts", on.refusal()
+			return t.note(line)
+		}
 		if e = t.settle(hash); e != nil {
 			return e
 		}

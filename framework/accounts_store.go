@@ -48,6 +48,8 @@ type accountTx interface {
 	// second are the roles that need a passkey as well.
 	second() ([]string, error)
 	setSecond([]string) error
+	signOn() (*signOn, error)
+	setSignOn(*signOn) error
 	pend(pending) error
 	pending(hash string, now time.Time) (*pending, error)
 	pendings(address string) (int, error)
@@ -93,6 +95,7 @@ const accountDDL = `
  ALTER TABLE @access_pending ADD COLUMN IF NOT EXISTS body text NOT NULL DEFAULT '';
  CREATE INDEX IF NOT EXISTS access_pending_address ON @access_pending(address);
  CREATE INDEX IF NOT EXISTS access_pending_account ON @access_pending(account);
+ ALTER TABLE @access_control ADD COLUMN IF NOT EXISTS provider jsonb;
  CREATE OR REPLACE FUNCTION @keep_access_log() RETURNS trigger LANGUAGE plpgsql AS $$
  BEGIN
   IF TG_OP='DELETE' THEN IF OLD.at < now()-interval '395 days' THEN RETURN OLD; END IF; END IF;
@@ -115,7 +118,7 @@ func (s *accountTables) prepare(ctx context.Context) error {
 	// A server whose database user may not make tables starts as well, once
 	// they are there.
 	ready := false
-	if e = tx.QueryRowContext(ctx, "SELECT to_regclass($1) IS NOT NULL", s.sql("@access_pending")).Scan(&ready); e != nil || ready {
+	if e = tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT FROM pg_attribute WHERE attrelid=to_regclass($1) AND attname='provider' AND NOT attisdropped)", s.sql("@access_control")).Scan(&ready); e != nil || ready {
 		return e
 	}
 	if _, e = tx.ExecContext(ctx, s.sql(accountDDL)); e != nil {
@@ -365,6 +368,20 @@ func (t *accountRows) setSecond(roles []string) error {
 	}
 	return t.run("UPDATE @access_control SET second=$1,version=version+1", string(b))
 }
+func (t *accountRows) signOn() (*signOn, error) {
+	var b []byte
+	if e := t.tx.QueryRowContext(t.ctx, t.s.sql("SELECT provider FROM @access_control")).Scan(&b); e != nil || b == nil {
+		return nil, e
+	}
+	on := &signOn{}
+	return on, json.Unmarshal(b, on)
+}
+func (t *accountRows) setSignOn(on *signOn) error {
+	if on == nil {
+		return t.run("UPDATE @access_control SET provider=NULL,version=version+1")
+	}
+	return t.run("UPDATE @access_control SET provider=$1,version=version+1", string(encode(on)))
+}
 func (t *accountRows) pend(x pending) error {
 	return t.run("INSERT INTO @access_pending(hash,kind,account,address,expires,body) VALUES($1,$2,nullif($3::bigint,0),$4,$5,$6)", x.Hash, x.Kind, x.Account, x.Address, x.Expires, x.Body)
 }
@@ -407,6 +424,7 @@ type accountData struct {
 	Logged   int           `json:"logged"`
 	Second   []string      `json:"second,omitempty"`
 	Pending  []pending     `json:"pending,omitempty"`
+	Provider *signOn       `json:"provider,omitempty"`
 }
 type fileAccount struct {
 	ID    int     `json:"id"`
@@ -686,6 +704,19 @@ func (t *accountPage) setSecond(roles []string) error {
 	t.wrote = true
 	t.data.Version++
 	t.data.Second = slices.Clone(roles)
+	return nil
+}
+func (t *accountPage) signOn() (*signOn, error) {
+	if t.data.Provider == nil {
+		return nil, nil
+	}
+	on := *t.data.Provider
+	return &on, nil
+}
+func (t *accountPage) setSignOn(on *signOn) error {
+	t.wrote = true
+	t.data.Version++
+	t.data.Provider = on
 	return nil
 }
 func (t *accountPage) pend(x pending) error {
