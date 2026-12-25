@@ -223,7 +223,8 @@ func calling(t *testing.T, mode string) {
 	}
 	engine, p := start()
 	site := httptest.NewServer(p.h)
-	defer site.Close()
+	// The streams end first, or closing would wait for them.
+	t.Cleanup(site.Close)
 	shows := func(who, want string, there bool) {
 		t.Helper()
 		got := ""

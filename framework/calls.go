@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"maps"
 	"net/http"
 	"slices"
 	"strings"
@@ -676,10 +677,24 @@ func (a *Engine) callEvents(w http.ResponseWriter, r *http.Request, about string
 	}
 	beat := time.NewTicker(callBeat)
 	defer beat.Stop()
+	// After a restart the browser comes in again by itself.
+	over := func() {
+		c.mu.Lock()
+		shut := c.shut
+		c.mu.Unlock()
+		if !shut {
+			send("event: over\ndata: {}\n\n")
+		}
+	}
 	send("retry: 1000\n\n")
 	for {
 		x := a.callState(about, seat)
-		if x == nil || !send("data: "+string(encode(x))+"\n\n") {
+		if x == nil {
+			// The seat went while the last state was on its way.
+			over()
+			return
+		}
+		if !send("data: " + string(encode(x)) + "\n\n") {
 			return
 		}
 		select {
@@ -687,13 +702,7 @@ func (a *Engine) callEvents(w http.ResponseWriter, r *http.Request, about string
 			return
 		case _, ok := <-wake:
 			if !ok {
-				c.mu.Lock()
-				shut := c.shut
-				c.mu.Unlock()
-				// After a restart the browser comes in again by itself.
-				if !shut {
-					send("event: over\ndata: {}\n\n")
-				}
+				over()
 				return
 			}
 		case <-beat.C:
@@ -719,13 +728,14 @@ func (a *Engine) callState(about, seat string) Row {
 	if l == nil || l.seats[seat] == nil {
 		return nil
 	}
+	// Whoever came first stands first, also when two come within a millisecond.
+	inside := slices.SortedFunc(maps.Values(l.seats), func(x, y *callSeat) int {
+		return cmp.Or(x.since.Compare(y.since), cmp.Compare(x.id, y.id))
+	})
 	people := []Row{}
-	for _, x := range l.seats {
+	for _, x := range inside {
 		people = append(people, Row{"seat": x.id, "id": x.user, "name": x.name, "mic": x.mic, "camera": x.camera, "screen": l.screen == x.id, "live": live[x.id], "me": x.id == seat, "since": x.since.UnixMilli()})
 	}
-	slices.SortFunc(people, func(x, y Row) int {
-		return cmp.Or(cmp.Compare(x["since"].(int64), y["since"].(int64)), cmp.Compare(x["seat"].(string), y["seat"].(string)))
-	})
 	at := Row{}
 	for mid, p := range places {
 		at[mid] = Row{"seat": p.Seat, "kind": []string{"sound", "camera", "screen"}[p.Kind]}
