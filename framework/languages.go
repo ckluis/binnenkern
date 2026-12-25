@@ -1,6 +1,7 @@
 package binnenkern
 
 import (
+	"crypto/sha256"
 	"embed"
 	"encoding/json"
 	"fmt"
@@ -1440,11 +1441,12 @@ func (a *Engine) partyWords(route string, id int) *phrases {
 	return a.phrases(a.config.Regions[cmpOr(a.partyLocale(route, id), a.config.Defaults.Locale)].Language)
 }
 
-// spokenScript gives a script of the application in the language of the reader.
-// English needs no other copy.
+// spokenScript gives a script of the application in the language of the reader,
+// with say itself, because it runs before the scripts of the framework. One
+// that says nothing goes out as the file that it is.
 func (a *Engine) spokenScript(w http.ResponseWriter, r *http.Request, id Identity, name string) bool {
 	p := a.phrases(a.config.Regions[a.preferences(id, asks(r)).Locale].Language)
-	if p == nil || r.Method != "GET" {
+	if r.Method != "GET" {
 		return false
 	}
 	dir, e := os.OpenRoot(filepath.Join(a.opt.Dir, "public"))
@@ -1453,12 +1455,19 @@ func (a *Engine) spokenScript(w http.ResponseWriter, r *http.Request, id Identit
 	}
 	defer dir.Close()
 	raw, e := dir.ReadFile(name)
-	if e != nil {
+	if e != nil || !scriptText.Match(raw) {
 		return false
 	}
+	out := sayJS + translateScript(string(raw), p)
+	tag := fmt.Sprintf(`"%x"`, sha256.Sum256([]byte(out)))
+	w.Header().Set("Cache-Control", "no-cache")
+	w.Header().Set("ETag", tag)
+	if r.Header.Get("If-None-Match") == tag {
+		w.WriteHeader(http.StatusNotModified)
+		return true
+	}
 	w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
-	w.Header().Add("Vary", "Accept-Language")
 	speakTo(w, nil)
-	w.Write([]byte(translateScript(string(raw), p)))
+	io.WriteString(w, out)
 	return true
 }

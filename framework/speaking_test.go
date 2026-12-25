@@ -121,7 +121,14 @@ func TestLanguageOfThePersonAndTheCompany(t *testing.T) {
 	}
 	// Scripts bring their texts along.
 	script := d.asked("boss", "/static/own.js", "nl").Body.String()
-	holds(t, script, "Bewaard", "Only here")
+	holds(t, script, "Bewaard", "Only here", "globalThis.say")
+	// They run before those of the framework, so they bring say along in
+	// English as well.
+	plain := d.asked("boss", "/static/own.js", "en")
+	holds(t, plain.Body.String(), "Saved", "globalThis.say")
+	if plain.Header().Get("ETag") == "" {
+		t.Fatal("the script has no tag")
+	}
 }
 
 func TestLanguageOfTheCustomer(t *testing.T) {
