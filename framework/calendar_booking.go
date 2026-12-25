@@ -545,12 +545,17 @@ func (a *Engine) takeTime(r *http.Request, word string, at time.Time, name, addr
 			return e
 		}
 		f, p := c.Meetings, c.People
-		with := " with "
-		if strings.Contains(strings.ToLower(b.title), with) {
-			// Such as Call with Ada.
-			with = " and "
+		// The title is for the calendar of the person here, so in their language.
+		words := a.phrases(a.config.Regions[a.preferences(Identity{User: b.person}, "").Locale].Language)
+		title := words.with("{1} with {2}", b.title, name)
+		if _, with, ok := strings.Cut(words.say("{1} with {2}"), "{1}"); ok {
+			with, _, _ = strings.Cut(with, "{2}")
+			if strings.Contains(strings.ToLower(b.title), " with ") || strings.Contains(strings.ToLower(b.title), with) {
+				// Such as Call with Ada.
+				title = words.with("{1} and {2}", b.title, name)
+			}
 		}
-		in := Row{f.Title: cut(b.title+with+name, cmp.Or(c.meetings.field(f.Title).Limit, 200)), f.Start: at.UTC().Format(momentText), f.End: at.Add(b.long).UTC().Format(momentText), f.Zone: b.zone.String(), f.Organizer: float64(b.person)}
+		in := Row{f.Title: cut(title, cmp.Or(c.meetings.field(f.Title).Limit, 200)), f.Start: at.UTC().Format(momentText), f.End: at.Add(b.long).UTC().Format(momentText), f.Zone: b.zone.String(), f.Organizer: float64(b.person)}
 		if b.place != "" {
 			in[f.Place] = b.place
 		}

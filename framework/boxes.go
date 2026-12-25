@@ -252,7 +252,8 @@ const boxChanged = "Mailbox"
 var shareWords = map[string]string{shareNothing: "nothing", shareContact: "that there was contact", shareSubject: "the subjects as well", shareAll: "everything"}
 
 // tellsBox lets the people in a mailbox know when somebody else opens it to
-// more eyes: a new member, what colleagues see, or another address.
+// more eyes: a new member, what colleagues see, another address, or another person who
+// looks after it.
 func (a *Engine) tellsBox(s *State, r Resource, before, x Row, create bool) error {
 	m, t := a.config.Mail, a.talk()
 	if m == nil || m.Boxes == nil || t == nil || s.draft != "" {
@@ -288,6 +289,14 @@ func (a *Engine) tellsBox(s *State, r Resource, before, x Row, create bool) erro
 		}
 		if before[address] != x[address] {
 			text = strings.TrimSpace(text + " " + who + " changed the address of this mailbox.")
+		}
+		if keeper := r.field(a.config.Keepers[r.Route].Person); keeper != nil && before[keeper.Key] != x[keeper.Key] {
+			// Whoever looks after it decides about its settings from now on.
+			next := "an administrator"
+			if user := num(x[keeper.Key]); user > 0 {
+				next = a.named(user)
+			}
+			text = strings.TrimSpace(text + " " + who + " changed who looks after this mailbox: " + next + ".")
 		}
 	}
 	if text == "" {

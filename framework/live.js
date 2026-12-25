@@ -1037,6 +1037,12 @@ function shortcuts(){
 }
 const quickSearch=()=>all('main input[type=search],main [data-filter]').find(x=>x.offsetParent&&!x.closest('dialog,[popover]'))
 const createLink=()=>all('a[href*="/create?"]').find(x=>x.offsetParent&&!x.closest('dialog,[popover]'))
+// A box that a key opens takes the focus, so that the keyboard goes on in it.
+const pressed=button=>{
+ button.click()
+ const box=button.popoverTargetElement
+ if(box?.matches(':popover-open')&&!box.contains(document.activeElement))all('input:not([type=hidden]),select,textarea,button,a[href]',box).find(x=>x.offsetParent&&!x.disabled)?.focus()
+}
 document.addEventListener('keydown',e=>{
  if(e.ctrlKey||e.metaKey||e.altKey||e.defaultPrevented||e.isComposing)return
  if(e.target.closest?.('input:not([type=checkbox]),select,textarea,[contenteditable],[popover]')||one('dialog[open]')||one(':popover-open'))return
@@ -1051,7 +1057,7 @@ document.addEventListener('keydown',e=>{
  }
  // A letter of the page itself. A row at hand that knows the letter goes first.
  const press=!row||!one('[data-hotkey="'+key+'"]',row)?all('[data-press]').find(x=>x.dataset.press===key&&x.offsetParent&&!x.disabled&&!x.closest('dialog,[popover]')):null
- if(press)return done(()=>press.matches('textarea,input,[contenteditable]')?press.focus():press.click())
+ if(press)return done(()=>press.matches('textarea,input,[contenteditable]')?press.focus():pressed(press))
  if(key==='c'&&!(row&&one('[data-hotkey=c]',row))&&one('[data-commands]'))return done(()=>document.dispatchEvent(new Event('bk-create')))
  if(!row)return
  if(key==='x'){

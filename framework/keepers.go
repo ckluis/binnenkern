@@ -19,6 +19,10 @@ type Keeper struct {
 	// long as they are, nobody else passes the record on. Not an administrator
 	// either, who can take them out first, for everybody to see.
 	Inside bool `json:"Inside,omitempty"`
+	// Before is an optional link to a user for Inside. The framework keeps there
+	// from whom somebody else took the record. Once that person is back in the
+	// group, they change it as before and can take it back.
+	Before string `json:"Before,omitempty"`
 	// Adds holds them to new records as well, such as the shifts of a team.
 	Adds bool `json:"Adds,omitempty"`
 	// Actions are open to whoever has them, such as taking a free shift. Their
@@ -43,6 +47,9 @@ func (a *Engine) checkKeepers() error {
 		if _, circle := a.config.Circles[route]; k.Inside && (!circle || k.Person == "") {
 			return fmt.Errorf("the keeper of %s can only be inside a circle", route)
 		}
+		if f := r.field(k.Before); k.Before != "" && (!k.Inside || f == nil || k.Before == k.Person || f.Ref != a.config.IdentityResource || !f.Optional || f.protected() || f.Default != nil || f.Formula != "" || f.From != "") {
+			return fmt.Errorf("the keepers of %s need another optional link to a user for who kept it before", route)
+		}
 		for _, role := range k.Roles {
 			if _, ok := a.config.Policies[role]; !ok {
 				return fmt.Errorf("unknown role %s keeps %s", role, route)
@@ -64,8 +71,10 @@ func (a *Engine) mayKeep(s *State, route string, x Row) bool {
 		return true
 	}
 	r := a.main().resource(route)
-	if f := r.field(k.Person); f != nil && a.actor.User > 0 && num(x[f.Key]) == a.actor.User && (!k.Inside || a.member(s, route, num(x["id"]), a.actor.User)) {
-		return true
+	for _, name := range []string{k.Person, k.Before} {
+		if f := r.field(name); f != nil && a.actor.User > 0 && num(x[f.Key]) == a.actor.User && (!k.Inside || a.member(s, route, num(x["id"]), a.actor.User)) {
+			return true
+		}
 	}
 	if !k.Members {
 		return false
@@ -100,6 +109,12 @@ func (a *Engine) byKeeper(s *State, r Resource, before, x Row, create bool, acti
 	if !ok || slices.Contains(k.Actions, action) || action == swapAction {
 		return nil
 	}
+	taken := ""
+	if k.Before != "" {
+		if taken = r.field(k.Before).Key; before[taken] != x[taken] {
+			return refused{forbidden, "Nobody writes down who looked after this before. It follows by itself"}
+		}
+	}
 	home, _ := a.circleOf(r.Route)
 	inGroup := k.Members && home != r.Route
 	if !create && !a.mayKeep(s, r.Route, before) || inGroup && !a.mayKeep(s, r.Route, x) {
@@ -113,11 +128,19 @@ func (a *Engine) byKeeper(s *State, r Resource, before, x Row, create bool, acti
 	if was == now {
 		return nil
 	}
-	if was > 0 && was != a.actor.User && a.member(s, r.Route, num(x["id"]), was) {
+	back := taken != "" && a.actor.User > 0 && num(before[taken]) == a.actor.User
+	if was > 0 && was != a.actor.User && !back && a.member(s, r.Route, num(x["id"]), was) {
 		return refused{forbidden, "Whoever looks after this passes it on. An administrator can do so once they are no longer in it."}
 	}
 	if now > 0 && !a.member(s, r.Route, num(x["id"]), now) {
 		return refused{forbidden, "Whoever looks after this has to be in it. Let them in first."}
+	}
+	if taken != "" {
+		if now > 0 && now == num(before[taken]) {
+			x[taken] = nil
+		} else if was > 0 && was != a.actor.User && num(before[taken]) == 0 {
+			x[taken] = float64(was)
+		}
 	}
 	return nil
 }

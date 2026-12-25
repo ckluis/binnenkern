@@ -157,21 +157,26 @@ func (a *Engine) inward(next string) string {
 // not signed in. It runs before the application is locked, because checking a
 // password takes time.
 func (a *Engine) enter(w http.ResponseWriter, r *http.Request) (*http.Request, bool) {
-	b := a.door
-	if b == nil {
-		return r, false
-	}
-	path := r.URL.Path
+	b, path := a.door, r.URL.Path
 	if r.Method == "GET" {
-		switch {
-		case path == "/accounts.css":
+		// Some of these pages, such as the one about people outside, are there
+		// with a login file as well.
+		switch path {
+		case "/accounts.css":
 			w.Header().Set("Content-Type", "text/css; charset=utf-8")
 			w.Write([]byte(accountsCSS))
 			return r, true
-		case path == "/accounts.js":
+		case "/accounts.js":
 			w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
 			w.Write([]byte(sayJS + accountsJS))
 			return r, true
+		}
+	}
+	if b == nil {
+		return r, false
+	}
+	if r.Method == "GET" {
+		switch {
 		case b.style != "" && path == "/static/"+b.style:
 			http.ServeFile(struct{ http.ResponseWriter }{w}, r, filepath.Join(a.opt.Dir, "public", b.style))
 			return r, true
