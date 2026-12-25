@@ -49,7 +49,10 @@ func TestPrivacySQL(t *testing.T) {
 	if e := a.protectRow(*a.resource("contacts"), Row{"con_id": float64(202), "con_email": ciphertext}, false); e == nil {
 		t.Fatal("cross-record replay")
 	}
+	// Both servers listen to each other, so each step holds the lock.
 	run := func(in Row) {
+		a.mu.Lock()
+		defer a.mu.Unlock()
 		v, e := a.cleanupRequest(in)
 		if e != nil {
 			t.Fatal(e)
@@ -61,11 +64,18 @@ func TestPrivacySQL(t *testing.T) {
 		}
 	}
 	run(Row{"operation": "scrub_history"})
+	a.mu.Lock()
 	x := a.state.find("contacts", 201)
-	if _, e := a.write(*a.resource("contacts"), 201, Row{"con_version": x["version"], "con_email": "fixture@example.invalid"}, ""); e != nil {
+	_, e := a.write(*a.resource("contacts"), 201, Row{"con_version": x["version"], "con_email": "fixture@example.invalid"}, "")
+	a.mu.Unlock()
+	if e != nil {
 		t.Fatal(e)
 	}
-	if e := b.syncRecords(t.Context()); e != nil || b.state.find("contacts", 201)["email"] != "fixture@example.invalid" {
+	b.mu.Lock()
+	e = b.syncRecords(t.Context())
+	email := b.state.find("contacts", 201)["email"]
+	b.mu.Unlock()
+	if e != nil || email != "fixture@example.invalid" {
 		t.Fatal("sync lost protected value", e)
 	}
 	var raw string

@@ -68,7 +68,10 @@ func takeOver(t *testing.T, o Options) int {
 	for step := range 240 {
 		a := servers[r.IntN(len(servers))]
 		// Orders of before, so that the others remember what changes.
-		id := 1 + r.IntN(max(1, a.state.last("orders")))
+		a.mu.RLock()
+		last := a.state.last("orders")
+		a.mu.RUnlock()
+		id := 1 + r.IntN(max(1, last))
 		_, x := send(a, "GET", fmt.Sprint("/api/orders/", id), "")
 		version := num(x["sor_version"])
 		kind, code := "", 0
@@ -97,7 +100,11 @@ func takeOver(t *testing.T, o Options) int {
 		}
 		b := servers[r.IntN(len(servers))]
 		send(b, "GET", fmt.Sprint("/api/orders/", id), "")
-		if e := b.syncRecords(t.Context()); e != nil {
+		// The server listens to the others as well, so this waits its turn.
+		b.mu.Lock()
+		e := b.syncRecords(t.Context())
+		b.mu.Unlock()
+		if e != nil {
 			t.Fatal(e)
 		}
 		remembers(t, b, compared)
@@ -116,10 +123,14 @@ func takeOver(t *testing.T, o Options) int {
 			t.Errorf("no %s were compared", what)
 		}
 	}
+	servers[0].mu.RLock()
+	defer servers[0].mu.RUnlock()
 	return servers[0].state.size("entries")
 }
 
 func remembers(t *testing.T, a *Engine, compared map[string]int) {
+	a.mu.RLock()
+	defer a.mu.RUnlock()
 	i := a.state.index
 	for route, h := range i.far {
 		all := map[int]Row{}
