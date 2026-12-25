@@ -417,7 +417,7 @@ SELECT * FROM jsonb_populate_record(NULL::opportunity_opp, $1)
   <tr><td>Automations that call a service</td><td>Addresses an administrator has named. <a href="https://github.com/ckluis/binnenkern/blob/9ac4f5c/framework/outside.go#L242">Private networks are refused</a> unless the operator allows them.</td><td>A stand-in service</td></tr>
   <tr><td>Email</td><td>Your own mail server</td><td>A stand-in mail server</td></tr>
   <tr><td>Company sign-in</td><td>Your identity provider, through OpenID Connect. There’s no SAML or SCIM.</td><td>A practice provider</td></tr>
-  <tr><td>Video calls</td><td>Nobody else. Your server passes sound and pictures between the browsers, for up to eight people.</td><td>Real browsers in our own tests. Not eight people in different offices.</td></tr>
+  <tr><td>Video calls</td><td>Nobody else. Your server passes sound and pictures between the browsers, for up to sixteen people.</td><td>Eleven real browsers on one computer. Not sixteen people in different offices.</td></tr>
   </tbody></table></div>
  <h3>The assistant is one more caller</h3>
  <p>It <a href="https://github.com/ckluis/binnenkern/blob/9ac4f5c/framework/assistant.go#L860">looks things up</a> as the person who asks, so it finds nothing that person couldn’t open, and private fields never go to a model. It can’t save. A change it proposes waits as a card, and when that person says yes, it runs as an ordinary request with all the rules. What it reads does go to the provider you chose.</p>
