@@ -66,10 +66,13 @@ func (a *Engine) calendarHTTP(w http.ResponseWriter, r *http.Request, editor boo
 	case r.Method == "GET" && path == "/free":
 		x, e := v.freeTimes(Row{"people": q.Get("people"), "minutes": float64(cmp.Or(parseID(q.Get("minutes")), 30)), "from": q.Get("from"), "days": float64(cmp.Or(parseID(q.Get("days")), 14)), "not": float64(parseID(q.Get("not")))})
 		result(w, x, e)
+	case r.Method == "GET" && path == "/outside":
+		x, e := a.outsideCalendars()
+		result(w, x, e)
 	case r.Method == "GET" && path == "/people":
 		x, e := v.invitable(q.Get("q"), q.Get("about"))
 		result(w, x, e)
-	case r.Method == "POST" && (path == "" || path == "/feed"):
+	case r.Method == "POST" && (path == "" || path == "/feed" || path == "/outside"):
 		in := Row{}
 		form := !strings.HasPrefix(r.Header.Get("Content-Type"), "application/json")
 		if form {
@@ -90,6 +93,8 @@ func (a *Engine) calendarHTTP(w http.ResponseWriter, r *http.Request, editor boo
 		var e error
 		if path == "/feed" {
 			x, e = a.feed(argString(in, "do"))
+		} else if path == "/outside" {
+			x, e = a.outsideDo(in)
 		} else {
 			if in["zone"] == nil && (in["start"] != nil || in["end"] != nil) && argString(in, "do") == "plan" {
 				in["zone"] = v.zone().String()
@@ -101,7 +106,7 @@ func (a *Engine) calendarHTTP(w http.ResponseWriter, r *http.Request, editor boo
 			return true
 		}
 		result(w, x, e)
-	case path == "" || slices.Contains([]string{"/meeting", "/free", "/people", "/feed"}, path):
+	case path == "" || slices.Contains([]string{"/meeting", "/free", "/people", "/feed", "/outside"}, path):
 		w.Header().Set("Allow", "GET, POST")
 		w.WriteHeader(405)
 	default:

@@ -250,14 +250,21 @@ var icsProperty = regexp.MustCompile(`^[A-Za-z0-9-]{1,60}$`)
 
 // readIcs reads the events of a calendar somebody sent, and what it is for.
 func readIcs(raw []byte) (method string, events [][]icsLine, e error) {
-	if len(raw) > mostIcsBytes || !utf8.Valid(raw) {
-		return "", nil, fmt.Errorf("this calendar cannot be read")
+	head, events, e := readCalendar(raw, mostIcsBytes, mostIcsEvents)
+	return strings.ToUpper(head["METHOD"]), events, e
+}
+
+// readCalendar reads what a calendar says about itself, and its events.
+func readCalendar(raw []byte, mostBytes, mostEvents int) (about map[string]string, events [][]icsLine, e error) {
+	if len(raw) > mostBytes || !utf8.Valid(raw) {
+		return nil, nil, fmt.Errorf("this calendar cannot be read")
 	}
 	text := strings.NewReplacer("\r\n ", "", "\r\n\t", "", "\n ", "", "\n\t", "").Replace(string(raw))
 	text = strings.ReplaceAll(text, "\r\n", "\n")
 	if head, _, _ := strings.Cut(strings.TrimLeft(text, "\ufeff\n "), "\n"); !strings.EqualFold(strings.TrimSpace(head), "BEGIN:VCALENDAR") {
-		return "", nil, fmt.Errorf("this is not a calendar")
+		return nil, nil, fmt.Errorf("this is not a calendar")
 	}
+	about = map[string]string{}
 	var open []string
 	for line := range strings.SplitSeq(text, "\n") {
 		x, ok := readIcsLine(line)
@@ -267,29 +274,29 @@ func readIcs(raw []byte) (method string, events [][]icsLine, e error) {
 		switch x.name {
 		case "BEGIN":
 			if len(open) >= 6 {
-				return "", nil, fmt.Errorf("this calendar cannot be read")
+				return nil, nil, fmt.Errorf("this calendar cannot be read")
 			}
 			if open = append(open, strings.ToUpper(x.value)); len(open) == 2 && open[1] == "VEVENT" {
-				if len(events) >= mostIcsEvents {
-					return "", nil, fmt.Errorf("this calendar holds too many events")
+				if len(events) >= mostEvents {
+					return nil, nil, fmt.Errorf("this calendar holds too many events")
 				}
 				events = append(events, nil)
 			}
 		case "END":
 			if len(open) == 0 || open[len(open)-1] != strings.ToUpper(x.value) {
-				return "", nil, fmt.Errorf("this calendar cannot be read")
+				return nil, nil, fmt.Errorf("this calendar cannot be read")
 			}
 			open = open[:len(open)-1]
 		default:
-			if len(open) == 1 && x.name == "METHOD" {
-				method = strings.ToUpper(x.value)
+			if len(open) == 1 {
+				about[x.name] = x.value
 			}
 			if len(open) == 2 && open[1] == "VEVENT" {
 				events[len(events)-1] = append(events[len(events)-1], x)
 			}
 		}
 	}
-	return method, events, nil
+	return about, events, nil
 }
 
 // readIcsLine takes a line apart. A colon or semicolon in quotes belongs to the
@@ -343,7 +350,7 @@ func (x icsLine) moment(usual *time.Location) (time.Time, bool) {
 	}
 	zone := usual
 	if name := x.with["TZID"]; name != "" {
-		if z, e := calendarZone(name); e == nil {
+		if z := icsZone(name); z != nil {
 			zone = z
 		}
 	}

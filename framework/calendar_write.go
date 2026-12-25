@@ -612,11 +612,7 @@ func (c *planner) rebase(s *State, before, x Row) error {
 
 // gone removes a change of one day.
 func (c *planner) gone(s *State, id int) {
-	if s.Sequences == nil {
-		s.Sequences = map[string]int{}
-	}
-	s.Sequences[c.c.Route] = max(s.Sequences[c.c.Route], id)
-	s.remove(c.c.Route, id)
+	s.drop(c.c.Route, id)
 }
 
 // changeAt finds what is kept for one day of a series.

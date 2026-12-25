@@ -501,6 +501,7 @@ type Engine struct {
 	calling       calling
 	stopMail      context.CancelFunc
 	mailDone      chan struct{}
+	outsideRead   outsideReader
 	stopBoxes     context.CancelFunc
 	boxesDone     chan struct{}
 	troubled      map[string]int // emails from elsewhere that could not be saved
@@ -900,6 +901,7 @@ func Open(o Options) (*Engine, error) {
 		a.startSchedules()
 		a.startAutomations()
 		a.startSends()
+		a.startOutsideCalendars()
 		a.startOutside()
 		if a.group != nil && !o.ReadAPI {
 			a.group.startDealings()
@@ -954,6 +956,7 @@ func (a *Engine) Close() {
 	if a.opt.Calls != nil {
 		a.calling.close(a.opt.Calls, a.callRoom)
 	}
+	a.outsideRead.close()
 	if a.stopBoxes != nil {
 		a.stopBoxes()
 		<-a.boxesDone

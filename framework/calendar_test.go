@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"mime/quotedprintable"
+	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"os"
@@ -24,6 +25,7 @@ const calendarConfig = `"Calendar":{"Meetings":{"Resource":"meetings","Title":"m
 	"Changes":{"Resource":"meeting_changes","Meeting":"mec_mee_fk","Was":"mec_was","Start":"mec_start","End":"mec_end","Skipped":"mec_skipped","Person":"mec_mep_fk","Answer":"mec_answer"},
 	"Feeds":{"Resource":"feeds","Person":"fed_usr_fk","Hash":"fed_hash","At":"fed_at"},
 	"Booking":{"Resource":"booking_pages","Person":"bkp_usr_fk","Word":"bkp_word","Title":"bkp_name","Text":"bkp_text","Place":"bkp_place","Zone":"bkp_zone","Length":"bkp_length","Buffer":"bkp_buffer","Notice":"bkp_notice","Ahead":"bkp_ahead","Active":"bkp_active","Hours":{"Resource":"booking_hours","Day":"bkh_day","From":"bkh_from","To":"bkh_to"},"Hourly":10},
+	"Outside":{"Resource":"calendars_elsewhere","Person":"cel_usr_fk","Name":"cel_name","Address":"cel_address","At":"cel_at","Problem":"cel_problem","Events":{"Resource":"events_elsewhere","Calendar":"eel_cel_fk","Key":"eel_key","Title":"eel_title","Place":"eel_place","Start":"eel_start","End":"eel_end","Zone":"eel_zone","Whole":"eel_whole","Free":"eel_free","Repeat":"eel_repeat","Last":"eel_last","Skip":"eel_skip"}},
 	"Email":"eml_calendar","Hours":"sta_tms_fk","Usual":1,"Address":"sta_email","Away":"leave","Remind":15,"Page":"calendar"},`
 
 // calendarApp adds a calendar to the application with customers. Helpers read
@@ -44,6 +46,8 @@ func calendarApp(t *testing.T, change ...string) string {
 		table("meeting_people", "meeting_person_mep", "mep", field("mep_mee_fk", "integer", ""), field("mep_position", "integer", ""), field("mep_usr_fk", "integer", optional), field("mep_psn_fk", "integer", optional), field("mep_address", "string", optional+own), field("mep_name", "string", optional+own), field("mep_answer", "string", derived+answers+`,"default":"Open"`), field("mep_for", "string", optional+derived)),
 		table("meeting_changes", "meeting_change_mec", "mec", field("mec_mee_fk", "integer", ""), field("mec_was", "string", ""), field("mec_start", "string", optional), field("mec_end", "string", optional), field("mec_skipped", "boolean", no), field("mec_mep_fk", "integer", optional+`,"cleared":true`), field("mec_answer", "string", optional+answers)),
 		table("feeds", "feed_fed", "fed", field("fed_usr_fk", "integer", `,"unique":true`), field("fed_hash", "string", optional), field("fed_at", "string", "")),
+		table("calendars_elsewhere", "calendar_elsewhere_cel", "cel", field("cel_usr_fk", "integer", ""), field("cel_name", "string", `,"limit":80`), field("cel_address", "string", `,"limit":4000`), field("cel_at", "string", optional), field("cel_problem", "string", optional+`,"limit":300`)),
+		table("events_elsewhere", "event_elsewhere_eel", "eel", field("eel_cel_fk", "integer", ""), field("eel_key", "string", ""), field("eel_title", "string", `,"limit":200`), field("eel_place", "string", optional+`,"limit":200`), field("eel_start", "string", ""), field("eel_end", "string", ""), field("eel_zone", "string", optional), field("eel_whole", "boolean", no), field("eel_free", "boolean", no), field("eel_repeat", "string", optional), field("eel_last", "string", optional), field("eel_skip", "string", optional+`,"limit":4000`)),
 		table("booking_pages", "booking_page_bkp", "bkp", field("bkp_usr_fk", "integer", ""), field("bkp_word", "string", `,"unique":true`), field("bkp_name", "string", ""), field("bkp_text", "string", optional), field("bkp_place", "string", optional), field("bkp_zone", "string", optional), field("bkp_length", "integer", `,"default":30`), field("bkp_buffer", "integer", `,"default":0`), field("bkp_notice", "integer", `,"default":0`), field("bkp_ahead", "integer", `,"default":14`), field("bkp_active", "boolean", `,"default":true`)),
 		table("booking_hours", "booking_hour_bkh", "bkh", field("bkh_bkp_fk", "integer", ""), field("bkh_position", "integer", ""), field("bkh_day", "string", `,"enum":["Monday","Tuesday","Wednesday","Thursday","Friday","Saturday","Sunday"]`), field("bkh_from", "string", ""), field("bkh_to", "string", "")),
 		table("staff", "staff_sta", "sta", field("sta_name", "string", ""), field("sta_usr_fk", "integer", `,"unique":true`+optional), field("sta_sta_boss_fk", "integer", `,"ref":"staff","key":"boss"`+optional), field("sta_tms_fk", "integer", optional), field("sta_email", "string", optional)),
@@ -925,6 +929,165 @@ func TestBookingChanges(t *testing.T) {
 	c.later(30 * 24 * time.Hour)
 	holds(t, look(""), "This meeting has been")
 	do(200, "key", key, "do", "cancel")
+}
+
+// TestOutsideCalendar shows a calendar from another server.
+func TestOutsideCalendar(t *testing.T) {
+	c := newAgenda(t)
+	text, status, asked, tagged := "", 200, 0, 0
+	event := func(lines ...string) string {
+		return "BEGIN:VEVENT\r\n" + strings.Join(lines, "\r\n") + "\r\nEND:VEVENT\r\n"
+	}
+	wrap := func(events ...string) string {
+		return "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nX-WR-TIMEZONE:Europe/Berlin\r\n" + strings.Join(events, "") + "END:VCALENDAR\r\n"
+	}
+	there := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		asked++
+		switch r.URL.Path {
+		case "/moved.ics":
+			http.Redirect(w, r, "/secret.ics", 302)
+			return
+		case "/inside.ics":
+			http.Redirect(w, r, "https://10.0.0.1/x.ics", 302)
+			return
+		case "/round.ics":
+			http.Redirect(w, r, "/round.ics", 302)
+			return
+		case "/page":
+			io.WriteString(w, "<html>Sign in</html>")
+			return
+		}
+		tag := `"` + tokenHash(text)[:8] + `"`
+		if r.Header.Get("If-None-Match") == tag {
+			tagged++
+			w.WriteHeader(304)
+			return
+		}
+		w.Header().Set("ETag", tag)
+		w.WriteHeader(status)
+		io.WriteString(w, text)
+	}))
+	defer there.Close()
+	at, _ := url.Parse(there.URL)
+	add := func(who string, code int, address string) string {
+		t.Helper()
+		return c.d.post(who, "/api/calendar/outside", fmt.Sprintf(`{"do":"add","name":"Private","address":%q}`, address), code)
+	}
+	read := func() {
+		t.Helper()
+		c.later(2 * time.Hour)
+		if e := c.a.readOutsideCalendars(t.Context()); e != nil {
+			t.Fatal(e)
+		}
+	}
+	holds(t, add("ben", 422, there.URL+"/secret.ics"), "whole address")
+	for _, address := range []string{"https://127.0.0.1/x.ics", "https://[::1]/x.ics", "https://192.168.1.4/x.ics", "https://printer.local/x.ics", "https://169.254.169.254/latest", "webcal://localhost/x.ics"} {
+		holds(t, add("ben", 422, address), "inside the network")
+	}
+	add("ben", 422, "file:///etc/passwd")
+	add("gus", 403, "https://calendar.example.com/x.ics")
+	c.a.opt.InsideServices = []string{at.Host}
+
+	text = wrap(
+		event("UID:one@x", "DTSTART;TZID=W. Europe Standard Time:20261222T140000", "DTEND;TZID=W. Europe Standard Time:20261222T150000", "SUMMARY:Pick up Mia\\, school", "LOCATION:Main street"),
+		event("UID:two@x", "DTSTART;VALUE=DATE:20261223", "SUMMARY:Birthday", "TRANSP:TRANSPARENT"),
+		event("UID:run@x", "DTSTART;TZID=Europe/Berlin:20261201T080000", "DURATION:PT45M", "SUMMARY:Run", "RRULE:FREQ=WEEKLY;WKST=MO;BYDAY=TU,TH;UNTIL=20270128T225959Z", "EXDATE;TZID=Europe/Berlin:20261224T080000"),
+		event("UID:run@x", "RECURRENCE-ID;TZID=Europe/Berlin:20261229T080000", "DTSTART;TZID=Europe/Berlin:20261229T170000", "DURATION:PT45M", "SUMMARY:Run late"),
+		event("UID:off@x", "DTSTART:20261222T160000Z", "DTEND:20261222T170000Z", "SUMMARY:Called off", "STATUS:CANCELLED"),
+		event("UID:old@x", "DTSTART:20200101T160000Z", "DTEND:20200101T170000Z", "SUMMARY:Long ago"))
+	add("ben", 200, there.URL+"/secret.ics")
+	holds(t, add("ben", 422, there.URL+"/secret.ics"), "already")
+	holds(t, c.d.get("ben", "/api/calendar/outside", 200), `"reading":true`, "Private")
+	raw := fmt.Sprint(c.a.state.all("calendars_elsewhere"))
+	lacks(t, raw, "secret.ics", at.Host)
+	read()
+	holds(t, c.d.get("ben", "/api/calendar/outside", 200), `"reading":false`, `"problem":""`)
+	lacks(t, c.d.get("ben", "/api/calendar/outside", 200), "secret.ics")
+	c.sees("ben", "view=day&date=2026-12-22", "2026-12-22 08:00 to 08:45 Run", "2026-12-22 14:00 to 15:00 Pick up Mia, school")
+	c.sees("ben", "view=day&date=2026-12-24")
+	c.sees("ben", "view=day&date=2026-12-29", "2026-12-29 17:00 to 17:45 Run late")
+	c.sees("ben", "view=day&date=2027-01-28", "2027-01-28 08:00 to 08:45 Run")
+	c.sees("ben", "view=day&date=2027-02-02")
+	holds(t, c.d.get("ben", "/api/calendar?view=day&date=2026-12-23", 200), "Birthday")
+	// Others see that the time is taken, also an administrator.
+	for _, who := range []string{"dan", "boss"} {
+		body := c.d.get(who, "/api/calendar?view=day&date=2026-12-22&people=2", 200)
+		holds(t, body, `"title":"Busy"`)
+		lacks(t, body, "Mia", "Main street", "Private")
+	}
+	lacks(t, c.d.get("cleo", "/api/calendar/outside", 200), "Private")
+	free := c.d.get("dan", "/api/calendar/free?people=2&minutes=60&from=2026-12-22&days=1", 200)
+	lacks(t, free, "2026-12-22T13:00:00Z", "2026-12-22T07:00:00Z")
+
+	// Nothing is written while nothing changes, and only the change after that.
+	before, n := c.a.state.Revision, tagged
+	read()
+	if c.a.state.Revision != before || tagged != n+1 {
+		t.Fatal("wrote again", tagged)
+	}
+	rows := c.a.state.size("events_elsewhere")
+	text = strings.Replace(text, "20261222T140000", "20261222T143000", 1)
+	read()
+	c.sees("ben", "view=day&date=2026-12-22", "2026-12-22 08:00 to 08:45 Run", "2026-12-22 14:30 to 15:00 Pick up Mia, school")
+	if c.a.state.size("events_elsewhere") != rows {
+		t.Fatal("not the same events")
+	}
+	// A problem is told, and what was known stays.
+	status, text = 404, "gone"
+	read()
+	holds(t, c.d.get("ben", "/api/calendar/outside", 200), "Copy it again")
+	c.sees("ben", "view=day&date=2026-12-22", "2026-12-22 08:00 to 08:45 Run", "2026-12-22 14:30 to 15:00 Pick up Mia, school")
+	status, text = 200, wrap()
+	read()
+	holds(t, c.d.get("ben", "/api/calendar/outside", 200), `"problem":""`)
+	if c.a.state.size("events_elsewhere") != 0 {
+		t.Fatal("old events stay")
+	}
+
+	// A meeting of our own that comes back from there shows once.
+	c.do("ben", 200, `{"do":"plan","title":"Ours","start":"2026-12-22T10:00","minutes":30}`)
+	uid := argString(c.a.state.all("meetings")[c.a.state.size("meetings")-1], "uid")
+	text = wrap(event("UID:"+uid, "DTSTART:20261222T090000Z", "DTEND:20261222T093000Z", "SUMMARY:Ours"))
+	read()
+	c.sees("ben", "view=day&date=2026-12-22", "2026-12-22 10:00 to 10:30 Ours")
+
+	add("ben", 200, there.URL+"/moved.ics")
+	add("ben", 200, there.URL+"/inside.ics")
+	add("ben", 200, there.URL+"/round.ics")
+	add("ben", 200, there.URL+"/page")
+	holds(t, add("ben", 422, there.URL+"/six.ics"), "up to 5")
+	read()
+	body := c.d.get("ben", "/api/calendar/outside", 200)
+	holds(t, body, "inside the network", "does not answer", "There is no calendar at this address")
+	c.d.post("dan", "/api/calendar/outside", `{"do":"remove","id":1}`, 404)
+	for i := range 5 {
+		c.d.post("ben", "/api/calendar/outside", fmt.Sprintf(`{"do":"remove","id":%d}`, i+1), 200)
+	}
+	if c.a.state.size("events_elsewhere")+c.a.state.size("calendars_elsewhere") != 0 {
+		t.Fatal("something stays")
+	}
+}
+
+func TestPlainRule(t *testing.T) {
+	zone, _ := time.LoadLocation("Europe/Berlin")
+	start := time.Date(2026, 12, 8, 9, 0, 0, 0, zone) // the second Tuesday
+	for rule, want := range map[string]string{
+		"FREQ=DAILY;INTERVAL=1":               "FREQ=DAILY",
+		"FREQ=DAILY;BYDAY=MO,TU,WE,TH,FR":     "FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR",
+		"FREQ=MONTHLY;BYDAY=TU;BYSETPOS=2":    "FREQ=MONTHLY;BYDAY=2TU",
+		"FREQ=MONTHLY;BYDAY=+2TU":             "FREQ=MONTHLY;BYDAY=2TU",
+		"FREQ=YEARLY;BYMONTH=12;BYMONTHDAY=8": "FREQ=YEARLY",
+		"FREQ=WEEKLY;UNTIL=20261222T070000Z":  "FREQ=WEEKLY;UNTIL=20261221",
+		"FREQ=WEEKLY;UNTIL=20261222T080000Z":  "FREQ=WEEKLY;UNTIL=20261222",
+		"FREQ=HOURLY":                         "",
+		"FREQ=MONTHLY;BYDAY=MO,TU;BYSETPOS=1": "",
+		"FREQ=YEARLY;BYMONTH=6;BYDAY=1MO":     "",
+		"FREQ=WEEKLY;COUNT=100000;BYDAY=TU":   "FREQ=WEEKLY;BYDAY=TU",
+	} {
+		if got := plainRule(rule, start); got != want {
+			t.Errorf("%s: %q", rule, got)
+		}
+	}
 }
 
 func TestCalendarTools(t *testing.T) {

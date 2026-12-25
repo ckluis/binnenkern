@@ -32,6 +32,8 @@ type Calendar struct {
 	Feeds *CalendarFeeds `json:"Feeds,omitempty"`
 	// Booking lets people outside choose a time.
 	Booking *CalendarBooking `json:"Booking,omitempty"`
+	// Outside shows calendars from elsewhere.
+	Outside *CalendarOutside `json:"Outside,omitempty"`
 	// Email names the field of an email that keeps its invitation. Guests get
 	// invitations when it is there.
 	Email string `json:"Email,omitempty"`
@@ -137,7 +139,7 @@ func (c *Calendar) kept() []string {
 	if c.Feeds != nil {
 		out = append(out, c.Feeds.Resource)
 	}
-	return out
+	return append(out, c.Outside.resources()...)
 }
 
 func (a *Engine) checkCalendar() error {
@@ -201,6 +203,9 @@ func (a *Engine) checkCalendar() error {
 		if !a.resource(f.Resource).field(f.Person).Unique {
 			return fmt.Errorf("a person has one feed, so %s has to be unique", f.Person)
 		}
+	}
+	if e := a.checkOutsideCalendars(); e != nil {
+		return e
 	}
 	if c.Email != "" {
 		f := a.resource(a.config.Mail.Emails.Resource).field(c.Email)
@@ -781,9 +786,7 @@ func (c *planner) taking(s *State, from, to time.Time, users []int) ([]occurrenc
 			return nil, fmt.Errorf("there are more than %d meetings. Choose fewer people or a shorter time", mostOccurrences)
 		}
 	}
-	slices.SortStableFunc(out, func(x, y occurrence) int {
-		return cmp.Or(x.start.Compare(y.start), y.end.Compare(x.end), x.id-y.id)
-	})
+	byTime(out)
 	return out, nil
 }
 

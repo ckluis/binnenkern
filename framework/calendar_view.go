@@ -121,6 +121,7 @@ func (c *planner) busy(s *State, users []int, from, to time.Time, not int) (map[
 	if e != nil {
 		return nil, e
 	}
+	list = append(list, c.outsiders(s, from.Add(-26*time.Hour), to.Add(26*time.Hour), users)...)
 	out := map[int][]span{}
 	for _, user := range users {
 		for _, o := range list {
@@ -353,6 +354,8 @@ func (v *view) calendar(name, date, people string) (Row, error) {
 	if e != nil {
 		return nil, e
 	}
+	list = append(list, c.outsiders(s, midnight(from).Add(-26*time.Hour), midnight(until).Add(26*time.Hour), users)...)
+	byTime(list)
 	folk := []Row{}
 	for _, p := range c.colleagues() {
 		i := slices.Index(users, p["id"].(int))
@@ -423,12 +426,13 @@ func (v *view) calendar(name, date, people string) (Row, error) {
 		gone := []Row{}
 		for _, id := range who {
 			for _, x := range c.awayOn(s, id, day, day) {
-				text := names[id] + " is away"
+				text := "{1} is away"
 				if x.first {
-					text += " in the morning"
+					text = "{1} is away in the morning"
 				} else if x.last {
-					text += " in the afternoon"
+					text = "{1} is away in the afternoon"
 				}
+				text = v.a.sayWith(text, names[id])
 				gone = append(gone, Row{"name": names[id], "text": text, "color": color[id], "half": x.first || x.last})
 			}
 		}
@@ -514,7 +518,14 @@ func (c *planner) item(o occurrence, zone *time.Location, day time.Time) Row {
 		last = end.AddDate(0, 0, -1)
 	}
 	out["day"], out["clock"], out["lastDay"], out["until"] = start.Format(time.DateOnly), start.Format("15:04"), last.Format(time.DateOnly), end.Format("15:04")
-	if c.may(x) {
+	out["outside"] = ""
+	if name, from := x["outside"].(string); from {
+		// Only its person sees more than that the time is taken, and nobody opens
+		// it here.
+		if steersOwn(c, x) && c.a.actor.User > 0 {
+			out["title"], out["busy"], out["place"], out["outside"], out["repeats"] = argString(x, c.title), false, argString(x, c.place), name, o.repeat != nil
+		}
+	} else if c.may(x) {
 		out["id"], out["version"], out["title"], out["busy"], out["place"] = o.id, x["version"], argString(x, c.title), false, argString(x, c.place)
 		out["key"] = strconv.Itoa(o.id)
 		if o.repeat != nil {
@@ -528,7 +539,7 @@ func (c *planner) item(o occurrence, zone *time.Location, day time.Time) Row {
 		out["href"] = c.path(o.id, argString(out, "was"))
 	}
 	label := []string{out["title"].(string), cmp.Or(out["time"].(string), c.a.say("the whole day")), c.a.when(day, "Monday 2 January")}
-	for _, v := range []string{argString(out, "place"), map[string]string{answerOpen: c.a.say("not answered"), answerMaybe: c.a.say("maybe"), answerNo: c.a.say("you do not come")}[argString(out, "answer")]} {
+	for _, v := range []string{argString(out, "place"), argString(out, "outside"), map[string]string{answerOpen: c.a.say("not answered"), answerMaybe: c.a.say("maybe"), answerNo: c.a.say("you do not come")}[argString(out, "answer")]} {
 		if v != "" {
 			label = append(label, v)
 		}
@@ -801,6 +812,8 @@ func (v *view) agenda(date string) ([]Row, error) {
 	if e != nil {
 		return nil, e
 	}
+	list = append(list, c.outsiders(&v.a.main().state, from.Add(-26*time.Hour), to.Add(26*time.Hour), []int{v.a.actor.User})...)
+	byTime(list)
 	out := []Row{}
 	for _, o := range list {
 		t := o.takes(zone)

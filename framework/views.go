@@ -653,16 +653,17 @@ func (v *view) functions(ctx Row) template.FuncMap {
 			return n
 		},
 		// calendar lays out a day, a week, a month or a list of meetings.
-		"calendar":    v.calendar,
-		"meeting":     v.meeting,
-		"new_meeting": v.newMeeting,
-		"meetings_of": v.meetingsOf,
-		"agenda":      v.agenda,
-		"feed":        func() (Row, error) { return v.a.feed("look") },
-		"languages":   v.languagesHere,
-		"zones":       func(on string) []zoneChoice { return commonZones(on, v.a.location().String()) },
-		"booking":     v.bookingPath,
-		"form_path":   v.formPath,
+		"calendar":          v.calendar,
+		"meeting":           v.meeting,
+		"new_meeting":       v.newMeeting,
+		"meetings_of":       v.meetingsOf,
+		"agenda":            v.agenda,
+		"outside_calendars": func() (Row, error) { return v.a.outsideCalendars() },
+		"feed":              func() (Row, error) { return v.a.feed("look") },
+		"languages":         v.languagesHere,
+		"zones":             func(on string) []zoneChoice { return commonZones(on, v.a.location().String()) },
+		"booking":           v.bookingPath,
+		"form_path":         v.formPath,
 		"away": func(route, month string, people ...[]Row) (Row, error) {
 			if len(people) > 0 {
 				return v.a.away(route, month, slices.Concat([]Row{}, people[0]))
