@@ -498,12 +498,13 @@ func (a *Engine) callFor(s *State, c *automating, r *Resource, row, run, rule Ro
 }
 
 // callKey tells one call from another. It has letters only, because the text it
-// is kept in loses what looks like a telephone number.
+// is kept in loses what looks like a telephone number, and no "a", with which
+// the key of a cloud account starts.
 func callKey() string {
 	key := make([]byte, 32)
 	rand.Read(key)
 	for i, b := range key {
-		key[i] = 'a' + b%16
+		key[i] = 'b' + b%16
 	}
 	return string(key)
 }
