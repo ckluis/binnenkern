@@ -84,7 +84,7 @@ function sayCall(){
  if(call.state==='in')callPost({do:'say',seat:call.seat,mic:micOn(),camera:!!call.camera}).catch(()=>{})
 }
 // fillLines puts what is on into the lines that send. More people get smaller
-// pictures, because every browser receives all of them.
+// pictures, because every browser receives up to seven of them.
 function fillLines(){
  [call.mic,call.camera,call.screen].forEach((track,i)=>{
   const s=call.out[i]?.sender
@@ -115,8 +115,9 @@ async function connectCall(){
  if(call.state==='waiting'){callIs('joining','');giveCallTime()}
  const line=call.line=new RTCPeerConnection({bundlePolicy:'max-bundle',iceServers:ways})
  call.out=['audio','video','video'].map(kind=>line.addTransceiver(kind,{direction:'sendonly'}))
- const places=+(call.box.dataset.places||7)
- for(let i=0;i<places;i++){line.addTransceiver('audio',{direction:'recvonly'});line.addTransceiver('video',{direction:'recvonly'})}
+ const places=+(call.box.dataset.places||15)
+ // Everybody is heard, and those who spoke last are seen.
+ for(let i=0;i<places;i++){line.addTransceiver('audio',{direction:'recvonly'});if(i<7)line.addTransceiver('video',{direction:'recvonly'})}
  line.addTransceiver('video',{direction:'recvonly'})
  line.onconnectionstatechange=()=>{
   if(call.line!==line)return
@@ -249,7 +250,7 @@ function paintCall(){
   for(const y of all('[data-call-initials]',x))y.textContent=p.name.split(/\s+/).map(z=>[...z][0]).slice(0,2).join('').toUpperCase()
   const v=one('video',x);if(v){v.muted=true;showTrack(v,on?w.track:null)}
  })
- tiles.dataset.count=call.people.length;tiles.toggleAttribute('data-shared',call.people.some(p=>p.screen))
+ tiles.dataset.count=call.people.length;tiles.toggleAttribute('data-many',call.people.length>8);tiles.toggleAttribute('data-shared',call.people.some(p=>p.screen))
  for(const x of all('[data-call-count]',box))x.textContent=call.people.length
  for(const x of all('[data-call-alone]',box))x.hidden=call.state!=='in'||call.people.length!==1
 }

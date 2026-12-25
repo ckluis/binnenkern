@@ -5,11 +5,13 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/pion/interceptor"
 	"github.com/pion/rtcp"
 	"github.com/pion/rtp"
 	"github.com/pion/webrtc/v4"
@@ -53,11 +55,19 @@ type browser struct {
 	mu     sync.Mutex
 	got    map[string][]*rtp.Packet // by the name of the place
 	stop   chan struct{}
+	loud   atomic.Bool
+	dark   atomic.Bool // the camera is off
 	with   webrtc.Configuration
 }
 
 func (b *browser) offer(places int) string {
-	c, e := webrtc.NewPeerConnection(b.with)
+	m := &webrtc.MediaEngine{}
+	if e := errors.Join(m.RegisterDefaultCodecs(), m.RegisterHeaderExtension(webrtc.RTPHeaderExtensionCapability{URI: levels}, webrtc.RTPCodecTypeAudio)); e != nil {
+		b.t.Fatal(e)
+	}
+	i := &interceptor.Registry{}
+	webrtc.RegisterDefaultInterceptors(m, i)
+	c, e := webrtc.NewAPI(webrtc.WithMediaEngine(m), webrtc.WithInterceptorRegistry(i)).NewPeerConnection(b.with)
 	if e != nil {
 		b.t.Fatal(e)
 	}
@@ -130,6 +140,7 @@ func enter(t *testing.T, s *Server, id string, first uint16, with ...webrtc.Conf
 		t.Fatal(e)
 	}
 	t.Cleanup(b.away)
+	level := b.level()
 	go func() {
 		n, answered := first, int32(0)
 		for {
@@ -139,7 +150,14 @@ func enter(t *testing.T, s *Server, id string, first uint16, with ...webrtc.Conf
 			case <-time.After(5 * time.Millisecond):
 			}
 			n++
-			b.tracks[0].WriteRTP(&rtp.Packet{Header: rtp.Header{Version: 2, SequenceNumber: n, Timestamp: uint32(n) * 960}, Payload: []byte(id + " sound")})
+			sound := &rtp.Packet{Header: rtp.Header{Version: 2, SequenceNumber: n, Timestamp: uint32(n) * 960}, Payload: []byte(id + " sound")}
+			if sound.SetExtension(level, []byte{127}); b.loud.Load() {
+				sound.SetExtension(level, []byte{0x80 | 20})
+			}
+			b.tracks[0].WriteRTP(sound)
+			if b.dark.Load() {
+				continue
+			}
 			// A whole picture comes only when somebody asks for it.
 			whole := byte(1)
 			if x := b.asked.Load(); x != answered {
@@ -151,6 +169,17 @@ func enter(t *testing.T, s *Server, id string, first uint16, with ...webrtc.Conf
 		}
 	}()
 	return b
+}
+
+// level is where the sound says how loud it is, and says writes one that does.
+func (b *browser) level() uint8 {
+	for _, x := range b.c.GetTransceivers()[0].Sender().GetParameters().HeaderExtensions {
+		if x.URI == levels {
+			return uint8(x.ID)
+		}
+	}
+	b.t.Fatal("the server does not want to know how loud it is")
+	return 0
 }
 func (b *browser) away() {
 	select {
@@ -272,6 +301,63 @@ func TestCall(t *testing.T) {
 	}
 	if len(s.rooms) != 0 {
 		t.Error("the room stays")
+	}
+}
+
+// More people than there are places for pictures: everybody who speaks is seen,
+// and nobody else moves.
+func TestCallWithMany(t *testing.T) {
+	s := serving(t)
+	all := map[string]*browser{}
+	for i, id := range []string{"a", "b", "c", "d", "e"} {
+		all[id] = enter(t, s, id, uint16(i*1000)) // each has three places
+	}
+	sees := func(id string) (out []string) {
+		_, places := s.Seats("room", id)
+		for _, p := range places {
+			if p.Kind == bk.CallCamera {
+				out = append(out, p.Seat)
+			}
+		}
+		slices.Sort(out)
+		return
+	}
+	a := all["a"]
+	for _, id := range []string{"b", "c", "d"} {
+		a.hears(id, bk.CallCamera)
+	}
+	time.Sleep(3 * choosing)
+	if x := sees("a"); !slices.Equal(x, []string{"b", "c", "d"}) {
+		t.Fatal("a sees", x)
+	}
+	news := a.news.Load()
+	all["e"].loud.Store(true)
+	at := a.hears("e", bk.CallCamera)
+	if p := a.packets(at); len(p) == 0 || a.news.Load() == news {
+		t.Error("the browser is not told whose picture it is")
+	}
+	// Whoever speaks at the same time does not push the other one out.
+	before := sees("a")
+	for _, id := range before {
+		all[id].loud.Store(true)
+	}
+	time.Sleep(4 * choosing)
+	news = a.news.Load()
+	time.Sleep(staying + 3*choosing)
+	if x := sees("a"); !slices.Equal(x, before) || a.news.Load() != news {
+		t.Error("the pictures jump about", before, x)
+	}
+	// A camera that goes off makes room for one that is on.
+	hidden := ""
+	for _, id := range []string{"b", "c", "d", "e"} {
+		if !slices.Contains(before, id) {
+			hidden = id
+		}
+	}
+	all[before[0]].dark.Store(true)
+	a.hears(hidden, bk.CallCamera)
+	if x := sees("a"); slices.Contains(x, before[0]) || len(x) != 3 {
+		t.Error("a sees", x)
 	}
 }
 

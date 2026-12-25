@@ -1,12 +1,14 @@
 // Package calls passes sound and pictures on between the browsers of people in
 // a call. Each browser has one connection with this server, sends its own sound
-// and picture once, and gets those of the others.
+// and picture once, and gets the sound of all others and the pictures of those
+// who spoke last.
 //
 // Pion does the connections and the encryption. Nothing outside this package
 // knows about it: the rest of the framework uses framework.CallServer.
 package calls
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -14,6 +16,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/pion/ice/v4"
@@ -47,6 +50,7 @@ type Server struct {
 	api   *webrtc.API
 	relay *relay
 	close []func() error
+	stop  chan struct{}
 
 	mu    sync.Mutex
 	rooms map[string]*room
@@ -82,6 +86,110 @@ type source struct {
 	ask  func()
 	last time.Time
 	soon bool
+	came atomic.Int64 // when the newest packet came, in milliseconds
+	said atomic.Int64 // when somebody spoke last
+	loud int          // only the one who pumps knows it
+}
+
+const (
+	// levels is the part of a packet with sound that says how loud it is
+	// (RFC 6464).
+	levels = "urn:ietf:params:rtp-hdrext:ssrc-audio-level"
+	// quietest is where speaking begins, in decibels below the loudest.
+	quietest = 45
+	// speaking is how many loud packets of 20 milliseconds are no cough.
+	speaking = 12
+	// choosing is how often the pictures are looked at, and staying is how much
+	// later somebody else has to have spoken to take a place.
+	choosing = 400 * time.Millisecond
+	staying  = 2 * time.Second
+)
+
+// hears notes how loud a packet is.
+func (s *source) hears(level []byte) {
+	if len(level) == 0 {
+		return
+	}
+	if level[0]&0x7f < quietest {
+		s.loud = min(s.loud+1, 2*speaking)
+	} else {
+		s.loud = max(s.loud-1, 0)
+	}
+	if s.loud >= speaking {
+		s.said.Store(time.Now().UnixMilli())
+	}
+}
+func (x *seat) spoke() int64 { return x.sources[bk.CallSound].said.Load() }
+
+// films tells whether a camera is on. A browser without one sends nothing.
+func (x *seat) films(now time.Time) bool {
+	return now.UnixMilli()-x.sources[bk.CallCamera].came.Load() < 3000
+}
+
+// choose gives the places for pictures to those who spoke last, when there are
+// more cameras than places. Nobody loses a place to somebody who does not
+// speak, so pictures do not jump about. The caller holds the server.
+func (r *room) choose(now time.Time) (tell []func()) {
+	for _, me := range r.seats {
+		places := me.places[bk.CallCamera]
+		var out []*seat
+		for _, x := range r.seats {
+			if x != me && x.films(now) && !slices.ContainsFunc(places, func(p *place) bool { return p.from == x }) {
+				out = append(out, x)
+			}
+		}
+		slices.SortStableFunc(out, func(a, b *seat) int { return cmp.Compare(b.spoke(), a.spoke()) })
+		changed := false
+		for _, x := range out {
+			var to *place
+			for _, p := range places {
+				if p.from == nil {
+					to = p
+					break
+				}
+				if !p.from.films(now) {
+					to = p
+				} else if to == nil || to.from.films(now) && p.from.spoke() < to.from.spoke() {
+					to = p
+				}
+			}
+			if to == nil {
+				break
+			}
+			if to.from != nil {
+				if to.from.films(now) && x.spoke()-to.from.spoke() < staying.Milliseconds() {
+					break
+				}
+				to.from.sources[bk.CallCamera].starve(&to.slot)
+			}
+			to.from, changed = x, true
+			x.sources[bk.CallCamera].feed(&to.slot)
+		}
+		if changed {
+			tell = append(tell, me.changed)
+		}
+	}
+	return
+}
+func (s *Server) keepChoosing() {
+	tick := time.NewTicker(choosing)
+	defer tick.Stop()
+	for {
+		select {
+		case <-s.stop:
+			return
+		case now := <-tick.C:
+			var tell []func()
+			s.mu.Lock()
+			for _, r := range s.rooms {
+				tell = append(tell, r.choose(now)...)
+			}
+			s.mu.Unlock()
+			for _, f := range tell {
+				f()
+			}
+		}
+	}
 }
 
 // refresh asks the browser for a whole picture, at once or a moment later when
@@ -131,7 +239,7 @@ func mimeOf(kind webrtc.RTPCodecType) string {
 
 // Listen starts a server.
 func Listen(o Options) (*Server, error) {
-	s := &Server{rooms: map[string]*room{}}
+	s := &Server{rooms: map[string]*room{}, stop: make(chan struct{})}
 	quiet := logging.NewDefaultLoggerFactory()
 	quiet.DefaultLogLevel = logging.LogLevelDisabled
 	m := &webrtc.MediaEngine{}
@@ -146,6 +254,9 @@ func Listen(o Options) (*Server, error) {
 		if e := m.RegisterCodec(x.codec, x.kind); e != nil {
 			return nil, e
 		}
+	}
+	if e := m.RegisterHeaderExtension(webrtc.RTPHeaderExtensionCapability{URI: levels}, webrtc.RTPCodecTypeAudio, webrtc.RTPTransceiverDirectionRecvonly); e != nil {
+		return nil, e
 	}
 	// Lost packets are asked for and sent again, and browsers hear how much of
 	// what they send arrives, so that they send less over a slow line.
@@ -192,6 +303,7 @@ func Listen(o Options) (*Server, error) {
 		s.close = append(s.close, s.relay.server.Close)
 	}
 	s.api = webrtc.NewAPI(webrtc.WithMediaEngine(m), webrtc.WithInterceptorRegistry(i), webrtc.WithSettingEngine(e))
+	go s.keepChoosing()
 	return s, nil
 }
 
@@ -206,6 +318,11 @@ func (s *Server) Ways() []bk.CallWay {
 // Close ends all calls.
 func (s *Server) Close() error {
 	s.mu.Lock()
+	select {
+	case <-s.stop:
+	default:
+		close(s.stop)
+	}
 	all := []*seat{}
 	for _, r := range s.rooms {
 		all = append(all, r.seats...)
@@ -332,7 +449,13 @@ func (s *Server) Enter(ctx context.Context, name, id, offer string, changed func
 		if t.Kind() == webrtc.RTPCodecTypeVideo {
 			k = bk.CallCamera + bk.CallKind(min(n, 1))
 		}
-		me.sources[k].pump(c, t)
+		level := uint8(0)
+		for _, x := range r.GetParameters().HeaderExtensions {
+			if x.URI == levels {
+				level = uint8(x.ID)
+			}
+		}
+		me.sources[k].pump(c, t, level)
 	})
 	c.OnConnectionStateChange(func(now webrtc.PeerConnectionState) { s.moved(name, me, now) })
 	if e := c.SetRemoteDescription(webrtc.SessionDescription{Type: webrtc.SDPTypeOffer, SDP: offer}); e != nil {
@@ -548,7 +671,7 @@ func (s *Server) Seats(name, id string) (seats []bk.CallSeat, places map[string]
 }
 
 // pump passes on what a browser sends, until it stops.
-func (s *source) pump(c *webrtc.PeerConnection, t *webrtc.TrackRemote) {
+func (s *source) pump(c *webrtc.PeerConnection, t *webrtc.TrackRemote, level uint8) {
 	s.mu.Lock()
 	if t.Kind() == webrtc.RTPCodecTypeVideo {
 		s.ask = func() { _ = c.WriteRTCP([]rtcp.Packet{&rtcp.PictureLossIndication{MediaSSRC: uint32(t.SSRC())}}) }
@@ -559,6 +682,10 @@ func (s *source) pump(c *webrtc.PeerConnection, t *webrtc.TrackRemote) {
 		p, _, e := t.ReadRTP()
 		if e != nil {
 			return
+		}
+		s.came.Store(time.Now().UnixMilli())
+		if level > 0 {
+			s.hears(p.GetExtension(level))
 		}
 		starts := t.Kind() == webrtc.RTPCodecTypeVideo && startsPicture(p.Payload)
 		s.mu.Lock()

@@ -325,7 +325,7 @@ func (c *calling) comesIn(about string, who talker) {
 func (c *calling) outside(about string) string {
 	names, waiting := []string{}, c.wait[about]
 	for _, id := range slices.Sorted(maps.Keys(waiting)) {
-		if len(names) < MostInCall {
+		if len(names) < 8 {
 			names = append(names, waiting[id].name)
 		}
 	}

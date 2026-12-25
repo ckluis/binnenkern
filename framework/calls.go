@@ -18,7 +18,11 @@ import (
 )
 
 // MostInCall is how many people can be in one call.
-const MostInCall = 8
+const MostInCall = 16
+
+// MostPictures is how many other people somebody sees at a time. In a larger
+// call these are the ones who spoke last. Everybody is heard.
+const MostPictures = 7
 
 // ErrCallFull says that nobody else fits in.
 var ErrCallFull = errors.New("this call is full")

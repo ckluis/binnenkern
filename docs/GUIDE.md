@@ -1189,7 +1189,7 @@ In a page, `assistant` gives the name of the model, `chats` of the caller, `spen
 
 ### Call each other
 
-People talk with each other from a channel, a direct message or a meeting, with sound, cameras and one shared screen, up to eight at a time. Nothing needs another service: the server passes everything on itself. It records nothing, unless you [allow it](#record-calls) and everybody in the call agrees.
+People talk with each other from a channel, a direct message or a meeting, with sound, cameras and one shared screen, up to sixteen at a time. Nothing needs another service: the server passes everything on itself. It records nothing, unless you [allow it](#record-calls) and everybody in the call agrees.
 
 Give the server a port, and open it in the firewall for UDP and TCP:
 
@@ -1234,9 +1234,9 @@ In a page, `callOn "channels/3"` tells about the call on a record: `title`, `hre
 </section>{{end}}
 ```
 
-`data-call-when` shows a part only in these states: `ready`, `joining`, `in`, `back` while a lost connection is repaired, `left`, `over` and `lost`. A button has `aria-pressed` when its microphone, camera or screen is on. A tile has `data-seen` with a picture, `data-silent` without a microphone, `data-speaking`, `data-waiting`, `data-me`, and `data-kind` with `camera` or `screen`. `select` with `data-call-device` as `mic`, `camera` or `speaker` offers the devices, `data-call-time` shows how long the call goes on, and `data-call-alone` shows while nobody else is there. Command or Control with D turns the microphone on and off, and with E the camera.
+`data-call-when` shows a part only in these states: `ready`, `joining`, `in`, `back` while a lost connection is repaired, `left`, `over` and `lost`. A button has `aria-pressed` when its microphone, camera or screen is on. A tile has `data-seen` with a picture, `data-silent` without a microphone, `data-speaking`, `data-waiting`, `data-me`, and `data-kind` with `camera` or `screen`. `data-call-tiles` gets `data-count` with the number of people, and `data-many` when there are more than eight. `select` with `data-call-device` as `mic`, `camera` or `speaker` offers the devices, `data-call-time` shows how long the call goes on, and `data-call-alone` shows while nobody else is there. Command or Control with D turns the microphone on and off, and with E the camera.
 
-**What it needs.** Each person sends their picture once and gets one from everybody else. For eight people the server receives about 2.5 and sends about 17 megabits a second. The more people there are, the smaller the pictures. When a line is slow, the browser sends less by itself. A network that lets only websites through needs the [second way](#calls-on-networks-that-allow-only-websites). All people of a call use the same server, so with several servers behind one address, send `/api/call` and `/api/recording` always to the same one. After a restart the browsers come back within a few seconds.
+**What it needs.** Each person sends their picture once, hears everybody, and gets the pictures of up to seven others: with more cameras than that, of those who spoke last. A tile without a picture shows the initials. For eight people the server receives about 2.5 and sends about 17 megabits a second, and for sixteen about 5.5 and 45. The more people there are, the smaller the pictures. When a line is slow, the browser sends less by itself. A network that lets only websites through needs the [second way](#calls-on-networks-that-allow-only-websites). All people of a call use the same server, so with several servers behind one address, send `/api/call` and `/api/recording` always to the same one. After a restart the browsers come back within a few seconds.
 
 **Privacy.** Sound and pictures are encrypted between each browser and your server, and never leave it for anybody else. The server could read them, as it must to pass them on. The framework keeps when a call began and ended, who began it, and who was in it at the end.
 
