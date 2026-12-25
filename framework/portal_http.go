@@ -345,6 +345,20 @@ type portalCell struct {
 	Number            bool
 }
 
+// filledCells leaves out a column without anything in it, such as the unit.
+func filledCells(heads []portalCell, lines [][]portalCell) ([]portalCell, [][]portalCell) {
+	for i := len(heads) - 1; i > 0 && len(lines) > 0; i-- {
+		if slices.ContainsFunc(lines, func(line []portalCell) bool { return line[i].Text != "" }) {
+			continue
+		}
+		heads = slices.Delete(heads, i, i+1)
+		for j := range lines {
+			lines[j] = slices.Delete(lines[j], i, i+1)
+		}
+	}
+	return heads, lines
+}
+
 func (g *patron) number(route string, id int) string {
 	return numberOf(g.a.resource(route), id)
 }
@@ -621,17 +635,7 @@ func (g *patron) recordPage(c *PortalRecord, id int, done, wrong string, sent ur
 			}
 			lines = append(lines, line)
 		}
-		// A column without anything in it, such as the unit, is left out.
-		for i := len(heads) - 1; i > 0 && len(lines) > 0; i-- {
-			if slices.ContainsFunc(lines, func(line []portalCell) bool { return line[i].Text != "" }) {
-				continue
-			}
-			heads = slices.Delete(heads, i, i+1)
-			for j := range lines {
-				lines[j] = slices.Delete(lines[j], i, i+1)
-			}
-		}
-		out["Heads"], out["Lines"] = heads, lines
+		out["Heads"], out["Lines"] = filledCells(heads, lines)
 	}
 	out["Related"] = g.related(c, x)
 	if c.Shop != nil && c.Shop.Again != "" {

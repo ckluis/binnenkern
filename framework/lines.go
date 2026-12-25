@@ -287,6 +287,13 @@ func (a *Engine) saveDocument(s *State, r Resource, id int, input Row, runRule b
 		}
 		changed = changed || moved
 	}
+	if action == "" && (changed || create || a.asksPromotion(r, before, s.find(r.Route, id))) {
+		moved, e := a.promote(s, r, x, lines)
+		if e != nil {
+			return nil, e
+		}
+		changed = changed || moved
+	}
 	if changed || create {
 		if e = a.unlooped(s, r, x); e != nil {
 			return nil, e
@@ -664,6 +671,7 @@ func (a *Engine) calculateHTTP(w http.ResponseWriter, req *http.Request) {
 		result(w, nil, forbidden)
 		return
 	}
+	follows := form["_follows"]
 	for name := range form {
 		if strings.HasPrefix(name, "_") {
 			form.Del(name)
@@ -694,6 +702,19 @@ func (a *Engine) calculateHTTP(w http.ResponseWriter, req *http.Request) {
 	}
 	s := full.state.clone()
 	s.draft = r.Route
+	// The browser names the inputs that still have what the server suggested.
+	s.follows = map[string]map[int]bool{}
+	for _, name := range follows {
+		if m := lineInput.FindStringSubmatch(name); m != nil && full.isDeal(m[1], m[3]) {
+			n, _ := strconv.Atoi(m[2])
+			if i := slices.Index(places[m[1]], n); i >= 0 {
+				if s.follows[m[1]] == nil {
+					s.follows[m[1]] = map[int]bool{}
+				}
+				s.follows[m[1]][i] = true
+			}
+		}
+	}
 	x, e := full.applyDocument(&s, *full.resource(r.Route), id, in, false, "")
 	if e == nil {
 		id = num(x["id"])
@@ -793,6 +814,12 @@ func (a *Engine) offer(s State, r Resource, x, shown Row) {
 		}
 		if usual := a.written(Resource{Fields: []Field{a.in(r, f, x)}}, Row{f.Key: a.usual(s, r, f, x)})[f.Name]; usual != nil {
 			given["usual"] = usual
+		}
+	}
+	if p := a.config.Promotions; p != nil && p.Lines[r.Route].Link != "" {
+		link := r.field(p.Lines[r.Route].Link)
+		if to := s.find(p.Resource, num(x[link.Key])); to != nil {
+			shown[link.Name] = Row{"input": plain(x[link.Key]), "text": a.recordTitle(*a.resource(p.Resource), to)}
 		}
 	}
 }

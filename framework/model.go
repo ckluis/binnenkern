@@ -266,6 +266,8 @@ type Config struct {
 	Trees     map[string]Tree      `json:"Trees,omitempty"`
 	// Merges make one record of two that stand for the same thing.
 	Merges map[string]Merge `json:"Merges,omitempty"`
+	// Promotions are discounts that look at all lines of a document.
+	Promotions *Promotions `json:"Promotions,omitempty"`
 	// Moves give a record another parent, with the work around it.
 	Moves map[string]Move `json:"Moves,omitempty"`
 	// Rounds are periods that repeat for every team, such as cycles.
@@ -352,13 +354,17 @@ type State struct {
 	retold   map[int]bool
 	// past counts the events that stay in PostgreSQL, and recast holds the ones
 	// among them that this transaction rewrites.
-	past           int
-	recast         map[int]Row
-	receipt        *actionReceipt
-	held           []change
-	made           map[string]int
-	draft          string
-	trial          bool
+	past    int
+	recast  map[int]Row
+	receipt *actionReceipt
+	held    []change
+	made    map[string]int
+	draft   string
+	trial   bool
+	// single gives every line only the promotions it earns on its own. follows
+	// names the lines whose discount nobody entered while a form is open.
+	single         bool
+	follows        map[string]map[int]bool
 	Sequences      map[string]int `json:"sequences,omitempty"`
 	Subscription   *Subscription  `json:"subscription,omitempty"`
 	delta          *change
@@ -1189,6 +1195,9 @@ func (a *Engine) checkModel() error {
 	if err := a.checkLines(); err != nil {
 		return err
 	}
+	if err := a.checkPromotions(); err != nil {
+		return err
+	}
 	if err := a.checkPlans(); err != nil {
 		return err
 	}
@@ -1315,6 +1324,7 @@ func num(x any) int { n, _ := x.(float64); return int(n) }
 func (s State) clone() State {
 	c := s
 	c.held, c.made, c.draft, c.trial = nil, nil, "", false
+	c.single, c.follows = false, nil
 	c.touched, c.owned = map[string]map[int]bool{}, map[string]bool{}
 	c.Rows, c.over = maps.Clone(s.Rows), nil
 	if s.scope != nil {

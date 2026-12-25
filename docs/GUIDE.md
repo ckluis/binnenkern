@@ -2534,6 +2534,28 @@ A contact who changes to another customer can take open deals along with `Moves`
 
 An edit that changes the customer by the way is refused while work in one of these views still runs. In a page, `mayMove "contacts"` tells whether the caller can move them, and `moving "contacts" 7 3` shows what would go along, with a `reason` for each record that cannot, and counts what the caller may not change. The same answer comes from `GET /api/moves/contacts?id=7&to=3`. Send `id`, `to`, `version` and `along`, such as `["opportunities/12"]`, to `POST /api/moves/contacts`. Everything moves in one transaction or nothing does.
 
+### Run promotions
+
+`Promotions` gives lines a discount by themselves, such as three for two:
+
+```json
+"Promotions": {"Resource": "promotions", "Active": "prm_active", "From": "prm_from", "Until": "prm_until",
+  "Buy": "prm_buy", "Get": "prm_get", "Percent": "prm_percent", "Amount": "prm_amount", "Lines": {
+    "order_lines": {"Link": "orl_prm_fk", "Offer": "orl_deal", "Percent": "orl_discount",
+      "Price": "orl_price", "Quantity": "orl_quantity", "Size": "orl_size", "Day": "orl_day", "Worth": "orl_worth",
+      "Covers": {"prm_prd_fk": "orl_prd_fk", "prm_pgr_fk": "orl_pgr_fk"},
+      "Gets": {"prm_prd_get_fk": "orl_prd_fk"}, "For": {"prm_cgr_fk": "ord_cus_fk.cus_cgr_fk"},
+      "Where": "prm_sales", "Instead": {"ord_con_ordered_fk": "prm_portal"}}}}
+```
+
+A promotion is a record that people write. Somebody buys `Buy` units and gets `Get` more for `Percent` less. With `Get` at 0 the discount is on everything it covers, from `Buy` units and an amount of `Amount`. `Covers` compares fields of the promotion with fields of the line, and an empty one covers everything. `Gets` does the same for another product that becomes cheaper. `For` compares with the document, also through one link, such as the group of a customer. `Where` names a yes or no that says whether it counts in these lines, and `Instead` another one for documents where a field is set.
+
+- **Which one counts:** the promotion that saves the customer most goes first, the cheapest units are the ones for less, and no unit counts twice. Each line has the better of its promotion and the discount of a price list.
+- **What people enter:** a discount somebody types stays, also 0. `Offer` keeps what promotions would give, and `Link` names the promotion only when the line uses it.
+- **When it is worked out:** on the day of the document, when a person changes the lines, the customer or the date. A quotation keeps its discount after the promotion ends, and what an action creates copies `Offer`, `Link` and the discount.
+
+`Offer` and `Link` are derived, optional fields. In the portal, `Offers` of `Shop` names a text of the promotion that customers read next to the products it covers. The list shows the price of one unit of each product, so nothing in it is cheaper because of its neighbors.
+
 ### Relate records to each other
 
 `Relations` ties two records of one kind, such as a task that blocks another:

@@ -56,6 +56,9 @@
   const body=new URLSearchParams(new FormData(form))
   body.set('_resource',form.dataset.calculate)
   if(form.dataset.record)body.set('_id',form.dataset.record)
+  // A discount nobody entered follows what else is in the document.
+  const follows=all('[data-line] input[data-from]',form).filter(x=>'usual' in x.dataset&&x!==document.activeElement&&x.value!==''&&Number(x.value)===Number(x.dataset.usual))
+  for(const input of follows)body.append('_follows',input.name)
   const data=await ask(form,service('/query/calculate'),body)
   if(!data?.record)return
   for(const table of all('[data-lines]',form)){
@@ -63,7 +66,7 @@
    for(const row of list)for(const cell of all('[data-show]',row))cell.textContent=''
    for(const line of data.lines[table.dataset.lines]||[]){
     const row=list[line._row]
-    if(row)fill(row,line)
+    if(row)fill(row,line,follows)
    }
   }
   for(const cell of all('[data-show]',form))if(!cell.closest('[data-line]'))show(cell,data.record[cell.dataset.show])
@@ -92,7 +95,7 @@
  const again=input=>{if('usual' in input.dataset&&Number(input.value)===Number(input.dataset.usual))input.value=''}
  // The plain number stays beside the text, for a page that works with it.
  function show(cell,value){cell.textContent=value?.text||'';cell.dataset.value=value?.input??''}
- function fill(row,line){
+ function fill(row,line,follows=[]){
   for(const cell of all('[data-show]',row))show(cell,line[cell.dataset.show])
   for(const input of all('[data-from]',row)){
    const key=/\[(\w+)\]$/.exec(input.name)?.[1],field=line[key]
@@ -109,7 +112,7 @@
     const other=Number(field.usual.input)!==Number(field.input)
     for(const note of all('[data-usual-of="'+key+'"]',row)){note.textContent=other?field.usual.text:'';note.closest('[data-differs]')?.toggleAttribute('hidden',!other)}
    }
-   if(field&&input.value===''&&input!==document.activeElement)input.value=field.input
+   if(field&&(input.value===''||follows.includes(input)&&field.usual?.input===field.input)&&input!==document.activeElement)input.value=field.input
   }
  }
  document.addEventListener('click',e=>{

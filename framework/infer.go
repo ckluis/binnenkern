@@ -917,7 +917,7 @@ func (a *Engine) passOn(s *State, r Resource, before, x Row) (bool, error) {
 					}
 					return f.Default
 				}
-				old, next := value(before), value(x)
+				old, next := a.bettered(child, f, line, value(before)), a.bettered(child, f, line, value(x))
 				if line[f.Key] != nil && line[f.Key] != old || next == nil && !(f.Derived && f.Optional) || line[f.Key] == next {
 					continue
 				}

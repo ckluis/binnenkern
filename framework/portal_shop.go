@@ -40,6 +40,9 @@ type PortalShop struct {
 	Price    string
 	// Columns are the fields of the lines on the page before sending.
 	Columns []string
+	// Offers is a text of the promotions, such as their name. It is next to the
+	// products they cover.
+	Offers string `json:"Offers,omitempty"`
 	// Again is the button on a document that starts a new one with its lines.
 	Again string `json:"Again,omitempty"`
 }
@@ -87,6 +90,15 @@ func (a *Engine) checkPortalShop(p *Portal, c *PortalRecord, shows func(*Resourc
 	for _, name := range s.Fields {
 		if e := shows(a.resource(item.Ref), name); e != nil {
 			return e
+		}
+	}
+	if s.Offers != "" {
+		p := a.config.Promotions
+		if p == nil || p.Lines[c.Lines.Resource].Link == "" {
+			return fmt.Errorf("ordering has no promotions to show")
+		}
+		if f := a.resource(p.Resource).field(s.Offers); f == nil || f.Type != "string" || f.protected() || f.Private {
+			return fmt.Errorf("%q is no text of a promotion", s.Offers)
 		}
 	}
 	if len(s.Columns) == 0 {
@@ -264,9 +276,11 @@ func (g *patron) orderOf(c *PortalRecord, said Row, picks []pick) Row {
 }
 
 // priced works a document out on a copy of the records, and saves nothing.
-func (g *patron) priced(c *PortalRecord, said Row, picks []pick) (doc Row, lines []Row, e error) {
+// Single is for a list of prices, where one product does not make another one
+// cheaper.
+func (g *patron) priced(c *PortalRecord, said Row, picks []pick, single bool) (doc Row, lines []Row, e error) {
 	s := g.a.state.clone()
-	s.trial = true
+	s.trial, s.single = true, single
 	x, e := g.a.applyDocument(&s, *g.a.resource(c.Resource), 0, g.orderOf(c, said, picks), true, "")
 	if e != nil {
 		return nil, nil, e
@@ -292,7 +306,7 @@ func (g *patron) orderTotal(c *PortalRecord, doc Row, lines []Row) string {
 }
 
 type shopItem struct {
-	Name, Title, Per, Price, Quantity, Text string
+	Name, Title, Per, Price, Quantity, Text, Offer string
 }
 
 // shopHTTP shows the products, and then what the chosen ones cost.
@@ -364,13 +378,22 @@ func (g *patron) shopPage(c *PortalRecord, q url.Values, picks []pick, wrong str
 	}
 	if len(ask) > 0 {
 		// One document with one of each gives the prices of this customer.
-		if _, lines, e := g.priced(c, Row{}, ask); e != nil {
+		if doc, lines, e := g.priced(c, Row{}, ask, true); e != nil {
 			log.Print("portal: ", e)
 		} else if len(lines) == len(items) {
 			for i, y := range lines {
 				items[i].Price = g.cell(c, of, s.Price, y).Text
 				if s.Per != "" {
 					items[i].Per = g.cell(c, of, s.Per, y).Text
+				}
+				if s.Offers != "" {
+					var names []string
+					for _, x := range g.a.promotionsOn(&g.a.state, of.Route, doc, y) {
+						if name := argString(x, g.a.resource(g.a.config.Promotions.Resource).field(s.Offers).Key); name != "" && !slices.Contains(names, name) {
+							names = append(names, name)
+						}
+					}
+					items[i].Offer = strings.Join(names, " · ")
 				}
 			}
 		}
@@ -395,7 +418,7 @@ func (g *patron) checkPage(c *PortalRecord, picks []pick, gone []string, sent ur
 	}
 	base := g.base + "/" + c.Resource
 	out := Row{"Title": s.Title, "At": c.Resource, "Form": s.PortalForm, "Asked": portalAsks(s.Inputs, sent), "Action": base, "Back": Row{"Href": base + "/" + shopWord + "?" + back.Encode(), "Label": "Change what you order"}, "Nonce": newNonce(), "Hidden": hidden, "Gone": strings.Join(gone, ", "), "Many": len(gone) > 1, "Wrong": wrong}
-	doc, lines, e := g.priced(c, Row{}, picks)
+	doc, lines, e := g.priced(c, Row{}, picks, false)
 	if e != nil {
 		log.Print("portal: ", e)
 		out["Wrong"], out["Failed"] = "This cannot be ordered here now. Change what you order, or ask us.", true
@@ -418,7 +441,8 @@ func (g *patron) checkPage(c *PortalRecord, picks []pick, gone []string, sent ur
 			totals = append(totals, y)
 		}
 	}
-	out["Heads"], out["Lines"], out["Totals"], out["Total"] = heads, rows, totals, g.orderTotal(c, doc, lines)
+	out["Heads"], out["Lines"] = filledCells(heads, rows)
+	out["Totals"], out["Total"] = totals, g.orderTotal(c, doc, lines)
 	return out
 }
 
@@ -464,7 +488,7 @@ func (a *Engine) portalOrders(ctx context.Context, w http.ResponseWriter, g *pat
 		}
 	}
 	// The customer saw a price. When it changed since, they look again.
-	doc, lines, e := g.priced(c, Row{}, picks)
+	doc, lines, e := g.priced(c, Row{}, picks, false)
 	if e == nil && (len(gone) > 0 || g.orderTotal(c, doc, lines) != form.Get("total")) {
 		stop(http.StatusConflict, "Prices or products changed in the meantime. Look at your order again before you send it.")
 		return

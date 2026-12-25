@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"crypto/sha256"
 	_ "embed"
+	"errors"
 	"fmt"
 	"html/template"
 	"io"
@@ -581,6 +582,11 @@ func (a *Engine) page(w http.ResponseWriter, r *http.Request, parts []string) {
 	if e = t.Execute(&html, ctx); e != nil {
 		if strings.Contains(e.Error(), "use a period such as") {
 			invalidView(w, r)
+			return
+		}
+		if errors.Is(e, missing) {
+			// The address names a record that is gone or that they may not see.
+			http.NotFound(w, r)
 			return
 		}
 		http.Error(w, e.Error(), 500)

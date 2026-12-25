@@ -229,6 +229,9 @@ func (a *Engine) catchUp(s *State) {
 	}
 }
 func (a *Engine) inherited(s State, r Resource, f Field, x Row) any {
+	return a.bettered(r, f, x, a.handed(s, r, f, x))
+}
+func (a *Engine) handed(s State, r Resource, f Field, x Row) any {
 	var parts []string
 	for _, from := range f.sources() {
 		v := a.taken(s, r, f, from, x)

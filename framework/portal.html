@@ -91,7 +91,7 @@
 <footer class="po-next"><p class="po-dim">You see the total before you order.</p><button class="po-go" name="go" value="check">Go on</button></footer></form>
 {{else}}<section class="po-card po-none"><h2>Nothing to order here yet</h2><p>Ask your contact, and we add what you need.</p></section>{{end}}
 {{template "bottom" .}}{{end}}
-{{define "ware"}}<li><label><span class="po-name"><strong>{{.Title}}</strong>{{with .Text}}<small>{{.}}</small>{{end}}</span>{{if .Price}}<span class="po-price">{{.Price}}{{with .Per}} <small>{{if ne . "each"}}per {{end}}{{.}}</small>{{end}}</span>{{end}}<input type="number" name="{{.Name}}" value="{{.Quantity}}" min="0" max="1000000" step="any" inputmode="decimal" placeholder="0" aria-label="How many of {{.Title}}"></label></li>{{end}}
+{{define "ware"}}<li><label><span class="po-name"><strong>{{.Title}}</strong>{{with .Text}}<small>{{.}}</small>{{end}}{{with .Offer}}<small class="po-offer">{{.}}</small>{{end}}</span>{{if .Price}}<span class="po-price">{{.Price}}{{with .Per}} <small>{{if ne . "each"}}per {{end}}{{.}}</small>{{end}}</span>{{end}}<input type="number" name="{{.Name}}" value="{{.Quantity}}" min="0" max="1000000" step="any" inputmode="decimal" placeholder="0" aria-label="How many of {{.Title}}"></label></li>{{end}}
 
 {{define "check"}}{{template "top" .}}
 <p class="po-back"><a href="{{.Back.Href}}">{{.Back.Label}}</a></p>
