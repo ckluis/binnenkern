@@ -310,7 +310,7 @@ SELECT * FROM jsonb_populate_record(NULL::opportunity_opp, $1)
   <tr><td>Wait for an order, median</td><td>399 ms</td><td>148 ms</td><td>167 ms</td></tr>
   </tbody></table></div>
  <p class="cap">One run on December 25, 2026, on a GitHub machine with four processors, with PostgreSQL on the same machine and a small database. With 20,000 paid orders in it, one server saved 173 orders, 191 entries or 519 edits per second. <code>TestSavesPerSecond</code> in the ERP repository repeats it.</p>
- <p>The ceiling is now the time Go needs to decide, on one processor. <strong>It’s still a ceiling.</strong> We looked at deciding saves side by side and left it: nearly every new order reads the number and the stock that the one before it left, so most would have to be decided again.</p>
+ <p>The ceiling is now the time Go needs to decide, on one processor. <strong>It’s still a ceiling.</strong> We also let a second server decide its saves while it waited for its turn. With 20,000 paid orders, that gave about 20% more orders of different products than one server, about 25% fewer edits, and no gain for the rest, so we left it out. <a href="https://github.com/ckluis/binnenkern/blob/main/docs/GUIDE.md#many-people-who-save-at-once">All the numbers are in the guide</a>. PostgreSQL and the servers shared one machine there too.</p>
 </section>
 
 <section id="decide">

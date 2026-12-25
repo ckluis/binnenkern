@@ -3475,7 +3475,20 @@ Every save is decided on its own, in the order in which it came, and sees all th
 - Records, actions without an extension and messages share transactions. Imports, changes of many records at once, requests of assistants, timers, changes of the definitions, removal of personal data and saves in companies after the first each have a transaction of their own.
 - The time that a server needs to decide is what limits it. It grows with what a save touches, not with what the workspace holds.
 
-Several servers can save in one database. They take turns, and whoever gets the turn first takes over what the others saved, usually in a few milliseconds. That keeps people working when a server stops and spreads pages and reports, but it does not make saving faster. Saves are not decided side by side either. Each new document takes the next number, and an order also reads the stock that the one before it left, so nearly all of them would have to be decided again. To save more per second, give the database and the server faster processors, and keep them close to each other.
+Several servers can save in one database. They take turns, and whoever gets the turn first takes over what the others saved, usually in a few milliseconds. That keeps people working when a server stops and spreads pages and reports, but it does not make saving faster.
+
+These saves per second come from the ERP application on a GitHub machine with four processors, with 20,000 paid orders in the database and 32 people who save without a pause. PostgreSQL, all servers and the test shared that machine, so servers on machines of their own can give other numbers.
+
+| | One server | Two servers | Three servers |
+| --- | --- | --- | --- |
+| Orders of the same products | 210 to 218 | 197 to 223 | 205 to 212 |
+| Orders of different products | 195 to 197 | 213 to 218 | 205 to 211 |
+| Journal entries | 247 to 258 | 208 to 248 | 190 to 225 |
+| Edits of a customer | 715 to 716 | 474 to 544 | 430 to 451 |
+
+The database takes one transaction of saves at a time, and each change of turn costs time for catching up, writing and committing. Servers that already decide their saves while they wait for the turn were tried as well. With two servers that gave 230 to 251 orders of different products per second, but no gain for the other kinds, so it is not part of the framework.
+
+To save more per second, give the database and the server faster processors, and keep them close to each other. Measure your own application with `BK_SAVES=6 BK_SERVERS=2 BK_SCALE=20000` and `TestSavesPerSecond` in the ERP repository.
 
 `SaveApart: true` in the options gives each save its own transaction, for example to compare.
 
@@ -4002,6 +4015,8 @@ With PostgreSQL, a list of up to 20,000 records stays in memory. A longer one st
 - `binnenkern -totals check` counts all stored totals again and names what differs. `-totals repair` also corrects them.
 - Searching for a part of a word needs the extension `pg_trgm` to be fast. Run `CREATE EXTENSION pg_trgm` in the database before that first start. Without it the results are the same, and each search reads the whole list.
 - Templates need no change. `scope`, `where`, `orderBy`, `related`, `len`, `total` and `subtotals` work on both kinds of lists. `top 20 $orders` reads only the first ones. A list that a template walks over is read completely, so narrow it first and show long ones page by page.
+- A roster and the check for hours at the same time read only the days they need.
+- A resource in `Singles` always stays in memory.
 - `Suggestions` compare open records only with those that match them. When more than 20,000 do, the amount and the day have to fit as well.
 - `Options.WholeReads` is told about every read of a whole long list and who asked for it. Use it in a test to find the pages that would get slow.
 - Changing the definitions and `verify` still read every record, and need memory for them.
