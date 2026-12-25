@@ -191,7 +191,7 @@ func (a *Engine) letIn(r *http.Request, form url.Values, v *visit) error {
 		if form.Get("mail") != "" && root.lobby.mailsLinks() {
 			// The link goes only to the address, so nobody here has it.
 			b.mailed.Add(1)
-			to, speech := *x, a.partyWords(a.config.Portal.People, id)
+			to, speech := *x, a.partyWords(a.config.Portal.People, id).customers()
 			go func() {
 				defer b.mailed.Done()
 				ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)

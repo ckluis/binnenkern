@@ -1962,7 +1962,7 @@ Write pages, settings and field labels in English. The English text is the key o
 }
 ```
 
-That is `languages/nl.json`. `{1}` and `{2}` stand for what a template fills in, in the order of the English text, and the translation may turn them around. A text that ends in ` (state)` is the word for a status, for when a button needs another one. A text that ends in ` (action)` is the word on the button of an action, such as "Return (action)" next to "Return" for what came back. What has no translation, or an empty one, stays in English. The pages, messages and scripts of the framework itself come with their own file, and the file of the application wins.
+That is `languages/nl.json`. `{1}` and `{2}` stand for what a template fills in, in the order of the English text, and the translation may turn them around. A text that ends in ` (state)` is the word for a status, for when a button needs another one. A text that ends in ` (action)` is the word on the button of an action, such as "Return (action)" next to "Return" for what came back. A text that ends in ` (customer)` is what somebody outside reads in the portal, so that it can be more formal there than for colleagues. What has no translation, or an empty one, stays in English. The pages, messages and scripts of the framework itself come with their own file, and the file of the application wins.
 
 Regions say how each language writes dates and in which direction it runs. `Languages` names the fields that keep a choice:
 

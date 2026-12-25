@@ -310,7 +310,7 @@ func TestFrameworkWords(t *testing.T) {
 			}
 		}
 		for s := range own {
-			if !slices.Contains(words, strings.TrimSuffix(strings.TrimSuffix(s, " (state)"), " (action)")) {
+			if !slices.Contains(words, withoutUse(s)) {
 				t.Errorf("%s has %q, which nothing says", name, s)
 			}
 		}

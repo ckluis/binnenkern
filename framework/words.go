@@ -108,6 +108,14 @@ func scriptTexts(src string, found func(string)) {
 	}
 }
 
+// withoutUse is a text without the word that tells where a translation is for.
+func withoutUse(s string) string {
+	for _, use := range []string{" (state)", " (action)", " (customer)"} {
+		s = strings.TrimSuffix(s, use)
+	}
+	return s
+}
+
 // Untranslated lists the texts that a language lacks, those of the framework
 // included, and the translations of
 // texts that are not there any more.
@@ -126,7 +134,7 @@ func (a *Engine) Untranslated(lang string) (missing, unused []string) {
 		json.Unmarshal(raw, &own)
 	}
 	for _, s := range slices.Sorted(maps.Keys(own)) {
-		plain := strings.TrimSuffix(strings.TrimSuffix(s, " (state)"), " (action)")
+		plain := withoutUse(s)
 		if _, ok := slices.BinarySearch(words, plain); !ok && !slices.Contains(common, plain) {
 			unused = append(unused, s)
 		}

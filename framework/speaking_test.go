@@ -12,7 +12,7 @@ import (
 )
 
 const inDutch = `{"Tickets":"Vragen","Hello {1}":"Dag {1}","Saved":"Bewaard","{1} of {2} done":"Van {2} zijn er {1} klaar","Save":"Bewaren","Only here":"",
-	"Offer":"Offerte","Price":"Prijs","Questions":"Vragen van u","Help for customers":"Hulp voor klanten","Sign in":"Inloggen","Sent":"Verstuurd","High":"Hoog","Open (state)":"Loopt","Open":"Openen",
+	"Offer":"Offerte","Price":"Prijs","Questions":"Vragen van u","Help for customers":"Hulp voor klanten","Sign in":"Inloggen","Sent":"Verstuurd","High":"Hoog","Open (state)":"Loopt","Open":"Openen","Your sign-in (customer)":"Uw aanmelding",
 	"We have your question [{number}]":"We hebben uw vraag [{number}]","Thank you. The number is {number}.":"Dank u. Het nummer is {number}."}`
 
 const spokenPage = `<html lang="en"><main live><h1>Tickets</h1><p>Hello {{(record "users" (principal).User).usr_name}}</p><b title="Save">{{plain 1}} of {{plain 3}} done</b><i>Only here</i><em>{{date "2026-12-24"}}</em>{{range languages}}<button value="{{.Locale}}"{{if .On}} aria-pressed="true"{{end}}>{{.Name}}</button>{{end}}{{label "Open"}}</main>`
@@ -150,6 +150,7 @@ func TestLanguageOfTheCustomer(t *testing.T) {
 	// So is the portal, unless the person chooses another.
 	max, zoe := c.invited(2, "max@bolt.example", "9.9.9.2"), c.invited(1, "zoe@acme.example", "9.9.9.1")
 	holds(t, max.get("/portal/", 200).body, `lang="nl"`, "Hulp voor klanten", "Vragen van u")
+	holds(t, max.get("/portal/my_access", 200).body, "<h1>Uw aanmelding</h1>")
 	holds(t, zoe.get("/portal/", 200).body, `lang="en"`, "Help for customers")
 	max.get("/portal/?language=en-US", 303)
 	holds(t, max.get("/portal/", 200).body, `lang="en"`, "Help for customers")

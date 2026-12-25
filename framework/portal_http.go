@@ -97,6 +97,7 @@ func (a *Engine) portalHTTP(w http.ResponseWriter, r *http.Request, alone bool) 
 		out.flush()
 	}()
 	w = out
+	speakTo(w, textsOf(w).customers())
 	c = c.in(textsOf(w))
 	if name, ok := strings.CutPrefix(path, "/form/"); ok {
 		a.portalFormHTTP(w, r, c, name, base)
@@ -183,7 +184,7 @@ func (a *Engine) portalInside(w http.ResponseWriter, r *http.Request, v *visit, 
 		a.portalStop(w, http.StatusServiceUnavailable, "The portal does not answer now", "Try again in a moment.")
 		return
 	}
-	speakTo(w, g.a.words())
+	speakTo(w, g.a.words().customers())
 	w.Header().Set("Content-Language", g.a.execution().Language)
 	w.Header().Add("Vary", "Accept-Language")
 	if r.Method == "POST" {
@@ -503,7 +504,7 @@ func (g *patron) listPage(c *PortalRecord, q url.Values) Row {
 		}
 	}
 	whole := g.all(c, "")
-	tabs := []tab{{"All", address("", 1), view == "", len(whole)}}
+	tabs := []tab{{g.a.say("All"), address("", 1), view == "", len(whole)}}
 	for _, v := range views {
 		tabs = append(tabs, tab{v.Label, address(v.Scope, 1), view == v.Scope, len(g.all(c, v.Scope))})
 	}

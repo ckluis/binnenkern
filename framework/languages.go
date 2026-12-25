@@ -39,6 +39,8 @@ type phrases struct {
 	exact map[string]string
 	// shapes are the texts with something to fill in, by their first word.
 	shapes map[string][]shape
+	// outside are the texts for a customer, which can be more formal.
+	outside *phrases
 }
 type shape struct {
 	match func() *regexp.Regexp
@@ -82,6 +84,15 @@ func newPhrases(lang string, all map[string]string) (*phrases, error) {
 		slices.SortStableFunc(list, func(x, y shape) int { return y.fixed - x.fixed })
 	}
 	return p, nil
+}
+
+// customers gives the texts as customers read them: "Your password (customer)"
+// goes before "Your password".
+func (p *phrases) customers() *phrases {
+	if p == nil || p.outside == nil {
+		return p
+	}
+	return p.outside
 }
 
 func gapsOf(s string) []string {
@@ -189,6 +200,15 @@ func readLanguages(dir string) (map[string]*phrases, error) {
 	for lang, texts := range all {
 		p, e := newPhrases(lang, texts)
 		if e != nil {
+			return nil, fmt.Errorf("language %s: %w", lang, e)
+		}
+		formal := maps.Clone(texts)
+		for from, to := range texts {
+			if s, ok := strings.CutSuffix(from, " (customer)"); ok && to != "" {
+				formal[s] = to
+			}
+		}
+		if p.outside, e = newPhrases(lang, formal); e != nil {
 			return nil, fmt.Errorf("language %s: %w", lang, e)
 		}
 		out[lang] = p
