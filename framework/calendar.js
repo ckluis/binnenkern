@@ -265,6 +265,7 @@ function calendarBody(form){
  if(!form.matches('[data-meeting-form]'))return body
  for(const name of ['title','place','text','about'])if(data.has(name))body[name]=text(name)
  for(const name of ['whole','private','free'])body[name]=data.has(name)
+ if(form.elements.namedItem('online'))body.online=data.has('online')
  if(text('zone')&&!body.whole)body.zone=text('zone')
  body.start=text('date');body.end=text('lastDate')||text('date')
  if(!body.whole){body.start+='T'+text('from');body.end+='T'+text('until')}
@@ -281,7 +282,7 @@ document.addEventListener('submit',async e=>{
  if(e.submitter?.name)body[e.submitter.name]=e.submitter.value
  // Of one day of a series only the time changes.
  if(body.do==='change'&&body.scope==='one'){
-  for(const name of ['title','place','text','about','whole','private','free','repeat','people'])delete body[name]
+  for(const name of ['title','place','text','about','whole','private','free','online','repeat','people'])delete body[name]
   body.do='move'
  }
  busy=true;form.inert=true

@@ -30,6 +30,8 @@ type CalendarBooking struct {
 	// kept free around it, the hours before the first time somebody can choose,
 	// and the days that can be chosen.
 	Length, Buffer, Notice, Ahead, Active string
+	// Online is a yes or no: these meetings are calls, and each guest gets a link.
+	Online string `json:"Online,omitempty"`
 	// Hours are lines of the page with a weekday and times such as 09:00.
 	Hours struct{ Resource, Day, From, To string }
 	// Hourly is how many times all visitors together take in an hour, before
@@ -66,6 +68,14 @@ func (a *Engine) checkBookingPages() error {
 	}); e != nil {
 		return e
 	}
+	if b.Online != "" {
+		if e := a.checkFields("booking pages", b.Resource, []wantedField{{b.Online, "boolean", "", false, false, ""}}); e != nil {
+			return e
+		}
+		if a.config.Calendar.Meetings.Online == "" {
+			return fmt.Errorf("booking pages for calls need the field Online of the meetings")
+		}
+	}
 	h := b.Hours
 	if !a.resource(b.Resource).field(b.Word).Unique {
 		return fmt.Errorf("two booking pages cannot have one address, so %s has to be unique", b.Word)
@@ -95,6 +105,7 @@ type bookable struct {
 	hours                     openings
 	word                      string
 	resource, linesOfResource *Resource
+	online                    bool
 	// moves is the meeting that gets another time, and key the secret of the link
 	// that its guest came with.
 	moves *meeting
@@ -161,6 +172,7 @@ func (c *planner) bookable(s *State, word string) *bookable {
 	if zone, e := calendarZone(argString(x, k(b.Zone))); e == nil {
 		out.zone = zone
 	}
+	out.online = b.Online != "" && x[k(b.Online)] == true && c.guestCalls()
 	if out.long < 5*time.Minute || !c.stillHere(out.person) {
 		return nil
 	}
@@ -542,6 +554,9 @@ func (a *Engine) takeTime(r *http.Request, word string, at time.Time, name, addr
 		if b.place != "" {
 			in[f.Place] = b.place
 		}
+		if b.online {
+			in[f.Online] = true
+		}
 		x, e := c.save(s, 0, nil, in, []Row{{p.Address: address, p.Name: name}})
 		if e != nil {
 			return e
@@ -714,6 +729,7 @@ func (a *Engine) portalHeld(w http.ResponseWriter, r *http.Request, c *Portal, x
 			data["Place"] = ""
 			if h.on {
 				data["Place"] = argString(h.m.row, n.place)
+				data["Call"] = n.callPath(h.m, h.guest)
 			}
 		}
 		again := ""
@@ -862,7 +878,7 @@ func (b *bookable) page(q, form url.Values, base string, p *phrases) (Row, error
 		}
 		days = append(days, x)
 	}
-	out := Row{"Title": b.title, "Text": b.text, "Person": b.c.a.named(b.person), "Long": spanText(p, b.long), "Place": b.place, "Days": days, "Any": len(next) > 0, "Zone": zone.String(), "ZoneText": strings.ReplaceAll(zone.String(), "_", " "), "Zones": commonZones(zone.String(), b.zone.String()),
+	out := Row{"Title": b.title, "Text": b.text, "Person": b.c.a.named(b.person), "Long": spanText(p, b.long), "Place": b.place, "Online": b.online, "Days": days, "Any": len(next) > 0, "Zone": zone.String(), "ZoneText": strings.ReplaceAll(zone.String(), "_", " "), "Zones": commonZones(zone.String(), b.zone.String()),
 		"Before": "", "After": "", "Action": path, "Key": b.key, "At": "", "Name": form.Get("name"), "Address": form.Get("address"), "Note": form.Get("note"), "When": "", "Notes": b.c.a.config.Mail.Incoming != nil, "Done": ""}
 	if from.After(first) {
 		back := from.AddDate(0, 0, -bookingDays)

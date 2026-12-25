@@ -65,6 +65,9 @@ type CalendarMeetings struct {
 	// Uid is the name calendar programs know it by, and Sequence counts the
 	// changes that matter to guests.
 	Uid, Sequence, Canceled string
+	// Online is a yes or no. With yes, guests get a link of their own to the call
+	// of the meeting. It needs Calls on the meetings and a Portal.
+	Online string `json:"Online,omitempty"`
 }
 
 // CalendarPeople names the fields of somebody in a meeting: a colleague, a
@@ -102,7 +105,7 @@ type planner struct {
 	a, full             *Engine
 	meetings, people, c *Resource
 	title, start, end, zone, whole, place, text, about, organizer, private, free, repeat, last,
-	uid, sequence, canceled string
+	uid, sequence, canceled, online string
 	of, user, contact, address, name, answer, answered  string
 	cof, cwas, cstart, cend, cskipped, cperson, canswer string
 }
@@ -121,6 +124,9 @@ func (a *Engine) planner() *planner {
 		private: k(m, f.Private), free: k(m, f.Free), repeat: k(m, f.Repeat), last: k(m, f.Last), uid: k(m, f.Uid), sequence: k(m, f.Sequence), canceled: k(m, f.Canceled),
 		of: k(p, g.Meeting), user: k(p, g.User), contact: k(p, g.Contact), address: k(p, g.Address), name: k(p, g.Name), answer: k(p, g.Answer), answered: k(p, g.For),
 		cof: k(x, h.Meeting), cwas: k(x, h.Was), cstart: k(x, h.Start), cend: k(x, h.End), cskipped: k(x, h.Skipped), cperson: k(x, h.Person), canswer: k(x, h.Answer)}
+	if f.Online != "" {
+		out.online = k(m, f.Online)
+	}
 	return out
 }
 
@@ -158,6 +164,14 @@ func (a *Engine) checkCalendar() error {
 		{m.Repeat, "string", "", false, true, ""}, {m.Last, "string", "", false, true, ""}, {m.Uid, "string", "", false, true, ""}, {m.Sequence, "integer", "", false, false, ""}, {m.Canceled, "boolean", "", false, false, ""},
 	}); e != nil {
 		return e
+	}
+	if m.Online != "" {
+		if e := a.checkFields("a calendar", m.Resource, []wantedField{{m.Online, "boolean", "", false, false, ""}}); e != nil {
+			return e
+		}
+		if a.config.Portal == nil || a.config.Calls == nil || !slices.Contains(a.config.Calls.On, m.Resource) || c.Email == "" {
+			return fmt.Errorf("calls with guests need Calls on the meetings, a Portal and the Email of the calendar")
+		}
 	}
 	contacts := ""
 	if f := a.resource(p.Resource).fieldOrNil(p.Contact); f != nil {
@@ -394,7 +408,7 @@ func (c *planner) keepMeeting(s *State, r Resource, before, x Row, create bool, 
 			return e
 		}
 	}
-	for _, key := range []string{c.title, c.start, c.end, c.zone, c.whole, c.place, c.text, c.repeat, c.canceled} {
+	for _, key := range []string{c.title, c.start, c.end, c.zone, c.whole, c.place, c.text, c.repeat, c.canceled, c.online} {
 		if before[key] != x[key] {
 			x[c.sequence] = float64(num(before[c.sequence]) + 1)
 			break
@@ -533,6 +547,7 @@ func (c *planner) keepPerson(s *State, before, x Row, create bool, action string
 
 // meeting is one meeting or series, ready to lay out.
 type meeting struct {
+	call       string // the link of the guest who gets this
 	c          *planner
 	id         int
 	row        Row

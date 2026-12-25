@@ -172,15 +172,12 @@ func (c *planner) write(s *State, box *mailing, m *meeting, p Row, to, ics strin
 		what = "Changed"
 	}
 	f := box.Emails
-	name := ""
-	if p != nil {
-		name = argString(p, c.name)
-	}
+	name := argString(p, c.name)
 	organizer := num(m.row[c.organizer])
 	words := c.speech(p)
 	in := Row{f.About: joinRecord(c.meetings.Route, m.id), f.At: now.Format(time.RFC3339Nano), f.To: recipient{name, to}.String(), f.Author: float64(organizer),
 		f.Subject: cut(words.with(what+": {1}, {2}", cleanLine(argString(m.row, c.title)), m.when(m.start, m.end, words)), cmp.Or(box.r.field(f.Subject).Limit, 250)),
-		f.Body:    cut(c.letter(what, m, name, words), cmp.Or(box.r.field(f.Body).Limit, 10000)),
+		f.Body:    cut(c.letter(what, m, p, words), cmp.Or(box.r.field(f.Body).Limit, 10000)),
 		f.Status:  mailQueued, f.Tries: 0.0, f.Next: now.Add(mailHold).Format(time.RFC3339Nano), c.Email: ics}
 	_, e := box.full.applyDocument(s, *box.r, 0, in, true, keptAction)
 	return e
@@ -198,7 +195,8 @@ func (c *planner) speech(p Row) *phrases {
 }
 
 // letter is what somebody without a calendar program reads.
-func (c *planner) letter(what string, m *meeting, name string, p *phrases) string {
+func (c *planner) letter(what string, m *meeting, guest Row, p *phrases) string {
+	name := argString(guest, c.name)
 	who := c.a.named(num(m.row[c.organizer]))
 	first, _, _ := strings.Cut(name, " ")
 	text := p.say("Hello,") + "\n\n"
@@ -222,6 +220,9 @@ func (c *planner) letter(what string, m *meeting, name string, p *phrases) strin
 		text += v + "\n"
 	}
 	if what != "Canceled" {
+		if link := c.callLink(m, guest); link != "" {
+			text += "\n" + p.say("Join the call with this link. It is yours alone and opens a quarter of an hour before the start.") + "\n" + link + "\n\n"
+		}
 		if m.repeat != nil {
 			for _, day := range sortedKeys(m.moved) {
 				was, _ := momentOf(day)
@@ -296,7 +297,13 @@ func (c *planner) message(method string, m *meeting, p Row, now time.Time) strin
 		n.row, m = x, &n
 		m.moved = nil
 	}
-	m.icsEvents(&w, now, organizer, guest, false, "")
+	link := ""
+	if call := c.callLink(m, p); call != "" && method != "CANCEL" {
+		n := *m
+		n.call, m = call, &n
+		link = c.speech(p).with("Join the call: {1}", call)
+	}
+	m.icsEvents(&w, now, organizer, guest, false, link)
 	w.line("END:VCALENDAR")
 	return w.String()
 }

@@ -20,7 +20,8 @@ function callIs(state,text){
 function callSays(text){
  for(const x of all('[data-call-note]',call.box)){x.textContent=text;x.hidden=!text}
 }
-const callPlace=()=>service('/api/call')+'?about='+encodeURIComponent(call.box.dataset.call)
+// The page of a guest names its own place, because a guest has no sign-in.
+const callPlace=()=>(call.box.dataset.callLine||service('/api/call'))+'?about='+encodeURIComponent(call.box.dataset.call)
 async function callPost(body){
  const r=await fetch(callPlace(),{method:'POST',headers:{'Content-Type':'application/json',Accept:'application/json'},body:JSON.stringify(body)})
  if(!r.ok)throw Object.assign(new Error((await r.text()).trim()),{status:r.status})
@@ -50,7 +51,7 @@ async function openCamera(){
 const micOn=()=>!!call.mic?.enabled
 async function setMic(on){
  if(on&&!call.mic){
-  try{call.mic=await openMic();callSays('')}catch(e){callSays(deviceTrouble(e,'microphone'));return paintCall()}
+  try{call.mic=await openMic();callSays('')}catch(e){callSays(deviceTrouble(e,say('microphone')));return paintCall()}
   listDevices()
  }
  if(call.mic)call.mic.enabled=on
@@ -58,7 +59,7 @@ async function setMic(on){
 }
 async function setCamera(on){
  if(on&&!call.camera){
-  try{call.camera=await openCamera();callSays('')}catch(e){callSays(deviceTrouble(e,'camera'));return paintCall()}
+  try{call.camera=await openCamera();callSays('')}catch(e){callSays(deviceTrouble(e,say('camera')));return paintCall()}
   listDevices()
  }
  // Its light goes out as well.
@@ -106,8 +107,10 @@ async function connectCall(){
  call.events?.close();call.line?.close()
  // Networks that let only websites through need another way. The browser tries
  // all of them and takes the best.
- const {ways}=await callPost({do:'ways'})
+ const {ways,wait}=await callPost({do:'ways'})
  if(turn!==call.again)return
+ if(wait)return waitCall(turn)
+ if(call.state==='waiting'){callIs('joining','');giveCallTime()}
  const line=call.line=new RTCPeerConnection({bundlePolicy:'max-bundle',iceServers:ways})
  call.out=['audio','video','video'].map(kind=>line.addTransceiver(kind,{direction:'sendonly'}))
  const places=+(call.box.dataset.places||7)
@@ -122,8 +125,9 @@ async function connectCall(){
  await line.setLocalDescription()
  // The server has one address and waits for us, so our own addresses need not
  // be complete.
- const answer=await callPost({do:'enter',seat:call.seat,offer:line.localDescription.sdp,mic:micOn(),camera:!!call.camera})
+ const answer=await callPost({do:'enter',seat:call.seat,offer:line.localDescription.sdp,mic:micOn(),camera:!!call.camera,name:one('[data-call-guest]',call.box)?.value})
  if(turn!==call.again){return}
+ if(answer.wait){line.close();return waitCall(turn)}
  call.seat=answer.seat
  await line.setRemoteDescription({type:'answer',sdp:answer.answer})
  for(const x of all('audio[data-call-sound]',call.box))x.remove()
@@ -136,21 +140,42 @@ async function connectCall(){
   const x=JSON.parse(e.data);call.people=x.people;call.places=x.places
   // A screen that the server does not know any more is not shared.
   if(call.screen&&!x.people.some(p=>p.me&&p.screen)){const s=call.screen;call.screen=null;s.stop()}
+  if(call.alone!==x.alone&&call.state==='in')callSays(x.alone?say('Everybody else from here has left. The call ends in a minute, unless they come back.'):'')
+  call.alone=x.alone
   fillLines();paintCall()
  }
  events.addEventListener('over',()=>{endCall('over',say('The call is over for you.'))})
  events.onerror=()=>{if(call.events===events&&events.readyState===EventSource.CLOSED)comeBack()}
 }
+// A guest comes in as soon as somebody from the company is there.
+function waitCall(turn){
+ clearTimeout(call.wait)
+ if(call.state!=='waiting')callIs('waiting','')
+ call.timer=setTimeout(async()=>{
+  call.timer=0
+  try{await connectCall()}catch(e){
+   if(turn+1!==call.again)return
+   if(e.status===404||e.status===403)return endCall('over',say('The call is over for you.'))
+   if(e.status)return endCall('ready',e.message)
+   waitCall(call.again)
+  }
+ },3000)
+}
+// Sound and pictures take another way than the page, which may be blocked.
+function giveCallTime(){
+ clearTimeout(call.wait)
+ call.wait=setTimeout(()=>{if(call.state==='joining')comeBack()},12000)
+}
 async function joinCall(){
  if(call.state==='joining'||call.state==='in')return
+ const name=one('[data-call-guest]',call.box)
+ if(name&&!name.value.trim()){callSays(say('Write your name first.'));return name.focus()}
  call.tries=0;call.joined=true;call.since=Date.now();callIs('joining','')
  try{await connectCall()}catch(e){
   call.line?.close();callIs('ready',e.status?e.message:say('The server cannot be reached. Try again in a moment.'))
   return
  }
- clearTimeout(call.wait)
- // Sound and pictures take another way than the page, which may be blocked.
- call.wait=setTimeout(()=>{if(call.state==='joining')comeBack()},12000)
+ if(call.state==='joining')giveCallTime()
 }
 function comeBack(){
  if(!call.joined||call.state==='back'&&call.timer)return
@@ -207,7 +232,7 @@ function paintCall(){
   if(tiles.children[i]!==x)tiles.insertBefore(x,tiles.children[i]||null)
   const {p}=w,on=w.kind==='screen'||p.camera
   x.dataset.kind=w.kind;x.dataset.seat=p.seat
-  x.toggleAttribute('data-me',p.me);x.toggleAttribute('data-silent',!p.mic);x.toggleAttribute('data-seen',on&&!!w.track);x.toggleAttribute('data-waiting',!p.live&&!p.me)
+  x.toggleAttribute('data-me',p.me);x.toggleAttribute('data-guest',!!p.guest);x.toggleAttribute('data-silent',!p.mic);x.toggleAttribute('data-seen',on&&!!w.track);x.toggleAttribute('data-waiting',!p.live&&!p.me)
   for(const y of all('[data-call-name]',x)){const text=w.kind==='screen'?(p.me?say('You are showing your screen'):say('{1} is showing a screen',p.name)):p.me?say('{1} (you)',p.name):p.name;if(y.textContent!==text)y.textContent=text}
   for(const y of all('[data-call-initials]',x))y.textContent=p.name.split(/\s+/).map(z=>[...z][0]).slice(0,2).join('').toUpperCase()
   const v=one('video',x);if(v){v.muted=true;showTrack(v,on?w.track:null)}
@@ -268,9 +293,14 @@ document.addEventListener('click',e=>{
  const b=e.target.closest?.('[data-call-do]')
  if(!b||!call.box)return
  e.preventDefault()
+ if(b.dataset.callDo==='out')return takeOut(b.closest('[data-seat]')?.dataset.seat)
  const on=b.getAttribute('aria-pressed')!=='true'
  ;({join:joinCall,mic:()=>setMic(on),camera:()=>setCamera(on),screen:()=>setScreen(on),leave:()=>endCall('left',''),again:readyCall})[b.dataset.callDo]?.()
 })
+function takeOut(seat){
+ const p=call.people.find(x=>x.seat===seat)
+ if(p&&confirm(say('Take {1} out of the call? They cannot come back into this one.',p.name)))callPost({do:'out',seat}).catch(e=>callSays(e.message))
+}
 document.addEventListener('change',e=>{if(call.box&&e.target.dataset?.callDevice)chooseDevice(e.target.dataset.callDevice,e.target.value)})
 document.addEventListener('keydown',e=>{
  if(!call.box||e.repeat||!(e.metaKey||e.ctrlKey)||e.shiftKey||e.altKey)return

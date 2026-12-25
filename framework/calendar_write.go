@@ -170,7 +170,7 @@ func (c *planner) plan(s *State, in Row) (int, error) {
 // of the caller.
 func (c *planner) given(in Row, m *meeting) (Row, error) {
 	f, out := c.Meetings, Row{}
-	known := []string{"do", "id", "was", "scope", "version", "people", "title", "start", "end", "minutes", "zone", "whole", "place", "text", "about", "private", "free", "repeat"}
+	known := []string{"do", "id", "was", "scope", "version", "people", "title", "start", "end", "minutes", "zone", "whole", "place", "text", "about", "private", "free", "repeat", "online"}
 	for k := range in {
 		if !slices.Contains(known, k) {
 			return nil, badRequest("unknown field %s", k)
@@ -201,8 +201,11 @@ func (c *planner) given(in Row, m *meeting) (Row, error) {
 		}
 		out[f.About] = joinRecord(route, id)
 	}
-	for key, name := range map[string]string{"whole": f.Whole, "private": f.Private, "free": f.Free} {
+	for key, name := range map[string]string{"whole": f.Whole, "private": f.Private, "free": f.Free, "online": f.Online} {
 		if v, ok := in[key]; ok {
+			if name == "" {
+				return nil, badRequest("unknown field %s", key)
+			}
 			b, isBool := v.(bool)
 			if !isBool {
 				return nil, badRequest("%s is yes or no", key)
@@ -397,7 +400,7 @@ func (c *planner) alter(s *State, m *meeting, o occurrence, scope string, in Row
 		end = t
 	}
 	if scope == onlyThis {
-		for _, name := range []string{f.Title, f.Place, f.Text, f.About, f.Private, f.Free, f.Repeat, f.Whole} {
+		for _, name := range []string{f.Title, f.Place, f.Text, f.About, f.Private, f.Free, f.Repeat, f.Whole, f.Online} {
 			if v, given := x[name]; given && v != m.row[c.meetings.field(name).Key] {
 				return 0, badRequest("one day of a series can have another time. Change the rest for all days")
 			}

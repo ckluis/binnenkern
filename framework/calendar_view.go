@@ -629,7 +629,7 @@ func (c *planner) describe(m *meeting, was string, zone *time.Location) Row {
 	steers := c.steers(x)
 	out := Row{"id": m.id, "version": x["version"], "was": "", "title": argString(x, c.title), "when": look.when(o.start, o.end, c.a.words()), "whole": m.whole(), "canceled": m.canceled() || !there, "off": m.canceled(), "skipped": !there && !m.canceled(),
 		"date": start.Format(time.DateOnly), "from": start.Format("15:04"), "lastDate": last.Format(time.DateOnly), "until": end.Format("15:04"), "start": o.start.Format(momentText), "end": o.end.Format(momentText), "minutes": int(o.end.Sub(o.start).Minutes()),
-		"zone": zone.String(), "home": argString(x, c.zone), "place": argString(x, c.place), "text": argString(x, c.text), "private": x[c.private] == true, "free": x[c.free] == true, "repeat": argString(x, c.repeat), "repeats": m.repeat != nil, "words": "", "moved": there && !o.start.Equal(o.was),
+		"zone": zone.String(), "home": argString(x, c.zone), "place": argString(x, c.place), "text": argString(x, c.text), "private": x[c.private] == true, "free": x[c.free] == true, "online": c.guestCalls() && x[c.online] == true, "calls": c.guestCalls(), "repeat": argString(x, c.repeat), "repeats": m.repeat != nil, "words": "", "moved": there && !o.start.Equal(o.was),
 		"steers": steers && c.joinsIn(true), "about": nil, "answer": "", "in": false, "over": !o.end.After(a.now()), "href": c.path(m.id, ""), "link": "", "elsewhere": ""}
 	if m.repeat != nil {
 		out["was"], out["words"] = o.was.Format(momentText), m.repeat.words(c.a.words())

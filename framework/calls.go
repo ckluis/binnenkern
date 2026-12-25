@@ -71,7 +71,8 @@ type CallWay struct {
 var callJS string
 
 // Calls lets people talk with each other and show their screens, in a room or a
-// meeting. Whoever can open the record can join its call. The framework keeps
+// meeting. Whoever can open the record can join its call, and so can the guests
+// of a meeting that says so in CalendarMeetings.Online. The framework keeps
 // when a call was and who was in it. It keeps no sound and no picture.
 type Calls struct {
 	// Resource keeps one record for each call.
@@ -267,10 +268,19 @@ type liveCall struct {
 	seats  map[string]*callSeat
 	screen string // the seat that shows its screen
 	saving sync.Mutex
+	alone  *time.Timer  // runs while only guests are there
+	barred map[int]bool // guests who were taken out
+}
+
+// talker is somebody who works here, or a guest of the meeting by the number
+// of their line in it.
+type talker struct {
+	user, guest int
+	name        string
 }
 type callSeat struct {
-	id, name    string
-	user        int
+	id string
+	talker
 	mic, camera bool
 	since       time.Time
 	wake        map[chan struct{}]bool
@@ -316,7 +326,7 @@ func (a *Engine) callHTTP(w http.ResponseWriter, r *http.Request) bool {
 	}
 	about, id := r.URL.Query().Get("about"), Identity{}
 	// may checks the rights, at the start and again while the call goes on.
-	may := func() (name string, e error) {
+	a.callLine(w, r, about, func() (who talker, e error) {
 		if x := a.nowWith(func() {
 			var ok bool
 			if id, _, ok = a.authenticate(r); !ok || !a.works(id) || id.Role == "" || id.Role == "delivery" {
@@ -328,41 +338,53 @@ func (a *Engine) callHTTP(w http.ResponseWriter, r *http.Request) bool {
 				e = missing
 				return
 			}
-			name = me.named(id.User)
+			who = talker{user: id.User, name: me.named(id.User)}
 		}); x != nil {
 			e = x
 		}
 		return
-	}
-	name, e := may()
+	})
+	return true
+}
+
+// callLine answers a browser that takes part in a call.
+func (a *Engine) callLine(w http.ResponseWriter, r *http.Request, about string, may func() (talker, error)) {
+	who, e := may()
 	if e != nil {
 		result(w, nil, e)
-		return true
+		return
 	}
 	if r.Method == "GET" {
-		a.callEvents(w, r, about, id.User, func() bool { _, e := may(); return e == nil })
-		return true
+		a.callEvents(w, r, about, who, func() bool { _, e := may(); return e == nil })
+		return
 	}
 	var in struct {
 		Do, Seat, Offer     string
+		Name                string
 		Mic, Camera, Screen *bool
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, mostOffer)
 	if json.NewDecoder(r.Body).Decode(&in) != nil {
 		http.Error(w, "expected one JSON object", 400)
-		return true
+		return
 	}
 	c := &a.calling
 	mine := func() (*liveCall, *callSeat) {
 		l := c.on[about]
-		if l == nil || l.seats[in.Seat] == nil || l.seats[in.Seat].user != id.User {
+		if l == nil || l.seats[in.Seat] == nil || !l.seats[in.Seat].is(who) {
 			return nil, nil
 		}
 		return l, l.seats[in.Seat]
 	}
 	switch in.Do {
 	case "enter":
-		x, e := a.enterCall(r.Context(), about, in.Seat, in.Offer, name, id, in.Mic != nil && *in.Mic, in.Camera != nil && *in.Camera)
+		if who.name == "" {
+			if who.name = cut(cleanLine(in.Name), 80); who.name == "" {
+				result(w, nil, fmt.Errorf("write your name first"))
+				return
+			}
+		}
+		x, e := a.enterCall(r.Context(), about, in.Seat, in.Offer, who, in.Mic != nil && *in.Mic, in.Camera != nil && *in.Camera)
 		result(w, x, e)
 	case "say":
 		c.mu.Lock()
@@ -370,7 +392,7 @@ func (a *Engine) callHTTP(w http.ResponseWriter, r *http.Request) bool {
 		if me == nil {
 			c.mu.Unlock()
 			result(w, nil, missing)
-			return true
+			return
 		}
 		share := false
 		if in.Mic != nil {
@@ -384,7 +406,7 @@ func (a *Engine) callHTTP(w http.ResponseWriter, r *http.Request) bool {
 				name := l.seats[l.screen].name
 				c.mu.Unlock()
 				result(w, nil, fmt.Errorf("%s shows a screen already", name))
-				return true
+				return
 			}
 			if share = *in.Screen != (l.screen == me.id); share {
 				if l.screen = ""; *in.Screen {
@@ -404,19 +426,28 @@ func (a *Engine) callHTTP(w http.ResponseWriter, r *http.Request) bool {
 			a.leaveCall(about, me.id)
 		}
 		reply(w, Row{"ok": true})
+	case "out":
+		if who.guest > 0 {
+			result(w, nil, forbidden)
+			return
+		}
+		result(w, Row{"ok": true}, a.takeOut(about, in.Seat))
 	case "ways":
+		if a.waitsOutside(about, who) {
+			reply(w, Row{"ways": []CallWay{}, "wait": true})
+			return
+		}
 		ways := []CallWay{}
 		if x, ok := a.opt.Calls.(interface{ Ways() []CallWay }); ok {
 			ways = append(ways, x.Ways()...)
 		}
 		reply(w, Row{"ways": ways})
 	default:
-		result(w, nil, fmt.Errorf("choose ways, enter, say or leave"))
+		result(w, nil, fmt.Errorf("choose ways, enter, say, out or leave"))
 	}
-	return true
 }
 
-func (a *Engine) enterCall(ctx context.Context, about, seat, offer, name string, id Identity, mic, camera bool) (Row, error) {
+func (a *Engine) enterCall(ctx context.Context, about, seat, offer string, who talker, mic, camera bool) (Row, error) {
 	c := &a.calling
 	c.mu.Lock()
 	if c.shut {
@@ -427,6 +458,16 @@ func (a *Engine) enterCall(ctx context.Context, about, seat, offer, name string,
 		c.on = map[string]*liveCall{}
 	}
 	l := c.on[about]
+	if who.guest > 0 {
+		if e := l.lets(who, seat); e != nil {
+			c.mu.Unlock()
+			return nil, e
+		}
+		if !l.hosted() {
+			c.mu.Unlock()
+			return Row{"wait": true}, nil
+		}
+	}
 	if l == nil {
 		if len(c.on) >= mostCalls {
 			c.mu.Unlock()
@@ -436,7 +477,7 @@ func (a *Engine) enterCall(ctx context.Context, about, seat, offer, name string,
 		c.on[about] = l
 	}
 	me := l.seats[seat]
-	if me != nil && me.user != id.User {
+	if me != nil && !me.is(who) {
 		c.mu.Unlock()
 		return nil, forbidden
 	}
@@ -446,10 +487,11 @@ func (a *Engine) enterCall(ctx context.Context, about, seat, offer, name string,
 			c.mu.Unlock()
 			return nil, ErrCallFull
 		}
-		me = &callSeat{id: rand.Text(), user: id.User, since: time.Now(), wake: map[chan struct{}]bool{}}
+		me = &callSeat{id: rand.Text(), since: time.Now(), wake: map[chan struct{}]bool{}}
 		l.seats[me.id] = me
 	}
-	me.name, me.mic, me.camera = name, mic, camera
+	me.talker, me.mic, me.camera = who, mic, camera
+	l.minds(a, about)
 	a.awaitSeat(about, me)
 	c.mu.Unlock()
 	answer, e := a.opt.Calls.Enter(ctx, a.callRoom(about), me.id, offer, func() { a.callMoved(about) })
@@ -470,7 +512,7 @@ func (a *Engine) enterCall(ctx context.Context, about, seat, offer, name string,
 	}
 	l.tell()
 	c.mu.Unlock()
-	if e := a.keepCall(about, l, id.User); e != nil {
+	if e := a.keepCall(about, l, who.user); e != nil {
 		log.Printf("A call could not be kept: %v", e)
 		a.leaveCall(about, me.id)
 		return nil, fmt.Errorf("the call cannot start right now. Try again in a moment")
@@ -504,7 +546,7 @@ func (a *Engine) leaveCall(about, seat string) {
 	if l.screen == seat {
 		l.screen = ""
 	}
-	if len(l.seats) == 0 && !c.shut {
+	if l.minds(a, about); len(l.seats) == 0 && !c.shut {
 		delete(c.on, about)
 	}
 	l.tell()
@@ -570,7 +612,9 @@ func (a *Engine) writeCall(about string, l *liveCall, by int) error {
 		over := now == nil
 		users := []int{}
 		for _, x := range l.seats {
-			users = append(users, x.user)
+			if x.user > 0 {
+				users = append(users, x.user)
+			}
 		}
 		a.calling.mu.Unlock()
 		if !over && now != l {
@@ -643,6 +687,9 @@ func (c *calling) close(server CallServer, room func(string) string) {
 	type one struct{ room, seat string }
 	var all []one
 	for about, l := range c.on {
+		if l.alone != nil {
+			l.alone.Stop()
+		}
 		for id, x := range l.seats {
 			x.away.Stop()
 			for wake := range x.wake {
@@ -661,12 +708,12 @@ func (c *calling) close(server CallServer, room func(string) string) {
 
 // callEvents tells a browser who is in the call and whose stream is where, as
 // long as it is in it.
-func (a *Engine) callEvents(w http.ResponseWriter, r *http.Request, about string, user int, may func() bool) {
+func (a *Engine) callEvents(w http.ResponseWriter, r *http.Request, about string, who talker, may func() bool) {
 	seat, wake := r.URL.Query().Get("seat"), make(chan struct{}, 1)
 	c := &a.calling
 	c.mu.Lock()
 	l := c.on[about]
-	if l == nil || l.seats[seat] == nil || l.seats[seat].user != user {
+	if l == nil || l.seats[seat] == nil || !l.seats[seat].is(who) {
 		c.mu.Unlock()
 		// The browser asks to come in again.
 		w.WriteHeader(http.StatusNoContent)
@@ -749,9 +796,13 @@ func (a *Engine) callState(about, seat string) Row {
 	inside := slices.SortedFunc(maps.Values(l.seats), func(x, y *callSeat) int {
 		return cmp.Or(x.since.Compare(y.since), cmp.Compare(x.id, y.id))
 	})
-	people := []Row{}
+	people, me := []Row{}, l.seats[seat]
 	for _, x := range inside {
-		people = append(people, Row{"seat": x.id, "id": x.user, "name": x.name, "mic": x.mic, "camera": x.camera, "screen": l.screen == x.id, "live": live[x.id], "me": x.id == seat, "since": x.since.UnixMilli()})
+		id := x.user
+		if me.guest > 0 {
+			id = 0 // Numbers are for people who work here.
+		}
+		people = append(people, Row{"seat": x.id, "id": id, "guest": x.guest > 0, "name": x.name, "mic": x.mic, "camera": x.camera, "screen": l.screen == x.id, "live": live[x.id], "me": x.id == seat, "since": x.since.UnixMilli()})
 	}
 	at := Row{}
 	for mid, p := range places {
@@ -760,7 +811,8 @@ func (a *Engine) callState(about, seat string) Row {
 		}
 		at[mid] = Row{"seat": p.Seat, "kind": []string{"sound", "camera", "screen"}[p.Kind]}
 	}
-	return Row{"people": people, "places": at}
+	// Guests alone hear that the call ends soon.
+	return Row{"people": people, "places": at, "alone": me.guest > 0 && !l.hosted()}
 }
 
 // hasCall tells whether a page may hear about the calls on a record.

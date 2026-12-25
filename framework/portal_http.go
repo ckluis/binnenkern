@@ -84,9 +84,22 @@ func (a *Engine) portalHTTP(w http.ResponseWriter, r *http.Request, alone bool) 
 		w.Write([]byte(portalCSS))
 		return true
 	}
-	if script := map[string]string{"/portal.js": portalJS, "/work.js": workJS}[path]; script != "" && r.Method != "POST" {
+	if script := map[string]string{"/portal.js": portalJS, "/work.js": workJS, "/call.js": guestCallJS + callJS}[path]; script != "" && r.Method != "POST" {
 		w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
 		w.Write([]byte(sayJS + script))
+		return true
+	}
+	if path == "/call.css" && r.Method != "POST" {
+		w.Header().Set("Content-Type", "text/css; charset=utf-8")
+		w.Write([]byte(portalCallCSS))
+		return true
+	}
+	guest, inCall := strings.CutPrefix(path, "/call/")
+	inCall = inCall && a.opt.Calls != nil
+	if token, ok := strings.CutSuffix(guest, "/line"); ok && inCall {
+		// This goes on as long as the call, so nothing may hold it back.
+		speakTo(w, textsOf(w).customers())
+		a.guestLineHTTP(w, r, token)
 		return true
 	}
 	// Only the choice of light or dark comes from this writer.
@@ -106,6 +119,10 @@ func (a *Engine) portalHTTP(w http.ResponseWriter, r *http.Request, alone bool) 
 	}
 	if word, ok := strings.CutPrefix(path, "/meet/"); ok {
 		a.portalMeetHTTP(w, r, c, word, base, alone)
+		return true
+	}
+	if inCall {
+		a.portalCallHTTP(w, r, c, guest, base, alone)
 		return true
 	}
 	if r.Method == "POST" && (path == "/login" || path == "/my_access") {

@@ -136,6 +136,9 @@ func calendarForm(form url.Values) (Row, error) {
 		// A form has a day and a time in their own boxes.
 		in["whole"] = form.Get("whole") != ""
 		in["private"], in["free"] = form.Get("private") != "", form.Get("free") != ""
+		if form.Has("asksOnline") {
+			in["online"] = form.Get("online") != ""
+		}
 		last := cmp.Or(form.Get("lastDate"), form.Get("date"))
 		if in["whole"] == true {
 			in["start"], in["end"] = form.Get("date"), last
@@ -299,7 +302,7 @@ func (v *view) newMeeting(about string) (Row, error) {
 	}
 	at = at.In(zone)
 	end := at.Add(30 * time.Minute)
-	out := Row{"id": 0, "version": "", "was": "", "title": "", "place": "", "text": "", "about": nil, "whole": false, "private": false, "free": false, "zone": zone.String(), "date": at.Format(time.DateOnly), "from": at.Format("15:04"), "lastDate": end.Format(time.DateOnly), "until": end.Format("15:04"), "repeats": false, "rule": (*recurrence)(nil).fields(at), "people": []Row{}, "me": v.a.actor.User}
+	out := Row{"id": 0, "version": "", "was": "", "title": "", "place": "", "text": "", "about": nil, "whole": false, "private": false, "free": false, "online": false, "calls": c.guestCalls(), "zone": zone.String(), "date": at.Format(time.DateOnly), "from": at.Format("15:04"), "lastDate": end.Format(time.DateOnly), "until": end.Format("15:04"), "repeats": false, "rule": (*recurrence)(nil).fields(at), "people": []Row{}, "me": v.a.actor.User}
 	record, _ := v.a.recordLink(about).(string)
 	route, id := splitRecord(record)
 	if id <= 0 || !c.canBeAbout(route) || !v.a.reads(route, id) {

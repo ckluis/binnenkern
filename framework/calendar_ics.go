@@ -110,6 +110,11 @@ func (m *meeting) icsEvents(w *icsWriter, now time.Time, organizer *icsGuest, gu
 			w.line("SUMMARY:" + icsText(argString(x, c.title)))
 			if v := argString(x, c.place); v != "" {
 				w.line("LOCATION:" + icsText(v))
+			} else if m.call != "" {
+				w.line("LOCATION:" + icsText(m.call))
+			}
+			if m.call != "" {
+				w.line("URL:" + m.call)
 			}
 			text := argString(x, c.text)
 			if link != "" {

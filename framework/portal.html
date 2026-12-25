@@ -150,7 +150,7 @@
 <footer><button class="po-go">{{.Form.Button}}</button></footer></form>{{end}}</section></main></body></html>{{end}}
 
 {{define "meet"}}{{template "head" .}}</head><body class="po po-open"><main class="po-main po-meet"><p class="ac-brand"><i></i><span>{{.App}}</span></p>
-<section class="po-card"><h1>{{.Title}}</h1><p class="po-dim">With {{.Person}} · {{.Long}}{{with .Place}} · {{.}}{{end}}</p>{{with .Text}}<p class="po-text">{{.}}</p>{{end}}
+<section class="po-card"><h1>{{.Title}}</h1><p class="po-dim">With {{.Person}} · {{.Long}}{{with .Place}} · {{.}}{{end}}{{if .Online}} · <span>Video call</span>{{end}}</p>{{with .Text}}<p class="po-text">{{.}}</p>{{end}}
 {{if .Done}}<p class="ac-say" role="status">{{.Done}}</p>{{with .When}}<p><strong>{{.}}</strong><br><small>{{$.ZoneText}}</small></p>{{end}}
 {{else if .Key}}{{template "says" .}}<h2>{{.When}}</h2><p class="po-dim">{{.ZoneText}}</p><form method="post" action="{{.Action}}/confirm"><input type="hidden" name="key" value="{{.Key}}"><button class="po-go">Confirm this time</button></form>
 {{else if .Closed}}<p class="ac-say" role="status">This page cannot send emails yet, so it takes no times.</p>
@@ -178,11 +178,30 @@
 {{template "zone" .}}
 {{template "times" .}}
 <p class="po-back"><a href="{{.Back}}">Leave it as it is</a></p>
-{{else}}{{if not (or .Done .Wrong)}}<p class="ac-say" role="status">This time is yours.</p>{{end}}<h2 class="po-held">{{.When}}</h2>
+{{else}}{{if not (or .Done .Wrong)}}<p class="ac-say" role="status">This time is yours.</p>{{end}}<h2 class="po-held">{{.When}}</h2>{{with .Call}}<p class="po-dim">This is a video call. <a href="{{.}}">Go to the call</a></p>{{end}}
 {{if .Repeats}}<p class="po-dim">This meeting repeats now. To change something, write back to our email.</p>
 {{else}}<div class="po-held-do">{{if .Moves}}<a class="po-go" href="{{.Move}}">Choose another time</a>{{end}}
 <details><summary class="po-quiet">Cancel this meeting</summary><form method="post" action="{{.Action}}"><input type="hidden" name="key" value="{{.Key}}">{{if .Notes}}<label class="ac-field"><span>Do you want to say why? <small>optional</small></span><textarea name="note" rows="3" maxlength="2000"></textarea></label>{{end}}<button class="po-go" name="do" value="cancel">Cancel it</button></form></details></div>{{end}}{{end}}
 {{else}}{{if not .Done}}<p class="ac-say" role="status">{{if .Past}}This meeting has been.{{else}}This meeting does not take place.{{end}}</p>{{end}}{{with .Again}}<p><a class="po-quiet" href="{{.}}">Choose a new time</a></p>{{end}}{{end}}</section></main></body></html>{{end}}
+
+{{define "call"}}{{template "head" .}}<link rel="stylesheet" href="{{.Base}}/call.css"><script defer src="{{.Base}}/call.js"></script></head><body class="po {{if eq .Phase "open"}}po-call{{else}}po-open{{end}}">
+{{if ne .Phase "open"}}<main class="po-main"><p class="ac-brand"><i></i><span>{{.App}}</span></p><section class="po-card"><h1>{{.Title}}</h1><p class="po-dim">With {{.Person}}</p><h2 class="po-held">{{.When}}</h2><p>{{if eq .Phase "early"}}The call opens at {{.Opens}}. Keep this page open, it goes on by itself.{{else}}This meeting has been.{{end}}</p></section></main>
+{{else}}<main class="pc" data-call="guest" data-call-line="{{.Line}}" data-places="{{.Places}}" data-state="ready">
+<header><strong>{{.Title}}</strong><span data-call-when="in back" hidden><time data-call-time>0:00</time></span><span class="pc-from">{{.Company}}</span></header>
+<div class="pc-ready" data-call-when="ready joining waiting"><div class="pc-self"><video data-call-self autoplay playsinline muted></video><p>Your camera is off</p><div class="pc-keys">{{template "callkeys"}}</div></div>
+<div class="pc-join"><h1 data-call-when="ready joining">Join the call</h1><p data-call-when="ready joining">With {{.Person}}</p>
+<div data-call-when="waiting" role="status" hidden><h1>One moment</h1><p>Nobody from {{.Company}} is there yet. You come in by yourself as soon as they are.</p></div>
+<p class="pc-trouble" data-call-note role="alert" hidden></p>
+<label class="ac-field" data-call-when="ready"><span>Your name</span><input data-call-guest value="{{.Name}}" maxlength="80" autocomplete="name"{{if .Name}} readonly{{end}}></label>
+<button type="button" class="po-go" data-call-do="join" data-call-when="ready">Join</button><button type="button" class="po-go" data-call-when="joining" disabled hidden>Connecting</button><button type="button" class="po-quiet" data-call-do="leave" data-call-when="waiting" hidden>Stop waiting</button>
+{{template "calldevices"}}<p class="po-dim">Nothing is recorded.</p></div></div>
+<div class="pc-room" data-call-when="in back" hidden><p class="pc-trouble" data-call-note role="status" hidden></p><div class="pc-tiles" data-call-tiles></div>
+<footer>{{template "callkeys"}}<button type="button" class="pc-key" data-call-do="screen" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4.500" width="18" height="12" rx="2"/><path d="M12 13.500v-6m-2.500 2.500L12 7.500l2.500 2.500M8.500 20h7"/></svg><span>Screen</span></button><button type="button" class="pc-key pc-end" data-call-do="leave"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3.500 14.500c-.7-1-.7-2.400.2-3.300C5.900 9.100 8.800 8 12 8s6.100 1.100 8.300 3.200c.9.900.9 2.300.2 3.300l-.7 1-4.300-1.300v-2.600a11 11 0 00-7 0v2.600l-4.300 1.300Z"/></svg><span>Leave the call</span></button></footer></div>
+<div class="pc-gone" data-call-when="left over lost" hidden><h1 data-call-when="left" hidden>You left the call</h1><h1 data-call-when="over" hidden>The call is over for you</h1><h1 data-call-when="lost" hidden>The connection is lost</h1><p data-call-when="lost" data-call-note hidden></p><button type="button" class="po-quiet" data-call-do="again">Join again</button></div>
+<template data-call-tile><figure><video autoplay playsinline muted></video><i class="pc-face" data-call-initials></i><figcaption>{{template "callmicoff"}}<span data-call-name></span></figcaption></figure></template></main>{{end}}</body></html>{{end}}
+{{define "callmicoff"}}<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 9.500V11a3 3 0 004.800 2.400M15 10.500v-4a3 3 0 00-5.700-1.300M5.500 11.500a6.500 6.500 0 0010 5.500M18.500 11.500a6.500 6.500 0 01-.5 2.500M12 18v3M4 4l16 16"/></svg>{{end}}
+{{define "callkeys"}}<button type="button" class="pc-key" data-call-do="mic" aria-pressed="false"><i data-on><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3.500" width="6" height="10.500" rx="3"/><path d="M5.500 11.500a6.500 6.500 0 0013 0M12 18v3"/></svg></i><i data-off>{{template "callmicoff"}}</i><span>Microphone</span></button><button type="button" class="pc-key" data-call-do="camera" aria-pressed="false"><i data-on><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="6.500" width="12.500" height="11" rx="2"/><path d="M15.500 11l5.500-3v8l-5.500-3"/></svg></i><i data-off><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 6.500h3.500a2 2 0 012 2V12m0 3.500a2 2 0 01-2 2H5a2 2 0 01-2-2v-7a2 2 0 012-2M15.500 11l5.500-3v8l-3-1.600M4 4l16 16"/></svg></i><span>Camera</span></button>{{end}}
+{{define "calldevices"}}<div class="pc-devices"><label class="ac-field" hidden><span>Microphone</span><select data-call-device="mic"></select></label><label class="ac-field" hidden><span>Camera</span><select data-call-device="camera"></select></label><label class="ac-field" hidden><span>Speaker</span><select data-call-device="speaker"></select></label></div>{{end}}
 
 {{define "facts"}}{{if .Cells}}<dl class="po-terms">{{range .Cells}}<div><dt>{{.Label}}</dt><dd>{{.Text}}</dd></div>{{end}}</dl>{{end}}{{end}}
 {{define "choice"}}{{template "head" .}}</head><body class="po po-open"><main class="po-main"><p class="ac-brand"><i></i><span>{{.App}}</span></p>

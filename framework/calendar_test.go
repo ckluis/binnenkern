@@ -88,7 +88,8 @@ type agenda struct {
 	box string
 }
 
-func newAgenda(t *testing.T, change ...string) *agenda {
+func newAgenda(t *testing.T, change ...string) *agenda { return newAgendaWith(t, nil, change...) }
+func newAgendaWith(t *testing.T, server CallServer, change ...string) *agenda {
 	t.Helper()
 	box := t.TempDir()
 	hold := mailHold
@@ -98,7 +99,7 @@ func newAgenda(t *testing.T, change ...string) *agenda {
 	who := func(login string, user int, role string) Identity {
 		return Identity{Login: login, User: user, Role: role, Secret: login, Purposes: []string{"help"}}
 	}
-	p.o = Options{Dir: calendarApp(t, change...), DatabaseURL: os.Getenv("BK_CALENDAR_TEST_DATABASE"), HoldSchedules: true, FileDirectory: t.TempDir(), Address: "http://localhost", Now: p.clock, Mailer: &Mailer{Folder: box, From: "help@shop.example", Incoming: helpSecret},
+	p.o = Options{Dir: calendarApp(t, change...), DatabaseURL: os.Getenv("BK_CALENDAR_TEST_DATABASE"), HoldSchedules: true, FileDirectory: t.TempDir(), Address: "http://localhost", Now: p.clock, Calls: server, Mailer: &Mailer{Folder: box, From: "help@shop.example", Incoming: helpSecret},
 		Identities: []Identity{who("boss", 1, "admin"), who("ben", 2, "helper"), who("cleo", 3, "clerk"), who("dan", 4, "helper"), who("gus", 5, "guard")}}
 	if p.o.DatabaseURL == "" {
 		p.o.File = filepath.Join(t.TempDir(), "state.json")
