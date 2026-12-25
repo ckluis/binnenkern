@@ -943,7 +943,10 @@ func TestOutsideCalendar(t *testing.T) {
 	wrap := func(events ...string) string {
 		return "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nX-WR-TIMEZONE:Europe/Berlin\r\n" + strings.Join(events, "") + "END:VCALENDAR\r\n"
 	}
+	var mu sync.Mutex // several calendars are read at once
 	there := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
 		asked++
 		switch r.URL.Path {
 		case "/moved.ics":
