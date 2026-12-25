@@ -359,7 +359,7 @@ func (a *Engine) call(editor bool, name string, in Row) (any, error) {
 	if editor && strings.HasPrefix(name, "observe_") {
 		return a.observeCall(strings.TrimPrefix(name, "observe_"), in)
 	}
-	if name == "structure" || name == "supply" || name == "capacity" {
+	if name == "structure" || name == "supply" || name == "capacity" || name == "load" {
 		n, _ := in["quantity"].(float64)
 		return a.planning(name, argString(in, "name"), num(in["id"]), num(in["days"]), n)
 	}
@@ -609,7 +609,7 @@ type rpcMessage struct {
 // onlyReads names the tools that never change anything.
 func onlyReads(name string) bool {
 	switch name {
-	case "execution_context", "convert_measure", "inbox", "discussion", "rooms", "read_text", "search_texts", "record_files", "record_emails", "statement", "suggestions", "structure", "supply", "capacity", "analysis", "outlook", "forecast", "envelope", "calendar", "find_free_time", "evaluations", "replay_evaluations", "guide", "ask", "explore", "explain", "inspect", "plan", "help", "help_goal", "ontology", "semantic_query", "capabilities", "describe_operations", "feedback_targets", "list_feedback", "list_workflows", "get_activity", "read_canvas", "report", "number_history", "number_trail", "numbers_available", "find_code":
+	case "execution_context", "convert_measure", "inbox", "discussion", "rooms", "read_text", "search_texts", "record_files", "record_emails", "statement", "suggestions", "structure", "supply", "capacity", "load", "analysis", "outlook", "forecast", "envelope", "calendar", "find_free_time", "evaluations", "replay_evaluations", "guide", "ask", "explore", "explain", "inspect", "plan", "help", "help_goal", "ontology", "semantic_query", "capabilities", "describe_operations", "feedback_targets", "list_feedback", "list_workflows", "get_activity", "read_canvas", "report", "number_history", "number_trail", "numbers_available", "find_code":
 		return true
 	}
 	return strings.HasPrefix(name, "get_") || strings.HasPrefix(name, "list_") || strings.HasPrefix(name, "report_")

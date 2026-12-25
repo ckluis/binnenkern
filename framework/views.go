@@ -599,6 +599,7 @@ func (v *view) functions(ctx Row) template.FuncMap {
 		"numberTrail":   func(name string, id any) (Row, error) { return v.a.numberTrail(name, int(quantityOf(id))) },
 		"numberHistory": func(name string, id any) (Row, error) { return v.a.numberHistory(name, int(quantityOf(id))) },
 		"proposals":     v.a.proposals, "workload": v.a.workload,
+		"load":         v.a.load,
 		"combinations": func(route string, id any) (*combinationGrid, error) { return v.a.combinations(route, num(id)) },
 		"week":         v.weekPage,
 		"roster":       v.a.roster,
@@ -763,6 +764,7 @@ func (v *view) functions(ctx Row) template.FuncMap {
 		},
 		"times": func(x, y float64) float64 { return tidy(x * y) },
 		// rounded gives an amount the way a record would hold it.
+		"nearest": func(n, step float64) float64 { return tidy(math.Round(n/max(step, 1e-6)) * max(step, 1e-6)) },
 		"rounded": func(n float64, currency string) float64 { return Field{Unit: currency}.round(decimal(n)) },
 		// whole leaves out the cents, for a table with many columns.
 		"whole": func(n float64) string {

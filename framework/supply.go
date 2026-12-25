@@ -90,7 +90,7 @@ func (x Flowing) dates() []string {
 	return strings.FieldsFunc(x.Date, func(r rune) bool { return r == ',' || r == ' ' })
 }
 
-// planning answers one question about structures, supplies or capacity. Pages,
+// planning answers one question about structures, supplies, capacity or load. Pages,
 // the API and MCP ask it the same way, and nothing is changed by it.
 func (a *Engine) planning(kind, name string, id, days int, quantity float64) (Row, error) {
 	switch kind {
@@ -98,6 +98,8 @@ func (a *Engine) planning(kind, name string, id, days int, quantity float64) (Ro
 		return a.exploded(name, id, quantity)
 	case "supply":
 		return a.proposals(name)
+	case "load":
+		return a.load(name, id, (days+6)/7)
 	}
 	if days == 0 {
 		days = 14
@@ -105,7 +107,7 @@ func (a *Engine) planning(kind, name string, id, days int, quantity float64) (Ro
 	return a.workload(name, days)
 }
 func planningPath(path string) (kind, name string, ok bool) {
-	for prefix, kind := range map[string]string{"/api/structures/": "structure", "/api/supply/": "supply", "/api/capacity/": "capacity"} {
+	for prefix, kind := range map[string]string{"/api/structures/": "structure", "/api/supply/": "supply", "/api/capacity/": "capacity", "/api/load/": "load"} {
 		if name, ok := strings.CutPrefix(path, prefix); ok {
 			return kind, name, true
 		}
@@ -136,7 +138,7 @@ func (a *Engine) planningTools() []Row {
 		fields["name"] = Row{"type": "string", "enum": names}
 		out = append(out, tool(kind, about, schema(fields, append([]string{"name"}, required...)...)))
 	}
-	var structures, supplies, capacities []string
+	var structures, supplies, capacities, loads []string
 	for _, name := range slices.Sorted(maps.Keys(a.config.Structures)) {
 		t := a.config.Structures[name]
 		if r := a.resource(t.Resource); r != nil && a.resource(a.main().resource(t.Resource).field(t.Item).Ref) != nil {
@@ -156,9 +158,15 @@ func (a *Engine) planningTools() []Row {
 			capacities = append(capacities, name)
 		}
 	}
+	for _, name := range slices.Sorted(maps.Keys(a.config.Loads)) {
+		if a.resource(a.config.Loads[name].Work) != nil && a.resource(a.config.People.Resource) != nil {
+			loads = append(loads, name)
+		}
+	}
 	add("structure", "List everything a structure is made of, on every level, for a quantity: how much goes in, what is short and what it costs.", structures, Row{"id": Row{"type": "integer", "minimum": 1}, "quantity": Row{"type": "number", "exclusiveMinimum": 0}}, "id")
 	add("supply", "Say what to make and what to buy, how much and by when, so that open orders can be met. Names the orders behind each proposal.", supplies, Row{})
 	add("capacity", "Plan open work into the hours of each station. Says when each job is done, which ones are late, and how full each station is.", capacities, Row{"days": Row{"type": "integer", "minimum": 1, "maximum": ahead}})
+	add("load", "Say how busy people are in the coming weeks: the hours each has after leave, holidays and shifts, and the open work that falls in them. The id is a group to choose the people by.", loads, Row{"id": Row{"type": "integer", "minimum": 1}, "days": Row{"type": "integer", "minimum": 1, "maximum": ahead}})
 	return out
 }
 

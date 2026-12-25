@@ -300,6 +300,8 @@ type Config struct {
 	Structures map[string]Structure `json:"Structures,omitempty"`
 	Supply     map[string]Supply    `json:"Supply,omitempty"`
 	Capacity   map[string]Capacity  `json:"Capacity,omitempty"`
+	// Loads put the hours of open work next to the hours people have for it.
+	Loads map[string]Load `json:"Loads,omitempty"`
 	// Analyses compare figures by any subject. Outlooks say what is expected per
 	// week, and Envelopes how much of an amount is used.
 	Analyses map[string]Analysis `json:"Analyses,omitempty"`
@@ -1304,6 +1306,9 @@ func (a *Engine) checkModel() error {
 		return err
 	}
 	if err := a.checkCapacity(); err != nil {
+		return err
+	}
+	if err := a.checkLoads(); err != nil {
 		return err
 	}
 	if err := a.checkShares(); err != nil {

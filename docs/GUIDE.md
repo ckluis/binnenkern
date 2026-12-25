@@ -2045,6 +2045,24 @@ Jobs that are due first go first. A step starts when the one before it has ended
 
 All three follow the role of the caller. Someone who cannot open the work, the items or the stations cannot open the plan either.
 
+### Say how busy people are
+
+`Loads` puts the hours of open work next to the hours people have for it, week by week. It needs `People`, and a `Plan` for the work.
+
+```json
+"Loads": {"people": {"Label": "Workload", "Work": "tasks", "Scope": "open", "Free": "untaken", "Person": "tsk_usr_owner_fk",
+  "Planned": "tsk_estimate", "Spent": "tsk_hours",
+  "Hours": "emp_hours", "Calendar": "emp_cal_fk", "Since": "emp_start", "Until": "emp_end", "Present": "here",
+  "Away": "leave", "Shifts": ["work_shifts"], "Group": "teams", "Lead": "tem_usr_lead_fk", "Roles": ["project_manager"]}}
+```
+
+- `Hours` is what somebody works in a week. It is divided over the days of their `Calendar`. Holidays, days before `Since` or after `Until`, days in the range `Away` and hours in shared `Shifts` come off. A shift on a day off comes off the rest of that week.
+- What is left of a record, `Planned` less `Spent`, is spread over its days by the time there is on each. If there is no time at all, it falls on the last day, so that week shows as too full. Work that is late falls on the next working day.
+- `Free` is the view of work that nobody has taken. It shows below the people when it has hours or a day.
+- `Roles` see everybody. Others see themselves, the people below them, and the members of groups they lead. Work the caller cannot open still counts, because it takes time, but it has no name and no link. The number of hours somebody has for work shows to all of these, also when their contract does not.
+
+`load "people" team 6` returns `weeks`, `people` and `nobody`. Each person has `weeks` with the `room`, the `hours` of work, `free`, `over`, the `share` in percent, days `away`, hours in `shifts` and the `works` behind them. Next to that are all their `works`, the number that is `unplanned` and the hours that are `undated`. `nearest 9.57 0.5` rounds an amount to half hours for the page. The API has it at `/api/load/people?id=TEAM&days=42` and MCP as `load`.
+
 ### Enter a week at once
 
 `Weeks` turns a sheet of cells into records, such as the hours of a timesheet.
