@@ -78,6 +78,9 @@ func (o *OwnField) allows(by any, v string) bool {
 // picks lists the choices that a person has for a field of this record.
 func (a *Engine) picks(r *Resource, f Field, x Row, now any) []string {
 	list := openChoices(f, now)
+	if a.main().ownTexts() != nil {
+		list = slices.DeleteFunc(slices.Clone(list), func(v string) bool { return v != now && !a.spokenChoice(f, v) })
+	}
 	if f.Own == nil || f.Own.Depends == "" {
 		return list
 	}

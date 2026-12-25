@@ -377,6 +377,7 @@ func (a *Engine) as(id Identity) *Engine {
 type roleModel struct {
 	model          *Resource
 	role, words    string
+	texts          *phrases
 	catalog, trims []Resource
 }
 
@@ -393,7 +394,7 @@ func (a *Engine) roleModel(reader *Engine, role string, policy Policy) (catalog,
 			fmt.Fprintf(&words, "\x00%s\x00%s", p.Field, p.Alias)
 		}
 	}
-	key := roleModel{role: role, words: words.String()}
+	key := roleModel{role: role, words: words.String(), texts: reader.words()}
 	if len(a.model) > 0 {
 		key.model = &a.model[0]
 	}
@@ -401,24 +402,27 @@ func (a *Engine) roleModel(reader *Engine, role string, policy Policy) (catalog,
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	for _, k := range c.known {
-		if k.model == key.model && k.role == role && k.words == key.words {
+		if k.model == key.model && k.role == role && k.words == key.words && k.texts == key.texts {
 			return k.catalog, k.trims
 		}
 	}
 	// The words are the same for every role, so the roles share them.
 	for _, k := range c.known {
-		if k.model == key.model && k.words == key.words {
+		if k.model == key.model && k.words == key.words && k.texts == key.texts {
 			key.catalog = k.catalog
 		}
 	}
 	if key.catalog == nil {
 		key.catalog = a.catalog(false)
-		if reader.execution().Language != "en" {
+		if key.texts != nil || reader.execution().Language != "en" {
 			for n := range key.catalog {
 				r := &key.catalog[n]
 				r.many = reader.word(r.Route)
 				for i := range r.Fields {
 					r.Fields[i] = reader.localized(r.Fields[i])
+				}
+				if r.Own != nil && key.texts != nil {
+					key.texts.ownSpokenList(r)
 				}
 			}
 		}

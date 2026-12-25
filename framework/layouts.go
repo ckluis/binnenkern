@@ -350,7 +350,7 @@ func (a *Engine) layoutRow(route, text string) Row {
 	if a.policy != nil || a.main().config.OwnFields == nil {
 		return nil
 	}
-	a = a.full()
+	a = a.full().asMade()
 	resources := []Row{}
 	for _, name := range leaving(a.config.OwnFields.Resources, a.isLine) {
 		_, changed := a.config.Layouts[name]

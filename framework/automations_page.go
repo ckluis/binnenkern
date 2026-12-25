@@ -520,7 +520,7 @@ func (a *Engine) either(parts []string) string {
 
 // lowerIn writes the name of a day as it stands in the middle of a sentence.
 func lowerIn(a *Engine, day string) string {
-	if a.words() == nil {
+	if a.words().english() {
 		return label(day)
 	}
 	return strings.ToLower(a.word(day))

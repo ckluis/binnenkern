@@ -191,7 +191,9 @@ func (a *Engine) tr(key string, fallback ...string) string {
 	return key
 }
 func (a *Engine) localized(f Field) Field {
-	if p := a.words(); p != nil {
+	if p := a.words(); p != nil && f.Own != nil {
+		f = p.ownSpoken(f)
+	} else if p != nil {
 		if name, ok := p.text(f.Label); ok {
 			f.Label = name
 		} else if one, ok := strings.CutSuffix(f.Label, " ID"); ok {

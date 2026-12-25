@@ -126,6 +126,7 @@ func (a *Engine) hearsPeople(id Identity) bool {
 // ripple tells the open pages which lists changed. The caller holds the engine.
 // Without a list of what changed every page looks again.
 func (a *Engine) ripple(touched map[string]map[int]bool, whole bool) {
+	a.gatherWords(touched, whole)
 	p := &a.pulse
 	p.mu.Lock()
 	defer p.mu.Unlock()

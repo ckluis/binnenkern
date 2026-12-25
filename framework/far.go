@@ -511,11 +511,16 @@ func (a *Engine) many(ctx context.Context, tx *sql.Tx, r Resource) (many bool, e
 	if slices.Contains(a.config.Singles, r.Route) {
 		return false, nil
 	}
-	if a.opt.CheckOnly {
+	if a.opt.CheckOnly || a.staysNear(r.Route) {
 		return false, nil
 	}
 	e = tx.QueryRowContext(ctx, "SELECT count(*)>=$1 FROM (SELECT FROM "+a.db.schema+q(r.Table)+" LIMIT $1) t", a.keeps()+1).Scan(&many)
 	return
+}
+
+// staysNear marks the translations of an administrator. Every page needs them.
+func (a *Engine) staysNear(route string) bool {
+	return slices.Contains(a.ownTexts().resources(), route)
 }
 func (a *Engine) highest(ctx context.Context, tx *sql.Tx, r Resource) (top int, e error) {
 	e = tx.QueryRowContext(ctx, "SELECT coalesce(max("+q(r.prefix()+"_id")+"),0) FROM "+a.db.schema+q(r.Table)).Scan(&top)
@@ -802,7 +807,7 @@ func (a *Engine) scatter(ctx context.Context) error {
 	defer tx.Rollback()
 	distant := map[string]*far{}
 	for _, r := range a.model {
-		if len(a.state.Rows[r.Route]) > a.keeps() {
+		if len(a.state.Rows[r.Route]) > a.keeps() && !a.staysNear(r.Route) {
 			if distant[r.Route], e = a.setFar(ctx, tx, r); e != nil {
 				return e
 			}

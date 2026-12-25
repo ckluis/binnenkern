@@ -131,7 +131,8 @@ func (a *Engine) said(value any) string {
 func (a *Engine) labelOf(word string) string {
 	if isOwnList(word) {
 		if r := a.main().resource(word); r != nil {
-			return r.plural()
+			name, _ := a.words().own(r.plural())
+			return name
 		}
 	}
 	return a.word(word)
@@ -691,7 +692,7 @@ func (a *Engine) ownLists() Row {
 	if a.policy != nil || a.main().config.OwnFields == nil || a.main().config.OwnFields.Lists == nil {
 		return nil
 	}
-	a = a.full()
+	a = a.full().asMade()
 	c := a.config.OwnFields.Lists
 	lists, away, roles, first := []Row{}, []Row{}, slices.Sorted(maps.Keys(a.config.Policies)), ""
 	for _, r := range a.model {

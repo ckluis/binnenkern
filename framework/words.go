@@ -13,9 +13,16 @@ import (
 // of its pages and scripts, its settings and its fields.
 func (a *Engine) Words() []string {
 	seen := map[string]bool{}
+	a.eachText(func(s, _ string) { seen[s] = true })
+	return slices.Sorted(maps.Keys(seen))
+}
+
+// eachText finds them, with the list or the page that each one belongs to.
+func (a *Engine) eachText(use func(text, where string)) {
+	where := ""
 	found := func(s string) {
 		if s = strings.TrimSpace(s); s != "" && hasWords(s) {
-			seen[s] = true
+			use(s, where)
 		}
 	}
 	each := func(s string) string { found(s); return s }
@@ -24,6 +31,7 @@ func (a *Engine) Words() []string {
 			return nil
 		}
 		raw, e := os.ReadFile(path)
+		where = placeOf(a.opt.Dir, path)
 		switch {
 		case e != nil:
 		case strings.HasSuffix(path, ".html"):
@@ -33,6 +41,7 @@ func (a *Engine) Words() []string {
 		}
 		return nil
 	})
+	where = ""
 	eachWord(a.config, found)
 	if c := a.config.Portal; c != nil {
 		asked := []PortalInput{}
@@ -71,6 +80,11 @@ func (a *Engine) Words() []string {
 		}
 	}
 	for _, r := range a.model {
+		if r.Own != nil {
+			// What an administrator made has texts of its own.
+			continue
+		}
+		where = r.Route
 		if a.isLine(r.Route) || r.Own == nil {
 			found(label(r.Route))
 		}
@@ -97,7 +111,6 @@ func (a *Engine) Words() []string {
 			}
 		}
 	}
-	return slices.Sorted(maps.Keys(seen))
 }
 
 func scriptTexts(src string, found func(string)) {
@@ -110,7 +123,7 @@ func scriptTexts(src string, found func(string)) {
 
 // withoutUse is a text without the word that tells where a translation is for.
 func withoutUse(s string) string {
-	for _, use := range []string{" (state)", " (action)", " (customer)"} {
+	for _, use := range []string{" (state)", " (action)", " (customer)", ownWord} {
 		s = strings.TrimSuffix(s, use)
 	}
 	return s

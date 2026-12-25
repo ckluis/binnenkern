@@ -2093,6 +2093,29 @@ binnenkern words -app app -language nl -save
 
 The first command fails while something is missing, so a test run can use it. An application does not start with a file in which a translation fills in something else than the English text.
 
+### Let an administrator translate
+
+An administrator can add a language and change texts while the application runs. Give the framework two lists to keep them in:
+
+```json
+"Languages": {
+  "Texts": {
+    "Resource": "own_texts", "Language": "otx_language", "Text": "otx_text", "Words": "otx_words",
+    "Added": "own_languages", "Locale": "oln_locale", "On": "oln_on"
+  }
+}
+```
+
+`Resource` has a record for each changed text: the language, such as `nl`, the English text and the words that people read in its place. Those words come before the ones in the files, and without words the text of the file counts again. `Added` has a record for each added language: one of the `Regions`, and whether people can choose it yet. `Words` is optional, all others are required. Only the framework writes these lists.
+
+- **`{{languageTexts}}`** gives an administrator what a page needs: the languages with how much is missing, and the texts of the one that the page asks for with `in`, `show` (`missing`, `changed`, `own` or `all`), `q` and `page`. Each text has the place where it shows. Everybody else gets nothing.
+- **`POST /api/translations`** changes something: `{"op":"add","locale":"de-DE"}`, `{"op":"on","language":"de"}` or `off`, and `{"op":"save","language":"de","text":"Sales orders","words":"Aufträge"}`. The next page that somebody opens has it, on every server.
+- **`GET /api/translations/file`** with `language`, `show` and `format` (`csv` or `json`) gives a file for a translator. `POST` with `file` and `language` brings it back. Lines that lose `{1}`, hold markup or are not in the application are left out and listed, and the rest is saved.
+- **Own fields, lists and forms** can be translated too, with ` (own)` after their text. The pages where an administrator makes them keep the original words. An added choice such as "Red" is stored as it is, and shows as "Rood".
+- **English** can be reworded in the same way, for a company that calls its customers members.
+
+Words are plain text: `<`, `>` and double braces are refused, and straight double quotes become curved ones, because the words go into templates. All companies of a workspace share the texts of the first. Until people can choose a language, a browser that asks for it gets English texts with the dates and numbers of its region.
+
 ### Let people choose the time zone
 
 `TimeZone` in `app.json` decides when a day begins and what the clock says, for everybody. `"Zone": {"Resource": "company", "Field": "cpy_zone"}` reads it from the first record of a list instead, so that people set it themselves. The field is an optional text with a name such as `Europe/Amsterdam`. In a template, `businessZone` is the zone that counts now, and `zones` lists common ones for a choice.

@@ -1469,7 +1469,7 @@ func (a *Engine) ownList(route string) Row {
 	if a.policy != nil {
 		return nil
 	}
-	a = a.full()
+	a = a.full().asMade()
 	c := a.config.OwnFields
 	if c == nil {
 		return nil

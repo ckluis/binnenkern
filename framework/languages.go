@@ -35,7 +35,9 @@ var ownLanguages embed.FS
 
 // phrases are the texts of one language.
 type phrases struct {
-	lang  string
+	lang string
+	// all are the texts as they were written.
+	all   map[string]string
 	exact map[string]string
 	// shapes are the texts with something to fill in, by their first word.
 	shapes map[string][]shape
@@ -52,7 +54,7 @@ type shape struct {
 var gap = regexp.MustCompile(`\{([1-9]|[a-z][a-z_]*)\}`)
 
 func newPhrases(lang string, all map[string]string) (*phrases, error) {
-	p := &phrases{lang: lang, exact: map[string]string{}, shapes: map[string][]shape{}}
+	p := &phrases{lang: lang, all: all, exact: map[string]string{}, shapes: map[string][]shape{}}
 	for _, from := range slices.Sorted(maps.Keys(all)) {
 		to := all[from]
 		if strings.TrimSpace(to) == "" {
@@ -198,22 +200,29 @@ func readLanguages(dir string) (map[string]*phrases, error) {
 	}
 	out := map[string]*phrases{}
 	for lang, texts := range all {
-		p, e := newPhrases(lang, texts)
+		p, e := buildPhrases(lang, texts)
 		if e != nil {
-			return nil, fmt.Errorf("language %s: %w", lang, e)
-		}
-		formal := maps.Clone(texts)
-		for from, to := range texts {
-			if s, ok := strings.CutSuffix(from, " (customer)"); ok && to != "" {
-				formal[s] = to
-			}
-		}
-		if p.outside, e = newPhrases(lang, formal); e != nil {
 			return nil, fmt.Errorf("language %s: %w", lang, e)
 		}
 		out[lang] = p
 	}
 	return out, nil
+}
+
+// buildPhrases makes the texts for colleagues and those for customers.
+func buildPhrases(lang string, texts map[string]string) (*phrases, error) {
+	p, e := newPhrases(lang, texts)
+	if e != nil {
+		return nil, e
+	}
+	formal := maps.Clone(texts)
+	for from, to := range texts {
+		if s, ok := strings.CutSuffix(from, " (customer)"); ok && to != "" {
+			formal[s] = to
+		}
+	}
+	p.outside, e = newPhrases(lang, formal)
+	return p, e
 }
 
 // spokenAttributes are the attributes that people read or hear.
@@ -515,6 +524,10 @@ func translateAction(action string, each func(string) string) string {
 			if e == nil && reads && hasWords(text) {
 				key, verbs := gaps(text)
 				if to := each(key); to != key {
+					if top.name == "printf" {
+						// A percent sign in the words is no verb.
+						to = strings.ReplaceAll(strings.ReplaceAll(to, "%%", "%"), "%", "%%")
+					}
 					t = strconv.Quote(ungap(to, verbs))
 				}
 			}
@@ -568,10 +581,15 @@ type Languages struct {
 	// Parties are fields of customers and suppliers, by their list. What goes to
 	// them is in their language.
 	Parties map[string]string `json:"Parties,omitempty"`
+	// Texts lets an administrator add languages and change texts.
+	Texts *OwnTexts `json:"Texts,omitempty"`
 }
 
 func (a *Engine) checkLanguages() error {
 	if _, e := readLanguages(a.opt.Dir); e != nil {
+		return e
+	}
+	if e := a.checkOwnTexts(); e != nil {
 		return e
 	}
 	c := a.config.Languages
@@ -717,7 +735,7 @@ func (a *Engine) towards(route string, id int) *Engine {
 }
 
 // ownNames are the names of languages in the language itself.
-var ownNames = map[string]string{"ar": "العربية", "cs": "Čeština", "da": "Dansk", "de": "Deutsch", "en": "English", "es": "Español", "fi": "Suomi", "fr": "Français", "he": "עברית", "it": "Italiano", "ja": "日本語", "ko": "한국어", "nb": "Norsk", "nl": "Nederlands", "pl": "Polski", "pt": "Português", "sv": "Svenska", "tr": "Türkçe", "uk": "Українська", "zh": "中文"}
+var ownNames = map[string]string{"ar": "العربية", "bg": "Български", "cs": "Čeština", "da": "Dansk", "de": "Deutsch", "el": "Ελληνικά", "en": "English", "es": "Español", "et": "Eesti", "fi": "Suomi", "fr": "Français", "he": "עברית", "hr": "Hrvatski", "hu": "Magyar", "it": "Italiano", "ja": "日本語", "ko": "한국어", "lt": "Lietuvių", "lv": "Latviešu", "nb": "Norsk", "nl": "Nederlands", "pl": "Polski", "pt": "Português", "ro": "Română", "sk": "Slovenčina", "sl": "Slovenščina", "sv": "Svenska", "tr": "Türkçe", "uk": "Українська", "zh": "中文"}
 
 // localeLabel writes a region such as nl-NL the way a person chooses it.
 func localeLabel(s string) string {
@@ -726,7 +744,7 @@ func localeLabel(s string) string {
 	}
 	name, country := ownNames[s[:2]], s[3:]
 	switch {
-	case name == "" || slices.Contains([]string{"cs-CZ", "da-DK", "he-IL", "ja-JP", "ko-KR", "nb-NO", "sv-SE", "uk-UA"}, s) || strings.ToUpper(s[:2]) == country:
+	case name == "" || slices.Contains([]string{"cs-CZ", "da-DK", "el-GR", "et-EE", "he-IL", "ja-JP", "ko-KR", "nb-NO", "sl-SI", "sv-SE", "uk-UA"}, s) || strings.ToUpper(s[:2]) == country:
 		return name
 	case country == "GB":
 		country = "UK"
@@ -788,7 +806,15 @@ func (a *Engine) full() *Engine {
 	return a.main().speaking(a.execution().Locale)
 }
 
+// phrases are the texts of a language: those of the files, with what an
+// administrator wrote in their place.
 func (a *Engine) phrases(lang string) *phrases {
+	if lang == "" {
+		return nil
+	}
+	return a.reworded(lang, a.shippedPhrases(lang))
+}
+func (a *Engine) shippedPhrases(lang string) *phrases {
 	if lang == "" || lang == "en" {
 		return nil
 	}
@@ -853,6 +879,11 @@ func (p *phrases) word(value string) string {
 	if p == nil {
 		return text
 	}
+	if _, written := verbatim.Load(value); written {
+		if to, ok := p.own(value); ok {
+			return to
+		}
+	}
 	if to, ok := p.exact[text+" (state)"]; ok {
 		return to
 	}
@@ -882,6 +913,7 @@ func (a *Engine) inLanguage() []Resource {
 		}
 	}
 	key.config = translated(reflect.ValueOf(a.config), "", p).Interface().(Config)
+	key.config.Layouts = p.ownSpokenLayouts(key.config.Layouts)
 	key.model = slices.Clone(top.model)
 	for i := range key.model {
 		r := &key.model[i]
@@ -889,6 +921,9 @@ func (a *Engine) inLanguage() []Resource {
 		r.Fields = slices.Clone(r.Fields)
 		for j := range r.Fields {
 			r.Fields[j] = a.localized(r.Fields[j])
+		}
+		if r.Own != nil {
+			p.ownSpokenList(r)
 		}
 	}
 	if len(c.known) >= 12 {
@@ -1371,7 +1406,7 @@ var dayWord = regexp.MustCompile(`\p{L}+`)
 // languages than English have the day before the month.
 func (a *Engine) when(t time.Time, layout string) string { return a.words().when(t, layout) }
 func (p *phrases) when(t time.Time, layout string) string {
-	if p == nil {
+	if p.english() {
 		return t.Format(layout)
 	}
 	layout = strings.NewReplacer("January 2, 2006", "2 January 2006", "January 2006", "January 2006", "Jan 2006", "Jan 2006", "Monday, January 2", "Monday 2 January", "Jan 2, 2006", "2 Jan 2006", "January 2", "2 January", "Jan 2", "2 Jan").Replace(layout)

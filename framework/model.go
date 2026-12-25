@@ -498,6 +498,7 @@ type Engine struct {
 	sources       sources
 	roles         roleModels
 	spoken        spokenModels
+	texts         textBook
 	matched       matched
 	stopReports   context.CancelFunc
 	thinking      thinking
@@ -882,6 +883,7 @@ func Open(o Options) (*Engine, error) {
 			return nil, e
 		}
 	}
+	a.gatherWords(nil, true)
 	a.first.seen.Store(int64(a.state.Taken))
 	a.newsFrom = a.state.Revision
 	if !o.InitDatabase && !o.CheckOnly {

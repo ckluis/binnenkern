@@ -122,7 +122,7 @@ func (a *Engine) main() *Engine {
 
 // guarded lists the resources that only the framework writes.
 func (a *Engine) guarded() []string {
-	out := slices.Concat(a.config.Discussions.resources(), a.config.Files.resources(), a.config.Writing.resources(), a.config.Canvas.resources(), a.config.Assistant.resources(), a.config.Calendar.kept(), a.config.Calls.resources())
+	out := slices.Concat(a.config.Discussions.resources(), a.config.Files.resources(), a.config.Writing.resources(), a.config.Canvas.resources(), a.config.Assistant.resources(), a.config.Calendar.kept(), a.config.Calls.resources(), a.ownTexts().resources())
 	if a.config.Mail != nil {
 		out = append(out, a.config.Mail.Emails.Resource)
 		if b := a.config.Mail.Boxes; b != nil {
