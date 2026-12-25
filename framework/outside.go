@@ -125,6 +125,22 @@ type access struct {
 	Value   string `json:"value,omitempty"`
 }
 
+// without takes the address and the key out of what a service says. It may
+// repeat only the last word of a key, or only the path of the address.
+func (x access) without(text string) string {
+	list := append(strings.Fields(x.Value), x.Value, x.Address)
+	if u, e := url.Parse(x.Address); e == nil {
+		list = append(list, u.RequestURI(), u.EscapedPath(), u.Path, u.RawQuery)
+	}
+	slices.SortFunc(list, func(x, y string) int { return len(y) - len(x) })
+	for _, secret := range list {
+		if len(secret) > 3 && !strings.EqualFold(secret, "bearer") && !strings.EqualFold(secret, "basic") {
+			text = strings.ReplaceAll(text, secret, "…")
+		}
+	}
+	return text
+}
+
 // callRequest is a call as it waits. Key stays the same for every try.
 type callRequest struct {
 	Method string `json:"method"`
@@ -333,12 +349,7 @@ func (a *Engine) ring(ctx context.Context, x access, q callRequest) (string, err
 	}
 	defer res.Body.Close()
 	raw, _ := io.ReadAll(io.LimitReader(res.Body, 4<<10))
-	said := strings.ToValidUTF8(string(raw), "")
-	for _, secret := range []string{x.Value, x.Address} {
-		if secret != "" {
-			said = strings.ReplaceAll(said, secret, "…")
-		}
-	}
+	said := x.without(strings.ToValidUTF8(string(raw), ""))
 	said = strings.TrimSpace(strconv.Itoa(res.StatusCode) + " " + http.StatusText(res.StatusCode) + " " + excerpt(strings.Join(strings.Fields(said), " "), 200))
 	switch code := res.StatusCode; {
 	case code < 300:
@@ -571,11 +582,10 @@ func (a *Engine) makeCalls(ctx context.Context) (bool, error) {
 	}
 	all.Wait()
 	for i, x := range list {
-		if e := a.settleCall(x, said[i], wrong[i]); e != nil {
-			return false, e
-		}
+		// What became of the others is saved also when one of them cannot be.
+		e = errors.Join(e, a.settleCall(x, said[i], wrong[i]))
 	}
-	return len(list) > 0, nil
+	return len(list) > 0, e
 }
 
 // due lists the first call for each service, when its time has come.

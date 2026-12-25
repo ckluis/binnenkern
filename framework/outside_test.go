@@ -354,3 +354,20 @@ func TestOutside(t *testing.T) {
 		t.Fatal(calls())
 	}
 }
+
+func TestOutsideKeepsSecrets(t *testing.T) {
+	x := access{Address: "https://hooks.example.com/in/7f3a9c?token=q1w2e3", Header: "Authorization", Value: "Bearer s3cr3t-key"}
+	said := x.without(`no Bearer s3cr3t-key; key s3cr3t-key; https://hooks.example.com/in/7f3a9c?token=q1w2e3; /in/7f3a9c; token=q1w2e3; fine`)
+	for _, word := range []string{"s3cr3t", "7f3a9c", "q1w2e3"} {
+		if strings.Contains(said, word) {
+			t.Fatal(said)
+		}
+	}
+	if !strings.HasSuffix(said, "fine") {
+		t.Fatal(said)
+	}
+	// Without a path there is nothing to hide in it.
+	if said = (access{Address: "https://example.com/"}).without("a/b is fine"); said != "a/b is fine" {
+		t.Fatal(said)
+	}
+}
