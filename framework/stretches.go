@@ -34,6 +34,8 @@ type Stretch struct {
 	Refusal string  `json:"Refusal,omitempty"`
 	// Roster is for stretches that are planned ahead for a team.
 	Roster *Roster `json:"Roster,omitempty"`
+	// Door is for a clock that several people use from one device.
+	Door *Door `json:"Door,omitempty"`
 }
 
 // A Roster plans the stretches of a team week by week.
@@ -73,6 +75,7 @@ const (
 )
 
 func (a *Engine) checkStretches() error {
+	doors := 0
 	for route, g := range a.config.Stretches {
 		r := a.resource(route)
 		bad := func(what string) error { return fmt.Errorf("the hours of %s need %s", route, what) }
@@ -103,6 +106,14 @@ func (a *Engine) checkStretches() error {
 		}
 		if !a.steady(route, g.Open) {
 			return bad("a view of what counts that does not change with the day")
+		}
+		if g.Door != nil {
+			if doors++; doors > 1 {
+				return bad("no second clock at the door")
+			}
+			if e := a.checkDoor(route, r, g.Door); e != nil {
+				return e
+			}
 		}
 		if g.Roster == nil {
 			continue

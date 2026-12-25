@@ -79,7 +79,7 @@ func (root *Engine) Handler() http.Handler {
 		w.Header().Set("Content-Security-Policy", "default-src 'self'; frame-ancestors 'none'; object-src 'none'; base-uri 'none'; form-action 'self'")
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		// People outside get nothing else from here on, whatever they ask for.
-		if root.portalHTTP(w, r, alone) {
+		if root.portalHTTP(w, r, alone) || root.doorHTTP(w, r, alone) {
 			return
 		}
 		dead := &deadEnd{ResponseWriter: w, solved: root.opt.ReadAPI || !navigates(r)}
@@ -320,7 +320,7 @@ func (root *Engine) Handler() http.Handler {
 			if a.regionalHTTP(w, r) {
 				return
 			}
-			if a.accessHTTP(w, r, !reader) || a.outsidersHTTP(w, r, !reader) {
+			if a.accessHTTP(w, r, !reader) || a.doorsHTTP(w, r) || a.outsidersHTTP(w, r, !reader) {
 				return
 			}
 		}

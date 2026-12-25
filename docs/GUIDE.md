@@ -2033,6 +2033,30 @@ One person cannot have two stretches in the view `Open` at the same time. A stre
 
 Use `Keepers` with `Adds` to let only the lead of a team plan, and `Shown` in `Circles` to keep drafts from the members.
 
+### One clock for several people
+
+`Door` in a stretch puts its clock on a device that several people use, such as a tablet next to the entrance. The address is `/door/`.
+
+```json
+"Stretches": {"clockings": {..., "Door": {"Title": "Clock", "People": "employees", "User": "emp_usr_fk", "Scope": "clocks",
+  "In": "clock_in", "Out": "clock_out", "Runs": "running", "Keepers": ["people"], "Style": "signin.css"}}}
+```
+
+`People` are the records with a user, and `Scope` is the view of those who use the clock. `In` is an action on such a record, `Out` one on the stretch, and `Runs` the view of stretches that have not ended. Both actions keep their own rules.
+
+- **The device** gets a key from a link that works once, for one hour. The key opens `/door/` and nothing else. Setting up a device ends the session of whoever does it there.
+- **A code** of six digits belongs to one person. It is kept as a hash, apart from the records and the sign-ins. After five wrong codes somebody waits a quarter of an hour, and after thirty in a row the code stops.
+- **The screen** shows names. After the right code it shows the time that somebody starts or stops, then goes back to the names. Nobody sees whether a colleague is there. The history says that somebody was at a door, and not at which one.
+
+An application needs a page `/doors` for the `Keepers`, and forms on `/clock` where people choose a code. `{{doors}}` gives those pages `devices`, `people`, and once after a form `link` or `new`. The forms post to the page itself, with `data-plain`:
+
+| Page | `do` | Fields |
+|---|---|---|
+| `/doors` | `add` | `name` of the device |
+| `/doors` | `link`, `remove` | `id` of the device |
+| `/doors` | `code` | `id` of the person, who gets a new code |
+| `/clock` | | `code` and `again` |
+
 ### Pay more for some hours
 
 `Extras` works out which hours of a document pay more, such as those at night, in a weekend, on a closed day or above the contract. Users write the rules, since they differ by company and country. The app ships none.

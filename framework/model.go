@@ -582,7 +582,9 @@ type Engine struct {
 	door *book
 	// lobby is the same for people outside, who have a book of their own.
 	// external marks the engine that only serves their sign-in.
-	lobby    *Engine
+	lobby *Engine
+	// hall is the same for the clock at the door, see Door.
+	hall     *Engine
 	external bool
 	// The records a planned extension has to write.
 	upgraded *State
@@ -861,6 +863,10 @@ func Open(o Options) (*Engine, error) {
 		return nil, e
 	}
 	if e := a.openLobby(); e != nil {
+		a.Close()
+		return nil, e
+	}
+	if e := a.openHall(); e != nil {
 		a.Close()
 		return nil, e
 	}

@@ -23,6 +23,7 @@ type view struct {
 	// trouble is set on the page about a dead end.
 	trouble *trouble
 	visit   *visit
+	door    *doorSaid
 	box     Row
 	// fields remembers what field found, because totals ask for every row.
 	fields      map[string]Field
@@ -599,6 +600,7 @@ func (v *view) functions(ctx Row) template.FuncMap {
 		"combinations": func(route string, id any) (*combinationGrid, error) { return v.a.combinations(route, num(id)) },
 		"week":         v.weekPage,
 		"roster":       v.a.roster,
+		"doors":        v.doors,
 		"extras":       v.a.extraList,
 		"tryExtras":    func(route string) (Row, error) { return v.a.extraTrial(route, v.args.Get) },
 		"businessZone": func() string { return v.a.location().String() },
@@ -1017,7 +1019,8 @@ func (a *Engine) newView(r *http.Request) *view {
 	if c, e := r.Cookie(calendarCookie); e == nil && a.config.Calendar != nil {
 		zone, _ = url.QueryUnescape(c.Value)
 	}
-	return &view{a: a, path: r.URL.Path, args: r.URL.Query(), cache: map[string][]Row{}, visit: visitOf(r), trouble: troubleOf(r), chosenZone: zone}
+	said, _ := r.Context().Value(doorKey{}).(*doorSaid)
+	return &view{a: a, door: said, path: r.URL.Path, args: r.URL.Query(), cache: map[string][]Row{}, visit: visitOf(r), trouble: troubleOf(r), chosenZone: zone}
 }
 
 // dependsOn names the field of a record that decides which linked records a
