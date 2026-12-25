@@ -301,10 +301,16 @@ td:nth-child(2){font-weight:750;white-space:nowrap;font-size:20px;letter-spacing
    <li><a href="https://ckluis.github.io/binnenkern-erp/#purchase">Approvals, with limits per person</a></li>
    <li><a href="https://ckluis.github.io/binnenkern-erp/#home">An inbox of what waits for you</a></li>
    <li><a href="https://ckluis.github.io/binnenkern-erp/#access">Invites, passwords and passkeys</a></li>
-   <li><a href="https://ckluis.github.io/binnenkern-erp/#talk">Discussions on any record</a></li>
+   <li><a href="https://ckluis.github.io/binnenkern-erp/#messages">Chat, video calls and shared documents</a></li>
    <li><a href="https://ckluis.github.io/binnenkern-erp/#email">Email with templates and PDFs</a></li>
+   <li><a href="https://ckluis.github.io/binnenkern-erp/#portal">A portal for your customers</a></li>
+   <li><a href="https://ckluis.github.io/binnenkern-erp/#automations">Automations an administrator can build</a></li>
+   <li><a href="https://ckluis.github.io/binnenkern-erp/#reports">Reports and dashboards people build themselves</a></li>
+   <li><a href="https://ckluis.github.io/binnenkern-erp/#assistant">An assistant that runs on your own AI key</a></li>
+   <li><a href="https://ckluis.github.io/binnenkern-erp/#languages">More than one language, with Dutch included</a></li>
    <li><a href="https://ckluis.github.io/binnenkern-erp/#lists">Filters, saved views and bulk actions</a></li>
    <li><a href="https://ckluis.github.io/binnenkern-erp/#import">CSV imports you can undo</a></li>
+   <li>Sign-up for new customers, each with their own database</li>
    <li>History, help, an API and tools for AI assistants</li>
   </ul></div>
  </div>
@@ -321,8 +327,8 @@ td:nth-child(2){font-weight:750;white-space:nowrap;font-size:20px;letter-spacing
   <a href="https://ckluis.github.io/binnenkern-erp/#home"><span><img loading="lazy" src="img/home.webp" width="1200" height="878" alt="The home page of someone in finance, with overdue invoices."></span><b>A morning list for finance</b></a>
  </div>
  <dl class="nums">
-  <div><dt>171</dt><dd>kinds of record, from leads to payslips</dd></div>
-  <div><dt>244</dt><dd>things people can do to them, each with its own rules</dd></div>
+  <div><dt>251</dt><dd>kinds of record, from leads to payslips</dd></div>
+  <div><dt>338</dt><dd>things people can do to them, each with its own rules</dd></div>
   <div><dt>0</dt><dd>lines of server code written for it. The framework runs the definitions.</dd></div>
  </dl>
  <a class="cta go" href="https://ckluis.github.io/binnenkern-erp/">See a whole product built on it <svg viewBox="0 0 18 14" fill="none" stroke="currentColor" stroke-width="2.4" aria-hidden="true"><path d="M1 7h15M10 1l6 6-6 6"/></svg></a>
@@ -333,7 +339,8 @@ td:nth-child(2){font-weight:750;white-space:nowrap;font-size:20px;letter-spacing
  <ul class="no">
   <li><h3>You’re making a game, a social app or a website.</h3><p>Binnenkern is for software where people work on records together: customers, orders, cases, bookings, jobs. Outside that, it’s the wrong tool.</p></li>
   <li><h3>You need it certified and supported today.</h3><p>This is a preview. It has no security certification, no support contract and no promise yet that the next version won’t change things. Build a prototype on it. Don’t put real customer data in it until your own people have checked it.</p></li>
-  <li><h3>Thousands of people will save at the same moment.</h3><p>Changes are saved one at a time. That’s quick, a few thousandths of a second each, but it’s a ceiling. Your engineers should test it against your numbers.</p></li>
+  <li><h3>You want every connection proven.</h3><p>The assistant, email, company sign-in and automations that call another service were tested against stand-ins, not against the real companies behind them. Try yours before you promise it to a customer.</p></li>
+  <li><h3>Thousands of people will save at the same moment.</h3><p>Changes are decided one at a time. In our test with 32 people saving without a pause, the sample took 224 orders a second. That’s plenty for most companies, but it’s a ceiling. Your engineers should test it against your numbers.</p></li>
  </ul>
 </div></section>
 
@@ -351,8 +358,9 @@ td:nth-child(2){font-weight:750;white-space:nowrap;font-size:20px;letter-spacing
  <div>
   <details open><summary>Is this a no-code tool?</summary><p>No. Your engineers write the definitions and the screens in ordinary text files, and add their own code where a calculation needs it. You won’t be dragging boxes around, and you won’t hit the wall where the boxes stop.</p></details>
   <details><summary>We have AI writing our code now. Do we still need this?</summary><p>AI makes the first version cheap. It doesn’t make five copies of a rule agree with each other next March. With one definition there’s less to write, less to review and less to get out of step, whoever does the typing.</p></details>
-  <details><summary>Will it look like everyone else’s product?</summary><p>Only if you want it to. The sample ERP has its own look, made with plain HTML and CSS. A designer can change a screen and refresh the page to see it.</p></details>
+  <details><summary>Will it look like everyone else’s product?</summary><p>Only if you want it to. The sample ERP has its own look, made with plain HTML and CSS. A designer can change a file, and the page they have open shows it.</p></details>
   <details><summary>My engineers will say they can build this themselves.</summary><p>They can. Ask them how long the ten tickets at the top of this page would take, and then ask what you’d rather have in that time. After that, send them the other version of this page. It’s written for them and it doesn’t flatter the framework.</p></details>
+  <details><summary>Can customers sign up by themselves?</summary><p>Yes. Somebody leaves an email address, names their company and gets a workspace with a database of its own. It’s off until you turn it on, and it needs a domain of yours. It doesn’t charge anybody, so the payment part is still for you to build.</p></details>
   <details><summary>What if the project stops?</summary><p>You keep the code, the license and your database. You’d have to maintain the framework yourself or move off it, and that’s real work. It’s a fair reason to start with something small.</p></details>
  </div>
 </div></section>
@@ -454,11 +462,11 @@ stale write        409 and a reason</pre></div>
  <h2>Does it hold up past a demo?</h2>
  <p class="lead" style="margin-top:18px;color:var(--k)">The ERP is how we find out. When it needs something the framework lacks, the framework gets it.</p>
  <dl class="nums">
-  <div><dt>0</dt><dd>lines of application Go. There are 8,832 lines of Go tests.</dd></div>
-  <div><dt>2,866</dt><dd>fields in 171 tables, with 244 actions on them</dd></div>
-  <div><dt>824</dt><dd>MCP tools and 616 API paths, none written by hand</dd></div>
+  <div><dt>0</dt><dd>lines of application Go. There are 16,013 lines of Go tests.</dd></div>
+  <div><dt>3,962</dt><dd>fields in 251 tables, with 338 actions on them</dd></div>
+  <div><dt>1,159</dt><dd>MCP tools and 834 API paths, none written by hand</dd></div>
  </dl>
- <p style="margin-top:34px;max-width:66ch">The other side of that zero: registry.json and app.json come to about 66,000 lines of formatted JSON, and the screens are 476 HTML files. The complexity of an ERP didn’t vanish. It moved to a place you can query, diff and test.</p>
+ <p style="margin-top:34px;max-width:66ch">The other side of that zero: registry.json and app.json come to about 89,000 lines of formatted JSON, and the screens are 694 HTML files. The complexity of an ERP didn’t vanish. It moved to a place you can query, diff and test.</p>
  <a class="cta go" href="https://github.com/ckluis/binnenkern-erp">Read the ERP’s source</a>
 </div></section>
 
@@ -482,18 +490,20 @@ binnenkern mistakes -app my-app -rights my-app/rights.txt</pre><button data-copy
   <tr><td>Read one deal, workspace in memory</td><td>0.43 ms</td><td>Median of 20 reads, in process, very small database</td></tr>
   <tr><td>The same read after loading the workspace</td><td>29 ms</td><td>Same test, with the workspace evicted every time</td></tr>
   <tr><td>ERP screens and reports over 10.8 million records</td><td>30 to 200 ms</td><td>On a laptop with PostgreSQL</td></tr>
-  <tr><td>Save a change in the ERP</td><td>2 to 7 ms</td><td>Saves run one after another, so this is also the ceiling</td></tr>
+  <tr><td>Save an order in the ERP, one person</td><td>6 ms</td><td>Median, on a GitHub machine with four processors</td></tr>
+  <tr><td>The same with 32 people saving without a pause</td><td>148 ms</td><td>Median. Together they saved 224 orders per second</td></tr>
   </tbody></table></div>
- <p style="margin-top:24px;max-width:70ch">These come from the maintainer’s own machine and leave out your network. Scripts to repeat them are in the repositories: <a href="https://github.com/ckluis/binnenkern/blob/main/docs/TENANCY.md#reproduce-a-measurement">fleet.sh</a> for the first two and <a href="https://github.com/ckluis/binnenkern-erp#what-is-missing">TestScale</a> for the others.</p>
+ <p style="margin-top:24px;max-width:70ch">The first three come from the maintainer’s own machine. All of them leave out your network. Scripts to repeat them are in the repositories: <a href="https://github.com/ckluis/binnenkern/blob/main/docs/TENANCY.md#reproduce-a-measurement">fleet.sh</a> for the first two, <a href="https://github.com/ckluis/binnenkern-erp#what-is-missing">TestScale</a> for the third and <a href="https://github.com/ckluis/binnenkern-erp/blob/main/saves_test.go">TestSavesPerSecond</a> for the others.</p>
 </div></section>
 
 <section class="band"><div class="in">
  <h2>Reasons to say no</h2>
  <ul class="no">
-  <li><h3>Writes are serialized</h3><p class="dim">Binnenkern commits one write at a time per application. Long lists are read straight from PostgreSQL, so reading isn’t the limit. If you expect heavy concurrent writes, measure first.</p></li>
+  <li><h3>Saves are decided one at a time</h3><p class="dim">Saves that arrive together share a transaction, but Go still decides them in turn, and a second server doesn’t raise that limit. Long lists are read straight from PostgreSQL, so reading isn’t the limit. If you expect heavy concurrent writes, <a href="architecture/#together">look at the numbers</a> and measure your own.</p></li>
   <li><h3>The formats will move</h3><p class="dim">It’s a preview. The catalog format, the APIs and the Go interface can change, and there’s no support window or security certification.</p></li>
   <li><h3>You’ll learn a vocabulary</h3><p class="dim">Suffixes like _acc_fk carry meaning, and app.json has its own keys for limits, lifecycles and inboxes. It’s documented, but it’s a thing to learn that isn’t on anyone’s CV.</p></li>
-  <li><h3>Production is still yours</h3><p class="dim">TLS, rate limits, backups, payments and an identity provider are your job. A native mobile app needs its own client.</p></li>
+  <li><h3>Production is still yours</h3><p class="dim">TLS, rate limits, backups and payments are your job. Passwords, passkeys and sign-in through OpenID Connect are included, SAML and SCIM aren’t. A native mobile app needs its own client.</p></li>
+  <li><h3>Outside services are tested with stand-ins</h3><p class="dim">That goes for the four AI providers, mail servers, identity providers and the calls that automations make. The code follows their published formats, but nobody has run it against a paying account yet. <a href="architecture/#outside">What was tested with what</a></p></li>
  </ul>
 </div></section>
 
@@ -504,7 +514,7 @@ binnenkern mistakes -app my-app -rights my-app/rights.txt</pre><button data-copy
   <details><summary>Can an agent do damage?</summary><p>It gets the permissions of its caller and nothing more. On the focused endpoint, /mcp?focus=guide, it asks for a plan first, and executing needs the receipt of that plan plus a confirmation. If the record changed in between, it needs a new plan. Your agent host still has to put a person in front of that confirmation.</p></details>
   <details><summary>How much of the UI do I have to accept?</summary><p>None of it. Pages are Go html/template files with components, and you write the CSS. Save one and the page you have open shows it. Or skip the pages and use the API from your own client.</p></details>
   <details><summary>How do I get out?</summary><p>Your rows are in typed PostgreSQL tables and the definitions export separately. You’d reimplement the policies and effects in the new system, and that’s most of the work. <a href="https://github.com/ckluis/binnenkern/blob/main/docs/ARCHITECTURE.md#leaving-binnenkern">The steps are written down.</a></p></details>
-  <details><summary>Where’s the rest?</summary><p><a href="architecture/">The architecture page</a> follows one write from the click to the commit and shows what happens when something breaks. <a href="tour/">The interactive tour</a> lets you try the parts one by one. <a href="https://github.com/ckluis/binnenkern/blob/main/docs/GUIDE.md">The guide</a> covers how to use them.</p></details>
+  <details><summary>Where’s the rest?</summary><p><a href="architecture/">The architecture page</a> follows one write from the click to the commit and shows what happens when many people save at once or something breaks. <a href="tour/">The interactive tour</a> lets you try the parts one by one. <a href="https://github.com/ckluis/binnenkern/blob/main/docs/GUIDE.md">The guide</a> covers how to use them.</p></details>
  </div>
 </div></section>
 
