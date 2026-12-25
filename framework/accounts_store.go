@@ -118,7 +118,7 @@ func (s *accountTables) prepare(ctx context.Context) error {
 	// A server whose database user may not make tables starts as well, once
 	// they are there.
 	ready := false
-	if e = tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT FROM pg_attribute WHERE attrelid=to_regclass($1) AND attname='provider' AND NOT attisdropped)", s.sql("@access_control")).Scan(&ready); e != nil || ready {
+	if e = tx.QueryRowContext(ctx, "SELECT to_regclass($2) IS NOT NULL AND EXISTS(SELECT FROM pg_attribute WHERE attrelid=to_regclass($1) AND attname='provider' AND NOT attisdropped)", s.sql("@access_control"), s.sql("@access_pending")).Scan(&ready); e != nil || ready {
 		return e
 	}
 	if _, e = tx.ExecContext(ctx, s.sql(accountDDL)); e != nil {
