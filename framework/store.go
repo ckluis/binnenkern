@@ -33,6 +33,8 @@ type index struct {
 	// Positions in the event list for one record.
 	events  map[subject][]int
 	indexed int
+	// seen notes what a decision reads that is prepared before its turn.
+	seen *reads
 }
 type column struct{ route, key string }
 type total struct {
@@ -79,6 +81,9 @@ func (s State) find(route string, id int) Row {
 	if s.scope != nil {
 		return s.scope.find(route, id)
 	}
+	p := s.reads()
+	p.record(route, id)
+	defer p.looks(func() {})()
 	if h := s.far(route); h != nil {
 		if x, ok := s.over[route][id]; ok {
 			return x.after
@@ -93,6 +98,9 @@ func (s State) find(route string, id int) Row {
 
 // before returns the committed record, also while a transaction is stored.
 func (s State) before(route string, id int) Row {
+	p := s.reads()
+	p.record(route, id)
+	defer p.looks(func() {})()
 	if h := s.far(route); h != nil {
 		if x, ok := s.over[route][id]; ok {
 			return x.before
@@ -104,6 +112,9 @@ func (s State) before(route string, id int) Row {
 
 // size counts the records of a resource.
 func (s State) size(route string) int {
+	if p := s.reads(); p != nil && s.scope == nil {
+		defer p.looks(func() { p.lists[route] = true })()
+	}
 	if s.scope != nil && s.scope.list[route] == nil && s.distant(route) != nil && s.scope.count != nil {
 		return s.scope.count(route)
 	}
@@ -146,6 +157,9 @@ func (s State) all(route string) []Row {
 	if s.scope != nil {
 		return s.scope.all(route)
 	}
+	if p := s.reads(); p != nil {
+		defer p.looks(func() { p.lists[route] = true })()
+	}
 	if h := s.far(route); h != nil {
 		return s.corrected(route, h.all(), func(Row) bool { return true })
 	}
@@ -154,6 +168,9 @@ func (s State) all(route string) []Row {
 
 // edit returns the transaction's own copy of a record.
 func (s *State) edit(route string, id int) Row {
+	p := s.reads()
+	p.record(route, id)
+	defer p.looks(func() {})()
 	if h := s.far(route); h != nil {
 		if x, ok := s.over[route][id]; ok {
 			return x.after
@@ -182,6 +199,9 @@ func (s *State) edit(route string, id int) Row {
 
 // lay notes what a transaction makes of a record that stays in PostgreSQL.
 func (s *State) lay(route string, id int, after Row) {
+	p := s.reads()
+	p.record(route, id)
+	defer p.looks(func() {})()
 	x, ok := s.over[route][id]
 	if !ok {
 		x.before = s.far(route).find(id)
@@ -215,6 +235,9 @@ func (s *State) touch(route string, id int) {
 // put adds a record or replaces the one with the same identifier.
 func (s *State) put(route string, x Row) {
 	id := num(x["id"])
+	p := s.reads()
+	p.record(route, id)
+	defer p.looks(func() {})()
 	if s.far(route) != nil {
 		s.lay(route, id, x)
 		return
@@ -229,6 +252,9 @@ func (s *State) put(route string, x Row) {
 	s.touch(route, id)
 }
 func (s *State) remove(route string, id int) {
+	p := s.reads()
+	p.record(route, id)
+	defer p.looks(func() {})()
 	if s.far(route) != nil {
 		if s.find(route, id) != nil {
 			s.lay(route, id, nil)
@@ -244,6 +270,9 @@ func (s *State) remove(route string, id int) {
 
 // last is the highest identifier in use.
 func (s State) last(route string) int {
+	if p := s.reads(); p != nil {
+		defer p.looks(func() { p.ends[route] = true })()
+	}
 	if h := s.far(route); h != nil {
 		h.mu.Lock()
 		top := h.top
@@ -265,6 +294,9 @@ func (s State) last(route string) int {
 func (s State) where(route, key string, value any) []Row {
 	if s.scope != nil {
 		return s.scope.where(route, key, value)
+	}
+	if p := s.reads(); p != nil {
+		defer p.looks(func() { p.value(route, key, value) })()
 	}
 	var out []Row
 	if s.index == nil {
@@ -301,6 +333,9 @@ func (s State) where(route, key string, value any) []Row {
 
 // sum adds one amount over the records that link to id and that count.
 func (s State) sum(t total, counts func(Row) bool) *big.Rat {
+	if p := s.reads(); p != nil && s.scope == nil {
+		defer p.looks(func() { p.value(t.route, t.link, float64(t.id)) })()
+	}
 	out := new(big.Rat)
 	if s.index == nil || s.touched == nil || s.scope != nil {
 		for _, x := range s.where(t.route, t.link, float64(t.id)) {
@@ -310,7 +345,9 @@ func (s State) sum(t total, counts func(Row) bool) *big.Rat {
 		}
 		return out
 	}
-	out.Set(s.index.sum(t, counts))
+	if !isBorn(t.id) {
+		out.Set(s.index.sum(t, counts))
+	}
 	for touched := range s.touched[t.route] {
 		if x := s.before(t.route, touched); t.covers(x, counts) {
 			out.Sub(out, decimal(x[t.key]))
@@ -413,6 +450,7 @@ func (i *index) recount(a *Engine, route string, spots map[int]spot) {
 func (a *Engine) adopt(s State) {
 	i := s.index
 	touched := s.touched
+	a.noteChanges(&s)
 	defer func() {
 		if b := a.bundle; b != nil {
 			b.note(touched, i == nil || touched == nil)
@@ -470,7 +508,7 @@ func (a *Engine) adopt(s State) {
 	}
 	i.rows, i.revision = s.Rows, s.Revision
 	i.mu.Unlock()
-	s.touched, s.owned, s.over = nil, nil, nil
+	s.touched, s.owned, s.over, s.heard = nil, nil, nil, nil
 	if s.past > 0 {
 		s.past, s.Events = s.past+len(s.Events), nil
 	}
@@ -499,6 +537,7 @@ func (s *State) rechange(i int, list []any) {
 
 // about lists the positions of the events of one record.
 func (s State) about(alias string, id int) []int {
+	s.reads().everything()
 	var out []int
 	i := s.index
 	if i == nil {

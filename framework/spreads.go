@@ -497,7 +497,7 @@ func (a *Engine) book(s *State, b *Booking, doc *Resource, x Row, through any) (
 			one.from = day
 		}
 	}
-	row := Row{"id": float64(max(s.Sequences[r.Route], s.last(r.Route)) + 1), "version": 1.0, r.field(p.Status).Key: partBooked}
+	row := Row{"id": float64(s.next(r.Route)), "version": 1.0, r.field(p.Status).Key: partBooked}
 	for k, v := range a.partRow(p, r, id, len(booked)+1, *one) {
 		row[k] = v
 	}

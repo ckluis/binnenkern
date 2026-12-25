@@ -124,8 +124,7 @@ func (a *Engine) roleWrite(r Resource, id int, in Row, then string) (Row, error)
 	}
 	in = a.keepUnseen(r, id, in)
 	full := a.writer()
-	s := full.state.clone()
-	x, e := full.applyDocument(&s, *full.resource(r.Route), id, in, true, "")
+	s, x, e := full.decideDocument(a.root, *full.resource(r.Route), id, in)
 	if e != nil {
 		return nil, e
 	}

@@ -956,6 +956,9 @@ func (a *Engine) narrowedBy(s *State, route string, rules []Condition, same ...l
 		}
 		root = s.scope.root
 	}
+	if p := root.reads(); p != nil && s.scope == nil {
+		defer p.looks(func() { p.lists[route] = true })()
+	}
 	h, r := root.far(route), a.resource(route)
 	if h == nil || r == nil || len(rules)+len(same) == 0 && a.policy == nil {
 		return s.all(route)

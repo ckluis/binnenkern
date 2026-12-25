@@ -575,7 +575,7 @@ func (c *planner) divide(s *State, m *meeting, o occurrence, x Row, people []Row
 	for was, z := range m.moved {
 		if was >= o.was.Format(momentText) {
 			w := maps.Clone(z)
-			w["id"], w["version"], w[c.cof] = float64(max(s.Sequences[c.c.Route], s.last(c.c.Route))+1), 1.0, float64(id)
+			w["id"], w["version"], w[c.cof] = float64(s.next(c.c.Route)), 1.0, float64(id)
 			s.put(c.c.Route, w)
 		}
 	}

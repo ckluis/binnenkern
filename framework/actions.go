@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net/http"
 	"slices"
 	"sort"
@@ -341,6 +342,8 @@ func (a *Engine) act(name string, in Row, editor bool, trial *State) (Row, error
 	receipt := &actionReceipt{name, id}
 	full := *root.resource(d.Resource)
 	execute := func(state *State, _ Row) (Row, error) {
+		// It can be decided twice, see decideWith.
+		values, inputs := maps.Clone(values), maps.Clone(inputs)
 		updated, err := a.writer().applyOperation(state, full, id, values, true, name)
 		if err != nil {
 			return nil, err
@@ -407,9 +410,18 @@ func (a *Engine) act(name string, in Row, editor bool, trial *State) (Row, error
 	if root.also == nil && root.actionPlan(name, values).Mode == "row" {
 		return a.rowDecision(full, id, receipt, execute)
 	}
-	state := root.state.clone()
-	state.receipt = receipt
-	updated, e := execute(&state, nil)
+	do := func(s *State) (Row, error) {
+		s.receipt = receipt
+		return execute(s, nil)
+	}
+	var state State
+	var updated Row
+	if root.also == nil && d.Forgets == nil {
+		state, updated, e = a.decideWith(root, root.state, d.Resource, []any{name, id, x, values, inputs, picks, attached}, do)
+	} else {
+		state = root.state.clone()
+		updated, e = do(&state)
+	}
 	if e != nil {
 		return nil, e
 	}

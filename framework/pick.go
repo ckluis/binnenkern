@@ -146,6 +146,7 @@ func (l *list) answer(expr string, from ...string) string {
 	text, args := bound(text, l.args)
 	key := text + "\x00" + string(encode(args))
 	h := l.h
+	h.a.state.reads().everything()
 	h.mu.Lock()
 	if h.told == nil || h.toldAt != h.a.state.index.revision || len(h.told) > 1000 {
 		h.told, h.toldAt = map[string]string{}, h.a.state.index.revision

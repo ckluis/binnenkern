@@ -653,6 +653,7 @@ func (a *Engine) movedSince(reader *Engine, d Forecast, place placing, counts fu
 			events = append(events, x.body)
 		}
 	}
+	a.state.reads().everything()
 	for _, e := range a.state.Events {
 		if argString(e, "kind") == r.Alias && argString(e, "at") >= since {
 			events = append(events, e)

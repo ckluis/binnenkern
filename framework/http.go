@@ -3,6 +3,7 @@ package binnenkern
 import (
 	"bytes"
 	"cmp"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -152,9 +153,10 @@ func (root *Engine) Handler() http.Handler {
 		}
 		r.Body = http.MaxBytesReader(w, r.Body, limit)
 		readOnly := r.Method == "GET" || r.Method == "HEAD" || r.Method == "POST" && (r.URL.Path == "/query" || r.URL.Path == "/query/calculate" || r.URL.Path == "/query/references" || r.URL.Path == "/query/quick" || r.URL.Path == "/query/rules" || r.URL.Path == "/query/field" || r.URL.Path == "/query/choices" || r.URL.Path == "/observe/capture" || isPreview(r.URL.Path) || isImportPreview(r.URL.Path))
+		var payload []byte
 		if !readOnly {
-			payload, e := io.ReadAll(r.Body)
-			if e != nil {
+			var e error
+			if payload, e = io.ReadAll(r.Body); e != nil {
 				http.Error(w, "invalid or oversized body", 413)
 				return
 			}
@@ -162,6 +164,332 @@ func (root *Engine) Handler() http.Handler {
 			if r.Method == "POST" && r.URL.Path == "/mcp" && r.Header.Get("Idempotency-Key") == "" {
 				readOnly = readRPC(payload)
 			}
+		}
+		// answer does what the request asks. The caller holds the engine.
+		answer := func(meter *meterWriter, r *http.Request) {
+			w := http.ResponseWriter(meter)
+			a := root
+			id, reader, ok := a.authenticate(r)
+			if v := visitOf(r); !ok && v != nil && v.person != nil {
+				http.Error(w, "Your sign-in has no role here any more. Ask an administrator.", 403)
+				return
+			}
+			if !ok {
+				w.Header().Set("WWW-Authenticate", `Basic realm="Binnenkern"`)
+				http.Error(w, "Sign in required", 401)
+				return
+			}
+			if !root.works(id) && !strings.HasPrefix(r.URL.Path, "/static/") && !strings.HasSuffix(r.URL.Path, ".css") && !strings.HasSuffix(r.URL.Path, ".js") {
+				root.noEntry(w, r, id, inside && (r.URL.Path == "/" || r.URL.Path == root.config.Home))
+				return
+			}
+			w.Header().Set("X-Catalog-Version", fmt.Sprint(root.version))
+			if !readOnly {
+				root.principal = id.Login
+				if root.principal == "" {
+					root.principal = fmt.Sprintf("%s/%d", id.Role, id.User)
+				}
+				root.origin = r.Method + " " + r.URL.Path
+				root.acting = id.User
+			}
+			path := r.URL.Path
+			if inside && path == "/" && !reader && r.Method == "GET" {
+				path = a.config.Home
+				r.URL.Path = path
+			}
+			if r.Method == "GET" && !reader {
+				if target := a.config.Aliases[path]; target != "" {
+					path = target
+					r.URL.Path = target
+				}
+			}
+			if !reader && r.Method == "GET" {
+				if rest, ok := strings.CutPrefix(path, "/"); ok {
+					head, tail, found := strings.Cut(rest, "/")
+					if found && tail != "" && a.config.Aliases["/"+head+"/:id"] != "" && !strings.Contains(tail, "/") {
+						path = strings.Replace(a.config.Aliases["/"+head+"/:id"], ":id", tail, 1)
+						r.URL.Path = path
+					}
+				}
+			}
+			if strings.HasPrefix(path, "/static/") && (!reader || id.Role != "" && (path == "/static/guide.css" || len(root.config.Policies[id.Role].Pages) > 0)) {
+				if strings.HasSuffix(path, ".js") && root.spokenScript(w, r, id, strings.TrimPrefix(path, "/static/")) {
+					return
+				}
+				// Buffered copies also work on hosts that restrict sendfile.
+				files.ServeHTTP(struct{ http.ResponseWriter }{w}, r)
+				return
+			}
+			meter.mark("identity")
+			if path == "/observe/capture" && (!reader || id.Role != "") {
+				root.beginObservation(meter, r, id)
+				root.capture(meter, r)
+				return
+			}
+			if root.access(r, id) != nil {
+				http.Error(w, "audit unavailable", 503)
+				return
+			}
+			if id.Automation != nil && path != "/mcp" {
+				result(w, nil, forbidden)
+				return
+			}
+			if path == "/platform/access" {
+				root.supportPage(w, r, id)
+				return
+			}
+			if path == "/api/operator" {
+				root.supportHTTP(w, r, id)
+				return
+			}
+			if path == "/api/evaluations" {
+				if reader {
+					result(w, nil, forbidden)
+					return
+				}
+				root.evaluationHTTP(w, r, id)
+				return
+			}
+			if id.Role == "delivery" {
+				if path != "/api/privacy/orders" || r.URL.Query().Get("consumer") != id.Destination {
+					result(w, nil, forbidden)
+					return
+				}
+				root.as(id).ordersHTTP(w, r)
+				return
+			}
+			meter.mark("audit")
+			if path == "/observe" || strings.HasPrefix(path, "/observe/") || path == "/api/observe" {
+				root.observeHTTP(meter, r, id, !reader)
+				return
+			}
+			if path != "/api/revision" && path != "/live.js" && path != "/commands.css" && path != "/print.css" && path != "/print.js" && path != "/studio.css" && path != "/access" && path != "/my_access" {
+				root.beginObservation(meter, r, id)
+			}
+			if !readOnly && root.replayCommand(w, r) {
+				return
+			}
+			if id.Role != "" {
+				id.Preferences = root.preferences(id, asks(r))
+				a = root.as(id)
+				speakTo(w, a.words())
+				w.Header().Set("Content-Language", a.execution().Language)
+				w.Header().Add("Vary", "Accept-Language")
+				if a.regionalHTTP(w, r) {
+					return
+				}
+				if a.accessHTTP(w, r, !reader) || a.doorsHTTP(w, r) || a.outsidersHTTP(w, r, !reader) {
+					return
+				}
+			}
+			meter.mark("projection")
+			if !dead.solved && root.rehearsal == nil && !strings.HasPrefix(path, "/api/") {
+				below := meter.ResponseWriter
+				defer func() { a.explainEnd(below, dead, r) }()
+			}
+			if path == "/api/quality" && r.Method == "GET" && (!reader || a.policy != nil) {
+				reply(w, a.qualityReport())
+				return
+			}
+			if path == "/guide.css" && r.Method == "GET" {
+				w.Header().Set("Content-Type", "text/css; charset=utf-8")
+				w.Write([]byte(guideStyle))
+				return
+			}
+			if path == "/query/references" && r.Method == "POST" && (!reader || a.policy != nil) {
+				a.referenceOptions(w, r)
+				return
+			}
+			if path == "/query/quick" && r.Method == "POST" && (!reader || a.policy != nil) {
+				a.quickForm(w, r)
+				return
+			}
+			if path == "/query/rules" && r.Method == "POST" && (!reader || a.policy != nil) {
+				a.rulesHTTP(w, r)
+				return
+			}
+			if path == "/query/choices" && r.Method == "POST" && (!reader || a.policy != nil) {
+				a.choicesHTTP(w, r)
+				return
+			}
+			if path == "/query/field" && r.Method == "POST" && (!reader || a.policy != nil) {
+				a.inlineForm(w, r)
+				return
+			}
+			if path == "/query/calculate" && r.Method == "POST" && (!reader || a.policy != nil) {
+				a.calculateHTTP(w, r)
+				return
+			}
+			if a.exportHTTP(w, r, !reader) || a.importHTTP(w, r, !reader) || a.printHTTP(w, r, !reader) || a.viewsHTTP(w, r, !reader) || a.ownReportsHTTP(w, r, !reader) || a.inboxHTTP(w, r, !reader) || a.discussionsHTTP(w, r, !reader) || a.writingHTTP(w, r, !reader) || a.canvasHTTP(w, r, !reader) || a.assistantHTTP(w, r, !reader) || a.calendarHTTP(w, r, !reader) || a.filesHTTP(w, r, !reader) || a.mailHTTP(w, r, !reader) || a.languageHTTP(w, r) || a.schedulesHTTP(w, r, !reader) || a.automationsHTTP(w, r, !reader) || a.weekHTTP(w, r, !reader) || a.rosterHTTP(w, r, !reader) || a.combinationsHTTP(w, r, !reader) || a.companiesHTTP(w, r, !reader) || a.ownHTTP(w, r, !reader) || a.ownListsHTTP(w, r, !reader) || a.commandsHTTP(w, r, !reader) || a.relationsHTTP(w, r, !reader) || a.mergesHTTP(w, r, !reader) || a.movesHTTP(w, r, !reader) || a.movedOn(w, r) {
+				return
+			}
+			if a.policy != nil && r.Method == "GET" && a.rolePage(w, r) {
+				return
+			}
+			if a.policy != nil && r.Method == "GET" && a.shutPage(path) {
+				http.NotFound(w, r)
+				return
+			}
+			if a.policy != nil && r.Method == "GET" && a.workspace(w, r) {
+				return
+			}
+			if root.platformHTTP(w, r, !reader) {
+				return
+			}
+			if a.approvalHTTP(w, r, !reader) {
+				return
+			}
+			if a.privacyHTTP(w, r, !reader) {
+				return
+			}
+			if a.auditHTTP(w, r, !reader) {
+				return
+			}
+			if a.studioHTTP(w, r, !reader) {
+				return
+			}
+			if a.handleOperations(w, r, !reader) {
+				return
+			}
+			if path == "/mcp" {
+				if r.Method != "POST" {
+					w.Header().Set("Allow", "POST")
+					w.WriteHeader(405)
+					return
+				}
+				a.mcp(w, r, !reader)
+				return
+			}
+			if a.policy != nil && path == "/api/revision" && r.Method == "GET" {
+				reply(w, a.state.Revision)
+				return
+			}
+			if (!reader || a.policy != nil) && a.feedbackHTTP(w, r) {
+				return
+			}
+			if reader && r.Method != "GET" && !a.roleWritePath(r) {
+				result(w, nil, forbidden)
+				return
+			}
+			if r.Method == "GET" {
+				switch path {
+				case "/":
+					http.Redirect(w, r, a.config.Home, 302)
+					return
+				case "/help":
+					a.help(w, r, !reader)
+					return
+				case "/api/fields":
+					reply(w, a.fields(!reader, r.URL.Query().Get("q")))
+					return
+				case "/api/contract":
+					reply(w, a.catalog(!reader))
+					return
+				case "/openapi.json":
+					reply(w, a.openapi(!reader))
+					return
+				case "/client.ts":
+					w.Header().Set("Content-Type", "text/plain")
+					fmt.Fprint(w, a.client(!reader))
+					return
+				case "/print.css":
+					w.Header().Set("Content-Type", "text/css; charset=utf-8")
+					fmt.Fprint(w, printStyle(r.URL.Query().Get("paper"), r.URL.Query().Has("several")))
+					return
+				case "/print.js":
+					w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
+					fmt.Fprint(w, printScript)
+					return
+				case "/commands.css":
+					w.Header().Set("Content-Type", "text/css")
+					fmt.Fprint(w, commandsCSS, "\n", chartsCSS, "\n", calendarCSS, "\n", canvasCSS)
+					return
+				case "/live.js":
+					w.Header().Set("Content-Type", "application/javascript")
+					fmt.Fprint(w, sayJS, live, "\n", pushJS, "\n", linesJS, "\n", referencesJS, "\n", inlineJS, "\n", keysJS, "\n", importJS, "\n", talkJS, "\n", mergeJS, "\n", textsJS, "\n", tablesJS, "\n", canvasJS, "\n", callJS, "\n", filesJS, "\n", lettersJS, "\n", plansJS, "\n", calendarJS, "\n", tracesJS, "\n", entryJS, "\n", countsJS, "\n", layoutsJS, "\n", automationsJS, "\n", ownrulesJS, "\n", listsJS, "\n", reportsJS)
+					return
+				}
+			}
+			if !reader {
+				switch r.Method + " " + path {
+				case "GET /api/revision":
+					if since := parseID(r.URL.Query().Get("since")); a.db != nil && since > 0 && since < a.state.Revision {
+						var touched string
+						if e := a.db.QueryRowContext(r.Context(), "SELECT coalesce(string_agg(DISTINCT resource,','),'*') FROM "+a.db.schema+"record_changes WHERE revision>$1 AND revision<=$2 HAVING count(distinct revision)=$3", since, a.state.Revision, a.state.Revision-since).Scan(&touched); e == nil {
+							w.Header().Set("X-Changed-Resources", touched)
+						}
+					}
+					reply(w, a.state.Revision)
+					return
+				case "GET /api/snapshot":
+					reply(w, a.snapshot())
+					return
+				case "POST /api/batch":
+					input, e := parse(r)
+					if e == nil {
+						e = a.batch(input)
+					}
+					result(w, a.snapshot(), e)
+					return
+				case "GET /activity":
+					id, _ := strconv.Atoi(r.URL.Query().Get("id"))
+					items, e := a.timeline(r.URL.Query().Get("resource"), id)
+					result(w, items, e)
+					return
+
+				}
+			}
+			parts := strings.Split(strings.Trim(path, "/"), "/")
+			if len(parts) >= 2 && len(parts) <= 3 && (parts[0] == "api" || parts[0] == "actions") {
+				res := a.resource(parts[1])
+				if res == nil {
+					http.NotFound(w, r)
+					return
+				}
+				if len(parts) == 3 && parts[2] == "each" {
+					a.changeHTTP(w, r, res, !reader)
+					return
+				}
+				id := 0
+				if len(parts) == 3 {
+					var e error
+					id, e = strconv.Atoi(parts[2])
+					if e != nil || id <= 0 {
+						http.NotFound(w, r)
+						return
+					}
+				}
+				if parts[0] == "actions" {
+					if r.Method != "POST" {
+						w.WriteHeader(405)
+						return
+					}
+					a.form(w, r, res, id)
+					return
+				}
+				if r.Method == "GET" {
+					a.collectionHTTP(w, r, *res, id, !reader)
+					return
+				}
+				if (r.Method == "POST" && id == 0) || (r.Method == "PATCH" && id > 0) {
+					input, e := parse(r)
+					if e != nil {
+						result(w, nil, e)
+						return
+					}
+					then := r.URL.Query().Get("then")
+					v, e := a.write(*res, id, input, then)
+					result(w, v, e)
+					return
+				}
+				w.WriteHeader(405)
+				return
+			}
+			if !reader && r.Method == "GET" {
+				a.page(w, r, parts)
+				return
+			}
+			http.NotFound(w, r)
 		}
 		meter := &meterWriter{ResponseWriter: w, status: 200, tick: started}
 		meter.mark("ingress")
@@ -178,7 +506,12 @@ func (root *Engine) Handler() http.Handler {
 		} else {
 			var finish func() error
 			var shared bool
-			finish, shared, err = root.takeTurn(r.Context(), func() bool { return !alone && root.sharesSave(r) })
+			finish, shared, err = root.takeTurn(r.Context(), func() bool { return !alone && root.sharesSave(r) }, func() {
+				// See prepare.go. This runs while the request waits.
+				again := r.Clone(context.WithoutCancel(r.Context()))
+				again.Body = io.NopCloser(bytes.NewReader(payload))
+				answer(&meterWriter{ResponseWriter: nowhere{http.Header{}}, status: 200, tick: started}, again)
+			})
 			release = func() { finish() }
 			if shared {
 				kept := keepAnswer(meter.ResponseWriter)
@@ -202,7 +535,6 @@ func (root *Engine) Handler() http.Handler {
 		}
 		defer release()
 		meter.mark("acquire")
-		w = meter
 		if !readOnly {
 			root.activeObservation = meter
 			defer func() { root.activeObservation = nil }()
@@ -210,328 +542,7 @@ func (root *Engine) Handler() http.Handler {
 			root.lastOperation = ""
 		}
 		defer root.observe(meter, r, started, !readOnly)
-		a := root
-		id, reader, ok := a.authenticate(r)
-		if v := visitOf(r); !ok && v != nil && v.person != nil {
-			http.Error(w, "Your sign-in has no role here any more. Ask an administrator.", 403)
-			return
-		}
-		if !ok {
-			w.Header().Set("WWW-Authenticate", `Basic realm="Binnenkern"`)
-			http.Error(w, "Sign in required", 401)
-			return
-		}
-		if !root.works(id) && !strings.HasPrefix(r.URL.Path, "/static/") && !strings.HasSuffix(r.URL.Path, ".css") && !strings.HasSuffix(r.URL.Path, ".js") {
-			root.noEntry(w, r, id, inside && (r.URL.Path == "/" || r.URL.Path == root.config.Home))
-			return
-		}
-		w.Header().Set("X-Catalog-Version", fmt.Sprint(root.version))
-		if !readOnly {
-			root.principal = id.Login
-			if root.principal == "" {
-				root.principal = fmt.Sprintf("%s/%d", id.Role, id.User)
-			}
-			root.origin = r.Method + " " + r.URL.Path
-			root.acting = id.User
-		}
-		path := r.URL.Path
-		if inside && path == "/" && !reader && r.Method == "GET" {
-			path = a.config.Home
-			r.URL.Path = path
-		}
-		if r.Method == "GET" && !reader {
-			if target := a.config.Aliases[path]; target != "" {
-				path = target
-				r.URL.Path = target
-			}
-		}
-		if !reader && r.Method == "GET" {
-			if rest, ok := strings.CutPrefix(path, "/"); ok {
-				head, tail, found := strings.Cut(rest, "/")
-				if found && tail != "" && a.config.Aliases["/"+head+"/:id"] != "" && !strings.Contains(tail, "/") {
-					path = strings.Replace(a.config.Aliases["/"+head+"/:id"], ":id", tail, 1)
-					r.URL.Path = path
-				}
-			}
-		}
-		if strings.HasPrefix(path, "/static/") && (!reader || id.Role != "" && (path == "/static/guide.css" || len(root.config.Policies[id.Role].Pages) > 0)) {
-			if strings.HasSuffix(path, ".js") && root.spokenScript(w, r, id, strings.TrimPrefix(path, "/static/")) {
-				return
-			}
-			// Buffered copies also work on hosts that restrict sendfile.
-			files.ServeHTTP(struct{ http.ResponseWriter }{w}, r)
-			return
-		}
-		meter.mark("identity")
-		if path == "/observe/capture" && (!reader || id.Role != "") {
-			root.beginObservation(meter, r, id)
-			root.capture(meter, r)
-			return
-		}
-		if root.access(r, id) != nil {
-			http.Error(w, "audit unavailable", 503)
-			return
-		}
-		if id.Automation != nil && path != "/mcp" {
-			result(w, nil, forbidden)
-			return
-		}
-		if path == "/platform/access" {
-			root.supportPage(w, r, id)
-			return
-		}
-		if path == "/api/operator" {
-			root.supportHTTP(w, r, id)
-			return
-		}
-		if path == "/api/evaluations" {
-			if reader {
-				result(w, nil, forbidden)
-				return
-			}
-			root.evaluationHTTP(w, r, id)
-			return
-		}
-		if id.Role == "delivery" {
-			if path != "/api/privacy/orders" || r.URL.Query().Get("consumer") != id.Destination {
-				result(w, nil, forbidden)
-				return
-			}
-			root.as(id).ordersHTTP(w, r)
-			return
-		}
-		meter.mark("audit")
-		if path == "/observe" || strings.HasPrefix(path, "/observe/") || path == "/api/observe" {
-			root.observeHTTP(meter, r, id, !reader)
-			return
-		}
-		if path != "/api/revision" && path != "/live.js" && path != "/commands.css" && path != "/print.css" && path != "/print.js" && path != "/studio.css" && path != "/access" && path != "/my_access" {
-			root.beginObservation(meter, r, id)
-		}
-		if !readOnly && root.replayCommand(w, r) {
-			return
-		}
-		if id.Role != "" {
-			id.Preferences = root.preferences(id, asks(r))
-			a = root.as(id)
-			speakTo(w, a.words())
-			w.Header().Set("Content-Language", a.execution().Language)
-			w.Header().Add("Vary", "Accept-Language")
-			if a.regionalHTTP(w, r) {
-				return
-			}
-			if a.accessHTTP(w, r, !reader) || a.doorsHTTP(w, r) || a.outsidersHTTP(w, r, !reader) {
-				return
-			}
-		}
-		meter.mark("projection")
-		if !dead.solved && !strings.HasPrefix(path, "/api/") {
-			below := meter.ResponseWriter
-			defer func() { a.explainEnd(below, dead, r) }()
-		}
-		if path == "/api/quality" && r.Method == "GET" && (!reader || a.policy != nil) {
-			reply(w, a.qualityReport())
-			return
-		}
-		if path == "/guide.css" && r.Method == "GET" {
-			w.Header().Set("Content-Type", "text/css; charset=utf-8")
-			w.Write([]byte(guideStyle))
-			return
-		}
-		if path == "/query/references" && r.Method == "POST" && (!reader || a.policy != nil) {
-			a.referenceOptions(w, r)
-			return
-		}
-		if path == "/query/quick" && r.Method == "POST" && (!reader || a.policy != nil) {
-			a.quickForm(w, r)
-			return
-		}
-		if path == "/query/rules" && r.Method == "POST" && (!reader || a.policy != nil) {
-			a.rulesHTTP(w, r)
-			return
-		}
-		if path == "/query/choices" && r.Method == "POST" && (!reader || a.policy != nil) {
-			a.choicesHTTP(w, r)
-			return
-		}
-		if path == "/query/field" && r.Method == "POST" && (!reader || a.policy != nil) {
-			a.inlineForm(w, r)
-			return
-		}
-		if path == "/query/calculate" && r.Method == "POST" && (!reader || a.policy != nil) {
-			a.calculateHTTP(w, r)
-			return
-		}
-		if a.exportHTTP(w, r, !reader) || a.importHTTP(w, r, !reader) || a.printHTTP(w, r, !reader) || a.viewsHTTP(w, r, !reader) || a.ownReportsHTTP(w, r, !reader) || a.inboxHTTP(w, r, !reader) || a.discussionsHTTP(w, r, !reader) || a.writingHTTP(w, r, !reader) || a.canvasHTTP(w, r, !reader) || a.assistantHTTP(w, r, !reader) || a.calendarHTTP(w, r, !reader) || a.filesHTTP(w, r, !reader) || a.mailHTTP(w, r, !reader) || a.languageHTTP(w, r) || a.schedulesHTTP(w, r, !reader) || a.automationsHTTP(w, r, !reader) || a.weekHTTP(w, r, !reader) || a.rosterHTTP(w, r, !reader) || a.combinationsHTTP(w, r, !reader) || a.companiesHTTP(w, r, !reader) || a.ownHTTP(w, r, !reader) || a.ownListsHTTP(w, r, !reader) || a.commandsHTTP(w, r, !reader) || a.relationsHTTP(w, r, !reader) || a.mergesHTTP(w, r, !reader) || a.movesHTTP(w, r, !reader) || a.movedOn(w, r) {
-			return
-		}
-		if a.policy != nil && r.Method == "GET" && a.rolePage(w, r) {
-			return
-		}
-		if a.policy != nil && r.Method == "GET" && a.shutPage(path) {
-			http.NotFound(w, r)
-			return
-		}
-		if a.policy != nil && r.Method == "GET" && a.workspace(w, r) {
-			return
-		}
-		if root.platformHTTP(w, r, !reader) {
-			return
-		}
-		if a.approvalHTTP(w, r, !reader) {
-			return
-		}
-		if a.privacyHTTP(w, r, !reader) {
-			return
-		}
-		if a.auditHTTP(w, r, !reader) {
-			return
-		}
-		if a.studioHTTP(w, r, !reader) {
-			return
-		}
-		if a.handleOperations(w, r, !reader) {
-			return
-		}
-		if path == "/mcp" {
-			if r.Method != "POST" {
-				w.Header().Set("Allow", "POST")
-				w.WriteHeader(405)
-				return
-			}
-			a.mcp(w, r, !reader)
-			return
-		}
-		if a.policy != nil && path == "/api/revision" && r.Method == "GET" {
-			reply(w, a.state.Revision)
-			return
-		}
-		if (!reader || a.policy != nil) && a.feedbackHTTP(w, r) {
-			return
-		}
-		if reader && r.Method != "GET" && !a.roleWritePath(r) {
-			result(w, nil, forbidden)
-			return
-		}
-		if r.Method == "GET" {
-			switch path {
-			case "/":
-				http.Redirect(w, r, a.config.Home, 302)
-				return
-			case "/help":
-				a.help(w, r, !reader)
-				return
-			case "/api/fields":
-				reply(w, a.fields(!reader, r.URL.Query().Get("q")))
-				return
-			case "/api/contract":
-				reply(w, a.catalog(!reader))
-				return
-			case "/openapi.json":
-				reply(w, a.openapi(!reader))
-				return
-			case "/client.ts":
-				w.Header().Set("Content-Type", "text/plain")
-				fmt.Fprint(w, a.client(!reader))
-				return
-			case "/print.css":
-				w.Header().Set("Content-Type", "text/css; charset=utf-8")
-				fmt.Fprint(w, printStyle(r.URL.Query().Get("paper"), r.URL.Query().Has("several")))
-				return
-			case "/print.js":
-				w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
-				fmt.Fprint(w, printScript)
-				return
-			case "/commands.css":
-				w.Header().Set("Content-Type", "text/css")
-				fmt.Fprint(w, commandsCSS, "\n", chartsCSS, "\n", calendarCSS, "\n", canvasCSS)
-				return
-			case "/live.js":
-				w.Header().Set("Content-Type", "application/javascript")
-				fmt.Fprint(w, sayJS, live, "\n", pushJS, "\n", linesJS, "\n", referencesJS, "\n", inlineJS, "\n", keysJS, "\n", importJS, "\n", talkJS, "\n", mergeJS, "\n", textsJS, "\n", tablesJS, "\n", canvasJS, "\n", callJS, "\n", filesJS, "\n", lettersJS, "\n", plansJS, "\n", calendarJS, "\n", tracesJS, "\n", entryJS, "\n", countsJS, "\n", layoutsJS, "\n", automationsJS, "\n", ownrulesJS, "\n", listsJS, "\n", reportsJS)
-				return
-			}
-		}
-		if !reader {
-			switch r.Method + " " + path {
-			case "GET /api/revision":
-				if since := parseID(r.URL.Query().Get("since")); a.db != nil && since > 0 && since < a.state.Revision {
-					var touched string
-					if e := a.db.QueryRowContext(r.Context(), "SELECT coalesce(string_agg(DISTINCT resource,','),'*') FROM "+a.db.schema+"record_changes WHERE revision>$1 AND revision<=$2 HAVING count(distinct revision)=$3", since, a.state.Revision, a.state.Revision-since).Scan(&touched); e == nil {
-						w.Header().Set("X-Changed-Resources", touched)
-					}
-				}
-				reply(w, a.state.Revision)
-				return
-			case "GET /api/snapshot":
-				reply(w, a.snapshot())
-				return
-			case "POST /api/batch":
-				input, e := parse(r)
-				if e == nil {
-					e = a.batch(input)
-				}
-				result(w, a.snapshot(), e)
-				return
-			case "GET /activity":
-				id, _ := strconv.Atoi(r.URL.Query().Get("id"))
-				items, e := a.timeline(r.URL.Query().Get("resource"), id)
-				result(w, items, e)
-				return
-
-			}
-		}
-		parts := strings.Split(strings.Trim(path, "/"), "/")
-		if len(parts) >= 2 && len(parts) <= 3 && (parts[0] == "api" || parts[0] == "actions") {
-			res := a.resource(parts[1])
-			if res == nil {
-				http.NotFound(w, r)
-				return
-			}
-			if len(parts) == 3 && parts[2] == "each" {
-				a.changeHTTP(w, r, res, !reader)
-				return
-			}
-			id := 0
-			if len(parts) == 3 {
-				var e error
-				id, e = strconv.Atoi(parts[2])
-				if e != nil || id <= 0 {
-					http.NotFound(w, r)
-					return
-				}
-			}
-			if parts[0] == "actions" {
-				if r.Method != "POST" {
-					w.WriteHeader(405)
-					return
-				}
-				a.form(w, r, res, id)
-				return
-			}
-			if r.Method == "GET" {
-				a.collectionHTTP(w, r, *res, id, !reader)
-				return
-			}
-			if (r.Method == "POST" && id == 0) || (r.Method == "PATCH" && id > 0) {
-				input, e := parse(r)
-				if e != nil {
-					result(w, nil, e)
-					return
-				}
-				then := r.URL.Query().Get("then")
-				v, e := a.write(*res, id, input, then)
-				result(w, v, e)
-				return
-			}
-			w.WriteHeader(405)
-			return
-		}
-		if !reader && r.Method == "GET" {
-			a.page(w, r, parts)
-			return
-		}
-		http.NotFound(w, r)
+		answer(meter, r)
 	}
 	one := http.NewCrossOriginProtection().Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if !root.distant() && (root.db == nil || r.Method != "POST" && r.Method != "PATCH") || root.opt.ReadAPI {

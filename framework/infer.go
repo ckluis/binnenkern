@@ -638,7 +638,7 @@ func (a *Engine) kept(s *State, r Resource, f Field, x Row) Row {
 	if f.Infer.Look || len(f.Infer.Add) == 0 && !f.Infer.Always {
 		return nil
 	}
-	made := Row{"id": float64(max(s.Sequences[to.Route], s.last(to.Route)) + 1), "version": 1.0}
+	made := Row{"id": float64(s.next(to.Route)), "version": 1.0}
 	for k, v := range want {
 		made[to.field(k).Key] = v
 	}

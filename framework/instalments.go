@@ -320,7 +320,7 @@ func (a *Engine) keepPart(s *State, r *Resource, current []Row, i int, want Row)
 		}
 		a.touch(*r, x)
 	} else {
-		x = Row{"id": float64(max(s.Sequences[r.Route], s.last(r.Route)) + 1), "version": 1.0}
+		x = Row{"id": float64(s.next(r.Route)), "version": 1.0}
 		for k, v := range want {
 			x[k] = v
 		}

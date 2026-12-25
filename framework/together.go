@@ -43,6 +43,8 @@ type line struct {
 	mu      sync.Mutex
 	taken   bool
 	waiting []*turn
+	// came tells whoever is first that somebody joined the line.
+	came chan struct{}
 }
 
 // turn is somebody in the line. Joins tells whether the save can share a
@@ -51,10 +53,18 @@ type turn struct {
 	ready chan struct{}
 	joins func() bool
 	with  *bundle
+	// ahead runs the request to prepare its save, and prepared is what came of
+	// it. Whoever is first in the line does that for those behind.
+	ahead    func()
+	tried    bool
+	prepared *prepared
 }
 
 func (l *line) wait(ctx context.Context, t *turn) error {
 	l.mu.Lock()
+	if l.came == nil {
+		l.came = make(chan struct{}, 1)
+	}
 	if !l.taken {
 		l.taken = true
 		l.mu.Unlock()
@@ -62,6 +72,10 @@ func (l *line) wait(ctx context.Context, t *turn) error {
 	}
 	t.ready = make(chan struct{})
 	l.waiting = append(l.waiting, t)
+	select {
+	case l.came <- struct{}{}:
+	default:
+	}
 	l.mu.Unlock()
 	select {
 	case <-t.ready:
@@ -414,16 +428,16 @@ func (b *bundle) undo() {
 
 // takeTurn waits for the turn to read, decide and write. Finish ends the turn, and
 // returns when everything is saved or with an error when it is not.
-func (a *Engine) takeTurn(parent context.Context, joins func() bool) (finish func() error, shared bool, e error) {
+func (a *Engine) takeTurn(parent context.Context, joins func() bool, ahead func()) (finish func() error, shared bool, e error) {
 	ctx, cancel := context.WithTimeout(parent, 30*time.Second)
-	t := &turn{joins: joins}
+	t := &turn{joins: joins, ahead: ahead}
 	if e = a.line.wait(ctx, t); e != nil {
 		cancel()
 		return nil, false, e
 	}
 	b, free := t.with, func() {}
 	if e = ctx.Err(); e == nil && b == nil {
-		b, free, e = a.lockAlone(ctx, joins)
+		b, free, e = a.lockAlone(ctx, t)
 	}
 	done := func() error {
 		defer cancel()
@@ -447,6 +461,7 @@ func (a *Engine) takeTurn(parent context.Context, joins func() bool) (finish fun
 	}
 	if b != nil {
 		b.saves++
+		a.preparation = t.prepared
 	}
 	return done, b != nil, nil
 }
@@ -457,44 +472,56 @@ func (a *Engine) forgetCaller() {
 	a.origin = ""
 	a.principal = ""
 	a.acting = 0
+	a.preparation = nil
 }
 
 // lockAlone locks the engine for one save, or for the first of a bundle. Hold a
 // bounded transaction-scoped mutex across read/decide/write. The registry CAS
 // and catalog guard remain authoritative if the connection dies.
-func (a *Engine) lockAlone(ctx context.Context, joins func() bool) (b *bundle, free func(), e error) {
+func (a *Engine) lockAlone(ctx context.Context, t *turn) (b *bundle, free func(), e error) {
 	// Only the first in the line gets here, so nobody else tries.
-	for pause := 20 * time.Microsecond; !a.mu.TryLock(); pause = min(2*pause, time.Millisecond) {
-		select {
-		case <-ctx.Done():
-			return nil, func() {}, ctx.Err()
-		case <-time.After(pause):
+	lock := func() error {
+		for pause := 20 * time.Microsecond; !a.mu.TryLock(); pause = min(2*pause, time.Millisecond) {
+			select {
+			case <-ctx.Done():
+				return ctx.Err()
+			case <-time.After(pause):
+			}
 		}
+		return nil
 	}
 	unlock := func() { a.forgetCaller(); a.mu.Unlock() }
 	if a.db == nil {
-		if e := a.catchUpWithFirst(ctx); e != nil {
+		if e = lock(); e != nil {
+			return nil, func() {}, e
+		}
+		if e = a.catchUpWithFirst(ctx); e != nil {
 			unlock()
 			return nil, func() {}, e
 		}
 		return nil, unlock, nil
 	}
 	// A bundle outlives the request that began it.
-	shared, life, stop := joins != nil && joins(), ctx, func() {}
-	if shared {
+	life, stop := ctx, func() {}
+	if t.joins != nil {
 		life, stop = context.WithTimeout(context.Background(), 2*time.Minute)
 	}
 	gate, e := a.db.BeginTx(life, nil)
 	if e != nil {
 		stop()
-		unlock()
+		return nil, func() {}, e
+	}
+	// People of this server can read until it is their turn.
+	if e = a.waitForOthers(ctx, gate, t, lock); e == nil {
+		e = lock()
+	}
+	if e != nil {
+		gate.Rollback()
+		stop()
 		return nil, func() {}, e
 	}
 	done := func() { gate.Rollback(); stop(); unlock() }
-	if _, e = gate.ExecContext(ctx, "SELECT pg_advisory_xact_lock(hashtext($1))", a.db.schema); e == nil {
-		e = a.refreshCatalog(ctx)
-	}
-	if e == nil {
+	if e = a.refreshCatalog(ctx); e == nil {
 		e = a.syncRecords(ctx)
 	}
 	if e == nil {
@@ -504,13 +531,65 @@ func (a *Engine) lockAlone(ctx context.Context, joins func() bool) (b *bundle, f
 		done()
 		return nil, func() {}, e
 	}
-	if !shared {
+	if t.joins == nil || !t.joins() {
 		return nil, done, nil
 	}
 	b = a.newBundle(done)
 	b.ctx = life
 	a.bundle = b
 	return b, func() {}, nil
+}
+
+// waitForOthers waits until no other server decides, and prepares saves
+// meanwhile. The first try tells whether anybody has the turn.
+func (a *Engine) waitForOthers(ctx context.Context, gate *sql.Tx, t *turn, lock func() error) error {
+	var free bool
+	if e := gate.QueryRowContext(ctx, "SELECT pg_try_advisory_xact_lock(hashtext($1))", a.db.schema).Scan(&free); e != nil || free {
+		return e
+	}
+	got := make(chan error, 1)
+	go func() {
+		_, e := gate.ExecContext(ctx, "SELECT pg_advisory_xact_lock(hashtext($1))", a.db.schema)
+		got <- e
+	}()
+	for n := 0; ; {
+		next := a.line.unprepared(t)
+		if next == nil || n == bundleSaves {
+			select {
+			case e := <-got:
+				return e
+			case <-a.line.came:
+				continue
+			}
+		}
+		n++
+		if e := lock(); e != nil {
+			<-got
+			return e
+		}
+		next.tried, a.prepares = true, true
+		if next.joins() && a.mayPrepare() {
+			next.prepared = a.rehearse(next.ahead)
+		}
+		a.mu.Unlock()
+		select {
+		case e := <-got:
+			return e
+		default:
+		}
+	}
+}
+
+// unprepared gives somebody whose save nobody has prepared yet.
+func (l *line) unprepared(first *turn) *turn {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	for _, t := range append([]*turn{first}, l.waiting...) {
+		if t.ahead != nil && !t.tried {
+			return t
+		}
+	}
+	return nil
 }
 
 // reader is what reads what the current save has to see.

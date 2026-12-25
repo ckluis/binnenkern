@@ -11,12 +11,15 @@ import (
 	"maps"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"time"
 )
 
 type database struct {
 	*sql.DB
 	schema string
+	// seen notes that a decision asks something while it is prepared.
+	seen atomic.Pointer[reads]
 }
 
 func q(v string) string { return `"` + strings.ReplaceAll(v, `"`, `""`) + `"` }
@@ -42,7 +45,7 @@ func (a *Engine) connect(s *State) error {
 	if e != nil {
 		return e
 	}
-	a.db = &database{db, q("bk_"+a.storeName()) + "."}
+	a.db = &database{DB: db, schema: q("bk_"+a.storeName()) + "."}
 	db.SetMaxOpenConns(4)
 	// Installing or loading a large workspace takes longer than a request may.
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
@@ -356,6 +359,9 @@ func (a *Engine) removeLine(w *writes, s State, r Resource, id int) error {
 	return w.add("INSERT INTO "+ns+"record_changes VALUES($1,$2,$3,$4)", s.Revision, r.Route, id, encode(Row{pk: id, "removed": true}))
 }
 func (a *Engine) storeSQL(s State) error {
+	if a.rehearsal != nil {
+		panic(rehearsed{})
+	}
 	if m := a.activeObservation; m != nil {
 		m.mark("rules")
 		defer m.mark("postgres")

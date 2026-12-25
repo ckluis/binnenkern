@@ -147,7 +147,7 @@ func (a *Engine) applyOperation(s *State, r Resource, id int, input Row, runRule
 	}
 	var x Row
 	if create {
-		id = max(s.Sequences[r.Route], s.last(r.Route)) + 1
+		id = s.next(r.Route)
 		x = Row{"id": float64(id), "version": float64(1)}
 	} else {
 		x = s.edit(r.Route, id)
@@ -437,8 +437,7 @@ func (a *Engine) write(r Resource, id int, in Row, then string) (Row, error) {
 	if id > 0 && then == "" && a.planEdit(r, in).Mode == "row" {
 		return a.patchOne(r, id, in)
 	}
-	s := a.state.clone()
-	x, e := a.applyDocument(&s, r, id, in, true, "")
+	s, x, e := a.decideDocument(a.main(), r, id, in)
 	if e != nil {
 		return nil, e
 	}

@@ -315,6 +315,7 @@ func (a *Engine) hushNames(s *State, names []alias, papers map[string][]string) 
 		seen[subject{argString(x, "kind"), num(x["id"])}] = true
 		return true
 	}
+	s.reads().everything()
 	for i, x := range s.Events {
 		if has(x) {
 			s.retext(i, removedText)

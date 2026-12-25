@@ -259,7 +259,7 @@ func OpenHall(o HallOptions) (*Hall, error) {
 		return fail(fmt.Errorf("the database for signing up cannot be reached"))
 	}
 	db.SetMaxOpenConns(6)
-	h.db = &database{db, q("bk_signup") + "."}
+	h.db = &database{DB: db, schema: q("bk_signup") + "."}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	if _, e = db.ExecContext(ctx, "CREATE SCHEMA IF NOT EXISTS "+q("bk_signup")); e != nil {
@@ -927,7 +927,7 @@ func (h *Hall) way(ctx context.Context, x Workspace, by visitor) (string, error)
 		return "", e
 	}
 	defer db.Close()
-	b := &book{store: &accountTables{db: &database{db, q("bk_"+h.app.storeName()) + "."}}, version: -1, now: h.o.Now}
+	b := &book{store: &accountTables{db: &database{DB: db, schema: q("bk_"+h.app.storeName()) + "."}}, version: -1, now: h.o.Now}
 	if _, e = b.look(ctx, ""); e != nil {
 		return "", e
 	}

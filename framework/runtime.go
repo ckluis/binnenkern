@@ -151,6 +151,7 @@ FROM `+ns+`registry g WHERE id=1`, a.state.Revision).Scan(&rev, &meta, &key, &n,
 	var lists []Resource
 	var more []*followed
 	distant := map[string]*followed{}
+	next.heard = &revised{}
 	for _, r := range a.model {
 		ids := changed[r.Route]
 		if len(ids) == 0 {
@@ -162,6 +163,7 @@ FROM `+ns+`registry g WHERE id=1`, a.state.Revision).Scan(&rev, &meta, &key, &n,
 				if err = a.overtake(ctx, tx, h, r, ids); err != nil {
 					return err
 				}
+				next.heard.lists = append(next.heard.lists, r.Route)
 				continue
 			}
 			distant[r.Route] = l
@@ -200,6 +202,11 @@ FROM `+ns+`registry g WHERE id=1`, a.state.Revision).Scan(&rev, &meta, &key, &n,
 			return err
 		}
 		rows.Close()
+		for _, l := range more {
+			for id, x := range l.spots {
+				next.heard.records = append(next.heard.records, renewed{l.r.Route, id, x.before, x.after})
+			}
+		}
 		a.comeAfter(more)
 		for _, r := range lists {
 			for _, id := range changed[r.Route] {
@@ -229,7 +236,7 @@ func (a *Engine) beginDecision() (func(), error) {
 	return a.commandDecision(context.Background())
 }
 func (a *Engine) commandDecision(parent context.Context) (func(), error) {
-	finish, _, e := a.takeTurn(parent, nil)
+	finish, _, e := a.takeTurn(parent, nil, nil)
 	if e != nil {
 		return nil, e
 	}

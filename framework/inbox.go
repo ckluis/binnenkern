@@ -179,6 +179,7 @@ func (a *Engine) inScope(route, scope string) []Row {
 	if a.root != nil {
 		root = a.root
 	}
+	root.state.reads().everything()
 	c := &root.matched
 	c.Lock()
 	defer c.Unlock()

@@ -207,6 +207,7 @@ func (a *Engine) eraseOne(s *State, route string, id int, names []string) erased
 // hush takes the texts and the changes out of the history of a record.
 func (a *Engine) hush(s *State, route string, id int) {
 	alias := a.resource(route).Alias
+	s.reads().everything()
 	for i, event := range s.Events {
 		if event["kind"] == alias && num(event["id"]) == id {
 			s.retext(i, removedText)

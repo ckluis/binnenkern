@@ -364,7 +364,9 @@ type State struct {
 	touched  map[string]map[int]bool
 	over     map[string]map[int]spot
 	owned    map[string]bool
-	retold   map[int]bool
+	// heard tells what another server changed in lists that stay in PostgreSQL.
+	heard  *revised
+	retold map[int]bool
 	// past counts the events that stay in PostgreSQL, and recast holds the ones
 	// among them that this transaction rewrites.
 	past    int
@@ -426,7 +428,10 @@ type Options struct {
 	DisableObservation bool
 	// SaveApart gives every save a transaction of its own, also when many people
 	// save at the same moment.
-	SaveApart                      bool
+	SaveApart bool
+	// CheckPrepared prepares every save during its turn as well, and refuses it
+	// when the outcome differs. It is for tests, see decideWith.
+	CheckPrepared                  bool
 	Destinations                   map[string]Destination
 	Federation                     *Federation
 	Operations                     map[string]Operation
@@ -569,11 +574,19 @@ type Engine struct {
 	// transaction at this moment.
 	line   line
 	bundle *bundle
-	opt    Options
-	config Config
-	model  []Resource
-	state  State
-	db     *database
+	// A server that waited for another one prepares saves, and keeps what changed
+	// in the past revisions. See prepare.go.
+	prepares    bool
+	past        []revised
+	rehearsal   *prepared
+	preparation *prepared
+	// helped and wasted count what became of them.
+	helped, wasted atomic.Int64
+	opt            Options
+	config         Config
+	model          []Resource
+	state          State
+	db             *database
 	// group holds the companies next to this one, and first what this company
 	// knows about the one it follows.
 	group      *group
@@ -1737,6 +1750,9 @@ func compiled(pattern string) *regexp.Regexp {
 	return re
 }
 func (a *Engine) commit(s State) error {
+	if a.main().rehearsal != nil {
+		panic(rehearsed{})
+	}
 	if a.root != nil {
 		if a.policy != nil {
 			return forbidden

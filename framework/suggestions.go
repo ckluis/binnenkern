@@ -463,6 +463,7 @@ type ranking struct {
 // for it once per row.
 func (a *Engine) suggested(name string) map[int][]Row {
 	key := fmt.Sprintf("%s@%d@%s", name, a.state.Revision, a.day(0))
+	a.state.reads().everything()
 	a.ranked.mu.Lock()
 	defer a.ranked.mu.Unlock()
 	if a.ranked.key != key {
