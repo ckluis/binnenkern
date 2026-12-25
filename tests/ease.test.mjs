@@ -3,6 +3,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {readFileSync} from 'node:fs'
 import vm from 'node:vm'
+import {say} from './words.mjs'
 const read=name=>readFileSync(new URL('../framework/'+name,import.meta.url),'utf8')
 const wait=n=>new Promise(done=>setTimeout(done,n))
 
@@ -19,7 +20,7 @@ function record(answers,{valid=true,version='8',offered=true}={}){
  const ctx=vm.createContext({document,location:{href:'http://x/deals/3'},window:{addEventListener(){}},setInterval(){},URLSearchParams,
   FormData:class{constructor(f){this.f=f}*[Symbol.iterator](){yield* this.f.values}},
   fetch:async(url,o)=>{sent.push([url,String(o.body)]);const [status,body]=answers.shift();return {ok:status<400,status,text:async()=>body,json:async()=>JSON.parse(body),headers:{get:()=>null}}}})
- vm.runInContext(read('live.js')+'\nrefresh=async()=>{};notice=x=>said(x);outcome=x=>done(x);page=async()=>({querySelectorAll:()=>next})',Object.assign(ctx,{said:x=>notices.push(x),done:x=>outcomes.push(x),next:offered?[fresh]:[]}))
+ vm.runInContext(say+read('live.js')+'\nrefresh=async()=>{};notice=x=>said(x);outcome=x=>done(x);page=async()=>({querySelectorAll:()=>next})',Object.assign(ctx,{said:x=>notices.push(x),done:x=>outcomes.push(x),next:offered?[fresh]:[]}))
  return {edit,act,sent,notices,outcomes,press:()=>ctx.saveFirst(act)}
 }
 test('an action saves the changes on the record first and uses the new version',async()=>{
@@ -48,7 +49,7 @@ test('a refused action after a save says that the changes are kept',async()=>{
 })
 test('errors name the label of a field',()=>{
  const ctx=vm.createContext({document:{currentScript:{dataset:{}},documentElement:{classList:{add(){}}},querySelector:()=>null,addEventListener(){}},window:{addEventListener(){}},setInterval(){}})
- vm.runInContext(read('live.js'),ctx)
+ vm.runInContext(say+read('live.js'),ctx)
  for(const [text,name,label,want] of [
   ['invalid qul_quantity: must be at least 1 on line 2\n','qul_quantity','Quantity','Quantity on line 2 must be at least 1.'],
   ['invalid qul_quantity','qul_quantity','','Quantity is not valid.'],
@@ -59,7 +60,7 @@ test('errors name the label of a field',()=>{
 })
 test('a new record starts in the first field that shows and is empty',()=>{
  const ctx=vm.createContext({document:{currentScript:{dataset:{}},documentElement:{classList:{add(){}}},querySelector:()=>null,addEventListener(){}},window:{addEventListener(){}},setInterval(){}})
- vm.runInContext(read('live.js')+'\nthis.first=firstEmpty',ctx)
+ vm.runInContext(say+read('live.js')+'\nthis.first=firstEmpty',ctx)
  const field=(name,o={})=>({name,type:'text',value:'',offsetParent:{},matches:s=>s.split(',').includes(o.tag||'input'),...o})
  const at=(...elements)=>ctx.first({elements})?.name
  assert.equal(at(field('key',{type:'hidden'}),field('add',{tag:'button'}),field('off',{disabled:true}),field('away',{offsetParent:null}),field('tick',{type:'checkbox'}),field('customer',{value:'3'}),field('subject'),field('text')),'subject')
@@ -99,7 +100,7 @@ function picker(options,more={}){
  const root=new El('html');root.querySelectorAll=()=>[select];root.matches=()=>false
  const changes=[];select.addEventListener('change',()=>changes.push(select.value))
  const ctx=vm.createContext({document:{documentElement:root,body:root,activeElement:null,createElement:n=>new El(n)},MutationObserver:class{observe(){}},Event:class{constructor(type){this.type=type}},addEventListener(){},innerHeight:800,innerWidth:1200,setTimeout,clearTimeout,queueMicrotask,send(){},URLSearchParams})
- vm.runInContext(read('references.js'),ctx)
+ vm.runInContext(say+read('references.js'),ctx)
  const [input,list]=select.previous.children
  const key=k=>input.dispatchEvent({type:'keydown',key:k})
  const type=async text=>{input.value=text;input.dispatchEvent({type:'input'});await wait(170)}
@@ -151,7 +152,7 @@ test('the till asks for the numbers before the payment',()=>{
  const rows=[row('','2','','Cable'),row('Serial','2','S1','Gateway'),row('Batch','2','','Glue')]
  const box={closest:()=>null,hidden:true},form={dataset:{numbered:'numbers',amount:'count',entry:'lines'}}
  const ctx=vm.createContext({table:()=>null,cell:(r,n)=>r.cells[n],all:q=>q==='[data-line]'?rows:[box],one:(q,r)=>r.title,mark(){},beep(){},notice(){}})
- vm.runInContext(source.slice(from,to),ctx)
+ vm.runInContext(say+source.slice(from,to),ctx)
  assert.equal(ctx.askNumber(form),true)
  assert.equal(box.textContent,'Gateway needs 1 more serial number. Scan or type it first.')
  assert.equal(rows[1].cells.numbers.focused,true)
@@ -169,7 +170,7 @@ test('a page for a new record starts in its first empty field, unless somebody i
   const body={},ready=[]
   const document={currentScript:{dataset:{revision:1}},documentElement:{classList:{add(){}}},body,activeElement:active||body,querySelector:q=>q.startsWith('form[data-create')&&offered?form:null,querySelectorAll:()=>[],createElement:()=>({dataset:{},setAttribute(){}}),addEventListener(){}}
   const ctx=vm.createContext({document,location:{href:'http://x'+path,pathname:path,hash},window:{addEventListener(){}},setInterval(){},URLSearchParams})
-  vm.runInContext(read('live.js')+'\nbegin()',ctx)
+  vm.runInContext(say+read('live.js')+'\nbegin()',ctx)
   return went
  }
  assert.deepEqual(start('/create'),['customer'])

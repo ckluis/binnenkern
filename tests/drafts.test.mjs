@@ -3,6 +3,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {readFileSync} from 'node:fs'
 import vm from 'node:vm'
+import {say} from './words.mjs'
 const source=readFileSync(new URL('../framework/live.js',import.meta.url),'utf8')
 test('activity and next-step drafts are independent across forms and records',async()=>{
  const events={}
@@ -17,7 +18,7 @@ test('activity and next-step drafts are independent across forms and records',as
  const ctx=vm.createContext({document,window:{addEventListener(){}},setInterval(){},
   FormData:class extends Map{constructor(f){super([[f.control.name,f.control.value],["version",f.version]])}},
   fetch:async()=>({ok:true})})
- vm.runInContext(source+'\nrefresh=async()=>{};notice=()=>{}',ctx)
+ vm.runInContext(say+source+'\nrefresh=async()=>{};notice=()=>{}',ctx)
  function form(id,record,name,value=''){
   const control={name,value}
   return {id,getAttribute:n=>n==='id'?id:null,action:'/actions/opportunities/'+record,control,dataset:value?{dirty:''}:{},

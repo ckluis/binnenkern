@@ -2,6 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {readFileSync} from 'node:fs'
 import vm from 'node:vm'
+import {say} from './words.mjs'
 const source=readFileSync(new URL('../framework/live.js',import.meta.url),'utf8')
 // Buttons in sight and under More, for a record with these buttons. A star makes
 // one the next step, a plus one of several, and a minus one that is rare.
@@ -13,7 +14,7 @@ function gathered(keep,...names){
  const menu={dataset:{},inner:[],append(...x){for(const y of x)box.children.splice(box.children.indexOf(y),1);this.inner.push(...x)}}
  const document={currentScript:{dataset:{}},documentElement:{dataset:{},classList:{add(){}}},querySelector:()=>null,querySelectorAll:s=>s.startsWith('[data-keep]')?[box]:[],createElement:tag=>tag==='div'?menu:Object.assign(button('More'),{textContent:''}),addEventListener(){}}
  const ctx=vm.createContext({document,window:{addEventListener(){}},setInterval(){}})
- vm.runInContext(source,ctx)
+ vm.runInContext(say+source,ctx)
  ctx.gather()
  return box.children.filter(x=>x!==menu).map(x=>x.name).join(' ')+' | '+menu.inner.map(x=>x.name).join(' ')
 }

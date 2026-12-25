@@ -2,6 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import vm from 'node:vm'
 import {readFileSync} from 'node:fs'
+import {say} from './words.mjs'
 const source=file=>readFileSync(new URL('../framework/'+file,import.meta.url),'utf8')
 test('wireframes require sharing, never read input or text, and stop on policy revocation',async()=>{
  const control={},listeners={},sent=[]
@@ -14,7 +15,7 @@ test('wireframes require sharing, never read input or text, and stop on policy r
  if(path==='/observe/policy')return {ok:true,json:async()=>({enabled:allowed,live:false})}
  sent.push(JSON.parse(opt.body));return {ok:true}
  }}
- await vm.runInNewContext(source('capture.js'),c)
+ await vm.runInNewContext(say+source('capture.js'),c)
  await control.onclick()
  listeners.focusin({target:input})
  assert.equal(sent.length,0)
@@ -30,7 +31,7 @@ test('live viewer clears its canvas when the next contract check denies playback
  const controls={play:{},seek:{},live:{},caption:{},player:{dataset:{session:'sample'},querySelector:()=>({getContext:()=>ctx})}}
  const env={document:{getElementById:k=>controls[k],addEventListener(){}},window:{addEventListener(){}},location:{pathname:'/app/observe/sessions'},performance,AbortSignal,clearTimeout,setTimeout:()=>0,
  setInterval:(fn,n)=>{if(n===1500)poll=fn},fetch:async url=>({ok:url.startsWith('/app/observe/frames?'),json:async()=>allowed?[{At:new Date().toISOString(),RemainingMS:5000,Frame:{Kind:'click',Target:'button',X:25,Y:25,Scroll:5,Boxes:[[2,0,0,20,40]]}}]:[]})}
- vm.runInNewContext(source('replay.js'),env)
+ vm.runInNewContext(say+source('replay.js'),env)
  await new Promise(resolve=>setImmediate(resolve))
  assert.ok(paints>0)
  controls.live.onclick()

@@ -3,6 +3,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {readFileSync} from 'node:fs'
 import vm from 'node:vm'
+import {say} from './words.mjs'
 const source=readFileSync(new URL('../framework/lines.js',import.meta.url),'utf8')
 test('a preview fills blank copied inputs without reformatting them',async()=>{
  const events={}
@@ -19,7 +20,7 @@ test('a preview fills blank copied inputs without reformatting them',async()=>{
   one:(q,r)=>r.querySelector(q),all:(q,r)=>Array.from(r.querySelectorAll(q)),
   document:{addEventListener:(n,f)=>(events[n]||=[]).push(f),activeElement:null},
   fetch:async(url,o)=>{sent=[url,String(o.body)];return {ok:true,json:async()=>({problem:'Needs a customer',record:{},lines:{order_lines:[{_row:0,sol_rate:{input:'8.25',text:'8.25'},sol_price:{input:'1850.00',text:'$1,850.00'},sol_amount:{input:'1850.00',text:'$1,850.00'}}]}})}}})
- vm.runInContext(source,ctx)
+ vm.runInContext(say+source,ctx)
  for(const f of events.input)f({target:{form}})
  await new Promise(r=>setTimeout(r,220))
  assert.match(sent[1],/_resource=orders/)
@@ -39,7 +40,7 @@ test('an action form shows the documents it would make',async()=>{
   one:(q,r)=>r.querySelector(q),all:(q,r)=>Array.from(r.querySelectorAll(q)),
   document:{addEventListener:(n,f)=>(events[n]||=[]).push(f),activeElement:null},
   fetch:async(url,o)=>{sent=[url,String(o.body)];return {ok:true,json:async()=>({problem:'',record:{sor_open:{text:'3'}},made:{invoices:{inv_amount:{text:'$12.00'}}}})}}})
- vm.runInContext(source,ctx)
+ vm.runInContext(say+source,ctx)
  for(const f of events.toggle)f({target:form,newState:'closed'})
  await new Promise(r=>setTimeout(r,220))
  assert.equal(sent,undefined)
@@ -69,7 +70,7 @@ function sheet(inputs,line,answer,more={}){
   one:(q,r)=>r.querySelector(q),all:(q,r)=>Array.from(r.querySelectorAll(q)),
   document:{addEventListener:(n,f)=>(events[n]||=[]).push(f),activeElement:null,querySelectorAll:q=>q.startsWith('form[data-calculate][data-create')&&form.dataset.create==='yes'?[form]:[]},
   fetch:async(url,o)=>{sent.push(new URLSearchParams(String(o.body)));return {ok:true,json:async()=>answer(sent.at(-1))}}})
- vm.runInContext(source,ctx)
+ vm.runInContext(say+source,ctx)
  return {ctx,sent,change:async x=>{for(const f of events.change)f({target:x});await new Promise(r=>setTimeout(r,220))}}
 }
 test('a list price follows the quantity until somebody types another',async()=>{

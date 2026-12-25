@@ -2,6 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {readFileSync} from 'node:fs'
 import vm from 'node:vm'
+import {say} from './words.mjs'
 const source=readFileSync(new URL('../framework/lists.js',import.meta.url),'utf8')
 // A small page with one table of three columns.
 function page(stored={},attached=[]){
@@ -19,7 +20,7 @@ function page(stored={},attached=[]){
  const ctx=vm.createContext({document,CSS:{escape:x=>x},CSSStyleSheet,MutationObserver:class{observe(){}},
   localStorage:{getItem:k=>store.get(k)??null,setItem:(k,v)=>store.set(k,v),removeItem:k=>store.delete(k)},
   one:(s,root)=>root===box?box.inputs[0]:root?.edge,all:(s,root)=>root===box?box.inputs:[table]})
- vm.runInContext(source,ctx)
+ vm.runInContext(say+source,ctx)
  const send=(name,event)=>{const e={button:0,pointerId:1,stopped:false,preventDefault(){},stopPropagation(){this.stopped=true},type:name,...event};for(const run of on[name])run(e);return e}
  return{heads,store,sheet:sheets[0],send,box}
 }

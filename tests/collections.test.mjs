@@ -2,6 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {readFileSync} from 'node:fs'
 import vm from 'node:vm'
+import {say} from './words.mjs'
 const source=readFileSync(new URL('../framework/live.js',import.meta.url),'utf8')
 test('collection filtering, empty state, and partial selection stay local',()=>{
  const items=[{textContent:'Chiller'},{textContent:'Motor'}]
@@ -11,7 +12,7 @@ test('collection filtering, empty state, and partial selection stay local',()=>{
  const root={querySelector:s=>elements[s],querySelectorAll:s=>({'[data-item]':items,'[data-pick]:not(:disabled)':boxes,'[data-pick]:checked':boxes.filter(b=>b.checked),'[data-when]':buttons,'[data-selection]':[bar],'[data-sum]':[sum]})[s]||[]}
  const document={currentScript:{dataset:{}},documentElement:{classList:{add(){}}},querySelector:()=>null,addEventListener(){}}
  const ctx=vm.createContext({document,window:{addEventListener(){}},setInterval(){}})
- vm.runInContext(source,ctx)
+ vm.runInContext(say+source,ctx)
  ctx.syncCollection(root)
  assert.deepEqual(items.map(i=>i.hidden),[false,true])
  assert.equal(elements['[data-count]'].textContent,'1')
@@ -32,7 +33,7 @@ test('a row that stands in two groups counts once',()=>{
  const root={querySelector:s=>elements[s],querySelectorAll:s=>s==='[data-pick]:not(:disabled)'?boxes:s==='[data-pick]:checked'?boxes.filter(b=>b.checked):s==='[data-sum]'?[sum]:[]}
  const document={currentScript:{dataset:{}},documentElement:{classList:{add(){}}},querySelector:()=>null,addEventListener:(name,run)=>name==='change'&&heard.push(run)}
  const ctx=vm.createContext({document,window:{addEventListener(){}},setInterval(){}})
- vm.runInContext(source,ctx)
+ vm.runInContext(say+source,ctx)
  ctx.selection(root)
  assert.equal(elements['[data-selected]'].textContent,'2')
  assert.equal(sum.textContent,'10')
@@ -49,7 +50,7 @@ test('an export of selected rows stays narrow beside a link without an address',
  const root={querySelector:()=>null,querySelectorAll:s=>s.startsWith('a[data-rows]')?links([mail],s):s.startsWith('a[data-export-picked]')?links([file],s):s==='[data-pick]:checked'?boxes.filter(b=>b.checked):s==='[data-pick]:not(:disabled)'?boxes:[]}
  const document={currentScript:{dataset:{}},documentElement:{classList:{add(){}}},querySelector:()=>null,addEventListener(){}}
  const ctx=vm.createContext({document,window:{addEventListener(){}},URL,setInterval(){}})
- vm.runInContext(source,ctx)
+ vm.runInContext(say+source,ctx)
  ctx.selection(root)
  assert.equal(String(file.href),'https://erp.example/app/export/works?where=wor_id%3Aeq%3A4')
  assert.equal(mail.href,'')
@@ -57,7 +58,7 @@ test('an export of selected rows stays narrow beside a link without an address',
 test('saved views exclude search terms and records, and refresh fails open on missing dependencies',()=>{
  const document={currentScript:{dataset:{}},documentElement:{classList:{add(){}}},querySelector:()=>null,addEventListener(){}}
  const ctx=vm.createContext({document,window:{addEventListener(){}},location:new URL('https://crm.example/opportunities'),URL,URLSearchParams,setInterval(){}})
- vm.runInContext(source,ctx)
+ vm.runInContext(say+source,ctx)
  assert.equal(ctx.viewURL('/opportunities?mode=board&q=private&token=a#record=deals/25'),'/opportunities?mode=board')
  assert.equal(ctx.viewURL('https://other.example/opportunities'),'')
  const list={dataset:{watch:'accounts opportunities'}}
@@ -68,7 +69,7 @@ test('saved views exclude search terms and records, and refresh fails open on mi
 test('mounted home pins the configured view and keeps only view options',()=>{
  const document={currentScript:{dataset:{base:'/desk',home:'/opportunities'}},documentElement:{classList:{add(){}}},querySelector:()=>null,addEventListener(){}}
  const ctx=vm.createContext({document,window:{addEventListener(){}},location:new URL('https://crm.example/desk/'),URL,URLSearchParams,setInterval(){}})
- vm.runInContext(source,ctx)
+ vm.runInContext(say+source,ctx)
  assert.equal(ctx.viewURL('/desk/?mode=board&q=secret'),'/desk/opportunities?mode=board')
  assert.equal(ctx.viewURL('/app/accounts'),'')
  assert.equal(ctx.viewURL('/desk/accounts/123'),'')
@@ -79,7 +80,7 @@ test('the command menu reads the record from its address, and keys with a modifi
  const document={currentScript:{dataset:{base:'/desk'}},documentElement:{classList:{add(){}}},querySelector:s=>s==='[record] dialog:has([outlet])'?panel:null,querySelectorAll:()=>[],addEventListener:(type,run)=>(heard[type]||=[]).push(run)}
  const panel={open:true,querySelector:()=>null,addEventListener(){}}
  const ctx=vm.createContext({document,window:{addEventListener(){}},location:new URL('https://crm.example/desk/orders'),URL,URLSearchParams,setInterval(){}})
- vm.runInContext(source,ctx)
+ vm.runInContext(say+source,ctx)
  assert.deepEqual({...ctx.recordAt('/desk/orders/12?tab=edit')},{resource:'orders',id:12,href:'/desk/orders/12'})
  for(const other of ['/desk/orders','/desk/orders/0','https://other.example/desk/orders/12','/orders/12/3',undefined])assert.ok(!ctx.recordAt(other))
  let steps=0
@@ -94,7 +95,7 @@ test('a company next to the first has services below its own address',()=>{
  for(const [more,want] of [[{own:''},'/harbour/api/inbox'],[{},'/api/inbox']]){
   const document={currentScript:{dataset:{base:'/harbour',...more}},documentElement:{classList:{add(){}}},querySelector:()=>null,addEventListener(){}}
   const ctx=vm.createContext({document,window:{addEventListener(){}},location:new URL('https://crm.example/harbour/orders'),URL,URLSearchParams,setInterval(){}})
-  vm.runInContext(source,ctx)
+  vm.runInContext(say+source,ctx)
   assert.equal(vm.runInContext("service('/api/inbox')",ctx),want)
  }
 })

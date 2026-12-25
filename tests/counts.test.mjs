@@ -3,6 +3,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {readFileSync} from 'node:fs'
 import vm from 'node:vm'
+import {say} from './words.mjs'
 const source=readFileSync(new URL('../framework/counts.js',import.meta.url),'utf8')
 function page(rows,found={}){
  const events={},said=[],form={dataset:{}}
@@ -20,7 +21,7 @@ function page(rows,found={}){
   all:(q,r)=>q==='[data-line]'?r.lines:q==='[data-counted-lines]'?[done]:q==='[data-latest]'?r.lines.filter(x=>'latest' in x.dataset):[],
   document:{addEventListener:(n,f)=>(events[n]||=[]).push(f),documentElement:{}},
   fetch:async url=>({ok:true,json:async()=>found[decodeURIComponent(url.split('=')[1])]||[]})})
- vm.runInContext(source,ctx)
+ vm.runInContext(say+source,ctx)
  const click=(row,data)=>{for(const f of events.click)f({target:{closest:()=>({dataset:data,form,closest:()=>row})}})}
  return {form,said,done,rows:form.lines,scan:async(...codes)=>{for(const x of codes)await window.countCode(x)},click}
 }

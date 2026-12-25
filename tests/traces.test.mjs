@@ -2,6 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {readFileSync} from 'node:fs'
 import vm from 'node:vm'
+import {say} from './words.mjs'
 const source=readFileSync(new URL('../framework/traces.js',import.meta.url),'utf8')
 // Enough of a page for one box with numbers and the amount next to it.
 function page(kind,value,quantity,offer,more={}){
@@ -14,7 +15,7 @@ function page(kind,value,quantity,offer,more={}){
  const one=(s,within)=>within===box?{'[data-list-of]':input,'[data-offer]':out,'[data-said]':said}[s]:s==='[name="n"]'?amount:null
  const document={documentElement:element(),body:element(),createElement:element,addEventListener:(name,f)=>{const before=events[name];events[name]=e=>{before?.(e);f(e)}}}
  const ctx=vm.createContext({document,window:{},service:x=>x,navigator:{},Event,CSS:{escape:x=>x},URLSearchParams,setTimeout,clearTimeout,pageBase:'/app',one,all:()=>[box],notice:x=>notices.push(x),fetch:async url=>{asked.push(url);return {ok:true,json:async()=>offer}}})
- vm.runInContext(source,ctx)
+ vm.runInContext(say+source,ctx)
  const press=name=>events.click({target:{closest:s=>s==='[data-lot]'?{dataset:{lot:name},closest:()=>box}:null}})
  const enter=()=>events.keydown({key:'Enter',target:input,preventDefault(){}})
  return {input,amount,out,said,press,enter,notices,asked,ready:()=>new Promise(done=>setTimeout(done,5))}

@@ -2,6 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {readFileSync} from 'node:fs'
 import vm from 'node:vm'
+import {say} from './words.mjs'
 const source=readFileSync(new URL('../framework/keys.js',import.meta.url),'utf8')
 const reply=data=>({ok:true,json:async()=>data})
 const plain=x=>JSON.parse(JSON.stringify(x))
@@ -10,7 +11,7 @@ function page(extra={}){
  const ctx=vm.createContext({document,window:{addEventListener(){}},URLSearchParams,setTimeout,clearTimeout,busy:false,stack:[],dialog:null,place:{row:null},
   one:()=>null,all:()=>[],on(){},picked:root=>root.chosen,service:x=>x,refresh:async()=>{},refusal:async()=>'refused',notice:(text,undo)=>said.push({text,undo}),outcome:run=>said.push({run}),
   fetch:async(url,options)=>{sent.push({url,body:options.body});return ctx.answer(url,options)},...extra})
- vm.runInContext(source,ctx)
+ vm.runInContext(say+source,ctx)
  return{ctx,sent,said}
 }
 const row=(id,box,root)=>({isConnected:true,dataset:{key:'tasks/'+id},closest:s=>s==='[data-collection]'?root:box})

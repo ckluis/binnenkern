@@ -3,6 +3,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {readFileSync} from 'node:fs'
 import vm from 'node:vm'
+import {say} from './words.mjs'
 const source=readFileSync(new URL('../framework/develop.js',import.meta.url),'utf8')
 const was={pages:'a',styles:'a',others:'a'}
 function open(){
@@ -20,7 +21,7 @@ function open(){
   querySelectorAll:q=>q.startsWith('link')?[...links]:[]
  }
  const drafts=new Map()
- vm.runInNewContext(source,{document,URL,Date,JSON,busy:false,drag:undefined,drafts,
+ vm.runInNewContext(say+source,{document,URL,Date,JSON,busy:false,drag:undefined,drafts,
   location:{href:'http://localhost/app/x',origin:'http://localhost',reload:()=>log.push('reload')},
   sessionStorage:{getItem:()=>null,setItem(){},removeItem(){}},
   setInterval:fn=>look=fn,

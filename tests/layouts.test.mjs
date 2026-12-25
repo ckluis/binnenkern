@@ -2,6 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {readFileSync} from 'node:fs'
 import vm from 'node:vm'
+import {say} from './words.mjs'
 const source=readFileSync(new URL('../framework/layouts.js',import.meta.url),'utf8')
 // A form with parts, as much of one as the script needs.
 function form(...parts){
@@ -32,7 +33,7 @@ function form(...parts){
   if(at?.moves)return s==='[data-layout-move]'?at.moves:[]
   return []
  }
- vm.runInContext(source,vm.createContext({all:find,one:(s,at)=>find(s,at)[0]||null,document:{addEventListener:(kind,f)=>heard[kind]=f},setTimeout(){},clearTimeout(){}}))
+ vm.runInContext(say+source,vm.createContext({all:find,one:(s,at)=>find(s,at)[0]||null,document:{addEventListener:(kind,f)=>heard[kind]=f},setTimeout(){},clearTimeout(){}}))
  return {press(name,way){const b=every().find(f=>f.name===name).moves[way==='up'?0:1];heard.click({target:b})},touch(){heard.input({target:{closest:()=>theForm}})},
   get layout(){return JSON.parse(theForm.elements.layout.value)},shape(){return list.map(p=>p.title.value+':'+p.fields.map(f=>f.name)).join(' ')},said,form:theForm,list,move:(name,way)=>every().find(f=>f.name===name).moves[way==='up'?0:1]}
 }

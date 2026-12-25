@@ -832,7 +832,17 @@ func Open(o Options) (*Engine, error) {
 	s.ready()
 	a.state = s
 	a.actor = Identity{User: a.config.DefaultUser, Role: "admin"}
-	if err := a.checkDefinitions(); err != nil {
+	err = steady(a.checkDefinitions)
+	if err == conflict && a.db != nil {
+		// Another server saved in the meantime. Take that over and let the
+		// others wait while this looks again.
+		var done func()
+		if done, err = a.beginDecision(); err == nil {
+			err = steady(a.checkDefinitions)
+			done()
+		}
+	}
+	if err != nil {
 		a.Close()
 		return nil, err
 	}

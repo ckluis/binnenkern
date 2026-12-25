@@ -2,12 +2,13 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {readFileSync} from 'node:fs'
 import vm from 'node:vm'
+import {say} from './words.mjs'
 const source=readFileSync(new URL('../framework/live.js',import.meta.url),'utf8')
 function page(found={}){
  const heard={}
  const document={currentScript:{dataset:{}},documentElement:{classList:{add(){}}},querySelector:s=>found[s]?.[0]??null,querySelectorAll:s=>found[s]??[],addEventListener:(type,run)=>(heard[type]||=[]).push(run)}
  const ctx=vm.createContext({document,window:{addEventListener(){}},location:new URL('https://crm.example/talks'),URL,URLSearchParams,setInterval(){}})
- vm.runInContext(source,ctx)
+ vm.runInContext(say+source,ctx)
  return{ctx,press:(key,more)=>{for(const run of heard.keydown)run({key,target:{closest:()=>null},preventDefault(){},...more})}}
 }
 const button=(key,run,more={})=>({dataset:{press:key},offsetParent:{},closest:()=>null,matches:()=>false,click:run,...more})

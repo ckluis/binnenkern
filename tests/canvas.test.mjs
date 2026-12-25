@@ -2,11 +2,12 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {readFileSync} from 'node:fs'
 import vm from 'node:vm'
+import {say} from './words.mjs'
 const read=name=>readFileSync(new URL('../framework/'+name,import.meta.url),'utf8')
 let n=0
 const none=()=>{}
 const ctx=vm.createContext({document:{addEventListener:none},window:{addEventListener:none},setInterval:none,textKey:()=>'k'+ ++n})
-vm.runInContext(read('merge.js')+'\n'+read('canvas.js')+'\nglobalThis.Pieces=CanvasPieces;globalThis.edge=canvasEdge',ctx)
+vm.runInContext(say+read('merge.js')+'\n'+read('canvas.js')+'\nglobalThis.Pieces=CanvasPieces;globalThis.edge=canvasEdge',ctx)
 const piece=(key,more={})=>({key,kind:'note',text:'',color:'yellow',x:0,y:0,w:200,h:120,from:'',to:'',place:1,html:'',by:'Ada',...more})
 const news=(items,order=items.map(x=>x.key))=>({items,order,cards:{},at:'1',rev:1,may:true,kinds:['note','line'],colors:['yellow'],limit:100})
 const start=(...items)=>{const d=new ctx.Pieces('canvases/1');d.take(news(items));return d}

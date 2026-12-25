@@ -2,9 +2,10 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {readFileSync} from 'node:fs'
 import vm from 'node:vm'
+import {say} from './words.mjs'
 const read=name=>readFileSync(new URL('../framework/'+name,import.meta.url),'utf8')
 const ctx=vm.createContext({document:{addEventListener(){}},window:{addEventListener(){}},Text:class{}})
-vm.runInContext(read('merge.js')+read('tables.js'),ctx)
+vm.runInContext(say+read('merge.js')+read('tables.js'),ctx)
 const cells=leaf=>JSON.parse(vm.runInContext('x=>JSON.stringify(gridCells(readGrid(x)))',ctx)(leaf.text))
 const at=(lines,i)=>vm.runInContext('(a,b)=>tableAt(JSON.parse(a),b)',ctx)(JSON.stringify(lines),i)
 test('a table comes together in the browser as on the server',()=>{
@@ -27,7 +28,7 @@ test('tables come from Markdown and from a spreadsheet',()=>{
 })
 test('a file with Markdown or commas becomes paragraphs',()=>{
  const box=vm.createContext({document:{addEventListener(){},querySelectorAll:()=>[]},window:{addEventListener(){}},addEventListener(){},setInterval(){},setTimeout(){},MutationObserver:class{}})
- vm.runInContext(read('merge.js')+read('texts.js')+read('tables.js'),box)
+ vm.runInContext(say+read('merge.js')+read('texts.js')+read('tables.js'),box)
  const lines=text=>JSON.parse(vm.runInContext('x=>JSON.stringify(linesOf(x))',box)(text)).map(x=>[x.kind,x.depth,x.checked,x.kind==='table'?0:x.text])
  assert.deepEqual(lines('# A\n\n- one\n    - two\n        1. three\n- four\n\n\\# five\n- [x] six\n\n| a | b |\n|---|---|\n| 1 | 2 |\nseven'),
   [['h1',0,false,'A'],['bullet',0,false,'one'],['bullet',1,false,'two'],['number',2,false,'three'],['bullet',0,false,'four'],['text',0,false,'# five'],['check',0,true,'six'],['table',0,false,0],['text',0,false,'seven']])
