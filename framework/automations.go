@@ -24,6 +24,10 @@ import (
 type Automations struct {
 	Rules AutomationRules
 	Runs  AutomationRuns
+	// Services are the outside services that rules can call, and Calls is what
+	// goes to them. Leave both out when rules stay inside.
+	Services *AutomationServices `json:"Services,omitempty"`
+	Calls    *AutomationCalls    `json:"Calls,omitempty"`
 	// Page is the page that lists the rules, such as automations.
 	Page string `json:"Page,omitempty"`
 	// Resources are the records that rules can follow and change. The lists
@@ -71,7 +75,7 @@ type automationTest struct {
 	Values []string `json:"values,omitempty"`
 }
 type automationStep struct {
-	// Do is set, turns, run, create or write.
+	// Do is set, turns, run, create, write, email, call or choose.
 	Do string `json:"do"`
 	// Values are what set and create fill in. A text such as $tsk_name takes a
 	// value of the record, and $in7days a day from now.
@@ -81,8 +85,34 @@ type automationStep struct {
 	People []int  `json:"people,omitempty"`
 	Action string `json:"action,omitempty"`
 	Create string `json:"create,omitempty"`
-	// Text is a message on the record. {tsk_name} stands for a value of it.
+	// Text is a message on the record, or the text of an email. {tsk_name}
+	// stands for a value of it.
 	Text string `json:"text,omitempty"`
+	// To holds the addresses of an email. Without them it goes to the customer,
+	// supplier or person of the record.
+	To      string `json:"to,omitempty"`
+	Subject string `json:"subject,omitempty"`
+	// Document adds the document of the record, such as an invoice.
+	Document bool `json:"document,omitempty"`
+	// Service gets a call with what Send lists. Path goes behind its address.
+	Service int              `json:"service,omitempty"`
+	Method  string           `json:"method,omitempty"`
+	Path    string           `json:"path,omitempty"`
+	Send    []automationPart `json:"send,omitempty"`
+	// Branches are for choose. The first one that fits does its steps, and the
+	// others do nothing.
+	Branches []automationBranch `json:"branches,omitempty"`
+}
+
+// automationBranch without conditions fits always, so it comes last.
+type automationBranch struct {
+	Any  bool             `json:"any,omitempty"`
+	If   []automationTest `json:"if,omitempty"`
+	Then []automationStep `json:"then"`
+}
+type automationPart struct {
+	Name string `json:"name"`
+	Text string `json:"text"`
 }
 
 const (
@@ -92,7 +122,8 @@ const (
 	runFailed  = "Failed"
 
 	mostAutomations = 200
-	mostSteps       = 10
+	mostSteps       = 20
+	mostBranches    = 6
 	mostTests       = 10
 	// mostThrough ends a chain of rules that start each other.
 	mostThrough = 5
@@ -125,6 +156,9 @@ func (a *Engine) checkAutomations() error {
 	}
 	if states := a.resource(n.Resource).field(n.Status).Enum; !slices.Equal(states, automationStates) {
 		return fmt.Errorf("%s needs the values %v", n.Status, automationStates)
+	}
+	if e := a.checkServices(); e != nil {
+		return e
 	}
 	for _, route := range c.Resources {
 		if a.resource(route) == nil || a.isLine(route) || slices.Contains(a.guarded(), route) {
@@ -245,15 +279,56 @@ func (a *Engine) proveAutomation(x automation) error {
 	if e := a.proveTests(r, x.If); e != nil {
 		return e
 	}
-	if len(x.Then) == 0 || len(x.Then) > mostSteps {
+	if n := countSteps(x.Then); n == 0 || n > mostSteps {
 		return fmt.Errorf("add 1 to %d things to do", mostSteps)
 	}
-	for _, step := range x.Then {
-		if r == nil && step.Do != "create" {
-			return fmt.Errorf("without records, an automation can only add something new")
+	return a.proveSteps(r, x.Then, false)
+}
+
+// countSteps also counts the steps inside a choice.
+func countSteps(list []automationStep) int {
+	n := len(list)
+	for _, step := range list {
+		for _, b := range step.Branches {
+			n += countSteps(b.Then)
 		}
-		if e := a.proveStep(r, step); e != nil {
-			return e
+	}
+	return n
+}
+
+func (a *Engine) proveSteps(r *Resource, list []automationStep, inside bool) error {
+	for _, step := range list {
+		if r == nil && step.Do != "create" && step.Do != "call" {
+			return fmt.Errorf("without records, an automation can only add something new or call a service")
+		}
+		if step.Do != "choose" {
+			if len(step.Branches) > 0 {
+				return fmt.Errorf("only a choice has branches")
+			}
+			if e := a.proveStep(r, step); e != nil {
+				return e
+			}
+			continue
+		}
+		if inside {
+			return fmt.Errorf("a choice cannot hold another choice. Add a branch instead")
+		}
+		if n := len(step.Branches); n == 0 || n > mostBranches {
+			return fmt.Errorf("a choice has 1 to %d branches", mostBranches)
+		}
+		for i, b := range step.Branches {
+			if len(b.If) == 0 && (i == 0 || i < len(step.Branches)-1) {
+				return fmt.Errorf("add a condition to branch %d. Only the last one can do without", i+1)
+			}
+			if len(b.Then) == 0 {
+				return fmt.Errorf("choose what branch %d does", i+1)
+			}
+			if e := a.proveTests(r, b.If); e != nil {
+				return e
+			}
+			if e := a.proveSteps(r, b.Then, true); e != nil {
+				return e
+			}
 		}
 	}
 	return nil
@@ -360,6 +435,10 @@ func (a *Engine) proveStep(r *Resource, step automationStep) error {
 				return fmt.Errorf("the message names %s, which is not on the record", m)
 			}
 		}
+	case "email":
+		return a.proveLetter(r, step)
+	case "call":
+		return a.proveCall(r, step)
 	default:
 		return fmt.Errorf("choose what to do")
 	}
@@ -741,7 +820,7 @@ func (c *automating) forget(s *State, rule int) {
 		if over <= 0 {
 			return
 		}
-		if x[c.status] == runDone || x[c.status] == runSkipped {
+		if (x[c.status] == runDone || x[c.status] == runSkipped) && c.dropCalls(s, num(x["id"]), false) {
 			s.remove(c.runs.Route, num(x["id"]))
 			over--
 		}
@@ -756,18 +835,27 @@ func (a *Engine) broken() []Row {
 	}
 	m := a.main()
 	c := m.automating()
-	count, last, order := map[int]int{}, map[int]Row{}, []int{}
-	for _, x := range m.state.where(c.runs.Route, c.status, runFailed) {
-		rule := num(x[c.of])
+	count, last, order := map[int]int{}, map[int][2]string{}, []int{}
+	note := func(rule int, key, detail string) {
 		if count[rule]++; count[rule] == 1 {
 			order = append(order, rule)
 		}
-		last[rule] = x
+		last[rule] = [2]string{key, detail}
+	}
+	for _, x := range m.state.where(c.runs.Route, c.status, runFailed) {
+		note(num(x[c.of]), fmt.Sprint(num(x["id"])), argString(x, c.detail))
+	}
+	if d := c.dialing(); d != nil {
+		for _, x := range m.state.where(d.calls.Route, d.status, runFailed) {
+			if run := m.state.find(c.runs.Route, num(x[d.run])); run != nil {
+				note(num(run[c.of]), fmt.Sprintf("call-%d", num(x["id"])), d.nameOf(&m.state, x)+": "+argString(x, d.detail))
+			}
+		}
 	}
 	var out []Row
 	for _, id := range order {
-		detail, _, _ := strings.Cut(argString(last[id], c.detail), "\n")
-		out = append(out, Row{"key": fmt.Sprintf("automations/%d-%d", id, num(last[id]["id"])), "resource": c.rules.Route, "id": 0, "title": fmt.Sprintf("%s: %d not done", argString(m.state.find(c.rules.Route, id), c.name), count[id]), "number": "", "detail": detail, "value": "", "due": "", "href": fmt.Sprintf("/%s?id=%d&status=Failed", c.Page, id), "actions": []Row{}})
+		detail, _, _ := strings.Cut(last[id][1], "\n")
+		out = append(out, Row{"key": fmt.Sprintf("automations/%d-%s", id, last[id][0]), "resource": c.rules.Route, "id": 0, "title": fmt.Sprintf("%s: %d not done", argString(m.state.find(c.rules.Route, id), c.name), count[id]), "number": "", "detail": detail, "value": "", "due": "", "href": fmt.Sprintf("/%s?id=%d&status=Failed", c.Page, id), "actions": []Row{}})
 	}
 	return out
 }
@@ -794,22 +882,74 @@ func (a *Engine) obey(s *State, c *automating, run, rule Row) (string, []string,
 			return runSkipped, []string{"The record did not meet the conditions any more"}, nil
 		}
 	}
-	lines := []string{}
-	for _, step := range x.Then {
-		var row Row
-		if r != nil {
-			row = s.find(route, id)
-		}
-		line, e := a.takeStep(s, c, r, row, rule, step)
-		if e != nil {
-			return "", nil, e
-		}
-		lines = append(lines, line)
+	lines, e := a.takeSteps(s, c, r, id, run, rule, x.Then)
+	if e != nil {
+		return "", nil, e
 	}
 	return runDone, lines, nil
 }
 
-func (a *Engine) takeStep(s *State, c *automating, r *Resource, row, rule Row, step automationStep) (string, error) {
+// takeSteps says what it did, also when a later step fails.
+func (a *Engine) takeSteps(s *State, c *automating, r *Resource, id int, run, rule Row, list []automationStep) ([]string, error) {
+	lines := []string{}
+	for _, step := range list {
+		var row Row
+		if r != nil {
+			row = s.find(r.Route, id)
+		}
+		if step.Do != "choose" {
+			line, e := a.takeStep(s, c, r, row, run, rule, step)
+			if e != nil {
+				return lines, e
+			}
+			lines = append(lines, line)
+			continue
+		}
+		// It looks at the record as the steps before left it.
+		at := slices.IndexFunc(step.Branches, func(b automationBranch) bool {
+			return a.meets(r, automation{If: b.If, Any: b.Any}, row)
+		})
+		if at < 0 {
+			lines = append(lines, "No branch fitted")
+			continue
+		}
+		b := step.Branches[at]
+		if words := a.testWords(r, b.If, b.Any); words == "" {
+			lines = append(lines, "Otherwise:")
+		} else {
+			lines = append(lines, "Because "+words+":")
+		}
+		more, e := a.takeSteps(s, c, r, id, run, rule, b.Then)
+		if lines = append(lines, more...); e != nil {
+			return lines, e
+		}
+	}
+	return lines, nil
+}
+
+// nextInTurn is who comes after the last person that a rule gave a record to.
+// Branches with the same people share the turns.
+func (a *Engine) nextInTurn(s *State, c *automating, rule any, people []int) int {
+	names := map[string]int{}
+	for i, id := range people {
+		names[gaveTo+a.named(id)] = i
+	}
+	for _, y := range slices.Backward(s.where(c.runs.Route, c.of, rule)) {
+		if y[c.status] != runDone {
+			continue
+		}
+		for _, line := range slices.Backward(strings.Split(argString(y, c.detail), "\n")) {
+			if i, ok := names[line]; ok {
+				return people[(i+1)%len(people)]
+			}
+		}
+	}
+	return people[0]
+}
+
+const gaveTo = "Gave it to "
+
+func (a *Engine) takeStep(s *State, c *automating, r *Resource, row, run, rule Row, step automationStep) (string, error) {
 	w := a.writer()
 	set := func(values Row) error {
 		values[r.prefix()+"_version"] = row["version"]
@@ -827,15 +967,8 @@ func (a *Engine) takeStep(s *State, c *automating, r *Resource, row, rule Row, s
 	case "set":
 		return "Filled in " + labels(r), set(a.filledIn(r, r, row, step.Values))
 	case "turns":
-		// Every run of this rule that went well moves the turn on.
-		turn := 0
-		for _, y := range s.where(c.runs.Route, c.of, rule["id"]) {
-			if y[c.status] == runDone {
-				turn++
-			}
-		}
-		person := step.People[turn%len(step.People)]
-		return "Gave it to " + a.named(person), set(Row{step.Field: float64(person)})
+		person := a.nextInTurn(s, c, rule["id"], step.People)
+		return gaveTo + a.named(person), set(Row{step.Field: float64(person)})
 	case "run":
 		d := a.config.Actions[step.Action]
 		if why := a.unavailable(step.Action, row, true); why != "" {
@@ -850,6 +983,10 @@ func (a *Engine) takeStep(s *State, c *automating, r *Resource, row, rule Row, s
 			return "", e
 		}
 		return "Added " + numberOf(to, num(made["id"])), nil
+	case "email":
+		return a.writeFor(s, c, r, row, rule, step)
+	case "call":
+		return a.callFor(s, c, r, row, run, rule, step)
 	case "write":
 		text := inBraces.ReplaceAllStringFunc(step.Text, func(m string) string {
 			f := r.spoken(m)
@@ -904,7 +1041,7 @@ func (a *Engine) writeAs(s *State, person int, about, text, rule string) error {
 		return missing
 	}
 	if a.state.find(a.config.IdentityResource, person) == nil {
-		return fmt.Errorf("whoever made this automation is not here any more. Save it again to put your name to it")
+		return errNobody
 	}
 	if text = strings.TrimSpace(text); text == "" {
 		return fmt.Errorf("the message is empty")

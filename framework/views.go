@@ -590,6 +590,7 @@ func (v *view) functions(ctx Row) template.FuncMap {
 		"week":         v.weekPage,
 		"schedules":    func() []Row { return v.a.schedules() },
 		"automations":  func() []Row { return v.a.automations() },
+		"services":     func() []Row { return v.a.services() },
 		// automation has one rule for a form, or the draft on the page.
 		"automation": func(id any) (Row, error) {
 			return v.a.automation(idIn(id), v.args.Get("_rule"), v.args.Get("of"))

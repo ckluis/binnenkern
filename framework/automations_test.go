@@ -31,6 +31,9 @@ func bureau(t *testing.T) string {
 			field("rrn_at", "string", ""), field("rrn_through", "string", empty), field("rrn_detail", "string", `,"optional":true,"limit":4000`)),
 		table("messages", "message_msg", "msg", field("msg_about", "string", `,"any":true`), field("msg_text", "string", `,"limit":4000,"privacy":{"class":"text","subject":"employee","purpose":"operations"}`), field("msg_usr_fk", "integer", ""), field("msg_at", "string", ""), field("msg_edited", "string", empty), field("msg_removed", "boolean", ""), field("msg_rule", "string", empty)),
 		table("mentions", "mention_mnt", "mnt", field("mnt_msg_fk", "integer", ""), field("mnt_target", "string", `,"any":true`)),
+		table("services", "service_svc", "svc", field("svc_name", "string", ""), field("svc_host", "string", ""), field("svc_secret", "string", `,"private":true,"limit":8000,"privacy":{"class":"restricted","subject":"company","purpose":"security"}`), field("svc_repeats", "boolean", "")),
+		table("calls", "call_cll", "cll", field("cll_rrn_fk", "integer", empty), field("cll_svc_fk", "integer", ""), field("cll_status", "string", `,"enum":["Waiting","Calling","Done","Failed","Left"]`), field("cll_at", "string", ""), field("cll_next", "string", empty), field("cll_tries", "integer", ""),
+			field("cll_request", "string", `,"optional":true,"limit":16000,"privacy":{"class":"text","subject":"company","purpose":"operations"}`), field("cll_detail", "string", `,"optional":true,"limit":400,"privacy":{"class":"text","subject":"company","purpose":"operations"}`)),
 		table("follows", "follow_flw", "flw", field("flw_usr_fk", "integer", ""), field("flw_about", "string", `,"any":true`), field("flw_seen", "integer", ""), field("flw_muted", "boolean", "")),
 	}, ",") + "]"
 	app := `{"name":"Bureau","home":"/jobs","IdentityResource":"users","DefaultUser":1,
@@ -43,7 +46,9 @@ func bureau(t *testing.T) string {
 		"Owners":{"jobs":"job_usr_fk"}},
 	"Automations":{"Page":"rules","Resources":["jobs","visits"],
 		"Rules":{"Resource":"rules","Name":"rul_name","On":"rul_on","Rule":"rul_rule","Person":"rul_usr_fk","Since":"rul_since"},
-		"Runs":{"Resource":"rule_runs","Rule":"rrn_rul_fk","About":"rrn_about","Status":"rrn_status","At":"rrn_at","Through":"rrn_through","Detail":"rrn_detail"}},
+		"Runs":{"Resource":"rule_runs","Rule":"rrn_rul_fk","About":"rrn_about","Status":"rrn_status","At":"rrn_at","Through":"rrn_through","Detail":"rrn_detail"},
+		"Services":{"Resource":"services","Name":"svc_name","Host":"svc_host","Secret":"svc_secret","Repeats":"svc_repeats"},
+		"Calls":{"Resource":"calls","Run":"cll_rrn_fk","Service":"cll_svc_fk","Status":"cll_status","At":"cll_at","Next":"cll_next","Tries":"cll_tries","Request":"cll_request","Detail":"cll_detail"}},
 	"Policies":{"clerk":{"Shared":["jobs","visits","users"],"Create":["jobs"],"Edit":["jobs"],"Pages":["jobs"]},"solo":{"Shared":["users"],"Owner":{"jobs":"job_usr_fk"},"Pages":["jobs"]}}}`
 	for name, text := range map[string]string{"registry.json": model, "app.json": app, "seed.json": `{"users":[{"id":1,"version":1,"name":"Ada"},{"id":2,"version":1,"name":"Ben"},{"id":3,"version":1,"name":"Cas"}]}`,
 		"pages/jobs/index.html": `<main source="jobs" live>{{len .rows}}{{range automations}}{{.words}}{{end}}</main>`} {

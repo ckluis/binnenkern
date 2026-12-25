@@ -14,28 +14,56 @@
  }
  const text=(box,name)=>read(box,name)[0]||''
  let later=0,asked=0
+ // A step that chooses holds branches with conditions and steps of their own.
+ // holder is the branch or the form that an element belongs to.
+ const holder=x=>x.parentElement.closest('[data-rule-branch],form[data-rule]')
+ const within=(box,kind)=>all('['+kind+']',box).filter(x=>holder(x)===box)
+ const own=(box,name)=>{const at=all('[data-rule-part="'+name+'"]',box).find(x=>holder(x)===box&&!x.closest('[data-rule-test]'));return at?.value||''}
+ const testsOf=box=>within(box,'data-rule-test').map(t=>{
+  const op=text(t,'op'),x={field:text(t,'field'),op}
+  if(op!=='missing'&&op!=='present')x.values=read(t,'values')
+  return x
+ })
+ const stepsOf=box=>within(box,'data-rule-step').map(s=>{
+  const x={do:text(s,'do')}
+  if(x.do==='choose'){
+   x.branches=all('[data-rule-branch]',s).map(b=>{const y={if:testsOf(b),then:stepsOf(b)};if(own(b,'any')==='true')y.any=true;return y})
+   return x
+  }
+  for(const k of ['field','action','create','text','to','subject','method','path'])if(text(s,k))x[k]=text(s,k)
+  if(text(s,'service'))x.service=Number(text(s,'service'))
+  if(part(s,'document')?.checked)x.document=true
+  const send=all('[data-rule-send]',s).map(p=>({name:text(p,'key').trim(),text:text(p,'say')}))
+  if(send.length)x.send=send
+  const people=read(s,'people').map(Number)
+  if(people.length)x.people=people
+  const values={}
+  for(const v of all('[data-rule-value]',s))if(text(v,'name'))values[text(v,'name')]=read(v,'value').join(',')
+  if(Object.keys(values).length)x.values=values
+  return x
+ })
+ // inside finds the part of the rule that a branch or the form stands for.
+ function inside(form,rule,box){
+  if(box===form)return rule
+  const step=box.closest('[data-rule-step]')
+  return rule.then[within(form,'data-rule-step').indexOf(step)].branches[all('[data-rule-branch]',step).indexOf(box)]
+ }
+ // spot finds a step or a condition: the list it is in, and its place there.
+ function spot(form,rule,x,kind){
+  if(!x)return null
+  const box=holder(x),list=inside(form,rule,box)[kind==='data-rule-step'?'then':'if'],i=within(box,kind).indexOf(x)
+  return {list,i,at:box===form?'':box.dataset.at+(kind==='data-rule-step'?'_':'-')}
+ }
+ const fresh={email:()=>({do:'email',subject:'',text:''}),call:()=>({do:'call',send:[{name:'text',text:''}]}),choose:()=>({do:'choose',branches:[{if:[{field:'',op:''}],then:[{do:'set'}]},{if:[],then:[{do:'set'}]}]})}
  function ruleOf(form){
   const when=one('[data-rule-when]',form),w={kind:text(when,'kind')}
   for(const k of ['field','every','on'])if(text(when,k))w[k]=text(when,k)
   if(read(when,'to').length)w.to=read(when,'to')
   const days=Number.parseInt(text(when,'days'),10)
   if(days)w.days=text(when,'side')==='before'?-Math.abs(days):Math.abs(days)
-  const out={when:w,if:all('[data-rule-test]',form).map(t=>{
-   const op=text(t,'op'),x={field:text(t,'field'),op}
-   if(op!=='missing'&&op!=='present')x.values=read(t,'values')
-   return x
-  }),then:all('[data-rule-step]',form).map(s=>{
-   const x={do:text(s,'do')}
-   for(const k of ['field','action','create','text'])if(text(s,k))x[k]=text(s,k)
-   const people=read(s,'people').map(Number)
-   if(people.length)x.people=people
-   const values={}
-   for(const v of all('[data-rule-value]',s))if(text(v,'name'))values[text(v,'name')]=read(v,'value').join(',')
-   if(Object.keys(values).length)x.values=values
-   return x
-  })}
+  const out={when:w,if:testsOf(form),then:stepsOf(form)}
   if(text(form,'of'))out.of=text(form,'of')
-  if(text(form,'any')==='true')out.any=true
+  if(own(form,'any')==='true')out.any=true
   return out
  }
  const keep=(form,rule)=>{form.dataset.dirty='';form.elements.rule.value=JSON.stringify(rule)}
@@ -56,7 +84,7 @@
  const follow=(form,whole,focus)=>{clearTimeout(later);later=setTimeout(()=>draw(form,whole,focus).catch(()=>{}),whole?0:300)}
  // where names an element in a way that also finds it in the next drawing.
  function where(form,at){
-  const row=at.closest('[data-rule-value],[data-rule-test],[data-rule-step],[data-rule-when]')
+  const row=at.closest('[data-rule-send],[data-rule-value],[data-rule-test],[data-rule-step],[data-rule-branch],[data-rule-when]')
   if(!row||!at.dataset.rulePart)return at.dataset.rulePart?'[data-rule-part="'+at.dataset.rulePart+'"]':''
   return row.id?'#'+CSS.escape(row.id)+' [data-rule-part="'+at.dataset.rulePart+'"]':''
  }
@@ -68,12 +96,12 @@
   if(name==='of'){rule.when={kind:rule.when.kind};rule.if=[];rule.then=[{do:'set'}]}
   if(name==='kind')rule.when={kind:rule.when.kind}
   if(name==='every')delete rule.when.on
-  const test=e.target.closest('[data-rule-test]'),step=e.target.closest('[data-rule-step]'),value=e.target.closest('[data-rule-value]')
-  if(name==='field'&&test)rule.if[all('[data-rule-test]',form).indexOf(test)]={field:e.target.value,op:'',values:[]}
+  const test=spot(form,rule,e.target.closest('[data-rule-test]'),'data-rule-test'),step=spot(form,rule,e.target.closest('[data-rule-step]'),'data-rule-step'),value=e.target.closest('[data-rule-value]')
+  if(name==='field'&&test)test.list[test.i]={field:e.target.value,op:'',values:[]}
   else if(name==='field'&&!step)delete rule.when.to
-  if(name==='do')rule.then[all('[data-rule-step]',form).indexOf(step)]={do:e.target.value}
-  if(name==='create')delete rule.then[all('[data-rule-step]',form).indexOf(step)].values
-  if(name==='name'&&value)rule.then[all('[data-rule-step]',form).indexOf(step)].values[e.target.value]=''
+  if(name==='do')step.list[step.i]=(fresh[e.target.value]||(()=>({do:e.target.value})))()
+  if(name==='create')delete step.list[step.i].values
+  if(name==='name'&&value)step.list[step.i].values[e.target.value]=''
   keep(form,rule)
   follow(form,['of','kind','every','field','op','do','create','name'].includes(name)||e.target.value==='pick',where(form,e.target))
  })
@@ -94,18 +122,30 @@
   const button=e.target.closest?.('[data-rule-add],[data-rule-drop],[data-rule-up],[data-rule-try]'),form=button&&formOf(button)
   if(!form)return
   if(button.matches('[data-rule-try]')){attempt(form,button);return}
-  const rule=ruleOf(form),step=button.closest('[data-rule-step]'),i=step?all('[data-rule-step]',form).indexOf(step):-1
+  const rule=ruleOf(form),step=spot(form,rule,button.closest('[data-rule-step]'),'data-rule-step'),box=holder(button),what=button.dataset.ruleAdd
+  const here=()=>step.list[step.i],id=()=>'#rule-step-'+step.at+step.i
   let focus=''
-  if(button.dataset.ruleAdd==='if'){rule.if.push({field:'',op:''});focus='#rule-test-'+(rule.if.length-1)+' [data-rule-part="field"]'}
-  else if(button.dataset.ruleAdd==='then'){rule.then.push({do:'set'});focus='#rule-step-'+(rule.then.length-1)+' [data-rule-part="do"]'}
-  else if(button.dataset.ruleAdd==='value'){(rule.then[i].values||={})[button.value]='';focus='#rule-step-'+i+'-'+button.value+' [data-rule-part="value"]'}
-  else if(button.matches('[data-rule-up]')){if(i<1)return;rule.then.splice(i-1,0,...rule.then.splice(i,1));focus='#rule-step-'+(i-1)+' [data-rule-part="do"]'}
+  if(what==='if'||what==='then'){
+   const list=inside(form,rule,box)[what],at=box===form?'':box.dataset.at+(what==='if'?'-':'_')
+   list.push(what==='if'?{field:'',op:''}:{do:'set'})
+   focus='#rule-'+(what==='if'?'test-':'step-')+at+(list.length-1)+' [data-rule-part="'+(what==='if'?'field':'do')+'"]'
+  }
+  else if(what==='value'){(here().values||={})[button.value]='';focus=id()+'-'+button.value+' [data-rule-part="value"]'}
+  else if(what==='send'){(here().send||=[]).push({name:'',text:''});focus=id()+'-send-'+(here().send.length-1)+' [data-rule-part="key"]'}
+  else if(what==='branch'){
+   // A branch goes before the one for everything else.
+   const list=here().branches,last=list.length>1&&!list.at(-1).if.length?list.length-1:list.length
+   list.splice(last,0,{if:[{field:'',op:''}],then:[{do:'set'}]});focus='#rule-test-'+step.at+step.i+'_'+last+'-0 [data-rule-part="field"]'
+  }
+  else if(what==='otherwise'){here().branches.push({if:[],then:[{do:'set'}]});focus='#rule-step-'+step.at+step.i+'_'+(here().branches.length-1)+'_0 [data-rule-part="do"]'}
+  else if(button.matches('[data-rule-up]')){if(step.i<1)return;step.list.splice(step.i-1,0,...step.list.splice(step.i,1));focus='#rule-step-'+step.at+(step.i-1)+' [data-rule-part="do"]'}
   else{
-   const value=button.closest('[data-rule-value]'),test=button.closest('[data-rule-test]')
-   if(value)delete rule.then[i].values[text(value,'name')]
-   else if(test)rule.if.splice(all('[data-rule-test]',form).indexOf(test),1)
-   else if(rule.then.length>1)rule.then.splice(i,1)
-   focus=value?'#rule-step-'+i+' [data-rule-part="do"]':'[data-rule-add="'+(test?'if':'then')+'"]'
+   const value=button.closest('[data-rule-value]'),send=button.closest('[data-rule-send]'),test=spot(form,rule,button.closest('[data-rule-test]'),'data-rule-test'),scope=box===form?'':'[data-at="'+box.dataset.at+'"] '
+   if(value){delete here().values[text(value,'name')];focus=id()+' [data-rule-part="do"]'}
+   else if(send){here().send.splice(all('[data-rule-send]',button.closest('[data-rule-step]')).indexOf(send),1);focus=id()+' [data-rule-add="send"]'}
+   else if(test){test.list.splice(test.i,1);focus=scope+'[data-rule-add="if"]'}
+   else if(button.dataset.ruleDrop==='branch'){const outer=spot(form,rule,button.closest('[data-rule-branch]').closest('[data-rule-step]'),'data-rule-step');outer.list[outer.i].branches.splice(all('[data-rule-branch]',button.closest('[data-rule-branch]').closest('[data-rule-step]')).indexOf(button.closest('[data-rule-branch]')),1);focus='#rule-step-'+outer.at+outer.i+' [data-rule-part="do"]'}
+   else if(step.list.length>1){step.list.splice(step.i,1);focus=scope+'[data-rule-add="then"]'}
   }
   keep(form,rule);follow(form,true,focus)
  })

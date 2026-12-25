@@ -153,6 +153,7 @@ func main() {
 	if path := os.Getenv("BINNENKERN_MAIL"); path != "" {
 		readConfig(path, &o.Mailer)
 	}
+	o.InsideServices = strings.Fields(strings.ReplaceAll(os.Getenv("BINNENKERN_INSIDE_SERVICES"), ",", " "))
 	switch kind := os.Getenv("BINNENKERN_ASSISTANT"); kind {
 	case "":
 	case "practice":

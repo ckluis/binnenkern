@@ -333,7 +333,7 @@ func (a *Engine) removable(route string) bool {
 	_, due := a.config.Instalments[route]
 	_, planned := a.config.Spreads[route]
 	c := a.config.Automations
-	rule := c != nil && (c.Rules.Resource == route || c.Runs.Resource == route)
+	rule := c != nil && (c.Rules.Resource == route || c.Runs.Resource == route || c.Services != nil && (c.Services.Resource == route || c.Calls.Resource == route))
 	_, merges := a.config.Merges[route]
 	// Somebody who followed both records follows one afterwards.
 	merges = merges || d != nil && d.Follows.Resource == route && len(a.config.Merges) > 0

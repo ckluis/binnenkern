@@ -47,6 +47,9 @@ func (a *Engine) changeAutomation(in Row) (Row, error) {
 	if text, ok := in["id"].(string); ok {
 		id = parseID(text)
 	}
+	if strings.HasPrefix(op, "service-") || strings.HasPrefix(op, "call-") {
+		return a.changeService(in)
+	}
 	s := a.state.clone()
 	save := func(id int, values Row) (int, error) {
 		if id > 0 {
@@ -132,12 +135,13 @@ func (a *Engine) changeAutomation(in Row) (Row, error) {
 		return Row{"id": id}, e
 	case "delete":
 		for _, x := range slices.Clone(s.where(c.runs.Route, c.of, float64(id))) {
+			c.dropCalls(&s, num(x["id"]), true)
 			s.remove(c.runs.Route, num(x["id"]))
 		}
 		s.remove(c.rules.Route, id)
 		return Row{"id": id}, a.commit(s)
 	}
-	return nil, fmt.Errorf("expected save, try, on, off, again, leave or delete")
+	return nil, fmt.Errorf("expected save, try, on, off, again, leave, delete, or a service or a call")
 }
 
 // titledIn finds records of one kind by a part of their title.
@@ -217,8 +221,18 @@ func (a *Engine) typed(x *automation) error {
 		}
 	}
 	a.typedTests(r, x.If)
-	for i := range x.Then {
-		step := &x.Then[i]
+	return a.typedSteps(r, x.Then)
+}
+
+func (a *Engine) typedSteps(r *Resource, list []automationStep) error {
+	for i := range list {
+		step := &list[i]
+		for n := range step.Branches {
+			a.typedTests(r, step.Branches[n].If)
+			if e := a.typedSteps(r, step.Branches[n].Then); e != nil {
+				return e
+			}
+		}
 		to := r
 		if step.Do == "create" {
 			to = a.resource(step.Create)
@@ -302,17 +316,9 @@ func (a *Engine) tryAutomation(x automation) (Row, error) {
 		}
 		out["records"], row = records, fit[len(fit)-1]
 	}
-	lines := []string{}
-	for _, step := range x.Then {
-		if r != nil {
-			row = s.find(x.Of, num(row["id"]))
-		}
-		line, e := a.takeStep(&s, c, r, row, Row{"id": 0.0, c.person: float64(a.actor.User)}, step)
-		if e != nil {
-			out["problem"] = a.inWords(e.Error())
-			break
-		}
-		lines = append(lines, line)
+	lines, e := a.takeSteps(&s, c, r, num(row["id"]), nil, Row{"id": 0.0, c.person: float64(a.actor.User)}, x.Then)
+	if e != nil {
+		out["problem"] = a.inWords(e.Error())
 	}
 	if out["problem"] == "" {
 		if e := a.settle(&s, false, false); e != nil {
@@ -331,6 +337,7 @@ func (a *Engine) automations() []Row {
 	}
 	a = a.main()
 	c := a.automating()
+	d := c.dialing()
 	for _, rule := range a.state.all(c.rules.Route) {
 		x, e := c.read(rule)
 		if e == nil {
@@ -345,6 +352,14 @@ func (a *Engine) automations() []Row {
 		for _, y := range a.state.where(c.runs.Route, c.of, rule["id"]) {
 			tally[argString(y, c.status)]++
 			last = y
+			for _, x := range a.callRows(d, num(y["id"])) {
+				switch x["status"] {
+				case runFailed:
+					tally[runFailed]++
+				case runWaiting, callCalling:
+					tally[runWaiting]++
+				}
+			}
 		}
 		at := ""
 		if last != nil {
@@ -367,6 +382,7 @@ func (a *Engine) automationRuns(id int, status string, most int) []Row {
 	}
 	a = a.main()
 	c := a.automating()
+	d := c.dialing()
 	rows := a.state.all(c.runs.Route)
 	if id > 0 {
 		rows = a.state.where(c.runs.Route, c.of, float64(id))
@@ -375,7 +391,8 @@ func (a *Engine) automationRuns(id int, status string, most int) []Row {
 		if len(out) == most {
 			break
 		}
-		if status != "" && argString(y, c.status) != status {
+		calls := a.callRows(d, num(y["id"]))
+		if status != "" && argString(y, c.status) != status && !slices.ContainsFunc(calls, func(x Row) bool { return x["status"] == status }) {
 			continue
 		}
 		route, record := splitRecord(y[c.about])
@@ -391,7 +408,7 @@ func (a *Engine) automationRuns(id int, status string, most int) []Row {
 			lines = strings.Split(text, "\n")
 		}
 		of := num(y[c.of])
-		out = append(out, Row{"id": num(y["id"]), "rule": of, "name": argString(a.state.find(c.rules.Route, of), c.name), "status": y[c.status], "at": argString(y, c.at), "title": title, "number": number, "href": href, "lines": lines, "after": len(wordsOf(argString(y, c.through)))})
+		out = append(out, Row{"id": num(y["id"]), "rule": of, "name": argString(a.state.find(c.rules.Route, of), c.name), "status": y[c.status], "at": argString(y, c.at), "title": title, "number": number, "href": href, "lines": lines, "calls": calls, "after": len(wordsOf(argString(y, c.through)))})
 	}
 	return out
 }
@@ -542,6 +559,37 @@ func (a *Engine) stepWords(r *Resource, step automationStep) string {
 		return "give it in turn to " + strings.Join(people, ", ")
 	case "run":
 		return inside(a.config.Actions[step.Action].heading(step.Action))
+	case "email":
+		to := "the customer or supplier"
+		if step.To != "" {
+			list, _ := addresses(step.To)
+			to = namesOf(joinAddresses(list))
+		}
+		if step.Document {
+			return "email “" + excerpt(step.Subject, 60) + "” with the document to " + to
+		}
+		return "email “" + excerpt(step.Subject, 60) + "” to " + to
+	case "call":
+		if d := a.automating().dialing(); d != nil {
+			if x := a.state.find(d.services.Route, step.Service); x != nil {
+				return "call " + argString(x, d.title)
+			}
+		}
+		return "call a service"
+	case "choose":
+		var ways []string
+		for i, b := range step.Branches {
+			var then []string
+			for _, x := range b.Then {
+				then = append(then, a.stepWords(r, x))
+			}
+			start := "if " + a.testWords(r, b.If, b.Any) + ", "
+			if len(b.If) == 0 && i > 0 {
+				start = ""
+			}
+			ways = append(ways, start+strings.Join(then, " and "))
+		}
+		return strings.Join(ways, "; otherwise ")
 	case "write":
 		return "write “" + excerpt(step.Text, 60) + "”"
 	}
@@ -612,9 +660,45 @@ func (a *Engine) automation(id int, draft, of string) (Row, error) {
 		}
 	}
 	out["actions"] = actions
-	own := a.ruleFields(r, settable)
+	out["services"], out["reaches"] = a.services(), a.automating().dialing() != nil
+	out["letters"], out["document"] = a.writesLetters(r), false
+	if r != nil {
+		_, out["document"] = a.config.Prints[r.Route]
+	}
+	out["sayable"] = a.sayWords(r)
+	out["steps"] = a.stepRows(r, x.Of, fields, a.ruleFields(r, settable), x.Then, "")
+	return out, nil
+}
+
+// sayWords lists what a text of an email or a call can name.
+func (a *Engine) sayWords(r *Resource) []string {
+	out := []string{}
+	if r == nil {
+		return out
+	}
+	out = append(out, "number", "title")
+	if a.config.Mail != nil {
+		out = append(out, slices.Sorted(maps.Keys(a.config.Mail.Records[r.Route].Words))...)
+	}
+	return append(out, "first name", "company", "me", "today")
+}
+
+// stepRows is how a form shows steps. at says where each one stands: 2 is the
+// third step, and 2_0_1 the second one in its first branch.
+func (a *Engine) stepRows(r *Resource, route string, fields, own []Row, list []automationStep, at string) []Row {
 	steps := []Row{}
-	for i, step := range x.Then {
+	for i, step := range list {
+		here := fmt.Sprintf("%s%d", at, i)
+		branches := []Row{}
+		for n, b := range step.Branches {
+			inside := fmt.Sprintf("%s_%d", here, n)
+			branches = append(branches, Row{"at": inside, "n": n, "place": n + 1, "any": b.Any, "last": n == len(step.Branches)-1, "tests": a.testRows(r, fields, b.If), "steps": a.stepRows(r, route, fields, own, b.Then, inside+"_")})
+		}
+		otherwise := len(step.Branches) > 1 && len(step.Branches[len(step.Branches)-1].If) == 0
+		send := []Row{}
+		for n, p := range step.Send {
+			send = append(send, Row{"n": n, "name": p.Name, "text": p.Text})
+		}
 		to := own
 		if step.Do == "create" {
 			to = nil
@@ -639,7 +723,7 @@ func (a *Engine) automation(id int, draft, of string) (Row, error) {
 			in := a.chosenIn(to, name, text)
 			// A value can come from the record that started the rule.
 			from := []Row{}
-			if target := a.resource(cmp.Or(step.Create, x.Of)).fieldOrNil(name); r != nil && target != nil {
+			if target := a.resource(cmp.Or(step.Create, route)).fieldOrNil(name); r != nil && target != nil {
 				for _, g := range fields {
 					source := r.field(g["name"].(string))
 					if step.Do == "set" && source.Name == name || source.Type != target.Type || source.Many != target.Many || source.Ref != target.Ref && !(source.Key == "id" && target.Ref == r.Route) {
@@ -655,10 +739,10 @@ func (a *Engine) automation(id int, draft, of string) (Row, error) {
 		for _, p := range a.people() {
 			people = append(people, Row{"id": p.id, "name": p.name, "on": slices.Contains(step.People, p.id)})
 		}
-		steps = append(steps, Row{"n": i, "place": i + 1, "do": step.Do, "field": step.Field, "action": step.Action, "create": step.Create, "text": step.Text, "people": people, "values": values, "rest": rest})
+		steps = append(steps, Row{"at": here, "inside": at != "", "many": len(list) > 1, "branches": branches, "otherwise": otherwise, "to": step.To, "subject": step.Subject, "document": step.Document, "service": step.Service, "method": step.Method, "path": step.Path, "send": send,
+			"n": i, "place": i + 1, "do": step.Do, "field": step.Field, "action": step.Action, "create": step.Create, "text": step.Text, "people": people, "values": values, "rest": rest})
 	}
-	out["steps"] = steps
-	return out, nil
+	return steps
 }
 
 // testRows is how a form shows conditions.

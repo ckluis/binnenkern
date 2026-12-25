@@ -122,6 +122,9 @@ func (a *Engine) guarded() []string {
 	}
 	if c := a.config.Automations; c != nil {
 		out = append(out, c.Rules.Resource, c.Runs.Resource)
+		if c.Services != nil && c.Calls != nil {
+			out = append(out, c.Services.Resource, c.Calls.Resource)
+		}
 	}
 	for _, t := range a.config.Traces {
 		out = append(out, t.Entries.Resource, t.Places.Resource)

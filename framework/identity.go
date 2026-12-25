@@ -259,6 +259,10 @@ func (a *Engine) as(id Identity) *Engine {
 		if d := a.config.Discussions; d != nil && d.Rooms != nil {
 			hidden = append(hidden, d.resources()...)
 		}
+		// The page for services leaves out how to get into them.
+		if c := a.config.Automations; c != nil && c.Services != nil {
+			hidden = append(hidden, c.Services.Resource)
+		}
 		if len(hidden) > 0 {
 			b.model = slices.DeleteFunc(slices.Clone(a.model), func(r Resource) bool { return slices.Contains(hidden, r.Route) })
 		}

@@ -856,6 +856,7 @@ func (a *Engine) forget(s *State, route string, id int) {
 	if m := a.mailing(); m != nil {
 		m.forget(a, s, route, id)
 	}
+	a.forgetCalls(s, about)
 	t := a.talk()
 	if t == nil {
 		return

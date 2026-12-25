@@ -423,6 +423,9 @@ type Options struct {
 	Now func() time.Time `json:"-"`
 	// Mailer sends email. Without it, an email is written and kept.
 	Mailer *Mailer
+	// InsideServices names hosts with their port, such as erp.local:8443, that
+	// automations can call although they are inside the network of the server.
+	InsideServices []string
 	// Model answers in the assistant. Without it there is none.
 	Model                     Model `json:"-"`
 	StrictText, ReplayPrivacy bool
@@ -476,6 +479,8 @@ type Engine struct {
 	// chain lists the rules behind the change that is made now.
 	stopAutomations    context.CancelFunc
 	automationsDone    chan struct{}
+	stopCalls          context.CancelFunc
+	callsDone          chan struct{}
 	automatedAt, chain string
 	// untold are the people who could not open a record when an automation wrote
 	// to them. The same run may give it to them.
@@ -844,6 +849,7 @@ func Open(o Options) (*Engine, error) {
 		a.startBoxes()
 		a.startSchedules()
 		a.startAutomations()
+		a.startCalls()
 		if a.group != nil && !o.ReadAPI {
 			a.group.startDealings()
 		}
@@ -872,6 +878,11 @@ func (a *Engine) Close() {
 		a.stopReports()
 		<-a.reportsDone
 		a.stopReports = nil
+	}
+	if a.stopCalls != nil {
+		a.stopCalls()
+		<-a.callsDone
+		a.stopCalls = nil
 	}
 	if a.stopAutomations != nil {
 		a.stopAutomations()

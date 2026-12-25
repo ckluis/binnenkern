@@ -61,6 +61,8 @@ type EmailFields struct {
 	From, Key                                                                                string `json:",omitempty"`
 	// Then keeps the action that ran with the email, so that it can be undone.
 	Then string `json:",omitempty"`
+	// Rule holds the name of the automation that wrote an email.
+	Rule string `json:",omitempty"`
 }
 
 // TemplateFields describes texts that people keep for the emails they write
@@ -185,6 +187,9 @@ func (a *Engine) checkMail() error {
 	if f := a.resource(e.Resource).field(e.Then); e.Then != "" && (f == nil || f.Type != "string" || !f.Optional || f.Private) {
 		return fmt.Errorf("invalid field %q for mail", e.Then)
 	}
+	if f := a.resource(e.Resource).field(e.Rule); e.Rule != "" && (f == nil || f.Type != "string" || !f.Optional || f.Private || f.protected()) {
+		return fmt.Errorf("invalid field %q for mail", e.Rule)
+	}
 	states := mailStates
 	if m.Incoming != nil {
 		states = append(slices.Clone(states), mailReceived, mailRead)
@@ -287,6 +292,8 @@ type mailing struct {
 	about, author, at, to, copy, subject, body, files, status, detail, tries, next string
 	// from and key are empty in an application that takes no email.
 	from, key string
+	// rule is empty in an application whose automations write no email.
+	rule string
 }
 
 func (a *Engine) mailing() *mailing {
@@ -300,6 +307,9 @@ func (a *Engine) mailing() *mailing {
 	out := &mailing{Mail: m, full: full, r: r, about: k(e.About), author: k(e.Author), at: k(e.At), to: k(e.To), copy: k(e.Copy), subject: k(e.Subject), body: k(e.Body), files: k(e.Files), status: k(e.Status), detail: k(e.Detail), tries: k(e.Tries), next: k(e.Next)}
 	if m.Incoming != nil {
 		out.from, out.key = k(e.From), k(e.Key)
+	}
+	if e.Rule != "" {
+		out.rule = k(e.Rule)
 	}
 	return out
 }
@@ -1079,7 +1089,7 @@ func (a *Engine) emails(route string, id int) Row {
 		if open {
 			href = fmt.Sprintf("/api/emails/%v", x["id"])
 		}
-		items = append(items, Row{"id": x["id"], "closed": closed, "from": show(argString(x, m.from)), "incoming": !inside, "fresh": status == mailReceived && a.mayMail(route), "to": show(argString(x, m.to)), "copy": show(argString(x, m.copy)), "toNames": namesOf(show(argString(x, m.to))), "copyNames": namesOf(show(argString(x, m.copy))), "subject": argString(x, m.subject), "body": body, "files": files, "status": status, "detail": argString(x, m.detail), "at": argString(x, m.at), "author": author, "by": by, "href": href, "erased": erased, "cancel": mine && (status == mailQueued || status == mailFailed), "retry": mine && !erased && a.main().opt.Mailer != nil && slices.Contains([]string{mailFailed, mailKept, mailCanceled}, status)})
+		items = append(items, Row{"id": x["id"], "closed": closed, "from": show(argString(x, m.from)), "incoming": !inside, "fresh": status == mailReceived && a.mayMail(route), "to": show(argString(x, m.to)), "copy": show(argString(x, m.copy)), "toNames": namesOf(show(argString(x, m.to))), "copyNames": namesOf(show(argString(x, m.copy))), "subject": argString(x, m.subject), "rule": argString(x, m.rule), "body": body, "files": files, "status": status, "detail": argString(x, m.detail), "at": argString(x, m.at), "author": author, "by": by, "href": href, "erased": erased, "cancel": mine && (status == mailQueued || status == mailFailed), "retry": mine && !erased && a.main().opt.Mailer != nil && slices.Contains([]string{mailFailed, mailKept, mailCanceled}, status)})
 	}
 	slices.Reverse(items)
 	return Row{"about": about, "count": len(items), "items": items, "may": a.goesOut(route, id), "ready": a.main().opt.Mailer != nil || a.reaches(route, id, "")}
@@ -1271,6 +1281,8 @@ func (a *Engine) writeLetter(m *mailing, x Row) (*letter, error) {
 		if x[m.author] == nil {
 			// No program answers this one, so two of them never write in turns.
 			header("Auto-Submitted", "auto-replied")
+		} else if argString(x, m.rule) != "" {
+			header("Auto-Submitted", "auto-generated")
 		}
 		if m.Incoming != nil {
 			// The email joins the conversation in the mail program of the customer.
