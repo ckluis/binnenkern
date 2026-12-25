@@ -26,8 +26,10 @@ type index struct {
 	far      map[string]*far
 	revision int
 	keys     map[column]map[any][]int
-	sums     map[total]*big.Rat
-	words    *vocabulary
+	// Totals by their kind, which has no id, and then by the record they are for.
+	sums   map[total]map[int]*big.Rat
+	totals int
+	words  *vocabulary
 	// Positions in the event list for one record.
 	events  map[subject][]int
 	indexed int
@@ -356,7 +358,9 @@ func (i *index) values(route, key string) map[any][]int {
 func (i *index) sum(t total, counts func(Row) bool) *big.Rat {
 	i.mu.Lock()
 	defer i.mu.Unlock()
-	if v := i.sums[t]; v != nil {
+	kind := t
+	kind.id = 0
+	if v := i.sums[kind][t.id]; v != nil {
 		return v
 	}
 	v := new(big.Rat)
@@ -370,11 +374,38 @@ func (i *index) sum(t total, counts func(Row) bool) *big.Rat {
 		}
 	}
 	// Each total can be worked out again, so they need not all be kept.
-	if i.sums == nil || len(i.far) > 0 && len(i.sums) >= keptLinks {
-		i.sums = map[total]*big.Rat{}
+	if i.sums == nil || len(i.far) > 0 && i.totals >= keptLinks {
+		i.sums, i.totals = map[total]map[int]*big.Rat{}, 0
 	}
-	i.sums[t] = v
+	if i.sums[kind] == nil {
+		i.sums[kind] = map[int]*big.Rat{}
+	}
+	i.sums[kind][t.id] = v
+	i.totals++
 	return v
+}
+
+// recount brings the totals over a list up to date. The caller holds the lock.
+func (i *index) recount(a *Engine, route string, spots map[int]spot) {
+	for kind, sums := range i.sums {
+		if kind.route != route {
+			continue
+		}
+		counts := a.inView(a.resource(route), kind.view)
+		for _, x := range spots {
+			if counts == nil && x.before[kind.link] == x.after[kind.link] && x.before[kind.key] == x.after[kind.key] {
+				continue
+			}
+			kind.id = num(x.before[kind.link])
+			if v := sums[kind.id]; v != nil && kind.covers(x.before, counts) {
+				v.Sub(v, decimal(x.before[kind.key]))
+			}
+			kind.id = num(x.after[kind.link])
+			if v := sums[kind.id]; v != nil && kind.covers(x.after, counts) {
+				v.Add(v, decimal(x.after[kind.key]))
+			}
+		}
+	}
 }
 
 // adopt makes a stored transaction the committed state. The caller holds the
@@ -418,29 +449,17 @@ func (a *Engine) adopt(s State) {
 			}
 		}
 	}
-	if len(i.sums) > 0 {
-		// The totals of one kind differ in the record they are for.
-		kinds := map[total]func(Row) bool{}
-		for t := range i.sums {
-			t.id = 0
-			if _, known := kinds[t]; !known && s.touched[t.route] != nil {
-				kinds[t] = a.inView(a.resource(t.route), t.view)
-			}
+	for route, ids := range s.touched {
+		spots := make(map[int]spot, len(ids))
+		for id := range ids {
+			spots[id] = spot{s.before(route, id), s.find(route, id)}
 		}
-		for kind, counts := range kinds {
-			for id := range s.touched[kind.route] {
-				before, after := s.before(kind.route, id), s.find(kind.route, id)
-				if counts == nil && before[kind.link] == after[kind.link] && before[kind.key] == after[kind.key] {
-					continue
-				}
-				kind.id = num(before[kind.link])
-				if v := i.sums[kind]; v != nil && kind.covers(before, counts) {
-					v.Sub(v, decimal(before[kind.key]))
-				}
-				kind.id = num(after[kind.link])
-				if v := i.sums[kind]; v != nil && kind.covers(after, counts) {
-					v.Add(v, decimal(after[kind.key]))
-				}
+		i.recount(a, route, spots)
+	}
+	for route, spots := range s.over {
+		for _, x := range spots {
+			if x.before == nil && x.after != nil {
+				i.far[route].expect(x.after)
 			}
 		}
 	}

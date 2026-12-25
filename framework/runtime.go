@@ -105,12 +105,18 @@ func (a *Engine) syncRecords(ctx context.Context) error {
 		return err
 	}
 	defer tx.Rollback()
-	if err = a.resolveKey(ctx, tx); err != nil {
+	// One question tells whether anything happened, and which records of which
+	// lists changed. Every question costs a round trip while others wait.
+	var key string
+	var rev, n int
+	var meta, names []byte
+	if err = tx.QueryRowContext(ctx, `SELECT revision,CASE WHEN revision<>$1 THEN meta END,(SELECT fingerprint FROM `+ns+`privacy_settings WHERE singleton),
+CASE WHEN revision<>$1 THEN (SELECT count(*) FROM `+ns+`commits c WHERE c.revision>$1 AND c.revision<=g.revision) ELSE 0 END,
+CASE WHEN revision<>$1 THEN (SELECT coalesce(jsonb_object_agg(resource,ids),'{}') FROM (SELECT resource,jsonb_agg(DISTINCT record_id) AS ids FROM `+ns+`record_changes d WHERE d.revision>$1 AND d.revision<=g.revision GROUP BY resource) c) END
+FROM `+ns+`registry g WHERE id=1`, a.state.Revision).Scan(&rev, &meta, &key, &n, &names); err != nil {
 		return err
 	}
-	var rev int
-	var meta []byte
-	if err = tx.QueryRowContext(ctx, "SELECT revision,CASE WHEN revision<>$1 THEN meta END FROM "+ns+"registry WHERE id=1", a.state.Revision).Scan(&rev, &meta); err != nil {
+	if err = a.useKey(key); err != nil {
 		return err
 	}
 	if rev == a.state.Revision {
@@ -120,8 +126,8 @@ func (a *Engine) syncRecords(ctx context.Context) error {
 	if err = json.Unmarshal(meta, &next); err != nil {
 		return err
 	}
-	var n int
-	if err = tx.QueryRowContext(ctx, "SELECT count(*) FROM "+ns+"commits WHERE revision>$1", a.state.Revision).Scan(&n); err != nil {
+	changed := map[string][]int{}
+	if err = json.Unmarshal(names, &changed); err != nil {
 		return err
 	}
 	if n != rev-a.state.Revision {
@@ -137,55 +143,73 @@ func (a *Engine) syncRecords(ctx context.Context) error {
 	if err = a.loadHistory(ctx, tx, &next, a.state.Revision); err != nil {
 		return err
 	}
-	// Journal bodies omit sensitive fields. Fetch current images at the same snapshot.
+	// Journal bodies omit sensitive fields. Fetch current images at the same
+	// snapshot. A record that the journal names but the table no longer holds
+	// was removed.
+	var parts []string
+	var args []any
+	var lists []Resource
+	var more []*followed
+	distant := map[string]*followed{}
 	for _, r := range a.model {
-		route := r.Route
-		pk := q(r.prefix() + "_id")
-		if h := next.far(route); h != nil {
-			if err = a.overtake(ctx, tx, h, r); err != nil {
-				return err
-			}
+		ids := changed[r.Route]
+		if len(ids) == 0 {
 			continue
 		}
-		rows, err := tx.QueryContext(ctx, "SELECT to_jsonb(t) FROM "+ns+q(r.Table)+" t WHERE "+pk+" IN (SELECT record_id FROM "+ns+"record_changes WHERE revision>$1 AND resource=$2) ORDER BY "+pk, a.state.Revision, route)
-		if err != nil {
-			return err
-		}
-		for rows.Next() {
-			x, e := a.scanRecord(rows, r)
-			if e != nil {
-				rows.Close()
-				return e
+		if h := next.far(r.Route); h != nil {
+			l := h.follows(r, ids)
+			if l == nil {
+				if err = a.overtake(ctx, tx, h, r, ids); err != nil {
+					return err
+				}
+				continue
 			}
-			next.put(route, x)
+			distant[r.Route] = l
+			more = append(more, l)
 		}
-		rows.Close()
-		if err = rows.Err(); err != nil {
-			return err
-		}
+		slices.Sort(ids)
+		args = append(args, joined(ids))
+		parts = append(parts, fmt.Sprintf("SELECT %d,to_jsonb(t) FROM %s t WHERE %s=ANY(string_to_array($%d,',')::bigint[])", len(lists), ns+q(r.Table), q(r.prefix()+"_id"), len(args)))
+		lists = append(lists, r)
 	}
-	// Drop the records that a journal entry names but the table no longer holds.
-	for _, r := range a.model {
-		route := r.Route
-		if !a.removable(route) || next.far(route) != nil {
-			continue
-		}
-		pk := q(r.prefix() + "_id")
-		rows, err := tx.QueryContext(ctx, "SELECT DISTINCT record_id FROM "+ns+"record_changes d WHERE revision>$1 AND resource=$2 AND NOT EXISTS(SELECT FROM "+ns+q(r.Table)+" WHERE "+pk+"=d.record_id)", a.state.Revision, route)
+	if len(parts) > 0 {
+		there := map[subject]bool{}
+		rows, err := tx.QueryContext(ctx, strings.Join(parts, " UNION ALL "), args...)
 		if err != nil {
 			return err
 		}
+		defer rows.Close()
 		for rows.Next() {
-			var id int
-			if err = rows.Scan(&id); err != nil {
-				rows.Close()
+			var i int
+			var raw []byte
+			if err = rows.Scan(&i, &raw); err != nil {
 				return err
 			}
-			next.remove(route, id)
+			x, err := a.decodeRow(lists[i], raw)
+			if err != nil {
+				return err
+			}
+			if l := distant[lists[i].Route]; l != nil {
+				l.spots[num(x["id"])] = spot{l.spots[num(x["id"])].before, x}
+				continue
+			}
+			next.put(lists[i].Route, x)
+			there[subject{lists[i].Route, num(x["id"])}] = true
 		}
-		rows.Close()
 		if err = rows.Err(); err != nil {
 			return err
+		}
+		rows.Close()
+		a.comeAfter(more)
+		for _, r := range lists {
+			for _, id := range changed[r.Route] {
+				if distant[r.Route] != nil {
+					break
+				}
+				if !there[subject{r.Route, id}] && a.removable(r.Route) {
+					next.remove(r.Route, id)
+				}
+			}
 		}
 	}
 	if next.index != nil {

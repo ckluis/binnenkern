@@ -3253,7 +3253,9 @@ Every save is decided on its own, in the order in which it came, and sees all th
 - When PostgreSQL refuses one of them, or the connection breaks, none of that transaction is saved. The server runs its requests again, each in a transaction of its own, so only the refused one fails.
 - When the connection breaks during the commit, the server asks PostgreSQL what became of it. If it cannot find out within ten seconds, people get status 503 and a message to look before they try again. A request with an Idempotency-Key can simply be sent again.
 - Records, actions without an extension and messages share transactions. Imports, changes of many records at once, requests of assistants, timers, changes of the definitions, removal of personal data and saves in companies after the first each have a transaction of their own.
-- The time that a server needs to decide is what limits it now. More servers on one database do not add to it.
+- The time that a server needs to decide is what limits it. It grows with what a save touches, not with what the workspace holds.
+
+Several servers can save in one database. They take turns, and whoever gets the turn first takes over what the others saved, usually in a few milliseconds. That keeps people working when a server stops and spreads pages and reports, but it does not make saving faster. Saves are not decided side by side either. Each new document takes the next number, and an order also reads the stock that the one before it left, so nearly all of them would have to be decided again. To save more per second, give the database and the server faster processors, and keep them close to each other.
 
 `SaveApart: true` in the options gives each save its own transaction, for example to compare.
 

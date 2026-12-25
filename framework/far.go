@@ -53,8 +53,8 @@ type far struct {
 	mu    sync.Mutex
 	// Two generations give a simple cache. What is used moves to the young one.
 	young, old map[int]Row
-	// links holds the records that share a value.
-	links map[linked][]int
+	// links holds the records that share a value, by key and value.
+	links map[string]map[any][]int
 	wide  map[linked]bool
 	held  int
 	// size and top are the number of records and the highest identifier. The
@@ -237,13 +237,21 @@ func inOrder(rows []Row) {
 	slices.SortFunc(rows, func(x, y Row) int { return num(x["id"]) - num(y["id"]) })
 }
 
+// unborn tells whether a link leads to a record that is not stored yet, such as
+// a document that is being made. Nothing in PostgreSQL can refer to it, so
+// nobody has to ask.
+func (h *far) unborn(f Field, value any) bool {
+	id, ok := value.(float64)
+	return ok && f.Ref != "" && int(id) > h.a.main().state.last(f.Ref)
+}
+
 // where lists the records with a value, in order.
 func (h *far) where(key string, value any) []Row {
 	if value == nil {
 		return nil
 	}
 	f := h.byKey(key)
-	if f == nil {
+	if f == nil || h.unborn(*f, value) {
 		return nil
 	}
 	if h.sealed(*f) {
@@ -251,7 +259,7 @@ func (h *far) where(key string, value any) []Row {
 	}
 	at := linked{key, value}
 	h.mu.Lock()
-	ids, known := h.links[at]
+	ids, known := h.links[at.key][at.value]
 	h.mu.Unlock()
 	if known {
 		return h.some(ids)
@@ -270,11 +278,11 @@ func (h *far) where(key string, value any) []Row {
 // by PostgreSQL.
 func (h *far) few(key string, value any) bool {
 	f, at := h.byKey(key), linked{key, value}
-	if value == nil || f == nil || h.sealed(*f) {
+	if value == nil || f == nil || h.sealed(*f) || h.unborn(*f, value) {
 		return true
 	}
 	h.mu.Lock()
-	_, known := h.links[at]
+	_, known := h.links[at.key][at.value]
 	wide := h.wide[at]
 	h.mu.Unlock()
 	if known || wide {
@@ -310,11 +318,37 @@ func (h *far) link(at linked, rows []Row) {
 		return
 	}
 	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.tie(at, ids)
+}
+
+// tie is link for who holds the lock.
+func (h *far) tie(at linked, ids []int) {
 	if h.held += len(ids) + 1; h.held > keptLinks || h.links == nil {
-		h.links, h.held = map[linked][]int{}, len(ids)+1
+		h.links, h.held = map[string]map[any][]int{}, len(ids)+1
 	}
-	h.links[at] = ids
-	h.mu.Unlock()
+	if h.links[at.key] == nil {
+		h.links[at.key] = map[any][]int{}
+	}
+	h.links[at.key][at.value] = ids
+}
+
+// expect prepares for a record that is stored together with one it links to,
+// such as a line of a new document. No others link there, so nobody has to ask
+// for them afterwards. It has to come before the list has either of them.
+func (h *far) expect(x Row) {
+	r := h.a.resource(h.route)
+	for i := range r.Fields {
+		f := &r.Fields[i]
+		if f.Ref == "" || h.sealed(*f) || !h.unborn(*f, x[f.Key]) {
+			continue
+		}
+		h.mu.Lock()
+		if _, known := h.links[f.Key][x[f.Key]]; !known {
+			h.tie(linked{f.Key, x[f.Key]}, nil)
+		}
+		h.mu.Unlock()
+	}
 }
 func (h *far) byKey(key string) *Field {
 	r := h.a.resource(h.route)
@@ -383,6 +417,9 @@ var watchScans func(route, who string)
 func (h *far) sum(t total, counts func(Row) bool) *big.Rat {
 	r := h.a.resource(h.route)
 	link, f := h.byKey(t.link), h.byKey(t.key)
+	if link != nil && h.unborn(*link, float64(t.id)) {
+		return new(big.Rat)
+	}
 	c := clauses{h: h, r: r}
 	if link == nil || f == nil || f.Type != "number" && f.Type != "integer" || h.sealed(*f) || !c.view(h.a.config.Views[r.Route][t.view], func(v string) string { return v }) {
 		out := new(big.Rat)
@@ -420,13 +457,20 @@ func (h *far) moved(id int, x spot) {
 	} else if x.before != nil && x.after == nil {
 		h.size--
 	}
-	for at, ids := range h.links {
-		was, is := x.before != nil && x.before[at.key] == at.value, x.after != nil && x.after[at.key] == at.value
-		n, found := slices.BinarySearch(ids, id)
-		if was && !is && found {
-			h.links[at] = slices.Delete(slices.Clone(ids), n, n+1)
-		} else if is && !found {
-			h.links[at] = slices.Insert(slices.Clone(ids), n, id)
+	for key, values := range h.links {
+		was, is := x.before[key], x.after[key]
+		if was != is {
+			if ids, known := values[was]; known {
+				if n, found := slices.BinarySearch(ids, id); found {
+					values[was] = slices.Delete(slices.Clone(ids), n, n+1)
+				}
+			}
+		}
+		if ids, known := values[is]; known {
+			if n, found := slices.BinarySearch(ids, id); !found {
+				values[is] = slices.Insert(slices.Clone(ids), n, id)
+				h.held++
+			}
 		}
 	}
 }
@@ -1028,17 +1072,67 @@ func (a *Engine) attempt(w http.ResponseWriter, r *http.Request, serve func(w ht
 	}
 }
 
+// mostFollowed is how many records of a long list one process takes over from
+// another. After more, it asks PostgreSQL again for whatever it needs.
+const mostFollowed = 2000
+
+// followed is what another process made of some records of a list that stays in
+// PostgreSQL.
+type followed struct {
+	h     *far
+	r     Resource
+	spots map[int]spot
+}
+
+// follows gives the records as they were, when all of them are known here. New
+// ones are known not to have been there.
+func (h *far) follows(r Resource, ids []int) *followed {
+	if len(ids) > mostFollowed {
+		return nil
+	}
+	out := &followed{h, r, make(map[int]spot, len(ids))}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	for _, id := range ids {
+		x := h.kept(id)
+		if x == nil && id <= h.top {
+			return nil
+		}
+		out.spots[id] = spot{before: x}
+	}
+	return out
+}
+
+// comeAfter adopts what another process changed in long lists. What this one
+// remembers about their other records stays right.
+func (a *Engine) comeAfter(lists []*followed) {
+	i := a.state.index
+	i.mu.Lock()
+	defer i.mu.Unlock()
+	for _, l := range lists {
+		for _, x := range l.spots {
+			if x.before == nil && x.after != nil {
+				l.h.expect(x.after)
+			}
+		}
+	}
+	for _, l := range lists {
+		var ids []int
+		for id, x := range l.spots {
+			ids = append(ids, id)
+			if i.words != nil {
+				i.words.replace(l.r, x.before, x.after)
+			}
+			l.h.moved(id, x)
+		}
+		i.recount(a, l.r.Route, l.spots)
+		a.pulse.elsewhere(l.r.Route, ids)
+	}
+}
+
 // overtake drops what another process changed in a list that stays in
 // PostgreSQL, together with the totals over it.
-func (a *Engine) overtake(ctx context.Context, tx *sql.Tx, h *far, r Resource) error {
-	var changed string
-	if e := tx.QueryRowContext(ctx, "SELECT coalesce(string_agg(DISTINCT record_id::text,','),'') FROM "+a.db.schema+"record_changes WHERE revision>$1 AND resource=$2", a.state.Revision, r.Route).Scan(&changed); e != nil || changed == "" {
-		return e
-	}
-	var ids []int
-	for part := range strings.SplitSeq(changed, ",") {
-		ids = append(ids, parseID(part))
-	}
+func (a *Engine) overtake(ctx context.Context, tx *sql.Tx, h *far, r Resource, ids []int) error {
 	top, e := a.highest(ctx, tx, r)
 	if e != nil {
 		return e
@@ -1048,9 +1142,10 @@ func (a *Engine) overtake(ctx context.Context, tx *sql.Tx, h *far, r Resource) e
 	i := a.state.index
 	i.mu.Lock()
 	defer i.mu.Unlock()
-	for t := range i.sums {
-		if t.route == r.Route {
-			delete(i.sums, t)
+	for kind, sums := range i.sums {
+		if kind.route == r.Route {
+			i.totals -= len(sums)
+			delete(i.sums, kind)
 		}
 	}
 	if i.words != nil && slices.ContainsFunc(r.Fields, privateWord) {

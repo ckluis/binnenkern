@@ -65,6 +65,11 @@ func (a *Engine) resolveKey(ctx context.Context, tx *sql.Tx) error {
 	if e := tx.QueryRowContext(ctx, "SELECT fingerprint FROM "+a.db.schema+"privacy_settings WHERE singleton").Scan(&fp); e != nil {
 		return e
 	}
+	return a.useKey(fp)
+}
+
+// useKey takes up the key of the database, which another server can change.
+func (a *Engine) useKey(fp string) error {
 	if fp == "" && a.opt.KeyDirectory != "" {
 		return fmt.Errorf("run -protect before enabling managed keys")
 	}

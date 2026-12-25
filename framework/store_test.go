@@ -101,9 +101,12 @@ func rebuild(t *testing.T, a *Engine) {
 				t.Fatalf("step %d: index %v holds %v, want %v", step, c, m, want)
 			}
 		}
-		for k, v := range a.state.index.sums {
-			if want := fresh.index.sum(k, a.inView(a.resource(k.route), k.view)); v.Cmp(want) != 0 {
-				t.Fatalf("step %d: sum %v is %v, want %v", step, k, v, want)
+		for k, list := range a.state.index.sums {
+			for id, v := range list {
+				k.id = id
+				if want := fresh.index.sum(k, a.inView(a.resource(k.route), k.view)); v.Cmp(want) != 0 {
+					t.Fatalf("step %d: sum %v is %v, want %v", step, k, v, want)
+				}
 			}
 		}
 		if want := a.secrets(&fresh); !reflect.DeepEqual(a.known(), want) {
