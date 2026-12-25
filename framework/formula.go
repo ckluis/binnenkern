@@ -980,11 +980,15 @@ func (a *Engine) isMe(f Field) bool {
 // myself is the caller, as a user or as the record of the person, whichever
 // the field links to.
 func (a *Engine) myself(f Field) any {
-	p := a.config.People
-	if p == nil || f.Ref != p.Resource {
+	if p := a.config.People; p == nil || f.Ref != p.Resource {
 		return a.whoever()
 	}
-	main := a.main()
+	return a.ownRecord()
+}
+
+// ownRecord is the record about whoever is at work, such as their employee.
+func (a *Engine) ownRecord() any {
+	p, main := a.config.People, a.main()
 	if user := a.whoever(); user != nil {
 		for _, x := range main.state.where(p.Resource, main.resource(p.Resource).field(p.User).Key, user) {
 			return x["id"]

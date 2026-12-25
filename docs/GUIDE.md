@@ -2126,6 +2126,21 @@ An application needs a page `/doors` for the `Keepers`, and forms on `/clock` wh
 - What was saved before stays when a proof ends. `proofMissing "work_shifts" .wsh_id` names the kind that is missing, for the person and for whoever plans the shift. A stretch of `roster` has the same in `lacks`. A copy of a week leaves such a shift free.
 - Somebody who offers a shift to a colleague hears only that they cannot take it.
 
+### Let people wait for a place
+
+`Queues` lets records wait under one that is full, such as people for a training. When a place comes free, the first one moves up in the same save.
+
+```json
+"Queues": {"training_people": {"Under": "tpe_tse_fk", "Free": "tse_free", "Do": "move_up", "Since": "tpe_since", "News": "tpe_news"}}
+```
+
+- `Free` is a `formula` on the record with the places, such as `tse_places - sum(tpe_seat)`. Give it a `minimum` of 0, so nobody can take a place that is not there.
+- `Do` is an action without questions that takes a place. Its `Scope` is the view of those who wait. Everybody can start as waiting: whoever finds a free place has it at once.
+- `Since` is the moment from which somebody waits. Set it to `$now`, also when somebody asks again. Without it the oldest record goes first.
+- `News` turns to yes for whoever had to wait. Use it for an [inbox](#show-people-what-waits-for-them) source, and turn it off in the action that ends it.
+
+`$myself` in the values of an action is the record of `People` about whoever runs it, such as their employee. `$me` is their user.
+
 ### Pay more for some hours
 
 `Extras` works out which hours of a document pay more, such as those at night, in a weekend, on a closed day or above the contract. Users write the rules, since they differ by company and country. The app ships none.

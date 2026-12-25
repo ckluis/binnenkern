@@ -115,6 +115,9 @@ func (a *Engine) checkValue(target *Field, value any, made []string, from ...*Re
 		}
 		return target.check(value)
 	}
+	if ref == "$myself" {
+		return a.config.People != nil && target.Ref == a.config.People.Resource
+	}
 	if relativeDay(*target, ref) || a.isWho(*target, ref) || isNow(*target, ref) {
 		return true
 	}
@@ -195,6 +198,9 @@ func (a *Engine) valueOf(s *State, value any, made map[string]int, from ...recor
 	}
 	if ref == "$me" {
 		return a.whoever()
+	}
+	if ref == "$myself" {
+		return a.ownRecord()
 	}
 	if ref == "$now" {
 		return a.now().Format(momentText)
@@ -576,7 +582,9 @@ func (a *Engine) create(s *State, w *Rule, r *Resource, x Row, made map[string]i
 	source := record{r, x}
 	values := Row{}
 	for k, v := range w.Values {
-		values[k] = a.valueOf(s, v, made, source)
+		if values[k] = a.valueOf(s, v, made, source); v == "$myself" && values[k] == nil {
+			return nil, fmt.Errorf("you are not in the list of %s", strings.ToLower(a.resource(a.config.People.Resource).plural()))
+		}
 	}
 	wanted := a.expects(s, nil, w.Create, w.Values, made, source)
 	a.resource(w.Create).usual(values)

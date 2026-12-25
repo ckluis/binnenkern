@@ -104,6 +104,11 @@ func (a *Engine) planEdit(r Resource, in Row) ExecutionPlan {
 	if _, _, asks := a.asksProof(r.Route); asks || a.config.Proofs[r.Route].Label != "" {
 		return full("Proofs that people need")
 	}
+	for route, q := range a.config.Queues {
+		if route == r.Route || r.field(q.Free) != nil {
+			return full("Places that others wait for")
+		}
+	}
 	if a.hasHours(r.Route) {
 		return full("Hours that cannot overlap")
 	}
