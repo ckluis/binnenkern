@@ -58,7 +58,7 @@ func (a *Engine) writer() *Engine {
 		return a
 	}
 	// Keep the actor while writing against the full validated model.
-	return &Engine{actor: a.actor, config: a.root.config, model: a.root.model, state: a.root.state, opt: Options{Now: a.root.opt.Now}}
+	return &Engine{actor: a.actor, config: a.root.config, model: a.root.model, state: a.root.state, db: a.root.db, opt: Options{Now: a.root.opt.Now}}
 }
 func (a *Engine) creationRules(route string) []*Rule {
 	var out []*Rule
