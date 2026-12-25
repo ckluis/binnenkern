@@ -124,7 +124,7 @@ func TestLanguageOfThePersonAndTheCompany(t *testing.T) {
 	holds(t, script, "Bewaard", "Only here", "globalThis.say")
 	// They run before those of the framework, so they bring say along in
 	// English as well.
-	plain := d.asked("boss", "/static/own.js", "en")
+	plain := d.asked("boss", "/static/own.js", "nl", "en-US")
 	holds(t, plain.Body.String(), "Saved", "globalThis.say")
 	if plain.Header().Get("ETag") == "" {
 		t.Fatal("the script has no tag")
