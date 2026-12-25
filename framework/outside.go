@@ -508,14 +508,14 @@ func (a *Engine) sent(r *Resource, row Row, person int, text string) any {
 
 // The queue
 
-func (a *Engine) startCalls() {
+func (a *Engine) startOutside() {
 	if c := a.config.Automations; c == nil || c.Calls == nil || a.opt.ReadAPI || a.opt.HoldSchedules {
 		return
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	a.stopCalls, a.callsDone = cancel, make(chan struct{})
+	a.stopOutside, a.outsideDone = cancel, make(chan struct{})
 	go func() {
-		defer close(a.callsDone)
+		defer close(a.outsideDone)
 		tick := time.NewTicker(time.Second)
 		defer tick.Stop()
 		for {

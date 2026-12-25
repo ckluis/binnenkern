@@ -479,8 +479,8 @@ type Engine struct {
 	// chain lists the rules behind the change that is made now.
 	stopAutomations    context.CancelFunc
 	automationsDone    chan struct{}
-	stopCalls          context.CancelFunc
-	callsDone          chan struct{}
+	stopOutside        context.CancelFunc
+	outsideDone        chan struct{}
 	automatedAt, chain string
 	// untold are the people who could not open a record when an automation wrote
 	// to them. The same run may give it to them.
@@ -849,7 +849,7 @@ func Open(o Options) (*Engine, error) {
 		a.startBoxes()
 		a.startSchedules()
 		a.startAutomations()
-		a.startCalls()
+		a.startOutside()
 		if a.group != nil && !o.ReadAPI {
 			a.group.startDealings()
 		}
@@ -879,10 +879,10 @@ func (a *Engine) Close() {
 		<-a.reportsDone
 		a.stopReports = nil
 	}
-	if a.stopCalls != nil {
-		a.stopCalls()
-		<-a.callsDone
-		a.stopCalls = nil
+	if a.stopOutside != nil {
+		a.stopOutside()
+		<-a.outsideDone
+		a.stopOutside = nil
 	}
 	if a.stopAutomations != nil {
 		a.stopAutomations()
