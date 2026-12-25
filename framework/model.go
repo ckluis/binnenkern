@@ -218,6 +218,7 @@ type Config struct {
 	Discussions *Discussions `json:"Discussions,omitempty"`
 	Writing     *Writing     `json:"Writing,omitempty"`
 	Canvas      *Canvas      `json:"Canvas,omitempty"`
+	Calls       *Calls       `json:"Calls,omitempty"`
 	Assistant   *Assistant   `json:"Assistant,omitempty"`
 	Calendar    *Calendar    `json:"Calendar,omitempty"`
 	// Tied names lists whose records can only be seen by who sees the record in
@@ -428,6 +429,9 @@ type Options struct {
 	InsideServices []string
 	// Model answers in the assistant until a company connects one of its own.
 	Model Model `json:"-"`
+	// Calls passes sound and pictures on. Without it there are no calls. Whoever
+	// sets it closes it, after the engine.
+	Calls CallServer `json:"-"`
 	// ModelAddresses replaces where a provider of models is reached, by its
 	// word, such as anthropic. It is for a relay of your own and for tests.
 	ModelAddresses            map[string]string
@@ -472,6 +476,7 @@ type Engine struct {
 	stopReports   context.CancelFunc
 	thinking      thinking
 	connected     connected
+	calling       calling
 	stopMail      context.CancelFunc
 	mailDone      chan struct{}
 	stopBoxes     context.CancelFunc
@@ -848,6 +853,7 @@ func Open(o Options) (*Engine, error) {
 	if !o.InitDatabase && !o.CheckOnly && o.seed == nil {
 		a.startObservation()
 		a.startJobs()
+		a.endCalls()
 		a.startDelivery()
 		a.startMail()
 		a.startBoxes()
@@ -899,6 +905,9 @@ func (a *Engine) Close() {
 		a.stopSchedules = nil
 	}
 	a.thinking.close()
+	if a.opt.Calls != nil {
+		a.calling.close(a.opt.Calls, a.callRoom)
+	}
 	if a.stopBoxes != nil {
 		a.stopBoxes()
 		<-a.boxesDone
@@ -1100,6 +1109,9 @@ func (a *Engine) checkModel() error {
 		return err
 	}
 	if err := a.checkAssistant(); err != nil {
+		return err
+	}
+	if err := a.checkCalls(); err != nil {
 		return err
 	}
 	if err := a.checkCanvas(); err != nil {

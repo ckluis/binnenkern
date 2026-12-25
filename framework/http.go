@@ -101,7 +101,7 @@ func (root *Engine) Handler() http.Handler {
 			if served {
 				return
 			}
-			if root.liveHTTP(w, r) {
+			if root.liveHTTP(w, r) || root.callHTTP(w, r) {
 				return
 			}
 			output := &mountedWriter{ResponseWriter: w, base: "/" + root.opt.AppPrefix, own: root.opt.Company != "", others: cmp.Or(root.opt.group, root.group), theme: themeOf(r)}
@@ -440,7 +440,7 @@ func (root *Engine) Handler() http.Handler {
 				return
 			case "/live.js":
 				w.Header().Set("Content-Type", "application/javascript")
-				fmt.Fprint(w, live, "\n", pushJS, "\n", linesJS, "\n", referencesJS, "\n", inlineJS, "\n", keysJS, "\n", importJS, "\n", talkJS, "\n", mergeJS, "\n", textsJS, "\n", canvasJS, "\n", filesJS, "\n", plansJS, "\n", calendarJS, "\n", tracesJS, "\n", entryJS, "\n", countsJS, "\n", layoutsJS, "\n", automationsJS, "\n", ownrulesJS, "\n", listsJS, "\n", reportsJS)
+				fmt.Fprint(w, live, "\n", pushJS, "\n", linesJS, "\n", referencesJS, "\n", inlineJS, "\n", keysJS, "\n", importJS, "\n", talkJS, "\n", mergeJS, "\n", textsJS, "\n", canvasJS, "\n", callJS, "\n", filesJS, "\n", plansJS, "\n", calendarJS, "\n", tracesJS, "\n", entryJS, "\n", countsJS, "\n", layoutsJS, "\n", automationsJS, "\n", ownrulesJS, "\n", listsJS, "\n", reportsJS)
 				return
 			}
 		}

@@ -225,6 +225,16 @@ func (a *Engine) ripple(touched map[string]map[int]bool, whole bool) {
 			}
 		}
 	}
+	// A call reaches those whom it is for, and those who look at its record.
+	ringing, called := a.config.Calls.resources(), map[string]map[int]bool{}
+	if c := a.callBook(); c != nil {
+		for id := range touched[c.r.Route] {
+			if x := a.state.find(c.r.Route, id); x != nil {
+				about := argString(x, c.about)
+				called[about] = a.concerned(about)
+			}
+		}
+	}
 	for l := range p.listeners {
 		policy, known := a.config.Policies[l.who.Role]
 		admin := l.who.Role == "admin"
@@ -232,7 +242,7 @@ func (a *Engine) ripple(touched map[string]map[int]bool, whole bool) {
 		l.more = l.more || whole
 		for route := range touched {
 			switch {
-			case slices.Contains(quiet, route), slices.Contains(texts, route), slices.Contains(asked, route):
+			case slices.Contains(quiet, route), slices.Contains(texts, route), slices.Contains(asked, route), slices.Contains(ringing, route):
 			case !slices.Contains(inside, route) && (admin || known && policy.sees(route)):
 				l.lists[route], tell = true, true
 			case known && a.isLine(route) && policy.sees(a.config.Lines[route].Parent):
@@ -251,6 +261,11 @@ func (a *Engine) ripple(touched map[string]map[int]bool, whole bool) {
 		}
 		if len(drawn) > 0 && slices.ContainsFunc(l.watch, func(about string) bool { return drawn[about] || drawn["*"] }) {
 			l.lists[a.config.Canvas.Pieces.Resource], tell = true, true
+		}
+		for about, people := range called {
+			if people[l.who.User] || slices.Contains(l.watch, about) {
+				l.lists[ringing[0]], tell = true, true
+			}
 		}
 		if askers[l.who.User] {
 			l.lists[asked[0]], tell = true, true
@@ -371,7 +386,7 @@ func (a *Engine) liveHTTP(w http.ResponseWriter, r *http.Request) bool {
 		if asked := r.Form["about"]; len(asked) > 0 {
 			me := a.as(id)
 			for _, about := range asked[:min(len(asked), mostWatched)] {
-				if route, record := splitRecord(about); me.talks(route, record) || me.hasText(route, record) || me.hasCanvas(route, record) {
+				if route, record := splitRecord(about); me.hasCall(route, record) || me.talks(route, record) || me.hasText(route, record) || me.hasCanvas(route, record) {
 					watch = append(watch, about)
 				}
 			}

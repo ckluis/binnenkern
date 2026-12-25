@@ -40,6 +40,7 @@ jobs:
       - if: matrix.part == 'files'
         run: |
           test -z "$(gofmt -l .)"
+          bash tests/notices.sh check
           bash tests/launch.sh
       - if: matrix.part == 'lines'
         run: bash tests/lines.sh

@@ -190,6 +190,10 @@ func (d deployment) options(offline bool) (bk.Options, error) {
 	if o.DatabaseURL == "" || d.IdentityFile == "" && !d.Accounts {
 		return o, fmt.Errorf("database and identity file or accounts required")
 	}
+	if !offline {
+		// Everybody shares the port. The rooms of each tenant are its own.
+		o.Calls = callsHere
+	}
 	if d.IdentityFile != "" {
 		if e := configError(d.IdentityFile, &o.Identities); e != nil {
 			return o, e

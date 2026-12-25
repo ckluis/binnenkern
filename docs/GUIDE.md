@@ -1180,6 +1180,61 @@ In a page, `assistant` gives the name of the model, `chats` of the caller, `spen
 
 `do` can also be `stop` and `remove`, and `about` starts a conversation on a record, such as `orders/9`. The page is `/assistant` unless `Page` names another. A part with `data-watch="assistant_chats"` shows an answer as soon as it is there.
 
+### Call each other
+
+People talk with each other from a channel, a direct message or a meeting, with sound, cameras and one shared screen, up to eight at a time. Nothing needs another service: the server passes everything on itself. It records nothing.
+
+Give the server a port, and open it in the firewall for UDP and TCP:
+
+```sh
+BINNENKERN_CALLS=3478 binnenkern -app app
+```
+
+A server behind a router or in a container also needs `BINNENKERN_CALLS_ADDRESS` with its public address, such as `203.0.113.7`. Separate several with a comma. Without a port there are no calls, and pages show no buttons for them. Browsers give a microphone only to pages at `https` or at `localhost`.
+
+`Calls` names the list that keeps when a call was, and the lists that have calls:
+
+```json
+"Calls": {
+  "Resource": "calls", "About": "cln_about", "By": "cln_usr_fk", "At": "cln_at", "Ended": "cln_ended",
+  "People": "cln_people", "Going": "cln_going",
+  "On": ["channels", "meetings"]
+}
+```
+
+`About` is text with `any`, `By` a link to a user, `Going` a yes or no, and `Ended` and `People` are optional text. No role lists these records.
+
+**Who can join.** Whoever can open the record: the people of a direct message, whoever may read a channel, and whoever may read the meeting. A private meeting is for its own people, and an archived channel has no calls. The server checks this at the start and every twenty seconds after that. People outside your company cannot join.
+
+In a page, `callOn "channels/3"` tells about the call on a record: `title`, `href` of the call page, `back` to the record, `going`, `since`, `by`, `in` when the reader is in it, and `people` with `id` and `name`. It is empty when the reader cannot have a call there. `callsNow` lists the calls that go on and are for the reader, because they are in the channel or invited to the meeting. A part with `data-watch="calls"` renews itself when a call begins or ends:
+
+```html
+<div data-region="calls" data-watch="calls">{{range callsNow}}{{if not .in}}
+  {{.title}}: {{range .people}}{{.name}} {{end}}<a href="{{.href}}" target="call">Join</a>{{end}}{{end}}</div>
+```
+
+**The call page** is `/call` unless `Page` names another. Write `still` instead of `live` on its `main`, so that it never renews itself during a call. The framework connects and says what is going on, and the page decides how it looks:
+
+```html
+{{with callOn (query "about")}}<section data-call="{{.about}}" data-places="{{.places}}">
+  <div data-call-when="ready joining"><video data-call-self autoplay playsinline muted></video>
+    <p data-call-note hidden></p><button type="button" data-call-do="join">Join</button></div>
+  <div data-call-when="in back" hidden><div data-call-tiles></div>
+    <button type="button" data-call-do="mic">Microphone</button> <button type="button" data-call-do="camera">Camera</button>
+    <button type="button" data-call-do="screen">Screen</button> <button type="button" data-call-do="leave">Leave</button></div>
+  <div data-call-when="left over lost" hidden>The call is over <button type="button" data-call-do="again">Join again</button></div>
+  <template data-call-tile><figure><video autoplay playsinline muted></video><i data-call-initials></i><figcaption data-call-name></figcaption></figure></template>
+</section>{{end}}
+```
+
+`data-call-when` shows a part only in these states: `ready`, `joining`, `in`, `back` while a lost connection is repaired, `left`, `over` and `lost`. A button has `aria-pressed` when its microphone, camera or screen is on. A tile has `data-seen` with a picture, `data-silent` without a microphone, `data-speaking`, `data-waiting`, `data-me`, and `data-kind` with `camera` or `screen`. `select` with `data-call-device` as `mic`, `camera` or `speaker` offers the devices, `data-call-time` shows how long the call goes on, and `data-call-alone` shows while nobody else is there. Command or Control with D turns the microphone on and off, and with E the camera.
+
+**What it needs.** Each person sends their picture once and gets one from everybody else. For eight people the server receives about 2.5 and sends about 17 megabits a second. The more people there are, the smaller the pictures. When a line is slow, the browser sends less by itself. A network that blocks both UDP and TCP to your port cannot take part. All people of a call use the same server, so with several servers behind one address, send `/api/call` always to the same one. After a restart the browsers come back within a few seconds.
+
+**Privacy.** Sound and pictures are encrypted between each browser and your server, and never leave it for anybody else. The server could read them, as it must to pass them on. The framework keeps when a call began and ended, who began it, and who was in it at the end.
+
+The package `calls` does the work with [Pion](https://github.com/pion/webrtc). A program that opens the framework sets `Options.Calls` to `calls.Listen(calls.Options{Port: 3478})`, or to anything else that is a `CallServer`.
+
 ### Say who looks after a record
 
 Everybody uses an open channel, but not everybody may rename it. `Keepers` names who may change the records of a list, for people whose role lets them edit it:
@@ -1195,6 +1250,8 @@ Everybody uses an open channel, but not everybody may rename it. `Keepers` names
 ### Show changes at once
 
 A page with `live` keeps one connection to `GET /api/live` open and renews its regions as soon as something changes, also when another server made the change. There is nothing to set up. The stream says only which lists changed, and only names lists the reader may see. The page then asks for its own HTML, so a value never travels past the rules of a role. Without the stream, such as behind a proxy that holds it back, the page asks every three seconds as before. Let a proxy pass `text/event-stream` without buffering.
+
+A page with `still` instead of `live` has the same scripts and never renews itself.
 
 `data-watch="messages orders"` on a region renews it only for those lists. Mark other parts of the page to show who is there:
 

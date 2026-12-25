@@ -592,7 +592,9 @@ func (a *Engine) page(w http.ResponseWriter, r *http.Request, parts []string) {
 		html.Write(closed)
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	if strings.Contains(src, " live>") {
+	// A page marked still has the scripts and does not renew itself, such as one
+	// with a call.
+	if strings.Contains(src, " live>") || strings.Contains(src, " still>") {
 		own := ""
 		if a.main().opt.Company != "" {
 			own = " data-own"

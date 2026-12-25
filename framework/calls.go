@@ -1,0 +1,740 @@
+package binnenkern
+
+import (
+	"cmp"
+	"context"
+	"crypto/rand"
+	_ "embed"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log"
+	"net/http"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+)
+
+// MostInCall is how many people can be in one call.
+const MostInCall = 8
+
+// ErrCallFull says that nobody else fits in.
+var ErrCallFull = errors.New("this call is full")
+
+// CallKind is what a stream shows.
+type CallKind int
+
+const (
+	CallSound CallKind = iota
+	CallCamera
+	CallScreen
+)
+
+// CallSeat is a browser in a call. Live says that sound and pictures can flow.
+type CallSeat struct {
+	ID   string
+	Live bool
+}
+
+// CallPlace says whose stream a place in the connection of a browser holds.
+type CallPlace struct {
+	Seat string
+	Kind CallKind
+}
+
+// CallServer passes sound and pictures on. It knows rooms and seats by their
+// names only, and nothing about people or their rights. The package calls has
+// one, and another could take its place.
+type CallServer interface {
+	// Enter connects a browser that sent an offer, and returns the answer.
+	// Changed is called whenever something is different in the room.
+	Enter(ctx context.Context, room, seat, offer string, changed func()) (answer string, e error)
+	Leave(room, seat string)
+	// Share shows the screen of one seat to all others. No seat ends it.
+	Share(room, seat string)
+	Seats(room, seat string) ([]CallSeat, map[string]CallPlace)
+	Close() error
+}
+
+//go:embed call.js
+var callJS string
+
+// Calls lets people talk with each other and show their screens, in a room or a
+// meeting. Whoever can open the record can join its call. The framework keeps
+// when a call was and who was in it. It keeps no sound and no picture.
+type Calls struct {
+	// Resource keeps one record for each call.
+	Resource, About, By, At, Ended string
+	// Going is a yes or no, and yes until everybody has left.
+	Going string
+	// People are the numbers of those in the call, or of the last ones when it
+	// is over.
+	People string
+	// On names the lists that have calls.
+	On []string
+	// Page shows a call, "call" unless it says otherwise.
+	Page string `json:"Page,omitempty"`
+}
+
+const (
+	callBack  = 15 * time.Second // to come back after a reload or a lost line
+	callBeat  = 20 * time.Second // then the rights are checked again
+	mostOffer = 256 << 10
+	mostCalls = 200 // on one server
+)
+
+func (c *Calls) resources() []string {
+	if c == nil {
+		return nil
+	}
+	return []string{c.Resource}
+}
+
+func (a *Engine) checkCalls() error {
+	c := a.config.Calls
+	if c == nil {
+		return nil
+	}
+	if a.config.IdentityResource == "" || len(c.On) == 0 {
+		return fmt.Errorf("calls need people and a list that has them")
+	}
+	if e := a.checkKept("calls", c.Resource, []wantedField{{c.About, "string", "", true, false, ""}, {c.By, "integer", a.config.IdentityResource, false, false, ""},
+		{c.At, "string", "", false, false, ""}, {c.Ended, "string", "", false, true, ""}, {c.People, "string", "", false, true, ""}, {c.Going, "boolean", "", false, false, ""}}); e != nil {
+		return e
+	}
+	for _, route := range c.On {
+		if a.resource(route) == nil || a.isLine(route) || slices.Contains(a.guarded(), route) {
+			return fmt.Errorf("invalid list %q for calls", route)
+		}
+	}
+	return nil
+}
+
+func (c *Calls) page(about string) string {
+	return "/" + cmp.Or(c.Page, "call") + "?about=" + about
+}
+
+// callable gives the name and the place of a record on which the caller can
+// have a call, or nothing.
+func (a *Engine) callable(route string, id int) (name, href string, ok bool) {
+	c := a.config.Calls
+	if c == nil || a.main().opt.Calls == nil || a.actor.User <= 0 || a.actor.Automation != nil || !slices.Contains(c.On, route) {
+		return
+	}
+	if p := a.planner(); p != nil && route == p.meetings.Route {
+		x := a.main().state.find(route, id)
+		// A private meeting is there for its people alone.
+		if x == nil || !p.may(x) || x[p.canceled] == true {
+			return
+		}
+		return argString(x, p.title), p.path(id, ""), true
+	}
+	if !a.reads(route, id) || a.shut(route, id, a.actor.User) {
+		return
+	}
+	if a.isRoom(route) {
+		x := a.room(route, id)
+		if x == nil || x["archived"] == true {
+			return
+		}
+		return argString(x, "name"), a.recordPath(route, id), true
+	}
+	return a.readTitle(*a.resource(route), a.state.find(route, id)), a.recordPath(route, id), true
+}
+
+// concerned are the people whom a call is for: those in the room, or invited to
+// the meeting. Others can join, but nothing calls them.
+func (a *Engine) concerned(about string) map[int]bool {
+	out := map[int]bool{}
+	main := a.main()
+	route, id := splitRecord(about)
+	if p := main.planner(); p != nil && route == p.meetings.Route {
+		if m := p.load(&main.state, id); m != nil {
+			out[num(m.row[p.organizer])] = true
+			for _, x := range m.people {
+				out[num(x[p.user])] = true
+			}
+		}
+	} else if t := main.talk(); t != nil {
+		if main.isRoom(route) {
+			for _, user := range t.inside(&main.state, id) {
+				out[user] = true
+			}
+		} else {
+			for _, x := range main.state.where(t.follows.Route, t.followed, about) {
+				out[num(x[t.person])] = true
+			}
+		}
+	}
+	delete(out, 0)
+	return out
+}
+
+type callBook struct {
+	*Calls
+	full                            *Engine
+	r                               *Resource
+	about, by, at, end, party, open string
+}
+
+func (a *Engine) callBook() *callBook {
+	c := a.config.Calls
+	if c == nil {
+		return nil
+	}
+	full := a.writer()
+	r := full.resource(c.Resource)
+	k := func(name string) string { return r.field(name).Key }
+	return &callBook{c, full, r, k(c.About), k(c.By), k(c.At), k(c.Ended), k(c.People), k(c.Going)}
+}
+
+// going is the call on a record that is not over.
+func (c *callBook) going(s *State, about string) Row {
+	for _, x := range s.where(c.r.Route, c.about, about) {
+		if x[c.open] == true {
+			return x
+		}
+	}
+	return nil
+}
+func peopleIn(text string) (out []int) {
+	for part := range strings.SplitSeq(text, ",") {
+		if id := parseID(part); id > 0 {
+			out = append(out, id)
+		}
+	}
+	return
+}
+
+// callOn tells a page about the call on a record.
+func (a *Engine) callOn(route string, id int) Row {
+	name, href, ok := a.callable(route, id)
+	if !ok {
+		return nil
+	}
+	c, about := a.callBook(), joinRecord(route, id)
+	out := Row{"about": about, "route": route, "title": name, "back": href, "href": c.page(about), "going": false, "people": []Row{}, "in": false, "most": MostInCall, "places": MostInCall - 1}
+	if x := c.going(&c.full.state, about); x != nil {
+		people := []Row{}
+		for _, user := range peopleIn(argString(x, c.party)) {
+			people = append(people, Row{"id": user, "name": a.named(user)})
+			if user == a.actor.User {
+				out["in"] = true
+			}
+		}
+		out["going"], out["people"], out["since"], out["by"] = true, people, argString(x, c.at), a.named(num(x[c.by]))
+	}
+	return out
+}
+
+// callsNow are the calls that go on and are for the caller.
+func (a *Engine) callsNow() []Row {
+	out := []Row{}
+	c := a.callBook()
+	if c == nil {
+		return out
+	}
+	for _, x := range c.full.state.where(c.r.Route, c.open, true) {
+		about := argString(x, c.about)
+		if a.concerned(about)[a.actor.User] {
+			if y := a.callOn(splitRecord(about)); y != nil {
+				out = append(out, y)
+			}
+		}
+	}
+	return out
+}
+
+// calling holds the calls of one company on this server.
+type calling struct {
+	mu   sync.Mutex
+	on   map[string]*liveCall
+	shut bool
+	all  sync.WaitGroup
+}
+type liveCall struct {
+	seats  map[string]*callSeat
+	screen string // the seat that shows its screen
+	saving sync.Mutex
+}
+type callSeat struct {
+	id, name    string
+	user        int
+	mic, camera bool
+	since       time.Time
+	wake        map[chan struct{}]bool
+	away        *time.Timer
+}
+
+func (l *liveCall) tell() {
+	for _, x := range l.seats {
+		for wake := range x.wake {
+			select {
+			case wake <- struct{}{}:
+			default:
+			}
+		}
+	}
+}
+
+func (a *Engine) callRoom(about string) string {
+	return strings.Join([]string{a.config.Name, a.opt.Tenant, a.opt.Company, about}, "\x00")
+}
+
+// callHTTP serves /api/call. Like the live stream, it holds the engine only to
+// find out who asks.
+func (a *Engine) callHTTP(w http.ResponseWriter, r *http.Request) bool {
+	if r.URL.Path != "/api/call" || a.opt.Calls == nil || a.announced.Load().Calls == nil || a.opt.ReadAPI {
+		return false
+	}
+	if r.Method != "GET" && r.Method != "POST" {
+		w.Header().Set("Allow", "GET, POST")
+		w.WriteHeader(http.StatusMethodNotAllowed)
+		return true
+	}
+	r, served := a.enter(w, r)
+	if served {
+		return true
+	}
+	if v := visitOf(r); v == nil || v.person == nil {
+		var e error
+		if r, e = a.federate(r); e != nil {
+			http.Error(w, "Invalid access token", http.StatusUnauthorized)
+			return true
+		}
+	}
+	about, id := r.URL.Query().Get("about"), Identity{}
+	// may checks the rights, at the start and again while the call goes on.
+	may := func() (name string, e error) {
+		if x := a.nowWith(func() {
+			var ok bool
+			if id, _, ok = a.authenticate(r); !ok || !a.works(id) || id.Role == "" || id.Role == "delivery" {
+				e = forbidden
+				return
+			}
+			me := a.as(id)
+			if _, _, ok = me.callable(splitRecord(about)); !ok {
+				e = missing
+				return
+			}
+			name = me.named(id.User)
+		}); x != nil {
+			e = x
+		}
+		return
+	}
+	name, e := may()
+	if e != nil {
+		result(w, nil, e)
+		return true
+	}
+	if r.Method == "GET" {
+		a.callEvents(w, r, about, id.User, func() bool { _, e := may(); return e == nil })
+		return true
+	}
+	var in struct {
+		Do, Seat, Offer     string
+		Mic, Camera, Screen *bool
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, mostOffer)
+	if json.NewDecoder(r.Body).Decode(&in) != nil {
+		http.Error(w, "expected one JSON object", 400)
+		return true
+	}
+	c := &a.calling
+	mine := func() (*liveCall, *callSeat) {
+		l := c.on[about]
+		if l == nil || l.seats[in.Seat] == nil || l.seats[in.Seat].user != id.User {
+			return nil, nil
+		}
+		return l, l.seats[in.Seat]
+	}
+	switch in.Do {
+	case "enter":
+		x, e := a.enterCall(r.Context(), about, in.Seat, in.Offer, name, id, in.Mic != nil && *in.Mic, in.Camera != nil && *in.Camera)
+		result(w, x, e)
+	case "say":
+		c.mu.Lock()
+		l, me := mine()
+		if me == nil {
+			c.mu.Unlock()
+			result(w, nil, missing)
+			return true
+		}
+		share := false
+		if in.Mic != nil {
+			me.mic = *in.Mic
+		}
+		if in.Camera != nil {
+			me.camera = *in.Camera
+		}
+		if in.Screen != nil {
+			if *in.Screen && l.screen != "" && l.screen != me.id {
+				name := l.seats[l.screen].name
+				c.mu.Unlock()
+				result(w, nil, fmt.Errorf("%s shows a screen already", name))
+				return true
+			}
+			if share = *in.Screen != (l.screen == me.id); share {
+				if l.screen = ""; *in.Screen {
+					l.screen = me.id
+				}
+				a.opt.Calls.Share(a.callRoom(about), l.screen)
+			}
+		}
+		l.tell()
+		c.mu.Unlock()
+		reply(w, Row{"ok": true})
+	case "leave":
+		c.mu.Lock()
+		_, me := mine()
+		c.mu.Unlock()
+		if me != nil {
+			a.leaveCall(about, me.id)
+		}
+		reply(w, Row{"ok": true})
+	default:
+		result(w, nil, fmt.Errorf("choose enter, say or leave"))
+	}
+	return true
+}
+
+func (a *Engine) enterCall(ctx context.Context, about, seat, offer, name string, id Identity, mic, camera bool) (Row, error) {
+	c := &a.calling
+	c.mu.Lock()
+	if c.shut {
+		c.mu.Unlock()
+		return nil, missing
+	}
+	if c.on == nil {
+		c.on = map[string]*liveCall{}
+	}
+	l := c.on[about]
+	if l == nil {
+		if len(c.on) >= mostCalls {
+			c.mu.Unlock()
+			return nil, fmt.Errorf("too many calls go on here at the moment")
+		}
+		l = &liveCall{seats: map[string]*callSeat{}}
+		c.on[about] = l
+	}
+	me := l.seats[seat]
+	if me != nil && me.user != id.User {
+		c.mu.Unlock()
+		return nil, forbidden
+	}
+	fresh := me == nil
+	if fresh {
+		if len(l.seats) >= MostInCall {
+			c.mu.Unlock()
+			return nil, ErrCallFull
+		}
+		me = &callSeat{id: rand.Text(), user: id.User, since: time.Now(), wake: map[chan struct{}]bool{}}
+		l.seats[me.id] = me
+	}
+	me.name, me.mic, me.camera = name, mic, camera
+	a.awaitSeat(about, me)
+	c.mu.Unlock()
+	answer, e := a.opt.Calls.Enter(ctx, a.callRoom(about), me.id, offer, func() { a.callMoved(about) })
+	if e != nil {
+		if fresh {
+			a.leaveCall(about, me.id)
+		}
+		return nil, e
+	}
+	c.mu.Lock()
+	if l.screen != "" {
+		// Whoever just came sees the screen as well. After a reload nobody
+		// shows one any more.
+		if l.screen == me.id {
+			l.screen = ""
+		}
+		a.opt.Calls.Share(a.callRoom(about), l.screen)
+	}
+	l.tell()
+	c.mu.Unlock()
+	if e := a.keepCall(about, l, id.User); e != nil {
+		log.Printf("A call could not be kept: %v", e)
+		a.leaveCall(about, me.id)
+		return nil, fmt.Errorf("the call cannot start right now. Try again in a moment")
+	}
+	return Row{"seat": me.id, "answer": answer}, nil
+}
+
+// awaitSeat takes somebody out who does not listen any more. The caller holds
+// the calls.
+func (a *Engine) awaitSeat(about string, x *callSeat) {
+	if x.away != nil {
+		x.away.Stop()
+	}
+	x.away = time.AfterFunc(callBack, func() { a.leaveCall(about, x.id) })
+}
+
+func (a *Engine) leaveCall(about, seat string) {
+	c := &a.calling
+	c.mu.Lock()
+	l := c.on[about]
+	if l == nil || l.seats[seat] == nil {
+		c.mu.Unlock()
+		return
+	}
+	x := l.seats[seat]
+	x.away.Stop()
+	delete(l.seats, seat)
+	for wake := range x.wake {
+		close(wake)
+	}
+	if l.screen == seat {
+		l.screen = ""
+	}
+	if len(l.seats) == 0 && !c.shut {
+		delete(c.on, about)
+	}
+	l.tell()
+	c.mu.Unlock()
+	a.opt.Calls.Leave(a.callRoom(about), seat)
+	a.keepLater(about, l)
+}
+
+// callMoved tells everybody that the connections changed.
+func (a *Engine) callMoved(about string) {
+	c := &a.calling
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if l := c.on[about]; l != nil {
+		l.tell()
+	}
+}
+
+func (a *Engine) keepLater(about string, l *liveCall) {
+	c := &a.calling
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.shut {
+		return
+	}
+	c.all.Add(1)
+	go func() {
+		defer c.all.Done()
+		if e := a.keepCall(about, l, 0); e != nil {
+			log.Printf("A call could not be kept: %v", e)
+		}
+	}()
+}
+
+// keepCall writes down who is in a call, so that others see it and can join.
+func (a *Engine) keepCall(about string, l *liveCall, by int) error {
+	l.saving.Lock()
+	defer l.saving.Unlock()
+	var e error
+	for range 3 {
+		// Another server may have saved something at the same moment.
+		if e = a.writeCall(about, l, by); !errors.Is(e, conflict) {
+			break
+		}
+	}
+	return e
+}
+func (a *Engine) writeCall(about string, l *liveCall, by int) error {
+	return steady(func() error {
+		release, e := a.beginDecision()
+		if e != nil {
+			return e
+		}
+		defer release()
+		d := a.callBook()
+		if d == nil {
+			return nil
+		}
+		a.calling.mu.Lock()
+		now := a.calling.on[about]
+		over := now == nil
+		users := []int{}
+		for _, x := range l.seats {
+			users = append(users, x.user)
+		}
+		a.calling.mu.Unlock()
+		if !over && now != l {
+			return nil // The next call goes on with the same record.
+		}
+		slices.Sort(users)
+		users = slices.Compact(users)
+		x := d.going(&d.full.state, about)
+		if x == nil && (over || len(users) == 0 || by == 0) {
+			return nil
+		}
+		s := d.full.state.clone()
+		at := d.full.now().UTC().Format(time.RFC3339)
+		if x == nil {
+			_, e := a.as(Identity{User: by, Role: "admin"}).callBook().full.applyOperation(&s, *d.r, 0, Row{d.About: about, d.By: float64(by), d.At: at, d.People: joined(users), d.Going: true}, false, keptAction)
+			if e != nil {
+				return e
+			}
+			return a.commit(s)
+		}
+		text := joined(users)
+		if !over && text == argString(x, d.party) {
+			return nil
+		}
+		y := s.edit(d.r.Route, num(x["id"]))
+		if over {
+			y[d.end], y[d.open] = at, false
+		} else if text != "" {
+			y[d.party] = text
+		}
+		y["version"] = float64(num(y["version"]) + 1)
+		return a.commit(s)
+	})
+}
+
+// endCalls closes what a server left open when it stopped.
+func (a *Engine) endCalls() {
+	d := a.callBook()
+	if d == nil || a.opt.Calls == nil || a.opt.CheckOnly {
+		return
+	}
+	e := steady(func() error {
+		release, e := a.beginDecision()
+		if e != nil {
+			return e
+		}
+		defer release()
+		s := a.state.clone()
+		open := s.where(d.r.Route, d.open, true)
+		if len(open) == 0 {
+			return nil
+		}
+		for _, x := range slices.Clone(open) {
+			y := s.edit(d.r.Route, num(x["id"]))
+			y[d.end], y[d.open] = a.now().UTC().Format(time.RFC3339), false
+			y["version"] = float64(num(y["version"]) + 1)
+		}
+		return a.commit(s)
+	})
+	if e != nil {
+		log.Printf("Old calls could not be closed: %v", e)
+	}
+}
+
+// close ends the calls of this company. Browsers come back by themselves when
+// the server is there again.
+func (c *calling) close(server CallServer, room func(string) string) {
+	c.mu.Lock()
+	c.shut = true
+	type one struct{ room, seat string }
+	var all []one
+	for about, l := range c.on {
+		for id, x := range l.seats {
+			x.away.Stop()
+			for wake := range x.wake {
+				close(wake)
+			}
+			all = append(all, one{room(about), id})
+		}
+		clear(l.seats)
+	}
+	c.mu.Unlock()
+	for _, x := range all {
+		server.Leave(x.room, x.seat)
+	}
+	c.all.Wait()
+}
+
+// callEvents tells a browser who is in the call and whose stream is where, as
+// long as it is in it.
+func (a *Engine) callEvents(w http.ResponseWriter, r *http.Request, about string, user int, may func() bool) {
+	seat, wake := r.URL.Query().Get("seat"), make(chan struct{}, 1)
+	c := &a.calling
+	c.mu.Lock()
+	l := c.on[about]
+	if l == nil || l.seats[seat] == nil || l.seats[seat].user != user {
+		c.mu.Unlock()
+		// The browser asks to come in again.
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+	me := l.seats[seat]
+	me.away.Stop()
+	me.wake[wake] = true
+	c.mu.Unlock()
+	defer func() {
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		if delete(me.wake, wake); len(me.wake) == 0 && l.seats[seat] == me && !c.shut {
+			a.awaitSeat(about, me)
+		}
+	}()
+	h := http.NewResponseController(w)
+	h.SetReadDeadline(time.Time{})
+	w.Header().Set("Content-Type", "text/event-stream")
+	w.Header().Set("X-Accel-Buffering", "no")
+	send := func(text string) bool {
+		h.SetWriteDeadline(time.Now().Add(streamWrite))
+		_, e := fmt.Fprint(w, text)
+		return e == nil && h.Flush() == nil
+	}
+	beat := time.NewTicker(callBeat)
+	defer beat.Stop()
+	send("retry: 1000\n\n")
+	for {
+		x := a.callState(about, seat)
+		if x == nil || !send("data: "+string(encode(x))+"\n\n") {
+			return
+		}
+		select {
+		case <-r.Context().Done():
+			return
+		case _, ok := <-wake:
+			if !ok {
+				c.mu.Lock()
+				shut := c.shut
+				c.mu.Unlock()
+				// After a restart the browser comes in again by itself.
+				if !shut {
+					send("event: over\ndata: {}\n\n")
+				}
+				return
+			}
+		case <-beat.C:
+			if !may() {
+				a.leaveCall(about, seat)
+				send("event: over\ndata: {}\n\n")
+				return
+			}
+		}
+	}
+}
+
+func (a *Engine) callState(about, seat string) Row {
+	seats, places := a.opt.Calls.Seats(a.callRoom(about), seat)
+	live := map[string]bool{}
+	for _, x := range seats {
+		live[x.ID] = x.Live
+	}
+	c := &a.calling
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	l := c.on[about]
+	if l == nil || l.seats[seat] == nil {
+		return nil
+	}
+	people := []Row{}
+	for _, x := range l.seats {
+		people = append(people, Row{"seat": x.id, "id": x.user, "name": x.name, "mic": x.mic, "camera": x.camera, "screen": l.screen == x.id, "live": live[x.id], "me": x.id == seat, "since": x.since.UnixMilli()})
+	}
+	slices.SortFunc(people, func(x, y Row) int {
+		return cmp.Or(cmp.Compare(x["since"].(int64), y["since"].(int64)), cmp.Compare(x["seat"].(string), y["seat"].(string)))
+	})
+	at := Row{}
+	for mid, p := range places {
+		at[mid] = Row{"seat": p.Seat, "kind": []string{"sound", "camera", "screen"}[p.Kind]}
+	}
+	return Row{"people": people, "places": at}
+}
+
+// hasCall tells whether a page may hear about the calls on a record.
+func (a *Engine) hasCall(route string, id int) bool {
+	_, _, ok := a.callable(route, id)
+	return ok
+}

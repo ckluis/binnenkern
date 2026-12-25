@@ -101,6 +101,7 @@ func main() {
 		if *initDB || *adopt || *catalog != "" || *check || *protect || *inspect || *replay || *offer != "" || *readAPI {
 			log.Fatal("run -fleet alone")
 		}
+		defer startCalls()()
 		serveFleet(*fleet, *port, *capacity, *sweep)
 		return
 	}
@@ -163,6 +164,10 @@ func main() {
 	}
 	if path := os.Getenv("BINNENKERN_MODEL_ADDRESSES"); path != "" {
 		readConfig(path, &o.ModelAddresses)
+	}
+	if !o.CheckOnly {
+		defer startCalls()()
+		o.Calls = callsHere
 	}
 	if path := os.Getenv("BINNENKERN_DESTINATIONS"); path != "" {
 		readConfig(path, &o.Destinations)

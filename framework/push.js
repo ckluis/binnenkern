@@ -24,7 +24,7 @@ function listen(){
 }
 // One look at a time. News that comes meanwhile makes it look once more.
 async function catchUp(news){
- if(busy||drag||document.hidden)return
+ if(busy||drag||document.hidden||one('main[still]'))return
  if(looking){lookAgain=true;return}
  looking=true
  try{

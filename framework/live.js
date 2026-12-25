@@ -217,6 +217,11 @@ document.addEventListener('change',e=>{
 })
 
 // A row link that has the focus gets it back after a refresh. Anything else waits.
+// A link that opened another window does not hold back its part of this page.
+document.addEventListener('click',e=>{
+ const link=e.target.closest?.('a[target]:not([target=_self])')
+ if(link)setTimeout(()=>link.blur())
+})
 const focused=node=>{const el=document.activeElement;return node.contains(el)&&!(el.matches('a[href]')&&el.closest('[data-key]')&&el===linkIn(el.closest('[data-key]')))}
 // Parts marked data-fresh hold nothing a person edits, such as the messages above
 // a draft. They change while the rest of the page waits, also in the side panel.
@@ -270,7 +275,8 @@ async function refresh(force=false,news){
  }
  if(rev<revision)return
  const known=heard
- const existing=all('main[live] [data-region]')
+ // Parts beside the live one count too, such as a count in the navigation.
+ const existing=all('main[live] [data-region]').length?all('[data-region]').filter(el=>!el.closest('dialog')):[]
  if(existing.length&&existing.every(el=>!affected(el,changed))){revision=rev;heard=new Set();return}
  const doc=await page(location.href,undefined,!force)
  if(!force&&(dialog?.open||busy||drag))return

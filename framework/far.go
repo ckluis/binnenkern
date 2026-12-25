@@ -522,6 +522,10 @@ func (a *Engine) indexesOf(h *far, r Resource, f Field, names []Field, trigrams 
 	if h.sealed(f) || f.Key == "id" {
 		return nil
 	}
+	if c := a.config.Calls; c != nil && r.Route == c.Resource && f.Name == c.Going {
+		// The few calls that go on are asked for with every page.
+		out = append(out, [2]string{"going_" + r.Table, "(" + q(f.Name) + ")"})
+	}
 	if !f.Unique && f.lookedUp(a.config.Views[r.Route]) {
 		on, name := "("+q(f.Name)+")", "far_"+r.Table+"_"+f.Name
 		if f.Type == "date" || len(f.Enum) > 0 {
