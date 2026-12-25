@@ -554,15 +554,15 @@ func TestKeys(t *testing.T) {
 	}
 	a.token = "bo"
 	text := ask(200, "job_sta_fk", "", one, two)
-	has(t, text, `"field":"job_sta_fk"`, `"hint":"","label":"Check","on":1`, `"label":"To do","on":1`, `"label":"Inbox","on":0`, fmt.Sprintf(`"was":%d}`, review))
+	has(t, text, `"field":"job_sta_fk"`, `"hint":"","label":"Check","on":1`, `"label":"To do","on":1`, `"label":"Inbox","on":0`)
 	if strings.Count(text, `"label":"To do"`) != 1 || strings.Index(text, `"Doing"`) > strings.Index(text, `"Check"`) {
 		t.Fatal(text)
 	}
-	// Records of two teams share the kinds, and what they had can come back.
+	// Records of two teams share the kinds.
 	text = ask(200, "job_sta_fk", "", one, other)
-	has(t, text, `"field":"job_stage"`, `"label":"Doing","on":1`, `"in":"job_sta_fk"`)
+	has(t, text, `"field":"job_stage"`, `"label":"Doing","on":1`)
 	without(t, text, "Check")
-	has(t, ask(200, "job_sta_fk", "", loose), `"field":"job_stage"`, `"in":"job_stage"`, `"was":"To do"`)
+	has(t, ask(200, "job_sta_fk", "", loose), `"field":"job_stage"`, `"label":"To do","on":1`)
 	text = ask(200, "job_usr_fk", "", one, two)
 	has(t, text, `"label":"No usr","on":1`, `"hint":"You","label":"Bo"`, `"label":"Cy","on":1`)
 	if strings.Index(text, `"Bo"`) > strings.Index(text, `"Ada"`) {
@@ -576,6 +576,19 @@ func TestKeys(t *testing.T) {
 	ask(422, "job_points", "")
 	ask(404, "job_points", "", 99)
 	a.do("POST", "/api/jobs/each", fmt.Sprintf(`{"rows":[{"id":%d,"version":1},{"id":%d,"version":1}],"values":{"job_stage":"Doing"}}`, other, loose), 200)
+	// Each gets its own step back, and not just one of the same kind.
+	had := func(id int) string {
+		x := a.one(fmt.Sprintf("jobs/%d", id))
+		return fmt.Sprint(x["job_sta_fk"], x["job_stage"], x["job_version"])
+	}
+	before := had(one)
+	back := asked(t, a, "/api/jobs/each", fmt.Sprintf(`{"rows":[{"id":%d,"version":1},{"id":%d,"version":1}],"values":{"job_stage":"Done"}}`, one, two), 200)
+	if had(one) == before || back.Undo == nil {
+		t.Fatal(had(one))
+	}
+	if out := asked(t, a, "/api/jobs/each", undo(back.Undo.Rows...), 200); len(out.Failed) > 0 || had(one) != strings.TrimSuffix(before, "1")+"3" {
+		t.Fatal(before, had(one), out)
+	}
 	page := "/app/jobs?group=job_sta_fk"
 	check(page, page+"&sort=-job_sta_fk", "/app/jobs?group=job_usr_fk")
 	todo, doing := a.state(north, "To do"), a.state(south, "Doing")

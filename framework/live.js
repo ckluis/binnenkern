@@ -43,7 +43,51 @@ document.addEventListener('beforetoggle',event=>{
  update()
 },true)
 
+// What this page did can be taken back, the last one first: with the button in
+// the message, or with Command or Control and Z. With Shift it is done again.
+const steps=[],undone=[]
+function stepBack(run,list=steps){
+ const i=list.indexOf(run)
+ if(i>=0)list.splice(i,1)
+ return run()
+}
+// The server says with a change how to take it back.
+function wayBack(undo,to=steps){
+ if(!undo)return
+ const run=async()=>{
+  if(busy)return void to.push(run)
+  busy=true
+  try{
+   const response=await fetch(service('/api/'+undo.route+'/each'),{method:'POST',headers:{'Content-Type':'application/json',Accept:'application/json','X-Undo':'yes'},body:JSON.stringify({undo:undo.rows})})
+   if(!response.ok)throw Error(await refusal(response))
+   const result=await response.json(),other=to===steps?undone:steps
+   if(dialog?.open&&stack.length){
+    const top=dialog.scrollTop
+    await show(stack.at(-1),false)
+    dialog.scrollTop=top
+   }
+   await refresh(true)
+   if(result.undo)other.push(wayBack(result.undo,other))
+   if(result.failed.length)return undo.rows.length===1?notice(result.failed[0].reason):outcome({...result,undo:null})
+   notice(to===steps?say('Undone'):say('Done again'))
+  }catch(error){notice(error.message)}
+  finally{busy=false}
+ }
+ return run
+}
+document.addEventListener('keydown',e=>{
+ if(!(e.metaKey||e.ctrlKey)||e.altKey||e.defaultPrevented||e.isComposing||e.key.toLowerCase()!=='z')return
+ if(e.target.closest?.('input:not([type=checkbox]),select,textarea,[contenteditable]'))return
+ const list=e.shiftKey?undone:steps
+ if(!list.length||busy)return
+ e.preventDefault()
+ const output=one(':scope > [data-status]',dialog?.open?dialog:document.body)
+ if(output)output.hidden=true
+ stepBack(list.at(-1),list)
+})
+function canUndo(run){steps.push(run);if(steps.length>30)steps.shift();undone.length=0}
 function notice(text,undo){
+ if(undo)canUndo(undo)
  let output=one(':scope > [data-status]',dialog?.open?dialog:document.body)
  if(!output){
   output=document.createElement('output')
@@ -56,7 +100,8 @@ function notice(text,undo){
  if(undo){
   const button=document.createElement('button')
   button.type='button';button.textContent=say('Undo');button.dataset.undo=''
-  button.onclick=()=>{output.hidden=true;undo()}
+  button.title=/Mac|iP/.test(globalThis.navigator?.platform)?'⌘ Z':'Ctrl Z'
+  button.onclick=()=>{output.hidden=true;stepBack(undo)}
   output.append(' ',button)
  }
  clearTimeout(output.timeout)
@@ -310,13 +355,21 @@ async function refresh(force=false,news){
 function outcome(run){
  one('body > [data-outcome]')?.remove()
  const text=run.done.length+run.failed.length===1&&!run.failed[0]?.title&&run.failed.length?run.label:run.label+': '+say('{1} done',run.done.length)+(run.failed.length?', '+say('{1} not done',run.failed.length):'')
- if(!run.failed.length)return notice(text)
+ const back=wayBack(run.undo)
+ if(!run.failed.length)return notice(text,back)
  const box=document.createElement('section'),title=document.createElement('strong'),list=document.createElement('ul'),close=document.createElement('button')
  box.dataset.outcome='';box.setAttribute('role','alert')
  title.textContent=text
  for(const item of run.failed){const line=document.createElement('li');line.textContent=(item.title?item.title+': ':'')+item.reason;list.append(line)}
  close.type='button';close.textContent=say('Close');close.onclick=()=>box.remove()
- box.append(title,list,close);document.body.append(box)
+ box.append(title,list,close)
+ if(back){
+  const undo=document.createElement('button')
+  canUndo(back)
+  undo.type='button';undo.textContent=say('Undo');undo.onclick=()=>{box.remove();stepBack(back)}
+  box.append(' ',undo)
+ }
+ document.body.append(box)
 }
 // A form marked data-once can be sent again when no answer came. The server
 // recognizes the key and does not save it a second time.
@@ -326,7 +379,7 @@ async function refusal(response){
  return response.status===409&&/^revision conflict/.test(text)?say('This record changed. Reopen it and compare your draft before saving.'):text
 }
 async function send(url,body,form){
- const headers={Accept:'application/json'},once=form?.dataset&&'once' in form.dataset
+ const headers={Accept:'application/json','X-Undo':'yes'},once=form?.dataset&&'once' in form.dataset
  if(once)headers['Idempotency-Key']=form.sendKey||=Array.from(crypto.getRandomValues(new Uint32Array(4)),n=>n.toString(36)).join('-')
  for(let n=0;;n++){
   try{
@@ -542,7 +595,9 @@ async function submit(url,body,form,by,first){
   // What just arrived in the same form can take the next line at once.
   if(form)form.inert=false
   if(form?.dataset.again)one('#'+CSS.escape(form.dataset.again)+' textarea',dialog?.open?dialog:document)?.focus({preventScroll:true})
-  if(form?.dataset.said!=='')notice(by?.dataset?.said||form?.dataset.said||say('Saved'),back&&(()=>undoStep(back)))
+  const way=back?()=>undoStep(back):wayBack((await response.json().catch(()=>null))?.undo)
+  if(form?.dataset.said!=='')notice(by?.dataset?.said||form?.dataset.said||say('Saved'),way)
+  else if(way)canUndo(way)
  }catch(error){
   if(first)return await keptEdits(form,error)
   problem(form,error)

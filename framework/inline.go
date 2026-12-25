@@ -5,6 +5,7 @@ import (
 	_ "embed"
 	"fmt"
 	"html/template"
+	"maps"
 	"net/http"
 	"net/url"
 	"slices"
@@ -194,7 +195,7 @@ func (a *Engine) inlineForm(w http.ResponseWriter, r *http.Request) {
 
 // changeMany gives several records the same values. Each one is saved by
 // itself, with the checks of a single edit.
-func (a *Engine) changeMany(route string, in Row, editor bool) (Row, error) {
+func (a *Engine) changeMany(route string, in Row, editor, again bool) (Row, error) {
 	r := a.resource(route)
 	if r == nil || !a.mayWrite(route, true, editor) {
 		return nil, forbidden
@@ -220,6 +221,7 @@ func (a *Engine) changeMany(route string, in Row, editor bool) (Row, error) {
 		labels = append(labels, f.Label)
 	}
 	slices.Sort(labels)
+	var back []Row
 	done, failed, e := a.eachOne(route, in["rows"], func(b *Engine, r *Resource, x Row) (string, error) {
 		given := Row{r.prefix() + "_version": x["version"]}
 		for name, value := range values {
@@ -231,16 +233,21 @@ func (a *Engine) changeMany(route string, in Row, editor bool) (Row, error) {
 			}
 			given[name] = value
 		}
-		_, e := b.write(*r, num(x["id"]), given, "")
-		if e != nil {
+		was := maps.Clone(x)
+		if _, e := b.write(*r, num(x["id"]), given, ""); e != nil {
 			return inPlainWords(e, r, values), nil
+		}
+		if again {
+			if way := b.wayBack(route, was); way != nil {
+				back = append(back, way)
+			}
 		}
 		return "", nil
 	})
 	if e != nil {
 		return nil, e
 	}
-	return Row{"action": "change", "label": strings.Join(labels, ", "), "done": done, "failed": failed}, nil
+	return withBack(Row{"action": "change", "label": strings.Join(labels, ", "), "done": done, "failed": failed}, route, back), nil
 }
 
 // inPlainWords names the fields of a refusal the way people see them.
@@ -340,7 +347,11 @@ func (a *Engine) changeHTTP(w http.ResponseWriter, r *http.Request, res *Resourc
 	}
 	var out Row
 	if e == nil {
-		out, e = a.changeMany(res.Route, in, editor)
+		if _, back := in["undo"]; back && !form {
+			out, e = a.takeBack(res.Route, in, editor, asksBack(r))
+		} else {
+			out, e = a.changeMany(res.Route, in, editor, asksBack(r))
+		}
 	}
 	if e == nil && form && r.Header.Get("Accept") != "application/json" {
 		http.Redirect(w, r, a.formReturn(r), 303)

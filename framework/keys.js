@@ -25,12 +25,12 @@ function subjects(row=place.row?.isConnected?place.row:null){
 }
 // Rows that get a value. An answer names those that could not take it, and what
 // the others had can come back.
-// Also and back are what else changes with it, now and when somebody undoes it.
-async function putInto(route,field,rows,value,label,quiet,also={},back={}){
+// Also is what else changes with it.
+async function putInto(route,field,rows,value,label,also={}){
  if(busy)return
  busy=true
  try{
-  const response=await fetch(service('/api/'+route+'/each'),{method:'POST',headers:{'Content-Type':'application/json',Accept:'application/json'},body:JSON.stringify({rows:rows.map(x=>({id:x.id,version:x.version})),values:{[field]:value,...also}})})
+  const response=await fetch(service('/api/'+route+'/each'),{method:'POST',headers:{'Content-Type':'application/json',Accept:'application/json','X-Undo':'yes'},body:JSON.stringify({rows:rows.map(x=>({id:x.id,version:x.version})),values:{[field]:value,...also}})})
   if(!response.ok)throw Error(await refusal(response))
   const run=await response.json()
   if(dialog?.open&&stack.length){
@@ -40,9 +40,8 @@ async function putInto(route,field,rows,value,label,quiet,also={},back={}){
   }
   await refresh(true)
   if(run.failed.length)return rows.length===1?notice(run.failed[0].reason):outcome(run)
-  if(quiet)return
-  const done=new Set(run.done.map(x=>x.id)),n=run.done.length
-  notice(n===1?label:label+' · '+say('{1} records',n),()=>takeBack(route,field,rows.filter(x=>done.has(x.id)),back))
+  const n=run.done.length
+  notice(n===1?label:label+' · '+say('{1} records',n),wayBack(run.undo))
  }catch(error){notice(error.message)}
  finally{busy=false}
 }
@@ -50,20 +49,6 @@ async function choices(route,field,ids,q=''){
  const response=await fetch(service('/query/choices'),{method:'POST',body:new URLSearchParams({resource:route,field,rows:ids.join(','),q})})
  if(!response.ok)throw Error(await refusal(response))
  return response.json()
-}
-async function takeBack(route,field,rows,back={}){
- try{
-  const now=new Map((await choices(route,field,rows.map(x=>x.id))).rows.map(x=>[x.id,x.version])),by=new Map()
-  for(const x of rows){
-   const key=JSON.stringify([x.in,x.was??null])
-   by.set(key,[...by.get(key)||[],{id:x.id,version:now.get(x.id)}])
-  }
-  for(const [key,list] of by){
-   const [name,was]=JSON.parse(key)
-   await putInto(route,name,list,was,'',true,back)
-  }
-  notice(say('Undone'))
- }catch(error){notice(error.message)}
 }
 async function pickFor(about,key){
  let found
@@ -126,7 +111,7 @@ async function pickFor(about,key){
  function take(value,label){
   close()
   const card=found.kind==='date'&&found.rows.length===1&&one('[data-put-also][data-key="'+found.rows[0].id+'"]')
-  putInto(found.route,found.field,found.rows,value,found.label+': '+label,false,...card?lasting(card,value):[])
+  putInto(found.route,found.field,found.rows,value,found.label+': '+label,card?lasting(card,value):{})
  }
  function finish(){
   const add=[],remove=[]
@@ -186,9 +171,9 @@ document.addEventListener('click',e=>{
 // A record with a first and a last day keeps its length on another day.
 function lasting(row,day){
  const {putAlso:field,until,length}=row.dataset
- if(!field||!until)return []
+ if(!field||!until)return {}
  const to=new Date(day+'T00:00:00Z');to.setUTCDate(to.getUTCDate()+Number(length))
- return [{[field]:to.toISOString().slice(0,10)},{[field]:until}]
+ return {[field]:to.toISOString().slice(0,10)}
 }
 // Rows and cards go to another group or lane. A picked one takes the others along.
 function putting(target){return target.closest?.('[data-put]:not(button,[data-put=""])')}
@@ -225,7 +210,7 @@ document.addEventListener('drop',async e=>{
   // A label comes in the place of the one whose group the row was in.
   const from=new URLSearchParams(putting(row)?.dataset.put||'').get(field)
   const several=found.kind==='several'&&value?{add:value,...from?{remove:from}:{}}:null
-  await putInto(known.route,field,now,several||worth,place.dataset.putLabel?say('Moved to {1}',place.dataset.putLabel):say('{1} changed',found.label),false,...lasting(row,value))
+  await putInto(known.route,field,now,several||worth,place.dataset.putLabel?say('Moved to {1}',place.dataset.putLabel):say('{1} changed',found.label),lasting(row,value))
  }catch(error){notice(error.message)}
 })
 document.addEventListener('dragend',()=>{for(const x of all('[data-dragged]'))x.removeAttribute('data-dragged')})

@@ -730,6 +730,10 @@ In a page, put the rows in `data-collection`, give each checkbox `data-pick`, `v
 
 **The same value for several records.** `POST /api/ROUTE/each` with `{"rows": [...], "values": {"tsk_usr_owner_fk": 4}}` changes fields instead of running an action, under the same rules and with the same answer. `null` empties a field. It needs the right to edit the record kind. Values that must be unique are refused, and so are choices that need an action. In a page, `data-when="-change"` and `data-each="-change"` mark the button and the form, `changes .route` lists the fields, `data-change-field="ROUTE"` goes on the select and `data-change-value` on an empty element that receives the right input.
 
+**Take a change back.** After a change in place, on several rows, on a board or on a timeline, the message has *Undo*. Command or Control with Z does the same, one change after the other, and with Shift the change is made again. This works by itself in every page with `live.js`. Each record gets back what it had, also in the fields that followed by themselves. When somebody gave a field another value since then, that record stays as it is and the message says so. Taking back is a change like any other: it needs the same rights, runs the same checks and stands in the history. What an automation did in the meantime, such as sending an email, stays done. A form with lines, and an action, have no such button. A form for an action can name the fields that take its step back in `data-undo`, such as `data-undo="do=open"`.
+
+Programs can use it too. With the header `X-Undo: yes`, the answer to `POST /actions/ROUTE/ID` and `POST /api/ROUTE/each` has `undo`, with a `route` and `rows`. Send `{"undo": rows}` to `POST /api/ROUTE/each` to take the change back.
+
 ### Start a form with what counts
 
 `Short` in `Presentation` names the fields a new record starts with:

@@ -247,16 +247,7 @@ func (a *Engine) choicesHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	now := []Row{}
 	for _, x := range rows {
-		was := x[f.Key]
-		if f.Many != "" {
-			was = several(was)
-		}
-		// To take it back, the step itself says more than its kind.
-		at := f.Name
-		if own := fields[i]; own.Name != at && x[own.Key] != nil {
-			at, was = own.Name, x[own.Key]
-		}
-		now = append(now, Row{"id": x["id"], "version": x["version"], "in": at, "was": was})
+		now = append(now, Row{"id": x["id"], "version": x["version"]})
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	reply(w, Row{"route": route, "field": f.Name, "label": f.Label, "noun": res.noun(), "kind": kind, "optional": f.Optional, "choices": choices, "more": more, "rows": now})

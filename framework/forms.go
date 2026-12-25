@@ -108,8 +108,16 @@ func (a *Engine) form(w http.ResponseWriter, r *http.Request, res *Resource, id 
 			vals, e = valuesFor(res, form)
 		}
 		if e == nil {
+			var was Row
+			if id > 0 && then == "" && len(lines) == 0 && asksBack(r) {
+				was = maps.Clone(a.state.find(res.Route, id))
+			}
 			maps.Copy(vals, lines)
-			row, e = a.write(*res, id, vals, then)
+			if row, e = a.write(*res, id, vals, then); e == nil && was != nil {
+				if way := a.wayBack(res.Route, was); way != nil {
+					row = withBack(maps.Clone(row), res.Route, []Row{way})
+				}
+			}
 		}
 	}
 	if e != nil {

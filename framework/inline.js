@@ -137,6 +137,7 @@
      return clash(next)
     }
     if(!response.ok)throw Error(await refusal(response))
+    const way=wayBack((await response.json()).undo),label=labelOf(spot)
     close()
     if(dialog?.open&&stack.length){
      const top=dialog.scrollTop
@@ -147,9 +148,10 @@
     busy=false
     // The list was drawn again, so look for the place by its name.
     const at=find(target,next?.name||name)
+    if(!at&&row&&!dialog?.open)notice(say('Saved. The record is no longer in this list.'),way)
+    else if(way)notice(say('{1} changed',label),way)
     if(next&&at?.spot)return edit(at.spot)
     if(at)rest(at.holder,at.spot)
-    else if(row&&!dialog?.open)notice(say('Saved. The record is no longer in this list.'))
    }catch(error){
     mine.saving=false
     if(now===mine)problem(form,error)

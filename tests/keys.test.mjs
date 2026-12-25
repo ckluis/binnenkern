@@ -9,8 +9,8 @@ const plain=x=>JSON.parse(JSON.stringify(x))
 function page(extra={}){
  const sent=[],said=[],document={addEventListener(){},querySelector:()=>null,querySelectorAll:()=>[]}
  const ctx=vm.createContext({document,window:{addEventListener(){}},URLSearchParams,setTimeout,clearTimeout,busy:false,stack:[],dialog:null,place:{row:null},
-  one:()=>null,all:()=>[],on(){},picked:root=>root.chosen,service:x=>x,refresh:async()=>{},refusal:async()=>'refused',notice:(text,undo)=>said.push({text,undo}),outcome:run=>said.push({run}),
-  fetch:async(url,options)=>{sent.push({url,body:options.body});return ctx.answer(url,options)},...extra})
+  one:()=>null,all:()=>[],on(){},picked:root=>root.chosen,service:x=>x,refresh:async()=>{},refusal:async()=>'refused',notice:(text,undo)=>said.push({text,undo}),outcome:run=>said.push({run}),wayBack:()=>undefined,
+  fetch:async(url,options)=>{sent.push({url,body:options.body,headers:options.headers});return ctx.answer(url,options)},...extra})
  vm.runInContext(say+source,ctx)
  return{ctx,sent,said}
 }
@@ -23,18 +23,16 @@ test('a letter is about the ticked rows, or the row the keys are on',()=>{
  // A list without letters answers to none.
  assert.equal(ctx.subjects(row(7,{dataset:{keys:'no'}},{chosen:[]})),null)
 })
-test('undo gives every row back what it had, in the version it has now',async()=>{
+test('the server says how to take a change of several rows back',async()=>{
  const {ctx,sent,said}=page()
- const rows=[{id:3,version:1,was:4,in:'tsk_state'},{id:9,version:4,was:null,in:'tsk_state'},{id:11,version:2,was:4,in:'tsk_state'}]
- ctx.answer=()=>reply({done:rows.map(x=>({id:x.id})),failed:[]})
- await ctx.putInto('tasks','tsk_state',rows,6,'Moved')
- assert.deepEqual(JSON.parse(sent[0].body),{rows:[{id:3,version:1},{id:9,version:4},{id:11,version:2}],values:{tsk_state:6}})
- assert.equal(said[0].text,'Moved · 3 records')
- sent.length=0
- ctx.answer=url=>url==='/query/choices'?reply({rows:rows.map(x=>({id:x.id,version:x.version+1}))}):reply({done:[],failed:[]})
- await said[0].undo()
- const back=sent.filter(x=>x.url.endsWith('/each')).map(x=>JSON.parse(x.body))
- assert.deepEqual(back,[{rows:[{id:3,version:2},{id:11,version:3}],values:{tsk_state:4}},{rows:[{id:9,version:5}],values:{tsk_state:null}}])
+ const rows=[{id:3,version:1},{id:9,version:4}],undo={route:'tasks',rows:[{id:3}]}
+ ctx.wayBack=x=>x&&['back',x]
+ ctx.answer=()=>reply({done:rows.map(x=>({id:x.id})),failed:[],undo})
+ await ctx.putInto('tasks','tsk_state',rows,6,'Moved',{tsk_day:'2027-01-05'})
+ assert.deepEqual(JSON.parse(sent[0].body),{rows:[{id:3,version:1},{id:9,version:4}],values:{tsk_state:6,tsk_day:'2027-01-05'}})
+ assert.equal(sent[0].headers['X-Undo'],'yes')
+ assert.equal(said[0].text,'Moved · 2 records')
+ assert.deepEqual(plain(said[0].undo),['back',undo])
 })
 test('a row that could not change says why, and offers no undo',async()=>{
  const {ctx,said}=page()
