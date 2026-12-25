@@ -477,7 +477,12 @@ func (a *Engine) takeTime(r *http.Request, word string, at time.Time, name, addr
 		return e
 	}
 	f, p := c.Meetings, c.People
-	in := Row{f.Title: cut(b.title+" with "+name, cmp.Or(c.meetings.field(f.Title).Limit, 200)), f.Start: at.UTC().Format(momentText), f.End: at.Add(b.long).UTC().Format(momentText), f.Zone: b.zone.String(), f.Organizer: float64(b.person)}
+	with := " with "
+	if strings.Contains(strings.ToLower(b.title), with) {
+		// Such as Call with Ada.
+		with = " and "
+	}
+	in := Row{f.Title: cut(b.title+with+name, cmp.Or(c.meetings.field(f.Title).Limit, 200)), f.Start: at.UTC().Format(momentText), f.End: at.Add(b.long).UTC().Format(momentText), f.Zone: b.zone.String(), f.Organizer: float64(b.person)}
 	if b.place != "" {
 		in[f.Place] = b.place
 	}

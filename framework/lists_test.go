@@ -2,6 +2,7 @@ package binnenkern_test
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http/httptest"
 	"net/url"
 	"os"
@@ -134,6 +135,33 @@ func TestLists(t *testing.T) {
 		has(t, list(c.q...), c.want)
 	}
 	has(t, list("where", "sor_total:gte:900", "sor_usr_fk", "2"), "1 orders: 3", "Total at least $900.00", `href="/app/orders?sor_usr_fk=2"`, "is Ben", `href="/app/orders?where=sor_total%3Agte%3A900"`)
+	// Programs and agents narrow a list with the same conditions.
+	ids := func(q string, code int) string {
+		var rows []map[string]any
+		text := a.do("GET", "/api/orders"+q, "", code)
+		if code != 200 {
+			return text
+		}
+		if e := json.Unmarshal([]byte(text), &rows); e != nil {
+			t.Fatal(e)
+		}
+		out := ""
+		for _, x := range rows {
+			out += fmt.Sprint(x["sor_id"], " ")
+		}
+		return out
+	}
+	for q, want := range map[string]string{
+		"": "1 2 3 4 ", "?where=sor_name:has:OFFICE": "3 4 ", "?where=sor_name:has:office&limit=1": "3 ", "?where=sor_name:has:office&after=3": "4 ",
+		"?where=sor_name:has:office&where=sor_total:gte:1000": "4 ", "?where=1~sor_total:gte:1000&where=1~sor_usr_fk:eq:2&limit=2": "1 3 ", "?where=sor_status:not:Draft": "",
+	} {
+		if got := ids(q, 200); got != want {
+			t.Errorf("%s gives %q, not %q", q, got, want)
+		}
+	}
+	ids("?where=sor_total:gte:lots", 422)
+	ids("?where=sor_secret:eq:1", 422)
+	ids("/1?where=sor_id:eq:1", 400)
 	has(t, list("cols", "sor_date,sor_name,nothing"), "columns sor_date sor_name;", "all sor_date sor_name sor_status")
 	has(t, list(), "columns sor_name sor_usr_fk sor_status sor_total;")
 	// A condition that does not work must not quietly show everything.

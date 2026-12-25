@@ -123,7 +123,7 @@ func (a *Engine) openapi(editor bool) Row {
 				ops["parameters"] = []Row{{"name": "id", "in": "path", "required": true, "schema": Row{"type": "integer"}}}
 			} else {
 				result = Row{"type": "array", "items": item}
-				ops["parameters"] = []Row{{"name": "after", "in": "query", "schema": Row{"type": "integer", "minimum": 0}}, {"name": "limit", "in": "query", "schema": Row{"type": "integer", "minimum": 1, "maximum": 500}}}
+				ops["parameters"] = []Row{{"name": "after", "in": "query", "schema": Row{"type": "integer", "minimum": 0}}, {"name": "limit", "in": "query", "schema": Row{"type": "integer", "minimum": 1, "maximum": 500}}, {"name": "where", "in": "query", "description": "A condition, such as sor_status:eq:Draft. Repeat it for more.", "schema": Row{"type": "array", "items": Row{"type": "string"}}}}
 			}
 			ops["get"] = Row{"operationId": verb + "_" + r.Route, "responses": Row{"200": Row{"description": "Visible records", "content": Row{"application/json": Row{"schema": result}}}}}
 			if a.mayWrite(r.Route, single, editor) {
@@ -189,7 +189,7 @@ func tool(name, desc string, in Row) Row {
 func (a *Engine) tools(editor bool) []Row {
 	tools := []Row{tool("help", "Search fields and synonyms. Use help_goal when available for workflow questions.", schema(Row{"query": Row{"type": "string"}}))}
 	for _, r := range a.catalog(editor) {
-		tools = append(tools, tool("list_"+r.Route, "List visible "+r.Route, schema(Row{"after": Row{"type": "integer", "minimum": 0}, "limit": Row{"type": "integer", "minimum": 1, "maximum": 500}})), tool("get_"+r.Route, "Read one "+r.Route+" record.", schema(Row{"id": Row{"type": "integer"}}, "id")))
+		tools = append(tools, tool("list_"+r.Route, "List visible "+r.Route, schema(Row{"after": Row{"type": "integer", "minimum": 0}, "limit": Row{"type": "integer", "minimum": 1, "maximum": 500}, "where": Row{"type": "array", "items": Row{"type": "string"}, "description": "Conditions that all have to hold, such as status_field:eq:Draft."}})), tool("get_"+r.Route, "Read one "+r.Route+" record.", schema(Row{"id": Row{"type": "integer"}}, "id")))
 		if a.mayWrite(r.Route, false, editor) {
 			tools = append(tools, tool("create_"+r.Route, "Create a record in "+r.Route, a.withThen(a.shape(r, "create"), r.Route, editor)))
 		}
@@ -543,7 +543,19 @@ func (a *Engine) call(editor bool, name string, in Row) (any, error) {
 			if v, ok := in["limit"]; ok && (limit < 1 || limit > 500 || v != float64(limit)) {
 				return nil, fmt.Errorf("invalid limit")
 			}
-			return a.recordPage(r, 0, editor, after, limit)
+			where, ok := []string{}, true
+			if in["where"] != nil {
+				list, fits := in["where"].([]any)
+				ok = fits
+				for _, x := range list {
+					text, fits := x.(string)
+					where, ok = append(where, text), ok && fits
+				}
+			}
+			if !ok {
+				return nil, errFilter
+			}
+			return a.recordPage(r, 0, editor, after, limit, where...)
 		case "get_" + r.Route:
 			if num(in["id"]) < 1 {
 				return nil, missing

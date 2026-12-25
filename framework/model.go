@@ -1624,7 +1624,11 @@ func (a *Engine) validateRecords(s State, r *Resource, pick map[string]map[int]b
 						continue
 					}
 					if own.Ref == parent.Ref && own.From == "" && own.Name == r.prefix()+"_"+a.resource(parent.Ref).prefix()+"_fk" && parent.Name == target.prefix()+"_"+a.resource(parent.Ref).prefix()+"_fk" && ref[parent.Key] != x[own.Key] {
-						return fmt.Errorf("inconsistent parent for %s", f.Name)
+						here := "this " + strings.ToLower(r.noun())
+						if id := num(x["id"]); id > 0 {
+							here = fmt.Sprintf("%s-%d", r.code(), id)
+						}
+						return fmt.Errorf("%s-%d and %s would belong to different %s", target.code(), num(v), here, strings.ToLower(a.resource(parent.Ref).plural()))
 					}
 				}
 			}

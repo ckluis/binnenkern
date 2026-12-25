@@ -689,7 +689,7 @@ A page with `source="orders"` keeps the whole state of its list in the address, 
 | `scope`, `q`, `sort` | A named view, a search and an order. `sort=sor_status,-sor_amount` sorts by several fields, the most important first. A linked record sorts by its name, a choice by its place among the choices. |
 | `group=sor_status` | The list in groups, by a choice, a linked record, yes or no, the month of a date, or a field that holds several records, such as labels. |
 
-The comparisons are `eq`, `not`, `gte`, `lte`, `gt`, `lt`, `has` for text and linked names, `in` for a period such as `2026-11` or `thisMonth`, and `missing` or `present`. A named view uses `eq`, `not`, `gte`, `lte`, `gt`, `lt`, `missing` and `present`, and its dates can move along with `today`, `in30days` or `last13days`. A condition that does not fit its field is refused with 422, because skipping it would show too many records.
+The comparisons are `eq`, `not`, `gte`, `lte`, `gt`, `lt`, `has` for text and linked names, `in` for a period such as `2026-11` or `thisMonth`, and `missing` or `present`. A named view uses `eq`, `not`, `gte`, `lte`, `gt`, `lt`, `missing` and `present`, and its dates can move along with `today`, `in30days` or `last13days`. A condition that does not fit its field is refused with 422, because skipping it would show too many records. Programs use the same conditions, as in `GET /api/orders?where=sor_status:eq:Draft&limit=50`, and agents give them as `where` to a `list_` tool.
 
 Templates build the controls from `listFields`, `activeFilters`, `columns`, `cell` and `keep`. `"quiet": true` on a field keeps it out of `listFields`, for values that only rules and pages use. A plain form with `filter`, `op` and `value` also works without a script. The framework turns it into a `where`. With `either`, the place of a condition in the address counted from 0, the new condition joins that one in a group. `activeFilters` gives that place as `at`, and `or` for a condition that follows another one of its group. A button with `data-either="{{.at}}"` that opens the popover of the filters fills in every `either` field in it, and gives the popover `data-joins`.
 
@@ -2422,7 +2422,7 @@ When `Stop` is yes, a save that brings the use above the amount is refused, for 
 
 ### Commands and keys
 
-Every live page with a `data-commands` button has the command menu. It opens with Command K or Ctrl K and offers the actions of the record at hand, a new record, the pages in the navigation, and records by number or name. The record at hand is the one in the side panel, on the page, or in the row the keys are on.
+Every live page with a `data-commands` button has the command menu. It opens with Command K or Ctrl K and offers the actions of the record at hand, a new record, the pages in the navigation, and records by number or name. The record at hand is the one in the side panel, on the page, or in the row the keys are on. C presses the first link to a form on the page, or the button with `data-press="c"`. On a page with neither, the menu opens with everything that somebody may create.
 
 An action opens the form your page has for it: the element with the id `NAME-ID` behind a `popovertarget` button. When the page has none, the menu asks for the inputs itself. Link to a form with `/orders/9?run=release_order`. A button with `data-run="release_order"` and `data-for="orders/9"` does the same from anywhere, such as a line in the inbox.
 

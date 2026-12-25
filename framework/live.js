@@ -883,7 +883,7 @@ function installCommands(){
  const spoken=document.createElement('span')
  spoken.setAttribute('role','status');spoken.className='bk-sr';popup.append(spoken)
  const globalSearch=one('a[data-commands][href]')
- let items=[],remote=[],created=[],record=null,actions=[],cursor=0,lookup,shown=[],opened=0
+ let items=[],remote=[],created=[],record=null,actions=[],cursor=0,lookup,shown=[],opened=0,making=false
  function queryAll(){
   lookup?.abort()
   const q=search.value.trim()
@@ -925,7 +925,7 @@ function installCommands(){
   const q=search.value.trim(),words=q.toLowerCase().split(/\s+/).filter(Boolean)
   const mine=actions.filter(x=>q?fits(x,words):!x.reason).map(x=>({...x,group:record.number+(record.title.endsWith('#'+record.id)?'':' · '+record.title)}))
   const chosen=all('[data-when]').filter(b=>!b.hidden&&b.closest('[data-selection]')&&!b.closest('[data-selection]').hidden).map(b=>({group:'Selected rows',label:b.textContent.trim().replace(/\s+/g,' '),open:()=>b.click()}))
-  let found=[...chosen,...mine,...items,...q?created:created.slice(0,6)]
+  let found=making&&!q?created:[...chosen,...mine,...items,...q?created:created.slice(0,6)]
   const known=new Set(remote.map(x=>x.href))
   if(q)found=found.filter(x=>fits(x,words)&&!known.has(x.href)).sort((x,y)=>(x.reason?1:0)-(y.reason?1:0)||fits(y,words)-fits(x,words))
   // Best matches first, but one heading for each group.
@@ -946,7 +946,7 @@ function installCommands(){
    b.onclick=()=>{if(item.reason)return;popup.close();item.open()}
    options.append(b);shown.push(b)
   }
-  if(!shown.length)options.textContent='No matches'
+  if(!shown.length)options.textContent=making&&!q?'One moment…':'No matches'
   move(0)
  }
  async function load(turn,at){
@@ -957,10 +957,11 @@ function installCommands(){
    actions=found.actions.map(x=>({...x,open:()=>act(x,record)}))
    created=found.create.map(x=>({group:'Create',label:x.label,open:()=>location.assign(pageBase+x.href)}))
    render()
-  }catch{/* Pages and records stay in the menu. */}
+   if(making&&!created.length){making=false;render()}
+  }catch{making=false;render()}
  }
- function open(){
-  search.value='';remote=[];actions=[];record=null
+ function open(create){
+  making=create===true;search.value='';remote=[];actions=[];record=null
   const list=pinned(),url=viewURL(location.href),at=atHand()
   const about=subjects()
   items=(about?.keys||[]).map(k=>({group:about.ids.length>1?'Change '+about.ids.length+' records':'Change',label:'Change '+k.label.toLowerCase()+'…',hint:k.key.toUpperCase(),open:()=>pickFor(about,k)}))
@@ -993,6 +994,8 @@ function installCommands(){
  popup.onclick=e=>{if(e.target===popup)popup.close()}
  document.addEventListener('click',e=>{if(e.target.closest('[data-commands]')&&!e.ctrlKey&&!e.metaKey){e.preventDefault();open()}})
  document.addEventListener('keydown',e=>{if((e.metaKey||e.ctrlKey)&&e.key.toLowerCase()==='k'){e.preventDefault();if(popup.open)popup.close();else open()}})
+ // C on a page without a button for it asks what to make.
+ document.addEventListener('bk-create',()=>open(true))
 }
 
 // Keys in a list. The row at hand is the one whose link has the focus, so
@@ -1022,7 +1025,7 @@ function shortcuts(){
  box.className='bk-ask bk-keys';title.textContent='Keyboard shortcuts'
  const rows=rowsAt().length>0,own=new Map(all('[data-hotkey]').filter(x=>!x.closest('dialog')).map(x=>[x.dataset.hotkey,x.getAttribute('aria-label')||x.title||x.textContent.trim()]))
  const pressed=new Map(all('[data-press]').filter(x=>x.offsetParent&&!x.closest('dialog,[popover]')).map(x=>[x.dataset.press,x.title||x.getAttribute('aria-label')||x.textContent.trim()]))
- for(const [key,text] of [['⌘ K','Commands and search'],...rows?[['J K','Next and previous row'],['Enter','Open the row']]:[],...one('[data-pick]')?[['X','Select the row']]:[],...one('[data-key][data-edits]:not([data-edits=""])')?[['E','Edit the row, and Tab to the next field'],['← →','Go from value to value, Enter edits']]:[],...(subjects()?.keys||[]).map(k=>[k.key,'Change: '+k.label]),...own,...pressed,...quickSearch()?[['/','Search this list']]:[],...createLink()?[['C','Create a record']]:[],...dialog?[['J K','Next and previous record in the side panel']]:[],['Esc','Close'],['?','This list']]){
+ for(const [key,text] of [['⌘ K','Commands and search'],...rows?[['J K','Next and previous row'],['Enter','Open the row']]:[],...one('[data-pick]')?[['X','Select the row']]:[],...one('[data-key][data-edits]:not([data-edits=""])')?[['E','Edit the row, and Tab to the next field'],['← →','Go from value to value, Enter edits']]:[],...(subjects()?.keys||[]).map(k=>[k.key,'Change: '+k.label]),...own,...pressed,...quickSearch()?[['/','Search this list']]:[],...createLink()||one('[data-commands]')&&!pressed.has('c')&&!own.has('c')?[['C','Create a record']]:[],...dialog?[['J K','Next and previous record in the side panel']]:[],['Esc','Close'],['?','This list']]){
   const line=document.createElement('div'),dt=document.createElement('dt'),dd=document.createElement('dd')
   for(const k of key.split(' ')){const kbd=document.createElement('kbd');kbd.textContent=k.length===1?k.toUpperCase():k;dt.append(kbd)}
   dd.textContent=text;line.append(dt,dd);list.append(line)
@@ -1049,6 +1052,7 @@ document.addEventListener('keydown',e=>{
  // A letter of the page itself. A row at hand that knows the letter goes first.
  const press=!row||!one('[data-hotkey="'+key+'"]',row)?all('[data-press]').find(x=>x.dataset.press===key&&x.offsetParent&&!x.disabled&&!x.closest('dialog,[popover]')):null
  if(press)return done(()=>press.matches('textarea,input')?press.focus():press.click())
+ if(key==='c'&&!(row&&one('[data-hotkey=c]',row))&&one('[data-commands]'))return done(()=>document.dispatchEvent(new Event('bk-create')))
  if(!row)return
  if(key==='x'){
   const box=one('[data-pick]:not(:disabled)',row)

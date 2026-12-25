@@ -212,7 +212,14 @@ func (a *Engine) commandDecision(parent context.Context) (func(), error) {
 	return func() { finish() }, nil
 }
 
-func (a *Engine) recordPage(r Resource, id int, editor bool, after, limit int) (any, error) {
+func (a *Engine) recordPage(r Resource, id int, editor bool, after, limit int, where ...string) (any, error) {
+	var only []int
+	if len(where) > 0 {
+		var e error
+		if only, e = a.idsWhere(r, editor, after, limit, where); e != nil || len(only) == 0 {
+			return []Row{}, e
+		}
+	}
 	if a.db == nil {
 		v, e := a.read(r, id, editor)
 		if e != nil || id != 0 {
@@ -223,7 +230,7 @@ func (a *Engine) recordPage(r Resource, id int, editor bool, after, limit int) (
 		key := r.prefix() + "_id"
 		slices.SortFunc(rows, func(a, b Row) int { return num(a[key]) - num(b[key]) })
 		for _, x := range rows {
-			if num(x[r.prefix()+"_id"]) > after {
+			if num(x[key]) > after && (only == nil || slices.Contains(only, num(x[key]))) {
 				out = append(out, x)
 				if len(out) == limit {
 					break
@@ -246,6 +253,9 @@ func (a *Engine) recordPage(r Resource, id int, editor bool, after, limit int) (
 	cond := pk + ">" + bind(after)
 	if id != 0 {
 		cond += " AND " + pk + "=" + bind(id)
+	}
+	if only != nil {
+		cond += " AND " + pk + "=ANY(string_to_array(" + bind(plain(joinSeveral(only))) + ",',')::bigint[])"
 	}
 	if scope := a.ownerSQL(&r, "t", bind); scope != "" {
 		cond += " AND (" + scope + ")"
@@ -329,11 +339,61 @@ func (a *Engine) collectionHTTP(w http.ResponseWriter, req *http.Request, res Re
 		http.Error(w, "pagination requires a collection", 400)
 		return
 	}
-	v, e := a.recordPage(res, id, editor, after, limit)
+	if id != 0 && query.Has("where") {
+		http.Error(w, "where narrows a list, not one record", 400)
+		return
+	}
+	v, e := a.recordPage(res, id, editor, after, limit, query["where"]...)
 	if list, ok := v.([]Row); ok && limit > 0 && len(list) == limit {
 		w.Header().Set("X-Next-After", fmt.Sprint(list[len(list)-1][res.prefix()+"_id"]))
 	}
 	result(w, v, e)
+}
+
+// idsWhere finds the records of a page of /api/LIST?where=..., with the same
+// conditions as the list on the screen.
+func (a *Engine) idsWhere(r Resource, editor bool, after, limit int, where []string) ([]int, error) {
+	// A service that only reads has no records at hand to compare with.
+	if a.readTx != nil || !editor && a.policy == nil {
+		return nil, fmt.Errorf("%w: this service cannot narrow a list", errFilter)
+	}
+	own := a.resource(r.Route)
+	if own == nil {
+		return nil, missing
+	}
+	v := &view{a: a, path: "/" + r.Route, args: map[string][]string{"where": where}, cache: map[string][]Row{}}
+	filters, e := v.filters(own)
+	if e != nil {
+		return nil, e
+	}
+	key, ids := own.prefix()+"_id", []int{}
+	if l := v.lazily(own.Route); l != nil {
+		if l = l.filter(key, "gt", float64(after)); l != nil {
+			l = v.pick(l, own, filters)
+		}
+		if l != nil {
+			l = l.with()
+			l.order = nil
+			for _, x := range l.some(limit, 0) {
+				ids = append(ids, num(x[key]))
+			}
+			return ids, nil
+		}
+	}
+	rows, e := v.selected(own)
+	if e != nil {
+		return nil, e
+	}
+	for _, x := range rows {
+		if num(x[key]) > after {
+			ids = append(ids, num(x[key]))
+		}
+	}
+	slices.Sort(ids)
+	if limit > 0 {
+		ids = ids[:min(limit, len(ids))]
+	}
+	return ids, nil
 }
 
 // linePage reads the lines of one document in the same scope as the document.
