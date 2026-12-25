@@ -42,7 +42,7 @@ async function putInto(route,field,rows,value,label,quiet,also={},back={}){
   if(run.failed.length)return rows.length===1?notice(run.failed[0].reason):outcome(run)
   if(quiet)return
   const done=new Set(run.done.map(x=>x.id)),n=run.done.length
-  notice(n===1?label:label+' · '+n+' records',()=>takeBack(route,field,rows.filter(x=>done.has(x.id)),back))
+  notice(n===1?label:label+' · '+say('{1} records',n),()=>takeBack(route,field,rows.filter(x=>done.has(x.id)),back))
  }catch(error){notice(error.message)}
  finally{busy=false}
 }
@@ -62,7 +62,7 @@ async function takeBack(route,field,rows,back={}){
    const [name,was]=JSON.parse(key)
    await putInto(route,name,list,was,'',true,back)
   }
-  notice('Undone')
+  notice(say('Undone'))
  }catch(error){notice(error.message)}
 }
 async function pickFor(about,key){
@@ -73,15 +73,15 @@ async function pickFor(about,key){
  popup.setAttribute('aria-label',found.label)
  const several=found.kind==='several',typed=found.kind==='date'||found.kind==='number'
  const about1=document.createElement('p'),search=document.createElement('input'),list=document.createElement('div'),foot=document.createElement('footer')
- about1.textContent=found.label+' · '+(found.rows.length>1?found.rows.length+' records':found.noun+' '+found.rows[0].id)
- search.type=typed?found.kind:'search';search.placeholder=typed?'':'Type to find…';search.autocomplete='off'
+ about1.textContent=found.label+' · '+(found.rows.length>1?say('{1} records',found.rows.length):found.noun+' '+found.rows[0].id)
+ search.type=typed?found.kind:'search';search.placeholder=typed?'':say('Type to find…');search.autocomplete='off'
  if(found.kind==='number')search.step='any'
  search.setAttribute('role','combobox');search.setAttribute('aria-expanded','true');search.setAttribute('aria-controls','bk-choices');search.setAttribute('aria-label',found.label)
  list.id='bk-choices';list.className='bk-options';list.setAttribute('role','listbox')
  if(several)list.setAttribute('aria-multiselectable','true')
- for(const text of several?['Space chooses','↵ saves','esc closes']:['↑↓ to move','↵ to choose','esc closes']){const s=document.createElement('span');s.textContent=text;foot.append(s)}
+ for(const text of several?[say('Space chooses'),say('↵ saves'),say('esc closes')]:[say('↑↓ to move'),say('↵ to choose'),say('esc closes')]){const s=document.createElement('span');s.textContent=text;foot.append(s)}
  const save=document.createElement('button')
- save.type='button';save.textContent='Save';save.className='bk-save'
+ save.type='button';save.textContent=say('Save');save.className='bk-save'
  if(several)foot.append(save)
  popup.append(about1,search,list,foot);document.body.append(popup)
  let shown=[],cursor=0,seen=new Map(),turn=0
@@ -114,7 +114,7 @@ async function pickFor(about,key){
    b.onclick=()=>{if(several){toggle(x);search.focus()}else take(c.value,c.label)}
    mark(x);list.append(b);shown.push(x)
   }
-  if(!shown.length&&!typed)list.textContent='No matches'
+  if(!shown.length&&!typed)list.textContent=say('No matches')
   // The value that they have now is where the keys start.
   const at=search.value?0:shown.findIndex(x=>x.el.dataset.on==='yes')
   move(typed&&search.value?-1:Math.max(0,at))
@@ -132,7 +132,7 @@ async function pickFor(about,key){
   const add=[],remove=[]
   for(const [id,on] of want)if(on?seen.get(id).on<total:seen.get(id).on>0)(on?add:remove).push(id)
   close()
-  if(add.length||remove.length)putInto(found.route,found.field,found.rows,{add,remove},found.label+' changed')
+  if(add.length||remove.length)putInto(found.route,found.field,found.rows,{add,remove},say('{1} changed',found.label))
  }
  save.onclick=finish
  search.oninput=()=>{
@@ -225,7 +225,7 @@ document.addEventListener('drop',async e=>{
   // A label comes in the place of the one whose group the row was in.
   const from=new URLSearchParams(putting(row)?.dataset.put||'').get(field)
   const several=found.kind==='several'&&value?{add:value,...from?{remove:from}:{}}:null
-  await putInto(known.route,field,now,several||worth,place.dataset.putLabel?'Moved to '+place.dataset.putLabel:found.label+' changed',false,...lasting(row,value))
+  await putInto(known.route,field,now,several||worth,place.dataset.putLabel?say('Moved to {1}',place.dataset.putLabel):say('{1} changed',found.label),false,...lasting(row,value))
  }catch(error){notice(error.message)}
 })
 document.addEventListener('dragend',()=>{for(const x of all('[data-dragged]'))x.removeAttribute('data-dragged')})

@@ -12,6 +12,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"golang.org/x/text/language"
 	"golang.org/x/text/message"
@@ -187,7 +189,7 @@ func (a *Engine) readSum(r *Resource, text string) (reportSum, bool) {
 		if !reportField(m.f) || !reportField(m.until) || m.f.kind() != "date" || m.until.kind() != "date" || howLabel("days", how) == "" {
 			return m, false
 		}
-		m.Unit, m.Label = "days", howLabel("days", how)+" days from "+dayName(m.f)+" to "+dayName(m.until)
+		m.Unit, m.Label = "days", a.sayWith(howLabel("days", how)+" days from {1} to {2}", dayName(m.f), dayName(m.until))
 		return m, true
 	}
 	f := r.field(name)
@@ -199,20 +201,20 @@ func (a *Engine) readSum(r *Resource, text string) (reportSum, bool) {
 		if m.f = r.amount(f); m.f == nil || howLabel(kind, how) == "" {
 			return m, false
 		}
-		m.Unit, m.Label = m.f.Unit, howLabel(kind, how)+" "+lowerFirst(f.Label)
-		if how == "sum" && strings.HasPrefix(f.Label, "Total") {
+		m.Unit, m.Label = m.f.Unit, a.sayWith(howLabel(kind, how)+" {1}", lowerFirst(f.Label))
+		if how == "sum" && strings.HasPrefix(f.Label, a.say("Total")) {
 			m.Label = f.Label
 		}
 	case "yesno":
 		if m.f = f; how != "share" {
 			return m, false
 		}
-		m.Unit, m.Label = "%", "Share "+lowerFirst(f.Label)
+		m.Unit, m.Label = "%", a.sayWith("Share {1}", lowerFirst(f.Label))
 	case "link":
 		if m.f = f; how != "unique" {
 			return m, false
 		}
-		m.Label = "Different " + lowerFirst(a.behind(f))
+		m.Label = a.sayWith("Different {1}", lowerFirst(a.behind(f)))
 	default:
 		return m, false
 	}
@@ -230,13 +232,22 @@ func (a *Engine) behind(f *Field) string {
 // dayName says Started on as started, so two of them read well in a row.
 func dayName(f *Field) string { return lowerFirst(strings.TrimSuffix(f.Label, " on")) }
 
+func upperFirst(s string) string {
+	first, size := utf8.DecodeRuneInString(s)
+	if size == 0 {
+		return s
+	}
+	return string(unicode.ToUpper(first)) + s[size:]
+}
+
 // lowerFirst leaves a word in capitals, such as ARR, as it is.
 func lowerFirst(s string) string {
 	word, _, _ := strings.Cut(s, " ")
 	if word == strings.ToUpper(word) {
 		return s
 	}
-	return strings.ToLower(s[:1]) + s[1:]
+	first, size := utf8.DecodeRuneInString(s)
+	return string(unicode.ToLower(first)) + s[size:]
 }
 
 // readReport reads the address of a report.
@@ -912,21 +923,21 @@ func (a *Engine) reportText(unit string, value any, exact bool) string {
 // groupName names a group, in full and for below a chart.
 func (p *reportAsk) groupName(b reportBy, key string) (string, string) {
 	if key == noGroup {
-		return "Without " + lowerFirst(b.Label), "None"
+		return p.a.sayWith("Without {1}", lowerFirst(b.Label)), p.a.say("None")
 	}
 	d, _ := dated(key)
 	switch b.Step {
 	case "":
 	case "day":
-		return readableDay(key), d.Format("Jan 2")
+		return p.a.readableDay(key), p.a.when(d, "Jan 2")
 	case "week":
-		return "Week of " + readableDay(key), d.Format("Jan 2")
+		return p.a.sayWith("Week of {1}", p.a.readableDay(key)), p.a.when(d, "Jan 2")
 	case "month":
-		short := d.Format("Jan")
+		short := p.a.when(d, "Jan")
 		if d.Month() == 1 {
-			short = d.Format("Jan 2006")
+			short = p.a.when(d, "Jan 2006")
 		}
-		return d.Format("January 2006"), short
+		return p.a.when(d, "January 2006"), short
 	case "quarter":
 		text := p.a.periodName(p.a.quarterAt(d, 0))
 		return text, text
@@ -940,12 +951,12 @@ func (p *reportAsk) groupName(b reportBy, key string) (string, string) {
 	case "yesno":
 		text = p.v.cell(*b.f, Row{b.f.Name: key == "true"})
 	case "choice":
-		text = label(key)
+		text = p.a.word(key)
 	default:
 		text = key
 	}
 	if strings.TrimSpace(text) == "" {
-		text = "Without " + lowerFirst(b.Label)
+		text = p.a.sayWith("Without {1}", lowerFirst(b.Label))
 	}
 	return text, text
 }
@@ -1041,7 +1052,7 @@ func (p *reportAsk) work() (*reportAnswer, error) {
 	}
 	all := got.at[spotOf{level: inAll}]
 	out.Count, out.Groups = all.n, got.first
-	out.Total = p.group(all, all, spotOf{level: inAll}, "Total")
+	out.Total = p.group(all, all, spotOf{level: inAll}, p.a.say("Total"))
 	var then *gathered
 	if before != nil {
 		then = before.at[spotOf{level: inAll}]
@@ -1207,10 +1218,10 @@ func (p *reportAsk) rest(out *reportAnswer, got *gatheredAll, rows []reportGroup
 	for _, x := range out.Rows[:len(out.Rows)-len(rows)] {
 		shown = append(shown, got.at[spotOf{level: eachFirst, a: x.key}])
 	}
-	x := p.group(p.left(all, shown), all, spotOf{level: inAll}, "Other")
-	x.Short, x.Rest, x.key = "Other", true, noGroup+"rest"
+	x := p.group(p.left(all, shown), all, spotOf{level: inAll}, p.a.say("Other"))
+	x.Short, x.Rest, x.key = p.a.say("Other"), true, noGroup+"rest"
 	if n := out.Groups - len(out.Rows) + len(rows); n > 0 {
-		x.Label = "Other (" + p.a.whole(float64(n)) + ")"
+		x.Label = p.a.sayWith("Other ({1})", p.a.whole(float64(n)))
 	}
 	for i, y := range out.Series {
 		if y.Rest {
@@ -1307,7 +1318,7 @@ func (p *reportAsk) series(out *reportAnswer, got *gatheredAll) {
 		for _, x := range out.Series {
 			left -= asFloat(x.Values[0].Number)
 		}
-		out.Series = append(out.Series, reportGroup{Label: "Other (" + p.a.whole(float64(got.second-len(keys))) + ")", Short: "Other", Rest: true, Values: []reportValue{p.value(m, tidy(left))}, key: noGroup + "rest"})
+		out.Series = append(out.Series, reportGroup{Label: p.a.sayWith("Other ({1})", p.a.whole(float64(got.second-len(keys)))), Short: p.a.say("Other"), Rest: true, Values: []reportValue{p.value(m, tidy(left))}, key: noGroup + "rest"})
 	}
 }
 func (p *reportAsk) cells(out *reportAnswer, got *gatheredAll, key string) []reportValue {
@@ -1330,12 +1341,11 @@ func (p *reportAsk) cells(out *reportAnswer, got *gatheredAll, key string) []rep
 func (p *reportAsk) title() string {
 	text := p.sums[0].Label
 	for i, b := range p.by {
-		text += []string{" by ", " and "}[i]
+		part := lowerFirst(b.Label)
 		if b.Step != "" && b.Step != "day" {
-			text += b.Step
-		} else {
-			text += lowerFirst(b.Label)
+			part = p.a.say(b.Step)
 		}
+		text = p.a.sayWith([]string{"{1} by {2}", "{1} and {2}"}[i], text, part)
 	}
 	return text
 }
@@ -1344,7 +1354,7 @@ func (p *reportAsk) title() string {
 func (a *Engine) spanName(period string) string {
 	for _, s := range spans {
 		if s[0] == period {
-			return strings.ToUpper(s[1][:1]) + s[1][1:]
+			return upperFirst(a.say(s[1]))
 		}
 	}
 	return a.periodName(period)

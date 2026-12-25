@@ -110,7 +110,7 @@ func (v *view) ownBoard() (*boardPage, error) {
 		q.Set(key, value)
 		return address(here, q)
 	}
-	out.Periods = append(out.Periods, reportEntry{Label: "As each report says", Href: at("period", ""), Active: out.Period == ""})
+	out.Periods = append(out.Periods, reportEntry{Label: a.say("As each report says"), Href: at("period", ""), Active: out.Period == ""})
 	for _, s := range spans {
 		out.Periods = append(out.Periods, reportEntry{Label: a.spanName(s[0]), Href: at("period", s[0]), Active: out.Period == s[0]})
 	}
@@ -157,8 +157,8 @@ func (a *Engine) tilesOf(list []BoardTile, period string, edits bool) ([]shownTi
 				hidden++
 				continue
 			}
-			if tile.Gone = "This report was removed."; ok {
-				tile.Gone = "You cannot see what this report counts."
+			if tile.Gone = a.say("This report was removed."); ok {
+				tile.Gone = a.say("You cannot see what this report counts.")
 			}
 			p = nil
 		}
@@ -486,7 +486,7 @@ func (v *view) ownReportPage() (*reportPage, error) {
 		pick := reportPick{Label: b.Label, Remove: put("by", i)}
 		if b.Step != "" {
 			for _, s := range reportSteps {
-				pick.Ways = append(pick.Ways, reportEntry{Key: s[0], Label: s[1], Href: put("by", i, b.Path+":"+s[0]), Active: s[0] == b.Step})
+				pick.Ways = append(pick.Ways, reportEntry{Key: s[0], Label: a.say(s[1]), Href: put("by", i, b.Path+":"+s[0]), Active: s[0] == b.Step})
 			}
 		}
 		pick.Menus = v.byMenus(r, func(path string) reportEntry {
@@ -535,7 +535,7 @@ func (v *view) ownReportPage() (*reportPage, error) {
 		}
 		if name, _, ok := strings.Cut(m.Key, ":"); ok && m.calc == nil {
 			for _, how := range reportHows[kind] {
-				pick.Ways = append(pick.Ways, reportEntry{Key: how[0], Label: how[1], Href: put("sum", i, name+":"+how[0]), Active: how[0] == m.How})
+				pick.Ways = append(pick.Ways, reportEntry{Key: how[0], Label: a.word(how[1]), Href: put("sum", i, name+":"+how[0]), Active: how[0] == m.How})
 			}
 		}
 		out.Sums = append(out.Sums, pick)
@@ -576,7 +576,7 @@ func (v *view) ownReportPage() (*reportPage, error) {
 		}
 	}
 	if p.dated != "" {
-		out.Periods = append(out.Periods, reportEntry{Label: "All time", Href: at(func(q url.Values) { q.Del("period"); q.Del("compare") }), Active: p.period == ""})
+		out.Periods = append(out.Periods, reportEntry{Label: a.say("All time"), Href: at(func(q url.Values) { q.Del("period"); q.Del("compare") }), Active: p.period == ""})
 		for _, s := range spans {
 			out.Periods = append(out.Periods, reportEntry{Key: s[0], Label: a.spanName(s[0]), Href: set("period", s[0]), Active: p.period == s[0]})
 		}
@@ -586,35 +586,35 @@ func (v *view) ownReportPage() (*reportPage, error) {
 	}
 	if p.period != "" {
 		for _, x := range [][2]string{{"", "Nothing"}, {"prior", "The period before"}, {"year", "A year earlier"}} {
-			out.Compare = append(out.Compare, reportEntry{Key: x[0], Label: x[1], Href: set("compare", x[0]), Active: p.compare == x[0]})
+			out.Compare = append(out.Compare, reportEntry{Key: x[0], Label: a.word(x[1]), Href: set("compare", x[0]), Active: p.compare == x[0]})
 		}
 	}
 	for _, name := range a.config.Presentation[r.Route].Views {
-		out.Scopes = append(out.Scopes, reportEntry{Key: name, Label: humanName(name), Href: set("scope", name), Active: name == ask.Get("scope")})
+		out.Scopes = append(out.Scopes, reportEntry{Key: name, Label: a.word(strings.ReplaceAll(name, "_", " ")), Href: set("scope", name), Active: name == ask.Get("scope")})
 	}
 	if len(out.Scopes) > 0 {
 		if name := ask.Get("scope"); name != "" && !slices.ContainsFunc(out.Scopes, func(x reportEntry) bool { return x.Active }) {
-			out.Scopes = append(out.Scopes, reportEntry{Key: name, Label: humanName(name), Href: set("scope", name), Active: true})
+			out.Scopes = append(out.Scopes, reportEntry{Key: name, Label: a.word(strings.ReplaceAll(name, "_", " ")), Href: set("scope", name), Active: true})
 		}
-		out.Scopes = slices.Insert(out.Scopes, 0, reportEntry{Label: "All " + strings.ToLower(r.plural()), Href: set("scope", ""), Active: ask.Get("scope") == ""})
+		out.Scopes = slices.Insert(out.Scopes, 0, reportEntry{Label: a.sayWith("All {1}", strings.ToLower(r.plural())), Href: set("scope", ""), Active: ask.Get("scope") == ""})
 	}
 	if out.Answer, e = p.work(); e != nil {
 		return nil, e
 	}
 	for _, x := range reportCharts {
-		out.Charts = append(out.Charts, reportEntry{Key: x[0], Label: x[1], Href: set("chart", x[0]), Active: out.Answer.Chart == x[0]})
+		out.Charts = append(out.Charts, reportEntry{Key: x[0], Label: a.word(x[1]), Href: set("chart", x[0]), Active: out.Answer.Chart == x[0]})
 	}
 	if len(p.by) > 0 {
 		for _, m := range p.sums {
-			out.Sorts = append(out.Sorts, reportEntry{Key: "-" + m.Key, Label: m.Label + ", highest first", Href: set("sort", "-"+m.Key), Active: p.sort == "-"+m.Key},
-				reportEntry{Key: m.Key, Label: m.Label + ", lowest first", Href: set("sort", m.Key), Active: p.sort == m.Key})
+			out.Sorts = append(out.Sorts, reportEntry{Key: "-" + m.Key, Label: a.sayWith("{1}, highest first", m.Label), Href: set("sort", "-"+m.Key), Active: p.sort == "-"+m.Key},
+				reportEntry{Key: m.Key, Label: a.sayWith("{1}, lowest first", m.Label), Href: set("sort", m.Key), Active: p.sort == m.Key})
 		}
 		first, last := "A to Z", "Z to A"
 		if p.by[0].Step != "" {
 			first, last = "oldest first", "newest first"
 		}
-		out.Sorts = append(out.Sorts, reportEntry{Key: "name", Label: p.by[0].Label + ", " + first, Href: set("sort", "name"), Active: p.sort == "name"},
-			reportEntry{Key: "-name", Label: p.by[0].Label + ", " + last, Href: set("sort", "-name"), Active: p.sort == "-name"})
+		out.Sorts = append(out.Sorts, reportEntry{Key: "name", Label: p.by[0].Label + ", " + a.say(first), Href: set("sort", "name"), Active: p.sort == "name"},
+			reportEntry{Key: "-name", Label: p.by[0].Label + ", " + a.say(last), Href: set("sort", "-name"), Active: p.sort == "-name"})
 		if p.sort == "" {
 			usual := "-" + p.sums[0].Key
 			if p.by[0].Step != "" || p.by[0].f.kind() == "choice" {
@@ -626,9 +626,9 @@ func (v *view) ownReportPage() (*reportPage, error) {
 		}
 		for _, n := range []int{0, 5, 10, 20, 50} {
 			text := strconv.Itoa(n)
-			label := "First " + text
+			label := a.sayWith("First {1}", text)
 			if n == 0 {
-				text, label = "", "All"
+				text, label = "", a.say("All")
 			}
 			out.Limits = append(out.Limits, reportEntry{Key: text, Label: label, Href: set("limit", text), Active: p.limit == n})
 		}
@@ -698,7 +698,7 @@ func (a *Engine) titleField(r *Resource) string {
 func (v *view) sumMenus(r *Resource, entry func(key string) reportEntry) []reportPick {
 	a := v.a
 	count := entry("count")
-	count.Label = "Number of " + strings.ToLower(r.plural())
+	count.Label = a.sayWith("Number of {1}", strings.ToLower(r.plural()))
 	out := []reportPick{{Label: count.Label, Ways: []reportEntry{count}}}
 	homes := map[string]bool{}
 	for _, f := range r.Fields {
@@ -718,7 +718,7 @@ func (v *view) sumMenus(r *Resource, entry func(key string) reportEntry) []repor
 				break
 			}
 			e := entry(m.Key)
-			e.Key, e.Label = m.Key, how[1]
+			e.Key, e.Label = m.Key, a.word(how[1])
 			if kind == "link" {
 				pick.Label = m.Label
 			}

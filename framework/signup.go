@@ -595,7 +595,7 @@ func (h *Hall) page(w http.ResponseWriter, code int, name string, data Row) {
 	data["Title"], data["Text"] = cmp.Or(c.Title, "Start with "+h.book.name), cmp.Or(c.Text, "Enter your email address. We send you a link to make your workspace.")
 	data["Domain"] = h.o.Domain
 	var out bytes.Buffer
-	if e := accountPages.ExecuteTemplate(&out, name, data); e != nil {
+	if e := accountPages.execute(&out, name, data, textsOf(w)); e != nil {
 		log.Print("sign-up: ", e)
 		http.Error(w, "The page cannot be shown", 500)
 		return
@@ -614,6 +614,10 @@ func (h *Hall) Handler() http.Handler {
 	}
 	policy := "default-src 'self'; frame-ancestors 'none'; object-src 'none'; base-uri 'none'; form-action 'self' " + h.at.Scheme + "://*." + h.o.Domain + port
 	return http.NewCrossOriginProtection().Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w = &spokenWriter{ResponseWriter: w, texts: h.app.guest(r), others: h.app.spokenHere()}
+		if h.app.picksLanguage(w, r) {
+			return
+		}
 		head := w.Header()
 		head.Set("Cache-Control", "no-store")
 		head.Set("Content-Security-Policy", policy)
@@ -645,13 +649,13 @@ func (h *Hall) Handler() http.Handler {
 		case path == "/accounts.css" && read:
 			serve("text/css", accountsCSS)
 		case path == "/accounts.js" && read:
-			serve("text/javascript", accountsJS)
+			serve("text/javascript", sayJS+accountsJS)
 		case path == "/portal.js" && read:
-			serve("text/javascript", portalJS)
+			serve("text/javascript", sayJS+portalJS)
 		case path == "/work.js" && read:
-			serve("text/javascript", workJS)
+			serve("text/javascript", sayJS+workJS)
 		case path == "/signup.js" && read:
-			serve("text/javascript", signupJS)
+			serve("text/javascript", sayJS+signupJS)
 		case h.book.style != "" && path == "/static/"+h.book.style && read:
 			http.ServeFile(struct{ http.ResponseWriter }{w}, r, filepath.Join(h.app.opt.Dir, "public", h.book.style))
 		default:

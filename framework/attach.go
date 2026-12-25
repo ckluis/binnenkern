@@ -98,7 +98,7 @@ func (a *Engine) guardAttached(s *State, r Resource, id int, input Row) error {
 		}
 		f := r.field(d.Attach.Link)
 		if v, given := input[f.Name]; given && v != s.find(r.Route, id)[f.Key] {
-			return fmt.Errorf("%s is set by the action %s", f.Label, d.caption(name))
+			return fmt.Errorf("%s is set by the action %s", f.Label, a.caption(d, name))
 		}
 	}
 	return nil

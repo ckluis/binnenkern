@@ -298,13 +298,13 @@ func (a *Engine) suggestions(name string) map[int][]Row {
 				switch {
 				case days == 0:
 					score += 1.5
-					reasons = append(reasons, "Same day")
+					reasons = append(reasons, a.say("Same day"))
 				case days == 1:
 					score++
-					reasons = append(reasons, "1 day apart")
+					reasons = append(reasons, a.say("1 day apart"))
 				case near:
 					score += 1 - float64(days)/float64(s.Days+1)
-					reasons = append(reasons, fmt.Sprintf("%d days apart", days))
+					reasons = append(reasons, a.sayWith("{1} days apart", strconv.Itoa(days)))
 				}
 				if same && attaches {
 					rivals[[2]int{at, num(k.row["id"])}]++

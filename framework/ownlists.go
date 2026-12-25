@@ -114,17 +114,27 @@ func (r Resource) plural() string {
 	if r.Own != nil {
 		return r.Own.Name
 	}
+	if r.many != "" {
+		return r.many
+	}
 	return label(r.Route)
 }
 
 // labelOf gives the name of a list, and reads any other word like label.
+// said writes a value on a page. A field that a role cannot see is empty.
+func (a *Engine) said(value any) string {
+	if value == nil {
+		return ""
+	}
+	return a.labelOf(fmt.Sprint(value))
+}
 func (a *Engine) labelOf(word string) string {
 	if isOwnList(word) {
 		if r := a.main().resource(word); r != nil {
 			return r.plural()
 		}
 	}
-	return label(word)
+	return a.word(word)
 }
 
 // inside writes a name in the middle of a sentence. NDAs stay NDAs.
@@ -681,7 +691,7 @@ func (a *Engine) ownLists() Row {
 	if a.policy != nil || a.main().config.OwnFields == nil || a.main().config.OwnFields.Lists == nil {
 		return nil
 	}
-	a = a.main()
+	a = a.full()
 	c := a.config.OwnFields.Lists
 	lists, away, roles, first := []Row{}, []Row{}, slices.Sorted(maps.Keys(a.config.Policies)), ""
 	for _, r := range a.model {

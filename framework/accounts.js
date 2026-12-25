@@ -18,7 +18,7 @@ const use=async(w,alone,more)=>{
 }
 const ask=async(form,values)=>{
  const answer=await fetch(form.action,{method:'POST',body:new URLSearchParams(values)})
- const said=await answer.json().catch(()=>({wrong:'Something went wrong. Load the page again.'}))
+ const said=await answer.json().catch(()=>({wrong:say('Something went wrong. Load the page again.')}))
  if(!answer.ok)throw Object.assign(Error(said.wrong),{said:true})
  return said
 }
@@ -31,10 +31,10 @@ const send=(form,proof)=>{
  form.submit()
 }
 const why=(e,adding)=>e.said?e.message:
- e.name==='InvalidStateError'?'This device already has a passkey for you here.':
- e.name==='SecurityError'?'Passkeys do not work at this address.':
- e.name==='NotAllowedError'?(adding?'No passkey was made. Try again when you are ready.':'No passkey was used. Try again, or choose another way.'):
- 'This device could not do that. Try another one.'
+ e.name==='InvalidStateError'?say('This device already has a passkey for you here.'):
+ e.name==='SecurityError'?say('Passkeys do not work at this address.'):
+ e.name==='NotAllowedError'?(adding?say('No passkey was made. Try again when you are ready.'):say('No passkey was used. Try again, or choose another way.')):
+ say('This device could not do that. Try another one.')
 let waits
 // The browser offers passkeys in the field for the login, without a question.
 const offer=async form=>{
@@ -47,7 +47,7 @@ const offer=async form=>{
 const passkey=form=>{
  const kind=form.dataset.passkey,wrong=form.querySelector('[data-wrong]'),button=form.querySelector('button:not([type=button])')
  if(!window.PublicKeyCredential){
-  if(kind!=='enter'){wrong.textContent='This browser cannot use passkeys. Try a newer one.';wrong.hidden=false;button.disabled=true}
+  if(kind!=='enter'){wrong.textContent=say('This browser cannot use passkeys. Try a newer one.');wrong.hidden=false;button.disabled=true}
   return
  }
  form.hidden=false
@@ -83,14 +83,14 @@ const ready=at=>{
  for(const b of all('[data-show]',at)){
   const input=b.parentElement.querySelector('input')
   b.hidden=false
-  b.onclick=()=>{const on=input.type==='password';input.type=on?'text':'password';b.textContent=on?'Hide':'Show';b.setAttribute('aria-pressed',on);input.focus()}
+  b.onclick=()=>{const on=input.type==='password';input.type=on?'text':'password';b.textContent=on?say('Hide'):say('Show');b.setAttribute('aria-pressed',on);input.focus()}
   // A visible password is not kept by the browser as ordinary text.
   input.form.addEventListener('submit',()=>{input.type='password'})
  }
  for(const b of all('[data-copy]',at)){
   const input=b.parentElement.querySelector('input')
   b.hidden=false
-  b.onclick=async()=>{input.select();try{await navigator.clipboard.writeText(input.value);b.textContent='Copied'}catch{b.textContent='Press copy'}}
+  b.onclick=async()=>{input.select();try{await navigator.clipboard.writeText(input.value);b.textContent=say('Copied')}catch{b.textContent=say('Press copy')}}
  }
  for(const role of all('[data-role]',at)){
   const form=role.form,team=form.querySelector('[data-team-of]'),note=form.querySelector('[data-note-of]'),companies=form.querySelector('[data-companies]')

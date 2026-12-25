@@ -280,8 +280,16 @@ func (a *Engine) parsed(funcs template.FuncMap, name, text string) (parsedText, 
 		}
 		c.parsed[key] = p
 	}
+	texts := a.words()
 	key := name + "\x00" + text
+	if texts != nil {
+		// Each language has its own outcome, and so has each edition of a file.
+		key = fmt.Sprintf("%s\x02%p\x00%s", name, texts, text)
+	}
 	p, ok := known(key)
+	if texts != nil && (!ok || p.varies) {
+		text = translatePage(text, func(s string) string { to, _ := texts.text(s); return to }, numbersAsRead)
+	}
 	if !ok {
 		p.varies = typed.MatchString(text)
 	}
@@ -324,6 +332,7 @@ func (a *Engine) parsed(funcs template.FuncMap, name, text string) (parsedText, 
 type library struct {
 	model *Resource
 	files *componentFile
+	texts *phrases
 	trees map[string]*syntax.Tree
 }
 
@@ -336,10 +345,10 @@ func (a *Engine) library(funcs template.FuncMap, files []componentFile) (map[str
 	if len(files) > 0 {
 		first = &files[0]
 	}
-	c := &a.main().sources
+	c, texts := &a.main().sources, a.words()
 	c.mu.Lock()
 	for _, l := range c.libraries {
-		if l.model == model && l.files == first {
+		if l.model == model && l.files == first && l.texts == texts {
 			c.mu.Unlock()
 			return l.trees, nil
 		}
@@ -358,7 +367,7 @@ func (a *Engine) library(funcs template.FuncMap, files []componentFile) (map[str
 	if len(c.libraries) >= 60 {
 		c.libraries = c.libraries[1:]
 	}
-	c.libraries = append(c.libraries, library{model, first, trees})
+	c.libraries = append(c.libraries, library{model, first, texts, trees})
 	return trees, nil
 }
 
@@ -439,7 +448,7 @@ func (t *templates) page(text string) (*template.Template, error) {
 func (a *Engine) templates(v *view, ctx Row, fingerprint io.Writer) (*templates, error) {
 	funcs := v.functions(ctx)
 	takeLists(funcs)
-	maps.Copy(funcs, template.FuncMap{"plain": plain, "show": a.fieldMeasure, "usd": a.usd, "tr": a.tr, "measure": a.display, "lang": func(any) string { return a.execution().Language }, "direction": func(any) string { return a.execution().Direction }})
+	maps.Copy(funcs, template.FuncMap{"plain": plain, "readable": a.readable, "show": a.fieldMeasure, "usd": a.usd, "tr": a.tr, "measure": a.display, "lang": func(any) string { return a.execution().Language }, "direction": func(any) string { return a.execution().Direction }})
 	files, e := a.components()
 	if e != nil {
 		return nil, e

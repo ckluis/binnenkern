@@ -44,7 +44,7 @@ func (a *Engine) portalFormHTTP(w http.ResponseWriter, r *http.Request, c *Porta
 	action := base + "/form/" + name
 	draw := func(code int, kind string, data Row) {
 		data["App"], data["Style"], data["Base"] = cmp.Or(f.Brand, c.Title), c.Style, base
-		data["Lang"], data["Dir"] = "en", "ltr"
+		data["Lang"], data["Dir"] = textsOf(w).code(), textsOf(w).side()
 		showPortal(w, code, kind, data)
 	}
 	var about *portalSubject
@@ -54,10 +54,10 @@ func (a *Engine) portalFormHTTP(w http.ResponseWriter, r *http.Request, c *Porta
 				a.portalMissing(w, r, c, nil)
 				return
 			}
-			a.portalChoice(w, &f, base, name, draw)
+			a.portalChoice(w, &f, base, name, asks(r), draw)
 			return
 		}
-		found, e := a.portalSubjects(&f, action, id)
+		found, e := a.portalSubjects(&f, action, id, asks(r))
 		if e != nil {
 			log.Print("portal: ", e)
 			a.portalStop(w, http.StatusServiceUnavailable, "This page does not answer now", "Try again in a moment.")

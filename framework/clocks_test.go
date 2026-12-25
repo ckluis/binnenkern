@@ -175,8 +175,8 @@ func TestOpeningHours(t *testing.T) {
 		t.Error(got)
 	}
 	for d, want := range map[time.Duration]string{0: "0 min", 59 * time.Minute: "59 min", 90 * time.Minute: "1 h 30 min", 8 * time.Hour: "8 h", 50*time.Hour + 40*time.Minute: "51 h"} {
-		if spanText(d) != want {
-			t.Error(spanText(d), want)
+		if spanText(nil, d) != want {
+			t.Error(spanText(nil, d), want)
 		}
 	}
 }

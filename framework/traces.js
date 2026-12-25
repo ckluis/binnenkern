@@ -37,7 +37,7 @@
   draw(box)
  }
  function draw(box){
-  const list=read(input(box).value),offer=box.offer,out=one('[data-offer]',box),say=one('[data-said]',box),want=wanted(box)
+  const list=read(input(box).value),offer=box.offer,out=one('[data-offer]',box),told=one('[data-said]',box),want=wanted(box)
   const fresh=box.dataset.way==='in'&&!box.dataset.with
   if(offer&&out){
    out.replaceChildren()
@@ -52,12 +52,12 @@
     out.append(chip)
    }
    out.hidden=!offer.numbers.length
-   if(offer.numbers.length>60){const more=document.createElement('small');more.textContent=offer.numbers.length-60+' more. Type or scan the number.';out.append(more)}
+   if(offer.numbers.length>60){const more=document.createElement('small');more.textContent=say('{1} more. Type or scan the number.',offer.numbers.length-60);out.append(more)}
   }
-  if(!say)return
+  if(!told)return
   const known=list.reduce((sum,x)=>sum+(x.quantity??(serial(box)?x.count:0)),0),loose=!serial(box)&&list.some(x=>x.quantity===null)
-  say.classList.toggle('short',list.length>0&&!loose&&round(known)!==round(want))
-  say.textContent=list.length?(loose?'':round(known)+' of '+round(want)+' numbered'):want?offer?.suggestion?'Takes '+offer.suggestion:fresh?box.dataset.auto||'':serial(box)?'Choose '+round(want):'':''
+  told.classList.toggle('short',list.length>0&&!loose&&round(known)!==round(want))
+  told.textContent=list.length?(loose?'':say('{1} of {2} numbered',round(known),round(want))):want?offer?.suggestion?say('Takes {1}',offer.suggestion):fresh?box.dataset.auto||'':serial(box)?say('Choose {1}',round(want)):'':''
  }
  function toggle(box,name){
   const list=read(input(box).value),at=list.findIndex(x=>same(x.name,name)),x=box.offer?.numbers.find(x=>same(x.name,name))
@@ -73,7 +73,7 @@
  // A scanned number joins the list. Scanning a batch again counts one more.
  function scanned(box,code){
   const list=read(input(box).value),x=list.find(x=>same(x.name,code))
-  if(x&&serial(box)){notice(code+' is on the list already.');return}
+  if(x&&serial(box)){notice(say('{1} is on the list already.',code));return}
   if(x)x.quantity=(x.quantity??1)+1
   else list.push({name:code.replace(/[,;\n]/g,' '),quantity:serial(box)?null:1,more:''})
   const field=amount(box),count=list.reduce((sum,x)=>sum+(x.quantity??x.count),0)
@@ -117,15 +117,15 @@
  async function look(found,near){
   const view=document.createElement('dialog');view.className='scanner'
   const video=document.createElement('video'),said=document.createElement('p'),close=document.createElement('button')
-  video.playsInline=true;video.muted=true;said.setAttribute('role','status');said.textContent='Hold a code in front of the camera.'
-  close.type='button';close.className='outline';close.textContent='Done'
+  video.playsInline=true;video.muted=true;said.setAttribute('role','status');said.textContent=say('Hold a code in front of the camera.')
+  close.type='button';close.className='outline';close.textContent=say('Done')
   close.addEventListener('click',()=>view.close())
   view.append(video,said,close)
   // Inside an open form, because a dialog elsewhere would close it.
   ;(near.closest('[popover]')||document.body).append(view);view.showModal()
   view.addEventListener('close',()=>{running=false;stream?.getTracks().forEach(x=>x.stop());view.remove()})
   try{stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:'environment'}})}
-  catch{said.textContent='The camera is not available. Allow it in your browser, or type the code.';return}
+  catch{said.textContent=say('The camera is not available. Allow it in your browser, or type the code.');return}
   if(!view.open){stream.getTracks().forEach(x=>x.stop());return}
   video.srcObject=stream;await video.play()
   const detector=new BarcodeDetector();let last='',at=0

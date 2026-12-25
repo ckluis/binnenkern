@@ -21,7 +21,7 @@
  // What a line counts more or less belongs to the batch that was scanned last.
  function set(row,n,name){
   const input=one('[data-count]',row),of=wanted(row),was=has(row),field=numbers(row)
-  if(n>of&&was>=of){notice('You have all '+of+' of these.');return false}
+  if(n>of&&was>=of){notice(say('You have all {1} of these.',of));return false}
   n=round(Math.min(Math.max(n,0),of));input.value=n
   if(field&&row.dataset.mark==='Batch'){
    const list=read(field.value)
@@ -60,7 +60,7 @@
    const pick=list=>list.find(row=>has(row)<wanted(row))||list[0]
    let row=pick(lines(form).filter(row=>Object.keys(codes(row)).some(x=>same(x,code))))
    if(row){
-    if(row.dataset.mark==='Serial'&&numbers(row)){wrong();mark(row);return notice('Scan the serial number of this one.')}
+    if(row.dataset.mark==='Serial'&&numbers(row)){wrong();mark(row);return notice(say('Scan the serial number of this one.'))}
     const by=Number(codes(row)[Object.keys(codes(row)).find(x=>same(x,code))])||1
     if(set(row,has(row)+by*times)){good();mark(row)}else wrong()
     return
@@ -72,10 +72,10 @@
      if(!row)continue
      // The numbers in this place are known once the field has loaded them.
      const offer=numbers(row).closest?.('[data-numbers]')?.offer
-     if(offer&&!offer.numbers.some(y=>same(y.name,x.title)&&!y.held)){wrong();mark(row);return notice(x.title+' is not in stock here.')}
+     if(offer&&!offer.numbers.some(y=>same(y.name,x.title)&&!y.held)){wrong();mark(row);return notice(say('{1} is not in stock here.',x.title))}
      if(row.dataset.mark==='Serial'){
       const field=numbers(row),list=read(field.value).map(y=>y.name)
-      if(list.some(y=>same(y,x.title))){wrong();return notice(x.title+' is counted already.')}
+      if(list.some(y=>same(y,x.title))){wrong();return notice(say('{1} is counted already.',x.title))}
       if(!set(row,has(row)+1/size(row)))return wrong()
       field.value=[...list,x.title].join(', ');fire(field)
      }else{
@@ -85,8 +85,8 @@
      }
      good();return mark(row)
     }
-    wrong();notice(found.length?found[0].title+' is not on this list.':'Nothing found for '+code+'.')
-   }catch{notice('The server did not answer. Scan it again.')}
+    wrong();notice(found.length?say('{1} is not on this list.',found[0].title):say('Nothing found for {1}.',code))
+   }catch{notice(say('The server did not answer. Scan it again.'))}
   })
  }
  const good=()=>navigator.vibrate?.(20),wrong=()=>navigator.vibrate?.([60,40,60])

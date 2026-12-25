@@ -338,7 +338,7 @@ func (a *Engine) keepsSeeing(r *Resource, f Field, role string, p Policy) string
 	}
 	for _, name := range p.Actions {
 		if d := a.config.Actions[name]; d.Resource == r.Route && (uses(r.Route, d.Scope) || slices.Contains(d.Inputs, f.Name) || d.Require[f.Name] != nil) {
-			return "they need it to " + inside(d.caption(name))
+			return "they need it to " + inside(a.caption(d, name))
 		}
 	}
 	return ""
@@ -350,7 +350,7 @@ func (a *Engine) layoutRow(route, text string) Row {
 	if a.policy != nil || a.main().config.OwnFields == nil {
 		return nil
 	}
-	a = a.main()
+	a = a.full()
 	resources := []Row{}
 	for _, name := range leaving(a.config.OwnFields.Resources, a.isLine) {
 		_, changed := a.config.Layouts[name]
@@ -451,7 +451,7 @@ func (a *Engine) ownVersions() []Row {
 	if a.policy != nil || a.main().config.OwnFields == nil {
 		return out
 	}
-	a = a.main()
+	a = a.full()
 	if a.db == nil {
 		for i, x := range slices.Backward(a.state.Past) {
 			out = append(out, Row{"id": x.ID, "at": x.At, "by": x.By, "message": x.Message, "now": i == len(a.state.Past)-1})

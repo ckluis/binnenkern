@@ -27,7 +27,7 @@
   const form=entry(),name=form?.dataset.entry,lines=form&&table(form,name)
   if(!lines||!id)return
   let row=all('[data-line]',lines).find(x=>cell(x,form.dataset.item)?.value===String(id)&&packed(x,pack)&&(number?cell(x,form.dataset.numbered)?.value===number:plain(x)))
-  if(row&&number&&row.dataset.mark==='Serial')return notice(number+' is in the list already.')
+  if(row&&number&&row.dataset.mark==='Serial')return notice(say('{1} is in the list already.',number))
   if(row){
    const amount=cell(row,form.dataset.amount)
    amount.value=round(Number(amount.value||0)+count)
@@ -44,7 +44,7 @@
  }
  function step(row,by){
   const form=row.closest('form'),amount=cell(row,form.dataset.amount),next=round(Number(amount.value||0)+by)
-  if(by>0&&row.dataset.mark==='Serial'&&cell(row,form.dataset.numbered)?.value)return notice('Scan the next one.')
+  if(by>0&&row.dataset.mark==='Serial'&&cell(row,form.dataset.numbered)?.value)return notice(say('Scan the next one.'))
   if(next<=0){dropLine(row);return told(form)}
   amount.value=next;mark(row);told(form)
  }
@@ -72,8 +72,8 @@
     if(tiles.length===1){beep(true);put(tiles[0].dataset.take,tiles[0].dataset.title,count);return search('')}
     beep(false)
     if(field()&&tiles.length)field().value=text
-    notice(tiles.length?tiles.length+' items fit. Choose one.':'Nothing found for '+code+'.')
-   }catch{notice('The server did not answer. Scan it again.')}
+    notice(tiles.length?say('{1} items fit. Choose one.',tiles.length):say('Nothing found for {1}.',code))
+   }catch{notice(say('The server did not answer. Scan it again.'))}
   })
  }
  let sound
@@ -142,7 +142,7 @@
   const money=new Intl.NumberFormat(document.documentElement.lang||'en',{style:'currency',currency:box.dataset.unit||'USD'})
   box.replaceChildren(...open>0?notes(open).map((n,i)=>{
    const b=document.createElement('button')
-   b.type='button';b.dataset.note=n.toFixed(2);b.textContent=i?money.format(n).replace(/[.,]00$/,''):'Exact'
+   b.type='button';b.dataset.note=n.toFixed(2);b.textContent=i?money.format(n).replace(/[.,]00$/,''):say('Exact')
    return b
   }):[])
   shownFor=open+'/'+box.childElementCount
@@ -185,9 +185,9 @@
  function askNumber(form,again){
   const open=unnumbered(form)
   if(!open){delete form.dataset.asking;return false}
-  const input=cell(open.row,form.dataset.numbered),left=open.wanted-open.given,title=one('[data-title]',open.row)?.textContent.trim()||'This line'
+  const input=cell(open.row,form.dataset.numbered),left=open.wanted-open.given,title=one('[data-title]',open.row)?.textContent.trim()||say('This line')
   const box=all('[data-problem]',form).find(x=>!x.closest('dialog'))
-  const text=left<0?title+' has more serial numbers than pieces.':title+' needs '+(open.given?left+' more':open.wanted)+' serial number'+((open.given?left:open.wanted)===1?'':'s')+'. Scan or type '+(left===1?'it':'them')+' first.'
+  const text=left<0?say('{1} has more serial numbers than pieces.',title):left===1?open.given?say('{1} needs 1 more serial number. Scan or type it first.',title):say('{1} needs 1 serial number. Scan or type it first.',title):open.given?say('{1} needs {2} more serial numbers. Scan or type them first.',title,left):say('{1} needs {2} serial numbers. Scan or type them first.',title,open.wanted)
   if(box){box.textContent=text;box.hidden=false}else if(!again)notice(text)
   form.dataset.asking=''
   if(again)return true
@@ -203,7 +203,7 @@
   else if(b=at('[data-group]')){
    e.preventDefault()
    const url=new URL(b.href);history.replaceState(null,'',url)
-   search(field()?.value||'',url.href).catch(()=>notice('The server did not answer.'));back()
+   search(field()?.value||'',url.href).catch(()=>notice(say('The server did not answer.')));back()
   }else if(b=at('[data-tender]:not(form)')){
    const input=pay(form,b.dataset.tender,b.dataset.title)
    input.focus();input.select()

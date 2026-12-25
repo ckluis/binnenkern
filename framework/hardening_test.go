@@ -32,7 +32,7 @@ func TestScopedPages(t *testing.T) {
 	a := open(t, scopedOptions(""))
 	a.token = "r1"
 	for _, path := range []string{"/app/", "/app/opportunities", "/app/opportunities/100", "/app/search?q=Route"} {
-		has(t, a.get(path), "Route optimization", "win deal")
+		has(t, a.get(path), "Route optimization", "Win deal")
 	}
 	a.token = "r2"
 	a.do("GET", "/app/opportunities/100", "", 404)

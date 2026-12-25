@@ -3,7 +3,8 @@
 // server a moment after somebody stops, and what others did comes back and is
 // brought together with what is still being typed.
 const inlineMarks=/`([^`\n]+)`|\*\*(.+?)\*\*|~~(.+?)~~|\b_([^_\n]+)_\b|\[([^\]\n]+)\]\((https?:\/\/[^\s()<>"]+)\)/s
-const kindNames={text:['Text','Plain words'],h1:['Heading 1','#'],h2:['Heading 2','##'],h3:['Heading 3','###'],bullet:['Bulleted list','-'],number:['Numbered list','1.'],check:['Checklist','[]'],quote:['Quote','>'],code:['Code','```'],line:['Divider','---'],table:['Table','Rows and columns'],file:['File or picture','Up to the size for files']}
+const stateWords={Saving:say('Saving'),Saved:say('Saved'),'Not saved':say('Not saved'),'Not saved yet. Trying again.':say('Not saved yet. Trying again.')}
+const kindNames={text:[say('Text'),say('Plain words')],h1:[say('Heading 1'),'#'],h2:[say('Heading 2'),'##'],h3:[say('Heading 3'),'###'],bullet:[say('Bulleted list'),'-'],number:[say('Numbered list'),'1.'],check:[say('Checklist'),'[]'],quote:[say('Quote'),'>'],code:[say('Code'),'```'],line:[say('Divider'),'---'],table:[say('Table'),say('Rows and columns')],file:[say('File or picture'),say('Up to the size for files')]}
 const signs={'#':'h1','##':'h2','###':'h3','-':'bullet','*':'bullet','1.':'number','1)':'number','[]':'check','[ ]':'check','>':'quote'}
 const listKinds=['bullet','number','check'],closedKinds=['line','file','table'],headKinds=['h1','h2','h3']
 const textKey=()=>{let out='';for(const n of crypto.getRandomValues(new Uint8Array(12)))out+='abcdefghijklmnopqrstuvwxyz234567'[n%32];return out}
@@ -211,7 +212,7 @@ class Text{
   el.toggleAttribute('data-checked',kind==='check'&&x.checked)
   let box=el.querySelector(':scope > input')
   if(kind==='check'){
-   if(!box){box=make('input');box.type='checkbox';box.setAttribute('aria-label','Done');box.contentEditable='false';el.prepend(box)}
+   if(!box){box=make('input');box.type='checkbox';box.setAttribute('aria-label',say('Done'));box.contentEditable='false';el.prepend(box)}
    box.disabled=!this.may;box.checked=x.checked;box.tabIndex=this.may?0:-1
   }else box?.remove()
   const body=el.querySelector(':scope > .bk-body'),same=item&&item.text===x.text&&item.kind===kind
@@ -551,7 +552,7 @@ class Text{
  }
  link(url,h){
   url=url.trim();if(url&&!/^https?:\/\//.test(url))url='https://'+url
-  if(url&&!/^https?:\/\/[^\s()<>"]+$/.test(url))return notice('This is not a link that works here')
+  if(url&&!/^https?:\/\/[^\s()<>"]+$/.test(url))return notice(say('This is not a link that works here'))
   const key=h.from.key
   this.act(()=>{
    const [head]=this.parts(h.from),[,tail]=this.parts(h.to),mid=h.words
@@ -580,12 +581,12 @@ class Text{
  async addFiles(files,after){
   const form=make('form'),limit=Number(this.root.dataset.files)||0
   for(const file of files){
-   if(limit&&file.size>limit){notice(file.name+' is larger than '+Math.round(limit/1048576)+' MB');continue}
+   if(limit&&file.size>limit){notice(say('{1} is larger than {2} MB',file.name,Math.round(limit/1048576)));continue}
    try{
-    this.say('Uploading '+file.name)
+    this.tells(say('Uploading {1}',file.name))
     const body=new FormData();body.append('about',this.about);body.append('file',file,file.name)
     const r=await fetch(service('/api/attachments'),{method:'POST',headers:{Accept:'application/json'},body})
-    if(!r.ok)throw Error((await r.text()).trim()||'The file could not be stored')
+    if(!r.ok)throw Error((await r.text()).trim()||say('The file could not be stored'))
     const id=String((await r.json()).added[0].id)
     this.act(()=>{
      let at=this.now.has(after)?after:this.order.at(-1)
@@ -595,12 +596,12 @@ class Text{
     })
    }catch(e){notice(file.name+': '+e.message)}
   }
-  this.say('')
+  this.tells('')
  }
 
  // ---- The server
  later(ms=450){
-  this.say('Saving');this.first??=Date.now()
+  this.tells('Saving');this.first??=Date.now()
   clearTimeout(this.timer);this.timer=setTimeout(()=>this.sync(),Math.max(0,Math.min(ms,this.first+2000-Date.now())))
  }
  steps(){
@@ -624,7 +625,7 @@ class Text{
  async sync(look){
   if(this.running){this.again=this.again||look||1;return}
   const steps=this.ready&&this.may?this.steps():[]
-  if(!steps.length&&!look){this.first=undefined;this.say('');return}
+  if(!steps.length&&!look){this.first=undefined;this.tells('');return}
   this.running=true;clearTimeout(this.timer)
   const sent=new Map(),moved=[]
   for(const s of steps){const x=this.now.get(s.key);if(x)sent.set(s.key,x);if(s.do)this.dropped.delete(s.key);if('after' in s&&this.moved.delete(s.key))moved.push(s.key)}
@@ -636,12 +637,12 @@ class Text{
     const words=(await r.text()).trim(),error=Error(words);error.final=r.status===422||r.status===403||r.status===404||r.status===401;throw error
    }
    this.take(await r.json(),sent);this.retry=0;this.stopped=false
-   this.say(this.steps().length?'Saving':steps.length?'Saved':this.told==='Saved'?'Saved':'')
+   this.tells(this.steps().length?'Saving':steps.length?'Saved':this.told==='Saved'?'Saved':'')
   }catch(e){
    for(const s of steps){if(s.do&&!this.now.has(s.key))this.dropped.set(s.key,s.was)}
    moved.forEach(k=>this.moved.add(k))
-   if(e.final){this.stopped=true;this.say('Not saved');if(steps.length)notice(e.message)}
-   else{this.say(steps.length||this.told==='Saving'?'Not saved yet. Trying again.':'');this.retry=Math.min(this.retry+1,6);clearTimeout(this.timer);this.timer=setTimeout(()=>this.sync(look),1000*2**(this.retry-1))}
+   if(e.final){this.stopped=true;this.tells('Not saved');if(steps.length)notice(e.message)}
+   else{this.tells(steps.length||this.told==='Saving'?'Not saved yet. Trying again.':'');this.retry=Math.min(this.retry+1,6);clearTimeout(this.timer);this.timer=setTimeout(()=>this.sync(look),1000*2**(this.retry-1))}
   }finally{
    this.running=false
    if(this.again){const a=this.again;this.again=0;if(!this.retry)this.sync(a===true)}
@@ -698,10 +699,10 @@ class Text{
   if(first)document.dispatchEvent(new CustomEvent('bk-text',{detail:this}))
  }
  focus(){this.root.focus();const k=this.order[0];this.quiet(()=>this.hold(this.caret(k,0)))}
- say(text){
+ tells(text){
   if(this.told===text)return
   this.told=text
-  for(const el of all('[data-text-state="'+this.about+'"]'))el.textContent=text
+  for(const el of all('[data-text-state="'+this.about+'"]'))el.textContent=stateWords[text]??text
  }
 
  // ---- What people do
@@ -910,7 +911,7 @@ const textMenu={box:null,items:[],at:0,turn:0,
  show(text,word,items){
   if(!items.length)return this.close()
   this.box?.remove()
-  const box=make('div','bk-suggest bk-float');box.id='bk-text-menu';box.setAttribute('role','listbox');box.setAttribute('aria-label',{'/':'Kinds of paragraphs','@':'Colleagues','#':'Records'}[word.sign])
+  const box=make('div','bk-suggest bk-float');box.id='bk-text-menu';box.setAttribute('role','listbox');box.setAttribute('aria-label',{'/':say('Kinds of paragraphs'),'@':say('Colleagues'),'#':say('Records')}[word.sign])
   items.forEach((item,i)=>{
    const row=make('button');row.type='button';row.tabIndex=-1;row.id='bk-text-menu-'+i;row.setAttribute('role','option')
    row.append(make('span','',item.label),make('small','',item.hint));if(item.off)row.dataset.off=''
@@ -956,7 +957,7 @@ const textMenu={box:null,items:[],at:0,turn:0,
   }
   const put=item.text+' '
   text.act(()=>{text.set(word.key,{text:x.text.slice(0,word.from)+put+x.text.slice(end).replace(/^ /,'')});return text.caret(word.key,word.from+put.length)})
-  if(item.off)notice(item.label+' cannot open this and will not be told.')
+  if(item.off)notice(say('{1} cannot open this and will not be told.',item.label))
  }}
 // bringText puts a file with Markdown, plain text or a spreadsheet's commas at
 // the end of a text.
@@ -964,17 +965,17 @@ function bringText(text){
  const input=make('input');input.type='file';input.accept='.md,.markdown,.txt,.csv,.tsv,text/markdown,text/plain,text/csv'
  input.onchange=async()=>{
   const file=input.files[0];if(!file)return
-  if(file.size>1e6)return notice('This file is too large. Up to 1 MB fits.')
-  const words=await file.text();if(words.includes('\0'))return notice('This file has no text to read.')
+  if(file.size>1e6)return notice(say('This file is too large. Up to 1 MB fits.'))
+  const words=await file.text();if(words.includes('\0'))return notice(say('This file has no text to read.'))
   const title=one('[data-title="'+text.about+'"]')?.value?.trim()
   let leaves=/\.(csv|tsv)$/i.test(file.name)?tableLeaves(csvCells(words,/\.tsv$/i.test(file.name)),true):linesOf(words)
   if(leaves[0]?.kind==='h1'&&plainInline(leaves[0].text)===title)leaves=leaves.slice(1)
-  if(!leaves.length)return notice('This file is empty.')
+  if(!leaves.length)return notice(say('This file is empty.'))
   text.root.focus()
   const last=text.now.get(text.order.at(-1))
   text.act(()=>{const key=last&&last.kind==='text'&&!last.text?last.key:text.add(text.order.at(-1)||'',{});return text.caret(key,0)})
   text.paste(leaves)
-  notice(leaves.length===3000?'The first 3,000 paragraphs are in the text now':file.name+' is in the text now')
+  notice(leaves.length===3000?say('The first 3,000 paragraphs are in the text now'):say('{1} is in the text now',file.name))
  }
  input.click()
 }
@@ -1020,14 +1021,14 @@ const textBar={box:null,
   const out=[]
   const add=(label,face,run,keys)=>{const b=make('button','',face);b.type='button';b.title=label+(keys?' ('+keys+')':'');b.setAttribute('aria-label',label);b.onpointerdown=e=>e.preventDefault();b.onclick=run;out.push(b);return b}
   const cmd=/Mac|iP/.test(navigator.platform)?'⌘':'Ctrl '
-  add('Bold','B',()=>text.styled('**'),cmd+'B').dataset.face='bold';add('Italic','I',()=>text.styled('_'),cmd+'I').dataset.face='italic';add('Strikethrough','S',()=>text.styled('~~'),cmd+'Shift S').dataset.face='strike'
-  add('Code','<>',()=>text.mark('`'),cmd+'E');add('Link','Link',()=>{const h=text.held();if(h&&!h.single)this.link(text,h)},cmd+'K')
+  add(say('Bold'),'B',()=>text.styled('**'),cmd+'B').dataset.face='bold';add(say('Italic'),'I',()=>text.styled('_'),cmd+'I').dataset.face='italic';add(say('Strikethrough'),'S',()=>text.styled('~~'),cmd+'Shift S').dataset.face='strike'
+  add(say('Code'),'<>',()=>text.mark('`'),cmd+'E');add(say('Link'),say('Link'),()=>{const h=text.held();if(h&&!h.single)this.link(text,h)},cmd+'K')
   return out
  },
  show(text,h){
   const at=getSelection().getRangeAt(0).getBoundingClientRect()
   if(!this.box){
-   this.box=make('div','bk-text-bar bk-float');this.box.setAttribute('role','toolbar');this.box.setAttribute('aria-label','Style')
+   this.box=make('div','bk-text-bar bk-float');this.box.setAttribute('role','toolbar');this.box.setAttribute('aria-label',say('Style'))
    this.box.append(...this.buttons(text))
    document.dispatchEvent(new CustomEvent('bk-text-bar',{detail:{text,bar:this.box}}))
   }
@@ -1041,11 +1042,11 @@ const textBar={box:null,
   h.words=getSelection().toString()
   const at=getSelection().getRangeAt(0).getBoundingClientRect()
   this.box?.remove()
-  const box=this.box=make('form','bk-text-bar bk-float'),input=make('input'),ok=make('button','',old?'Change':'Link');box.dataset.asks=''
-  input.type='text';input.inputMode='url';input.placeholder='Paste or type a link';input.setAttribute('aria-label','Link');input.value=old?.getAttribute('href')||''
+  const box=this.box=make('form','bk-text-bar bk-float'),input=make('input'),ok=make('button','',old?say('Change'):say('Link'));box.dataset.asks=''
+  input.type='text';input.inputMode='url';input.placeholder=say('Paste or type a link');input.setAttribute('aria-label',say('Link'));input.value=old?.getAttribute('href')||''
   const leave=()=>{box.remove();this.box=null}
   box.append(input,ok)
-  if(old){const off=make('button','','Remove');off.type='button';off.onclick=()=>{leave();text.root.focus();text.link('',h)};box.append(off)}
+  if(old){const off=make('button','',say('Remove'));off.type='button';off.onclick=()=>{leave();text.root.focus();text.link('',h)};box.append(off)}
   box.onsubmit=e=>{e.preventDefault();e.stopPropagation();const url=input.value;leave();text.root.focus();if(url.trim())text.link(url,h);else text.quiet(()=>text.hold(h))}
   box.onkeydown=e=>{e.stopPropagation();if(e.key==='Escape'){e.preventDefault();leave();text.root.focus();text.quiet(()=>text.hold(h))}}
   box.addEventListener('focusout',e=>{if(!box.contains(e.relatedTarget))setTimeout(()=>{if(this.box===box&&!box.contains(document.activeElement))leave()},0)})
@@ -1055,7 +1056,7 @@ const textBar={box:null,
 const textHandle={el:null,
  at(text,key){
   if(!this.el){
-   const el=this.el=make('button','bk-text-handle');el.type='button';el.setAttribute('aria-label','Move this paragraph, or open its menu');el.setAttribute('aria-haspopup','menu')
+   const el=this.el=make('button','bk-text-handle');el.type='button';el.setAttribute('aria-label',say('Move this paragraph, or open its menu'));el.setAttribute('aria-haspopup','menu')
    el.innerHTML='<svg viewBox="0 0 10 16" aria-hidden="true"><circle cx="3" cy="3" r="1.3"/><circle cx="7" cy="3" r="1.3"/><circle cx="3" cy="8" r="1.3"/><circle cx="7" cy="8" r="1.3"/><circle cx="3" cy="13" r="1.3"/><circle cx="7" cy="13" r="1.3"/></svg>'
    el.tabIndex=-1;el.onpointerdown=e=>this.hold(e);el.onclick=e=>{if(this.dragged){this.dragged=false;return}this.menu()}
   }
@@ -1090,13 +1091,13 @@ const textHandle={el:null,
   const pop=this.pop=make('div','bk-suggest bk-float bk-text-actions');pop.setAttribute('role','menu')
   const leave=()=>{pop.remove();this.pop=null;removeEventListener('pointerdown',out,true);this.hide()},out=e=>{if(!pop.contains(e.target))leave()}
   const add=(label,hint,run)=>{const b=make('button');b.type='button';b.setAttribute('role','menuitem');b.append(make('span','',label),make('small','',hint));b.onclick=()=>{leave();run()};pop.append(b)}
-  if(!closedKinds.includes(x.kind))for(const [kind,[label,hint]] of Object.entries(kindNames))if(text.has(kind)&&!closedKinds.includes(kind)&&kind!==x.kind)add(label,hint==='Plain words'?'':hint,()=>text.turn([key],kind))
+  if(!closedKinds.includes(x.kind))for(const [kind,[label,hint]] of Object.entries(kindNames))if(text.has(kind)&&!closedKinds.includes(kind)&&kind!==x.kind)add(label,hint===say('Plain words')?'':hint,()=>text.turn([key],kind))
   const rule=()=>pop.append(make('hr'))
   if(pop.children.length)rule()
-  add('Move up','',()=>text.shift([key],-1));add('Move down','',()=>text.shift([key],1))
-  add('Duplicate','',()=>text.act(()=>{const {key:_,...leaf}=x;const k=text.add(key,leaf);return closedKinds.includes(x.kind)?undefined:text.caret(k,leaf.text.length)}))
+  add(say('Move up'),'',()=>text.shift([key],-1));add(say('Move down'),'',()=>text.shift([key],1))
+  add(say('Duplicate'),'',()=>text.act(()=>{const {key:_,...leaf}=x;const k=text.add(key,leaf);return closedKinds.includes(x.kind)?undefined:text.caret(k,leaf.text.length)}))
   document.dispatchEvent(new CustomEvent('bk-text-menu',{detail:{text,key,add}}))
-  add('Copy link','',()=>navigator.clipboard?.writeText(location.origin+location.pathname+location.search+'#p-'+key).then(()=>notice('Link copied')))
+  add(say('Copy link'),'',()=>navigator.clipboard?.writeText(location.origin+location.pathname+location.search+'#p-'+key).then(()=>notice(say('Link copied'))))
   rule();add('Delete','',()=>text.act(()=>{text.remove(key)}))
   pop.onkeydown=e=>{const list=all('button',pop),i=list.indexOf(document.activeElement);if(e.key==='Escape'){e.preventDefault();e.stopPropagation();leave();text.root.focus()}else if(e.key==='ArrowDown'||e.key==='ArrowUp'){e.preventDefault();list.at((i+(e.key==='ArrowDown'?1:-1))%list.length).focus()}}
   addEventListener('pointerdown',out,true);float(text,pop,this.el.getBoundingClientRect());one('button',pop).focus({preventScroll:true})
@@ -1159,7 +1160,7 @@ function saveTitle(field){
     if(r.status!==409)return notice((await r.text()).trim())
    }catch{await new Promise(done=>setTimeout(done,1500))}
   }
-  notice('The title is not saved yet')
+  notice(say('The title is not saved yet'))
  }),500)
 }
 const fitTitle=field=>{field.style.height='auto';field.style.height=field.scrollHeight+'px'}
@@ -1212,15 +1213,15 @@ document.addEventListener('focusout',()=>setTimeout(paintComments,50))
 function remark(text,key,quote){
  const at=(getSelection().rangeCount&&!getSelection().isCollapsed?getSelection().getRangeAt(0):text.block(key)).getBoundingClientRect()
  textBar.box?.remove();textBar.box=null
- const form=make('form','bk-remark bk-float'),said=make('p','',quote?'“'+quote+'”':'About this paragraph'),field=make('textarea'),row=make('footer'),no=make('button','','Cancel'),ok=make('button','primary','Comment')
- field.name='text';field.rows=3;field.maxLength=4000;field.required=true;field.dataset.mentions=text.about;field.placeholder='Ask or suggest something. Type @ to name a colleague.';field.setAttribute('aria-label','Comment')
+ const form=make('form','bk-remark bk-float'),said=make('p','',quote?'“'+quote+'”':say('About this paragraph')),field=make('textarea'),row=make('footer'),no=make('button','',say('Cancel')),ok=make('button','primary',say('Comment'))
+ field.name='text';field.rows=3;field.maxLength=4000;field.required=true;field.dataset.mentions=text.about;field.placeholder=say('Ask or suggest something. Type @ to name a colleague.');field.setAttribute('aria-label',say('Comment'))
  const area=make('div','writing');area.append(field);no.type='button';no.onclick=()=>form.remove();row.append(no,ok);form.append(said,area,row)
  form.onsubmit=async e=>{
   e.preventDefault();e.stopPropagation();ok.disabled=true
   await text.sync()
   try{
    const r=await fetch(service('/api/discussions'),{method:'POST',headers:{Accept:'application/json'},body:new URLSearchParams({do:'post',about:text.about,passage:key,quote,text:field.value})})
-   if(!r.ok)throw Error((await r.text()).trim());form.remove();await refresh(true);notice('Comment added')
+   if(!r.ok)throw Error((await r.text()).trim());form.remove();await refresh(true);notice(say('Comment added'))
   }catch(error){ok.disabled=false;notice(error.message)}
  }
  form.onkeydown=e=>{if(e.key==='Escape'&&!suggest.box){e.stopPropagation();form.remove();text.root.focus()}}
@@ -1228,11 +1229,11 @@ function remark(text,key,quote){
 }
 document.addEventListener('bk-text-bar',e=>{
  const {text,bar}=e.detail;if(!(text.owner||text).root.dataset.comments)return
- const b=make('button','','Comment');b.type='button';b.onpointerdown=x=>x.preventDefault()
+ const b=make('button','',say('Comment'));b.type='button';b.onpointerdown=x=>x.preventDefault()
  b.onclick=()=>{const h=text.held();if(h&&text.owner)return remark(text.owner,text.key,getSelection().toString().trim().slice(0,190));if(h)remark(text,h.from.key,(h.from.key===h.to.key?getSelection().toString():text.body(h.from.key).textContent).trim().slice(0,190))}
  bar.append(b)
 })
-document.addEventListener('bk-text-menu',e=>{const {text,key,add}=e.detail;if(text.root.dataset.comments)add('Comment','',()=>remark(text,key,''))})
+document.addEventListener('bk-text-menu',e=>{const {text,key,add}=e.detail;if(text.root.dataset.comments)add(say('Comment'),'',()=>remark(text,key,''))})
 // A comment leads to its words, and the words lead to their comments.
 document.addEventListener('click',e=>{
  const bring=e.target.closest('[data-bring-text]'),into=bring&&[...texts.values()].find(x=>x.about===bring.dataset.bringText)
@@ -1250,16 +1251,16 @@ const textKeys={box:null,
  show(text){
   if(!text.may||!matchMedia('(pointer:coarse)').matches)return
   this.text=text;this.box?.remove()
-  const box=this.box=make('div','bk-text-keys');box.setAttribute('role','toolbar');box.setAttribute('aria-label','Writing')
+  const box=this.box=make('div','bk-text-keys');box.setAttribute('role','toolbar');box.setAttribute('aria-label',say('Writing'))
   const add=(label,face,run,more)=>{const b=make('button','',face);b.type='button';b.tabIndex=-1;b.setAttribute('aria-label',label);b.onpointerdown=e=>e.preventDefault();b.onclick=()=>{const x=text.cell||text,h=x.held();if(h)run(h,x)};Object.assign(b.dataset,more);box.append(b)}
   const turn=kind=>(h,x)=>x.turn(x.chosen(h),kind)
-  add('Kind of paragraph','＋',(h,x)=>x===text&&textMenu.show(text,{sign:'/',text:'',key:h.a.key,from:h.a.pos,typed:0},textMenu.kinds(text,'')))
-  add('Bold','B',(h,x)=>x.styled('**'),{face:'bold'});add('Italic','I',(h,x)=>x.styled('_'),{face:'italic'})
-  if(text.has('h2'))add('Heading','H',turn('h2'));if(text.has('bullet'))add('Bulleted list','•',turn('bullet'));if(text.has('check'))add('Checklist','☐',turn('check'))
-  add('Less far in','⇤',(h,x)=>x.deepen(-1));add('Further in','⇥',(h,x)=>x.deepen(1))
-  add('Mention a colleague','@',(h,x)=>{x.write('@');textMenu.look(x)})
-  if(text.root.dataset.comments)add('Comment','Comment',(h,x)=>remark(text,x===text?h.from.key:x.key,(h.single?'':getSelection().toString()).trim().slice(0,190)))
-  add('Undo','↶',()=>text.undo(text.past,text.future))
+  add(say('Kind of paragraph'),'＋',(h,x)=>x===text&&textMenu.show(text,{sign:'/',text:'',key:h.a.key,from:h.a.pos,typed:0},textMenu.kinds(text,'')))
+  add(say('Bold'),'B',(h,x)=>x.styled('**'),{face:'bold'});add(say('Italic'),'I',(h,x)=>x.styled('_'),{face:'italic'})
+  if(text.has('h2'))add(say('Heading'),'H',turn('h2'));if(text.has('bullet'))add(say('Bulleted list'),'•',turn('bullet'));if(text.has('check'))add(say('Checklist'),'☐',turn('check'))
+  add(say('Less far in'),'⇤',(h,x)=>x.deepen(-1));add(say('Further in'),'⇥',(h,x)=>x.deepen(1))
+  add(say('Mention a colleague'),'@',(h,x)=>{x.write('@');textMenu.look(x)})
+  if(text.root.dataset.comments)add(say('Comment'),say('Comment'),(h,x)=>remark(text,x===text?h.from.key:x.key,(h.single?'':getSelection().toString()).trim().slice(0,190)))
+  add(say('Undo'),'↶',()=>text.undo(text.past,text.future))
   document.body.append(box);this.place()
  },
  place(){const v=window.visualViewport;if(this.box&&v)this.box.style.top=v.offsetTop+v.height-this.box.offsetHeight+'px'},

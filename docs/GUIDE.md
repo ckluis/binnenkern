@@ -1949,6 +1949,55 @@ The refusal says what the caller may approve and who is next: *You can approve u
 
 Weekends and closed days come from the calendar in `Clocks`. When a calendar changes, the days are counted again. `away "leave" "2027-01"` returns one row per person and one cell per day, with `rest` for the days that person does not work. Everyone sees the ranges in the `Public` view, and only people who may read the record see what it is for. `daysOff` counts the days of one person between two dates, and `openDays` those of a calendar.
 
+### Speak more than one language
+
+Write pages, settings and field labels in English. The English text is the key of every translation, so nothing in a template changes. Put the translations of an application in plain files, one per language:
+
+```json
+{
+  "Sales orders": "Verkooporders",
+  "{1} of {2} done": "Van {2} zijn er {1} klaar",
+  "Open": "Openen",
+  "Open (state)": "Open"
+}
+```
+
+That is `languages/nl.json`. `{1}` and `{2}` stand for what a template fills in, in the order of the English text, and the translation may turn them around. A text that ends in ` (state)` is the word for a status, for when a button needs another one. A text that ends in ` (action)` is the word on the button of an action, such as "Return (action)" next to "Return" for what came back. What has no translation, or an empty one, stays in English. The pages, messages and scripts of the framework itself come with their own file, and the file of the application wins.
+
+Regions say how each language writes dates and in which direction it runs. `Languages` names the fields that keep a choice:
+
+```json
+"Regions": {
+  "en-US": {"Language": "en", "DateFormat": "Jan 2", "Direction": "ltr"},
+  "nl-NL": {"Language": "nl", "DateFormat": "02-01-2006", "Direction": "ltr"}
+},
+"Defaults": {"Locale": "en-US"},
+"Languages": {
+  "Company": "cpy_language",
+  "Person": "usr_language",
+  "Parties": {"accounts": "acc_language", "suppliers": "sup_language"}
+}
+```
+
+Each is an optional field with the regions as its choices. That of the company is on a list in `Singles`.
+
+- **Somebody who works here** reads the language that they chose, then that of the company, then that of their browser, then that of `Defaults`. `{{range languages}}` gives the choices for a menu, each with its `Locale`, `Name` and `On`. `POST /api/language` with `language` keeps a choice with the person. It is empty when there is only one language.
+- **Customers and suppliers** get theirs from their own record, then from the company. It counts for emails, automatic answers, the portal, and each print with `"Outside": true`. A print on Letter goes on A4 for a country that uses it. People at the workplace can print any sheet in another language.
+- **Visitors** of public pages, forms and booking pages get the language of their browser and can choose another at the foot of the page. Put `{{languages}}` in a page under `marketing` for the same choice.
+
+What the server writes by itself, such as the history, stays in English, and so does what people type.
+
+In a template, plain text and the attributes that people read are translated for you. Values are not, because a value can be a name. Use `{{label .ord_status}}` for one of the choices of a field, and `{{tr "Text"}}` for a text that a template makes. In a script of the application, write `say('{1} saved', name)`.
+
+Check what is missing, or add it to the file with an empty translation:
+
+```sh
+binnenkern words -app app -language nl
+binnenkern words -app app -language nl -save
+```
+
+The first command fails while something is missing, so a test run can use it. An application does not start with a file in which a translation fills in something else than the English text.
+
 ### Let people choose the time zone
 
 `TimeZone` in `app.json` decides when a day begins and what the clock says, for everybody. `"Zone": {"Resource": "company", "Field": "cpy_zone"}` reads it from the first record of a list instead, so that people set it themselves. The field is an optional text with a name such as `Europe/Amsterdam`. In a template, `businessZone` is the zone that counts now, and `zones` lists common ones for a choice.

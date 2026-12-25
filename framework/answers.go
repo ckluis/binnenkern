@@ -77,7 +77,7 @@ func (a *Engine) helpAnswers(q string) []Row {
 		if name, ok := strings.CutPrefix(t.Tool, "act_"); ok {
 			d := a.config.Actions[name]
 			told[name] = true
-			x.more = stems(d.caption(name) + " " + d.Description)
+			x.more = stems(a.caption(d, name) + " " + d.Description)
 			x.text = cmpOr(x.text, d.Description)
 			place(&x, links[t.Title+"\x00"+t.Tool])
 			lists(&x, d.Resource, d.Scope)
@@ -108,7 +108,7 @@ func (a *Engine) helpAnswers(q string) []Row {
 			continue
 		}
 		d := a.config.Actions[name]
-		x := answer{title: d.caption(name), text: d.Description, kind: "do", name: stems(d.caption(name)), words: stems(name), more: stems(d.Description)}
+		x := answer{title: a.caption(d, name), text: d.Description, kind: "do", name: stems(a.caption(d, name)), words: stems(name), more: stems(d.Description)}
 		lists(&x, d.Resource, d.Scope)
 		list = append(list, x)
 	}

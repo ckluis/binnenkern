@@ -1036,7 +1036,7 @@ func (a *Engine) roleLabel(role string) string {
 		return c.Roles[role].Label
 	}
 	if role == "admin" {
-		return "Administrator"
+		return a.say("Administrator")
 	}
 	s := strings.ReplaceAll(role, "_", " ")
 	return strings.ToUpper(s[:min(1, len(s))]) + s[min(1, len(s)):]

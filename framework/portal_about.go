@@ -126,13 +126,15 @@ func (a *Engine) openSubject(c *PortalAbout, x Row, href string) portalSubject {
 }
 
 // portalSubjects reads what a public form can be about: all of them, or one.
-func (a *Engine) portalSubjects(f *PortalForm, base string, id int) ([]portalSubject, error) {
+func (a *Engine) portalSubjects(f *PortalForm, base string, id int, accept string) ([]portalSubject, error) {
 	release, e := a.acquire(true)
 	if e != nil {
 		return nil, e
 	}
 	defer release()
-	b := a.as(Identity{Login: portalForm, Role: "admin"})
+	who := Identity{Login: portalForm, Role: "admin"}
+	who.Preferences = a.preferencesOutside(who, accept)
+	b := a.as(who)
 	if id > 0 {
 		x := b.openTo(f.About, id)
 		if x == nil {
@@ -282,8 +284,8 @@ func (a *Engine) filesAlong(s *State, about string, files []receivedFile) (store
 }
 
 // portalChoice shows what a form can be about.
-func (a *Engine) portalChoice(w http.ResponseWriter, f *PortalForm, base, name string, page func(int, string, Row)) {
-	all, e := a.portalSubjects(f, base+"/form/"+name, 0)
+func (a *Engine) portalChoice(w http.ResponseWriter, f *PortalForm, base, name, accept string, page func(int, string, Row)) {
+	all, e := a.portalSubjects(f, base+"/form/"+name, 0, accept)
 	if e != nil {
 		log.Print("portal: ", e)
 		a.portalStop(w, http.StatusServiceUnavailable, "This page does not answer now", "Try again in a moment.")

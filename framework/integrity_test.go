@@ -44,7 +44,7 @@ func TestIntegrity(t *testing.T) {
 	}
 	a.token = "s2"
 	has(t, a.get("/api/tasks/311"), `"tsk_usr_success_fk":2`)
-	has(t, a.get("/app/tasks?queue=1"), "Schedule customer onboarding", "accept handoff")
+	has(t, a.get("/app/tasks?queue=1"), "Schedule customer onboarding", "Accept handoff")
 	a.token = "admin"
 	a.do("PATCH", "/api/opportunities/100", `{"opp_version":2,"opp_stage":"proposal"}`, 200)
 	a.token = "s2"

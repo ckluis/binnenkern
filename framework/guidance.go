@@ -302,11 +302,11 @@ var guideStyle string
 
 //go:embed guidance.html
 var guidanceHTML string
-var guide = template.Must(template.New("guide").Funcs(template.FuncMap{"human": humanName, "pretty": func(x any) string { b, _ := json.MarshalIndent(x, "", "  "); return string(b) }}).Parse(guidanceHTML))
+var guide = &ownPage{name: "guide", funcs: template.FuncMap{"human": humanName, "pretty": func(x any) string { b, _ := json.MarshalIndent(x, "", "  "); return string(b) }}, text: guidanceHTML}
 
 func renderGuide(w http.ResponseWriter, name string, data Row) {
 	var b bytes.Buffer
-	if err := guide.ExecuteTemplate(&b, name, data); err != nil {
+	if err := guide.execute(&b, name, data, textsOf(w)); err != nil {
 		http.Error(w, err.Error(), 500)
 		return
 	}

@@ -7,7 +7,6 @@ import (
 	_ "embed"
 	"errors"
 	"fmt"
-	"html/template"
 	"io"
 	"log"
 	"net/http"
@@ -32,7 +31,7 @@ var portalJS string
 //go:embed work.js
 var workJS string
 
-var portalTemplates = template.Must(template.New("portal").Parse(portalHTML))
+var portalTemplates = &ownPage{name: "portal", text: portalHTML}
 
 const (
 	portalPage = 25
@@ -86,7 +85,7 @@ func (a *Engine) portalHTTP(w http.ResponseWriter, r *http.Request, alone bool) 
 	}
 	if script := map[string]string{"/portal.js": portalJS, "/work.js": workJS}[path]; script != "" && r.Method != "POST" {
 		w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
-		w.Write([]byte(script))
+		w.Write([]byte(sayJS + script))
 		return true
 	}
 	// Only the choice of light or dark comes from this writer.
@@ -98,6 +97,7 @@ func (a *Engine) portalHTTP(w http.ResponseWriter, r *http.Request, alone bool) 
 		out.flush()
 	}()
 	w = out
+	c = c.in(textsOf(w))
 	if name, ok := strings.CutPrefix(path, "/form/"); ok {
 		a.portalFormHTTP(w, r, c, name, base)
 		return true
@@ -167,7 +167,7 @@ func (a *Engine) portalInside(w http.ResponseWriter, r *http.Request, v *visit, 
 		return
 	}
 	defer release()
-	g := a.patron(v.person, r.Header.Get("Accept-Language"))
+	g := a.patron(v.person, asks(r))
 	if g == nil {
 		a.lobby.writeCookie(w, r, "")
 		a.lobby.doorPage(w, http.StatusForbidden, "dead", Row{"Title": "This sign-in no longer works", "Text": "Your details have changed since you were invited. Ask your contact for a new invitation."})
@@ -183,6 +183,7 @@ func (a *Engine) portalInside(w http.ResponseWriter, r *http.Request, v *visit, 
 		a.portalStop(w, http.StatusServiceUnavailable, "The portal does not answer now", "Try again in a moment.")
 		return
 	}
+	speakTo(w, g.a.words())
 	w.Header().Set("Content-Language", g.a.execution().Language)
 	w.Header().Add("Vary", "Accept-Language")
 	if r.Method == "POST" {
@@ -271,7 +272,8 @@ func (a *Engine) portalStop(w http.ResponseWriter, code int, title, text string)
 
 func showPortal(w http.ResponseWriter, code int, name string, data Row) {
 	var out bytes.Buffer
-	if e := portalTemplates.ExecuteTemplate(&out, name, data); e != nil {
+	data["Tongues"] = tongues(w)
+	if e := portalTemplates.execute(&out, name, data, textsOf(w)); e != nil {
 		log.Print("portal: ", e)
 		http.Error(w, "The page cannot be shown", 500)
 		return
@@ -399,7 +401,7 @@ func (g *patron) state(c *PortalRecord, x Row) (text, tone string) {
 	if s, ok := c.States[value]; ok {
 		return s.Label, s.Tone
 	}
-	return label(value), ""
+	return g.a.word(value), ""
 }
 func (g *patron) title(c *PortalRecord, x Row) string {
 	if f := g.a.headline(c.Resource); f != nil {
@@ -676,7 +678,7 @@ func (g *patron) recordPage(c *PortalRecord, id int, done, wrong string, sent ur
 // upload says how much of a file somebody can send along, or nothing.
 func (g *patron) upload() string {
 	if k := g.a.filing(); k != nil {
-		return weight(int(k.limit() >> 20 * 1000 * 1000))
+		return weight(g.a.words(), int(k.limit()>>20*1000*1000))
 	}
 	return ""
 }
@@ -730,7 +732,7 @@ func (g *patron) thread(c *PortalRecord, id int) []portalMail {
 				break
 			}
 			if f := k.full.state.find(k.r.Route, parseID(text)); f != nil && f[k.removed] != true {
-				y.Files = append(y.Files, portalFile{argString(f, k.title), weight(num(f[k.size])), fmt.Sprintf("%s/%s/%d/file/%d", g.base, c.Resource, id, num(f["id"]))})
+				y.Files = append(y.Files, portalFile{argString(f, k.title), weight(g.a.words(), num(f[k.size])), fmt.Sprintf("%s/%s/%d/file/%d", g.base, c.Resource, id, num(f["id"]))})
 			}
 		}
 		out = append(out, y)

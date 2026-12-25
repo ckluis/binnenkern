@@ -1075,7 +1075,7 @@ func (a *Engine) choices(d Action, x, given Row) []Row {
 			i := len(rows)
 			fields := []Row{}
 			for _, k := range rule.Inputs {
-				f := *into.field(k)
+				f := a.localized(*into.field(k))
 				f.Default = root.valueOf(&root.state, rule.Values[k], nil, from...)
 				if k == rule.Nonzero && len(rule.Upto) != 0 {
 					f.Default = root.upto(&root.state, rule, f.Default, used, from...)
@@ -1148,7 +1148,12 @@ func (a *Engine) input(d Action, key string) *Field {
 	if d.Creates != nil {
 		route = d.Creates.Create
 	}
-	return root.resource(route).fieldOrNil(key)
+	f := root.resource(route).fieldOrNil(key)
+	if f == nil || root == a || a.words() == nil {
+		return f
+	}
+	spoken := a.localized(*f)
+	return &spoken
 }
 
 // Choice limits a reference input to the records that fit, such as the open

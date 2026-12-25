@@ -106,7 +106,7 @@ func TestRolePages(t *testing.T) {
 	page = a.get("/orders/1")
 	has(t, page, "<h1>Opening order</h1>", "date </i>", "editing", "<p>Setup on </p>", "0 entries0")
 	without(t, page, "2026-01-05", "Services")
-	has(t, a.get("/desk"), "confirm order", "ben", `<a class="x">JRN-1</a>`, `<a data-open href="/app/orders/1?tab=edit">`, `href="/app/help"`)
+	has(t, a.get("/desk"), "Confirm order", "ben", `<a class="x">JRN-1</a>`, `<a data-open href="/app/orders/1?tab=edit">`, `href="/app/help"`)
 	has(t, a.do("GET", "/", "", 302), "")
 	a.get("/static/app.css")
 	a.do("GET", "/orders/2", "", 404)

@@ -290,7 +290,7 @@ func (a *Engine) named(id int) string {
 			return full.recordTitle(*r, x)
 		}
 	}
-	return "Someone"
+	return a.say("Someone")
 }
 
 // piece is a part of a message: plain text, a web address, a person or a

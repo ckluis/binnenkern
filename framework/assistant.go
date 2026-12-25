@@ -1127,12 +1127,12 @@ func (a *Engine) outcome(c ModelCall, out any) string {
 
 // proposal is what a person sees of a change before deciding.
 func (a *Engine) proposal(c ModelCall) Row {
-	out := Row{"title": label(c.Name), "record": Row(nil), "fields": []Row{}}
+	out := Row{"title": a.word(c.Name), "record": Row(nil), "fields": []Row{}}
 	lines := []Row{}
 	show := func(r *Resource, f *Field, v any) string {
 		switch {
 		case v == nil || v == "":
-			return "Empty"
+			return a.say("Empty")
 		case f == nil:
 			if s, ok := v.(string); ok {
 				return s
@@ -1143,15 +1143,15 @@ func (a *Engine) proposal(c ModelCall) Row {
 			if to, y := a.resource(f.Ref), a.state.find(f.Ref, num(v)); to != nil && y != nil {
 				return a.recordTitle(*to, y)
 			}
-			return fmt.Sprintf("Number %v", v)
+			return a.sayWith("Number {1}", fmt.Sprint(v))
 		case f.Any:
 			if route, id := splitRecord(v); route != "" && a.reads(route, id) {
 				return numberOf(a.resource(route), id) + " " + a.recordTitle(*a.resource(route), a.state.find(route, id))
 			}
 		case len(f.Enum) > 0:
-			return label(fmt.Sprint(v))
+			return a.word(fmt.Sprint(v))
 		case f.Type == "boolean":
-			return map[bool]string{true: "Yes", false: "No"}[v == true]
+			return a.say(map[bool]string{true: "Yes", false: "No"}[v == true])
 		case f.Unit != "":
 			if n, ok := v.(float64); ok {
 				return a.display(f.Unit, n)
@@ -1185,16 +1185,16 @@ func (a *Engine) proposal(c ModelCall) Row {
 	case acts && a.resource(d.Resource) != nil:
 		r = a.resource(d.Resource)
 		x = a.state.find(d.Resource, num(c.In["id"]))
-		out["title"] = d.caption(action)
+		out["title"] = a.caption(d, action)
 	case makes && a.resource(made) != nil:
 		r = a.resource(made)
-		out["title"] = "New " + inside(r.noun())
+		out["title"] = a.sayWith("New {1}", inside(r.noun()))
 	case edits && a.resource(changed) != nil:
 		r = a.resource(changed)
 		x = a.state.find(changed, num(c.In[r.prefix()+"_id"]))
-		out["title"] = "Change " + inside(r.noun())
+		out["title"] = a.sayWith("Change {1}", inside(r.noun()))
 	default:
-		out["title"] = label(strings.ReplaceAll(c.Name, "_", " "))
+		out["title"] = a.word(strings.ReplaceAll(c.Name, "_", " "))
 	}
 	if r != nil {
 		skip = append(skip, r.prefix()+"_id", r.prefix()+"_version")
@@ -1207,7 +1207,7 @@ func (a *Engine) proposal(c ModelCall) Row {
 		if slices.Contains(skip, key) {
 			continue
 		}
-		name, f := label(strings.ReplaceAll(key, "_", " ")), (*Field)(nil)
+		name, f := a.word(strings.ReplaceAll(key, "_", " ")), (*Field)(nil)
 		if r != nil {
 			if f = r.field(key); f == nil && acts {
 				f = a.input(d, key)
@@ -1285,32 +1285,32 @@ func (a *Engine) answerHTML(text string, people []person) template.HTML {
 func (a *Engine) looked(c ModelCall) string {
 	list := func(route string) string {
 		if route == "" {
-			return "records"
+			return a.say("records")
 		}
-		return strings.ToLower(label(route))
+		return strings.ToLower(a.word(route))
 	}
 	switch {
 	case c.Name == "search":
-		return "Searched for “" + argString(c.In, "words") + "”"
+		return a.sayWith("Searched for “{1}”", argString(c.In, "words"))
 	case c.Name == "records":
-		text := "Read " + list(argString(c.In, "list"))
+		text := a.sayWith("Read {1}", list(argString(c.In, "list")))
 		if v := argString(c.In, "view"); v != "" {
-			text += ", " + strings.ToLower(label(v))
+			text += ", " + strings.ToLower(a.word(v))
 		}
 		if v := argString(c.In, "words"); v != "" {
-			text += ", with “" + v + "”"
+			text += a.sayWith(", with “{1}”", v)
 		}
 		return text
 	case strings.HasPrefix(c.Name, "get_"):
 		if r := a.resource(strings.TrimPrefix(c.Name, "get_")); r != nil {
-			return "Read " + numberOf(r, num(c.In["id"]))
+			return a.sayWith("Read {1}", numberOf(r, num(c.In["id"])))
 		}
 	case strings.HasPrefix(c.Name, "list_"):
-		return "Read " + list(strings.TrimPrefix(c.Name, "list_"))
+		return a.sayWith("Read {1}", list(strings.TrimPrefix(c.Name, "list_")))
 	case strings.HasPrefix(c.Name, "report_"):
-		return "Read the report " + strings.ToLower(label(strings.TrimPrefix(c.Name, "report_")))
+		return a.sayWith("Read the report {1}", strings.ToLower(a.word(strings.TrimPrefix(c.Name, "report_"))))
 	}
-	return "Read " + strings.ToLower(label(c.Name))
+	return a.sayWith("Read {1}", strings.ToLower(a.word(c.Name)))
 }
 
 // namedRecord shows a record named like orders/9 to whoever can open it.

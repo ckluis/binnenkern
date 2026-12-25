@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 )
 
@@ -106,7 +107,7 @@ func (a *Engine) workspace(w http.ResponseWriter, req *http.Request) bool {
 					n++
 				}
 			}
-			nav = append(nav, Row{"name": fmt.Sprintf("To claim · %d", n), "url": "/" + r.Route + "?queue=1", "current": route == r.Route && v.args.Get("queue") == "1"})
+			nav = append(nav, Row{"name": v.a.sayWith("To claim · {1}", strconv.Itoa(n)), "url": v.a.sayWith("/{1}?queue=1", r.Route), "current": route == r.Route && v.args.Get("queue") == "1"})
 		}
 		nav = append(nav, Row{"name": r.plural(), "url": "/" + r.Route, "current": route == r.Route && v.args.Get("queue") != "1"})
 		if v.args.Get("report") != "" || route != "" && route != r.Route {
@@ -168,7 +169,7 @@ func (a *Engine) workspace(w http.ResponseWriter, req *http.Request) bool {
 					}
 					inputs = append(inputs, input)
 				}
-				actions = append(actions, Row{"name": d.caption(name), "description": d.Description, "path": "/api/actions/" + name, "inputs": inputs, "lines": a.choices(d, x, nil), "event": d.Event, "self": d.Self})
+				actions = append(actions, Row{"name": a.caption(d, name), "description": d.Description, "path": "/api/actions/" + name, "inputs": inputs, "lines": a.choices(d, x, nil), "event": d.Event, "self": d.Self})
 			}
 			title := a.recordTitle(r, x)
 			var sheets []Row
@@ -189,7 +190,7 @@ func (a *Engine) workspace(w http.ResponseWriter, req *http.Request) bool {
 				if scope != "" && !a.publicScope(r.Route, scope) {
 					continue
 				}
-				name := label(scope)
+				name := a.word(scope)
 				if scope == "" {
 					name = "All"
 				}
@@ -248,7 +249,7 @@ func (a *Engine) workspace(w http.ResponseWriter, req *http.Request) bool {
 								group = append(group, it)
 							}
 						}
-						name := label(value)
+						name := a.word(value)
 						if value == "" {
 							name = "Unassigned"
 						}
@@ -292,10 +293,10 @@ func (a *Engine) workspace(w http.ResponseWriter, req *http.Request) bool {
 		http.NotFound(w, req)
 		return true
 	}
-	t, err := template.New("work").Funcs(template.FuncMap{"label": label, "plain": plain, "show": a.fieldMeasure, "usd": a.usd, "tr": a.tr, "measure": a.display, "lang": func(any) string { return a.execution().Language }, "direction": func(any) string { return a.execution().Direction }}).Parse(referenceTemplate + strings.ReplaceAll(workPage, `<html lang="en">`, `<html lang="{{lang .}}" dir="{{direction .}}">`))
+	t, err := template.New("work").Funcs(template.FuncMap{"label": a.labelOf, "plain": plain, "show": a.fieldMeasure, "usd": a.usd, "tr": a.tr, "measure": a.display, "lang": func(any) string { return a.execution().Language }, "direction": func(any) string { return a.execution().Direction }}).Parse(a.source(referenceTemplate + strings.ReplaceAll(workPage, `<html lang="en">`, `<html lang="{{lang .}}" dir="{{direction .}}">`)))
 	if err == nil {
 		if data, e := os.ReadFile(filepath.Join(a.opt.Dir, "workspace", "record.html")); e == nil {
-			_, err = t.New("summary").Parse(a.expand(string(data)))
+			_, err = t.New("summary").Parse(a.expand(a.source(string(data))))
 			followLinks(t)
 		}
 	}

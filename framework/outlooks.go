@@ -217,7 +217,7 @@ func (a *Engine) outlook(name string, ask url.Values, editor bool) (Row, error) 
 		return nil, forbidden
 	}
 	main := a.main()
-	d = main.config.Outlooks[name]
+	d = a.config.Outlooks[name]
 	by := cmp.Or(ask.Get("by"), "week")
 	count := parseID(ask.Get("count"))
 	if by != "week" && by != "month" {
@@ -274,7 +274,7 @@ func (a *Engine) outlook(name string, ask url.Values, editor bool) (Row, error) 
 		if n := sums[id]; n != nil {
 			opening.Add(opening, n)
 		}
-		held = append(held, Row{"Key": id, "Title": a.subjectTitle(Subject{Label: "Account"}, account, id), "Amount": asAmount(sums[id])})
+		held = append(held, Row{"Key": id, "Title": a.subjectTitle(Subject{Label: a.say("Bank account")}, account, id), "Amount": asAmount(sums[id])})
 	}
 
 	pick := -1

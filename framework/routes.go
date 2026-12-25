@@ -3,6 +3,7 @@ package binnenkern
 import (
 	"bytes"
 	"fmt"
+	"html/template"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -69,21 +70,28 @@ func (a *Engine) publicPage(w http.ResponseWriter, r *http.Request, base string,
 		w.Header().Set("Content-Type", "text/css; charset=utf-8")
 	} else {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		b = bytes.ReplaceAll(b, []byte("{{app}}"), []byte(base))
-		if a.open() {
-			b = bytes.ReplaceAll(b, []byte("{{enter}}"), []byte("Open demo"))
-			b = bytes.ReplaceAll(b, []byte("{{access}}"), []byte("This local demo opens with editor access. Use fictional data only."))
-		} else {
-			b = bytes.ReplaceAll(b, []byte("{{enter}}"), []byte("Sign in"))
-			note := "Continue to the browser sign-in prompt using your workspace credentials."
+		w.Header().Add("Vary", "Accept-Language")
+		texts := textsOf(w)
+		text := string(b)
+		if texts != nil {
+			text = translateSource(text, texts.say)
+			text = strings.Replace(text, `<html lang="en"`, `<html lang="`+texts.lang+`"`, 1)
+		}
+		enter, note := texts.say("Open demo"), texts.say("This local demo opens with editor access. Use fictional data only.")
+		if !a.open() {
+			enter, note = texts.say("Sign in"), texts.say("Continue to the browser sign-in prompt using your workspace credentials.")
 			if a.door != nil {
-				note = "Sign in with your own login and password."
+				note = texts.say("Sign in with your own login and password.")
 			}
 			if a.opt.Federation != nil && a.opt.Password == "" {
-				note = "Use your organization’s authenticated gateway to open this workspace."
+				note = texts.say("Use your organization’s authenticated gateway to open this workspace.")
 			}
-			b = bytes.ReplaceAll(b, []byte("{{access}}"), []byte(note))
 		}
+		var other strings.Builder
+		if all := tongues(w); all != nil {
+			template.Must(template.New("").Parse(tonguesHTML+`{{template "tongues" .}}`)).Execute(&other, Row{"Tongues": all})
+		}
+		b = []byte(strings.NewReplacer("{{app}}", base, "{{enter}}", enter, "{{access}}", note, "{{languages}}", other.String()).Replace(text))
 	}
 	if r.Method == "GET" {
 		w.Write(b)

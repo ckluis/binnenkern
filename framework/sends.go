@@ -84,19 +84,19 @@ func (x sendRule) after(now time.Time, zone *time.Location) (time.Time, bool) {
 	return time.Time{}, false
 }
 
-func (x sendRule) words() string {
-	text := "Every day"
+func (x sendRule) words(p *phrases) string {
+	text := p.say("Every day")
 	switch x.Every {
 	case workdays:
-		text = "Every working day"
+		text = p.say("Every working day")
 	case "week":
-		text = "Every " + strings.ToUpper(x.On[:1]) + x.On[1:]
+		text = p.with("Every {1}", p.say(strings.ToUpper(x.On[:1])+x.On[1:]))
 	case "month":
-		if text = "On day " + x.On + " of the month"; x.On == "31" {
-			text = "On the last day of the month"
+		if text = p.with("On day {1} of the month", x.On); x.On == "31" {
+			text = p.say("On the last day of the month")
 		}
 	}
-	return text + " at " + x.At
+	return p.with("{1} at {2}", text, x.At)
 }
 
 // sending reads and writes the schedules.
@@ -234,7 +234,7 @@ func (a *Engine) queueReport(s *State, m *mailing, id, author int, k keptReport,
 	f := m.Emails
 	_, e := m.full.applyDocument(s, *m.r, 0, Row{
 		f.About: joinRecord(a.config.OwnReports.Sends.Resource, id), f.Author: float64(author), f.At: now, f.Next: now, f.To: to.String(),
-		f.Subject: cut(cleanLine(k.Name)+", "+readableDay(a.day(0)), cmp.Or(m.r.field(f.Subject).Limit, 250)),
+		f.Subject: cut(cleanLine(k.Name)+", "+a.readableDay(a.day(0)), cmp.Or(m.r.field(f.Subject).Limit, 250)),
 		f.Body:    "The numbers are worked out for " + to.name + " when this email leaves. They are not kept here.",
 		f.Status:  mailQueued, f.Tries: 0.0}, true, keptAction)
 	return e
@@ -320,17 +320,17 @@ func (a *Engine) sendOut(s *State, c *sending, x Row) ([]string, error) {
 	to, left := rule.receivers(readers), []string{}
 	for _, user := range rule.People {
 		if _, ok := to[user]; !ok && !slices.Contains(rule.Not, user) {
-			left = append(left, a.named(user)+" cannot open this page")
+			left = append(left, a.sayWith("{1} cannot open this page", a.named(user)))
 		}
 	}
 	m, sent := a.mailing(), 0
 	for _, user := range slices.Sorted(maps.Keys(to)) {
 		if !a.as(to[user]).sees(what, k) {
-			left = append(left, a.named(user)+" cannot see what it counts")
+			left = append(left, a.sayWith("{1} cannot see what it counts", a.named(user)))
 			continue
 		}
 		if sent == mostReceivers {
-			left = append(left, fmt.Sprintf("Only the first %d people got it", mostReceivers))
+			left = append(left, a.sayWith("Only the first {1} people got it", strconv.Itoa(mostReceivers)))
 			break
 		}
 		if e := a.queueReport(s, m, num(x["id"]), owner, k, to[user]); e != nil {
@@ -552,7 +552,7 @@ func (a *Engine) sends(what string) []shownSend {
 		if readers[page] == nil {
 			readers[page] = a.readers(page)
 		}
-		y := shownSend{ID: plain(x["id"]), Mine: num(x[c.owner]) == a.actor.User, By: a.named(num(x[c.owner])), When: rule.words(), Rule: rule, Detail: argString(x, c.detail), what: at}
+		y := shownSend{ID: plain(x["id"]), Mine: num(x[c.owner]) == a.actor.User, By: a.named(num(x[c.owner])), When: rule.words(a.words()), Rule: rule, Detail: argString(x, c.detail), what: at}
 		if _, y.Gets = rule.receivers(readers[page])[a.actor.User]; !y.Mine && !y.Gets {
 			continue
 		}
@@ -577,12 +577,12 @@ func (a *Engine) sends(what string) []shownSend {
 			y.Detail, y.Rule = "", sendRule{}
 		}
 		if t, ok := momentOf(x[c.next]); ok {
-			y.Next = readableDay(t.In(a.location()).Format(time.DateOnly))
+			y.Next = a.readableDay(t.In(a.location()).Format(time.DateOnly))
 		} else {
 			y.Stopped = true
 		}
 		if t, ok := momentOf(x[c.last]); ok && y.Mine {
-			y.Last = readableDay(t.In(a.location()).Format(time.DateOnly))
+			y.Last = a.readableDay(t.In(a.location()).Format(time.DateOnly))
 			a.count(&y, num(x["id"]), t)
 		}
 		out = append(out, y)
@@ -627,7 +627,7 @@ func (a *Engine) sendTo(readers []Identity, page string, rule sendRule) (people,
 		return strings.Compare(x.Label, y.Label)
 	})
 	if len(people) > 0 && people[0].Key == me {
-		people[0].Label += " (you)"
+		people[0].Label = a.sayWith("{1} (you)", people[0].Label)
 	}
 	return people, a.shareWith(page, strings.Join(rule.Roles, ","))
 }
@@ -676,7 +676,7 @@ func (a *Engine) unsentReports() []Row {
 		}
 		detail := x.Detail
 		if !x.Stopped {
-			detail = fmt.Sprintf("%d of %d emails did not go out", x.Failed, x.Failed+x.Sent+x.Waiting)
+			detail = a.sayWith("{1} of {2} emails did not go out", strconv.Itoa(x.Failed), strconv.Itoa(x.Failed+x.Sent+x.Waiting))
 		}
 		out = append(out, Row{"key": "sends/" + x.ID + "-" + x.Last, "resource": a.config.OwnReports.Sends.Resource, "id": 0, "title": x.Name, "number": "", "detail": detail, "value": "", "due": "", "href": cmpOr(x.Href, "/"+a.pageOf(x.what)), "actions": []Row{}})
 	}

@@ -5,7 +5,7 @@ function spanSaved(bar,first,last){
  const plan=bar.closest('[data-plan]')
  if(!first&&!last)return
  const from=dayShift(bar.dataset.from,first),until=dayShift(bar.dataset.until,last)
- if(from>until)return notice('The start cannot be after the end.')
+ if(from>until)return notice(say('The start cannot be after the end.'))
  return submit(bar.dataset.action,new URLSearchParams([[bar.dataset.version,bar.dataset.revision],[plan.dataset.start,from],[plan.dataset.end,until]]))
 }
 function drawSpan(bar,first,last,day){
@@ -112,7 +112,7 @@ async function moreLines(url){
  if(!dirty)delete one('[data-week]',fresh).dataset.dirty
  const added=all('[data-weekrow]',fresh).find(row=>!had.has(row.dataset.weekrow))
  if(added)one('input[data-hours]',added)?.focus()
- else notice('That line is here already.')
+ else notice(say('That line is here already.'))
 }
 document.addEventListener('submit',e=>{
  if(!e.target.matches('[data-weekmore]'))return

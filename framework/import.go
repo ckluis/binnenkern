@@ -120,7 +120,7 @@ type target struct {
 	sign  int
 }
 
-func (m Import) targets(r *Resource) []target {
+func (m Import) targets(r *Resource, p *phrases) []target {
 	var out []target
 	for _, name := range m.Fields {
 		f := r.field(name)
@@ -129,7 +129,7 @@ func (m Import) targets(r *Resource) []target {
 		}
 		out = append(out, target{f, name, f.Label, 0})
 		if slices.Contains(m.Split, name) {
-			out = append(out, target{f, name + "+", f.Label + ", money in", 1}, target{f, name + "-", f.Label + ", money out", -1})
+			out = append(out, target{f, name + "+", p.with("{1}, money in", f.Label), 1}, target{f, name + "-", p.with("{1}, money out", f.Label), -1})
 		}
 	}
 	return out
@@ -164,7 +164,7 @@ func (v *view) importable(route string) Row {
 			fields = append(fields, *f)
 		}
 	}
-	out := Row{"route": route, "label": m.Label, "fixed": fixed, "fields": fields, "limit": maxImportRows}
+	out := Row{"route": route, "label": a.say(m.Label), "fixed": fixed, "fields": fields, "limit": maxImportRows}
 	if m.Batch != "" {
 		type batch struct {
 			name        string
@@ -469,10 +469,17 @@ func decimalSign(cells []string) (point string, sure bool) {
 }
 
 // guess matches headers with fields by their names.
-func (m Import) guess(r *Resource, header []string, rows [][]string) []string {
+func (m Import) guess(a *Engine, r *Resource, header []string, rows [][]string) []string {
 	out := make([]string, len(header))
 	taken := map[string]bool{}
-	list := m.targets(r)
+	list := m.targets(r, a.words())
+	// A file from elsewhere can have English headers in any language.
+	english := map[string]string{}
+	if a.words() != nil {
+		for _, t := range a.main().config.Imports[r.Route].targets(a.main().resource(r.Route), nil) {
+			english[t.name] = t.label
+		}
+	}
 	fits := func(t target, at int) bool {
 		seen := 0
 		for _, row := range rows[:min(len(rows), 60)] {
@@ -512,6 +519,9 @@ func (m Import) guess(r *Resource, header []string, rows [][]string) []string {
 				names = append(names, t.label, t.name, label(short))
 			} else {
 				names = append(names, t.label)
+			}
+			if name := english[t.name]; name != "" {
+				names = append(names, name)
 			}
 			for at, title := range header {
 				if out[at] != "" || !fits(t, at) {
@@ -589,9 +599,9 @@ func (a *Engine) runImport(route string, in importInput, preview bool) (Row, err
 	if len(rows) > maxImportRows {
 		return nil, fmt.Errorf("this file has %d rows. Split it into files of at most %d", len(rows), maxImportRows)
 	}
-	targets := m.targets(r)
+	targets := m.targets(r, a.words())
 	if in.Columns == nil {
-		in.Columns = m.guess(r, header, rows)
+		in.Columns = m.guess(a, r, header, rows)
 	}
 	at := map[string]int{}
 	for i, name := range in.Columns {

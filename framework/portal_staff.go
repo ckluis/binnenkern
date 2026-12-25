@@ -53,26 +53,26 @@ func (a *Engine) outsider(id any) Row {
 	if person == nil {
 		return nil
 	}
-	out := Row{"id": n, "address": address, "href": outsidersPath + "?person=" + plain(float64(n)), "state": "none", "label": "No access"}
+	out := Row{"id": n, "address": address, "href": outsidersPath + "?person=" + plain(float64(n)), "state": "none", "label": a.say("No access")}
 	if x := a.main().lobby.door.find(func(x *account) bool { return x.User == n }); x != nil {
-		out["state"], out["label"] = a.main().outsiderState(x)
+		out["state"], out["label"] = a.main().outsiderState(x, a)
 	}
 	return out
 }
 
-// outsiderState says in a word whether somebody outside gets in.
-func (a *Engine) outsiderState(x *account) (kind, label string) {
+// outsiderState says in a word of the reader whether somebody outside gets in.
+func (a *Engine) outsiderState(x *account, reader *Engine) (kind, label string) {
 	switch {
 	case x.Stopped:
-		return "off", "Stopped"
+		return "off", reader.say("Stopped")
 	case a.patron(x, "") == nil:
-		return "warn", "Invite again"
+		return "warn", reader.say("Invite again")
 	case x.invited():
-		return "new", "Invited"
+		return "new", reader.say("Invited")
 	case x.locked():
-		return "warn", "Locked"
+		return "warn", reader.say("Locked")
 	}
-	return "on", "Has access"
+	return "on", reader.say("Has access")
 }
 
 // outsidersHTTP serves the page where people here decide who comes into the
@@ -191,19 +191,19 @@ func (a *Engine) letIn(r *http.Request, form url.Values, v *visit) error {
 		if form.Get("mail") != "" && root.lobby.mailsLinks() {
 			// The link goes only to the address, so nobody here has it.
 			b.mailed.Add(1)
-			to := *x
+			to, speech := *x, a.partyWords(a.config.Portal.People, id)
 			go func() {
 				defer b.mailed.Done()
 				ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 				defer cancel()
-				if e := root.lobby.mailLink(ctx, &to, link, words, first); e != nil {
+				if e := root.lobby.mailLink(ctx, &to, link, words, first, speech); e != nil {
 					log.Print("portal: ", e)
 				}
 			}()
-			v.done = "An email with a link is on its way to " + address + ". It works once, for " + words + "."
+			v.done = v.words.with("An email with a link is on its way to {1}. It works once, for {2}.", address, v.words.say(words))
 		} else {
 			v.offer = link
-			v.done = name + " can choose a password with this link. It works once, for " + words + "."
+			v.done = v.words.with("{1} can choose a password with this link. It works once, for {2}.", name, v.words.say(words))
 		}
 	case "stop", "back":
 		if x == nil {
@@ -211,9 +211,9 @@ func (a *Engine) letIn(r *http.Request, form url.Values, v *visit) error {
 		}
 		stop := do == "stop"
 		what := "Let back in"
-		v.done = name + " can sign in again."
+		v.done = v.words.with("{1} can sign in again.", name)
 		if stop {
-			what, v.done = "Access stopped", name+" can no longer come in. What they wrote stays."
+			what, v.done = "Access stopped", v.words.with("{1} can no longer come in. What they wrote stays.", name)
 		}
 		if e := b.alter(ctx, x.ID, v.visitor, what, func(_ accountTx, x *account) (string, error) { x.Stopped = stop; return "", nil }); e != nil {
 			return e
@@ -251,7 +251,7 @@ func (a *Engine) shutOut(route string, id int) error {
 type outsiderRow struct {
 	ID                                                  int
 	Name, Initial, Address, Customer, Kind, State, Seen string
-	Account, Mails                                      bool
+	Account, Stopped, Mails                             bool
 }
 
 // outsidersPage is the content of the page about people outside.
@@ -268,11 +268,11 @@ func (v *view) outsidersPage() (template.HTML, error) {
 		if person == nil {
 			return nil
 		}
-		out := &outsiderRow{ID: id, Name: cmpOr(root.personName(person), address), Address: address, Customer: root.recordTitle(*customers, root.state.find(customers.Route, party)), Kind: "off", State: "No access", Mails: root.lobby.mailsLinks()}
+		out := &outsiderRow{ID: id, Name: cmpOr(root.personName(person), address), Address: address, Customer: root.recordTitle(*customers, root.state.find(customers.Route, party)), Kind: "off", State: a.say("No access"), Mails: root.lobby.mailsLinks()}
 		out.Initial = strings.ToUpper(string([]rune(out.Name + "?")[:1]))
 		if x := b.find(func(x *account) bool { return x.User == id }); x != nil {
-			out.Kind, out.State = root.outsiderState(x)
-			out.Account, out.Seen = true, v.ago(x.Seen)
+			out.Kind, out.State = root.outsiderState(x, a)
+			out.Account, out.Stopped, out.Seen = true, x.Stopped, v.ago(x.Seen)
 		}
 		return out
 	}
@@ -312,6 +312,6 @@ func (v *view) outsidersPage() (template.HTML, error) {
 	}
 	data["Forms"] = forms
 	var out bytes.Buffer
-	e := portalTemplates.ExecuteTemplate(&out, "outsiders", data)
+	e := portalTemplates.execute(&out, "outsiders", data, a.words())
 	return template.HTML(out.String()), e
 }

@@ -164,48 +164,48 @@ func (r recurrence) rule(until string) string {
 }
 
 // words says the rule the way people do.
-func (r recurrence) words() string {
+func (r recurrence) words(p *phrases) string {
 	unit := map[string]string{"DAILY": "day", "WEEKLY": "week", "MONTHLY": "month", "YEARLY": "year"}[r.every]
-	out := "Every " + unit
+	out := p.say("Every " + unit)
 	if r.interval == 2 {
-		out = "Every second " + unit
+		out = p.say("Every second " + unit)
 	} else if r.interval > 2 {
-		out = fmt.Sprintf("Every %d %ss", r.interval, unit)
+		out = p.with("Every {1} "+unit+"s", strconv.Itoa(r.interval))
 	}
 	working := []time.Weekday{time.Monday, time.Tuesday, time.Wednesday, time.Thursday, time.Friday}
 	switch {
 	case r.nth != 0:
-		out += " on the " + wordOrder[r.nth] + " " + r.days[0].String()
+		out = p.with("{1} on the {2} {3}", out, p.say(wordOrder[r.nth]), p.say(r.days[0].String()))
 	case slices.Equal(r.days, working):
-		if out += " from Monday to Friday"; r.interval == 1 {
-			out = "Every working day"
+		if out = p.with("{1} from Monday to Friday", out); r.interval == 1 {
+			out = p.say("Every working day")
 		}
 	case len(r.days) > 0:
 		names := make([]string, len(r.days))
 		for i, d := range r.days {
-			names[i] = d.String()
+			names[i] = p.say(d.String())
 		}
-		out += " on " + listed(names)
+		out = p.with("{1} on {2}", out, p.listed(names))
 	case r.day == -1:
-		out += " on the last day"
+		out = p.with("{1} on the last day", out)
 	case r.day != 0:
-		out += fmt.Sprintf(" on day %d", r.day)
+		out = p.with("{1} on day {2}", out, strconv.Itoa(r.day))
 	}
 	if r.count > 0 {
-		out += ", " + plural(r.count, "time")
+		out += ", " + p.counted(r.count, "time")
 	}
 	if t, e := time.Parse(compactDay, r.until); e == nil {
-		out += " until " + t.Format("2 January 2006")
+		out = p.with("{1} until {2}", out, p.when(t, "2 January 2006"))
 	}
 	return out
 }
 
 // listed joins names with commas, and "and" before the last one.
-func listed(names []string) string {
+func (p *phrases) listed(names []string) string {
 	if len(names) < 2 {
 		return strings.Join(names, "")
 	}
-	return strings.Join(names[:len(names)-1], ", ") + " and " + names[len(names)-1]
+	return p.with("{1} and {2}", strings.Join(names[:len(names)-1], ", "), names[len(names)-1])
 }
 
 // wallTime is the moment a clock on the wall shows a time. When the clocks go

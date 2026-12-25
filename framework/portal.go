@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"net/mail"
+	"reflect"
 	"regexp"
 	"slices"
 	"strings"
@@ -566,7 +567,12 @@ func (a *Engine) patron(x *account, accept string) *patron {
 		return nil
 	}
 	who := Identity{Login: portalName(x.User), Role: "admin"}
-	who.Preferences = a.preferences(who, accept)
+	// Somebody outside reads in the language of the customer, or else of their
+	// browser.
+	if !strings.HasPrefix(accept, "=") {
+		who.Preferences.Locale = a.partyChoice(p, x.Party)
+	}
+	who.Preferences = a.preferencesOutside(who, accept)
 	b := a.as(who)
 	r := b.resource(p.People)
 	person := b.state.find(p.People, x.User)
@@ -577,7 +583,7 @@ func (a *Engine) patron(x *account, accept string) *patron {
 	if to == nil {
 		return nil
 	}
-	g := &patron{a: b, c: p, who: x, contact: x.User, party: x.Party, address: x.Login, base: "/" + a.lobby.opt.AppPrefix}
+	g := &patron{a: b, c: b.config.Portal, who: x, contact: x.User, party: x.Party, address: x.Login, base: "/" + a.lobby.opt.AppPrefix}
 	g.customer = b.recordTitle(*b.resource(r.field(p.Party).Ref), to)
 	g.name = cmpOr(b.personName(person), x.Login)
 	return g
@@ -748,4 +754,12 @@ func (a *Engine) lobbyName() string {
 		return ""
 	}
 	return a.config.Portal.Title
+}
+
+// in gives the portal in the language of whoever looks at it.
+func (c *Portal) in(p *phrases) *Portal {
+	if p == nil {
+		return c
+	}
+	return translated(reflect.ValueOf(c), "", p).Interface().(*Portal)
 }

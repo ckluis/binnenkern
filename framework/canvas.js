@@ -3,7 +3,7 @@
 // goes to the server a moment later, and what others did comes back.
 const canvasWords=['note','text','box','oval'],canvasGrid=8
 const canvasSizes={note:[200,120],text:[240,48],box:[200,96],oval:[180,112],frame:[640,420],record:[280,120],file:[320,240]}
-const canvasNames={note:'Note',text:'Text',box:'Box',oval:'Oval',frame:'Frame',line:'Line',record:'Card',file:'Picture or file'}
+const canvasNames={note:say('Note'),text:say('Text'),box:say('Box'),oval:say('Oval'),frame:say('Frame'),line:say('Line'),record:say('Card'),file:say('Picture or file')}
 const canvasKeys={v:'choose',h:'hand',n:'note',t:'text',r:'box',o:'oval',f:'frame',l:'line',c:'record'}
 const canvasIcons={choose:'M5 3l13 8-6 1.5L9 19z',hand:'M12 3v18M3 12h18M12 3l-3 3m3-3l3 3M12 21l-3-3m3 3l3-3M3 12l3-3m-3 3l3 3M21 12l-3-3m3 3l-3 3',note:'M4 4h16v11l-5 5H4zM15 20v-5h5',text:'M5 6V4h14v2M12 4v16M9 20h6',box:'M4 6h16v12H4z',oval:'M12 5c5 0 9 3 9 7s-4 7-9 7-9-3-9-7 4-7 9-7z',frame:'M7 3v18M17 3v18M3 7h18M3 17h18',line:'M5 19L19 5M19 5h-7M19 5v7',record:'M3 6h18v12H3zM7 10h6M7 14h10',file:'M4 5h16v14H4zM4 16l5-5 4 4 3-3 4 4M15.5 9.5h.01',
  out:'M5 12h14',in:'M5 12h14M12 5v14',fit:'M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5',undo:'M9 7L4 12l5 5M4 12h10a5 5 0 010 10h-2',redo:'M15 7l5 5-5 5M20 12H10a5 5 0 000 10h2',copy:'M9 9h11v11H9zM5 15H4V4h11v1',front:'M5 4h14M12 20V9m-5 5l5-5 5 5',back:'M5 20h14M12 4v11m-5-5l5 5 5-5',turn:'M4 12a8 8 0 0114-5l2 2M20 4v5h-5M20 12a8 8 0 01-14 5l-2-2M4 20v-5h5',remove:'M5 7h14M10 7V4h4v3M7 7l1 13h8l1-13',edit:'M4 20l4-1L19 8l-3-3L5 16z'}
@@ -122,7 +122,7 @@ class CanvasView{
  constructor(root){
   Object.assign(this,{root,about:root.dataset.canvas,data:new CanvasPieces(root.dataset.canvas),view:{x:0,y:0,z:1},chosen:new Set(),tool:'choose',els:new Map(),paths:new Map(),who:new Map(),retry:0})
   root.classList.add('bk-canvas');root.replaceChildren()
-  this.top=make('div','bk-surface');this.top.tabIndex=0;this.top.setAttribute('role','group');this.top.setAttribute('aria-roledescription','canvas');this.top.setAttribute('aria-label',root.getAttribute('aria-label')||'Canvas')
+  this.top=make('div','bk-surface');this.top.tabIndex=0;this.top.setAttribute('role','group');this.top.setAttribute('aria-roledescription','canvas');this.top.setAttribute('aria-label',root.getAttribute('aria-label')||say('Canvas'))
   this.layer=make('div','bk-layer');this.svg=document.createElementNS('http://www.w3.org/2000/svg','svg');this.svg.setAttribute('class','bk-lines')
   const id='bk-arrow-'+textKey();this.arrow=id
   this.svg.innerHTML='<defs><marker id="'+id+'" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="context-stroke" stroke="none"/></marker></defs>'
@@ -131,7 +131,7 @@ class CanvasView{
   root.append(this.top,this.said)
   this.listen();this.sync(true)
  }
- say(text){for(const x of all('[data-canvas-state="'+this.about+'"]'))x.textContent=text}
+ tells(text){for(const x of all('[data-canvas-state="'+this.about+'"]'))x.textContent=stateWords[text]??text}
  tell(text){this.said.textContent=text}
  // ---- Where things are
  point(e){const r=this.top.getBoundingClientRect();return {x:(e.clientX-r.left-this.view.x)/this.view.z,y:(e.clientY-r.top-this.view.y)/this.view.z}}
@@ -165,7 +165,7 @@ class CanvasView{
  // ---- How it looks
  name(x){
   const card=this.data.cards[x.key]
-  if(x.kind==='line'){const n=k=>{const y=this.data.get(k);return y?this.name(y):''};return 'Line from '+n(x.from)+' to '+n(x.to)+(x.text?': '+x.text:'')}
+  if(x.kind==='line'){const n=k=>{const y=this.data.get(k);return y?this.name(y):''};return say('Line from {1} to {2}',n(x.from),n(x.to))+(x.text?': '+x.text:'')}
   return canvasNames[x.kind]+(card?': '+(card.title||card.number):x.text&&x.kind!=='file'?': '+x.text.slice(0,120):'')
  }
  draw(){
@@ -209,9 +209,9 @@ class CanvasView{
   const box=one('.bk-words',el);box.replaceChildren()
   if(x.kind==='record'){
    const c=this.data.cards[x.key]
-   if(!c)return box.append(make('small','','One moment'))
+   if(!c)return box.append(make('small','',say('One moment')))
    const head=make('small','',c.number+' · '+c.noun)
-   if(!c.open)return box.append(head,make('p','bk-closed','Your role does not open this'))
+   if(!c.open)return box.append(head,make('p','bk-closed',say('Your role does not open this')))
    const title=c.href?make('a','bk-title',c.title):make('strong','bk-title',c.title)
    if(c.href){title.href=service(c.href);title.dataset.open='';title.tabIndex=-1;title.draggable=false}
    const facts=make('div','bk-facts')
@@ -248,13 +248,13 @@ class CanvasView{
  use(tool){
   this.tool=tool;this.top.dataset.tool=tool
   for(const b of all('[data-tool]',this.root))if(b!==this.top)b.setAttribute('aria-pressed',b.dataset.tool===tool)
-  if(tool==='line')this.tell('Drag from one piece to another')
+  if(tool==='line')this.tell(say('Drag from one piece to another'))
  }
  act(run,before){const out=this.data.act(run,before);this.draw();this.later();return out}
  undo(back){
   this.finish();const d=this.data,keys=back?d.undo(d.future,d.past):d.undo()
   if(!keys)return
-  this.choose(keys);this.later();this.tell(back?'Done again':'Taken back')
+  this.choose(keys);this.later();this.tell(back?say('Done again'):say('Taken back'))
  }
  // ---- Adding
  place(kind,x,y,more={}){
@@ -286,8 +286,8 @@ class CanvasView{
  // find looks for a record to put on the canvas.
  find(at){
   this.asks?.remove()
-  const form=this.asks=make('form','bk-canvas-find bk-float'),field=make('input'),list=make('div','bk-found');field.type='search';field.placeholder='Name or number';field.autocomplete='off';field.setAttribute('aria-label','Record for the card')
-  form.append(make('strong','','Put a record on the canvas'),field,list);this.root.append(form)
+  const form=this.asks=make('form','bk-canvas-find bk-float'),field=make('input'),list=make('div','bk-found');field.type='search';field.placeholder=say('Name or number');field.autocomplete='off';field.setAttribute('aria-label',say('Record for the card'))
+  form.append(make('strong','',say('Put a record on the canvas')),field,list);this.root.append(form)
   let turn=0,first
   const close=()=>{form.remove();this.asks=null;this.use('choose');this.top.focus()}
   const pick=x=>{form.remove();this.asks=null;this.use('choose');const key=this.place('record',at.x,at.y,{record:x.resource+'/'+x.id});this.data.cards[key]={open:true,number:x.number,noun:x.noun,title:x.title,facts:[]};this.draw()}
@@ -297,8 +297,8 @@ class CanvasView{
    try{
     const found=(await(await fetch(service('/api/commands?q=')+encodeURIComponent(q))).json()).records;if(t!==turn)return
     first=found[0]
-    list.replaceChildren(...found.length?found.map(x=>{const b=make('button');b.type='button';b.append(make('span','',x.title),make('small','',x.number+' · '+x.noun));b.onclick=()=>pick(x);return b}):[make('p','','Nothing you can open has this name')])
-   }catch{list.replaceChildren(make('p','','No answer. Try again.'))}
+    list.replaceChildren(...found.length?found.map(x=>{const b=make('button');b.type='button';b.append(make('span','',x.title),make('small','',x.number+' · '+x.noun));b.onclick=()=>pick(x);return b}):[make('p','',say('Nothing you can open has this name'))])
+   }catch{list.replaceChildren(make('p','',say('No answer. Try again.')))}
   }
   form.onsubmit=e=>{e.preventDefault();e.stopPropagation();if(first)pick(first)}
   form.onkeydown=e=>{e.stopPropagation();if(e.key==='Escape'){e.preventDefault();close()}
@@ -308,25 +308,25 @@ class CanvasView{
  askFile(at){const input=make('input');input.type='file';input.multiple=true;input.onchange=()=>this.addFiles([...input.files],at);input.click();this.use('choose')}
  async addFiles(files,at){
   const limit=Number(this.root.dataset.files)||0
-  if(!this.data.kinds.includes('file')||!limit)return notice('This canvas takes no files')
+  if(!this.data.kinds.includes('file')||!limit)return notice(say('This canvas takes no files'))
   for(const file of files){
-   if(file.size>limit){notice(file.name+' is larger than '+Math.round(limit/1048576)+' MB');continue}
+   if(file.size>limit){notice(say('{1} is larger than {2} MB',file.name,Math.round(limit/1048576)));continue}
    try{
-    this.say('Uploading '+file.name)
+    this.tells(say('Uploading {1}',file.name))
     const body=new FormData();body.append('about',this.about);body.append('file',file,file.name)
     const r=await fetch(service('/api/attachments'),{method:'POST',headers:{Accept:'application/json'},body})
-    if(!r.ok)throw Error((await r.text()).trim()||'The file could not be stored')
+    if(!r.ok)throw Error((await r.text()).trim()||say('The file could not be stored'))
     let size={}
     if(file.type.startsWith('image/')&&window.createImageBitmap)try{const b=await createImageBitmap(file),k=Math.min(1,480/b.width,480/b.height);size={w:Math.max(48,Math.round(b.width*k)),h:Math.max(48,Math.round(b.height*k))};b.close()}catch{}
     else size={w:280,h:64}
     this.place('file',at.x,at.y,{text:String((await r.json()).added[0].id),...size});at={x:at.x+32,y:at.y+32}
    }catch(e){notice(file.name+': '+e.message)}
   }
-  this.say('')
+  this.tells('')
  }
  // become makes a record of a note, and puts its card where the note was.
  async become(x,make){
-  const name=x.text.split('\n').map(t=>t.trim()).find(Boolean);if(!name)return notice('Write something in it first')
+  const name=x.text.split('\n').map(t=>t.trim()).find(Boolean);if(!name)return notice(say('Write something in it first'))
   try{
    const r=await fetch(service('/api/'+make.route),{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({[make.field]:name.slice(0,make.limit||160),...make.with})})
    if(!r.ok)throw Error((await r.text()).trim())
@@ -336,14 +336,14 @@ class CanvasView{
     for(const l of this.data.list())if(l.kind==='line'){if(l.from===x.key)this.data.set(l.key,{from:key});if(l.to===x.key)this.data.set(l.key,{to:key})}
     this.data.remove(x.key);return key
    })
-   this.choose([key]);notice(make.label+' made')
+   this.choose([key]);notice(say('{1} made',make.label))
   }catch(e){notice(e.message)}
  }
  // ---- Writing in a piece
  edit(key,text){
   const x=this.data.get(key);if(!x||!this.data.may||this.fixed||x.kind==='record'||x.kind==='file')return
   this.finish()
-  const field=make('textarea','bk-edit');field.value=x.text;field.maxLength=this.data.limit||4000;field.setAttribute('aria-label','Words')
+  const field=make('textarea','bk-edit');field.value=x.text;field.maxLength=this.data.limit||4000;field.setAttribute('aria-label',say('Words'))
   this.editing={key,field,before:new Map(this.data.now)}
   if(x.kind==='line'){
    const g=this.paths.get(key).querySelector('text');field.rows=1;field.classList.add('bk-online');field.style.left=g.getAttribute('x')+'px';field.style.top=g.getAttribute('y')+'px';this.layer.append(field)
@@ -381,7 +381,7 @@ class CanvasView{
  }
  // ---- Changing what is chosen
  paint(color){this.color=color;this.act(()=>{for(const x of this.picked())this.data.set(x.key,{color})})}
- erase(){const n=this.chosen.size;if(!n)return;this.act(()=>{for(const k of [...this.chosen])this.data.remove(k)});this.top.focus({preventScroll:true});this.tell(n+(n>1?' pieces':' piece')+' removed')}
+ erase(){const n=this.chosen.size;if(!n)return;this.act(()=>{for(const k of [...this.chosen])this.data.remove(k)});this.top.focus({preventScroll:true});this.tell(n>1?say('{1} pieces removed',n):say('1 piece removed'))}
  layerTo(layer){this.act(()=>{const keys=this.data.order.filter(k=>this.chosen.has(k)),rest=this.data.order.filter(k=>!this.chosen.has(k));this.data.order=layer==='front'?[...rest,...keys]:[...keys,...rest];for(const k of layer==='front'?keys:keys.reverse())this.data.set(k,{layer})})}
  // withInside adds what stands in the chosen frames, which moves along.
  withInside(keys){
@@ -389,7 +389,7 @@ class CanvasView{
   for(const k of keys){const f=this.data.get(k);if(f?.kind==='frame')for(const x of this.data.list())if(x.kind!=='line'&&x.key!==k&&canvasInside(x,f))out.add(x.key)}
   return out
  }
- move(dx,dy){const keys=this.withInside(this.chosen);this.act(()=>{for(const k of keys){const x=this.data.get(k);if(x.kind!=='line')this.data.set(k,{x:x.x+dx,y:x.y+dy})}});const x=this.picked()[0];if(x)this.tell('Moved to '+x.x+', '+x.y)}
+ move(dx,dy){const keys=this.withInside(this.chosen);this.act(()=>{for(const k of keys){const x=this.data.get(k);if(x.kind!=='line')this.data.set(k,{x:x.x+dx,y:x.y+dy})}});const x=this.picked()[0];if(x)this.tell(say('Moved to {1}, {2}',x.x,x.y))}
  carry(keys=this.withInside(this.chosen)){const list=[...keys].map(k=>this.data.get(k)).filter(Boolean),has=new Set(list.map(x=>x.key));return [...list.filter(x=>x.kind!=='line'),...this.data.list().filter(x=>x.kind==='line'&&has.has(x.from)&&has.has(x.to))].map(({key,kind,text,x,y,w,h,color,record,from,to})=>({key,kind,text,x,y,w,h,color,record:record||this.data.cards[key]?.record,from,to}))}
  lay(list,dx,dy){
   const keys=new Map(list.map(x=>[x.key,textKey()]))
@@ -401,22 +401,22 @@ class CanvasView{
  button(name,label,run,keys){const b=make('button');b.type='button';b.title=label+(keys?' ('+keys+')':'');b.setAttribute('aria-label',label);b.append(canvasIcon(name));b.onclick=run;return b}
  tools(){
   if(this.bar)return
-  const may=this.data.may&&!this.fixed,box=this.bar=make('div','bk-canvas-tools');box.setAttribute('role','toolbar');box.setAttribute('aria-label','Drawing')
+  const may=this.data.may&&!this.fixed,box=this.bar=make('div','bk-canvas-tools');box.setAttribute('role','toolbar');box.setAttribute('aria-label',say('Drawing'))
   if(may){
    const letter=t=>Object.keys(canvasKeys).find(k=>canvasKeys[k]===t)?.toUpperCase()
    const add=(tool,label)=>{const b=this.button(tool,label,()=>{if(tool==='file')return this.askFile(this.free('file'));if(tool==='record')return this.find(this.free('record'));this.use(this.tool===tool?'choose':tool)},letter(tool));b.dataset.tool=tool;if(tool!=='file'&&tool!=='record')b.setAttribute('aria-pressed',tool===this.tool)
     // From the keyboard there is no place to point at, so it comes in the middle.
     b.onkeydown=e=>{if((e.key==='Enter'||e.key===' ')&&canvasSizes[tool]){e.preventDefault();this.start(tool)}};box.append(b)}
-   add('choose','Choose');add('hand','Move the view')
+   add('choose',say('Choose'));add('hand',say('Move the view'))
    for(const k of ['note','text','box','oval','frame','line','record'])if(this.data.kinds.includes(k))add(k,canvasNames[k])
-   if(this.data.kinds.includes('file')&&this.root.dataset.files)add('file','Picture or file')
-   const back=this.back=this.button('undo','Undo',()=>this.undo(),canvasMod+'Z'),again=this.again=this.button('redo','Redo',()=>this.undo(true),canvasMod+'Shift Z');back.dataset.first='';box.append(back,again)
+   if(this.data.kinds.includes('file')&&this.root.dataset.files)add('file',say('Picture or file'))
+   const back=this.back=this.button('undo',say('Undo'),()=>this.undo(),canvasMod+'Z'),again=this.again=this.button('redo',say('Redo'),()=>this.undo(true),canvasMod+'Shift Z');back.dataset.first='';box.append(back,again)
    this.root.append(box)
   }
-  const zoom=make('div','bk-canvas-zoom');zoom.setAttribute('role','toolbar');zoom.setAttribute('aria-label','View')
-  this.percent=make('button','','100%');this.percent.type='button';this.percent.title='Actual size';this.percent.onclick=()=>this.zoom(1)
-  zoom.append(this.button('out','Smaller',()=>this.zoom(this.view.z/1.25),'-'),this.percent,this.button('in','Larger',()=>this.zoom(this.view.z*1.25),'+'),this.button('fit','Show everything',()=>this.fit(),'1'));this.root.append(zoom)
-  if(may){const p=make('p','bk-canvas-blank','Press N for a note, or choose something below. Double-click writes anywhere.');this.root.append(p)}
+  const zoom=make('div','bk-canvas-zoom');zoom.setAttribute('role','toolbar');zoom.setAttribute('aria-label',say('View'))
+  this.percent=make('button','','100%');this.percent.type='button';this.percent.title=say('Actual size');this.percent.onclick=()=>this.zoom(1)
+  zoom.append(this.button('out',say('Smaller'),()=>this.zoom(this.view.z/1.25),'-'),this.percent,this.button('in',say('Larger'),()=>this.zoom(this.view.z*1.25),'+'),this.button('fit',say('Show everything'),()=>this.fit(),'1'));this.root.append(zoom)
+  if(may){const p=make('p','bk-canvas-blank',say('Press N for a note, or choose something below. Double-click writes anywhere.'));this.root.append(p)}
  }
  // showBar gives the buttons for what is chosen.
  showBar(){
@@ -424,20 +424,20 @@ class CanvasView{
   if(!list.length||!this.data.may||this.fixed||this.dragging){this.more?.remove();this.more=null;this.moreOf='';return}
   if(key!==this.moreOf||!this.more){
    const had=this.more?.contains(document.activeElement)&&document.activeElement.getAttribute('aria-label');this.more?.remove();this.moreOf=key
-   const box=this.more=make('div','bk-canvas-more');box.setAttribute('role','toolbar');box.setAttribute('aria-label','What is chosen')
+   const box=this.more=make('div','bk-canvas-more');box.setAttribute('role','toolbar');box.setAttribute('aria-label',say('What is chosen'))
    box.onpointerdown=e=>e.stopPropagation()
    if(list.some(x=>x.kind!=='record'&&x.kind!=='file'))for(const c of this.data.colors){const b=make('button','bk-color');b.type='button';b.dataset.color=c;b.title=c[0].toUpperCase()+c.slice(1);b.setAttribute('aria-label',b.title);b.setAttribute('aria-pressed',list.every(x=>x.color===c));b.onpointerdown=e=>e.preventDefault();b.onclick=()=>this.paint(c);box.append(b)}
    const x=list.length===1&&list[0]
-   if(x&&x.kind==='line')box.append(this.button('turn','Turn around',()=>this.act(()=>this.data.set(x.key,{from:x.to,to:x.from}))))
-   if(x&&x.kind!=='record'&&x.kind!=='file')box.append(this.button('edit','Write',()=>this.edit(x.key),'Enter'))
+   if(x&&x.kind==='line')box.append(this.button('turn',say('Turn around'),()=>this.act(()=>this.data.set(x.key,{from:x.to,to:x.from}))))
+   if(x&&x.kind!=='record'&&x.kind!=='file')box.append(this.button('edit',say('Write'),()=>this.edit(x.key),'Enter'))
    if(x&&canvasWords.includes(x.kind)&&!this.editing){
     const kinds=canvasWords.filter(k=>k!==x.kind&&this.data.kinds.includes(k))
     let makes=[];try{makes=JSON.parse(this.root.dataset.make||'[]')}catch{}
-    const pick=make('select');pick.setAttribute('aria-label','Turn into');pick.append(new Option('Turn into',''));kinds.forEach(k=>pick.append(new Option(canvasNames[k],k)));makes.forEach((m,i)=>pick.append(new Option(m.label,'make'+i)))
+    const pick=make('select');pick.setAttribute('aria-label',say('Turn into'));pick.append(new Option(say('Turn into'),''));kinds.forEach(k=>pick.append(new Option(canvasNames[k],k)));makes.forEach((m,i)=>pick.append(new Option(m.label,'make'+i)))
     pick.onchange=()=>{const v=pick.value;pick.value='';if(v.startsWith('make'))this.become(this.data.get(x.key),makes[v.slice(4)]);else if(v)this.act(()=>this.data.set(x.key,{kind:v}))};box.append(pick)
    }
-   if(list.some(x=>x.kind!=='line'))box.append(this.button('copy','Make a copy',()=>this.double(),canvasMod+'D'),this.button('front','To the front',()=>this.layerTo('front'),']'),this.button('back','To the back',()=>this.layerTo('back'),'['))
-   box.append(this.button('remove','Remove',()=>this.erase(),'Delete'));this.root.append(box)
+   if(list.some(x=>x.kind!=='line'))box.append(this.button('copy',say('Make a copy'),()=>this.double(),canvasMod+'D'),this.button('front',say('To the front'),()=>this.layerTo('front'),']'),this.button('back',say('To the back'),()=>this.layerTo('back'),'['))
+   box.append(this.button('remove',say('Remove'),()=>this.erase(),'Delete'));this.root.append(box)
    if(had)[...all('button',box)].find(b=>b.getAttribute('aria-label')===had)?.focus({preventScroll:true})
   }
   this.placeBar()
@@ -610,7 +610,7 @@ class CanvasView{
   if(e.target.closest?.('textarea')||!this.chosen.size)return false
   const list=this.carry();if(!list.length)return false
   e.preventDefault();e.clipboardData.setData('text/plain',list.map(x=>this.data.cards[x.key]?.number||(x.kind==='file'?'':x.text)).filter(Boolean).join('\n\n'))
-  e.clipboardData.setData('text/x-bk-canvas',JSON.stringify(list.map(x=>({...x,about:this.about}))));this.tell(list.length+' copied');return true
+  e.clipboardData.setData('text/x-bk-canvas',JSON.stringify(list.map(x=>({...x,about:this.about}))));this.tell(say('{1} copied',list.length));return true
  }
  paste(e){
   if(e.target.closest?.('textarea')||!this.data.may||this.fixed)return
@@ -623,12 +623,12 @@ class CanvasView{
   const key=this.place('note',at.x,at.y,{text:text.slice(0,this.data.limit||4000)}),el=this.els.get(key),need=Math.ceil((one('.bk-words',el).scrollHeight+8)/canvasGrid)*canvasGrid;if(need>120)this.act(()=>this.data.set(key,{h:Math.min(need,1200)}))
  }
  // ---- The server
- later(ms=300){this.say('Saving');this.first??=Date.now();clearTimeout(this.timer);this.timer=setTimeout(()=>this.sync(),Math.max(0,Math.min(ms,this.first+1500-Date.now())))}
+ later(ms=300){this.tells('Saving');this.first??=Date.now();clearTimeout(this.timer);this.timer=setTimeout(()=>this.sync(),Math.max(0,Math.min(ms,this.first+1500-Date.now())))}
  async sync(look){
   if(this.running){this.more_=this.more_||look||1;return}
   if(look&&this.dragging){this.wants=true;return}
   const steps=this.data.may&&!this.fixed?this.data.steps():[]
-  if(!steps.length&&!look){this.first=undefined;this.say('');return}
+  if(!steps.length&&!look){this.first=undefined;this.tells('');return}
   this.running=true;clearTimeout(this.timer);this.first=undefined
   const gone=new Map([...this.data.removed]),sent=this.data.sent(steps),since=this.data.at
   try{
@@ -641,12 +641,12 @@ class CanvasView{
    if(first)this.tools()
    this.draw()
    if(first)this.open()
-   const left=this.data.steps().length;this.say(left?'Saving':steps.length?'Saved':'');if(left&&!this.dragging)this.later()
+   const left=this.data.steps().length;this.tells(left?'Saving':steps.length?'Saved':'');if(left&&!this.dragging)this.later()
   }catch(e){
    for(const s of steps)if(s.do&&!this.data.now.has(s.key))this.data.removed.set(s.key,gone.get(s.key)??s.was)
    else if(s.layer&&this.data.get(s.key))this.data.set(s.key,{layer:s.layer})
-   if(e.final){this.say('Not saved');if(!this.ready)this.root.append(make('p','bk-canvas-blank',e.message));else notice(e.message)}
-   else{this.say(steps.length?'Not saved yet. Trying again.':'');this.retry=Math.min(this.retry+1,6);clearTimeout(this.timer);this.timer=setTimeout(()=>this.sync(look),1000*2**(this.retry-1))}
+   if(e.final){this.tells('Not saved');if(!this.ready)this.root.append(make('p','bk-canvas-blank',e.message));else notice(e.message)}
+   else{this.tells(steps.length?'Not saved yet. Trying again.':'');this.retry=Math.min(this.retry+1,6);clearTimeout(this.timer);this.timer=setTimeout(()=>this.sync(look),1000*2**(this.retry-1))}
   }finally{this.running=false}
   if(this.more_){const again=this.more_;this.more_=0;this.sync(again===true)}
  }

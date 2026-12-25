@@ -394,24 +394,24 @@ func (a *Engine) rulesInWords(r *Resource, f Field) []string {
 	o, out := f.Own, []string{}
 	if o.Required {
 		if words := a.testWords(r, o.When, o.Any); words != "" {
-			out = append(out, "Needed when "+words)
+			out = append(out, a.sayWith("Needed when {1}", words))
 		} else {
-			out = append(out, "Needed")
+			out = append(out, a.say("Needed"))
 		}
 	}
 	if f.Unique {
-		out = append(out, "Different for every record")
+		out = append(out, a.say("Different for every record"))
 	}
 	if g := r.fieldOrNil(o.Depends); g != nil {
-		out = append(out, "Choices depend on "+g.Label)
+		out = append(out, a.sayWith("Choices depend on {1}", g.Label))
 	}
 	switch {
 	case o.Lowest != nil && o.Highest != nil:
-		out = append(out, "From "+plain(*o.Lowest)+" to "+plain(*o.Highest))
+		out = append(out, a.sayWith("From {1} to {2}", plain(*o.Lowest), plain(*o.Highest)))
 	case o.Lowest != nil:
-		out = append(out, "At least "+plain(*o.Lowest))
+		out = append(out, a.sayWith("At least {1}", plain(*o.Lowest)))
 	case o.Highest != nil:
-		out = append(out, "At most "+plain(*o.Highest))
+		out = append(out, a.sayWith("At most {1}", plain(*o.Highest)))
 	}
 	return out
 }

@@ -325,7 +325,7 @@ func (a *Engine) declaredChanges(r *Resource, x Row, d Action, inputs Row) []Row
 				}
 			}
 			if len(f.Enum) > 0 {
-				return label(fmt.Sprint(v))
+				return a.word(fmt.Sprint(v))
 			}
 			return fmt.Sprint(v)
 		}

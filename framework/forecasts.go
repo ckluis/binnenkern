@@ -373,7 +373,7 @@ func (a *Engine) forecast(name string, ask url.Values, editor bool) (Row, error)
 		return nil, forbidden
 	}
 	main := a.main()
-	d := main.config.Forecasts[name]
+	d := a.config.Forecasts[name]
 	r := main.resource(d.Resource)
 	period := cmp.Or(ask.Get("period"), "current")
 	if period == "current" {

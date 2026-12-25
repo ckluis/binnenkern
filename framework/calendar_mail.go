@@ -177,33 +177,46 @@ func (c *planner) write(s *State, box *mailing, m *meeting, p Row, to, ics strin
 		name = argString(p, c.name)
 	}
 	organizer := num(m.row[c.organizer])
+	words := c.speech(p)
 	in := Row{f.About: joinRecord(c.meetings.Route, m.id), f.At: now.Format(time.RFC3339Nano), f.To: recipient{name, to}.String(), f.Author: float64(organizer),
-		f.Subject: cut(what+": "+cleanLine(argString(m.row, c.title))+", "+m.when(m.start, m.end), cmp.Or(box.r.field(f.Subject).Limit, 250)),
-		f.Body:    cut(c.letter(what, m, name), cmp.Or(box.r.field(f.Body).Limit, 10000)),
+		f.Subject: cut(words.with(what+": {1}, {2}", cleanLine(argString(m.row, c.title)), m.when(m.start, m.end, words)), cmp.Or(box.r.field(f.Subject).Limit, 250)),
+		f.Body:    cut(c.letter(what, m, name, words), cmp.Or(box.r.field(f.Body).Limit, 10000)),
 		f.Status:  mailQueued, f.Tries: 0.0, f.Next: now.Add(mailHold).Format(time.RFC3339Nano), c.Email: ics}
 	_, e := box.full.applyDocument(s, *box.r, 0, in, true, keptAction)
 	return e
 }
 
+// speech is the language of somebody who gets an invitation: their own when they
+// work here, and otherwise the one of the company.
+func (c *planner) speech(p Row) *phrases {
+	full := c.a.writer()
+	locale := full.companyLocale()
+	if p != nil && p[c.user] != nil {
+		locale = cmpOr(full.personLocale(num(p[c.user])), full.companyLocale())
+	}
+	return full.phrases(full.config.Regions[cmp.Or(locale, full.config.Defaults.Locale)].Language)
+}
+
 // letter is what somebody without a calendar program reads.
-func (c *planner) letter(what string, m *meeting, name string) string {
+func (c *planner) letter(what string, m *meeting, name string, p *phrases) string {
 	who := c.a.named(num(m.row[c.organizer]))
 	first, _, _ := strings.Cut(name, " ")
-	var b strings.Builder
-	b.WriteString("Hello " + first)
-	text := strings.TrimSpace(b.String()) + ",\n\n"
+	text := p.say("Hello,") + "\n\n"
+	if first != "" {
+		text = p.with("Hello {1},", first) + "\n\n"
+	}
 	title := argString(m.row, c.title)
 	switch what {
 	case "Canceled":
-		text += "This meeting does not take place, or you do not have to come any more.\n\n"
+		text += p.say("This meeting does not take place, or you do not have to come any more.") + "\n\n"
 	case "Changed":
-		text += "Something about this meeting changed. This is how it is now.\n\n"
+		text += p.say("Something about this meeting changed. This is how it is now.") + "\n\n"
 	default:
-		text += who + " invites you to a meeting.\n\n"
+		text += p.with("{1} invites you to a meeting.", who) + "\n\n"
 	}
-	text += title + "\n" + m.when(m.start, m.end) + "\n"
+	text += title + "\n" + m.when(m.start, m.end, p) + "\n"
 	if m.repeat != nil {
-		text += m.repeat.words() + "\n"
+		text += m.repeat.words(p) + "\n"
 	}
 	if v := argString(m.row, c.place); v != "" {
 		text += v + "\n"
@@ -213,48 +226,50 @@ func (c *planner) letter(what string, m *meeting, name string) string {
 			for _, day := range sortedKeys(m.moved) {
 				was, _ := momentOf(day)
 				if y := m.moved[day]; y[c.cskipped] == true {
-					text += "Not on " + m.day(was) + "\n"
+					text += p.with("Not on {1}", m.day(was, p)) + "\n"
 				} else {
 					start, _ := momentOf(y[c.cstart])
 					end, _ := momentOf(y[c.cend])
-					text += m.day(was) + " moves to " + m.when(start, end) + "\n"
+					text += p.with("{1} moves to {2}", m.day(was, p), m.when(start, end, p)) + "\n"
 				}
 			}
 		}
 		names := []string{who}
-		for _, p := range m.people {
+		for _, x := range m.people {
 			switch {
-			case p[c.user] != nil:
-				names = append(names, c.a.named(num(p[c.user])))
-			case argString(p, c.name) != "":
-				names = append(names, argString(p, c.name))
+			case x[c.user] != nil:
+				names = append(names, c.a.named(num(x[c.user])))
+			case argString(x, c.name) != "":
+				names = append(names, argString(x, c.name))
 			}
 		}
-		text += "With " + listed(names) + "\n"
+		text += p.with("With {1}", p.listed(names)) + "\n"
 		if v := argString(m.row, c.text); v != "" {
 			text += "\n" + v + "\n"
 		}
-		text += "\nYou can answer with the buttons of your mail program, or write back.\n"
+		text += "\n" + p.say("You can answer with the buttons of your mail program, or write back.") + "\n"
 	}
-	return text + "\nKind regards,\n" + who + "\n" + c.a.companyName()
+	return text + "\n" + p.say("Kind regards,") + "\n" + who + "\n" + c.a.companyName()
 }
 
 // day and when say a time the way people read it, in the zone of the meeting.
-func (m *meeting) day(t time.Time) string { return t.In(m.zone).Format("Monday 2 January 2006") }
-func (m *meeting) when(start, end time.Time) string {
+func (m *meeting) day(t time.Time, p *phrases) string {
+	return p.when(t.In(m.zone), "Monday 2 January 2006")
+}
+func (m *meeting) when(start, end time.Time, p *phrases) string {
 	start, end = start.In(m.zone), end.In(m.zone)
 	if m.whole() {
 		end = end.AddDate(0, 0, -1)
 		if !end.After(start) {
-			return m.day(start)
+			return m.day(start, p)
 		}
-		return m.day(start) + " to " + m.day(end)
+		return p.with("{1} to {2}", m.day(start, p), m.day(end, p))
 	}
 	zone := " (" + strings.ReplaceAll(m.zone.String(), "_", " ") + ")"
 	if start.Format(time.DateOnly) == end.Format(time.DateOnly) {
-		return m.day(start) + ", " + start.Format("15:04") + " to " + end.Format("15:04") + zone
+		return p.with("{1} to {2}", m.day(start, p)+", "+start.Format("15:04"), end.Format("15:04")) + zone
 	}
-	return m.day(start) + ", " + start.Format("15:04") + " to " + m.day(end) + ", " + end.Format("15:04") + zone
+	return p.with("{1} to {2}", m.day(start, p)+", "+start.Format("15:04"), m.day(end, p)+", "+end.Format("15:04")) + zone
 }
 
 // message is the calendar of one invitation.
@@ -460,12 +475,13 @@ func (c *planner) guestSays(s *State, box *mailing, x *received, event []icsLine
 	if e := c.says(s, m, guest, answer, at); e != nil {
 		return "", "", e
 	}
-	what := map[string]string{answerYes: " comes", answerNo: " does not come", answerMaybe: " may come"}[answer]
+	p := c.speech(nil)
+	what := p.with(map[string]string{answerYes: "{1} comes", answerNo: "{1} does not come", answerMaybe: "{1} may come"}[answer], name)
 	if at != "" {
 		t, _ := momentOf(at)
-		what += " on " + m.day(t)
+		what = p.with("{1} on {2}", what, m.day(t, p))
 	}
-	out["answered"], out["answer"] = name+what+".", answer
+	out["answered"], out["answer"] = what+".", answer
 	return answer, comment, nil
 }
 

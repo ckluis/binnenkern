@@ -16,7 +16,7 @@
 {{define "says"}}{{with .Wrong}}<p class="ac-say" data-bad role="alert">{{.}}</p>{{end}}{{with .Done}}<p class="ac-say" role="status">{{.}}</p>{{end}}{{end}}
 {{define "state"}}{{if .State}}<span class="po-state" data-tone="{{.Tone}}">{{.State}}</span>{{end}}{{end}}
 {{define "input"}}<label class="ac-field"><span>{{.Label}}{{if .Optional}} <small>optional</small>{{end}}</span>
-{{if .Choices}}<select name="{{.Name}}">{{$v := .Value}}{{range .Choices}}<option{{if eq . $v}} selected{{end}}>{{.}}</option>{{end}}</select>
+{{if .Choices}}<select name="{{.Name}}">{{$v := .Value}}{{range .Choices}}<option value="{{.}}"{{if eq . $v}} selected{{end}}>{{word .}}</option>{{end}}</select>
 {{else if eq .Kind "long"}}<textarea name="{{.Name}}" rows="6" maxlength="{{.Most}}"{{if not .Optional}} required{{end}}>{{.Value}}</textarea>
 {{else}}<input name="{{.Name}}" value="{{.Value}}" maxlength="{{.Most}}"{{if eq .Kind "date"}} type="date"{{else if eq .Kind "email"}} type="email" autocomplete="email"{{else if eq .Kind "phone"}} type="tel" autocomplete="tel"{{end}}{{if eq .Name "name"}} autocomplete="name"{{else if eq .Name "company"}} autocomplete="organization"{{end}}{{if not .Optional}} required{{end}}>{{end}}
 {{with .Hint}}<small>{{.}}</small>{{end}}</label>{{end}}
@@ -96,7 +96,7 @@
 {{define "check"}}{{template "top" .}}
 <p class="po-back"><a href="{{.Back.Href}}">{{.Back.Label}}</a></p>
 <div class="po-title"><div><h1>{{.Title}}</h1><p>Look at your order before you send it.</p></div></div>{{template "says" .}}
-{{if .Gone}}<p class="po-card po-gone" role="status">{{.Gone}} cannot be ordered here and {{if .Many}}are{{else}}is{{end}} left out. Ask us if you need {{if .Many}}them{{else}}it{{end}}.</p>{{end}}
+{{if .Gone}}<p class="po-card po-gone" role="status">{{if .Many}}{{.Gone}} cannot be ordered here and are left out. Ask us if you need them.{{else}}{{.Gone}} cannot be ordered here and is left out. Ask us if you need it.{{end}}</p>{{end}}
 {{if not .Failed}}<div class="po-page"><section class="po-card po-table po-lines"><table><thead><tr>{{range .Heads}}<th{{if .Number}} data-number{{end}}>{{.Label}}</th>{{end}}</tr></thead><tbody>{{range .Lines}}<tr>{{range $i, $c := .}}<td{{if $i}} data-label="{{.Label}}"{{end}} class="{{if not $i}}po-name{{else if not .Text}}po-empty{{end}}"{{if .Number}} data-number{{end}}>{{.Text}}</td>{{end}}</tr>{{end}}</tbody></table>
 <dl class="po-sums">{{range .Totals}}<div><dt>{{.Label}}</dt><dd>{{.Text}}</dd></div>{{end}}</dl></section>
 <aside><section class="po-card po-form"><form method="post" action="{{.Action}}"><input type="hidden" name="form" value="{{.Nonce}}"><input type="hidden" name="total" value="{{.Total}}">{{range .Hidden}}<input type="hidden" name="{{.Name}}" value="{{.Quantity}}">{{end}}
@@ -187,6 +187,6 @@
 {{if .Forms}}<h2 class="po-part">Public forms</h2><p class="po-dim">Link to these from your website. Everybody can fill them in without a sign-in.</p><ul class="po-links">{{range .Forms}}<li><a href="{{.Href}}" target="_blank" rel="noopener">{{.Title}}</a><small>{{.Href}}</small></li>{{end}}</ul>{{end}}</div>{{end}}
 {{define "outsiderrow"}}<li><a href="/outsiders?person={{.ID}}"><i class="ac-avatar" aria-hidden="true">{{.Initial}}</i><span class="ac-who"><strong>{{.Name}}</strong><small>{{.Address}}</small></span><span>{{.Customer}}</span><span class="ac-state" data-kind="{{.Kind}}">{{.State}}</span><small class="ac-seen">{{if .Account}}{{.Seen}}{{end}}</small></a></li>{{end}}
 {{define "outsiderdo"}}<form data-plain method="post" action="/outsiders" class="po-do"><input type="hidden" name="person" value="{{.ID}}">
-{{if eq .State "Stopped"}}<button class="ac-go" name="do" value="back">Let back in</button>
+{{if .Stopped}}<button class="ac-go" name="do" value="back">Let back in</button>
 {{else}}{{if .Mails}}<button class="ac-go" name="mail" value="yes">{{if .Account}}Email a new link{{else}}Invite by email{{end}}</button>{{end}}<button class="{{if .Mails}}ac-button{{else}}ac-go{{end}}" name="do" value="invite">{{if .Account}}Make a new link{{else}}Make a link to invite{{end}}</button>
 {{if .Account}}<button class="ac-button" name="do" value="stop" data-bad>Stop access</button>{{end}}{{end}}</form>{{end}}

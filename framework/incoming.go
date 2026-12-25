@@ -680,11 +680,11 @@ func (m *mailing) lastAuthor(route string, id int, answered Row) any {
 // acknowledge tells the sender that the email arrived, with the number of the
 // new record. It has no author, and says so to other programs.
 func (a *Engine) acknowledge(s *State, m *mailing, x *received, route string, id int) error {
-	b := &Engine{actor: a.actor, config: a.config, model: a.model, state: *s, opt: a.opt}
+	said := a.amid(s).towards(route, id)
 	at := a.now()
 	_, e := m.full.applyDocument(s, *m.r, 0, Row{m.Emails.About: joinRecord(route, id), m.Emails.At: at.Format(time.RFC3339Nano), m.Emails.To: x.from.String(),
-		m.Emails.Subject: cut(b.mailText(m.Incoming.Subject, route, id, ""), cmp.Or(m.r.field(m.Emails.Subject).Limit, 250)),
-		m.Emails.Body:    b.mailText(m.Incoming.Body, route, id, ""), m.Emails.Status: mailQueued, m.Emails.Tries: 0.0, m.Emails.Next: at.Format(time.RFC3339Nano)}, true, keptAction)
+		m.Emails.Subject: cut(said.mailText(said.config.Mail.Incoming.Subject, route, id, ""), cmp.Or(m.r.field(m.Emails.Subject).Limit, 250)),
+		m.Emails.Body:    said.mailText(said.config.Mail.Incoming.Body, route, id, ""), m.Emails.Status: mailQueued, m.Emails.Tries: 0.0, m.Emails.Next: at.Format(time.RFC3339Nano)}, true, keptAction)
 	return e
 }
 

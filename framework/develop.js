@@ -17,7 +17,7 @@ function changed(el){
 // Drafts of a closed side panel, and what is being sent or dragged, live in live.js.
 const writing=()=>busy||drag||drafts.size>0||document.querySelector('[data-dirty],:popover-open')||Array.from(written).some(changed)
 
-function say(text){
+function tell(text){
  let box=document.querySelector('[data-develop]')
  if(!text)return box?.remove()
  if(!box){
@@ -51,13 +51,13 @@ async function look(){
   if(!response.ok)return
   const now=await response.json()
   if(now.styles!==seen.styles){seen.styles=now.styles;restyle()}
-  if(now.pages===seen.pages&&now.others===seen.others){refused='';say('');return}
+  if(now.pages===seen.pages&&now.others===seen.others){refused='';tell('');return}
   const state=now.pages+now.others
   if(state===refused)return
-  if(writing()){say('A file of this page was saved. It shows once you save what you are writing, or when you refresh.');return}
+  if(writing()){tell('A file of this page was saved. It shows once you save what you are writing, or when you refresh.');return}
   // A page that no longer works would take this script along. Say what is wrong instead.
   const page=await fetch(location.href,{headers:{Accept:'text/html','X-By-Itself':'1'}})
-  if(!page.ok){refused=state;say('A saved file does not work yet: '+(await page.text()).slice(0,300));return}
+  if(!page.ok){refused=state;tell('A saved file does not work yet: '+(await page.text()).slice(0,300));return}
   if(writing())return
   sessionStorage.setItem(places,JSON.stringify([location.href,...scrolling().map(el=>[el.scrollLeft,el.scrollTop])]))
   location.reload()

@@ -248,7 +248,7 @@ func (v *view) freeTimes(in Row) (Row, error) {
 	out, zone := []Row{}, v.zone()
 	for _, x := range list {
 		a, b := x.from.In(zone), x.to.In(zone)
-		out = append(out, Row{"start": x.from.Format(momentText), "end": x.to.Format(momentText), "date": a.Format(time.DateOnly), "from": a.Format("15:04"), "lastDate": b.Format(time.DateOnly), "until": b.Format("15:04"), "text": a.Format("Mon 2 Jan, 15:04") + " to " + b.Format("15:04")})
+		out = append(out, Row{"start": x.from.Format(momentText), "end": x.to.Format(momentText), "date": a.Format(time.DateOnly), "from": a.Format("15:04"), "lastDate": b.Format(time.DateOnly), "until": b.Format("15:04"), "text": v.a.sayWith("{1} to {2}", v.a.when(a, "Mon 2 Jan, 15:04"), b.Format("15:04"))})
 	}
 	return Row{"times": out, "minutes": minutes, "zone": zone.String()}, nil
 }
@@ -361,7 +361,7 @@ func (v *view) invitable(words, about string) (Row, error) {
 	out, words := []Row{}, strings.ToLower(strings.TrimSpace(words))
 	for _, p := range c.colleagues() {
 		if p["me"] != true && strings.Contains(strings.ToLower(p["name"].(string)), words) && len(out) < 8 {
-			out = append(out, Row{"user": p["id"], "name": p["name"], "detail": "Colleague"})
+			out = append(out, Row{"user": p["id"], "name": p["name"], "detail": v.a.say("Colleague")})
 		}
 	}
 	people := v.a.config.Mail.People
@@ -378,7 +378,7 @@ func (v *view) invitable(words, about string) (Row, error) {
 			return
 		}
 		_, domain, _ := strings.Cut(address, "@")
-		detail := "At " + domain
+		detail := v.a.sayWith("At {1}", domain)
 		if f != nil && !f.protected() {
 			detail = address
 		}
@@ -593,7 +593,7 @@ func (a *Engine) awaited(marks map[string]mark) []Row {
 		if o.whole() {
 			day = o.start.UTC()
 		}
-		x := Row{"key": calendarTag + key, "resource": c.meetings.Route, "id": o.id, "version": o.row["version"], "title": argString(o.row, c.title), "number": "", "detail": detail, "value": shortWhen(o, zone, now), "due": day.Format(time.DateOnly), "href": c.path(o.id, was), "actions": []Row{}}
+		x := Row{"key": calendarTag + key, "resource": c.meetings.Route, "id": o.id, "version": o.row["version"], "title": argString(o.row, c.title), "number": "", "detail": detail, "value": shortWhen(a.words(), o, zone, now), "due": day.Format(time.DateOnly), "href": c.path(o.id, was), "actions": []Row{}}
 		if !o.whole() {
 			x["time"] = day.Format("15:04")
 		}
@@ -609,16 +609,16 @@ func (a *Engine) awaited(marks map[string]mark) []Row {
 			key := fmt.Sprintf("soon-%d-%s", o.id, o.was.Format(compactMoment))
 			if !marks[calendarTag+key].read {
 				x := row(key, o, cmp.Or(argString(o.row, c.place), "Starts soon"))
-				x["value"] = "Starts at " + o.start.In(zone).Format("15:04")
+				x["value"] = a.sayWith("Starts at {1}", o.start.In(zone).Format("15:04"))
 				out = append(out, x)
 			}
 			continue
 		}
 		if answer == answerOpen && !asked[o.id] {
 			asked[o.id] = true
-			detail := a.named(num(o.row[c.organizer])) + " invites you"
+			detail := a.sayWith("{1} invites you", a.named(num(o.row[c.organizer])))
 			if o.repeat != nil {
-				detail += ". " + o.repeat.words()
+				detail += ". " + o.repeat.words(a.words())
 			}
 			x := row(fmt.Sprintf("ask-%d", o.id), o, detail)
 			x["answers"] = true
@@ -648,7 +648,7 @@ func (c *planner) news(s *State, now time.Time, zone *time.Location, marks map[s
 		o := occurrence{m, m.start, m.start, m.end}
 		key := fmt.Sprintf("off-%d-%d", m.id, num(x[c.sequence]))
 		if said, in := o.answerFrom(me); in && said != answerNo && !marks[calendarTag+key].read {
-			out = append(out, row(key, o, c.a.named(num(x[c.organizer]))+" called it off"))
+			out = append(out, row(key, o, c.a.sayWith("{1} called it off", c.a.named(num(x[c.organizer])))))
 		}
 	}
 	// Who said no to a meeting of the caller.

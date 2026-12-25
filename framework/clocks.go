@@ -7,6 +7,7 @@ import (
 	"math"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -425,11 +426,11 @@ func (a *Engine) clocksOf(route string, x Row) []Row {
 		if since, ok := momentOf(stored[c.since]); ok {
 			spent += o.between(since, now)
 		}
-		y := Row{"name": c.name, "label": c.Label, "state": state, "spent": spanText(spent), "due": argString(stored, c.due), "stopped": argString(stored, c.stopped), "target": "", "left": "", "share": 0, "late": false, "close": false, "tone": ""}
+		y := Row{"name": c.name, "label": a.say(c.Label), "state": state, "spent": spanText(a.words(), spent), "due": argString(stored, c.due), "stopped": argString(stored, c.stopped), "target": "", "left": "", "share": 0, "late": false, "close": false, "tone": ""}
 		if v := stored[c.target]; v != nil {
 			target := durationOf(v)
 			left := target - spent
-			y["target"], y["left"] = spanText(target), spanText(max(left, -left))
+			y["target"], y["left"] = spanText(a.words(), target), spanText(a.words(), max(left, -left))
 			if target > 0 {
 				y["share"] = int(min(100, 100*spent/target))
 			}
@@ -455,15 +456,15 @@ func (a *Engine) clocksOf(route string, x Row) []Row {
 }
 
 // spanText writes a length of time the way people say it.
-func spanText(d time.Duration) string {
+func spanText(p *phrases, d time.Duration) string {
 	m := int(d.Round(time.Minute).Minutes())
 	switch {
 	case m < 60:
-		return fmt.Sprintf("%d min", m)
+		return p.with("{1} min", strconv.Itoa(m))
 	case m%60 == 0 || m >= 24*60:
-		return fmt.Sprintf("%d h", (m+30)/60)
+		return p.with("{1} h", strconv.Itoa((m+30)/60))
 	}
-	return fmt.Sprintf("%d h %d min", m/60, m%60)
+	return p.with("{1} h {2} min", strconv.Itoa(m/60), strconv.Itoa(m%60))
 }
 
 // hoursSince is how long ago a moment was, or 0 for one that is still to come.

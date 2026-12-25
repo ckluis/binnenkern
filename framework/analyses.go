@@ -219,7 +219,7 @@ func (a *Engine) subjectTitle(x Subject, f *Field, key any) string {
 		if x.None != "" {
 			return x.None
 		}
-		return "Without " + strings.ToLower(x.Label)
+		return a.sayWith("Without {1}", lowerFirst(x.Label))
 	}
 	if f.Ref != "" {
 		r := main.resource(f.Ref)
@@ -229,7 +229,7 @@ func (a *Engine) subjectTitle(x Subject, f *Field, key any) string {
 		return x.Label + " " + plain(key)
 	}
 	if len(f.Enum) > 0 {
-		return label(plain(key))
+		return a.word(plain(key))
 	}
 	return plain(key)
 }
@@ -341,7 +341,7 @@ func (a *Engine) analysis(name string, ask url.Values, editor bool) (Row, error)
 		return nil, forbidden
 	}
 	main := a.main()
-	d = main.config.Analyses[name]
+	d = a.config.Analyses[name]
 	by := ask.Get("by")
 	only := map[string][]any{}
 	chosen := []Row{}

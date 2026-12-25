@@ -876,11 +876,11 @@ func (a *Engine) schedules() []Row {
 		every := ""
 		switch x.Every {
 		case "day":
-			every = "Every day"
+			every = a.say("Every day")
 		case "week":
-			every = "Every " + label(x.On)
+			every = a.sayWith("Every {1}", lowerIn(a, x.On))
 		case "month":
-			every = "Every month on day " + x.On
+			every = a.sayWith("Every month on day {1}", x.On)
 		}
 		out = append(out, Row{"name": name, "label": x.Label, "description": x.Description, "resource": x.Resource, "every": every, "on": on, "since": since, "next": next, "count": count, "runs": runs, "failing": failing, "result": x.Result, "href": address("/"+x.Resource, url.Values{"scope": {x.Scope}}), "may": a.maySchedule(x), "held": full.opt.HoldSchedules})
 	}

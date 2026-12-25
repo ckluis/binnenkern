@@ -648,7 +648,7 @@ func (a *Engine) away(route, month string, people []Row) (Row, error) {
 	today := a.day(0)
 	days := []Row{}
 	for t := first; !t.After(last); t = t.AddDate(0, 0, 1) {
-		days = append(days, Row{"date": dayText(t), "number": t.Day(), "name": t.Format("Mon")[:2], "today": dayText(t) == today, "rest": t.Weekday() == time.Saturday || t.Weekday() == time.Sunday, "away": 0})
+		days = append(days, Row{"date": dayText(t), "number": t.Day(), "name": firstTwo(a.when(t, "Mon")), "today": dayText(t) == today, "rest": t.Weekday() == time.Saturday || t.Weekday() == time.Sunday, "away": 0})
 	}
 	public, open := main.inView(r, g.Public), main.inView(r, g.Open)
 	calendar := ""
@@ -720,7 +720,7 @@ func (a *Engine) away(route, month string, people []Row) (Row, error) {
 				if cells[i]["state"] == "" || state == "away" {
 					cells[i]["state"] = state
 				}
-				cells[i]["half"], cells[i]["title"], cells[i]["href"] = part < 1, title+", "+periodText(from, until), href
+				cells[i]["half"], cells[i]["title"], cells[i]["href"] = part < 1, title+", "+a.words().part(periodText(from, until)), href
 				if state == "away" {
 					sum += part
 					day["away"] = day["away"].(int) + 1
@@ -739,6 +739,6 @@ func (a *Engine) away(route, month string, people []Row) (Row, error) {
 		}
 		list = append(list, Row{"id": id, "title": a.recordTitle(*who, x), "href": a.recordPath(who.Route, id), "row": a.context(*who, x, 1), "days": cells, "sum": sum})
 	}
-	return Row{"label": g.Label, "month": first.Format("2006-01"), "name": first.Format("January 2006"), "before": first.AddDate(0, -1, 0).Format("2006-01"), "next": first.AddDate(0, 1, 0).Format("2006-01"),
+	return Row{"label": g.Label, "month": first.Format("2006-01"), "name": a.when(first, "January 2006"), "before": first.AddDate(0, -1, 0).Format("2006-01"), "next": first.AddDate(0, 1, 0).Format("2006-01"),
 		"current": first.Format("2006-01") == today[:7], "days": days, "people": list, "today": now}, nil
 }

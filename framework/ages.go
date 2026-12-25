@@ -5,6 +5,7 @@ import (
 	"maps"
 	"net/url"
 	"slices"
+	"strconv"
 	"time"
 )
 
@@ -40,7 +41,7 @@ func (b *bucket) age(v *view, c Collection, x Row) {
 		return
 	}
 	if b.Ages == nil {
-		b.Ages = c.Ages.steps()
+		b.Ages = c.Ages.steps(v.a.words())
 	}
 	at := 0
 	if days, ok := v.a.daysSince(x[c.Ages.Date]); ok {
@@ -50,23 +51,23 @@ func (b *bucket) age(v *view, c Collection, x Row) {
 	}
 	b.Ages[at].add(v, Collection{Sum: c.Sum}, x)
 }
-func (g *Ages) steps() []*bucket {
+func (g *Ages) steps(p *phrases) []*bucket {
 	out := make([]*bucket, len(g.Days)+1)
 	for i := range out {
-		out[i] = &bucket{Label: g.label(i)}
+		out[i] = &bucket{Label: g.label(p, i)}
 	}
 	return out
 }
-func (g *Ages) label(i int) string {
+func (g *Ages) label(p *phrases, i int) string {
 	switch {
 	case i == 0 && g.First != "":
 		return g.First
 	case i == 0:
-		return fmt.Sprintf("Up to %d days", g.Days[0])
+		return p.with("Up to {1} days", strconv.Itoa(g.Days[0]))
 	case i == len(g.Days):
-		return fmt.Sprintf("Over %d days", g.Days[i-1])
+		return p.with("Over {1} days", strconv.Itoa(g.Days[i-1]))
 	}
-	return fmt.Sprintf("%d–%d days", g.Days[i-1]+1, g.Days[i])
+	return p.with("{1}–{2} days", strconv.Itoa(g.Days[i-1]+1), strconv.Itoa(g.Days[i]))
 }
 
 // finishAges rounds each step and links it to the records behind it.
@@ -75,7 +76,7 @@ func (a *Engine) finishAges(b *bucket, c Collection, unit string, args url.Value
 		return
 	}
 	if b.Ages == nil {
-		b.Ages = c.Ages.steps()
+		b.Ages = c.Ages.steps(a.words())
 	}
 	for i, step := range b.Ages {
 		if isMoney(unit) {

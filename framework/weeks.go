@@ -119,7 +119,7 @@ func (a *Engine) weekGrid(route, day string, person any, extra ...string) (*week
 		Free: a.mayWrite(route, false, a.policy == nil) && a.mayWrite(route, true, a.policy == nil)}
 	for i := range 7 {
 		d := first.AddDate(0, 0, i)
-		s.Days = append(s.Days, weekCell{Day: dayText(d), Name: d.Format("Mon"), Number: d.Day(), Today: dayText(d) == a.day(0), Rest: i > 4})
+		s.Days = append(s.Days, weekCell{Day: dayText(d), Name: a.when(d, "Mon"), Number: d.Day(), Today: dayText(d) == a.day(0), Rest: i > 4})
 	}
 	at := map[string]*weekRow{}
 	row := func(key string, ids []int) *weekRow {

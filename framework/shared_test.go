@@ -47,8 +47,8 @@ func TestRolesShareTheFields(t *testing.T) {
 		t.Fatal(e)
 	}
 	defer a.Close()
-	one, _ := a.roleModel("helper", a.config.Policies["helper"])
-	two, trims := a.roleModel("other", a.config.Policies["other"])
+	one, _ := a.roleModel(a, "helper", a.config.Policies["helper"])
+	two, trims := a.roleModel(a, "other", a.config.Policies["other"])
 	if &one[0] != &two[0] {
 		t.Error("two copies")
 	}

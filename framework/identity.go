@@ -238,6 +238,8 @@ func (a *Engine) as(id Identity) *Engine {
 	b.state.Subscription = a.state.Subscription
 	b.state.Rollouts = a.state.Rollouts
 	b.opt.Dir = a.opt.Dir
+	spoken := b.inLanguage()
+	policy = b.config.Policies[id.Role]
 	b.opt.AppPrefix = a.opt.AppPrefix
 	b.opt.Release = a.opt.Release
 	b.opt.Operations = a.opt.Operations
@@ -252,6 +254,9 @@ func (a *Engine) as(id Identity) *Engine {
 		b.compiled = a.compiled
 		b.state = a.state
 		b.model = a.model
+		if spoken != nil {
+			b.model = spoken
+		}
 		// What people say to each other and write together is read where they did
 		// so, also by an administrator. The same goes for meetings, of which the
 		// calendar shows that somebody is busy.
@@ -264,11 +269,11 @@ func (a *Engine) as(id Identity) *Engine {
 			hidden = append(hidden, c.Services.Resource)
 		}
 		if len(hidden) > 0 {
-			b.model = slices.DeleteFunc(slices.Clone(a.model), func(r Resource) bool { return slices.Contains(hidden, r.Route) })
+			b.model = slices.DeleteFunc(slices.Clone(b.model), func(r Resource) bool { return slices.Contains(hidden, r.Route) })
 		}
 		return b
 	}
-	catalog, model := a.roleModel(id.Role, policy)
+	catalog, model := a.roleModel(b, id.Role, policy)
 	b.model = model
 	visible := map[string]func(Row) bool{}
 	for _, res := range catalog {
@@ -380,10 +385,9 @@ type roleModels struct {
 	known []roleModel
 }
 
-func (a *Engine) roleModel(role string, policy Policy) (catalog, model []Resource) {
+func (a *Engine) roleModel(reader *Engine, role string, policy Policy) (catalog, model []Resource) {
 	var words strings.Builder
-	x := a.execution()
-	fmt.Fprint(&words, a.version, x.Language)
+	fmt.Fprint(&words, a.version, reader.execution().Language)
 	for _, p := range a.state.Feedback {
 		if p.Status == "accepted" && p.Alias != "" {
 			fmt.Fprintf(&words, "\x00%s\x00%s", p.Field, p.Alias)
@@ -409,6 +413,15 @@ func (a *Engine) roleModel(role string, policy Policy) (catalog, model []Resourc
 	}
 	if key.catalog == nil {
 		key.catalog = a.catalog(false)
+		if reader.execution().Language != "en" {
+			for n := range key.catalog {
+				r := &key.catalog[n]
+				r.many = reader.word(r.Route)
+				for i := range r.Fields {
+					r.Fields[i] = reader.localized(r.Fields[i])
+				}
+			}
+		}
 	}
 	sees := map[string]bool{}
 	for _, res := range key.catalog {

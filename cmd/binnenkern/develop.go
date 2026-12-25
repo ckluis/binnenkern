@@ -33,6 +33,8 @@ func commands() {
 		os.Exit(receiveCommand(args, os.Stdin, os.Stderr))
 	case "rights":
 		os.Exit(rightsCommand(args, os.Stdout, os.Stderr))
+	case "words":
+		os.Exit(wordsCommand(args, os.Stdout, os.Stderr))
 	case "mistakes":
 		os.Exit(mistakesCommand(args, os.Stdout, os.Stderr))
 	case "workspaces":

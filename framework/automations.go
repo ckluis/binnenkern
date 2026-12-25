@@ -972,10 +972,10 @@ func (a *Engine) takeStep(s *State, c *automating, r *Resource, row, run, rule R
 	case "run":
 		d := a.config.Actions[step.Action]
 		if why := a.unavailable(step.Action, row, true); why != "" {
-			return "", fmt.Errorf("%s: %s", d.heading(step.Action), why)
+			return "", fmt.Errorf("%s: %s", a.heading(d, step.Action), why)
 		}
 		_, e := w.runOn(s, r, row, step.Action)
-		return d.heading(step.Action), e
+		return a.heading(d, step.Action), e
 	case "create":
 		to := w.resource(step.Create)
 		made, e := w.applyDocument(s, *to, 0, a.filledIn(to, r, row, step.Values), true, "")

@@ -8,6 +8,7 @@ import (
 	"html/template"
 	"maps"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -60,7 +61,7 @@ type accessPerson struct {
 	ID                                 int
 	Login, Name, Role, RoleKey, Avatar string
 	State, Kind, Seen, Until, User     string
-	Self, Program                      bool
+	Self, Program, Stopped             bool
 	Team                               map[int]bool
 	Passkeys                           int
 }
@@ -82,39 +83,39 @@ type accessRole struct {
 // ago says when something was in the words of a person.
 func (v *view) ago(at *time.Time) string {
 	if at == nil {
-		return "Never"
+		return v.a.say("Never")
 	}
 	d := v.a.now().Sub(*at)
 	switch {
 	case d < 5*time.Minute:
-		return "just now"
+		return v.a.say("just now")
 	case d < time.Hour:
-		return fmt.Sprintf("%d minutes ago", int(d/time.Minute))
+		return v.a.sayWith("{1} minutes ago", strconv.Itoa(int(d/time.Minute)))
 	case d < 2*time.Hour:
-		return "1 hour ago"
+		return v.a.say("1 hour ago")
 	case d < 24*time.Hour:
-		return fmt.Sprintf("%d hours ago", int(d/time.Hour))
+		return v.a.sayWith("{1} hours ago", strconv.Itoa(int(d/time.Hour)))
 	}
 	return v.a.stamp(at.Format(time.RFC3339Nano))
 }
-func timeLeft(d time.Duration) string {
+func timeLeft(p *phrases, d time.Duration) string {
 	// A link of 72 hours works for 3 days, also a minute after it was made.
 	d = d.Round(time.Hour)
 	switch h := int(d / time.Hour); {
 	case h < 1:
-		return "less than an hour"
+		return p.say("less than an hour")
 	case h == 1:
-		return "1 hour"
+		return p.say("1 hour")
 	case h < 48:
-		return fmt.Sprintf("%d hours", h)
+		return p.with("{1} hours", strconv.Itoa(h))
 	default:
-		return fmt.Sprintf("%d days", (h+12)/24)
+		return p.with("{1} days", strconv.Itoa((h+12)/24))
 	}
 }
 func (v *view) person(x *account, links map[int]time.Time) accessPerson {
 	a := v.a.main()
 	now := a.door.time()
-	p := accessPerson{ID: x.ID, Login: x.Login, Name: cmpOr(a.userName(x.User), x.Name), RoleKey: x.Role, Role: a.roleLabel(x.Role), Seen: v.ago(x.Seen), Program: x.Program, Team: map[int]bool{}, Passkeys: len(x.Passkeys)}
+	p := accessPerson{ID: x.ID, Login: x.Login, Name: cmpOr(a.userName(x.User), x.Name), RoleKey: x.Role, Role: v.a.roleLabel(x.Role), Seen: v.ago(x.Seen), Program: x.Program, Team: map[int]bool{}, Passkeys: len(x.Passkeys)}
 	if x.Program {
 		p.User, p.Name = p.Name, x.Login
 	}
@@ -131,24 +132,24 @@ func (v *view) person(x *account, links map[int]time.Time) accessPerson {
 	_, role := a.config.Policies[x.Role]
 	switch {
 	case x.Stopped:
-		p.State, p.Kind = "Stopped", "off"
+		p.State, p.Kind, p.Stopped = v.a.say("Stopped"), "off", true
 	case !role && x.Role != "admin":
-		p.State, p.Kind = "Role no longer exists", "warn"
+		p.State, p.Kind = v.a.say("Role no longer exists"), "warn"
 	case a.state.find(a.config.IdentityResource, x.User) == nil:
-		p.State, p.Kind = "Person no longer exists", "warn"
+		p.State, p.Kind = v.a.say("Person no longer exists"), "warn"
 	case x.Expires != nil && !now.Before(*x.Expires):
-		p.State, p.Kind = "Ended", "off"
+		p.State, p.Kind = v.a.say("Ended"), "off"
 	case x.invited() && linked && now.Before(until):
-		p.State, p.Kind = "Invited, link works for "+timeLeft(until.Sub(now)), "new"
+		p.State, p.Kind = v.a.sayWith("Invited, link works for {1}", timeLeft(v.a.words(), until.Sub(now))), "new"
 	case x.invited():
-		p.State, p.Kind = "Invited, link is too old", "warn"
+		p.State, p.Kind = v.a.say("Invited, link is too old"), "warn"
 	case x.locked():
-		p.State, p.Kind = "Locked, needs a new link", "warn"
+		p.State, p.Kind = v.a.say("Locked, needs a new link"), "warn"
 	default:
-		p.State, p.Kind = "Active", "on"
+		p.State, p.Kind = v.a.say("Active"), "on"
 	}
 	if x.Expires != nil {
-		p.Until = a.fullDate(x.Expires.Format(time.DateOnly))
+		p.Until = v.a.fullDate(x.Expires.Format(time.DateOnly))
 	}
 	return p
 }
@@ -172,7 +173,7 @@ func (a *Engine) explainRole(role string) accessRole {
 		out.Note = c.Roles[role].Note
 	}
 	if role == "admin" {
-		out.Note = cmpOr(out.Note, "Sees and changes everything, and decides who may sign in.")
+		out.Note = cmpOr(out.Note, a.say("Sees and changes everything, and decides who may sign in."))
 		return out
 	}
 	b := a.as(Identity{Login: "rights", User: -1, Role: role})
@@ -201,7 +202,7 @@ func (a *Engine) explainRole(role string) accessRole {
 	}
 	for _, name := range slices.Sorted(maps.Keys(a.config.Actions)) {
 		if b.permits(name, true, false) {
-			out.Runs = append(out.Runs, cmpOr(a.config.Actions[name].Label, label(name)))
+			out.Runs = append(out.Runs, cmpOr(a.config.Actions[name].Label, a.word(name)))
 		}
 	}
 	for _, list := range []*[]string{&out.Opens, &out.Creates, &out.Changes, &out.Runs} {
@@ -308,7 +309,7 @@ func (v *view) accessPage() (template.HTML, error) {
 	type line struct{ At, Who, What, By, From string }
 	var history []line
 	for _, n := range notes {
-		x := line{At: v.a.stamp(n.At.Format(time.RFC3339Nano)), Who: cmpOr(names[n.Who], n.Who), What: n.What, By: cmpOr(names[n.By], n.By)}
+		x := line{At: v.a.stamp(n.At.Format(time.RFC3339Nano)), Who: cmpOr(names[n.Who], n.Who), What: v.a.words().message(n.What), By: cmpOr(names[n.By], n.By)}
 		if n.By == n.Who {
 			x.By = ""
 		}
@@ -349,7 +350,7 @@ func (v *view) accessPage() (template.HTML, error) {
 		}
 		data["Passkeys"], data["Single"], data["Asked"], data["Able"], data["Device"] = keys, chosen.Single, b.asks(chosen.Role), v.visit.at.host != "", v.visit.device
 		data["Wanted"] = wantedText(a.wanted("", chosen, v.visit.at))
-		return a.accessPart(name, data)
+		return v.a.accessPart(name, data)
 	}
 	data["Again"] = "/" + a.opt.AppPrefix + "/access?tab=provider"
 	data["Houses"], data["Return"], data["Can"], data["Closed"] = a.opt.Federation == nil && !a.external, v.visit.back, v.visit.session != nil, on != nil && on.Only
@@ -395,13 +396,13 @@ func (v *view) accessPage() (template.HTML, error) {
 	var roles []accessOption
 	teams := false
 	for _, key := range a.roleNames() {
-		note := a.config.Accounts.Roles[key].Note
+		note := v.a.config.Accounts.Roles[key].Note
 		team := len(a.config.Policies[key].Owner) > 0
 		if a.open() && key != "admin" {
 			continue
 		}
 		teams = teams || team
-		roles = append(roles, accessOption{Value: key, Label: a.roleLabel(key), Note: note, Chosen: key == role, Team: team})
+		roles = append(roles, accessOption{Value: key, Label: v.a.roleLabel(key), Note: note, Chosen: key == role, Team: team})
 	}
 	data["Roles"], data["Teams"] = roles, teams
 	r := a.resource(a.config.IdentityResource)
@@ -443,16 +444,16 @@ func (v *view) accessPage() (template.HTML, error) {
 	if tab == "roles" {
 		var list []accessRole
 		for _, key := range a.roleNames() {
-			x := a.explainRole(key)
+			x := v.a.full().explainRole(key)
 			x.People, x.Ready, x.Second = total[key], ready[key], b.asks(key)
 			list = append(list, x)
 		}
 		data["Explained"] = list
 	}
-	return a.accessPart(name, data)
+	return v.a.accessPart(name, data)
 }
 func (a *Engine) accessPart(name string, data Row) (template.HTML, error) {
 	var b bytes.Buffer
-	e := accountPages.ExecuteTemplate(&b, name, data)
+	e := accountPages.execute(&b, name, data, a.words())
 	return template.HTML(b.String()), e
 }

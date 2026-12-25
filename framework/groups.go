@@ -212,12 +212,12 @@ func holdingOf(rows any, f Field, id string) any {
 
 func (v *view) groupLabel(f Field, x Row, key any) string {
 	if key == nil {
-		return "Without " + strings.ToLower(f.Label)
+		return v.a.sayWith("Without {1}", strings.ToLower(f.Label))
 	}
 	switch f.kind() {
 	case "date":
 		if d, e := time.Parse("2006-01", key.(string)); e == nil {
-			return d.Format("January 2006")
+			return v.a.when(d, "January 2006")
 		}
 	case "yesno":
 		return f.Label + ": " + strings.ToLower(v.cell(f, x))

@@ -59,6 +59,9 @@ func label(s string) string {
 	if _, own := verbatim.Load(s); own {
 		return s
 	}
+	if name := localeLabel(s); name != "" {
+		return name
+	}
 	// A code such as EUR stays as it is.
 	if s == strings.ToUpper(s) {
 		return s
@@ -473,7 +476,7 @@ func (v *view) functions(ctx Row) template.FuncMap {
 				out[i] = from + i
 			}
 			return out
-		}, "human": humanName,
+		}, "human": func(s string) string { return v.a.word(strings.ReplaceAll(s, "_", " ")) },
 		"recordTitle": func(route string, id any) string {
 			r := v.a.resource(route)
 			if x := v.a.state.find(route, idIn(id)); r != nil && x != nil {
@@ -652,6 +655,7 @@ func (v *view) functions(ctx Row) template.FuncMap {
 		"meetings_of": v.meetingsOf,
 		"agenda":      v.agenda,
 		"feed":        func() (Row, error) { return v.a.feed("look") },
+		"languages":   v.languagesHere,
 		"zones":       func(on string) []zoneChoice { return commonZones(on, v.a.location().String()) },
 		"booking":     v.bookingPath,
 		"form_path":   v.formPath,
@@ -747,7 +751,7 @@ func (v *view) functions(ctx Row) template.FuncMap {
 			if y == 0 {
 				return "—"
 			}
-			return fmt.Sprintf("%.1f%%", 100*x/y)
+			return v.a.readable(fmt.Sprintf("%.1f%%", 100*x/y), true)
 		},
 		"times": func(x, y float64) float64 { return tidy(x * y) },
 		// rounded gives an amount the way a record would hold it.
@@ -949,7 +953,7 @@ func (v *view) functions(ctx Row) template.FuncMap {
 		},
 		"query": v.args.Get, "url": v.url, "rows": v.listOf, "scope": v.scopeOf, "where": whereOf, "search": v.searchIn,
 		"resource": v.a.resource, "field": v.field, "home": v.home, "totalIn": v.totalIn, "total": v.totalOf, "probability": v.probability,
-		"today": v.a.day, "label": v.a.labelOf, "activity": v.activity, "page": func() Row { return ctx },
+		"today": v.a.day, "label": v.a.said, "activity": v.activity, "page": func() Row { return ctx },
 		"feedback": func() []Feedback {
 			level := v.args.Get("level")
 			if level == "" {

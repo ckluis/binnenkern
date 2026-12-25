@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/url"
 	"slices"
+	"strconv"
 	"strings"
 )
 
@@ -149,7 +150,7 @@ func (a *Engine) guardMove(s *State, r Resource, x, input Row) error {
 	parent := strings.ToLower(f.Label)
 	what := numberOf(a.resource(list[0].Route), list[0].ID)
 	if n := len(list) - 1; n > 0 {
-		what += fmt.Sprintf(" and %d more", n)
+		what += a.sayWith(" and {1} more", strconv.Itoa(n))
 	}
 	return fmt.Errorf("%s still runs with this %s. Choose “Move” to see what goes along to another %s", what, parent, parent)
 }

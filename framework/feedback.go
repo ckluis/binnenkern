@@ -43,7 +43,7 @@ func (a *Engine) feedbackTargets() targets {
 		}
 		text := a.config.ComponentLabels[name]
 		if text == "" {
-			text = label(strings.ReplaceAll(name, "-", " "))
+			text = a.word(strings.ReplaceAll(name, "-", " "))
 		}
 		t["component"][name] = text
 	}

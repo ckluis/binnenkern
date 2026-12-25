@@ -30,7 +30,7 @@ func (v *view) reference(route string, f Field, selected any, required bool, non
 		id = ""
 	}
 	parent := v.dependsOn(route, f)
-	props := Row{"large": false, "name": f.Name, "from": "", "route": route, "field": f, "value": id, "required": required, "parent": parent, "current": "", "blank": "", "none": "Select…", "combo": false, "add": nil, "relates": nil, "example": ""}
+	props := Row{"large": false, "name": f.Name, "from": "", "route": route, "field": f, "value": id, "required": required, "parent": parent, "current": "", "blank": "", "none": v.a.say("Select…"), "combo": false, "add": nil, "relates": nil, "example": ""}
 	// A field that only takes some records cannot promise to take a new one.
 	if f.Fits == "" && len(a.quickFields(f.Ref)) > 0 {
 		props["add"], props["combo"] = Row{"route": f.Ref, "noun": strings.ToLower(a.resource(f.Ref).noun())}, true
@@ -81,7 +81,7 @@ func (v *view) offered(f Field, list []Row, selected any) Row {
 	for _, row := range list {
 		options = append(options, Row{"id": row["id"], "name": v.a.readTitle(*r, row), "selected": row["id"] == selected})
 	}
-	return Row{"large": false, "name": f.Name, "from": "", "none": "Select…", "field": f, "required": true, "parent": nil, "options": options, "combo": len(options) > shortChoice, "add": nil}
+	return Row{"large": false, "name": f.Name, "from": "", "none": v.a.say("Select…"), "field": f, "required": true, "parent": nil, "options": options, "combo": len(options) > shortChoice, "add": nil}
 }
 
 // quickFields are what a small form asks to add a record on the way, such as a
@@ -313,7 +313,7 @@ func (a *Engine) quickForm(w http.ResponseWriter, r *http.Request) {
 			hidden = append(hidden, Row{"name": f.Name, "value": a.actor.User})
 		}
 	}
-	t, err := template.New("quick").Funcs(template.FuncMap{"label": label}).Parse(referenceTemplate + quickTemplate)
+	t, err := template.New("quick").Funcs(template.FuncMap{"label": a.labelOf}).Parse(a.source(referenceTemplate + quickTemplate))
 	var html bytes.Buffer
 	if err == nil {
 		err = t.Execute(&html, Row{"route": route, "noun": strings.ToLower(res.noun()), "title": title, "fields": shown, "hidden": hidden})

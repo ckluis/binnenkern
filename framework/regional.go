@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"golang.org/x/text/currency"
@@ -62,6 +63,9 @@ func (a *Engine) validateRegion() error {
 			return fmt.Errorf("invalid region %s", name)
 		}
 	}
+	if e := a.checkLanguages(); e != nil {
+		return e
+	}
 	for lang := range c.Translations {
 		if !slices.ContainsFunc(slices.Collect(maps.Values(c.Regions)), func(r Region) bool { return r.Language == lang }) {
 			return fmt.Errorf("translation without region %s", lang)
@@ -102,6 +106,13 @@ func (a *Engine) validateRegion() error {
 }
 func (a *Engine) preferences(id Identity, accept string) Preferences {
 	p := id.Preferences
+	accept, picked := strings.CutPrefix(accept, "=")
+	if p.Locale == "" {
+		p.Locale = a.personLocale(id.User)
+	}
+	if p.Locale == "" && !picked {
+		p.Locale = a.companyLocale()
+	}
 	if p.Locale == "" && accept != "" {
 		tags, _, _ := language.ParseAcceptLanguage(accept)
 		keys := slices.Sorted(maps.Keys(a.config.Regions))
@@ -133,8 +144,24 @@ func (a *Engine) preferences(id Identity, accept string) Preferences {
 	}
 	return p
 }
+
+// preferencesOutside are the preferences of somebody who does not work here. Their browser
+// comes before the language of the company.
+func (a *Engine) preferencesOutside(id Identity, accept string) Preferences {
+	b := &Engine{config: Config{Regions: a.config.Regions}}
+	if id.Preferences.Locale == "" {
+		id.Preferences.Locale = b.preferences(Identity{}, accept).Locale
+	}
+	return a.preferences(id, "")
+}
 func (a *Engine) execution() ExecutionContext {
-	p := a.preferences(a.actor, "")
+	p := a.actor.Preferences
+	if a.root != nil {
+		p = a.preferences(a.actor, "")
+	} else {
+		// What the server does by itself is in English, also in the history.
+		p = (&Engine{config: Config{Regions: a.config.Regions, Defaults: a.config.Defaults}}).preferences(a.actor, "")
+	}
 	reg := a.config.Regions[p.Locale]
 	if reg.Language == "" {
 		reg = Region{"en", "Jan 2", "ltr"}
@@ -148,13 +175,32 @@ func (a *Engine) execution() ExecutionContext {
 func (a *Engine) translation(key string) Translation {
 	return a.config.Translations[a.execution().Language][key]
 }
-func (a *Engine) tr(key, fallback string) string {
+
+// tr gives a text in the language of the reader. A page can name it by a key
+// and add the English text.
+func (a *Engine) tr(key string, fallback ...string) string {
 	if s := a.translation(key).Label; s != "" {
 		return s
 	}
-	return fallback
+	if to, ok := a.words().text(key); ok {
+		return to
+	}
+	if len(fallback) > 0 {
+		return a.say(fallback[0])
+	}
+	return key
 }
 func (a *Engine) localized(f Field) Field {
+	if p := a.words(); p != nil {
+		if name, ok := p.text(f.Label); ok {
+			f.Label = name
+		} else if one, ok := strings.CutSuffix(f.Label, " ID"); ok {
+			// The name of one record comes from here.
+			one, _ = p.text(one)
+			f.Label = one + " ID"
+		}
+		f.Description, _ = p.text(f.Description)
+	}
 	t := a.translation(f.Name)
 	if t.Label != "" {
 		f.Label = t.Label
@@ -221,6 +267,30 @@ func (a *Engine) display(unit string, n float64) string {
 	}
 	return strings.TrimSpace(p.Sprintf("%v", number.Decimal(n, number.MaxFractionDigits(4))) + " " + unit)
 }
+
+var decimalMarks sync.Map // by locale, such as "," for nl-NL
+
+// readable gives a number the decimal mark of the reader. Only text that is a
+// number as a whole changes, unless the page says that it holds numbers alone.
+func (a *Engine) readable(value any, several ...bool) string {
+	text := fmt.Sprint(value)
+	if len(several) == 0 && !wholeDecimal.MatchString(text) {
+		return text
+	}
+	locale := a.execution().Locale
+	known, ok := decimalMarks.Load(locale)
+	if !ok {
+		one := message.NewPrinter(language.Make(locale)).Sprintf("%v", number.Decimal(1.5))
+		known = strings.TrimSuffix(strings.TrimPrefix(one, "1"), "5")
+		decimalMarks.Store(locale, known)
+	}
+	mark := known.(string)
+	if mark == "." || mark == "" {
+		return text
+	}
+	return anyDecimal.ReplaceAllString(text, "${1}"+mark+"${2}")
+}
+
 func (a *Engine) usd(n float64) string { return a.display("USD", n) }
 
 func (b BusinessCalendar) due(start time.Time, seconds int) (time.Time, error) {

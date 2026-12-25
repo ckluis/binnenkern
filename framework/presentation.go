@@ -276,7 +276,7 @@ func (a *Engine) highlights(r Resource, x Row) []Row {
 		text := fmt.Sprint(x[f.Key])
 		switch key {
 		case p.State:
-			text = label(text)
+			text = a.word(text)
 		case p.Value:
 			if n, ok := x[f.Key].(float64); ok && f.money() {
 				text = a.display(a.in(r, *f, x).Unit, n)

@@ -437,14 +437,14 @@ func (a *Engine) opened(id int) Row {
 // fileRow is a file as a page or a program sees it.
 func (a *Engine) fileRow(k *filing, x Row) Row {
 	name, kind, author := argString(x, k.title), argString(x, k.kind), num(x[k.author])
-	return Row{"id": x["id"], "name": name, "type": kind, "shown": shownTypes[kind], "end": strings.ToUpper(strings.TrimPrefix(filepath.Ext(name), ".")), "size": x[k.size], "weight": weight(num(x[k.size])), "author": author, "by": a.named(author), "at": argString(x, k.at), "href": "/attachment/" + strconv.Itoa(num(x["id"])), "remove": a.policy == nil || author == a.actor.User && author > 0}
+	return Row{"id": x["id"], "name": name, "type": kind, "shown": shownTypes[kind], "end": strings.ToUpper(strings.TrimPrefix(filepath.Ext(name), ".")), "size": x[k.size], "weight": weight(a.words(), num(x[k.size])), "author": author, "by": a.named(author), "at": argString(x, k.at), "href": "/attachment/" + strconv.Itoa(num(x["id"])), "remove": a.policy == nil || author == a.actor.User && author > 0}
 }
 
 // weight is a size people can read.
-func weight(n int) string {
+func weight(p *phrases, n int) string {
 	switch {
 	case n < 1000:
-		return fmt.Sprintf("%d bytes", n)
+		return p.with("{1} bytes", strconv.Itoa(n))
 	case n < 1000*1000:
 		return fmt.Sprintf("%d KB", (n+500)/1000)
 	}
@@ -488,7 +488,7 @@ func (a *Engine) attachments(route string, id int) Row {
 		items = append(items, a.fileRow(k, x))
 	}
 	slices.Reverse(items)
-	return Row{"about": about, "count": count, "items": items, "may": a.actor.User > 0, "limit": k.limit(), "most": weight(int(k.limit() >> 20 * 1000 * 1000))}
+	return Row{"about": about, "count": count, "items": items, "may": a.actor.User > 0, "limit": k.limit(), "most": weight(a.words(), int(k.limit()>>20*1000*1000))}
 }
 
 // sent reads the files of a form.

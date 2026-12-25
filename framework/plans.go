@@ -361,7 +361,7 @@ func (a *Engine) laidOut(route string, rows []Row, scale string) (*Timeline, err
 	for d := begin; !d.After(end); d = d.AddDate(0, 0, 1) {
 		at := x(dayText(d))
 		if len(t.Months) == 0 || d.Day() == 1 {
-			t.Months = append(t.Months, Mark{X: at, Label: d.Format("January 2006")})
+			t.Months = append(t.Months, Mark{X: at, Label: a.when(d, "January 2006")})
 		}
 		if scale == "days" || d.Weekday() == time.Monday && scale == "weeks" {
 			t.Ticks = append(t.Ticks, Mark{X: at, Label: fmt.Sprint(d.Day())})

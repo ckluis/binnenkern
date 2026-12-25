@@ -150,7 +150,7 @@ func (a *Engine) readRequest(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if who.Role != "" {
-		who.Preferences = b.preferences(who, r.Header.Get("Accept-Language"))
+		who.Preferences = b.preferences(who, asks(r))
 		b = b.as(who)
 		w.Header().Set("Content-Language", b.execution().Language)
 		if r.URL.Path == "/api/context" {

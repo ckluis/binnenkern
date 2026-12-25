@@ -28,7 +28,7 @@
    const response=await fetch(service('/import/')+form.dataset.import+(run?'':'/preview'),{method:'POST',headers:{'Content-Type':'application/json'},body:body(form)})
    const text=await response.text()
    if(turn!==job.turn)return
-   if(!response.ok)throw Error(response.status===413?'This file is too large. Split it into smaller files.':text.trim())
+   if(!response.ok)throw Error(response.status===413?say('This file is too large. Split it into smaller files.'):text.trim())
    return JSON.parse(text)
   }catch(error){if(turn===job.turn)problem(form,error.message)}
   finally{if(turn===job.turn)form.removeAttribute('aria-busy')}
@@ -61,7 +61,7 @@
   problem(form,'')
   draw(form,answer)
  }
- const states={new:'New',duplicate:'Already there',wrong:'Problem'}
+ const states={new:say('New'),duplicate:say('Already there'),wrong:say('Problem')}
  function choice(label,value,options,change){
   const box=make('label',label+' '),select=make('select')
   for(const [v,text] of options)select.add(new Option(text,v,v===value,v===value))
@@ -72,10 +72,10 @@
  function draw(form,answer){
   const job=jobs.get(form),area=one('[data-import-preview]',form),n=answer.counts,ready=!answer.missing.length
   const bar=make('div',null,{className:'importbar'}),tabs=make('div',null,{className:'tabs'})
-  if(!ready)bar.append(make('p','Choose what is still missing: '+answer.missing.join(', ')+'.',{className:'importneeds'}))
+  if(!ready)bar.append(make('p',say('Choose what is still missing: {1}.',answer.missing.join(', ')),{className:'importneeds'}))
   else{
    const total=n.new+n.duplicate+n.wrong
-   for(const [state,text] of [['','All'],...Object.entries(states)]){
+   for(const [state,text] of [['',say('All')],...Object.entries(states)]){
     const count=state?n[state]:total
     if(state&&!count)continue
     const tab=make('button',text+' ',{type:'button'})
@@ -85,13 +85,13 @@
    }
    bar.append(tabs)
   }
-  if(!answer.orderSure)bar.append(choice('Dates are written',answer.order,[['mdy','month first'],['dmy','day first']],v=>{job.order=v;look(form)}))
-  if(!answer.decimalSure)bar.append(choice('Amounts are written',answer.decimal,[['.','1,234.50'],[',','1.234,50']],v=>{job.decimal=v;look(form)}))
+  if(!answer.orderSure)bar.append(choice(say('Dates are written'),answer.order,[['mdy',say('month first')],['dmy',say('day first')]],v=>{job.order=v;look(form)}))
+  if(!answer.decimalSure)bar.append(choice(say('Amounts are written'),answer.decimal,[['.','1,234.50'],[',','1.234,50']],v=>{job.decimal=v;look(form)}))
   const wrap=make('div',null,{className:'importrows'}),table=make('table',null,{className:'register importtable'}),head=make('tr'),body=make('tbody')
-  head.append(make('th','Row'),make('th','Result'))
+  head.append(make('th',say('Row')),make('th',say('Result')))
   answer.columns.forEach((c,i)=>{
-   const cell=make('th'),select=make('select',null,{ariaLabel:'Column '+c.header+' fills'})
-   select.add(new Option('Leave out','',!c.field,!c.field))
+   const cell=make('th'),select=make('select',null,{ariaLabel:say('Column {1} fills',c.header)})
+   select.add(new Option(say('Leave out'),'',!c.field,!c.field))
    for(const f of answer.fields){
     const other=job.columns.indexOf(f.name)
     select.add(new Option(f.label+(other>=0&&other!==i?' (used)':''),f.name,f.name===c.field,f.name===c.field))
@@ -124,12 +124,12 @@
   }
   const top=make('thead');top.append(head);table.append(top,body);wrap.append(table)
   const all=n.new+n.duplicate+n.wrong
-  if(ready&&answer.rows.length<all)wrap.append(make('p','The first rows of each kind are shown. The import covers all '+all+'.',{className:'quiet'}))
-  const foot=make('div',null,{className:'importfoot'}),go=make('button',n.new&&ready?'Import '+n.new+' '+(n.new===1?'row':'rows'):'Nothing to import yet',{type:'button',className:'primary',disabled:!ready||!n.new})
+  if(ready&&answer.rows.length<all)wrap.append(make('p',say('The first rows of each kind are shown. The import covers all {1}.',all),{className:'quiet'}))
+  const foot=make('div',null,{className:'importfoot'}),go=make('button',n.new&&ready?(n.new===1?say('Import 1 row'):say('Import {1} rows',n.new)):say('Nothing to import yet'),{type:'button',className:'primary',disabled:!ready||!n.new})
   const note=[]
-  if(ready&&n.duplicate)note.push(n.duplicate+' already there, so '+(n.duplicate===1?'it is':'they are')+' left out')
-  if(ready&&n.wrong)note.push(n.wrong+' with a problem, so '+(n.wrong===1?'it is':'they are')+' left out')
-  if(ready&&!n.new&&n.duplicate&&!n.wrong)go.textContent='Everything is there already'
+  if(ready&&n.duplicate)note.push(n.duplicate===1?say('1 already there, so it is left out'):say('{1} already there, so they are left out',n.duplicate))
+  if(ready&&n.wrong)note.push(n.wrong===1?say('1 with a problem, so it is left out'):say('{1} with a problem, so they are left out',n.wrong))
+  if(ready&&!n.new&&n.duplicate&&!n.wrong)go.textContent=say('Everything is there already')
   go.onclick=async()=>{
    go.disabled=true
    const done=await ask(form,true)
@@ -143,14 +143,14 @@
  function clash(a,b){return b&&a&&a!==b&&a.replace(/[+-]$/,'')===b.replace(/[+-]$/,'')&&(!/[+-]$/.test(a)||!/[+-]$/.test(b))}
  function finish(form,done){
   const area=one('[data-import-preview]',form),box=make('section',null,{className:'importdone'})
-  box.append(make('h2',done.counts.new+(done.counts.new===1?' row':' rows')+' imported'))
+  box.append(make('h2',done.counts.new===1?say('1 row imported'):say('{1} rows imported',done.counts.new)))
   const left=[]
-  if(done.counts.duplicate)left.push(done.counts.duplicate+(done.counts.duplicate===1?' was':' were')+' there already')
-  if(done.counts.wrong)left.push(done.counts.wrong+' had a problem and '+(done.counts.wrong===1?'was':'were')+' left out')
+  if(done.counts.duplicate)left.push(done.counts.duplicate===1?say('1 was there already'):say('{1} were there already',done.counts.duplicate))
+  if(done.counts.wrong)left.push(done.counts.wrong===1?say('1 had a problem and was left out'):say('{1} had a problem and were left out',done.counts.wrong))
   if(left.length)box.append(make('p',left.join('. ')+'.'))
   if(done.rows.length){
    const list=make('ul')
-   for(const r of done.rows)list.append(make('li','Row '+r.line+': '+r.problem))
+   for(const r of done.rows)list.append(make('li',say('Row {1}: {2}',r.line,r.problem)))
    box.append(list)
   }
   const next=one('[data-import-next]',form)
@@ -162,7 +162,7 @@
   jobs.delete(form);delete form.dataset.loaded
   form.dataset.done=''
   area.replaceChildren(box)
-  notice(done.counts.new+' imported')
+  notice(say('{1} imported',done.counts.new))
  }
  document.addEventListener('change',e=>{
   const form=e.target.closest?.('[data-import]')

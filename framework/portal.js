@@ -9,7 +9,7 @@ for (const nav of document.querySelectorAll(".po-menu,.po-tabs")) {
 for (const form of document.querySelectorAll("form[data-work]")) {
   const work = form.elements.work, button = form.querySelector("button:not([type=button])"), words = button.textContent;
   let wanted = "go" in form.dataset;
-  const wait = () => { button.disabled = true; button.textContent = "One moment…"; };
+  const wait = () => { button.disabled = true; button.textContent = say("One moment…"); };
   const worker = new Worker(form.dataset.worker);
   worker.onmessage = e => {
     work.value = e.data;

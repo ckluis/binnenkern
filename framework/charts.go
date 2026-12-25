@@ -112,7 +112,7 @@ func (a *Engine) compact(unit string, n float64) string {
 			break
 		}
 	}
-	text := strconv.FormatFloat(tidy(math.Round(n*100)/100), 'f', -1, 64) + letter
+	text := a.readable(strconv.FormatFloat(tidy(math.Round(n*100)/100), 'f', -1, 64)) + letter
 	if isMoney(unit) {
 		sign := signs[unit]
 		if sign == "" {
@@ -158,7 +158,10 @@ func ticks(low, high float64, whole bool) []float64 {
 func styled(n float64) string { return strconv.FormatFloat(math.Round(n*1000)/1000, 'f', -1, 64) + "%" }
 
 // page builds the text of a chart. What people wrote is always escaped.
-type page struct{ strings.Builder }
+type page struct {
+	strings.Builder
+	words *phrases
+}
 
 func (w *page) add(format string, args ...any) {
 	for i, x := range args {
@@ -171,7 +174,7 @@ func (w *page) add(format string, args ...any) {
 
 // Draw gives the chart. Most is how many groups fit where it stands.
 func (x *reportAnswer) Draw(most int) template.HTML {
-	w := &page{}
+	w := &page{words: x.ask.a.words()}
 	switch x.Chart {
 	case "number":
 		x.drawNumber(w)
@@ -179,7 +182,7 @@ func (x *reportAnswer) Draw(most int) template.HTML {
 		return ""
 	default:
 		if len(x.Rows) == 0 || !x.known() {
-			w.add(`<p class="bk-none">%s</p>`, "Nothing to show for these choices.")
+			w.add(`<p class="bk-none">%s</p>`, x.ask.a.say("Nothing to show for these choices."))
 			break
 		}
 		shown := *x
@@ -245,9 +248,9 @@ func (x *reportAnswer) drawNumber(w *page) {
 				way = "bk-down"
 			}
 			if x.Total.Change[i].Number == nil {
-				w.add(`<small>%s</small>`, "was "+x.Total.Before[i].Text)
+				w.add(`<small>%s</small>`, x.ask.a.sayWith("was {1}", x.Total.Before[i].Text))
 			} else {
-				w.add(`<small><em class="%s">%s</em> %s</small>`, way, x.Total.Change[i].Text, "was "+x.Total.Before[i].Text)
+				w.add(`<small><em class="%s">%s</em> %s</small>`, way, x.Total.Change[i].Text, x.ask.a.sayWith("was {1}", x.Total.Before[i].Text))
 			}
 		}
 		w.add(`</div>`)
@@ -277,10 +280,10 @@ func (x *reportAnswer) said(i int, lanes []lane, stack bool) string {
 		parts = append(parts, label+" "+l.cells[i].Text)
 	}
 	if stack && len(lanes) > 1 {
-		parts = append(parts, "Total "+row.Values[0].Text)
+		parts = append(parts, x.ask.a.say("Total")+" "+row.Values[0].Text)
 	}
 	if x.Against != "" && len(row.Change) > 0 && row.Change[0].Number != nil {
-		parts = append(parts, "Change "+row.Change[0].Text)
+		parts = append(parts, x.ask.a.say("Change")+" "+row.Change[0].Text)
 	}
 	return row.Label + ": " + strings.Join(parts, ", ")
 }
@@ -297,7 +300,7 @@ func (x *reportAnswer) tip(w *page, i int, lanes []lane, stack bool) {
 		}
 	}
 	if stack && len(lanes) > 1 {
-		w.add(`<span>Total <b>%s</b></span>`, row.Values[0].Text)
+		w.add(`<span>%s <b>%s</b></span>`, x.ask.a.say("Total"), row.Values[0].Text)
 	}
 	if x.Against != "" && len(row.Change) > 0 && row.Change[0].Number != nil {
 		w.add(`<span>Change <b>%s</b></span>`, row.Change[0].Text)
@@ -476,7 +479,7 @@ func (x *reportAnswer) drawBars(w *page) {
 func (x *reportAnswer) drawShare(w *page, most int) {
 	all := asFloat(x.Total.Values[0].Number)
 	if all <= 0 {
-		w.add(`<p class="bk-none">%s</p>`, "Nothing to show for these choices.")
+		w.add(`<p class="bk-none">%s</p>`, x.ask.a.say("Nothing to show for these choices."))
 		return
 	}
 	rows, limit := x.Rows, mostSeries
@@ -484,7 +487,7 @@ func (x *reportAnswer) drawShare(w *page, most int) {
 		limit = min(most, mostSeries)
 	}
 	if len(rows) > limit {
-		left := reportGroup{Label: "Other (" + x.ask.a.whole(float64(len(rows)-limit+1)) + ")", Rest: true}
+		left := reportGroup{Label: x.ask.a.sayWith("Other ({1})", x.ask.a.whole(float64(len(rows)-limit+1))), Rest: true}
 		n := 0.0
 		for _, row := range rows[limit-1:] {
 			n += asFloat(row.Values[0].Number)

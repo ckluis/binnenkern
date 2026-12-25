@@ -9,7 +9,7 @@
   // the value, choose(row) stores it, add names what can be added.
   const box=document.createElement('span'),input=document.createElement('input'),list=document.createElement('span'),id='bk-combo-'+(++serial)
   box.className='bk-combo';list.className='bk-combolist';list.id=id;list.hidden=true
-  input.type='text';input.autocomplete='off';input.spellcheck=false;input.placeholder=options.none||'Select…'
+  input.type='text';input.autocomplete='off';input.spellcheck=false;input.placeholder=options.none||say('Select…')
   for(const [k,v] of [['role','combobox'],['aria-autocomplete','list'],['aria-expanded','false'],['aria-controls',id],['aria-label',options.label]])input.setAttribute(k,v)
   if(options.required)input.setAttribute('aria-required','true')
   if(options.multi)list.setAttribute('aria-multiselectable','true')
@@ -44,8 +44,8 @@
    const same=new Map
    for(const x of found)same.set(x.name,(same.get(x.name)||0)+1)
    rows=found.map(x=>({...x}))
-   if(!q&&!options.required&&!options.multi&&options.current())rows.unshift({id:'',name:options.none||'Select…',quiet:true})
-   if(options.add&&typeof send==='function'&&!found.some(x=>letters(x.name)===letters(q)))rows.push({add:true,name:q?'Add “'+q+'”':'New '+options.addNoun,q})
+   if(!q&&!options.required&&!options.multi&&options.current())rows.unshift({id:'',name:options.none||say('Select…'),quiet:true})
+   if(options.add&&typeof send==='function'&&!found.some(x=>letters(x.name)===letters(q)))rows.push({add:true,name:q?say('Add “{1}”',q):say('New {1}',options.addNoun),q})
    list.replaceChildren(...rows.map((x,i)=>{
     const el=document.createElement('span'),text=document.createElement('span')
     el.setAttribute('role','option');el.id=id+'-'+i;text.textContent=x.name
@@ -62,8 +62,8 @@
     x.el=el
     return el
    }))
-   if(!found.length){const p=document.createElement('small');p.setAttribute('role','status');p.textContent=q?'Nothing fits “'+q+'”.':'Nothing to choose.';list.prepend(p)}
-   else if(more){const p=document.createElement('small');p.textContent='Type to see more.';list.append(p)}
+   if(!found.length){const p=document.createElement('small');p.setAttribute('role','status');p.textContent=q?say('Nothing fits “{1}”.',q):say('Nothing to choose.');list.prepend(p)}
+   else if(more){const p=document.createElement('small');p.textContent=say('Type to see more.');list.append(p)}
    const chosen=rows.findIndex(on)
    mark(q||options.multi?(rows.length?0:-1):chosen)
   }
@@ -72,7 +72,7 @@
    const mine=++ticket,q=typed().trim()
    timer=setTimeout(async()=>{
     try{const found=await options.items(q);if(mine===ticket&&box.isConnected&&open){draw(found.rows,q,found.more);place()}}
-    catch{if(mine===ticket&&open){list.textContent='Search does not answer. Try again.'}}
+    catch{if(mine===ticket&&open){list.textContent=say('Search does not answer. Try again.')}}
    },now?0:140)
   }
   function begin(){
@@ -135,7 +135,7 @@
    const response=await fetch(service('/query/quick'),{method:'POST',body})
    if(!response.ok)throw Error()
    html=await response.text()
-  }catch{return notice('The server did not answer. Try again.')}
+  }catch{return notice(say('The server did not answer. Try again.'))}
   const box=document.createElement('dialog')
   box.className='bk-quick';box.innerHTML=html
   const form=box.querySelector('form')
@@ -207,7 +207,7 @@
   const initial=input.value,name=box.dataset.current||''
   const parent=()=>box.dataset.depends&&form.elements.namedItem(box.dataset.depends)
   const keep=(id,text)=>{
-   select.replaceChildren(new Option(text||(id?'Record '+id:''),id));select.value=id
+   select.replaceChildren(new Option(text||(id?say('Record {1}',id):''),id));select.value=id
    // A draft gives back only the number, so ask for the name.
    if(id&&!text)find(String(id)).then(rows=>{const x=rows.find(x=>String(x.id)===String(id));if(x&&input.value===String(id)){keep(id,x.name);c.show()}}).catch(()=>{})
   }

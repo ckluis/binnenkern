@@ -58,7 +58,7 @@ function showWriting(news){
 function paintWriting(){
  for(const x of all('[data-writing]')){
   const names=[...writers.values()].filter(w=>w.about===x.dataset.writing).map(w=>w.name)
-  x.textContent=!names.length?'':names.length>2?'Several people are writing':names.join(' and ')+(names.length>1?' are writing':' is writing')
+  x.textContent=!names.length?'':names.length>2?say('Several people are writing'):names.length>1?say('{1} and {2} are writing',...names):say('{1} is writing',names[0])
  }
 }
 let toldWriting=0

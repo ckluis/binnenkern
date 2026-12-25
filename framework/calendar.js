@@ -28,16 +28,16 @@ async function calendarDo(body){
  finally{busy=false}
 }
 async function calendarBack(undo){
- try{await calendarSend(undo);if(dialog?.open&&stack.length)await show(stack.at(-1),false);await refresh(true);notice('Undone')}
+ try{await calendarSend(undo);if(dialog?.open&&stack.length)await show(stack.at(-1),false);await refresh(true);notice(say('Undone'))}
  catch(error){notice(error.message)}
 }
 // A series asks what a change is for. Escape leaves everything as it was.
 function calendarScope(title){
  return new Promise(done=>{
   const box=document.createElement('dialog'),head=document.createElement('strong'),text=document.createElement('p'),foot=document.createElement('footer')
-  box.className='bk-ask';head.textContent=title;text.textContent='This meeting repeats.'
+  box.className='bk-ask';head.textContent=title;text.textContent=say('This meeting repeats.')
   let choice=null
-  for(const [name,label] of [['one','Only this one'],['following','This and later ones'],['all','All of them']]){
+  for(const [name,label] of [['one',say('Only this one')],['following',say('This and later ones')],['all',say('All of them')]]){
    const button=document.createElement('button')
    button.type='button';button.textContent=label
    if(name==='one')button.dataset.go=''
@@ -55,7 +55,7 @@ async function calendarMove(item,start,end){
  if(item.dataset.whole)delete body.zone
  if(item.dataset.was){
   body.was=item.dataset.was
-  body.scope=await calendarScope('Move “'+item.dataset.called+'”')
+  body.scope=await calendarScope(say('Move “{1}”',item.dataset.called))
   if(!body.scope)return refresh(true)
  }
  const key=item.dataset.key
@@ -226,7 +226,7 @@ function calendarForm(form){
    let n=Math.ceil(date.getUTCDate()/7)
    if(n===5||last&&nth.value==='BYDAY=-1'+code)n=-1
    nth.value='BYDAY='+n+code
-   nth.textContent='On the '+(n<0?'last':['first','second','third','fourth'][n-1])+' '+date.toLocaleDateString('en',{weekday:'long',timeZone:'UTC'})
+   nth.textContent=say('On the {1} {2}',n<0?say('last'):[say('first'),say('second'),say('third'),say('fourth')][n-1],date.toLocaleDateString(document.documentElement.lang||'en',{weekday:'long',timeZone:'UTC'}))
   }
  }
 }
@@ -335,14 +335,14 @@ document.addEventListener('input',e=>{
    const response=await fetch(service('/api/calendar/people?q=')+encodeURIComponent(q),{headers:{Accept:'application/json'}})
    if(!response.ok||input.value.trim()!==q)return
    const found=(await response.json()).people
-   if(/^[^\s@,;]+@[^\s@,;]+\.[^\s@,;]+$/.test(q))found.push({address:q,name:q,detail:'Invite by email'})
+   if(/^[^\s@,;]+@[^\s@,;]+\.[^\s@,;]+$/.test(q))found.push({address:q,name:q,detail:say('Invite by email')})
    list.replaceChildren(...found.map(x=>{
     const item=document.createElement('li'),button=document.createElement('button'),more=document.createElement('small')
     button.type='button';button.textContent=x.name;more.textContent=x.detail||'';button.append(' ',more)
     button.onclick=()=>{addGuest(input.form,x);input.value='';list.hidden=true;input.focus()}
     item.append(button);return item
    }))
-   if(!found.length)list.textContent='Nobody found. You can type an email address.'
+   if(!found.length)list.textContent=say('Nobody found. You can type an email address.')
    list.hidden=false
   }catch{/* The boxes with names stay. */}
  },150)
@@ -376,7 +376,7 @@ document.addEventListener('click',async e=>{
    pick.onclick=()=>{for(const [name,value] of [['date',x.date],['from',x.from],['lastDate',x.lastDate],['until',x.until]]){field(name).value=value;field(name).dataset.was=value}form.dataset.dirty='';list.replaceChildren();field('from').focus()}
    return pick
   }))
-  if(!times.length)list.textContent='Nobody finds a free time in these two weeks. Choose a later day.'
+  if(!times.length)list.textContent=say('Nobody finds a free time in these two weeks. Choose a later day.')
  }catch(error){notice(error.message)}
  finally{button.disabled=false}
 })
@@ -396,7 +396,7 @@ document.addEventListener('click',async e=>{
   one('[data-off]',box).hidden=!said.on
   out.hidden=!said.path
   if(said.path){const input=one('input',out);input.value=location.origin+said.path;input.focus();input.select()}
-  else notice('The address is off')
+  else notice(say('The address is off'))
  }catch(error){notice(error.message)}
 })
 // Start at the hours people work, and keep the line of now in its place.
@@ -414,6 +414,6 @@ setInterval(()=>{
 document.addEventListener('click',async e=>{
  const button=e.target.closest?.('[data-copy-link]')
  if(!button)return
- try{await navigator.clipboard.writeText(new URL(button.dataset.copyLink,location.origin).href);notice('Copied')}
+ try{await navigator.clipboard.writeText(new URL(button.dataset.copyLink,location.origin).href);notice(say('Copied'))}
  catch{notice(new URL(button.dataset.copyLink,location.origin).href)}
 })

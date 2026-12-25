@@ -178,7 +178,7 @@ func (a *Engine) inlineForm(w http.ResponseWriter, r *http.Request) {
 		}
 		item["enum"] = choices
 	}
-	t, err := template.New("inline").Funcs(template.FuncMap{"label": label}).Parse(referenceTemplate + inlineTemplate)
+	t, err := template.New("inline").Funcs(template.FuncMap{"label": a.labelOf}).Parse(a.source(referenceTemplate + inlineTemplate))
 	var html bytes.Buffer
 	if err == nil {
 		err = t.Execute(&html, item)

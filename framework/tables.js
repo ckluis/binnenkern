@@ -130,7 +130,7 @@ const fitCell=cell=>{const {text}=readInline(cell);if(!text||text.endsWith('\n')
 function showTable(text,body,x,item){
  const g=readGrid(x.text)
  body.contentEditable='false'
- if(!g){if(body.firstChild?.localName!=='p')body.replaceChildren(make('p','','This table is empty.'));return}
+ if(!g){if(body.firstChild?.localName!=='p')body.replaceChildren(make('p','',say('This table is empty.')));return}
  let fresh
  if(item){const box=make('div');box.innerHTML=item.html;fresh=box.firstElementChild}
  if(!fresh?.matches('.bk-wide'))fresh=drawGrid(g)
@@ -316,13 +316,13 @@ const tableTools={box:null,text:null,
  show(text){
   this.text=text
   if(!this.box){
-   const box=this.box=make('div','bk-table-bar bk-float');box.setAttribute('role','toolbar');box.setAttribute('aria-label','Table')
+   const box=this.box=make('div','bk-table-bar bk-float');box.setAttribute('role','toolbar');box.setAttribute('aria-label',say('Table'))
    const add=(label,run,menu)=>{const b=make('button','',label);b.type='button';b.onpointerdown=e=>e.preventDefault();b.onclick=()=>run(b);if(menu)b.setAttribute('aria-haspopup','menu');box.append(b);return b}
-   add('Row',b=>this.menu(b,this.rowMenu()),true);add('Column',b=>this.menu(b,this.columnMenu()),true)
-   this.heading=add('Heading',()=>{const c=this.text.cell;this.text.alter(c.key,g=>{g.head=!g.head});this.back()})
-   add('Delete',()=>{const t=this.text,k=t.cell.key;t.leaveTable(k,1);t.act(()=>{t.remove(k)})}).setAttribute('aria-label','Delete this table')
+   add(say('Row'),b=>this.menu(b,this.rowMenu()),true);add(say('Column'),b=>this.menu(b,this.columnMenu()),true)
+   this.heading=add(say('Heading'),()=>{const c=this.text.cell;this.text.alter(c.key,g=>{g.head=!g.head});this.back()})
+   add('Delete',()=>{const t=this.text,k=t.cell.key;t.leaveTable(k,1);t.act(()=>{t.remove(k)})}).setAttribute('aria-label',say('Delete this table'))
    box.onkeydown=e=>{const list=all('button',box),i=list.indexOf(document.activeElement);if(e.key==='Escape'){e.preventDefault();e.stopPropagation();this.back()}else if(e.key==='ArrowLeft'||e.key==='ArrowRight'){e.preventDefault();list.at((i+(e.key==='ArrowRight'?1:-1))%list.length).focus()}}
-   this.more=[['Add a column','bk-table-more'],['Add a row','bk-table-more']].map(([label,name],i)=>{const b=make('button',name,'+');b.type='button';b.tabIndex=-1;b.dataset.at=i?'below':'beside';b.title=label;b.setAttribute('aria-label',label);b.onpointerdown=e=>e.preventDefault();b.onclick=()=>this.grow(!i);return b})
+   this.more=[[say('Add a column'),'bk-table-more'],[say('Add a row'),'bk-table-more']].map(([label,name],i)=>{const b=make('button',name,'+');b.type='button';b.tabIndex=-1;b.dataset.at=i?'below':'beside';b.title=label;b.setAttribute('aria-label',label);b.onpointerdown=e=>e.preventDefault();b.onclick=()=>this.grow(!i);return b})
   }
   const home=text.root.closest('dialog')||document.body
   for(const el of [this.box,...this.more])if(el.parentNode!==home)home.append(el)
@@ -349,7 +349,7 @@ const tableTools={box:null,text:null,
  insert(column,at){
   const {text}=this,c=text.cell,part=column?'cols':'rows',most=column?mostTableColumns:mostTableRows
   let name
-  if(readGrid(text.now.get(c.key).text)[part].length>=most)return notice('A table has up to '+most+(column?' columns':' rows'))
+  if(readGrid(text.now.get(c.key).text)[part].length>=most)return notice(column?say('A table has up to {1} columns',most):say('A table has up to {1} rows',most))
   text.alter(c.key,g=>{name=freshName(g[part]);g[part].splice(at,0,name)})
   text.enter(c.key,column?c.row:name,column?name:c.col)
  },
@@ -367,7 +367,7 @@ const tableTools={box:null,text:null,
  },
  rowMenu(){
   const c=this.text.cell,g=readGrid(this.text.now.get(c.key).text),i=g.rows.indexOf(c.row),go=step=>()=>this.move(this.text,c,[step,0])
-  return [['Add above','',()=>this.insert(false,i)],['Add below','',()=>this.insert(false,i+1)],i>0&&['Move up','',go(-1)],i<g.rows.length-1&&['Move down','',go(1)],['Delete row','',()=>this.remove(false)]]
+  return [[say('Add above'),'',()=>this.insert(false,i)],[say('Add below'),'',()=>this.insert(false,i+1)],i>0&&[say('Move up'),'',go(-1)],i<g.rows.length-1&&[say('Move down'),'',go(1)],[say('Delete row'),'',()=>this.remove(false)]]
  },
  columnMenu(){
   const c=this.text.cell,g=readGrid(this.text.now.get(c.key).text),i=g.cols.indexOf(c.col),right=g.right.has(c.col),go=step=>()=>this.move(this.text,c,[0,step])
@@ -376,8 +376,8 @@ const tableTools={box:null,text:null,
    g.rows.sort((a,b)=>{const x=value(a),y=value(b);if(!x||!y)return !x-!y;const n=number(x)-number(y);return (isNaN(n)?x.localeCompare(y,undefined,{numeric:true}):n)*(down?-1:1)})
    g.rows.unshift(...top)
   })
-  return [['Add to the left','',()=>this.insert(true,i)],['Add to the right','',()=>this.insert(true,i+1)],i>0&&['Move left','',go(-1)],i<g.cols.length-1&&['Move right','',go(1)],
-   ['Sort upwards','',sort(false)],['Sort downwards','',sort(true)],[right?'Put on the left':'Put on the right','',()=>this.text.alter(c.key,g=>{right?g.right.delete(c.col):g.right.add(c.col)})],['Delete column','',()=>this.remove(true)]]
+  return [[say('Add to the left'),'',()=>this.insert(true,i)],[say('Add to the right'),'',()=>this.insert(true,i+1)],i>0&&[say('Move left'),'',go(-1)],i<g.cols.length-1&&[say('Move right'),'',go(1)],
+   [say('Sort upwards'),'',sort(false)],[say('Sort downwards'),'',sort(true)],[right?say('Put on the left'):say('Put on the right'),'',()=>this.text.alter(c.key,g=>{right?g.right.delete(c.col):g.right.add(c.col)})],[say('Delete column'),'',()=>this.remove(true)]]
  },
  menu(button,items){
   this.pop?.()

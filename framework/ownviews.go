@@ -182,7 +182,7 @@ func (v *view) listBoard(route string, rows any) (Row, error) {
 	switch f.kind() {
 	case "choice":
 		for _, one := range f.Enum {
-			lanes = append(lanes, lane{one, label(one), f.Own != nil && slices.Contains(f.Own.Closed, one)})
+			lanes = append(lanes, lane{one, v.a.word(one), f.Own != nil && slices.Contains(f.Own.Closed, one)})
 		}
 		if f.Own != nil {
 			// What an administrator wrote stays as it is.
@@ -413,7 +413,7 @@ func (v *view) listCalendar(route string, rows any) (Row, error) {
 				}
 				cards = append(cards, Row{"id": one.card["id"], "title": one.card["title"], "about": one.card["about"], "moves": one.card["moves"], "begins": one.start == day, "ends": one.end == day, "shows": one.start == day || d == 0, "until": until, "length": length})
 			}
-			x := Row{"day": day, "number": at.Day(), "name": at.Format("Monday, January 2"), "short": at.Format("Mon"), "here": at.Month() == month.Month(), "today": day == today, "weekend": d > 4, "cards": cards, "more": more, "every": every, "first": first, "add": "", "put": ""}
+			x := Row{"day": day, "number": at.Day(), "name": v.a.when(at, "Monday, January 2"), "short": v.a.when(at, "Mon"), "here": at.Month() == month.Month(), "today": day == today, "weekend": d > 4, "cards": cards, "more": more, "every": every, "first": first, "add": "", "put": ""}
 			if may {
 				x["add"] = "/create?" + url.Values{"resource": {route}, f.Name: {day}}.Encode()
 			}
@@ -436,7 +436,7 @@ func (v *view) listCalendar(route string, rows any) (Row, error) {
 	if last != nil {
 		also = last.Name
 	}
-	return Row{"field": f.Name, "label": f.Label, "until": also, "month": month.Format("January 2006"), "weeks": weeks, "keys": keys,
+	return Row{"field": f.Name, "label": f.Label, "until": also, "month": v.a.when(month, "January 2006"), "weeks": weeks, "keys": keys,
 		"fields": others, "total": len(events), "full": len(found) >= mostInMonth, "undated": undated, "undatedHref": v.url("mode", "list", "month", "", "day", "", "filter", f.Name, "op", "missing"),
 		"before": v.url("month", month.AddDate(0, -1, 0).Format("2006-01")), "after": v.url("month", month.AddDate(0, 1, 0).Format("2006-01")), "now": v.url("month", ""), "present": today[:7] == month.Format("2006-01")}, nil
 }

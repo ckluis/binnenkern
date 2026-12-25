@@ -481,7 +481,7 @@ func (a *Engine) ruleTrial(name string, given func(string) string) (Row, error) 
 		t.values[word] = v
 		n, _ := v.Float64()
 		f := doc.field(b.Names[word])
-		names = append(names, Row{"name": word, "label": f.Label, "value": plain(n), "description": f.Description, "unit": f.Unit})
+		names = append(names, Row{"name": word, "label": a.say(f.Label), "value": plain(n), "description": f.Description, "unit": f.Unit})
 	}
 	for _, word := range slices.Sorted(maps.Keys(b.Totals)) {
 		words = append(words, Row{"name": word, "view": b.Totals[word]})
@@ -511,5 +511,5 @@ func (a *Engine) ruleTrial(name string, given func(string) string) (Row, error) 
 			totals = append(totals, Row{"name": w["name"], "amount": n})
 		}
 	}
-	return Row{"label": b.Label, "names": names, "totals": totals, "lines": lines}, nil
+	return Row{"label": a.say(b.Label), "names": names, "totals": totals, "lines": lines}, nil
 }

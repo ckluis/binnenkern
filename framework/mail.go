@@ -560,14 +560,14 @@ func (a *Engine) compose(route string, id, template int) Row {
 			}
 		}
 	}
-	full := a.writer()
+	full, said := a.writer(), a.towards(route, id)
 	t := full.resource(m.Templates.Resource)
 	of := t.field(m.Templates.For).Key
 	var chosen Row
 	list := []Row{}
 	standard := m.Records[route].Subject != "" || m.Records[route].Body != ""
 	if standard {
-		list = append(list, Row{"id": 0.0, "name": "Standard"})
+		list = append(list, Row{"id": 0.0, "name": a.say("Standard")})
 	}
 	for _, x := range full.state.where(t.Route, of, route) {
 		if x[of] != route {
@@ -580,12 +580,12 @@ func (a *Engine) compose(route string, id, template int) Row {
 	}
 	if chosen != nil {
 		out["template"] = chosen["id"]
-		out["subject"] = a.mailText(argString(chosen, t.field(m.Templates.Subject).Key), route, id, first)
-		out["body"] = a.mailText(argString(chosen, t.field(m.Templates.Body).Key), route, id, first)
+		out["subject"] = said.mailText(argString(chosen, t.field(m.Templates.Subject).Key), route, id, first)
+		out["body"] = said.mailText(argString(chosen, t.field(m.Templates.Body).Key), route, id, first)
 	}
 	if chosen == nil && standard {
-		out["subject"] = a.mailText(m.Records[route].Subject, route, id, first)
-		out["body"] = a.mailText(m.Records[route].Body, route, id, first)
+		out["subject"] = said.mailText(said.config.Mail.Records[route].Subject, route, id, first)
+		out["body"] = said.mailText(said.config.Mail.Records[route].Body, route, id, first)
 	}
 	out["templates"] = list
 	if p, ok := a.config.Prints[route]; ok && a.opens(p.page(route)) {
@@ -593,7 +593,7 @@ func (a *Engine) compose(route string, id, template int) Row {
 	}
 	// An email that nobody sends does not count as sent, so nothing follows it.
 	if then := m.Records[route].Then; then != "" && out["ready"] == true && a.unavailable(then, x, a.policy == nil) == "" && a.permits(then, true, a.policy == nil) {
-		out["then"] = Row{"name": then, "label": a.config.Actions[then].heading(then)}
+		out["then"] = Row{"name": then, "label": a.heading(a.config.Actions[then], then)}
 	}
 	if files := a.attachments(route, id); files != nil {
 		out["files"] = files["items"]
@@ -958,7 +958,7 @@ func (a *Engine) sendEach(form url.Values) (Row, error) {
 		}
 		l := b.letters(route, []int{id}, parseID(form.Get("template")))
 		if l == nil || len(l["items"].([]Row)) == 0 {
-			failed = append(failed, Row{"title": numberOf(a.resource(route), id), "reason": "This record is not available."})
+			failed = append(failed, Row{"title": numberOf(a.resource(route), id), "reason": a.say("This record is not available.")})
 			continue
 		}
 		item := l["items"].([]Row)[0]
@@ -989,7 +989,7 @@ func (a *Engine) sendEach(form url.Values) (Row, error) {
 	if len(done) == 0 {
 		return nil, fmt.Errorf("no email was sent. %v: %v", failed[0]["title"], failed[0]["reason"])
 	}
-	return Row{"label": "Email", "done": done, "failed": failed, "href": address("/email", url.Values{"about": {route}, "sent": {strings.Join(sent, ",")}, "rows": {strings.Join(left, ",")}})}, nil
+	return Row{"label": a.say("Email"), "done": done, "failed": failed, "href": address("/email", url.Values{"about": {route}, "sent": {strings.Join(sent, ",")}, "rows": {strings.Join(left, ",")}})}, nil
 }
 
 // cancelEach takes back the emails of a list that have not left yet.

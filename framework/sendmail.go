@@ -152,10 +152,10 @@ func (a *Engine) reportMail(k keptReport, what string, tiles []shownTile, rule s
 		return base + path
 	}
 	kind, id, _ := strings.Cut(what, "/")
-	out, w, text := &digest{}, &page{}, &strings.Builder{}
+	out, w, text := &digest{}, &page{words: a.words()}, &strings.Builder{}
 	w.add(`<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><meta name="color-scheme" content="light dark"><style>@media(prefers-color-scheme:dark){.page{background:#17181c!important}.ink{color:#eceef3!important}.dim{color:#a2a6b3!important}.rule{border-color:#343741!important}.track{background:#17181c!important}}@media(max-width:520px){.bar{display:none!important}}</style></head>`)
 	w.add(`<body class="page" style="margin:0;padding:0;background:#ffffff"><table role="presentation" width="100%%" cellpadding="0" cellspacing="0"><tr><td align="center" style="padding:24px 14px"><table role="presentation" width="100%%" cellpadding="0" cellspacing="0" style="max-width:680px;font-family:-apple-system,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;font-size:14px;line-height:1.45"><tr><td align="left">`)
-	day := readableDay(a.day(0))
+	day := a.readableDay(a.day(0))
 	if kind == "board" {
 		w.add(`<h1 class="ink" style="margin:0;font-size:22px;line-height:1.3;color:#1a1e3a">%s</h1><p class="dim" style="margin:2px 0 8px;color:#666b7c">%s</p>`, k.Name, day)
 		fmt.Fprintf(text, "%s\n%s\n", k.Name, day)
@@ -164,7 +164,7 @@ func (a *Engine) reportMail(k keptReport, what string, tiles []shownTile, rule s
 		x := t.Answer
 		sub := x.Period
 		if x.Against != "" {
-			sub += ", next to " + x.Against
+			sub = a.sayWith("{1}, next to {2}", sub, x.Against)
 		}
 		if kind == "report" {
 			sub = strings.TrimSuffix(day+" · "+sub, " · ")
@@ -176,7 +176,7 @@ func (a *Engine) reportMail(k keptReport, what string, tiles []shownTile, rule s
 		fmt.Fprintf(text, "\n%s\n", strings.Trim(t.Name+"\n"+sub, "\n"))
 		x.mail(w, text, link)
 		if at := link(t.Href); at != "" {
-			w.add(`<p style="margin:8px 0 0;font-size:13px"><a href="%s" style="color:#257de0">Open this report</a></p>`, at)
+			w.add(`<p style="margin:8px 0 0;font-size:13px"><a href="%s" style="color:#257de0">%s</a></p>`, at, a.say("Open this report"))
 			fmt.Fprintf(text, "%s\n", at)
 		}
 		if rule.File {
@@ -189,9 +189,9 @@ func (a *Engine) reportMail(k keptReport, what string, tiles []shownTile, rule s
 			out.files = append(out.files, receivedFile{name: title + ".csv", raw: b.Bytes()})
 		}
 	}
-	foot := a.named(owner) + " sends this: " + lowerFirst(rule.words()) + ". The numbers count what you can see."
+	foot := a.sayWith("{1} sends this: {2}. The numbers count what you can see.", a.named(owner), lowerFirst(rule.words(a.words())))
 	if owner == a.actor.User {
-		foot = "You made this: " + lowerFirst(rule.words()) + ". The numbers count what you can see."
+		foot = a.sayWith("You made this: {1}. The numbers count what you can see.", lowerFirst(rule.words(a.words())))
 	}
 	w.add(`<p class="dim rule" style="margin:28px 0 0;padding-top:12px;border-top:1px solid #e3e5ec;color:#666b7c;font-size:12px">%s`, foot)
 	fmt.Fprintf(text, "\n--\n%s\n", foot)
@@ -235,9 +235,9 @@ func (x *reportAnswer) mail(w *page, text *strings.Builder, link func(string) st
 	}
 	rows, over := x.Rows, ""
 	if n := len(rows) - mostMailTimes; x.Timed && n > 0 {
-		rows, over = rows[n:], fmt.Sprintf("%d earlier ones are in the report.", n)
+		rows, over = rows[n:], w.words.with("{1} earlier ones are in the report.", strconv.Itoa(n))
 	} else if n := len(rows) - mostMailRows; !x.Timed && n > 1 {
-		rows, over = rows[:mostMailRows], fmt.Sprintf("%d more are in the report.", n)
+		rows, over = rows[:mostMailRows], w.words.with("{1} more are in the report.", strconv.Itoa(n))
 	}
 	// Bars start at nothing, so a number below it has no bar.
 	parts, stack := []lane(nil), false

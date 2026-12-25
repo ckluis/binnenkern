@@ -1469,14 +1469,14 @@ func (a *Engine) ownList(route string) Row {
 	if a.policy != nil {
 		return nil
 	}
-	a = a.main()
+	a = a.full()
 	c := a.config.OwnFields
 	if c == nil {
 		return nil
 	}
 	kinds, resources, inputs := []Row{}, []Row{}, []Row{}
 	for _, k := range ownKinds {
-		kinds = append(kinds, Row{"kind": k.name, "label": k.label, "about": k.about})
+		kinds = append(kinds, Row{"kind": k.name, "label": a.word(k.label), "about": a.say(k.about)})
 	}
 	own := a.snapshotModel().own().Fields
 	names := slices.Clone(c.Resources)

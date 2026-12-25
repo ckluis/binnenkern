@@ -22,7 +22,7 @@
   const spot=now?null:spotOf(e.target)
   if(!spot||spot.closest('dl')){pencil.remove();return}
   if(pencil.parentElement===spot)return
-  pencil.setAttribute('aria-label','Edit '+labelOf(spot));pencil.title=pencil.getAttribute('aria-label')
+  pencil.setAttribute('aria-label',say('Edit {1}',labelOf(spot)));pencil.title=pencil.getAttribute('aria-label')
   spot.append(pencil)
  })
  // The page has buttons of its own beside the values of one record.
@@ -114,7 +114,7 @@
    close()
    ask('resource='+resource+'&id='+id).then(found=>{
     const command=found.actions.find(x=>x.name===name)
-    if(!command||command.reason)return notice(command?.reason||'Not available')
+    if(!command||command.reason)return notice(command?.reason||say('Not available'))
     return act(command,{...found.record,href:pageBase+found.record.href})
    }).catch(error=>notice(error.message))
    return true
@@ -149,7 +149,7 @@
     const at=find(target,next?.name||name)
     if(next&&at?.spot)return edit(at.spot)
     if(at)rest(at.holder,at.spot)
-    else if(row&&!dialog?.open)notice('Saved. The record is no longer in this list.')
+    else if(row&&!dialog?.open)notice(say('Saved. The record is no longer in this list.'))
    }catch(error){
     mine.saving=false
     if(now===mine)problem(form,error)
@@ -185,10 +185,10 @@
    said.dataset.error='';said.setAttribute('role','alert')
    const mineButton=document.createElement('button'),theirButton=document.createElement('button')
    mineButton.type=theirButton.type='button'
-   mineButton.textContent='Save mine';theirButton.textContent='Keep theirs'
+   mineButton.textContent=say('Save mine');theirButton.textContent=say('Keep theirs')
    mineButton.onclick=()=>save(next)
    theirButton.onclick=settled
-   said.replaceChildren('Somebody just changed this to ',shown,'. ',mineButton,theirButton)
+   said.replaceChildren(say('Somebody just changed this to:'),' ',shown,' ',mineButton,theirButton)
    form.append(said)
    mine.asked=true
    mineButton.focus()

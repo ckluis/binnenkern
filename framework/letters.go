@@ -23,7 +23,7 @@ var errNobody = fmt.Errorf("whoever made this automation is not here any more. S
 
 // amid reads the workspace the way a run has changed it so far.
 func (a *Engine) amid(s *State) *Engine {
-	return &Engine{actor: a.actor, config: a.config, model: a.model, state: *s, opt: a.opt}
+	return &Engine{actor: a.actor, config: a.main().config, model: a.main().model, state: *s, opt: a.opt}
 }
 
 // writesLetters tells whether rules can send an email about these records.
@@ -170,8 +170,10 @@ func (a *Engine) writeFor(s *State, c *automating, r *Resource, row, rule Row, s
 		letters := []rune(strings.TrimSpace(text))
 		return string(letters[:min(len(letters), cmp.Or(m.r.field(field).Limit, 10000))])
 	}
-	subject := cut(m.Emails.Subject, strings.Join(strings.Fields(now.saying(r, row, person, first, step.Subject)), " "))
-	body := cut(m.Emails.Body, now.saying(r, row, person, first, step.Text))
+	said := now.towards(r.Route, id)
+	spoken := said.resource(r.Route)
+	subject := cut(m.Emails.Subject, strings.Join(strings.Fields(said.saying(spoken, row, person, first, step.Subject)), " "))
+	body := cut(m.Emails.Body, said.saying(spoken, row, person, first, step.Text))
 	if subject == "" || body == "" {
 		return "", fmt.Errorf("the email is empty for %s", numberOf(r, id))
 	}

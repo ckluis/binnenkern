@@ -328,12 +328,12 @@ func (v *view) cell(f Field, x Row) string {
 	case "several":
 		return severalNames(v.severalShown(f, value))
 	case "choice":
-		return label(plain(value))
+		return v.a.word(plain(value))
 	case "yesno":
 		if value == true {
-			return "Yes"
+			return v.a.say("Yes")
 		}
-		return "No"
+		return v.a.say("No")
 	case "date":
 		return v.a.viewerDate(value)
 	case "number":
@@ -440,7 +440,7 @@ func (v *view) listFields(route string) []Row {
 		f := c["field"].(Field)
 		for _, pair := range comparisons[f.kind()] {
 			if f.Optional || pair[0] != "missing" && pair[0] != "present" {
-				ops = append(ops, Row{"op": pair[0], "label": pair[1]})
+				ops = append(ops, Row{"op": pair[0], "label": v.a.say(pair[1])})
 			}
 		}
 		c["shown"], c["ops"] = i < shown, ops
@@ -505,7 +505,7 @@ func (v *view) activeFilters(route string) ([]Row, error) {
 					text = v.a.periodName(c.value)
 					for _, s := range spans {
 						if s[0] == c.value {
-							text = s[1]
+							text = v.a.say(s[1])
 						}
 					}
 				}
@@ -524,7 +524,7 @@ func (v *view) activeFilters(route string) ([]Row, error) {
 					text = v.cell(*c.field, Row{c.field.Name: c.value})
 				}
 			case "choice":
-				text = label(c.value)
+				text = v.a.word(c.value)
 			}
 		}
 		q := maps.Clone(v.args)
@@ -534,7 +534,7 @@ func (v *view) activeFilters(route string) ([]Row, error) {
 			q["where"] = slices.Delete(slices.Clone(q["where"]), c.at, c.at+1)
 		}
 		q.Del("page")
-		out = append(out, Row{"name": c.field.Name, "label": c.field.Label, "op": wording(c.field.kind(), c.op), "value": text, "without": address(v.path, q), "at": c.at, "group": c.group, "or": or})
+		out = append(out, Row{"name": c.field.Name, "label": c.field.Label, "op": v.a.say(wording(c.field.kind(), c.op)), "value": text, "without": address(v.path, q), "at": c.at, "group": c.group, "or": or})
 	}
 	return out, nil
 }
@@ -754,7 +754,7 @@ func (v *view) batches(route string) []Row {
 				fields = append(fields, f)
 			}
 		}
-		out = append(out, Row{"name": name, "label": d.caption(name), "description": d.Description, "fields": fields, "choices": choices, "own": own, "lines": len(d.lineRules()) > 0})
+		out = append(out, Row{"name": name, "label": v.a.caption(d, name), "description": d.Description, "fields": fields, "choices": choices, "own": own, "lines": len(d.lineRules()) > 0})
 	}
 	return out
 }
@@ -858,5 +858,5 @@ func (a *Engine) runEach(name string, in Row, editor bool) (Row, error) {
 	if e != nil {
 		return nil, e
 	}
-	return Row{"action": name, "label": d.caption(name), "done": done, "failed": failed}, nil
+	return Row{"action": name, "label": a.caption(d, name), "done": done, "failed": failed}, nil
 }

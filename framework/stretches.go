@@ -515,7 +515,7 @@ func (a *Engine) roster(route string, team any, day string) (Row, error) {
 	days := make([]Row, 7)
 	for i := range days {
 		d := first.AddDate(0, 0, i)
-		days[i] = Row{"date": at(i), "name": d.Format("Mon"), "number": d.Day(), "today": at(i) == a.day(0), "rest": i > 4, "hours": 0.0, "count": 0}
+		days[i] = Row{"date": at(i), "name": a.when(d, "Mon"), "number": d.Day(), "today": at(i) == a.day(0), "rest": i > 4, "hours": 0.0, "count": 0}
 	}
 	out["days"] = days
 	if group < 1 || a.state.find(home, group) == nil {

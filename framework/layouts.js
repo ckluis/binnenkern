@@ -46,7 +46,7 @@
   const next=one('[data-layout-preview]',new DOMParser().parseFromString(await response.text(),'text/html'))
   if(next)at.replaceChildren(...next.childNodes)
  }
- function say(form,field){
+ function tell(form,field){
   const box=one('[data-layout-said]',form),part=field.closest('[data-part]'),fields=all('[data-layout-field]',part)
   if(box)box.textContent=(field.dataset.label||'')+': '+(fields.indexOf(field)+1)+' / '+fields.length+(one('[data-part-name]',part).value?', '+one('[data-part-name]',part).value:'')
  }
@@ -59,7 +59,7 @@
    if(!part)return
    up?list(part).append(field):list(part).prepend(field)
   }
-  changed(form);say(form,field)
+  changed(form);tell(form,field)
   ;(button.disabled?all('[data-layout-move]',field).find(b=>!b.disabled):button)?.focus()
  }
  document.addEventListener('click',e=>{
@@ -103,7 +103,7 @@
  document.addEventListener('drop',e=>{if(held)e.preventDefault()})
  document.addEventListener('dragend',()=>{
   if(!held)return
-  held.removeAttribute('data-held');changed(formOf(held));say(formOf(held),held);held=null
+  held.removeAttribute('data-held');changed(formOf(held));tell(formOf(held),held);held=null
  })
  document.addEventListener('DOMContentLoaded',()=>{for(const form of all('form[data-layout]'))settle(form)})
  document.addEventListener('bk-refresh',()=>{for(const form of all('form[data-layout]'))settle(form)})

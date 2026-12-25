@@ -47,7 +47,7 @@ async function matching(word,about,signal){
  const response=await fetch(word.sign==='@'?service('/api/discussions?about=')+encodeURIComponent(about)+'&people='+q:service('/api/commands?q=')+q,{signal,headers:{Accept:'application/json'}})
  if(!response.ok)return []
  const found=await response.json()
- return word.sign==='@'?found.map(x=>({text:'@'+x.name,label:x.name,hint:x.reads?'':'Cannot open this record',off:!x.reads})):found.records.map(x=>({text:x.number,label:x.title,hint:x.number+' · '+x.noun}))
+ return word.sign==='@'?found.map(x=>({text:'@'+x.name,label:x.name,hint:x.reads?'':say('Cannot open this record'),off:!x.reads})):found.records.map(x=>({text:x.number,label:x.title,hint:x.number+' · '+x.noun}))
 }
 async function suggestFor(field){
  const word=typedWord(field)
@@ -66,7 +66,7 @@ async function suggestFor(field){
 function showSuggestions(field,items,word){
  suggest.box?.remove()
  const box=document.createElement('div')
- box.className='bk-suggest';box.id='bk-suggest';box.setAttribute('role','listbox');box.setAttribute('aria-label',word.sign==='@'?'Colleagues':'Records')
+ box.className='bk-suggest';box.id='bk-suggest';box.setAttribute('role','listbox');box.setAttribute('aria-label',word.sign==='@'?say('Colleagues'):say('Records'))
  items.forEach((item,i)=>{
   const row=document.createElement('button'),name=document.createElement('span'),hint=document.createElement('small')
   row.type='button';row.tabIndex=-1;row.id='bk-suggest-'+i;row.setAttribute('role','option')
@@ -101,7 +101,7 @@ function choose(i){
  field.setRangeText(text,start,end,'end')
  closeSuggestions()
  field.dispatchEvent(new Event('input',{bubbles:true}))
- if(items[i].off)notice(items[i].label+' cannot open this record and will not be told.')
+ if(items[i].off)notice(say('{1} cannot open this record and will not be told.',items[i].label))
 }
 document.addEventListener('input',e=>{
  if(!e.target.matches('textarea[data-mentions]'))return

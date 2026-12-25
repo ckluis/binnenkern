@@ -5,8 +5,8 @@ function sendFile(form,file,line){
   body.append('about',form.elements.namedItem('about').value);body.append('file',file,file.name)
   ask.open('POST',form.action);ask.setRequestHeader('Accept','application/json')
   ask.upload.onprogress=e=>{if(e.lengthComputable)one('progress',line).value=e.loaded/e.total}
-  ask.onload=()=>ask.status<300?done(JSON.parse(ask.responseText)):fail(Error(ask.responseText.trim()||'The file could not be stored'))
-  ask.onerror=()=>fail(Error('The connection broke off. Try again.'))
+  ask.onload=()=>ask.status<300?done(JSON.parse(ask.responseText)):fail(Error(ask.responseText.trim()||say('The file could not be stored')))
+  ask.onerror=()=>fail(Error(say('The connection broke off. Try again.')))
   ask.send(body)
  })
 }
@@ -15,9 +15,9 @@ async function upload(form,files){
  let good=0
  for(const file of files){
   const line=document.createElement('p'),name=document.createElement('span'),bar=document.createElement('progress')
-  name.textContent=file.name;bar.max=1;bar.value=0;bar.setAttribute('aria-label','Uploading '+file.name);line.append(name,bar);list.append(line)
+  name.textContent=file.name;bar.max=1;bar.value=0;bar.setAttribute('aria-label',say('Uploading {1}',file.name));line.append(name,bar);list.append(line)
   try{
-   if(limit&&file.size>limit)throw Error(file.name+' is larger than '+Math.round(limit/1048576)+' MB')
+   if(limit&&file.size>limit)throw Error(say('{1} is larger than {2} MB',file.name,Math.round(limit/1048576)))
    await sendFile(form,file,line);line.remove();good++
   }catch(error){
    bar.remove();line.setAttribute('role','alert');line.dataset.failed='';name.textContent=error.message.includes(file.name)?error.message:file.name+': '+error.message
@@ -27,7 +27,7 @@ async function upload(form,files){
  if(!good)return
  if(dialog?.open&&stack.length&&outlet.contains(form)){const top=dialog.scrollTop,left=[...list.children];await show(stack.at(-1),false);one('form[data-files] [data-uploads]',outlet)?.append(...left);dialog.scrollTop=top}
  await refresh(true)
- notice(good===1?'File added':good+' files added')
+ notice(good===1?say('File added'):say('{1} files added',good))
 }
 document.addEventListener('change',e=>{
  if(!e.target.matches('form[data-files] input[type=file]')||!e.target.files.length)return
@@ -41,7 +41,7 @@ document.addEventListener('submit',e=>{
 // A form marked data-attach sends files along with what is typed in it. They
 // stand in [data-chosen] until it is sent, and can be taken out again.
 const chosen=form=>[...one('input[type=file][name=file]',form||document.createElement('form'))?.files||[]]
-const inWeight=n=>n<1e3?n+' bytes':n<1e6?Math.round(n/1e3)+' KB':(n/1e6).toFixed(1).replace('.0','')+' MB'
+const inWeight=n=>n<1e3?say('{1} bytes',n):n<1e6?Math.round(n/1e3)+' KB':(n/1e6).toFixed(1).replace('.0','')+' MB'
 function putFiles(input,files){
  const list=new DataTransfer()
  for(const file of files)list.items.add(file)
@@ -51,9 +51,9 @@ function putFiles(input,files){
 function pick(form,files){
  const input=one('input[type=file][name=file]',form),all=[...chosen(form)],limit=Number(form.dataset.attach)
  for(const file of files){
-  if(all.length===10){notice('Send up to 10 files with a message');break}
-  if(all.reduce((n,x)=>n+x.size,file.size)>limit){notice('Files of one message can have '+Math.round(limit/1048576)+' MB together');continue}
-  if(!file.size){notice(file.name+' is empty');continue}
+  if(all.length===10){notice(say('Send up to 10 files with a message'));break}
+  if(all.reduce((n,x)=>n+x.size,file.size)>limit){notice(say('Files of one message can have {1} MB together',Math.round(limit/1048576)));continue}
+  if(!file.size){notice(say('{1} is empty',file.name));continue}
   if(!all.some(x=>x.name===file.name&&x.size===file.size&&x.lastModified===file.lastModified))all.push(file)
  }
  putFiles(input,all);form.dataset.dirty=''
@@ -71,7 +71,7 @@ function showChosen(form){
   const row=document.createElement('span'),name=document.createElement('b'),size=document.createElement('small'),out=document.createElement('button')
   if(/^image\/(png|jpeg|gif|webp)$/.test(file.type))row.append(thumbnail(file))
   name.textContent=file.name;size.textContent=inWeight(file.size)
-  out.type='button';out.textContent='×';out.setAttribute('aria-label','Leave out '+file.name);out.onclick=()=>{putFiles(one('input[type=file]',form),files.filter((_,j)=>j!==i));text?.focus()}
+  out.type='button';out.textContent='×';out.setAttribute('aria-label',say('Leave out {1}',file.name));out.onclick=()=>{putFiles(one('input[type=file]',form),files.filter((_,j)=>j!==i));text?.focus()}
   row.append(name,size,out);return row
  }))
  // Files can go without words.
@@ -80,7 +80,7 @@ function showChosen(form){
 function onTheWay(form,files){
  const line=document.createElement('p'),bar=document.createElement('progress')
  line.className='bk-going';line.setAttribute('role','status')
- line.append('Sending '+(files.length===1?files[0].name:files.length+' files'),bar);form.before(line)
+ line.append(files.length===1?say('Sending {1}',files[0].name):say('Sending {1} files',files.length),bar);form.before(line)
  return line
 }
 document.addEventListener('reset',e=>{if('attach' in e.target.dataset)setTimeout(()=>showChosen(e.target))})
@@ -187,6 +187,6 @@ document.addEventListener('click',e=>{
  const other=e.target.closest('a[data-switch]')
  const letter=other&&one('form[data-letter][data-dirty]')
  if(!letter)return
- if(confirm('Replace the text you wrote with this template?'))letter.removeAttribute('data-dirty')
+ if(confirm(say('Replace the text you wrote with this template?')))letter.removeAttribute('data-dirty')
  else e.preventDefault()
 })

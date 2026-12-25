@@ -7,6 +7,7 @@ import (
 	"maps"
 	"net/http"
 	"slices"
+	"strconv"
 	"strings"
 	"unicode/utf8"
 )
@@ -335,7 +336,7 @@ func (a *Engine) automations() []Row {
 	if !a.mayAutomate() {
 		return out
 	}
-	a = a.main()
+	a = a.full()
 	c := a.automating()
 	d := c.dialing()
 	for _, rule := range a.state.all(c.rules.Route) {
@@ -380,7 +381,7 @@ func (a *Engine) automationRuns(id int, status string, most int) []Row {
 	if !a.mayAutomate() {
 		return out
 	}
-	a = a.main()
+	a = a.full()
 	c := a.automating()
 	d := c.dialing()
 	rows := a.state.all(c.runs.Route)
@@ -413,7 +414,7 @@ func (a *Engine) automationRuns(id int, status string, most int) []Row {
 	return out
 }
 
-var compareWords = map[string]string{"contains": "contains", "without": "does not contain", "eq": "is", "not": "is not", "gt": "is more than", "lt": "is less than", "gte": "is at least", "lte": "is at most", "missing": "is empty", "present": "is filled in"}
+var compareWords = map[string]string{"contains": "{1} contains {2}", "without": "{1} does not contain {2}", "eq": "{1} is {2}", "not": "{1} is not {2}", "gt": "{1} is more than {2}", "lt": "{1} is less than {2}", "gte": "{1} is at least {2}", "lte": "{1} is at most {2}", "missing": "{1} is empty", "present": "{1} is filled in"}
 
 // valueWords writes a value of a rule for people.
 func (a *Engine) valueWords(f *Field, v any) string {
@@ -421,11 +422,11 @@ func (a *Engine) valueWords(f *Field, v any) string {
 	if day := strings.TrimPrefix(text, "$"); f.Type == "date" && isRelativeDay("$"+day) {
 		switch m := daysAhead.FindStringSubmatch(day); {
 		case m != nil:
-			return m[1] + " days from now"
+			return a.sayWith("{1} days from now", m[1])
 		case day == "today" || day == "tomorrow":
-			return day
+			return a.say(day)
 		}
-		return map[string]string{"monthStart": "the first of the month", "monthEnd": "the end of the month", "lastMonthEnd": "the end of last month"}[day]
+		return a.say(map[string]string{"monthStart": "the first of the month", "monthEnd": "the end of the month", "lastMonthEnd": "the end of last month"}[day])
 	}
 	route := f.Ref
 	if route == "" {
@@ -437,10 +438,13 @@ func (a *Engine) valueWords(f *Field, v any) string {
 		}
 	}
 	if f.Type == "boolean" {
-		return map[string]string{"true": "yes", "false": "no"}[text]
+		return a.say(map[string]string{"true": "yes", "false": "no"}[text])
 	}
 	if v == nil {
-		return "nothing"
+		return a.say("nothing")
+	}
+	if len(f.Enum) > 0 && slices.Contains(f.Enum, text) {
+		return a.word(text)
 	}
 	return text
 }
@@ -454,48 +458,72 @@ func (a *Engine) ruleWords(x automation) string {
 		}
 		return key
 	}
-	one := "a record"
+	one := a.say("a record")
 	if r != nil {
-		one = "a " + inside(r.noun())
+		way := "a {1}"
 		if strings.ContainsRune("aeiou", rune(strings.ToLower(r.noun())[0])) {
-			one = "an " + inside(r.noun())
+			way = "an {1}"
 		}
+		one = a.sayWith(way, inside(r.noun()))
 	}
 	w, start := x.When, ""
 	switch w.Kind {
 	case "created":
-		start = "When " + one + " is added"
+		start = a.sayWith("When {1} is added", one)
 	case "fits":
-		start = "When " + one + " starts to fit"
+		start = a.sayWith("When {1} starts to fit", one)
 	case "changed":
-		start = "When " + name(w.Field) + " of " + one + " changes"
+		start = a.sayWith("When {1} of {2} changes", name(w.Field), one)
 		if f := r.fieldOrNil(w.Field); f != nil && len(w.To) > 0 {
 			var to []string
 			for _, v := range w.To {
 				to = append(to, a.valueWords(f, v))
 			}
-			start += " to " + strings.Join(to, " or ")
+			start = a.sayWith("When {1} of {2} changes to {3}", name(w.Field), one, a.either(to))
 		}
 	case "date":
 		switch {
 		case w.Days < 0:
-			start = fmt.Sprintf("%d days before %s of %s", -w.Days, name(w.Field), one)
+			start = a.sayWith("{1} days before {2} of {3}", strconv.Itoa(-w.Days), name(w.Field), one)
 		case w.Days > 0:
-			start = fmt.Sprintf("%d days after %s of %s", w.Days, name(w.Field), one)
+			start = a.sayWith("{1} days after {2} of {3}", strconv.Itoa(w.Days), name(w.Field), one)
 		default:
-			start = "On " + name(w.Field) + " of " + one
+			start = a.sayWith("On {1} of {2}", name(w.Field), one)
 		}
 	case "every":
-		start = "Every " + map[string]string{"day": "day", "week": label(w.On), "month": "month on day " + w.On}[w.Every]
+		switch w.Every {
+		case "day":
+			start = a.say("Every day")
+		case "month":
+			start = a.sayWith("Every month on day {1}", w.On)
+		default:
+			start = a.sayWith("Every {1}", lowerIn(a, w.On))
+		}
 	}
 	if tests := a.testWords(r, x.If, x.Any); tests != "" {
-		start += " and " + tests
+		start = a.both(start, tests)
 	}
 	var then []string
 	for _, step := range x.Then {
 		then = append(then, a.stepWords(r, step))
 	}
-	return start + ": " + strings.Join(then, ", then ") + "."
+	return start + ": " + strings.Join(then, a.say(", then ")) + "."
+}
+
+// both and either write a list the way people do.
+func (a *Engine) both(parts ...string) string {
+	return strings.Join(parts, " "+a.say("and")+" ")
+}
+func (a *Engine) either(parts []string) string {
+	return strings.Join(parts, " "+a.say("or")+" ")
+}
+
+// lowerIn writes the name of a day as it stands in the middle of a sentence.
+func lowerIn(a *Engine, day string) string {
+	if a.words() == nil {
+		return label(day)
+	}
+	return strings.ToLower(a.word(day))
 }
 
 // testWords says which conditions count.
@@ -508,17 +536,20 @@ func (a *Engine) testWords(r *Resource, list []automationTest, anyOf bool) strin
 	}
 	var tests []string
 	for _, t := range list {
-		words := name(t.Field) + " " + compareWords[t.Op]
+		words := ""
 		if f := r.fieldOrNil(t.Field); f != nil && len(t.Values) > 0 {
 			var values []string
 			for _, v := range t.Values {
 				values = append(values, a.valueWords(f, v))
 			}
-			words += " " + strings.Join(values, " or ")
+			words = a.either(values)
 		}
-		tests = append(tests, words)
+		tests = append(tests, a.sayWith(compareWords[t.Op], name(t.Field), words))
 	}
-	return strings.Join(tests, map[bool]string{true: " or ", false: " and "}[anyOf])
+	if anyOf {
+		return a.either(tests)
+	}
+	return a.both(tests...)
 }
 
 func (a *Engine) stepWords(r *Resource, step automationStep) string {
@@ -529,7 +560,7 @@ func (a *Engine) stepWords(r *Resource, step automationStep) string {
 			to = a.resource(step.Create)
 		}
 		if to == nil {
-			return "add something"
+			return a.say("add something")
 		}
 		for _, k := range slices.Sorted(maps.Keys(step.Values)) {
 			f := to.fieldOrNil(k)
@@ -538,44 +569,45 @@ func (a *Engine) stepWords(r *Resource, step automationStep) string {
 			}
 			value := ""
 			if source, ok := strings.CutPrefix(fmt.Sprint(step.Values[k]), "$"); ok && r != nil && r.fieldOrNil(source) != nil {
-				value = r.field(source).Label + " of the record"
+				value = a.sayWith("{1} of the record", r.field(source).Label)
 			} else {
 				value = a.valueWords(f, step.Values[k])
 			}
-			out = append(out, f.Label+" to "+value)
+			// A language may have another word here than for a period.
+			out = append(out, strings.TrimSuffix(a.sayWith("{1} to {2} (set)", f.Label, value), " (set)"))
 		}
 		if step.Do == "set" {
-			return "set " + strings.Join(out, " and ")
+			return a.sayWith("set {1}", a.both(out...))
 		}
 		if len(out) == 0 {
-			return "add to " + inside(to.plural())
+			return a.sayWith("add to {1}", inside(to.plural()))
 		}
-		return "add to " + inside(to.plural()) + " with " + strings.Join(out, " and ")
+		return a.sayWith("add to {1} with {2}", inside(to.plural()), a.both(out...))
 	case "turns":
 		var people []string
 		for _, id := range step.People {
 			people = append(people, a.named(id))
 		}
-		return "give it in turn to " + strings.Join(people, ", ")
+		return a.sayWith("give it in turn to {1}", strings.Join(people, ", "))
 	case "run":
-		return inside(a.config.Actions[step.Action].heading(step.Action))
+		return inside(a.heading(a.config.Actions[step.Action], step.Action))
 	case "email":
-		to := "the customer or supplier"
+		to := a.say("the customer or supplier")
 		if step.To != "" {
 			list, _ := addresses(step.To)
 			to = namesOf(joinAddresses(list))
 		}
 		if step.Document {
-			return "email “" + excerpt(step.Subject, 60) + "” with the document to " + to
+			return a.sayWith("email “{1}” with the document to {2}", excerpt(step.Subject, 60), to)
 		}
-		return "email “" + excerpt(step.Subject, 60) + "” to " + to
+		return a.sayWith("email “{1}” to {2}", excerpt(step.Subject, 60), to)
 	case "call":
 		if d := a.automating().dialing(); d != nil {
 			if x := a.state.find(d.services.Route, step.Service); x != nil {
-				return "call " + argString(x, d.title)
+				return a.sayWith("call {1}", argString(x, d.title))
 			}
 		}
-		return "call a service"
+		return a.say("call a service")
 	case "choose":
 		var ways []string
 		for i, b := range step.Branches {
@@ -583,17 +615,17 @@ func (a *Engine) stepWords(r *Resource, step automationStep) string {
 			for _, x := range b.Then {
 				then = append(then, a.stepWords(r, x))
 			}
-			start := "if " + a.testWords(r, b.If, b.Any) + ", "
-			if len(b.If) == 0 && i > 0 {
-				start = ""
+			way := a.both(then...)
+			if len(b.If) > 0 || i == 0 {
+				way = a.sayWith("if {1}, {2}", a.testWords(r, b.If, b.Any), way)
 			}
-			ways = append(ways, start+strings.Join(then, " and "))
+			ways = append(ways, way)
 		}
-		return strings.Join(ways, "; otherwise ")
+		return strings.Join(ways, "; "+a.say("otherwise")+" ")
 	case "write":
-		return "write “" + excerpt(step.Text, 60) + "”"
+		return a.sayWith("write “{1}”", excerpt(step.Text, 60))
 	}
-	return "choose what to do"
+	return a.say("choose what to do")
 }
 
 // automation is what a form needs to show one rule: the rule itself and what
@@ -602,7 +634,7 @@ func (a *Engine) automation(id int, draft, of string) (Row, error) {
 	if !a.mayAutomate() {
 		return nil, nil
 	}
-	a = a.main()
+	a = a.full()
 	c := a.automating()
 	x, out := automation{When: automationWhen{Kind: "created"}, Then: []automationStep{{Do: "set"}}}, Row{"id": id, "name": "", "on": true}
 	if id > 0 {
@@ -644,7 +676,7 @@ func (a *Engine) automation(id int, draft, of string) (Row, error) {
 	out["fields"], out["talks"] = fields, a.config.Discussions != nil
 	kinds := []Row{}
 	for _, k := range [][2]string{{"created", "One is added"}, {"changed", "A field changes"}, {"fits", "One starts to meet the conditions"}, {"date", "A date comes near or passes"}, {"every", "On a fixed day"}} {
-		kinds = append(kinds, Row{"value": k[0], "label": k[1], "on": k[0] == w.Kind})
+		kinds = append(kinds, Row{"value": k[0], "label": a.say(k[1]), "on": k[0] == w.Kind})
 	}
 	when := Row{"kinds": kinds, "kind": w.Kind, "field": w.Field, "every": w.Every, "on": w.On, "days": max(w.Days, -w.Days), "side": "after", "to": a.chosenIn(fields, w.Field, w.To)}
 	if w.Days <= 0 {
@@ -656,7 +688,7 @@ func (a *Engine) automation(id int, draft, of string) (Row, error) {
 	actions := []Row{}
 	for _, name := range slices.Sorted(maps.Keys(a.config.Actions)) {
 		if d := a.config.Actions[name]; r != nil && d.Resource == r.Route && a.automatic(d) {
-			actions = append(actions, Row{"name": name, "label": d.heading(name), "description": d.Description})
+			actions = append(actions, Row{"name": name, "label": a.heading(d, name), "description": d.Description})
 		}
 	}
 	out["actions"] = actions
@@ -765,9 +797,9 @@ func (a *Engine) testRows(r *Resource, fields []Row, list []automationTest) []Ro
 			for _, op := range names {
 				words := compareWords[op]
 				if in["kind"] == "date" {
-					words = cmp.Or(map[string]string{"gte": "is on or after", "lte": "is on or before", "gt": "is after", "lt": "is before"}[op], words)
+					words = cmp.Or(map[string]string{"gte": "{1} is on or after {2}", "lte": "{1} is on or before {2}", "gt": "{1} is after {2}", "lt": "{1} is before {2}"}[op], words)
 				}
-				ops = append(ops, Row{"value": op, "label": words, "on": op == t.Op})
+				ops = append(ops, Row{"value": op, "label": strings.TrimSpace(a.sayWith(words, "", "")), "on": op == t.Op})
 			}
 		}
 		tests = append(tests, Row{"n": i, "field": t.Field, "in": in, "ops": ops, "bare": t.Op == "present" || t.Op == "missing"})
@@ -802,11 +834,11 @@ func (a *Engine) chosenIn(fields []Row, name string, values []string) Row {
 	if out["type"] == "date" {
 		day, days := strings.TrimPrefix(first, "$"), []Row{}
 		for _, d := range [][2]string{{"today", "Today"}, {"tomorrow", "Tomorrow"}, {"in3days", "In 3 days"}, {"in7days", "In a week"}, {"in14days", "In two weeks"}, {"in30days", "In 30 days"}, {"monthEnd", "End of the month"}} {
-			days = append(days, Row{"value": d[0], "label": d[1], "on": d[0] == day})
+			days = append(days, Row{"value": d[0], "label": a.say(d[1]), "on": d[0] == day})
 		}
 		// Another number of days than the usual ones stays what it is.
 		if m := daysAhead.FindStringSubmatch(day); m != nil && !slices.ContainsFunc(days, func(d Row) bool { return d["on"] == true }) {
-			days = append(days, Row{"value": day, "label": "In " + m[1] + " days", "on": true})
+			days = append(days, Row{"value": day, "label": a.sayWith("In {1} days", m[1]), "on": true})
 		}
 		_, fixed := dated(first)
 		out["days"], out["fixed"] = days, fixed || first == "pick"
@@ -867,11 +899,11 @@ func (a *Engine) ruleFields(r *Resource, fits func(*Field) bool) []Row {
 		case len(f.Enum) > 0:
 			kind = "choice"
 			for _, v := range f.Enum {
-				choices = append(choices, Row{"value": v, "label": v})
+				choices = append(choices, Row{"value": v, "label": a.word(v)})
 			}
 		case f.Type == "boolean":
 			kind = "choice"
-			choices = []Row{{"value": "true", "label": "Yes"}, {"value": "false", "label": "No"}}
+			choices = []Row{{"value": "true", "label": a.say("Yes")}, {"value": "false", "label": a.say("No")}}
 		}
 		out = append(out, Row{"name": f.Name, "label": f.Label, "kind": kind, "type": f.Type, "to": ref, "several": f.Many != "", "choices": choices, "optional": f.Optional})
 	}

@@ -117,7 +117,8 @@ func (d *deadEnd) finish(a *Engine, r *http.Request) {
 		text = map[string]string{"missing": "The address may be wrong, or the record is gone.", "broken": "It is not your fault. Try again in a moment."}[kind]
 	}
 	d.solved = true
-	a.deadPage(d.ResponseWriter, d.code, title, text)
+	p := textsOf(d.ResponseWriter)
+	a.deadPage(d.ResponseWriter, d.code, p.say(title), p.message(text))
 }
 func troubleKind(code int) string {
 	switch {
@@ -212,9 +213,10 @@ func (a *Engine) deadPage(w http.ResponseWriter, code int, title, text string) {
 		a.doorPage(w, code, "dead", Row{"Title": title, "Text": text})
 		return
 	}
+	p := textsOf(w)
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.WriteHeader(code)
-	fmt.Fprintf(w, `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>%[1]s</title><main><h1>%[1]s</h1><p>%[2]s</p><p><a href="/%[3]s/">Go to the start page</a></p></main></html>`, template.HTMLEscapeString(title), template.HTMLEscapeString(text), a.opt.AppPrefix)
+	fmt.Fprintf(w, `<!doctype html><html lang="%[4]s"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>%[1]s</title><main><h1>%[1]s</h1><p>%[2]s</p><p><a href="/%[3]s/">%[5]s</a></p></main></html>`, template.HTMLEscapeString(title), template.HTMLEscapeString(text), a.opt.AppPrefix, p.code(), template.HTMLEscapeString(p.say("Go to the start page")))
 }
 
 // shutPage tells whether an address belongs to a page of the application that

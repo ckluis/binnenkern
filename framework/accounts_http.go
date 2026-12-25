@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"html/template"
 	"log"
 	"mime"
 	"mime/quotedprintable"
@@ -45,6 +44,8 @@ type visit struct {
 	at site
 	// back is where an identity provider sends people back to.
 	back string
+	// words are the language of whoever is busy here.
+	words *phrases
 }
 type visitKey struct{}
 
@@ -169,7 +170,7 @@ func (a *Engine) enter(w http.ResponseWriter, r *http.Request) (*http.Request, b
 			return r, true
 		case path == "/accounts.js":
 			w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
-			w.Write([]byte(accountsJS))
+			w.Write([]byte(sayJS + accountsJS))
 			return r, true
 		case b.style != "" && path == "/static/"+b.style:
 			http.ServeFile(struct{ http.ResponseWriter }{w}, r, filepath.Join(a.opt.Dir, "public", b.style))
@@ -277,11 +278,13 @@ func (a *Engine) enter(w http.ResponseWriter, r *http.Request) (*http.Request, b
 	return r, true
 }
 
-var accountPages = template.Must(template.New("accounts").Parse(accountsHTML + signupHTML))
+var accountPages = &ownPage{name: "accounts", text: accountsHTML + signupHTML}
 
 func (a *Engine) doorPage(w http.ResponseWriter, code int, name string, data Row) {
+	texts := textsOf(w)
 	b := a.door
-	data["App"], data["Base"], data["Style"] = b.name, "/"+a.opt.AppPrefix, b.style
+	data["Tongues"] = tongues(w)
+	data["App"], data["Base"], data["Style"] = texts.say(b.name), "/"+a.opt.AppPrefix, b.style
 	data["Shortest"], data["Assets"] = shortestPassword, ""
 	if on := b.house(); on != nil {
 		data["Through"] = on
@@ -290,7 +293,7 @@ func (a *Engine) doorPage(w http.ResponseWriter, code int, name string, data Row
 		data["Assets"], data["Start"] = data["Base"], "/"+a.opt.AppPrefix+"/"
 	}
 	var out bytes.Buffer
-	if e := accountPages.ExecuteTemplate(&out, name, data); e != nil {
+	if e := accountPages.execute(&out, name, data, texts); e != nil {
 		log.Print("accounts: ", e)
 		http.Error(w, "The page cannot be shown", 500)
 		return
@@ -488,7 +491,7 @@ func (a *Engine) loginHTTP(w http.ResponseWriter, r *http.Request, v *visit, tok
 			a.doorPage(w, 200, "login", data)
 			return
 		}
-		if e := a.forgot(ctx, form.Get("login"), v.visitor); e != nil {
+		if e := a.forgot(ctx, form.Get("login"), v.visitor, textsOf(w)); e != nil {
 			data["Wrong"] = complain(e)
 			a.doorPage(w, http.StatusTooManyRequests, "login", data)
 			return
@@ -553,7 +556,7 @@ func (a *Engine) joinHTTP(w http.ResponseWriter, r *http.Request, v *visit) {
 
 // forgot sends a link to somebody who asks for one. The answer is the same for
 // an address that has no sign-in, and does not wait for the email.
-func (a *Engine) forgot(ctx context.Context, login string, v visitor) error {
+func (a *Engine) forgot(ctx context.Context, login string, v visitor, p *phrases) error {
 	b := a.door
 	login = tidyLogin(login)
 	key, from := tokenHash("forgot:"+login), "forgot "+v.address
@@ -587,7 +590,7 @@ func (a *Engine) forgot(ctx context.Context, login string, v visitor) error {
 		}
 		token, e := b.link(ctx, x.ID, visitor{login: "the sign-in page", address: v.address, device: v.device}, forgotFor, "Asked for a new password by email")
 		if e == nil {
-			e = a.mailLink(ctx, x, a.joinAddress(a.opt.Address, token), "one hour", false)
+			e = a.mailLink(ctx, x, a.joinAddress(a.opt.Address, token), "one hour", false, p)
 		}
 		if e != nil {
 			log.Print("accounts: ", e)
@@ -598,24 +601,24 @@ func (a *Engine) forgot(ctx context.Context, login string, v visitor) error {
 
 // mailLink sends a link by email. It is not one of the emails of the
 // application, because those can be read there.
-func (a *Engine) mailLink(ctx context.Context, x *account, address, during string, first bool) error {
+func (a *Engine) mailLink(ctx context.Context, x *account, address, during string, first bool, p *phrases) error {
 	app := a.door.name
-	subject, text := "A new password for "+app, "Somebody asked for a new password for "+x.Login+" at "+app+". Choose it here:"
+	subject, text := p.with("A new password for {1}", app), p.with("Somebody asked for a new password for {1} at {2}. Choose it here:", x.Login, app)
 	if first {
-		subject, text = "Your sign-in for "+app, "You can now sign in to "+app+" as "+x.Login+". Choose a password here:"
+		subject, text = p.with("Your sign-in for {1}", app), p.with("You can now sign in to {1} as {2}. Choose a password here:", app, x.Login)
 	}
-	return a.mailShort(ctx, x.Login, subject, text+"\r\n\r\n"+address+"\r\n\r\nThe link works once, for "+during+". If you did not expect this email, you can ignore it. Nothing changes until the link is used.\r\n")
+	return a.mailShort(ctx, x.Login, subject, text+"\r\n\r\n"+address+"\r\n\r\n"+p.with("The link works once, for {1}. If you did not expect this email, you can ignore it. Nothing changes until the link is used.", p.say(during))+"\r\n")
 }
 
 // mailWelcome tells somebody who needs no password where to go.
-func (a *Engine) mailWelcome(x *account, on *signOn) {
+func (a *Engine) mailWelcome(x *account, on *signOn, p *phrases) {
 	a.door.mailed.Add(1)
 	go func() {
 		defer a.door.mailed.Done()
 		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 		defer cancel()
 		app := a.door.name
-		if e := a.mailShort(ctx, x.Login, "Your sign-in for "+app, "You can now sign in to "+app+" with "+on.Name+", as "+x.Login+":\r\n\r\n"+a.opt.Address+"/"+a.opt.AppPrefix+"/login\r\n\r\nYou need no password of its own.\r\n"); e != nil {
+		if e := a.mailShort(ctx, x.Login, p.with("Your sign-in for {1}", app), p.with("You can now sign in to {1} with {2}, as {3}:", app, on.Name, x.Login)+"\r\n\r\n"+a.opt.Address+"/"+a.opt.AppPrefix+"/login\r\n\r\n"+p.say("You need no password of its own.")+"\r\n"); e != nil {
 			log.Print("accounts: ", e)
 		}
 	}()
@@ -781,7 +784,7 @@ func (a *Engine) accessHTTP(w http.ResponseWriter, r *http.Request, editor bool)
 			if v.login == "" {
 				v.login = cmpOr(a.actor.Login, "the open workspace")
 			}
-			v.form = form
+			v.form, v.words = form, a.words()
 			if e := root.administer(r, form, v); e != nil {
 				v.wrong = complain(e)
 			}
@@ -844,6 +847,7 @@ func (a *Engine) administer(r *http.Request, form url.Values, v *visit) error {
 		}
 		return out, nil
 	}
+	p := v.words
 	show := func(x *account, token string, first bool, during string) {
 		v.offer = a.joinAddress(a.publicBase(r), token)
 		if a.mailsLinks() && strings.Contains(x.Login, "@") && form.Get("mail") != "" {
@@ -853,7 +857,7 @@ func (a *Engine) administer(r *http.Request, form url.Values, v *visit) error {
 				defer b.mailed.Done()
 				ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 				defer cancel()
-				if e := a.mailLink(ctx, x, address, during, first); e != nil {
+				if e := a.mailLink(ctx, x, address, during, first, p); e != nil {
 					log.Print("accounts: ", e)
 				}
 			}()
@@ -909,13 +913,13 @@ func (a *Engine) administer(r *http.Request, form url.Values, v *visit) error {
 		}
 		v.form = nil
 		if x.Subject != "" {
-			v.done = x.Name + " can now sign in through the identity provider."
+			v.done = p.with("{1} can now sign in through the identity provider.", x.Name)
 			break
 		}
 		if on.closes(x) {
-			v.done = x.Name + " can now sign in with " + on.Name + "."
+			v.done = p.with("{1} can now sign in with {2}.", x.Name, on.Name)
 			if a.mailsLinks() && form.Get("mail") != "" {
-				a.mailWelcome(x, on)
+				a.mailWelcome(x, on, p)
 				v.done += " An email is on its way to " + x.Login + "."
 			}
 			break
@@ -924,7 +928,7 @@ func (a *Engine) administer(r *http.Request, form url.Values, v *visit) error {
 		if e != nil {
 			return e
 		}
-		v.done = x.Name + " is invited as " + a.roleLabel(x.Role) + "."
+		v.done = p.with("{1} is invited as {2}.", x.Name, p.say(a.roleLabel(x.Role)))
 		show(x, token, true, "three days")
 	case "role":
 		role := form.Get("role")
@@ -960,12 +964,12 @@ func (a *Engine) administer(r *http.Request, form url.Values, v *visit) error {
 		if e != nil {
 			return e
 		}
-		v.done = who + " now has the role " + a.roleLabel(role) + " and has to sign in again."
+		v.done = p.with("{1} now has the role {2} and has to sign in again.", who, p.say(a.roleLabel(role)))
 	case "stop":
 		if e := b.alter(ctx, id, v.visitor, "Access stopped", func(_ accountTx, x *account) (string, error) { x.Stopped = true; return "", nil }); e != nil {
 			return e
 		}
-		v.done = who + " can no longer come in. Everything they did stays."
+		v.done = p.with("{1} can no longer come in. Everything they did stays.", who)
 	case "back":
 		if e := b.alter(ctx, id, v.visitor, "Let back in", func(_ accountTx, x *account) (string, error) {
 			if x.Program {
@@ -976,12 +980,12 @@ func (a *Engine) administer(r *http.Request, form url.Values, v *visit) error {
 		}); e != nil {
 			return e
 		}
-		v.done = who + " can sign in again with the same password."
+		v.done = p.with("{1} can sign in again with the same password.", who)
 	case "out":
 		if e := b.alter(ctx, id, v.visitor, "Signed out everywhere", func(t accountTx, x *account) (string, error) { return "", t.end(x.ID, "", "") }); e != nil {
 			return e
 		}
-		v.done = who + " is signed out everywhere."
+		v.done = p.with("{1} is signed out everywhere.", who)
 	case "link":
 		x := b.find(func(x *account) bool { return x.ID == id })
 		if x == nil {
@@ -1000,7 +1004,7 @@ func (a *Engine) administer(r *http.Request, form url.Values, v *visit) error {
 		if e != nil {
 			return e
 		}
-		v.done = "There is a new link for " + who + ". An older one no longer works."
+		v.done = p.with("There is a new link for {1}. An older one no longer works.", who)
 		show(x, token, x.invited(), words)
 	case "unkey":
 		if id == v.account {
@@ -1009,9 +1013,9 @@ func (a *Engine) administer(r *http.Request, form url.Values, v *visit) error {
 		if e := b.alter(ctx, id, v.visitor, "Passkeys removed", dropPasskeys); e != nil {
 			return e
 		}
-		v.done = "The passkeys of " + who + " are removed. The password is enough to sign in again."
+		v.done = p.with("The passkeys of {1} are removed. The password is enough to sign in again.", who)
 		if x := b.find(func(x *account) bool { return x.ID == id }); x != nil && b.asks(x.Role) {
-			v.done = "The passkeys of " + who + " are removed. They add a new one when they sign in with their password."
+			v.done = p.with("The passkeys of {1} are removed. They add a new one when they sign in with their password.", who)
 		}
 	case "require":
 		role, on := form.Get("role"), form.Get("on") == "yes"
@@ -1028,9 +1032,9 @@ func (a *Engine) administer(r *http.Request, form url.Values, v *visit) error {
 		if e := b.require(ctx, role, a.roleLabel(role), on, v.visitor, mine); e != nil {
 			return e
 		}
-		v.done = a.roleLabel(role) + " can sign in with only a password again."
+		v.done = p.with("{1} can sign in with only a password again.", p.say(a.roleLabel(role)))
 		if on {
-			v.done = a.roleLabel(role) + " now always needs a passkey. Who has none yet adds one after the next sign-in."
+			v.done = p.with("{1} now always needs a passkey. Who has none yet adds one after the next sign-in.", p.say(a.roleLabel(role)))
 		}
 	case "forget":
 		if id == v.account {
@@ -1045,7 +1049,7 @@ func (a *Engine) administer(r *http.Request, form url.Values, v *visit) error {
 		}); e != nil {
 			return e
 		}
-		v.done = who + " is taken in again at the next sign-in, by email address."
+		v.done = p.with("{1} is taken in again at the next sign-in, by email address.", who)
 	case "withdraw":
 		if e := b.store.change(ctx, func(t accountTx) error {
 			x, e := t.byID(id)
@@ -1062,7 +1066,7 @@ func (a *Engine) administer(r *http.Request, form url.Values, v *visit) error {
 		}); e != nil {
 			return e
 		}
-		v.done = "The invitation is withdrawn."
+		v.done = p.say("The invitation is withdrawn.")
 		form.Del("person")
 	case "key":
 		days := parseID(form.Get("days"))
@@ -1108,7 +1112,7 @@ func (a *Engine) administer(r *http.Request, form url.Values, v *visit) error {
 		}); e != nil {
 			return e
 		}
-		v.done = "The key " + x.Login + " no longer works."
+		v.done = p.with("The key {1} no longer works.", x.Login)
 		form.Del("person")
 	default:
 		return refuse("Choose what to do.")

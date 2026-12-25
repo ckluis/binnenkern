@@ -140,6 +140,8 @@ type Resource struct {
 	Fields []Field `json:"fields"`
 	// Own is set on a list that an administrator added.
 	Own *OwnList `json:"own,omitempty"`
+	// many is what the list is called in the language of the reader.
+	many string
 }
 type Rule struct {
 	ChildParent, Marker             string
@@ -185,14 +187,17 @@ type Config struct {
 	// history of the definitions keeps it here, next to the policies.
 	Listed map[string]OwnList `json:"Listed,omitempty"`
 	// Layouts are the forms that an administrator arranged.
-	Layouts            map[string]Layout                 `json:"Layouts,omitempty"`
-	Rollouts           map[string]Rollout                `json:"Rollouts,omitempty"`
-	Regions            map[string]Region                 `json:"Regions,omitempty"`
-	Translations       map[string]map[string]Translation `json:"Translations,omitempty"`
-	Defaults           Preferences                       `json:"Defaults,omitzero"`
-	AccountingCurrency string                            `json:"AccountingCurrency,omitempty"`
-	ExchangeRates      map[string]ExchangeRate           `json:"ExchangeRates,omitempty"`
-	Calendars          map[string]BusinessCalendar       `json:"Calendars,omitempty"`
+	Layouts      map[string]Layout                 `json:"Layouts,omitempty"`
+	Rollouts     map[string]Rollout                `json:"Rollouts,omitempty"`
+	Regions      map[string]Region                 `json:"Regions,omitempty"`
+	Translations map[string]map[string]Translation `json:"Translations,omitempty"`
+	// Languages say which fields hold the language of the company, of a person
+	// and of a customer.
+	Languages          *Languages                  `json:"Languages,omitempty"`
+	Defaults           Preferences                 `json:"Defaults,omitzero"`
+	AccountingCurrency string                      `json:"AccountingCurrency,omitempty"`
+	ExchangeRates      map[string]ExchangeRate     `json:"ExchangeRates,omitempty"`
+	Calendars          map[string]BusinessCalendar `json:"Calendars,omitempty"`
 
 	Evaluations  map[string]Evaluation   `json:"Evaluations,omitempty"`
 	Quality      map[string]Quality      `json:"Quality,omitempty"`
@@ -486,6 +491,7 @@ type Engine struct {
 	pulse         pulse
 	sources       sources
 	roles         roleModels
+	spoken        spokenModels
 	matched       matched
 	stopReports   context.CancelFunc
 	thinking      thinking

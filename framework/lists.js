@@ -37,8 +37,8 @@ document.addEventListener('click',e=>{
    if(!head.dataset.name||one(':scope>[data-edge]',head))continue
    const edge=document.createElement('span')
    edge.dataset.edge='';edge.tabIndex=0;edge.setAttribute('role','separator');edge.setAttribute('aria-orientation','vertical')
-   edge.setAttribute('aria-label','Width of '+(head.dataset.label||head.textContent.trim()))
-   edge.setAttribute('aria-valuenow',Math.round(head.getBoundingClientRect().width));edge.title='Drag to change the width. Two clicks give the usual one.'
+   edge.setAttribute('aria-label',say('Width of {1}',head.dataset.label||head.textContent.trim()))
+   edge.setAttribute('aria-valuenow',Math.round(head.getBoundingClientRect().width));edge.title=say('Drag to change the width. Two clicks give the usual one.')
    head.append(edge)
   }
   show()

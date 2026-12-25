@@ -305,7 +305,7 @@ func (v *view) relatable(route string, id any) (Row, error) {
 		return nil, fmt.Errorf("%s has no relations", route)
 	}
 	noun := strings.ToLower(r.noun())
-	return Row{"large": true, "relates": idIn(id), "route": route, "field": Field{Label: "Other " + noun}, "name": "other", "value": "", "current": "", "blank": "",
+	return Row{"large": true, "relates": idIn(id), "route": route, "field": Field{Label: v.a.sayWith("Other {1}", noun)}, "name": "other", "value": "", "current": "", "blank": "",
 		"none": "Find a " + noun, "example": numberOf(r, 12), "required": true, "from": "", "parent": nil, "add": nil}, nil
 }
 

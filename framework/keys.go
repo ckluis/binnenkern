@@ -194,7 +194,7 @@ func (a *Engine) choicesHTTP(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		if f.Optional {
-			add(nil, "No "+strings.ToLower(f.Label), "", has(is(nil)))
+			add(nil, a.sayWith("No {1}", strings.ToLower(f.Label)), "", has(is(nil)))
 		}
 		for _, x := range list {
 			hint := ""
@@ -206,23 +206,23 @@ func (a *Engine) choicesHTTP(w http.ResponseWriter, r *http.Request) {
 	case len(f.Enum) > 0:
 		asks := a.config.Presentation[route].Asks[f.Name]
 		if f.Optional {
-			add(nil, "No "+strings.ToLower(f.Label), "", has(is(nil)))
+			add(nil, a.sayWith("No {1}", strings.ToLower(f.Label)), "", has(is(nil)))
 		}
 		for _, option := range openChoices(f, rows[0][f.Key]) {
 			if slices.ContainsFunc(rows, func(x Row) bool { return !slices.Contains(a.picks(res, f, x, x[f.Key]), option) }) {
 				continue
 			}
 			if asks[option] == "" {
-				add(option, label(option), "", has(is(option)))
+				add(option, a.word(option), "", has(is(option)))
 			}
 		}
 	case f.Type == "boolean":
-		add(true, "Yes", "", has(is(true)))
-		add(false, "No", "", has(func(now any) bool { return now != true }))
+		add(true, a.say("Yes"), "", has(is(true)))
+		add(false, a.say("No"), "", has(func(now any) bool { return now != true }))
 	case f.Type == "date":
 		kind = "date"
 		if f.Optional {
-			add(nil, "No "+strings.ToLower(f.Label), "", has(is(nil)))
+			add(nil, a.sayWith("No {1}", strings.ToLower(f.Label)), "", has(is(nil)))
 		}
 		today, _ := dated(a.day(0))
 		friday := (5 - int(today.Weekday()) + 7) % 7
@@ -234,12 +234,12 @@ func (a *Engine) choicesHTTP(w http.ResponseWriter, r *http.Request) {
 			if day.name == "Friday" && day.days < 2 {
 				continue
 			}
-			add(dayText(at), day.name, at.Format("Mon 2 Jan"), has(is(dayText(at))))
+			add(dayText(at), a.say(day.name), a.when(at, "Mon 2 Jan"), has(is(dayText(at))))
 		}
 	default:
 		kind = "number"
 		if f.Optional {
-			add(nil, "No "+strings.ToLower(f.Label), "", has(is(nil)))
+			add(nil, a.sayWith("No {1}", strings.ToLower(f.Label)), "", has(is(nil)))
 		}
 		for _, n := range a.config.Presentation[route].Usual[f.Name] {
 			add(n, plain(n), "", has(is(n)))

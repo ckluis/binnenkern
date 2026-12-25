@@ -64,7 +64,7 @@ func (v *view) commands(route string, id any) []Row {
 			}
 			fields = append(fields, f)
 		}
-		out = append(out, Row{"name": name, "label": d.caption(name), "description": d.Description, "fields": fields, "choices": choices, "pickers": pickers, "lines": a.choices(d, x, given), "attach": a.attachable(d, x), "event": d.Event, "self": self, "id": id, "version": x["version"]})
+		out = append(out, Row{"name": name, "label": a.caption(d, name), "description": d.Description, "fields": fields, "choices": choices, "pickers": pickers, "lines": a.choices(d, x, given), "attach": a.attachable(d, x), "event": d.Event, "self": self, "id": id, "version": x["version"]})
 	}
 	return out
 }

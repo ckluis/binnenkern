@@ -303,8 +303,8 @@ func (a *Engine) mayEnvelope(name string) bool {
 }
 
 // shownEnvelope is one envelope for a page: what is used by each source, what is left
-// and how far its days are.
-func (a *Engine) shownEnvelope(d Envelope, x envelope) Row {
+// and how far its days are, in the language of the reader.
+func (a *Engine) shownEnvelope(d Envelope, x envelope, reader *Engine) Row {
 	used, planned := new(big.Rat), new(big.Rat)
 	parts := []Row{}
 	for _, src := range d.Sources {
@@ -314,7 +314,7 @@ func (a *Engine) shownEnvelope(d Envelope, x envelope) Row {
 		} else {
 			used.Add(used, n)
 		}
-		parts = append(parts, Row{"Name": src.Name, "Label": src.Label, "Amount": asAmount(n), "Planned": src.Planned, "Percent": percentOf(n, x.amount)})
+		parts = append(parts, Row{"Name": src.Name, "Label": reader.say(src.Label), "Amount": asAmount(n), "Planned": src.Planned, "Percent": percentOf(n, x.amount)})
 	}
 	left := new(big.Rat).Sub(x.amount, used)
 	length, passed := daysBetween(x.from, x.until)+1, daysBetween(x.from, a.day(0))+1
@@ -355,7 +355,7 @@ func (a *Engine) envelopesOf(name string, ids ...any) ([]Row, error) {
 	}
 	for _, x := range list {
 		if a.state.find(d.Resource, x.id) != nil {
-			out = append(out, main.shownEnvelope(d, x))
+			out = append(out, main.shownEnvelope(d, x, a))
 		}
 	}
 	return out, nil
@@ -412,7 +412,7 @@ func (a *Engine) affects(name, route string, id any) ([]Row, error) {
 		if this.Sign() == 0 {
 			continue
 		}
-		row := main.shownEnvelope(d, x)
+		row := main.shownEnvelope(d, x, a)
 		used := decimal(row["Used"])
 		others := new(big.Rat).Sub(used, counted)
 		left := new(big.Rat).Sub(x.amount, new(big.Rat).Add(others, this))

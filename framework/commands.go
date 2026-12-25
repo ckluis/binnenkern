@@ -83,7 +83,7 @@ func (a *Engine) recordCommands(route string, id int, editor bool) (Row, []Row, 
 			}
 			fields = append(fields, Row{"name": k, "label": f.Label, "type": f.Type, "optional": f.Optional || slices.Contains(d.Optional, k), "choices": f.Enum, "value": plain(value)})
 		}
-		actions = append(actions, Row{"name": name, "label": d.heading(name), "description": d.Description, "reason": a.unavailable(name, x, editor), "fields": fields, "event": d.Event != "", "own": own})
+		actions = append(actions, Row{"name": name, "label": a.heading(d, name), "description": d.Description, "reason": a.unavailable(name, x, editor), "fields": fields, "event": d.Event != "", "own": own})
 	}
 	// The menu starts on its first entry, so that is the step the work waits for
 	// and never one that ends it, such as closing an order. What does not fit now
@@ -140,7 +140,7 @@ func (a *Engine) creates() []Row {
 	hidden := append(slices.Clone(a.config.Singles), a.internal()...)
 	for _, r := range a.model {
 		if a.mayWrite(r.Route, false, a.policy == nil) && a.opens(r.Route) && !slices.Contains(hidden, r.Route) {
-			out = append(out, Row{"resource": r.Route, "label": "New " + inside(r.noun()), "href": "/create?resource=" + r.Route})
+			out = append(out, Row{"resource": r.Route, "label": a.sayWith("New {1}", inside(r.noun())), "href": "/create?resource=" + r.Route})
 		}
 	}
 	return out

@@ -796,7 +796,7 @@ func (a *Engine) services() []Row {
 	if !a.mayAutomate() {
 		return out
 	}
-	a = a.main()
+	a = a.full()
 	c := a.automating()
 	d := c.dialing()
 	if d == nil {

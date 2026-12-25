@@ -293,7 +293,7 @@ func TestAssistantProposesChanges(t *testing.T) {
 	if x.State != "waiting" || len(x.Items) != 3 {
 		t.Fatal(x)
 	}
-	if got := x.String(); !strings.Contains(got, "win DEA-1 [{Stage Open Won}]=waiting") || !strings.Contains(got, "New deal") || !strings.Contains(got, "{usr  Bo}") {
+	if got := x.String(); !strings.Contains(got, "Win DEA-1 [{Stage Open Won}]=waiting") || !strings.Contains(got, "New deal") || !strings.Contains(got, "{usr  Bo}") {
 		t.Fatal(got)
 	}
 	deal(`"dea_stage":"Open"`)

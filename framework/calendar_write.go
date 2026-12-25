@@ -45,7 +45,7 @@ func (a *Engine) calendarDo(in Row) (Row, error) {
 		if e = a.main().commit(s); e != nil {
 			return nil, e
 		}
-		return Row{"id": id, "said": "Planned", "undo": Row{"do": "cancel", "id": id, "scope": allOfThem}}, nil
+		return Row{"id": id, "said": c.a.say("Planned"), "undo": Row{"do": "cancel", "id": id, "scope": allOfThem}}, nil
 	}
 	m := c.load(&s, id)
 	if m == nil || !c.may(m.row) {
@@ -83,7 +83,7 @@ func (a *Engine) calendarDo(in Row) (Row, error) {
 	var e error
 	switch do {
 	case "cancel":
-		out["said"] = "Canceled"
+		out["said"] = c.a.say("Canceled")
 		switch scope {
 		case onlyThis:
 			out["undo"] = c.backTo(m, o.was)
@@ -108,7 +108,7 @@ func (a *Engine) calendarDo(in Row) (Row, error) {
 		if !there {
 			return nil, badRequest("this meeting was canceled")
 		}
-		out["said"] = map[string]string{"move": "Moved", "change": "Saved"}[do]
+		out["said"] = c.a.say(map[string]string{"move": "Moved", "change": "Saved"}[do])
 		var next int
 		if next, e = c.alter(&s, m, o, scope, in, do == "move", out); next > 0 {
 			out["id"] = next
@@ -708,7 +708,7 @@ func (c *planner) reply(s *State, m *meeting, in Row) (Row, error) {
 		if e := c.a.main().commit(*s); e != nil {
 			return nil, e
 		}
-		return Row{"id": m.id, "said": map[string]string{answerYes: "You come", answerNo: "You do not come", answerMaybe: "You may come", answerOpen: "Your answer is open again"}[answer], "undo": undo}, nil
+		return Row{"id": m.id, "said": c.a.say(map[string]string{answerYes: "You come", answerNo: "You do not come", answerMaybe: "You may come", answerOpen: "Your answer is open again"}[answer]), "undo": undo}, nil
 	}
 	return nil, refused{forbidden, "You are not in this meeting"}
 }

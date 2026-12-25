@@ -235,7 +235,7 @@ type bookingAsked struct {
 const askedKind, bookedKind = "meet", "met"
 
 // asksGuest emails the link that takes the time.
-func (a *Engine) asksGuest(ctx context.Context, x bookingAsked, title, person, base string) error {
+func (a *Engine) asksGuest(ctx context.Context, x bookingAsked, title, person, base string, p *phrases) error {
 	key, _ := newToken()
 	body, e := json.Marshal(x)
 	if e != nil {
@@ -253,9 +253,9 @@ func (a *Engine) asksGuest(ctx context.Context, x bookingAsked, title, person, b
 	}
 	// The name and the note stay out: anybody can type this address.
 	link := strings.TrimSuffix(a.lobby.opt.Address, "/") + base + "/meet/" + x.Word + "/confirm?key=" + key
-	text := "Somebody chose this time with this email address:\r\n\r\n" + title + ", with " + person + "\r\n" + x.At.In(zone).Format("Monday 2 January 2006, 15:04") + " (" + strings.ReplaceAll(zone.String(), "_", " ") + ")\r\n\r\nIf that was you, confirm it here:\r\n\r\n" + link +
-		"\r\n\r\nThe link works for two hours. The time is yours once you confirm it. If it was not you, ignore this email and nothing happens.\r\n"
-	if e = a.lobby.mailShort(ctx, x.Address, "Confirm your time: "+title, text); e != nil {
+	text := p.say("Somebody chose this time with this email address:") + "\r\n\r\n" + p.with("{1}, with {2}", title, person) + "\r\n" + p.when(x.At.In(zone), "Monday 2 January 2006, 15:04") + " (" + strings.ReplaceAll(zone.String(), "_", " ") + ")\r\n\r\n" + p.say("If that was you, confirm it here:") + "\r\n\r\n" + link +
+		"\r\n\r\n" + p.say("The link works for two hours. The time is yours once you confirm it. If it was not you, ignore this email and nothing happens.") + "\r\n"
+	if e = a.lobby.mailShort(ctx, x.Address, p.with("Confirm your time: {1}", title), text); e != nil {
 		log.Print("portal: ", e)
 		b.store.change(context.WithoutCancel(ctx), func(t accountTx) error { return t.settle(hash) })
 		return refuse("The email to confirm this could not be sent. Try again in a few minutes.")
@@ -335,14 +335,14 @@ func (a *Engine) portalMeetHTTP(w http.ResponseWriter, r *http.Request, c *Porta
 			// A read that another process overtook leaves here with a panic.
 			defer release()
 			if b := a.planner().bookable(&a.state, word); b != nil {
-				data, e = b.page(query, form, base)
+				data, e = b.page(query, form, base, textsOf(w))
 			}
 		}()
 		if data == nil || e != nil {
 			a.portalMissing(w, r, c, nil)
 			return
 		}
-		data["App"], data["Style"], data["Base"], data["Lang"], data["Dir"], data["Wrong"] = c.Title, c.Style, base, "en", "ltr", wrong
+		data["App"], data["Style"], data["Base"], data["Lang"], data["Dir"], data["Wrong"] = c.Title, c.Style, base, textsOf(w).code(), textsOf(w).side(), wrong
 		data["Nonce"], data["Work"], data["Busy"] = fmt.Sprintf("%d-%s", door.time().Unix(), newNonce()), 0, false
 		data["Closed"], data["Key"] = !a.lobby.mailsLinks(), ""
 		for _, x := range more {
@@ -428,7 +428,7 @@ func (a *Engine) portalMeetHTTP(w http.ResponseWriter, r *http.Request, c *Porta
 		if e = door.allow(r.Context(), "meet-guest:"+address, "", 24*time.Hour, bookingPerGuest, 0); e != nil {
 			return e
 		}
-		return a.asksGuest(r.Context(), bookingAsked{word, form.Get("zone"), name, address, note, at}, title, person, base)
+		return a.asksGuest(r.Context(), bookingAsked{word, form.Get("zone"), name, address, note, at}, title, person, base, textsOf(w))
 	})
 	if e != nil {
 		stop(e)
@@ -573,7 +573,7 @@ type bookingDay struct {
 type bookingTime struct{ Text, At, Href string }
 
 // page lists the free times of a week in the zone of the visitor.
-func (b *bookable) page(q, form url.Values, base string) (Row, error) {
+func (b *bookable) page(q, form url.Values, base string, p *phrases) (Row, error) {
 	zone := b.zone
 	get := func(name string) string { return cmp.Or(form.Get(name), q.Get(name)) }
 	if z, e := calendarZone(get("zone")); e == nil {
@@ -615,7 +615,7 @@ func (b *bookable) page(q, form url.Values, base string) (Row, error) {
 	days := []bookingDay{}
 	for i := range bookingDays {
 		day := from.AddDate(0, 0, i)
-		x := bookingDay{Name: day.Format("Mon"), Label: day.Format("2 January"), Date: day.Format(time.DateOnly)}
+		x := bookingDay{Name: p.when(day, "Mon"), Label: p.when(day, "2 January"), Date: day.Format(time.DateOnly)}
 		for _, t := range next {
 			if dayOf(t.from.In(zone)).Equal(day) {
 				at := t.from.Format(momentText)
@@ -624,7 +624,7 @@ func (b *bookable) page(q, form url.Values, base string) (Row, error) {
 		}
 		days = append(days, x)
 	}
-	out := Row{"Title": b.title, "Text": b.text, "Person": b.c.a.named(b.person), "Long": spanText(b.long), "Place": b.place, "Days": days, "Any": len(next) > 0, "Zone": zone.String(), "ZoneText": strings.ReplaceAll(zone.String(), "_", " "), "Zones": commonZones(zone.String(), b.zone.String()),
+	out := Row{"Title": b.title, "Text": b.text, "Person": b.c.a.named(b.person), "Long": spanText(p, b.long), "Place": b.place, "Days": days, "Any": len(next) > 0, "Zone": zone.String(), "ZoneText": strings.ReplaceAll(zone.String(), "_", " "), "Zones": commonZones(zone.String(), b.zone.String()),
 		"Before": "", "After": "", "Action": base + "/meet/" + b.word, "At": "", "Name": form.Get("name"), "Address": form.Get("address"), "Note": form.Get("note"), "When": "", "Notes": b.c.a.config.Mail.Incoming != nil, "Done": ""}
 	if from.After(first) {
 		back := from.AddDate(0, 0, -bookingDays)
@@ -638,7 +638,7 @@ func (b *bookable) page(q, form url.Values, base string) (Row, error) {
 	}
 	if isChosen {
 		t := chosen.In(zone)
-		out["At"], out["When"] = chosen.UTC().Format(momentText), t.Format("Monday 2 January 2006, 15:04")+" to "+t.Add(b.long).Format("15:04")
+		out["At"], out["When"] = chosen.UTC().Format(momentText), p.with("{1} to {2}", p.when(t, "Monday 2 January 2006, 15:04"), t.Add(b.long).Format("15:04"))
 	}
 	return out, nil
 }

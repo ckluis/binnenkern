@@ -28,23 +28,23 @@ async function callPost(body){
 }
 // Why there is no microphone or camera, in words that help.
 function deviceTrouble(e,what){
- if(!navigator.mediaDevices)return 'Calls need a secure address that starts with https.'
- if(e.name==='NotAllowedError')return `Your browser does not allow the ${what}. Allow it beside the address of this page, and choose it again.`
- if(e.name==='NotFoundError'||e.name==='OverconstrainedError')return `This device has no ${what} that can be used.`
- return `The ${what} is not available. Another program may be using it.`
+ if(!navigator.mediaDevices)return say('Calls need a secure address that starts with https.')
+ if(e.name==='NotAllowedError')return say('Your browser does not allow the {1}. Allow it beside the address of this page, and choose it again.',what)
+ if(e.name==='NotFoundError'||e.name==='OverconstrainedError')return say('This device has no {1} that can be used.',what)
+ return say('The {1} is not available. Another program may be using it.',what)
 }
 async function openMic(){
  const id=callMemory.get().micId
  const s=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:true,autoGainControl:true,...id&&{deviceId:{ideal:id}}}})
  const track=s.getAudioTracks()[0]
- track.onended=()=>{if(call.mic===track){call.mic=null;callSays('The microphone is gone. Choose another one.');sayCall();paintCall()}}
+ track.onended=()=>{if(call.mic===track){call.mic=null;callSays(say('The microphone is gone. Choose another one.'));sayCall();paintCall()}}
  return track
 }
 async function openCamera(){
  const id=callMemory.get().cameraId
  const s=await navigator.mediaDevices.getUserMedia({video:{width:{ideal:1280},height:{ideal:720},frameRate:{ideal:24,max:30},...id&&{deviceId:{ideal:id}}}})
  const track=s.getVideoTracks()[0]
- track.onended=()=>{if(call.camera===track){call.camera=null;callSays('The camera is gone.');fillLines();sayCall();paintCall()}}
+ track.onended=()=>{if(call.camera===track){call.camera=null;callSays(say('The camera is gone.'));fillLines();sayCall();paintCall()}}
  return track
 }
 const micOn=()=>!!call.mic?.enabled
@@ -72,7 +72,7 @@ async function setScreen(on){
  }
  let track
  try{track=(await navigator.mediaDevices.getDisplayMedia({video:{frameRate:{ideal:10,max:15}},audio:false})).getVideoTracks()[0]}
- catch(e){if(e.name!=='NotAllowedError')callSays('This browser cannot show your screen.');return}
+ catch(e){if(e.name!=='NotAllowedError')callSays(say('This browser cannot show your screen.'));return}
  track.contentHint='detail'
  try{await callPost({do:'say',seat:call.seat,screen:true})}
  catch(e){track.stop();return callSays(e.message)}
@@ -134,14 +134,14 @@ async function connectCall(){
   if(call.screen&&!x.people.some(p=>p.me&&p.screen)){const s=call.screen;call.screen=null;s.stop()}
   fillLines();paintCall()
  }
- events.addEventListener('over',()=>{endCall('over','The call is over for you.')})
+ events.addEventListener('over',()=>{endCall('over',say('The call is over for you.'))})
  events.onerror=()=>{if(call.events===events&&events.readyState===EventSource.CLOSED)comeBack()}
 }
 async function joinCall(){
  if(call.state==='joining'||call.state==='in')return
  call.tries=0;call.joined=true;call.since=Date.now();callIs('joining','')
  try{await connectCall()}catch(e){
-  call.line?.close();callIs('ready',e.status?e.message:'The server cannot be reached. Try again in a moment.')
+  call.line?.close();callIs('ready',e.status?e.message:say('The server cannot be reached. Try again in a moment.'))
   return
  }
  clearTimeout(call.wait)
@@ -150,12 +150,12 @@ async function joinCall(){
 }
 function comeBack(){
  if(!call.joined||call.state==='back'&&call.timer)return
- if(++call.tries>8)return endCall('lost','The connection is lost. Your network may block calls.')
- callIs('back','The connection is interrupted. Trying again.')
+ if(++call.tries>8)return endCall('lost',say('The connection is lost. Your network may block calls.'))
+ callIs('back',say('The connection is interrupted. Trying again.'))
  call.timer=setTimeout(async()=>{
   call.timer=0
   try{await connectCall()}catch(e){
-   if(e.status===404||e.status===403)return endCall('over','The call is over for you.')
+   if(e.status===404||e.status===403)return endCall('over',say('The call is over for you.'))
    return comeBack()
   }
   clearTimeout(call.wait)
@@ -184,7 +184,7 @@ function paintCall(){
  const other=call.people.find(p=>p.screen&&!p.me)
  for(const x of all('[data-call-do=screen]',box)){
   x.setAttribute('aria-pressed',!!call.screen);x.disabled=!!other;x.hidden=!navigator.mediaDevices?.getDisplayMedia
-  if(other)x.title=other.name+' is showing a screen';else x.removeAttribute('title')
+  if(other)x.title=say('{1} is showing a screen',other.name);else x.removeAttribute('title')
  }
  for(const x of all('[data-call-self]',box))showTrack(x,call.camera)
  const tiles=one('[data-call-tiles]',box),model=one('template[data-call-tile]',box)
@@ -204,7 +204,7 @@ function paintCall(){
   const {p}=w,on=w.kind==='screen'||p.camera
   x.dataset.kind=w.kind;x.dataset.seat=p.seat
   x.toggleAttribute('data-me',p.me);x.toggleAttribute('data-silent',!p.mic);x.toggleAttribute('data-seen',on&&!!w.track);x.toggleAttribute('data-waiting',!p.live&&!p.me)
-  for(const y of all('[data-call-name]',x)){const text=w.kind==='screen'?(p.me?'You are showing your screen':p.name+' is showing a screen'):p.me?p.name+' (you)':p.name;if(y.textContent!==text)y.textContent=text}
+  for(const y of all('[data-call-name]',x)){const text=w.kind==='screen'?(p.me?say('You are showing your screen'):say('{1} is showing a screen',p.name)):p.me?say('{1} (you)',p.name):p.name;if(y.textContent!==text)y.textContent=text}
   for(const y of all('[data-call-initials]',x))y.textContent=p.name.split(/\s+/).map(z=>[...z][0]).slice(0,2).join('').toUpperCase()
   const v=one('video',x);if(v){v.muted=true;showTrack(v,on?w.track:null)}
  })

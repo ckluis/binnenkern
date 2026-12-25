@@ -90,19 +90,19 @@ func (a *Engine) periodName(period string) string {
 		return ""
 	case monthPattern.MatchString(period):
 		d, _ := time.Parse(time.DateOnly, from)
-		return d.Format("January 2006")
+		return a.when(d, "January 2006")
 	case quarterPattern.MatchString(period):
 		return period[5:] + " " + period[:4]
 	case yearPattern.MatchString(period):
 		return period
 	case from == "":
-		return "Through " + readableDay(until)
+		return a.sayWith("Through {1}", a.readableDay(until))
 	case until == "":
-		return "From " + readableDay(from)
+		return a.sayWith("From {1}", a.readableDay(from))
 	case from == until:
-		return readableDay(from)
+		return a.readableDay(from)
 	}
-	return readableDay(from) + " to " + readableDay(until)
+	return a.sayWith("{1} to {2}", a.readableDay(from), a.readableDay(until))
 }
 
 // periods lists the current month, quarter or year and those before it.

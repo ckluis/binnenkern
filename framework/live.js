@@ -25,7 +25,7 @@ document.addEventListener('beforetoggle',event=>{
  const groups=all('optgroup',select).filter(group=>group.children.length)
  const initial=select.selectedOptions[0].parentElement
  const label=document.createElement('label'),level=document.createElement('select')
- label.textContent='Feedback level'
+ label.textContent=say('Feedback level')
  level.dataset.level=''
  label.append(level)
  select.closest('label').before(label)
@@ -55,7 +55,7 @@ function notice(text,undo){
  output.textContent=text
  if(undo){
   const button=document.createElement('button')
-  button.type='button';button.textContent='Undo';button.dataset.undo=''
+  button.type='button';button.textContent=say('Undo');button.dataset.undo=''
   button.onclick=()=>{output.hidden=true;undo()}
   output.append(' ',button)
  }
@@ -65,7 +65,7 @@ function notice(text,undo){
 // A page that looks for news by itself says so, because nobody may be there.
 async function page(url,signal,alone){
  const response=await fetch(url,{signal,headers:{Accept:'text/html',...alone&&{'X-By-Itself':'1'}}})
- if(!response.ok)throw Error(response.status===404?'This is gone, or you cannot open it.':await response.text())
+ if(!response.ok)throw Error(response.status===404?say('This is gone, or you cannot open it.'):await response.text())
  return new DOMParser().parseFromString(await response.text(),'text/html')
 }
 function records(){return all('[select] [data-key]').map(x=>x.matches('a')?x:one('a[href]',x)).filter(Boolean)}
@@ -87,17 +87,17 @@ function restoreDrafts(main){
    const review=document.createElement('fieldset'),confirm=document.createElement('input'),label=document.createElement('label')
    review.dataset.compare=''
    review.setAttribute('role','alert')
-   review.append('This record changed since you started editing.')
+   review.append(say('This record changed since you started editing.'))
    for(const input of all('input:not([type=hidden]),[data-picker] input[name],textarea,select',form)){
     if(!input.name||!values.has(input.name)||(input.multiple?values.getAll(input.name).filter(Boolean).join()===worth(input):values.get(input.name)===input.value))continue
     const line=document.createElement('p')
-    line.textContent=input.name+' now reads '+(input.multiple&&[...input.selectedOptions].map(x=>x.text).join(', ')||input.selectedOptions?.[0]?.text||input.value||'(empty)')
+    line.textContent=say('{1} now reads {2}',input.labels?.[0]?.textContent.trim()||input.name,input.multiple&&[...input.selectedOptions].map(x=>x.text).join(', ')||input.selectedOptions?.[0]?.text||input.value||say('(empty)'))
     review.append(line)
    }
    confirm.type='checkbox';confirm.required=true
-   label.append(confirm,' I compared this draft with the latest record')
+   label.append(confirm,' '+say('I compared this draft with the latest record'))
    const reset=document.createElement('button')
-   reset.type='reset';reset.textContent='Use latest record'
+   reset.type='reset';reset.textContent=say('Use latest record')
    review.append(label,reset);form.prepend(review)
   }
   if(values)for(const input of all('input:not([type=hidden]),[data-picker] input[name],textarea,select',form)){
@@ -254,8 +254,8 @@ function signedOut(response){
  if(!one('body > [data-signin]')){
   const box=document.createElement('section'),text=document.createElement('p'),link=document.createElement('a')
   box.dataset.signin=box.dataset.outcome='';box.setAttribute('role','alert')
-  text.textContent='You are signed out. What you were writing is still here.'
-  link.href=at;link.target='_blank';link.textContent='Sign in'
+  text.textContent=say('You are signed out. What you were writing is still here.')
+  link.href=at;link.target='_blank';link.textContent=say('Sign in')
   box.append(text,link);document.body.append(box)
  }
  return true
@@ -309,21 +309,21 @@ async function refresh(force=false,news){
 // Say what an action on several records did, and keep the refusals on screen.
 function outcome(run){
  one('body > [data-outcome]')?.remove()
- const text=run.done.length+run.failed.length===1&&!run.failed[0]?.title&&run.failed.length?run.label:run.label+': '+run.done.length+' done'+(run.failed.length?', '+run.failed.length+' not done':'')
+ const text=run.done.length+run.failed.length===1&&!run.failed[0]?.title&&run.failed.length?run.label:run.label+': '+say('{1} done',run.done.length)+(run.failed.length?', '+say('{1} not done',run.failed.length):'')
  if(!run.failed.length)return notice(text)
  const box=document.createElement('section'),title=document.createElement('strong'),list=document.createElement('ul'),close=document.createElement('button')
  box.dataset.outcome='';box.setAttribute('role','alert')
  title.textContent=text
  for(const item of run.failed){const line=document.createElement('li');line.textContent=(item.title?item.title+': ':'')+item.reason;list.append(line)}
- close.type='button';close.textContent='Close';close.onclick=()=>box.remove()
+ close.type='button';close.textContent=say('Close');close.onclick=()=>box.remove()
  box.append(title,list,close);document.body.append(box)
 }
 // A form marked data-once can be sent again when no answer came. The server
 // recognizes the key and does not save it a second time.
 async function refusal(response){
- if(signedOut(response))return 'You are signed out. Sign in in another tab, then try this again.'
+ if(signedOut(response))return say('You are signed out. Sign in in another tab, then try this again.')
  const text=await response.text()
- return response.status===409&&/^revision conflict/.test(text)?'This record changed. Reopen it and compare your draft before saving.':text
+ return response.status===409&&/^revision conflict/.test(text)?say('This record changed. Reopen it and compare your draft before saving.'):text
 }
 async function send(url,body,form){
  const headers={Accept:'application/json'},once=form?.dataset&&'once' in form.dataset
@@ -335,7 +335,7 @@ async function send(url,body,form){
    return response
   }catch(error){
    if(!once)throw error
-   if(n>2)throw Error('The server did not answer. Try again. It will not be saved twice.')
+   if(n>2)throw Error(say('The server did not answer. Try again. It will not be saved twice.'))
    await new Promise(done=>setTimeout(done,500*2**n))
   }
  }
@@ -344,7 +344,7 @@ function inWords(text,name,label){
  text=text.trim();label=label||name.slice(4).replace(/_fk$/,'').replace(/_/g,' ')
  label=label[0].toUpperCase()+label.slice(1)
  const wrong=text.match(/^invalid [a-z][a-z0-9]{2}_\w+(?: on \w+ #\d+)?(?:: (.+?))?( on line \d+)?$/)
- if(wrong)return label+(wrong[2]||'')+' '+(wrong[1]||'is not valid')+'.'
+ if(wrong)return label+(wrong[2]||'')+' '+(wrong[1]||say('is not valid'))+'.'
  return text.replace(name,label).replace(/^./,x=>x.toUpperCase())
 }
 // The field that an error is about, and the error with the label of that field.
@@ -385,7 +385,7 @@ async function saveFirst(form,by){
  if(wrong){
   if(form.matches('[popover]:popover-open'))form.hidePopover()
   wrong.reportValidity()
-  return notice('Finish your changes first. Nothing is saved yet.')
+  return notice(say('Finish your changes first. Nothing is saved yet.'))
  }
  busy=true;form.inert=true
  let at,version
@@ -405,7 +405,7 @@ async function saveFirst(form,by){
   // the server says why.
   const id=form.elements.namedItem('id')?.value,next=all('form',await page(shownAt())).find(f=>f.getAttribute('action')===form.getAttribute('action')&&f.elements.namedItem('id')?.value===id)
   version=next?.elements.namedItem('version')?.value??version
-  if(!next&&!version)throw Error('This is not possible for the record as it is now.')
+  if(!next&&!version)throw Error(say('This is not possible for the record as it is now.'))
   const token=form.elements.namedItem('version')
   if(token&&version)token.value=version
  }catch(error){return keptEdits(form,error)}
@@ -417,7 +417,7 @@ async function keptEdits(form,error){
  if(form.matches('[popover]:popover-open'))form.hidePopover()
  if(dialog?.open&&stack.length)await show(stack.at(-1),false)
  await refresh(true)
- outcome({label:'Your changes are saved, but the next step was not done',done:[],failed:[{title:'',reason:error.message}]})
+ outcome({label:say('Your changes are saved, but the next step was not done'),done:[],failed:[{title:'',reason:error.message}]})
 }
 document.addEventListener('beforetoggle',e=>{
  const form=e.target
@@ -433,7 +433,7 @@ document.addEventListener('beforetoggle',e=>{
  }
  if(!hint)return
  hint.hidden=!edits
- hint.textContent='Your unsaved changes are saved first.'+('preview' in form.dataset?' The amounts here do not include them yet.':'')
+ hint.textContent=say('Your unsaved changes are saved first.')+('preview' in form.dataset?' '+say('The amounts here do not include them yet.'):'')
 },true)
 // A form marked data-flow is for one line after another, as in a chat. It is empty
 // at once, so nobody waits for the server, and lines leave in the order they were
@@ -467,7 +467,7 @@ async function undoStep(back){
   const response=await send(back.url,new URLSearchParams(back.body))
   if(!response.ok)throw Error(await refusal(response))
   await refresh(true)
-  notice('Taken back')
+  notice(say('Taken back'))
  }catch(error){notice(error.message)}
 }
 async function submit(url,body,form,by,first){
@@ -484,7 +484,7 @@ async function submit(url,body,form,by,first){
   if(form?.matches('[data-report]')){
    form.reset()
    form.closest('[popover]')?.hidePopover()
-   notice('Feedback submitted')
+   notice(say('Feedback submitted'))
    return
   }
   if(form&&'each' in form.dataset){
@@ -502,7 +502,7 @@ async function submit(url,body,form,by,first){
   }
   if(form&&'leave' in form.dataset){
    const saved=await response.json()
-   if(form.dataset.said!=='')sessionStorage.setItem('bk-said',form.dataset.said||'Saved')
+   if(form.dataset.said!=='')sessionStorage.setItem('bk-said',form.dataset.said||say('Saved'))
    form.removeAttribute('data-dirty')
    location.assign(pageBase+saved.href+(form.dataset.leave||''))
    return
@@ -542,7 +542,7 @@ async function submit(url,body,form,by,first){
   // What just arrived in the same form can take the next line at once.
   if(form)form.inert=false
   if(form?.dataset.again)one('#'+CSS.escape(form.dataset.again)+' textarea',dialog?.open?dialog:document)?.focus({preventScroll:true})
-  if(form?.dataset.said!=='')notice(by?.dataset?.said||form?.dataset.said||'Saved',back&&(()=>undoStep(back)))
+  if(form?.dataset.said!=='')notice(by?.dataset?.said||form?.dataset.said||say('Saved'),back&&(()=>undoStep(back)))
  }catch(error){
   if(first)return await keptEdits(form,error)
   problem(form,error)
@@ -619,7 +619,7 @@ document.addEventListener('drop',e=>{
  if(lane.contains(drag))return
  if(lane.dataset.ask){
   const form='#'+lane.dataset.ask+'-'+drag.dataset.key
-  show(linkIn(drag).href+form).then(()=>{if(!one(form,outlet))notice('This is not possible for this record now.')})
+  show(linkIn(drag).href+form).then(()=>{if(!one(form,outlet))notice(say('This is not possible for this record now.'))})
  }
  else submit(drag.dataset.action,new URLSearchParams([[drag.dataset.version,drag.dataset.revision],[lane.dataset.field,lane.dataset.lane],...new URLSearchParams(lane.dataset.with||'')]))
 })
@@ -758,7 +758,7 @@ function gather(){
    list=document.createElement('div');list.popover='auto';list.dataset.more='';list.className='actionbox moreacts'
    list.id='more-'+(gather.count=(gather.count||0)+1)
    button=document.createElement('button');button.type='button';button.className='outline';button.setAttribute('popovertarget',list.id)
-   button.textContent=document.documentElement.dataset.more||'More'
+   button.textContent=document.documentElement.dataset.more||say('More')
   }
   list.append(...rest)
   const last=items.filter(x=>others.includes(x)&&others.indexOf(x)<keep).at(-1)
@@ -813,7 +813,7 @@ function pinned(){
 }
 // The command menu lists what can be done with the record at hand, what can be
 // created, where to go, and the records that match what is typed.
-const ask=(path,signal)=>fetch(service('/api/commands?')+path,{signal,headers:{Accept:'application/json'}}).then(r=>r.ok?r.json():Promise.reject(Error('Unavailable')))
+const ask=(path,signal)=>fetch(service('/api/commands?')+path,{signal,headers:{Accept:'application/json'}}).then(r=>r.ok?r.json():Promise.reject(Error(say('Unavailable'))))
 function recordAt(href){
  const url=href&&new URL(href,location.href),m=url&&url.origin===location.origin&&/^\/([a-z][\w-]*)\/([1-9][0-9]*)$/.exec(logicalPage(url.pathname))
  return m&&{resource:m[1],id:Number(m[2]),href:url.pathname}
@@ -841,7 +841,7 @@ async function act(command,record){
  title.textContent=command.label;text.textContent=command.description;form.append(title,text)
  const hidden=(name,value)=>{const input=document.createElement('input');input.type='hidden';input.name=name;input.value=value;form.append(input)}
  hidden('id',record.id);hidden('version',record.version)
- for(const field of [...command.fields,...command.event?[{name:'message',label:'Details',type:'text'}]:[]]){
+ for(const field of [...command.fields,...command.event?[{name:'message',label:say('Details'),type:'text'}]:[]]){
   if(field.type==='hidden'){hidden(field.name,field.value);continue}
   const label=document.createElement('label'),input=document.createElement(field.choices?.length?'select':field.type==='text'?'textarea':'input')
   if(field.choices?.length)for(const c of field.choices)input.add(new Option(c,c))
@@ -852,7 +852,7 @@ async function act(command,record){
   label.append(field.label,input);form.append(label)
  }
  const foot=document.createElement('footer'),back=document.createElement('button'),go=document.createElement('button')
- back.type='button';back.textContent='Not now';back.onclick=()=>box.close();go.textContent=command.label;go.dataset.go=''
+ back.type='button';back.textContent=say('Not now');back.onclick=()=>box.close();go.textContent=command.label;go.dataset.go=''
  foot.append(back,go);form.append(foot);box.append(form);document.body.append(box)
  box.onclose=()=>box.remove()
  box.showModal()
@@ -876,7 +876,7 @@ function installCommands(){
  reveal();document.addEventListener('bk-refresh',reveal)
  const popup=document.createElement('dialog')
  popup.className='bk-commands'
- popup.setAttribute('aria-label','Commands and search')
+ popup.setAttribute('aria-label',say('Commands and search'))
  popup.innerHTML='<input type="search" role="combobox" aria-expanded="true" aria-controls="bk-options" aria-label="Type a command, a number or a name" placeholder="Type a command, a number or a name…" autofocus autocomplete="off"><div class="bk-options" id="bk-options" role="listbox"></div><footer><span>↑ ↓ Move</span><span>Enter Choose</span><span>Esc Close</span></footer>'
  document.body.append(popup)
  const search=one('input',popup),options=one('.bk-options',popup)
@@ -895,10 +895,10 @@ function installCommands(){
     const found=await ask('q='+encodeURIComponent(q),ctl.signal)
     if(ctl.signal.aborted||!popup.open)return
     const known=new Set(found.records.map(x=>x.resource+x.id))
-    const said=(found.messages||[]).filter(x=>x.href).map(x=>({group:'In messages',label:x.text,hint:x.name+' · '+x.title,href:new URL(pageBase+x.href,location.href).href,open:()=>location.assign(pageBase+x.href)}))
-    const mails=(found.mails||[]).filter(x=>x.href).map(x=>({group:'In emails',label:x.title,hint:x.name+' · '+x.text,href:new URL(pageBase+x.href,location.href).href,open:()=>location.assign(pageBase+x.href)}))
-    const within=(found.texts||[]).filter(x=>x.href&&!known.has(x.resource+x.id)).map(x=>({group:'In the text',label:x.title,hint:x.text,href:new URL(pageBase+x.href,location.href).href,open:()=>location.assign(pageBase+x.href)}))
-    remote=found.records.filter(x=>x.href).map(x=>({group:'Records',label:x.title===x.noun+' #'+x.id?x.noun:x.title,hint:[x.number,x.noun,x.party].filter(Boolean).join(' · '),href:new URL(pageBase+x.href,location.href).href,open:()=>location.assign(pageBase+x.href)})).concat(within,said,mails)
+    const said=(found.messages||[]).filter(x=>x.href).map(x=>({group:say('In messages'),label:x.text,hint:x.name+' · '+x.title,href:new URL(pageBase+x.href,location.href).href,open:()=>location.assign(pageBase+x.href)}))
+    const mails=(found.mails||[]).filter(x=>x.href).map(x=>({group:say('In emails'),label:x.title,hint:x.name+' · '+x.text,href:new URL(pageBase+x.href,location.href).href,open:()=>location.assign(pageBase+x.href)}))
+    const within=(found.texts||[]).filter(x=>x.href&&!known.has(x.resource+x.id)).map(x=>({group:say('In the text'),label:x.title,hint:x.text,href:new URL(pageBase+x.href,location.href).href,open:()=>location.assign(pageBase+x.href)}))
+    remote=found.records.filter(x=>x.href).map(x=>({group:say('Records'),label:x.title===x.noun+' #'+x.id?x.noun:x.title,hint:[x.number,x.noun,x.party].filter(Boolean).join(' · '),href:new URL(pageBase+x.href,location.href).href,open:()=>location.assign(pageBase+x.href)})).concat(within,said,mails)
     render()
    }catch{/* The full search link remains available. */}
   },120)
@@ -910,7 +910,7 @@ function installCommands(){
   const now=shown[cursor]
   if(now)search.setAttribute('aria-activedescendant',now.id)
   else search.removeAttribute('aria-activedescendant')
-  spoken.textContent=now?now.textContent+' · '+(cursor+1)+' of '+shown.length:'No matches'
+  spoken.textContent=now?now.textContent+' · '+(cursor+1)+' of '+shown.length:say('No matches')
   if(cursor===0)options.scrollTop=0
   now?.scrollIntoView({block:'nearest'})
  }
@@ -924,16 +924,16 @@ function installCommands(){
   options.replaceChildren();shown=[]
   const q=search.value.trim(),words=q.toLowerCase().split(/\s+/).filter(Boolean)
   const mine=actions.filter(x=>q?fits(x,words):!x.reason).map(x=>({...x,group:record.number+(record.title.endsWith('#'+record.id)?'':' · '+record.title)}))
-  const chosen=all('[data-when]').filter(b=>!b.hidden&&b.closest('[data-selection]')&&!b.closest('[data-selection]').hidden).map(b=>({group:'Selected rows',label:b.textContent.trim().replace(/\s+/g,' '),open:()=>b.click()}))
+  const chosen=all('[data-when]').filter(b=>!b.hidden&&b.closest('[data-selection]')&&!b.closest('[data-selection]').hidden).map(b=>({group:say('Selected rows'),label:b.textContent.trim().replace(/\s+/g,' '),open:()=>b.click()}))
   let found=making&&!q?created:[...chosen,...mine,...items,...q?created:created.slice(0,6)]
   const known=new Set(remote.map(x=>x.href))
   if(q)found=found.filter(x=>fits(x,words)&&!known.has(x.href)).sort((x,y)=>(x.reason?1:0)-(y.reason?1:0)||fits(y,words)-fits(x,words))
   // Best matches first, but one heading for each group.
   const groups=[...new Set(found.map(x=>x.group))]
   found=groups.flatMap(g=>found.filter(x=>x.group===g).slice(0,q?12:40))
-  const at=found.findIndex(x=>x.group==='Go to')
+  const at=found.findIndex(x=>x.group===say('Go to'))
   found.splice(at<0||/\d/.test(q)?0:found.length,0,...remote)
-  if(q&&globalSearch)found.push({group:'Search',label:'Search all records for “'+q+'”',open:()=>{
+  if(q&&globalSearch)found.push({group:say('Search'),label:say('Search all records for “{1}”',q),open:()=>{
    const url=new URL(globalSearch.href);url.searchParams.set('q',q);location.assign(url.href)
   }})
   let group
@@ -946,7 +946,7 @@ function installCommands(){
    b.onclick=()=>{if(item.reason)return;popup.close();item.open()}
    options.append(b);shown.push(b)
   }
-  if(!shown.length)options.textContent=making&&!q?'One moment…':'No matches'
+  if(!shown.length)options.textContent=making&&!q?say('One moment…'):say('No matches')
   move(0)
  }
  async function load(turn,at){
@@ -955,7 +955,7 @@ function installCommands(){
    if(turn!==opened||!popup.open)return
    record=found.record?{...found.record,href:at.href}:null
    actions=found.actions.map(x=>({...x,open:()=>act(x,record)}))
-   created=found.create.map(x=>({group:'Create',label:x.label,open:()=>location.assign(pageBase+x.href)}))
+   created=found.create.map(x=>({group:say('Create'),label:x.label,open:()=>location.assign(pageBase+x.href)}))
    render()
    if(making&&!created.length){making=false;render()}
   }catch{making=false;render()}
@@ -964,24 +964,24 @@ function installCommands(){
   making=create===true;search.value='';remote=[];actions=[];record=null
   const list=pinned(),url=viewURL(location.href),at=atHand()
   const about=subjects()
-  items=(about?.keys||[]).map(k=>({group:about.ids.length>1?'Change '+about.ids.length+' records':'Change',label:'Change '+k.label.toLowerCase()+'…',hint:k.key.toUpperCase(),open:()=>pickFor(about,k)}))
+  items=(about?.keys||[]).map(k=>({group:about.ids.length>1?say('Change {1} records',about.ids.length):say('Change'),label:say('Change {1}…',k.label.toLowerCase()),hint:k.key.toUpperCase(),open:()=>pickFor(about,k)}))
   const seen=new Set()
   if(url)seen.add(new URL(url,location.href).href)
-  for(const v of list)items.push({group:'Go to',label:v,hint:'Pinned',open:()=>location.assign(v)})
+  for(const v of list)items.push({group:say('Go to'),label:v,hint:say('Pinned'),open:()=>location.assign(v)})
   for(const a of [...all('nav a[href],workspace-nav a[href]'),...records(),...all('[data-collection] [data-item] a[href],a[data-item][href],a.line[href]')]){
    if(a.matches('[data-commands]')||a.closest('dialog')||seen.has(a.href)||a.origin!==location.origin)continue
    seen.add(a.href)
    const count=one('b',a)?.textContent.trim(),label=(a.innerText||a.title||a.pathname).trim().replace(/\s+/g,' ')
    const onPage=!!a.closest('[data-key],[data-item]')||a.matches('a.line')
-   items.push({group:onPage?'On this page':'Go to',label:count&&label.endsWith(count)?label.slice(0,-count.length).trim():label,hint:count,also:a.title,open:()=>a.click()})
+   items.push({group:onPage?say('On this page'):say('Go to'),label:count&&label.endsWith(count)?label.slice(0,-count.length).trim():label,hint:count,also:a.title,open:()=>a.click()})
   }
   const feedback=one('workspace-nav .report-link')
-  if(feedback)items.push({group:'More',label:'Feedback',open:()=>feedback.click()})
-  for(const [label,path] of [['Operations','/platform'],['Definition graph','/studio']])if(!seen.has(location.origin+pageBase+path))items.push({group:'More',label,open:()=>location.assign(pageBase+path)})
-  if(url)items.push({group:'More',label:(list.includes(url)?'Unpin':'Pin')+' this view',hint:url,open:()=>{
-   try{localStorage.setItem(viewStore,JSON.stringify(list.includes(url)?list.filter(x=>x!==url):[url,...list].slice(0,30)));notice('Saved on this device')}catch{notice('Local storage is unavailable')}
+  if(feedback)items.push({group:say('More'),label:say('Feedback'),open:()=>feedback.click()})
+  for(const [label,path] of [[say('Operations'),'/platform'],[say('Definition graph'),'/studio']])if(!seen.has(location.origin+pageBase+path))items.push({group:say('More'),label,open:()=>location.assign(pageBase+path)})
+  if(url)items.push({group:say('More'),label:list.includes(url)?say('Unpin this view'):say('Pin this view'),hint:url,open:()=>{
+   try{localStorage.setItem(viewStore,JSON.stringify(list.includes(url)?list.filter(x=>x!==url):[url,...list].slice(0,30)));notice(say('Saved on this device'))}catch{notice(say('Local storage is unavailable'))}
   }})
-  items.push({group:'More',label:'Keyboard shortcuts',hint:'?',open:shortcuts})
+  items.push({group:say('More'),label:say('Keyboard shortcuts'),hint:'?',open:shortcuts})
   document.dispatchEvent(new Event('bk-search'));popup.showModal();render();search.focus()
   load(++opened,at)
  }
@@ -1022,15 +1022,15 @@ document.addEventListener('bk-refresh',()=>{
 })
 function shortcuts(){
  const box=document.createElement('dialog'),title=document.createElement('strong'),list=document.createElement('dl'),close=document.createElement('button')
- box.className='bk-ask bk-keys';title.textContent='Keyboard shortcuts'
+ box.className='bk-ask bk-keys';title.textContent=say('Keyboard shortcuts')
  const rows=rowsAt().length>0,own=new Map(all('[data-hotkey]').filter(x=>!x.closest('dialog')).map(x=>[x.dataset.hotkey,x.getAttribute('aria-label')||x.title||x.textContent.trim()]))
  const pressed=new Map(all('[data-press]').filter(x=>x.offsetParent&&!x.closest('dialog,[popover]')).map(x=>[x.dataset.press,x.title||x.getAttribute('aria-label')||x.textContent.trim()]))
- for(const [key,text] of [['⌘ K','Commands and search'],...rows?[['J K','Next and previous row'],['Enter','Open the row']]:[],...one('[data-pick]')?[['X','Select the row']]:[],...one('[data-key][data-edits]:not([data-edits=""])')?[['E','Edit the row, and Tab to the next field'],['← →','Go from value to value, Enter edits']]:[],...(subjects()?.keys||[]).map(k=>[k.key,'Change: '+k.label]),...own,...pressed,...quickSearch()?[['/','Search this list']]:[],...createLink()||one('[data-commands]')&&!pressed.has('c')&&!own.has('c')?[['C','Create a record']]:[],...dialog?[['J K','Next and previous record in the side panel']]:[],['Esc','Close'],['?','This list']]){
+ for(const [key,text] of [['⌘ K',say('Commands and search')],...rows?[['J K',say('Next and previous row')],['Enter',say('Open the row')]]:[],...one('[data-pick]')?[['X',say('Select the row')]]:[],...one('[data-key][data-edits]:not([data-edits=""])')?[['E',say('Edit the row, and Tab to the next field')],['← →',say('Go from value to value, Enter edits')]]:[],...(subjects()?.keys||[]).map(k=>[k.key,say('Change: {1}',k.label)]),...own,...pressed,...quickSearch()?[['/',say('Search this list')]]:[],...createLink()||one('[data-commands]')&&!pressed.has('c')&&!own.has('c')?[['C',say('Create a record')]]:[],...dialog?[['J K',say('Next and previous record in the side panel')]]:[],[say('Esc'),say('Close')],['?',say('This list')]]){
   const line=document.createElement('div'),dt=document.createElement('dt'),dd=document.createElement('dd')
   for(const k of key.split(' ')){const kbd=document.createElement('kbd');kbd.textContent=k.length===1?k.toUpperCase():k;dt.append(kbd)}
   dd.textContent=text;line.append(dt,dd);list.append(line)
  }
- close.type='button';close.textContent='Close';close.onclick=()=>box.close()
+ close.type='button';close.textContent=say('Close');close.onclick=()=>box.close()
  box.append(title,list,close);document.body.append(box);box.onclose=()=>box.remove()
  box.onclick=e=>{if(e.target===box)box.close()}
  box.showModal()
@@ -1069,7 +1069,7 @@ document.addEventListener('click',async e=>{
  const [resource,id]=button.dataset.for.split('/')
  try{
   const found=await ask('resource='+resource+'&id='+id),command=found.actions.find(x=>x.name===button.dataset.run)
-  if(!command||command.reason)return notice(command?.reason||'Not available')
+  if(!command||command.reason)return notice(command?.reason||say('Not available'))
   const link=button.closest('[data-key]')&&linkIn(button.closest('[data-key]'))
   if(link)returnTo=link
   // An item can lead to another page than that of its record.

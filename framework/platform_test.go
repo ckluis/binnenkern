@@ -19,7 +19,7 @@ func TestScopedCall(t *testing.T) {
 	a.token = "r2"
 	a.do("POST", "/api/actions/log_call", body, 404)
 	a.token = "r1"
-	has(t, a.get("/work"), "log call", `name="message"`)
+	has(t, a.get("/work"), "Log call", `name="message"`)
 	a.do("POST", "/api/actions/log_call", `{"id":100,"version":1,"message":"   "}`, 422)
 	a.do("POST", "/api/actions/log_call", `{"id":100,"version":1,"message":"hi","opp_amount":1}`, 422)
 	has(t, a.rpc("tools/call", `{"name":"act_log_call","arguments":`+body+`}`), `"opp_version":2`, `"opp_amount":185000`)

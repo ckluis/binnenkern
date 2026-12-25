@@ -429,14 +429,14 @@ func (a *Engine) inbox() Row {
 			sources = append(sources, source)
 		}
 	}
-	talks := begin("discussions", "Discussions", "/inbox?source=discussions")
+	talks := begin("discussions", a.say("Discussions"), "/inbox?source=discussions")
 	for _, x := range a.unheard() {
 		if add(talks, x); x["until"] == "" {
 			x["when"] = "talk"
 		}
 	}
 	finish(talks)
-	heard := begin("answers", "Answers by email", "/inbox?source=answers")
+	heard := begin("answers", a.say("Answers by email"), "/inbox?source=answers")
 	for _, x := range a.answers() {
 		if add(heard, x); x["until"] == "" {
 			x["when"] = "talk"
@@ -444,13 +444,13 @@ func (a *Engine) inbox() Row {
 	}
 	finish(heard)
 	if a.config.Calendar != nil {
-		meets := begin("calendar", "Meetings", "/inbox?source=calendar")
+		meets := begin("calendar", a.say("Meetings"), "/inbox?source=calendar")
 		for _, x := range a.awaited(marks) {
 			add(meets, x)
 		}
 		finish(meets)
 	}
-	unsent := begin("mail", "Emails that did not go out", "/inbox?source=mail")
+	unsent := begin("mail", a.say("Emails that did not go out"), "/inbox?source=mail")
 	for _, x := range a.undelivered() {
 		add(unsent, x)
 	}
@@ -458,17 +458,17 @@ func (a *Engine) inbox() Row {
 		add(unsent, x)
 	}
 	finish(unsent)
-	undone := begin("schedules", "Schedules with a problem", "/inbox?source=schedules")
+	undone := begin("schedules", a.say("Schedules with a problem"), "/inbox?source=schedules")
 	for _, x := range a.stuck() {
 		add(undone, x)
 	}
 	finish(undone)
-	wrong := begin("automations", "Automations with a problem", "/inbox?source=automations")
+	wrong := begin("automations", a.say("Automations with a problem"), "/inbox?source=automations")
 	for _, x := range a.broken() {
 		add(wrong, x)
 	}
 	finish(wrong)
-	approvals := begin("approvals", "Approvals", "/approvals")
+	approvals := begin("approvals", a.say("Approvals"), "/approvals")
 	for _, x := range a.approvalList() {
 		add(approvals, Row{"key": fmt.Sprintf("approvals/%v-%v", x["run"], x["step"]), "resource": x["resource"], "id": x["record"], "title": x["title"], "number": "", "detail": label(argString(x, "workflow")), "value": "", "due": "", "href": "/approvals", "actions": []Row{}})
 	}
@@ -479,7 +479,7 @@ func (a *Engine) inbox() Row {
 			if !ok {
 				continue
 			}
-			source := begin("queue", "To claim", "/"+r.Route+"?queue=1")
+			source := begin("queue", a.say("To claim"), "/"+r.Route+"?queue=1")
 			for _, x := range a.queued(r, queue) {
 				if x[r.field(queue.Field).Key] == queue.Value && !a.held(r.Route, x) {
 					if source["count"].(int) >= maxWaiting {
@@ -533,7 +533,7 @@ func (a *Engine) inbox() Row {
 				actions := []Row{}
 				for _, name := range s.Actions {
 					if a.unavailable(name, seen, a.policy == nil) == "" {
-						actions = append(actions, Row{"name": name, "label": a.config.Actions[name].heading(name)})
+						actions = append(actions, Row{"name": name, "label": a.heading(a.config.Actions[name], name)})
 					}
 				}
 				if len(s.Actions) == 0 || len(actions) > 0 {

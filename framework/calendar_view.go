@@ -311,23 +311,23 @@ func (v *view) calendar(name, date, people string) (Row, error) {
 	case "day":
 		from, until = at, at.AddDate(0, 0, 1)
 		before, after = at.AddDate(0, 0, -1), at.AddDate(0, 0, 1)
-		title = at.Format("Monday 2 January 2006")
+		title = v.a.when(at, "Monday 2 January 2006")
 	case "month":
 		first := time.Date(at.Year(), at.Month(), 1, 0, 0, 0, 0, time.UTC)
 		from = first.AddDate(0, 0, -mondayFirst(first.Weekday()))
 		until = first.AddDate(0, 1, 0)
 		until = until.AddDate(0, 0, (7-mondayFirst(until.Weekday()))%7)
 		before, after = first.AddDate(0, -1, 0), first.AddDate(0, 1, 0)
-		title = at.Format("January 2006")
+		title = v.a.when(at, "January 2006")
 	case "list":
 		from, until = at, at.AddDate(0, 0, 14)
 		before, after = at.AddDate(0, 0, -14), until
-		title = datesText(from, until.AddDate(0, 0, -1))
+		title = v.a.datesText(from, until.AddDate(0, 0, -1))
 	default:
 		from = at.AddDate(0, 0, -mondayFirst(at.Weekday()))
 		until = from.AddDate(0, 0, 7)
 		before, after = at.AddDate(0, 0, -7), at.AddDate(0, 0, 7)
-		title = datesText(from, until.AddDate(0, 0, -1))
+		title = v.a.datesText(from, until.AddDate(0, 0, -1))
 	}
 	users := c.chosen(people)
 	shown := make([]string, len(users))
@@ -441,7 +441,7 @@ func (v *view) calendar(name, date, people string) (Row, error) {
 				}
 			}
 		}
-		out := Row{"date": day.Format(time.DateOnly), "name": day.Format("Mon"), "number": day.Day(), "label": day.Format("Monday 2 January"), "today": day.Equal(today), "rest": day.Weekday() == time.Saturday || day.Weekday() == time.Sunday,
+		out := Row{"date": day.Format(time.DateOnly), "name": v.a.when(day, "Mon"), "number": day.Day(), "label": v.a.when(day, "Monday 2 January"), "today": day.Equal(today), "rest": day.Weekday() == time.Saturday || day.Weekday() == time.Sunday,
 			"other": name == "month" && day.Month() != at.Month(), "whole": whole, "items": timed, "away": gone, "work": work, "person": Row{"id": 0, "name": "", "color": 0}, "href": link("view", "day", "date", day.Format(time.DateOnly)), "count": len(whole) + len(timed), "now": -1}
 		if day.Equal(today) {
 			w := now.In(zone)
@@ -477,20 +477,20 @@ func (v *view) calendar(name, date, people string) (Row, error) {
 	}
 	views := []Row{}
 	for _, x := range calendarViews {
-		views = append(views, Row{"name": x, "label": map[string]string{"day": "Day", "week": "Week", "month": "Month", "list": "List"}[x], "href": link("view", x), "current": x == name})
+		views = append(views, Row{"name": x, "label": v.a.say(map[string]string{"day": "Day", "week": "Week", "month": "Month", "list": "List"}[x]), "href": link("view", x), "current": x == name})
 	}
 	return Row{"view": name, "date": at.Format(time.DateOnly), "title": title, "today": today.Format(time.DateOnly), "days": days, "weeks": weeks, "hours": hours, "views": views, "people": folk, "several": len(users) > 1,
 		"previous": link("date", before.Format(time.DateOnly)), "next": link("date", after.Format(time.DateOnly)), "now": link("date", today.Format(time.DateOnly)), "here": link(), "zone": zone.String(), "city": strings.ReplaceAll(zone.String()[strings.LastIndex(zone.String(), "/")+1:], "_", " "), "usual": v.a.location().String(), "shown": strings.Join(shown, ","), "plans": c.joinsIn(false)}, nil
 }
 
-func datesText(from, until time.Time) string {
+func (a *Engine) datesText(from, until time.Time) string {
 	switch {
 	case from.Year() != until.Year():
-		return from.Format("2 January 2006") + " to " + until.Format("2 January 2006")
+		return a.sayWith("{1} to {2}", a.when(from, "2 January 2006"), a.when(until, "2 January 2006"))
 	case from.Month() != until.Month():
-		return from.Format("2 January") + " to " + until.Format("2 January 2006")
+		return a.sayWith("{1} to {2}", a.when(from, "2 January"), a.when(until, "2 January 2006"))
 	}
-	return from.Format("2") + " to " + until.Format("2 January 2006")
+	return a.sayWith("{1} to {2}", from.Format("2"), a.when(until, "2 January 2006"))
 }
 
 // item is an occurrence for the caller. Of a meeting they cannot read, it says
@@ -501,11 +501,11 @@ func (c *planner) item(o occurrence, zone *time.Location, day time.Time) Row {
 	if o.whole() {
 		start, end = o.start.UTC(), o.end.UTC()
 	}
-	out := Row{"id": 0, "was": "", "key": "", "version": nil, "title": "Busy", "busy": true, "place": "", "whole": o.whole(), "start": o.start.Format(momentText), "end": o.end.Format(momentText), "time": "", "answer": "", "steers": false, "repeats": false, "moved": false, "private": false, "free": x[c.free] == true, "href": "", "label": "", "on": day.Format(time.DateOnly), "about": "", "in": false}
+	out := Row{"id": 0, "was": "", "key": "", "version": nil, "title": c.a.say("Busy"), "busy": true, "place": "", "whole": o.whole(), "start": o.start.Format(momentText), "end": o.end.Format(momentText), "time": "", "answer": "", "steers": false, "repeats": false, "moved": false, "private": false, "free": x[c.free] == true, "href": "", "label": "", "on": day.Format(time.DateOnly), "about": "", "in": false}
 	if !o.whole() {
-		out["time"] = start.Format("15:04") + " to " + end.Format("15:04")
+		out["time"] = c.a.sayWith("{1} to {2}", start.Format("15:04"), end.Format("15:04"))
 		if !dayOf(start).Equal(dayOf(end)) {
-			out["time"] = start.Format("2 Jan 15:04") + " to " + end.Format("2 Jan 15:04")
+			out["time"] = c.a.sayWith("{1} to {2}", c.a.when(start, "2 Jan 15:04"), c.a.when(end, "2 Jan 15:04"))
 		}
 	}
 	// The clocks of the zone somebody looks from, for the script that moves it.
@@ -527,8 +527,8 @@ func (c *planner) item(o occurrence, zone *time.Location, day time.Time) Row {
 		out["about"] = argString(x, c.about)
 		out["href"] = c.path(o.id, argString(out, "was"))
 	}
-	label := []string{out["title"].(string), cmp.Or(out["time"].(string), "the whole day"), day.Format("Monday 2 January")}
-	for _, v := range []string{argString(out, "place"), map[string]string{answerOpen: "not answered", answerMaybe: "maybe", answerNo: "you do not come"}[argString(out, "answer")]} {
+	label := []string{out["title"].(string), cmp.Or(out["time"].(string), c.a.say("the whole day")), c.a.when(day, "Monday 2 January")}
+	for _, v := range []string{argString(out, "place"), map[string]string{answerOpen: c.a.say("not answered"), answerMaybe: c.a.say("maybe"), answerNo: c.a.say("you do not come")}[argString(out, "answer")]} {
 		if v != "" {
 			label = append(label, v)
 		}
@@ -617,16 +617,16 @@ func (c *planner) describe(m *meeting, was string, zone *time.Location) Row {
 		look.zone = time.UTC
 	}
 	steers := c.steers(x)
-	out := Row{"id": m.id, "version": x["version"], "was": "", "title": argString(x, c.title), "when": look.when(o.start, o.end), "whole": m.whole(), "canceled": m.canceled() || !there, "off": m.canceled(), "skipped": !there && !m.canceled(),
+	out := Row{"id": m.id, "version": x["version"], "was": "", "title": argString(x, c.title), "when": look.when(o.start, o.end, c.a.words()), "whole": m.whole(), "canceled": m.canceled() || !there, "off": m.canceled(), "skipped": !there && !m.canceled(),
 		"date": start.Format(time.DateOnly), "from": start.Format("15:04"), "lastDate": last.Format(time.DateOnly), "until": end.Format("15:04"), "start": o.start.Format(momentText), "end": o.end.Format(momentText), "minutes": int(o.end.Sub(o.start).Minutes()),
 		"zone": zone.String(), "home": argString(x, c.zone), "place": argString(x, c.place), "text": argString(x, c.text), "private": x[c.private] == true, "free": x[c.free] == true, "repeat": argString(x, c.repeat), "repeats": m.repeat != nil, "words": "", "moved": there && !o.start.Equal(o.was),
 		"steers": steers && c.joinsIn(true), "about": nil, "answer": "", "in": false, "over": !o.end.After(a.now()), "href": c.path(m.id, ""), "link": "", "elsewhere": ""}
 	if m.repeat != nil {
-		out["was"], out["words"] = o.was.Format(momentText), m.repeat.words()
+		out["was"], out["words"] = o.was.Format(momentText), m.repeat.words(c.a.words())
 		out["href"] = c.path(m.id, o.was.Format(momentText))
 	}
 	if m.zone.String() != zone.String() && !m.whole() {
-		out["elsewhere"] = m.when(o.start, o.end)
+		out["elsewhere"] = m.when(o.start, o.end, c.a.words())
 	}
 	if u, e := url.Parse(argString(x, c.place)); e == nil && u.Scheme == "https" && u.Host != "" {
 		out["link"] = u.String()
@@ -638,7 +638,7 @@ func (c *planner) describe(m *meeting, was string, zone *time.Location) Row {
 	answer, in := o.answerFrom(a.actor.User)
 	out["answer"], out["in"] = answer, in && !steersOwn(c, x)
 	organizer := num(x[c.organizer])
-	people := []Row{{"id": 0, "user": organizer, "contact": 0, "address": "", "name": a.named(organizer), "detail": "Organizer", "answer": answerYes, "me": organizer == a.actor.User, "initials": initials(a.named(organizer))}}
+	people := []Row{{"id": 0, "user": organizer, "contact": 0, "address": "", "name": a.named(organizer), "detail": a.say("Organizer"), "answer": answerYes, "me": organizer == a.actor.User, "initials": initials(a.named(organizer))}}
 	count := map[string]int{answerYes: 1}
 	for _, p := range m.people {
 		said := o.answerOf(p, o.was)
@@ -663,9 +663,9 @@ func (c *planner) describe(m *meeting, was string, zone *time.Location) Row {
 	}
 	out["people"], out["organizer"] = people, a.named(organizer)
 	parts := []string{}
-	for _, x := range []struct{ answer, text string }{{answerYes, "coming"}, {answerMaybe, "maybe"}, {answerNo, "not coming"}, {answerOpen, "not answered"}} {
+	for _, x := range []struct{ answer, text string }{{answerYes, "{1} coming"}, {answerMaybe, "{1} maybe"}, {answerNo, "{1} not coming"}, {answerOpen, "{1} not answered"}} {
 		if n := count[x.answer]; n > 0 {
-			parts = append(parts, fmt.Sprintf("%d %s", n, x.text))
+			parts = append(parts, a.sayWith(x.text, strconv.Itoa(n)))
 		}
 	}
 	out["count"] = strings.Join(parts, ", ")
@@ -723,7 +723,7 @@ func (v *view) meetingsOf(route string, id any) (Row, error) {
 				look.zone = time.UTC
 			}
 			y := c.item(o, zone, dayOf(o.start.In(look.zone)))
-			y["when"], y["organizer"] = shortWhen(o, zone, now), v.a.named(num(o.row[c.organizer]))
+			y["when"], y["organizer"] = shortWhen(v.a.words(), o, zone, now), v.a.named(num(o.row[c.organizer]))
 			out = append(out, y)
 		}
 		return out
@@ -735,7 +735,7 @@ func (v *view) meetingsOf(route string, id any) (Row, error) {
 func first[T any](list []T, n int) []T { return list[:min(n, len(list))] }
 
 // shortWhen is a time the way a list says it.
-func shortWhen(o occurrence, zone *time.Location, now time.Time) string {
+func shortWhen(p *phrases, o occurrence, zone *time.Location, now time.Time) string {
 	form := "Mon 2 Jan"
 	t := o.start.In(zone)
 	if o.whole() {
@@ -745,9 +745,9 @@ func shortWhen(o occurrence, zone *time.Location, now time.Time) string {
 		form = "Mon 2 Jan 2006"
 	}
 	if o.whole() {
-		return t.Format(form)
+		return p.when(t, form)
 	}
-	return t.Format(form) + ", " + t.Format("15:04")
+	return p.when(t, form) + ", " + t.Format("15:04")
 }
 
 const mostAbout = 50

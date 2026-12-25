@@ -272,7 +272,7 @@ func (a *Engine) runReport(name, period string, editor bool) (Row, error) {
 				}
 				b.Value = k
 				if b.Label == "" {
-					b.Label = label(k)
+					b.Label = a.word(k)
 					if f.Type == "string" && len(f.Enum) == 0 && k != "" {
 						b.Label = k
 					}
@@ -280,7 +280,7 @@ func (a *Engine) runReport(name, period string, editor bool) (Row, error) {
 				if k == "missing" {
 					b.Label = "Unclassified"
 				}
-				if f.Ref != "" && b.Label == label(k) && !sql {
+				if f.Ref != "" && b.Label == a.word(k) && !sql {
 					if item := a.state.find(f.Ref, parseID(k)); item != nil && a.resource(f.Ref).field(a.resource(f.Ref).prefix()+"_name") != nil {
 						b.Label = fmt.Sprint(item["name"])
 					}

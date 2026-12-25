@@ -28,6 +28,9 @@ type Print struct {
 	// Page is the page the print belongs to, when that is not the resource's
 	// own. A role that opens the page may print.
 	Page string `json:"Page,omitempty"`
+	// Outside marks paper that goes to the customer or supplier of the record.
+	// It is in their language, whoever prints it.
+	Outside bool `json:"Outside,omitempty"`
 }
 
 func (p Print) page(route string) string {
@@ -163,19 +166,34 @@ func (a *Engine) printHTTP(w http.ResponseWriter, r *http.Request, editor bool) 
 		count, _ := length(rows)
 		more = max(0, count-mostPrints)
 	}
-	ctx := Row{"route": route, "id": 0}
-	t, e := a.templates(v, ctx, io.Discard)
-	if e == nil {
-		e = t.use(p.Component)
+	// Each sheet can be in another language, and one can be asked for in any.
+	chosen := r.URL.Query().Get("language")
+	if a.config.Regions[chosen].Language == "" {
+		chosen = ""
 	}
+	press, languages := map[string]*printer{}, map[string]bool{}
 	var sheets bytes.Buffer
+	var e error
 	for _, id := range ids {
+		b := a.speaking(chosen)
+		if chosen == "" && p.Outside {
+			b = a.towards(route, id)
+		}
+		where := b.execution().Locale
+		on := press[where]
+		if on == nil {
+			if on, e = b.printer(b.newView(r), route, 0); e != nil {
+				break
+			}
+			press[where] = on
+		}
+		languages[b.execution().Language] = true
+		fmt.Fprintf(&sheets, `<article class="bk-sheet" lang="%s" dir="%s">`, b.words().code(), b.words().side())
+		e = on.sheet(&sheets, id)
+		sheets.WriteString("</article>\n")
 		if e != nil {
 			break
 		}
-		sheets.WriteString(`<article class="bk-sheet">`)
-		e = t.set.ExecuteTemplate(&sheets, p.Component, a.printRow(res, id))
-		sheets.WriteString("</article>\n")
 	}
 	if e != nil {
 		http.Error(w, e.Error(), 500)
@@ -186,7 +204,12 @@ func (a *Engine) printHTTP(w http.ResponseWriter, r *http.Request, editor bool) 
 	if one {
 		title = a.printTitle(res, ids[0])
 	}
-	paper, usual := r.URL.Query().Get("paper"), cmpOr(p.Paper, "A4")
+	paper, usual := r.URL.Query().Get("paper"), a.usualPaper(p)
+	if len(press) == 1 {
+		for _, on := range press {
+			usual = on.a.usualPaper(p)
+		}
+	}
 	if !slices.Contains(paperChoices(usual), paper) {
 		paper = usual
 	}
@@ -212,15 +235,32 @@ func (a *Engine) printHTTP(w http.ResponseWriter, r *http.Request, editor bool) 
 		q.Set("paper", name)
 		choices = append(choices, Row{"name": name, "href": "/print/" + path + "?" + q.Encode(), "on": name == paper})
 	}
+	var others []Row
+	if spoken := a.spokenHere(); len(spoken) > 1 && len(ids) > 0 {
+		for _, x := range spoken {
+			q := r.URL.Query()
+			q.Set("language", x.locale)
+			others = append(others, Row{"name": x.name, "href": "/print/" + path + "?" + q.Encode(), "on": len(languages) == 1 && languages[x.language]})
+		}
+	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
 	_, e = os.Stat(filepath.Join(a.opt.Dir, "public", "print.css"))
 	own := e == nil
 	html := a.printed(sheets.Bytes())
-	if e = printShell.Execute(w, Row{"PDF": pdf, "Title": title, "Paper": paper, "Papers": choices, "Back": back, "Count": len(ids), "More": more, "Own": own, "Sheets": template.HTML(html), "Lang": a.execution().Language, "Dir": a.execution().Direction}); e != nil {
+	if e = printShell.in(a.words()).Execute(w, Row{"PDF": pdf, "Title": title, "Paper": paper, "Papers": choices, "Languages": others, "Back": back, "Count": len(ids), "More": more, "Own": own, "Sheets": template.HTML(html), "Lang": a.execution().Language, "Dir": a.execution().Direction}); e != nil {
 		http.Error(w, e.Error(), 500)
 	}
 	return true
+}
+
+// usualPaper is the paper of a print. What goes to a country with A4 is on A4.
+func (a *Engine) usualPaper(p Print) string {
+	_, country, _ := strings.Cut(a.execution().Locale, "-")
+	if p.Paper == "" || p.Outside && p.Paper == "Letter" && !slices.Contains([]string{"US", "CA", "MX", "PH", "CO", "CL"}, country) {
+		return "A4"
+	}
+	return p.Paper
 }
 
 func (a *Engine) printRow(r *Resource, id int) Row {
@@ -261,21 +301,42 @@ func (a *Engine) printWith(route string, id int, args url.Values) (name string, 
 	if !known || r == nil || !a.opens(p.page(route)) || a.state.find(route, id) == nil {
 		return "", nil, missing
 	}
-	v := &view{a: a, path: "/print/" + joinRecord(route, id), args: args, cache: map[string][]Row{}}
-	t, e := a.templates(v, Row{"route": route, "id": id}, io.Discard)
-	if e == nil {
-		e = t.use(p.Component)
+	if p.Outside {
+		a = a.towards(route, id)
 	}
+	on, e := a.printer(&view{a: a, args: args, cache: map[string][]Row{}}, route, id)
 	if e != nil {
 		return "", nil, e
 	}
 	var sheet bytes.Buffer
-	if e = t.set.ExecuteTemplate(&sheet, p.Component, a.printRow(r, id)); e != nil {
+	if e = on.sheet(&sheet, id); e != nil {
 		return "", nil, e
 	}
 	title := a.printTitle(r, id)
-	raw, e = makePDF(title, cmpOr(p.Paper, "A4"), sheet.Bytes())
+	raw, e = makePDF(title, a.usualPaper(p), sheet.Bytes())
 	return fileName(title + ".pdf"), raw, e
+}
+
+// printer draws the sheets of one kind of record, in the language of its engine.
+type printer struct {
+	a         *Engine
+	route     string
+	component string
+	view      *view
+	set       *templates
+}
+
+func (a *Engine) printer(v *view, route string, id int) (*printer, error) {
+	t, e := a.templates(v, Row{"route": route, "id": id}, io.Discard)
+	if e != nil {
+		return nil, e
+	}
+	name := a.config.Prints[route].Component
+	return &printer{a, route, name, v, t}, t.use(name)
+}
+func (p *printer) sheet(out io.Writer, id int) error {
+	p.view.path = "/print/" + joinRecord(p.route, id)
+	return p.set.set.ExecuteTemplate(out, p.component, p.a.printRow(p.a.resource(p.route), id))
 }
 
 // printed leaves out the links a role may not follow.
@@ -286,12 +347,12 @@ func (a *Engine) printed(html []byte) []byte {
 	return a.unlink(html)
 }
 
-var printShell = template.Must(template.New("print").Parse(`<!doctype html>
+var printShell = &ownPage{name: "print", text: `<!doctype html>
 <html lang="{{.Lang}}" dir="{{.Dir}}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>{{.Title}}</title><link rel="stylesheet" href="/print.css?paper={{.Paper}}{{if gt .Count 1}}&amp;several=yes{{end}}">{{if .Own}}<link rel="stylesheet" href="/static/print.css">{{end}}<script defer src="/print.js"></script></head><body class="bk-print">
 <nav class="bk-printbar"><a href="{{.Back}}">Back</a><strong>{{.Title}}{{if gt .Count 1}} · {{.Count}} documents{{end}}</strong>
-<span>{{range .Papers}}<a href="{{.href}}" {{if .on}}aria-current="true"{{end}}>{{.name}}</a>{{end}}</span>
+<span>{{range .Papers}}<a href="{{.href}}" {{if .on}}aria-current="true"{{end}}>{{.name}}</a>{{end}}</span>{{with .Languages}}<span>{{range .}}<a href="{{.href}}" {{if .on}}aria-current="true"{{end}}>{{.name}}</a>{{end}}</span>{{end}}
 {{if .Count}}<a href="{{.PDF}}" download>Download PDF</a>{{end}}<button type="button" data-print>Print</button></nav>
 {{if .More}}<p class="bk-printnote">Only the first {{.Count}} are here. Narrow the list to print the other {{.More}}.</p>{{end}}
 {{if not .Count}}<p class="bk-printnote">Nothing to print. No record fits these filters.</p>{{end}}
-{{.Sheets}}</body></html>`))
+{{.Sheets}}</body></html>`}

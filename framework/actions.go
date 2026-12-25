@@ -50,19 +50,19 @@ type Action struct {
 // watched tells that it matters who runs the action, so nothing does it alone.
 func (d Action) watched() bool { return d.DifferentFrom != "" || d.Above != nil || d.Limit != nil }
 
-func (d Action) caption(name string) string {
+func (a *Engine) caption(d Action, name string) string {
 	if d.Label != "" {
 		return d.Label
 	}
-	return strings.ReplaceAll(name, "_", " ")
+	return a.word(strings.ReplaceAll(name, "_", " "))
 }
 
 // heading is the caption as the text of a button or a menu.
-func (d Action) heading(name string) string {
+func (a *Engine) heading(d Action, name string) string {
 	if d.Label != "" {
 		return d.Label
 	}
-	return label(name)
+	return a.word(name)
 }
 func (d Action) signal(name string) string {
 	if d.Event != "" {
@@ -556,7 +556,7 @@ func (a *Engine) describe(editor bool) []Row {
 	}
 	for k, d := range a.config.Actions {
 		if a.permits(k, true, editor) {
-			out = append(out, Row{"kind": "action", "label": d.caption(k), "name": k, "path": "/api/actions/" + k, "batch": d.Batch, "attaches": d.Attach, "tool": "act_" + k, "description": d.Description, "input": a.actionSchema(d), "resource": d.Resource, "requires": d.Require, "creates": d.Creates, "choices": d.Choices, "scope": d.Scope, "effects": d.Set, "extension": d.Extension, "percent": d.Percent, "differentFrom": d.DifferentFrom, "above": d.Above, "limit": d.Limit, "event": d.Event, "after": d.After, "delaySeconds": d.Delay, "self": d.Self, "conditions": a.config.Views[d.Resource][d.Scope]})
+			out = append(out, Row{"kind": "action", "label": a.caption(d, k), "name": k, "path": "/api/actions/" + k, "batch": d.Batch, "attaches": d.Attach, "tool": "act_" + k, "description": d.Description, "input": a.actionSchema(d), "resource": d.Resource, "requires": d.Require, "creates": d.Creates, "choices": d.Choices, "scope": d.Scope, "effects": d.Set, "extension": d.Extension, "percent": d.Percent, "differentFrom": d.DifferentFrom, "above": d.Above, "limit": d.Limit, "event": d.Event, "after": d.After, "delaySeconds": d.Delay, "self": d.Self, "conditions": a.config.Views[d.Resource][d.Scope]})
 		}
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i]["path"].(string) < out[j]["path"].(string) })
