@@ -37,6 +37,7 @@ func rosterApp(t *testing.T, change ...string) string {
 		return fmt.Sprintf(`[{"Field":%q,"Op":"eq","Values":[%q]}]`, field, value)
 	}
 	return office(t, append([]string{
+		`{"name":"tbl_name"`, f("tbl_zone", "string", `"optional":true`) + `,{"name":"tbl_name"`,
 		`[{"route":"users"`, `[` + model + `{"route":"users"`,
 		`"Views":{`, `"Circles":{"teams":{"Private":"tem_private","Members":"mates","Of":"mat_tem_fk","Who":"mat_usr_fk","Records":{"shifts":"shi_tem_fk"},"Shown":{"shifts":"shared"}}},
 			"Keepers":{"shifts":{"Person":"shi_usr_lead_fk","Adds":true,"Actions":["seen"],"Roles":["personnel"],"Explanation":"Only the lead plans."}},
@@ -87,7 +88,7 @@ func openRoster(t *testing.T, zone string) (desk, *atomic.Pointer[time.Time]) {
 	t.Helper()
 	start, now := time.Date(2027, 1, 4, 7, 2, 40, 0, time.UTC), new(atomic.Pointer[time.Time])
 	now.Store(&start)
-	o := Options{Dir: rosterApp(t, `"DefaultUser":1`, `"DefaultUser":1,"TimeZone":"`+zone+`"`), DatabaseURL: os.Getenv("BK_PEOPLE_TEST_DATABASE"), Now: func() time.Time { return *now.Load() }, HoldSchedules: true}
+	o := Options{Dir: rosterApp(t, `"DefaultUser":1`, `"DefaultUser":1,"Zone":{"Resource":"tables","Field":"tbl_zone"}`), DatabaseURL: os.Getenv("BK_PEOPLE_TEST_DATABASE"), Now: func() time.Time { return *now.Load() }, HoldSchedules: true}
 	for i, name := range []string{"bo", "lea", "tim", "una", "out", "pat"} {
 		role := map[string]string{"bo": "admin", "pat": "personnel"}[name]
 		if role == "" {
@@ -112,6 +113,8 @@ func openRoster(t *testing.T, zone string) (desk, *atomic.Pointer[time.Time]) {
 	}
 	t.Cleanup(a.Close)
 	d := desk{t, a}
+	d.send("bo", "PATCH", "/api/tables/1", "application/json", strings.NewReader(`{"tbl_version":1,"tbl_zone":"Mars/Base"}`), 422)
+	d.send("bo", "PATCH", "/api/tables/1", "application/json", strings.NewReader(`{"tbl_version":1,"tbl_zone":"`+zone+`"}`), 200)
 	d.post("bo", "/api/teams", `{"tem_name":"Shop","tem_usr_fk":2}`, 200)
 	for _, user := range []int{2, 3, 4} {
 		d.post("bo", "/api/mates", fmt.Sprintf(`{"mat_tem_fk":1,"mat_usr_fk":%d}`, user), 200)

@@ -276,6 +276,9 @@ func (a *Engine) applyOperation(s *State, r Resource, id int, input Row, runRule
 	if err := a.countDays(s, r, before, x); err != nil {
 		return nil, err
 	}
+	if err := a.knownZone(r, x); err != nil {
+		return nil, err
+	}
 	if err := a.countHours(s, r, before, x); err != nil {
 		return nil, err
 	}

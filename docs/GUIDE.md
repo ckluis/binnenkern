@@ -1949,6 +1949,10 @@ The refusal says what the caller may approve and who is next: *You can approve u
 
 Weekends and closed days come from the calendar in `Clocks`. When a calendar changes, the days are counted again. `away "leave" "2027-01"` returns one row per person and one cell per day, with `rest` for the days that person does not work. Everyone sees the ranges in the `Public` view, and only people who may read the record see what it is for. `daysOff` counts the days of one person between two dates, and `openDays` those of a calendar.
 
+### Let people choose the time zone
+
+`TimeZone` in `app.json` decides when a day begins and what the clock says, for everybody. `"Zone": {"Resource": "company", "Field": "cpy_zone"}` reads it from the first record of a list instead, so that people set it themselves. The field is an optional text with a name such as `Europe/Amsterdam`. In a template, `businessZone` is the zone that counts now, and `zones` lists common ones for a choice.
+
 ### Hours of a day
 
 `Stretches` is for records that cover hours of a person on a day, such as shifts and the time on the clock.

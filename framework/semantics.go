@@ -1,6 +1,7 @@
 package binnenkern
 
 import (
+	"cmp"
 	"fmt"
 	"maps"
 	"slices"
@@ -183,19 +184,69 @@ func (a *Engine) timeline(route string, id int) ([]Row, error) {
 
 var catalogZones sync.Map
 
+// ZoneField is where the time zone of the application is kept, on the first
+// record of a list such as the company. Empty means the TimeZone of the app.
+type ZoneField struct{ Resource, Field string }
+
+func (a *Engine) checkZone() error {
+	z := a.config.Zone
+	if z == nil {
+		return nil
+	}
+	r := a.resource(z.Resource)
+	if r == nil || a.isLine(z.Resource) {
+		return fmt.Errorf("the time zone needs a list")
+	}
+	if f := r.field(z.Field); f == nil || f.Type != "string" || !f.Optional || f.Derived || f.Formula != "" || f.protected() {
+		return fmt.Errorf("the time zone needs an optional text on %s", z.Resource)
+	}
+	return nil
+}
+
+// location is the time zone in which a day begins and people read the clock.
 func (a *Engine) location() *time.Location {
-	if a.config.TimeZone == "" {
+	name := a.config.TimeZone
+	if z := a.config.Zone; z != nil {
+		main := a.main()
+		if r := main.resource(z.Resource); r != nil {
+			var first Row
+			for _, x := range main.state.all(z.Resource) {
+				if first == nil || num(x["id"]) < num(first["id"]) {
+					first = x
+				}
+			}
+			name = cmp.Or(argString(first, r.field(z.Field).Key), name)
+		}
+	}
+	return zoneNamed(name)
+}
+
+func zoneNamed(name string) *time.Location {
+	if name == "" {
 		return time.UTC
 	}
-	if v, ok := catalogZones.Load(a.config.TimeZone); ok {
+	if v, ok := catalogZones.Load(name); ok {
 		return v.(*time.Location)
 	}
-	loc, err := time.LoadLocation(a.config.TimeZone)
+	loc, err := time.LoadLocation(name)
 	if err != nil {
 		return time.UTC
 	}
-	catalogZones.Store(a.config.TimeZone, loc)
+	catalogZones.Store(name, loc)
 	return loc
+}
+
+// knownZone refuses a time zone that does not exist.
+func (a *Engine) knownZone(r Resource, x Row) error {
+	z := a.config.Zone
+	if z == nil || z.Resource != r.Route {
+		return nil
+	}
+	name := argString(x, r.field(z.Field).Key)
+	if _, e := time.LoadLocation(name); e != nil || name == "Local" {
+		return fmt.Errorf("%s is not a time zone. Use a name such as Europe/Amsterdam", name)
+	}
+	return nil
 }
 func (a *Engine) day(delta int) string {
 	return a.now().In(a.location()).AddDate(0, 0, delta).Format(time.DateOnly)

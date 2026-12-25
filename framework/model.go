@@ -198,7 +198,9 @@ type Config struct {
 	Quality      map[string]Quality      `json:"Quality,omitempty"`
 	Presentation map[string]Presentation `json:"Presentation,omitempty"`
 	TimeZone     string                  `json:"TimeZone,omitempty"`
-	FiscalStart  int                     `json:"FiscalStart,omitempty"`
+	// Zone names a field in which people choose the time zone themselves.
+	Zone        *ZoneField `json:"Zone,omitempty"`
+	FiscalStart int        `json:"FiscalStart,omitempty"`
 
 	Budgets    map[string]Budget    `json:"Budgets,omitempty"`
 	Offers     map[string]Offer     `json:"Offers,omitempty"`
@@ -1228,6 +1230,9 @@ func (a *Engine) checkModel() error {
 		return err
 	}
 	if err := a.checkRanges(); err != nil {
+		return err
+	}
+	if err := a.checkZone(); err != nil {
 		return err
 	}
 	if err := a.checkStretches(); err != nil {
