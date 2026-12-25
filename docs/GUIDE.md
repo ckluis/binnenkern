@@ -2033,6 +2033,27 @@ One person cannot have two stretches in the view `Open` at the same time. A stre
 
 Use `Keepers` with `Adds` to let only the lead of a team plan, and `Shown` in `Circles` to keep drafts from the members.
 
+### Pay more for some hours
+
+`Extras` works out which hours of a document pay more, such as those at night, in a weekend, on a closed day or above the contract. Users write the rules, since they differ by company and country. The app ships none.
+
+```json
+"Extras": {"timesheets": {"Label": "Extra pay", "Scope": "approved", "Times": "clockings", "Link": "clk_tms_fk",
+  "Person": "tms_emp_fk", "Gets": "emp_extra", "Calendar": "emp_cal_fk", "Contract": "tms_expected",
+  "Rules": {"Resource": "extra_rules", "Scope": "active", "Sort": "xtr_place", "Kind": "xtr_kind",
+    "Kinds": {"Clock": "Hours of the day", "Closed": "Closed day", "Day": "Long day", "Week": "Overtime"},
+    "Days": "xtr_days", "Weekdays": {"Every day": [1, 2, 3, 4, 5, 6, 7], "Saturday and Sunday": [6, 7]},
+    "From": "xtr_from", "To": "xtr_to", "Above": "xtr_above", "Percent": "xtr_percent", "Also": "xtr_also", "Whole": "xtr_whole", "Since": "xtr_since", "Until": "xtr_until"},
+  "Hours": {"Resource": "extra_hours", "Link": "xth_tms_fk", "Rule": "xth_xtr_fk", "Percent": "xth_percent", "Hours": "xth_hours", "Whole": "xth_whole"}}}
+```
+
+- `Times` are [stretches](#hours-of-a-day). `Gets` is a yes or no on the person, so nobody gets extra pay by accident.
+- A rule of the kind `Clock` counts between two times, on the days it names. A night belongs to the day on which it starts. Without times, the whole day counts, until midnight. `Closed` looks at the closed days of the calendar of the person. `Day` and `Week` count the hours above a number, in the order they were worked. For a week without a number, that is the `Contract`.
+- When several rules fit the same hour, only the highest percentage counts. A rule with `Also` adds to the others.
+- `Whole` is for hours that the pay does not cover yet, such as overtime next to a monthly salary. They are counted apart, and each hour once.
+- When the document enters the view `Scope`, the app writes the hours of each rule in `Hours`, with the percentage of that moment. Later changes to a rule leave them alone. They go away when the document leaves the view. Nobody else can write that list. Add them up with a `formula`, and let a [rulebook](#rules-that-users-write) turn them into money.
+- `extras "timesheets" 12` returns the `lines` for a document, also before it is approved. `fixed` tells whether they are written down, and `gets` whether the rules count for this person. `tryExtras "timesheets"` works out one stretch from the values in the address: `day`, `from`, `to`, `closed`, the hours `before` it in the week and the `contract`.
+
 ### Balances that build up
 
 `Allowances` takes the days of a range from a right with a period, such as 25 days of holiday in 2027.

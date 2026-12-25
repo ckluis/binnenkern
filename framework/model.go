@@ -262,6 +262,8 @@ type Config struct {
 	Weeks map[string]Week `json:"Weeks,omitempty"`
 	// Stretches cover hours of a person, such as shifts and time on the clock.
 	Stretches map[string]Stretch `json:"Stretches,omitempty"`
+	// Extras pay more for some of those hours, such as nights and overtime.
+	Extras map[string]Extra `json:"Extras,omitempty"`
 	// Combinations make a record for each combination of choices, such as the
 	// sizes and colors of a shirt.
 	Combinations map[string]Combination `json:"Combinations,omitempty"`
@@ -1252,6 +1254,9 @@ func (a *Engine) checkModel() error {
 		return err
 	}
 	if err := a.checkStretches(); err != nil {
+		return err
+	}
+	if err := a.checkExtras(); err != nil {
 		return err
 	}
 	if err := a.checkRulebooks(); err != nil {

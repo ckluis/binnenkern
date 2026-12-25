@@ -123,6 +123,9 @@ func (a *Engine) applyOperation(s *State, r Resource, id int, input Row, runRule
 			}
 		}
 	}
+	if action != extraAction && action != keptAction && a.extraHours(r.Route) {
+		return nil, fmt.Errorf("%s follow from the rules", r.Route)
+	}
 	if _, kept := a.config.Instalments[r.Route]; kept {
 		return nil, fmt.Errorf("%s follow from their document", r.Route)
 	}
@@ -282,6 +285,9 @@ func (a *Engine) applyOperation(s *State, r Resource, id int, input Row, runRule
 	if err := a.countHours(s, r, before, x); err != nil {
 		return nil, err
 	}
+	if err := a.fairExtra(s, r, x); err != nil {
+		return nil, err
+	}
 	if err := a.keepsCalendar(s, r, before, x, create, action); err != nil {
 		return nil, err
 	}
@@ -392,6 +398,9 @@ func (a *Engine) applyOperation(s *State, r Resource, id int, input Row, runRule
 		return nil, err
 	}
 	if err := a.swaps(s, r, before, x, create, action); err != nil {
+		return nil, err
+	}
+	if err := a.extras(s, r, before, x); err != nil {
 		return nil, err
 	}
 	a.frees(s, r, before, x)

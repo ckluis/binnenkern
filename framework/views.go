@@ -599,6 +599,8 @@ func (v *view) functions(ctx Row) template.FuncMap {
 		"combinations": func(route string, id any) (*combinationGrid, error) { return v.a.combinations(route, num(id)) },
 		"week":         v.weekPage,
 		"roster":       v.a.roster,
+		"extras":       v.a.extraList,
+		"tryExtras":    func(route string) (Row, error) { return v.a.extraTrial(route, v.args.Get) },
 		"businessZone": func() string { return v.a.location().String() },
 		"schedules":    func() []Row { return v.a.schedules() },
 		"automations":  func() []Row { return v.a.automations() },
