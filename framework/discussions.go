@@ -50,6 +50,9 @@ type MessageFields struct {
 	Passage string `json:"Passage,omitempty"`
 	Quote   string `json:"Quote,omitempty"`
 	Settled string `json:"Settled,omitempty"`
+	// Pinned holds the record or room a message is about once somebody pinned it
+	// there, and nothing otherwise.
+	Pinned string `json:"Pinned,omitempty"`
 }
 type MentionFields struct {
 	Resource, Message, Target string
@@ -63,6 +66,8 @@ type FollowFields struct {
 
 const (
 	messagePage   = 50
+	mostPinned    = 50 // about one record
+	mostWith      = 10 // files with one message
 	maxMessage    = 4000
 	maxBacklinks  = 20
 	discussionTag = "discussions/"
@@ -125,6 +130,11 @@ func (a *Engine) checkDiscussions() error {
 	if m.Under != "" {
 		if f := a.resource(m.Resource).field(m.Under); f == nil || f.Ref != m.Resource || !f.Optional || f.protected() {
 			return fmt.Errorf("invalid field %q for discussions", m.Under)
+		}
+	}
+	if m.Pinned != "" {
+		if f := a.resource(m.Resource).field(m.Pinned); f == nil || f.Type != "string" || !f.Any || !f.Optional || f.protected() {
+			return fmt.Errorf("invalid field %q for discussions", m.Pinned)
 		}
 	}
 	if m.Passage != "" {
@@ -382,7 +392,7 @@ type talk struct {
 	full                                             *Engine
 	messages, mentions, follows, reactions           *Resource
 	about, text, author, at, edited, removed, under  string
-	rule                                             string
+	rule, pinned                                     string
 	message, target, person, followed, seen, silence string
 }
 
@@ -401,6 +411,9 @@ func (a *Engine) talk() *talk {
 	t.seen, t.silence = w.field(d.Follows.Seen).Key, w.field(d.Follows.Muted).Key
 	if d.Messages.Rule != "" {
 		t.rule = m.field(d.Messages.Rule).Key
+	}
+	if d.Messages.Pinned != "" {
+		t.pinned = m.field(d.Messages.Pinned).Key
 	}
 	if d.Messages.Under != "" {
 		t.under = m.field(d.Messages.Under).Key
@@ -484,7 +497,10 @@ func (t *talk) tell(a *Engine, s *State, id int, about, text string) error {
 
 // discuss writes, changes and removes messages of the caller, and keeps what
 // they have seen.
-func (a *Engine) discuss(form url.Values) (Row, error) {
+func (a *Engine) discuss(form url.Values) (Row, error) { return a.discussWith(form, nil) }
+
+// discussWith does the same with files that go along with a new message.
+func (a *Engine) discussWith(form url.Values, sent []receivedFile) (Row, error) {
 	t := a.talk()
 	if t == nil || a.actor.User <= 0 {
 		return nil, forbidden
@@ -494,7 +510,7 @@ func (a *Engine) discuss(form url.Values) (Row, error) {
 	about := argString(Row{"about": a.recordLink(form.Get("about"))}, "about")
 	var message Row
 	opened := false
-	if do == "edit" || do == "remove" || do == "react" || do == "settle" || do == "reopen" {
+	if do == "edit" || do == "remove" || do == "react" || do == "settle" || do == "reopen" || do == "pin" || do == "unpin" {
 		if message = s.find(t.messages.Route, id); message == nil {
 			return nil, missing
 		}
@@ -536,6 +552,23 @@ func (a *Engine) discuss(form url.Values) (Row, error) {
 	if (do == "edit" || do == "remove") && t.rule != "" && argString(message, t.rule) == boxChanged {
 		return nil, refused{forbidden, "What changed about a mailbox stays written down"}
 	}
+	k := a.filing()
+	if len(sent) > 0 {
+		if k == nil || k.Message == "" || do != "" && do != "post" {
+			return nil, fmt.Errorf("files go with a new message")
+		}
+		if len(sent) > mostWith {
+			return nil, fmt.Errorf("send up to %d files with a message", mostWith)
+		}
+		// Without words, the names say what it is, in the inbox and in a search.
+		if text == "" {
+			names := []string{}
+			for _, x := range sent {
+				names = append(names, fileName(x.name))
+			}
+			text = cut(strings.Join(names, ", "), cmp.Or(t.messages.field(t.Messages.Text).Limit, maxMessage))
+		}
+	}
 	if do == "" || do == "post" || do == "edit" {
 		if limit := cmp.Or(t.messages.field(t.Messages.Text).Limit, maxMessage); text == "" || utf8.RuneCountInString(text) > limit {
 			return nil, fmt.Errorf("write a message of up to %d characters", limit)
@@ -573,6 +606,30 @@ func (a *Engine) discuss(form url.Values) (Row, error) {
 				return nil, e
 			}
 		}
+		if len(sent) > 0 {
+			k.with = id
+			for _, x := range sent {
+				if _, e = k.add(a, &s, about, x.name, x.raw); e != nil {
+					return nil, e
+				}
+			}
+		}
+	case "pin", "unpin":
+		if t.pinned == "" || message[t.removed] == true || t.ended(about) {
+			return nil, missing
+		}
+		if a.isRoom(route) && !slices.Contains(t.inside(&s, record), a.actor.User) {
+			return nil, refused{forbidden, "Join first. Whoever is in it pins what matters to everybody."}
+		}
+		var at any
+		if do == "pin" {
+			if at = about; message[t.pinned] == nil && len(s.where(t.messages.Route, t.pinned, about)) >= mostPinned {
+				return nil, fmt.Errorf("%d messages are pinned here already. Take one down first", mostPinned)
+			}
+		}
+		if _, e = t.save(&s, t.messages, id, Row{t.Messages.Pinned: at}); e != nil {
+			return nil, e
+		}
 	case "settle", "reopen":
 		if t.Messages.Passage == "" || message[t.messages.field(t.Messages.Passage).Key] == nil {
 			return nil, missing
@@ -604,8 +661,17 @@ func (a *Engine) discuss(form url.Values) (Row, error) {
 			e = t.tell(a, &s, id, about, text)
 		}
 	case "remove":
-		if _, e = t.save(&s, t.messages, id, Row{t.Messages.Text: "[removed]", t.Messages.Removed: true}); e == nil {
+		gone := Row{t.Messages.Text: "[removed]", t.Messages.Removed: true}
+		if t.pinned != "" {
+			gone[t.Messages.Pinned] = nil
+		}
+		if _, e = t.save(&s, t.messages, id, gone); e == nil {
 			e = t.tell(a, &s, id, about, "")
+		}
+		if k != nil && k.Message != "" {
+			for _, x := range s.where(k.r.Route, k.r.field(k.Message).Key, float64(id)) {
+				k.take(&s, num(x["id"]), "")
+			}
 		}
 	case "seen":
 		if x := t.follow(&s, a.actor.User, about); x == nil || num(x[t.seen]) >= min(id, last) {
@@ -626,7 +692,7 @@ func (a *Engine) discuss(form url.Values) (Row, error) {
 			_, e = t.save(&s, t.follows, num(x["id"]), Row{t.Follows.Muted: do == "mute"})
 		}
 	default:
-		return nil, fmt.Errorf("choose post, edit, remove, react, direct, join, leave, invite, seen, follow or mute")
+		return nil, fmt.Errorf("choose post, edit, remove, react, pin, unpin, direct, join, leave, invite, seen, follow or mute")
 	}
 	if e != nil {
 		return nil, e
@@ -650,7 +716,10 @@ func (a *Engine) discussion(route string, id, size int) Row {
 	t, about := a.talk(), joinRecord(route, id)
 	total := t.amount(about)
 	shown := t.newest(about, 0, cmp.Or(max(size, 0), messagePage), false)
-	out := Row{"about": about, "count": total, "older": total - len(shown), "next": len(shown) + messagePage, "may": a.actor.User > 0 && !t.ended(about), "following": false, "new": 0, "last": 0, "items": []Row{}, "answers": t.under != "", "signs": []string{}}
+	out := Row{"about": about, "count": total, "older": total - len(shown), "next": len(shown) + messagePage, "may": a.actor.User > 0 && !t.ended(about), "following": false, "new": 0, "last": 0, "items": []Row{}, "answers": t.under != "", "signs": []string{}, "pins": t.pinned != "", "files": int64(0)}
+	if k := a.filing(); k != nil && k.Message != "" {
+		out["files"] = k.limit()
+	}
 	seen := -1
 	if a.actor.User > 0 {
 		if x := t.follow(&t.full.state, a.actor.User, about); x != nil {
@@ -679,6 +748,50 @@ func (a *Engine) discussion(route string, id, size int) Row {
 	}
 	return out
 }
+
+// pinned lists the messages that somebody pinned about a record, the newest
+// first.
+func (a *Engine) pinned(route string, id int) []Row {
+	t := a.talk()
+	if t == nil || t.pinned == "" || !a.talks(route, id) {
+		return []Row{}
+	}
+	about := joinRecord(route, id)
+	list := slices.Clone(t.full.state.where(t.messages.Route, t.pinned, about))
+	slices.SortFunc(list, func(x, y Row) int { return num(y["id"]) - num(x["id"]) })
+	out := a.shown(t, list, -1, about)
+	for i, x := range list {
+		// Where it stands is looked up once somebody goes there.
+		out[i]["href"] = ""
+		if href := a.recordPath(route, id); href != "" {
+			own := strconv.Itoa(num(x["id"]))
+			out[i]["href"] = href + "?message=" + own + "#message-" + own
+			if up := num(x[t.under]); t.under != "" && up > 0 && a.isRoom(route) {
+				out[i]["href"] = href + "?message=" + strconv.Itoa(up) + "&under=" + strconv.Itoa(up) + "#message-" + own + "-in"
+			}
+		}
+	}
+	return out
+}
+
+// reach is how many messages a page shows to have one of them on it.
+func (a *Engine) reach(route string, id, message int) int {
+	t := a.talk()
+	if t == nil || message < 1 || !a.talks(route, id) {
+		return 0
+	}
+	x := t.full.state.find(t.messages.Route, message)
+	if about := joinRecord(route, id); x == nil || argString(x, t.about) != about {
+		return 0
+	}
+	return len(t.newest(joinRecord(route, id), message-1, mostTextHits, false))
+}
+
+// holdsForm tells whether a request is a form that can carry files.
+func holdsForm(r *http.Request) bool {
+	return strings.HasPrefix(r.Header.Get("Content-Type"), "multipart/form-data")
+}
+
 func near(x, y string) bool {
 	from, e := time.Parse(time.RFC3339Nano, x)
 	to, f := time.Parse(time.RFC3339Nano, y)
@@ -808,11 +921,21 @@ func (a *Engine) discussionsHTTP(w http.ResponseWriter, r *http.Request, editor 
 		x, e := a.readDiscussion(splitRecord(a.recordLink(q.Get("about"))))
 		result(w, x, e)
 	case "POST":
-		if r.ParseForm() != nil {
+		var sent []receivedFile
+		if k := a.filing(); k != nil && holdsForm(r) {
+			e := r.ParseMultipartForm(k.limit() + formRoom)
+			if e == nil {
+				sent, e = k.sent(r)
+			}
+			if e != nil {
+				http.Error(w, "The upload is not complete", 400)
+				return true
+			}
+		} else if r.ParseForm() != nil {
 			http.Error(w, "Invalid form", 400)
 			return true
 		}
-		x, e := a.discuss(r.PostForm)
+		x, e := a.discussWith(r.PostForm, sent)
 		if e == nil && r.Header.Get("Accept") != "application/json" {
 			http.Redirect(w, r, a.formReturn(r), 303)
 			return true
@@ -868,5 +991,8 @@ func (a *Engine) forget(s *State, route string, id int) {
 		}
 		y := s.edit(t.messages.Route, n)
 		y[t.text], y[t.removed], y["version"] = "[removed]", true, float64(num(y["version"])+1)
+		if t.pinned != "" {
+			delete(y, t.pinned)
+		}
 	}
 }

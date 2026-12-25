@@ -512,7 +512,11 @@ func (v *view) functions(ctx Row) template.FuncMap {
 		"sortedBy": func(name string) Row { return v.sortedBy(fmt.Sprint(ctx["route"]), name) },
 		"may":      v.a.may,
 		"discussion": func(route string, id any) Row {
-			return v.a.discussion(route, idIn(id), parseID(v.args.Get("messages")))
+			size := parseID(v.args.Get("messages"))
+			if one := parseID(v.args.Get("message")); one > 0 {
+				size = max(size, messagePage, v.a.reach(route, idIn(id), one))
+			}
+			return v.a.discussion(route, idIn(id), size)
 		},
 		"written":      func(route string, id any) Row { return v.a.writtenText(route, idIn(id), 0) },
 		"textHTML":     textHTMLOf,
@@ -548,6 +552,7 @@ func (v *view) functions(ctx Row) template.FuncMap {
 			route, id := splitRecord(v.a.recordLink(about))
 			return v.a.compose(route, id, parseID(template))
 		},
+		"pinned":    func(route string, id any) []Row { return v.a.pinned(route, idIn(id)) },
 		"answersTo": func(id any) Row { return v.a.answersTo(idIn(id)) },
 		"rooms":     rooms, "unread": func() Row { return unread(rooms()) },
 		"room": func(route string, id any) Row { return v.a.room(route, idIn(id)) },

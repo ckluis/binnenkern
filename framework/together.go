@@ -162,7 +162,7 @@ func (a *Engine) sharesSave(r *http.Request) bool {
 		return false
 	}
 	if r.URL.Path == "/api/discussions" {
-		return a.config.Discussions != nil
+		return a.config.Discussions != nil && !holdsForm(r)
 	}
 	parts := strings.Split(strings.Trim(r.URL.Path, "/"), "/")
 	if len(parts) == 3 && parts[0] == "api" && parts[1] == "actions" {

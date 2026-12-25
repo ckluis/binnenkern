@@ -35,6 +35,9 @@ import (
 // The right to open a file is the right to read the record it belongs to.
 type Files struct {
 	Resource, About, Author, At, Title, Type, Size, Store, Key, Removed string
+	// Message links a file to the message it was sent with. It still belongs to
+	// the record or the room that the message is about.
+	Message string `json:"Message,omitempty"`
 	// MaxMegabytes limits one file. Without it, 25.
 	MaxMegabytes int `json:"MaxMegabytes,omitempty"`
 }
@@ -91,6 +94,12 @@ func (a *Engine) checkFiles() error {
 	}
 	if f.MaxMegabytes < 0 || f.MaxMegabytes > mostFileMegabytes {
 		return fmt.Errorf("allow files of 1 to %d megabytes", mostFileMegabytes)
+	}
+	if f.Message != "" {
+		d := a.config.Discussions
+		if x := a.resource(f.Resource).fieldOrNil(f.Message); d == nil || x == nil || x.Ref != d.Messages.Resource || !x.Optional || x.protected() {
+			return fmt.Errorf("invalid field %q for files", f.Message)
+		}
 	}
 	author := a.resource(f.Resource).fieldOrNil(f.Author)
 	return a.checkKept("files", f.Resource, []wantedField{
@@ -272,6 +281,8 @@ type filing struct {
 	full                                                      *Engine
 	r                                                         *Resource
 	about, author, at, title, kind, size, store, key, removed string
+	// with is the message that new files go with.
+	with int
 }
 
 func (a *Engine) filing() *filing {
@@ -347,6 +358,9 @@ func (k *filing) add(a *Engine, s *State, about, name string, raw []byte) (int, 
 	if a.actor.User > 0 {
 		in[k.Author] = float64(a.actor.User)
 	}
+	if k.with > 0 {
+		in[k.Message] = float64(k.with)
+	}
 	x, e := k.full.applyDocument(s, *k.r, 0, in, true, keptAction)
 	if e != nil {
 		a.dropBlobs([]string{store})
@@ -387,6 +401,15 @@ func (k *filing) ofRecord(s *State, about string) []Row {
 	return out
 }
 
+// readsFiles tells whether the caller may open the files of a record. What
+// people send each other in a direct message is for them alone.
+func (a *Engine) readsFiles(route string, id int) bool {
+	return a.readsMail(route, id) && (!a.isRoom(route) || a.talks(route, id))
+}
+
+// mostRoomFiles is how many files of a room a page lists.
+const mostRoomFiles = 100
+
 // opened finds a file the caller may read. A file that went out with an email
 // belongs to the record the email is about.
 func (a *Engine) opened(id int) Row {
@@ -405,7 +428,7 @@ func (a *Engine) opened(id int) Row {
 			return x
 		}
 	}
-	if !a.readsMail(route, record) {
+	if !a.readsFiles(route, record) {
 		return nil
 	}
 	return x
@@ -428,20 +451,67 @@ func weight(n int) string {
 	return strings.Replace(fmt.Sprintf("%.1f MB", float64(n)/1e6), ".0 ", " ", 1)
 }
 
+// besideMessages lists the files that went with some messages.
+func (a *Engine) besideMessages(t *talk, ids []int) map[int][]Row {
+	k := a.filing()
+	if k == nil || k.Message == "" {
+		return nil
+	}
+	out := t.beside(k.r, k.Message, ids)
+	for id, list := range out {
+		for i, x := range list {
+			list[i] = nil
+			if x[k.removed] != true {
+				list[i] = a.fileRow(k, x)
+			}
+		}
+		out[id] = slices.DeleteFunc(list, func(x Row) bool { return x == nil })
+	}
+	return out
+}
+
 // attachments is what a page shows of the files of one record. It is empty
 // when the caller cannot read the record.
 func (a *Engine) attachments(route string, id int) Row {
 	k := a.filing()
-	if k == nil || !a.readsMail(route, id) {
+	if k == nil || !a.readsFiles(route, id) {
 		return nil
 	}
 	about := joinRecord(route, id)
 	items := []Row{}
-	for _, x := range k.ofRecord(&k.full.state, about) {
+	list := k.ofRecord(&k.full.state, about)
+	count := len(list)
+	if a.isRoom(route) {
+		list = list[max(0, count-mostRoomFiles):]
+	}
+	for _, x := range list {
 		items = append(items, a.fileRow(k, x))
 	}
 	slices.Reverse(items)
-	return Row{"about": about, "count": len(items), "items": items, "may": a.actor.User > 0, "limit": k.limit(), "most": weight(int(k.limit() >> 20 * 1000 * 1000))}
+	return Row{"about": about, "count": count, "items": items, "may": a.actor.User > 0, "limit": k.limit(), "most": weight(int(k.limit() >> 20 * 1000 * 1000))}
+}
+
+// sent reads the files of a form.
+func (k *filing) sent(r *http.Request) (out []receivedFile, e error) {
+	if r.MultipartForm == nil {
+		return nil, nil
+	}
+	for _, part := range r.MultipartForm.File["file"] {
+		if part.Size == 0 && part.Filename == "" {
+			continue // nothing was chosen
+		}
+		in, e := part.Open()
+		if e != nil {
+			return nil, e
+		}
+		raw, e := io.ReadAll(io.LimitReader(in, k.limit()+1))
+		in.Close()
+		if e != nil {
+			return nil, e
+		}
+		out = append(out, receivedFile{part.Filename, raw})
+	}
+	return out, nil
 }
 
 // keepFiles stores and removes files for the caller.
@@ -477,24 +547,23 @@ func (a *Engine) keepFiles(r *http.Request) (Row, error) {
 		return commit(Row{"id": id, "about": about}, nil)
 	}
 	about := argString(Row{"about": a.recordLink(r.PostForm.Get("about"))}, "about")
-	if !a.readsMail(splitRecord(about)) {
+	route, record := splitRecord(about)
+	if !a.readsFiles(route, record) {
 		return nil, missing
+	}
+	if a.isRoom(route) {
+		return nil, fmt.Errorf("send a file here with a message")
 	}
 	if r.MultipartForm == nil || len(r.MultipartForm.File["file"]) == 0 {
 		return nil, fmt.Errorf("choose a file")
 	}
+	sent, e := k.sent(r)
+	if e != nil {
+		return nil, e
+	}
 	added := []Row{}
-	for _, part := range r.MultipartForm.File["file"] {
-		in, e := part.Open()
-		if e != nil {
-			return nil, e
-		}
-		raw, e := io.ReadAll(io.LimitReader(in, k.limit()+1))
-		in.Close()
-		if e != nil {
-			return nil, e
-		}
-		id, e := k.add(a, &s, about, part.Filename, raw)
+	for _, x := range sent {
+		id, e := k.add(a, &s, about, x.name, x.raw)
 		if e != nil {
 			return nil, e
 		}

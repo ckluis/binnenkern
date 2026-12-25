@@ -141,7 +141,7 @@ func (root *Engine) Handler() http.Handler {
 		limit := int64(1024 * 1024)
 		if strings.HasPrefix(r.URL.Path, "/import/") {
 			limit = maxImportBytes
-		} else if f := root.announced.Load().Files; f != nil && r.URL.Path == "/api/attachments" {
+		} else if f := root.announced.Load().Files; f != nil && (r.URL.Path == "/api/attachments" || r.URL.Path == "/api/discussions" && f.Message != "" && holdsForm(r)) {
 			limit = f.limit() + formRoom
 		} else if root.announced.Load().Mail != nil && r.URL.Path == "/api/emails" {
 			limit = maxMailBytes + formRoom

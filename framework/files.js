@@ -38,6 +38,72 @@ document.addEventListener('submit',e=>{
  e.preventDefault();e.stopPropagation()
  upload(e.target,[...one('input[type=file]',e.target).files])
 },true)
+// A form marked data-attach sends files along with what is typed in it. They
+// stand in [data-chosen] until it is sent, and can be taken out again.
+const chosen=form=>[...one('input[type=file][name=file]',form||document.createElement('form'))?.files||[]]
+const inWeight=n=>n<1e3?n+' bytes':n<1e6?Math.round(n/1e3)+' KB':(n/1e6).toFixed(1).replace('.0','')+' MB'
+function putFiles(input,files){
+ const list=new DataTransfer()
+ for(const file of files)list.items.add(file)
+ input.files=list.files
+ if('attach' in input.form.dataset)showChosen(input.form)
+}
+function pick(form,files){
+ const input=one('input[type=file][name=file]',form),all=[...chosen(form)],limit=Number(form.dataset.attach)
+ for(const file of files){
+  if(all.length===10){notice('Send up to 10 files with a message');break}
+  if(all.reduce((n,x)=>n+x.size,file.size)>limit){notice('Files of one message can have '+Math.round(limit/1048576)+' MB together');continue}
+  if(!file.size){notice(file.name+' is empty');continue}
+  if(!all.some(x=>x.name===file.name&&x.size===file.size&&x.lastModified===file.lastModified))all.push(file)
+ }
+ putFiles(input,all);form.dataset.dirty=''
+ one('textarea',form)?.focus()
+}
+// The page may only show pictures of its own server, so a small one is drawn.
+function thumbnail(file){
+ const at=document.createElement('canvas');at.width=at.height=64
+ createImageBitmap(file).then(x=>{const side=Math.min(x.width,x.height);at.getContext('2d').drawImage(x,(x.width-side)/2,(x.height-side)/2,side,side,0,0,64,64);x.close()}).catch(()=>at.remove())
+ return at
+}
+function showChosen(form){
+ const box=one('[data-chosen]',form),files=chosen(form),text=one('textarea',form)
+ box.replaceChildren(...files.map((file,i)=>{
+  const row=document.createElement('span'),name=document.createElement('b'),size=document.createElement('small'),out=document.createElement('button')
+  if(/^image\/(png|jpeg|gif|webp)$/.test(file.type))row.append(thumbnail(file))
+  name.textContent=file.name;size.textContent=inWeight(file.size)
+  out.type='button';out.textContent='×';out.setAttribute('aria-label','Leave out '+file.name);out.onclick=()=>{putFiles(one('input[type=file]',form),files.filter((_,j)=>j!==i));text?.focus()}
+  row.append(name,size,out);return row
+ }))
+ // Files can go without words.
+ if(text)text.required=!files.length
+}
+function onTheWay(form,files){
+ const line=document.createElement('p'),bar=document.createElement('progress')
+ line.className='bk-going';line.setAttribute('role','status')
+ line.append('Sending '+(files.length===1?files[0].name:files.length+' files'),bar);form.before(line)
+ return line
+}
+document.addEventListener('reset',e=>{if('attach' in e.target.dataset)setTimeout(()=>showChosen(e.target))})
+document.addEventListener('change',e=>{
+ const form=e.target.form
+ if(!e.target.matches('input[type=file][name=file]')||!form||!('attach' in form.dataset))return
+ // The browser forgets what was chosen before.
+ const now=[...e.target.files],before=form.keptFiles||[];putFiles(e.target,before);pick(form,now)
+})
+document.addEventListener('click',e=>{const input=e.target.closest?.('form[data-attach] input[type=file]');if(input)input.form.keptFiles=[...input.files]})
+// Where a file lands that is dropped or pasted: in the message somebody writes
+// here, or with the record.
+function attachForm(e){
+ const root=dialog?.open?outlet:document,near=e.target.closest?.('form[data-attach]')
+ if(near)return near
+ for(let x=e.target.closest?.('section,aside');x&&root.contains(x);x=x.parentElement?.closest('section,aside')){
+  if(one('form[data-files]',x))return null
+  const form=one('form[data-attach]',x)
+  if(form)return form
+ }
+ const area=e.target.closest?.('main')
+ return area&&root.contains(area)&&!one('form[data-files]',area)?one('form[data-attach]',area):null
+}
 // A file can be dropped anywhere on its record.
 const holdsFiles=e=>e.dataTransfer?.types?.includes('Files')
 const filesForm=e=>{const root=dialog?.open?outlet:document,area=e.target.closest?.('main');return area&&root.contains(area)?one('form[data-files]',area):null}
@@ -45,23 +111,23 @@ let dropTimer=0
 document.addEventListener('dragover',e=>{
  if(!holdsFiles(e))return
  e.preventDefault()
- const form=filesForm(e)
+ const form=attachForm(e)||filesForm(e)
  e.dataTransfer.dropEffect=form?'copy':'none'
- for(const x of all('form[data-files][data-over]'))if(x!==form)delete x.dataset.over
+ for(const x of all('form[data-over]'))if(x!==form)delete x.dataset.over
  if(!form)return
  form.dataset.over='';clearTimeout(dropTimer);dropTimer=setTimeout(()=>delete form.dataset.over,300)
 })
 document.addEventListener('drop',e=>{
  if(!holdsFiles(e))return
  e.preventDefault()
- const form=filesForm(e)
- if(form&&e.dataTransfer.files.length){delete form.dataset.over;upload(form,[...e.dataTransfer.files])}
+ const form=attachForm(e)||filesForm(e)
+ if(form&&e.dataTransfer.files.length){delete form.dataset.over;('attach' in form.dataset?pick:upload)(form,[...e.dataTransfer.files])}
 })
 // A picture from the clipboard, such as a screenshot.
 document.addEventListener('paste',e=>{
- const files=[...e.clipboardData?.files||[]],form=files.length&&filesForm(e)
+ const files=[...e.clipboardData?.files||[]],form=files.length&&(attachForm(e)||filesForm(e))
  if(!form||e.clipboardData.types.includes('text/plain'))return
- e.preventDefault();upload(form,files)
+ e.preventDefault();('attach' in form.dataset?pick:upload)(form,files)
 })
 // Pictures open above the page. The arrow keys go through those of one record.
 let look=null

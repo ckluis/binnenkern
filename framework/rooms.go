@@ -516,15 +516,25 @@ func (a *Engine) shown(t *talk, list []Row, seen int, about string) []Row {
 		answers = t.beside(t.messages, t.Messages.Under, ids)
 	}
 	people, items := a.people(), []Row{}
-	before := Row{}
+	before, files := Row{}, a.besideMessages(t, ids)
 	for _, x := range list {
 		author, gone, id := num(x[t.author]), x[t.removed] == true, num(x["id"])
-		item := Row{"id": x["id"], "author": author, "name": a.named(author), "at": argString(x, t.at), "text": "", "html": a.messageHTML("", nil), "mine": author == a.actor.User && !gone, "rule": "", "edited": x[t.edited] != nil && !gone, "removed": gone, "new": seen >= 0 && id > seen && !t.own(x, a.actor.User) && !gone, "remove": !gone && (author == a.actor.User || a.policy == nil) && (t.rule == "" || argString(x, t.rule) != boxChanged), "reactions": []Row{}, "answers": 0, "answered": "", "answerers": []string{}, "newAnswers": 0, "cards": []Row{}, "closed": []string{}, "passage": "", "quote": "", "settled": ""}
+		item := Row{"id": x["id"], "author": author, "name": a.named(author), "at": argString(x, t.at), "text": "", "html": a.messageHTML("", nil), "mine": author == a.actor.User && !gone, "rule": "", "edited": x[t.edited] != nil && !gone, "removed": gone, "new": seen >= 0 && id > seen && !t.own(x, a.actor.User) && !gone, "remove": !gone && (author == a.actor.User || a.policy == nil) && (t.rule == "" || argString(x, t.rule) != boxChanged), "reactions": []Row{}, "answers": 0, "answered": "", "answerers": []string{}, "newAnswers": 0, "cards": []Row{}, "closed": []string{}, "passage": "", "quote": "", "settled": "", "files": []Row{}, "pinned": t.pinned != "" && x[t.pinned] != nil}
 		if name := t.Messages.Passage; name != "" {
 			item["passage"], item["quote"], item["settled"] = argString(x, t.messages.field(name).Key), a.textValue(argString(x, t.messages.field(t.Messages.Quote).Key)), argString(x, t.messages.field(t.Messages.Settled).Key)
 		}
 		if !gone {
 			text := a.textValue(argString(x, t.text))
+			if list := files[id]; len(list) > 0 {
+				item["files"] = list
+				names := make([]string, len(list))
+				for i, file := range list {
+					names[i] = file["name"].(string)
+				}
+				if text == strings.Join(names, ", ") {
+					text = "" // the files stand there themselves
+				}
+			}
 			item["text"], item["html"] = text, a.messageHTML(text, people)
 			item["cards"], item["closed"] = a.cardsOf(t, id, text, about)
 			item["reactions"] = a.signsOf(t, signs[id])
@@ -860,20 +870,7 @@ func (a *Engine) inMessages(query string, limit int) []Row {
 		if !may[about] || x[t.removed] == true || !strings.Contains(strings.ToLower(a.textValue(argString(x, t.text))), q) {
 			continue
 		}
-		href, own := a.recordPath(route, id), num(x["id"])
-		if href != "" {
-			root := own
-			if t.under != "" && x[t.under] != nil {
-				root = num(x[t.under])
-			}
-			mark := "#message-" + strconv.Itoa(own)
-			if root != own && a.isRoom(route) {
-				href, mark = href+"?under="+strconv.Itoa(root), mark+"-in"
-			} else if n := len(t.newest(about, root-1, mostTextHits, false)); n > messagePage {
-				href += "?messages=" + strconv.Itoa(n)
-			}
-			href += mark
-		}
+		href, own := a.messagePath(t, route, id, x), num(x["id"])
 		r := a.resource(route)
 		title := a.readTitle(*r, a.state.find(route, id))
 		if room := a.room(route, id); room != nil {
@@ -885,6 +882,25 @@ func (a *Engine) inMessages(query string, limit int) []Row {
 		}
 	}
 	return out
+}
+
+// messagePath opens a record at one message, also when it is far back.
+func (a *Engine) messagePath(t *talk, route string, id int, x Row) string {
+	href, own := a.recordPath(route, id), num(x["id"])
+	if href == "" {
+		return ""
+	}
+	root := own
+	if t.under != "" && x[t.under] != nil {
+		root = num(x[t.under])
+	}
+	mark := "#message-" + strconv.Itoa(own)
+	if root != own && a.isRoom(route) {
+		href, mark = href+"?under="+strconv.Itoa(root), mark+"-in"
+	} else if n := len(t.newest(argString(x, t.about), root-1, mostTextHits, false)); n > messagePage {
+		href += "?messages=" + strconv.Itoa(n)
+	}
+	return href + mark
 }
 
 // holding lists the messages with a text, the newest first.

@@ -1011,6 +1011,10 @@ Programs use `GET /api/discussions?about=orders/9`. `POST` takes `do` (`post`, `
 
 **Answers and signs.** `"Under": "msg_msg_under_fk"` in `Messages`, an optional link to the same list, lets people answer below a message. The message then carries `answers`, `answered`, `answerers` and `newAnswers`, and `answersTo ID` returns it with its answers as `root`, `items` and `count`. Post one with `under`. `"Reactions": {"Resource": "reactions", "Message": "rct_msg_fk", "Person": "rct_usr_fk", "Sign": "rct_sign"}` adds signs, where the choices of the field are the signs people can pick. `do=react` with `id` and `sign` puts one there and takes it back.
 
+**Files with a message.** Name a field in [`Files`](#keep-files-with-a-record) for the message, such as `"Message": "fil_msg_fk"`, an optional link to the list of messages. A form with `enctype="multipart/form-data"` then sends up to ten files in `file`, with words or without. They belong to the record or the room, so whoever reads the message opens them, and each message lists them in `files`. `discussion` returns the limit in bytes as `files`. With that in `data-attach` on the form, people also drop or paste files there, and `data-chosen` marks the place in the form where they stand until it is sent. Removing the message deletes its files.
+
+**Pinned messages.** `"Pinned": "msg_pinned"` in `Messages`, an optional text with `"any": true`, lets people pin a message for everybody. `do=pin` and `do=unpin` take its `id`. In a room, only who is in it can do that. `pinned "channels" .chn_id` lists them with an `href` to the place, and a message says whether it is `pinned`.
+
 **Records as cards.** Each message lists the records it names in `cards`, with `route`, `id`, `number`, `noun`, `title` and `href`. Every reader gets the cards of the records they may open, and only the numbers of the others, in `closed`. In a card, `highlights .route .id` gives the state, the amount and the date, and `commands .route .id` what this reader can do with it, so someone can approve a purchase in the conversation about it. Post with `record=orders/9` to share one.
 
 ### Channels and direct messages
@@ -1248,7 +1252,7 @@ Everybody uses an open channel, but not everybody may rename it. `Keepers` names
   "teams": {"Members": true, "Roles": ["project_manager"], "Explanation": "Only members of the team change how it works."}}
 ```
 
-`Person` is a link to a user, `Members` lets everybody in the [circle](#keep-a-team-private) of the record do it, and `Roles` do it everywhere. Administrators always can. `editable "channels" .chn_id` tells a page whether to offer the change, and the server refuses it with your `Explanation`.
+`Person` is a link to a user, `Members` lets everybody in the [circle](#keep-a-team-private) of the record do it, and `Roles` do it everywhere. Administrators always can. With `"Inside": true` the `Person` has to be in the circle, and as long as they are, only they pass the record on, so that an administrator cannot quietly take a private group away from somebody. Taking them out of it first is possible, and the others in the group see it. `editable "channels" .chn_id` tells a page whether to offer the change, and the server refuses it with your `Explanation`.
 
 ### Show changes at once
 
@@ -1256,7 +1260,7 @@ A page with `live` keeps one connection to `GET /api/live` open and renews its r
 
 A page with `still` instead of `live` has the same scripts and never renews itself.
 
-`data-watch="messages orders"` on a region renews it only for those lists. Mark other parts of the page to show who is there:
+A page with `data-region` renews only those parts of itself. Inside a component that stands on many pages, use `data-fresh` instead: without regions the page renews as a whole. `data-watch="messages orders"` on a region renews it only for those lists. Mark other parts of the page to show who is there:
 
 | Attribute | Effect |
 | --- | --- |
@@ -1292,7 +1296,7 @@ These attributes work on any form in a live page:
 
 The contents lie in a directory of their own, outside the database. Each file is encrypted with its own key, and the key is in the record. Someone who has only the directory can read nothing. When a file is removed, or its record is cleaned up under the privacy rules, the key goes too, so older copies of the directory cannot bring the file back. An older copy of the database still has the key.
 
-Whoever can read the record can open its files. Only the person who added a file, or an administrator, can remove it. The type comes from the contents, never from the sender. The browser shows pictures, PDFs and plain text, and downloads everything else.
+Whoever can read the record can open its files. Those of a direct message are for the people in it alone. Only the person who added a file, or an administrator, can remove it. The type comes from the contents, never from the sender. The browser shows pictures, PDFs and plain text, and downloads everything else.
 
 In a page, `attachments "orders" .sor_id` returns `items`, `count` and `may`. These attributes do the rest:
 

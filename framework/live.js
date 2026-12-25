@@ -104,6 +104,7 @@ function restoreDrafts(main){
    if(input.name&&values.has(input.name)){
     if(input.type==='checkbox'||input.type==='radio')input.checked=values.getAll(input.name).includes(input.value)
     else if(input.multiple){for(const o of input.options)o.selected=values.getAll(input.name).includes(o.value);input.dispatchEvent(new Event('bk-show'))}
+    else if(input.type==='file')putFiles(input,values.getAll(input.name).filter(x=>x.name))
     else input.value=values.get(input.name);form.dataset.dirty=''}
   }
  }
@@ -439,9 +440,10 @@ document.addEventListener('beforetoggle',e=>{
 // written. A line that was refused comes back.
 let sending=Promise.resolve()
 function flow(url,body,form){
- const typed=all('textarea,input[type=text]',form).map(x=>[x,x.value])
+ const typed=all('textarea,input[type=text]',form).map(x=>[x,x.value]),files=chosen(form)
  one('[data-error]',form)?.remove()
  form.reset();delete form.dataset.dirty;drafts.delete(draftKey(form))
+ const going=files.length&&onTheWay(form,files)
  sending=sending.then(async()=>{
   try{
    const response=await send(url,body,form)
@@ -449,8 +451,9 @@ function flow(url,body,form){
    await refresh(true)
   }catch(error){
    for(const [x,value] of typed){x.value=value+(x.value?'\n'+x.value:'');x.dispatchEvent(new Event('input',{bubbles:true}))}
+   if(files.length)pick(form,files)
    problem(form,error)
-  }
+  }finally{going&&going.remove()}
  })
 }
 // What a form sent, with other values in some fields.

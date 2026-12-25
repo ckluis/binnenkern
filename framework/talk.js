@@ -7,7 +7,7 @@ document.addEventListener('keydown',e=>{
 document.addEventListener('keydown',e=>{
  if(e.key!=='Enter'||e.shiftKey||e.metaKey||e.ctrlKey||e.altKey||e.isComposing||e.defaultPrevented||!e.target.matches?.('textarea[data-enter]')||matchMedia('(pointer:coarse)').matches)return
  e.preventDefault()
- if(e.target.value.trim())e.target.form.requestSubmit(one('button[value=post]',e.target.form))
+ if(e.target.value.trim()||chosen(e.target.form).length)e.target.form.requestSubmit(one('button[value=post]',e.target.form))
 })
 // A list of messages marked data-stick shows its end, and stays there when
 // something is added, unless somebody has scrolled up to read.
