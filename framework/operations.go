@@ -285,6 +285,9 @@ func (a *Engine) applyOperation(s *State, r Resource, id int, input Row, runRule
 	if err := a.countHours(s, r, before, x); err != nil {
 		return nil, err
 	}
+	if err := a.proofDays(s, r, before, x, create); err != nil {
+		return nil, err
+	}
 	if err := a.fairExtra(s, r, x); err != nil {
 		return nil, err
 	}
@@ -301,6 +304,9 @@ func (a *Engine) applyOperation(s *State, r Resource, id int, input Row, runRule
 		return nil, err
 	}
 	if err := a.apartHours(s, r, before, x, create, action); err != nil {
+		return nil, err
+	}
+	if err := a.proves(s, r, before, x, create); err != nil {
 		return nil, err
 	}
 	if c := a.config.Rollup; c != nil && c.Child == r.Route && c.Phase != nil && !create && len(changed) > 0 {
@@ -404,6 +410,7 @@ func (a *Engine) applyOperation(s *State, r Resource, id int, input Row, runRule
 		return nil, err
 	}
 	a.frees(s, r, before, x)
+	a.renewed(s, r, before, x)
 	if err := a.closesTree(s, r, before, x); err != nil {
 		return nil, err
 	}

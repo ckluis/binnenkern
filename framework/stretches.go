@@ -453,6 +453,21 @@ func (a *Engine) changeHands(s *State, r, of Resource, w *SwapRules, before, x R
 	if to != nil && !a.member(s, home, num(give[of.field(link).Key]), num(to)) {
 		return fmt.Errorf("%s is not in this team", a.recordTitle(*a.resource(a.config.IdentityResource), s.find(a.config.IdentityResource, num(to))))
 	}
+	if to != nil && !done {
+		// Whoever asks does not hear what the other person cannot show.
+		for _, one := range []struct {
+			x    Row
+			user any
+		}{{give, to}, {back, from}} {
+			if one.x == nil {
+				continue
+			}
+			y := maps.Clone(one.x)
+			if y[k.person] = one.user; a.lacksProof(s, of, y) != "" {
+				return fmt.Errorf("%s cannot take this %s", a.userTitle(s, num(one.user)), label)
+			}
+		}
+	}
 	if !done {
 		return nil
 	}
@@ -572,6 +587,9 @@ func (a *Engine) roster(route string, team any, day string) (Row, error) {
 			i := int(on.Sub(first).Hours() / 24)
 			y := a.context(*r, x, 0)
 			y["draft"], y["tight"] = draft(x), a.tight(k, all, x)
+			if y["lacks"] = ""; user > 0 && (out["plans"] == true || user == a.actor.User) {
+				y["lacks"] = main.lacksProof(&main.state, *main.resource(route), main.state.find(route, num(x["id"])))
+			}
 			if draft(x) {
 				out["drafts"] = out["drafts"].(int) + 1
 			}

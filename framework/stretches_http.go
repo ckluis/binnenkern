@@ -57,7 +57,7 @@ func (a *Engine) copyWeek(route string, group int, start string, weeks int) (Row
 			if e := full.countHours(&s, *r, Row{}, y); e != nil {
 				return nil, e
 			}
-			if full.clash(&s, *r, k, y) != nil {
+			if full.clash(&s, *r, k, y) != nil || full.lacksProof(&s, *r, y) != "" {
 				delete(in, k.Person)
 				free++
 			}

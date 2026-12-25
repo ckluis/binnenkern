@@ -101,6 +101,9 @@ func (a *Engine) planEdit(r Resource, in Row) ExecutionPlan {
 	if _, days := a.config.Ranges[r.Route]; days {
 		return full("Days in a row")
 	}
+	if _, _, asks := a.asksProof(r.Route); asks || a.config.Proofs[r.Route].Label != "" {
+		return full("Proofs that people need")
+	}
 	if a.hasHours(r.Route) {
 		return full("Hours that cannot overlap")
 	}

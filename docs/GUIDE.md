@@ -2078,6 +2078,22 @@ An application needs a page `/doors` for the `Keepers`, and forms on `/clock` wh
 | `/doors` | `code` | `id` of the person, who gets a new code |
 | `/clock` | | `code` and `again` |
 
+### Show what somebody may do
+
+`Proofs` is for records that show something for a time, such as a certificate for a machine. Shifts, hours at a machine and other records can ask for one.
+
+```json
+"Proofs": {"certificates": {"Label": "Certificate", "Holder": "crt_emp_fk", "Person": "crt_usr_fk", "Kind": "crt_ctk_fk", "From": "crt_from", "Until": "crt_until",
+  "Months": "ctk_months", "Remind": "crt_remind", "Days": "ctk_warn", "Open": "valid", "Newest": "crt_newest",
+  "Asks": {"work_shifts": {"Person": "wsh_usr_fk", "Day": "wsh_date", "Kind": "wsh_ctk_fk", "Open": "counted"}}}}
+```
+
+- `Months` and `Days` are numbers on the kind. Without a last day of its own, a proof lasts that many months, and one of a kind without months does not end. `Remind` is so many days before the last day.
+- `Newest` is yes for the one that lasts longest, per holder and kind. Use it in the view of an [inbox](#show-people-what-waits-for-them) source, so that a renewal ends the reminder.
+- A record in `Asks` is refused for a person without a proof that counts on its day. The last day counts as well. Without a kind or a person, nothing is needed.
+- What was saved before stays when a proof ends. `proofMissing "work_shifts" .wsh_id` names the kind that is missing, for the person and for whoever plans the shift. A stretch of `roster` has the same in `lacks`. A copy of a week leaves such a shift free.
+- Somebody who offers a shift to a colleague hears only that they cannot take it.
+
 ### Pay more for some hours
 
 `Extras` works out which hours of a document pay more, such as those at night, in a weekend, on a closed day or above the contract. Users write the rules, since they differ by company and country. The app ships none.

@@ -84,11 +84,11 @@ func TestStretchesAreChecked(t *testing.T) {
 	}
 }
 
-func openRoster(t *testing.T, zone string) (desk, *atomic.Pointer[time.Time]) {
+func openRoster(t *testing.T, zone string, change ...string) (desk, *atomic.Pointer[time.Time]) {
 	t.Helper()
 	start, now := time.Date(2027, 1, 4, 7, 2, 40, 0, time.UTC), new(atomic.Pointer[time.Time])
 	now.Store(&start)
-	o := Options{Dir: rosterApp(t, `"DefaultUser":1`, `"DefaultUser":1,"Zone":{"Resource":"tables","Field":"tbl_zone"}`), DatabaseURL: os.Getenv("BK_PEOPLE_TEST_DATABASE"), Now: func() time.Time { return *now.Load() }, HoldSchedules: true}
+	o := Options{Dir: rosterApp(t, append([]string{`"DefaultUser":1`, `"DefaultUser":1,"Zone":{"Resource":"tables","Field":"tbl_zone"}`}, change...)...), DatabaseURL: os.Getenv("BK_PEOPLE_TEST_DATABASE"), Now: func() time.Time { return *now.Load() }, HoldSchedules: true}
 	for i, name := range []string{"bo", "lea", "tim", "una", "out", "pat"} {
 		role := map[string]string{"bo": "admin", "pat": "personnel"}[name]
 		if role == "" {

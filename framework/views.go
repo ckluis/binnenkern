@@ -600,6 +600,7 @@ func (v *view) functions(ctx Row) template.FuncMap {
 		"combinations": func(route string, id any) (*combinationGrid, error) { return v.a.combinations(route, num(id)) },
 		"week":         v.weekPage,
 		"roster":       v.a.roster,
+		"proofMissing": v.proofMissing,
 		"doors":        v.doors,
 		"extras":       v.a.extraList,
 		"tryExtras":    func(route string) (Row, error) { return v.a.extraTrial(route, v.args.Get) },

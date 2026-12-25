@@ -2597,5 +2597,8 @@
   "↵ saves": "↵ slaat op",
   "↵ to choose": "↵ om te kiezen",
   "✓ Passed": "✓ Geslaagd",
-  "✕ Failed": "✕ Mislukt"
+  "✕ Failed": "✕ Mislukt",
+  "you have no valid {1} for {2} on {3}": "je hebt op {3} geen geldig {1} voor {2}",
+  "{1} cannot take this {2}": "{1} kan deze {2} niet overnemen",
+  "{1} has no valid {2} for {3} on {4}": "{1} heeft op {4} geen geldig {2} voor {3}"
 }
