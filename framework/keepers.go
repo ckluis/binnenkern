@@ -15,6 +15,10 @@ type Keeper struct {
 	Members bool `json:"Members,omitempty"`
 	// Roles change every record of the list.
 	Roles []string `json:"Roles,omitempty"`
+	// Inside keeps the person one of the group: they have to be in it, and as
+	// long as they are, nobody else passes the record on. Not an administrator
+	// either, who can take them out first, for everybody to see.
+	Inside bool `json:"Inside,omitempty"`
 	// Explanation says it in the words of the screen.
 	Explanation string
 }
@@ -30,6 +34,9 @@ func (a *Engine) checkKeepers() error {
 		}
 		if home, _ := a.circleOf(route); k.Members && home == "" {
 			return fmt.Errorf("the keepers of %s need a circle", route)
+		}
+		if _, circle := a.config.Circles[route]; k.Inside && (!circle || k.Person == "") {
+			return fmt.Errorf("the keeper of %s can only be inside a circle", route)
 		}
 		for _, role := range k.Roles {
 			if _, ok := a.config.Policies[role]; !ok {
@@ -47,7 +54,7 @@ func (a *Engine) mayKeep(s *State, route string, x Row) bool {
 		return true
 	}
 	r := a.main().resource(route)
-	if f := r.field(k.Person); f != nil && a.actor.User > 0 && num(x[f.Key]) == a.actor.User {
+	if f := r.field(k.Person); f != nil && a.actor.User > 0 && num(x[f.Key]) == a.actor.User && (!k.Inside || a.member(s, route, num(x["id"]), a.actor.User)) {
 		return true
 	}
 	if !k.Members {
@@ -72,6 +79,20 @@ func (a *Engine) byKeeper(s *State, r Resource, before, x Row, create bool) erro
 	inGroup := k.Members && home != r.Route
 	if !create && !a.mayKeep(s, r.Route, before) || inGroup && !a.mayKeep(s, r.Route, x) {
 		return refused{forbidden, k.Explanation}
+	}
+	if !k.Inside || create {
+		return nil // whoever is named comes in, see joins
+	}
+	key := r.field(k.Person).Key
+	was, now := num(before[key]), num(x[key])
+	if was == now {
+		return nil
+	}
+	if was > 0 && was != a.actor.User && a.member(s, r.Route, num(x["id"]), was) {
+		return refused{forbidden, "Whoever looks after this passes it on. An administrator can do so once they are no longer in it."}
+	}
+	if now > 0 && !a.member(s, r.Route, num(x["id"]), now) {
+		return refused{forbidden, "Whoever looks after this has to be in it. Let them in first."}
 	}
 	return nil
 }

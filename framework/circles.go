@@ -169,14 +169,30 @@ func (a *Engine) withCircle(route, alias, rules string, bind func(any) string) s
 	return "((" + rules + ") AND " + open + ")"
 }
 
-// joins makes whoever opens a group its first member.
+// joins makes whoever opens a group its first member, or whoever looks after it.
 func (a *Engine) joins(s *State, r Resource, x Row) error {
 	c, ok := a.config.Circles[r.Route]
-	if !ok || !c.Creator || a.actor.User < 1 || s.find(a.config.IdentityResource, a.actor.User) == nil {
+	if !ok {
 		return nil
 	}
-	_, e := a.applyOperation(s, *a.resource(c.Members), 0, Row{c.Of: x["id"], c.Who: float64(a.actor.User)}, false, keptAction)
-	return e
+	var first []int
+	if c.Creator {
+		first = append(first, a.actor.User)
+	}
+	if k := a.config.Keepers[r.Route]; k.Inside {
+		if user := num(x[r.field(k.Person).Key]); !slices.Contains(first, user) {
+			first = append(first, user)
+		}
+	}
+	for _, user := range first {
+		if user < 1 || s.find(a.config.IdentityResource, user) == nil {
+			continue
+		}
+		if _, e := a.applyOperation(s, *a.resource(c.Members), 0, Row{c.Of: x["id"], c.Who: float64(user)}, false, keptAction); e != nil {
+			return e
+		}
+	}
+	return nil
 }
 
 // setApart tells every role which lists a private group can keep from it.
