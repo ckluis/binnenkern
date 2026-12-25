@@ -14,8 +14,8 @@
 .bk-scale span{visibility:hidden}.bk-scale svg{position:absolute;inset:0;width:100%;height:100%;overflow:visible}.bk-scale text{fill:currentColor;text-anchor:end;dominant-baseline:central}
 .bk-field{position:relative;min-width:0}
 .bk-grid{position:absolute;inset:0;width:100%;height:100%;overflow:visible}.bk-grid line{stroke:var(--bk-rule);shape-rendering:crispEdges}.bk-grid .bk-zero{stroke:var(--bk-mark)}
-.bk-lines{position:absolute;inset:0;width:100%;height:100%;overflow:visible}
-.bk-lines path{fill:none;stroke:var(--bk-c);stroke-width:2;stroke-linejoin:round;stroke-linecap:round;vector-effect:non-scaling-stroke}.bk-lines .bk-was{stroke-dasharray:4 4}
+.bk-trend{position:absolute;inset:0;width:100%;height:100%;overflow:visible}
+.bk-trend path{fill:none;stroke:var(--bk-c);stroke-width:2;stroke-linejoin:round;stroke-linecap:round;vector-effect:non-scaling-stroke}.bk-trend .bk-was{stroke-dasharray:4 4}
 .bk-slots{position:absolute;inset:0;display:flex}
 .bk-slot{position:relative;flex:1 1 0;min-width:0;display:flex;justify-content:center;gap:2px;padding:0 min(2px,8%);outline-offset:-2px}
 .bk-slot:is(:hover,:focus-visible){background:color-mix(in srgb,var(--bk-mark) 14%,transparent)}
@@ -32,7 +32,7 @@
 :is(.bk-slot,.bk-bar):is(:hover,:focus-visible)>.bk-tip{opacity:1;visibility:visible}
 .bk-ticks{grid-column:2;display:flex;height:22px;padding-top:6px;color:var(--bk-dim)}
 .bk-ticks span{flex:1 1 0;min-width:0;display:flex;justify-content:center;white-space:nowrap}
-.bk-words span{display:block;padding:0 3px;overflow:hidden;text-align:center;text-overflow:ellipsis}
+.bk-named span{display:block;padding:0 3px;overflow:hidden;text-align:center;text-overflow:ellipsis}
 .bk-bars{display:grid;grid-template-columns:fit-content(34%) 1fr max-content;gap:2px 0}
 .bk-bar{position:relative;display:grid;grid-column:1/-1;grid-template-columns:subgrid;align-items:center;padding:5px 6px;border-radius:7px}
 .bk-bar:is(:hover,:focus-visible){background:color-mix(in srgb,var(--bk-mark) 14%,transparent)}
@@ -52,6 +52,6 @@ a.bk-part:hover{background:color-mix(in srgb,var(--bk-mark) 14%,transparent)}
 .bk-figure b{color:var(--bk-ink);font-size:30px;font-weight:600;letter-spacing:-.02em;line-height:1.15}
 .bk-figure em{color:var(--bk-ink);font-style:normal;font-weight:600}.bk-up::before{content:"↑ "}.bk-down::before{content:"↓ "}
 @container (max-width:300px){.bk-bars{grid-template-columns:1fr max-content}.bk-name{grid-column:1/-1;padding-bottom:2px}}
-@container (max-width:430px){.bk-ticks:not(.bk-words) span:nth-child(even){visibility:hidden}.bk-tip{max-width:200px}}
+@container (max-width:430px){.bk-ticks:not(.bk-named) span:nth-child(even){visibility:hidden}.bk-tip{max-width:200px}}
 @media(forced-colors:active){.bk-chart :is(i,rect,path,circle){forced-color-adjust:none}}
 @media print{.bk-tip{display:none}.bk-chart :is(i,svg){print-color-adjust:exact}}

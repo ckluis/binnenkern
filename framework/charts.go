@@ -349,7 +349,7 @@ func (x *reportAnswer) drawColumns(w *page) {
 	w.add(`</svg>`)
 	count := len(x.Rows)
 	if line {
-		w.add(`<svg class="bk-lines" viewBox="0 0 1000 1000" preserveAspectRatio="none" aria-hidden="true">`)
+		w.add(`<svg class="bk-trend" viewBox="0 0 1000 1000" preserveAspectRatio="none" aria-hidden="true">`)
 		for _, l := range lanes {
 			path, pen := "", "M"
 			for i := range x.Rows {
@@ -406,7 +406,7 @@ func (x *reportAnswer) drawColumns(w *page) {
 		x.tip(w, i, lanes, stack)
 		w.WriteString(end)
 	}
-	w.add(`</div></div><div class="bk-ticks%s" aria-hidden="true">`, template.HTML(map[bool]string{true: " bk-words"}[!x.Timed]))
+	w.add(`</div></div><div class="bk-ticks%s" aria-hidden="true">`, template.HTML(map[bool]string{true: " bk-named"}[!x.Timed]))
 	for i, row := range x.Rows {
 		text := ""
 		if !x.Timed || i%every == 0 {

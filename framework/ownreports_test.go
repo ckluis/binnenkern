@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -470,6 +471,31 @@ func TestOwnReportDefinitions(t *testing.T) {
 			t.Errorf("%s was accepted", x[1])
 		} else if !strings.Contains(e.Error(), x[2]) {
 			t.Errorf("%s: %v", x[1], e)
+		}
+	}
+}
+
+// Charts and canvases arrive in one style sheet, so neither may style a class
+// of the other.
+func TestChartsAndCanvasesShareNoClass(t *testing.T) {
+	classes := func(file string) map[string]bool {
+		raw, e := os.ReadFile(file)
+		if e != nil {
+			t.Fatal(e)
+		}
+		out := map[string]bool{}
+		for _, x := range regexp.MustCompile(`\.bk-[a-z][a-z0-9-]*`).FindAllString(string(raw), -1) {
+			out[x] = true
+		}
+		return out
+	}
+	charts, canvas := classes("charts.css"), classes("canvas.css")
+	if len(charts) == 0 || len(canvas) == 0 {
+		t.Fatal("no classes found")
+	}
+	for x := range charts {
+		if canvas[x] {
+			t.Error("both style", x)
 		}
 	}
 }
