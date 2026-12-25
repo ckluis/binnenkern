@@ -197,6 +197,10 @@ func (a *Engine) connect(s *State) error {
 			s.index = &index{far: distant}
 			a.offsite.Store(true)
 			db.SetMaxOpenConns(12)
+			// Opening a connection takes longer than most questions, so busy ones
+			// stay open for the next.
+			db.SetMaxIdleConns(12)
+			db.SetConnMaxIdleTime(time.Minute)
 		}
 	}
 	if e = a.verifyColumns(ctx, tx); e != nil {
