@@ -168,6 +168,11 @@ func (a *Engine) applyOperation(s *State, r Resource, id int, input Row, runRule
 			}
 		}
 	}
+	if action == "" && !create {
+		if err := a.guardMove(s, r, x, input); err != nil {
+			return nil, err
+		}
+	}
 	before := maps.Clone(x)
 	input, amounts := exchanged(input)
 	var changed []string

@@ -2522,6 +2522,18 @@ The record that stays gets every link, message, file and follower of the other o
 
 In a page, `duplicates "accounts"` lists the pairs, `twins "accounts" .acc_id` those of one record, and `merging "accounts" 7 12` compares two field by field and counts what moves. Send `keep`, `other`, `keep_version`, `other_version` and `take.acc_city=other` for each field to take from the other one to `POST /api/merges/accounts`. `apart=yes` notes that they are different, and the pair does not come back.
 
+### Move a record to another parent
+
+A contact who changes to another customer can take open deals along with `Moves`:
+
+```json
+"Moves": {"contacts": {"Link": "con_acc_fk", "Along": {"opportunities": "open", "issues": "active"}}}
+```
+
+`Link` is the link to the parent. `Along` names the lists of which records can go along, each with the view they have to be in. Such a record links to the contact and to the same customer, and people choose which ones go. What stays keeps both links, because they say who it was at the time. A new record cannot tie a contact to another customer, and neither can a change of either link.
+
+An edit that changes the customer by the way is refused while work in one of these views still runs. In a page, `mayMove "contacts"` tells whether the caller can move them, and `moving "contacts" 7 3` shows what would go along, with a `reason` for each record that cannot, and counts what the caller may not change. The same answer comes from `GET /api/moves/contacts?id=7&to=3`. Send `id`, `to`, `version` and `along`, such as `["opportunities/12"]`, to `POST /api/moves/contacts`. Everything moves in one transaction or nothing does.
+
 ### Relate records to each other
 
 `Relations` ties two records of one kind, such as a task that blocks another:

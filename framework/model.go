@@ -266,6 +266,8 @@ type Config struct {
 	Trees     map[string]Tree      `json:"Trees,omitempty"`
 	// Merges make one record of two that stand for the same thing.
 	Merges map[string]Merge `json:"Merges,omitempty"`
+	// Moves give a record another parent, with the work around it.
+	Moves map[string]Move `json:"Moves,omitempty"`
 	// Rounds are periods that repeat for every team, such as cycles.
 	Rounds map[string]Rounds `json:"Rounds,omitempty"`
 	// Structures are things made of other things, over any number of levels.
@@ -1253,6 +1255,9 @@ func (a *Engine) checkModel() error {
 	if err := a.checkStatements(); err != nil {
 		return err
 	}
+	if err := a.checkMoves(); err != nil {
+		return err
+	}
 	if err := a.checkMerges(); err != nil {
 		return err
 	}
@@ -1631,7 +1636,7 @@ func (a *Engine) validateRecords(s State, r *Resource, pick map[string]map[int]b
 					if own.Derived || parent.Derived || parent.Loose || own.Optional && x[own.Key] == nil || parent.Optional && own.Optional && ref[parent.Key] == nil {
 						continue
 					}
-					if own.Ref == parent.Ref && own.From == "" && own.Name == r.prefix()+"_"+a.resource(parent.Ref).prefix()+"_fk" && parent.Name == target.prefix()+"_"+a.resource(parent.Ref).prefix()+"_fk" && ref[parent.Key] != x[own.Key] {
+					if own.Ref == parent.Ref && own.From == "" && own.Name == r.prefix()+"_"+a.resource(parent.Ref).prefix()+"_fk" && parent.Name == target.prefix()+"_"+a.resource(parent.Ref).prefix()+"_fk" && ref[parent.Key] != x[own.Key] && !a.stayedBehind(s, r, f, parent, own, x, pick == nil) {
 						here := "this " + strings.ToLower(r.noun())
 						if id := num(x["id"]); id > 0 {
 							here = fmt.Sprintf("%s-%d", r.code(), id)

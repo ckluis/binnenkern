@@ -93,6 +93,9 @@ func (a *Engine) Rights() []string {
 			if b.mayMerge(r.Route, false) {
 				say("role %s merges %s", role, r.Route)
 			}
+			if b.mayMove(r.Route, false) {
+				say("role %s moves %s with the work around them", role, r.Route)
+			}
 			if slices.Contains(p.Notes, r.Route) {
 				say("role %s writes notes on %s", role, r.Route)
 			}
