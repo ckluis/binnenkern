@@ -330,7 +330,7 @@ func (a *Engine) persistSQL(ctx context.Context, tx *sql.Tx, s State, init bool)
 func (a *Engine) removable(route string) bool {
 	d := a.config.Discussions
 	mention := d != nil && (d.Mentions.Resource == route || d.Reactions != nil && d.Reactions.Resource == route)
-	mention = mention || a.config.Writing != nil && a.config.Writing.Blocks.Resource == route || slices.Contains(a.config.Canvas.resources(), route)
+	mention = mention || slices.Contains(a.config.Writing.resources(), route) || slices.Contains(a.config.Canvas.resources(), route)
 	// A day of a series that is back at its usual time needs no record.
 	mention = mention || a.config.Calendar != nil && a.config.Calendar.Changes.Resource == route
 	_, due := a.config.Instalments[route]
@@ -344,7 +344,7 @@ func (a *Engine) removable(route string) bool {
 }
 
 // removeLine deletes a line the document dropped, a record of an import that
-// is taken back, an emptied cell of a week, a planned part, a changed day of a series, an automation, a record that became another one, or a mention that a message no
+// is taken back, an emptied cell of a week, a planned part, a changed day of a series, the text of a forgotten person, an automation, a record that became another one, or a mention that a message no
 // longer has. Its last image is already in the journal, so the entry written here only marks the removal.
 func (a *Engine) removeLine(ctx context.Context, tx *sql.Tx, s State, r Resource, id int) error {
 	if !a.removable(r.Route) {

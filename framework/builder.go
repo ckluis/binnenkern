@@ -720,6 +720,9 @@ func (p *reportAsk) fromStored(l *list) (from string, keys, values []string, mor
 			if m.until != nil {
 				return none()
 			}
+			if p.a.partly(*m.f) {
+				return none()
+			}
 			sums = append(sums, m.f.Name)
 		default:
 			return none()

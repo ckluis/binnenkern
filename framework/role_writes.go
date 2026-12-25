@@ -57,7 +57,7 @@ func (a *Engine) checkRoleInput(r Resource, id int, in Row) error {
 	check := func(r Resource, old, values Row) error {
 		for k, v := range values {
 			f := r.field(k)
-			if f == nil || a.conceals(*f) {
+			if f == nil || a.conceals(*f) || old != nil && slices.Contains(a.keptBack(r.Route, num(old["id"])), k) {
 				return fmt.Errorf("unknown or reserved field %s", k)
 			}
 			if f.Own != nil && !f.Own.changes(a.actor.Role) && (old == nil && v != nil || old != nil && old[f.Key] != v) {

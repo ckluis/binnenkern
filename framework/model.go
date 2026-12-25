@@ -222,6 +222,8 @@ type Config struct {
 	// Tied names lists whose records can only be seen by who sees the record in
 	// the field named here.
 	Tied map[string]string `json:"Tied,omitempty"`
+	// Blind keeps the judgement of others from who still owes their own.
+	Blind map[string]Blind `json:"Blind,omitempty"`
 	// Keepers name who may change the records of a list that others only use.
 	Keepers map[string]Keeper `json:"Keepers,omitempty"`
 	// Files keeps files with any record. Mail sends email about one.
@@ -471,6 +473,8 @@ type Engine struct {
 	// untold are the people who could not open a record when an automation wrote
 	// to them. The same run may give it to them.
 	untold []untold
+	// owing lists what the caller of this request still has to judge.
+	owing map[string]map[int]bool
 	// quietAt is the state in which no schedule had anything to do, and tried
 	// names the records that failed in this version today.
 	quietAt string
@@ -1081,6 +1085,9 @@ func (a *Engine) checkModel() error {
 		return err
 	}
 	if err := a.checkTied(); err != nil {
+		return err
+	}
+	if err := a.checkBlind(); err != nil {
 		return err
 	}
 	if err := a.checkFiles(); err != nil {

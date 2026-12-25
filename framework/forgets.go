@@ -10,8 +10,9 @@ import (
 
 // Forgets makes an action erase what a record says about a person, such as an
 // applicant who was not hired. The record itself stays, so that counts and
-// links still fit. Its files, its emails, what people said about it and the
-// texts of its history go as well.
+// links still fit. Its files, its emails, its documents and canvases, what
+// people said about it and the texts of its history go as well. Other texts
+// lose the name.
 type Forgets struct {
 	// Fields lose their value. A text that has to be there says "Removed" and
 	// the number of the record. Protected fields are always among them.
@@ -19,6 +20,9 @@ type Forgets struct {
 	// With names lists that refer to the record, such as the interviews of an
 	// applicant.
 	With map[string]Forgotten `json:"With,omitempty"`
+	// Unless names lists of other people. Texts keep a name that somebody there
+	// has as well, such as an applicant who works here now.
+	Unless []string `json:"Unless,omitempty"`
 }
 type Forgotten struct {
 	Link   string
@@ -48,6 +52,9 @@ func (a *Engine) checkForgets(name string, d Action) error {
 		if other != name && x.Forgets != nil && x.Resource == d.Resource {
 			return fmt.Errorf("%s and %s both forget records of %s", name, other, d.Resource)
 		}
+	}
+	if e := a.checkUnless(name, g); e != nil {
+		return e
 	}
 	lose := map[string][]string{d.Resource: g.Fields}
 	for route, w := range g.With {
@@ -113,6 +120,7 @@ func (a *Engine) erase(s *State, route string, id int, g *Forgets) (*cleanup, er
 		return nil, missing
 	}
 	c := &cleanup{operation: "forget", resource: route, id: id, also: s.absorbed(route, id)}
+	names := a.aliases(s, route, append([]int{id}, c.also...), g)
 	c.erased = append(c.erased, a.eraseOne(s, route, id, g.Fields))
 	for _, other := range c.also {
 		c.erased = append(c.erased, erased{route, other, c.erased[0].fields})
@@ -125,8 +133,12 @@ func (a *Engine) erase(s *State, route string, id int, g *Forgets) (*cleanup, er
 		}
 	}
 	for _, x := range slices.Clone(c.erased) {
+		c.erased = append(c.erased, a.erasePapers(s, joinRecord(x.resource, x.id))...)
+	}
+	for _, x := range slices.Clone(c.erased) {
 		c.erased = append(c.erased, a.eraseMeetings(s, joinRecord(x.resource, x.id))...)
 	}
+	c.erased = append(c.erased, a.eraseNames(s, names)...)
 	s.event(*a.resource(route), id, "Personal data removed", "privacy")
 	return c, nil
 }

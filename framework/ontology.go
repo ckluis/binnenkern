@@ -527,7 +527,8 @@ func (a *Engine) semanticQuery(in Row, editor bool) (Row, error) {
 			return nil, fmt.Errorf("invalid filter")
 		}
 	}
-	if a.db != nil {
+	partly := slices.ContainsFunc(slices.Collect(maps.Values(paths)), func(list []Field) bool { return slices.ContainsFunc(list, a.partly) })
+	if a.db != nil && !partly {
 		result, err := a.querySQL(r, concept, paths, in, where, group, sum)
 		if err != conflict || a.readTx != nil {
 			return result, err

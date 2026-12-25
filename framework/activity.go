@@ -374,6 +374,7 @@ func (v *view) readable(x Row, raw []any) []Row {
 	change := func() Row {
 		return Row{"field": "", "label": "", "line": "", "about": "", "added": false, "removed": false, "private": false, "from": "", "to": ""}
 	}
+	later := v.a.keptBack(route, about)
 	for _, one := range raw {
 		c, _ := one.(map[string]any)
 		r, id := home, about
@@ -391,7 +392,7 @@ func (v *view) readable(x Row, raw []any) []Row {
 			}
 		}
 		f := r.field(argString(c, "field"))
-		if f == nil {
+		if f == nil || line == "" && slices.Contains(later, f.Name) {
 			continue
 		}
 		change := change()

@@ -1074,6 +1074,21 @@ The page sends steps to `POST /api/texts`, and so can another program: `{"about"
 
 A document about a deal tells what is in the deal. `"Tied": {"documents": "doc_about"}` shows it only to people who can read the record in that field, and hides it everywhere else: in lists, searches, counts, files and messages. The field takes any record and may be empty.
 
+### Judge before you read the others
+
+Several people talk to an applicant, and each of them should make up their own mind. `Blind` keeps the scores of the others from somebody who still has to give one:
+
+```json
+"Blind": {"interviews": {
+  "Person": "itv_usr_fk", "About": "itv_apl_fk", "While": "planned",
+  "Fields": ["itv_score", "itv_notes", "itv_points"], "Above": ["apl_score"]
+}}
+```
+
+As long as somebody has a record in the view `While` about an applicant, the `Fields` of other people's records about that applicant are empty for them, and so are the fields in `Above` on the applicant, such as an average. That goes for pages, lists, searches, filters, totals, the history and the API. Their own records and other applicants are not affected. Whoever has nothing left to judge reads everything, and so does an administrator. The app says at the start when a formula or a report would give away what is kept back.
+
+`keptBack "interviews" .itv_id` tells a page that something is missing, so that it can say why.
+
 ### Draw together on a canvas
 
 `Canvas` gives the records of a list a board on which several people draw at once. A canvas is an ordinary record, and so is each piece on it, so both are saved, checked and backed up with the rest.
@@ -3126,12 +3141,17 @@ Some people should only be known for a while, such as an applicant who was not h
   "Set": {"apl_forgotten": true},
   "Forgets": {
     "Fields": ["apl_name", "apl_email", "apl_motivation"],
-    "With": {"interviews": {"Link": "itv_apl_fk", "Fields": ["itv_notes"]}}
+    "With": {"interviews": {"Link": "itv_apl_fk", "Fields": ["itv_notes"]}},
+    "Unless": ["employees"]
   }
 }
 ```
 
-The record stays, so that counts and links still fit. The `Fields` lose their value, and a text that has to be there says "Removed 12". Protected fields always go. Its files, its emails, its meetings, what people wrote about it, and the old values and texts in its history go as well, and the same happens to the records in `With`. Tasks about it stay, so do not write names in them. The commit keeps an erasure instruction, so a restored backup forgets the person again.
+The record stays, so that counts and links still fit. The `Fields` lose their value, and a text that has to be there says "Removed 12". Protected fields always go. Its files, its emails, its meetings, what people wrote about it, and the old values and texts in its history go as well, and the same happens to the records in `With`. Documents and canvases that belong to it, by the field in `Tied`, are emptied.
+
+The name also leaves every other document, canvas and message, older versions and the names of files included, and "[removed]" takes its place. The same goes for an email address and a phone number among the `Fields`. This looks for the whole name as it was in the record, in small or capital letters. It does not find a first name alone or a nickname, and it leaves a name of one word, because that is often an ordinary word. A name stays in the texts while another record of the same list has it, or a user, or somebody in a list in `Unless`, such as an applicant who works here now.
+
+Tasks and meetings elsewhere stay as they are, so do not write names in them, and what is inside a file is not searched. The commit keeps an erasure instruction, so a restored backup forgets the person again.
 
 A field that another list copies has to be forgotten there too, and the app says so at the start. Name the action in `Schedules` with a date field to do it when the time is over. It cannot be undone.
 

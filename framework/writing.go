@@ -542,7 +542,7 @@ func (a *Engine) writeText(in writeRequest) (Row, error) {
 	}
 	if a.root != nil {
 		// Answer with what is saved now.
-		a.state = a.as(a.actor).state
+		a.state = a.root.as(a.actor).state
 	}
 	return a.paragraphs(route, id, in.Since), nil
 }

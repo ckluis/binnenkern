@@ -57,6 +57,16 @@ func (a *Engine) projection(r Resource, x Row, editor, short bool) Row {
 			y[k] = "[masked]"
 		}
 	}
+	id := num(x["id"])
+	if !short {
+		id = num(x[r.prefix()+"_id"])
+	}
+	for _, name := range a.keptBack(r.Route, id) {
+		if short {
+			name = r.field(name).Key
+		}
+		delete(y, name)
+	}
 	return y
 }
 

@@ -918,7 +918,7 @@ func (a *Engine) narrowedBy(s *State, route string, rules []Condition, same ...l
 	}
 	for _, rule := range rules {
 		// What a role cannot read as it is must not decide in its place.
-		if f := r.field(rule.Field); f != nil && !a.closed(*f) && (a.policy == nil || !f.protected()) {
+		if f := r.field(rule.Field); f != nil && !a.closed(*f) && !a.partly(*f) && (a.policy == nil || !f.protected()) {
 			c.view([]Condition{rule}, a.resolveDay)
 		}
 	}

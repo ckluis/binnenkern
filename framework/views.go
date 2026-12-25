@@ -618,6 +618,8 @@ func (v *view) functions(ctx Row) template.FuncMap {
 			r := v.a.resource(route)
 			return Row{"route": route, "id": id, "number": numberOf(r, id), "title": v.a.readTitle(*r, v.a.state.find(route, id)), "href": v.a.recordPath(route, id)}
 		},
+		// keptBack tells whether the reader still owes an own judgement first.
+		"keptBack":    func(route string, id any) bool { return len(v.a.keptBack(route, idIn(id))) > 0 },
 		"mentionedIn": func(route string, id any) []Row { return v.a.mentionedIn(route, idIn(id)) },
 		"inbox":       v.inbox, "figures": v.a.figures, "tally": v.a.tally, "tallied": v.a.tallied,
 		"columns": v.columns, "listFields": v.listFields, "activeFilters": v.activeFilters, "keep": v.keep, "cell": func(field Field, row Row) string { return v.cell(field, row) },

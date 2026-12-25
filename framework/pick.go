@@ -219,7 +219,7 @@ func (l *list) column(key string) (place, bool) {
 
 // plain tells whether the caller reads a field just as it is stored.
 func (l *list) plain(f Field) bool {
-	return !l.h.sealed(f) && !l.v.a.closed(f) && (l.v.a.policy == nil || !f.protected())
+	return !l.h.sealed(f) && !l.v.a.closed(f) && !l.v.a.partly(f) && (l.v.a.policy == nil || !f.protected())
 }
 
 // filter is filterRows. The result is nil when PostgreSQL cannot do it.
