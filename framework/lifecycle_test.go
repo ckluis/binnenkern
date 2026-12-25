@@ -78,6 +78,15 @@ func TestPrivacyMaintenance(t *testing.T) {
 		request("POST", "/api/privacy/cleanup", string(encode(in)), 200)
 	}
 	run(Row{"operation": "schedule", "schedule": Schedule{1, 1, []string{"archive"}}})
+	// The key of a language model is encrypted again as well.
+	x := &connection{Provider: "openai", At: time.Now()}
+	var e error
+	if x.Key, e = a.connectionKey(x, "a secret", true); e != nil {
+		t.Fatal(e)
+	}
+	if e = a.keepConnection(nil, x); e != nil {
+		t.Fatal(e)
+	}
 	old := a.keyID()
 	now := time.Now().Add(72 * time.Hour)
 	if e := a.maintain(now); e != nil {
@@ -85,6 +94,14 @@ func TestPrivacyMaintenance(t *testing.T) {
 	}
 	if a.keyID() == old {
 		t.Fatal("key did not rotate")
+	}
+	a.connected.read = time.Time{}
+	y, e := a.connection()
+	if e != nil || y.Key == x.Key {
+		t.Fatal("the key of the model did not rotate", e)
+	}
+	if key, e := a.connectionKey(y, y.Key, false); e != nil || key != "a secret" {
+		t.Fatal(key, e)
 	}
 	rev := a.state.Revision
 	if e := b.maintain(now); e != nil || a.keyID() != b.keyID() || rev != b.state.Revision {

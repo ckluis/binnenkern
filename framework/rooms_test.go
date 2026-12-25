@@ -61,7 +61,7 @@ func chatFiles(t testing.TB, change ...string) string {
 		"pages/channels/[id].html": `{{$r := "channels"}}{{$id := .chn_id}}<main source="channels" record=":id" live>{{with room $r $id}}{{.name}}{{if .direct}} direct{{end}}{{if .private}} private{{end}}{{if .archived}} archived{{end}}{{if .member}} member{{end}} with {{range .people}}{{.name}},{{end}}{{end}}
 ` + talk + `</main>`,
 		"pages/channels/index.html": `<main source="channels" live>{{range rooms}}<{{.name}}{{if .direct}} direct{{end}}{{if .muted}} muted{{end}} {{.new}}/{{.forMe}} {{.by}}: {{.text}}>{{end}} {{with unread}}{{.rooms}} rooms, {{.forMe}} for me{{end}}{{range rows "channels"}} open:{{.chn_name}}{{end}}</main>`,
-		"pages/deals/index.html":    `<main source="deals" live>{{range rows "deals"}}{{.dea_name}}{{end}}</main>`} {
+		"pages/deals/index.html":    `<main source="deals" live>{{range rows "deals"}}{{.dea_name}}{{end}}{{with assistant}} spent {{.used}}.{{end}}</main>`} {
 		file := filepath.Join(dir, name)
 		e := os.MkdirAll(filepath.Dir(file), 0o700)
 		if e == nil {

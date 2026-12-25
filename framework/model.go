@@ -426,8 +426,11 @@ type Options struct {
 	// InsideServices names hosts with their port, such as erp.local:8443, that
 	// automations can call although they are inside the network of the server.
 	InsideServices []string
-	// Model answers in the assistant. Without it there is none.
-	Model                     Model `json:"-"`
+	// Model answers in the assistant until a company connects one of its own.
+	Model Model `json:"-"`
+	// ModelAddresses replaces where a provider of models is reached, by its
+	// word, such as anthropic. It is for a relay of your own and for tests.
+	ModelAddresses            map[string]string
 	StrictText, ReplayPrivacy bool
 	PrivacyKey                []byte
 	Protect                   bool
@@ -468,6 +471,7 @@ type Engine struct {
 	matched       matched
 	stopReports   context.CancelFunc
 	thinking      thinking
+	connected     connected
 	stopMail      context.CancelFunc
 	mailDone      chan struct{}
 	stopBoxes     context.CancelFunc

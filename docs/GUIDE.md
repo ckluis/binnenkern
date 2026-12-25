@@ -1135,7 +1135,30 @@ The page sends steps to `POST /api/canvas`, and so can another program: `{"about
 
 The choices of `State` in `Chats` are `idle`, `working` and `waiting`. Those of `Kind` are `question`, `answer`, `look`, `change` and `problem`, and those of `State` in `Turns` are `waiting`, `started`, `done`, `failed` and `declined`. The title, the text and the data need the privacy class `text`. `Words` explains your own terms to the model.
 
-**The model** is a setting of the server. A program that opens the framework sets `Options.Model` to anything with `Name()` and `Answer(ctx, question)`. `BINNENKERN_ASSISTANT=practice` chooses a practice model, which follows a few fixed rules, costs nothing and sends nothing anywhere. It is for trying out pages, not for real questions. Without a model there is no assistant, and `hasAssistant` is false in templates.
+**The model** belongs to the company. An administrator connects one with a key of its own, at Anthropic, OpenAI, Google or OpenRouter, and pays that provider directly. Every company in an installation has its own connection. Without one there is no assistant for other people, and `hasAssistant` is false in their templates.
+
+In a page of an administrator, `(assistant).connection` gives `providers` with `id`, `name` and `keys`, the page where one makes a key. After connecting it also has `provider`, `name`, `model`, `end` with the last letters of the key, and `models` with `id`, `name`, `in`, `out` and `priced`. It never has the key. Forms post to `/api/assistant/connection`:
+
+| `do` | Fields | Effect |
+| --- | --- | --- |
+| `key` | `provider`, `key` | Checks the key by reading the list of models, keeps it, and chooses a model if it knows a good one |
+| `model` | `model`, optional `in` and `out` | Changes the model. The two prices are dollars for a million tokens, and needed when the framework does not know them |
+| `models` | | Reads the list again |
+| `disconnect` | | Deletes the key |
+
+```html
+<form action="/api/assistant/connection" method="post" data-leave data-said="Connected">
+  <select name="provider">{{range (assistant).connection.providers}}<option value="{{.id}}">{{.name}}</option>{{end}}</select>
+  <input type="password" name="key" required autocomplete="off"><button name="do" value="key">Connect</button></form>
+```
+
+**The key** is encrypted with the [privacy key](#storage-protection) of the installation. Without one, the framework makes a file `assistant.key` in the data folder. Keep it out of a backup that others can read, and give each server the same file when several work together. When it is lost, an administrator gives the key again. The key is in no list, export or history.
+
+**Prices.** The framework knows the prices of current models from the day it was released, and OpenRouter tells its own with each answer. Check them on your bill: the budget counts with them, and the provider decides.
+
+**Where questions go.** Straight from your server to the address of the provider, and never on to another one. OpenAI is asked to store nothing, and OpenRouter to use only providers that do not keep what they read. What a provider keeps besides that is between you and them. To send questions through a relay of your own, name a file in `BINNENKERN_MODEL_ADDRESSES` with, for example, `{"openai": "https://relay.example.com"}`.
+
+**A model of your own.** A program that opens the framework can set `Options.Model` to anything with `Name()` and `Answer(ctx, question)`. It answers until a company connects its own. `BINNENKERN_ASSISTANT=practice` chooses a practice model, which follows a few fixed rules, costs nothing and sends nothing anywhere. It is for trying out pages, not for real questions.
 
 **What the model gets.** It searches for lists, reports and actions, reads what the person could open, and gets at most 20,000 characters of each result. Private fields never go to it. Text in a record can try to give the model orders, so remember what protects you: it has no more rights than the person, it cannot change anything without a yes, and its answers show no links to other sites. With a model of another company, what it reads leaves your server.
 

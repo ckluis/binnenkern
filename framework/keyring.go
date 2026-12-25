@@ -177,6 +177,9 @@ func (a *Engine) rotate(ctx context.Context, now time.Time) error {
 			}
 		}
 	}
+	if e = a.rotateConnection(ctx, tx, next); e != nil {
+		return e
+	}
 	if _, e = tx.ExecContext(ctx, "UPDATE "+ns+"privacy_settings SET fingerprint=$1", next.keyID()); e != nil {
 		return e
 	}

@@ -529,7 +529,7 @@ func (v *view) functions(ctx Row) template.FuncMap {
 		"attachments":  func(route string, id any) Row { return v.a.attachments(route, idIn(id)) },
 		"emails":       func(route string, id any) Row { return v.a.emails(route, idIn(id)) },
 		"assistant":    func() Row { return v.a.assistant() },
-		"hasAssistant": func() bool { return v.a.asks() },
+		"hasAssistant": func() bool { return v.a.asks() || v.a.connects() },
 		"assisted":     func(id any) Row { return v.a.assisted(idIn(id)) },
 		"cardOf":       v.a.namedRecord,
 		"mailboxes":    func() []Row { return v.a.mailboxes() },

@@ -161,6 +161,9 @@ func main() {
 	default:
 		log.Fatal("BINNENKERN_ASSISTANT can be practice")
 	}
+	if path := os.Getenv("BINNENKERN_MODEL_ADDRESSES"); path != "" {
+		readConfig(path, &o.ModelAddresses)
+	}
 	if path := os.Getenv("BINNENKERN_DESTINATIONS"); path != "" {
 		readConfig(path, &o.Destinations)
 	}

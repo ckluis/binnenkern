@@ -22,8 +22,9 @@ import (
 // gets nothing that this person could not open, and it changes nothing. What it
 // proposes waits until the person approves it.
 //
-// The model itself is a setting of the server, see Options.Model. Without one
-// there is no assistant, and everything else works.
+// A company connects a model with a key of its own, or the program brings one
+// along, see Options.Model. Without one there is no assistant, and everything
+// else works.
 type Assistant struct {
 	Chats AssistantChats
 	Turns AssistantTurns
@@ -75,6 +76,9 @@ type ModelTurn struct {
 	Calls []ModelCall
 	Call  string // the call a result belongs to
 	Wrong bool   // the call failed
+	// Raw is what the model said in the form of its provider, which wants some
+	// of it back unchanged, such as signed thoughts. It lasts for one question.
+	Raw json.RawMessage
 }
 
 type ModelCall struct {
@@ -88,6 +92,9 @@ type ModelAnswer struct {
 	Calls         []ModelCall
 	Read, Written int     // tokens
 	Cost          float64 // dollars
+	// Trouble tells the person why the answer is not whole. It ends the answer.
+	Trouble string
+	Raw     json.RawMessage
 }
 
 const (
@@ -112,7 +119,7 @@ const (
 	mostFound       = 20000 // characters of one result that a model gets
 	mostTurnsBack   = 40
 	mostProposals   = 10
-	longestThinking = 3 * time.Minute
+	longestThinking = 5 * time.Minute
 )
 
 var (
@@ -209,7 +216,7 @@ func (a *Engine) clerk() *clerk {
 
 // asks tells whether the caller has an assistant.
 func (a *Engine) asks() bool {
-	return a.config.Assistant != nil && a.main().opt.Model != nil && a.actor.User > 0 && a.actor.Automation == nil && (a.policy != nil || a.actor.Role == "admin")
+	return a.config.Assistant != nil && a.actor.User > 0 && a.actor.Automation == nil && (a.policy != nil || a.actor.Role == "admin") && a.modelName() != ""
 }
 
 // mine finds a conversation of the caller.
@@ -534,7 +541,11 @@ func (a *Engine) think(chat int, editor bool) {
 			return // Whoever stopped it has said so.
 		}
 		text := "The model did not answer. Try again in a moment."
+		var trouble *modelTrouble
 		switch {
+		case errors.As(e, &trouble):
+			text = trouble.text
+			log.Printf("The assistant could not answer: %v", e)
 		case errors.Is(e, errSpent):
 			text = e.Error()
 		case errors.Is(ctx.Err(), context.DeadlineExceeded):
@@ -615,10 +626,22 @@ func (a *Engine) answer(ctx context.Context, chat int, who Identity, editor bool
 	}, who); e != nil {
 		return ignoring(e)
 	}
+	// The same model answers to the end, also when another one is chosen
+	// meanwhile: it alone understands what it thought.
+	model, e := a.talker()
+	if e != nil {
+		return e
+	}
+	if model == nil {
+		return &modelTrouble{"The assistant is not connected any more.", "no model"}
+	}
 	for step := 1; ; step++ {
-		x, e := a.opt.Model.Answer(ctx, q)
+		x, e := model.Answer(ctx, q)
 		if e != nil {
 			return e
+		}
+		if x.Trouble != "" {
+			x.Calls = nil
 		}
 		for i := range x.Calls {
 			if x.Calls[i].In == nil {
@@ -653,6 +676,11 @@ func (a *Engine) answer(ctx context.Context, chat int, who Identity, editor bool
 			}
 			if strings.TrimSpace(x.Text) != "" {
 				if _, e := d.add(s, chat, turnAnswer, x.Text, nil, ""); e != nil {
+					return e
+				}
+			}
+			if x.Trouble != "" {
+				if _, e := d.add(s, chat, turnProblem, x.Trouble, nil, ""); e != nil {
 					return e
 				}
 			}
@@ -702,7 +730,7 @@ func (a *Engine) answer(ctx context.Context, chat int, who Identity, editor bool
 		if ctx.Err() != nil || waits > 0 || len(x.Calls) == 0 || step >= mostRounds {
 			return nil
 		}
-		q.Said = append(append(q.Said, ModelTurn{Who: "model", Text: x.Text, Calls: x.Calls}), results...)
+		q.Said = append(append(q.Said, ModelTurn{Who: "model", Text: x.Text, Calls: x.Calls, Raw: x.Raw}), results...)
 		if e := a.seen(func(a *Engine) error { d := a.clerk(); return started(d, &d.full.state) }, who); e != nil {
 			return ignoring(e)
 		}
@@ -1338,7 +1366,7 @@ func (a *Engine) assisted(id int) Row {
 // none.
 func (a *Engine) assistant() Row {
 	d := a.clerk()
-	if d == nil || !a.asks() {
+	if d == nil || !a.asks() && !a.connects() {
 		return nil
 	}
 	s := &d.full.state
@@ -1349,14 +1377,14 @@ func (a *Engine) assistant() Row {
 	slices.SortFunc(chats, func(x, y Row) int { return cmp.Compare(argString(y, "at"), argString(x, "at")) })
 	all, own := d.used(s, a.actor.User)
 	most := d.most(s)
-	out := Row{"model": a.main().opt.Model.Name(), "chats": chats, "own": own, "spent": all >= most, "used": 0.0, "limit": 0.0, "people": []Row{}, "manages": a.policy == nil}
+	out := Row{"model": a.modelName(), "chats": chats, "own": own, "spent": all >= most, "used": 0.0, "limit": 0.0, "people": []Row{}, "manages": a.policy == nil}
 	if a.policy == nil {
 		people := []Row{}
 		for _, x := range s.where(d.spent.Route, d.month, d.thisMonth()) {
 			people = append(people, Row{"id": x[d.person], "name": a.named(num(x[d.person])), "questions": x[d.questions], "cost": x[d.cost]})
 		}
 		slices.SortFunc(people, func(x, y Row) int { return cmp.Compare(toFloat(y["cost"]), toFloat(x["cost"])) })
-		out["used"], out["limit"], out["people"] = all, most, people
+		out["used"], out["limit"], out["people"], out["connection"] = all, most, people, a.connecting()
 	}
 	return out
 }

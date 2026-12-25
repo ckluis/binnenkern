@@ -133,6 +133,9 @@ func (root *Engine) Handler() http.Handler {
 			root.readRequest(w, r)
 			return
 		}
+		if root.connectHTTP(w, r) {
+			return
+		}
 		// Bound request size and receive write payloads before taking a database
 		// decision lock, so a slow upload cannot stall other application writers.
 		limit := int64(1024 * 1024)

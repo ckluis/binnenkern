@@ -1,0 +1,770 @@
+package binnenkern
+
+import (
+	"bytes"
+	"cmp"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+)
+
+// provider is a company that runs language models. The assistant speaks to each
+// in its own way, so that nothing in between has to understand them all.
+type provider struct {
+	id, name string
+	base     string
+	// keys is where a customer makes a key.
+	keys   string
+	sign   func(h http.Header, key string)
+	models func(ctx context.Context, r *remote) ([]offered, error)
+	answer func(ctx context.Context, r *remote, q ModelQuestion) (ModelAnswer, error)
+}
+
+var providers = []*provider{
+	{"anthropic", "Anthropic", "https://api.anthropic.com", "https://platform.claude.com/settings/keys", func(h http.Header, key string) {
+		h.Set("X-Api-Key", key)
+		h.Set("Anthropic-Version", "2026-10-21")
+	}, anthropicModels, anthropicAnswer},
+	{"openai", "OpenAI", "https://api.openai.com", "https://platform.openai.com/api-keys", bearer, openaiModels, openaiAnswer},
+	{"google", "Google", "https://generativelanguage.googleapis.com", "https://aistudio.google.com/apikey", func(h http.Header, key string) { h.Set("X-Goog-Api-Key", key) }, googleModels, googleAnswer},
+	{"openrouter", "OpenRouter", "https://openrouter.ai", "https://openrouter.ai/settings/keys", bearer, openrouterModels, openrouterAnswer},
+}
+
+func bearer(h http.Header, key string) { h.Set("Authorization", "Bearer "+key) }
+
+func providerOf(id string) *provider {
+	for _, p := range providers {
+		if p.id == id {
+			return p
+		}
+	}
+	return nil
+}
+
+// offered is a model that a key can use, with what a million tokens cost.
+type offered struct {
+	ID   string  `json:"id"`
+	Name string  `json:"name"`
+	In   float64 `json:"in,omitempty"`
+	Out  float64 `json:"out,omitempty"`
+}
+
+// price is in dollars for a million tokens. Kept is what a part costs that the
+// provider remembered from the question before, and Keeping what it takes to
+// remember it. Above a number of tokens some models cost more.
+type price struct {
+	in, kept, keeping, out float64
+	above                  int
+	inAbove, outAbove      float64
+}
+
+// known are the prices of the providers on 2026-12-24, from
+// platform.claude.com/docs/en/about-claude/pricing,
+// developers.openai.com/api/docs/pricing and aistudio.google.com/docs/pricing.
+// They do not tell them to programs. OpenRouter does.
+var known = map[string]price{
+	"claude-fable-5-2":  {8, 0.2, 10, 40, 0, 0, 0},
+	"claude-fable-5-1":  {10, 0.25, 12.5, 50, 0, 0, 0},
+	"claude-fable-5":    {10, 1, 12.5, 50, 0, 0, 0},
+	"claude-opus-5-6":   {4, 0.2, 5, 20, 0, 0, 0},
+	"claude-opus-5-5":   {4, 0.2, 5, 20, 0, 0, 0},
+	"claude-opus-5":     {5, 0.5, 6.25, 25, 0, 0, 0},
+	"claude-opus-4-8":   {5, 0.5, 6.25, 25, 0, 0, 0},
+	"claude-opus-4-7":   {5, 0.5, 6.25, 25, 0, 0, 0},
+	"claude-opus-4-6":   {5, 0.5, 6.25, 25, 0, 0, 0},
+	"claude-opus-4-5":   {5, 0.5, 6.25, 25, 0, 0, 0},
+	"claude-sonnet-5-6": {2, 0.1, 2.5, 10, 0, 0, 0},
+	"claude-sonnet-5-5": {2, 0.1, 2.5, 10, 0, 0, 0},
+	"claude-sonnet-5":   {2, 0.2, 2.5, 10, 0, 0, 0},
+	"claude-sonnet-4-6": {3, 0.3, 3.75, 15, 0, 0, 0},
+	"claude-haiku-5-5":  {0.1, 0.01, 0.125, 0.5, 100_000, 5, 5},
+	"claude-haiku-4-5":  {1, 0.1, 1.25, 5, 0, 0, 0},
+
+	"gpt-6.3-astra": {8, 0.4, 10, 40, 272_000, 2, 1.5},
+	"gpt-6.2-astra": {8, 0.4, 10, 40, 272_000, 2, 1.5},
+	"gpt-6-astra":   {10, 1, 12.5, 50, 272_000, 2, 1.5},
+	"gpt-6.2-sol":   {2, 0.1, 2.5, 10, 272_000, 2, 1.5},
+	"gpt-6.1-sol":   {2, 0.1, 2.5, 10, 272_000, 2, 1.5},
+	"gpt-6-sol":     {2, 0.2, 2.5, 10, 272_000, 2, 1.5},
+	"gpt-6.1-terra": {1, 0.05, 1.25, 5, 272_000, 2, 1.5},
+	"gpt-6-luna":    {0.1, 0.01, 0.125, 0.5, 272_000, 2, 1.5},
+	"gpt-5.6-sol":   {5, 0.5, 6.25, 30, 272_000, 2, 1.5},
+	"gpt-5.6-terra": {2, 0.2, 2.5, 12, 272_000, 2, 1.5},
+	"gpt-5.6-luna":  {0.2, 0.02, 0.25, 1.2, 272_000, 2, 1.5},
+	"gpt-5.5":       {5, 0.5, 5, 30, 272_000, 2, 1.5},
+	"gpt-5.4":       {2.5, 0.25, 2.5, 15, 272_000, 2, 1.5},
+
+	// These two cost half until the end of 2026.
+	"gemini-3.8-flash":       {1.5, 0.15, 1.5, 7.5, 0, 0, 0},
+	"gemini-3.6-flash":       {1.5, 0.15, 1.5, 7.5, 0, 0, 0},
+	"gemini-4-carbon":        {4, 0.2, 5, 20, 0, 0, 0},
+	"gemini-4-neon":          {3, 0.15, 3.75, 15, 0, 0, 0},
+	"gemini-4-hydrogen":      {1.5, 0.075, 1.875, 7.5, 0, 0, 0},
+	"gemini-helium":          {1.5, 0.075, 1.875, 7.5, 0, 0, 0},
+	"gemini-3.5-flash-lite":  {0.3, 0.03, 0.3, 2.5, 0, 0, 0},
+	"gemini-3.1-pro-preview": {2, 0.2, 2, 12, 200_000, 2, 1.5},
+	"gemini-3.1-flash-lite":  {0.25, 0.025, 0.25, 1.5, 0, 0, 0},
+	"gemini-3-flash-preview": {0.5, 0.05, 0.5, 3, 0, 0, 0},
+}
+
+var datedModel = regexp.MustCompile(`-(\d{8}|\d{4}-\d{2}-\d{2})$`)
+
+func priceOf(model string) (price, bool) {
+	p, ok := known[model]
+	if !ok {
+		p, ok = known[datedModel.ReplaceAllString(model, "")]
+	}
+	return p, ok
+}
+
+// cost of an answer. All tokens that were read count for the limit above which
+// a model costs more.
+func (p price) cost(fresh, kept, keeping, written int) float64 {
+	in, out := 1.0, 1.0
+	if p.above > 0 && fresh+kept+keeping > p.above {
+		in, out = p.inAbove, p.outAbove
+	}
+	return (in*(float64(fresh)*p.in+float64(kept)*p.kept+float64(keeping)*p.keeping) + out*float64(written)*p.out) / 1e6
+}
+
+// remote is a model at a provider, used with the key of one company.
+type remote struct {
+	*provider
+	key, model, title string
+	price             price
+	at                string // the address, when it is not the usual one
+}
+
+func (r *remote) Name() string { return cmp.Or(r.title, r.model) }
+func (r *remote) Answer(ctx context.Context, q ModelQuestion) (ModelAnswer, error) {
+	return r.answer(ctx, r, q)
+}
+
+const (
+	mostWritten = 25000 // tokens of one answer, thinking included
+	mostReply   = 16 << 20
+)
+
+// modelTrouble is what people read when a provider does not answer. Detail is
+// for the log, and holds neither the key nor words of the conversation.
+type modelTrouble struct{ text, detail string }
+
+func (e *modelTrouble) Error() string { return e.detail }
+
+// providerClient follows no other address, because the key would go along.
+var providerClient = &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+
+func pause(ctx context.Context, d time.Duration) error {
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-time.After(d):
+		return nil
+	}
+}
+
+// call asks the provider something, and again when it is busy.
+func (r *remote) call(ctx context.Context, method, path string, in, out any) error {
+	var body []byte
+	if in != nil {
+		var e error
+		if body, e = json.Marshal(in); e != nil {
+			return e
+		}
+	}
+	for try := 1; ; try++ {
+		req, e := http.NewRequestWithContext(ctx, method, cmp.Or(r.at, r.base)+path, bytes.NewReader(body))
+		if e != nil {
+			return &modelTrouble{"The assistant is not set up well. An administrator can look at it.", "wrong address of " + r.name}
+		}
+		r.sign(req.Header, r.key)
+		req.Header.Set("Content-Type", "application/json")
+		res, e := providerClient.Do(req)
+		if e != nil {
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			return &modelTrouble{r.name + " cannot be reached right now. Try again in a moment.", "no connection with " + r.name}
+		}
+		raw, e := io.ReadAll(io.LimitReader(res.Body, mostReply+1))
+		res.Body.Close()
+		if e != nil || len(raw) > mostReply {
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			return &modelTrouble{"The answer of " + r.name + " did not arrive whole. Try again in a moment.", "cut answer of " + r.name}
+		}
+		if res.StatusCode == 200 {
+			if json.Unmarshal(raw, out) != nil {
+				return &modelTrouble{r.name + " gave an answer that makes no sense. Try again in a moment.", "no JSON from " + r.name}
+			}
+			return nil
+		}
+		trouble := r.trouble(res.StatusCode, raw)
+		if !slices.Contains([]int{408, 429, 500, 502, 503, 504, 529}, res.StatusCode) || try == 3 || errors.Is(trouble, errNoCredit) {
+			return trouble
+		}
+		delay := time.Duration(try*try) * time.Second
+		if s, e := strconv.ParseFloat(res.Header.Get("Retry-After"), 64); e == nil && s >= 0 {
+			delay = time.Duration(min(s, 3600) * float64(time.Second))
+		}
+		if delay > 20*time.Second {
+			return trouble
+		}
+		if e := pause(ctx, delay); e != nil {
+			return e
+		}
+	}
+}
+
+var errNoCredit = errors.New("no credit")
+
+type noCredit struct{ *modelTrouble }
+
+func (noCredit) Is(e error) bool { return e == errNoCredit }
+func (e noCredit) Unwrap() error { return e.modelTrouble }
+func errorWord(v any) string     { s, _ := v.(string); return wordOnly.FindString(s) }
+
+// wordOnly keeps the names of errors out of which nobody can read a question.
+var wordOnly = regexp.MustCompile(`^[a-zA-Z0-9_.-]{1,60}$`)
+
+func (r *remote) trouble(status int, raw []byte) error {
+	var x struct {
+		Error struct {
+			Type, Message string
+			Code, Status  any
+		} `json:"error"`
+	}
+	json.Unmarshal(raw, &x)
+	kind := cmp.Or(errorWord(x.Error.Type), errorWord(x.Error.Code), errorWord(x.Error.Status))
+	t := &modelTrouble{detail: strings.TrimSpace(fmt.Sprintf("%s answered %d %s", r.name, status, kind))}
+	message := strings.ToLower(x.Error.Message)
+	switch {
+	case status == 402, errorWord(x.Error.Code) == "insufficient_quota", strings.Contains(message, "credit balance is too low"):
+		t.text = "The account of your company at " + r.name + " has no credit left."
+		return noCredit{t}
+	case status == 401, status == 403, status == 400 && (strings.Contains(message, "api key not valid") || strings.Contains(message, "api_key_invalid")):
+		t.text = r.name + " does not accept the key of your company. An administrator can connect the assistant again."
+	case status == 404:
+		t.text = r.name + " does not offer this model to your company. An administrator can choose another one."
+	case status == 429:
+		t.text = r.name + " gets too many questions from your company at the moment. Try again in a minute."
+	case status >= 500:
+		t.text = r.name + " is busy or has a fault. Try again in a moment."
+	case status == 413:
+		t.text = "This conversation is too long for the model. Start a new one."
+	default:
+		t.text = r.name + " did not take this question. Start a new conversation, or ask an administrator to choose another model."
+	}
+	return t
+}
+
+const (
+	modelCut     = "The answer was too long and is not complete. Try a smaller question."
+	modelRefused = "The model does not want to answer this. Try to say it in another way."
+)
+
+// anthropicAnswer speaks the Messages API.
+func anthropicAnswer(ctx context.Context, r *remote, q ModelQuestion) (ModelAnswer, error) {
+	tools := []Row{}
+	for _, t := range q.Tools {
+		tools = append(tools, Row{"name": t["name"], "description": t["description"], "input_schema": t["inputSchema"]})
+	}
+	said := []Row{}
+	add := func(who string, content ...any) {
+		if n := len(said); n > 0 && said[n-1]["role"] == who {
+			if old, ok := said[n-1]["content"].([]any); ok {
+				said[n-1]["content"] = append(old, content...)
+				return
+			}
+		}
+		said = append(said, Row{"role": who, "content": content})
+	}
+	for _, x := range q.Said {
+		switch {
+		case x.Who == "person":
+			add("user", Row{"type": "text", "text": x.Text})
+		case x.Who == "tool":
+			add("user", Row{"type": "tool_result", "tool_use_id": x.Call, "content": cmp.Or(x.Text, "Nothing."), "is_error": x.Wrong})
+		case x.Raw != nil:
+			// What the model thought is signed, and has to come back as it was.
+			said = append(said, Row{"role": "assistant", "content": x.Raw})
+		default:
+			content := []any{}
+			if strings.TrimSpace(x.Text) != "" {
+				content = append(content, Row{"type": "text", "text": x.Text})
+			}
+			for _, c := range x.Calls {
+				content = append(content, Row{"type": "tool_use", "id": c.ID, "name": c.Name, "input": orEmpty(c.In)})
+			}
+			if len(content) > 0 {
+				add("assistant", content...)
+			}
+		}
+	}
+	var out struct {
+		Content []json.RawMessage
+		Stop    string `json:"stop_reason"`
+		Usage   struct {
+			Input   int `json:"input_tokens"`
+			Output  int `json:"output_tokens"`
+			Kept    int `json:"cache_read_input_tokens"`
+			Keeping int `json:"cache_creation_input_tokens"`
+		}
+	}
+	if e := r.call(ctx, "POST", "/v1/messages", Row{"model": r.model, "max_tokens": mostWritten, "system": q.Rules, "tools": tools, "messages": said, "cache_control": Row{"type": "ephemeral"}}, &out); e != nil {
+		return ModelAnswer{}, e
+	}
+	u := out.Usage
+	a := ModelAnswer{Read: u.Input + u.Kept + u.Keeping, Written: u.Output, Cost: r.price.cost(u.Input, u.Kept, u.Keeping, u.Output), Raw: encode(out.Content)}
+	for _, raw := range out.Content {
+		var c struct {
+			Type, Text, ID, Name string
+			Input                Row
+		}
+		if json.Unmarshal(raw, &c) != nil {
+			continue
+		}
+		switch c.Type {
+		case "text":
+			a.say(c.Text)
+		case "tool_use":
+			a.Calls = append(a.Calls, ModelCall{ID: c.ID, Name: c.Name, In: c.Input})
+		}
+	}
+	switch out.Stop {
+	case "end_turn", "stop_sequence", "tool_use":
+	case "max_tokens", "model_context_window_exceeded":
+		a.stop(modelCut)
+	default:
+		a.stop(modelRefused)
+	}
+	return a, nil
+}
+
+// say adds words, and stop ends an answer that is not whole. What it still
+// wanted to do does not count then.
+func (a *ModelAnswer) say(text string) {
+	if strings.TrimSpace(text) != "" {
+		if a.Text != "" {
+			a.Text += "\n\n"
+		}
+		a.Text += text
+	}
+}
+func (a *ModelAnswer) stop(why string) { a.Calls, a.Trouble = nil, why }
+
+func orEmpty(x Row) Row {
+	if x == nil {
+		return Row{}
+	}
+	return x
+}
+
+// calledIn reads what a call gets when it comes as a text.
+func calledIn(text string) (Row, bool) {
+	in := Row{}
+	if strings.TrimSpace(text) == "" {
+		return in, true
+	}
+	return in, json.Unmarshal([]byte(text), &in) == nil && in != nil
+}
+
+// openaiAnswer speaks the Responses API and asks to keep nothing there.
+func openaiAnswer(ctx context.Context, r *remote, q ModelQuestion) (ModelAnswer, error) {
+	tools := []Row{}
+	for _, t := range q.Tools {
+		tools = append(tools, Row{"type": "function", "name": t["name"], "description": t["description"], "parameters": t["inputSchema"], "strict": false})
+	}
+	said := []any{}
+	for _, x := range q.Said {
+		switch {
+		case x.Who == "person":
+			said = append(said, Row{"role": "user", "content": x.Text})
+		case x.Who == "tool":
+			said = append(said, Row{"type": "function_call_output", "call_id": x.Call, "output": toldModel(x)})
+		case x.Raw != nil:
+			var items []json.RawMessage
+			if e := json.Unmarshal(x.Raw, &items); e != nil {
+				return ModelAnswer{}, e
+			}
+			for _, y := range items {
+				said = append(said, y)
+			}
+		default:
+			if strings.TrimSpace(x.Text) != "" {
+				said = append(said, Row{"role": "assistant", "content": x.Text})
+			}
+			for _, c := range x.Calls {
+				said = append(said, Row{"type": "function_call", "call_id": c.ID, "name": c.Name, "arguments": string(encode(orEmpty(c.In)))})
+			}
+		}
+	}
+	var out struct {
+		Status     string
+		Error      struct{ Code string }
+		Incomplete struct{ Reason string } `json:"incomplete_details"`
+		Output     []json.RawMessage
+		Usage      struct {
+			Input   int `json:"input_tokens"`
+			Output  int `json:"output_tokens"`
+			Details struct {
+				Kept    int `json:"cached_tokens"`
+				Keeping int `json:"cache_write_tokens"`
+			} `json:"input_tokens_details"`
+		}
+	}
+	if e := r.call(ctx, "POST", "/v1/responses", Row{"model": r.model, "instructions": q.Rules, "input": said, "tools": tools, "store": false, "max_output_tokens": mostWritten}, &out); e != nil {
+		return ModelAnswer{}, e
+	}
+	u := out.Usage
+	a := ModelAnswer{Read: u.Input, Written: u.Output, Cost: r.price.cost(max(0, u.Input-u.Details.Kept-u.Details.Keeping), u.Details.Kept, u.Details.Keeping, u.Output), Raw: encode(out.Output)}
+	broken, no := false, false
+	for _, raw := range out.Output {
+		var c struct {
+			Type, Name, Arguments string
+			Call                  string `json:"call_id"`
+			Content               []struct{ Type, Text string }
+		}
+		if json.Unmarshal(raw, &c) != nil {
+			continue
+		}
+		switch c.Type {
+		case "message":
+			for _, y := range c.Content {
+				if y.Type == "output_text" {
+					a.say(y.Text)
+				}
+				no = no || y.Type == "refusal"
+			}
+		case "function_call":
+			in, ok := calledIn(c.Arguments)
+			broken = broken || !ok
+			a.Calls = append(a.Calls, ModelCall{ID: c.Call, Name: c.Name, In: in})
+		}
+	}
+	switch {
+	case out.Status == "incomplete" && out.Incomplete.Reason != "content_filter", broken:
+		a.stop(modelCut)
+	case out.Status == "incomplete", no:
+		a.stop(modelRefused)
+	case out.Status != "completed":
+		a.stop("The model did not answer. Try again in a moment.")
+	}
+	return a, nil
+}
+
+// toldModel is the result of a call for a provider that has no word for a failure.
+func toldModel(x ModelTurn) string {
+	if x.Wrong {
+		return "This failed: " + x.Text
+	}
+	return cmp.Or(x.Text, "Nothing.")
+}
+
+// openrouterAnswer speaks the chat completions of OpenRouter, which passes them
+// on to many providers. Only those get them that do not keep what they read.
+func openrouterAnswer(ctx context.Context, r *remote, q ModelQuestion) (ModelAnswer, error) {
+	tools := []Row{}
+	for _, t := range q.Tools {
+		tools = append(tools, Row{"type": "function", "function": Row{"name": t["name"], "description": t["description"], "parameters": t["inputSchema"]}})
+	}
+	said := []any{Row{"role": "system", "content": q.Rules}}
+	for _, x := range q.Said {
+		switch {
+		case x.Who == "person":
+			said = append(said, Row{"role": "user", "content": x.Text})
+		case x.Who == "tool":
+			said = append(said, Row{"role": "tool", "tool_call_id": x.Call, "content": toldModel(x)})
+		case x.Raw != nil:
+			said = append(said, x.Raw)
+		default:
+			one := Row{"role": "assistant", "content": x.Text}
+			calls := []Row{}
+			for _, c := range x.Calls {
+				calls = append(calls, Row{"id": c.ID, "type": "function", "function": Row{"name": c.Name, "arguments": string(encode(orEmpty(c.In)))}})
+			}
+			if len(calls) > 0 {
+				one["tool_calls"] = calls
+			}
+			said = append(said, one)
+		}
+	}
+	var out struct {
+		Error   *struct{ Code any }
+		Choices []struct {
+			Finish  string `json:"finish_reason"`
+			Error   *struct{ Code any }
+			Message json.RawMessage
+		}
+		Usage struct {
+			Prompt     int `json:"prompt_tokens"`
+			Completion int `json:"completion_tokens"`
+			Cost       *float64
+			Own        bool `json:"is_byok"`
+			Details    struct {
+				Upstream float64 `json:"upstream_inference_cost"`
+			} `json:"cost_details"`
+		}
+	}
+	if e := r.call(ctx, "POST", "/api/v1/chat/completions", Row{"model": r.model, "messages": said, "tools": tools, "max_tokens": mostWritten, "usage": Row{"include": true},
+		"provider": Row{"data_collection": "deny", "require_parameters": true}}, &out); e != nil {
+		return ModelAnswer{}, e
+	}
+	if out.Error != nil || len(out.Choices) == 0 {
+		return ModelAnswer{}, &modelTrouble{"The model behind OpenRouter did not answer. Try again in a moment.", "OpenRouter gave no answer"}
+	}
+	u, c := out.Usage, out.Choices[0]
+	a := ModelAnswer{Read: u.Prompt, Written: u.Completion, Raw: c.Message}
+	if u.Cost != nil {
+		if a.Cost = *u.Cost; u.Own {
+			a.Cost += u.Details.Upstream
+		}
+	} else {
+		a.Cost = r.price.cost(u.Prompt, 0, 0, u.Completion)
+	}
+	var m struct {
+		Content any
+		Calls   []struct {
+			ID       string
+			Function struct{ Name, Arguments string }
+		} `json:"tool_calls"`
+	}
+	if json.Unmarshal(c.Message, &m) != nil {
+		return a, &modelTrouble{"The model behind OpenRouter did not answer. Try again in a moment.", "OpenRouter gave no message"}
+	}
+	text, _ := m.Content.(string)
+	a.say(text)
+	broken := false
+	for _, y := range m.Calls {
+		in, ok := calledIn(y.Function.Arguments)
+		broken = broken || !ok
+		a.Calls = append(a.Calls, ModelCall{ID: y.ID, Name: y.Function.Name, In: in})
+	}
+	switch {
+	case c.Finish == "length", broken:
+		a.stop(modelCut)
+	case c.Finish == "content_filter":
+		a.stop(modelRefused)
+	case c.Finish == "error", c.Error != nil:
+		a.stop("The model did not answer. Try again in a moment.")
+	}
+	return a, nil
+}
+
+// unsigned tells Google that a call comes from an earlier conversation, of
+// which the thoughts are not kept.
+const unsigned = "skip_thought_signature_validator"
+
+// ownCall starts the name of calls that Google gave no name.
+const ownCall = "bk-call-"
+
+func googleAnswer(ctx context.Context, r *remote, q ModelQuestion) (ModelAnswer, error) {
+	tools := []Row{}
+	for _, t := range q.Tools {
+		tools = append(tools, Row{"name": t["name"], "description": t["description"], "parametersJsonSchema": t["inputSchema"]})
+	}
+	said := []Row{}
+	add := func(part Row) {
+		if n := len(said); n > 0 && said[n-1]["role"] == "user" {
+			said[n-1]["parts"] = append(said[n-1]["parts"].([]Row), part)
+			return
+		}
+		said = append(said, Row{"role": "user", "parts": []Row{part}})
+	}
+	names := map[string]string{}
+	for _, x := range q.Said {
+		for _, c := range x.Calls {
+			names[c.ID] = c.Name
+		}
+		switch {
+		case x.Who == "person":
+			// A question starts a turn of its own.
+			said = append(said, Row{"role": "user", "parts": []Row{{"text": x.Text}}})
+		case x.Who == "tool":
+			answer := Row{"name": names[x.Call], "response": Row{"result": x.Text}}
+			if x.Wrong {
+				answer["response"] = Row{"error": x.Text}
+			}
+			if !strings.HasPrefix(x.Call, ownCall) {
+				answer["id"] = x.Call
+			}
+			add(Row{"functionResponse": answer})
+		case x.Raw != nil:
+			said = append(said, Row{"role": "model", "parts": x.Raw})
+		default:
+			parts := []Row{}
+			if strings.TrimSpace(x.Text) != "" {
+				parts = append(parts, Row{"text": x.Text})
+			}
+			for j, c := range x.Calls {
+				part := Row{"functionCall": Row{"id": c.ID, "name": c.Name, "args": orEmpty(c.In)}}
+				if j == 0 {
+					part["thoughtSignature"] = unsigned
+				}
+				parts = append(parts, part)
+			}
+			if len(parts) > 0 {
+				said = append(said, Row{"role": "model", "parts": parts})
+			}
+		}
+	}
+	var out struct {
+		Candidates []struct {
+			Content struct{ Parts []json.RawMessage }
+			Finish  string `json:"finishReason"`
+		}
+		Usage struct {
+			Prompt   int `json:"promptTokenCount"`
+			Kept     int `json:"cachedContentTokenCount"`
+			Written  int `json:"candidatesTokenCount"`
+			Thoughts int `json:"thoughtsTokenCount"`
+			Tools    int `json:"toolUsePromptTokenCount"`
+		} `json:"usageMetadata"`
+	}
+	if e := r.call(ctx, "POST", "/v1beta/models/"+url.PathEscape(r.model)+":generateContent", Row{"systemInstruction": Row{"parts": []Row{{"text": q.Rules}}}, "contents": said,
+		"tools": []Row{{"functionDeclarations": tools}}, "generationConfig": Row{"maxOutputTokens": mostWritten}}, &out); e != nil {
+		return ModelAnswer{}, e
+	}
+	u := out.Usage
+	a := ModelAnswer{Read: u.Prompt + u.Tools, Written: u.Written + u.Thoughts, Cost: r.price.cost(max(0, u.Prompt-u.Kept)+u.Tools, u.Kept, 0, u.Written+u.Thoughts)}
+	if len(out.Candidates) == 0 {
+		a.stop(modelRefused)
+		return a, nil
+	}
+	c := out.Candidates[0]
+	a.Raw = encode(c.Content.Parts)
+	for _, raw := range c.Content.Parts {
+		var p struct {
+			Text    string
+			Thought bool
+			Call    *struct {
+				ID, Name string
+				Args     Row
+			} `json:"functionCall"`
+		}
+		if json.Unmarshal(raw, &p) != nil || p.Thought {
+			continue
+		}
+		if p.Call != nil {
+			a.Calls = append(a.Calls, ModelCall{ID: cmp.Or(p.Call.ID, fmt.Sprintf("%s%d-%d", ownCall, len(q.Said), len(a.Calls))), Name: p.Call.Name, In: orEmpty(p.Call.Args)})
+		} else {
+			// A text comes in pieces that belong together.
+			a.Text += p.Text
+		}
+	}
+	switch c.Finish {
+	case "STOP":
+	case "MAX_TOKENS":
+		a.stop(modelCut)
+	case "MALFORMED_FUNCTION_CALL", "UNEXPECTED_TOOL_CALL", "TOO_MANY_TOOL_CALLS", "MALFORMED_RESPONSE", "MISSING_THOUGHT_SIGNATURE", "OTHER":
+		a.stop("The model got stuck. Try to ask it in another way.")
+	default:
+		a.stop(modelRefused)
+	}
+	return a, nil
+}
+
+// priced adds what is known about the price.
+func priced(id, name string) offered {
+	p, _ := priceOf(id)
+	return offered{ID: id, Name: cmp.Or(name, id), In: p.in, Out: p.out}
+}
+
+func anthropicModels(ctx context.Context, r *remote) (list []offered, e error) {
+	var out struct {
+		Data []struct {
+			ID   string
+			Name string `json:"display_name"`
+		}
+	}
+	e = r.call(ctx, "GET", "/v1/models?limit=1000", nil, &out)
+	for _, x := range out.Data {
+		list = append(list, priced(x.ID, x.Name))
+	}
+	return
+}
+
+// OpenAI lists every kind of model without saying what each is for.
+var (
+	forWords    = regexp.MustCompile(`^(gpt-[5-9]|gpt-\d\d|o\d)`)
+	notForWords = regexp.MustCompile(`audio|realtime|image|transcribe|tts|search|codex|chat|live|instruct|embedding|moderation`)
+)
+
+func openaiModels(ctx context.Context, r *remote) (list []offered, e error) {
+	var out struct {
+		Data []struct {
+			ID      string
+			Created float64
+		}
+	}
+	e = r.call(ctx, "GET", "/v1/models", nil, &out)
+	slices.SortStableFunc(out.Data, func(x, y struct {
+		ID      string
+		Created float64
+	}) int {
+		return cmp.Compare(y.Created, x.Created)
+	})
+	for _, x := range out.Data {
+		if forWords.MatchString(x.ID) && !notForWords.MatchString(x.ID) {
+			list = append(list, priced(x.ID, ""))
+		}
+	}
+	return
+}
+
+func googleModels(ctx context.Context, r *remote) (list []offered, e error) {
+	var out struct {
+		Models []struct {
+			Name    string
+			Display string   `json:"displayName"`
+			Does    []string `json:"supportedGenerationMethods"`
+		}
+	}
+	e = r.call(ctx, "GET", "/v1beta/models?pageSize=1000", nil, &out)
+	for _, x := range out.Models {
+		id := strings.TrimPrefix(x.Name, "models/")
+		if strings.HasPrefix(id, "gemini-") && slices.Contains(x.Does, "generateContent") && !notForWords.MatchString(id) {
+			list = append(list, priced(id, x.Display))
+		}
+	}
+	// The ones with a known price are the current ones.
+	slices.SortStableFunc(list, func(x, y offered) int { return cmp.Compare(min(1, y.In), min(1, x.In)) })
+	return
+}
+
+func openrouterModels(ctx context.Context, r *remote) (list []offered, e error) {
+	// Everybody can read the list, so the key is tried first.
+	if e = r.call(ctx, "GET", "/api/v1/key", nil, &Row{}); e != nil {
+		return
+	}
+	var out struct {
+		Data []struct {
+			ID, Name string
+			Pricing  struct{ Prompt, Completion string }
+		}
+	}
+	e = r.call(ctx, "GET", "/api/v1/models?supported_parameters=tools", nil, &out)
+	for _, x := range out.Data {
+		in, _ := strconv.ParseFloat(x.Pricing.Prompt, 64)
+		written, _ := strconv.ParseFloat(x.Pricing.Completion, 64)
+		if in < 0 || written < 0 {
+			continue // It varies, so a budget cannot count with it.
+		}
+		list = append(list, offered{ID: x.ID, Name: cmp.Or(x.Name, x.ID), In: fourDecimals(in * 1e6), Out: fourDecimals(written * 1e6)})
+	}
+	return
+}
+func fourDecimals(v float64) float64 {
+	f, _ := strconv.ParseFloat(strconv.FormatFloat(v, 'f', 4, 64), 64)
+	return f
+}
