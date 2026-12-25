@@ -239,10 +239,12 @@ func inOrder(rows []Row) {
 
 // unborn tells whether a link leads to a record that is not stored yet, such as
 // a document that is being made. Nothing in PostgreSQL can refer to it, so
-// nobody has to ask.
+// nobody has to ask. While this process takes over what another saved, the
+// index is ahead of the records in memory, and those do not tell.
 func (h *far) unborn(f Field, value any) bool {
 	id, ok := value.(float64)
-	return ok && f.Ref != "" && int(id) > h.a.main().state.last(f.Ref)
+	s := h.a.main().state
+	return ok && f.Ref != "" && s.index.revision == s.Revision && int(id) > s.last(f.Ref)
 }
 
 // where lists the records with a value, in order.
@@ -1074,7 +1076,7 @@ func (a *Engine) attempt(w http.ResponseWriter, r *http.Request, serve func(w ht
 
 // mostFollowed is how many records of a long list one process takes over from
 // another. After more, it asks PostgreSQL again for whatever it needs.
-const mostFollowed = 2000
+var mostFollowed = 2000
 
 // followed is what another process made of some records of a list that stays in
 // PostgreSQL.

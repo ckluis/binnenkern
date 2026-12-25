@@ -27,6 +27,17 @@ func TestTakeOver(t *testing.T) {
 	}
 	first.Close()
 	o.InitDatabase = false
+	entries := takeOver(t, o)
+	// Now the entries fit in memory and their lines do not. What the others saved
+	// is also taken over in bulk, without a look at each record.
+	mostFollowed = 1
+	defer func() { mostFollowed = 2000 }()
+	o.KeepRows = entries
+	takeOver(t, o)
+}
+
+// takeOver saves on three servers and gives how many entries there are then.
+func takeOver(t *testing.T, o Options) int {
 	var servers []*Engine
 	for range 3 {
 		a, e := Open(o)
@@ -35,6 +46,9 @@ func TestTakeOver(t *testing.T) {
 		}
 		t.Cleanup(a.Close)
 		servers = append(servers, a)
+	}
+	if h := servers[0].state.index.far; o.KeepRows > 0 && (h["entry_lines"] == nil || h["entries"] != nil) {
+		t.Fatal("the wrong lists are in memory")
 	}
 	send := func(a *Engine, method, path, body string) (int, Row) {
 		r := httptest.NewRequest(method, "http://localhost"+path, strings.NewReader(body))
@@ -102,6 +116,7 @@ func TestTakeOver(t *testing.T) {
 			t.Errorf("no %s were compared", what)
 		}
 	}
+	return servers[0].state.size("entries")
 }
 
 func remembers(t *testing.T, a *Engine, compared map[string]int) {
