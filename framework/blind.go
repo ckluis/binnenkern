@@ -20,6 +20,9 @@ type Blind struct {
 	// record in About makes out of them, such as an average.
 	Fields []string
 	Above  []string `json:"Above,omitempty"`
+	// Drafts keeps the fields of a record back from everybody else for as long as
+	// it is owed, so that nobody reads along while somebody still writes.
+	Drafts bool `json:"Drafts,omitempty"`
 }
 
 func (a *Engine) checkBlind() error {
@@ -113,6 +116,12 @@ func (a *Engine) keptBack(route string, id int) (out []string) {
 		if from != route && r.field(b.About).Ref != route {
 			continue
 		}
+		if b.Drafts && from == route {
+			if x := main.state.find(route, id); x != nil && num(x[r.field(b.Person).Key]) != a.actor.User && main.inView(r, b.While)(x) {
+				out = append(out, b.Fields...)
+				continue
+			}
+		}
 		owed := a.owes(from)
 		if len(owed) == 0 {
 			continue
@@ -135,8 +144,17 @@ func (a *Engine) partly(f Field) bool {
 		return false
 	}
 	for from, b := range a.config.Blind {
-		if (slices.Contains(b.Fields, f.Name) || slices.Contains(b.Above, f.Name)) && len(a.owes(from)) > 0 {
+		mine := slices.Contains(b.Fields, f.Name)
+		if (mine || slices.Contains(b.Above, f.Name)) && len(a.owes(from)) > 0 {
 			return true
+		}
+		if mine && b.Drafts {
+			main := a.main()
+			r := main.resource(from)
+			person := r.field(b.Person).Key
+			if slices.ContainsFunc(main.state.all(from), func(x Row) bool { return num(x[person]) != a.actor.User && main.inView(r, b.While)(x) }) {
+				return true
+			}
 		}
 	}
 	return false

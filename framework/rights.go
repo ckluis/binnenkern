@@ -62,6 +62,10 @@ func (a *Engine) Rights() []string {
 			}
 			if slices.Contains(p.Inside, r.Route) {
 				how = append(how, "as a member of its group")
+				if home, _ := a.circleOf(r.Route); a.config.Circles[home].Shown[r.Route] != "" {
+					view := a.config.Circles[home].Shown[r.Route]
+					how[len(how)-1] += " in " + view + " " + short(a.config.Views[r.Route][view])
+				}
 			}
 			if home, _ := a.circleOf(r.Route); home != "" && a.config.Circles[home].Private != "" {
 				how = append(how, "not in private groups of others")
@@ -71,6 +75,9 @@ func (a *Engine) Rights() []string {
 			}
 			if b, ok := a.config.Blind[r.Route]; ok {
 				how = append(how, "without "+strings.Join(b.Fields, " ")+" of others about the same "+b.About+" while its own is "+b.While)
+				if b.Drafts {
+					how = append(how, "without "+strings.Join(b.Fields, " ")+" of others in "+b.While)
+				}
 			}
 			if c := a.config.Calendar; c != nil && r.Route == c.Meetings.Resource {
 				how = append(how, "or in it through "+c.People.Resource)

@@ -19,6 +19,11 @@ type Keeper struct {
 	// long as they are, nobody else passes the record on. Not an administrator
 	// either, who can take them out first, for everybody to see.
 	Inside bool `json:"Inside,omitempty"`
+	// Adds holds them to new records as well, such as the shifts of a team.
+	Adds bool `json:"Adds,omitempty"`
+	// Actions are open to whoever has them, such as taking a free shift. Their
+	// own scope and gates decide about them.
+	Actions []string `json:"Actions,omitempty"`
 	// Explanation says it in the words of the screen.
 	Explanation string
 }
@@ -41,6 +46,11 @@ func (a *Engine) checkKeepers() error {
 		for _, role := range k.Roles {
 			if _, ok := a.config.Policies[role]; !ok {
 				return fmt.Errorf("unknown role %s keeps %s", role, route)
+			}
+		}
+		for _, name := range k.Actions {
+			if d, ok := a.config.Actions[name]; !ok || d.Resource != route {
+				return fmt.Errorf("unknown action %s on %s", name, route)
 			}
 		}
 	}
@@ -68,11 +78,26 @@ func (a *Engine) mayKeep(s *State, route string, x Row) bool {
 	return a.member(s, home, num(at), a.actor.User)
 }
 
+// addsAsKeeper refuses a record in a place that somebody else looks after. It
+// runs once the record knows who that is.
+func (a *Engine) addsAsKeeper(s *State, r Resource, before, x Row, create bool, action string) error {
+	k, ok := a.config.Keepers[r.Route]
+	if !ok || !k.Adds || slices.Contains(k.Actions, action) || action == swapAction {
+		return nil
+	}
+	// A record that moves to another place needs its keeper there too.
+	moved := k.Person != "" && before[r.field(k.Person).Key] != x[r.field(k.Person).Key]
+	if (create || moved) && !a.mayKeep(s, r.Route, x) {
+		return refused{forbidden, k.Explanation}
+	}
+	return nil
+}
+
 // byKeeper refuses a change by somebody who only uses the record. Nobody puts one
 // into a group of others either.
-func (a *Engine) byKeeper(s *State, r Resource, before, x Row, create bool) error {
+func (a *Engine) byKeeper(s *State, r Resource, before, x Row, create bool, action string) error {
 	k, ok := a.config.Keepers[r.Route]
-	if !ok {
+	if !ok || slices.Contains(k.Actions, action) || action == swapAction {
 		return nil
 	}
 	home, _ := a.circleOf(r.Route)

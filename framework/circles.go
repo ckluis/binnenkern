@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"fmt"
 	"slices"
+	"strings"
 )
 
 // Circle is a group of people whose records can be private, such as a team or a
@@ -19,6 +20,9 @@ type Circle struct {
 	Active           string `json:"Active,omitempty"`
 	// Records link to the group with the field named here.
 	Records map[string]string `json:"Records,omitempty"`
+	// Shown names a view for some of those records. Members see one once it is in
+	// that view, such as a shift that is published.
+	Shown map[string]string `json:"Shown,omitempty"`
 	// Creator adds whoever makes the group as its first member.
 	Creator bool `json:"Creator,omitempty"`
 }
@@ -53,6 +57,13 @@ func (a *Engine) checkCircles() error {
 				if d.Records[name] != "" && other != route {
 					return fmt.Errorf("%s belongs to two circles", name)
 				}
+			}
+		}
+	}
+	for home, c := range a.config.Circles {
+		for route, view := range c.Shown {
+			if c.Records[route] == "" || !a.steady(route, view) {
+				return fmt.Errorf("the members of %s need a view of %s that does not change with the day", home, route)
 			}
 		}
 	}
@@ -160,6 +171,9 @@ func (a *Engine) withCircle(route, alias, rules string, bind func(any) string) s
 		return rules // a value that is bound has to be used
 	}
 	open, inside := a.withinSQL(route, alias, bind)
+	if home, _ := a.circleOf(route); joined && a.config.Circles[home].Shown[route] != "" {
+		inside = "(" + inside + " AND " + strings.Join(a.conditionsSQL(route, a.config.Circles[home].Shown[route], func(k string) string { return alias + "." + q(k) }, bind), " AND ") + ")"
+	}
 	if joined {
 		return "((" + cmp.Or(rules, "true") + ") AND " + cmp.Or(open, "true") + " OR " + inside + ")"
 	}

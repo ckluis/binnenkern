@@ -221,11 +221,17 @@ func (a *Engine) applyOperation(s *State, r Resource, id int, input Row, runRule
 		x[f.Key] = v
 	}
 	if action != keptAction {
-		if err := a.byKeeper(s, r, before, x, create); err != nil {
+		if err := a.byKeeper(s, r, before, x, create, action); err != nil {
 			return nil, err
 		}
 	}
+	a.readClock(r, before, x)
 	a.fill(s, r, before, x, input, create)
+	if action != keptAction {
+		if err := a.addsAsKeeper(s, r, before, x, create, action); err != nil {
+			return nil, err
+		}
+	}
 	if err := a.grows(s, r, before, x, input, create); err != nil {
 		return nil, err
 	}
@@ -270,6 +276,9 @@ func (a *Engine) applyOperation(s *State, r Resource, id int, input Row, runRule
 	if err := a.countDays(s, r, before, x); err != nil {
 		return nil, err
 	}
+	if err := a.countHours(s, r, before, x); err != nil {
+		return nil, err
+	}
 	if err := a.keepsCalendar(s, r, before, x, create, action); err != nil {
 		return nil, err
 	}
@@ -280,6 +289,9 @@ func (a *Engine) applyOperation(s *State, r Resource, id int, input Row, runRule
 		return nil, err
 	}
 	if err := a.apart(s, r, before, x, create); err != nil {
+		return nil, err
+	}
+	if err := a.apartHours(s, r, before, x, create, action); err != nil {
 		return nil, err
 	}
 	if c := a.config.Rollup; c != nil && c.Child == r.Route && c.Phase != nil && !create && len(changed) > 0 {
@@ -374,6 +386,9 @@ func (a *Engine) applyOperation(s *State, r Resource, id int, input Row, runRule
 		return nil, err
 	}
 	if err := a.rounds(s, r, before, x, create); err != nil {
+		return nil, err
+	}
+	if err := a.swaps(s, r, before, x, create, action); err != nil {
 		return nil, err
 	}
 	a.frees(s, r, before, x)

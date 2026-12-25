@@ -101,6 +101,9 @@ func (a *Engine) planEdit(r Resource, in Row) ExecutionPlan {
 	if _, days := a.config.Ranges[r.Route]; days {
 		return full("Days in a row")
 	}
+	if a.hasHours(r.Route) {
+		return full("Hours that cannot overlap")
+	}
 	for _, b := range a.config.Allowances {
 		if b.Rights.Resource == r.Route {
 			return full("Rights that move on")

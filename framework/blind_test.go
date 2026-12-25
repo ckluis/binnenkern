@@ -114,3 +114,38 @@ func TestBlindIsChecked(t *testing.T) {
 		t.Error(e)
 	}
 }
+
+// A text that somebody still writes is theirs, also for people who owe nothing.
+func TestBlindDrafts(t *testing.T) {
+	o := Options{Dir: blindApp(t, `"While":"asked",`, `"While":"asked","Drafts":true,`), File: filepath.Join(t.TempDir(), "state.json"), HoldSchedules: true,
+		Identities: []Identity{{Login: "boss", User: 1, Role: "admin", Secret: "boss"}, {Login: "ada", User: 2, Role: "helper", Secret: "ada"}, {Login: "ben", User: 3, Role: "helper", Secret: "ben"}}}
+	first := o
+	first.Identities = o.Identities[:1]
+	a, e := Open(first)
+	if e != nil {
+		t.Fatal(e)
+	}
+	desk{t, a}.post("boss", "/api/users", `{"usr_name":"Cleo"}`, 200)
+	a.Close()
+	if a, e = Open(o); e != nil {
+		t.Fatal(e)
+	}
+	defer a.Close()
+	d := desk{t, a}
+	d.post("boss", "/api/tickets", `{"tic_name":"Case"}`, 200)
+	d.post("boss", "/api/notes", `{"not_tic_fk":1,"not_usr_fk":2,"not_words":"Half a thought"}`, 200)
+	reads := func(who string, want bool) {
+		t.Helper()
+		if got := strings.Contains(d.get(who, "/api/notes", 200)+d.get(who, "/api/notes/1", 200), "Half a thought"); got != want {
+			t.Fatal(who, got)
+		}
+	}
+	reads("ada", true)
+	reads("ben", false)
+	reads("boss", true)
+	if b := a.as(o.Identities[2]); !b.partly(*a.resource("notes").field("not_words")) {
+		t.Fatal("PostgreSQL searches in a draft")
+	}
+	d.post("ada", "/api/actions/mark", `{"id":1,"version":1,"not_mark":3,"not_words":"Half a thought more"}`, 200)
+	reads("ben", true)
+}

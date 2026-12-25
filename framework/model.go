@@ -253,6 +253,8 @@ type Config struct {
 	// Plans put records on a timeline. Weeks let people enter a week at once.
 	Plans map[string]Plan `json:"Plans,omitempty"`
 	Weeks map[string]Week `json:"Weeks,omitempty"`
+	// Stretches cover hours of a person, such as shifts and time on the clock.
+	Stretches map[string]Stretch `json:"Stretches,omitempty"`
 	// Combinations make a record for each combination of choices, such as the
 	// sizes and colors of a shirt.
 	Combinations map[string]Combination `json:"Combinations,omitempty"`
@@ -1226,6 +1228,9 @@ func (a *Engine) checkModel() error {
 		return err
 	}
 	if err := a.checkRanges(); err != nil {
+		return err
+	}
+	if err := a.checkStretches(); err != nil {
 		return err
 	}
 	if err := a.checkRulebooks(); err != nil {

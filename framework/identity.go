@@ -310,7 +310,11 @@ func (a *Engine) as(id Identity) *Engine {
 		visible[res.Route] = rules
 		if shut, member := a.encircled(res.Route, id.User); shut != nil {
 			inside := slices.Contains(policy.Inside, res.Route)
-			visible[res.Route] = func(x Row) bool { return inside && member(x) || rules(x) && !shut(x) }
+			shown := func(Row) bool { return true }
+			if home, _ := a.circleOf(res.Route); a.config.Circles[home].Shown[res.Route] != "" {
+				shown = a.inView(a.resource(res.Route), a.config.Circles[home].Shown[res.Route])
+			}
+			visible[res.Route] = func(x Row) bool { return inside && member(x) && shown(x) || rules(x) && !shut(x) }
 		}
 	}
 	scope := &scoped{root: a.state, seen: map[string]map[int]Row{}, list: map[string][]Row{}}

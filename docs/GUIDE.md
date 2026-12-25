@@ -1092,7 +1092,7 @@ Several people talk to an applicant, and each of them should make up their own m
 }}
 ```
 
-As long as somebody has a record in the view `While` about an applicant, the `Fields` of other people's records about that applicant are empty for them, and so are the fields in `Above` on the applicant, such as an average. That goes for pages, lists, searches, filters, totals, the history and the API. Their own records and other applicants are not affected. Whoever has nothing left to judge reads everything, and so does an administrator. The app says at the start when a formula or a report would give away what is kept back.
+As long as somebody has a record in the view `While` about an applicant, the `Fields` of other people's records about that applicant are empty for them, and so are the fields in `Above` on the applicant, such as an average. `"Drafts": true` also keeps the `Fields` of a record from everybody but its person for as long as it is in `While`, so nobody reads along while somebody still writes. That goes for pages, lists, searches, filters, totals, the history and the API. Their own records and other applicants are not affected. Whoever has nothing left to judge reads everything, and so does an administrator. The app says at the start when a formula or a report would give away what is kept back.
 
 `keptBack "interviews" .itv_id` tells a page that something is missing, so that it can say why.
 
@@ -1253,6 +1253,8 @@ Everybody uses an open channel, but not everybody may rename it. `Keepers` names
 ```
 
 `Person` is a link to a user, `Members` lets everybody in the [circle](#keep-a-team-private) of the record do it, and `Roles` do it everywhere. Administrators always can. With `"Inside": true` the `Person` has to be in the circle, and as long as they are, only they pass the record on, so that an administrator cannot quietly take a private group away from somebody. Taking them out of it first is possible, and the others in the group see it. `editable "channels" .chn_id` tells a page whether to offer the change, and the server refuses it with your `Explanation`.
+
+A new record can be made by everybody who may create one. With `"Adds": true`, only its keeper can, which suits a link to a person that follows from another record, such as the lead of a team. `Actions` lists actions that others may run as well, such as taking a free shift.
 
 ### Show changes at once
 
@@ -1947,6 +1949,37 @@ The refusal says what the caller may approve and who is next: *You can approve u
 
 Weekends and closed days come from the calendar in `Clocks`. When a calendar changes, the days are counted again. `away "leave" "2027-01"` returns one row per person and one cell per day, with `rest` for the days that person does not work. Everyone sees the ranges in the `Public` view, and only people who may read the record see what it is for. `daysOff` counts the days of one person between two dates, and `openDays` those of a calendar.
 
+### Hours of a day
+
+`Stretches` is for records that cover hours of a person on a day, such as shifts and the time on the clock.
+
+```json
+"Stretches": {"clockings": {"Label": "Clock time", "Person": "clk_usr_fk", "Day": "clk_date", "From": "clk_from", "To": "clk_to",
+  "Start": "clk_start", "End": "clk_end", "Hours": "clk_hours", "Open": "counted", "Most": 16, "Refusal": "The clock ran for more than 16 hours. Say when you stopped."}}
+```
+
+People read and write `Day`, `From` and `To`, by the clock on the wall in the time zone of the application. The app keeps `Start` and `End` as moments next to them, so the hours are right on a day when the clocks change. A stretch that ends before it starts ends on the next day. An action can set `Start` or `End` to `$now` instead, and the day and the times follow. `Break` names a number of minutes that does not count.
+
+One person cannot have two stretches in the view `Open` at the same time. A stretch without an end still runs, so nobody clocks in twice.
+
+`Roster` plans them for a team, which is a [circle](#keep-a-team-private):
+
+```json
+"Stretches": {"work_shifts": {"Label": "Shift", "Person": "wsh_usr_fk", "Day": "wsh_date", "From": "wsh_from", "To": "wsh_to", "Break": "wsh_break",
+  "Start": "wsh_start", "End": "wsh_end", "Hours": "wsh_hours", "Open": "counted",
+  "Roster": {"Team": "wsh_tem_fk", "Draft": "drafts", "Shared": "published", "Publish": "publish_shift", "Changed": "wsh_changed", "Away": "leave", "Rest": 11,
+    "Swaps": {"Resource": "shift_swaps", "Of": "sws_wsh_fk", "Back": "sws_wsh_back_fk", "From": "sws_usr_from_fk", "To": "sws_usr_to_fk",
+      "State": "sws_status", "Open": "open", "Done": "Done", "Lapsed": "Lapsed"}}}}
+```
+
+- A stretch without a person is free. Only members of the team can be planned, and nobody on a day they have off according to `Away`.
+- `Changed` turns yes when somebody else changes a published stretch, until an action of the person turns it off.
+- `roster "work_shifts" 3 "2027-01-11"` returns the week of a team: `people` with a cell for each of their `days`, the `free` stretches, `hours` and the number of `drafts`. `plans` tells whether the caller may change it. A stretch has `tight` with the hours since the one before when that is less than `Rest`.
+- `POST /api/roster/work_shifts` with `team`, `start` and `do=copy` plans the next `weeks` the same way, as drafts. Whoever is away leaves a free stretch, and a week that is copied twice is planned once. `do=publish` runs `Publish` on all drafts of the week, or on none.
+- When a swap gets the state `Done`, its stretches change hands, and both people need to be free then. An open swap gets the state `Lapsed` when one of its stretches changes.
+
+Use `Keepers` with `Adds` to let only the lead of a team plan, and `Shown` in `Circles` to keep drafts from the members.
+
 ### Balances that build up
 
 `Allowances` takes the days of a range from a right with a period, such as 25 days of holiday in 2027.
@@ -2489,7 +2522,7 @@ In a page, `states "tasks" $team` lists the steps in order.
   "Active": "tmb_active", "Creator": true, "Records": {"tasks": "tsk_tem_fk", "cycles": "cyc_tem_fk"}}}
 ```
 
-`Creator` makes whoever opens a team its first member. With `Active`, a yes or no on the membership, somebody who left stays in the list and sees nothing more. In `Policies`, `"Inside": ["tasks"]` gives a role the records of the teams it belongs to, next to its own. Somebody in such a role who is not a member can send work to a team that looks at new work first, but cannot let it into the plan.
+`"Shown": {"work_shifts": "published"}` shows the members only the records in that view, so that a draft stays with whoever plans. `Creator` makes whoever opens a team its first member. With `Active`, a yes or no on the membership, somebody who left stays in the list and sees nothing more. In `Policies`, `"Inside": ["tasks"]` gives a role the records of the teams it belongs to, next to its own. Somebody in such a role who is not a member can send work to a team that looks at new work first, but cannot let it into the plan.
 
 An action that only members may do gets a gate:
 
