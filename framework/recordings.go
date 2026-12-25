@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"maps"
 	"net/http"
 	"os"
 	"slices"
@@ -163,7 +164,8 @@ func (a *Engine) recordNow(l *liveCall) {
 	}
 	c := &a.calling
 	t.on, t.at = true, time.Now()
-	for _, x := range l.seats {
+	t.has(l.seats[t.seat])
+	for _, x := range slices.SortedFunc(maps.Values(l.seats), func(a, b *callSeat) int { return cmp.Or(cmp.Compare(a.name, b.name), cmp.Compare(a.id, b.id)) }) {
 		t.has(x)
 	}
 	t.stop.Stop()
