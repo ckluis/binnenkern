@@ -125,7 +125,7 @@ Formulas also accept `min(a, b)`, `max(a, b)` and `ratio(a, b)`, which is a divi
 
 A number can be typed until its lines say it. With `"yields": "cod_parts"`, where `cod_parts` is `sum(cop_rate)`, the rate of a tax code is what somebody enters, and the sum of its parts once it has any. Put `data-live` on its input, and the form shows the sum while the lines are written.
 
-Set `minimum` to 0 on a calculated field to refuse any change that would take it below zero. A balance such as `inv_amount - inv_paid` then stops an overpayment, and stock on hand stops a delivery of goods you do not have. The refusal names the record that ran out. Set `refusal` on a field to say it in your own words.
+Set `minimum` to 0 on a calculated field to refuse any change that would take it below zero. A balance such as `inv_amount - inv_paid` then stops an overpayment, and stock on hand stops a delivery of goods you do not have. The refusal names the record that ran out. Set `refusal` on a field to say it in your own words. With `"finally": true` the limit is judged when the whole change is in. A step on the way may then go past it, such as goods that are held again just before they are back.
 
 A view inside a total has to depend on stored fields of the child records. The app refuses to start when it uses a relative day such as `today`, because the total would change without any record changing. To count lines by the state of their document, copy the state to the line with `from` and `derived`. Lines follow their document, also when an action changes it.
 
@@ -321,7 +321,7 @@ To take in every record that fits instead of asking which, set `"All": true`. `D
 "Attach": {"Each": "posting_lines", "Link": "jln_txr_filed_fk", "Scope": "untaxed", "All": true, "Date": "jln_jrn_fk.jrn_date", "Until": "$txr_until"}
 ```
 
-An entry that is added later with a date in that period has no link yet, so the next return picks it up.
+An entry that is added later with a date in that period has no link yet, so the next return picks it up. `Earlier` names a view of the own list, such as returns that were opened again. While one of those has an earlier last day, the action is refused, because the loose records of that period belong to it.
 
 ### Rank likely matches
 
@@ -3559,6 +3559,8 @@ Each entry in Workflows in app.json has a Resource and either an On signal or a 
 - An action's own `Set` takes a date relative to today as well, such as `{"rmd_sent": "$today"}`.
 - Create writes a related record with validated constants, source fields such as $opp_id, or a date: $today, $tomorrow, $monthStart, $monthEnd, $lastMonthEnd or a number of days ahead such as $in30days. Once limits a named flow to one run per record. Preserve its name across releases. Existing onboarding markers and legacy fired keys still prevent duplicate kickoffs.
 - Do runs a named action on the source, or on the record named by Of, with everything that action starts: `{"Do": "win_deal", "Of": "$quo_opp_fk"}`. The action takes no input. When the record does not meet its conditions the step is skipped, and the run says so. The app refuses to start when a workflow would start itself again.
+- `$latest(inv_issued)` is the later of today and that day of the source. Use it for what undoes a document, so the opposite entry never comes before the entry itself.
+- A value that starts with `=` is worked out when the rule runs: `{"mov_used": "= min(crl_cost, crl_prd_fk.prd_worth)"}`. It takes numbers of the source and of records it links to, with the same signs and functions as a formula, except the ones that look at other lists or at choices. A rule that repeats over lines sees what the lines before it did.
 - `If` in a step names a value, such as `$sol_to_check`. The step runs, or a line takes part, when it is given and not zero. Of and Each with the same resource change each line of the record itself: `{"Of": "order_lines", "Each": "order_lines", "Set": {"sol_cpl_fk": "$sol_prd_fk.prd_cpl_delivery_fk"}}`.
 - Add puts more lines on the record itself, behind the ones it has. Each names where they come from, and Nonzero the amount that leaves a line out when it is zero: `{"Add": {"Into": "order_lines", "Each": "split_lines", "Nonzero": "sol_quantity", "Values": {"sol_prd_fk": "$sll_sol_fk.sol_prd_fk", "sol_quantity": "$sll_part"}}}`. The link to the record and the position are filled in for you.
 - Emit appends a timeline entry. When applies a named view as a step condition.

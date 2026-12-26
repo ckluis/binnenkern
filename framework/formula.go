@@ -308,6 +308,9 @@ func (a *Engine) checkFormulas() error {
 			if f.Default != nil && (f.Managed || f.Formula != "" || f.Ref != "" && f.Type != "integer" || !relativeDay(*f, f.Default) && !a.isMe(*f) && !isNow(*f, f.Default) && !f.check(f.Default)) {
 				return fmt.Errorf("invalid default for %s", f.Name)
 			}
+			if f.Finally && (f.Formula == "" || f.Minimum == nil && f.Maximum == nil) {
+				return fmt.Errorf("%s has no calculated limit to judge at the end", f.Name)
+			}
 			if f.Yields != "" {
 				if to := r.fieldOrNil(f.Yields); to == nil || to.Formula == "" || to.Unit != f.Unit || to.CurrencyField != f.CurrencyField || !numeric(f) || f.Formula != "" || f.Managed || f.Derived || f.protected() || slices.Contains(formulaNames(to.Formula), f.Name) {
 					return fmt.Errorf("%s cannot yield to %s", f.Name, f.Yields)
@@ -607,7 +610,7 @@ func (f Field) bounds(n float64) error {
 // settles reports whether the limits wait until all lines are in. A total
 // that has to reach something is short while its lines are being written.
 func (f Field) settles(n float64) bool {
-	return f.Minimum != nil && *f.Minimum > 0 && n >= 0
+	return f.Finally || f.Minimum != nil && *f.Minimum > 0 && n >= 0
 }
 
 // carry recalculates the records whose totals include this one. Each touched
@@ -995,6 +998,8 @@ func (a *Engine) effects(d Action, x Row) Row {
 			out[k] = a.whoever()
 		} else if f != nil && isNow(*f, v) {
 			out[k] = a.now().Format(momentText)
+		} else if f != nil && r.laterDay(*f, v) {
+			out[k] = a.later(x[r.field(laterOf(v.(string))[1:]).Key])
 		} else if f != nil && r.ownValue(*f, v, true) != nil {
 			out[k] = x[r.ownValue(*f, v, true).Key]
 		}

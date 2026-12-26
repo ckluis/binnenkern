@@ -28,6 +28,9 @@ type Attach struct {
 	All   bool   `json:"All,omitempty"`
 	Date  string `json:"Date,omitempty"`
 	Until string `json:"Until,omitempty"`
+	// Earlier names a view of the own list. A record in it with an earlier
+	// Until goes first, because what is loose in its period belongs to it.
+	Earlier string `json:"Earlier,omitempty"`
 }
 
 // asks tells whether a caller chooses the records.
@@ -57,12 +60,15 @@ func (a *Engine) checkAttach(name string, d Action) error {
 		return bad
 	}
 	if t.Detach {
-		if t.Scope+t.Amount+t.Equals+t.Suggest+t.Date+t.Until != "" || t.All || len(t.Match) > 0 {
+		if t.Scope+t.Amount+t.Equals+t.Suggest+t.Date+t.Until+t.Earlier != "" || t.All || len(t.Match) > 0 {
 			return bad
 		}
 		return nil
 	}
 	if t.All && t.Amount+t.Suggest != "" || (t.Date == "") != (t.Until == "") {
+		return bad
+	}
+	if t.Earlier != "" && (!t.All || !strings.HasPrefix(t.Until, "$") || r.field(t.Until[1:]) == nil || a.config.Views[r.Route][t.Earlier] == nil) {
 		return bad
 	}
 	if t.Date != "" {
@@ -159,6 +165,16 @@ func (a *Engine) pickAttached(d Action, x, in Row) (Row, []int, error) {
 	if t.All {
 		if a.root != nil {
 			a = a.root
+		}
+		if t.Earlier != "" {
+			r := a.resource(d.Resource)
+			key := r.field(t.Until[1:]).Key
+			in := a.inView(r, t.Earlier)
+			for _, first := range a.narrowed(&a.state, r.Route, t.Earlier) {
+				if in(first) && first["id"] != x["id"] && first[key] != nil && plain(first[key]) < plain(x[key]) {
+					return nil, nil, refused{conflict, fmt.Errorf("%s comes first. It was opened again, and what belongs to it would end up here", numberOf(r, num(first["id"]))).Error()}
+				}
+			}
 		}
 		for _, row := range a.loose(d, x) {
 			ids = append(ids, num(row["id"]))

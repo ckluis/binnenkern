@@ -104,6 +104,10 @@ type Field struct {
 	Lasts *Lapse `json:"lasts,omitempty"`
 	// Judges compares a measured value with its limits.
 	Judges *Judge `json:"judges,omitempty"`
+	// Finally judges the limits of a calculated value when the whole change is
+	// in. On the way there it can be past them, such as while goods that come
+	// back are held before they have arrived.
+	Finally bool `json:"finally,omitempty"`
 	// Refusal explains why a calculated value cannot go past its limits, in
 	// words that say what to do.
 	Refusal string `json:"refusal,omitempty"`

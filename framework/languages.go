@@ -942,7 +942,7 @@ var readWords = map[string]bool{"Label": true, "Title": true, "Answer": true, "S
 var settingName = regexp.MustCompile(`^[a-z][A-Za-z0-9_.]*$`)
 
 // readMaps hold words by the name of something, such as the fields of a page.
-var readMaps = map[string]bool{"Names": true, "ComponentLabels": true, "FeedbackWorkflows": true}
+var readMaps = map[string]bool{"Names": true, "ComponentLabels": true, "FeedbackWorkflows": true, "Refusals": true}
 
 // keptParts are settings with such names that are not words, or that belong to
 // whoever wrote them.

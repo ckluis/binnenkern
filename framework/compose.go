@@ -128,6 +128,12 @@ func (a *Engine) checkValue(target *Field, value any, made []string, from ...*Re
 		return false
 	}
 	ref, ok := value.(string)
+	if sum, worked := strings.CutPrefix(ref, workedOut); worked {
+		return a.checkWorked(target, sum, made, from...)
+	}
+	if inner := laterOf(ref); inner != "" {
+		return target.Type == "date" && a.checkValue(target, inner, made, from...)
+	}
 	if ok && strings.HasPrefix(ref, "-$") {
 		return numeric(target) && (target.Signed || target.Unit == "" && target.CurrencyField == "" && (target.Minimum == nil || *target.Minimum < 0)) && a.checkValue(target, ref[1:], made, from...)
 	}
@@ -201,6 +207,12 @@ func (r *Resource) fieldOrNil(name string) *Field {
 }
 func (a *Engine) valueOf(s *State, value any, made map[string]int, from ...record) any {
 	ref, ok := value.(string)
+	if sum, worked := strings.CutPrefix(ref, workedOut); worked {
+		return a.valueWorked(s, sum, made, from...)
+	}
+	if inner := laterOf(ref); inner != "" {
+		return a.later(a.valueOf(s, inner, made, from...))
+	}
 	if ok && strings.HasPrefix(ref, "-$") {
 		// A minus in front turns an amount around, such as on a credit note.
 		if n, ok := a.valueOf(s, ref[1:], made, from...).(float64); ok && n != 0 {

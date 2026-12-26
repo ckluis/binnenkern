@@ -440,6 +440,27 @@ func (t *tracing) outstanding(s *State, item any, move Row) ([]lot, bool) {
 	return out, len(ways) > 0
 }
 
+// stillOut tells whether a serial number is out because of the document that
+// this move takes back. A number that was received once more, or that went
+// somewhere else after that, has another last move.
+func (t *tracing) stillOut(s *State, item any, move, number Row) bool {
+	e := t.entries
+	last, by := 0, 0
+	for _, x := range s.where(e.Route, e.field(t.Entries.Number).Key, number["id"]) {
+		if id := num(x["id"]); id > last {
+			last, by = id, num(x[e.field(t.Entries.Move).Key])
+		}
+	}
+	for _, way := range t.reverses(s, move) {
+		for _, m := range t.reversing(s, way.link, way.id, map[string]bool{}) {
+			if num(m["id"]) == by {
+				return true
+			}
+		}
+	}
+	return last == 0
+}
+
 // ready lists what a move can take out of its place. A receipt that goes back
 // only gives up what came with it.
 func (t *tracing) ready(s *State, item any, move Row) []lot {
@@ -761,6 +782,11 @@ func (t *tracing) enter(s *State, move, thing Row, given []lot, serial bool, wan
 			return nil, fmt.Errorf("say which serial numbers of %s come back. %s are out", title, plain(asNumber(together(back))))
 		}
 		out, left := takes(back, want)
+		for _, x := range out {
+			if serial && !t.stillOut(s, thing["id"], move, x.row) {
+				return nil, fmt.Errorf("%s of %s came in again after this and is somewhere else now. Undo what came later first", x.name, title)
+			}
+		}
 		if left.Sign() == 0 {
 			return out, nil
 		}
@@ -782,6 +808,9 @@ func (t *tracing) enter(s *State, move, thing Row, given []lot, serial bool, wan
 		if j := slices.IndexFunc(back, func(b lot) bool { return strings.EqualFold(b.name, x.name) }); j >= 0 {
 			if back[j].quantity.Cmp(x.quantity) < 0 {
 				return nil, fmt.Errorf("only %s of %s went out", plain(asNumber(back[j].quantity)), back[j].name)
+			}
+			if serial && !t.stillOut(s, thing["id"], move, back[j].row) {
+				return nil, fmt.Errorf("%s of %s came in again after this and is somewhere else now. Undo what came later first", back[j].name, title)
 			}
 			x.row, x.name = back[j].row, back[j].name
 			continue

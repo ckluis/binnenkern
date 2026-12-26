@@ -388,3 +388,35 @@ func TestBarcode(t *testing.T) {
 		t.Fatal("only ASCII has a bar code")
 	}
 }
+
+// A serial number that arrived once more after it went out has moved on, so
+// what sent it out the first time cannot bring it back.
+func TestNumberThatMovedOn(t *testing.T) {
+	a, e := Open(Options{Dir: pantry(t), Identities: []Identity{{Login: "boss", User: 1, Role: "admin", Secret: "boss"}}})
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer a.Close()
+	d := desk{t, a}
+	arrive := func() {
+		t.Helper()
+		d.post("boss", "/api/moves", `{"mov_goo_fk":2,"mov_shl_fk":1,"mov_in":1,"mov_arr_fk":1,"mov_numbers":"SN1"}`, 200)
+	}
+	sell := func(id int) {
+		t.Helper()
+		d.post("boss", "/api/sales", `{"sal_name":"Sale","sale_lines":[{"sli_goo_fk":2,"sli_quantity":1,"sli_numbers":"SN1"}]}`, 200)
+		d.post("boss", "/api/actions/ship", fmt.Sprintf(`{"id":%d,"version":1}`, id), 200)
+	}
+	undo := func(id, want int) string {
+		t.Helper()
+		return d.post("boss", "/api/actions/undo", fmt.Sprintf(`{"id":%d,"version":%s}`, id, version(t, d, "sales", id)), want)
+	}
+	arrive()
+	sell(1)
+	arrive()
+	holds(t, undo(1, 422), "SN1 of Mixer came in again after this")
+	sell(2)
+	holds(t, undo(1, 422), "SN1 of Mixer came in again after this")
+	undo(2, 200)
+	holds(t, undo(1, 422), "SN1 of Mixer came in again after this")
+}
