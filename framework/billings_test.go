@@ -91,7 +91,7 @@ func leases(t *testing.T, changes ...string) string {
 		"Kinds":{"Period":"Period","Usage":"Used","Extra":"More"},
 		"Agreement":{"Schedule":"bills","Scope":"going","Start":"lse_start","Since":"lse_since","Log":"lse_log","When":"lse_when","Later":"Later","Fixed":["lse_name"]},
 		"Lines":{"Resource":"lease_lines","Quantity":"lsl_quantity","Price":"lsl_price","Billed":"lsl_billed","Kind":"lsl_kind","Used":"Used","From":"lsl_from","Until":"lsl_until","Over":"lsl_over","Next":{"Price":"lsl_later","Day":"lse_rises"},"Last":{"Price":"lsl_before","Day":"lsl_raised"}},
-		"Usage":{"Resource":"uses","Line":"use_lsl_fk","Charge":"use_due_fk","Date":"use_date","Taken":"due_taken"}}},
+		"Usage":{"Resource":"uses","Line":"use_lsl_fk","Charge":"use_due_fk","Date":"use_date","Free":"due_free","Taken":"due_taken"}}},
 	"Trends":{"steps":{"Of":"stp_lse_fk","Day":"stp_day","Kind":"stp_kind","Before":"stp_before","After":"stp_after","Change":"stp_change","Value":"lse_monthly","Start":"lse_start","New":"New","Again":"Again","More":"More","Less":"Less","Stopped":"Ended","Ends":{"paused":"Paused"},"Causes":{"lse_raised":"Rise"}}},
 	"Actions":{
 		"bill":{"Description":"Make the next bill.","Resource":"leases","Scope":"active","Creates":{"Create":"bills","Filled":true,"Values":{"bil_lse_fk":"$lse_id","bil_date":"$lse_next"},"Lines":[{"Into":"bill_lines","Each":"dues","Link":"due_lse_fk","Scope":"open","Marks":"due_bil_fk","Nonzero":"bln_quantity","Values":{"bln_name":"$due_lsl_fk.lsl_name","bln_from":"$due_from","bln_through":"$due_through","bln_quantity":"$due_quantity","bln_price":"$due_price"}}]}},
@@ -138,7 +138,7 @@ func TestBillingsAreChecked(t *testing.T) {
 		{`"Schedule":"bills"`, `"Schedule":"bill"`, "needs the schedule"},
 		{`"Scope":"going","Start"`, `"Scope":"gone","Start"`, "agreements that go on"},
 		{`"Log":"lse_log"`, `"Log":"lse_next"`, "a text for its pauses"},
-		{`"Taken":"due_taken"`, `"Taken":"due_kind"`, "what was billed before"},
+		{`"Free":"due_free",`, ``, "what is free"}, {`"Taken":"due_taken"`, `"Taken":"due_kind"`, "what was billed before"},
 		{`"To":"due_to",`, ``, "what was paid of it"},
 		{`"Part":"due_part"`, `"Part":"due_kind"`, "a part of a period"},
 		{`"Fixed":["lse_name"]`, `"Fixed":["lse_colour"]`, "cannot fix"},
