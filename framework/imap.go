@@ -24,7 +24,8 @@ import (
 type BoxServer struct {
 	// Address is the one of the mailbox in the application.
 	Address string `json:"address"`
-	// IMAP is the host and port emails are read from. Nothing changes there.
+	// IMAP is the host and port emails are read from. Nothing changes there,
+	// except with Both.
 	IMAP           string `json:"imap"`
 	User, Password string
 	// Security is tls, which is the default, or starttls. A server on this
@@ -33,6 +34,14 @@ type BoxServer struct {
 	// Sent is the folder with what left by another program. Without it, the
 	// server says which one that is.
 	Sent string `json:"sent,omitempty"`
+	// Both keeps the two mailboxes the same: what somebody reads, finishes or
+	// deletes on one side is so on the other, and what leaves from here is in
+	// the folder with what was sent.
+	Both bool `json:"both,omitempty"`
+	// Archive and Trash are the folders for what is done and for what was
+	// deleted. Without them, the server says which ones those are.
+	Archive string `json:"archive,omitempty"`
+	Trash   string `json:"trash,omitempty"`
 	// Days is how far back the first round goes.
 	Days int `json:"days,omitempty"`
 	// Server is the host and port its emails leave by, with the same user.
@@ -62,7 +71,7 @@ func (m *Mailer) checkBoxes() error {
 		if !slices.Contains([]string{"", "tls", "starttls", "none"}, b.Security) || b.Security == "none" && !localHost(host) {
 			return fmt.Errorf("use tls or starttls for a mailbox on another computer")
 		}
-		if strings.ContainsAny(b.User+b.Password+b.Sent, "\r\n\x00") || b.User == "" || b.Days < 0 || b.Days > mostDays {
+		if strings.ContainsAny(b.User+b.Password+b.Sent+b.Archive+b.Trash, "\r\n\x00") || b.User == "" || b.Days < 0 || b.Days > mostDays {
 			return fmt.Errorf("check the user, the folder and the days of the mailbox %s", b.Address)
 		}
 		if b.Server != "" {
@@ -92,6 +101,7 @@ type imapLink struct {
 	conn net.Conn
 	r    *bufio.Reader
 	n    int
+	can  map[string]bool // what the server knows, in capitals
 }
 
 // imapAnswer is one line of a server, with the texts it holds apart.
@@ -392,7 +402,16 @@ func (a *Engine) collect(ctx context.Context, b BoxServer) error {
 	if id == 0 {
 		return nil // Nobody made this mailbox yet.
 	}
-	inbox, sent, _ := strings.Cut(seen, " ")
+	if b.Both {
+		// Two servers would each add what was sent.
+		free, mine := a.onlyOne(ctx, b)
+		if !mine {
+			return nil
+		}
+		defer free()
+	}
+	inbox, sent, _ := strings.Cut(strings.TrimPrefix(seen, bothMark), " ")
+	sent, _, _ = strings.Cut(sent, " ")
 	since := a.now().AddDate(0, 0, -cmp.Or(b.Days, 30))
 	problem := ""
 	c, e := b.open(ctx)
@@ -416,14 +435,21 @@ func (a *Engine) collect(ctx context.Context, b BoxServer) error {
 			delete(a.troubled, key)
 			return nil
 		}
-		if inbox, e = c.folder("INBOX", inbox, false, since, take); e == nil {
+		if b.Both {
+			if seen, e = a.keepBoth(c, b, id, seen, since, take); e == nil {
+				c.do("LOGOUT")
+			}
+		} else if inbox, e = c.folder("INBOX", inbox, false, since, take); e == nil {
 			if name := cmp.Or(b.Sent, c.sentFolder()); name != "" {
 				sent, e = c.folder(name, sent, true, since, take)
 			}
 		}
-		if e == nil {
+		if e == nil && !b.Both {
 			c.do("LOGOUT")
 		}
+	}
+	if !b.Both {
+		seen = strings.TrimSpace(inbox + " " + sent)
 	}
 	if e != nil {
 		problem = e.Error()
@@ -431,7 +457,7 @@ func (a *Engine) collect(ctx context.Context, b BoxServer) error {
 			problem = "The mailbox answers: " + refusal.text
 		}
 	}
-	if e := a.boxNote(id, strings.TrimSpace(inbox+" "+sent), problem); e != nil {
+	if e := a.boxNote(id, seen, problem); e != nil {
 		return e
 	}
 	return e

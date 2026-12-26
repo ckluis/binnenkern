@@ -530,7 +530,8 @@ type Engine struct {
 	outsideRead   outsideReader
 	stopBoxes     context.CancelFunc
 	boxesDone     chan struct{}
-	troubled      map[string]int // emails from elsewhere that could not be saved
+	troubled      map[string]int    // emails from elsewhere that could not be saved
+	steadyBoxes   map[string]string // folders elsewhere as they were when nothing differed
 	stopSchedules context.CancelFunc
 	schedulesDone chan struct{}
 	// automatedAt is the state in which no automation had anything to do, and

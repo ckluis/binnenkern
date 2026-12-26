@@ -33,6 +33,9 @@ type Boxes struct {
 	Conversations ConversationFields
 	// Others are the people outside, a row for each address in a conversation.
 	Others OtherFields
+	// Copies keeps where an email is in a mailbox elsewhere, for one that says
+	// the same on both sides.
+	Copies *CopyFields `json:"Copies,omitempty"`
 }
 
 // ConversationFields names what the framework keeps of a conversation. Start
@@ -47,7 +50,7 @@ type ConversationFields struct {
 type OtherFields struct{ Resource, Conversation, Address, Name string }
 
 const (
-	talkOpen, talkDone = "open", "done"
+	talkOpen, talkDone, talkTrash = "open", "done", "trash"
 
 	shareNothing, shareContact, shareSubject, shareAll = "nothing", "contact", "subject", "everything"
 
@@ -79,7 +82,7 @@ func (a *Engine) checkBoxes() error {
 	list := []wanted{
 		{b.Resource, b.Address, "string", "", false, "", nil}, {b.Resource, b.Share, "string", "", false, "", shares},
 		{c.Resource, c.Box, "integer", b.Resource, false, "", nil}, {c.Resource, c.Subject, "string", "", false, "personal", nil}, {c.Resource, c.With, "string", "", true, "personal", nil},
-		{c.Resource, c.Start, "string", "", true, "personal", nil}, {c.Resource, c.Last, "string", "", false, "", nil}, {c.Resource, c.State, "string", "", false, "", []string{talkOpen, talkDone}},
+		{c.Resource, c.Start, "string", "", true, "personal", nil}, {c.Resource, c.Last, "string", "", false, "", nil}, {c.Resource, c.State, "string", "", false, "", talkStates(a.resource(c.Resource).fieldOrNil(c.State))},
 		{c.Resource, c.Until, "string", "", true, "", nil}, {c.Resource, c.Unread, "boolean", "", false, "", nil}, {c.Resource, c.Ours, "boolean", "", false, "", nil},
 		{c.Resource, c.Share, "string", "", true, "", shares},
 	}
@@ -101,7 +104,18 @@ func (a *Engine) checkBoxes() error {
 			return fmt.Errorf("role %s changes conversations by writing emails only", role)
 		}
 	}
+	if e := a.checkCopies(); e != nil {
+		return e
+	}
 	return a.checkKept("mailboxes", o.Resource, []wantedField{{o.Conversation, "integer", c.Resource, false, false, ""}, {o.Address, "string", "", false, false, "personal"}, {o.Name, "string", "", false, true, "personal"}})
+}
+
+// talkStates are the states of a conversation. The trash is optional.
+func talkStates(f *Field) []string {
+	if f != nil && len(f.Enum) == 3 {
+		return []string{talkOpen, talkDone, talkTrash}
+	}
+	return []string{talkOpen, talkDone}
 }
 
 // post gives the parts of the mailboxes their keys in stored records.
@@ -113,6 +127,7 @@ type post struct {
 	address, share, signature                                                         string
 	box, subject, with, start, last, state, until, unread, ours, shared, taker, about string
 	of, outside, name                                                                 string
+	trash                                                                             bool // deleted conversations stay in a bin
 }
 
 func (a *Engine) post() *post {
@@ -131,6 +146,7 @@ func (a *Engine) post() *post {
 	p.address, p.share, p.signature = k(p.boxes, b.Address), k(p.boxes, b.Share), k(p.boxes, b.Signature)
 	p.box, p.subject, p.with, p.start, p.last, p.state = k(p.talks, c.Box), k(p.talks, c.Subject), k(p.talks, c.With), k(p.talks, c.Start), k(p.talks, c.Last), k(p.talks, c.State)
 	p.until, p.unread, p.ours, p.shared, p.taker, p.about = k(p.talks, c.Until), k(p.talks, c.Unread), k(p.talks, c.Ours), k(p.talks, c.Share), k(p.talks, c.Taker), k(p.talks, c.About)
+	p.trash = len(p.talks.field(c.State).Enum) == 3
 	p.of, p.outside, p.name = k(p.others, o.Conversation), k(p.others, o.Address), k(p.others, o.Name)
 	return p
 }
@@ -177,6 +193,9 @@ func (a *Engine) readsMail(route string, id int) bool {
 // read it only once somebody made them a member, which everybody in it sees.
 func (a *Engine) sealedMail(r Resource, x Row, short bool) bool {
 	m := a.config.Mail
+	if m != nil && m.Boxes != nil && m.Boxes.Copies != nil && r.Route == m.Boxes.Copies.Resource {
+		return true // Where somebody keeps their emails is nobody else's business.
+	}
 	if m == nil || m.Boxes == nil || r.Route != m.Boxes.Conversations.Resource && r.Route != m.Boxes.Others.Resource {
 		return false
 	}
@@ -202,7 +221,11 @@ func (a *Engine) closed(f Field) bool {
 	if a.policy != nil || m == nil || m.Boxes == nil || !f.personal() {
 		return false
 	}
-	for _, route := range []string{m.Boxes.Conversations.Resource, m.Boxes.Others.Resource} {
+	list := []string{m.Boxes.Conversations.Resource, m.Boxes.Others.Resource}
+	if m.Boxes.Copies != nil {
+		list = append(list, m.Boxes.Copies.Resource)
+	}
+	for _, route := range list {
 		if strings.HasPrefix(f.Name, a.resource(route).prefix()+"_") {
 			return true
 		}
@@ -514,9 +537,21 @@ func (p *post) seen(s *State, id int) {
 		if y[m.status] == mailReceived {
 			z := s.edit(m.r.Route, num(y["id"]))
 			z[m.status], z["version"] = mailRead, float64(num(z["version"])+1)
+			p.wish(s, num(y["id"]), wishRead)
 		}
 	}
 	s.edit(p.talks.Route, id)[p.unread] = false
+}
+
+// reopens marks the last email from outside as unread, so that it is so in
+// every program.
+func (p *post) reopens(s *State, id int) {
+	list := s.where(p.m.r.Route, p.m.about, joinRecord(p.talks.Route, id))
+	if n := p.latest(list); n > 0 && p.copyOf(s, n) != nil {
+		y := s.edit(p.m.r.Route, n)
+		y[p.m.status], y["version"] = mailReceived, float64(num(y["version"])+1)
+		p.wish(s, n, wishUnread)
+	}
 }
 
 // boxChange changes conversations the caller has in their mailboxes.
@@ -540,6 +575,10 @@ func (a *Engine) boxChange(form url.Values) (Row, error) {
 	until, taker, share, about := "", 0, form.Get("share"), form.Get("about")
 	switch do {
 	case "done", "open", "read", "unread", "leave":
+	case "trash":
+		if !p.trash {
+			return nil, forbidden
+		}
 	case "later":
 		at, e := a.wakes(form.Get("until"))
 		if e != nil {
@@ -582,7 +621,12 @@ func (a *Engine) boxChange(form url.Values) (Row, error) {
 			return nil, fmt.Errorf("choose somebody who is in this mailbox")
 		}
 		x = s.edit(p.talks.Route, id)
+		state := argString(x, p.state)
 		switch do {
+		case "trash":
+			x[p.state] = talkTrash
+			delete(x, p.until)
+			p.seen(&s, id)
 		case "done":
 			x[p.state] = talkDone
 			delete(x, p.until)
@@ -600,6 +644,7 @@ func (a *Engine) boxChange(form url.Values) (Row, error) {
 			p.seen(&s, id)
 		case "unread":
 			x[p.unread] = true
+			p.reopens(&s, id)
 		case "take":
 			x[p.taker] = float64(taker)
 		case "leave":
@@ -615,6 +660,7 @@ func (a *Engine) boxChange(form url.Values) (Row, error) {
 		}
 		x = s.edit(p.talks.Route, id)
 		x["version"] = float64(num(x["version"]) + 1)
+		p.follows(&s, id, state, argString(x, p.state))
 	}
 	if e := a.main().commit(s); e != nil {
 		return nil, e
@@ -714,7 +760,7 @@ func (a *Engine) contacted(route string, id int) Row {
 	}
 	found := map[int]Row{}
 	take := func(x Row) {
-		if x != nil && (p.inBox(a, x) || p.level(x) != shareNothing) {
+		if x != nil && x[p.state] != talkTrash && (p.inBox(a, x) || p.level(x) != shareNothing) {
 			found[num(x["id"])] = x
 		}
 	}
@@ -909,8 +955,9 @@ func (p *post) forget(s *State, about, address string) {
 }
 
 // talkViews are the parts of a mailbox: what waits for us, what comes back
-// later, what waits for others, what one has taken, what is done, and all.
-var talkViews = []string{"open", "later", "waiting", "mine", "done", "all"}
+// later, what waits for others, what one has taken, what is done, all, and what
+// somebody deleted.
+var talkViews = []string{"open", "later", "waiting", "mine", "done", "all", "trash"}
 
 func (p *post) shows(x Row, view, now string, user int) bool {
 	open, until, ours := x[p.state] == talkOpen, argString(x, p.until), x[p.ours] == true
@@ -924,9 +971,11 @@ func (p *post) shows(x Row, view, now string, user int) bool {
 	case "mine":
 		return open && num(x[p.taker]) == user
 	case "done":
-		return !open
+		return x[p.state] == talkDone
+	case "trash":
+		return x[p.state] == talkTrash
 	}
-	return true
+	return x[p.state] != talkTrash
 }
 
 // among is the condition of a view for the database.
@@ -949,7 +998,11 @@ func (p *post) among(boxes []int, view, now string, user int, bind func(any) str
 	case "mine":
 		where += " AND " + open + " AND " + col(c.Taker) + "=" + bind(user)
 	case "done":
-		where += " AND NOT " + open
+		where += " AND " + col(c.State) + "='" + talkDone + "'"
+	case "trash":
+		where += " AND " + col(c.State) + "='" + talkTrash + "'"
+	default:
+		where += " AND " + col(c.State) + "<>'" + talkTrash + "'"
 	}
 	return where
 }
@@ -1042,7 +1095,7 @@ func (v *view) inBoxes(box int, scope string) Row {
 	items, failed := []Row{}, p.failed(list)
 	for _, x := range list {
 		id := num(x["id"])
-		item := Row{"id": id, "subject": argString(x, p.subject), "with": argString(x, p.with), "start": argString(x, p.start), "at": argString(x, p.last), "unread": x[p.unread], "ours": x[p.ours], "done": x[p.state] == talkDone, "until": argString(x, p.until), "back": argString(x, p.until) != "" && argString(x, p.until) <= now,
+		item := Row{"id": id, "subject": argString(x, p.subject), "with": argString(x, p.with), "start": argString(x, p.start), "at": argString(x, p.last), "unread": x[p.unread], "ours": x[p.ours], "done": x[p.state] == talkDone, "trash": x[p.state] == talkTrash, "until": argString(x, p.until), "back": argString(x, p.until) != "" && argString(x, p.until) <= now,
 			"box": p.sender(p.letterBox(p.talks.Route, id)).name, "taker": nil, "about": nil, "failed": failed[id]}
 		if n := num(x[p.taker]); p.taker != "" && n > 0 {
 			item["taker"] = Row{"id": n, "name": a.named(n)}
@@ -1097,6 +1150,9 @@ func (a *Engine) boxIndexes(r Resource, keep func(columns string, rules []string
 		keep(col(c.Box)+","+col(c.State)+","+col(c.Last)+","+pk, nil)
 		keep(col(c.Box)+","+col(c.Last)+","+pk, nil)
 		keep(col(c.Box), []string{col(c.Unread)})
+	} else if b != nil && b.Copies != nil && r.Route == b.Copies.Resource {
+		keep(col(b.Copies.Box)+","+col(b.Copies.Folder)+","+col(b.Copies.Number), nil)
+		keep(col(b.Copies.Box), []string{col(b.Copies.Want) + " IS NOT NULL"})
 	} else if b != nil && r.Route == b.Others.Resource {
 		if f := r.field(b.Others.Address); !a.sealedField(*f) {
 			keep(col(f.Name), nil)
@@ -1206,7 +1262,7 @@ func (a *Engine) inMails(query string, limit int) []Row {
 			continue
 		}
 		y := p.full.state.find(route, id)
-		if may[id] = p.inBox(a, y); !may[id] {
+		if may[id] = p.inBox(a, y) && y[p.state] != talkTrash; !may[id] {
 			continue
 		}
 		who := argString(x, m.from)

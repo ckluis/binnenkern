@@ -94,6 +94,7 @@ Open [Books](http://127.0.0.1:8188/app/books). Change the markup in `my-books/co
 | How do people call each other and show their screens? | [Call each other](docs/GUIDE.md#call-each-other) |
 | How do I add an assistant that asks before it changes anything? | [Add an assistant](docs/GUIDE.md#add-an-assistant) |
 | How do I give people and teams a mailbox? | [Give people and teams a mailbox](docs/GUIDE.md#give-people-and-teams-a-mailbox) |
+| How do I keep a mailbox the same as the one at a mail provider? | [Keep both sides the same](docs/GUIDE.md#keep-both-sides-the-same) |
 | How do I add a calendar with invitations and free times? | [Keep a calendar](docs/GUIDE.md#keep-a-calendar) |
 | How can people outside choose a time with us? | [Let people outside choose a time](docs/GUIDE.md#let-people-outside-choose-a-time) |
 | Who may rename a channel or change a team? | [Say who looks after a record](docs/GUIDE.md#say-who-looks-after-a-record) |

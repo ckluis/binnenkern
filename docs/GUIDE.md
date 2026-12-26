@@ -1586,7 +1586,7 @@ An email about an order belongs to the order. Most other emails belong to a pers
 }
 ```
 
-The mailbox is a private circle, so its members are who reads it. It needs incoming email. `Subject`, `With` and `Start`, and the address and the name in `Others`, have the privacy class `personal`. `State` is `open` or `done`. Both `Share` fields take `nothing`, `contact`, `subject` or `everything`; the one of a conversation is optional and goes before the one of its mailbox. Nobody edits a conversation or its people as a record. They change when an email arrives or leaves, and through `/api/mailbox`.
+The mailbox is a private circle, so its members are who reads it. It needs incoming email. `Subject`, `With` and `Start`, and the address and the name in `Others`, have the privacy class `personal`. `State` is `open` or `done`, and may also be [`trash`](#keep-both-sides-the-same). Both `Share` fields take `nothing`, `contact`, `subject` or `everything`; the one of a conversation is optional and goes before the one of its mailbox. Nobody edits a conversation or its people as a record. They change when an email arrives or leaves, and through `/api/mailbox`.
 
 An email that arrives for the address of a mailbox joins the conversation it answers, or starts one. When it was sent to two mailboxes, each has a conversation of its own. An answer brings a conversation that was done or put off back to the inbox, and so does an email that could not leave.
 
@@ -1595,13 +1595,13 @@ Only members read a mailbox. That goes for administrators too: they create it, c
 Pages use these functions:
 
 - `mailboxes`: the mailboxes of the caller, with `unread`, `members` and `team`.
-- `inBoxes BOX PART`: 50 conversations in `items`, with `prev` and `next`. A box of 0 means all. The part is `open`, `later`, `waiting`, `mine`, `done` or `all`.
+- `inBoxes BOX PART`: 50 conversations in `items`, with `prev` and `next`. A box of 0 means all. The part is `open`, `later`, `waiting`, `mine`, `done`, `all` or `trash`.
 - `conversation ID`, `glance ID` and `around BOX PART ID`: a conversation with its people, what the caller may know of it, and its neighbours in the list. `emails` gives its emails.
 - `draft`: the sender, the people, the subject and the signature of an answer or a new email.
 - `contacted ROUTE ID`: the conversations with a customer or a person, or about another record.
 - `inMails TEXT`: a search in the caller's own emails. The command search and `search_texts` look there as well.
 
-A form changes conversations with a post to `/api/mailbox`. `do` is `done`, `open`, `later` with `until`, `read`, `unread`, `take`, `leave`, `link` with `about`, or `share` with `share`. `id` names one conversation and `rows` several. A new email is a post to `/api/emails` with `do=send` and `box`, and an answer has `about` instead. `after=done` finishes the conversation at the same time.
+A form changes conversations with a post to `/api/mailbox`. `do` is `done`, `open`, `trash`, `later` with `until`, `read`, `unread`, `take`, `leave`, `link` with `about`, or `share` with `share`. `id` names one conversation and `rows` several. A new email is a post to `/api/emails` with `do=send` and `box`, and an answer has `about` instead. `after=done` finishes the conversation at the same time.
 
 #### Read a mailbox at a mail provider
 
@@ -1614,6 +1614,37 @@ When the mailbox lives elsewhere, add it to the mail settings. They stay on the 
 ```
 
 Every minute the server fetches what is new in the inbox, and in `sent` what somebody wrote in another program. It only reads: nothing is marked, moved or deleted at the provider. The first time it goes back `days`. An email from this mailbox leaves through `server`. When something is wrong, such as a changed password, the reason stands in the field `Problem`, and the next try follows.
+
+#### Keep both sides the same
+
+People also read their email on a phone. With `"both": true` in the settings of the mailbox, what somebody does on one side is so on the other within a minute:
+
+| Here | At the provider |
+| --- | --- |
+| Read or unread | Read or unread |
+| Done | In the archive |
+| Back to the inbox | In the inbox |
+| Deleted | In the trash |
+| Sent | In the folder with what was sent |
+
+The application needs two more parts for it. The state of a conversation takes a third value, `trash`, and `Copies` in `Boxes` names a list that only the framework writes:
+
+```json
+"Copies": {"Resource": "email_copies", "Email": "ecp_eml_fk", "Box": "ecp_mbx_fk", "Folder": "ecp_folder", "Name": "ecp_name", "Epoch": "ecp_epoch", "Number": "ecp_number", "Read": "ecp_read", "Want": "ecp_want"}
+```
+
+`Name` has the privacy class `personal`, and `Folder`, `Name`, `Epoch` and `Want` are optional. No role sees the list, and an administrator doesn't either. Without the third value, nobody can delete a conversation.
+
+- The provider says which folders are for sent, archived and deleted emails. When it doesn't, name them in the settings with `"sent"`, `"archive"` and `"trash"`.
+- A conversation is done when none of its emails is left in the inbox of the provider, and deleted when all that came in are deleted. One email that somebody deleted alone has `gone` in `emails`.
+- An email in a folder that a person made counts as archived, and one marked as junk as deleted.
+- When both sides changed the same email, what was done here counts.
+- A change waits when the connection breaks, and nothing comes twice. Before an email is moved, the server checks that it is the right one by its Message-ID. An email without one is read, but not kept the same.
+- What a person deletes goes to the trash on both sides, never further. The provider empties its trash by its own rules. Here a deleted conversation stays, and somebody can bring it back.
+- The first round compares the last `days`. What is read or finished on one side then becomes so on the other. Older emails stay as they are.
+- Several servers on one database take turns, so only one works on a mailbox at a time.
+
+Try it with one mailbox first. The provider needs IMAP with a password, or a password for apps.
 
 ### Keep a calendar
 

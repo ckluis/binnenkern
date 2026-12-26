@@ -730,6 +730,7 @@ func (a *Engine) email(form url.Values, uploads ...receivedFile) (Row, error) {
 		delete(y, m.detail)
 	case do == "read" && status == mailReceived:
 		y[m.status] = mailRead
+		a.post().wish(&s, id, wishRead)
 	case do == "cancel":
 		return nil, fmt.Errorf("this email can no longer be taken back")
 	default:
@@ -860,6 +861,7 @@ func (a *Engine) sendMail(m *mailing, form url.Values, uploads ...receivedFile) 
 			if y[m.status] == mailReceived {
 				z := s.edit(m.r.Route, num(y["id"]))
 				z[m.status], z["version"] = mailRead, float64(num(z["version"])+1)
+				p.wish(&s, num(y["id"]), wishRead)
 			}
 		}
 	}
@@ -892,9 +894,14 @@ func (a *Engine) sendMail(m *mailing, form url.Values, uploads ...receivedFile) 
 		x := s.edit(route, id)
 		x[p.unread] = false
 		if delete(x, p.until); form.Get("after") == talkDone {
+			before := argString(x, p.state)
 			x[p.state] = talkDone
-		} else if x[p.state] == talkDone {
-			x[p.state] = talkOpen
+			p.follows(&s, id, before, talkDone)
+		} else if x[p.state] != talkOpen {
+			before := argString(x, p.state)
+			if x[p.state] = talkOpen; before == talkTrash {
+				p.follows(&s, id, before, talkOpen)
+			}
 		}
 	}
 	if e = now.main().commit(s); e != nil {
@@ -1066,6 +1073,8 @@ func (a *Engine) emails(route string, id int) Row {
 	}
 	k := a.filing()
 	about, items := joinRecord(route, id), []Row{}
+	p := a.post()
+	talk := a.isTalk(route) && p.copies() != nil && p.full.state.find(route, id)[p.state] != talkTrash
 	for _, x := range m.full.state.where(m.r.Route, m.about, about) {
 		status, author := argString(x, m.status), num(x[m.author])
 		inside := status != mailReceived && status != mailRead
@@ -1113,7 +1122,13 @@ func (a *Engine) emails(route string, id int) Row {
 		if open {
 			href = fmt.Sprintf("/api/emails/%v", x["id"])
 		}
-		items = append(items, Row{"id": x["id"], "closed": closed, "from": show(argString(x, m.from)), "incoming": !inside, "fresh": status == mailReceived && a.mayMail(route), "to": show(argString(x, m.to)), "copy": show(argString(x, m.copy)), "toNames": namesOf(show(argString(x, m.to))), "copyNames": namesOf(show(argString(x, m.copy))), "subject": argString(x, m.subject), "rule": argString(x, m.rule), "body": body, "styled": shaped, "files": files, "status": status, "detail": a.words().message(argString(x, m.detail)), "at": argString(x, m.at), "author": author, "by": by, "href": href, "erased": erased, "cancel": mine && (status == mailQueued || status == mailFailed), "retry": mine && !erased && a.main().opt.Mailer != nil && slices.Contains([]string{mailFailed, mailKept, mailCanceled}, status)})
+		gone := false
+		if talk {
+			// Somebody deleted this one alone, in another program.
+			y := p.copyOf(&p.full.state, num(x["id"]))
+			gone = y != nil && goneFrom(p.copies().place(y))
+		}
+		items = append(items, Row{"id": x["id"], "gone": gone, "closed": closed, "from": show(argString(x, m.from)), "incoming": !inside, "fresh": status == mailReceived && a.mayMail(route), "to": show(argString(x, m.to)), "copy": show(argString(x, m.copy)), "toNames": namesOf(show(argString(x, m.to))), "copyNames": namesOf(show(argString(x, m.copy))), "subject": argString(x, m.subject), "rule": argString(x, m.rule), "body": body, "styled": shaped, "files": files, "status": status, "detail": a.words().message(argString(x, m.detail)), "at": argString(x, m.at), "author": author, "by": by, "href": href, "erased": erased, "cancel": mine && (status == mailQueued || status == mailFailed), "retry": mine && !erased && a.main().opt.Mailer != nil && slices.Contains([]string{mailFailed, mailKept, mailCanceled}, status)})
 	}
 	slices.Reverse(items)
 	return Row{"about": about, "count": len(items), "items": items, "may": a.goesOut(route, id), "ready": a.main().opt.Mailer != nil || a.reaches(route, id, "")}
@@ -1565,6 +1580,11 @@ func (a *Engine) mailChange(id int, change func(m *mailing, y Row)) error {
 	}
 	change(m, y)
 	y["version"] = float64(num(y["version"]) + 1)
+	if y[m.status] == mailSent {
+		if e := a.saves(a.post(), &s, y); e != nil {
+			return e
+		}
+	}
 	if route, talk := splitRecord(y[m.about]); a.isTalk(route) && y[m.status] == mailFailed && s.find(route, talk) != nil {
 		// What could not leave comes back to whoever wrote it.
 		p := a.post()
