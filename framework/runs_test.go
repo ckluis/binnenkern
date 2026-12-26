@@ -17,8 +17,8 @@ func rebates(t *testing.T, change func(string) string) string {
 	t.Helper()
 	dir := dues(t, func(app string) string {
 		for _, x := range [][2]string{
-			{`"open":[`, `"rebated":[{"Field":"inv_rebate","Op":"gt","Values":["0"]}],"early":[{"Field":"inv_rest","Op":"eq","Values":["0"]},{"Field":"inv_rebate","Op":"gt","Values":["0"]}],"open":[`},
-			{`"collect":{"D`, `"rebate":{"Description":"Give the rebate.","Resource":"invoices","Scope":"early","Inputs":["reb_date","reb_note"],"Optional":["reb_note"],"Creates":{"Create":"rebates","Values":{"reb_inv_fk":"$inv_id","reb_amount":"$inv_rebate"}}},"settle":{"Description":"Record what is due.","Resource":"invoices","Batch":true,"Inputs":["pay_amount","pay_date"],"Suggest":{"pay_amount":"$inv_open"},"SuggestIn":{"rebated":{"pay_amount":"$inv_rest"}},"Creates":{"Create":"payments","Values":{"pay_cus_fk":"$inv_cus_fk"}}},"collect":{"D`},
+			{`"open":[`, `"early":[{"Field":"inv_rest","Op":"eq","Values":["0"]},{"Field":"inv_rebate","Op":"gt","Values":["0"]}],"open":[`},
+			{`"collect":{"D`, `"rebate":{"Description":"Give the rebate.","Resource":"invoices","Scope":"early","Inputs":["reb_date","reb_note"],"Optional":["reb_note"],"Creates":{"Create":"rebates","Values":{"reb_inv_fk":"$inv_id","reb_amount":"$inv_rebate"}}},"settle":{"Description":"Record what is due.","Resource":"invoices","Batch":true,"Inputs":["pay_amount","pay_date"],"Suggest":{"pay_amount":"$inv_open"},"Early":{"pay_amount":{"Value":"$inv_rest","Until":"$inv_until","Day":"pay_date","If":"$inv_rebate"}},"Creates":{"Create":"payments","Values":{"pay_cus_fk":"$inv_cus_fk"}}},"collect":{"D`},
 			{`"Workflows":{`, `"Workflows":{"rebate":{"Resource":"invoices","On":"rebate","Steps":[{"When":"settled","Set":{"inv_status":"Paid"}}]},`},
 			{`"On":"collect","Steps":[`, `"On":"collect","Steps":[{"Each":"parts","Of":"$prt_inv_fk","If":"$prt_early","Do":"rebate","With":{"reb_date":"$prt_day"}},`},
 			{`"Via":{"Paid":[`, `"Via":{"Paid":["rebate",`},
@@ -99,10 +99,10 @@ func TestActionForEveryLine(t *testing.T) {
 	if strings.Count(list, `"reb_id"`) != 1 {
 		t.Fatal(list)
 	}
-	// What an action starts with depends on the view a record is in.
-	plain := made("Plain", "null", 50, 0)
-	a.do("POST", "/api/actions/settle/each", fmt.Sprintf(`{"rows":[{"id":%d,"version":%v},{"id":%d,"version":1}],"pay_date":"2026-03-11"}`, late, a.one(fmt.Sprintf("invoices/%d", late))["inv_version"], plain), 200)
-	has(t, a.get("/api/payments"), `"pay_amount":0`, `"pay_amount":50`)
+	// An action on many starts with the lower amount when its own date is in time.
+	soon, past, plain := made("Soon", `"2026-03-12"`, 70, 3), made("Past", `"2026-03-10"`, 90, 5), made("Plain", "null", 50, 0)
+	a.do("POST", "/api/actions/settle/each", fmt.Sprintf(`{"rows":[{"id":%d,"version":1},{"id":%d,"version":1},{"id":%d,"version":1}],"pay_date":"2026-03-11"}`, soon, past, plain), 200)
+	has(t, a.get("/api/payments"), `"pay_amount":67`, `"pay_amount":90`, `"pay_amount":50`)
 	// A person can still give it, and has to say when.
 	version := a.one(fmt.Sprintf("invoices/%d", late))["inv_version"]
 	a.do("POST", "/api/actions/rebate", fmt.Sprintf(`{"id":%d,"version":%v}`, late, version), 422)
@@ -129,10 +129,10 @@ func TestActionForEveryLineIsChecked(t *testing.T) {
 			t.Error(name, e)
 		}
 	}
-	for _, to := range []string{`{"none":{"pay_amount":"$inv_rest"}}`, `{"rebated":{}}`, `{"rebated":{"pay_date":"$inv_date"}}`, `{"rebated":{"pay_amount":"$inv_date"}}`} {
-		dir := rebates(t, func(app string) string {
-			return strings.Replace(app, `{"rebated":{"pay_amount":"$inv_rest"}}`, to, 1)
-		})
+	const early = `"Early":{"pay_amount":{"Value":"$inv_rest","Until":"$inv_until","Day":"pay_date","If":"$inv_rebate"}}`
+	for _, x := range [][2]string{{`"$inv_rest"`, `"$inv_date"`}, {`"$inv_until"`, `"$inv_rest"`}, {`"$inv_until"`, `"inv_until"`}, {`"Day":"pay_date"`, `"Day":"pay_amount"`}, {`"Day":"pay_date"`, `"Day":"pay_none"`}, {`"$inv_rebate"`, `"$inv_none"`}, {`{"pay_amount":`, `{"pay_date":`}} {
+		to := strings.Replace(early, x[0], x[1], 1)
+		dir := rebates(t, func(app string) string { return strings.Replace(app, early, to, 1) })
 		if a, e := bk.Open(bk.Options{Dir: dir}); e == nil {
 			a.Close()
 			t.Error("accepted ", to)

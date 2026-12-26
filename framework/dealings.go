@@ -1169,7 +1169,7 @@ func (a *Engine) carryOut(p *parcel, d Dealing, put func(s *State, status, why, 
 	for _, key := range act.Inputs {
 		if v, ok := given[key]; ok && v != nil {
 			in[key] = v
-		} else if v := who.suggest(act, key, x); v != nil && (!slices.Contains(act.Optional, key) || act.Choices[key].First) {
+		} else if v := who.suggestWith(act, key, x, given); v != nil && (!slices.Contains(act.Optional, key) || act.Choices[key].First) {
 			in[key] = v
 		}
 	}

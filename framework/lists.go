@@ -788,7 +788,7 @@ func (v *view) runs(route string, id any) string {
 // anything for it.
 func (a *Engine) alone(d Action, x Row) bool {
 	for _, rule := range d.lineRules() {
-		if rule.Spread != "" && slices.Contains(d.Inputs, rule.Spread) && a.spreadable(d, rule, x) == 0.0 {
+		if rule.Spread != "" && slices.Contains(d.Inputs, rule.Spread) && a.spreadable(d, rule, x, nil) == 0.0 {
 			return false
 		}
 	}
@@ -848,7 +848,7 @@ func (b *Engine) doOne(name string, d Action, r *Resource, x, in Row, editor boo
 				value = fmt.Sprintf("%v-%s-%d", value, r.code(), num(x["id"]))
 			}
 			args[k] = value
-		} else if value = b.suggest(d, k, x); value != nil {
+		} else if value = b.suggestWith(d, k, x, in); value != nil {
 			args[k] = value
 		} else if k == d.Self && b.policy != nil {
 			args[k] = float64(b.actor.User)

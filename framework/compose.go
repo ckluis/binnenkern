@@ -75,8 +75,12 @@ type LineRule struct {
 }
 
 // EarlyAmount is what settles a line of a Spread through the day Until, when the
-// Day of the new document is not later. Value and Until are of the line's record.
-type EarlyAmount struct{ Value, Until, Day string }
+// Day of the new document is not later. Value and Until are of the line's
+// record. An amount of nothing is no offer, and neither is one whose If is empty.
+type EarlyAmount struct {
+	Value, Until, Day string
+	If                string `json:"If,omitempty"`
+}
 
 // LineParts names what divides a line. Of is its link to a record with Lines.
 // Each of those names another such record in As, and takes its Share of the
@@ -612,12 +616,9 @@ func (a *Engine) checkCreate(r *Resource, w *Rule, made []string) bool {
 		if rule.Spread != "" && (len(rule.Inputs) != 1 || rule.Nonzero != rule.Inputs[0] || !numeric(dest.field(rule.Spread)) || dest.field(rule.Spread).Formula != "") {
 			return false
 		}
-		if e := rule.Early; e != nil {
-			// The amount is of the same kind as the one it stands in for.
-			day, until := dest.fieldOrNil(e.Day), from[0].fieldOrNil(strings.TrimPrefix(e.Until, "$"))
-			if rule.Spread == "" || day == nil || day.Type != "date" || day.Formula != "" || until == nil || until.Type != "date" || !strings.HasPrefix(e.Until, "$") || !a.checkValue(into.field(rule.Inputs[0]), e.Value, made, from...) {
-				return false
-			}
+		// A lower amount is of the same kind as the one it stands in for.
+		if e := rule.Early; e != nil && (rule.Spread == "" || !a.checkEarly(*e, into.field(rule.Inputs[0]), dest.fieldOrNil(e.Day), from...)) {
+			return false
 		}
 		if f := dest.field(rule.Rest); rule.Rest != "" && (rule.Spread == "" || rule.Rest == rule.Spread || !numeric(f) || f.Formula != "" || !f.alike(*dest.field(rule.Spread)) || w.Values[rule.Rest] != nil) {
 			return false
@@ -1148,11 +1149,27 @@ func (a *Engine) earlyAmount(s *State, rule LineRule, values Row, from ...record
 	if rule.Early == nil {
 		return nil
 	}
-	day, until := plain(values[rule.Early.Day]), plain(a.valueOf(s, rule.Early.Until, nil, from...))
-	if day == "" || until == "" || day > until {
+	n, until := a.lowerUntil(s, *rule.Early, from...)
+	if day := plain(values[rule.Early.Day]); day == "" || until == "" || day > until {
 		return nil
 	}
-	return a.valueOf(s, rule.Early.Value, nil, from...)
+	return n
+}
+
+// lowerUntil is a lower amount and the last day for it, or nothing.
+func (a *Engine) lowerUntil(s *State, e EarlyAmount, from ...record) (any, string) {
+	n, until := a.valueOf(s, e.Value, nil, from...), plain(a.valueOf(s, e.Until, nil, from...))
+	if until == "" || !present(n) || e.If != "" && !present(a.valueOf(s, e.If, nil, from...)) {
+		return nil, ""
+	}
+	return n, until
+}
+
+// checkEarly tells whether a lower amount can stand in for an input.
+func (a *Engine) checkEarly(e EarlyAmount, f *Field, day *Field, from ...*Resource) bool {
+	until := from[0].fieldOrNil(strings.TrimPrefix(e.Until, "$"))
+	return day != nil && day.Type == "date" && day.Formula == "" && until != nil && until.Type == "date" && strings.HasPrefix(e.Until, "$") && a.checkValue(f, e.Value, nil, from...) &&
+		(e.If == "" || strings.HasPrefix(e.If, "$") && from[0].fieldOrNil(e.If[1:]) != nil)
 }
 
 // createEach writes one record for every line a rule repeats over. Without
@@ -1357,7 +1374,7 @@ func (a *Engine) choices(d Action, x, given Row) []Row {
 			}
 			row := Row{"most": n, "unit": unit, "id": line["id"], "key": lineName(rule.Into, i, key), "title": a.recordTitle(*each, line), "from": a.context(*each, line, 0), "fields": fields}
 			if rule.Early != nil {
-				row["early"], row["until"] = root.valueOf(&root.state, rule.Early.Value, nil, from...), plain(root.valueOf(&root.state, rule.Early.Until, nil, from...))
+				row["early"], row["until"] = root.lowerUntil(&root.state, *rule.Early, from...)
 			}
 			rows = append(rows, row)
 		}
@@ -1367,7 +1384,7 @@ func (a *Engine) choices(d Action, x, given Row) []Row {
 			plan[rule.Early.Day] = a.suggest(d, rule.Early.Day, x)
 		}
 		if rule.Early != nil && plan[rule.Spread] == nil {
-			plan[rule.Spread] = a.spreadable(d, rule, x)
+			plan[rule.Spread] = a.spreadable(d, rule, x, given)
 		}
 		if amount := plan[rule.Spread]; rule.Spread != "" && amount != nil {
 			parts, early := make([]Row, len(rows)), make([]any, len(rows))
@@ -1494,10 +1511,17 @@ func (a *Engine) checkChoices(name string, d Action) error {
 }
 
 // suggest offers a starting value for an input, such as the amount still due.
-func (a *Engine) suggest(d Action, key string, x Row) any {
-	for _, view := range slices.Sorted(maps.Keys(d.SuggestIn)) {
-		if v, ok := d.SuggestIn[view][key]; ok && a.eligible(Action{Resource: d.Resource, Scope: view}, x) {
-			return a.valueOf(&a.state, v, nil, record{a.resource(d.Resource), x})
+func (a *Engine) suggest(d Action, key string, x Row) any { return a.suggestWith(d, key, x, nil) }
+
+// suggestWith does so beside inputs that are already known, such as the day.
+func (a *Engine) suggestWith(d Action, key string, x, given Row) any {
+	if e, ok := d.Early[key]; ok {
+		day := given[e.Day]
+		if day == nil {
+			day = a.suggest(d, e.Day, x)
+		}
+		if n, until := a.lowerUntil(&a.state, e, record{a.resource(d.Resource), x}); until != "" && plain(day) != "" && plain(day) <= until {
+			return n
 		}
 	}
 	if v, ok := d.Suggest[key]; ok {
@@ -1505,7 +1529,7 @@ func (a *Engine) suggest(d Action, key string, x Row) any {
 	}
 	for _, rule := range d.lineRules() {
 		if rule.Spread == key {
-			return a.spreadable(d, rule, x)
+			return a.spreadable(d, rule, x, given)
 		}
 	}
 	if f := a.input(d, key); f != nil && f.Default != nil {
@@ -1518,11 +1542,11 @@ func (a *Engine) suggest(d Action, key string, x Row) any {
 }
 
 // spreadable is the most an amount can cover, such as everything a customer owes.
-func (a *Engine) spreadable(d Action, rule LineRule, x Row) any {
+func (a *Engine) spreadable(d Action, rule LineRule, x, given Row) any {
 	if a.root != nil {
 		a = a.root
 	}
-	sum, plan := new(big.Rat), a.planned(d, x, nil)
+	sum, plan := new(big.Rat), a.planned(d, x, given)
 	if rule.Early != nil && plan[rule.Early.Day] == nil {
 		plan[rule.Early.Day] = a.suggest(d, rule.Early.Day, x)
 	}
@@ -1552,14 +1576,9 @@ func (a *Engine) checkCreates(name string, d Action) error {
 			return bad
 		}
 	}
-	for view, values := range d.SuggestIn {
-		if a.config.Views[d.Resource][view] == nil || len(values) == 0 {
+	for key, early := range d.Early {
+		if _, usual := d.Suggest[key]; !usual || key == early.Day || !slices.Contains(d.Inputs, early.Day) || !a.checkEarly(early, a.prefilled(d, key), a.input(d, early.Day), a.resource(d.Resource)) {
 			return bad
-		}
-		for key, value := range values {
-			if _, usual := d.Suggest[key]; !usual || !a.checkValue(a.prefilled(d, key), value, nil, a.resource(d.Resource)) {
-				return bad
-			}
 		}
 	}
 	for key, value := range d.Suggest {

@@ -194,7 +194,9 @@
   if(!parts.length)return
   const places=(/\.(\d+)/.exec(total.step)?.[1]||'').length,unit=10**places
   const count=x=>Math.round((Number(x)||0)*unit),write=n=>(n/unit).toFixed(places)
-  if(input===total||day&&input===day){
+  // Another day keeps what a person typed on a line.
+  if(input===total)delete total.dataset.typed
+  if(input===total||day&&input===day&&!('typed' in total.dataset)){
    let left=count(total.value)
    // A line can ask for less until a day, and for the rest once every line has that.
    const full=parts.map(part=>count(part.max)),got=parts.map(()=>0)
@@ -207,6 +209,7 @@
    }
    parts.forEach((part,i)=>{part.value=write(got[i])})
   }else if(input.matches('[data-part]')){
+   total.dataset.typed=''
    const sum=parts.reduce((sum,part)=>sum+count(part.value),0)
    // What the lines leave over can stay, when the form says so.
    if(!('rest' in total.dataset)||sum>count(total.value))total.value=write(sum)

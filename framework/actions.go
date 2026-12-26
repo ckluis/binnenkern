@@ -20,13 +20,12 @@ type Action struct {
 	// Refusals says it for one of the fields that Scope or Require look at.
 	Refusals map[string]string `json:"Refusals,omitempty"`
 	Suggest  Row               `json:"Suggest,omitempty"`
-	// SuggestIn has other starting values for records in a view, such as a
-	// lower amount while a discount lasts.
-	SuggestIn                          map[string]Row    `json:"SuggestIn,omitempty"`
-	Choices                            map[string]Choice `json:"Choices,omitempty"`
-	Percent                            *int              `json:"Percent,omitempty"`
-	Extension                          *Extension        `json:"Extension,omitempty"`
-	DifferentFrom                      string            `json:"DifferentFrom,omitempty"`
+	// Early starts an input with a lower amount until a day.
+	Early                              map[string]EarlyAmount `json:"Early,omitempty"`
+	Choices                            map[string]Choice      `json:"Choices,omitempty"`
+	Percent                            *int                   `json:"Percent,omitempty"`
+	Extension                          *Extension             `json:"Extension,omitempty"`
+	DifferentFrom                      string                 `json:"DifferentFrom,omitempty"`
 	Event                              string
 	Description, Resource, Scope, Self string
 	Inputs                             []string
