@@ -170,6 +170,9 @@ type Rule struct {
 	Split *Split `json:"Split,omitempty"`
 	// Filled leaves the document out when none of its lines remain.
 	Filled bool `json:"Filled,omitempty"`
+	// Nothing refuses the whole step in these words when Filled leaves every
+	// document out, such as a pick list for each warehouse and no goods in any.
+	Nothing string `json:"Nothing,omitempty"`
 	// First makes the records this one needs, such as the account of a new
 	// deal. Fills names the field that takes the new record. When the caller
 	// gives that field a record, it is used and nothing is made. Same names

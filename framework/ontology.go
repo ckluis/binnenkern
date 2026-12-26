@@ -278,6 +278,10 @@ func (a *Engine) graph(editor bool) Graph {
 				if step.Do != "" {
 					add("action:"+step.Do, id, "runs")
 				}
+				if step.Add != nil {
+					add("entity:"+step.Add.Into, id, "creates")
+					refs(id, step.Add)
+				}
 				if step.Create != nil {
 					add("entity:"+step.Create.Create, id, "creates")
 					refs(id, step.Create.Lines)

@@ -59,6 +59,10 @@ type LineRule struct {
 	// Marks names a link on each record that takes the new document, so that a
 	// later one leaves the record out.
 	Marks string `json:"Marks,omitempty"`
+	// Beside finds one more record for each line by its values, such as the stock
+	// of the product in the warehouse a person picks. Rules read its fields like
+	// those of the line, and Upto shares its amounts between lines.
+	Beside map[string]Row `json:"Beside,omitempty"`
 	// Parts divides a line over what the record it names is made of, such as the
 	// tax of a sale over the state and the city.
 	Parts *LineParts `json:"Parts,omitempty"`
@@ -270,6 +274,28 @@ func (a *Engine) eachSource(r *Resource, each string, made []string) []*Resource
 
 // lineSource checks what a line rule repeats over.
 func (a *Engine) lineSource(r *Resource, rule LineRule, made []string) []*Resource {
+	from := a.linesFrom(r, rule, made)
+	if from == nil || len(rule.Beside) == 0 {
+		return from
+	}
+	document := a.resource(a.config.Lines[rule.Into].Parent)
+	for _, route := range slices.Sorted(maps.Keys(rule.Beside)) {
+		found := a.resource(route)
+		if found == nil || rule.Each == "" || len(rule.Beside[route]) == 0 || slices.Contains(from, found) {
+			return nil
+		}
+		for name, value := range rule.Beside[route] {
+			if f := found.field(name); f == nil || f.protected() || !a.checkValue(f, value, made, append(slices.Clone(from), document)...) || f.Ref != "" && !a.names(f, value, append(slices.Clone(from), document)...) {
+				return nil
+			}
+		}
+	}
+	for _, route := range slices.Sorted(maps.Keys(rule.Beside)) {
+		from = append(from, a.resource(route))
+	}
+	return from
+}
+func (a *Engine) linesFrom(r *Resource, rule LineRule, made []string) []*Resource {
 	if !rule.finds() {
 		if rule.Scope+rule.Sort != "" {
 			return nil
@@ -318,6 +344,40 @@ func (a *Engine) planned(d Action, x, in Row) Row {
 // lineRecords lists what a line rule repeats over, nearest record first.
 // Values are those of the new document, as far as they are known.
 func (a *Engine) lineRecords(s *State, source record, rule LineRule, made map[string]int, values Row) [][]record {
+	out := a.linesOfRule(s, source, rule, made, values)
+	if len(rule.Beside) == 0 {
+		return out
+	}
+	document := a.unsaved(rule, values)
+	for i, from := range out {
+		for _, route := range slices.Sorted(maps.Keys(rule.Beside)) {
+			found, match := a.resource(route), Row{}
+			for name, value := range rule.Beside[route] {
+				match[name] = a.valueOf(s, value, made, append(slices.Clone(from), document)...)
+			}
+			x := Row{}
+			if !slices.Contains(slices.Collect(maps.Values(match)), nil) {
+				if rows := a.sameValues(s, found, match); len(rows) > 0 {
+					x = rows[0]
+				}
+			}
+			out[i] = append(out[i], record{found, x})
+		}
+	}
+	return out
+}
+
+// unsaved holds what is known of a document that a rule is about to write.
+func (a *Engine) unsaved(rule LineRule, values Row) record {
+	document := record{a.resource(a.config.Lines[rule.Into].Parent), Row{}}
+	for k, v := range values {
+		if f := document.resource.field(k); f != nil {
+			document.row[f.Key] = v
+		}
+	}
+	return document
+}
+func (a *Engine) linesOfRule(s *State, source record, rule LineRule, made map[string]int, values Row) [][]record {
 	if !rule.finds() {
 		return a.eachRecord(s, source, rule.Each, made)
 	}
@@ -326,12 +386,7 @@ func (a *Engine) lineRecords(s *State, source record, rule LineRule, made map[st
 	if len(rule.Match) == 0 {
 		rows = a.sameValues(s, each, Row{rule.Link: source.row["id"]}, a.config.Views[rule.Each][rule.Scope]...)
 	} else {
-		document := record{a.resource(a.config.Lines[rule.Into].Parent), Row{}}
-		for k, v := range values {
-			if f := document.resource.field(k); f != nil {
-				document.row[f.Key] = v
-			}
-		}
+		document := a.unsaved(rule, values)
 		match := Row{}
 		for name, value := range rule.Match {
 			if match[name] = a.valueOf(s, value, made, source, document); match[name] == nil {
@@ -499,10 +554,13 @@ func (a *Engine) checkCreate(r *Resource, w *Rule, made []string) bool {
 		}
 		each = []*Resource{from, r}
 	}
+	if w.Nothing != "" && (!w.Filled || len(w.Lines) == 0 || w.Marker+w.Fills != "") {
+		return false
+	}
 	if w.Split != nil && (len(w.Lines) != 0 || w.Marker != "" || each == nil || !a.checkSplit(w.Split, dest, made, each...)) {
 		return false
 	}
-	if each == nil || w.Each != "" && (w.Marker != "" || slices.ContainsFunc(w.Lines, func(x LineRule) bool { return len(x.Inputs) != 0 || x.Marks != "" })) || w.If != "" && !a.checkIf(w.If, made, each...) {
+	if each == nil || w.Each != "" && (w.Marker != "" || slices.ContainsFunc(w.Lines, func(x LineRule) bool { return len(x.Inputs) != 0 })) || w.If != "" && !a.checkIf(w.If, made, each...) {
 		return false
 	}
 	for name, value := range w.Values {
@@ -820,10 +878,22 @@ func (a *Engine) upto(s *State, rule LineRule, value any, used map[string]*big.R
 	var order []string
 	for _, v := range rule.Upto {
 		n := a.valueOf(s, v, nil, from...)
+		link, _, shared := strings.Cut(v[1:], ".")
+		if at := slices.IndexFunc(from, func(x record) bool {
+			return !shared && rule.Beside[x.resource.Route] != nil && x.resource.field(link) != nil
+		}); at >= 0 {
+			// Nothing was found beside the line, so nothing is there.
+			pool := v + "/" + plain(from[at].row["id"])
+			pools[pool] = decimal(n)
+			if used[pool] != nil {
+				pools[pool].Sub(pools[pool], used[pool])
+			}
+			order = append(order, pool)
+			continue
+		}
 		if n == nil {
 			return value
 		}
-		link, _, shared := strings.Cut(v[1:], ".")
 		if !shared {
 			own.Add(own, decimal(n))
 			continue
@@ -1047,6 +1117,9 @@ func (a *Engine) createEach(s *State, w *Rule, r *Resource, x Row, made map[stri
 			continue
 		}
 		out = append(out, num(created["id"]))
+	}
+	if len(out) == 0 && w.Nothing != "" {
+		return nil, errors.New(w.Nothing)
 	}
 	return out, nil
 }
@@ -1347,7 +1420,7 @@ func (a *Engine) checkCreates(name string, d Action) error {
 		}
 	} else {
 		made, ok := a.checkFirst(a.resource(d.Resource), d.Creates)
-		if !ok || d.Event != "" || d.Extension != nil || d.After != "" || d.Self != "" || d.Creates.Each+d.Creates.If+d.Creates.Fills != "" || len(d.Creates.Same) != 0 || d.Creates.Filled || !a.checkCreate(a.resource(d.Resource), d.Creates, made) {
+		if !ok || d.Event != "" || d.Extension != nil || d.After != "" || d.Self != "" || d.Creates.Each+d.Creates.If+d.Creates.Fills != "" || len(d.Creates.Same) != 0 || d.Creates.Filled || d.Creates.Nothing != "" || !a.checkCreate(a.resource(d.Resource), d.Creates, made) {
 			return bad
 		}
 	}

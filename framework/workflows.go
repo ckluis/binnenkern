@@ -42,6 +42,9 @@ type Step struct {
 	// Do runs a named action on the record, with the sequences that action
 	// starts. A record the action does not fit is left alone.
 	Do string `json:"Do,omitempty"`
+	// Add puts more lines on the record itself, behind the ones it has, such as
+	// the part of an order line that leaves from another place.
+	Add *LineRule `json:"Add,omitempty"`
 	// Book books a spread of the record through a day.
 	Book *Booking `json:"Book,omitempty"`
 }
@@ -193,6 +196,12 @@ func (a *Engine) validateFlows() error {
 					if f := a.resource(a.on(step, f)).field(key); f == nil || f.Ref != "" && value != nil && !a.names(f, value, from...) && !ofNew(value) || !a.checkValue(f, value, made, from...) {
 						return fail
 					}
+				}
+			}
+			if step.Add != nil {
+				n++
+				if step.Of != "" || !a.checkAdd(*step.Add, r, made) {
+					return fail
 				}
 			}
 			if b := step.Book; b != nil {
@@ -418,6 +427,12 @@ func (a *Engine) advance(s *State, run *Run, now time.Time) error {
 				return err
 			}
 			run.History = append(run.History, "ran "+step.Do)
+		case step.Add != nil:
+			added, err := a.addLines(s, *step.Add, record{r, x}, run.Made)
+			if err != nil {
+				return err
+			}
+			run.History = append(run.History, fmt.Sprintf("added %d %s", added, step.Add.Into))
 		case step.Book != nil:
 			id, err := a.book(s, step.Book, r, x, a.valueOf(s, step.Book.Through, run.Made, record{r, x}))
 			if err != nil {
@@ -583,6 +598,58 @@ func (a *Engine) setEach(s *State, step Step, f Flow, source record, made map[st
 		}
 	}
 	return len(seen), nil
+}
+
+// checkAdd verifies a step that puts lines on the record itself.
+func (a *Engine) checkAdd(rule LineRule, r *Resource, made []string) bool {
+	into, from := a.resource(rule.Into), a.lineSource(r, rule, made)
+	if into == nil || from == nil || a.config.Lines[rule.Into].Parent != r.Route || rule.Each == "" || rule.Nonzero == "" || !numeric(into.field(rule.Nonzero)) || rule.Values[rule.Nonzero] == nil {
+		return false
+	}
+	if len(rule.Inputs)+len(rule.Net)+len(rule.Until)+len(rule.Upto)+len(rule.Adds) > 0 || rule.Merge || rule.Parts != nil || rule.Marks+rule.Spread+rule.Rest+rule.Per+rule.Most != "" {
+		return false
+	}
+	for name, value := range rule.Values {
+		if l := a.config.Lines[rule.Into]; name == l.Link || name == l.Position || !a.fillsIn(into, name, value, made, from...) {
+			return false
+		}
+	}
+	return true
+}
+
+// addLines writes them, and counts how many there were.
+func (a *Engine) addLines(s *State, rule LineRule, source record, made map[string]int) (int, error) {
+	into, l, last, added := *a.resource(rule.Into), a.config.Lines[rule.Into], 0, 0
+	if l.Position != "" {
+		for _, line := range a.lineRows(*s, rule.Into, num(source.row["id"])) {
+			last = max(last, num(line[into.field(l.Position).Key]))
+		}
+	}
+	for _, from := range a.lineRecords(s, source, rule, made, nil) {
+		values := Row{}
+		for k, v := range rule.Values {
+			values[k] = a.valueOf(s, v, made, from...)
+		}
+		if n, _ := values[rule.Nonzero].(float64); n == 0 {
+			continue
+		}
+		into.usual(values)
+		values[l.Link] = source.row["id"]
+		added++
+		if l.Position != "" {
+			values[l.Position] = float64(last + added)
+		}
+		x, e := a.applyOperation(s, into, 0, values, false, "@lines")
+		if e != nil {
+			return 0, e
+		}
+		for _, f := range into.Fields {
+			if s.draft == "" && !f.check(x[f.Key]) {
+				return 0, fmt.Errorf("a new line requires %s", f.Name)
+			}
+		}
+	}
+	return added, nil
 }
 func (a *Engine) validTimer(s *State, j Job) bool {
 	if j.Run == 0 {

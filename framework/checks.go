@@ -312,6 +312,8 @@ func (a *Engine) capabilities(route string, id int, editor bool) (Row, error) {
 					follow = append(follow, "Also runs "+step.Do+" if eligible")
 				case step.Do != "":
 					follow = append(follow, "A follow-up may run when eligible")
+				case step.Add != nil && a.resource(step.Add.Into) != nil:
+					follow = append(follow, "May add "+step.Add.Into)
 				case step.Create != nil && a.resource(step.Create.Create) != nil:
 					follow = append(follow, "May create "+step.Create.Create)
 				}
