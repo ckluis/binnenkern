@@ -18,8 +18,11 @@ type Action struct {
 	// in words a person can act on.
 	Refusal string `json:"Refusal,omitempty"`
 	// Refusals says it for one of the fields that Scope or Require look at.
-	Refusals                           map[string]string `json:"Refusals,omitempty"`
-	Suggest                            Row               `json:"Suggest,omitempty"`
+	Refusals map[string]string `json:"Refusals,omitempty"`
+	Suggest  Row               `json:"Suggest,omitempty"`
+	// SuggestIn has other starting values for records in a view, such as a
+	// lower amount while a discount lasts.
+	SuggestIn                          map[string]Row    `json:"SuggestIn,omitempty"`
 	Choices                            map[string]Choice `json:"Choices,omitempty"`
 	Percent                            *int              `json:"Percent,omitempty"`
 	Extension                          *Extension        `json:"Extension,omitempty"`

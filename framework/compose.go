@@ -1427,6 +1427,11 @@ func (a *Engine) checkChoices(name string, d Action) error {
 
 // suggest offers a starting value for an input, such as the amount still due.
 func (a *Engine) suggest(d Action, key string, x Row) any {
+	for _, view := range slices.Sorted(maps.Keys(d.SuggestIn)) {
+		if v, ok := d.SuggestIn[view][key]; ok && a.eligible(Action{Resource: d.Resource, Scope: view}, x) {
+			return a.valueOf(&a.state, v, nil, record{a.resource(d.Resource), x})
+		}
+	}
 	if v, ok := d.Suggest[key]; ok {
 		return a.valueOf(&a.state, v, nil, record{a.resource(d.Resource), x})
 	}
@@ -1470,6 +1475,16 @@ func (a *Engine) checkCreates(name string, d Action) error {
 		made, ok := a.checkFirst(a.resource(d.Resource), d.Creates)
 		if !ok || d.Event != "" || d.Extension != nil || d.After != "" || d.Self != "" || d.Creates.Each+d.Creates.If+d.Creates.Fills != "" || len(d.Creates.Same) != 0 || d.Creates.Filled || d.Creates.Nothing != "" || !a.checkCreate(a.resource(d.Resource), d.Creates, made) {
 			return bad
+		}
+	}
+	for view, values := range d.SuggestIn {
+		if a.config.Views[d.Resource][view] == nil || len(values) == 0 {
+			return bad
+		}
+		for key, value := range values {
+			if _, usual := d.Suggest[key]; !usual || !a.checkValue(a.prefilled(d, key), value, nil, a.resource(d.Resource)) {
+				return bad
+			}
 		}
 	}
 	for key, value := range d.Suggest {

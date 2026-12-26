@@ -150,7 +150,7 @@ Add `data-calculate="orders"` to the form and `data-lines="order_lines"` to the 
 
 ### Create documents from actions
 
-A workflow `Create` step takes `Lines` to copy or compose child rows. `Each` repeats over the lines of the source, `Merge` adds rows that share the given fields, and `Nonzero` drops empty amounts. `$new.invoices` refers to a record created earlier in the same run. An action with `Creates` and `Inputs` collects the fields of the new record, and `Suggest` fills in a starting value. A failure in any step undoes all of them.
+A workflow `Create` step takes `Lines` to copy or compose child rows. `Each` repeats over the lines of the source, `Merge` adds rows that share the given fields, and `Nonzero` drops empty amounts. `$new.invoices` refers to a record created earlier in the same run. An action with `Creates` and `Inputs` collects the fields of the new record, and `Suggest` fills in a starting value. `"SuggestIn": {"early": {"pay_amount": "$inv_less"}}` gives another one to records in that view. A failure in any step undoes all of them.
 
 `Parts` divides a merged line over what the record it names is made of. A sale with a combined tax code then books the tax of the state and the tax of the city on lines of their own:
 
