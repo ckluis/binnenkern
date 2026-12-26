@@ -145,6 +145,9 @@ func (w *mountedWriter) mount(path string) string {
 	}
 	return mounted(w.base, path)
 }
+
+// Unwrap lets a stream reach the connection.
+func (w *mountedWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
 func (w *mountedWriter) WriteHeader(status int) {
 	if loc := w.Header().Get("Location"); loc != "" {
 		w.Header().Set("Location", w.mount(loc))

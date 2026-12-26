@@ -7,6 +7,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"time"
 )
 
 // PracticeModel follows a few rules and understands little. It costs nothing,
@@ -25,7 +26,22 @@ var (
 	practiceNew    = regexp.MustCompile(`(?i)^(?:please )?(?:add|create|make|new)(?: an?| the)? ([\p{L} ]+?)(?: called| named|:) (.+?)[.]?$`)
 )
 
-func (PracticeModel) Answer(ctx context.Context, q ModelQuestion) (ModelAnswer, error) {
+func (m PracticeModel) Answer(ctx context.Context, q ModelQuestion) (ModelAnswer, error) {
+	x, e := m.reply(ctx, q)
+	if e != nil || q.Tell == nil {
+		return x, e
+	}
+	// It writes a word at a time, as a real one does.
+	for _, word := range strings.SplitAfter(x.Text, " ") {
+		q.Tell(word)
+		if e := pause(ctx, 25*time.Millisecond); e != nil {
+			return ModelAnswer{}, e
+		}
+	}
+	return x, nil
+}
+
+func (PracticeModel) reply(ctx context.Context, q ModelQuestion) (ModelAnswer, error) {
 	if e := ctx.Err(); e != nil {
 		return ModelAnswer{}, e
 	}
@@ -37,6 +53,9 @@ func (PracticeModel) Answer(ctx context.Context, q ModelQuestion) (ModelAnswer, 
 	}
 	if len(q.Tools) == 0 {
 		return practiceText(q), nil
+	}
+	if q.Tools[0]["name"] == "fill" {
+		return practiceFill(q), nil
 	}
 	asked, after := q.Said[at].Text, q.Said[at+1:]
 	asked, screen, _ := strings.Cut(asked, "\n\n(On the screen now: ")
@@ -222,4 +241,79 @@ func practiceText(q ModelQuestion) ModelAnswer {
 		text = "A practice model cannot translate. " + text
 	}
 	return ModelAnswer{Text: strings.TrimSpace(text)}
+}
+
+var (
+	practiceMail  = regexp.MustCompile(`[^\s<>,;:()]+@[^\s<>,;:()]+\.[a-z]{2,}`)
+	practicePhone = regexp.MustCompile(`\+?\d[\d ()-]{7,}\d`)
+	practiceFrom  = regexp.MustCompile(`(?m)^From: ([^<,\n]+)`)
+	practiceLine  = regexp.MustCompile(`(?m)^[-*]?\s*(\d+(?:\.\d+)?)\s*(?:x|×)\s+(.+?)[.,]?$`)
+	practicePair  = regexp.MustCompile(`(?m)^([\p{L}][\p{L} ]{1,30}):[ \t]+(.+?)[ \t]*$`)
+)
+
+// practiceFill reads lines such as "City: Utrecht" and "3 x Desk", and knows an
+// email address and a phone number when it sees one.
+func practiceFill(q ModelQuestion) ModelAnswer {
+	_, text, _ := strings.Cut(q.Said[len(q.Said)-1].Text, "The text:\n")
+	props := func(x any) map[string]Row {
+		out := map[string]Row{}
+		in, _ := x.(Row)
+		all, _ := in["properties"].(Row)
+		for name, y := range all {
+			if row, ok := y.(Row); ok {
+				out[name] = row
+			}
+		}
+		return out
+	}
+	fields, in := props(q.Tools[0]["inputSchema"]), Row{}
+	put := func(end, value string) {
+		for _, name := range sortedKeys(fields) {
+			if in[name] == nil && strings.HasSuffix(name, end) && value != "" {
+				in[name] = value
+				return
+			}
+		}
+	}
+	for _, m := range practicePair.FindAllStringSubmatch(text, -1) {
+		for _, name := range sortedKeys(fields) {
+			if strings.EqualFold(argString(fields[name], "title"), m[1]) {
+				in[name] = m[2]
+			}
+		}
+	}
+	put("_email", practiceMail.FindString(text))
+	put("_phone", practicePhone.FindString(text))
+	if m := practiceFrom.FindStringSubmatch(text); m != nil {
+		put("_person", strings.TrimSpace(m[1]))
+		put("_name", strings.TrimSpace(m[1]))
+	}
+	for name, x := range fields {
+		if x["type"] != "array" {
+			continue
+		}
+		var lines []any
+		inner := props(x["items"])
+		for _, m := range practiceLine.FindAllStringSubmatch(text, -1) {
+			line := map[string]any{}
+			for _, field := range sortedKeys(inner) {
+				switch {
+				case strings.HasSuffix(field, "_prd_fk"), strings.HasSuffix(field, "_name") && inner[strings.TrimSuffix(field, "name")+"prd_fk"] == nil:
+					line[field] = m[2]
+				case strings.HasSuffix(field, "_quantity"):
+					line[field] = m[1]
+				}
+			}
+			if len(line) > 0 {
+				lines = append(lines, line)
+			}
+		}
+		if len(lines) > 0 {
+			in[name] = lines
+		}
+	}
+	if len(in) == 0 {
+		return ModelAnswer{Text: "nothing"}
+	}
+	return ModelAnswer{Calls: []ModelCall{{ID: "fill", Name: "fill", In: in}}}
 }

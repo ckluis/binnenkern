@@ -36,6 +36,9 @@ type standIn struct {
 	list map[string]string // what other paths answer
 	// check looks at a question.
 	check func(x map[string]any) string
+	// parts cuts an answer in the pieces that a stream of this provider has.
+	parts func(whole map[string]any) []string
+	cut   bool // the next stream ends too early
 }
 
 func (s *standIn) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -55,7 +58,12 @@ func (s *standIn) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		io.WriteString(w, text)
 		return
 	}
-	if r.URL.Path != s.path || r.URL.RawQuery != "" || r.Header.Get("Content-Type") != "application/json" {
+	path, streams := s.path, false
+	if r.URL.RequestURI() == strings.Replace(path, ":generateContent", ":streamGenerateContent", 1)+"?alt=sse" {
+		streams, r.URL.RawQuery = true, ""
+		path = r.URL.Path
+	}
+	if r.URL.Path != path || r.URL.RawQuery != "" || r.Header.Get("Content-Type") != "application/json" {
 		w.WriteHeader(404)
 		return
 	}
@@ -75,14 +83,27 @@ func (s *standIn) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	text := s.next[0]
 	s.next = s.next[1:]
+	fails := false
 	if status, body, ok := strings.Cut(text, "|"); ok && len(status) == 3 {
 		w.Header().Set("Retry-After", "0")
 		code := 0
 		fmt.Sscan(status, &code)
 		w.WriteHeader(code)
-		text = body
+		text, fails = body, true
 	}
-	io.WriteString(w, text)
+	var whole map[string]any
+	if fails || x["stream"] != true && !streams || json.Unmarshal([]byte(text), &whole) != nil {
+		io.WriteString(w, text)
+		return
+	}
+	w.Header().Set("Content-Type", "text/event-stream; charset=utf-8")
+	list := s.parts(whole)
+	if s.cut {
+		list = list[:len(list)-1]
+	}
+	for _, part := range list {
+		io.WriteString(w, part+"\n\n")
+	}
 }
 func (s *standIn) will(next ...string) {
 	s.mu.Lock()
@@ -97,6 +118,14 @@ func (s *standIn) asked(i int) map[string]any {
 	}
 	return s.got[i]
 }
+
+// halves cuts a text in two, in the middle of whatever it is.
+func halves(v any) [2]string {
+	text, _ := v.(string)
+	r := []rune(text)
+	return [2]string{string(r[:len(r)/2]), string(r[len(r)/2:])}
+}
+
 func asText(v any) string { b, _ := json.Marshal(v); return string(b) }
 func items(v any) []map[string]any {
 	out := []map[string]any{}
@@ -135,6 +164,48 @@ var speakers = []speaking{
 		id: "anthropic", name: "Anthropic", model: "claude-opus-5-6", again: "claude-haiku-5-5",
 		stand: func(s *standIn) {
 			s.path = "/v1/messages"
+			s.parts = func(x map[string]any) []string {
+				event := func(name string, v map[string]any) string {
+					v["type"] = name
+					return "event: " + name + "\ndata: " + asText(v)
+				}
+				usage, _ := x["usage"].(map[string]any)
+				start := map[string]any{}
+				for k, v := range usage {
+					start[k] = v
+				}
+				start["output_tokens"] = 1
+				out := []string{event("message_start", map[string]any{"message": map[string]any{"role": "assistant", "content": []any{}, "stop_reason": nil, "usage": start}}), event("ping", map[string]any{})}
+				for i, y := range items(x["content"]) {
+					empty, deltas := map[string]any{}, []map[string]any{}
+					for k, v := range y {
+						empty[k] = v
+					}
+					more := func(kind, key string, v any) {
+						for _, half := range halves(v) {
+							deltas = append(deltas, map[string]any{"type": kind, key: half})
+						}
+					}
+					switch y["type"] {
+					case "text":
+						empty["text"] = ""
+						more("text_delta", "text", y["text"])
+					case "thinking":
+						empty["thinking"], empty["signature"] = "", ""
+						more("thinking_delta", "thinking", y["thinking"])
+						deltas = append(deltas, map[string]any{"type": "signature_delta", "signature": y["signature"]})
+					case "tool_use":
+						empty["input"] = map[string]any{}
+						more("input_json_delta", "partial_json", asText(y["input"]))
+					}
+					out = append(out, event("content_block_start", map[string]any{"index": i, "content_block": empty}))
+					for _, d := range deltas {
+						out = append(out, event("content_block_delta", map[string]any{"index": i, "delta": d}))
+					}
+					out = append(out, event("content_block_stop", map[string]any{"index": i}))
+				}
+				return append(out, event("message_delta", map[string]any{"delta": map[string]any{"stop_reason": x["stop_reason"]}, "usage": map[string]any{"output_tokens": usage["output_tokens"]}}), event("something_new", map[string]any{}), event("message_stop", map[string]any{}))
+			}
 			s.auth = func(h http.Header) string {
 				if h.Get("Anthropic-Version") != "2026-10-21" {
 					return "no version"
@@ -203,6 +274,23 @@ var speakers = []speaking{
 		id: "openai", name: "OpenAI", model: "gpt-6.3-astra", again: "gpt-6-luna",
 		stand: func(s *standIn) {
 			s.path, s.auth = "/v1/responses", bearerOf
+			s.parts = func(x map[string]any) []string {
+				event := func(name string, v map[string]any) string {
+					v["type"] = name
+					return "event: " + name + "\ndata: " + asText(v)
+				}
+				out := []string{event("response.created", map[string]any{"response": map[string]any{"status": "in_progress"}})}
+				for i, y := range items(x["output"]) {
+					for j, z := range items(y["content"]) {
+						if z["type"] == "output_text" {
+							for _, half := range halves(z["text"]) {
+								out = append(out, event("response.output_text.delta", map[string]any{"output_index": i, "content_index": j, "delta": half}))
+							}
+						}
+					}
+				}
+				return append(out, event("response."+x["status"].(string), map[string]any{"response": x}))
+			}
 			s.list = map[string]string{"/v1/models": `{"object":"list","data":[{"id":"gpt-6-luna","created":1},{"id":"gpt-6.3-astra","created":3},{"id":"gpt-image-3","created":4},{"id":"gpt-6.3-realtime","created":5},{"id":"text-embedding-3-large","created":1},{"id":"gpt-9","created":9}]}`}
 			s.check = func(x map[string]any) string {
 				if x["store"] != false || x["instructions"] == "" {
@@ -251,6 +339,18 @@ var speakers = []speaking{
 		id: "google", name: "Google", model: "gemini-4-carbon", again: "gemini-3.5-flash-lite",
 		stand: func(s *standIn) {
 			s.path = "/v1beta/models/gemini-4-carbon:generateContent"
+			s.parts = func(x map[string]any) []string {
+				all := items(x["candidates"])
+				if len(all) == 0 {
+					return []string{"data: " + asText(x)}
+				}
+				var out []string
+				content, _ := all[0]["content"].(map[string]any)
+				for _, part := range items(content["parts"]) {
+					out = append(out, "data: "+asText(map[string]any{"candidates": []any{map[string]any{"content": map[string]any{"role": "model", "parts": []any{part}}}}, "usageMetadata": map[string]any{"promptTokenCount": 1, "candidatesTokenCount": 1}}))
+				}
+				return append(out, "data: "+asText(map[string]any{"candidates": []any{map[string]any{"content": map[string]any{"role": "model", "parts": []any{}}, "finishReason": all[0]["finishReason"]}}, "usageMetadata": x["usageMetadata"]}))
+			}
 			s.auth = func(h http.Header) string { return h.Get("X-Goog-Api-Key") }
 			s.list = map[string]string{"/v1beta/models?pageSize=1000": `{"models":[{"name":"models/gemini-new","displayName":"Gemini New","supportedGenerationMethods":["generateContent"]},{"name":"models/gemini-4-carbon","displayName":"Gemini 4 Carbon","supportedGenerationMethods":["generateContent","countTokens"]},{"name":"models/gemini-3.5-flash-lite","displayName":"Gemini 3.5 Flash-Lite","supportedGenerationMethods":["generateContent"]},{"name":"models/gemini-embedding","displayName":"Embedding","supportedGenerationMethods":["embedContent"]},{"name":"models/imagen-9","displayName":"Imagen","supportedGenerationMethods":["predict"]}]}`}
 			s.check = func(x map[string]any) string {
@@ -296,6 +396,27 @@ var speakers = []speaking{
 		id: "openrouter", name: "OpenRouter", model: "maker/large", again: "maker/small",
 		stand: func(s *standIn) {
 			s.path, s.auth = "/api/v1/chat/completions", bearerOf
+			s.parts = func(x map[string]any) []string {
+				piece := func(delta map[string]any, finish any) string {
+					return "data: " + asText(map[string]any{"choices": []any{map[string]any{"index": 0, "delta": delta, "finish_reason": finish}}})
+				}
+				one := items(x["choices"])[0]
+				m := one["message"].(map[string]any)
+				out := []string{": OPENROUTER PROCESSING", piece(map[string]any{"role": "assistant", "content": ""}, nil)}
+				if x := m["reasoning_details"]; x != nil {
+					out = append(out, piece(map[string]any{"content": nil, "reasoning_details": x}, nil))
+				}
+				for _, half := range halves(m["content"]) {
+					out = append(out, piece(map[string]any{"content": half}, nil))
+				}
+				for i, c := range items(m["tool_calls"]) {
+					f := c["function"].(map[string]any)
+					cut := halves(f["arguments"])
+					out = append(out, piece(map[string]any{"tool_calls": []any{map[string]any{"index": i, "id": c["id"], "type": "function", "function": map[string]any{"name": f["name"], "arguments": cut[0]}}}}, nil),
+						piece(map[string]any{"tool_calls": []any{map[string]any{"index": i, "function": map[string]any{"arguments": cut[1]}}}}, nil))
+				}
+				return append(out, piece(map[string]any{}, one["finish_reason"]), "data: "+asText(map[string]any{"choices": []any{}, "usage": x["usage"]}), "data: [DONE]")
+			}
 			s.list = map[string]string{"/api/v1/key": `{"data":{"label":"x","limit":null}}`, "/api/v1/models?supported_parameters=tools": `{"data":[{"id":"maker/large","name":"Maker: Large","pricing":{"prompt":"0.000002","completion":"0.00001"}},{"id":"maker/small","name":"Maker: Small","pricing":{"prompt":"0","completion":"0"}},{"id":"router/auto","name":"Auto","pricing":{"prompt":"-1","completion":"-1"}}]}`}
 			s.check = func(x map[string]any) string {
 				if p, _ := x["provider"].(map[string]any); p["data_collection"] != "deny" || p["require_parameters"] != true {
@@ -452,6 +573,26 @@ func provided(t *testing.T, x speaking) {
 			t.Errorf("%s gives %v", next, y)
 		}
 	}
+
+	// A text is written in one go for a program, and in pieces for a page.
+	s.will(x.says, x.says)
+	if got := a.help("ada", 200, "do", "shorter", "text", "x"); !strings.Contains(got, `"One deal: DEA-1."`) {
+		t.Fatal(got)
+	}
+	if more, last := a.write("ada", 200, "do", "shorter", "text", "x"); more != "One deal: DEA-1." || last["text"] != more {
+		t.Fatalf("%q %v", more, last)
+	}
+	if one, two := s.asked(0), s.asked(1); x.id != "google" && (one["stream"] != nil || two["stream"] != true) {
+		t.Fatal(one["stream"], two["stream"])
+	}
+	// A stream that ends too early is no answer.
+	s.cut = true
+	s.will(x.says)
+	y = a.ask("ada", "And now?")
+	if last := y.Items[len(y.Items)-1]; last.Kind != "problem" || !strings.Contains(last.Text, "did not arrive whole") {
+		t.Fatal(y)
+	}
+	s.cut = false
 
 	// Another model, a new list, and the end of it.
 	if got = a.connect("root", 200, "do", "model", "model", x.again); got.Model != x.again {

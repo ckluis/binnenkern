@@ -1250,6 +1250,14 @@ In a page, `assistant` gives the name of the model, `chats` of the caller, `spen
 
 `do` can also be `stop` and `remove`, and `about` starts a conversation on a record, such as `orders/9`. The page is `/assistant` unless `Page` names another. A part with `data-watch="assistant_chats"` shows an answer as soon as it is there.
 
+**An answer while it is written.** `assisted` also gives `writing`: what the model has written so far of an answer that is on its way. Put it in an element with `data-answering`, and the words appear there as they come. Only the person who asked gets them, on whichever server they look. Links are checked as in a finished answer.
+
+```html
+{{if eq $chat.state "working"}}<div data-answering="{{$chat.id}}" {{if not $chat.writing}}hidden{{end}}>{{$chat.writing}}</div>{{end}}
+```
+
+A model of your own takes part by calling `question.Tell(piece)` with each piece of text, when `Tell` is not nil. It still returns the whole answer at the end.
+
 **On every page.** The assistant can stand beside the work. Name a page for it with `"Panel": "assistant_panel"`: one conversation without a menu, in a `<main live>`. A button with `data-helper="/assistant_panel"` opens and closes it, as do ⌘ J and the search box, where a question can be typed at once. `data-full="/assistant"` adds a way to the full page. The panel stays open while somebody goes from page to page, and only pages of the same site can show it in a frame.
 
 The panel tells the assistant what is on the screen: a record, or a list with its view, its conditions and its search words. Give the form `<input type="hidden" name="at" value="{{query "at"}}">` and `<input type="hidden" name="panel" value="1">`; the framework keeps `at` right. `screenAt (query "at")` gives `kind`, `title` and `href` for showing it, or nothing when the person cannot open it. A button with `data-ask="Catch me up on this"` beside `data-helper` asks that at once. The assistant then reads the fields, the history, the emails and the messages of the record, as far as the person sees them.
@@ -1262,7 +1270,21 @@ The panel tells the assistant what is on the screen: a record, or a list with it
   <button type="button" data-write="issues/{{.iss_id}}">Help me write</button></form>
 ```
 
-Programs can post `do`, `text`, `wish` and `about` to `/api/assistant/write` as a signed-in person, and get `text`. `do` is `draft`, `shorter`, `friendlier`, `formal`, `correct` or `translate`, and a translation needs the language in `wish`.
+**Help in a document.** Give a [text that people write together](#write-a-text-together) `data-write="papers/9"` as well. The menu behind `/` then has “Write with the assistant”, which writes at the caret. The bar above selected words has “Rewrite”. Headings, lists and bold words stay, and one undo takes the new text out again.
+
+Programs can post `do`, `text`, `wish` and `about` to `/api/assistant/write` as a signed-in person, and get `text`. With `Accept: text/event-stream` the answer comes in pieces: lines of `data:` with `more`, and one with the whole `text` or an `error` at the end. `do` is `draft`, `shorter`, `friendlier`, `formal`, `correct` or `translate`, and a translation needs the language in `wish`.
+
+**Fill in a form from a text.** A button with `data-fill="leads"`, near the form that makes a lead, opens a window for an email, a signature or notes. The assistant fills in what the text says, and marks it. Nothing is saved: the person looks at it, changes it and saves the form, and one undo empties it again.
+
+```html
+<button type="button" data-fill="leads" {{with query "from"}}data-from="{{.}}"{{end}}>Fill in from a text</button>
+```
+
+With `data-from="conversations/1"` the form fills itself from that record once, such as an email. A link to `/create?resource=leads&from=conversations/1` is then enough to start a lead from an email.
+
+The model gets the names of the fields that this person may fill in and that the form has, and never a private one. Every value is checked like one that was typed. A customer or product in the text is looked up among the records the person can open. When none or several fit, the page lists it under “Look at this yourself”. Lines of a document are filled in too. What somebody typed stays. Each text counts in the budget like a question.
+
+Programs can post `resource`, `text`, `about` and `fields` to `/api/assistant/fill`, and get `fields`, `lines` and `left`.
 
 ### Call each other
 

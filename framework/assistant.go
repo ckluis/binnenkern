@@ -15,6 +15,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 )
 
 // Assistant answers questions about the records of an application and prepares
@@ -69,6 +70,9 @@ type ModelQuestion struct {
 	Rules string
 	Tools []Row // each with name, description and inputSchema
 	Said  []ModelTurn
+	// Tell gets the words of the answer while the model writes them. A model
+	// that cannot do this leaves it, and the answer shows when it is whole.
+	Tell func(more string) `json:"-"`
 }
 
 // ModelTurn is a part of the conversation: words of the person, words and calls
@@ -653,6 +657,13 @@ func (a *Engine) answer(ctx context.Context, chat int, who Identity, editor bool
 	if model == nil {
 		return &modelTrouble{"The assistant is not connected any more.", "no model"}
 	}
+	main := a.main()
+	defer main.endAloud(chat)
+	q.Tell = func(more string) {
+		if ctx.Err() == nil {
+			main.says(chat, who.User, more)
+		}
+	}
 	for step := 1; ; step++ {
 		x, e := model.Answer(ctx, q)
 		if e != nil {
@@ -692,6 +703,7 @@ func (a *Engine) answer(ctx context.Context, chat int, who Identity, editor bool
 			if ctx.Err() != nil || y == nil || y[d.state] != chatWorking {
 				return nil // Stopped meanwhile. What it cost still counts.
 			}
+			main.endAloud(chat)
 			if strings.TrimSpace(x.Text) != "" {
 				if _, e := d.add(s, chat, turnAnswer, x.Text, nil, ""); e != nil {
 					return e
@@ -1138,7 +1150,26 @@ func (a *Engine) waysTo(words string, editor bool) Row {
 		}
 		tools = append(tools, hit{n, Row{"name": name, "description": t["description"], "in": t["inputSchema"], "use": map[bool]string{true: "look", false: "change"}[onlyReads(name)]}})
 	}
-	return Row{"lists": best(lists, 3), "tools": best(tools, 5)}
+	// Half a description helps nobody, so what fits least well stays out until
+	// the rest can go to the model whole.
+	out := Row{"lists": best(lists, 3), "tools": best(tools, 5)}
+	for {
+		raw, e := json.Marshal(out)
+		if e != nil || utf8.RuneCount(raw) <= mostFound-1000 {
+			return out
+		}
+		lists, tools := out["lists"].([]Row), out["tools"].([]Row)
+		switch {
+		case len(tools) > 1 && len(tools) >= len(lists):
+			out["tools"] = tools[:len(tools)-1]
+		case len(lists) > 1:
+			out["lists"] = lists[:len(lists)-1]
+		case len(tools) > 0 && len(lists) > 0:
+			out["tools"] = []Row{}
+		default:
+			return out
+		}
+	}
 }
 
 // outcome says what an approved change led to, such as the number of a new
@@ -1408,7 +1439,12 @@ func (a *Engine) assisted(id int) Row {
 	if state == chatWorking && !d.working(x) {
 		state = chatIdle
 	}
-	return Row{"id": id, "title": a.textValue(argString(x, d.title)), "state": state, "about": argString(x, d.about), "href": d.page(id), "items": items, "version": x["version"]}
+	// What the model has written so far, which is saved when it is whole.
+	so := template.HTML("")
+	if state == chatWorking {
+		so = a.answerHTML(a.textValue(a.soFar(id, a.actor.User)), people)
+	}
+	return Row{"id": id, "title": a.textValue(argString(x, d.title)), "state": state, "writing": so, "about": argString(x, d.about), "href": d.page(id), "items": items, "version": x["version"]}
 }
 
 // assistant is what a page needs besides a conversation: the model, what may

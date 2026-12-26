@@ -300,6 +300,21 @@ class Text{
   let after=read(r=>r.setStart(node,offset))
   return [read(r=>r.setEnd(node,offset)),after]
  }
+ // spelled writes the selected paragraphs with their marks, as Markdown does.
+ spelled(h){
+  const keys=this.chosen(h),r=document.createRange()
+  let out=''
+  for(const [i,key] of keys.entries()){
+   const x=this.now.get(key),body=this.body(key),box=make('div')
+   r.selectNodeContents(body)
+   if(key===h.from.key)r.setStart(...pointIn(body,h.from.pos))
+   if(key===h.to.key)r.setEnd(...pointIn(body,h.to.pos))
+   box.append(r.cloneContents())
+   const {text}=readInline(box),sign=keys.length<2?'':'  '.repeat(x.depth)+({h1:'# ',h2:'## ',h3:'### ',bullet:'- ',number:'1. ',check:x.checked?'- [x] ':'- [ ] ',quote:'> '}[x.kind]||'')
+   out+=(i?listKinds.includes(x.kind)&&this.now.get(keys[i-1]).kind===x.kind?'\n':'\n\n':'')+(x.kind==='code'&&keys.length>1?'```\n'+text+'\n```':sign+text)
+  }
+  return out
+ }
  join(a,b){for(const m of ['**','~~'])if(a.endsWith(m)&&b.startsWith(m)&&a.length>m.length&&b.length>m.length)return a.slice(0,-2)+b.slice(2);return a+b}
 
  // ---- Changes made here
@@ -906,7 +921,7 @@ const textMenu={box:null,items:[],at:0,turn:0,
  },
  kinds(text,typed){
   const q=typed.trim().toLowerCase()
-  return Object.entries(kindNames).filter(([k,[name]])=>text.has(k)&&(k!=='file'||text.root.dataset.files)&&(!q||name.toLowerCase().split(' ').some(w=>w.startsWith(q))||name.toLowerCase().startsWith(q))).map(([kind,[label,hint]])=>({kind,label,hint}))
+  return Object.entries(kindNames).filter(([k,[name]])=>text.has(k)&&(k!=='file'||text.root.dataset.files)&&(!q||name.toLowerCase().split(' ').some(w=>w.startsWith(q))||name.toLowerCase().startsWith(q))).map(([kind,[label,hint]])=>({kind,label,hint})).concat(text.root.dataset.write&&(!q||say('Write with the assistant').toLowerCase().split(' ').some(w=>w.startsWith(q)))?[{kind:'assistant',label:say('Write with the assistant'),hint:''}]:[])
  },
  show(text,word,items){
   if(!items.length)return this.close()
@@ -938,6 +953,7 @@ const textMenu={box:null,items:[],at:0,turn:0,
   const end=word.typed===0?word.from:h.a.key===word.key?h.a.pos:word.from+word.text.length+1
   if(item.kind){
    const rest=(x.text.slice(0,word.from)+x.text.slice(end)).trimEnd()
+   if(item.kind==='assistant'){text.act(()=>{text.set(word.key,{text:rest});return text.caret(word.key,Math.min(word.from,rest.length))});return writeInText(text)}
    if(item.kind==='file'){text.act(()=>{text.set(word.key,{text:rest});return text.caret(word.key,word.from)});return pickFiles(text,word.key)}
    if(item.kind==='table'){
     let key=word.key
@@ -1260,6 +1276,7 @@ const textKeys={box:null,
   add(say('Less far in'),'⇤',(h,x)=>x.deepen(-1));add(say('Further in'),'⇥',(h,x)=>x.deepen(1))
   add(say('Mention a colleague'),'@',(h,x)=>{x.write('@');textMenu.look(x)})
   if(text.root.dataset.comments)add(say('Comment'),say('Comment'),(h,x)=>remark(text,x===text?h.from.key:x.key,(h.single?'':getSelection().toString()).trim().slice(0,190)))
+  if(text.root.dataset.write)add(say('Write with the assistant'),'✦',(h,x)=>x===text&&writeInText(text))
   add(say('Undo'),'↶',()=>text.undo(text.past,text.future))
   document.body.append(box);this.place()
  },

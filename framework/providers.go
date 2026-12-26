@@ -1,6 +1,7 @@
 package binnenkern
 
 import (
+	"bufio"
 	"bytes"
 	"cmp"
 	"context"
@@ -152,6 +153,8 @@ func (r *remote) Answer(ctx context.Context, q ModelQuestion) (ModelAnswer, erro
 const (
 	mostWritten = 25000 // tokens of one answer, thinking included
 	mostReply   = 16 << 20
+	// A stream repeats much around every word.
+	mostStreamed = 128 << 20
 )
 
 // modelTrouble is what people read when a provider does not answer. Detail is
@@ -172,56 +175,146 @@ func pause(ctx context.Context, d time.Duration) error {
 	}
 }
 
-// call asks the provider something, and again when it is busy.
+// call asks the provider something and reads the whole answer.
 func (r *remote) call(ctx context.Context, method, path string, in, out any) error {
+	res, e := r.ask(ctx, method, path, in)
+	if e != nil {
+		return e
+	}
+	defer res.Body.Close()
+	return r.whole(ctx, res, out)
+}
+
+func (r *remote) whole(ctx context.Context, res *http.Response, out any) error {
+	raw, e := io.ReadAll(io.LimitReader(res.Body, mostReply+1))
+	if e != nil || len(raw) > mostReply {
+		return r.cut(ctx)
+	}
+	if json.Unmarshal(raw, out) != nil {
+		return &modelTrouble{r.name + " gave an answer that makes no sense. Try again in a moment.", "no JSON from " + r.name}
+	}
+	return nil
+}
+
+func (r *remote) cut(ctx context.Context) error {
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	return cutAnswer{&modelTrouble{"The answer of " + r.name + " did not arrive whole. Try again in a moment.", "cut answer of " + r.name}}
+}
+
+type cutAnswer struct{ *modelTrouble }
+
+func (e cutAnswer) Unwrap() error { return e.modelTrouble }
+
+// stream asks the provider something and hands on each piece of the answer as
+// it arrives, until piece says that it was the last. A provider that answers in
+// one go fills out, and stream says so.
+func (r *remote) stream(ctx context.Context, path string, in, out any, piece func(raw []byte) (done bool, e error)) (whole bool, e error) {
+	res, e := r.ask(ctx, "POST", path, in)
+	if e != nil {
+		return false, e
+	}
+	defer res.Body.Close()
+	if !strings.HasPrefix(res.Header.Get("Content-Type"), "text/event-stream") {
+		return true, r.whole(ctx, res, out)
+	}
+	lines := bufio.NewScanner(io.LimitReader(res.Body, mostStreamed))
+	lines.Buffer(make([]byte, 0, 64<<10), mostReply)
+	var data []byte
+	for more := true; more; {
+		more = lines.Scan()
+		line := lines.Bytes()
+		if more && len(line) > 0 {
+			if text, ok := bytes.CutPrefix(line, []byte("data:")); ok {
+				if len(data) > 0 {
+					data = append(data, '\n')
+				}
+				data = append(data, bytes.TrimPrefix(text, []byte(" "))...)
+			}
+			continue
+		}
+		// An empty line ends an event, and so does the end of the stream.
+		if len(data) == 0 {
+			continue
+		}
+		done, e := piece(data)
+		if e != nil || done {
+			return false, e
+		}
+		data = data[:0]
+	}
+	return false, r.cut(ctx)
+}
+
+// broke is trouble that comes in the middle of a stream, where no status says
+// what kind it is.
+func (r *remote) broke(raw []byte) error {
+	var x struct {
+		Error struct {
+			Type string
+			Code any
+		} `json:"error"`
+		Code any
+	}
+	json.Unmarshal(raw, &x)
+	status := 500
+	if n, ok := x.Error.Code.(float64); ok && n >= 400 && n < 600 {
+		status = int(n)
+	}
+	switch kind := cmp.Or(errorWord(x.Error.Type), errorWord(x.Error.Code), errorWord(x.Code)); kind {
+	case "rate_limit_error", "rate_limit_exceeded":
+		status = 429
+	case "insufficient_quota":
+		status = 402
+	}
+	return r.trouble(status, raw)
+}
+
+// ask sends a question, and again when the provider is busy.
+func (r *remote) ask(ctx context.Context, method, path string, in any) (*http.Response, error) {
 	var body []byte
 	if in != nil {
 		var e error
 		if body, e = json.Marshal(in); e != nil {
-			return e
+			return nil, e
 		}
 	}
 	for try := 1; ; try++ {
 		req, e := http.NewRequestWithContext(ctx, method, cmp.Or(r.at, r.base)+path, bytes.NewReader(body))
 		if e != nil {
-			return &modelTrouble{"The assistant is not set up well. An administrator can look at it.", "wrong address of " + r.name}
+			return nil, &modelTrouble{"The assistant is not set up well. An administrator can look at it.", "wrong address of " + r.name}
 		}
 		r.sign(req.Header, r.key)
 		req.Header.Set("Content-Type", "application/json")
 		res, e := providerClient.Do(req)
 		if e != nil {
 			if ctx.Err() != nil {
-				return ctx.Err()
+				return nil, ctx.Err()
 			}
-			return &modelTrouble{r.name + " cannot be reached right now. Try again in a moment.", "no connection with " + r.name}
+			return nil, &modelTrouble{r.name + " cannot be reached right now. Try again in a moment.", "no connection with " + r.name}
+		}
+		if res.StatusCode == 200 {
+			return res, nil
 		}
 		raw, e := io.ReadAll(io.LimitReader(res.Body, mostReply+1))
 		res.Body.Close()
 		if e != nil || len(raw) > mostReply {
-			if ctx.Err() != nil {
-				return ctx.Err()
-			}
-			return &modelTrouble{"The answer of " + r.name + " did not arrive whole. Try again in a moment.", "cut answer of " + r.name}
-		}
-		if res.StatusCode == 200 {
-			if json.Unmarshal(raw, out) != nil {
-				return &modelTrouble{r.name + " gave an answer that makes no sense. Try again in a moment.", "no JSON from " + r.name}
-			}
-			return nil
+			return nil, r.cut(ctx)
 		}
 		trouble := r.trouble(res.StatusCode, raw)
 		if !slices.Contains([]int{408, 429, 500, 502, 503, 504, 529}, res.StatusCode) || try == 3 || errors.Is(trouble, errNoCredit) {
-			return trouble
+			return nil, trouble
 		}
 		delay := time.Duration(try*try) * time.Second
 		if s, e := strconv.ParseFloat(res.Header.Get("Retry-After"), 64); e == nil && s >= 0 {
 			delay = time.Duration(min(s, 3600) * float64(time.Second))
 		}
 		if delay > 20*time.Second {
-			return trouble
+			return nil, trouble
 		}
 		if e := pause(ctx, delay); e != nil {
-			return e
+			return nil, e
 		}
 	}
 }
@@ -321,8 +414,89 @@ func anthropicAnswer(ctx context.Context, r *remote, q ModelQuestion) (ModelAnsw
 			Keeping int `json:"cache_creation_input_tokens"`
 		}
 	}
-	if e := r.call(ctx, "POST", "/v1/messages", Row{"model": r.model, "max_tokens": mostWritten, "system": q.Rules, "tools": tools, "messages": said, "cache_control": Row{"type": "ephemeral"}}, &out); e != nil {
-		return ModelAnswer{}, e
+	in := Row{"model": r.model, "max_tokens": mostWritten, "system": q.Rules, "tools": tools, "messages": said, "cache_control": Row{"type": "ephemeral"}}
+	if q.Tell == nil {
+		if e := r.call(ctx, "POST", "/v1/messages", in, &out); e != nil {
+			return ModelAnswer{}, e
+		}
+	} else {
+		in["stream"] = true
+		blocks, inputs, tell := []Row{}, map[int]string{}, q.telling()
+		grow := func(at int, key, more string) {
+			old, _ := blocks[at][key].(string)
+			blocks[at][key] = old + more
+		}
+		whole, e := r.stream(ctx, "/v1/messages", in, &out, func(raw []byte) (bool, error) {
+			var x struct {
+				Type    string
+				Index   int
+				Message json.RawMessage
+				Block   Row `json:"content_block"`
+				Delta   struct {
+					Type, Text, Thinking, Signature string
+					Partial                         string          `json:"partial_json"`
+					Citation                        json.RawMessage `json:"citation"`
+					Stop                            string          `json:"stop_reason"`
+				}
+				Usage json.RawMessage
+			}
+			if json.Unmarshal(raw, &x) != nil {
+				return false, r.cut(ctx)
+			}
+			switch x.Type {
+			case "message_start":
+				json.Unmarshal(x.Message, &out)
+				out.Content = nil
+			case "content_block_start":
+				if x.Index != len(blocks) || x.Block == nil {
+					return false, r.cut(ctx)
+				}
+				blocks = append(blocks, x.Block)
+				if text, _ := x.Block["text"].(string); x.Block["type"] == "text" {
+					tell(x.Index, text)
+				}
+			case "content_block_delta":
+				if x.Index < 0 || x.Index >= len(blocks) {
+					return false, r.cut(ctx)
+				}
+				switch d := x.Delta; d.Type {
+				case "text_delta":
+					grow(x.Index, "text", d.Text)
+					tell(x.Index, d.Text)
+				case "thinking_delta":
+					grow(x.Index, "thinking", d.Thinking)
+				case "signature_delta":
+					grow(x.Index, "signature", d.Signature)
+				case "input_json_delta":
+					inputs[x.Index] += d.Partial
+				}
+			case "message_delta":
+				out.Stop = cmp.Or(x.Delta.Stop, out.Stop)
+				if x.Usage != nil { // It counts from the start, and leaves out what did not change.
+					json.Unmarshal(x.Usage, &out.Usage)
+				}
+			case "error":
+				return false, r.broke(raw)
+			case "message_stop":
+				return true, nil
+			}
+			return false, nil
+		})
+		if e != nil {
+			return ModelAnswer{}, e
+		}
+		if !whole {
+			for i, block := range blocks {
+				if text := inputs[i]; text != "" {
+					input, ok := calledIn(text)
+					if !ok && out.Stop == "tool_use" {
+						out.Stop = "max_tokens"
+					}
+					block["input"] = orEmpty(input)
+				}
+				out.Content = append(out.Content, encode(block))
+			}
+		}
 	}
 	u := out.Usage
 	a := ModelAnswer{Read: u.Input + u.Kept + u.Keeping, Written: u.Output, Cost: r.price.cost(u.Input, u.Kept, u.Keeping, u.Output), Raw: encode(out.Content)}
@@ -423,8 +597,43 @@ func openaiAnswer(ctx context.Context, r *remote, q ModelQuestion) (ModelAnswer,
 			} `json:"input_tokens_details"`
 		}
 	}
-	if e := r.call(ctx, "POST", "/v1/responses", Row{"model": r.model, "instructions": q.Rules, "input": said, "tools": tools, "store": false, "max_output_tokens": mostWritten}, &out); e != nil {
-		return ModelAnswer{}, e
+	in := Row{"model": r.model, "instructions": q.Rules, "input": said, "tools": tools, "store": false, "max_output_tokens": mostWritten}
+	if q.Tell == nil {
+		if e := r.call(ctx, "POST", "/v1/responses", in, &out); e != nil {
+			return ModelAnswer{}, e
+		}
+	} else {
+		in["stream"] = true
+		tell := q.telling()
+		if _, e := r.stream(ctx, "/v1/responses", in, &out, func(raw []byte) (bool, error) {
+			var x struct {
+				Type, Delta string
+				Output      int `json:"output_index"`
+				Content     int `json:"content_index"`
+				Response    json.RawMessage
+			}
+			if json.Unmarshal(raw, &x) != nil {
+				return false, r.cut(ctx)
+			}
+			switch x.Type {
+			case "response.output_text.delta":
+				tell(x.Output*1000+x.Content, x.Delta)
+			case "error":
+				return false, r.broke(raw)
+			case "response.completed", "response.incomplete", "response.failed":
+				// The last piece holds the whole answer once more.
+				if json.Unmarshal(x.Response, &out) != nil {
+					return false, r.cut(ctx)
+				}
+				if x.Type == "response.failed" {
+					return false, r.broke(x.Response)
+				}
+				return true, nil
+			}
+			return false, nil
+		}); e != nil {
+			return ModelAnswer{}, e
+		}
 	}
 	u := out.Usage
 	a := ModelAnswer{Read: u.Input, Written: u.Output, Cost: r.price.cost(max(0, u.Input-u.Details.Kept-u.Details.Keeping), u.Details.Kept, u.Details.Keeping, u.Output), Raw: encode(out.Output)}
@@ -516,9 +725,53 @@ func openrouterAnswer(ctx context.Context, r *remote, q ModelQuestion) (ModelAns
 			} `json:"cost_details"`
 		}
 	}
-	if e := r.call(ctx, "POST", "/api/v1/chat/completions", Row{"model": r.model, "messages": said, "tools": tools, "max_tokens": mostWritten, "usage": Row{"include": true},
-		"provider": Row{"data_collection": "deny", "require_parameters": true}}, &out); e != nil {
-		return ModelAnswer{}, e
+	in := Row{"model": r.model, "messages": said, "tools": tools, "max_tokens": mostWritten, "usage": Row{"include": true},
+		"provider": Row{"data_collection": "deny", "require_parameters": true}}
+	if q.Tell == nil {
+		if e := r.call(ctx, "POST", "/api/v1/chat/completions", in, &out); e != nil {
+			return ModelAnswer{}, e
+		}
+	} else {
+		in["stream"] = true
+		var m pieces
+		tell := q.telling()
+		whole, e := r.stream(ctx, "/api/v1/chat/completions", in, &out, func(raw []byte) (bool, error) {
+			if string(raw) == "[DONE]" {
+				return true, nil
+			}
+			var x struct {
+				Error   json.RawMessage
+				Usage   json.RawMessage
+				Choices []struct {
+					Finish string `json:"finish_reason"`
+					Delta  saidPiece
+				}
+			}
+			if json.Unmarshal(raw, &x) != nil {
+				return false, r.cut(ctx)
+			}
+			if len(x.Error) > 0 && string(x.Error) != "null" {
+				return false, r.broke(raw)
+			}
+			if len(x.Usage) > 0 {
+				json.Unmarshal(x.Usage, &out.Usage)
+			}
+			if len(x.Choices) > 0 {
+				m.finish = cmp.Or(x.Choices[0].Finish, m.finish)
+				m.add(x.Choices[0].Delta)
+				tell(0, x.Choices[0].Delta.Content)
+			}
+			return false, nil
+		})
+		if e != nil {
+			return ModelAnswer{}, e
+		}
+		if !whole {
+			raw := encode(Row{"finish_reason": m.finish, "message": m.message()})
+			if e := json.Unmarshal(encode([]json.RawMessage{raw}), &out.Choices); e != nil {
+				return ModelAnswer{}, e
+			}
+		}
 	}
 	if out.Error != nil || len(out.Choices) == 0 {
 		return ModelAnswer{}, &modelTrouble{"The model behind OpenRouter did not answer. Try again in a moment.", "OpenRouter gave no answer"}
@@ -631,9 +884,62 @@ func googleAnswer(ctx context.Context, r *remote, q ModelQuestion) (ModelAnswer,
 			Tools    int `json:"toolUsePromptTokenCount"`
 		} `json:"usageMetadata"`
 	}
-	if e := r.call(ctx, "POST", "/v1beta/models/"+url.PathEscape(r.model)+":generateContent", Row{"systemInstruction": Row{"parts": []Row{{"text": q.Rules}}}, "contents": said,
-		"tools": []Row{{"functionDeclarations": tools}}, "generationConfig": Row{"maxOutputTokens": mostWritten}}, &out); e != nil {
-		return ModelAnswer{}, e
+	in := Row{"systemInstruction": Row{"parts": []Row{{"text": q.Rules}}}, "contents": said, "tools": []Row{{"functionDeclarations": tools}}, "generationConfig": Row{"maxOutputTokens": mostWritten}}
+	path := "/v1beta/models/" + url.PathEscape(r.model)
+	if q.Tell == nil {
+		if e := r.call(ctx, "POST", path+":generateContent", in, &out); e != nil {
+			return ModelAnswer{}, e
+		}
+	} else {
+		// Each piece looks like a small answer. The last says why it ends, and
+		// after that the stream closes.
+		tell, all := q.telling(), out
+		_, e := r.stream(ctx, path+":streamGenerateContent?alt=sse", in, &all, func(raw []byte) (bool, error) {
+			x := out
+			x.Candidates = nil
+			var wrong struct {
+				Error  json.RawMessage
+				Prompt struct {
+					Blocked string `json:"blockReason"`
+				} `json:"promptFeedback"`
+			}
+			if json.Unmarshal(raw, &x) != nil || json.Unmarshal(raw, &wrong) != nil {
+				return false, r.cut(ctx)
+			}
+			if wrong.Error != nil {
+				return false, r.broke(raw)
+			}
+			// What is used counts from the start in every piece.
+			all.Usage, out.Usage = x.Usage, x.Usage
+			if wrong.Prompt.Blocked != "" {
+				return true, nil
+			}
+			if len(x.Candidates) == 0 {
+				return false, nil
+			}
+			if len(all.Candidates) == 0 {
+				all.Candidates = x.Candidates[:1]
+			} else {
+				c := &all.Candidates[0]
+				c.Content.Parts = append(c.Content.Parts, x.Candidates[0].Content.Parts...)
+				c.Finish = cmp.Or(x.Candidates[0].Finish, c.Finish)
+			}
+			for _, part := range x.Candidates[0].Content.Parts {
+				var p struct {
+					Text    string
+					Thought bool
+				}
+				if json.Unmarshal(part, &p) == nil && !p.Thought {
+					tell(0, p.Text)
+				}
+			}
+			return false, nil
+		})
+		// A stream that closes after its reason is whole.
+		if e != nil && (ctx.Err() != nil || !errors.As(e, new(cutAnswer)) || len(all.Candidates) == 0 || all.Candidates[0].Finish == "") {
+			return ModelAnswer{}, e
+		}
+		out = all
 	}
 	u := out.Usage
 	a := ModelAnswer{Read: u.Prompt + u.Tools, Written: u.Written + u.Thoughts, Cost: r.price.cost(max(0, u.Prompt-u.Kept)+u.Tools, u.Kept, 0, u.Written+u.Thoughts)}
@@ -767,4 +1073,83 @@ func openrouterModels(ctx context.Context, r *remote) (list []offered, e error) 
 func fourDecimals(v float64) float64 {
 	f, _ := strconv.ParseFloat(strconv.FormatFloat(v, 'f', 4, 64), 64)
 	return f
+}
+
+// telling passes on words as they arrive. Texts that stand apart in the answer
+// get an empty line between them, as they do in the whole answer.
+func (q ModelQuestion) telling() func(part int, text string) {
+	last, any := -1, false
+	return func(part int, text string) {
+		if text == "" {
+			return
+		}
+		if part != last && any {
+			text = "\n\n" + text
+		}
+		last, any = part, true
+		q.Tell(text)
+	}
+}
+
+// saidPiece is a part of a message in the chat completions, and pieces puts the
+// message together again.
+type saidPiece struct {
+	Content string
+	Calls   []struct {
+		Index    int
+		ID       string
+		Function struct{ Name, Arguments string }
+	} `json:"tool_calls"`
+	Thoughts []Row `json:"reasoning_details"`
+}
+
+type pieces struct {
+	finish, text string
+	calls        []Row
+	thoughts     []Row
+}
+
+func (m *pieces) add(p saidPiece) {
+	m.text += p.Content
+	for _, c := range p.Calls {
+		if c.Index < 0 || c.Index > len(m.calls) {
+			continue
+		}
+		if c.Index == len(m.calls) {
+			m.calls = append(m.calls, Row{"id": "", "type": "function", "function": Row{"name": "", "arguments": ""}})
+		}
+		call := m.calls[c.Index]
+		call["id"] = cmp.Or(argString(call, "id"), c.ID)
+		f := call["function"].(Row)
+		f["name"], f["arguments"] = cmp.Or(argString(f, "name"), c.Function.Name), argString(f, "arguments")+c.Function.Arguments
+	}
+	for _, x := range p.Thoughts {
+		// A thought comes in many pieces, and its signature closes it. What is
+		// encrypted comes whole. The index does not tell thoughts apart: some
+		// models give all of them the same one.
+		key := map[string]string{"reasoning.text": "text", "reasoning.summary": "summary"}[argString(x, "type")]
+		if n := len(m.thoughts); key != "" && n > 0 && m.thoughts[n-1]["type"] == x["type"] && argString(m.thoughts[n-1], "signature") == "" {
+			old := m.thoughts[n-1]
+			for name, value := range x {
+				if name == key {
+					old[key] = argString(old, key) + argString(x, key)
+				} else if value != nil {
+					old[name] = value
+				}
+			}
+			continue
+		}
+		m.thoughts = append(m.thoughts, x)
+	}
+}
+
+func (m *pieces) message() Row {
+	out := Row{"role": "assistant", "content": m.text}
+	if len(m.calls) > 0 {
+		out["tool_calls"] = m.calls
+	}
+	if len(m.thoughts) > 0 {
+		out["reasoning_details"] = m.thoughts
+	}
+	return out
 }

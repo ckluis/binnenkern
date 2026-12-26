@@ -27,7 +27,7 @@ function stick(){
   if(stuck.get(key))box.scrollTop=box.scrollHeight
  }
 }
-document.addEventListener('bk-refresh',stick)
+document.addEventListener('bk-refresh',stick);document.addEventListener('bk-grew',stick)
 document.addEventListener('DOMContentLoaded',stick)
 // Typing @ lists colleagues and # lists records. Choosing one writes the name or
 // the number, so the text stays readable everywhere.

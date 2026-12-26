@@ -1,5 +1,5 @@
 // The stream of the server says what changed, so a page shows it at once. It
-// never holds a value of a record. Without it the page asks every few seconds.
+// holds no value of a record. Without it the page asks every few seconds.
 let stream,streaming=false,told=0,heard=new Set(),asked=0,looking=false,lookAgain=false,watched='',present=new Set()
 const watching=()=>[...new Set(all('[data-live]').map(x=>x.dataset.live))].filter(Boolean).slice(0,6).join(' ')
 function listen(){
@@ -20,6 +20,7 @@ function listen(){
  }
  stream.addEventListener('people',e=>{present=new Set(JSON.parse(e.data)?.map(String));showPeople()})
  stream.addEventListener('writing',e=>showWriting(JSON.parse(e.data)))
+ stream.addEventListener('answer',e=>document.dispatchEvent(new CustomEvent('bk-answer',{detail:JSON.parse(e.data)})))
  stream.onerror=()=>{streaming=false}
 }
 // One look at a time. News that comes meanwhile makes it look once more.

@@ -20,10 +20,11 @@ import (
 )
 
 // A page keeps one stream open, GET /api/live, and hears there that something
-// changed. The stream never holds a value of a record. It names the lists that
+// changed. The stream holds no value of a record. It names the lists that
 // changed, only those the reader has, and the page then asks for what it shows
 // in the ordinary way, with the rights of the reader. A page without a stream
-// asks every few seconds, so nothing depends on it.
+// asks every few seconds, so nothing depends on it. The one text on it is an
+// answer of the assistant while it is written, for whoever asked: see aloud.go.
 //
 // Servers that share a database tell each other through PostgreSQL.
 
@@ -53,6 +54,7 @@ type listener struct {
 	more    bool
 	here    bool
 	writing []Row
+	aloud   map[int]bool
 }
 
 // elsewhere are the people on another server.
@@ -76,6 +78,8 @@ type pulse struct {
 	hearing   bool
 	// missed is what another server changed in a list that stays in PostgreSQL.
 	missed map[string]map[int]bool
+	// aloud are the answers that are being written.
+	aloud map[int]*aloud
 }
 
 // note is what one server tells the others.
@@ -88,6 +92,9 @@ type note struct {
 	At       string `json:"at,omitempty"`
 	Here     []int  `json:"here,omitempty"`
 	All      bool   `json:"all,omitempty"`
+	Chat     int    `json:"chat,omitempty"`
+	Start    int    `json:"start,omitempty"`
+	Text     string `json:"text,omitempty"`
 }
 
 func (p *pulse) elsewhere(route string, ids []int) {
@@ -490,12 +497,12 @@ func (a *Engine) liveHTTP(w http.ResponseWriter, r *http.Request) bool {
 			a.pulse.mu.Unlock()
 			return true
 		}
-		news, more, here, writing := l.news, l.more, l.here && people, l.writing
+		news, more, here, writing, aloud := l.news, l.more, l.here && people, l.writing, l.aloud
 		lists := make([]string, 0, len(l.lists))
 		for route := range l.lists {
 			lists = append(lists, route)
 		}
-		l.news, l.more, l.here, l.writing, l.lists = false, false, false, nil, map[string]bool{}
+		l.news, l.more, l.here, l.writing, l.aloud, l.lists = false, false, false, nil, nil, map[string]bool{}
 		var there []int
 		if here {
 			there = a.pulse.everyone(time.Now())
@@ -514,6 +521,18 @@ func (a *Engine) liveHTTP(w http.ResponseWriter, r *http.Request) bool {
 		}
 		for _, x := range writing {
 			out += event("writing", Row{"about": x["about"], "at": x["at"], "person": x["person"], "name": name(x["person"].(int)), "done": x["done"]})
+		}
+		if len(aloud) > 0 {
+			if a.nowWith(func() {
+				me := a.as(id)
+				for chat := range aloud {
+					if text := me.soFar(chat, id.User); text != "" {
+						out += event("answer", Row{"chat": chat, "html": me.answerHTML(me.textValue(text), me.people())})
+					}
+				}
+			}) != nil {
+				return true
+			}
 		}
 		if out != "" && !send(out) {
 			return true
@@ -622,12 +641,21 @@ func (a *Engine) tellOthers(ctx context.Context) {
 		case <-p.out:
 		}
 		p.mu.Lock()
-		notes := []note{}
+		notes := p.aloudNotes()
+		// That an answer is whole goes before the news that it is saved.
+		for _, x := range p.mail {
+			if chat, ok := x["chat"].(int); ok {
+				notes = append(notes, note{From: p.name, Chat: chat, Person: x["person"].(int), Done: true})
+			}
+		}
 		if p.revision > told {
 			told = p.revision
 			notes = append(notes, note{From: p.name, Revision: told})
 		}
 		for _, x := range p.mail {
+			if x["chat"] != nil {
+				continue
+			}
 			notes = append(notes, note{From: p.name, About: argString(x, "about"), At: argString(x, "at"), Person: x["person"].(int), Done: x["done"] == true})
 		}
 		p.mail = nil
@@ -754,6 +782,8 @@ func (a *Engine) told(n note) bool {
 	case n.From == p.name || p.closed:
 	case n.Revision > 0:
 		return n.Revision > p.revision
+	case n.Chat > 0:
+		p.hearsAloud(n)
 	case n.About != "":
 		p.tellWriting(n.About, n.At, n.Person, n.Done)
 	default:

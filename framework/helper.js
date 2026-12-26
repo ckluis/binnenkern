@@ -95,6 +95,7 @@ if(helperIn){
  window.bkPlace=placeNow
  document.addEventListener('keydown',helperKeys)
  document.addEventListener('bk-news',e=>helperFrame?.contentDocument?.dispatchEvent(new CustomEvent('bk-told',{detail:e.detail})))
+ document.addEventListener('bk-answer',e=>helperFrame?.contentDocument?.dispatchEvent(new CustomEvent('bk-answer',{detail:e.detail})))
  document.addEventListener('bk-refresh',helperMoved)
  dialog?.addEventListener('close',()=>setTimeout(helperMoved))
  document.addEventListener('click',e=>{
@@ -108,14 +109,50 @@ if(helperIn){
  if(helperButton()&&helperKept()!==null&&innerWidth>760)helperOpen(true)
 }
 
+// An answer grows while the model writes it. When it is whole the page fetches
+// it as it was saved.
+document.addEventListener('bk-answer',e=>{
+ for(const box of all('[data-answering="'+e.detail.chat+'"]')){box.innerHTML=e.detail.html;box.hidden=false}
+ document.dispatchEvent(new Event('bk-grew'))
+})
+
 // Help with a text in a form. The person reads what the assistant wrote before
 // it goes into the form, and can take it back.
+// writeAsk gives the whole text, and before that what there is of it so far.
+async function writeAsk(asks,signal,grows){
+ const response=await fetch(service('/api/assistant/write'),{method:'POST',signal,headers:{Accept:'text/event-stream'},body:new URLSearchParams(asks)})
+ if(!response.ok)throw Error(await refusal(response))
+ if(!response.headers.get('Content-Type')?.startsWith('text/event-stream'))return (await response.json()).text
+ const reader=response.body.pipeThrough(new TextDecoderStream()).getReader()
+ let rest='',so=''
+ for(;;){
+  const {done,value}=await reader.read()
+  if(done)throw Error(say('The server did not answer. Try again.'))
+  const parts=(rest+value).split('\n\n');rest=parts.pop()
+  for(const part of parts){
+   const x=JSON.parse(part.replace(/^data: /,''))
+   if(x.error)throw Error(x.error)
+   if(x.text!==undefined)return x.text
+   so+=x.more;grows(so.trimStart())
+  }
+ }
+}
 const writeWays=[['draft',say('Write a draft')],['shorter',say('Shorter')],['friendlier',say('Friendlier')],['formal',say('More formal')],['correct',say('Correct mistakes')],['translate',say('Translate')]]
 document.addEventListener('click',e=>{
  const button=e.target.closest?.('[data-write]')
  if(!button||!button.form)return
  const area=one(button.dataset.for?'[name="'+button.dataset.for+'"]':'textarea[name]:not([name=styled])',button.form)
  if(!area)return
+ const old=area.value,shape=button.form.elements.namedItem('styled'),shaped=shape?.value
+ const fill=(text,styled)=>{area.value=text;area.dispatchEvent(new Event('input',{bubbles:true}));if(styled&&shape)shape.value=styled}
+ writeBox({at:()=>button.getBoundingClientRect(),about:button.dataset.write,text:()=>area.value,use:text=>{
+  fill(text);area.focus()
+  notice(say('The text is in the form. Nothing is sent yet.'),()=>{if(area.isConnected)fill(old,shaped)})
+ }})
+})
+// writeBox asks for a text and shows it. It knows where the text is, where the
+// new one goes, and which record it is about.
+function writeBox({at:place,about,text,use:put,more={}}){
  const box=make('div','bk-write'),wish=make('input'),ways=make('div','bk-ways'),told=make('div','bk-wrote'),foot=make('footer'),use=make('button','',say('Use this text')),again=make('button','',say('Try again')),status=make('p')
  box.popover='auto';box.setAttribute('role','dialog');box.setAttribute('aria-label',say('Help with writing'))
  wish.type='text';wish.maxLength=500;wish.autocomplete='off';wish.placeholder=say('What should it say?');wish.setAttribute('aria-label',say('What should it say?'))
@@ -128,32 +165,50 @@ document.addEventListener('click',e=>{
   for(const b of all('button',box))b.disabled=true
   status.textContent=say('Writing…');box.setAttribute('aria-busy','true')
   try{
-   const response=await fetch(service('/api/assistant/write'),{method:'POST',signal:mine.signal,headers:{Accept:'application/json'},body:new URLSearchParams({do:way,about:button.dataset.write,text:area.value,wish:wish.value})})
-   if(!response.ok)throw Error(await refusal(response))
-   result=(await response.json()).text
-   told.textContent=result;told.hidden=foot.hidden=false;status.textContent=say('Read it before you use it. Nothing is sent.')
+   const whole=await writeAsk({do:way,about,text:text(),wish:wish.value,...more},mine.signal,so=>{
+    const low=told.scrollHeight-told.scrollTop-told.clientHeight<30
+    told.textContent=so;told.hidden=false;if(low)told.scrollTop=told.scrollHeight
+    set()
+   })
+   if(mine.signal.aborted)return
+   result=whole;told.textContent=result;told.hidden=foot.hidden=false;status.textContent=say('Read it before you use it. Nothing is sent.')
   }catch(error){if(mine.signal.aborted)return;status.textContent=error.message}
-  finally{if(ctl===mine){box.removeAttribute('aria-busy');for(const b of all('button',box))b.disabled=false;for(const b of all('[data-way]',ways))b.disabled=b.dataset.way!=='draft'&&!area.value.trim();set();if(!foot.hidden)use.focus()}}
+  finally{if(ctl===mine){box.removeAttribute('aria-busy');for(const b of all('button',box))b.disabled=false;for(const b of all('[data-way]',ways))b.disabled=b.dataset.way!=='draft'&&!text().trim();set();if(!foot.hidden)use.focus()}}
  }
  for(const [way,name] of writeWays){
-  const b=make('button','',name);b.type='button';b.dataset.way=way;b.disabled=way!=='draft'&&!area.value.trim();b.onclick=()=>run(way);ways.append(b)
+  const b=make('button','',name);b.type='button';b.dataset.way=way;b.disabled=way!=='draft'&&!text().trim();b.onclick=()=>run(way);ways.append(b)
  }
  wish.onkeydown=e=>{if(e.key==='Enter'&&!e.isComposing){e.preventDefault();run('draft')}}
  again.onclick=()=>run(last)
- use.onclick=()=>{
-  const old=area.value,shape=button.form.elements.namedItem('styled'),shaped=shape?.value
-  const fill=(text,styled)=>{area.value=text;area.dispatchEvent(new Event('input',{bubbles:true}));if(styled&&shape)shape.value=styled}
-  fill(result);box.hidePopover();area.focus()
-  notice(say('The text is in the form. Nothing is sent yet.'),()=>{if(area.isConnected)fill(old,shaped)})
- }
+ use.onclick=()=>{box.hidePopover();put(result)}
  // Above its button when there is room, and inside the window in any case.
  const set=()=>{
   if(innerWidth<=760)return box.removeAttribute('style')
-  const at=button.getBoundingClientRect(),h=box.offsetHeight,w=box.offsetWidth
+  const at=place(),h=box.offsetHeight,w=box.offsetWidth
   box.style.left=Math.max(12,Math.min(at.left,innerWidth-w-12))+'px'
   box.style.top=Math.max(12,at.top-h-8>12?at.top-h-8:Math.min(at.bottom+8,innerHeight-h-12))+'px'
  }
  box.addEventListener('toggle',e=>{if(e.newState==='closed'){ctl?.abort();box.remove()}})
  foot.append(again,use);box.append(wish,ways,status,told,foot)
  ;(dialog?.open?dialog:document.body).append(box);box.showPopover();set();wish.focus()
+}
+
+// In a document the assistant writes at the caret, or changes the words that
+// are selected.
+function writeInText(text){
+ const h=text.held();if(!h||text.owner)return
+ const keys=text.chosen(h),was=keys.map(k=>text.now.get(k)),words=h.single?'':text.spelled(h)
+ const mark=h.single?text.block(h.from.key):getSelection().getRangeAt(0)
+ const rect=mark.getBoundingClientRect(),still=()=>keys.every((k,i)=>text.now.get(k)?.text===was[i].text)
+ writeBox({at:()=>rect,about:text.root.dataset.write,text:()=>words,more:{shape:'document'},use:result=>{
+  if(!still())return notice(say('Somebody changed this part meanwhile. Try it again.'))
+  text.root.focus();text.quiet(()=>text.hold(h));text.paste(linesOf(result))
+  notice(say('The text is in the document.'),()=>text.undo(text.past,text.future))
+ }})
+}
+document.addEventListener('bk-text-bar',e=>{
+ const {text,bar}=e.detail;if(text.owner||!text.root.dataset.write)return
+ const b=make('button','',say('Rewrite'));b.type='button';b.onpointerdown=x=>x.preventDefault()
+ b.onclick=()=>{const h=text.held();if(!h)return;if(text.chosen(h).some(k=>closedKinds.includes(text.now.get(k).kind)))return notice(say('Select only text for this.'));writeInText(text)}
+ bar.append(b)
 })
