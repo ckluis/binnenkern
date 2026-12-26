@@ -751,7 +751,7 @@ A line has `Kind` with its meaning, `Name`, `Amounts`, and `Group` with the reco
 }}
 ```
 
-Every `periods` record in the `closed` view closes all days through its `per_end`. A record with one of the `Dates` can then no longer be added on those days, moved into or out of them, or changed there. That holds for people, roles, actions, workflows and MCP alike, also for a role that cannot see the periods. If any step of an action is refused, nothing of the action is saved. Formulas still settle.
+Every `periods` record in the `closed` view closes all days through its `per_end`. A record with one of the `Dates` can then no longer be added on those days, moved into or out of them, or changed there. That holds for people, roles, actions, workflows and MCP alike, also for a role that cannot see the periods. If any step of an action is refused, nothing of the action is saved. Formulas still settle, and so do fields with `follows`.
 
 Only days that are over can be closed, and closing goes forward. To undo it, let an action move the record out of the scope, starting with the last one. `closedThrough "books"` gives a page the last closed day. `$lastMonthEnd` is a default for the date of the next one.
 
@@ -2530,7 +2530,7 @@ An empty code stands for the currency of the books, so existing records need no 
 {"name": "pal_inv_fk", "agrees": {"pal_currency": "inv_currency"}}
 ```
 
-Two functions help where a value depends on the currency. `is(code, USD)` is 1 for that currency and 0 for others, and `same(first, second)` compares two codes. An empty code counts as the currency of the books. This is the change of a ledger account, in the currency of the account:
+Two functions help where a value depends on the currency. `is(code, USD)` is 1 for that currency and 0 for others, and `same(first, second)` compares two codes, or two links to the same list. An empty code counts as the currency of the books. This is the change of a ledger account, in the currency of the account:
 
 ```
 jln_change * is(jln_held, USD) + jln_foreign * same(jln_held, jln_currency) * (1 - is(jln_held, USD))
@@ -3484,11 +3484,11 @@ This makes a flood slow and costly. It does not stop somebody with thousands of 
 ```
 
 - **The address:** `/portal/answer/prices/12-` and a secret that belongs to this record and to whoever `Party` names. The server works it out with its own key, so nothing is stored. Another party gets another address. Whoever has the address can answer, so send it only to them.
-- **Where people find it:** the word `{answer page}` in a [mail text](#send-emails-about-a-record) becomes the address. Without `BINNENKERN_ADDRESS` its paragraph is left out. In a template, `{{answer_page "supplier_quotes" $id}}` gives the path to whoever may run `Action`, and nothing to others.
+- **Where people find it:** the word `{answer page}` in a [mail text](#send-emails-about-a-record) becomes the address. Without `BINNENKERN_ADDRESS` its paragraph is left out. In a template, `{{answer_page "supplier_quotes" $id}}` gives the path to whoever may run `Action`, and nothing to others. An email is kept without the address, and whoever reads it there sees `[private link]`. The address is put in when the email leaves.
 - **How long it works:** as long as the record is in the view `Scope`. `Answered` is the part of it that has an answer, which can still change. Later the page says that it is closed.
 - **What they see:** `Fields` of the record, or of a record it links to, and the `Columns` of its lines. Personal and restricted fields are refused at the start, and `Names` gives a field another label.
 - **What happens:** the first answer saves the inputs and runs `Action` in one step. A later one only saves. `Decline` runs its own action. The rules of the application count as they do for anybody else, and history shows that the answer came from outside.
-- **Limits:** one record takes 30 answers an hour. A page that is older than the record is refused, so nobody overwrites what came in between. The page is in the language of the party.
+- **Limits:** one record takes 30 answers an hour. It takes three times `Most` files in all, so somebody can send a better version. A page that is older than the record is refused, so nobody overwrites what came in between. The page is in the language of the party.
 
 ### Named access
 

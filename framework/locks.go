@@ -99,9 +99,10 @@ func (a *Engine) enforceLocks(s *State, r Resource, before, x Row) error {
 	if len(a.config.Locks) == 0 {
 		return nil
 	}
-	// A formula can still settle, such as what was paid back on an old credit.
+	// A formula can still settle, such as what was paid back on an old credit. So
+	// does what follows another record, such as the state of the order on its hours.
 	entered := before == nil || slices.ContainsFunc(r.Fields, func(f Field) bool {
-		return f.Formula == "" && f.Key != "version" && before[f.Key] != x[f.Key] && (f.Own == nil || !f.Own.Late)
+		return f.Formula == "" && (f.Follows == "" || f.Type == "date") && f.Key != "version" && before[f.Key] != x[f.Key] && (f.Own == nil || !f.Own.Late)
 	})
 	if entered {
 		if e := a.lockedRecord(s, r, before, x); e != nil {

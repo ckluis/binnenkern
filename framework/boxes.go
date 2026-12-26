@@ -1296,7 +1296,7 @@ func (a *Engine) inMails(query string, limit int) []Row {
 		} else if who = a.named(num(x[m.author])); num(x[m.author]) == 0 {
 			who = p.sender(p.letterBox(route, id)).name
 		}
-		text := argString(x, m.body)
+		text := a.answersShown(argString(x, m.body))
 		if !strings.Contains(strings.ToLower(text), q) {
 			text = argString(y, p.start)
 		}

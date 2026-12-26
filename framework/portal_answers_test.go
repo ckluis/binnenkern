@@ -116,3 +116,32 @@ func TestPagesForAnswersAreChecked(t *testing.T) {
 		}
 	}
 }
+
+// Everybody who sees a record reads its emails, so the address is not in there.
+// It comes back when the email leaves.
+func TestEmailsKeepNoAddressForAnswers(t *testing.T) {
+	c := newCustomers(t, func(o *Options) { o.Dir, o.Address = answersApp(t), "https://crm.example" })
+	id := c.offer(1, "Bread", true)
+	link := c.a.answerLink("offers", id)
+	reply := "Thanks.\n> Fill in " + link + " please"
+	kept := c.a.answersKept(reply)
+	if link == "" || kept != "Thanks.\n> Fill in "+answerKept+" please" {
+		t.Fatal(link, kept)
+	}
+	if got := c.a.answersShown(kept); got != "Thanks.\n> Fill in [private link] please" {
+		t.Fatal(got)
+	}
+	if got := c.a.answersSent(kept, "offers", id); got != reply {
+		t.Fatal(got)
+	}
+	for _, text := range []string{"https://crm.example/portal/answer/costs/1", "https://crm.example/answers"} {
+		if got := c.a.answersKept(text); got != text {
+			t.Fatal(got)
+		}
+	}
+	// Somebody who cannot answer gets no address from a template either.
+	b := c.a.as(Identity{Login: "eve", User: 1, Role: "helper"})
+	if b.mayAnswer("offers") || strings.Contains(b.mailText("One\n\n{answer page}", "offers", id, ""), "/answer/") {
+		t.Fatal("a helper gets the address")
+	}
+}

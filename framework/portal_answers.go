@@ -11,6 +11,7 @@ import (
 	"math"
 	"net/http"
 	"net/url"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -61,6 +62,10 @@ const answerWord = "answer page"
 
 // answerTries is how often one record takes an answer in an hour.
 const answerTries = 30
+
+// answerFiles is how many times over a record takes the most files of one
+// answer, so that somebody can send a better version.
+const answerFiles = 3
 
 func (p *Portal) answer(route string) (string, *PortalAnswer) {
 	if p != nil {
@@ -235,12 +240,53 @@ func (a *Engine) answerLink(route string, id int) string {
 	return strings.TrimSuffix(a.main().opt.Address, "/") + path
 }
 
+// answerKept stands for the address in an email that is kept. Everybody who sees
+// the record can read the email, and whoever has the address can answer.
+const answerKept = "[[answer page]]"
+
+var answerAddress = regexp.MustCompile(`https?://[^\s"'<>]*/answer/[a-z0-9_-]+/[0-9]+-[0-9a-f]{40}`)
+
+// mayAnswer tells whether somebody can enter the answer as well.
+func (a *Engine) mayAnswer(route string) bool {
+	_, c := a.config.Portal.answer(route)
+	return c != nil && a.permits(c.Action, true, a.policy == nil)
+}
+
+// answersKept takes the addresses out of a text that somebody sent.
+func (a *Engine) answersKept(text string) string {
+	if p := a.main().config.Portal; p == nil || len(p.Answers) == 0 {
+		return text
+	}
+	return answerAddress.ReplaceAllString(text, answerKept)
+}
+
+// answersShown is the text of an email for who reads it here.
+func (a *Engine) answersShown(text string) string {
+	return strings.ReplaceAll(text, answerKept, "["+a.say("private link")+"]")
+}
+
+// answersSent puts the address back into an email that goes out, also when the
+// record is closed by then.
+func (a *Engine) answersSent(text, route string, id int) string {
+	if !strings.Contains(text, answerKept) {
+		return text
+	}
+	root, to := a.main(), ""
+	if name, c := root.config.Portal.answer(route); c != nil {
+		if x := a.writer().state.find(route, id); x != nil {
+			if mark, e := root.answerMark(name, c, x); e == nil {
+				to = fmt.Sprintf("%s%s/answer/%s/%d-%s", strings.TrimSuffix(root.opt.Address, "/"), root.portalBase(), name, id, mark)
+			}
+		}
+	}
+	return strings.ReplaceAll(text, answerKept, to)
+}
+
 // answerPage gives the address to who can enter the answer as well. Whoever has
 // it can answer, so nobody else sees it.
 func (v *view) answerPage(route string, id any) string {
-	_, c := v.a.config.Portal.answer(route)
 	n := idIn(id)
-	if c == nil || v.a.state.find(route, n) == nil || !v.a.permits(c.Action, true, v.a.policy == nil) {
+	if v.a.state.find(route, n) == nil || !v.a.mayAnswer(route) {
 		return ""
 	}
 	return cmp.Or(v.a.answerLink(route, n), v.a.answerPath(route, n))
@@ -544,7 +590,7 @@ func (b *Engine) answerForm(c *PortalAnswer, x Row, sent url.Values, wrong error
 
 // answeredIn reads the inputs of a record or a line. It tells whether one of them
 // has something in it.
-func answeredIn(r *Resource, list []PortalInput, suffix string, form url.Values) (out Row, some bool, e error) {
+func (a *Engine) answeredIn(r *Resource, x Row, list []PortalInput, suffix string, form url.Values) (out Row, some bool, e error) {
 	out = Row{}
 	for _, in := range list {
 		f := r.field(in.Name)
@@ -563,8 +609,12 @@ func answeredIn(r *Resource, list []PortalInput, suffix string, form url.Values)
 			continue
 		}
 		some = true
-		if n, ok := v.(float64); ok && f.Minimum != nil && n < *f.Minimum {
+		if n, ok := v.(float64); ok && (f.Minimum != nil && n < *f.Minimum || f.money() && !f.Signed && n < 0) {
 			return nil, false, refuse("%q is too low.", in.Label)
+		} else if in := a.in(*r, *f, x); ok && !in.minor(n) {
+			return nil, false, refuse("%q can have %d decimals at most.", at.Label, in.places())
+		} else if ok && !in.check(n) {
+			return nil, false, refuse("%q cannot be that number.", at.Label)
 		}
 		out[in.Name] = v
 	}
@@ -581,7 +631,7 @@ func (a *Engine) takeAnswer(b *Engine, c *PortalAnswer, x Row, form url.Values, 
 	if form.Get("version") != strconv.Itoa(num(x["version"])) {
 		return conflict
 	}
-	values, _, e := answeredIn(r, c.Inputs, "", form)
+	values, _, e := a.answeredIn(r, x, c.Inputs, "", form)
 	if e != nil {
 		return e
 	}
@@ -589,7 +639,7 @@ func (a *Engine) takeAnswer(b *Engine, c *PortalAnswer, x Row, form url.Values, 
 		of, filled := a.resource(l.Resource), false
 		var lines []Row
 		for _, y := range a.answerLines(l, id) {
-			line, some, e := answeredIn(of, l.Inputs, "-"+strconv.Itoa(num(y["id"])), form)
+			line, some, e := a.answeredIn(of, y, l.Inputs, "-"+strconv.Itoa(num(y["id"])), form)
 			if e != nil {
 				return e
 			}
@@ -618,6 +668,9 @@ func (a *Engine) takeAnswer(b *Engine, c *PortalAnswer, x Row, form url.Values, 
 			return refuse("%s", b.say(cmpOr(a.config.Actions[c.Action].Refusal, "This is no longer open.")))
 		}
 	}
+	if g := c.Files; g != nil && len(files) > 0 && a.filesOutside(joinRecord(c.Resource, id))+len(files) > answerFiles*g.Most {
+		return refuse("You have sent %d files, and there is no room for more. Send the rest by email.", a.filesOutside(joinRecord(c.Resource, id)))
+	}
 	stores, e := a.filesAlong(&s, joinRecord(c.Resource, id), files)
 	if e != nil {
 		return e
@@ -631,6 +684,17 @@ func (a *Engine) takeAnswer(b *Engine, c *PortalAnswer, x Row, form url.Values, 
 	}
 	_, e = a.act(c.Action, Row{"id": x["id"], "version": a.state.find(c.Resource, id)["version"]}, true, nil)
 	return e
+}
+
+// filesOutside counts the files of a record that nobody with a sign-in sent.
+func (a *Engine) filesOutside(about string) (n int) {
+	k := a.filing()
+	for _, x := range k.full.state.where(k.r.Route, k.about, about) {
+		if x[k.author] == nil {
+			n++
+		}
+	}
+	return n
 }
 
 func (a *Engine) takeNo(c *PortalAnswer, x Row, form url.Values) error {

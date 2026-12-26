@@ -49,7 +49,8 @@ func parseFormula(src string) (*formula, error) {
 // up rounds an amount to the next whole number.
 const roundUp = '^'
 
-// equalChoice compares two fields with a choice, such as two currencies.
+// equalChoice compares two fields with a choice, such as two currencies, or two
+// links to the same list.
 const equalChoice = '='
 
 var pairs = map[string]byte{"min": '<', "max": '>', "ratio": ':'}
@@ -340,9 +341,13 @@ func (a *Engine) checkFormulas() error {
 					_, src, _ = a.summed(r.Route, n.name)
 				case equalChoice:
 					for _, name := range []string{n.name, n.view} {
-						if src = r.field(name); src == nil || src.protected() || len(src.Enum) == 0 {
+						if src = r.field(name); src == nil || src.protected() || len(src.Enum) == 0 && src.Ref == "" {
 							e = fmt.Errorf("%s cannot look at %s", f.Name, name)
+							return
 						}
+					}
+					if one, two := r.field(n.name), r.field(n.view); one.Ref != two.Ref {
+						e = fmt.Errorf("%s compares %s with %s, which are not alike", f.Name, n.name, n.view)
 					}
 					return
 				case 'g', 'e':

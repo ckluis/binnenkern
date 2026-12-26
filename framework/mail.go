@@ -504,7 +504,7 @@ func (a *Engine) mailText(text, route string, id int, first string) string {
 	r, x := a.resource(route), a.state.find(route, id)
 	words := a.config.Mail.Records[route].Words
 	if link := "{" + answerWord + "}"; strings.Contains(text, link) && slices.Contains(a.mailOwn(route), answerWord) {
-		if to := a.answerLink(route, id); to != "" {
+		if to := a.answerLink(route, id); to != "" && a.mayAnswer(route) {
 			text = strings.ReplaceAll(text, link, to)
 		} else {
 			text = withoutParagraphs(text, link)
@@ -876,8 +876,20 @@ func (a *Engine) sendMail(m *mailing, form url.Values, uploads ...receivedFile) 
 	if then != "" && m.Emails.Then != "" {
 		in[m.Emails.Then] = then
 	}
+	// What somebody typed never becomes an address.
+	hide := func(text string) string {
+		text = strings.ReplaceAll(text, answerKept, "")
+		if own := now.answerLink(route, id); own != "" {
+			text = strings.ReplaceAll(text, own, answerKept)
+		}
+		return text
+	}
+	in[m.Emails.Body] = hide(body)
 	if !m.keepsStyled(in, shape) {
 		return nil, refuse("This email has too much formatting. Make it shorter, or send a part as a file.")
+	}
+	if text, ok := in[m.Emails.Styled].(string); ok {
+		in[m.Emails.Styled] = hide(text)
 	}
 	x, e := m.full.applyDocument(&s, *m.r, 0, in, true, keptAction)
 	if e != nil {
@@ -1139,13 +1151,13 @@ func (a *Engine) emails(route string, id int) Row {
 		}
 		// What people outside write is theirs. It needs the purpose, like their
 		// address. Our own emails are open to whoever sees the record.
-		body, closed := argString(x, m.body), !inside && !erased && !open
+		body, closed := a.answersShown(argString(x, m.body)), !inside && !erased && !open
 		if closed {
 			body = ""
 		}
 		var shaped template.HTML
 		if !closed && !erased {
-			shaped = m.styledIn(x)
+			shaped = a.styledIn(m, x)
 		}
 		href := ""
 		if open {
@@ -1301,6 +1313,15 @@ type letter struct {
 // way to who it is for, so nobody else can open it.
 func (a *Engine) writeLetter(m *mailing, x Row, report ...*digest) (*letter, error) {
 	k := a.filing()
+	body, styled := argString(x, m.body), ""
+	if m.styled != "" {
+		styled = argString(x, m.styled)
+	}
+	if route, id := splitRecord(x[m.about]); a.mayAnswer(route) {
+		body, styled = a.answersSent(body, route, id), a.answersSent(styled, route, id)
+	} else {
+		body, styled = a.answersShown(body), a.answersShown(styled)
+	}
 	to, e := addresses(argString(x, m.to))
 	if e != nil {
 		return nil, e
@@ -1390,17 +1411,17 @@ func (a *Engine) writeLetter(m *mailing, x Row, report ...*digest) (*letter, err
 	plain := func() {
 		b.WriteString("Content-Type: text/plain; charset=utf-8\r\nContent-Transfer-Encoding: quoted-printable\r\n\r\n")
 		q := quotedprintable.NewWriter(&b)
-		q.Write([]byte(strings.ReplaceAll(argString(x, m.body), "\n", "\r\n") + "\r\n"))
+		q.Write([]byte(strings.ReplaceAll(body, "\n", "\r\n") + "\r\n"))
 		q.Close()
 	}
 	text := plain
-	if m.styled != "" && argString(x, m.styled) != "" {
+	if styled != "" {
 		text = func() {
 			edge := "bk-text-" + hex.EncodeToString(random)
 			fmt.Fprintf(&b, "Content-Type: multipart/alternative; boundary=%q\r\n\r\n--%s\r\n", edge, edge)
 			plain()
 			fmt.Fprintf(&b, "\r\n--%s\r\n", edge)
-			writeStyled(&b, readStyled(argString(x, m.styled)))
+			writeStyled(&b, readStyled(styled))
 			fmt.Fprintf(&b, "\r\n--%s--\r\n", edge)
 		}
 	}

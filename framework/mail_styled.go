@@ -563,7 +563,7 @@ func (x styledLine) elsewhere(last int) string {
 
 // styledIn gives the formatted text of an email as a page shows it, or nothing
 // when it has none. It is read anew, whoever wrote it there.
-func (m *mailing) styledIn(x Row) template.HTML {
+func (a *Engine) styledIn(m *mailing, x Row) template.HTML {
 	text := ""
 	if m.styled != "" {
 		text = argString(x, m.styled)
@@ -571,7 +571,7 @@ func (m *mailing) styledIn(x Row) template.HTML {
 	if text == "" {
 		return ""
 	}
-	return template.HTML(readStyled(text).html(styledShown))
+	return template.HTML(readStyled(a.answersShown(text)).html(styledShown))
 }
 
 // keepsStyled puts the formatted text into an email that is about to be kept.

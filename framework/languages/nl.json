@@ -2899,5 +2899,9 @@
   "What we have from you": "Wat we van je hebben",
   "You can still change it below, until we decide.": "Je kunt het hieronder nog wijzigen, tot we beslissen.",
   "{1} is not a number.": "{1} is geen getal.",
-  "{1} is too low.": "{1} is te laag."
+  "{1} is too low.": "{1} is te laag.",
+  "You have sent {1} files, and there is no room for more. Send the rest by email.": "Je hebt {1} bestanden gestuurd en er past niets meer bij. Stuur de rest per e-mail.",
+  "private link": "privélink",
+  "{1} can have {2} decimals at most.": "{1} mag hooguit {2} decimalen hebben.",
+  "{1} cannot be that number.": "{1} kan dat getal niet zijn."
 }

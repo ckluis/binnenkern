@@ -746,7 +746,7 @@ func (g *patron) thread(c *PortalRecord, id int) []portalMail {
 	m, k := g.a.mailing(), g.a.filing()
 	var out []portalMail
 	for _, x := range g.emails(c.Resource, id) {
-		y := portalMail{At: g.a.moment(argString(x, m.at)), Subject: argString(x, m.subject), Body: argString(x, m.body), Styled: m.styledIn(x)}
+		y := portalMail{At: g.a.moment(argString(x, m.at)), Subject: argString(x, m.subject), Body: g.a.answersShown(argString(x, m.body)), Styled: g.a.styledIn(m, x)}
 		if s := argString(x, m.status); s == mailReceived || s == mailRead {
 			from, e := mail.ParseAddress(argString(x, m.from))
 			if e == nil {

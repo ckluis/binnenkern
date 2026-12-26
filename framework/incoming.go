@@ -554,7 +554,7 @@ func (a *Engine) take(m *mailing, x *received, of wrote) (Row, error) {
 		// The clock of the sender can be wrong, so only a likely time counts.
 		at = x.at.UTC()
 	}
-	text := cmp.Or(x.text, "(no text)")
+	text := a.answersKept(cmp.Or(x.text, "(no text)"))
 	subject := cmp.Or(x.subject, "(no subject)")
 	status := mailReceived
 	if of.sent {
@@ -579,7 +579,10 @@ func (a *Engine) take(m *mailing, x *received, of wrote) (Row, error) {
 		} else if author := cmp.Or(num(m.lastAuthor(route, id, answered)), of.author); author > 0 {
 			in[m.Emails.Author] = float64(author)
 		}
-		m.keepsStyled(in, x.styled)
+		// Their answer can quote the email with the address in it.
+		if m.keepsStyled(in, x.styled); m.styled != "" && in[m.Emails.Styled] != nil {
+			in[m.Emails.Styled] = a.answersKept(argString(in, m.Emails.Styled))
+		}
 		y, e := m.full.applyDocument(s, *m.r, 0, withBody(in, m, text), true, keptAction)
 		if e != nil {
 			return e
