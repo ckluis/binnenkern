@@ -71,6 +71,7 @@ Open [Books](http://127.0.0.1:8188/app/books). Change the markup in `my-books/co
 | How can a customer add whole lists, or arrange a form? | [Let an administrator add lists](docs/GUIDE.md#let-an-administrator-add-lists) |
 | How can an administrator automate work? | [Let an administrator make automations](docs/GUIDE.md#let-an-administrator-make-automations) |
 | How do people group a list, with a total per group? | [Let people shape their lists](docs/GUIDE.md#let-people-shape-their-lists) |
+| How does a supplier answer without signing in? | [Let somebody answer behind a link](docs/GUIDE.md#let-somebody-answer-behind-a-link) |
 | What does somebody see at a wrong or closed address? | [Answer a dead end](docs/GUIDE.md#answer-a-dead-end) |
 | How do the pages follow light and dark? | [Follow light and dark](docs/GUIDE.md#follow-light-and-dark) |
 | How do I hold orders of a customer over the credit limit? | [Hold records while a total is too high](docs/GUIDE.md#hold-records-while-a-total-is-too-high) |

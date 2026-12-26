@@ -481,7 +481,7 @@ A transition can require a value, note when it happened, and clean up when the r
   "Stamp": "lostAt", "Require": "lossReason", "Clears": ["lossReason", "lostTo"]}]
 ```
 
-The rule holds for every client. To ask for the reason in a page, put `data-ask="lose_deal-12"` on the option of a `data-submit` list. Choosing it then opens the form with that id instead of saving. On a board, `data-ask="lose_deal"` on a `data-lane` opens the dropped record with its own form.
+The rule holds for every client. To ask for the reason in a page, put `data-ask="lose_deal-12"` on the option of a `data-submit` list. Choosing it then opens the form with that id instead of saving. On a board, `data-ask="lose_deal"` on a `data-lane` opens the dropped record with its own form. A card can carry values of its own: `data-also="id=12&line=3"` on it goes along with the lane it lands in. Put `data-rail` on the element that scrolls when the lanes are not directly inside it, such as the cells of a table.
 
 [The ERP](https://github.com/ckluis/binnenkern-erp) uses `Via` for orders, invoices, credit notes, bills, payments and its journal.
 
@@ -3464,6 +3464,31 @@ A form slows down whoever floods it, and stays open for everybody else:
 - After `Hourly` messages in an hour from everybody (60 by default) the form is busy. It then asks each browser to find a number, which takes work. The browser starts while somebody writes, so a visitor waits a second or a few. The work doubles as more messages arrive, and with each one from the same address. No outside service is involved. A visitor without JavaScript has to wait until the form is quiet again.
 
 This makes a flood slow and costly. It does not stop somebody with thousands of addresses, and such an attack is for the proxy in front of the server.
+
+### Let somebody answer behind a link
+
+`Answers` in `Portal` gives one record a page that needs no sign-in, such as a request that a supplier fills with prices:
+
+```json
+"Answers": {"prices": {
+  "Resource": "supplier_quotes", "Party": "sqo_sup_fk", "Subject": "sqo_rfq_fk",
+  "Title": "Your prices", "Button": "Send prices", "Text": "Leave a price empty when you do not have the item.",
+  "Scope": "answerable", "Answered": "answered",
+  "Fields": ["sqo_rfq_fk.rfq_until", "sqo_ter_fk"],
+  "Lines": {"Resource": "supplier_quote_lines", "Columns": ["sql_name", "sql_quantity"],
+    "Inputs": [{"Name": "sql_price", "Label": "Price for one", "Kind": "number", "Optional": true}]},
+  "Inputs": [{"Name": "sqo_delivery", "Label": "You can deliver on", "Kind": "date", "Optional": true}],
+  "Totals": ["sqo_amount"], "Files": {"Label": "Your quotation as a file", "Kinds": ["pdf"], "Most": 3, "Size": 5, "Optional": true},
+  "Action": "answer_request",
+  "Decline": {"Action": "decline_request", "Label": "We cannot make an offer", "Inputs": [{"Name": "sqo_reason", "Label": "Why not?", "Optional": true}]}}}
+```
+
+- **The address:** `/portal/answer/prices/12-` and a secret that belongs to this record and to whoever `Party` names. The server works it out with its own key, so nothing is stored. Another party gets another address. Whoever has the address can answer, so send it only to them.
+- **Where people find it:** the word `{answer page}` in a [mail text](#send-emails-about-a-record) becomes the address. Without `BINNENKERN_ADDRESS` its paragraph is left out. In a template, `{{answer_page "supplier_quotes" $id}}` gives the path to whoever may run `Action`, and nothing to others.
+- **How long it works:** as long as the record is in the view `Scope`. `Answered` is the part of it that has an answer, which can still change. Later the page says that it is closed.
+- **What they see:** `Fields` of the record, or of a record it links to, and the `Columns` of its lines. Personal and restricted fields are refused at the start, and `Names` gives a field another label.
+- **What happens:** the first answer saves the inputs and runs `Action` in one step. A later one only saves. `Decline` runs its own action. The rules of the application count as they do for anybody else, and history shows that the answer came from outside.
+- **Limits:** one record takes 30 answers an hour. A page that is older than the record is refused, so nobody overwrites what came in between. The page is in the language of the party.
 
 ### Named access
 
