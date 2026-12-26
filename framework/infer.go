@@ -73,6 +73,8 @@ type Span struct {
 	Months string `json:"months,omitempty"`
 	// Days counts days instead of months.
 	Days string `json:"days,omitempty"`
+	// Before counts back from the date, such as the last day to give notice.
+	Before bool `json:"before,omitempty"`
 }
 
 func (p *Span) length() string { return cmp.Or(p.Days, p.Months) }
@@ -150,6 +152,9 @@ func (j *Judge) of(r Resource, x Row) any {
 }
 
 func (p *Span) of(from time.Time, months int) string {
+	if p.Before {
+		months = -months
+	}
 	if p.Days != "" {
 		return dayText(from.AddDate(0, 0, months))
 	}

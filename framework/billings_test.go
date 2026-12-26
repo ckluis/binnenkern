@@ -10,6 +10,18 @@ import (
 	"time"
 )
 
+func TestSpanCountsBack(t *testing.T) {
+	day, _ := dated("2027-03-31")
+	for want, s := range map[string]Span{"2027-04-30": {Months: "m"}, "2027-02-28": {Months: "m", Before: true}} {
+		if got := s.of(day, 1); got != want {
+			t.Errorf("%+v gives %s, not %s", s, got, want)
+		}
+	}
+	if got := (&Span{Days: "d", Before: true}).of(day, 60); got != "2027-01-30" {
+		t.Error("60 days before:", got)
+	}
+}
+
 func TestPeriodsIn(t *testing.T) {
 	for _, x := range []struct{ from, through, next, step, want string }{
 		{"2027-01-01", "2027-01-31", "2027-01-01", "1m", "1"},
@@ -362,4 +374,8 @@ func TestBillings(t *testing.T) {
 		d = open()
 		is("after a restart", steps(old)+dues(old)+dues(idle)+dues(id), before)
 	}
+	// More of it within the days that were billed elsewhere is on the first bill.
+	rent := num(d.a.lineRows(d.a.state, "lease_lines", old)[0]["id"])
+	act("extend", "leases", old, fmt.Sprintf(`,"due_lsl_fk":%d,"due_to":3,"due_from":"2028-01-16"`, rent), 200)
+	is("more before the first bill", dues(old), "Rent Period 2028-02-01..2028-02-29 3 x 80; Rent More 2028-01-16..2028-01-31 2 x 41.29")
 }
