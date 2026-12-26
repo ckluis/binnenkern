@@ -243,7 +243,7 @@ func (a *Engine) portalInside(w http.ResponseWriter, r *http.Request, v *visit, 
 	case len(parts) == 2:
 		g.show(w, 200, "record", g.recordPage(c, id, doneWord(g.c, c, q.Get("done")), "", nil, ""))
 	case len(parts) == 3 && parts[2] == "pdf" && c.Print && g.fits(c.Resource, c.Scope, g.sees(c.Resource, id)):
-		name, raw, e := g.a.printPDF(c.Resource, id)
+		name, raw, e := g.a.printPDF(c.Resource, id, "")
 		g.send(w, r, name, "application/pdf", raw, e)
 	case len(parts) == 4 && parts[2] == "file" && c.Talk:
 		g.sendAttached(w, r, c, id, parts[3])

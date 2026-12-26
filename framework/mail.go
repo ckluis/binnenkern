@@ -272,7 +272,7 @@ func (a *Engine) checkMail() error {
 			}
 		}
 		for word, name := range x.Words {
-			if f := r.field(name); !mailWord.MatchString("{"+word+"}") || slices.Contains(ownWords, word) || word == answerWord || f == nil || f.protected() {
+			if f := r.field(name); !mailWord.MatchString("{"+word+"}") || slices.Contains(ownWords, word) || word == answerWord || word == "period" && a.config.Prints[route].Period != "" || f == nil || f.protected() {
 				return fmt.Errorf("invalid word %q for mail about %s", word, route)
 			}
 		}
@@ -298,12 +298,16 @@ var mailWord = regexp.MustCompile(`\{([a-z][a-z ]{0,30})\}`)
 var ownWords = []string{"number", "title", "first name", "me", "company", "today"}
 
 // mailOwn lists the words that every kind of record has, and the page for
-// answers where there is one.
+// answers and the word for the period where there is one.
 func (a *Engine) mailOwn(route string) []string {
+	words := slices.Clone(ownWords)
 	if _, c := a.config.Portal.answer(route); c != nil {
-		return append(slices.Clone(ownWords), answerWord)
+		words = append(words, answerWord)
 	}
-	return ownWords
+	if a.config.Prints[route].Period != "" {
+		words = append(words, "period")
+	}
+	return words
 }
 
 type mailing struct {
@@ -572,10 +576,19 @@ func (a *Engine) mailWords() []Row {
 // compose is what the page to write an email needs. It is empty when the
 // caller may not write one about this record.
 func (a *Engine) compose(route string, id, template int) Row {
+	return a.composeOver(route, id, template, "")
+}
+
+// composeOver does the same for a document about a chosen period.
+func (a *Engine) composeOver(route string, id, template int, period string) Row {
 	if !a.goesOut(route, id) {
 		return nil
 	}
 	m := a.config.Mail
+	period, e := a.printPeriod(route, period)
+	if e != nil {
+		period, _ = a.printPeriod(route, "")
+	}
 	r, x := a.resource(route), a.state.find(route, id)
 	who := a.recipients(route, id)
 	people := []Row{}
@@ -583,7 +596,7 @@ func (a *Engine) compose(route string, id, template int) Row {
 	for _, p := range who {
 		people = append(people, Row{"name": p.name, "address": p.address, "value": p.String()})
 	}
-	out := Row{"about": joinRecord(route, id), "route": route, "id": id, "number": numberOf(r, id), "title": a.recordTitle(*r, x), "href": a.mailPath(route, id), "people": people, "to": "", "copy": "", "subject": "", "body": "", "template": 0, "templates": []Row{}, "document": nil, "then": nil, "files": []Row{}, "from": a.sender(), "ready": a.main().opt.Mailer != nil, "hold": int(mailHold / time.Second)}
+	out := Row{"about": joinRecord(route, id), "route": route, "id": id, "number": numberOf(r, id), "title": a.recordTitle(*r, x), "href": a.mailPath(route, id), "people": people, "to": "", "copy": "", "subject": "", "body": "", "template": 0, "templates": []Row{}, "document": nil, "period": "", "then": nil, "files": []Row{}, "from": a.sender(), "ready": a.main().opt.Mailer != nil, "hold": int(mailHold / time.Second)}
 	if len(who) > 0 {
 		out["to"] = who[0].String()
 		if out["ready"] == false {
@@ -600,11 +613,22 @@ func (a *Engine) compose(route string, id, template int) Row {
 		}
 	}
 	full, said := a.writer(), a.towards(route, id)
+	fill := func(text string) string {
+		if period != "" {
+			text = strings.ReplaceAll(text, "{period}", said.periodName(period))
+		}
+		return said.mailText(text, route, id, first)
+	}
 	t := full.resource(m.Templates.Resource)
 	of := t.field(m.Templates.For).Key
 	var chosen Row
 	list := []Row{}
 	standard := m.Records[route].Subject != "" || m.Records[route].Body != ""
+	// The standard text brings the document. Who can't open that document
+	// writes a text of their own.
+	if p, ok := a.config.Prints[route]; ok && !a.opens(p.page(route)) {
+		standard = false
+	}
 	if standard {
 		list = append(list, Row{"id": 0.0, "name": a.say("Standard")})
 	}
@@ -619,16 +643,24 @@ func (a *Engine) compose(route string, id, template int) Row {
 	}
 	if chosen != nil {
 		out["template"] = chosen["id"]
-		out["subject"] = said.mailText(argString(chosen, t.field(m.Templates.Subject).Key), route, id, first)
-		out["body"] = said.mailText(argString(chosen, t.field(m.Templates.Body).Key), route, id, first)
+		out["subject"] = fill(argString(chosen, t.field(m.Templates.Subject).Key))
+		out["body"] = fill(argString(chosen, t.field(m.Templates.Body).Key))
 	}
 	if chosen == nil && standard {
-		out["subject"] = said.mailText(said.config.Mail.Records[route].Subject, route, id, first)
-		out["body"] = said.mailText(said.config.Mail.Records[route].Body, route, id, first)
+		out["subject"] = fill(said.config.Mail.Records[route].Subject)
+		out["body"] = fill(said.config.Mail.Records[route].Body)
 	}
 	out["templates"] = list
 	if p, ok := a.config.Prints[route]; ok && a.opens(p.page(route)) {
-		out["document"] = Row{"name": fileName(a.printTitle(r, id) + ".pdf"), "href": "/print/" + joinRecord(route, id) + "?pdf=1&view=1"}
+		title, href := a.printTitle(r, id), "/print/"+joinRecord(route, id)+"?pdf=1&view=1"
+		if out["period"] = period; period != "" {
+			by := a
+			if p.Outside {
+				by = said
+			}
+			title, href = title+" "+by.periodName(period), href+"&period="+url.QueryEscape(period)
+		}
+		out["document"] = Row{"name": fileName(title + ".pdf"), "href": href}
 	}
 	// An email that nobody sends does not count as sent, so nothing follows it.
 	if then := m.Records[route].Then; then != "" && out["ready"] == true && a.unavailable(then, x, a.policy == nil) == "" && a.permits(then, true, a.policy == nil) {
@@ -844,7 +876,7 @@ func (a *Engine) sendMail(m *mailing, form url.Values, uploads ...receivedFile) 
 	}
 	document := form.Get("document") != "" && box == 0
 	if document {
-		if _, raw, e := a.printPDF(route, id); e != nil {
+		if _, raw, e := a.printPDF(route, id, form.Get("period")); e != nil {
 			return nil, e
 		} else {
 			size += len(raw)
@@ -900,7 +932,7 @@ func (a *Engine) sendMail(m *mailing, form url.Values, uploads ...receivedFile) 
 	}
 	if document {
 		// The customer has exactly these pages, whatever happens to the record.
-		name, raw, e := now.printPDF(route, id)
+		name, raw, e := now.printPDF(route, id, form.Get("period"))
 		if e != nil {
 			return nil, e
 		}
@@ -950,21 +982,29 @@ const mostLetters = 100
 // the same template. It says what stops an email, so that a person sees that
 // before the others go out.
 func (a *Engine) letters(route string, ids []int, template int) Row {
+	return a.lettersOver(route, ids, template, "")
+}
+
+// lettersOver does the same for documents about a chosen period.
+func (a *Engine) lettersOver(route string, ids []int, template int, period string) Row {
 	if !a.mayMail(route) || a.resource(route) == nil || len(ids) == 0 {
 		return nil
 	}
-	out := Row{"route": route, "template": template, "templates": []Row{}, "from": a.sender(), "ready": a.main().opt.Mailer != nil, "hold": int(mailHold / time.Second), "then": nil}
-	items, count := []Row{}, 0
+	out := Row{"route": route, "template": template, "templates": []Row{}, "from": a.sender(), "ready": a.main().opt.Mailer != nil, "hold": int(mailHold / time.Second), "then": nil, "period": ""}
+	items, count, more := []Row{}, 0, 0
 	seen := map[int]bool{}
 	for _, id := range ids {
 		x := a.state.find(route, id)
-		if x == nil || seen[id] || len(items) == mostLetters {
+		if x == nil || seen[id] {
 			continue
 		}
-		seen[id] = true
+		if seen[id] = true; len(items) == mostLetters {
+			more++
+			continue
+		}
 		r := a.resource(route)
 		item := Row{"id": id, "about": joinRecord(route, id), "number": numberOf(r, id), "title": a.recordTitle(*r, x), "href": a.mailPath(route, id), "to": "", "subject": "", "body": "", "document": nil, "problem": ""}
-		if l := a.compose(route, id, template); l == nil {
+		if l := a.composeOver(route, id, template, period); l == nil {
 			item["problem"] = a.say("It cannot go out at this step")
 		} else {
 			for _, k := range []string{"to", "subject", "body", "document"} {
@@ -972,6 +1012,9 @@ func (a *Engine) letters(route string, ids []int, template int) Row {
 			}
 			if len(l["templates"].([]Row)) > 0 {
 				out["templates"], out["template"] = l["templates"], l["template"]
+			}
+			if l["period"] != "" {
+				out["period"] = l["period"]
 			}
 			if l["then"] != nil {
 				out["then"] = l["then"]
@@ -990,7 +1033,7 @@ func (a *Engine) letters(route string, ids []int, template int) Row {
 	if len(items) == 0 {
 		return nil
 	}
-	out["items"], out["count"] = items, count
+	out["items"], out["count"], out["more"] = items, count, more
 	return out
 }
 
@@ -1010,13 +1053,17 @@ func (a *Engine) sendEach(form url.Values) (Row, error) {
 	if !a.mayMail(route) || a.resource(route) == nil {
 		return nil, forbidden
 	}
+	period, e := a.printPeriod(route, form.Get("period"))
+	if e != nil {
+		return nil, e
+	}
 	done, failed, sent, left := []Row{}, []Row{}, []string{}, []string{}
 	for _, id := range ids {
 		b := a
 		if a.root != nil {
 			b = a.root.as(a.actor)
 		}
-		l := b.letters(route, []int{id}, parseID(form.Get("template")))
+		l := b.lettersOver(route, []int{id}, parseID(form.Get("template")), period)
 		if l == nil || len(l["items"].([]Row)) == 0 {
 			failed = append(failed, Row{"title": numberOf(a.resource(route), id), "reason": a.say("This record is not available.")})
 			continue
@@ -1024,7 +1071,7 @@ func (a *Engine) sendEach(form url.Values) (Row, error) {
 		item := l["items"].([]Row)[0]
 		reason := argString(item, "problem")
 		if reason == "" {
-			in := url.Values{"about": {argString(item, "about")}, "to": {argString(item, "to")}, "subject": {argString(item, "subject")}, "body": {argString(item, "body")}}
+			in := url.Values{"about": {argString(item, "about")}, "to": {argString(item, "to")}, "subject": {argString(item, "subject")}, "body": {argString(item, "body")}, "period": {period}}
 			if item["document"] != nil {
 				in.Set("document", "1")
 			}
@@ -1049,7 +1096,11 @@ func (a *Engine) sendEach(form url.Values) (Row, error) {
 	if len(done) == 0 {
 		return nil, fmt.Errorf("no email was sent. %v: %v", failed[0]["title"], failed[0]["reason"])
 	}
-	return Row{"label": a.say("Email"), "done": done, "failed": failed, "href": address("/email", url.Values{"about": {route}, "sent": {strings.Join(sent, ",")}, "rows": {strings.Join(left, ",")}})}, nil
+	next := url.Values{"about": {route}, "sent": {strings.Join(sent, ",")}, "rows": {strings.Join(left, ",")}}
+	if period != "" {
+		next.Set("period", period)
+	}
+	return Row{"label": a.say("Email"), "done": done, "failed": failed, "href": address("/email", next)}, nil
 }
 
 // cancelEach takes back the emails of a list that have not left yet.

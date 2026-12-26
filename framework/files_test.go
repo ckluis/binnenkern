@@ -772,3 +772,72 @@ func TestOpenField(t *testing.T) {
 		}
 	}
 }
+
+// A paper about a stretch of time is about the chosen one, in the file and in
+// the text of the email that brings it.
+func TestPrintsOfAPeriod(t *testing.T) {
+	dir := corresponding(t, func(app map[string]any, _ *[]any) {
+		app["Prints"].(map[string]any)["orders"].(map[string]any)["Period"] = "month"
+		orders := app["Mail"].(map[string]any)["Records"].(map[string]any)["orders"].(map[string]any)
+		orders["Subject"], orders["Body"] = "Orders of {period}", "See {period}."
+		delete(orders, "Then")
+	})
+	os.WriteFile(filepath.Join(dir, "components", "order-print.html"), []byte(`<h1>About {{periodName (query "period")}}</h1>`), 0o600)
+	box := newPostbox(t)
+	d := startCorrespondence(t, Options{Dir: dir, File: filepath.Join(t.TempDir(), "state.json"), Mailer: &Mailer{Server: box.address, Security: "none", From: "desk@shop.example"}})
+	d.a.stopMail()
+	<-d.a.mailDone
+	d.a.stopMail = nil
+	now, _ := d.a.periods("month", 1)
+	name := d.a.periodName(now[0])
+	holds(t, d.get("sam", "/print/orders/2", 200), "About "+name, name+"</title>", `<option value="?`, "<optgroup label=\"Quarters\">")
+	page := d.get("sam", "/print/orders?period=2020-03", 200)
+	if strings.Count(page, "About March 2020") != strings.Count(page, "<article") || !strings.Contains(page, `<option value="?period=2020-03" selected>March 2020`) {
+		t.Fatal(page)
+	}
+	d.get("sam", "/print/orders/2?period=2020-13", 422)
+	sam := d.a.as(Identity{User: 2, Role: "seller", Purposes: []string{"sales"}})
+	l := sam.composeOver("orders", 2, 0, "2020-03")
+	if l["subject"] != "Orders of March 2020" || l["body"] != "See March 2020." || l["period"] != "2020-03" {
+		t.Fatal(l)
+	}
+	holds(t, fmt.Sprint(l["document"]), "period=2020-03", "March 2020.pdf")
+	if l = sam.compose("orders", 2, 0); l["period"] != now[0] {
+		t.Fatal(l)
+	}
+	d.form("sam", "/api/emails", 422, "do", "each", "about", "orders", "rows", "2,3", "period", "March")
+	d.form("sam", "/api/emails", 422, "about", "orders/2", "to", "max@bolt.example", "subject", "A", "body", "B", "document", "yes", "period", "March")
+	var out Row
+	json.Unmarshal([]byte(d.form("sam", "/api/emails", 200, "do", "each", "about", "orders", "rows", "2,3", "period", "2020-03")), &out)
+	holds(t, argString(out, "href"), "period=2020-03")
+	for _, x := range d.a.state.all("emails") {
+		if x["subject"] != "Orders of March 2020" {
+			t.Fatal(x)
+		}
+	}
+	files := d.a.state.all("files")
+	if len(out["done"].([]any)) != 2 || len(files) < 2 {
+		t.Fatal(out, files)
+	}
+	for _, x := range files[len(files)-2:] {
+		holds(t, argString(x, "title"), "March 2020.pdf")
+	}
+	// Only a print with a period has that word, and no field may take its place.
+	for _, change := range []func(map[string]any){
+		func(app map[string]any) { delete(app["Prints"].(map[string]any)["orders"].(map[string]any), "Period") },
+		func(app map[string]any) { app["Prints"].(map[string]any)["orders"].(map[string]any)["Period"] = "week" },
+	} {
+		raw, _ := os.ReadFile(filepath.Join(dir, "app.json"))
+		var app map[string]any
+		json.Unmarshal(raw, &app)
+		change(app)
+		other := t.TempDir()
+		os.CopyFS(other, os.DirFS(dir))
+		raw, _ = json.Marshal(app)
+		os.WriteFile(filepath.Join(other, "app.json"), raw, 0o600)
+		if x, e := Open(Options{Dir: other, File: filepath.Join(t.TempDir(), "state.json")}); e == nil {
+			x.Close()
+			t.Fatal("a wrong period was accepted")
+		}
+	}
+}

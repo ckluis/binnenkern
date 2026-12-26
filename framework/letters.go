@@ -187,7 +187,7 @@ func (a *Engine) writeFor(s *State, c *automating, r *Resource, row, rule Row, s
 		return line, nil
 	}
 	// A trial has no run, so it leaves no file behind.
-	title, raw, e := now.printPDF(r.Route, id)
+	title, raw, e := now.printPDF(r.Route, id, "")
 	if e != nil {
 		return "", e
 	}

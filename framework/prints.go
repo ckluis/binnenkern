@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"html/template"
 	"io"
+	"maps"
 	"net/http"
 	"net/url"
 	"os"
@@ -31,6 +32,9 @@ type Print struct {
 	// Outside marks paper that goes to the customer or supplier of the record.
 	// It is in their language, whoever prints it.
 	Outside bool `json:"Outside,omitempty"`
+	// Period marks paper about a stretch of time, such as a statement. It is
+	// month, quarter or year, and the current one is shown when nobody chooses.
+	Period string `json:"Period,omitempty"`
 }
 
 func (p Print) page(route string) string {
@@ -88,7 +92,7 @@ const rollCSS = `.bk-print{font-size:9pt;line-height:1.35;color:black}.bk-sheet{
 func (a *Engine) checkPrints() error {
 	for route, p := range a.config.Prints {
 		r := a.resource(route)
-		if r == nil || a.isLine(route) || p.Component == "" || p.Page != "" && !ident.MatchString(p.Page) || p.Paper != "" && papers[p.Paper] == "" {
+		if r == nil || a.isLine(route) || p.Component == "" || p.Page != "" && !ident.MatchString(p.Page) || p.Paper != "" && papers[p.Paper] == "" || !slices.Contains([]string{"", "month", "quarter", "year"}, p.Period) {
 			return fmt.Errorf("invalid print of %s", route)
 		}
 		if a.opt.Dir != "" {
@@ -106,6 +110,48 @@ func (a *Engine) checkPrints() error {
 		}
 	}
 	return nil
+}
+
+// printPeriod is the stretch of time a print is about: the chosen one, or the
+// current one. A print without a Period has none.
+func (a *Engine) printPeriod(route, chosen string) (string, error) {
+	kind := a.config.Prints[route].Period
+	if kind == "" {
+		return "", nil
+	}
+	if chosen != "" {
+		if _, _, ok := a.span(chosen); !ok {
+			return "", refuse("Choose a month, a quarter or a year.")
+		}
+		return chosen, nil
+	}
+	list, e := a.periods(kind, 1)
+	if e != nil {
+		return "", e
+	}
+	return list[0], nil
+}
+
+// printPeriods are the choices above a print, in groups, with the chosen one.
+func (a *Engine) printPeriods(chosen string, at func(string) string) []Row {
+	var out []Row
+	known := false
+	for _, x := range []struct {
+		kind, label string
+		count       int
+	}{{"month", "Months", 12}, {"quarter", "Quarters", 8}, {"year", "Years", 4}} {
+		list, _ := a.periods(x.kind, x.count)
+		var items []Row
+		for _, p := range list {
+			known = known || p == chosen
+			items = append(items, Row{"name": a.periodName(p), "href": at(p), "on": p == chosen})
+		}
+		out = append(out, Row{"label": a.say(x.label), "items": items})
+	}
+	if !known {
+		out = append(out, Row{"label": a.say("Chosen"), "items": []Row{{"name": a.periodName(chosen), "href": at(chosen), "on": true}}})
+	}
+	return out
 }
 
 // single returns the one record of a resource, or nothing before it exists or
@@ -142,6 +188,18 @@ func (a *Engine) printHTTP(w http.ResponseWriter, r *http.Request, editor bool) 
 		http.NotFound(w, r)
 		return true
 	}
+	period, e := a.printPeriod(route, r.URL.Query().Get("period"))
+	if e != nil {
+		http.Error(w, a.words().message(e.Error()), 422)
+		return true
+	}
+	if period != "" {
+		// Every sheet is about the same period, also when nobody chose one.
+		q := r.URL.Query()
+		q.Set("period", period)
+		r = r.Clone(r.Context())
+		r.URL.RawQuery = q.Encode()
+	}
 	v := a.newView(r)
 	var ids []int
 	more := 0
@@ -173,7 +231,6 @@ func (a *Engine) printHTTP(w http.ResponseWriter, r *http.Request, editor bool) 
 	}
 	press, languages := map[string]*printer{}, map[string]bool{}
 	var sheets bytes.Buffer
-	var e error
 	for _, id := range ids {
 		b := a.speaking(chosen)
 		if chosen == "" && p.Outside {
@@ -203,6 +260,12 @@ func (a *Engine) printHTTP(w http.ResponseWriter, r *http.Request, editor bool) 
 	title := fmt.Sprintf("%s %s", a.labelOf(route), a.day(0))
 	if one {
 		title = a.printTitle(res, ids[0])
+	}
+	if period != "" {
+		if !one {
+			title = a.labelOf(route)
+		}
+		title += " " + a.periodName(period)
 	}
 	paper, usual := r.URL.Query().Get("paper"), a.usualPaper(p)
 	if len(press) == 1 {
@@ -235,6 +298,14 @@ func (a *Engine) printHTTP(w http.ResponseWriter, r *http.Request, editor bool) 
 		q.Set("paper", name)
 		choices = append(choices, Row{"name": name, "href": "/print/" + path + "?" + q.Encode(), "on": name == paper})
 	}
+	var periods []Row
+	if period != "" {
+		periods = a.printPeriods(period, func(p string) string {
+			q := r.URL.Query()
+			q.Set("period", p)
+			return "?" + q.Encode()
+		})
+	}
 	var others []Row
 	if spoken := a.spokenHere(); len(spoken) > 1 && len(ids) > 0 {
 		for _, x := range spoken {
@@ -248,7 +319,7 @@ func (a *Engine) printHTTP(w http.ResponseWriter, r *http.Request, editor bool) 
 	_, e = os.Stat(filepath.Join(a.opt.Dir, "public", "print.css"))
 	own := e == nil
 	html := a.printed(sheets.Bytes())
-	if e = printShell.in(a.words()).Execute(w, Row{"PDF": pdf, "Title": title, "Paper": paper, "Papers": choices, "Languages": others, "Back": back, "Count": len(ids), "More": more, "Own": own, "Sheets": template.HTML(html), "Lang": a.execution().Language, "Dir": a.execution().Direction}); e != nil {
+	if e = printShell.in(a.words()).Execute(w, Row{"PDF": pdf, "Title": title, "Paper": paper, "Papers": choices, "Languages": others, "Periods": periods, "Back": back, "Count": len(ids), "More": more, "Own": own, "Sheets": template.HTML(html), "Lang": a.execution().Language, "Dir": a.execution().Direction}); e != nil {
 		http.Error(w, e.Error(), 500)
 	}
 	return true
@@ -289,8 +360,8 @@ func (a *Engine) printTitle(r *Resource, id int) string {
 }
 
 // printPDF is the document of one record as the caller sees it, for an email.
-func (a *Engine) printPDF(route string, id int) (name string, raw []byte, e error) {
-	return a.printWith(route, id, url.Values{})
+func (a *Engine) printPDF(route string, id int, period string) (name string, raw []byte, e error) {
+	return a.printWith(route, id, url.Values{"period": {period}})
 }
 
 // printWith does the same with what an address can say, such as the period of
@@ -300,6 +371,13 @@ func (a *Engine) printWith(route string, id int, args url.Values) (name string, 
 	r := a.resource(route)
 	if !known || r == nil || !a.opens(p.page(route)) || a.state.find(route, id) == nil {
 		return "", nil, missing
+	}
+	period, e := a.printPeriod(route, args.Get("period"))
+	if e != nil {
+		return "", nil, e
+	}
+	if args = maps.Clone(args); period != "" {
+		args.Set("period", period)
 	}
 	if p.Outside {
 		a = a.towards(route, id)
@@ -313,6 +391,9 @@ func (a *Engine) printWith(route string, id int, args url.Values) (name string, 
 		return "", nil, e
 	}
 	title := a.printTitle(r, id)
+	if period != "" {
+		title += " " + a.periodName(period)
+	}
 	raw, e = makePDF(title, a.usualPaper(p), sheet.Bytes())
 	return fileName(title + ".pdf"), raw, e
 }
@@ -351,7 +432,7 @@ var printShell = &ownPage{name: "print", text: `<!doctype html>
 <html lang="{{.Lang}}" dir="{{.Dir}}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>{{.Title}}</title><link rel="stylesheet" href="/print.css?paper={{.Paper}}{{if gt .Count 1}}&amp;several=yes{{end}}">{{if .Own}}<link rel="stylesheet" href="/static/print.css">{{end}}<script defer src="/print.js"></script></head><body class="bk-print">
 <nav class="bk-printbar"><a href="{{.Back}}">Back</a><strong>{{.Title}}{{if gt .Count 1}} · {{.Count}} documents{{end}}</strong>
-<span>{{range .Papers}}<a href="{{.href}}" {{if .on}}aria-current="true"{{end}}>{{.name}}</a>{{end}}</span>{{with .Languages}}<span>{{range .}}<a href="{{.href}}" {{if .on}}aria-current="true"{{end}}>{{.name}}</a>{{end}}</span>{{end}}
+<span>{{range .Papers}}<a href="{{.href}}" {{if .on}}aria-current="true"{{end}}>{{.name}}</a>{{end}}</span>{{with .Periods}}<select data-goto aria-label="Period">{{range .}}<optgroup label="{{.label}}">{{range .items}}<option value="{{.href}}" {{if .on}}selected{{end}}>{{.name}}</option>{{end}}</optgroup>{{end}}</select>{{end}}{{with .Languages}}<span>{{range .}}<a href="{{.href}}" {{if .on}}aria-current="true"{{end}}>{{.name}}</a>{{end}}</span>{{end}}
 {{if .Count}}<a href="{{.PDF}}" download>Download PDF</a>{{end}}<button type="button" data-print>Print</button></nav>
 {{if .More}}<p class="bk-printnote">Only the first {{.Count}} are here. Narrow the list to print the other {{.More}}.</p>{{end}}
 {{if not .Count}}<p class="bk-printnote">Nothing to print. No record fits these filters.</p>{{end}}

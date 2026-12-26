@@ -6,6 +6,7 @@
 .bk-printbar a{color:#474c5a;text-decoration:none;padding:7px 10px;border-radius:7px}
 .bk-printbar a:hover,.bk-printbar a[aria-current]{background:#eef0fb;color:#4338b8}
 .bk-printbar span{display:flex;gap:2px}
+.bk-printbar select{font:inherit;color:#474c5a;background:white;border:1px solid #dcdfe7;border-radius:7px;padding:8px 10px;max-width:12rem}
 .bk-printbar button{font:600 14px system-ui,sans-serif;color:white;background:#4f46c8;border:0;border-radius:8px;padding:10px 16px;cursor:pointer}
 .bk-printnote{max-width:var(--paper);margin:20px auto 0;padding:0 20px;font:14px/1.5 system-ui,sans-serif}
 .bk-sheet{width:var(--paper);max-width:calc(100% - 24px);margin:24px auto;padding:16mm 15mm 18mm;background:white;box-shadow:0 1px 3px #1b20351f,0 10px 40px #1b203514}

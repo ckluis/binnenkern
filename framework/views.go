@@ -557,7 +557,7 @@ func (v *view) functions(ctx Row) template.FuncMap {
 		"writes":       func(route string, id any) bool { return v.a.goesOut(route, idIn(id)) },
 		"compose": func(about, template string) Row {
 			route, id := splitRecord(v.a.recordLink(about))
-			return v.a.compose(route, id, parseID(template))
+			return v.a.composeOver(route, id, parseID(template), v.args.Get("period"))
 		},
 		"pinned":    func(route string, id any) []Row { return v.a.pinned(route, idIn(id)) },
 		"answersTo": func(id any) Row { return v.a.answersTo(idIn(id)) },
@@ -623,7 +623,7 @@ func (v *view) functions(ctx Row) template.FuncMap {
 			for part := range strings.SplitSeq(rows, ",") {
 				ids = append(ids, parseID(part))
 			}
-			return v.a.letters(route, ids, parseID(template))
+			return v.a.lettersOver(route, ids, parseID(template), v.args.Get("period"))
 		},
 		"sentMails": func(list string) Row { return v.a.sentMails(list) },
 		"mailWords": func() []Row { return v.a.mailWords() },
