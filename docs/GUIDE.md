@@ -2136,13 +2136,15 @@ In a page, `proposals "materials"` returns `rows` with the `kind` (`make` or `bu
 
 ```json
 "Capacity": {"workshop": {"Label": "Workshop", "Station": "workstations", "Places": "wks_places", "Calendar": "wks_cal_fk",
-  "Work": "work_operations", "Scope": "open", "At": "wop_wks_fk", "Hours": "wop_left", "Order": "wop_position",
+  "Work": "work_operations", "Scope": "open", "At": "wop_wks_fk", "Hours": "wop_left", "Order": "wop_position", "Day": "wop_day",
   "Job": "wop_wor_fk", "Start": "wor_start", "Due": "wor_due"}}
 ```
 
 Jobs that are due first go first. A step starts when the one before it has ended, and `Places` is how many jobs a station can do side by side. The plan is worked out from the open work each time, so there is nothing to keep up to date.
 
-`workload "workshop" 14` returns `stations` with their `days`, each with the `open` hours, the `hours` that are taken and the `share` in percent. `jobs` says when each one ends and how many days `late` that is. The API has it at `/api/capacity/workshop?days=14` and MCP as `capacity`.
+`Day` is optional. It names a date on a step that somebody chose by hand, for example because a machine is full. That step is planned before all others, from that day on, and other work goes around it. It still waits for the step before it. To move work to another station, change the link in `At`.
+
+`workload "workshop" 14` returns `stations` with their `days`, each with the `open` hours, the `hours` that are taken and the `share` in percent. `jobs` says when each one ends and how many days `late` that is. Each step has the `day` somebody chose, and `kept` says whether it can begin by then. The `work` of a day at a station lists the steps with their hours that day, for a board. The API has it at `/api/capacity/workshop?days=14` and MCP as `capacity`.
 
 All three follow the role of the caller. Someone who cannot open the work, the items or the stations cannot open the plan either.
 

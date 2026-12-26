@@ -24,6 +24,9 @@ type Capacity struct {
 	// one before it has ended.
 	Work, At, Hours, Order string
 	Scope                  string `json:"Scope,omitempty"`
+	// Day is a date on a step that somebody chose by hand. Such a step is planned
+	// before all others, from that day on, and may begin before its job does.
+	Day string `json:"Day,omitempty"`
 	// Job links a step to its job. Jobs that are due first go first, and none
 	// begins before its Start.
 	Job, Start, Due string
@@ -49,6 +52,9 @@ func (a *Engine) checkCapacity() error {
 		at, job := work.field(c.At), work.field(c.Job)
 		if at == nil || at.Ref != c.Station || job == nil || job.Ref == "" || !countable(work.field(c.Hours)) || !countable(work.field(c.Order)) {
 			return bad("needs work with a station, a job, hours and an order")
+		}
+		if f := work.field(c.Day); c.Day != "" && (f == nil || f.Type != "date" || f.protected()) {
+			return bad("needs a date for work that is moved by hand")
 		}
 		for _, key := range []string{c.Start, c.Due} {
 			if f := a.resource(job.Ref).field(key); f == nil || f.Type != "date" || f.protected() {
@@ -106,6 +112,7 @@ func (o openings) begins(t time.Time) (time.Time, bool) {
 type plannedStep struct {
 	id, station, place int
 	hours              float64
+	day                string
 	slot
 	never bool
 }
@@ -156,38 +163,82 @@ func (a *Engine) capacity(name string) ([]plannedJob, map[int]openings, error) {
 		return cmp.Or(cmp.Compare(day(x, due, "9999"), day(y, due, "9999")), cmp.Compare(day(x, start, "9999"), day(y, start, "9999")), cmp.Compare(x, y))
 	})
 	now := a.now().Truncate(time.Minute)
-	var out []plannedJob
-	for _, id := range ids {
-		from := now
-		if on, e := time.ParseInLocation(time.DateOnly, day(id, start, ""), a.location()); e == nil && on.After(from) {
-			from = on
+	// after is a moment that is not before the start of a day.
+	after := func(from time.Time, day string) time.Time {
+		if on, e := time.ParseInLocation(time.DateOnly, day, a.location()); e == nil && on.After(from) {
+			return on
 		}
+		return from
+	}
+	// place takes the gap that ends first, on whichever place of the station.
+	place := func(step *plannedStep, from time.Time) bool {
+		lanes, need := busy[step.station], durationOf(step.hours)
+		best, found := slot{}, false
+		for i := range lanes {
+			lane := slices.Clone(lanes[i])
+			if got, ok := fit(&lane, open[step.station], from, need); ok && (!found || got.until.Before(best.until)) {
+				best, found, step.place = got, true, i
+			}
+		}
+		if found {
+			fit(&lanes[step.place], open[step.station], from, need)
+			step.slot = best
+		}
+		step.never = !found
+		return found
+	}
+	var out []plannedJob
+	var chosen []*plannedStep
+	for _, id := range ids {
 		list := steps[id]
 		slices.SortStableFunc(list, func(x, y Row) int { return cmp.Compare(num(x[order]), num(y[order])) })
 		p := plannedJob{id: id, due: day(id, due, "")}
 		for _, x := range list {
 			left, _ := x[hours].(float64)
-			step := plannedStep{id: num(x["id"]), station: num(x[at]), hours: left}
-			lanes := busy[step.station]
-			best, found := slot{}, false
-			for i := range lanes {
-				// Try each place on a copy and keep the one that ends first.
-				lane := slices.Clone(lanes[i])
-				if got, ok := fit(&lane, open[step.station], from, durationOf(left)); ok && (!found || got.until.Before(best.until)) {
-					best, found, step.place = got, true, i
-				}
+			p.steps = append(p.steps, plannedStep{id: num(x["id"]), station: num(x[at]), hours: left})
+			if c.Day != "" {
+				step := &p.steps[len(p.steps)-1]
+				step.day = argString(x, work.field(c.Day).Key)
 			}
-			if !found {
-				step.never, p.never = true, true
-				p.steps = append(p.steps, step)
-				break
+		}
+		for i := range p.steps {
+			if p.steps[i].day != "" {
+				chosen = append(chosen, &p.steps[i])
 			}
-			fit(&lanes[step.place], open[step.station], from, durationOf(left))
-			step.slot, from = best, best.until
-			p.steps = append(p.steps, step)
-			p.until = best.until
 		}
 		out = append(out, p)
+	}
+	// What somebody moved by hand takes its place before everything else.
+	slices.SortStableFunc(chosen, func(x, y *plannedStep) int { return cmp.Compare(x.day, y.day) })
+	for _, step := range chosen {
+		place(step, after(now, step.day))
+	}
+	for i := range out {
+		p := &out[i]
+		from, begins := now, after(now, day(p.id, start, ""))
+		for j := range p.steps {
+			step := &p.steps[j]
+			if step.day != "" {
+				// The day that was chosen can be before the job begins, and never
+				// before the step in front of it has ended.
+				if !step.never && step.from.Before(from) {
+					lane := &busy[step.station][step.place]
+					*lane = slices.DeleteFunc(*lane, func(x slot) bool { return x == step.slot })
+					place(step, from)
+				}
+			} else {
+				if from.Before(begins) {
+					from = begins
+				}
+				place(step, from)
+			}
+			if step.never {
+				p.never, p.steps = true, p.steps[:j+1]
+				break
+			}
+			from = step.until
+			p.until = step.until
+		}
 	}
 	return out, open, nil
 }
@@ -215,15 +266,28 @@ func (a *Engine) workload(name string, days int) (Row, error) {
 		dates = append(dates, time.Date(y, m, d+i, 0, 0, 0, 0, zone).Format(time.DateOnly))
 	}
 	load := map[int][]time.Duration{}
+	type part struct {
+		station, day int
+		hours        float64
+		step         Row
+	}
+	work := map[[2]int][]Row{}
 	list := []Row{}
 	late := 0
 	for _, j := range jobs {
 		steps := []Row{}
+		var parts []part
 		for _, step := range j.steps {
-			row := Row{"id": step.id, "station": step.station, "place": step.place + 1, "hours": step.hours, "from": "", "until": "", "date": "", "end": ""}
+			row := Row{"id": step.id, "station": step.station, "place": step.place + 1, "hours": step.hours, "from": "", "until": "", "date": "", "end": "", "day": step.day, "kept": false, "never": step.never}
+			if r := a.resource(c.Work); r != nil {
+				if x := a.state.find(c.Work, step.id); x != nil {
+					row["title"] = a.recordTitle(*r, x)
+				}
+			}
 			if !step.never {
 				row["from"], row["until"] = step.from.UTC().Format(momentText), step.until.UTC().Format(momentText)
 				row["date"], row["end"] = step.from.In(zone).Format(time.DateOnly), lastDay(step.until.In(zone))
+				row["kept"] = step.day != "" && row["date"].(string) <= step.day
 				if load[step.station] == nil {
 					load[step.station] = make([]time.Duration, days)
 				}
@@ -235,7 +299,10 @@ func (a *Engine) workload(name string, days int) (Row, error) {
 					if step.until.Before(next) {
 						next = step.until
 					}
-					load[step.station][i] += open[step.station].between(first, next)
+					if took := open[step.station].between(first, next); took > 0 {
+						load[step.station][i] += took
+						parts = append(parts, part{step.station, i, hoursOf(took), row})
+					}
 				}
 			}
 			steps = append(steps, row)
@@ -257,6 +324,18 @@ func (a *Engine) workload(name string, days int) (Row, error) {
 			late++
 		}
 		list = append(list, row)
+		for _, x := range parts {
+			at := [2]int{x.station, x.day}
+			first, last := dates[x.day] == x.step["date"], dates[x.day] == x.step["end"]
+			// Work that began before the days on the page shows where they begin.
+			work[at] = append(work[at], Row{"job": j.id, "title": row["title"], "href": row["href"], "late": row["late"], "step": x.step["id"], "name": x.step["title"],
+				"from": x.step["from"], "end": x.step["end"], "day": x.step["day"], "kept": x.step["kept"], "hours": math.Round(x.hours*1000) / 1000, "first": first || x.day == 0, "last": last})
+		}
+	}
+	for _, x := range work {
+		slices.SortStableFunc(x, func(x, y Row) int {
+			return cmp.Compare(argString(x, "from"), argString(y, "from"))
+		})
 	}
 	stations := []Row{}
 	for _, x := range a.state.all(c.Station) {
@@ -272,7 +351,7 @@ func (a *Engine) workload(name string, days int) (Row, error) {
 			if load[id] != nil {
 				used = hoursOf(load[id][i])
 			}
-			cell := Row{"date": dates[i], "open": hours, "hours": used, "share": 0.0, "closed": hours == 0}
+			cell := Row{"date": dates[i], "open": hours, "hours": used, "share": 0.0, "closed": hours == 0, "work": append([]Row{}, work[[2]int{id, i}]...)}
 			if hours > 0 {
 				cell["share"] = math.Round(100 * used / hours)
 			}

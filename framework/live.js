@@ -666,7 +666,7 @@ document.addEventListener('dragover',e=>{
  e.preventDefault()
  for(const x of all('.over'))x.classList.remove('over')
  lane.classList.add('over')
- const rail=lane.parentElement,box=rail.getBoundingClientRect()
+ const rail=lane.closest('[data-rail]')||lane.parentElement,box=rail.getBoundingClientRect()
  if(e.clientX>box.right-45)rail.scrollLeft+=28
  if(e.clientX<box.left+45)rail.scrollLeft-=28
 })
@@ -679,7 +679,7 @@ document.addEventListener('drop',e=>{
   const form='#'+lane.dataset.ask+'-'+drag.dataset.key
   show(linkIn(drag).href+form).then(()=>{if(!one(form,outlet))notice(say('This is not possible for this record now.'))})
  }
- else submit(drag.dataset.action,new URLSearchParams([[drag.dataset.version,drag.dataset.revision],[lane.dataset.field,lane.dataset.lane],...new URLSearchParams(lane.dataset.with||'')]))
+ else submit(drag.dataset.action,new URLSearchParams([[drag.dataset.version,drag.dataset.revision],[lane.dataset.field,lane.dataset.lane],...new URLSearchParams(lane.dataset.with||''),...new URLSearchParams(drag.dataset.also||'')]))
 })
 document.addEventListener('dragend',()=>{drag=null;for(const el of all('.over'))el.classList.remove('over')})
 
