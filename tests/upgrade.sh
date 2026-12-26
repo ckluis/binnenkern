@@ -13,3 +13,7 @@ drop_db
 # A change that is stopped at any step leaves everything as it was.
 scratch_db stopped
 BK_KEEP=0 BK_STOP_TEST_DATABASE="postgres://127.0.0.1/$db?sslmode=disable" go test -race -count=1 -timeout 20m -run '^TestUpgradeStopped$' -v ./framework
+drop_db
+# What people save during such a change ends up as if they saved it before.
+scratch_db meanwhile
+BK_MEANWHILE_TEST_DATABASE="postgres://127.0.0.1/$db?sslmode=disable" go test -race -count=1 -timeout 20m -run '^TestUpgradeMeanwhile$' -v ./framework

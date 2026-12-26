@@ -27,6 +27,11 @@ type aside struct {
 	// count is how many records are put away, and seen how many of them were
 	// there when PostgreSQL last looked at how they are spread.
 	count, seen map[string]int
+	// view is the database with those tables. old is the moment that the
+	// records were read at, and base what the state held then beside them.
+	view *database
+	old  *sql.Tx
+	base string
 }
 
 // partRows is how many changed records stay in memory before they are put away.
@@ -80,7 +85,7 @@ func rested[T any](a *Engine, s *State, list iter.Seq[T]) iter.Seq[T] {
 	}
 }
 func (a *Engine) rest(s *State) {
-	if a.aside != nil && (s.laid >= partRows || s.laid > 0 && a.keeps() == 0) {
+	if a.aside != nil && s.only == nil && (s.laid >= partRows || s.laid > 0 && a.keeps() == 0) {
 		a.putAway(s)
 	}
 }
@@ -258,16 +263,16 @@ func (a *Engine) changed(ctx context.Context) (map[string]int, error) {
 	return out, nil
 }
 
-// begin starts the transaction that stores a plan. The views have to go first,
-// because PostgreSQL does not change a column that a view shows.
-func (p *aside) begin(ctx context.Context) (*sql.Tx, error) {
-	asideStep("begin")
+// unveil makes way for the change of the tables. PostgreSQL does not change a
+// column that a view shows, or a table that somebody still reads.
+func (p *aside) unveil(ctx context.Context, tx *sql.Tx) error {
+	p.forget()
 	for part := range slices.Chunk(p.views, 100) {
-		if _, e := p.conn.ExecContext(ctx, "DROP VIEW "+strings.Join(part, ",")); e != nil {
-			return nil, e
+		if _, e := tx.ExecContext(ctx, "DROP VIEW "+strings.Join(part, ",")); e != nil {
+			return e
 		}
 	}
-	return p.conn.BeginTx(ctx, nil)
+	return nil
 }
 
 // clearAside drops what a plan put away.

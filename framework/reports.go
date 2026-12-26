@@ -177,11 +177,11 @@ func (a *Engine) runReport(name, period string, editor bool) (Row, error) {
 	var tx *sql.Tx
 	if a.db != nil {
 		var err error
-		tx, err = a.db.BeginTx(context.Background(), &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
-		if err != nil {
+		var end func()
+		if tx, end, err = a.questions(context.Background()); err != nil {
 			return nil, err
 		}
-		defer tx.Rollback()
+		defer end()
 		var rev int
 		if err = tx.QueryRow("SELECT revision FROM " + a.db.schema + "registry WHERE id=1").Scan(&rev); err != nil {
 			return nil, err
@@ -192,7 +192,6 @@ func (a *Engine) runReport(name, period string, editor bool) (Row, error) {
 			if a.readTx != nil {
 				return nil, conflict
 			}
-			tx.Rollback()
 			tx = nil
 		}
 	}
