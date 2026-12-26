@@ -136,7 +136,11 @@ func (a *Engine) byPlan(s *State, plan *InstalmentPlan, f *Field, id int, total 
 
 // settle brings the parts of every changed document up to date. A plan that
 // changes later leaves the documents alone that were made with it.
-func (a *Engine) settle(s *State, all, saved bool) error {
+func (a *Engine) settle(s *State, all, saved bool) error { return a.settled(s, all, saved, true) }
+
+// settled leaves the bills of agreements out while records are not complete,
+// such as those of an earlier version that lack a new required value.
+func (a *Engine) settled(s *State, all, saved, complete bool) error {
 	for _, r := range a.model {
 		p, ok := a.config.Instalments[r.Route]
 		if !ok {
@@ -173,11 +177,13 @@ func (a *Engine) settle(s *State, all, saved bool) error {
 	if e := a.spread(s, all); e != nil {
 		return e
 	}
-	if e := a.planBills(s, all); e != nil {
-		return e
-	}
-	if e := a.noteTrends(s, all); e != nil {
-		return e
+	if complete {
+		if e := a.planBills(s, all); e != nil {
+			return e
+		}
+		if e := a.noteTrends(s, all); e != nil {
+			return e
+		}
 	}
 	if e := a.shareOut(s, all); e != nil {
 		return e
