@@ -268,6 +268,15 @@ type bookingAsked struct {
 
 const askedKind, bookedKind = "meet", "met"
 
+// unnamed is the person of a meeting, or nothing when the title has the name
+// already, such as Call with Maya Chen.
+func unnamed(title, person string) string {
+	if person != "" && strings.Contains(strings.ToLower(title), strings.ToLower(person)) {
+		return ""
+	}
+	return person
+}
+
 // asksGuest emails the link that takes the time.
 func (a *Engine) asksGuest(ctx context.Context, x bookingAsked, title, person, base string, p *phrases) error {
 	key, _ := newToken()
@@ -286,8 +295,12 @@ func (a *Engine) asksGuest(ctx context.Context, x bookingAsked, title, person, b
 		zone = time.UTC
 	}
 	// The name and the note stay out: anybody can type this address.
+	what := title
+	if who := unnamed(title, person); who != "" {
+		what = p.with("{1}, with {2}", title, who)
+	}
 	link := strings.TrimSuffix(a.lobby.opt.Address, "/") + base + "/meet/" + x.Word + "/confirm?key=" + key
-	text := p.say("Somebody chose this time with this email address:") + "\r\n\r\n" + p.with("{1}, with {2}", title, person) + "\r\n" + p.when(x.At.In(zone), "Monday 2 January 2006, 15:04") + " (" + strings.ReplaceAll(zone.String(), "_", " ") + ")\r\n\r\n" + p.say("If that was you, confirm it here:") + "\r\n\r\n" + link +
+	text := p.say("Somebody chose this time with this email address:") + "\r\n\r\n" + what + "\r\n" + p.when(x.At.In(zone), "Monday 2 January 2006, 15:04") + " (" + strings.ReplaceAll(zone.String(), "_", " ") + ")\r\n\r\n" + p.say("If that was you, confirm it here:") + "\r\n\r\n" + link +
 		"\r\n\r\n" + p.say("The link works for two hours. The time is yours once you confirm it. If it was not you, ignore this email and nothing happens.") + "\r\n\r\n" + p.say("Keep this email. With the same link you can choose another time later, or cancel.") + "\r\n"
 	if e = a.lobby.mailShort(ctx, x.Address, p.with("Confirm your time: {1}", title), text); e != nil {
 		log.Print("portal: ", e)
@@ -741,7 +754,7 @@ func (a *Engine) portalHeld(w http.ResponseWriter, r *http.Request, c *Portal, x
 		if h.b != nil {
 			again = base + "/meet/" + x.Word
 		}
-		data["Title"], data["Person"], data["On"], data["Moves"], data["Moving"], data["Again"] = asWritten(x.Title), person, h.on, h.moves, moving, again
+		data["Title"], data["Person"], data["On"], data["Moves"], data["Moving"], data["Again"] = asWritten(x.Title), unnamed(x.Title, person), h.on, h.moves, moving, again
 		data["Past"] = h.m != nil && h.m.repeat == nil && !h.m.end.After(a.now()) && !h.m.canceled()
 		data["Notes"] = a.config.Mail.Incoming != nil
 		if done != "" {
@@ -883,7 +896,7 @@ func (b *bookable) page(q, form url.Values, base string, p *phrases) (Row, error
 		}
 		days = append(days, x)
 	}
-	out := Row{"Title": asWritten(b.title), "Text": asWritten(b.text), "Person": b.c.a.named(b.person), "Long": spanText(p, b.long), "Place": b.place, "Online": b.online, "Days": days, "Any": len(next) > 0, "Zone": zone.String(), "ZoneText": strings.ReplaceAll(zone.String(), "_", " "), "Zones": commonZones(zone.String(), b.zone.String()),
+	out := Row{"Title": asWritten(b.title), "Text": asWritten(b.text), "Person": unnamed(b.title, b.c.a.named(b.person)), "Long": spanText(p, b.long), "Place": b.place, "Online": b.online, "Days": days, "Any": len(next) > 0, "Zone": zone.String(), "ZoneText": strings.ReplaceAll(zone.String(), "_", " "), "Zones": commonZones(zone.String(), b.zone.String()),
 		"Before": "", "After": "", "Action": path, "Key": b.key, "At": "", "Name": form.Get("name"), "Address": form.Get("address"), "Note": form.Get("note"), "When": "", "Notes": b.c.a.config.Mail.Incoming != nil, "Done": ""}
 	if from.After(first) {
 		back := from.AddDate(0, 0, -bookingDays)
