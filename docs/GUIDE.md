@@ -1942,7 +1942,7 @@ In a page, `exploded "materials" .bom_id 10` returns the parts for ten units as 
 - Without a text, the batch that expires first goes out, and what comes back is what went. The framework never guesses which serial number somebody holds.
 - `Prefix` numbers what arrives without a number, and `Shelf` is how many days a new batch keeps. `Held` is a view of the numbers that nobody may use.
 - `New` lists the links of moves that may bring new numbers. The text of `Counts` is everything found in a place. `Free` may also move held numbers.
-- `Back` finds what a move reverses, so that a return only takes numbers of that delivery. `Among` limits a move to the numbers in a text, such as those of an inspection.
+- `Back` finds what a move reverses, so that a return only takes numbers of that delivery. A return that is taken back in its turn has a link of its own here, and its numbers count as out again. `Among` limits a move to the numbers in a text, such as those of an inspection.
 - `Through` names documents that turn goods into others. A trail follows numbers across them.
 
 Stock from before an item had numbers stays usable. It gets its numbers when it leaves or is counted.

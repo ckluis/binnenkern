@@ -36,7 +36,7 @@ func pantry(t *testing.T, change ...string) string {
 		table("counts", "count_cnt", "cnt", field("cnt_name", "string", "")),
 		table("machines", "machine_mch", "mch", field("mch_name", "string", ""), field("mch_goo_fk", "integer", ""), field("mch_lot_fk", "integer", optional), field("mch_quantity", "number", `,"default":1`), field("mch_until", "date", optional), field("mch_gone", "boolean", `,"default":false`)),
 		table("moves", "move_mov", "mov", field("mov_goo_fk", "integer", ""), field("mov_shl_fk", "integer", ""), field("mov_date", "date", `,"default":"$today"`), field("mov_in", "number", zero), field("mov_out", "number", zero), field("mov_numbers", "string", optional),
-			field("mov_arr_fk", "integer", optional), field("mov_sal_fk", "integer", optional), field("mov_gbk_fk", "integer", optional), field("mov_cnt_fk", "integer", optional), field("mov_mix_fk", "integer", optional)),
+			field("mov_arr_fk", "integer", optional), field("mov_sal_fk", "integer", optional), field("mov_gbk_fk", "integer", optional), field("mov_gbk_back_fk", "integer", optional), field("mov_cnt_fk", "integer", optional), field("mov_mix_fk", "integer", optional)),
 		table("mixes", "mix_mix", "mix", field("mix_name", "string", "")),
 		table("probes", "probe_prb", "prb", field("prb_name", "string", ""), field("prb_failed", "number", `,"formula":"sum(prl_failed)"`), field("prb_open", "number", `,"formula":"sum(prl_open)"`)),
 		table("probe_lines", "probe_line_prl", "prl", field("prl_prb_fk", "integer", ""), field("prl_position", "integer", ""), field("prl_low", "number", optional), field("prl_high", "number", optional), field("prl_value", "number", optional), field("prl_answer", "string", `,"optional":true,"enum":["Pass","Fail"]`),
@@ -50,7 +50,7 @@ func pantry(t *testing.T, change ...string) string {
 	"Traces":{"numbers":{"Label":"Numbers","Items":{"Resource":"goods","Kind":"goo_kind","Prefix":"goo_prefix","Shelf":"goo_keeps"},"Numbers":{"Resource":"lots","Name":"lot_name","Item":"lot_goo_fk","Expiry":"lot_expiry","Open":"lot_open","Held":"blocked"},
 		"Moves":{"Resource":"moves","Item":"mov_goo_fk","Place":"mov_shl_fk","In":"mov_in","Out":"mov_out","Numbers":"mov_numbers","Date":"mov_date"},
 		"Entries":{"Resource":"entries","Number":"ent_lot_fk","Move":"ent_mov_fk","Place":"ent_shl_fk","In":"ent_in","Out":"ent_out"},"Places":{"Resource":"places","Number":"plc_lot_fk","Place":"plc_shl_fk","Quantity":"plc_quantity"},
-		"New":["mov_arr_fk","mov_mix_fk"],"Through":["mov_mix_fk"],"Counts":["mov_cnt_fk"],"Free":["mov_cnt_fk"],"Back":{"mov_gbk_fk":[{"Path":"mov_gbk_fk.gbk_sal_fk","Link":"mov_sal_fk"}]}}},
+		"New":["mov_arr_fk","mov_mix_fk"],"Through":["mov_mix_fk"],"Counts":["mov_cnt_fk"],"Free":["mov_cnt_fk"],"Back":{"mov_gbk_fk":[{"Path":"mov_gbk_fk.gbk_sal_fk","Link":"mov_sal_fk"}],"mov_gbk_back_fk":[{"Path":"mov_gbk_back_fk","Link":"mov_gbk_fk"}]}}},
 	"Codes":[{"Resource":"goods","Field":"goo_code"},{"Resource":"lots","Field":"lot_name","About":"lot_goo_fk"}],
 	"Actions":{"ship":{"Description":"Hand it over.","Resource":"sales"},"block":{"Description":"Block.","Resource":"lots","Set":{"lot_state":"Blocked"}},"undo":{"Description":"Take it back.","Resource":"sales","Creates":{"Create":"givebacks","Values":{"gbk_name":"$sal_name","gbk_sal_fk":"$sal_id"}}}},
 	"Workflows":{"shipping":{"Resource":"sales","On":"ship","Steps":[
@@ -282,6 +282,11 @@ func TestTraces(t *testing.T) {
 	}
 	d.get("clerk", "/api/numbers/numbers?id=1", 404)
 	// Nothing came back twice.
+	holds(t, move(2, 1, `"mov_in":1`, `,"mov_gbk_fk":1`, "X09", 422), "did not go out here")
+	// Bringing it back was a mistake. It is out again, so it can come back later.
+	move(2, 1, `"mov_out":1`, `,"mov_gbk_back_fk":1`, "X09", 200)
+	move(2, 1, `"mov_out":1`, `,"mov_gbk_back_fk":1`, "X09", 422)
+	move(2, 1, `"mov_in":1`, `,"mov_gbk_fk":1`, "X09", 200)
 	holds(t, move(2, 1, `"mov_in":1`, `,"mov_gbk_fk":1`, "X09", 422), "did not go out here")
 
 	patch := func(path, body string, want int) string {

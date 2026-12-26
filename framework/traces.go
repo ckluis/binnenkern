@@ -325,16 +325,7 @@ func (t *tracing) named(s *State, item any, name string) Row {
 func (t *tracing) through(s *State, item any, link string, id, place any) map[int]*big.Rat {
 	sums := map[int]*big.Rat{}
 	e := t.entries
-	moves := slices.Clone(s.where(t.moves.Route, t.moves.field(link).Key, id))
-	for _, own := range slices.Sorted(maps.Keys(t.Back)) {
-		// What another return already brought back is not out any more.
-		for _, b := range t.Back[own] {
-			if b.Link == link && b.Path != link {
-				moves = append(moves, t.full().leading(s, t.moves, b.Path, id)...)
-			}
-		}
-	}
-	for _, m := range moves {
+	for _, m := range t.reversing(s, link, id, map[string]bool{}) {
 		if m[t.moves.field(t.Moves.Item).Key] != item || place != nil && m[t.moves.field(t.Moves.Place).Key] != place {
 			continue
 		}
@@ -348,6 +339,28 @@ func (t *tracing) through(s *State, item any, link string, id, place any) map[in
 		}
 	}
 	return sums
+}
+
+// reversing lists the moves of a document with those that brought them back.
+// What was brought back by mistake is out again, so it follows that as well.
+func (t *tracing) reversing(s *State, link string, id any, seen map[string]bool) []Row {
+	key := fmt.Sprint(link, " ", id)
+	if seen[key] {
+		return nil
+	}
+	seen[key] = true
+	moves := slices.Clone(s.where(t.moves.Route, t.moves.field(link).Key, id))
+	for _, own := range slices.Sorted(maps.Keys(t.Back)) {
+		for _, b := range t.Back[own] {
+			if b.Link != link || b.Path == link {
+				continue
+			}
+			for _, m := range t.full().leading(s, t.moves, b.Path, id) {
+				moves = append(moves, t.reversing(s, own, m[t.moves.field(own).Key], seen)...)
+			}
+		}
+	}
+	return moves
 }
 
 // reverses finds the link and the record whose moves this one takes back.
