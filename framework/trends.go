@@ -112,7 +112,7 @@ func (a *Engine) noteTrends(s *State, all bool) error {
 		} else {
 			ids = slices.Sorted(maps.Keys(s.touched[of.Route]))
 		}
-		for id := range a.near(s, of.Route, ids, column{route, link}) {
+		for id := range rested(a, s, a.near(s, of.Route, ids, column{route, link})) {
 			if x := s.find(of.Route, id); x != nil {
 				if e := a.moveOne(s, m, r, of, x, all); e != nil {
 					return e
@@ -150,7 +150,19 @@ func (a *Engine) moveOne(s *State, m Trend, r, of *Resource, x Row, all bool) er
 	}
 	after := decimal(x[of.field(m.Value).Key])
 	change := new(big.Rat).Sub(after, before)
-	if change.Sign() == 0 {
+	// What stood still and then stops for good has a movement without a number.
+	stopped := false
+	if base != nil && after.Sign() == 0 && change.Sign() == 0 {
+		now := m.Stopped
+		for view, kind := range m.Ends {
+			stopped = stopped || base[key(m.Kind)] == kind
+			if a.inView(of, view)(x) {
+				now = kind
+			}
+		}
+		stopped = stopped && now == m.Stopped
+	}
+	if change.Sign() == 0 && !stopped {
 		if own {
 			s.remove(r.Route, num(last["id"]))
 		}

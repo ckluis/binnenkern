@@ -46,6 +46,7 @@ func (a *Engine) work(old State, all bool, some *rework) (State, error) {
 	if e := a.fillRequired(&s); e != nil {
 		return old, e
 	}
+	a.adoptBills(&s)
 	a.sameStages(&s)
 	a.rest(&s)
 	all = all || len(s.touched) > 0

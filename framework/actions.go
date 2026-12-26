@@ -856,7 +856,7 @@ func (a *Engine) unavailable(name string, x Row, editor bool) string {
 				taken++
 			}
 		}
-		if taken == 0 && left != "" {
+		if taken == 0 && left != "" && !d.Creates.Filled {
 			return left
 		}
 	}

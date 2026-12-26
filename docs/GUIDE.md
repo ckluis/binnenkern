@@ -426,10 +426,11 @@ The part it makes is `$new.asset_parts`, and later steps can use it. There is no
 "Billings": {"charges": {
   "Link": "chg_agr_fk", "Line": "chg_agl_fk", "Kind": "chg_kind", "From": "chg_from", "Through": "chg_through",
   "Share": "chg_share", "Price": "chg_price", "Quantity": "chg_quantity", "Number": "chg_number", "Was": "chg_was",
+  "To": "chg_to", "Paid": "chg_paid", "Part": "chg_part",
   "Document": "chg_inv_fk", "State": "chg_state", "Again": ["Cancelled"], "Left": "chg_left",
   "Kinds": {"Period": "Period", "Usage": "Used", "Extra": "More"},
   "Agreement": {"Schedule": "invoices", "Scope": "going", "Start": "agr_start", "Since": "agr_since",
-    "When": "agr_when", "Later": "Afterwards"},
+    "When": "agr_when", "Later": "Afterwards", "Fixed": ["agr_customer"]},
   "Lines": {"Resource": "agreement_lines", "Quantity": "agl_quantity", "Price": "agl_price", "Billed": "agl_billed",
     "Kind": "agl_kind", "Used": "By use", "From": "agl_from", "Until": "agl_until", "Over": "agl_over",
     "Next": {"Price": "agl_new_price", "Day": "agr_rises"}, "Last": {"Price": "agl_old_price", "Day": "agl_risen"}},
@@ -441,10 +442,14 @@ The part it makes is `$new.asset_parts`, and later steps can use it. There is no
 - `Share` is the part of a period that a charge covers, by its days. `Price` is the price of the line for that part, so a first bill from the middle of a month needs nothing special. A line can run from one day until another, and the last day of the agreement ends all of them. A line that joins later counts from the next bill on, unless it has a first day. The yes/no field in `Over` says that a line has ended, so that totals can leave it out.
 - `Billed` is the last day of a line that is on a document. The next charge begins on the day after it. `Start` is the first day that is billed. Without it, an agreement begins on its next date, and the days before that count as billed elsewhere. After a pause, set `Since` to the day on which it goes on.
 - `Quantity` is a formula of yours. `Number` holds the quantity of the line on the first day, and what was used is a sum over the records of `Usage`. So `max(0, chg_used - chg_included)` bills only what is above the included number.
-- What was used goes on the open charge that covers its day. When that day is on a document already, it goes on the next one. Once it is billed, nobody can change it, unless the document gets a status from `Again`. Then it stays with its charge and can be put right.
-- `Next` and `Last` are for a price that rises. A period has the price of its first day, so a bill made shortly before the rise already has the new price for days after it, and use from before the rise keeps the old one.
-- An action that creates a charge of the kind in `Extra` changes the quantity from a day. `Was` copies the quantity from before, with `from`, and a workflow gives the line the new one. More is billed for the rest of the period. Less counts from the next period. A change on a later day waits with a share of 0.
-- A document in one of the states of `Again` gives its charges back, and the next document takes them along. Set `Left` to leave a charge out for good.
+- What was used goes on the open charge that covers its day. When that day is on a document already, it goes on the next one, and use of days that are not over yet waits. Use that is reported after an agreement ended gets a charge too, up to the last day. Once it is billed, nobody can change it, unless the document gets a status from `Again`. A negative number cannot take back what is billed either: credit that document.
+- `Next` and `Last` are for a price that rises. A period has the price of its first day, so a bill made shortly before the rise already has the new price for days after it, and use from before the rise keeps the old one. The price cannot rise again while days from before the last rise are not billed.
+- An action that creates a charge of the kind in `Extra` changes the quantity from a day. `Was` copies the quantity from before, with `from`, and a workflow gives the line the new one. More is billed for the rest of the period. Less counts from the next period. A change on a later day waits with a share of 0. `To` is the new quantity, and `Paid` the one that those days are billed for already, so `max(0, chg_to - chg_paid)` bills no day twice when a quantity goes down and up again. Two changes on one day become one, and a change cannot begin before the first day of its line.
+- A document in one of the states of `Again` gives its charges back. While the agreement goes on, they are planned again with what holds now, such as an earlier last day or a line that was put right, and the next document takes them along. Set `Left` to leave a charge out for good.
+- While a record is outside the `Scope`, no days are added. Days from before a pause that are on no document stay up for billing.
+- `Part` is for small prices. It is 1, unless rounding the price of a part of a period would change it by more than 0.5%. Then the price stays whole and `Part` holds the share, so multiply the quantity by it.
+- `Fixed` names fields that stay once something is billed or used, such as the customer.
+- When you add `Billings` to agreements that exist, a last day that said until when documents are made becomes the last day that the last of them covers, so they bill as much as before.
 
 The action that makes the bill copies the open charges and marks them. `Filled` lets the date move on when there is nothing to bill:
 
@@ -468,7 +473,7 @@ The view `to_bill` leaves out what is on a document that counts, what is left ou
 }
 ```
 
-Every save that changes the number adds one record, and nobody can edit them. The changes add up to the total of today, and those of a month say how it came from the month before. `Ends` gives another reason while the record is in a view, and `Causes` one for a field that changed in the same save. With a number in the currency of the record in `Own`, and a field for it in `Kept`, a change that comes only from the exchange rate gets the reason in `Rate`. Records from before you add this get a first step on the day in `Start`.
+Every save that changes the number adds one record on that day, also when the change was agreed for a later day, and nobody can edit them. The changes add up to the total of today, and those of a month say how it came from the month before. `Ends` gives another reason while the record is in a view, and `Causes` one for a field that changed in the same save. With a number in the currency of the record in `Own`, and a field for it in `Kept`, a change that comes only from the exchange rate gets the reason in `Rate`. Records from before you add this get a first step on the day in `Start`.
 
 ### Offer a choice with a default
 

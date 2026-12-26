@@ -439,7 +439,7 @@ func (a *Engine) linesOfRule(s *State, source record, rule LineRule, made map[st
 	}
 	var out [][]record
 	for _, x := range rows {
-		if a.eligible(Action{Resource: rule.Each, Scope: rule.Scope}, x) && rule.covers(each, x, values) {
+		if a.eligible(Action{Resource: rule.Each, Scope: rule.Scope}, x) && rule.covers(each, x, values) && !a.heldBack(s, source, rule, x) {
 			out = append(out, []record{{each, x}, source})
 		}
 	}

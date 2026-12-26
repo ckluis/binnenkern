@@ -1,0 +1,309 @@
+package binnenkern
+
+import (
+	"encoding/json"
+	"fmt"
+	"math"
+	"math/rand/v2"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+)
+
+// Agreements live through steps in any order. Every day stays on one charge,
+// nobody pays for more than they had, and planning again changes nothing. Set
+// BK_BILLINGS_ROUNDS for more of them.
+func TestBillingsInAnyOrder(t *testing.T) {
+	rounds := 60
+	if n, e := strconv.Atoi(os.Getenv("BK_BILLINGS_ROUNDS")); e == nil {
+		rounds = n
+	}
+	now := time.Date(2027, 1, 1, 12, 0, 0, 0, time.UTC)
+	dir := leases(t)
+	var a *Engine
+	defer func() { a.Close() }()
+	begin := func() (e error) {
+		if a != nil {
+			a.Close()
+		}
+		a, e = Open(Options{Dir: dir, File: filepath.Join(t.TempDir(), "state.json"), Now: func() time.Time { return now }, HoldSchedules: true, Identities: []Identity{{Login: "boss", User: 1, Role: "admin", Secret: "boss"}}})
+		return
+	}
+	text := func(day time.Time) string { return day.Format(time.DateOnly) }
+	first := 1
+	if n, e := strconv.Atoi(os.Getenv("BK_BILLINGS_FIRST")); e == nil {
+		first = n
+	}
+	for seed := first; seed < first+rounds; seed++ {
+		if (seed-first)%20 == 0 {
+			if e := begin(); e != nil {
+				t.Fatal(e)
+			}
+		}
+		d := desk{t, a}
+		of, dues, bills := a.resource("leases"), a.resource("dues"), a.resource("bills")
+		r := rand.New(rand.NewPCG(uint64(seed), 11))
+		now = time.Date(2027, time.Month(1+r.IntN(12)), 1+r.IntN(31), 12, 0, 0, 0, time.UTC)
+		start := now
+		next, when := start, "Ahead"
+		if r.IntN(2) == 0 {
+			next, when = start.AddDate(0, 0, r.IntN(35)), "Later"
+		}
+		every := []string{"Week", "Month", "Quarter"}[r.IntN(3)]
+		note := []string{fmt.Sprintf("round %d: %s %s from %s, next %s", seed, every, when, text(start), text(next))}
+		d.post("boss", "/api/leases", fmt.Sprintf(`{"lse_name":"L%d","lse_every":%q,"lse_when":%q,"lse_start":%q,"lse_next":%q,"lse_rise":10,"lease_lines":[{"lsl_name":"Seat","lsl_quantity":10,"lsl_price":31},{"lsl_name":"Call","lsl_kind":"Used","lsl_price":1}]}`, seed, every, when, text(start), text(next)), 200)
+		id := a.state.last("leases")
+		lines := a.lineRows(a.state, "lease_lines", id)
+		seat, call := num(lines[0]["id"]), num(lines[1]["id"])
+		x := func() Row { return a.state.find("leases", id) }
+		act := func(name, route string, id int, more string) bool {
+			code, _ := d.try("POST", "/api/actions/"+name, fmt.Sprintf(`{"id":%d,"version":%v%s}`, id, a.state.find(route, id)["version"], more))
+			if code != 200 && code != 409 && code != 422 {
+				t.Fatalf("%s: %s answered %d", strings.Join(note, "; "), name, code)
+			}
+			return code == 200
+		}
+		type change struct {
+			day string
+			to  float64
+		}
+		had := []change{{text(start), 10}}
+		// Days after a last day may stay open, also when it is taken back later.
+		rests, asleep, ended := map[string]bool{}, "", "9"
+		get := func(y Row, name string) any { return y[dues.field(name).Key] }
+		check := func() {
+			t.Helper()
+			fail := func(format string, args ...any) {
+				t.Helper()
+				for _, y := range a.state.where("dues", dues.field("due_lse_fk").Key, float64(id)) {
+					note = append(note, fmt.Sprintf("\n   %v line %v %v..%v number %v was %v to %v paid %v quantity %v share %v left %v bill %v %v", get(y, "due_kind"), get(y, "due_lsl_fk"), get(y, "due_from"), get(y, "due_through"), get(y, "due_now"), get(y, "due_was"), get(y, "due_to"), get(y, "due_paid"), get(y, "due_quantity"), get(y, "due_share"), get(y, "due_left"), get(y, "due_bil_fk"), get(y, "due_state")))
+				}
+				t.Fatalf("%s\n%s", strings.Join(note, "; "), fmt.Sprintf(format, args...))
+			}
+			on, paid := map[string]int{}, map[string]float64{}
+			last := ""
+			for _, y := range a.state.where("dues", dues.field("due_lsl_fk").Key, float64(seat)) {
+				if until := argString(x(), of.field("lse_until").Key); until != "" && get(y, "due_left") != true && (get(y, "due_bil_fk") == nil || get(y, "due_state") == "Cancelled") && argString(y, dues.field("due_through").Key) > until && get(y, "due_share").(float64) > 0 {
+					fail("days after the last one, %s, are up for billing", until)
+				}
+				from, _ := dated(get(y, "due_from"))
+				through, _ := dated(get(y, "due_through"))
+				for t := from; !t.After(through); t = t.AddDate(0, 0, 1) {
+					if get(y, "due_kind") == "Period" {
+						on[text(t)]++
+						paid[text(t)] += get(y, "due_now").(float64)
+						last = max(last, text(t))
+					} else if get(y, "due_share").(float64) > 0 {
+						paid[text(t)] += get(y, "due_quantity").(float64)
+					}
+				}
+			}
+			for t := start; text(t) <= last; t = t.AddDate(0, 0, 1) {
+				day := text(t)
+				if on[day] != 1 && !(on[day] == 0 && (rests[day] || day > ended)) {
+					fail("%s is on %d charges", day, on[day])
+				}
+				if on[day] == 0 || day > ended {
+					continue
+				}
+				has, most := 0.0, 0.0
+				for _, c := range had {
+					if c.day <= day {
+						has = c.to
+					}
+					if c.day <= day {
+						most = max(most, c.to)
+					}
+				}
+				if n := math.Round(paid[day]*1000) / 1000; n != math.Trunc(n) {
+					continue // An average over days with different quantities.
+				}
+				if paid[day] < has || paid[day] > most {
+					fail("%s is billed for %v, and there were %v, at most %v", day, paid[day], has, most)
+				}
+			}
+			s := a.state.clone()
+			s.index = &index{rows: a.state.Rows}
+			if e := a.settle(&s, true, true); e != nil {
+				fail("%v", e)
+			}
+			mine := func(rows []Row) (out string) {
+				for _, y := range rows {
+					if num(y[dues.field("due_lse_fk").Key]) == id {
+						out += fmt.Sprintln(y)
+					}
+				}
+				return
+			}
+			if was, is := mine(a.state.all("dues")), mine(s.all("dues")); was != is {
+				fail("planning again changes them:\n%s\n%s", was, is)
+			}
+		}
+		check()
+		for range 14 {
+			switch r.IntN(11) {
+			case 0, 1, 2:
+				now = now.AddDate(0, 0, r.IntN(35))
+				note = append(note, text(now))
+				if asleep != "" {
+					break
+				}
+				for n := 0; x()["status"] == "Active" && argString(x(), of.field("lse_next").Key) <= text(now) && n < 60; n++ {
+					if !act("bill", "leases", id, "") {
+						t.Fatal(strings.Join(note, "; "), ": no bill")
+					}
+					note = append(note, "bill")
+				}
+			case 3:
+				if act("bill", "leases", id, "") {
+					note = append(note, "early bill")
+				}
+			case 4:
+				if all := a.state.where("bills", bills.field("bil_lse_fk").Key, float64(id)); len(all) > 0 {
+					y := all[r.IntN(len(all))]
+					if y["status"] != "Cancelled" && act("cancel", "bills", num(y["id"]), "") {
+						note = append(note, fmt.Sprintf("cancel %v", y["id"]))
+					}
+				}
+			case 5, 6:
+				day, to := text(now.AddDate(0, 0, r.IntN(50)-20)), float64(r.IntN(20))
+				if act("extend", "leases", id, fmt.Sprintf(`,"due_lsl_fk":%d,"due_to":%v,"due_from":%q`, seat, to, day)) {
+					had = append(had, change{day, to})
+					note = append(note, fmt.Sprintf("%v from %s", to, day))
+				}
+			case 7:
+				if asleep == "" {
+					if act("pause", "leases", id, "") {
+						asleep = text(now)
+						note = append(note, "pause")
+					}
+				} else if act("resume", "leases", id, fmt.Sprintf(`,"lse_next":%q`, text(now))) {
+					for t, _ := time.Parse(time.DateOnly, asleep); text(t) < text(now); t = t.AddDate(0, 0, 1) {
+						rests[text(t)] = true
+					}
+					asleep = ""
+					note = append(note, "go on")
+				}
+			case 8:
+				d.post("boss", "/api/uses", fmt.Sprintf(`{"use_lsl_fk":%d,"use_count":7,"use_date":%q}`, call, text(now.AddDate(0, 0, -r.IntN(40)))), 200)
+				note = append(note, "use")
+			case 9:
+				until := "null"
+				if r.IntN(3) > 0 {
+					until = fmt.Sprintf("%q", text(now.AddDate(0, 0, r.IntN(60)-10)))
+				}
+				if code, _ := d.try("PATCH", fmt.Sprintf("/api/leases/%d", id), fmt.Sprintf(`{"lse_version":%v,"lse_until":%s}`, x()["version"], until)); code == 200 {
+					note = append(note, "until "+until)
+					if until != "null" {
+						ended = min(ended, strings.Trim(until, `"`))
+					}
+				}
+			case 10:
+				if act("raise", "leases", id, "") {
+					note = append(note, "raise")
+				}
+			}
+			check()
+		}
+		// In the end everything that was used is on a bill.
+		if asleep != "" || x()["status"] != "Active" {
+			continue
+		}
+		now = now.AddDate(0, 8, 0)
+		if next, _ := dated(x()[of.field("lse_next").Key]); next.After(now) {
+			now = next.Add(12 * time.Hour)
+		}
+		for n := 0; argString(x(), of.field("lse_next").Key) <= text(now) && n < 60; n++ {
+			act("bill", "leases", id, "")
+		}
+		check()
+		for _, y := range a.state.where("uses", a.resource("uses").field("use_lsl_fk").Key, float64(call)) {
+			if until := argString(x(), of.field("lse_until").Key); until != "" && argString(y, a.resource("uses").field("use_date").Key) > until {
+				continue
+			}
+			z := a.state.find("dues", num(y[a.resource("uses").field("use_due_fk").Key]))
+			if z != nil && x()["status"] == "Ended" {
+				continue // It is up for billing, and somebody has to do that.
+			}
+			if z == nil || z[dues.field("due_bil_fk").Key] == nil || get(z, "due_state") == "Cancelled" {
+				t.Fatalf("%s: use of %v is on no bill", strings.Join(note, "; "), y[a.resource("uses").field("use_date").Key])
+			}
+		}
+	}
+}
+
+func (d desk) try(method, path, body string) (int, string) {
+	r := httptest.NewRequest(method, "http://localhost"+path, strings.NewReader(body))
+	r.Header.Set("Authorization", "Bearer boss")
+	r.Header.Set("Accept", "application/json")
+	r.Header.Set("Content-Type", "application/json")
+	w := httptest.NewRecorder()
+	d.a.Handler().ServeHTTP(w, r)
+	return w.Code, w.Body.String()
+}
+
+// The last day of an agreement from before its billings was the last one on
+// which a bill was made. The days of that bill still count.
+func TestBillingsKeepLastDays(t *testing.T) {
+	now := time.Date(2027, 1, 1, 12, 0, 0, 0, time.UTC)
+	dir := leases(t)
+	path := filepath.Join(dir, "app.json")
+	full, e := os.ReadFile(path)
+	if e != nil {
+		t.Fatal(e)
+	}
+	var app map[string]any
+	if e := json.Unmarshal(full, &app); e != nil {
+		t.Fatal(e)
+	}
+	delete(app, "Billings")
+	before, _ := json.Marshal(app)
+	if e := os.WriteFile(path, before, 0o600); e != nil {
+		t.Fatal(e)
+	}
+	o := Options{Dir: dir, File: filepath.Join(t.TempDir(), "state.json"), Now: func() time.Time { return now }, HoldSchedules: true, Identities: []Identity{{Login: "boss", User: 1, Role: "admin", Secret: "boss"}}}
+	a, e := Open(o)
+	if e != nil {
+		t.Fatal(e)
+	}
+	d := desk{t, a}
+	want := map[int]string{}
+	for _, x := range [][4]string{
+		{"Month", "2027-01-01", "2027-01-01", "2027-01-31"},
+		{"Month", "2027-01-31", "2027-03-30", "2027-03-30"},
+		{"Month", "2027-01-31", "2027-03-31", "2027-04-29"},
+		{"Quarter", "2027-02-01", "2028-01-15", "2028-01-31"},
+		{"Week", "2027-01-04", "2027-01-12", "2027-01-17"},
+		{"Month", "2027-01-05", "", ""},
+	} {
+		until := "null"
+		if x[2] != "" {
+			until = fmt.Sprintf("%q", x[2])
+		}
+		d.post("boss", "/api/leases", fmt.Sprintf(`{"lse_name":"L","lse_every":%q,"lse_next":%q,"lse_until":%s,"lease_lines":[{"lsl_name":"Rent","lsl_price":100}]}`, x[0], x[1], until), 200)
+		want[a.state.last("leases")] = x[3]
+	}
+	a.Close()
+	if e := os.WriteFile(path, full, 0o600); e != nil {
+		t.Fatal(e)
+	}
+	// Opening it again changes nothing more.
+	for range 2 {
+		if a, e = Open(o); e != nil {
+			t.Fatal(e)
+		}
+		for id, last := range want {
+			if got := argString(a.state.find("leases", id), a.resource("leases").field("lse_until").Key); got != last {
+				t.Errorf("agreement %d ends on %q, wanted %q", id, got, last)
+			}
+			if n := len(a.state.where("dues", a.resource("dues").field("due_lse_fk").Key, float64(id))); n != 1 {
+				t.Errorf("agreement %d has %d charges", id, n)
+			}
+		}
+		a.Close()
+	}
+}
