@@ -472,6 +472,10 @@ func (a *Engine) planBill(s *State, b Billing, r, of, line *Resource, id int) er
 			}
 		}
 		// A change within days that are on a document already, or go on the next.
+		// Without a first day, the days before the first bill were billed elsewhere.
+		if !billed && !begun && !running && ahead && !used {
+			covered, billed = next.AddDate(0, 0, -1), true
+		}
 		for _, y := range extra {
 			at, _ := day(r, y, b.From)
 			last := covered
