@@ -377,6 +377,9 @@ type State struct {
 	over     map[string]map[int]spot
 	// idle are the lists that a change of the definitions is not about.
 	idle map[string]bool
+	// only are the records that such a change looks at when it takes over what
+	// people saved meanwhile. Nil means all of them.
+	only map[string]map[int]bool
 	// crowds are set while a change of the definitions may touch every record.
 	crowds map[string]*crowd
 	// laid counts the records in over.

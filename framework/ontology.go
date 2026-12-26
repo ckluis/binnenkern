@@ -2,7 +2,6 @@ package binnenkern
 
 import (
 	"context"
-	"database/sql"
 	"encoding/json"
 	"fmt"
 	"maps"
@@ -612,11 +611,14 @@ func (a *Engine) semanticQuery(in Row, editor bool) (Row, error) {
 func (a *Engine) querySQL(r *Resource, scope string, paths map[string][]Field, in Row, where object, group, sum string) (Row, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
 	defer cancel()
-	tx, err := a.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
+	if m := a.main().glimpse; m != nil {
+		ctx = m.ctx // Giving up would close the connection that all others need.
+	}
+	tx, end, err := a.questions(ctx)
 	if err != nil {
 		return nil, err
 	}
-	defer tx.Rollback()
+	defer end()
 	var revision int
 	if err = tx.QueryRowContext(ctx, "SELECT revision FROM "+a.db.schema+"registry WHERE id=1").Scan(&revision); err != nil {
 		return nil, err

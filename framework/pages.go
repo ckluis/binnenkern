@@ -67,6 +67,22 @@ func (m *glimpse) query(text string, args []any, row func([]byte) error) {
 	}
 }
 
+// questions is a transaction to ask several questions in. While everything has to
+// see the records at one point in time, it is a part of that one. Only there do
+// changes show that wait to be stored.
+func (a *Engine) questions(ctx context.Context) (*sql.Tx, func(), error) {
+	m := a.main().glimpse
+	if m == nil {
+		tx, e := a.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
+		return tx, func() { tx.Rollback() }, e
+	}
+	// A question that fails must not end what the others need.
+	if _, e := m.tx.ExecContext(m.ctx, "SAVEPOINT moment"); e != nil {
+		return nil, nil, e
+	}
+	return m.tx, func() { m.tx.ExecContext(m.ctx, "ROLLBACK TO moment; RELEASE moment") }, nil
+}
+
 // hold makes every read of this engine see one moment, until release.
 func (a *Engine) hold(ctx context.Context) (release func(), e error) {
 	return a.holdOn(ctx, a.db)
@@ -145,6 +161,14 @@ func (a *Engine) each(s *State, route string) iter.Seq[Row] {
 			return
 		}
 		r, h := a.resource(route), s.far(route)
+		if s.only != nil {
+			for id := range a.near(s, route, sortedInts(s.only[route])) {
+				if x := s.find(route, id); x != nil && !yield(x) {
+					return
+				}
+			}
+			return
+		}
 		if h == nil || s.scope != nil {
 			for part := range slices.Chunk(slices.Clone(s.all(route)), pageRows) {
 				a.warm(s, r, part)
@@ -321,7 +345,7 @@ func (a *Engine) lacking(s *State, r Resource, f Field) (ids []int) {
 		return nil
 	}
 	h := s.far(r.Route)
-	if h == nil || s.scope != nil || h.byKey(f.Key) == nil || h.sealed(f) {
+	if h == nil || s.scope != nil || s.only != nil || h.byKey(f.Key) == nil || h.sealed(f) {
 		for x := range a.each(s, r.Route) {
 			if x[f.Key] == nil {
 				ids = append(ids, num(x["id"]))
@@ -418,7 +442,7 @@ func (a *Engine) projected(ctx context.Context, b *Engine, extend, fill bool) (v
 	view.state.index = view.rebind(a.state)
 	quit := func() {}
 	var put *aside
-	if fill && slices.ContainsFunc(b.model, func(r Resource) bool { return a.state.far(r.Route) != nil && !b.state.idle[r.Route] }) {
+	if fill {
 		put = &aside{at: map[string]int{}, count: map[string]int{}, seen: map[string]int{}}
 	}
 	if text := ""; extend {
@@ -456,22 +480,50 @@ func (a *Engine) projected(ctx context.Context, b *Engine, extend, fill bool) (v
 			return nil, nil, e
 		}
 		leave := quit
-		quit = func() { put.conn.Close(); leave() }
+		quit = func() { put.forget(); put.conn.Close(); leave() }
+		put.view = view.db
 		put.close = quit
 		view.aside = put
 	}
 	var release func()
-	if put != nil {
-		release, e = view.holdOn(ctx, put.conn)
-	} else {
-		release, e = view.hold(ctx)
+	hold := func() error {
+		if put != nil {
+			release, e = view.holdOn(ctx, put.conn)
+		} else {
+			release, e = view.hold(ctx)
+		}
+		return e
+	}
+	renew := func() {
+		idle := b.state.idle
+		b.state, view.state = a.state, a.state
+		b.state.idle, view.state.index = idle, view.rebind(a.state)
+	}
+	for try := 0; hold() == conflict && try < 5; try++ {
+		// Somebody saved since. Building the views takes long enough for that to
+		// happen every time, so only this part runs again.
+		if try < 4 {
+			e = steady(func() error { return a.syncRecords(ctx) })
+		} else if e = a.still(ctx, func() error { renew(); return hold() }); e == nil {
+			break
+		}
+		if e != nil && e != conflict {
+			break
+		}
+		renew()
+	}
+	if e == nil && put != nil {
+		put.base = meta(a.state)
+		if e = put.remember(ctx, view.glimpse.tx, a.db); e != nil {
+			release()
+		}
 	}
 	if e != nil {
 		quit()
 		return nil, nil, e
 	}
 	return view, func(keep bool) (e error) {
-		if keep = keep && put.used(); keep {
+		if keep = keep && put != nil; keep {
 			// Temporary tables forget what a transaction wrote that does not end well.
 			e = view.glimpse.tx.Commit()
 			keep = e == nil
@@ -555,6 +607,9 @@ func (a *Engine) overlay(ctx context.Context, b *Engine, put *aside) (string, er
 			continue
 		}
 		made = append(made, "CREATE TEMP VIEW "+q(name)+" AS SELECT t.*"+extra[name]+" FROM "+a.db.schema+q(name)+" t")
+	}
+	if put != nil {
+		made = append(made, "CREATE TEMP TABLE bk_was (route text,id bigint,body jsonb NOT NULL,PRIMARY KEY(route,id))")
 	}
 	return strings.Join(made, ";"), rows.Err()
 }

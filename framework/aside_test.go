@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"maps"
+	"math/rand/v2"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -185,6 +186,251 @@ func stoppedChild(t *testing.T, url string) {
 	}
 }
 
+// TestUpgradeMeanwhile saves while a change that rewrites records is prepared.
+// The change has to end with exactly the records, and the history, that it has
+// when all of that was saved before it began.
+//
+// Set BK_MEANWHILE_TEST_DATABASE to an empty database.
+func TestUpgradeMeanwhile(t *testing.T) {
+	url := os.Getenv("BK_MEANWHILE_TEST_DATABASE")
+	if url == "" {
+		t.Skip("set BK_MEANWHILE_TEST_DATABASE")
+	}
+	db := connect(t, url)
+	var name string
+	if e := db.QueryRow("SELECT current_database()").Scan(&name); e != nil {
+		t.Fatal(e)
+	}
+	db.Close()
+	at := func(copy string) string { return strings.Replace(url, "/"+name, "/"+copy, 1) }
+	all := connect(t, at("postgres"))
+	drop := func(copy string) {
+		if _, e := all.Exec("DROP DATABASE IF EXISTS " + copy + " WITH (FORCE)"); e != nil {
+			t.Fatal(e)
+		}
+	}
+	old, _ := books(t)
+	due(t, old)
+	dir, next := books(t)
+	due(t, dir)
+	next(2.5)
+	// Two levels up, a total of totals, and a value that follows one.
+	var model []object
+	edit(t, filepath.Join(dir, "registry.json"), &model, func() {
+		for _, r := range model {
+			var f object
+			switch r["route"] {
+			case "users":
+				f = object{"name": "usr_load", "formula": "sum(sor_load)"}
+			case "dues":
+				f = object{"name": "due_load", "follows": "due_sor_fk.sor_load", "derived": true, "optional": true}
+			default:
+				continue
+			}
+			f["key"], f["type"], f["label"], f["description"] = strings.TrimLeft(f["name"].(string)[3:], "_"), "number", "Load", "Load."
+			r["fields"] = append(r["fields"].([]any), f)
+		}
+	})
+	// The change adds a third user, and so do people in some of the runs.
+	var app object
+	edit(t, filepath.Join(dir, "app.json"), &app, func() {
+		app["Records"].(object)["users"] = []object{{"usr_id": 3, "usr_name": "Robot"}}
+		// Every change asks this question again, with the records as it makes them.
+		app["Reports"].(object)["loads"] = object{"Description": "The load of all orders.", "Collections": object{"orders": object{"Resource": "orders", "Sum": "sor_load"}}, "Metrics": object{}}
+		app["Topics"] = []object{{"Title": "See the load", "Terms": []string{"load"}, "Answer": "Open the report.", "Link": "/orders", "Tool": "report_loads", "Collection": "orders", "ScopedAnswer": "Open the report."}}
+		app["Checks"] = object{"load": object{"question": "What is the load?", "role": "admin", "tool": "report_loads", "expect": "available"}}
+	})
+	keep := []int{-1, 6}
+	if testing.Short() {
+		keep = keep[:1]
+	}
+	for _, rows := range keep {
+		o := bk.Options{Dir: old, DatabaseURL: url, KeepRows: rows}
+		drop(name)
+		if _, e := all.Exec("CREATE DATABASE " + name); e != nil {
+			t.Fatal(e)
+		}
+		o.InitDatabase = true
+		a, e := bk.Open(o)
+		if e != nil {
+			t.Fatal(e)
+		}
+		s := &suite{t, a.Handler(), ""}
+		for range 8 {
+			s.do("POST", "/api/orders", before, 200)
+		}
+		for i := range 4 {
+			s.get(fmt.Sprintf("/api/orders/%d", i+2))
+		}
+		a.Close()
+		o.InitDatabase = false
+		for seed := range 26 {
+			var got [2]map[string]string
+			done := 0
+			// First with people saving on the way, and then as many saves before it.
+			for _, i := range []int{1, 0} {
+				copy := name + "_" + strconv.Itoa(i)
+				drop(copy)
+				if _, e := all.Exec("CREATE DATABASE " + copy + " TEMPLATE " + name); e != nil {
+					t.Fatal(e)
+				}
+				t.Cleanup(func() { drop(copy) })
+				o := o
+				o.DatabaseURL = at(copy)
+				server, e := bk.Open(o)
+				if e != nil {
+					t.Fatal(e)
+				}
+				s := &suite{t, server.Handler(), ""}
+				work := rand.New(rand.NewPCG(uint64(seed), 1))
+				const saves = 40
+				made := 0
+				save := func() {
+					if made++; made == 1 && seed%4 == 3 {
+						s.do("POST", "/api/users", `{"usr_name":"Ada"}`, 200)
+						return
+					}
+					if seed%5 == 4 && seed%4 != 3 {
+						// One order goes to somebody else, and nobody saves anything of
+						// the user it was with.
+						if made == 1 {
+							s.do("PATCH", "/api/orders/2", `{"sor_version":1,"sor_usr_fk":2}`, 200)
+						}
+						return
+					}
+					saveSomething(t, s, work)
+				}
+				if i == 0 {
+					for range done {
+						save()
+					}
+				}
+				o.Dir, o.CheckOnly = dir, true
+				o.WholeReads = func(route, who string) {
+					if strings.Contains(who, "runReport") {
+						t.Errorf("a report reads all %s: %s", route, who)
+					}
+				}
+				// The folder already has the new definitions.
+				change, e := bk.Open(o)
+				if e != nil {
+					t.Fatal(e)
+				}
+				when := rand.New(rand.NewPCG(uint64(seed), 2))
+				locked, follows, restarts := false, 0, 0
+				bk.AsideStep(func(what string) {
+					if i == 0 {
+						return
+					}
+					switch what {
+					case "begin":
+						for i := 0; i <= seed%3 && made < saves; i++ {
+							save()
+						}
+						locked = true
+					case "again":
+						locked = false
+						restarts++
+					case "follow":
+						follows++
+						if !locked && made < saves && when.IntN(2) == 0 {
+							save()
+						}
+					case "put away":
+						if !locked && made < saves && when.IntN(12) == 0 {
+							save()
+						}
+					}
+				})
+				p, e := change.Catalog("history", "", 0, 0)
+				if e != nil {
+					t.Fatal(e)
+				}
+				_, e = change.Catalog("extend", "", p.([]bk.Row)[0]["id"].(int64), 0)
+				bk.AsideStep(func(string) {})
+				if e != nil {
+					t.Fatalf("keeping %d, seed %d, after %d saves: %v", rows, seed, made, e)
+				}
+				if i == 1 {
+					done = made
+				}
+				if i == 1 && (restarts > 0) != (seed%4 == 3) {
+					t.Fatalf("keeping %d, seed %d: prepared again %d times", rows, seed, restarts)
+				}
+				if i == 1 && (follows == 0 || done == 0) {
+					t.Fatal("nobody saved in the meantime")
+				}
+				if i == 1 {
+					t.Logf("keeping %d, seed %d: %d saves in %d turns, prepared again %d times", rows, seed, done, follows, restarts)
+				}
+				change.Close()
+				server.Close()
+				check, e := bk.Open(bk.Options{Dir: dir, DatabaseURL: at(copy), KeepRows: rows, CheckOnly: true})
+				if e != nil {
+					t.Fatal(e)
+				}
+				check.Close()
+				got[i] = contents(t, at(copy), false)
+				// These say when something happened.
+				for _, table := range []string{"evaluation_run", "evaluation_result", "history", "obs_event", "commits"} {
+					delete(got[i], "bk_books."+table)
+				}
+				// A server makes these in the background, when it gets to it.
+				maps.DeleteFunc(got[i], func(table, _ string) bool { return strings.HasPrefix(table, "bk_books.daily_") })
+			}
+			if !maps.Equal(got[0], got[1]) {
+				t.Fatalf("keeping %d, seed %d: %s", rows, seed, differ(got[0], got[1]))
+			}
+		}
+	}
+}
+
+// saveSomething does one of the things that people do with an order.
+func saveSomething(t *testing.T, s *suite, r *rand.Rand) {
+	t.Helper()
+	read := func(path string) object {
+		var x object
+		if e := json.Unmarshal([]byte(s.get(path)), &x); e != nil {
+			t.Fatal(e)
+		}
+		return x
+	}
+	id := 2 + r.IntN(8)
+	path := fmt.Sprintf("/api/orders/%d", id)
+	x := read(path)
+	version := x["sor_version"]
+	switch n := r.IntN(10); {
+	case n < 2:
+		s.do("POST", "/api/orders", fmt.Sprintf(`{"sor_name":"Meanwhile","sor_usr_fk":1,"order_lines":[{"sol_prd_fk":%d,"sol_quantity":%d}]}`, 1+r.IntN(3), 1+r.IntN(5)), 200)
+	case n < 3 && x["sor_status"] == "Draft":
+		s.do("PATCH", path, fmt.Sprintf(`{"sor_version":%v,"sor_name":"Other name %d"}`, version, r.IntN(100)), 200)
+	case n < 4 && x["sor_status"] == "Draft":
+		s.do("PATCH", path, fmt.Sprintf(`{"sor_version":%v,"sor_usr_fk":%d}`, version, 1+r.IntN(2)), 200)
+	case n < 5:
+		p := 1 + r.IntN(3)
+		at := fmt.Sprintf("/api/products/%d", p)
+		s.do("PATCH", at, fmt.Sprintf(`{"prd_version":%v,"prd_price":%d}`, read(at)["prd_version"], 10+r.IntN(90)), 200)
+	case n < 6 && x["sor_status"] == "Draft":
+		s.do("POST", "/api/actions/confirm_order", fmt.Sprintf(`{"id":%d,"version":%v}`, id, version), 200)
+	case n < 7 && x["sor_status"] == "Confirmed":
+		s.do("POST", "/api/actions/invoice_order", fmt.Sprintf(`{"id":%d,"version":%v}`, id, version), 200)
+	case x["sor_status"] == "Draft":
+		// Some lines stay, one gets another number, and one can be new or gone.
+		var lines []string
+		for i, line := range x["order_lines"].([]any) {
+			l := line.(object)
+			if i > 0 && r.IntN(4) == 0 {
+				continue
+			}
+			lines = append(lines, fmt.Sprintf(`{"sol_id":%v,"sol_quantity":%d}`, l["sol_id"], 1+r.IntN(9)))
+		}
+		if r.IntN(2) == 0 {
+			lines = append(lines, fmt.Sprintf(`{"sol_prd_fk":%d,"sol_quantity":%d}`, 1+r.IntN(3), 1+r.IntN(5)))
+		}
+		s.do("PATCH", path, fmt.Sprintf(`{"sor_version":%v,"order_lines":[%s]}`, version, strings.Join(lines, ",")), 200)
+	}
+}
+
 func connect(t *testing.T, url string) *sql.DB {
 	t.Helper()
 	db, e := sql.Open("pgx", url)
@@ -214,6 +460,9 @@ func contents(t *testing.T, url string, all bool) map[string]string {
 		}
 		out[schema+"."+table] = columns
 	}
+	if e = rows.Err(); e != nil {
+		t.Fatal(e)
+	}
 	for table, columns := range out {
 		schema, name, _ := strings.Cut(table, ".")
 		row := "to_jsonb(t)"
@@ -230,7 +479,9 @@ func contents(t *testing.T, url string, all bool) map[string]string {
 }
 func differ(x, y map[string]string) string {
 	var out []string
-	for k := range x {
+	names := maps.Clone(x)
+	maps.Copy(names, y)
+	for _, k := range slices.Sorted(maps.Keys(names)) {
 		if x[k] != y[k] {
 			out = append(out, k+"\n  "+x[k]+"\n  "+y[k])
 		}

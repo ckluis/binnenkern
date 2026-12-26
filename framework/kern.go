@@ -536,15 +536,15 @@ func (a *Engine) compare(s Snapshot, extend, fill bool) (out *Engine, e error) {
 	if err := b.checkDefinitions(); err != nil {
 		return nil, err
 	}
-	for _, run := range b.state.Runs {
-		if (run.Status == "scheduled" || run.Status == "waiting" || run.Status == "approval") && b.digest(b.flow(run.Name)) != run.Definition {
-			return nil, fmt.Errorf("in-flight workflow %s #%d requires migration", run.Name, run.ID)
-		}
+	if err := b.checkRuns(); err != nil {
+		return nil, err
 	}
 	// Additive candidates can reference relations and columns which only
 	// exist after publication. Check the projected snapshot before DDL.
 	var checks []CheckResult
 	switch db := b.db; {
+	case long && extend && !fill:
+		// The process that published it ran them, and people wait for this one.
 	case long && b.upgraded != nil:
 		// PostgreSQL answers from the records as they are stored. Only a check
 		// that fails on those has to read the lists with what will change.
@@ -675,76 +675,119 @@ func (a *Engine) publishPlan(s Snapshot, base int64, author, message string, ext
 		return a.publishOwn(s, base, author, message)
 	}
 	defer a.scatter(context.Background())
-	b, err := a.plan(s, extend)
-	if err != nil {
-		return 0, err
+	for try := 1; ; try++ {
+		b, err := a.plan(s, extend)
+		if err != nil {
+			return 0, err
+		}
+		id, again, err := a.storePlan(b, base, author, message, extend)
+		b.clearAside()
+		if !again || try == 3 {
+			if err == errAgain {
+				err = conflict
+			}
+			return id, err
+		}
+		asideStep("again")
 	}
-	defer b.clearAside()
+}
+
+// storePlan stores a change that was prepared. It tells whether preparing it
+// again can help, because of what people saved in the meantime.
+func (a *Engine) storePlan(b *Engine, base int64, author, message string, extend bool) (id int64, again bool, err error) {
 	limit := 20 * time.Second
 	long := a.state.long()
 	if b.upgraded != nil {
 		limit = 10 * time.Minute
 	}
+	begin, p := a.db.BeginTx, b.aside
+	if p != nil {
+		// The records that were put away are only there on this connection.
+		limit, begin = 6*time.Hour, p.conn.BeginTx
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), limit)
 	defer cancel()
-	begin := a.db.BeginTx
-	if p := b.aside; p != nil {
-		// The records that were put away are only there on this connection.
-		cancel()
-		ctx, cancel = context.WithTimeout(context.Background(), 6*time.Hour)
-		defer cancel()
-		begin = func(ctx context.Context, _ *sql.TxOptions) (*sql.Tx, error) { return p.begin(ctx) }
+	// Each round takes less time than the one before, so fewer people save in it.
+	for last := 0; p != nil; {
+		n, err := a.catchOn(ctx, b)
+		if err != nil {
+			return 0, true, err
+		}
+		// With more saves than it can take over, waiting longer does not help.
+		if n <= fewMeanwhile || last > 0 && n > last*9/10 {
+			break
+		}
+		last = n
 	}
+	asideStep("begin")
 	tx, err := begin(ctx, nil)
 	if err != nil {
-		return 0, err
+		return 0, false, err
 	}
 	defer tx.Rollback()
 	key := a.storeName()
 	var current int64
 	if err = tx.QueryRowContext(ctx, "SELECT app_active FROM kern.application_app WHERE app_key=$1 FOR UPDATE", key).Scan(&current); err != nil {
-		return 0, err
+		return 0, false, err
 	}
 	if current != base {
-		return 0, conflict
+		return 0, false, conflict
 	}
 	var rev int
 	if err = tx.QueryRowContext(ctx, "SELECT revision FROM "+a.db.schema+"registry WHERE id=1 FOR UPDATE").Scan(&rev); err != nil {
-		return 0, err
+		return 0, false, err
 	}
-	if rev != a.state.Revision {
-		return 0, conflict
+	if rev != a.state.Revision && p == nil {
+		return 0, false, conflict
+	}
+	if p != nil {
+		// Nobody can save from here on, so these are the last ones.
+		if err = a.syncRecords(ctx); err != nil {
+			return 0, true, err
+		}
+		if a.state.Revision != rev {
+			return 0, true, errAgain
+		}
+		if b.state.Revision != rev {
+			asideStep("follow")
+			if err = steady(func() error { _, e := a.bringUp(ctx, tx, b); return e }); err != nil {
+				return 0, true, err
+			}
+		}
+		if err = p.unveil(ctx, tx); err != nil {
+			return 0, false, err
+		}
 	}
 	if err = b.trimDaily(ctx, tx); err != nil {
-		return 0, err
+		return 0, false, err
 	}
 	if extend {
 		if err = a.applyExtensions(ctx, tx, b); err != nil {
-			return 0, err
+			return 0, false, err
 		}
 	}
-	id, err := storeVersion(ctx, tx, key, base, b.snapshotModel(), author, message, b.graph(true))
+	id, err = storeVersion(ctx, tx, key, base, b.snapshotModel(), author, message, b.graph(true))
 	if err != nil {
-		return 0, err
+		return 0, false, err
 	}
 	if s := b.upgraded; s != nil {
 		s.Revision = rev + 1
 		w := &Engine{config: b.config, model: b.model, state: a.state, db: a.db, opt: a.opt, actor: a.actor, version: id, principal: author, origin: "upgrade", aside: b.aside}
 		if err = w.persistSQL(directly(ctx, tx), *s, false); err != nil {
-			return 0, err
+			return 0, false, err
 		}
 	}
 	if extend {
 		if err = a.requireColumns(ctx, tx, b); err != nil {
-			return 0, err
+			return 0, false, err
 		}
 	}
 	if err = b.verifyColumns(ctx, tx); err != nil {
-		return 0, err
+		return 0, false, err
 	}
 	asideStep("commit")
 	if err = tx.Commit(); err != nil {
-		return 0, err
+		return 0, false, err
 	}
 	asideStep("done")
 	if b.upgraded != nil {
@@ -755,7 +798,7 @@ func (a *Engine) publishPlan(s Snapshot, base int64, author, message string, ext
 		a.unplaced = true
 	}
 	a.swap(b, id)
-	return id, nil
+	return id, false, nil
 }
 func (a *Engine) history() ([]Row, error) {
 	var out = []Row{}

@@ -18,12 +18,20 @@ import (
 // upgrade returns the state as the current model needs it. Its touched records
 // are the ones that changed. With all set, every formula is calculated again,
 // because an earlier version may have used another one.
-func (a *Engine) upgrade(old State, all bool) (State, error) {
+func (a *Engine) upgrade(old State, all bool) (State, error) { return a.work(old, all, nil) }
+
+// work is upgrade for all records, or only for those that people saved while
+// the change was prepared.
+func (a *Engine) work(old State, all bool, some *rework) (State, error) {
 	s := old.clone()
 	if s.index == nil {
 		s.index = &index{rows: old.Rows}
 	}
 	s.crowds = map[string]*crowd{}
+	if some != nil {
+		some.restore(&s)
+		s.only = some.only
+	}
 	if e := a.addRecords(&s); e != nil {
 		return old, e
 	}
@@ -51,10 +59,18 @@ func (a *Engine) upgrade(old State, all bool) (State, error) {
 			return old, e
 		}
 	}
+	if some != nil {
+		if e := a.passAlong(&s, some); e != nil {
+			return old, e
+		}
+		if e := a.settle(&s, false, true); e != nil {
+			return old, e
+		}
+	}
 	if e := a.settle(&s, true, true); e != nil {
 		return old, e
 	}
-	if a.aside.used() && s.laid > 0 {
+	if a.aside != nil && some == nil && s.laid > 0 {
 		a.putAway(&s)
 	}
 	for route, ids := range s.touched {

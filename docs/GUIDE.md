@@ -4268,10 +4268,12 @@ The same run opens the list and the first record of every page. The tax return w
 - Keep enough disk free in PostgreSQL. The change needs room for the new records, their history and the log of PostgreSQL. For 120,000 order lines that was about 400 MB, or 3.5 KB for each record.
 - The account that runs `plan` or `migrate` needs the right to make temporary tables and views in the database, which PostgreSQL gives everybody unless you took it away.
 
-People can keep working while a change is prepared, which is by far the longest part. They cannot while it is stored:
+People can keep working while a change is prepared, which is by far the longest part. `migrate` takes over what they saved in the meantime, and works through only those records and what depends on them. It ends with the same records as when they had saved everything before it began. In the measurement below, thousands of saves during one change all went through, and memory stayed the same.
 
-- Nobody can save, and lists that get a new column cannot be opened either. That took 8 to 11 seconds for 120,000 records, and 78 seconds for 1.2 million. A page or a save that has to wait longer than about 10 seconds can end with an error, and works again afterwards.
-- A save during the preparation stops `migrate` with a conflict before it stores anything. So do a change that takes minutes when nobody saves, or it has to start again. `plan` changes nothing, and you can run it at any time to see how long the preparation takes.
+- People have to wait while the change is stored. Nobody can save then, and lists that get a new column cannot be opened either. With a new formula on 120,000 order lines the longest save took 8 to 11 seconds, and with 1.2 million lines 2 minutes. A page or a save that has to wait longer than about 10 seconds can end with an error, and works again afterwards.
+- Some saves cannot be taken over with certainty. Then the preparation starts again, at most twice, and after that `migrate` ends with a conflict and changes nothing. That happens when the change and a person both add a record to the same list, when somebody changes opening hours, a locked period or the rules of a rulebook, and when people save more than 500,000 records during one preparation.
+- Taking over goes on while people save, until few of their records are left. One processor took over 100 to 400 records a second. If people and other systems save more than that all the time, the last wait gets longer, so pause large imports first.
+- `plan` changes nothing. Run it at any time to see how long the preparation takes.
 
 These figures come from one GitHub machine with four processors, on the ERP application. The time includes opening the database.
 

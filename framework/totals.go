@@ -507,7 +507,8 @@ func (a *Engine) CheckTotals(ctx context.Context, repair bool) (checked int, wro
 // dailySQL answers a collection from stored totals, or tells that it cannot.
 func (a *Engine) dailySQL(tx *sql.Tx, c Collection, period string, out *collectionResult, groups map[string]map[string]*bucket) (bool, error) {
 	r := a.resource(c.Resource)
-	if !c.daily() || a.ownerSQL(r, "x", func(any) string { return "" }) != "" {
+	// The totals do not know changes that wait to be stored.
+	if !c.daily() || a.main().aside != nil || a.ownerSQL(r, "x", func(any) string { return "" }) != "" {
 		return false, nil
 	}
 	var kept []*daily

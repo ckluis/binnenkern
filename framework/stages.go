@@ -416,7 +416,7 @@ func (a *Engine) sameStages(s *State) {
 				continue
 			}
 			for _, x := range slices.Clone(s.where(route, stage.Key, kind)) {
-				if x[done] == true {
+				if x[done] == true && (s.only == nil || s.only[route][num(x["id"])]) {
 					s.edit(route, num(x["id"]))[stage.Key] = c.Finished[0]
 				}
 			}
