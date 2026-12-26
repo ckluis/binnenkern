@@ -172,6 +172,10 @@ Two more keys belong to a workflow `Create`. `Each` with a line resource creates
   "Lines": [{"Into": "supplier_quote_lines", "Each": "request_lines", "Values": {"sql_prd_fk": "$rql_prd_fk", "sql_quantity": "$rql_quantity"}}]}}
 ```
 
+Give each new document its own share of the lines with `Match`. `"Match": {"sol_whs_fk": "$pck_whs_fk"}` compares a line with the document being made. With `Each` over warehouses you get one pick list per warehouse, each with the lines that leave from there. `Filled` leaves out a document without lines. Add `Nothing` with a sentence, and the action refuses in those words when no document is left. `Marks` works here too: each line then points at the document it went to. Lines that got no place in it are marked as well, so clear those in the next step.
+
+When a rule goes over records of the same kind as its source, `$whs_id` is the record it goes over. Write `$this.whs_id` for the record the action runs on.
+
 A rule can also read a record that refers back to its source. When `bil_rcp_fk` on bills is unique, a receipt has at most one bill. In a rule or `Suggest` on receipts, `$bills` is that bill and `$bills.bil_balance` is one of its fields. The app refuses to start when the reference is not unique, because the rule could then mean several records.
 
 A workflow step with `Of` changes that record instead of the source. `When` then names a view of the other resource:
@@ -253,6 +257,19 @@ One value must be the id of the source line, here `dll_sol_fk`, because it tells
 The suggestion is then at most the sum of these amounts. An amount of the line itself goes first. Lines that link to the same record share its amount, so two lines for one product do not both get the last units. An empty link means no limit. A caller who sends quantities is not limited by `Upto`. The minimum of the calculated fields decides about those. Without `Inputs` nobody chooses, and `Upto` limits the amount itself. A list made in one press, or by a workflow, then holds what is there. When nothing is available for any line, the action says so.
 
 When a line counts something that holds several, such as a box, `"Per": "$sol_size"` says how many. The limits then count pieces and the suggestion counts whole boxes. If everything fits, a part of a box can go along too.
+
+`Beside` finds one more record for each line, by its values. That can be the stock of the product in a warehouse the caller picks in the same form:
+
+```json
+"Inputs": ["sll_quantity"], "Upto": ["$bin_free"], "Less": ["$sol_bin_fk.bin_free"],
+"Beside": {"bins": {"bin_prd_fk": "$sol_prd_fk", "bin_whs_fk": "$spl_whs_fk"}}
+```
+
+The values come from the line and from the new document, here the warehouse in `spl_whs_fk`. `Values`, `Upto` and `Less` then read the fields of the record that was found. Lines that find the same record share its amounts. When there is no such record, nothing is suggested.
+
+`Less` lists what the line can already get where it is. The suggestion covers only the rest, so an order asks the other warehouse for what its own cannot deliver. It needs `Upto` next to it.
+
+When somebody picks another warehouse in the form, `lines.js` changes the suggestions along with it. An amount that person typed stays. The [preview](#show-the-outcome-first) of the action returns the new amounts in `suggested`.
 
 `Most` offers a line although its suggestion is zero. Give the amount that can be chosen at most, such as `"Most": "$wom_issued"` for materials that can go back into stock. The form then shows every line that has something to return.
 
@@ -3543,6 +3560,7 @@ Each entry in Workflows in app.json has a Resource and either an On signal or a 
 - Create writes a related record with validated constants, source fields such as $opp_id, or a date: $today, $tomorrow, $monthStart, $monthEnd, $lastMonthEnd or a number of days ahead such as $in30days. Once limits a named flow to one run per record. Preserve its name across releases. Existing onboarding markers and legacy fired keys still prevent duplicate kickoffs.
 - Do runs a named action on the source, or on the record named by Of, with everything that action starts: `{"Do": "win_deal", "Of": "$quo_opp_fk"}`. The action takes no input. When the record does not meet its conditions the step is skipped, and the run says so. The app refuses to start when a workflow would start itself again.
 - `If` in a step names a value, such as `$sol_to_check`. The step runs, or a line takes part, when it is given and not zero. Of and Each with the same resource change each line of the record itself: `{"Of": "order_lines", "Each": "order_lines", "Set": {"sol_cpl_fk": "$sol_prd_fk.prd_cpl_delivery_fk"}}`.
+- Add puts more lines on the record itself, behind the ones it has. Each names where they come from, and Nonzero the amount that leaves a line out when it is zero: `{"Add": {"Into": "order_lines", "Each": "split_lines", "Nonzero": "sol_quantity", "Values": {"sol_prd_fk": "$sll_sol_fk.sol_prd_fk", "sol_quantity": "$sll_part"}}}`. The link to the record and the position are filled in for you.
 - Emit appends a timeline entry. When applies a named view as a step condition.
 - WaitFor suspends until the same source record receives that signal. In Relay use Start work and Finish work. A raw status edit does not emit a named action signal.
 - After schedules an input-free Action in seconds. Relay dispatch schedules escalation after 900 seconds. The worker rechecks eligibility and skips a repair already started. Changed definitions fail closed on resume. Review a failed run before manually correcting the underlying record.
