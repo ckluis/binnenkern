@@ -298,7 +298,20 @@ func TestBillings(t *testing.T) {
 	}
 
 	// What was on a cancelled bill goes along with the next one, unless it is left out.
+	billed := 0
+	correct := func(more, status int) {
+		t.Helper()
+		r := d.a.resource("uses")
+		x := d.a.state.find("uses", billed)
+		d.send("boss", "PATCH", fmt.Sprintf("/api/uses/%d", billed), "application/json", strings.NewReader(fmt.Sprintf(`{"use_version":%v,"use_count":%d}`, x["version"], num(x[r.field("use_count").Key])+more)), status)
+	}
+	for _, x := range d.a.state.where("uses", d.a.resource("uses").field("use_lsl_fk").Key, 2.0) {
+		billed = num(x["id"])
+	}
+	correct(1, 422)
 	act("cancel", "bills", 3, "", 200)
+	correct(1, 200)
+	correct(-1, 200)
 	use(2, 5, "2027-02-11")
 	until("2027-04-01")
 	is("bill after a cancelled one", strings.Split(bills(id), "; ")[3], "2027-04-01 820.4: Seat 2027-03-01..2027-03-31 12x34.1 Call 2027-02-01..2027-02-28 1x2 Seat 2027-04-01..2027-04-30 12x34.1")
