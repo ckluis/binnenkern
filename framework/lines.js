@@ -47,6 +47,14 @@
  async function rehearse(form){
   const data=await ask(form,form.getAttribute('action')+'/preview',new URLSearchParams(new FormData(form)))
   if(!data)return
+  let moved=false
+  for(const [name,value] of Object.entries(data.suggested||{})){
+   const input=form.elements[name],now=String(value??'')
+   if(!input||input.value!==(input.dataset.suggested??input.defaultValue))continue
+   moved=moved||input.value!==now
+   input.value=input.dataset.suggested=now
+  }
+  if(moved)return rehearse(form)
   for(const cell of all('[data-show]',form)){
    const [route,key]=cell.dataset.show.split('.')
    cell.textContent=(key?data.made?.[route]?.[key]:data.record?.[route])?.text||''

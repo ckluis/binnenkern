@@ -65,8 +65,10 @@ func (a *Engine) previewAction(name string, in Row, editor bool) (Row, error) {
 	if errors.Is(e, forbidden) || errors.Is(e, missing) || errors.Is(e, conflict) {
 		return nil, e
 	}
+	d := a.config.Actions[name]
+	suggested := a.amounts(d, in)
 	if e != nil {
-		return Row{"problem": e.Error()}, nil
+		return Row{"problem": e.Error(), "suggested": suggested}, nil
 	}
 	made := maps.Clone(s.made)
 	if made == nil {
@@ -83,7 +85,25 @@ func (a *Engine) previewAction(name string, in Row, editor bool) (Row, error) {
 		}
 		documents[route] = a.written(*r, s.find(route, id))
 	}
-	d := a.config.Actions[name]
 	r := a.resource(d.Resource)
-	return Row{"problem": "", "record": a.written(*r, s.find(d.Resource, num(in["id"]))), "made": documents}, nil
+	return Row{"problem": "", "suggested": suggested, "record": a.written(*r, s.find(d.Resource, num(in["id"]))), "made": documents}, nil
+}
+
+// amounts names the suggestions that follow an input, such as what is free in
+// the place somebody picked. The dialog replaces those nobody has changed.
+func (a *Engine) amounts(d Action, in Row) Row {
+	out := Row{}
+	if !slices.ContainsFunc(d.lineRules(), func(rule LineRule) bool { return len(rule.Beside) > 0 }) {
+		return out
+	}
+	for _, group := range a.choices(d, a.state.find(d.Resource, num(in["id"])), in) {
+		for _, line := range group["rows"].([]Row) {
+			for _, x := range line["fields"].([]Row) {
+				if f := x["field"].(Field); numeric(&f) {
+					out[x["name"].(string)] = f.Default
+				}
+			}
+		}
+	}
+	return out
 }

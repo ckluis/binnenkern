@@ -60,6 +60,12 @@ func TestPartsFromOtherPlaces(t *testing.T) {
 	if s := act("gather", "", 422); !strings.Contains(s, "Nothing of this order lies at a firm.") {
 		t.Error(s)
 	}
+	// The dialog follows the firm somebody picks, also while nothing is right yet.
+	for _, x := range []struct{ firm, want string }{{fmt.Sprint(near), `"move_lines[0][mvl_count]":0,"move_lines[1][mvl_count]":0`}, {fmt.Sprint(far), `"move_lines[0][mvl_count]":5,"move_lines[1][mvl_count]":2`}} {
+		if s := act("part/preview", `,"mve_frm_fk":`+x.firm, 200); !strings.Contains(s, x.want) {
+			t.Error(s)
+		}
+	}
 	// No heap was found there, so nothing is there.
 	act("part", fmt.Sprintf(`,"mve_frm_fk":%d`, near), 422)
 	// Seven lie at the other firm: five for the first line, two for the next.
