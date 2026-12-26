@@ -43,6 +43,9 @@ type LineRule struct {
 	// free stock of a product. Lines that link to one record share its amount.
 	// Without Inputs it limits the amount itself.
 	Upto []string `json:"Upto,omitempty"`
+	// Less lists amounts that serve the line where it is, such as the free stock
+	// of its own warehouse. A suggestion is about the part they leave.
+	Less []string `json:"Less,omitempty"`
 	// Per is how many of those one unit of the line takes, such as the pieces in
 	// a box. The suggestion then stays at whole units when not everything fits.
 	Per string `json:"Per,omitempty"`
@@ -628,7 +631,10 @@ func (a *Engine) checkCreate(r *Resource, w *Rule, made []string) bool {
 		if rule.Per != "" && (len(rule.Upto) == 0 || !a.checkValue(&Field{Type: "number"}, rule.Per, made, from...)) {
 			return false
 		}
-		for _, v := range rule.Upto {
+		if len(rule.Less) != 0 && len(rule.Upto) == 0 {
+			return false
+		}
+		for _, v := range slices.Concat(rule.Less, rule.Upto) {
 			if !strings.HasPrefix(v, "$") || strings.HasPrefix(v, newRecord) || !a.checkValue(&Field{Type: "number"}, v, made, from...) {
 				return false
 			}
@@ -875,35 +881,40 @@ func (a *Engine) upto(s *State, rule LineRule, value any, used map[string]*big.R
 	}
 	want.Mul(want, per)
 	pools := map[string]*big.Rat{}
-	var order []string
-	for _, v := range rule.Upto {
+	var order, less []string
+	// Everything that reads one amount of one record shares it.
+	pool := func(v string, n any, of any) string {
+		_, field, _ := strings.Cut(v[1:], ".")
+		if field == "" {
+			field = v[1:]
+		}
+		name := field + "/" + plain(of)
+		if pools[name] = decimal(n); used[name] != nil {
+			pools[name].Sub(pools[name], used[name])
+		}
+		return name
+	}
+	for i, v := range slices.Concat(rule.Less, rule.Upto) {
 		n := a.valueOf(s, v, nil, from...)
 		link, _, shared := strings.Cut(v[1:], ".")
-		if at := slices.IndexFunc(from, func(x record) bool {
+		at := slices.IndexFunc(from, func(x record) bool {
 			return !shared && rule.Beside[x.resource.Route] != nil && x.resource.field(link) != nil
-		}); at >= 0 {
-			// Nothing was found beside the line, so nothing is there.
-			pool := v + "/" + plain(from[at].row["id"])
-			pools[pool] = decimal(n)
-			if used[pool] != nil {
-				pools[pool].Sub(pools[pool], used[pool])
-			}
-			order = append(order, pool)
-			continue
-		}
-		if n == nil {
+		})
+		switch {
+		case i < len(rule.Less) && !shared:
+			want.Sub(want, decimal(n))
+		case i < len(rule.Less):
+			less = append(less, pool(v, n, a.valueOf(s, "$"+link, nil, from...)))
+		case at >= 0:
+			// Without a record beside the line there is nothing.
+			order = append(order, pool(v, n, from[at].row["id"]))
+		case n == nil:
 			return value
-		}
-		if !shared {
+		case !shared:
 			own.Add(own, decimal(n))
-			continue
+		default:
+			order = append(order, pool(v, n, a.valueOf(s, "$"+link, nil, from...)))
 		}
-		pool := v + "/" + plain(a.valueOf(s, "$"+link, nil, from...))
-		pools[pool] = decimal(n)
-		if used[pool] != nil {
-			pools[pool].Sub(pools[pool], used[pool])
-		}
-		order = append(order, pool)
 	}
 	take := func(have *big.Rat) *big.Rat {
 		part := new(big.Rat).Set(want)
@@ -916,6 +927,23 @@ func (a *Engine) upto(s *State, rule LineRule, value any, used map[string]*big.R
 		want.Sub(want, part)
 		return part
 	}
+	whole := func(n *big.Rat) *big.Rat {
+		units := new(big.Rat).Quo(n, per)
+		out := new(big.Rat).SetInt(new(big.Int).Quo(units.Num(), units.Denom()))
+		return out.Mul(out, per)
+	}
+	for _, name := range less {
+		have := new(big.Rat).Set(pools[name])
+		if have.Cmp(want) < 0 {
+			have = whole(have)
+		}
+		part := take(have)
+		pools[name].Sub(pools[name], part)
+		if used[name] == nil {
+			used[name] = new(big.Rat)
+		}
+		used[name].Add(used[name], part)
+	}
 	if per.Cmp(big.NewRat(1, 1)) != 0 {
 		have := new(big.Rat).Set(own)
 		for _, pool := range order {
@@ -924,9 +952,7 @@ func (a *Engine) upto(s *State, rule LineRule, value any, used map[string]*big.R
 			}
 		}
 		if have.Cmp(want) < 0 {
-			units := new(big.Rat).Quo(have, per)
-			want.SetInt(new(big.Int).Quo(units.Num(), units.Denom()))
-			want.Mul(want, per)
+			want.Set(whole(have))
 		}
 	}
 	sum := take(own)

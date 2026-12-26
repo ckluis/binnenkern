@@ -91,6 +91,29 @@ func TestPartsFromOtherPlaces(t *testing.T) {
 	}
 }
 
+func TestSuggestionsLeaveWhatTheOwnPlaceServes(t *testing.T) {
+	a, _ := bazaar(t, scattered(
+		`{"name":"god_price"`, `{"name":"god_here","label":"here","type":"number","description":"A field.","default":0},{"name":"god_price"`,
+		`"Upto":["$hea_free"]`, `"Less":["$oln_god_fk.god_here"],"Upto":["$hea_free"]`)...)
+	var firms []map[string]any
+	if e := json.Unmarshal([]byte(a.get("/api/firms")), &firms); e != nil || len(firms) == 0 {
+		t.Fatal(e, firms)
+	}
+	far := int(firms[0]["frm_id"].(float64))
+	a.made("heaps", "hea", fmt.Sprintf(`{"hea_god_fk":3,"hea_frm_fk":%d,"hea_free":20}`, far))
+	a.do("PATCH", "/api/goods/3", `{"god_version":1,"god_here":6}`, 200)
+	order := a.made("orders", "ord", `{"ord_name":"Rope","ord_cus_fk":3,"order_lines":[{"oln_god_fk":3,"oln_count":4},{"oln_god_fk":3,"oln_count":5}]}`)
+	a.do("POST", "/api/actions/part", fmt.Sprintf(`{"id":%d,"version":1,"mve_frm_fk":%d}`, order, far), 200)
+	var lines []map[string]any
+	if e := json.Unmarshal([]byte(a.get("/api/move_lines")), &lines); e != nil {
+		t.Fatal(e)
+	}
+	// Six are here: four for the first line, and two of the five of the next.
+	if len(lines) != 1 || lines[0]["mvl_count"] != 3.0 {
+		t.Error(lines)
+	}
+}
+
 func TestPlacesAreCheckedAtTheStart(t *testing.T) {
 	for name, c := range map[string][]string{
 		"a place without a value":        {`"heaps":{"hea_god_fk":"$oln_god_fk","hea_frm_fk":"$mve_frm_fk"}`, `"heaps":{}`},

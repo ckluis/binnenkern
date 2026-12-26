@@ -606,7 +606,7 @@ func (a *Engine) checkAdd(rule LineRule, r *Resource, made []string) bool {
 	if into == nil || from == nil || a.config.Lines[rule.Into].Parent != r.Route || rule.Each == "" || rule.Nonzero == "" || !numeric(into.field(rule.Nonzero)) || rule.Values[rule.Nonzero] == nil {
 		return false
 	}
-	if len(rule.Inputs)+len(rule.Net)+len(rule.Until)+len(rule.Upto)+len(rule.Adds) > 0 || rule.Merge || rule.Parts != nil || rule.Marks+rule.Spread+rule.Rest+rule.Per+rule.Most != "" {
+	if len(rule.Inputs)+len(rule.Net)+len(rule.Until)+len(rule.Upto)+len(rule.Less)+len(rule.Adds) > 0 || rule.Merge || rule.Parts != nil || rule.Marks+rule.Spread+rule.Rest+rule.Per+rule.Most != "" {
 		return false
 	}
 	for name, value := range rule.Values {
