@@ -165,6 +165,9 @@ func (p *post) inBox(a *Engine, x Row) bool {
 
 // level says what others see of a conversation.
 func (p *post) level(x Row) string {
+	if x != nil && x[p.state] == talkTrash {
+		return shareNothing // What somebody deleted is for the mailbox itself.
+	}
 	if own := argString(x, p.shared); own != "" {
 		return own
 	}
@@ -213,18 +216,32 @@ func (a *Engine) sealedMail(r Resource, x Row, short bool) bool {
 	return y == nil || !p.inBox(a, y) && p.level(y) != shareAll
 }
 
+// isCopies tells whether a field says where an email is elsewhere. Everything it
+// says is about what somebody does with their emails.
+func (a *Engine) isCopies(f Field) bool {
+	if a.config.Mail.Boxes.Copies == nil {
+		return false
+	}
+	name := a.config.Mail.Boxes.Copies.Resource
+	r := a.main().resource(name)
+	return r != nil && r.fieldOrNil(f.Name) != nil && f.Name != r.prefix()+"_id" && f.Name != r.prefix()+"_version"
+}
+
 // closed tells whether a field holds what people wrote in a mailbox. Lists,
 // searches and files leave it out for an administrator as well. The pages of a
 // mailbox read it by themselves, for the people in it.
 func (a *Engine) closed(f Field) bool {
 	m := a.config.Mail
-	if a.policy != nil || m == nil || m.Boxes == nil || !f.personal() {
+	if a.policy != nil || m == nil || m.Boxes == nil {
+		return false
+	}
+	if a.isCopies(f) {
+		return true
+	}
+	if !f.personal() {
 		return false
 	}
 	list := []string{m.Boxes.Conversations.Resource, m.Boxes.Others.Resource}
-	if m.Boxes.Copies != nil {
-		list = append(list, m.Boxes.Copies.Resource)
-	}
 	for _, route := range list {
 		if strings.HasPrefix(f.Name, a.resource(route).prefix()+"_") {
 			return true

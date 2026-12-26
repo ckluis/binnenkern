@@ -1230,6 +1230,12 @@ func (m *mailing) forget(a *Engine, s *State, route string, id int) {
 		if x[m.about] != about && !sentTo(x) {
 			continue
 		}
+		if p := a.post(); p != nil {
+			// The email there is not ours to change any more.
+			if z := p.copyOf(s, num(x["id"])); z != nil {
+				s.remove(p.copies().r.Route, num(z["id"]))
+			}
+		}
 		y := s.edit(m.r.Route, num(x["id"]))
 		y[m.to], y[m.subject], y[m.body] = erasedMail, erasedMail, erasedMail
 		delete(y, m.copy)

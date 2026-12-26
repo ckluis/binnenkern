@@ -1630,18 +1630,23 @@ People also read their email on a phone. With `"both": true` in the settings of 
 The application needs two more parts for it. The state of a conversation takes a third value, `trash`, and `Copies` in `Boxes` names a list that only the framework writes:
 
 ```json
-"Copies": {"Resource": "email_copies", "Email": "ecp_eml_fk", "Box": "ecp_mbx_fk", "Folder": "ecp_folder", "Name": "ecp_name", "Epoch": "ecp_epoch", "Number": "ecp_number", "Read": "ecp_read", "Want": "ecp_want"}
+"Copies": {"Resource": "email_copies", "Email": "ecp_eml_fk", "Box": "ecp_mbx_fk", "Folder": "ecp_folder", "Name": "ecp_name", "Mark": "ecp_mark", "Epoch": "ecp_epoch", "Number": "ecp_number", "Read": "ecp_read", "Want": "ecp_want"}
 ```
 
-`Name` has the privacy class `personal`, and `Folder`, `Name`, `Epoch` and `Want` are optional. No role sees the list, and an administrator doesn't either. Without the third value, nobody can delete a conversation.
+`Name` has the privacy class `personal`, and `Folder`, `Name`, `Mark`, `Epoch` and `Want` are optional. No role sees the list. An administrator sees only the numbers of its records. Without the third value, nobody can delete a conversation.
 
-- The provider says which folders are for sent, archived and deleted emails. When it doesn't, name them in the settings with `"sent"`, `"archive"` and `"trash"`.
+- The provider says which folders are for sent, archived and deleted emails. When it doesn't, name them in the settings with `"sent"`, `"archive"` and `"trash"`. They have to differ, also from the inbox. When one is missing, the field `Problem` says so, and changes that need it wait.
 - A conversation is done when none of its emails is left in the inbox of the provider, and deleted when all that came in are deleted. One email that somebody deleted alone has `gone` in `emails`.
-- An email in a folder that a person made counts as archived, and one marked as junk as deleted.
+- An answer brings a conversation back to the inbox, also when somebody has read it on a phone first.
+- An email in a folder that a person made counts as archived, and one marked as junk as deleted. Twenty of those folders are compared each minute, so with more of them it takes longer.
 - When both sides changed the same email, what was done here counts.
-- A change waits when the connection breaks, and nothing comes twice. Before an email is moved, the server checks that it is the right one by its Message-ID. An email without one is read, but not kept the same.
-- What a person deletes goes to the trash on both sides, never further. The provider empties its trash by its own rules. Here a deleted conversation stays, and somebody can bring it back.
-- The first round compares the last `days`. What is read or finished on one side then becomes so on the other. Older emails stay as they are.
+- A change waits when the connection breaks or the provider refuses it, and nothing comes twice. After a few tries, `Problem` holds the reason, and the next ones follow at most an hour apart.
+- Before an email is moved, the server checks that it is the right one. The sender chooses the Message-ID, so the check also uses how the email arrived. A second email with the same Message-ID isn't shown here and changes nothing.
+- An email without a Message-ID is read, but not kept the same. Neither is one that somebody sends to their own address.
+- Some providers give what leaves a Message-ID of their own. The email here then takes it over.
+- What a person deletes goes to the trash on both sides, never further. The provider empties its trash by its own rules. Here a deleted conversation stays, and somebody can bring it back. Only the members of the mailbox see it, also when it was shared.
+- The first round compares the last `days`. What is read or finished on one side then becomes so on the other. Older emails stay as they are. After a move to another provider, what it doesn't have stays here as it is.
+- Forgetting a person clears their emails here. At the provider, somebody has to delete them.
 - Several servers on one database take turns, so only one works on a mailbox at a time.
 
 Try it with one mailbox first. The provider needs IMAP with a password, or a password for apps.

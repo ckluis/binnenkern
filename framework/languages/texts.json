@@ -1248,6 +1248,7 @@
   "The mailbox cannot be reached.",
   "The mailbox does not answer as expected.",
   "The mailbox does not say which folders hold finished and deleted emails. Name them in the mail settings of the server.",
+  "The mailbox has no folder {1} of its own.",
   "The mailbox offers no secure connection.",
   "The mailbox refuses the user or the password.",
   "The mailbox sent more than it should.",

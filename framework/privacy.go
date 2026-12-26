@@ -34,6 +34,15 @@ func (f Field) validatePolicy() error {
 func (a *Engine) projection(r Resource, x Row, editor, short bool) Row {
 	y := maps.Clone(x)
 	sealed := a.sealedMail(r, x, short)
+	if sealed && r.Route != a.config.Mail.Boxes.Conversations.Resource && r.Route != a.config.Mail.Boxes.Others.Resource {
+		for _, f := range r.Fields {
+			if a.isCopies(f) {
+				delete(y, f.Name)
+				delete(y, f.Key)
+			}
+		}
+		return y
+	}
 	for _, f := range r.Fields {
 		k := f.Name
 		if short {

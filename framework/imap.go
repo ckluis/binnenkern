@@ -15,6 +15,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -74,6 +75,16 @@ func (m *Mailer) checkBoxes() error {
 		if strings.ContainsAny(b.User+b.Password+b.Sent+b.Archive+b.Trash, "\r\n\x00") || b.User == "" || b.Days < 0 || b.Days > mostDays {
 			return fmt.Errorf("check the user, the folder and the days of the mailbox %s", b.Address)
 		}
+		if b.Both {
+			// A folder with two meanings would finish or delete whatever arrives.
+			names := map[string]bool{"inbox": true}
+			for _, v := range []string{b.Sent, b.Archive, b.Trash} {
+				if v = strings.ToLower(v); v != "" && names[v] {
+					return fmt.Errorf("the folders for sent, finished and deleted emails of the mailbox %s need to differ, also from the inbox", b.Address)
+				}
+				names[v] = true
+			}
+		}
 		if b.Server != "" {
 			if e := (&Mailer{Server: b.Server, Security: b.SendSecurity, From: b.Address}).check(); e != nil {
 				return e
@@ -102,10 +113,13 @@ type imapLink struct {
 	r    *bufio.Reader
 	n    int
 	can  map[string]bool // what the server knows, in capitals
+	open string          // the folder that is open
+	host string          // goes before the numbering of a folder, so that another server never fits
 }
 
 // imapAnswer is one line of a server, with the texts it holds apart.
 type imapAnswer struct {
+	size  int
 	line  string
 	texts [][]byte
 }
@@ -131,6 +145,8 @@ func (b BoxServer) open(ctx context.Context) (*imapLink, error) {
 	if at, ok := ctx.Deadline(); ok {
 		conn.SetDeadline(at)
 	}
+	// Stopping does not wait for a server that says nothing.
+	context.AfterFunc(ctx, func() { conn.Close() })
 	c := &imapLink{conn: conn, r: bufio.NewReader(conn)}
 	fail := func(e error) (*imapLink, error) { conn.Close(); return nil, e }
 	hello, e := c.answer(mostAnswer)
@@ -192,6 +208,7 @@ func (c *imapLink) answer(limit int) (*imapAnswer, error) {
 		out.line += text
 		n := imapSize.FindStringSubmatch(text)
 		if n == nil {
+			out.size = size
 			return out, nil
 		}
 		length, e := strconv.Atoi(n[1])
@@ -206,7 +223,8 @@ func (c *imapLink) answer(limit int) (*imapAnswer, error) {
 	}
 }
 
-// do gives the server a command and collects what it answers.
+// do gives the server a command and collects what it answers. The limit counts
+// for the whole answer.
 func (c *imapLink) do(command string) ([]*imapAnswer, error) { return c.ask(command, mostAnswer) }
 func (c *imapLink) ask(command string, limit int) ([]*imapAnswer, error) {
 	c.n++
@@ -220,7 +238,7 @@ func (c *imapLink) ask(command string, limit int) ([]*imapAnswer, error) {
 		if e != nil {
 			return nil, e
 		}
-		if lines > 100000 {
+		if limit -= x.size; lines > 100000 {
 			return nil, fmt.Errorf("The mailbox sent more than it should.")
 		}
 		rest, ok := strings.CutPrefix(x.line, tag+" ")
@@ -318,12 +336,12 @@ func (c *imapLink) folder(name, place string, sent bool, since time.Time, take f
 			place = next
 			continue
 		}
-		line, raw, e := c.message(id, "FLAGS BODY.PEEK[]")
+		raw, read, there, e := c.contents(id)
 		if e != nil {
 			return place, e
 		}
-		if len(raw) > 0 {
-			if e := take(fetched{raw: raw, sent: sent, read: strings.Contains(strings.ToLower(line), `\seen`), place: name + " " + next}); e != nil {
+		if there {
+			if e := take(fetched{raw: raw, sent: sent, read: read, place: name + " " + next}); e != nil {
 				return place, e
 			}
 		}
@@ -338,15 +356,29 @@ func (c *imapLink) message(id int, parts string) (string, []byte, error) {
 	if e != nil {
 		return "", nil, e
 	}
+	line, raw := "", []byte(nil)
 	for _, x := range list {
+		// A server may also tell in between that something else changed.
 		if strings.Contains(strings.ToUpper(x.line), " FETCH ") && imapWord(x.line, "UID") == strconv.Itoa(id) {
 			if len(x.texts) > 0 {
-				return x.line, x.texts[0], nil
+				line, raw = x.line, x.texts[0]
+			} else if raw == nil {
+				line = x.line
 			}
-			return x.line, nil, nil
 		}
 	}
-	return "", nil, nil
+	return line, raw, nil
+}
+
+// errHollow is an email that came without its contents.
+var errHollow error = &imapRefusal{"the server gave no contents"}
+
+// contents reads a whole email.
+func (c *imapLink) contents(id int) (raw []byte, read, there bool, e error) {
+	line, raw, e := c.message(id, "FLAGS BODY.PEEK[]")
+	// An email of nothing at all is told as two quotes.
+	there = line != "" && (len(raw) > 0 || !strings.Contains(strings.ToUpper(line), "BODY[]"))
+	return raw, strings.Contains(strings.ToLower(line), `\seen`), there, e
 }
 func imapWord(line, name string) string {
 	fields := strings.FieldsFunc(strings.ToUpper(line), func(r rune) bool { return r == ' ' || r == '(' || r == ')' })
@@ -363,42 +395,64 @@ func (a *Engine) startBoxes() {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	a.stopBoxes, a.boxesDone = cancel, make(chan struct{})
-	go func() {
-		defer close(a.boxesDone)
-		wait := time.NewTimer(2 * time.Second)
-		defer wait.Stop()
-		for {
-			select {
-			case <-ctx.Done():
-				return
-			case <-wait.C:
-			}
-			for _, b := range a.opt.Mailer.Boxes {
-				if ctx.Err() == nil {
-					steady(func() error { return a.collect(ctx, b) })
+	var all sync.WaitGroup
+	busy := make(chan struct{}, 8)
+	for _, b := range a.opt.Mailer.Boxes {
+		// Each has its own pace, so a slow server keeps no other mailbox waiting.
+		all.Go(func() {
+			wait := time.NewTimer(2 * time.Second)
+			defer wait.Stop()
+			for {
+				select {
+				case <-ctx.Done():
+					return
+				case <-wait.C:
 				}
+				select {
+				case <-ctx.Done():
+					return
+				case busy <- struct{}{}:
+				}
+				steady(func() error { return a.collect(ctx, b) })
+				<-busy
+				wait.Reset(fetchEvery)
 			}
-			wait.Reset(fetchEvery)
-		}
+		})
+	}
+	go func() {
+		all.Wait()
+		close(a.boxesDone)
 	}()
+}
+
+// looks reads something of the mailboxes.
+func (a *Engine) looks(read func(p *post)) error {
+	release, e := a.acquire(!a.distant())
+	if e != nil {
+		return e
+	}
+	defer release()
+	read(a.post())
+	return nil
 }
 
 // collect reads what is new in one mailbox elsewhere. The connection stays
 // outside of the decisions of the application, so nobody waits for it.
 func (a *Engine) collect(ctx context.Context, b BoxServer) error {
+	stopped := ctx
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
 	defer cancel()
-	release, e := a.acquire(!a.distant())
-	if e != nil {
+	id, seen, before := 0, "", ""
+	if e := a.looks(func(p *post) {
+		if p == nil {
+			return
+		}
+		if box := p.find(b.Address); box != nil {
+			id, seen, before = num(box["id"]), p.kept(box, p.Seen), p.kept(box, p.Problem)
+		}
+	}); e != nil {
 		return e
 	}
-	id, seen := 0, ""
-	if p := a.post(); p != nil {
-		if box := p.find(b.Address); box != nil {
-			id, seen = num(box["id"]), p.kept(box, p.Seen)
-		}
-	}
-	release()
 	if id == 0 {
 		return nil // Nobody made this mailbox yet.
 	}
@@ -418,21 +472,26 @@ func (a *Engine) collect(ctx context.Context, b BoxServer) error {
 	if e == nil {
 		defer c.conn.Close()
 		take := func(x fetched) error {
-			e := a.fetchedMail(id, x)
-			key := b.Address + " " + x.place
+			e := errHollow
+			if len(x.raw) > 0 {
+				e = a.fetchedMail(id, x)
+			}
+			key, w := b.Address+" "+x.place, &a.boxWork
+			w.mu.Lock()
+			defer w.mu.Unlock()
 			if e == nil {
-				delete(a.troubled, key)
+				delete(w.failed, key)
 				return nil
 			}
-			if a.troubled == nil {
-				a.troubled = map[string]int{}
+			if w.failed == nil {
+				w.failed = map[string]int{}
 			}
-			if a.troubled[key]++; a.troubled[key] < 4 {
+			if w.failed[key]++; w.failed[key] < 4 {
 				return fmt.Errorf("An email could not be saved. The next round tries again.")
 			}
 			// One email does not keep all later ones out.
 			log.Printf("An email in %s cannot be saved and is left out: %v", b.Address, e)
-			delete(a.troubled, key)
+			delete(w.failed, key)
 			return nil
 		}
 		if b.Both {
@@ -456,6 +515,9 @@ func (a *Engine) collect(ctx context.Context, b BoxServer) error {
 		if refusal := (&imapRefusal{}); errors.As(e, &refusal) {
 			problem = "The mailbox answers: " + refusal.text
 		}
+	}
+	if stopped.Err() != nil {
+		problem = before // We went away, and the mailbox did nothing wrong.
 	}
 	if e := a.boxNote(id, seen, problem); e != nil {
 		return e

@@ -1245,6 +1245,7 @@
   "The mailbox cannot be reached.": "De mailbox is niet bereikbaar.",
   "The mailbox does not answer as expected.": "De mailbox antwoordt niet zoals verwacht.",
   "The mailbox does not say which folders hold finished and deleted emails. Name them in the mail settings of the server.": "De mailbox zegt niet in welke mappen afgehandelde en verwijderde e-mails staan. Noem ze in de mailinstellingen van de server.",
+  "The mailbox has no folder {1} of its own.": "De mailbox heeft geen eigen map {1}.",
   "The mailbox offers no secure connection.": "De mailbox biedt geen beveiligde verbinding.",
   "The mailbox refuses the user or the password.": "De mailbox weigert de gebruiker of het wachtwoord.",
   "The mailbox sent more than it should.": "De mailbox stuurde meer dan zou moeten.",

@@ -30,6 +30,8 @@ type bothHost struct {
 	refuse   string
 	steady   bool // tells when nothing changed
 	change   int
+	before   func(command string)        // somebody acts right before a command
+	between  func(command string) string // what the server says before its answer
 }
 type bothFolder struct {
 	name, flags string
@@ -85,10 +87,11 @@ func (h *bothHost) put(folder, name string, read bool, more ...string) {
 	h.Lock()
 	defer h.Unlock()
 	from, to := "Zoe Ash <zoe@acme.example>", "ada@us.example"
+	came := fmt.Sprintf("Received: from acme.example\n by us.example; delivery %d\n", h.change)
 	if folder == "Verzonden" {
-		from, to = to, from
+		from, to, came = to, from, ""
 	}
-	h.add(h.in(folder), strings.ReplaceAll(fmt.Sprintf("From: %s\nTo: %s\nSubject: About %s\nDate: Mon, 14 Dec 2026 08:00:00 +0000\nMessage-ID: <%s@acme.example>\n%s\nText of %s\n", from, to, name, name, strings.Join(append(more, ""), "\n"), name), "\n", "\r\n"), read)
+	h.add(h.in(folder), strings.ReplaceAll(came+fmt.Sprintf("From: %s\nTo: %s\nSubject: About %s\nDate: Mon, 14 Dec 2026 08:00:00 +0000\nMessage-ID: <%s@acme.example>\n%s\nText of %s\n", from, to, name, name, strings.Join(append(more, ""), "\n"), name), "\n", "\r\n"), read)
 }
 
 // find tells in which folders an email is, and whether it is read there.
@@ -151,6 +154,12 @@ func (h *bothHost) serve(c net.Conn) {
 			return
 		}
 		tag, command, _ := strings.Cut(strings.TrimSpace(line), " ")
+		if h.before != nil {
+			h.before(command)
+		}
+		if h.between != nil {
+			io.WriteString(c, h.between(command))
+		}
 		h.Lock()
 		h.asked = append(h.asked, command)
 		if h.cutFirst != "" && strings.HasPrefix(command, h.cutFirst) {
@@ -209,7 +218,14 @@ func (h *bothHost) serve(c net.Conn) {
 			if _, v, ok := strings.Cut(rest, "HEADER Message-ID "); ok {
 				name = unquote(v)
 			}
+			since := time.Time{}
+			if _, v, ok := strings.Cut(rest, "SINCE "); ok {
+				since, _ = time.Parse("2-Jan-2006", v)
+			}
 			for i, x := range at.list {
+				if !since.IsZero() && since.After(time.Date(2026, 12, 14, 8, 0, 0, 0, time.UTC)) {
+					continue
+				}
 				if x.deleted && strings.Contains(rest, "UNDELETED") || x.read && strings.Contains(rest, "UNSEEN") || !strings.Contains(x.raw, name) || x.id < from && i < len(at.list)-1 {
 					continue
 				}
@@ -231,12 +247,8 @@ func (h *bothHost) serve(c net.Conn) {
 			}
 			part := x.raw
 			if strings.Contains(what, "HEADER.FIELDS") {
-				part = "\r\n"
-				for _, line := range strings.Split(x.raw, "\r\n") {
-					if strings.HasPrefix(line, "Message-ID:") {
-						part = line + "\r\n\r\n"
-					}
-				}
+				part, _, _ = strings.Cut(x.raw, "\r\n\r\n")
+				part += "\r\n\r\n"
 			}
 			out = fmt.Sprintf("* 1 FETCH (UID %d FLAGS (%s) RFC822.SIZE %d BODY[] {%d}\r\n%s)\r\n", x.id, strings.TrimSpace(flags), len(x.raw), len(part), part)
 		case "UID STORE":
@@ -302,7 +314,7 @@ func openBoth(t *testing.T, can string) *bothSides {
 		defer func() { postKeeps = 0 }()
 	}
 	kept := `{"route":"copies","table":"copy_cop","fields":[{"name":"cop_id","label":"Id","type":"integer","description":"A field."},{"name":"cop_version","label":"Version","type":"integer","description":"A field."},{"name":"cop_eml_fk","label":"Email","type":"integer","description":"A field."},{"name":"cop_box_fk","label":"Box","type":"integer","description":"A field."},
-		{"name":"cop_folder","label":"Folder","type":"string","optional":true,"description":"A field."},{"name":"cop_name","label":"Name","type":"string","optional":true,"description":"A field.","privacy":{"class":"personal","subject":"contact","purpose":"help"}},{"name":"cop_epoch","label":"Epoch","type":"string","optional":true,"description":"A field."},{"name":"cop_number","label":"Number","type":"integer","description":"A field."},{"name":"cop_read","label":"Read","type":"boolean","description":"A field."},{"name":"cop_want","label":"Want","type":"string","optional":true,"description":"A field."}]},{"route":"others"`
+		{"name":"cop_folder","label":"Folder","type":"string","optional":true,"description":"A field."},{"name":"cop_name","label":"Name","type":"string","optional":true,"description":"A field.","privacy":{"class":"personal","subject":"contact","purpose":"help"}},{"name":"cop_mark","label":"Mark","type":"string","optional":true,"description":"A field."},{"name":"cop_epoch","label":"Epoch","type":"string","optional":true,"description":"A field."},{"name":"cop_number","label":"Number","type":"integer","description":"A field."},{"name":"cop_read","label":"Read","type":"boolean","description":"A field."},{"name":"cop_want","label":"Want","type":"string","optional":true,"description":"A field."}]},{"route":"others"`
 	if dsn := os.Getenv("BK_CLOCKS_TEST_DATABASE"); dsn != "" {
 		db, e := sql.Open("pgx", dsn)
 		if e != nil {
@@ -315,7 +327,7 @@ func openBoth(t *testing.T, can string) *bothSides {
 		db.Close()
 	}
 	p := openPost(t, `{"route":"others"`, kept, `"enum":["open","done"]`, `"enum":["open","done","trash"]`,
-		`"Others":{"Resource":"others"`, `"Copies":{"Resource":"copies","Email":"cop_eml_fk","Box":"cop_box_fk","Folder":"cop_folder","Name":"cop_name","Epoch":"cop_epoch","Number":"cop_number","Read":"cop_read","Want":"cop_want"},"Others":{"Resource":"others"`)
+		`"Others":{"Resource":"others"`, `"Copies":{"Resource":"copies","Email":"cop_eml_fk","Box":"cop_box_fk","Folder":"cop_folder","Name":"cop_name","Mark":"cop_mark","Epoch":"cop_epoch","Number":"cop_number","Read":"cop_read","Want":"cop_want"},"Others":{"Resource":"others"`)
 	h := newBothHost(t, can)
 	b := BoxServer{Address: "ada@us.example", IMAP: h.address, User: "ada", Password: "x", Security: "none", Both: true}
 	p.a.opt.Mailer.Boxes = []BoxServer{b}
@@ -422,6 +434,7 @@ func TestMailboxBothSides(t *testing.T) {
 			p.round()
 			p.same("both", "a", "done", false, "Archief")
 
+			p.round()
 			// Nothing doubles, and a quiet round changes nothing.
 			count, revision := len(p.a.state.all("emails")), p.a.state.Revision
 			asked := len(h.asked)
@@ -581,18 +594,21 @@ func TestMailboxBothWrong(t *testing.T) {
 	p.does2("c", "do", "done")
 	p.does2("d", "do", "read")
 	for range 5 {
-		p.round()
+		p.a.collect(context.Background(), p.b)
 	}
 	if p.h.find("d") != "INBOX" || p.h.find("c") != "INBOX" {
 		t.Error("after a refusal:", p.h.find("c"), p.h.find("d"))
 	}
-	for _, x := range p.a.state.all("copies") {
-		if x["want"] != nil {
-			t.Error("it goes on for ever:", x)
-		}
+	// The change waits, and people see why.
+	if x := p.a.state.find("boxes", 1); x["problem"] != "The mailbox answers: not now" {
+		t.Error("the problem:", x)
 	}
+	p.h.refuse = ""
+	p.at = p.at.Add(time.Hour)
+	p.round()
+	p.same("after the refusal", "c", "done", false, "Archief")
 	// Without the setting nothing changes there.
-	p.h.refuse, p.b.Both = "", false
+	p.b.Both = false
 	asked := len(p.h.asked)
 	p.does2("d", "do", "done")
 	p.round()
