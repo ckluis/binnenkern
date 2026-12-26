@@ -43,6 +43,9 @@ type Step struct {
 	// Do runs a named action on the record, with the sequences that action
 	// starts. A record the action does not fit is left alone.
 	Do string `json:"Do,omitempty"`
+	// Here leaves the step out when another company told this one to run the
+	// action. What it decides there arrives as a dealing of its own.
+	Here bool `json:"Here,omitempty"`
 	// With answers what that action asks for, such as the date of the document
 	// it makes.
 	With Row `json:"With,omitempty"`
@@ -65,7 +68,7 @@ func (a *Engine) writer() *Engine {
 		return a
 	}
 	// Keep the actor while writing against the full validated model.
-	return &Engine{actor: a.actor, config: a.root.config, model: a.root.model, state: a.root.state, db: a.root.db, opt: Options{Now: a.root.opt.Now}}
+	return &Engine{actor: a.actor, config: a.root.config, model: a.root.model, state: a.root.state, db: a.root.db, echo: a.root.echo, opt: Options{Now: a.root.opt.Now}}
 }
 func (a *Engine) creationRules(route string) []*Rule {
 	var out []*Rule
@@ -399,7 +402,11 @@ func (a *Engine) advance(s *State, run *Run, now time.Time) error {
 	run.Updated = now
 	run.Waiting = ""
 	// What the lines share of an amount that just changed is there to be booked.
-	if run.Next == 0 && s.touched != nil && a.shares(run.Resource) {
+	divides := a.shares(run.Resource)
+	for route := range run.Made {
+		divides = divides || a.shares(route)
+	}
+	if run.Next == 0 && s.touched != nil && divides {
 		if err := a.shareOut(s, false); err != nil {
 			return err
 		}
@@ -411,6 +418,10 @@ func (a *Engine) advance(s *State, run *Run, now time.Time) error {
 		firstEvent := len(s.Events)
 		run.Next++
 		to, target := r, x
+		if step.Here && a.main().echo != "" {
+			run.History = append(run.History, "skipped, the other company decides")
+			continue
+		}
 		if step.If != "" && step.Each == "" && !present(a.valueOf(s, step.If, run.Made, record{r, x})) {
 			run.History = append(run.History, "skipped, no "+strings.TrimPrefix(step.If, "$"))
 			continue

@@ -33,6 +33,9 @@ type LineRule struct {
 	// Spread names an amount of the document that has to equal the sum of the
 	// chosen lines. Without a choice it covers the lines in order.
 	Spread string `json:"Spread,omitempty"`
+	// Early gives a line a lower amount until a day, such as an invoice with a
+	// discount for paying early.
+	Early *EarlyAmount `json:"Early,omitempty"`
 	// Rest names an amount of the document that takes what the lines leave
 	// over, such as a deposit. Without it the lines have to use up everything.
 	Rest string `json:"Rest,omitempty"`
@@ -70,6 +73,10 @@ type LineRule struct {
 	// tax of a sale over the state and the city.
 	Parts *LineParts `json:"Parts,omitempty"`
 }
+
+// EarlyAmount is what settles a line of a Spread through the day Until, when the
+// Day of the new document is not later. Value and Until are of the line's record.
+type EarlyAmount struct{ Value, Until, Day string }
 
 // LineParts names what divides a line. Of is its link to a record with Lines.
 // Each of those names another such record in As, and takes its Share of the
@@ -605,6 +612,13 @@ func (a *Engine) checkCreate(r *Resource, w *Rule, made []string) bool {
 		if rule.Spread != "" && (len(rule.Inputs) != 1 || rule.Nonzero != rule.Inputs[0] || !numeric(dest.field(rule.Spread)) || dest.field(rule.Spread).Formula != "") {
 			return false
 		}
+		if e := rule.Early; e != nil {
+			// The amount is of the same kind as the one it stands in for.
+			day, until := dest.fieldOrNil(e.Day), from[0].fieldOrNil(strings.TrimPrefix(e.Until, "$"))
+			if rule.Spread == "" || day == nil || day.Type != "date" || day.Formula != "" || until == nil || until.Type != "date" || !strings.HasPrefix(e.Until, "$") || !a.checkValue(into.field(rule.Inputs[0]), e.Value, made, from...) {
+				return false
+			}
+		}
 		if f := dest.field(rule.Rest); rule.Rest != "" && (rule.Spread == "" || rule.Rest == rule.Spread || !numeric(f) || f.Formula != "" || !f.alike(*dest.field(rule.Spread)) || w.Values[rule.Rest] != nil) {
 			return false
 		}
@@ -705,6 +719,7 @@ func (a *Engine) create(s *State, w *Rule, r *Resource, x Row, made map[string]i
 		}
 		into := a.resource(rule.Into)
 		var added []Row
+		var early []any
 		used := map[string]*big.Rat{}
 		for _, from := range a.lineRecords(s, source, rule, made, values) {
 			line := Row{}
@@ -737,11 +752,12 @@ func (a *Engine) create(s *State, w *Rule, r *Resource, x Row, made map[string]i
 				continue
 			}
 			added = append(added, line)
+			early = append(early, a.earlyAmount(s, rule, values, from...))
 		}
 		if rule.Spread != "" {
 			_, chosen := picks[rule.Into]
 			f := a.resource(w.Create).field(rule.Spread)
-			rest, e := spread(f, rule.Inputs[0], values[rule.Spread], added, chosen, rule.Rest != "")
+			rest, e := spread(f, rule.Inputs[0], values[rule.Spread], added, early, chosen, rule.Rest != "")
 			if e != nil {
 				return nil, e
 			}
@@ -1068,29 +1084,54 @@ func netted(r *Resource, keys []string, lines []Row) []Row {
 
 // spread makes lines add up to an amount. Chosen lines have to match it.
 // Otherwise the amount covers the suggestions in order. With a rest, the lines
-// may use less than the amount, and the result is what they leave.
-func spread(f *Field, key string, amount any, lines []Row, chosen, rest bool) (*big.Rat, error) {
+// may use less than the amount, and the result is what they leave. A line with
+// an early amount asks for that first, and for the rest once every line has it.
+func spread(f *Field, key string, amount any, lines []Row, early []any, chosen, rest bool) (*big.Rat, error) {
 	left, sum := decimal(amount), new(big.Rat)
 	if left.Sign() <= 0 {
 		return nil, fmt.Errorf("enter an amount for %s", f.Label)
 	}
-	// An amount that equals one of the lines is for that line.
-	exact := -1
-	if !chosen {
-		exact = slices.IndexFunc(lines, func(line Row) bool { return decimal(line[key]).Cmp(left) == 0 })
-	}
-	for i, line := range lines {
-		part := decimal(line[key])
-		if exact >= 0 && i != exact {
-			line[key], part = 0.0, new(big.Rat)
+	if chosen {
+		for _, line := range lines {
+			sum.Add(sum, decimal(line[key]))
 		}
-		if !chosen && part.Cmp(left) > 0 {
-			part = left
-			line[key], _ = part.Float64()
+	} else {
+		full, first := make([]*big.Rat, len(lines)), make([]*big.Rat, len(lines))
+		for i, line := range lines {
+			full[i] = decimal(line[key])
+			first[i] = full[i]
+			if i < len(early) && early[i] != nil {
+				first[i] = decimal(early[i])
+			}
 		}
-		sum.Add(sum, part)
-		if !chosen {
-			left = new(big.Rat).Sub(left, part)
+		// An amount that equals one of the lines is for that line.
+		same := func(list []*big.Rat) int {
+			return slices.IndexFunc(list, func(n *big.Rat) bool { return n.Cmp(left) == 0 })
+		}
+		exact := same(full)
+		if exact < 0 {
+			exact = same(first)
+		}
+		got := make([]*big.Rat, len(lines))
+		for i := range lines {
+			got[i] = new(big.Rat)
+		}
+		for _, most := range [][]*big.Rat{first, full} {
+			for i := range lines {
+				if exact >= 0 && i != exact {
+					continue
+				}
+				part := new(big.Rat).Sub(most[i], got[i])
+				if part.Cmp(left) > 0 {
+					part = left
+				}
+				got[i].Add(got[i], part)
+				left = new(big.Rat).Sub(left, part)
+			}
+		}
+		for i, line := range lines {
+			line[key], _ = got[i].Float64()
+			sum.Add(sum, got[i])
 		}
 	}
 	total := decimal(amount)
@@ -1099,6 +1140,19 @@ func spread(f *Field, key string, amount any, lines []Row, chosen, rest bool) (*
 		return nil, fmt.Errorf("%s is %s, but the lines add up to %s", f.Label, inputAmount(*f, amount), inputAmount(*f, n))
 	}
 	return total.Sub(total, sum), nil
+}
+
+// earlyAmount is what settles a line on the day of the new document, when that is
+// less than its own amount.
+func (a *Engine) earlyAmount(s *State, rule LineRule, values Row, from ...record) any {
+	if rule.Early == nil {
+		return nil
+	}
+	day, until := plain(values[rule.Early.Day]), plain(a.valueOf(s, rule.Early.Until, nil, from...))
+	if day == "" || until == "" || day > until {
+		return nil
+	}
+	return a.valueOf(s, rule.Early.Value, nil, from...)
 }
 
 // createEach writes one record for every line a rule repeats over. Without
@@ -1301,15 +1355,29 @@ func (a *Engine) choices(d Action, x, given Row) []Row {
 			if ref, _ := most.(string); each.fieldOrNil(strings.TrimPrefix(ref, "$")) != nil {
 				unit = root.in(*each, *each.field(strings.TrimPrefix(ref, "$")), line).Unit
 			}
-			rows = append(rows, Row{"most": n, "unit": unit, "id": line["id"], "key": lineName(rule.Into, i, key), "title": a.recordTitle(*each, line), "from": a.context(*each, line, 0), "fields": fields})
+			row := Row{"most": n, "unit": unit, "id": line["id"], "key": lineName(rule.Into, i, key), "title": a.recordTitle(*each, line), "from": a.context(*each, line, 0), "fields": fields}
+			if rule.Early != nil {
+				row["early"], row["until"] = root.valueOf(&root.state, rule.Early.Value, nil, from...), plain(root.valueOf(&root.state, rule.Early.Until, nil, from...))
+			}
+			rows = append(rows, row)
 		}
 		// A known amount is laid out over the lines the way it would be saved.
-		if amount := root.planned(d, x, given)[rule.Spread]; rule.Spread != "" && amount != nil {
-			parts := make([]Row, len(rows))
+		plan := root.planned(d, x, given)
+		if rule.Early != nil && plan[rule.Early.Day] == nil {
+			plan[rule.Early.Day] = a.suggest(d, rule.Early.Day, x)
+		}
+		if rule.Early != nil && plan[rule.Spread] == nil {
+			plan[rule.Spread] = a.spreadable(d, rule, x)
+		}
+		if amount := plan[rule.Spread]; rule.Spread != "" && amount != nil {
+			parts, early := make([]Row, len(rows)), make([]any, len(rows))
 			for i, row := range rows {
+				if until, _ := row["until"].(string); until != "" && plain(plan[rule.Early.Day]) <= until {
+					early[i] = row["early"]
+				}
 				parts[i] = Row{"part": row["fields"].([]Row)[0]["field"].(Field).Default}
 			}
-			if _, e := spread(into.field(rule.Inputs[0]), "part", amount, parts, false, true); e == nil {
+			if _, e := spread(into.field(rule.Inputs[0]), "part", amount, parts, early, false, true); e == nil {
 				for i, row := range rows {
 					first := row["fields"].([]Row)[0]
 					f := first["field"].(Field)
@@ -1454,9 +1522,16 @@ func (a *Engine) spreadable(d Action, rule LineRule, x Row) any {
 	if a.root != nil {
 		a = a.root
 	}
-	sum := new(big.Rat)
-	for _, from := range a.lineRecords(&a.state, record{a.resource(d.Resource), x}, rule, nil, a.planned(d, x, nil)) {
-		sum.Add(sum, decimal(a.valueOf(&a.state, rule.Values[rule.Inputs[0]], nil, from...)))
+	sum, plan := new(big.Rat), a.planned(d, x, nil)
+	if rule.Early != nil && plan[rule.Early.Day] == nil {
+		plan[rule.Early.Day] = a.suggest(d, rule.Early.Day, x)
+	}
+	for _, from := range a.lineRecords(&a.state, record{a.resource(d.Resource), x}, rule, nil, plan) {
+		n := a.earlyAmount(&a.state, rule, plan, from...)
+		if n == nil {
+			n = a.valueOf(&a.state, rule.Values[rule.Inputs[0]], nil, from...)
+		}
+		sum.Add(sum, decimal(n))
 	}
 	return a.input(d, rule.Spread).round(sum)
 }

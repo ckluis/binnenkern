@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -27,7 +28,7 @@ func dues(t *testing.T, change func(app string) string) string {
 		table("users", "user_usr", "usr", field("usr_name", "string", "")),
 		table("customers", "customer_cus", "cus", field("cus_name", "string", "")),
 		table("invoices", "invoice_inv", "inv", field("inv_name", "string", ""), field("inv_status", "string", `,"enum":["Open","Paid"],"default":"Open"`), field("inv_cus_fk", "integer", ""), field("inv_date", "date", ""), field("inv_due", "date", ""), field("inv_amount", "number", usd),
-			field("inv_paid", "number", usd+`,"formula":"sum(prt_amount)"`), field("inv_open", "number", usd+`,"formula":"inv_amount - inv_paid"`), field("inv_notices", "integer", `,"formula":"sum(nln_count)"`)),
+			field("inv_paid", "number", usd+`,"formula":"sum(prt_amount)"`), field("inv_open", "number", usd+`,"formula":"inv_amount - inv_paid"`), field("inv_notices", "integer", `,"formula":"sum(nln_count)"`), field("inv_less", "number", usd+`,"default":0`), field("inv_early", "date", `,"optional":true`)),
 		table("payments", "payment_pay", "pay", field("pay_cus_fk", "integer", ""), field("pay_date", "date", `,"default":"$today"`), field("pay_amount", "number", usd), field("pay_left", "number", usd+`,"default":0`)),
 		table("parts", "part_prt", "prt", field("prt_pay_fk", "integer", ""), field("prt_inv_fk", "integer", ""), field("prt_amount", "number", usd)),
 		table("notices", "notice_ntc", "ntc", field("ntc_cus_fk", "integer", ""), field("ntc_until", "date", `,"default":"$in7days"`), field("ntc_level", "integer", `,"formula":"highest(nln_before) + 1"`)),
@@ -168,6 +169,52 @@ func TestDuesDefinitions(t *testing.T) {
 			return strings.Replace(app, swap[0], swap[1], 1)
 		})}); e == nil {
 			t.Errorf("the app opened with %s", name)
+		}
+	}
+}
+
+// Invoices that cost less until a day take that amount first. What is left then
+// fills them up, and an amount that equals one of them is for that one.
+func TestSpreadOverEarlyAmounts(t *testing.T) {
+	early := `"Spread":"pay_amount","Early":{"Value":"$inv_less","Until":"$inv_early","Day":"pay_date"},`
+	with := func(rule string) string {
+		return dues(t, func(app string) string { return strings.ReplaceAll(app, `"Spread":"pay_amount",`, rule) })
+	}
+	for _, bad := range []string{`"Value":"$inv_name"`, `"Until":"$inv_name"`, `"Until":"inv_early"`, `"Day":"pay_left"`, `"Day":"pay_nothing"`} {
+		key, _, _ := strings.Cut(bad, ":")
+		rule := regexp.MustCompile(key+`:"[^"]*"`).ReplaceAllLiteralString(early, bad)
+		if x, e := bk.Open(bk.Options{Dir: with(rule)}); e == nil {
+			x.Close()
+			t.Error("opened with", bad)
+		}
+	}
+	day := func(n int) string { return time.Now().UTC().AddDate(0, 0, n).Format(time.DateOnly) }
+	for _, c := range []struct {
+		amount, want string
+		on           int
+	}{
+		{"294", "98 196", 0},
+		{"196", "196", 0},
+		{"200", "200", 0},
+		{"594", "98 196 300", 0},
+		{"597", "100 197 300", 0},
+		{"294", "100 194", 4},
+		{"98", "98", 4},
+	} {
+		a := open(t, bk.Options{Dir: with(early), Identities: []bk.Identity{{Login: "admin", User: 1, Role: "admin", Secret: "admin"}}})
+		a.token = "admin"
+		a.do("POST", "/api/customers", `{"cus_name":"Cog"}`, 200)
+		for i, until := range []int{3, 3, -3} {
+			// 100 less 2, then 200 less 4, and 300 whose day has passed.
+			a.do("POST", "/api/invoices", fmt.Sprintf(`{"inv_name":"N","inv_cus_fk":3,"inv_date":%q,"inv_due":%q,"inv_amount":%d,"inv_less":%d,"inv_early":%q}`, day(-5), day(20+i), 100*(i+1), 98*(i+1), day(until)), 200)
+		}
+		a.do("POST", "/api/actions/collect", `{"id":3,"version":1,"pay_amount":`+c.amount+`,"pay_date":"`+day(c.on)+`"}`, 200)
+		var got []string
+		for _, m := range regexp.MustCompile(`"prt_amount":(\d+)`).FindAllStringSubmatch(a.get("/api/payments/1"), -1) {
+			got = append(got, m[1])
+		}
+		if strings.Join(got, " ") != c.want {
+			t.Errorf("%s after %d days went to %v, want %s", c.amount, c.on, got, c.want)
 		}
 	}
 }

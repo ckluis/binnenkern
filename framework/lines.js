@@ -190,14 +190,22 @@
  // One amount covers several lines in order, and the lines add up to it.
  function spread(input){
   const total=input.form?.querySelector('[data-spread]'),parts=total?all('[data-part]',input.form):[]
+  const day=total?.dataset.day?input.form.elements[total.dataset.day]:null
   if(!parts.length)return
   const places=(/\.(\d+)/.exec(total.step)?.[1]||'').length,unit=10**places
   const count=x=>Math.round((Number(x)||0)*unit),write=n=>(n/unit).toFixed(places)
-  if(input===total){
+  if(input===total||day&&input===day){
    let left=count(total.value)
+   // A line can ask for less until a day, and for the rest once every line has that.
+   const full=parts.map(part=>count(part.max)),got=parts.map(()=>0)
+   const first=parts.map((part,i)=>day?.value&&part.dataset.until&&day.value<=part.dataset.until?count(part.dataset.early):full[i])
    // An amount that equals one of the lines is for that line.
-   const exact=parts.find(part=>count(part.max)===left)
-   for(const part of parts){const n=exact&&part!==exact?0:Math.min(left,count(part.max));part.value=write(n);left-=n}
+   const exact=full.includes(left)?full.indexOf(left):first.indexOf(left)
+   for(const most of [first,full])for(const i of parts.keys()){
+    if(exact>=0&&i!==exact)continue
+    const n=Math.min(left,most[i]-got[i]);got[i]+=n;left-=n
+   }
+   parts.forEach((part,i)=>{part.value=write(got[i])})
   }else if(input.matches('[data-part]')){
    const sum=parts.reduce((sum,part)=>sum+count(part.value),0)
    // What the lines leave over can stay, when the form says so.

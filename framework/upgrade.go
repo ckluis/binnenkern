@@ -300,3 +300,25 @@ func (c *Config) expand() {
 		c.Workflows["legacy"] = Flow{Resource: w.Resource, Field: w.Field, Equals: w.Equals, Once: true, Steps: []Step{{Create: w}}}
 	}
 }
+
+// shipped is the record that the app itself brings under a number, or nothing.
+// People who number records themselves can have used that number before.
+func (v *view) shipped(route string, id any) (Row, error) {
+	r := v.a.resource(route)
+	if r == nil {
+		return nil, nil
+	}
+	for _, given := range v.a.main().config.Records[route] {
+		if num(given[r.prefix()+"_id"]) != idIn(id) {
+			continue
+		}
+		out := Row{}
+		for _, f := range r.Fields {
+			if v, ok := given[f.Name]; ok && !f.protected() {
+				out[f.Name] = v
+			}
+		}
+		return out, nil
+	}
+	return nil, nil
+}

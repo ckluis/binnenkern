@@ -692,8 +692,10 @@ func (a *Engine) shareOne(s *State, r Resource, f Field, doc *Resource, x Row) e
 				most = append(most, decimal(line[r.field(h.Most).Key]))
 			}
 		}
-		for i, part := range portion(amount, weights, most, f.places()) {
-			n := f.round(part)
+		// An amount in the currency of the document rounds like that currency.
+		in := a.in(r, f, lines[0])
+		for i, part := range portion(amount, weights, most, in.places()) {
+			n := in.round(part)
 			if lines[i][f.Key] == n {
 				continue
 			}

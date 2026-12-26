@@ -948,6 +948,7 @@ func (v *view) functions(ctx Row) template.FuncMap {
 		"books":        func() string { return v.a.main().config.AccountingCurrency },
 		"booksIn":      v.a.booksIn,
 		"allCompanies": v.a.allCompanies,
+		"shipped":      v.shipped,
 		"companyName":  v.a.nameOfOther,
 		"deals":        v.dealsWith,
 		"dealing":      v.dealingOf,

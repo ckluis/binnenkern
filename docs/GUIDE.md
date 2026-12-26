@@ -297,6 +297,8 @@ The lines can also come from records that refer to the source, such as the open 
 
 An amount that equals exactly one document pays that document, whatever its age. `Rest` names an amount of the new document that takes what the lines leave, such as a deposit. The lines may then add up to less than the amount, and there may be no lines at all. `Match` limits the lines to records with the same value, for example `{"inv_acc_fk": "$pay_acc_fk"}`.
 
+`Early` is for documents that cost less until a day, such as an invoice with a discount for paying early: `"Early": {"Value": "$inv_less", "Until": "$inv_early_until", "Day": "pay_date"}`. When the `Day` of the new document is not later than `Until`, each line first gets that lower `Value`. What is left after that fills the lines up to their full amount. An amount that equals the lower value of one document pays that document. In a form, `.until` and `.early` of a line go in `data-until` and `data-early` of its input, and `data-day="pay_date"` on the amount names the date.
+
 In a form, put `data-spread` on the amount and `data-part` on the input of each line. `lines.js` divides a new amount over the lines, and adds up the lines when one of them changes. With `Rest`, add `data-rest` to the amount too, so that it stays when a line gets less.
 
 ### Tie records that exist already
@@ -2753,7 +2755,7 @@ The parts are rounded to the cent and always add up to the whole. `choose` names
 
 `within` divides separately for each value of the fields it lists, and `most` names a field that caps the part of a line. With both, two lines for the same product share the stock of that product, and neither gets more than it brought in.
 
-Amounts below zero are divided the same way. When an action changes the amount, the shares are ready before its workflow starts, so a step with `Each` can book them.
+Amounts below zero are divided the same way. When an action changes the amount or makes the document, the shares are ready before its workflow starts, so a step with `Each` can book them.
 
 ### Let people build reports and dashboards
 
@@ -3592,6 +3594,7 @@ Each entry in Workflows in app.json has a Resource and either an On signal or a 
 - Do runs a named action on the source, or on the record named by Of, with everything that action starts: `{"Do": "win_deal", "Of": "$quo_opp_fk"}`. The action takes no input. When the record does not meet its conditions the step is skipped, and the run says so. The app refuses to start when a workflow would start itself again. `With` answers what the action asks for, and then it may also make a document: `{"Each": "payment_lines", "Of": "$pml_inv_paid_fk", "If": "$pml_early", "Do": "give_discount", "With": {"crd_date": "$new.payments.pay_date"}}` gives a discount on each invoice that one payment covers. Every input without an answer has to be in `Optional`. Lines that a person could choose follow their suggestion.
 - `$latest(inv_issued)` is the later of today and that day of the source. Use it for what undoes a document, so the opposite entry never comes before the entry itself.
 - A value that starts with `=` is worked out when the rule runs: `{"mov_used": "= min(crl_cost, crl_prd_fk.prd_worth)"}`. It takes numbers of the source and of records it links to, with the same signs and functions as a formula, except the ones that look at other lists or at choices. A rule that repeats over lines sees what the lines before it did.
+- `"Here": true` leaves a step out when [another company](#let-companies-sell-to-each-other) told this one to run the action. A discount that the buyer took then arrives as a dealing of its own, and the seller does not decide about it a second time.
 - `If` in a step names a value, such as `$sol_to_check`. The step runs, or a line takes part, when it is given and not zero. Of and Each with the same resource change each line of the record itself: `{"Of": "order_lines", "Each": "order_lines", "Set": {"sol_cpl_fk": "$sol_prd_fk.prd_cpl_delivery_fk"}}`.
 - Add puts more lines on the record itself, behind the ones it has. Each names where they come from, and Nonzero the amount that leaves a line out when it is zero: `{"Add": {"Into": "order_lines", "Each": "split_lines", "Nonzero": "sol_quantity", "Values": {"sol_prd_fk": "$sll_sol_fk.sol_prd_fk", "sol_quantity": "$sll_part"}}}`. The link to the record and the position are filled in for you.
 - Emit appends a timeline entry. When applies a named view as a step condition.
@@ -3847,7 +3850,7 @@ When you add fields, formulas or tables to an app, its saved records are brought
 - Documents that get instalments keep their due date and have one part. New terms count from the next document.
 - Formulas are calculated again.
 - When a record in `Records` gives a value for the new field, that record takes it instead of the default.
-- `Records` in app.json lists reference records that the rules rely on, by resource, such as the accounts a workflow posts to. Each one needs its id. Missing ones are added to new and existing workspaces. Existing ones are never overwritten.
+- `Records` in app.json lists reference records that the rules rely on, by resource, such as the accounts a workflow posts to. Each one needs its id. Missing ones are added to new and existing workspaces. Existing ones are never overwritten. Where people number records themselves, one of theirs can already have that number. `(shipped "ledger" .lac_id).lac_name` is what the app calls it, so a page can say that the app writes there too.
 - An existing field can become a calculated one, become optional, stop being unique or allow longer text.
 - A restricted field can become personal when its subject and purpose stay the same. From then on, roles with that purpose see it.
 - Each changed record gets a new version, so a form opened before the upgrade cannot overwrite it.
