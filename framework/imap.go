@@ -314,15 +314,18 @@ func (c *imapLink) sentFolder() (string, error) {
 
 // folder reads what is new in a folder. The place is the validity of its
 // numbers and the last number that was read.
-func (c *imapLink) folder(name, place string, sent bool, since time.Time, take func(fetched) error) (string, error) {
+func (c *imapLink) folder(name, place string, sent bool, since time.Time, work boxHandled, take func(fetched) error) (string, error) {
 	list, e := c.do("EXAMINE " + imapText(name))
 	if e != nil {
 		return place, e
 	}
-	validity := ""
+	validity, following := "", ""
 	for _, x := range list {
 		if m := imapValidity.FindStringSubmatch(x.line); m != nil {
 			validity = m[1]
+		}
+		if m := imapWords["next"].FindStringSubmatch(x.line); m != nil {
+			following = m[1]
 		}
 	}
 	if validity == "" {
@@ -349,29 +352,52 @@ func (c *imapLink) folder(name, place string, sent bool, since time.Time, take f
 		}
 	}
 	slices.Sort(ids)
-	place = validity + ":" + strconv.Itoa(last)
-	for _, id := range ids[:min(len(ids), mostFetched)] {
-		next := validity + ":" + strconv.Itoa(id)
-		size, _, e := c.message(id, "RFC822.SIZE")
-		if e != nil {
+	if before != validity {
+		if last, e = c.begins(ids, following); e != nil {
 			return place, e
 		}
+	}
+	folder := work.key + " " + name + " " + validity
+	// reached is up to where everything is done.
+	reached := func() string {
+		at := last
+		for _, id := range ids {
+			if !work.w.isHandled(folder, id) {
+				break
+			}
+			at = id
+		}
+		work.w.isPast(folder, at)
+		return validity + ":" + strconv.Itoa(at)
+	}
+	todo := slices.DeleteFunc(slices.Clone(ids), func(id int) bool { return work.w.isHandled(folder, id) })
+	for _, id := range todo[:min(len(todo), mostFetched)] {
+		size, _, e := c.message(id, "RFC822.SIZE")
+		if e != nil {
+			return reached(), e
+		}
 		if n := imapWord(size, "RFC822.SIZE"); parseID(n) > maxIncoming {
-			place = next
+			work.w.isDone(folder, id)
 			continue
 		}
 		raw, read, there, e := c.contents(id)
+		if e == nil && !there {
+			e = c.absent(id)
+		}
 		if e != nil {
-			return place, e
+			if hollow := (&notHanded{}); errors.As(e, &hollow) {
+				e = hollow.why
+			}
+			return reached(), e
 		}
 		if there {
-			if e := take(fetched{raw: raw, sent: sent, read: read, place: name + " " + next}); e != nil {
-				return place, e
+			if take(fetched{raw: raw, sent: sent, read: read, place: name + " " + validity + ":" + strconv.Itoa(id)}) != nil {
+				continue // It is tried again, and the later ones come in.
 			}
 		}
-		place = next
+		work.w.isDone(folder, id)
 	}
-	return place, nil
+	return reached(), nil
 }
 
 // message asks for parts of one email. It can be gone in the meantime.
@@ -499,39 +525,38 @@ func (a *Engine) collect(ctx context.Context, b BoxServer) error {
 	c, e := b.open(ctx)
 	if e == nil {
 		defer c.conn.Close()
+		unsaved := 0
 		take := func(x fetched) error {
 			e := errHollow
 			if len(x.raw) > 0 {
 				e = a.fetchedMail(id, x)
 			}
-			key := b.Address + " " + x.place
 			if e == nil {
-				a.boxWork.fine(key)
 				return nil
 			}
-			if a.boxWork.failed(key) < mostFails {
-				return fmt.Errorf("An email could not be saved. The next round tries again.")
-			}
-			// One email does not keep all later ones out.
-			log.Printf("An email in %s cannot be saved and is left out: %v", b.Address, e)
-			a.boxWork.fine(key)
-			return nil
+			// It waits, and does not keep later ones out.
+			log.Printf("An email in %s cannot be saved yet: %v", b.Address, e)
+			unsaved++
+			return fmt.Errorf("An email could not be saved. The next round tries again.")
 		}
 		if b.Both {
 			if seen, e = a.keepBoth(&boxRound{b: b, c: c, box: id, take: take, since: since, lock: lock, until: until, room: room, again: func() (*imapLink, error) { return b.open(ctx) }, stopped: func() bool { return stopped.Err() != nil }}, seen); e == nil {
 				c.do("LOGOUT")
 			}
-		} else if inbox, e = c.folder("INBOX", inbox, false, since, take); e == nil {
+		} else if inbox, e = c.folder("INBOX", inbox, false, since, a.workOf(b), take); e == nil {
 			name := b.Sent
 			if name == "" {
 				name, e = c.sentFolder()
 			}
 			if e == nil && name != "" {
-				sent, e = c.folder(name, sent, true, since, take)
+				sent, e = c.folder(name, sent, true, since, a.workOf(b), take)
 			}
 		}
 		if e == nil && !b.Both {
 			c.do("LOGOUT")
+			if unsaved > 0 {
+				e = fmt.Errorf("Some new emails (%d) could not be taken in. The next tries follow.", unsaved)
+			}
 		}
 	}
 	if !b.Both {
@@ -554,6 +579,15 @@ func (a *Engine) collect(ctx context.Context, b BoxServer) error {
 	}
 	return e
 }
+
+// boxHandled remembers the emails of a folder that were handled after one that
+// waits.
+type boxHandled struct {
+	w   *boxWork
+	key string
+}
+
+func (a *Engine) workOf(b BoxServer) boxHandled { return boxHandled{&a.boxWork, b.Address} }
 
 // fetchedMail saves one email from elsewhere.
 func (a *Engine) fetchedMail(box int, f fetched) error {

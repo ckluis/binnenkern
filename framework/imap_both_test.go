@@ -166,8 +166,11 @@ func (h *bothHost) serve(c net.Conn) {
 			return
 		}
 		tag, command, _ := strings.Cut(strings.TrimSpace(line), " ")
-		if h.before != nil {
-			h.before(command)
+		h.Lock()
+		before := h.before
+		h.Unlock()
+		if before != nil {
+			before(command)
 		}
 		if h.between != nil {
 			io.WriteString(c, h.between(command))

@@ -187,8 +187,8 @@ func TestMailboxUnreadable(t *testing.T) {
 		p.a.collect(context.Background(), p.b)
 		p.at = p.at.Add(time.Hour)
 	}
-	if n := len(p.a.state.all("emails")); n != 13 || p.h.find("a") != "Archief" {
-		t.Error(n, "emails of 13, the finished one in", p.h.find("a"))
+	if n := len(p.a.state.all("emails")); n != 14 || p.h.find("a") != "Archief" {
+		t.Error(n, "emails of 14, the finished one in", p.h.find("a"))
 	}
 }
 

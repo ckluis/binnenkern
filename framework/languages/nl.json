@@ -1094,7 +1094,7 @@
   "Small letters, digits and dashes": "Kleine letters, cijfers en streepjes",
   "Smaller": "Kleiner",
   "So you recognize it later.": "Zo herken je hem later.",
-  "Some emails ({1}) are missing here, because the mailbox does not hand them over. The next tries follow.": "Er ontbreken hier e-mails ({1}), omdat de mailbox ze niet geeft. De volgende pogingen komen vanzelf.",
+  "Some new emails ({1}) could not be taken in. The next tries follow.": "Sommige nieuwe e-mails ({1}) konden niet worden binnengehaald. De volgende pogingen komen vanzelf.",
   "Somebody asked for a new password for {1} at {2}. Choose it here:": "Iemand vroeg om een nieuw wachtwoord voor {1} bij {2}. Kies het hier:",
   "Somebody changed the record meanwhile.": "Iemand heeft het record intussen gewijzigd.",
   "Somebody changed this part meanwhile. Try it again.": "Iemand heeft dit stuk intussen veranderd. Probeer het opnieuw.",

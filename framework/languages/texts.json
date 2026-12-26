@@ -1099,7 +1099,7 @@
   "Small letters, digits and dashes",
   "Smaller",
   "So you recognize it later.",
-  "Some emails ({1}) are missing here, because the mailbox does not hand them over. The next tries follow.",
+  "Some new emails ({1}) could not be taken in. The next tries follow.",
   "Somebody asked for a new password for {1} at {2}. Choose it here:",
   "Somebody changed the record meanwhile.",
   "Somebody changed this part meanwhile. Try it again.",

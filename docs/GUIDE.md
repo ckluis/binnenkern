@@ -1613,7 +1613,7 @@ When the mailbox lives elsewhere, add it to the mail settings. They stay on the 
 ]
 ```
 
-Every minute the server fetches what is new in the inbox, and in `sent` what somebody wrote in another program. It only reads: nothing is marked, moved or deleted at the provider. The first time it goes back `days`. An email from this mailbox leaves through `server`. When something is wrong, such as a changed password, the reason stands in the field `Problem`, and the next try follows.
+Every minute the server fetches what is new in the inbox, and in `sent` what somebody wrote in another program. It only reads: nothing is marked, moved or deleted at the provider. The first time it goes back `days`, and what is older stays there. An email from this mailbox leaves through `server`. When something is wrong, such as a changed password, the reason stands in the field `Problem`, and the next try follows.
 
 The connection to the mailbox is encrypted with `"security": "tls"`, which is the default, or `"starttls"`, and the one to `server` with `"sendSecurity"`. The same rules hold as for the mail server: a password never leaves without encryption, except to the same computer with `"none"`. `"authority"` counts for both connections.
 
@@ -1646,7 +1646,7 @@ The application needs two more parts for it. The state of a conversation takes a
 - Before an email is moved, the server checks that it is the right one. The sender chooses the Message-ID, so the check also uses how the email arrived. A second email with the same Message-ID isn't shown here and changes nothing.
 - An email without a Message-ID is read, but not kept the same. Neither is one that somebody sends to their own address.
 - Some providers give what leaves a Message-ID of their own. The email here then takes it over. What leaves from here says its own name in the header `X-Own-Message-Id`, so an answer written on a phone is never taken for it.
-- An email that the provider cannot hand over, while it does hand over others, is left out after four tries. It keeps neither later emails nor changes waiting. `Problem` says how many are missing, and the server keeps trying. `Seen` needs a limit of 200 for it.
+- A new email that the provider cannot hand over, or that cannot be saved here, waits. Later emails and changes go on, `Problem` says how many are missing, and the server keeps trying, at most an hour apart. `Seen` needs a limit of 200 for it.
 - A folder that the provider no longer names counts as deleted after a few rounds, and only when it cannot be opened either.
 - When the provider changes the Message-ID and also takes out `X-Own-Message-Id`, a sent email is in the conversation twice.
 - What a person deletes goes to the trash on both sides, never further. The provider empties its trash by its own rules. Here a deleted conversation stays, and somebody can bring it back. Only the members of the mailbox see it, also when it was shared.
