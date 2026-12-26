@@ -349,7 +349,7 @@ func (a *Engine) workOut(s *State, all bool) error {
 		open := a.inView(doc, b.Open)
 		ids := map[int]bool{}
 		if all || s.touched == nil || len(s.touched[b.Rules.Resource]) > 0 {
-			for _, x := range s.all(doc.Route) {
+			for x := range a.each(s, doc.Route) {
 				ids[num(x["id"])] = true
 			}
 		} else {
@@ -364,7 +364,7 @@ func (a *Engine) workOut(s *State, all bool) error {
 				}
 			}
 		}
-		for _, id := range slices.Sorted(maps.Keys(ids)) {
+		for id := range a.near(s, doc.Route, slices.Sorted(maps.Keys(ids)), column{child.Route, link}) {
 			if x := s.find(doc.Route, id); x != nil && open(x) {
 				if e := a.workOutOne(s, b, *doc, *child, x); e != nil {
 					return fmt.Errorf("%s: %w", a.recordTitle(*doc, x), e)

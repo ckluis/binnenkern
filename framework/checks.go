@@ -177,8 +177,7 @@ func (a *Engine) checks() []CheckResult {
 // TopicChecks exercises every published phrase with the permissions of each role.
 // Run explicitly at release time, outside the request and transaction paths.
 func (a *Engine) TopicChecks() []CheckResult {
-	a.mu.RLock()
-	defer a.mu.RUnlock()
+	defer a.lock()()
 	return a.topicChecks()
 }
 func (a *Engine) topicChecks() []CheckResult {
@@ -218,7 +217,7 @@ func (a *Engine) topicChecks() []CheckResult {
 	}
 	return out
 }
-func (a *Engine) Checks() []CheckResult { a.mu.RLock(); defer a.mu.RUnlock(); return a.checks() }
+func (a *Engine) Checks() []CheckResult { defer a.lock()(); return a.checks() }
 func (a *Engine) flows() Row {
 	return Row{"definitions": a.config.Workflows, "runs": a.state.Runs, "jobs": a.state.Jobs}
 }

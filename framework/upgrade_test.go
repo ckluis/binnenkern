@@ -2,6 +2,7 @@ package binnenkern_test
 
 import (
 	"encoding/json"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -149,6 +150,14 @@ func TestUpgradeDatabase(t *testing.T) {
 	}
 	dir, next := books(t)
 	o := bk.Options{Dir: dir, DatabaseURL: url, InitDatabase: true}
+	read := map[string]bool{}
+	if os.Getenv("BK_KEEP") == "0" {
+		// Every list stays in PostgreSQL, and passes by a few records at a time.
+		o.KeepRows, o.WholeReads = -1, func(route, who string) {
+			read[route] = true
+			t.Log(route, who)
+		}
+	}
 	start := func() (*bk.Engine, *suite) {
 		t.Helper()
 		a, e := bk.Open(o)
@@ -215,5 +224,77 @@ func TestUpgradeDatabase(t *testing.T) {
 	has(t, again.get("/api/orders/2"), `"sor_load":7.5`, `"sor_name":"After"`)
 	if p, e = plan("plan", 0); e != nil || len(p["changes"].([]any)) != 0 || p["records"] != nil {
 		t.Fatalf("nothing should be left to upgrade: %v %v", p, e)
+	}
+
+	// A change that is not about the records reads none of them, and one that
+	// is about a list reads that one.
+	reads := func(base int64, change func(config, model any)) map[string]bool {
+		t.Helper()
+		x, e := engine.Catalog("export", "", 0, 0)
+		if e != nil {
+			t.Fatal(e)
+		}
+		b, _ := json.Marshal(x)
+		var s object
+		json.Unmarshal(b, &s)
+		change(s["config"], s["entities"])
+		b, _ = json.Marshal(s)
+		file := filepath.Join(t.TempDir(), "next.json")
+		if e = os.WriteFile(file, b, 0o600); e != nil {
+			t.Fatal(e)
+		}
+		clear(read)
+		if _, e = engine.Catalog("extend", file, base, 0); e != nil {
+			t.Fatal(e)
+		}
+		return maps.Clone(read)
+	}
+	add := func(model any, route string, f object) {
+		for _, r := range model.([]any) {
+			if r := r.(object); r["route"] == route {
+				r["fields"] = append(r["fields"].([]any), f)
+			}
+		}
+	}
+	version := func() int64 {
+		x, e := engine.Catalog("history", "", 0, 0)
+		if e != nil {
+			t.Fatal(e)
+		}
+		return x.([]bk.Row)[0]["id"].(int64)
+	}
+	if got := reads(version(), func(config, _ any) { config.(object)["Home"] = "/app/orders" }); len(got) != 0 {
+		t.Fatalf("a page read %v", got)
+	}
+	if got := reads(version(), func(_, model any) {
+		add(model, "order_lines", object{"name": "sol_seen", "key": "seen", "type": "string", "label": "Seen", "description": "Seen.", "optional": true, "limit": 20})
+	}); len(got) != 0 {
+		t.Fatalf("an empty field read %v", got)
+	}
+	got := reads(version(), func(_, model any) {
+		add(model, "order_lines", object{"name": "sol_twice", "key": "twice", "type": "number", "label": "Twice", "description": "Twice.", "optional": true, "formula": "sol_quantity * 2"})
+	})
+	if o.KeepRows < 0 && (!got["order_lines"] || got["payments"]) {
+		t.Fatalf("a calculation read %v", got)
+	}
+	has(t, running.get("/api/orders/2"), `"sol_twice"`)
+	a.do("POST", "/api/orders", strings.Replace(before, "Before", "Later", 1), 200)
+	has(t, running.get("/api/orders/3"), `"sol_twice"`)
+
+	// An offline check looks at all of them.
+	clear(read)
+	o.CheckOnly = true
+	offline, e := bk.Open(o)
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer offline.Close()
+	if o.KeepRows < 0 && (!read["orders"] || !read["order_lines"]) {
+		t.Fatalf("the check read only %v", read)
+	}
+	for _, c := range offline.Checks() {
+		if !c.Pass {
+			t.Error(c.Name, c.Actual)
+		}
 	}
 }

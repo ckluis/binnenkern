@@ -376,6 +376,9 @@ SELECT * FROM jsonb_populate_record(NULL::opportunity_opp, $1)
   <tr><td>Tax return, 80,000 and 800,000 lines</td><td>0.5 s</td><td>4.4 s</td></tr>
   </tbody></table></div>
  <p class="cap">Medians from one run by the maintainer, with a local PostgreSQL. The tax return shows what happens when a report has to read the entries themselves. <a href="https://github.com/ckluis/binnenkern/blob/main/docs/GUIDE.md#operating-envelopes">The whole table and how to repeat it.</a></p>
+ <h3>Changing the definitions</h3>
+ <p>A new version of the app is compared with the one in use. Only lists whose records could be wrong under the new rules are read, 1,000 records at a time. With 10.8 million records, planning a new optional field took 5 seconds and 0.1 GB of memory. Before this, one million took 77 seconds and 6.8 GB.</p>
+ <p>The limit is a change that rewrites records, such as a new formula on every order line. Those records stay in memory until they are stored together. 120,000 lines needed 3 GB.</p>
 </section>
 
 <section id="servers">

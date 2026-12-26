@@ -417,7 +417,7 @@ func (a *Engine) moveOnRights(s *State, route string, all bool) error {
 		}
 	}
 	if all || s.touched == nil {
-		for _, x := range s.all(h.Resource) {
+		for x := range a.each(s, h.Resource) {
 			note(x)
 		}
 	} else {
@@ -536,12 +536,12 @@ func (a *Engine) complete(s *State) error {
 	for i := range a.model {
 		r := &a.model[i]
 		for _, f := range r.Fields {
-			if f.Starts == nil {
+			if f.Starts == nil || s.idle[r.Route] {
 				continue
 			}
-			for _, x := range slices.Clone(a.narrowedBy(s, r.Route, []Condition{{Field: f.Name, Op: "missing"}})) {
-				if day, ok := dated(x[r.field(f.Starts.Of).Key]); ok && x[f.Key] == nil {
-					s.edit(r.Route, num(x["id"]))[f.Key] = f.Starts.on(day)
+			for id := range a.near(s, r.Route, a.lacking(s, *r, f)) {
+				if day, ok := dated(s.find(r.Route, id)[r.field(f.Starts.Of).Key]); ok {
+					s.edit(r.Route, id)[f.Key] = f.Starts.on(day)
 				}
 			}
 		}
@@ -557,17 +557,23 @@ func (a *Engine) completeRanges(s *State) error {
 		b, limited := a.config.Allowances[route]
 		// In the order of the days, because what is left of one period moves on
 		// to the next.
-		for _, x := range orderBy(slices.Clone(s.all(route)), r.field(g.From).Key) {
-			days := r.field(g.Days).Key
-			loose := false
+		days := r.field(g.Days).Key
+		without := func(x Row) (loose bool) {
 			if limited && a.inView(r, b.Counts)(x) && x[r.field(b.Link).Key] == nil {
 				kind := a.resource(r.field(b.Kind).Ref)
 				of := s.find(kind.Route, num(x[r.field(b.Kind).Key]))
 				loose = of != nil && of[kind.field(b.Kinds.Tracked).Key] == true
 			}
-			if x[days] != nil && !loose {
-				continue
+			return loose
+		}
+		var open []Row
+		for x := range a.each(s, route) {
+			if x[days] == nil || without(x) {
+				open = append(open, x)
 			}
+		}
+		for _, x := range orderBy(open, r.field(g.From).Key) {
+			loose := without(x)
 			y := s.edit(route, num(x["id"]))
 			if f := r.field(g.Calendar); f != nil && y[f.Key] == nil {
 				if v := a.inherited(*s, *r, *f, y); v != nil {

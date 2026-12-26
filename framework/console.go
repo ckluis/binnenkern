@@ -72,6 +72,11 @@ func (a *Engine) observe(m *meterWriter, r *http.Request, start time.Time, write
 	p.recent = append(p.recent, s)
 }
 func (a *Engine) Inspect() (Row, error) {
+	if a.opt.CheckOnly && a.state.long() {
+		// The servers next to it go on saving.
+		defer a.lock()()
+		return a.overview(context.Background())
+	}
 	done, e := a.acquire(!a.distant())
 	if e != nil {
 		return nil, e

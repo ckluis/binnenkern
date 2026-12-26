@@ -730,6 +730,25 @@ func (a *Engine) trailing(s *State, r Resource, f Field, x Row) any {
 	return a.copied(*s, r, f.Follows, x)
 }
 
+// totalsBelow lists what the formulas of a resource add up, and by which link.
+func (a *Engine) totalsBelow(r *Resource) (out []column) {
+	for _, f := range r.Fields {
+		n, e := parseFormula(f.Formula)
+		if f.Formula == "" || e != nil {
+			continue
+		}
+		n.walk(func(n *formula) {
+			if !n.over() {
+				return
+			}
+			if child, _, link := a.summed(r.Route, n.name); child != nil && !slices.Contains(out, column{child.Route, link.Key}) {
+				out = append(out, column{child.Route, link.Key})
+			}
+		})
+	}
+	return out
+}
+
 // inOrder works through every record with a formula until nothing moves.
 func (a *Engine) inOrder(s *State, calculate func(*Resource, Row) (bool, error)) error {
 	order, readers := a.formulaOrder()
@@ -746,13 +765,35 @@ func (a *Engine) inOrder(s *State, calculate func(*Resource, Row) (bool, error))
 			}
 			waits[r.Route], failed[r.Route] = false, nil
 			changed := false
-			for _, x := range slices.Clone(s.all(r.Route)) {
+			below := a.totalsBelow(r)
+			do := func(x Row) {
 				moved, e := calculate(r, x)
 				if e != nil {
 					// A payment can count before the lines it pays for do.
 					failed[r.Route] = fmt.Errorf("%s #%d: %w", r.Route, num(x["id"]), e)
 				}
 				changed = changed || moved
+			}
+			if s.far(r.Route) == nil && (s.index == nil || len(s.index.far) == 0) {
+				for x := range a.each(s, r.Route) {
+					do(x)
+				}
+			} else {
+				var page []int
+				turn := func() {
+					for id := range a.near(s, r.Route, page, below...) {
+						if x := s.find(r.Route, id); x != nil {
+							do(x)
+						}
+					}
+					page = page[:0]
+				}
+				for x := range a.each(s, r.Route) {
+					if page = append(page, num(x["id"])); len(page) == pageRows {
+						turn()
+					}
+				}
+				turn()
 			}
 			if changed {
 				for _, route := range readers[r.Route] {

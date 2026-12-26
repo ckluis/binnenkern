@@ -739,16 +739,10 @@ func (a *Engine) infer(s *State) error {
 	for i := range a.model {
 		r := &a.model[i]
 		for _, f := range r.Fields {
-			if f.Infer == nil {
+			if f.Infer == nil || s.idle[r.Route] {
 				continue
 			}
-			var ids []int
-			for _, x := range a.narrowedBy(s, r.Route, []Condition{{Field: f.Name, Op: "missing"}}) {
-				if x[f.Key] == nil {
-					ids = append(ids, num(x["id"]))
-				}
-			}
-			for _, id := range ids {
+			for id := range a.near(s, r.Route, a.lacking(s, *r, f)) {
 				last := s.last(f.Ref)
 				if to := a.kept(s, *r, f, s.find(r.Route, id)); to != nil {
 					if num(to["id"]) > last && !a.runs(r, f, s.find(r.Route, id)) {

@@ -53,6 +53,7 @@ func main() {
 	check := flag.Bool("check", false, "replay guidance checks without starting HTTP or jobs")
 	totals := flag.String("totals", "", "check counts the stored daily totals again, repair also corrects them")
 	files := flag.String("files", "", "check compares the files of records with their directory, clean also removes contents without a record")
+	whole := flag.Bool("all", false, "with -catalog, look at every record again and not only at the lists that change")
 	catalog := flag.String("catalog", "", "export, history, diff, validate, plan, extend, package, install, publish or rollback")
 	snapshot := flag.String("snapshot", "", "path to a reviewed export")
 	base := flag.Int64("base", 0, "expected active version for publish and rollback")
@@ -123,6 +124,9 @@ func main() {
 	if *protect && (*catalog != "" || *adopt || *check || *initDB || *readAPI) {
 		log.Fatal("run -protect alone")
 	}
+	if *whole && *catalog == "" {
+		log.Fatal("-all belongs to -catalog")
+	}
 	if (*initDB || *adopt) && (*catalog != "" || *check) || *initDB && *adopt || *migrate && !*initDB {
 		log.Fatal("choose one catalog or initialization operation")
 	}
@@ -142,7 +146,7 @@ func main() {
 	if e != nil {
 		log.Fatal(e)
 	}
-	o := bk.Options{Accounts: os.Getenv("BINNENKERN_ACCOUNTS") == "on", Address: os.Getenv("BINNENKERN_ADDRESS"), KeepRows: keep, MaxResidentRows: *limit, AppPrefix: *prefix, Release: os.Getenv("BINNENKERN_RELEASE"), HoldSchedules: os.Getenv("BINNENKERN_SCHEDULES") == "off", FixedPages: os.Getenv("BINNENKERN_FIXED_PAGES") == "1", Develop: developing, DisableObservation: os.Getenv("BINNENKERN_DISABLE_OBSERVATION") == "1", StrictText: os.Getenv("BINNENKERN_STRICT_TEXT") == "1", ErasureDirectory: os.Getenv("BINNENKERN_ERASURE_DIRECTORY"), KeyDirectory: os.Getenv("BINNENKERN_KEY_DIRECTORY"), FileDirectory: os.Getenv("BINNENKERN_FILES"), PrivacyKey: keyBytes, Protect: *protect, ReadAPI: *readAPI, Tenant: os.Getenv("BINNENKERN_TENANT"), CatalogKey: *key, Adopt: *adopt, ImportState: *migrate, ReplayPrivacy: *replay, CheckOnly: *replay || *protect || *check || *totals != "" || *files != "" || *catalog != "" || *adopt, Dir: *dir, File: filepath.Join(*dir, ".data", "state.json"), DatabaseURL: os.Getenv("BINNENKERN_DATABASE_URL"), InitDatabase: *initDB, Password: os.Getenv("BINNENKERN_PASSWORD"), ReaderToken: os.Getenv("BINNENKERN_READER_TOKEN"), ReaderOwner: owner}
+	o := bk.Options{Accounts: os.Getenv("BINNENKERN_ACCOUNTS") == "on", Address: os.Getenv("BINNENKERN_ADDRESS"), KeepRows: keep, MaxResidentRows: *limit, AppPrefix: *prefix, Release: os.Getenv("BINNENKERN_RELEASE"), HoldSchedules: os.Getenv("BINNENKERN_SCHEDULES") == "off", FixedPages: os.Getenv("BINNENKERN_FIXED_PAGES") == "1", Develop: developing, DisableObservation: os.Getenv("BINNENKERN_DISABLE_OBSERVATION") == "1", StrictText: os.Getenv("BINNENKERN_STRICT_TEXT") == "1", ErasureDirectory: os.Getenv("BINNENKERN_ERASURE_DIRECTORY"), KeyDirectory: os.Getenv("BINNENKERN_KEY_DIRECTORY"), FileDirectory: os.Getenv("BINNENKERN_FILES"), PrivacyKey: keyBytes, Protect: *protect, ReadAPI: *readAPI, Tenant: os.Getenv("BINNENKERN_TENANT"), CatalogKey: *key, Adopt: *adopt, Trusted: *catalog != "", Whole: *whole, ImportState: *migrate, ReplayPrivacy: *replay, CheckOnly: *replay || *protect || *check || *totals != "" || *files != "" || *catalog != "" || *adopt, Dir: *dir, File: filepath.Join(*dir, ".data", "state.json"), DatabaseURL: os.Getenv("BINNENKERN_DATABASE_URL"), InitDatabase: *initDB, Password: os.Getenv("BINNENKERN_PASSWORD"), ReaderToken: os.Getenv("BINNENKERN_READER_TOKEN"), ReaderOwner: owner}
 	if *company != "" {
 		if !o.CheckOnly || *adopt || *catalog != "" {
 			log.Fatal("use -company with -check, -totals, -files, -protect or -replay-privacy")

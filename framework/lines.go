@@ -518,11 +518,16 @@ func (a *Engine) checkDocuments(s State) error {
 		}
 	}
 	for _, r := range a.model {
-		if partial && !changed[r.Route] || len(a.linesOf(r.Route)) == 0 {
+		if len(a.linesOf(r.Route)) == 0 {
+			continue
+		}
+		// A change of the definitions looks at all documents it is about.
+		whole := s.idle != nil && slices.ContainsFunc(append(a.linesOf(r.Route), r.Route), func(route string) bool { return !s.idle[route] })
+		if (partial || s.idle != nil) && !whole && !changed[r.Route] {
 			continue
 		}
 		var ids map[int]bool
-		if partial {
+		if partial && !whole {
 			ids = maps.Clone(s.touched[r.Route])
 			if ids == nil {
 				ids = map[int]bool{}
@@ -543,6 +548,32 @@ func (a *Engine) checkDocuments(s State) error {
 }
 func (a *Engine) checkDocument(s State, parent Resource, ids map[int]bool) error {
 	var documents []Row
+	if ids == nil && s.long() {
+		var below []column
+		for _, route := range a.linesOf(parent.Route) {
+			below = append(below, column{route, a.resource(route).field(a.config.Lines[route].Link).Key})
+		}
+		var page []int
+		turn := func() error {
+			var documents []Row
+			for id := range a.near(&s, parent.Route, page, below...) {
+				documents = append(documents, s.find(parent.Route, id))
+			}
+			page = page[:0]
+			return a.checkThese(s, parent, documents)
+		}
+		// Here a page of an idle list counts too, because its lines changed.
+		pages := s
+		pages.idle = nil
+		for x := range a.each(&pages, parent.Route) {
+			if page = append(page, num(x["id"])); len(page) == pageRows {
+				if e := turn(); e != nil {
+					return e
+				}
+			}
+		}
+		return turn()
+	}
 	if ids == nil {
 		documents = s.all(parent.Route)
 	} else {
@@ -552,6 +583,9 @@ func (a *Engine) checkDocument(s State, parent Resource, ids map[int]bool) error
 			}
 		}
 	}
+	return a.checkThese(s, parent, documents)
+}
+func (a *Engine) checkThese(s State, parent Resource, documents []Row) error {
 	for _, f := range parent.Fields {
 		for _, x := range documents {
 			if n, ok := x[f.Key].(float64); ok && f.Formula != "" && f.settles(n) {

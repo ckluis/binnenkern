@@ -145,7 +145,7 @@ func (a *Engine) settle(s *State, all, saved bool) error {
 		doc := a.resource(r.field(p.Link).Ref)
 		var ids []int
 		if all || s.touched == nil {
-			for _, x := range s.all(doc.Route) {
+			for x := range a.each(s, doc.Route) {
 				ids = append(ids, num(x["id"]))
 			}
 		} else {
@@ -156,7 +156,7 @@ func (a *Engine) settle(s *State, all, saved bool) error {
 		}
 		link := r.field(p.Link).Key
 		held := func(id int) []Row { return slices.Clone(s.where(r.Route, link, float64(id))) }
-		if len(ids) > 50 {
+		if len(ids) > 50 && s.far(r.Route) == nil {
 			// Many documents share one pass over the parts.
 			of := map[int][]Row{}
 			for _, x := range s.all(r.Route) {
@@ -164,7 +164,7 @@ func (a *Engine) settle(s *State, all, saved bool) error {
 			}
 			held = func(id int) []Row { return of[id] }
 		}
-		for _, id := range ids {
+		for id := range a.near(s, doc.Route, ids, column{r.Route, link}) {
 			if e := a.settleOne(s, &r, p, doc, id, held(id), saved); e != nil {
 				return e
 			}

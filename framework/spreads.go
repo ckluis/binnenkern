@@ -298,7 +298,7 @@ func (a *Engine) spread(s *State, all bool) error {
 		every := all || s.touched == nil || p.Lock != "" && len(s.touched[a.config.Locks[p.Lock].Resource]) > 0
 		var ids []int
 		if every {
-			for _, x := range s.all(doc.Route) {
+			for x := range a.each(s, doc.Route) {
 				ids = append(ids, num(x["id"]))
 			}
 		} else {
@@ -314,14 +314,14 @@ func (a *Engine) spread(s *State, all bool) error {
 			ids = slices.Compact(ids)
 		}
 		of := func(id int) []Row { return slices.Clone(s.where(r.Route, link, float64(id))) }
-		if len(ids) > 50 {
+		if len(ids) > 50 && s.far(r.Route) == nil {
 			held := map[int][]Row{}
 			for _, x := range s.all(r.Route) {
 				held[num(x[link])] = append(held[num(x[link])], x)
 			}
 			of = func(id int) []Row { return held[id] }
 		}
-		for _, id := range ids {
+		for id := range a.near(s, doc.Route, ids, column{r.Route, link}) {
 			if e := a.spreadOne(s, p, &r, doc, id, of(id)); e != nil {
 				return e
 			}

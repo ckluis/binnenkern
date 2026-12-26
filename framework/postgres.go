@@ -26,13 +26,16 @@ func q(v string) string { return `"` + strings.ReplaceAll(v, `"`, `""`) + `"` }
 // records to find the few that are in it. It does not compile queries either:
 // the rules on who may see what make them long, and compiling one can take
 // seconds where running it takes less than a millisecond.
-func openPostgres(url string) (*sql.DB, error) {
+func openPostgres(url string, first ...string) (*sql.DB, error) {
 	c, e := pgx.ParseConfig(url)
 	if e != nil {
 		return nil, e
 	}
 	return stdlib.OpenDB(*c, stdlib.OptionAfterConnect(func(ctx context.Context, conn *pgx.Conn) error {
 		_, e := conn.Exec(ctx, "SELECT set_config('plan_cache_mode','force_custom_plan',false),set_config('jit','off',false)")
+		for i := 0; i < len(first) && e == nil; i++ {
+			_, e = conn.Exec(ctx, first[i], pgx.QueryExecModeSimpleProtocol)
+		}
 		return e
 	})), nil
 }
@@ -297,9 +300,11 @@ func (a *Engine) persistSQL(w *writes, s State, init bool) error {
 			continue
 		}
 		for _, x := range rows {
-			old := a.state.find(r.Route, num(x["id"]))
+			var old Row
 			if s.index != nil {
 				old = s.before(r.Route, num(x["id"]))
+			} else {
+				old = a.state.find(r.Route, num(x["id"]))
 			}
 			if old != nil && old["version"] == x["version"] {
 				continue

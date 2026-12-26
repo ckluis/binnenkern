@@ -407,7 +407,7 @@ func (v *view) states(route string, group any) ([]Row, error) {
 func (a *Engine) sameStages(s *State) {
 	for _, route := range sortedKeys(a.config.Stages) {
 		c, r := a.config.Stages[route], a.resource(route)
-		if c.Done == "" {
+		if c.Done == "" || s.idle[route] {
 			continue
 		}
 		stage, done := r.field(c.Stage), r.field(c.Done).Key

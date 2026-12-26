@@ -156,6 +156,7 @@ func (s State) all(route string) []Row {
 func (s *State) edit(route string, id int) Row {
 	if h := s.far(route); h != nil {
 		if x, ok := s.over[route][id]; ok {
+			s.crowd(route, id)
 			return x.after
 		}
 		x := h.find(id)
@@ -171,6 +172,7 @@ func (s *State) edit(route string, id int) Row {
 		return nil
 	}
 	if s.touched == nil || s.touched[route][id] {
+		s.crowd(route, id)
 		return s.Rows[route][i]
 	}
 	s.own(route)
@@ -210,6 +212,7 @@ func (s *State) touch(route string, id int) {
 		s.touched[route] = map[int]bool{}
 	}
 	s.touched[route][id] = true
+	s.crowd(route, id)
 }
 
 // put adds a record or replaces the one with the same identifier.
@@ -248,6 +251,9 @@ func (s State) last(route string) int {
 		h.mu.Lock()
 		top := h.top
 		h.mu.Unlock()
+		if c := s.crowds[route]; c != nil {
+			return max(top, c.top)
+		}
 		for id, x := range s.over[route] {
 			if x.after != nil {
 				top = max(top, id)
@@ -276,7 +282,21 @@ func (s State) where(route, key string, value any) []Row {
 		return out
 	}
 	if h := s.far(route); h != nil {
-		return s.corrected(route, h.where(key, value), func(x Row) bool { return x[key] == value })
+		if s.crowds[route] == nil {
+			return s.corrected(route, h.where(key, value), func(x Row) bool { return x[key] == value })
+		}
+		for _, x := range h.where(key, value) {
+			if _, changed := s.over[route][num(x["id"])]; !changed {
+				out = append(out, x)
+			}
+		}
+		for id := range s.among(route, key, value) {
+			if x := s.over[route][id].after; x != nil && x[key] == value {
+				out = append(out, x)
+			}
+		}
+		inOrder(out)
+		return out
 	}
 	changed := s.touched[route]
 	for _, id := range s.index.ids(route, key, value) {
@@ -287,7 +307,7 @@ func (s State) where(route, key string, value any) []Row {
 		}
 	}
 	added := false
-	for id := range changed {
+	for id := range s.among(route, key, value) {
 		if x := s.find(route, id); x != nil && x[key] == value {
 			out = append(out, x)
 			added = true
@@ -306,7 +326,7 @@ func (s State) narrowed(route, key string, value any, fits func(Row) bool, test 
 	if s.scope != nil {
 		return s.scope.narrowed(route, key, value, fits, test, args...)
 	}
-	if h := s.far(route); h != nil && !h.few(key, value) {
+	if h := s.far(route); h != nil && s.crowds[route] == nil && !h.few(key, value) {
 		f := h.byKey(key)
 		same, arg, ok := sameSQL(*f, "t."+q(f.Name), value, "$1")
 		if !ok {
@@ -330,7 +350,7 @@ func (s State) sum(t total, counts func(Row) bool) *big.Rat {
 		return out
 	}
 	out.Set(s.index.sum(t, counts))
-	for touched := range s.touched[t.route] {
+	for touched := range s.among(t.route, t.link, float64(t.id)) {
 		if x := s.before(t.route, touched); t.covers(x, counts) {
 			out.Sub(out, decimal(x[t.key]))
 		}

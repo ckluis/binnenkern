@@ -616,7 +616,7 @@ func (a *Engine) shareOut(s *State, all bool) error {
 			doc, link := a.resource(l.Parent), r.field(l.Link).Key
 			ids := map[int]bool{}
 			if all || s.touched == nil {
-				for _, x := range s.all(doc.Route) {
+				for x := range a.each(s, doc.Route) {
 					ids[num(x["id"])] = true
 				}
 			} else {
@@ -629,7 +629,7 @@ func (a *Engine) shareOut(s *State, all bool) error {
 					}
 				}
 			}
-			for _, id := range sortedInts(ids) {
+			for id := range a.near(s, doc.Route, sortedInts(ids), column{r.Route, link}) {
 				if x := s.find(doc.Route, id); x != nil {
 					if e := a.shareOne(s, r, f, doc, x); e != nil {
 						return e

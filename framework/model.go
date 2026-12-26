@@ -375,8 +375,12 @@ type State struct {
 	scope    *scoped
 	touched  map[string]map[int]bool
 	over     map[string]map[int]spot
-	owned    map[string]bool
-	retold   map[int]bool
+	// idle are the lists that a change of the definitions is not about.
+	idle map[string]bool
+	// crowds are set while a change of the definitions may touch every record.
+	crowds map[string]*crowd
+	owned  map[string]bool
+	retold map[int]bool
 	// past counts the events that stay in PostgreSQL, and recast holds the ones
 	// among them that this transaction rewrites.
 	past    int
@@ -432,7 +436,13 @@ type Options struct {
 	KeepRows int
 	// WholeReads is told about every read of a whole list that stays in
 	// PostgreSQL, and who asked for it. Those get slower as the list grows.
-	WholeReads         func(route, who string)
+	WholeReads func(route, who string)
+	// Trusted opens a database without looking at every record again. Each was
+	// checked when it was saved.
+	Trusted bool
+	// Whole makes a change of the definitions read every record, and not only
+	// the lists that it is about.
+	Whole              bool
 	AppPrefix          string
 	Release            string
 	DisableObservation bool
@@ -565,8 +575,12 @@ type Engine struct {
 	replayTicket            string
 	commandKey, commandHash string
 	// repeats answers a repeated request when there is no database.
-	repeats           []answered
-	readTx            *sql.Tx
+	repeats []answered
+	readTx  *sql.Tx
+	// glimpse is set while everything has to see the records at one point in time.
+	glimpse *glimpse
+	// unplaced tells that the long lists still need the indexes of new definitions.
+	unplaced          bool
 	principal, origin string
 	// acting is the person who changes something, and echo the company whose
 	// dealing is taken in, which does not have to hear of it again.
@@ -824,6 +838,7 @@ func Open(o Options) (*Engine, error) {
 			if s, e = a.upgrade(s, false); e != nil {
 				return nil, e
 			}
+			s.crowds = nil
 			if len(s.touched) > 0 {
 				s.Revision++
 			}
@@ -863,6 +878,9 @@ func Open(o Options) (*Engine, error) {
 			err = steady(a.checkDefinitions)
 			done()
 		}
+	}
+	if err == nil && o.CheckOnly && !o.Trusted && !o.InitDatabase && len(s.index.far) > 0 {
+		err = a.checkAll(context.Background())
 	}
 	if err != nil {
 		a.Close()
@@ -1405,6 +1423,7 @@ func (s State) clone() State {
 	c.single, c.follows = false, nil
 	c.touched, c.owned = map[string]map[int]bool{}, map[string]bool{}
 	c.Rows, c.over = maps.Clone(s.Rows), nil
+	c.crowds = nil
 	if s.scope != nil {
 		c.Rows = maps.Clone(s.scope.everything())
 		c.scope, c.index = nil, nil
@@ -1536,10 +1555,13 @@ func (a *Engine) validate(s State) error {
 	pick := a.affected(s)
 	for i := range a.model {
 		r := &a.model[i]
-		if pick != nil && len(pick[r.Route]) == 0 {
+		only := pick
+		if s.idle != nil && !s.idle[r.Route] {
+			only = nil
+		} else if (pick != nil || s.idle != nil) && len(pick[r.Route]) == 0 {
 			continue // Nothing to check, and there are many lists.
 		}
-		if e := a.validateRecords(s, r, pick); e != nil {
+		if e := a.validateRecords(s, r, only); e != nil {
 			return e
 		}
 	}
@@ -1581,7 +1603,7 @@ func (a *Engine) affected(s State) map[string]map[int]bool {
 			for i := range a.model {
 				other := &a.model[i]
 				for j := range other.Fields {
-					if f := &other.Fields[j]; f.Ref == route {
+					if f := &other.Fields[j]; f.Ref == route && (s.idle == nil || s.idle[other.Route]) {
 						for _, x := range s.where(other.Route, f.Key, float64(id)) {
 							add(other.Route, num(x["id"]))
 						}
@@ -1601,14 +1623,40 @@ func (a *Engine) validateRecords(s State, r *Resource, pick map[string]map[int]b
 	unique := map[string]bool{}
 	// The first use of a value is fine. A partial check asks the index whether
 	// a second record holds it.
+	var double map[string]bool
+	h, current := s.far(r.Route), 0
+	if pick == nil && h != nil && h.comparable(r, rules) {
+		double = a.doubles(h, r, rules)
+	}
 	repeated := func(kind, key string, v any, counts func(Row) bool) bool {
-		if pick == nil {
+		if double != nil {
+			// PostgreSQL compared the stored records. That leaves those that
+			// change now, and the ones that only seem to be the same.
+			name, _, _ := strings.Cut(kind, "/")
+			if _, changed := s.over[r.Route][current]; !changed && !double[name+":"+fmt.Sprint(v)] {
+				return false
+			}
+		} else if pick == nil {
 			k := kind + ":" + fmt.Sprint(v)
 			seen := unique[k]
 			unique[k] = true
 			return seen
 		}
 		n := 0
+		if f := r.byKey(key); double != nil && len(f.Within) > 0 {
+			// Few records share a link, and many can share a number.
+			x := s.find(r.Route, current)
+			for _, name := range f.Within {
+				if g := r.field(name); g.Ref != "" && x[g.Key] != nil {
+					for _, y := range s.where(r.Route, g.Key, x[g.Key]) {
+						if y[key] == v && counts(y) {
+							n++
+						}
+					}
+					return n > 1
+				}
+			}
+		}
 		for _, x := range s.where(r.Route, key, v) {
 			if counts(x) {
 				n++
@@ -1617,6 +1665,7 @@ func (a *Engine) validateRecords(s State, r *Resource, pick map[string]map[int]b
 		return n > 1
 	}
 	check := func(x Row) error {
+		current = num(x["id"])
 		if err := a.enforceState(*r, nil, x, false, ""); err != nil {
 			return err
 		}
@@ -1747,10 +1796,12 @@ func (a *Engine) validateRecords(s State, r *Resource, pick map[string]map[int]b
 		}
 		return nil
 	}
-	rows := s.all(r.Route)
-	for i, x := range rows {
-		if i > 0 && num(rows[i-1]["id"]) == num(x["id"]) {
-			return fmt.Errorf("%s: two records have ID %d", r.Route, num(x["id"]))
+	last := 0
+	for x := range a.each(&s, r.Route) {
+		if id := num(x["id"]); id == last && id > 0 {
+			return fmt.Errorf("%s: two records have ID %d", r.Route, id)
+		} else {
+			last = id
 		}
 		if e := check(x); e != nil {
 			return e

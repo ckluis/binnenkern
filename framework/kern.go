@@ -438,11 +438,26 @@ func (a *Engine) candidate(s Snapshot) (*Engine, error) { return a.plan(s, false
 // plan checks a new definition against the current records. An extension may
 // add tables and columns, and brings the saved records up to date with them.
 func (a *Engine) plan(s Snapshot, extend bool) (*Engine, error) {
-	a.gather()
-	return a.compare(s, extend, extend)
+	if !a.state.long() {
+		return a.compare(s, extend, extend)
+	}
+	// The long lists stay in PostgreSQL, where others save meanwhile.
+	for try := 0; ; try++ {
+		var b *Engine
+		e := steady(func() (e error) {
+			b, e = a.compare(s, extend, extend)
+			return e
+		})
+		if e != conflict || try == 5 {
+			return b, e
+		}
+		if e = steady(func() error { return a.syncRecords(context.Background()) }); e != nil && e != conflict {
+			return nil, e
+		}
+	}
 }
 func (a *Engine) compare(s Snapshot, extend, fill bool) (*Engine, error) {
-	b := &Engine{config: s.Config, model: s.Model, opt: a.opt, state: a.state, db: a.db, actor: a.actor, version: a.version}
+	b := &Engine{config: s.Config, model: s.Model, opt: a.opt, state: a.state, db: a.db, actor: a.actor, version: a.version, unicode: a.unicode}
 	if err := b.checkModel(); err != nil {
 		return nil, err
 	}
@@ -475,20 +490,46 @@ func (a *Engine) compare(s Snapshot, extend, fill bool) (*Engine, error) {
 			}
 		}
 	}
-	if fill {
-		next, err := b.upgrade(a.state, true)
+	long := a.state.long()
+	if long && (fill || !extend) {
+		view, done, err := a.projected(context.Background(), b, extend)
 		if err != nil {
 			return nil, err
 		}
+		b.db, b.glimpse, b.unicode, b.state.index = view.db, view.glimpse, view.unicode, view.state.index
+		defer func() {
+			b.db, b.glimpse = a.db, nil
+			done()
+		}()
+		b.state.idle = a.unmoved(b)
+	}
+	stored := b.state
+	stored.idle = nil
+	if fill {
+		next, err := b.upgrade(b.state, true)
+		if err != nil {
+			return nil, err
+		}
+		crowds := next.crowds
+		next.crowds = nil
 		if len(next.touched) > 0 {
-			b.upgraded = &next
 			b.state = next
-			b.state.ready()
+			if !long {
+				b.state.ready()
+			}
+			next.idle = nil
+			// The checks below ask for the changed records by value as well.
+			b.state.crowds = crowds
+			b.upgraded = &next
 		}
 	}
-	if err := b.validate(b.state); err != nil {
-		return nil, err
+	// The process that published a version looked at the long lists.
+	if fill || !extend || !long {
+		if err := b.validate(b.state); err != nil {
+			return nil, err
+		}
 	}
+	b.state.idle = nil
 	if err := b.checkDefinitions(); err != nil {
 		return nil, err
 	}
@@ -499,16 +540,32 @@ func (a *Engine) compare(s Snapshot, extend, fill bool) (*Engine, error) {
 	}
 	// Additive candidates can reference relations and columns which only
 	// exist after publication. Check the projected snapshot before DDL.
-	if extend {
+	var checks []CheckResult
+	switch db := b.db; {
+	case long && b.upgraded != nil:
+		// PostgreSQL answers from the records as they are stored. Only a check
+		// that fails on those has to read the lists with what will change.
+		next := b.state
+		b.state = stored
+		checks = b.checks()
+		b.state = next
+		if !slices.ContainsFunc(checks, func(x CheckResult) bool { return !x.Pass }) {
+			break
+		}
+		fallthrough
+	case extend && !long:
 		b.db = nil
+		checks = b.checks()
+		b.db = db
+	default:
+		checks = b.checks()
 	}
-	checks := b.checks()
-	b.db = a.db
 	for _, test := range checks {
 		if !test.Pass {
 			return nil, fmt.Errorf("failed check %s: %s", test.Name, test.Actual)
 		}
 	}
+	b.state.crowds = nil
 	g := b.graph(true)
 	b.compiled = &g
 	return b, nil
@@ -572,19 +629,16 @@ func (a *Engine) refreshCatalog(ctx context.Context) error {
 		}
 		return a.takeOwn(ctx, b, active, a.rewrites(b))
 	}
-	if a.distant() {
-		// Nobody else writes now, so the lists can be read as they are.
-		if err = a.db.QueryRowContext(ctx, "SELECT revision FROM "+a.db.schema+"registry WHERE id=1").Scan(&a.state.index.revision); err != nil {
-			return err
-		}
-		a.gather()
-		defer a.scatter(ctx)
-	}
 	// A remote extension and its first writes may arrive together. Decode
 	// the journal with the new model before validating either change.
 	staged := &Engine{config: s.Config, model: s.Model, state: a.state, db: a.db, opt: a.opt, actor: a.actor, version: active}
 	// The committed state keeps its indexes until the new model is accepted.
 	staged.state.ready()
+	long := staged.state.long()
+	if long {
+		staged.unicode = a.unicode
+		staged.state.index = staged.rebind(staged.state)
+	}
 	if err = staged.syncRecords(ctx); err != nil {
 		return err
 	}
@@ -595,6 +649,11 @@ func (a *Engine) refreshCatalog(ctx context.Context) error {
 		return err
 	}
 	a.state = staged.state
+	if long {
+		a.state.index = a.rebind(a.state)
+		a.unplaced = true
+		defer a.scatter(ctx)
+	}
 	a.swap(b, active)
 	return nil
 }
@@ -617,6 +676,7 @@ func (a *Engine) publishPlan(s Snapshot, base int64, author, message string, ext
 		return 0, err
 	}
 	limit := 20 * time.Second
+	long := a.state.long()
 	if b.upgraded != nil {
 		limit = 10 * time.Minute
 	}
@@ -674,6 +734,10 @@ func (a *Engine) publishPlan(s Snapshot, base int64, author, message string, ext
 	}
 	if b.upgraded != nil {
 		a.state = *b.upgraded
+	}
+	if long {
+		a.state.index = a.rebind(a.state)
+		a.unplaced = true
 	}
 	a.swap(b, id)
 	return id, nil

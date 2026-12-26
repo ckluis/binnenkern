@@ -126,6 +126,10 @@ func (a *Engine) query(query string, args []any, row func([]byte) error) {
 		b.query(query, args, row)
 		return
 	}
+	if m := a.glimpse; m != nil {
+		m.query(query, args, row)
+		return
+	}
 	rows, e := a.db.QueryContext(ctx, query, args...)
 	if e != nil {
 		panic(unreachable{e})
@@ -432,6 +436,18 @@ func (h *far) sum(t total, counts func(Row) bool) *big.Rat {
 		}
 		return out
 	}
+	h.mu.Lock()
+	_, known := h.links[t.link][float64(t.id)]
+	h.mu.Unlock()
+	if known && (counts != nil || t.view == "") {
+		out := new(big.Rat)
+		for _, x := range h.where(t.link, float64(t.id)) {
+			if counts == nil || counts(x) {
+				out.Add(out, decimal(x[t.key]))
+			}
+		}
+		return out
+	}
 	c.add("t." + q(link.Name) + "=" + c.bind(int64(t.id)))
 	out := new(big.Rat)
 	h.ask("SELECT coalesce(sum(t."+q(f.Name)+"),0)::text AS body FROM "+h.a.db.schema+q(r.Table)+" t WHERE "+c.where(), c.args, func(raw []byte) error {
@@ -511,7 +527,8 @@ func (a *Engine) many(ctx context.Context, tx *sql.Tx, r Resource) (many bool, e
 	if slices.Contains(a.config.Singles, r.Route) {
 		return false, nil
 	}
-	if a.opt.CheckOnly || a.staysNear(r.Route) {
+	// These change records in PostgreSQL themselves, next to the ones in memory.
+	if a.opt.CheckOnly && (a.opt.Protect || a.opt.ReplayPrivacy || a.opt.Adopt || a.opt.InitDatabase) || a.staysNear(r.Route) {
 		return false, nil
 	}
 	e = tx.QueryRowContext(ctx, "SELECT count(*)>=$1 FROM (SELECT FROM "+a.db.schema+q(r.Table)+" LIMIT $1) t", a.keeps()+1).Scan(&many)
@@ -537,6 +554,9 @@ func (a *Engine) setFar(ctx context.Context, tx *sql.Tx, r Resource) (*far, erro
 	}
 	if e = tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT FROM pg_collation WHERE collname='und-x-icu')").Scan(&a.unicode); e != nil {
 		return nil, e
+	}
+	if a.opt.CheckOnly {
+		return h, nil // The server makes the indexes.
 	}
 	trigrams, e := trigramsIn(ctx, tx)
 	if e != nil {
@@ -777,25 +797,8 @@ func (f Field) lookedUp(views map[string][]Condition) bool {
 	return false
 }
 
-// gather loads every list again. A change of the definitions works on all
-// records at once.
-func (a *Engine) gather() {
-	i := a.state.index
-	if i == nil || len(i.far) == 0 {
-		return
-	}
-	rows := map[string][]Row{}
-	for route, h := range i.far {
-		rows[route] = h.all()
-	}
-	for route, list := range rows {
-		a.state.Rows[route] = list
-	}
-	a.state.index = nil
-	a.state.ready()
-}
-
-// scatter puts the long lists away again after a change of the definitions.
+// scatter leaves the lists in PostgreSQL that grew long, and gives the long
+// ones what a change of the definitions needs.
 func (a *Engine) scatter(ctx context.Context) error {
 	if a.db == nil || a.opt.CheckOnly {
 		return nil
@@ -805,13 +808,20 @@ func (a *Engine) scatter(ctx context.Context) error {
 		return e
 	}
 	defer tx.Rollback()
-	distant := map[string]*far{}
+	distant, news := map[string]*far{}, a.unplaced
 	for _, r := range a.model {
-		if len(a.state.Rows[r.Route]) > a.keeps() && !a.staysNear(r.Route) {
+		h := a.state.far(r.Route)
+		if h != nil && !a.unplaced {
+			distant[r.Route] = h
+		} else if h != nil || len(a.state.Rows[r.Route]) > a.keeps() && !a.staysNear(r.Route) {
 			if distant[r.Route], e = a.setFar(ctx, tx, r); e != nil {
 				return e
 			}
+			news = true
 		}
+	}
+	if !news && (a.state.past > 0 || len(a.state.Events) <= a.keeps()) {
+		return nil
 	}
 	past := State{past: a.state.past}
 	if past.past == 0 && len(a.state.Events) > a.keeps() {
@@ -822,12 +832,10 @@ func (a *Engine) scatter(ctx context.Context) error {
 	if e = a.keepDaily(ctx, tx, distant); e != nil {
 		return e
 	}
-	if len(distant) == 0 && past.past == a.state.past && len(a.adds) == 0 {
-		return nil
-	}
 	if e = tx.Commit(); e != nil {
 		return e
 	}
+	a.unplaced = false
 	for route := range distant {
 		delete(a.state.Rows, route)
 	}
@@ -836,7 +844,7 @@ func (a *Engine) scatter(ctx context.Context) error {
 	}
 	a.state.index = &index{far: distant}
 	a.state.ready()
-	a.offsite.Store(true)
+	a.offsite.Store(len(distant) > 0 || a.state.past > 0)
 	return nil
 }
 

@@ -558,6 +558,8 @@ For a configured tenant, use the same resident row budget for verification and s
 go run ./cmd/binnenkern verify -app apps/fieldwork -ready -max-resident-rows 50000
 ```
 
+With PostgreSQL, verification also looks at every stored record. It reads long lists a page at a time, while the servers go on working.
+
 Readiness checks the database, explicit tenant, authentication, row budget and delivery state at the time of inspection. Use the platform endpoint on the running instance for worker health. Independent PostgreSQL edits and eligible actions use a row transaction with version checks and journal persistence. Other changes run as a workspace transaction. It validates the records it touched, the documents they belong to and the records that point at them. Capacity planning must include the resident model, projected records, history, workflow metadata and serialized writes.
 
     go test -race -count=1 -v ./...
@@ -3762,7 +3764,7 @@ go run ./cmd/binnenkern plan -app path/to/app
 go run ./cmd/binnenkern migrate -app path/to/app -base 4
 ```
 
-The plan lists each changed definition and how many records it will write. The files replace the active definitions, so export any changes made in Studio first. The columns, records and new version commit in one transaction. Running servers follow without a restart, except for pages and components, which they read from disk. A server that starts before the migration says in its log what the database lacks.
+The plan lists each changed definition and how many records it will write. It reads only the lists that the change is about. Add `-all` to look at every record again. The files replace the active definitions, so export any changes made in Studio first. The columns, records and new version commit in one transaction. Running servers follow without a restart, except for pages and components, which they read from disk. A server that starts before the migration says in its log what the database lacks.
 
 `bash tests/upgrade.sh` checks this on a disposable database.
 
@@ -4186,7 +4188,8 @@ With PostgreSQL, a list of up to 20,000 records stays in memory. A longer one st
 - A resource in `Singles` always stays in memory.
 - `Suggestions` compare open records only with those that match them. When more than 20,000 do, the amount and the day have to fit as well.
 - `Options.WholeReads` is told about every read of a whole long list and who asked for it. Use it in a test to find the pages that would get slow.
-- Changing the definitions and `verify` still read every record, and need memory for them.
+- A change of the definitions reads only the lists that it is about, a page at a time. A new page, role, action or optional field reads no records. [Change the definitions of a large database](#change-the-definitions-of-a-large-database) explains it.
+- `verify`, `check` and `doctor` read every record, a page at a time. Their time grows with the database, and their memory hardly does.
 - File mode holds everything in memory.
 
 These are medians from one run of the ERP application on a laptop with a local PostgreSQL. Each order brought its invoice, payment, journal entries and lines. All of them belong to eight customers, which is harder than real data. The copies past the first million have no change log. Measure your own data and hardware with `BK_SCALE=40000 go test -run TestScale -v .` in the ERP repository.
@@ -4210,6 +4213,27 @@ These are medians from one run of the ERP application on a laptop with a local P
 | Tax return over 800,000 lines | 0.5 s (80,000 lines) | 4.4 s |
 
 The same run opens the list and the first record of every page. The tax return was the only one above half a second. The orders in this data fall on a few days, so the tables of totals are small. With years of trade they have a row per day and group, such as a ledger account.
+
+#### Change the definitions of a large database
+
+`plan` and `migrate` leave long lists in PostgreSQL. They compare the old definitions with the new ones and read only the lists whose records can be wrong or different under the new ones. The other records were checked when they were saved, and nothing about them changed. When the comparison is not certain, all lists are read. Everything is read as it was at one moment, so people can go on working during a plan.
+
+- `-all` looks at every record again, and not only at the lists that change.
+- Records that a change rewrites are held in memory until they are stored in one transaction. A new required field with a default does that to every record of its list, and so does a new formula. Count on about 26 KB for each record with some 40 fields. For a list with more records than fit, add the field as optional, fill it in parts, and make it required afterwards.
+- A save between the plan and its last step stops `migrate` with a conflict, and nothing changes. Run it again, and choose a quiet moment for a change that takes minutes.
+- The account that runs `plan` or `migrate` needs the right to make temporary views in the database, which PostgreSQL gives everybody unless you took it away.
+
+These figures come from one GitHub machine with four processors, on the ERP application. The time includes opening the database.
+
+| | 1 million records, before | 1 million records | 10.8 million records |
+| --- | --- | --- | --- |
+| Plan a changed page or an optional field | 77 s, 6.8 GB | 5 s, 0.1 GB | 5 s, 0.1 GB |
+| Plan a new rule for the orders | 78 s, 7.2 GB | 25 s, 0.5 GB | 280 s, 0.5 GB |
+| Plan a formula on every order line | not done in 20 minutes | 60 s, 3.1 GB | not measured |
+| Store that formula | not measured | 95 s, 3.3 GB | not measured |
+| Check every record | 33 s, 5.2 GB | 65 s, 1.2 GB | 19 min, 1.1 GB |
+
+The database with a million records has 40,000 orders with 120,000 lines, and the larger one ten times as many. By the figure for each record above, the formula would need about 31 GB on the larger one. That is an estimate. `BK_CHANGE=field go test -run TestDefinitionsAtScale -v .` in the ERP repository repeats a measurement on the database that `TestScale` filled.
 
 File mode writes its complete state file on every save. Use PostgreSQL for more than a few thousand records.
 

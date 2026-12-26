@@ -357,7 +357,7 @@ func (a *Engine) wind(s *State) {
 		if len(clocks) == 0 {
 			continue
 		}
-		for _, x := range slices.Clone(s.all(r.Route)) {
+		for x := range a.each(s, r.Route) {
 			for _, c := range clocks {
 				if x[c.target] == nil && x[c.state] == nil {
 					if v := a.inherited(*s, r, *r.field(c.Target), x); v != nil {

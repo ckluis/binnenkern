@@ -5,3 +5,7 @@ cd "$(dirname "$0")/.."
 source tests/scratch.sh
 scratch_db upgrade
 BK_UPGRADE_TEST_DATABASE="postgres://127.0.0.1/$db?sslmode=disable" go test -race -count=1 -run '^TestUpgradeDatabase$' -v ./framework
+drop_db
+# The same with every list left in PostgreSQL.
+scratch_db upgrade_long
+BK_KEEP=0 BK_UPGRADE_TEST_DATABASE="postgres://127.0.0.1/$db?sslmode=disable" go test -race -count=1 -run '^TestUpgradeDatabase$' -v ./framework

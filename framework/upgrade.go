@@ -23,6 +23,7 @@ func (a *Engine) upgrade(old State, all bool) (State, error) {
 	if s.index == nil {
 		s.index = &index{rows: old.Rows}
 	}
+	s.crowds = map[string]*crowd{}
 	if e := a.addRecords(&s); e != nil {
 		return old, e
 	}
@@ -54,7 +55,7 @@ func (a *Engine) upgrade(old State, all bool) (State, error) {
 	}
 	for route, ids := range s.touched {
 		for id := range ids {
-			if x := old.find(route, id); x != nil {
+			if x := s.before(route, id); x != nil {
 				s.edit(route, id)["version"] = float64(num(x["version"]) + 1)
 			}
 		}
@@ -116,13 +117,7 @@ func (a *Engine) fillRequired(s *State) error {
 				if f.Optional || f.Formula != "" {
 					continue
 				}
-				var ids []int
-				for _, x := range s.all(r.Route) {
-					if x[f.Key] == nil {
-						ids = append(ids, num(x["id"]))
-					}
-				}
-				for _, id := range ids {
+				for id := range a.near(s, r.Route, a.lacking(s, r, f)) {
 					v := a.inherited(*s, r, f, s.find(r.Route, id))
 					if v == nil {
 						// A listed record knows its own value better than the default does.
@@ -167,10 +162,8 @@ func (a *Engine) fillRequired(s *State) error {
 				if a.defaultFor(f) == nil {
 					return fmt.Errorf("%d saved %s have no %s. Give the field a default, or make it optional", short[f.Name], r.Route, f.Name)
 				}
-				for _, x := range slices.Clone(s.all(r.Route)) {
-					if x[f.Key] == nil {
-						s.edit(r.Route, num(x["id"]))[f.Key] = a.defaultFor(f)
-					}
+				for id := range a.near(s, r.Route, a.lacking(s, r, f)) {
+					s.edit(r.Route, id)[f.Key] = a.defaultFor(f)
 				}
 			}
 		}
@@ -209,7 +202,7 @@ func (a *Engine) catchUp(s *State) {
 		for _, r := range a.model {
 			for _, f := range r.Fields {
 				if f.Ends != nil {
-					for _, x := range slices.Clone(s.all(r.Route)) {
+					for x := range a.each(s, r.Route) {
 						if from, ok := dated(x[r.field(f.Ends.From).Key]); ok && x[f.Key] == nil && x[r.field(f.Ends.length()).Key] != nil {
 							s.edit(r.Route, num(x["id"]))[f.Key] = f.Ends.of(from, num(x[r.field(f.Ends.length()).Key]))
 						}
@@ -218,7 +211,7 @@ func (a *Engine) catchUp(s *State) {
 				if f.Follows == "" {
 					continue
 				}
-				for _, x := range slices.Clone(s.all(r.Route)) {
+				for x := range a.each(s, r.Route) {
 					if v := a.trailing(s, r, f, x); v != x[f.Key] {
 						s.edit(r.Route, num(x["id"]))[f.Key] = v
 						moved = true
