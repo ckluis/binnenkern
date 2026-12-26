@@ -446,7 +446,7 @@ func (a *Engine) drop(s *State, r Resource, id int) error {
 			}
 		}
 	}
-	if e := a.lockedRecord(s, r, x); e != nil {
+	if e := a.lockedRecord(s, r, x, nil); e != nil {
 		return e
 	}
 	old := maps.Clone(x)

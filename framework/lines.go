@@ -260,7 +260,7 @@ func (a *Engine) saveDocument(s *State, r Resource, id int, input Row, runRule b
 		return nil, fmt.Errorf("the lines of %s #%d can no longer change", r.Route, id)
 	}
 	if len(lines) > 0 && !create {
-		if e = a.lockedRecord(s, r, before); e != nil {
+		if e = a.lockedRecord(s, r, before, nil); e != nil {
 			return nil, e
 		}
 	}

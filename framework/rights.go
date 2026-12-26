@@ -208,6 +208,9 @@ func (a *Engine) Rights() []string {
 		for _, field := range l.Dates {
 			say("lock %s closes %s through %s of %s %s", name, field, l.Date, l.Resource, l.Scope)
 		}
+		for _, field := range slices.Sorted(slices.Values(l.Later)) {
+			say("lock %s lets %s change later", name, field)
+		}
 	}
 	if p := a.config.Portal; p != nil {
 		for _, role := range slices.Sorted(slices.Values(p.Stewards)) {

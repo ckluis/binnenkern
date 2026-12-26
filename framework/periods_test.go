@@ -46,6 +46,9 @@ func closing(t *testing.T) string {
 			if r := r.(map[string]any); r["route"] == "entries" {
 				r["fields"] = append(r["fields"].([]any), decode(`{"name":"jrn_date","label":"Date","type":"date","description":"Date.","default":"$today"}`))
 			}
+			if r := r.(map[string]any); r["route"] == "orders" {
+				r["fields"] = append(r["fields"].([]any), decode(`{"name":"sor_seen","label":"Seen","type":"string","description":"Seen.","optional":true}`))
+			}
 		}
 		return append(list, decode(`{"route":"months","table":"month_mon","fields":[
 			{"name":"mon_id","label":"Month ID","type":"integer","description":"Month ID."},
@@ -58,7 +61,7 @@ func closing(t *testing.T) string {
 		app["Views"].(map[string]any)["months"] = decode(`{"closed":[{"Field":"mon_status","Op":"eq","Values":["Closed"]}]}`)
 		app["Lifecycles"].(map[string]any)["mon_status"] = decode(`{"Resource":"months","Allowed":{"":["Closed"],"Closed":["Open"],"Open":["Closed"]},"Via":{"Open":"reopen_month"},"ActionOnly":true}`)
 		app["Actions"].(map[string]any)["reopen_month"] = decode(`{"Description":"Reopen a month.","Resource":"months","Require":{"mon_status":"Closed"},"Set":{"mon_status":"Open"}}`)
-		app["Locks"] = decode(`{"months":{"Resource":"months","Scope":"closed","Date":"mon_end","Dates":["jrn_date","sor_date"],"Message":"The books are closed through {date}."}}`)
+		app["Locks"] = decode(`{"months":{"Resource":"months","Scope":"closed","Date":"mon_end","Dates":["jrn_date","sor_date"],"Later":["sor_seen"],"Message":"The books are closed through {date}."}}`)
 		app["Policies"].(map[string]any)["books"].(map[string]any)["Create"] = decode(`["entries"]`)
 		app["Reports"].(map[string]any)["position"] = decode(`{"Description":"Debits less credits up to the end of a period.","Collections":{
 			"flow":{"Resource":"entry_lines","Date":"jln_jrn_fk.jrn_date","Sum":"jln_debit","Less":"jln_credit","Groups":["jln_lac_fk"],"NetBy":["jln_lac_fk"]},
@@ -139,6 +142,9 @@ func TestPeriodsAndLocks(t *testing.T) {
 	has(t, a.do("POST", "/api/actions/confirm_order", `{"id":1,"version":1}`, 422), "closed through")
 	a.do("POST", "/api/entries", entry("2026-02-01", "1"), 200)
 	has(t, a.get("/months"), "closed 2026-01-31")
+	// What the lock names as later still changes, and nothing else along with it.
+	has(t, a.do("PATCH", "/api/orders/1", `{"sor_version":1,"sor_seen":"Yes","sor_date":"2026-02-01"}`, 422), "closed through")
+	a.do("PATCH", "/api/orders/1", `{"sor_version":1,"sor_seen":"Yes"}`, 200)
 	// The same day cannot close twice, nor an earlier one.
 	a.do("POST", "/api/months", `{"mon_end":"2026-01-15"}`, 422)
 
@@ -154,7 +160,7 @@ func TestPeriodsAndLocks(t *testing.T) {
 	a.do("POST", "/api/actions/reopen_month", `{"id":2,"version":1}`, 200)
 	a.do("POST", "/api/actions/reopen_month", `{"id":1,"version":1}`, 200)
 	a.do("POST", "/api/entries", entry("2026-01-31", "1"), 200)
-	a.do("PATCH", "/api/orders/1", `{"sor_version":1,"sor_date":"2026-02-01"}`, 200)
+	a.do("PATCH", "/api/orders/1", `{"sor_version":2,"sor_date":"2026-02-01"}`, 200)
 }
 
 func TestLockDefinitions(t *testing.T) {
@@ -165,6 +171,9 @@ func TestLockDefinitions(t *testing.T) {
 		`{"Resource":"months","Date":"mon_end","Dates":["jrn_name"]}`,
 		`{"Resource":"months","Date":"mon_end","Dates":["mon_end"]}`,
 		`{"Resource":"months","Date":"mon_end","Scope":"none","Dates":["jrn_date"]}`,
+		`{"Resource":"months","Date":"mon_end","Dates":["jrn_date"],"Later":["jrn_none"]}`,
+		`{"Resource":"months","Date":"mon_end","Dates":["jrn_date"],"Later":["jrn_date"]}`,
+		`{"Resource":"months","Date":"mon_end","Dates":["jrn_date"],"Later":["mon_status"]}`,
 	} {
 		dir := closing(t)
 		file := filepath.Join(dir, "app.json")

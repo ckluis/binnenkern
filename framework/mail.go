@@ -876,20 +876,12 @@ func (a *Engine) sendMail(m *mailing, form url.Values, uploads ...receivedFile) 
 	if then != "" && m.Emails.Then != "" {
 		in[m.Emails.Then] = then
 	}
-	// What somebody typed never becomes an address.
-	hide := func(text string) string {
-		text = strings.ReplaceAll(text, answerKept, "")
-		if own := now.answerLink(route, id); own != "" {
-			text = strings.ReplaceAll(text, own, answerKept)
-		}
-		return text
-	}
-	in[m.Emails.Body] = hide(body)
+	in[m.Emails.Body] = a.answersHidden(body, route, id)
 	if !m.keepsStyled(in, shape) {
 		return nil, refuse("This email has too much formatting. Make it shorter, or send a part as a file.")
 	}
 	if text, ok := in[m.Emails.Styled].(string); ok {
-		in[m.Emails.Styled] = hide(text)
+		in[m.Emails.Styled] = a.answersHidden(text, route, id)
 	}
 	x, e := m.full.applyDocument(&s, *m.r, 0, in, true, keptAction)
 	if e != nil {
@@ -1317,11 +1309,8 @@ func (a *Engine) writeLetter(m *mailing, x Row, report ...*digest) (*letter, err
 	if m.styled != "" {
 		styled = argString(x, m.styled)
 	}
-	if route, id := splitRecord(x[m.about]); a.mayAnswer(route) {
-		body, styled = a.answersSent(body, route, id), a.answersSent(styled, route, id)
-	} else {
-		body, styled = a.answersShown(body), a.answersShown(styled)
-	}
+	route, id := splitRecord(x[m.about])
+	body, styled = a.answersSent(body, route, id), a.answersSent(styled, route, id)
 	to, e := addresses(argString(x, m.to))
 	if e != nil {
 		return nil, e

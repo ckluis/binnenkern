@@ -10,11 +10,13 @@ import (
 // Lock closes a stretch of time. Every record of Resource inside Scope closes
 // the days up to its Date, such as the months an accountant has finished. No
 // record with one of the Dates can then be added to those days, moved into or
-// out of them, or changed there.
+// out of them, or changed there. Later names fields that still can, such as the
+// status of units that go back after their month.
 type Lock struct {
 	Resource, Date string
 	Scope          string   `json:"Scope,omitempty"`
 	Dates          []string `json:"Dates"`
+	Later          []string `json:"Later,omitempty"`
 	Message        string   `json:"Message,omitempty"`
 }
 
@@ -32,6 +34,12 @@ func (a *Engine) checkLocks() error {
 			at := a.dated(key)
 			if at == nil || at.Route == l.Resource || a.isLine(at.Route) || at.field(key).Type != "date" || at.field(key).protected() {
 				return fmt.Errorf("invalid date %s in lock %s", key, name)
+			}
+		}
+		for i, key := range l.Later {
+			at := a.dated(key)
+			if at == nil || slices.Contains(l.Later[:i], key) || slices.Contains(l.Dates, key) || at.field(key).Formula != "" || !slices.ContainsFunc(l.Dates, func(day string) bool { return at.field(day) != nil }) {
+				return fmt.Errorf("invalid later field %s in lock %s", key, name)
 			}
 		}
 	}
@@ -76,15 +84,22 @@ func (l Lock) refuse(day string) error {
 }
 
 // lockedRecord refuses a change to a record that is dated in a closed stretch.
-func (a *Engine) lockedRecord(s *State, r Resource, rows ...Row) error {
+// Before is nil for a new one, and x is nil for one that goes.
+func (a *Engine) lockedRecord(s *State, r Resource, before, x Row) error {
 	for _, l := range a.config.Locks {
+		// A formula can still settle, such as what was paid back on an old credit.
+		if before != nil && x != nil && !slices.ContainsFunc(r.Fields, func(f Field) bool {
+			return f.Formula == "" && f.Key != "version" && before[f.Key] != x[f.Key] && (f.Own == nil || !f.Own.Late) && !slices.Contains(l.Later, f.Name)
+		}) {
+			continue
+		}
 		for _, key := range l.Dates {
 			f := r.field(key)
 			if f == nil {
 				continue
 			}
 			through := a.closedThrough(s, l, 0)
-			for _, x := range rows {
+			for _, x := range []Row{before, x} {
 				if day := argString(x, f.Key); day != "" && day <= through {
 					return l.refuse(through)
 				}
@@ -99,15 +114,8 @@ func (a *Engine) enforceLocks(s *State, r Resource, before, x Row) error {
 	if len(a.config.Locks) == 0 {
 		return nil
 	}
-	// A formula can still settle, such as what was paid back on an old credit. So
-	// does what follows another record, such as the state of the order on its hours.
-	entered := before == nil || slices.ContainsFunc(r.Fields, func(f Field) bool {
-		return f.Formula == "" && (f.Follows == "" || f.Type == "date") && f.Key != "version" && before[f.Key] != x[f.Key] && (f.Own == nil || !f.Own.Late)
-	})
-	if entered {
-		if e := a.lockedRecord(s, r, before, x); e != nil {
-			return e
-		}
+	if e := a.lockedRecord(s, r, before, x); e != nil {
+		return e
 	}
 	for _, l := range a.config.Locks {
 		if l.Resource != r.Route {

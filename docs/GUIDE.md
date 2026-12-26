@@ -751,7 +751,7 @@ A line has `Kind` with its meaning, `Name`, `Amounts`, and `Group` with the reco
 }}
 ```
 
-Every `periods` record in the `closed` view closes all days through its `per_end`. A record with one of the `Dates` can then no longer be added on those days, moved into or out of them, or changed there. That holds for people, roles, actions, workflows and MCP alike, also for a role that cannot see the periods. If any step of an action is refused, nothing of the action is saved. Formulas still settle, and so do fields with `follows`.
+Every `periods` record in the `closed` view closes all days through its `per_end`. A record with one of the `Dates` can then no longer be added on those days, moved into or out of them, or changed there. That holds for people, roles, actions, workflows and MCP alike, also for a role that cannot see the periods. If any step of an action is refused, nothing of the action is saved. Formulas still settle. `"Later": ["out_status"]` in the lock names fields that can change after that, such as the status of units that go back later.
 
 Only days that are over can be closed, and closing goes forward. To undo it, let an action move the record out of the scope, starting with the last one. `closedThrough "books"` gives a page the last closed day. `$lastMonthEnd` is a default for the date of the next one.
 
@@ -3484,7 +3484,7 @@ This makes a flood slow and costly. It does not stop somebody with thousands of 
 ```
 
 - **The address:** `/portal/answer/prices/12-` and a secret that belongs to this record and to whoever `Party` names. The server works it out with its own key, so nothing is stored. Another party gets another address. Whoever has the address can answer, so send it only to them.
-- **Where people find it:** the word `{answer page}` in a [mail text](#send-emails-about-a-record) becomes the address. Without `BINNENKERN_ADDRESS` its paragraph is left out. In a template, `{{answer_page "supplier_quotes" $id}}` gives the path to whoever may run `Action`, and nothing to others. An email is kept without the address, and whoever reads it there sees `[private link]`. The address is put in when the email leaves.
+- **Where people find it:** the word `{answer page}` in a [mail text](#send-emails-about-a-record) becomes the address. Without `BINNENKERN_ADDRESS` its paragraph is left out. In a template, `{{answer_page "supplier_quotes" $id}}` gives the path to whoever may run `Action`, and nothing to others. An email is kept without the address, also that of another record, and whoever reads it there sees `[private link]`. The address is put in when the email leaves.
 - **How long it works:** as long as the record is in the view `Scope`. `Answered` is the part of it that has an answer, which can still change. Later the page says that it is closed.
 - **What they see:** `Fields` of the record, or of a record it links to, and the `Columns` of its lines. Personal and restricted fields are refused at the start, and `Names` gives a field another label.
 - **What happens:** the first answer saves the inputs and runs `Action` in one step. A later one only saves. `Decline` runs its own action. The rules of the application count as they do for anybody else, and history shows that the answer came from outside.

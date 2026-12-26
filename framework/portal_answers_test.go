@@ -139,9 +139,25 @@ func TestEmailsKeepNoAddressForAnswers(t *testing.T) {
 			t.Fatal(got)
 		}
 	}
+	// The address of another record is hidden as well, and finds its way back.
+	other := c.offer(2, "Rolls", true)
+	both := "This one: " + link + "\nThat one: " + c.a.answerLink("offers", other)
+	kept = c.a.answersHidden(both+" [[answer page]][[answer page costs/2]]", "offers", id)
+	if want := fmt.Sprintf("This one: %s\nThat one: [[answer page costs/%d]] ", answerKept, other); kept != want {
+		t.Fatal(kept)
+	}
+	if got := c.a.answersSent(kept, "offers", id); got != both+" " {
+		t.Fatal(got)
+	}
+	lacks(t, c.a.answersShown(kept), "answer page")
+	// A wrong secret opens nothing, so it stays as somebody typed it.
+	wrong := link[:len(link)-4] + "0000"
+	if got := c.a.answersHidden(wrong, "offers", id); got != wrong {
+		t.Fatal(got)
+	}
 	// Somebody who cannot answer gets no address from a template either.
 	b := c.a.as(Identity{Login: "eve", User: 1, Role: "helper"})
-	if b.mayAnswer("offers") || strings.Contains(b.mailText("One\n\n{answer page}", "offers", id, ""), "/answer/") {
+	if b.mayAnswer("offers") || strings.Contains(b.mailText("One\n\n{answer page}", "offers", id, ""), "/answer/") || strings.Contains(b.answersSent(kept, "offers", id), "/answer/") {
 		t.Fatal("a helper gets the address")
 	}
 }

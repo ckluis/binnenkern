@@ -241,10 +241,14 @@ func (a *Engine) answerLink(route string, id int) string {
 }
 
 // answerKept stands for the address in an email that is kept. Everybody who sees
-// the record can read the email, and whoever has the address can answer.
+// the record can read the email, and whoever has the address can answer. The
+// address of another record keeps its name and number.
 const answerKept = "[[answer page]]"
 
-var answerAddress = regexp.MustCompile(`https?://[^\s"'<>]*/answer/[a-z0-9_-]+/[0-9]+-[0-9a-f]{40}`)
+var (
+	answerAddress = regexp.MustCompile(`https?://[^\s"'<>]*/answer/([a-z0-9_-]+)/([0-9]+)-([0-9a-f]{40})`)
+	answerStands  = regexp.MustCompile(`\[\[answer page(?: ([a-z0-9_-]+)/([0-9]+))?\]\]`)
+)
 
 // mayAnswer tells whether somebody can enter the answer as well.
 func (a *Engine) mayAnswer(route string) bool {
@@ -260,26 +264,73 @@ func (a *Engine) answersKept(text string) string {
 	return answerAddress.ReplaceAllString(text, answerKept)
 }
 
-// answersShown is the text of an email for who reads it here.
-func (a *Engine) answersShown(text string) string {
-	return strings.ReplaceAll(text, answerKept, "["+a.say("private link")+"]")
-}
-
-// answersSent puts the address back into an email that goes out, also when the
-// record is closed by then.
-func (a *Engine) answersSent(text, route string, id int) string {
-	if !strings.Contains(text, answerKept) {
+// answersHidden takes the addresses out of an email about a record, so that
+// answersSent can put them back. What somebody typed never becomes an address.
+func (a *Engine) answersHidden(text, route string, id int) string {
+	text = answerStands.ReplaceAllString(text, "")
+	root := a.main()
+	if p := root.config.Portal; p == nil || len(p.Answers) == 0 {
 		return text
 	}
-	root, to := a.main(), ""
-	if name, c := root.config.Portal.answer(route); c != nil {
-		if x := a.writer().state.find(route, id); x != nil {
-			if mark, e := root.answerMark(name, c, x); e == nil {
-				to = fmt.Sprintf("%s%s/answer/%s/%d-%s", strings.TrimSuffix(root.opt.Address, "/"), root.portalBase(), name, id, mark)
-			}
+	return answerAddress.ReplaceAllStringFunc(text, func(at string) string {
+		m := answerAddress.FindStringSubmatch(at)
+		c, ok := root.config.Portal.Answers[m[1]]
+		if !ok {
+			return at
 		}
+		n := parseID(m[2])
+		if mark := a.answerSecret(m[1], n); mark == "" || !hmac.Equal([]byte(mark), []byte(m[3])) {
+			return at
+		}
+		if c.Resource == route && n == id {
+			return answerKept
+		}
+		return fmt.Sprintf("[[answer page %s/%d]]", m[1], n)
+	})
+}
+
+// answerSecret is the secret of a record, also when it is closed by now.
+func (a *Engine) answerSecret(name string, id int) string {
+	root := a.main()
+	c, ok := root.config.Portal.Answers[name]
+	if !ok {
+		return ""
 	}
-	return strings.ReplaceAll(text, answerKept, to)
+	x := a.writer().state.find(c.Resource, id)
+	if x == nil {
+		return ""
+	}
+	mark, _ := root.answerMark(name, &c, x)
+	return mark
+}
+
+// answersShown is the text of an email for who reads it here.
+func (a *Engine) answersShown(text string) string {
+	return answerStands.ReplaceAllLiteralString(text, "["+a.say("private link")+"]")
+}
+
+// answersSent puts the addresses back into an email that goes out.
+func (a *Engine) answersSent(text, route string, id int) string {
+	if !strings.Contains(text, answerKept[:len(answerKept)-2]) {
+		return text
+	}
+	root := a.main()
+	return answerStands.ReplaceAllStringFunc(text, func(at string) string {
+		m := answerStands.FindStringSubmatch(at)
+		name, n := m[1], parseID(m[2])
+		if name == "" {
+			name, _ = root.config.Portal.answer(route)
+			n = id
+		}
+		mark := ""
+		if root.config.Portal != nil {
+			mark = a.answerSecret(name, n)
+		}
+		if mark == "" || !a.mayAnswer(root.config.Portal.Answers[name].Resource) {
+			return "[" + a.say("private link") + "]"
+		}
+		return fmt.Sprintf("%s%s/answer/%s/%d-%s", strings.TrimSuffix(root.opt.Address, "/"), root.portalBase(), name, n, mark)
+	})
 }
 
 // answerPage gives the address to who can enter the answer as well. Whoever has
