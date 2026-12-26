@@ -1911,16 +1911,18 @@ In a page, `clocks "issues" .` returns each clock with its state, the time spent
 "Structures": {"materials": {"Label": "Bill of materials", "Resource": "boms", "Item": "bom_prd_made_fk", "Makes": "bom_quantity",
   "Usual": "prd_bom_usual_fk", "Lines": "bom_lines", "Part": "bml_prd_fk", "Quantity": "bml_quantity", "Extra": "bml_scrap", "Whole": "bml_whole",
   "Price": "prd_estimate", "Stock": "prd_free",
-  "Work": {"Lines": "bom_operations", "Station": "bmo_wks_fk", "Rate": "wks_rate", "Setup": "bmo_setup", "Each": "bmo_minutes"}}}
+  "Work": {"Lines": "bom_operations", "Station": "bmo_wks_fk", "Rate": "wks_rate", "Setup": "bmo_setup", "Each": "bmo_minutes", "Overhead": "wks_overhead"},
+  "Share": "bom_overhead_share", "Unit": "bom_overhead_unit"}}
 ```
 
 - `Makes` is how many units come out at once. `Extra` adds a percentage for waste, and `Whole` rounds up to whole units.
 - `Usual` is the link on an item to the structure it is normally made with. An item without one is bought.
 - `Work` adds the hours at each station and what they cost. `Setup` and `Each` are minutes.
+- Overhead is optional and comes on top. `Overhead` is an amount per hour at a station, `Share` a percentage of what the parts of one level cost, and `Unit` an amount for each unit that comes out.
 
 A structure that would lead back to its own item is refused when somebody saves it, and one can have twelve levels.
 
-In a page, `exploded "materials" .bom_id 10` returns the parts for ten units as `rows` in the order of a tree. Each has its `level`, `quantity`, `free`, `short` and `cost`. The totals are `material`, `labor`, `cost` and `each`. `usedIn "materials" .prd_id` lists what an item goes into. The same data is at `/api/structures/materials?id=1&quantity=10` and in the MCP tool `structure`. A role that cannot see the price or the rate gets no cost at all.
+In a page, `exploded "materials" .bom_id 10` returns the parts for ten units as `rows` in the order of a tree. Each has its `level`, `quantity`, `free`, `short` and `cost`. The totals are `material`, `labor`, `overhead`, `cost` and `each`. `usedIn "materials" .prd_id` lists what an item goes into. The same data is at `/api/structures/materials?id=1&quantity=10` and in the MCP tool `structure`. A role that cannot see the price or the rate gets no cost at all.
 
 ### Follow batches and serial numbers
 

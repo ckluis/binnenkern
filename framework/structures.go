@@ -29,14 +29,19 @@ type Structure struct {
 	Price string `json:"Price,omitempty"`
 	Stock string `json:"Stock,omitempty"`
 	Work  *Labor `json:"Work,omitempty"`
+	// Overhead of this level: Share is a percentage of what the parts cost, and
+	// Unit an amount for each unit that is made. Both are fields of Resource.
+	Share string `json:"Share,omitempty"`
+	Unit  string `json:"Unit,omitempty"`
 }
 
 // Labor is the work a structure takes. Setup and Each are minutes: once per
 // run, and for every unit that is made. Rate is a field of the station, for
-// one hour.
+// one hour, and Overhead is another one, for what an hour costs beside the work.
 type Labor struct {
 	Lines, Station, Rate, Each string
 	Setup                      string `json:"Setup,omitempty"`
+	Overhead                   string `json:"Overhead,omitempty"`
 }
 
 // maximumLevels keeps a structure readable and stops one that contains itself.
@@ -67,10 +72,13 @@ func (a *Engine) checkStructures() error {
 		if t.Price != "" && !countable(things.field(t.Price)) || t.Stock != "" && !countable(things.field(t.Stock)) {
 			return bad("names an unknown price or stock")
 		}
+		if t.Share != "" && !countable(r.field(t.Share)) || t.Unit != "" && !countable(r.field(t.Unit)) {
+			return bad("names an unknown overhead")
+		}
 		if w := t.Work; w != nil {
 			steps := a.resource(w.Lines)
 			station := steps.fieldOrNil(w.Station)
-			if a.config.Lines[w.Lines].Parent != t.Resource || station == nil || station.Ref == "" || !countable(a.resource(station.Ref).fieldOrNil(w.Rate)) || !countable(steps.field(w.Each)) || w.Setup != "" && !countable(steps.field(w.Setup)) {
+			if a.config.Lines[w.Lines].Parent != t.Resource || station == nil || station.Ref == "" || !countable(a.resource(station.Ref).fieldOrNil(w.Rate)) || w.Overhead != "" && !countable(a.resource(station.Ref).fieldOrNil(w.Overhead)) || !countable(steps.field(w.Each)) || w.Setup != "" && !countable(steps.field(w.Setup)) {
 				return bad("needs lines of work with a station, its rate and the minutes for each unit")
 			}
 		}
@@ -91,7 +99,8 @@ type structure struct {
 	part, quantity, extra, whole string
 	price, stock                 string
 	station, rate, setup, each   string
-	stations                     string
+	stations, overhead           string
+	share, unit                  string
 	money                        Field
 }
 
@@ -110,7 +119,7 @@ func (a *Engine) structured(name string, s *State) (*structure, error) {
 	things := a.resource(r.field(t.Item).Ref)
 	out := &structure{Structure: t, a: a, s: s, things: things, item: key(r, t.Item), makes: key(r, t.Makes), usual: key(things, t.Usual),
 		part: key(lines, t.Part), quantity: key(lines, t.Quantity), extra: key(lines, t.Extra), whole: key(lines, t.Whole),
-		price: key(things, t.Price), stock: key(things, t.Stock), money: Field{Type: "number"}}
+		price: key(things, t.Price), stock: key(things, t.Stock), share: key(r, t.Share), unit: key(r, t.Unit), money: Field{Type: "number"}}
 	if f := things.field(t.Price); f != nil {
 		out.money = *f
 	}
@@ -118,9 +127,13 @@ func (a *Engine) structured(name string, s *State) (*structure, error) {
 		steps := a.resource(w.Lines)
 		out.stations = steps.field(w.Station).Ref
 		out.station, out.setup, out.each, out.rate = key(steps, w.Station), key(steps, w.Setup), key(steps, w.Each), key(a.resource(out.stations), w.Rate)
+		out.overhead = key(a.resource(out.stations), w.Overhead)
 	}
 	return out, nil
 }
+
+// overheads tells whether anything besides parts and work costs money.
+func (t *structure) overheads() bool { return t.share+t.unit+t.overhead != "" }
 
 // needs is how much of a part goes into a quantity.
 func (t *structure) needs(of, line Row, quantity *big.Rat) *big.Rat {
@@ -145,15 +158,20 @@ type explodedPart struct {
 	item, of, structure    int
 	quantity, short        *big.Rat
 	price, material, labor *big.Rat
-	hours                  *big.Rat
+	hours, overhead        *big.Rat
 	loops                  bool
+}
+
+// cost is everything together.
+func (p *explodedPart) cost() *big.Rat {
+	return new(big.Rat).Add(new(big.Rat).Add(p.material, p.labor), p.overhead)
 }
 
 // explode walks through every level below a structure. It returns the parts
 // from top to bottom, with what the parts and the work of the top cost.
 func (t *structure) explode(id int, quantity *big.Rat, level int, above map[int]bool) ([]explodedPart, explodedPart) {
 	of := t.s.find(t.Resource, id)
-	top := explodedPart{item: num(of[t.item]), structure: id, quantity: quantity, material: new(big.Rat), labor: new(big.Rat), hours: new(big.Rat)}
+	top := explodedPart{item: num(of[t.item]), structure: id, quantity: quantity, material: new(big.Rat), labor: new(big.Rat), hours: new(big.Rat), overhead: new(big.Rat)}
 	if of == nil || above[top.item] || level > maximumLevels {
 		top.loops = of != nil
 		return nil, top
@@ -164,18 +182,19 @@ func (t *structure) explode(id int, quantity *big.Rat, level int, above map[int]
 	}
 	above[top.item] = true
 	var rows []explodedPart
+	parts := new(big.Rat)
 	for _, line := range t.a.lineRows(*t.s, t.Lines, id) {
 		x := t.s.find(t.things.Route, num(line[t.part]))
-		p := explodedPart{level: level, item: num(line[t.part]), of: id, quantity: t.needs(of, line, quantity), structure: num(x[t.usual]), labor: new(big.Rat), hours: new(big.Rat)}
+		p := explodedPart{level: level, item: num(line[t.part]), of: id, quantity: t.needs(of, line, quantity), structure: num(x[t.usual]), labor: new(big.Rat), hours: new(big.Rat), overhead: new(big.Rat)}
 		p.price = decimal(x[t.price])
 		var below []explodedPart
 		if p.structure > 0 {
 			var sum explodedPart
 			below, sum = t.explode(p.structure, p.quantity, level+1, above)
 			p.loops = sum.loops
-			p.material, p.labor, p.hours = sum.material, sum.labor, sum.hours
+			p.material, p.labor, p.hours, p.overhead = sum.material, sum.labor, sum.hours, sum.overhead
 			if p.quantity.Sign() > 0 {
-				p.price = new(big.Rat).Quo(new(big.Rat).Add(sum.material, sum.labor), p.quantity)
+				p.price = new(big.Rat).Quo(sum.cost(), p.quantity)
 			}
 		} else {
 			p.material = new(big.Rat).Mul(p.price, p.quantity)
@@ -183,6 +202,11 @@ func (t *structure) explode(id int, quantity *big.Rat, level int, above map[int]
 		top.material.Add(top.material, p.material)
 		top.labor.Add(top.labor, p.labor)
 		top.hours.Add(top.hours, p.hours)
+		top.overhead.Add(top.overhead, p.overhead)
+		if t.share != "" {
+			// A part that is made costs its work and overhead as well.
+			parts.Add(parts, p.cost())
+		}
 		top.loops = top.loops || p.loops
 		rows = append(append(rows, p), below...)
 	}
@@ -194,8 +218,18 @@ func (t *structure) explode(id int, quantity *big.Rat, level int, above map[int]
 			}
 			hours := minutes.Quo(minutes, big.NewRat(60, 1))
 			top.hours.Add(top.hours, hours)
-			top.labor.Add(top.labor, new(big.Rat).Mul(hours, decimal(t.s.find(t.stations, num(step[t.station]))[t.rate])))
+			station := t.s.find(t.stations, num(step[t.station]))
+			top.labor.Add(top.labor, new(big.Rat).Mul(hours, decimal(station[t.rate])))
+			if t.overhead != "" {
+				top.overhead.Add(top.overhead, new(big.Rat).Mul(hours, decimal(station[t.overhead])))
+			}
 		}
+	}
+	if t.share != "" {
+		top.overhead.Add(top.overhead, parts.Quo(parts.Mul(parts, decimal(of[t.share])), big.NewRat(100, 1)))
+	}
+	if t.unit != "" {
+		top.overhead.Add(top.overhead, new(big.Rat).Mul(quantity, decimal(of[t.unit])))
 	}
 	return rows, top
 }
@@ -327,7 +361,10 @@ func (a *Engine) exploded(name string, id int, quantity float64) (Row, error) {
 		}
 		if costs {
 			row["price"], row["material"], row["labor"] = t.money.round(p.price), t.money.round(p.material), t.money.round(p.labor)
-			row["cost"] = t.money.round(new(big.Rat).Add(p.material, p.labor))
+			row["cost"] = t.money.round(p.cost())
+			if t.overheads() {
+				row["overhead"] = t.money.round(p.overhead)
+			}
 		}
 		list = append(list, row)
 	}
@@ -336,8 +373,11 @@ func (a *Engine) exploded(name string, id int, quantity float64) (Row, error) {
 		out["levels"] = max(out["levels"].(int), p.level)
 	}
 	if costs {
-		sum := new(big.Rat).Add(top.material, top.labor)
+		sum := top.cost()
 		out["material"], out["labor"], out["cost"] = t.money.round(top.material), t.money.round(top.labor), t.money.round(sum)
+		if t.overheads() {
+			out["overhead"] = t.money.round(top.overhead)
+		}
 		out["each"] = t.money.round(new(big.Rat).Quo(sum, decimal(quantity)))
 	}
 	return out, nil
