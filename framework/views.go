@@ -538,6 +538,7 @@ func (v *view) functions(ctx Row) template.FuncMap {
 		"emails":       func(route string, id any) Row { return v.a.emails(route, idIn(id)) },
 		"assistant":    func() Row { return v.a.assistant() },
 		"hasAssistant": func() bool { return v.a.asks() || v.a.connects() },
+		"screenAt":     func(at string) Row { return v.a.placeOf(at) },
 		"assisted":     func(id any) Row { return v.a.assisted(idIn(id)) },
 		"cardOf":       v.a.namedRecord,
 		"recordings":   func(about ...any) []Row { return v.a.recordingsOf(about) },

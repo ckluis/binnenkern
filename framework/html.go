@@ -607,6 +607,11 @@ func (a *Engine) page(w http.ResponseWriter, r *http.Request, parts []string) {
 		html.Write(closed)
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	if c := a.config.Assistant; c != nil && c.Panel != "" && folder == pageFolder(c.Panel) {
+		// The panel stands beside other pages of this application, and in no
+		// page of somebody else.
+		w.Header().Set("Content-Security-Policy", strings.Replace(w.Header().Get("Content-Security-Policy"), "frame-ancestors 'none'", "frame-ancestors 'self'", 1))
+	}
 	// A page marked still has the scripts and does not renew itself, such as one
 	// with a call.
 	if strings.Contains(src, " live>") || strings.Contains(src, " still>") {

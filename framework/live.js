@@ -1,6 +1,9 @@
 // Progressive enhancement only. Links and forms retain their native destinations.
 const one=(selector,root=document)=>root.querySelector(selector)
 const all=(selector,root=document)=>Array.from(root.querySelectorAll(selector))
+// The assistant beside another page is a page in a frame.
+const helperIn=globalThis.self!==globalThis.top&&(()=>{try{return !!parent.bkPlace}catch{return false}})()
+const helperButton=()=>one('[data-helper]:not([data-ask])')||one('[data-helper]')
 const pageBase=document.currentScript.dataset.base||''
 // The services of a company next to the first are below its own address.
 const ownServices='own' in document.currentScript.dataset
@@ -988,6 +991,7 @@ function installCommands(){
   found=groups.flatMap(g=>found.filter(x=>x.group===g).slice(0,q?12:40))
   const at=found.findIndex(x=>x.group===say('Go to'))
   found.splice(at<0||/\d/.test(q)?0:found.length,0,...remote)
+  if(q&&helperButton())found.push({group:say('Assistant'),label:say('Ask the assistant: “{1}”',q),open:()=>helperAsk(q)})
   if(q&&globalSearch)found.push({group:say('Search'),label:say('Search all records for “{1}”',q),open:()=>{
    const url=new URL(globalSearch.href);url.searchParams.set('q',q);location.assign(url.href)
   }})
@@ -1036,6 +1040,7 @@ function installCommands(){
   if(url)items.push({group:say('More'),label:list.includes(url)?say('Unpin this view'):say('Pin this view'),hint:url,open:()=>{
    try{localStorage.setItem(viewStore,JSON.stringify(list.includes(url)?list.filter(x=>x!==url):[url,...list].slice(0,30)));notice(say('Saved on this device'))}catch{notice(say('Local storage is unavailable'))}
   }})
+  if(helperButton())items.push({group:say('More'),label:say('Assistant beside the page'),hint:'⌘ J',open:()=>helperOpen()})
   items.push({group:say('More'),label:say('Keyboard shortcuts'),hint:'?',open:shortcuts})
   document.dispatchEvent(new Event('bk-search'));popup.showModal();render();search.focus()
   load(++opened,at)
@@ -1080,7 +1085,7 @@ function shortcuts(){
  box.className='bk-ask bk-keys';title.textContent=say('Keyboard shortcuts')
  const rows=rowsAt().length>0,own=new Map(all('[data-hotkey]').filter(x=>!x.closest('dialog')).map(x=>[x.dataset.hotkey,x.getAttribute('aria-label')||x.title||x.textContent.trim()]))
  const pressed=new Map(all('[data-press]').filter(x=>x.offsetParent&&!x.closest('dialog,[popover]')).map(x=>[x.dataset.press,x.title||x.getAttribute('aria-label')||x.textContent.trim()]))
- for(const [key,text] of [['⌘ K',say('Commands and search')],...rows?[['J K',say('Next and previous row')],['Enter',say('Open the row')]]:[],...one('[data-pick]')?[['X',say('Select the row')]]:[],...one('[data-key][data-edits]:not([data-edits=""])')?[['E',say('Edit the row, and Tab to the next field')],['← →',say('Go from value to value, Enter edits')]]:[],...(subjects()?.keys||[]).map(k=>[k.key,say('Change: {1}',k.label)]),...own,...pressed,...quickSearch()?[['/',say('Search this list')]]:[],...createLink()||one('[data-commands]')&&!pressed.has('c')&&!own.has('c')?[['C',say('Create a record')]]:[],...dialog?[['J K',say('Next and previous record in the side panel')]]:[],[say('Esc'),say('Close')],['?',say('This list')]]){
+ for(const [key,text] of [['⌘ K',say('Commands and search')],...helperButton()?[['⌘ J',say('Assistant beside the page')]]:[],...rows?[['J K',say('Next and previous row')],['Enter',say('Open the row')]]:[],...one('[data-pick]')?[['X',say('Select the row')]]:[],...one('[data-key][data-edits]:not([data-edits=""])')?[['E',say('Edit the row, and Tab to the next field')],['← →',say('Go from value to value, Enter edits')]]:[],...(subjects()?.keys||[]).map(k=>[k.key,say('Change: {1}',k.label)]),...own,...pressed,...quickSearch()?[['/',say('Search this list')]]:[],...createLink()||one('[data-commands]')&&!pressed.has('c')&&!own.has('c')?[['C',say('Create a record')]]:[],...dialog?[['J K',say('Next and previous record in the side panel')]]:[],[say('Esc'),say('Close')],['?',say('This list')]]){
   const line=document.createElement('div'),dt=document.createElement('dt'),dd=document.createElement('dd')
   for(const k of key.split(' ')){const kbd=document.createElement('kbd');kbd.textContent=k.length===1?k.toUpperCase():k;dt.append(kbd)}
   dd.textContent=text;line.append(dt,dd);list.append(line)

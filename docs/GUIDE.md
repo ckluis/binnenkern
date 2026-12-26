@@ -1250,6 +1250,20 @@ In a page, `assistant` gives the name of the model, `chats` of the caller, `spen
 
 `do` can also be `stop` and `remove`, and `about` starts a conversation on a record, such as `orders/9`. The page is `/assistant` unless `Page` names another. A part with `data-watch="assistant_chats"` shows an answer as soon as it is there.
 
+**On every page.** The assistant can stand beside the work. Name a page for it with `"Panel": "assistant_panel"`: one conversation without a menu, in a `<main live>`. A button with `data-helper="/assistant_panel"` opens and closes it, as do ⌘ J and the search box, where a question can be typed at once. `data-full="/assistant"` adds a way to the full page. The panel stays open while somebody goes from page to page, and only pages of the same site can show it in a frame.
+
+The panel tells the assistant what is on the screen: a record, or a list with its view, its conditions and its search words. Give the form `<input type="hidden" name="at" value="{{query "at"}}">` and `<input type="hidden" name="panel" value="1">`; the framework keeps `at` right. `screenAt (query "at")` gives `kind`, `title` and `href` for showing it, or nothing when the person cannot open it. A button with `data-ask="Catch me up on this"` beside `data-helper` asks that at once. The assistant then reads the fields, the history, the emails and the messages of the record, as far as the person sees them.
+
+**Help with writing.** A button in a form with `data-write="issues/9"` opens a small window that writes a draft, or makes the text in the form shorter, friendlier, more formal, correct, or another language. The record after `data-write` is what a draft is about, and can be empty. The text is that of the first `textarea` with a name, or of the field in `data-for`. Nothing goes into the form before the person has read it, and nothing is sent or saved. Formatting in the old text is lost, and undo brings it back. Each text counts in the budget like a question.
+
+```html
+<button type="button" data-helper="/assistant_panel" data-full="/assistant">Assistant</button>
+<form action="/api/emails" method="post"><textarea name="body"></textarea>
+  <button type="button" data-write="issues/{{.iss_id}}">Help me write</button></form>
+```
+
+Programs can post `do`, `text`, `wish` and `about` to `/api/assistant/write` as a signed-in person, and get `text`. `do` is `draft`, `shorter`, `friendlier`, `formal`, `correct` or `translate`, and a translation needs the language in `wish`.
+
 ### Call each other
 
 People talk with each other from a channel, a direct message or a meeting, with sound, cameras and one shared screen, up to sixteen at a time. Nothing needs another service: the server passes everything on itself. It records nothing, unless you [allow it](#record-calls) and everybody in the call agrees.

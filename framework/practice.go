@@ -18,6 +18,10 @@ func (PracticeModel) Name() string { return "Practice model" }
 
 var (
 	practiceNumber = regexp.MustCompile(`(?i)\b[a-z]{2,4}-\d+\b`)
+	practiceStory  = regexp.MustCompile(`(?i)\b(catch me up|what happened|what is open|what is next)\b`)
+	practiceScreen = regexp.MustCompile(`a record in the list (\w+) with the id (\d+)`)
+	practiceTask   = regexp.MustCompile(`(?m)^Task: (\w+)\.`)
+	practiceWish   = regexp.MustCompile(`(?m)^wish: (.+)$`)
 	practiceNew    = regexp.MustCompile(`(?i)^(?:please )?(?:add|create|make|new)(?: an?| the)? ([\p{L} ]+?)(?: called| named|:) (.+?)[.]?$`)
 )
 
@@ -31,12 +35,19 @@ func (PracticeModel) Answer(ctx context.Context, q ModelQuestion) (ModelAnswer, 
 			at = i
 		}
 	}
+	if len(q.Tools) == 0 {
+		return practiceText(q), nil
+	}
 	asked, after := q.Said[at].Text, q.Said[at+1:]
+	asked, screen, _ := strings.Cut(asked, "\n\n(On the screen now: ")
 	say := func(text string) (ModelAnswer, error) { return ModelAnswer{Text: text}, nil }
 	call := func(text, name string, in Row) (ModelAnswer, error) {
 		return ModelAnswer{Text: text, Calls: []ModelCall{{ID: fmt.Sprintf("p%d", len(q.Said)), Name: name, In: in}}}, nil
 	}
 	if len(after) == 0 {
+		if m := practiceScreen.FindStringSubmatch(screen); m != nil && practiceStory.MatchString(asked) {
+			return call("", "story", Row{"record": m[1] + "/" + m[2]})
+		}
 		if number := practiceNumber.FindString(asked); number != "" {
 			return call("", "search", Row{"words": number})
 		}
@@ -135,6 +146,26 @@ func (PracticeModel) Answer(ctx context.Context, q ModelQuestion) (ModelAnswer, 
 			out += "- " + argString(y, "number") + practiceTitle(y) + "\n"
 		}
 		return say(out)
+	case "story":
+		var x struct {
+			Number  string
+			Record  Row
+			History []struct{ At, Who, Text string }
+			Emails  []struct{ At, By, Subject string }
+		}
+		if e := json.Unmarshal([]byte(last.Text), &x); e != nil {
+			return ModelAnswer{}, e
+		}
+		out := x.Number + practiceTitle(x.Record) + ". The newest first:\n"
+		for i, y := range x.History {
+			if i < 4 {
+				out += "- " + cut(y.At, 10) + " " + strings.TrimSpace(y.Who+": "+y.Text) + "\n"
+			}
+		}
+		if len(x.Emails) > 0 {
+			out += "- The last email, from " + x.Emails[0].By + ": " + x.Emails[0].Subject + "\n"
+		}
+		return say(out)
 	case "search":
 		var x []Row
 		if e := json.Unmarshal([]byte(last.Text), &x); e != nil {
@@ -157,4 +188,33 @@ func practiceTitle(x Row) string {
 		}
 	}
 	return ""
+}
+
+// practiceText does something simple with a text that somebody is writing.
+func practiceText(q ModelQuestion) ModelAnswer {
+	task, wish := "", ""
+	if m := practiceTask.FindStringSubmatch(q.Rules); m != nil {
+		task = m[1]
+	}
+	if m := practiceWish.FindStringSubmatch(q.Rules); m != nil {
+		wish = m[1]
+	}
+	_, text, _ := strings.Cut(q.Said[len(q.Said)-1].Text, "The text now:\n")
+	switch task {
+	case "draft":
+		out := "Hello,\n\nThank you for your message. " + strings.TrimRight(wish, ".") + "."
+		if wish == "" {
+			out = "Hello,\n\nThank you for your message. [what you want to say]"
+		}
+		return ModelAnswer{Text: out + "\n\n" + strings.TrimSpace(text)}
+	case "shorter":
+		if first, _, more := strings.Cut(text, ". "); more {
+			text = first + "."
+		}
+	case "friendlier":
+		text = strings.TrimSpace(text) + "\n\nThank you for your help!"
+	case "translate":
+		text = "A practice model cannot translate. " + text
+	}
+	return ModelAnswer{Text: strings.TrimSpace(text)}
 }

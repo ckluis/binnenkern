@@ -3,7 +3,7 @@
 let stream,streaming=false,told=0,heard=new Set(),asked=0,looking=false,lookAgain=false,watched='',present=new Set()
 const watching=()=>[...new Set(all('[data-live]').map(x=>x.dataset.live))].filter(Boolean).slice(0,6).join(' ')
 function listen(){
- if(!window.EventSource||document.hidden||!one('main[live],main[record]'))return
+ if(helperIn||!window.EventSource||document.hidden||!one('main[live],main[record]'))return
  const now=watching()
  if(stream&&stream.readyState!==EventSource.CLOSED&&now===watched)return
  stream?.close();watched=now;streaming=false
