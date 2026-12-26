@@ -1649,6 +1649,10 @@ func (r *boxRound) granted(was, now mailCopy, words string) error {
 		c.keep(z, c.epoch, now.epoch)
 		c.keep(z, c.mark, now.mark)
 		c.keep(z, c.want, next)
+		if y := s.find(p.m.r.Route, num(x[c.email])); y != nil && was.place != "" && was.place != now.place && placeWish(was.want) == "" && placeWish(is.want) == "" {
+			// It was found somewhere else, and nobody here wants it anywhere.
+			p.settles(s, y, was.place, now.place)
+		}
 		z[c.number], z[c.read], z["version"] = float64(now.number), now.read, float64(num(z["version"])+1)
 		return nil
 	})
@@ -1659,30 +1663,41 @@ func (r *boxRound) granted(was, now mailCopy, words string) error {
 // the email somewhere else, and it is still where it was.
 func (r *boxRound) clears(x mailCopy, last, next, name string) error {
 	folder := r.names[last]
-	if r.c.can["MOVE"] || last == "" || last == next || folder == "" || folder == name {
-		return nil
+	if r.c.can["MOVE"] || last == "" || last == next || folder == "" || folder == name || last == atArchive && !r.own {
+		return nil // In an archive with everything it is the same email.
 	}
-	first, e := r.c.look(x.number)
-	if e != nil || !x.is(first) {
-		return e
-	}
-	if _, e := r.c.enter(folder, true); e != nil {
+	f, e := r.c.enter(folder, false)
+	if e != nil {
 		return e
 	}
 	l, _, e := r.c.named(x)
 	if e != nil {
 		return e
 	}
-	if l != nil && l.size == first.size {
+	// The email is looked at after the copy. While it is still in its place, the
+	// copy cannot be the email itself that a phone moved there just now.
+	back := func() error {
+		f, e := r.c.enter(name, true)
+		if e == nil && f.epoch != x.epoch {
+			e = &imapRefusal{"the folder " + name + " has new numbers"}
+		}
+		return e
+	}
+	if e := back(); e != nil || l == nil {
+		return e
+	}
+	first, e := r.c.look(x.number)
+	if e != nil || !x.is(first) || first.size != l.size {
+		return e
+	}
+	if g, e := r.c.enter(folder, true); e != nil {
+		return e
+	} else if g.epoch == f.epoch {
 		if e := r.c.remove(l.id); e != nil {
 			return e
 		}
 	}
-	f, e := r.c.enter(name, true)
-	if e == nil && f.epoch != x.epoch {
-		e = &imapRefusal{"the folder " + name + " has new numbers"}
-	}
-	return e
+	return back()
 }
 
 // remove takes an email out of the open folder.
@@ -2114,6 +2129,19 @@ func (c *imapLink) move(from, to string, x mailCopy) (mailSpot, error) {
 		return mailSpot{}, &imapRefusal{"the email moved in the meantime"}
 	} else if there != nil && there.size != l.size && there.id != c.made.copyAt(key) {
 		there = nil // It only looks the same, and a second one is better than none.
+	} else if there != nil && there.read != l.read {
+		// Somebody read it, or no longer, after the copy was made.
+		if _, e := c.enter(to, true); e != nil {
+			return mailSpot{}, e
+		}
+		if _, e := c.alter(fmt.Sprintf(`UID STORE %d %sFLAGS.SILENT (\Seen)`, there.id, map[bool]string{true: "+", false: "-"}[l.read])); e != nil {
+			return mailSpot{}, e
+		}
+		if f, e := c.enter(from, true); e != nil {
+			return mailSpot{}, e
+		} else if f.epoch != x.epoch {
+			return mailSpot{}, &imapRefusal{"the folder " + from + " has new numbers"}
+		}
 	}
 	if there == nil {
 		if _, e := c.alter(fmt.Sprintf("UID COPY %d %s", x.number, imapText(to))); e != nil {

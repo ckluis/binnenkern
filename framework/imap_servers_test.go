@@ -724,3 +724,94 @@ func TestMailboxBadEnd(t *testing.T) {
 		}
 	}
 }
+
+// A copy may have been left in the archive, and a phone moves the email there
+// itself while that is looked at. It is never removed.
+func TestMailboxOnlyCopy(t *testing.T) {
+	for _, at := range []string{"UID FETCH", `EXAMINE "Archief"`, `SELECT "Archief"`, "UID STORE"} {
+		for nth := range 4 {
+			for _, left := range []bool{true, false} {
+				p := openBoth(t, "UIDPLUS")
+				p.h.put("INBOX", "a", true)
+				p.round()
+				p.does2("a", "do", "done")
+				p.h.Lock()
+				p.h.cut = "UID COPY"
+				p.h.Unlock()
+				p.try()
+				if !left { // The connection ended before the copy was made.
+					p.h.Lock()
+					p.h.in("Archief").list = nil
+					p.h.change++
+					p.h.Unlock()
+				}
+				p.does2("a", "do", "open")
+				n := 0
+				p.h.Lock()
+				p.h.cut = ""
+				p.h.before = func(c string) {
+					if !strings.HasPrefix(c, at) {
+						return
+					}
+					if n++; n == nth+1 {
+						p.h.moves("a", "Archief")
+					}
+				}
+				p.h.Unlock()
+				for range 5 {
+					p.at = p.at.Add(time.Hour)
+					p.try()
+				}
+				if there := p.h.find("a"); there == "" {
+					t.Errorf("%s %d, copy left %v: the email is gone", at, nth, left)
+				}
+				p.a.Close()
+			}
+		}
+	}
+}
+
+// Somebody reads an email here and deletes it on a phone within the same minute.
+func TestMailboxReadAndMoved(t *testing.T) {
+	for _, can := range []string{"MOVE UIDPLUS", "UIDPLUS"} {
+		for to, state := range map[string]string{"Prullenbak": "trash", "Archief": "done", "Projecten": "done", "": "trash"} {
+			p := openBoth(t, can)
+			p.h.Lock()
+			p.h.folders = append(p.h.folders, &bothFolder{name: "Projecten", epoch: 500, next: 1})
+			p.h.Unlock()
+			p.h.put("INBOX", "a", false)
+			p.round()
+			p.does2("a", "do", "read")
+			p.h.moves("a", to)
+			for range 4 {
+				p.at = p.at.Add(time.Minute)
+				p.try()
+			}
+			p.same(can+" to "+to, "a", state, false, to)
+			p.a.Close()
+		}
+	}
+}
+
+// The copy was made before somebody changed whether the email is read.
+func TestMailboxCopyReadLater(t *testing.T) {
+	for _, read := range []bool{true, false} {
+		p := openBoth(t, "UIDPLUS")
+		p.h.put("INBOX", "a", read)
+		p.round()
+		p.does2("a", "do", "done")
+		p.h.Lock()
+		p.h.cut = "UID COPY"
+		p.h.Unlock()
+		p.try()
+		p.h.Lock()
+		p.h.cut = ""
+		p.h.Unlock()
+		p.does2("a", "do", map[bool]string{true: "unread", false: "read"}[read])
+		for range 4 {
+			p.at = p.at.Add(time.Hour)
+			p.try()
+		}
+		p.same(fmt.Sprint("read first: ", read), "a", "done", read, "Archief"+map[bool]string{true: " new"}[read])
+	}
+}
