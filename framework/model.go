@@ -790,13 +790,13 @@ func Open(o Options) (*Engine, error) {
 		if e := a.addRecords(&s); e != nil {
 			return nil, e
 		}
-		if len(a.config.Instalments)+len(a.config.Spreads)+len(a.config.Billings)+len(a.config.Trends)+len(a.config.Allowances)+len(a.config.Rulebooks) > 0 {
+		if len(a.config.Instalments)+len(a.config.Spreads)+len(a.config.Allowances)+len(a.config.Rulebooks) > 0 {
 			s.ready()
 			// The parts of a document exist before anything links to them. What
 			// cannot be calculated yet is settled again below.
 			_ = a.calculateAll(&s)
 			s = s.clone()
-			if e := a.settle(&s, true, false); e != nil {
+			if e := a.settled(&s, true, false, false); e != nil {
 				return nil, e
 			}
 		}

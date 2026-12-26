@@ -29,7 +29,7 @@ func (a *Engine) upgrade(old State, all bool) (State, error) {
 	}
 	// Documents from before keep the day they were due, so their parts are laid
 	// out before any plan is filled in.
-	if e := a.settle(&s, true, true); e != nil {
+	if e := a.settled(&s, true, true, false); e != nil {
 		return old, e
 	}
 	if e := a.infer(&s); e != nil {
