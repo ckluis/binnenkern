@@ -345,8 +345,11 @@ func (a *Engine) act(name string, in Row, editor bool, trial *State) (Row, error
 		if err != nil {
 			return nil, err
 		}
-		if err = a.writer().attach(state, d, name, id, attached); err != nil {
-			return nil, err
+		later := d.Attach != nil && d.Attach.Detach
+		if !later {
+			if err = a.writer().attach(state, d, name, id, attached); err != nil {
+				return nil, err
+			}
 		}
 		if d.Creates != nil {
 			before, err := a.writer().createFirst(state, d.Creates, &full, updated, inputs)
@@ -375,6 +378,13 @@ func (a *Engine) act(name string, in Row, editor bool, trial *State) (Row, error
 		}
 		if err = a.writer().trigger(state, full, nil, updated, name); err != nil {
 			return nil, err
+		}
+		if later {
+			// The steps can still work with the records that come loose.
+			if err = a.writer().attach(state, d, name, id, attached); err != nil {
+				return nil, err
+			}
+			updated = state.find(d.Resource, id)
 		}
 		// The date moves on as well when a person is ahead of the schedule.
 		if moved, err := a.writer().moveOn(state, name, id); err != nil {

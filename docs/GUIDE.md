@@ -313,7 +313,7 @@ An action can also link records instead of creating them. `Attach` names the rec
 }
 ```
 
-The caller sends the numbers, such as `"posting_lines": [41, 58]`. Only records without a link can be chosen, inside `Scope` and with the values of `Match`, and their amounts must add up to `Equals`. After that, only an action can change the link. An action with `"Detach": true` clears it again. `Suggest` lets the caller send nothing: the server then takes the suggestion, but only when it leaves no doubt.
+The caller sends the numbers, such as `"posting_lines": [41, 58]`. Only records without a link can be chosen, inside `Scope` and with the values of `Match`, and their amounts must add up to `Equals`. After that, only an action can change the link. An action with `"Detach": true` clears it again, after its own workflows, so those can still add up what comes loose. `Suggest` lets the caller send nothing: the server then takes the suggestion, but only when it leaves no doubt.
 
 To take in every record that fits instead of asking which, set `"All": true`. `Date` is a path to a day on each record and `Until` the last day that counts, such as a tax return that collects all tax lines of its period:
 
