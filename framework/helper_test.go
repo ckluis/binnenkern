@@ -113,11 +113,6 @@ func TestAssistantHelpsWithWriting(t *testing.T) {
 	if got := fmt.Sprint(a.model.got[1].Said); strings.Contains(got, "Boats") {
 		t.Fatal(got)
 	}
-	// It counts like a question.
-	a.token = "root"
-	if got := a.get("/api/costs"); !strings.Contains(got, `"cst_questions":2`) || !strings.Contains(got, `"cst_money":0.5`) {
-		t.Fatal(got)
-	}
 	a.help("cy", 404, "do", "draft", "about", "deals/1")
 	a.help("ada", 422, "do", "sing", "text", "x")
 	a.help("ada", 422, "do", "shorter")
@@ -131,11 +126,16 @@ func TestAssistantHelpsWithWriting(t *testing.T) {
 	if got := a.help("ada", 422, "do", "shorter", "text", "x"); strings.Contains(got, "sk-secret") {
 		t.Fatal(got)
 	}
-	a.do("PATCH", "/api/limits/1", `{"lim_version":1,"lim_money":0.1}`, 200)
+	// Each text cost 0.25, and counts like a question.
+	a.token = "root"
+	a.do("PATCH", "/api/limits/1", `{"lim_version":1,"lim_money":0.5}`, 200)
 	a.help("ada", 422, "do", "shorter", "text", "x")
 	if len(a.model.got) != 3 {
 		t.Fatal("the model was asked", len(a.model.got), "times")
 	}
+	a.do("PATCH", "/api/limits/1", `{"lim_version":2,"lim_money":0.51}`, 200)
+	a.will(replies("y"))
+	a.help("ada", 200, "do", "shorter", "text", "x")
 }
 
 func TestPracticeModelHelps(t *testing.T) {

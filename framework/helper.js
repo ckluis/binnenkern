@@ -29,6 +29,7 @@ function helperOpen(quiet){
     const url=new URL(helperFrame.contentWindow.location.href)
     if(url.origin!==location.origin)return
     helperKeep(url.searchParams.get('chat')||'')
+    if(!url.searchParams.has('at')){helperTold=placeNow();helperFrame.contentDocument.dispatchEvent(new CustomEvent('bk-place',{detail:helperTold}))}
     helperFrame.contentWindow.addEventListener('keydown',helperKeys)
     if(!quiet)one('textarea',helperFrame.contentDocument)?.focus()
     quiet=false
@@ -64,6 +65,7 @@ async function helperAsk(text){
  }catch(error){notice(error.message)}
 }
 function helperKeys(e){
+ if(e.view!==window&&(e.metaKey||e.ctrlKey)&&e.key.toLowerCase()==='k'){e.preventDefault();focus();document.dispatchEvent(new KeyboardEvent('keydown',{key:'k',metaKey:true}));return}
  if((e.metaKey||e.ctrlKey)&&!e.shiftKey&&!e.altKey&&e.key.toLowerCase()==='j'){e.preventDefault();if(helper)helperClose();else helperOpen()}
  else if(e.key==='Escape'&&helper&&e.view!==window&&!e.defaultPrevented)helperClose()
 }

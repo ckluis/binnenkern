@@ -273,8 +273,22 @@ func (v *view) activity(route string, id any) []Row {
 // moment is when something happened. The text drops zeros at its end, so it
 // does not sort by itself.
 func moment(x Row) time.Time {
-	t, _ := time.Parse(time.RFC3339Nano, argString(x, "at"))
+	at := argString(x, "at")
+	t, e := pointInTime(at)
+	if e != nil {
+		t, _ = time.Parse(time.DateOnly, at)
+	}
 	return t
+}
+
+// pointInTime reads a point in time. One that came with the data of an application
+// can lack its zone, and counts as UTC.
+func pointInTime(at string) (time.Time, error) {
+	t, e := time.Parse(time.RFC3339Nano, at)
+	if e != nil {
+		t, e = time.Parse("2006-01-02T15:04:05", at)
+	}
+	return t, e
 }
 
 // joinChanges keeps the first value of a field that changed twice.

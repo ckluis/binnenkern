@@ -18,7 +18,7 @@ func (PracticeModel) Name() string { return "Practice model" }
 
 var (
 	practiceNumber = regexp.MustCompile(`(?i)\b[a-z]{2,4}-\d+\b`)
-	practiceStory  = regexp.MustCompile(`(?i)\b(catch me up|what happened|what is open|what is next)\b`)
+	practiceStory  = regexp.MustCompile(`(?i)\b(catch me up|what happened|what is open|what is next|praat me|wat is er gebeurd)\b`)
 	practiceScreen = regexp.MustCompile(`a record in the list (\w+) with the id (\d+)`)
 	practiceTask   = regexp.MustCompile(`(?m)^Task: (\w+)\.`)
 	practiceWish   = regexp.MustCompile(`(?m)^wish: (.+)$`)
@@ -159,7 +159,8 @@ func (PracticeModel) Answer(ctx context.Context, q ModelQuestion) (ModelAnswer, 
 		out := x.Number + practiceTitle(x.Record) + ". The newest first:\n"
 		for i, y := range x.History {
 			if i < 4 {
-				out += "- " + cut(y.At, 10) + " " + strings.TrimSpace(y.Who+": "+y.Text) + "\n"
+				day, _, _ := strings.Cut(y.At, "T")
+				out += "- " + day + " " + strings.TrimPrefix(y.Who+": "+y.Text, ": ") + "\n"
 			}
 		}
 		if len(x.Emails) > 0 {
@@ -206,7 +207,11 @@ func practiceText(q ModelQuestion) ModelAnswer {
 		if wish == "" {
 			out = "Hello,\n\nThank you for your message. [what you want to say]"
 		}
-		return ModelAnswer{Text: out + "\n\n" + strings.TrimSpace(text)}
+		// What is there already can start with a greeting.
+		if hello, rest, _ := strings.Cut(strings.TrimSpace(text), "\n"); strings.HasSuffix(hello, ",") {
+			out, text = strings.Replace(out, "Hello,", hello, 1), rest
+		}
+		return ModelAnswer{Text: strings.TrimSpace(out + "\n\n" + strings.TrimSpace(text))}
 	case "shorter":
 		if first, _, more := strings.Cut(text, ". "); more {
 			text = first + "."

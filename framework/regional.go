@@ -532,7 +532,7 @@ func (a *Engine) moment(s any) string { return a.clock(s, false) }
 // stamp is a point in time in full, for paper that is read on another day.
 func (a *Engine) stamp(s any) string { return a.clock(s, true) }
 func (a *Engine) clock(s any, full bool) string {
-	t, e := time.Parse(time.RFC3339Nano, fmt.Sprint(s))
+	t, e := pointInTime(fmt.Sprint(s))
 	if e != nil {
 		if full {
 			return a.fullDate(s)
@@ -550,5 +550,5 @@ func (a *Engine) clock(s any, full bool) string {
 	case t.Format(time.DateOnly) == a.now().In(z).Format(time.DateOnly):
 		return t.Format("15:04")
 	}
-	return a.viewerDate(s) + " " + t.Format("15:04")
+	return a.viewerDate(t.Format(time.RFC3339Nano)) + " " + t.Format("15:04")
 }
