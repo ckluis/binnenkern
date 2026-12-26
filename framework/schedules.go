@@ -82,6 +82,47 @@ type Repeat struct {
 	// Rest keeps one more date after the last day, for what can be billed only
 	// when it is over.
 	Rest bool `json:"Rest,omitempty"`
+	// First fills an empty date, one length after another one.
+	First *First `json:"First,omitempty"`
+}
+
+// First counts from the first of the From fields that has a date, until the
+// day lies ahead. A record without a value in With has no such date, such as
+// one without a fixed term.
+type First struct {
+	From []string `json:"From"`
+	With string   `json:"With"`
+}
+
+// firstDate is the day that a schedule starts with for a record. It is empty
+// when no schedule fills the field.
+func (a *Engine) firstDate(r Resource, f Field, x Row) string {
+	if a.config.Schedules == nil || f.Type != "date" {
+		return ""
+	}
+	for _, item := range a.config.Schedules.Items {
+		if item.Resource != r.Route || item.Date != f.Name || item.Repeat == nil || item.Repeat.First == nil {
+			continue
+		}
+		p := item.Repeat
+		if with := x[r.field(p.First.With).Key]; with == nil || with == "" || with == 0.0 {
+			return ""
+		}
+		length := p.length(&r, x)
+		for _, name := range p.First.From {
+			day, ok := dated(x[r.field(name).Key])
+			if !ok || length == "" {
+				continue
+			}
+			today, _ := dated(a.day(0))
+			next, anchor := following(day, length, day.Day())
+			for !next.After(today) {
+				next, anchor = following(next, length, anchor)
+			}
+			return dayText(next)
+		}
+	}
+	return ""
 }
 
 // again tells whether a schedule runs an action again and again on one
@@ -228,9 +269,29 @@ func (a *Engine) checkSchedules() error {
 			if every == nil || len(every.Enum) == 0 {
 				return bad("repeats by a field with fixed values")
 			}
+			// Without a value there is no next date.
+			for _, view := range []string{x.Scope, a.config.Actions[x.Do].Scope} {
+				if every.Optional && !slices.ContainsFunc(a.config.Views[x.Resource][view], func(c Condition) bool { return c.Field == p.Every && c.Op == "present" }) {
+					return bad("needs " + p.Every + " to be present in its view")
+				}
+			}
 			for _, v := range every.Enum {
 				if !stepLength.MatchString(p.Steps[v]) {
 					return bad("needs a length such as 7d or 1m for " + v)
+				}
+			}
+		}
+		if s := p.First; s != nil {
+			at := func(name string) int {
+				return slices.IndexFunc(r.Fields, func(f Field) bool { return f.Name == name })
+			}
+			with := r.field(s.With)
+			if with == nil || with.protected() || !with.Optional && with.Type != "number" || at(s.With) > at(x.Date) || p.Every != "" && at(p.Every) > at(x.Date) || len(s.From) == 0 {
+				return bad("starts by a field that can be empty and comes before its date")
+			}
+			for _, name := range s.From {
+				if plain(name, "date") == nil || name == x.Date || at(name) > at(x.Date) {
+					return bad("starts from a date that comes before its own")
 				}
 			}
 		}

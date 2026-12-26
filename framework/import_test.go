@@ -24,7 +24,7 @@ func bank(t testing.TB, change func(string) string) string {
 		return fmt.Sprintf(`{"route":%q,"table":%q,"fields":[%s]}`, route, table, strings.Join(fields, ","))
 	}
 	model := "[" + strings.Join([]string{
-		table("users", "user_usr", "usr", field("usr_name", "string", "")),
+		table("users", "user_usr", "usr", field("usr_name", "string", ""), field("usr_code", "string", "")),
 		table("banks", "bank_bnk", "bnk", field("bnk_name", "string", ""), field("bnk_balance", "number", `,"unit":"USD","signed":true,"formula":"sum(bkl_amount)"`)),
 		table("bank_lines", "bank_line_bkl", "bkl", field("bkl_bnk_fk", "integer", ""), field("bkl_status", "string", `,"enum":["Open","Matched"],"default":"Open"`), field("bkl_date", "date", ""), field("bkl_amount", "number", `,"unit":"USD","signed":true`), field("bkl_text", "string", `,"limit":60`), field("bkl_batch", "string", `,"optional":true,"limit":80`),
 			field("bkl_matched", "number", `,"unit":"USD","signed":true,"formula":"sum(ent_amount)"`)),
@@ -41,9 +41,9 @@ func bank(t testing.TB, change func(string) string) string {
 	"Suggestions":{"bank":{"Resource":"bank_lines","Scope":"open","Amount":"bkl_amount","Date":"bkl_date","Text":["bkl_text"],"Days":7,"From":[{"Resource":"entries","Match":{"ent_bnk_booked_fk":"$bkl_bnk_fk"},"Amount":"ent_amount","Date":"ent_date","Codes":["ent_code"],"Names":["ent_name"],"Action":"match"}]}},
 	"Imports":{
 		"bank_lines":{"Label":"Import a statement","Fixed":["bkl_bnk_fk"],"Fields":["bkl_date","bkl_amount","bkl_text"],"Split":["bkl_amount"],"Key":["bkl_bnk_fk","bkl_date","bkl_amount","bkl_text"],"Repeat":true,"Batch":"bkl_batch","Names":{"bkl_text":["Description","Details"],"bkl_amount":["Amount","Betrag"],"bkl_date":["Posted","Buchungstag"],"bkl_amount+":["Credit","Paid in"],"bkl_amount-":["Debit","Paid out"]}},
-		"people":{"Fields":["per_name","per_email","per_kind","per_vip","per_usr_fk"],"Key":["per_name"]}},
+		"people":{"Fields":["per_name","per_email","per_kind","per_vip","per_usr_fk"],"By":{"per_usr_fk":"usr_code"},"Key":["per_name"]}},
 	"Policies":{"clerk":{"Shared":["users","banks","bank_lines","entries"],"Create":["bank_lines"],"Actions":["match","unmatch"],"Reports":[]},"desk":{"Shared":["users","banks","bank_lines"],"Actions":[],"Reports":[]}}}`
-	seed := `{"users":[{"id":1,"version":1,"name":"Ada"}],"banks":[{"id":1,"version":1,"name":"Main"},{"id":2,"version":1,"name":"Savings"}],
+	seed := `{"users":[{"id":1,"version":1,"name":"Ada","code":"A-1815"}],"banks":[{"id":1,"version":1,"name":"Main"},{"id":2,"version":1,"name":"Savings"}],
 	"people":[{"id":1,"version":1,"name":"Grace","email":"grace@example.com","kind":"other","vip":false}],
 	"entries":[{"id":1,"version":1,"name":"Harbor Foods","code":"ACH-20471","date":"2026-11-24","amount":3000,"bnk_booked_fk":1},
 	{"id":2,"version":1,"name":"Rent","date":"2026-11-25","amount":-1200,"bnk_booked_fk":1},
@@ -176,7 +176,7 @@ func TestImports(t *testing.T) {
 
 	// Choices, links, yes and no, and a value that has to be unique.
 	a.token = "admin"
-	people := "Name,Email,Kind,VIP,Usr\nAlan,alan@example.com,Good friend,yes,Ada\nEdsger,GRACE,other,maybe,Ada\nBarbara,grace@example.com,other,no,USR-1\nGrace,new@example.com,other,no,\nAlan,again@example.com,other,no,\nTony,,enemy,no,Nobody\n"
+	people := "Name,Email,Kind,VIP,Usr\nAlan,alan@example.com,Good friend,yes,Ada\nEdsger,GRACE,other,maybe,Ada\nBarbara,grace@example.com,other,no,a-1815\nGrace,new@example.com,other,no,\nAlan,again@example.com,other,no,\nTony,,enemy,no,Nobody\n"
 	seen := a.do("POST", "/import/people/preview", file(people, ""), 200)
 	has(t, seen, `"new":1`, `"duplicate":1`, `"wrong":4`, "use Yes or No", " is already used by another", "occurs twice", "enemy is not one of the choices")
 	a.do("POST", "/import/people", file(people, ""), 200)
@@ -206,7 +206,7 @@ func TestLargeImport(t *testing.T) {
 
 func TestImportSettings(t *testing.T) {
 	for _, swap := range [][2]string{
-		{`"Fields":["bkl_date"`, `"Fields":["bkl_version"`}, {`"Key":["per_name"]`, `"Key":["per_id"]`}, {`"Split":["bkl_amount"]`, `"Split":["bkl_text"]`}, {`"Batch":"bkl_batch"`, `"Batch":"bkl_text"`},
+		{`"Fields":["bkl_date"`, `"Fields":["bkl_version"`}, {`"Key":["per_name"]`, `"Key":["per_id"]`}, {`"per_usr_fk":"usr_code"`, `"per_usr_fk":"usr_none"`}, {`"per_usr_fk":"usr_code"`, `"per_kind":"usr_code"`}, {`"Split":["bkl_amount"]`, `"Split":["bkl_text"]`}, {`"Batch":"bkl_batch"`, `"Batch":"bkl_text"`},
 		{`"Link":"ent_bkl_fk","Scope"`, `"Link":"ent_bnk_booked_fk","Scope"`}, {`"Equals":"bkl_amount"`, `"Equals":"bkl_text"`}, {`"Suggest":"bank"`, `"Suggest":"other"`},
 		{`"Codes":["ent_code"]`, `"Codes":["ent_amount"]`}, {`"Action":"match"}`, `"Action":"nothing"}`},
 	} {
@@ -232,7 +232,7 @@ func TestImportStaysInSight(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	seed = []byte(strings.Replace(string(seed), `{"id":1,"version":1,"name":"Ada"}`, `{"id":1,"version":1,"name":"Ada"},{"id":2,"version":1,"name":"Bo"}`, 1))
+	seed = []byte(strings.Replace(string(seed), `{"id":1,"version":1,"name":"Ada","code":"A-1815"}`, `{"id":1,"version":1,"name":"Ada"},{"id":2,"version":1,"name":"Bo"}`, 1))
 	if e = os.WriteFile(filepath.Join(dir, "seed.json"), seed, 0o600); e != nil {
 		t.Fatal(e)
 	}

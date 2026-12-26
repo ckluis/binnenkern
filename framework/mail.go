@@ -92,6 +92,13 @@ type MailRecord struct {
 	// Subject and Body are the text to start from before anyone writes a
 	// template, and the first choice after that.
 	Subject, Body string
+	// Starts are other texts to start from, each for the records in a view. The
+	// first that fits a record wins.
+	Starts []MailStart `json:"Starts,omitempty"`
+}
+type MailStart struct {
+	View          string
+	Subject, Body string
 }
 type MailPeople struct {
 	Resource, Address string
@@ -266,7 +273,14 @@ func (a *Engine) checkMail() error {
 				return fmt.Errorf("unknown view %s of %s for mail", view, route)
 			}
 		}
-		for _, m := range mailWord.FindAllStringSubmatch(x.Subject+" "+x.Body, -1) {
+		texts := x.Subject + " " + x.Body
+		for _, s := range x.Starts {
+			if _, ok := a.config.Views[route][s.View]; !ok || s.Subject == "" && s.Body == "" || x.Subject == "" && x.Body == "" {
+				return fmt.Errorf("invalid text for the view %q of %s for mail", s.View, route)
+			}
+			texts += " " + s.Subject + " " + s.Body
+		}
+		for _, m := range mailWord.FindAllStringSubmatch(texts, -1) {
 			if x.Words[m[1]] == "" && !slices.Contains(a.mailOwn(route), m[1]) {
 				return fmt.Errorf("unknown word %q in the mail text for %s", m[1], route)
 			}
@@ -647,8 +661,15 @@ func (a *Engine) composeOver(route string, id, template int, period string) Row 
 		out["body"] = fill(argString(chosen, t.field(m.Templates.Body).Key))
 	}
 	if chosen == nil && standard {
-		out["subject"] = fill(said.config.Mail.Records[route].Subject)
-		out["body"] = fill(said.config.Mail.Records[route].Body)
+		from := said.config.Mail.Records[route]
+		for _, s := range from.Starts {
+			if a.main().eligible(Action{Resource: route, Scope: s.View}, a.main().state.find(route, id)) {
+				from.Subject, from.Body = s.Subject, s.Body
+				break
+			}
+		}
+		out["subject"] = fill(from.Subject)
+		out["body"] = fill(from.Body)
 	}
 	out["templates"] = list
 	if p, ok := a.config.Prints[route]; ok && a.opens(p.page(route)) {
