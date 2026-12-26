@@ -74,11 +74,8 @@ func (a *Engine) portalHTTP(w http.ResponseWriter, r *http.Request, alone bool) 
 		w.WriteHeader(http.StatusMethodNotAllowed)
 		return true
 	}
-	// The keys of programs and the settings of the server are for people here.
-	if r.Header.Get("Authorization") != "" {
-		http.Error(w, "The portal takes no keys", http.StatusUnauthorized)
-		return true
-	}
+	// The page for the staff uses this style, also when a browser signs in with a
+	// key each time. Nothing in it is secret.
 	if path == "/portal.css" && r.Method != "POST" {
 		w.Header().Set("Content-Type", "text/css; charset=utf-8")
 		w.Write([]byte(portalCSS))
@@ -94,6 +91,11 @@ func (a *Engine) portalHTTP(w http.ResponseWriter, r *http.Request, alone bool) 
 	if path == "/call.css" && r.Method != "POST" {
 		w.Header().Set("Content-Type", "text/css; charset=utf-8")
 		w.Write([]byte(portalCallCSS))
+		return true
+	}
+	// The keys of programs and the settings of the server are for people here.
+	if r.Header.Get("Authorization") != "" {
+		http.Error(w, "The portal takes no keys", http.StatusUnauthorized)
 		return true
 	}
 	guest, inCall := strings.CutPrefix(path, "/call/")

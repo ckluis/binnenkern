@@ -189,6 +189,7 @@ func TestPortalShowsOnlyWhatBelongsToACustomer(t *testing.T) {
 		stranger.header["Authorization"] = key
 		stranger.get("/portal/offers", 401)
 		stranger.get("/portal/", 401)
+		stranger.get("/portal/portal.css", 200) // The staff page uses it too.
 	}
 	if x := c.guest("203.0.113.9").do("GET", "/portal/offers", nil); x.code != 303 || !strings.HasPrefix(x.to, "/portal/login") {
 		t.Fatal(x)
