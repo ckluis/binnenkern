@@ -27,13 +27,18 @@ func TestTakeOver(t *testing.T) {
 	}
 	first.Close()
 	o.InitDatabase = false
-	entries := takeOver(t, o)
+	// Each round closes its servers before the next one changes what they read.
+	entries := 0
+	t.Run("lists in the database", func(t *testing.T) { entries = takeOver(t, o) })
+	if t.Failed() {
+		return
+	}
 	// Now the entries fit in memory and their lines do not. What the others saved
 	// is also taken over in bulk, without a look at each record.
 	mostFollowed = 1
 	defer func() { mostFollowed = 2000 }()
 	o.KeepRows = entries
-	takeOver(t, o)
+	t.Run("entries in memory", func(t *testing.T) { takeOver(t, o) })
 }
 
 // takeOver saves on three servers and gives how many entries there are then.
