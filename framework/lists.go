@@ -637,7 +637,9 @@ func (a *Engine) exportHTTP(w http.ResponseWriter, r *http.Request, editor bool)
 		return false
 	}
 	res := a.resource(route)
-	if res == nil || a.isLine(route) || slices.Contains(a.internal(), route) {
+	// A history that the server keeps of a number is read like any other list.
+	_, history := a.config.Trends[route]
+	if res == nil || a.isLine(route) || !history && slices.Contains(a.internal(), route) {
 		http.NotFound(w, r)
 		return true
 	}

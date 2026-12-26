@@ -39,6 +39,9 @@ type Import struct {
 	// Names lists further headers that a field is known by. A split amount
 	// adds + or - to its name for the two columns.
 	Names map[string][]string `json:"Names,omitempty"`
+	// By names a field of the linked record that a file can use for it, such as
+	// the code of a meter. Its number and title still work.
+	By map[string]string `json:"By,omitempty"`
 	// Batch is a text field that names the import. It makes undo possible.
 	Batch string `json:"Batch,omitempty"`
 }
@@ -82,6 +85,15 @@ func (a *Engine) checkImports() error {
 		for name := range m.Names {
 			if !slices.Contains(m.Fields, strings.TrimRight(name, "+-")) {
 				return fmt.Errorf("unknown field %s in the import of %s", name, route)
+			}
+		}
+		for name, by := range m.By {
+			f := r.field(name)
+			if !slices.Contains(m.Fields, name) || f.Ref == "" {
+				return fmt.Errorf("invalid link %s in the import of %s", name, route)
+			}
+			if code := a.resource(f.Ref).fieldOrNil(by); code == nil || code.Type != "string" || code.protected() {
+				return fmt.Errorf("invalid field %s to find %s by in the import of %s", by, name, route)
 			}
 		}
 		if f := r.field(m.Batch); m.Batch != "" && (!usable(m.Batch) || f.Type != "string" || !f.Optional || len(f.Enum) > 0) {
@@ -573,6 +585,31 @@ func (a *Engine) linked(cache map[string]map[string]int, route, text string) (in
 	return id, id > 0
 }
 
+// codedBy finds the one record with a text in a field, such as the meter that
+// an import names. It is 0 when there is none, or more than one.
+func (a *Engine) codedBy(cache map[string]map[string]int, route, by, text string) int {
+	r := a.resource(route)
+	if r == nil || r.field(by) == nil {
+		return 0
+	}
+	at := route + "." + by
+	list := cache[at]
+	if list == nil {
+		list = map[string]int{}
+		key := r.field(by).Key
+		for _, x := range a.state.all(route) {
+			code := fold(strings.TrimSpace(argString(x, key)))
+			if _, double := list[code]; double {
+				list[code] = 0
+			} else if code != "" {
+				list[code] = num(x["id"])
+			}
+		}
+		cache[at] = list
+	}
+	return list[fold(text)]
+}
+
 type importInput struct {
 	Name    string   `json:"name"`
 	Text    string   `json:"text"`
@@ -768,6 +805,12 @@ func (a *Engine) runImport(route string, in importInput, preview bool) (Row, err
 					fail("%s is empty", f.Label)
 				}
 				continue
+			}
+			if by := m.By[name]; by != "" {
+				if id := a.codedBy(links, f.Ref, by, text); id > 0 {
+					values[name] = float64(id)
+					continue
+				}
 			}
 			value, e := a.readCell(links, *f, text, order, point)
 			if e != nil {

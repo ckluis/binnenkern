@@ -887,6 +887,12 @@ func (a *Engine) fill(s *State, r Resource, before, x, input Row, create bool) {
 			}
 			continue
 		}
+		if x[f.Key] == nil {
+			if day := a.firstDate(r, f, x); day != "" {
+				x[f.Key] = day
+				continue
+			}
+		}
 		if f.Starts != nil {
 			delete(x, f.Key)
 			if day, ok := dated(x[r.field(f.Starts.Of).Key]); ok {

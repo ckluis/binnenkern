@@ -105,7 +105,7 @@ func leases(t *testing.T, changes ...string) string {
 		"extended":{"Resource":"leases","On":"extend","Steps":[{"Of":"$new.dues.due_lsl_fk","Set":{"lsl_quantity":"$new.dues.due_to"}}]},
 		"resumed":{"Resource":"leases","On":"resume","Steps":[{"Set":{"lse_since":"$lse_next"}}]}},
 	"Schedules":{"Page":"schedules","Log":{"Resource":"runs","Schedule":"run_schedule","Status":"run_status","Day":"run_day","At":"run_at","Person":"run_usr_fk","Done":"run_done","Failed":"run_failed","Detail":"run_detail"},"Items":{
-		"rises":{"Label":"Rises","Resource":"leases","Scope":"going","Do":"raise","Date":"lse_rises","Repeat":{"Length":"12m"}},
+		"rises":{"Label":"Rises","Resource":"leases","Scope":"going","Do":"raise","Date":"lse_rises","Repeat":{"Length":"12m","First":{"From":["lse_start","lse_next"],"With":"lse_rise"}}},
 		"bills":{"Label":"Bills","Resource":"leases","Scope":"active","Do":"bill","Date":"lse_next","Repeat":{"Every":"lse_every","Steps":{"Week":"7d","Month":"1m","Quarter":"3m"},"Day":"lse_day","Until":"lse_until","Rest":true,"Last":{"lse_status":"Ended"}}}}}}`
 	for i := 0; i+1 < len(changes); i += 2 {
 		if !strings.Contains(app, changes[i]) {
@@ -143,6 +143,8 @@ func TestBillingsAreChecked(t *testing.T) {
 		{`"Used":"Used"`, `"Used":"Spent"`, "counts what was used"},
 		{`"Date":"use_date"`, `"Date":"use_count"`, "a day on what was used"},
 		{`"Length":"12m"`, `"Length":"a year"`, "one length"},
+		{`"With":"lse_rise"`, `"With":"lse_name"`, "can be empty"},
+		{`"From":["lse_start","lse_next"]`, `"From":["lse_start","lse_raised"]`, "starts from a date"},
 		{`"Value":"lse_monthly"`, `"Value":"lse_name"`, "a number to follow"},
 		{`"Ended","Ends"`, `"Over","Ends"`, "no reason Over"},
 		{`"paused":"Paused"},"Causes"`, `"asleep":"Paused"},"Causes"`, "unknown view asleep"},
@@ -374,6 +376,16 @@ func TestBillings(t *testing.T) {
 		d = open()
 		is("after a restart", steps(old)+dues(old)+dues(idle)+dues(id), before)
 	}
+	// The first rise is a number of whole years after the start, and lies ahead.
+	// Without a rise there is no such day.
+	rises := func(body string) string {
+		t.Helper()
+		return argString(d.a.state.find("leases", lease(body)), d.a.resource("leases").field("lse_rises").Key)
+	}
+	is("a first rise", rises(`{"lse_name":"R1","lse_start":"2025-08-31","lse_next":"2028-03-01","lse_rise":5}`), "2028-08-31")
+	is("a first rise by the next bill", rises(`{"lse_name":"R2","lse_next":"2028-03-01","lse_rise":5}`), "2029-03-01")
+	is("a rise with a day", rises(`{"lse_name":"R3","lse_next":"2028-03-01","lse_rise":5,"lse_rises":"2028-05-01"}`), "2028-05-01")
+	is("no rise", rises(`{"lse_name":"R4","lse_start":"2027-08-31","lse_next":"2028-03-01"}`), "")
 	// More of it within the days that were billed elsewhere is on the first bill.
 	rent := num(d.a.lineRows(d.a.state, "lease_lines", old)[0]["id"])
 	act("extend", "leases", old, fmt.Sprintf(`,"due_lsl_fk":%d,"due_to":3,"due_from":"2028-01-16"`, rent), 200)

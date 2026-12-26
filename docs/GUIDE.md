@@ -1582,6 +1582,7 @@ go run ./cmd/binnenkern -app path/to/app -files clean
 
 - `Records` lists what people can write about. `Party` is the link to the customer or supplier, and its addresses are offered. `Person` is the link to one of its people, who comes first. `Subject` and `Body` are the text to start from. `Not` names views of records that must not go out yet.
 - Words in braces are filled in. Every record has `{number}`, `{title}`, `{first name}`, `{me}`, `{company}` and `{today}`, and `Words` adds fields. A word without a value disappears together with the space before it. An email with a word that nobody filled in is not sent.
+- `Starts` gives records in a view another text to start from, as a list of `{"View", "Subject", "Body"}`. The first view that a record is in counts. A letter about new prices is there only for an agreement whose prices rise soon.
 - `Then` is an action that belongs to sending, such as marking a quotation as sent. The person can leave it out.
 - `Back` is the action that undoes `Then` when the email does not go out, because its author takes it back or it was kept without a mail server. An answer to a customer then counts as open again. It needs a text field for `Then` under `Emails`, where the email remembers the action.
 - `Email` in a role's policy lists the records it writes about. A role without the purpose of a personal address never sees it, neither as a suggestion nor in an email that a colleague wrote. It reads *someone at acme.example* instead.
@@ -1828,6 +1829,7 @@ The link that confirmed the time stays the key to it. With it the visitor can la
 - `Do` is an ordinary action. It runs once for every record in `Scope` that is due, with its own conditions and everything it starts. An input it needs must have a default.
 - `Date` names the field to follow. `Days` moves the run away from it: `-10` is ten days before.
 - `Repeat` moves the date on when the action is done, in the same save. It also does so when a person runs the action early, so nothing is made twice. `Steps` gives the length of each value of `Every` in days or months. `Day` remembers the day of the month, so that a date on the 31st comes back to the 31st after February. After `Until` the date is cleared and `Last` is set. `"Rest": true` keeps one more date after `Until`, for what can only be billed when it is over. `"Length": "12m"` takes the place of `Every` and `Steps` when every record moves by the same time, such as a price that rises once a year.
+- `"First": {"From": ["agr_start", "agr_next"], "With": "agr_term"}` under `Repeat` fills the date when it is empty: one length after the first of those dates that is there, and again until it lies ahead. It does so only for a record with a value in `With`, so an agreement without a term gets no date for a new one.
 - `Every` is `day`, `week` or `month`, and `On` is a weekday or a day of the month.
 - `Past` also takes dates from before the schedule first ran or was paused, for records that are planned in advance.
 - `Having` and `Without` look at the records that refer to this one, each with a view: a customer who has overdue invoices and got no reminder lately. `Of` looks at the record that a field links to.
@@ -3144,6 +3146,7 @@ An error names the field by its label and says what is wrong with the value: *Qu
 
 - `Fixed` values are chosen once for the whole file.
 - `Key` tells whether a row is there already. Such rows are left out, so files may overlap. With `Repeat`, equal rows can occur more than once, such as two card payments on one day, and a file adds only as many as are missing.
+- A link is found by the number or the title of the record. `By` adds a field of that record, such as `{"use_met_fk": "met_code"}` for the code of a meter. A code that two records share finds neither.
 - `Split` amounts can come as one column, or as money in and money out.
 - `Names` lists more headers a field is known by, next to its own name and label.
 - `Batch` is a text field that names the import. It makes undo possible until someone uses one of the rows.
