@@ -13,7 +13,7 @@ test('a preview fills blank copied inputs without reformatting them',async()=>{
  const problem={textContent:'',hidden:true}
  const row={querySelectorAll:q=>q==='[data-show]'?[amount]:q==='[data-from]'?[rate,price]:[]}
  const table={dataset:{lines:'order_lines'},querySelectorAll:q=>q==='[data-line]'?[row]:[]}
- const form={dataset:{calculate:'orders'},matches:()=>true,isConnected:true,querySelector:()=>problem,querySelectorAll:q=>q==='[data-lines]'?[table]:[]}
+ const form={dataset:{calculate:'orders'},matches:()=>true,isConnected:true,querySelector:q=>q.startsWith('[data-spread')?null:problem,querySelectorAll:q=>q==='[data-lines]'?[table]:[]}
  let sent
  const ctx=vm.createContext({window:{addEventListener(){}},service:x=>x,AbortController,URLSearchParams,WeakMap,clearTimeout,setTimeout,
   FormData:class{*[Symbol.iterator](){yield ['order_lines[0][sol_prd_fk]','1']}},
@@ -29,6 +29,29 @@ test('a preview fills blank copied inputs without reformatting them',async()=>{
  assert.equal(amount.textContent,'$1,850.00')
  assert.equal(problem.textContent,'Needs a customer')
  assert.equal(problem.hidden,false)
+})
+test('an amount goes to the lines, lower until a day, and what a person typed stays',async()=>{
+ const events={}
+ const day={name:'pay_date',value:'2026-12-20',dataset:{},matches:()=>false}
+ const total={name:'pay_amount',value:'',step:'0.01',dataset:{spread:'',day:'pay_date'},matches:()=>false}
+ const part=(max,early,until)=>({value:'',max,dataset:{part:'',...(until?{early,until}:{})},matches:q=>q==='[data-part]'})
+ const parts=[part('100.00','98.00','2026-12-25'),part('50.00'),part('200.00','196.00','2026-12-25')]
+ const form={dataset:{},matches:()=>false,elements:{pay_date:day},querySelector:q=>q==='[data-spread]'?total:null,querySelectorAll:q=>q==='[data-part]'?parts:[]}
+ for(const x of [day,total,...parts])x.form=form
+ const ctx=vm.createContext({window:{addEventListener(){}},service:x=>x,AbortController,URLSearchParams,WeakMap,clearTimeout,setTimeout,FormData:class{},
+  one:(q,r)=>r.querySelector(q),all:(q,r)=>Array.from(r.querySelectorAll(q)),
+  document:{addEventListener:(n,f)=>(events[n]||=[]).push(f),activeElement:null}})
+ vm.runInContext(say+source,ctx)
+ const type=(x,v)=>{x.value=v;for(const f of events.input)f({target:x});return parts.map(x=>x.value).join(' ')}
+ assert.equal(type(total,'344'),'98.00 50.00 196.00')
+ assert.equal(type(total,'196'),'0.00 0.00 196.00')
+ assert.equal(type(total,'345'),'99.00 50.00 196.00')
+ assert.equal(type(total,'344'),'98.00 50.00 196.00')
+ assert.equal(type(day,'2026-12-26'),'100.00 50.00 194.00')
+ assert.equal(type(parts[1],'20.00'),'100.00 20.00 194.00')
+ assert.equal(total.value,'314.00')
+ assert.equal(type(day,'2026-12-20'),'100.00 20.00 194.00')
+ assert.equal(type(total,'344'),'98.00 50.00 196.00')
 })
 test('an action form shows the documents it would make',async()=>{
  const events={}
