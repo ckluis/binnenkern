@@ -441,15 +441,23 @@ func (t *tracing) outstanding(s *State, item any, move Row) ([]lot, bool) {
 }
 
 // stillOut tells whether a serial number is out because of the document that
-// this move takes back. A number that was received once more, or that went
-// somewhere else after that, has another last move.
+// this move takes back. A number that is here, or that left with something else
+// after that, is not. What a count said is no reason: it only corrects what the
+// books knew, and nobody has the number because of it.
 func (t *tracing) stillOut(s *State, item any, move, number Row) bool {
 	e := t.entries
+	here := new(big.Rat)
 	last, by := 0, 0
 	for _, x := range s.where(e.Route, e.field(t.Entries.Number).Key, number["id"]) {
-		if id := num(x["id"]); id > last {
-			last, by = id, num(x[e.field(t.Entries.Move).Key])
+		in, out := decimal(x[e.field(t.Entries.In).Key]), decimal(x[e.field(t.Entries.Out).Key])
+		here.Add(here, in).Sub(here, out)
+		id, m := num(x["id"]), num(x[e.field(t.Entries.Move).Key])
+		if out.Sign() > 0 && id > last && !t.has(s.find(t.moves.Route, m), t.Counts) {
+			last, by = id, m
 		}
+	}
+	if here.Sign() > 0 {
+		return false
 	}
 	for _, way := range t.reverses(s, move) {
 		for _, m := range t.reversing(s, way.link, way.id, map[string]bool{}) {

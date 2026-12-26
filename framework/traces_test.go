@@ -419,4 +419,17 @@ func TestNumberThatMovedOn(t *testing.T) {
 	holds(t, undo(1, 422), "SN1 of Mixer came in again after this")
 	undo(2, 200)
 	holds(t, undo(1, 422), "SN1 of Mixer came in again after this")
+
+	// A count that was put right moved nothing.
+	count := func(change string) {
+		t.Helper()
+		d.post("boss", "/api/moves", `{"mov_goo_fk":2,"mov_shl_fk":1,`+change+`,"mov_cnt_fk":1}`, 200)
+	}
+	d.post("boss", "/api/moves", `{"mov_goo_fk":2,"mov_shl_fk":1,"mov_in":1,"mov_arr_fk":1,"mov_numbers":"SN2"}`, 200)
+	d.post("boss", "/api/sales", `{"sal_name":"Sale","sale_lines":[{"sli_goo_fk":2,"sli_quantity":1,"sli_numbers":"SN2"}]}`, 200)
+	d.post("boss", "/api/actions/ship", `{"id":3,"version":1}`, 200)
+	count(`"mov_in":1,"mov_numbers":"SN1, SN2"`)
+	holds(t, undo(3, 422), "SN2 of Mixer came in again after this")
+	count(`"mov_out":1,"mov_numbers":"SN1"`)
+	undo(3, 200)
 }
