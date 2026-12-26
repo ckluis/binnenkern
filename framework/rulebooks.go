@@ -364,7 +364,7 @@ func (a *Engine) workOut(s *State, all bool) error {
 				}
 			}
 		}
-		for id := range a.near(s, doc.Route, slices.Sorted(maps.Keys(ids)), column{child.Route, link}) {
+		for id := range rested(a, s, a.near(s, doc.Route, slices.Sorted(maps.Keys(ids)), column{child.Route, link})) {
 			if x := s.find(doc.Route, id); x != nil && open(x) {
 				if e := a.workOutOne(s, b, *doc, *child, x); e != nil {
 					return fmt.Errorf("%s: %w", a.recordTitle(*doc, x), e)

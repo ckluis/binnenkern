@@ -361,6 +361,7 @@ func (a *Engine) packageCandidate(pkg Package, base int64, install bool) (any, e
 	if err != nil {
 		return nil, err
 	}
+	b.clearAside()
 	diff := changes(a.snapshotModel(), b.snapshotModel())
 	if !install {
 		return Row{"package": pkg.Name, "version": a.version, "changes": diff}, nil

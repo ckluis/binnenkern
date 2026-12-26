@@ -4260,9 +4260,15 @@ The same run opens the list and the first record of every page. The tax return w
 `plan` and `migrate` leave long lists in PostgreSQL. They compare the old definitions with the new ones and read only the lists whose records can be wrong or different under the new ones. The other records were checked when they were saved, and nothing about them changed. When the comparison is not certain, all lists are read. Everything is read as it was at one moment, so people can go on working during a plan.
 
 - `-all` looks at every record again, and not only at the lists that change.
-- Records that a change rewrites are held in memory until they are stored in one transaction. A new required field with a default does that to every record of its list, and so does a new formula. Count on about 26 KB for each record with some 40 fields. For a list with more records than fit, add the field as optional, fill it in parts, and make it required afterwards.
-- A save between the plan and its last step stops `migrate` with a conflict, and nothing changes. Run it again, and choose a quiet moment for a change that takes minutes.
-- The account that runs `plan` or `migrate` needs the right to make temporary views in the database, which PostgreSQL gives everybody unless you took it away.
+- A new required field with a default rewrites every record of its list, and so does a new formula. More than 5,000 changed records do not stay in memory. They wait in temporary tables in PostgreSQL, a part at a time, and one transaction stores them all together with the new definitions.
+- Anything that stops the change before that transaction ends leaves the data and the definitions as they were, such as a crash, a lost connection or a full disk. PostgreSQL then drops the temporary tables by itself. There is nothing to repair. Run `migrate` again.
+- Keep enough disk free in PostgreSQL. The change needs room for the new records, their history and the log of PostgreSQL. For 120,000 order lines that was about 400 MB, or 3.5 KB for each record.
+- The account that runs `plan` or `migrate` needs the right to make temporary tables and views in the database, which PostgreSQL gives everybody unless you took it away.
+
+People can keep working while a change is prepared, which is by far the longest part. They cannot while it is stored:
+
+- Nobody can save, and lists that get a new column cannot be opened either. That took 8 to 11 seconds for 120,000 records, and 78 seconds for 1.2 million. A page or a save that has to wait longer than about 10 seconds can end with an error, and works again afterwards.
+- A save during the preparation stops `migrate` with a conflict before it stores anything. So do a change that takes minutes when nobody saves, or it has to start again. `plan` changes nothing, and you can run it at any time to see how long the preparation takes.
 
 These figures come from one GitHub machine with four processors, on the ERP application. The time includes opening the database.
 
@@ -4270,11 +4276,11 @@ These figures come from one GitHub machine with four processors, on the ERP appl
 | --- | --- | --- | --- |
 | Plan a changed page or an optional field | 77 s, 6.8 GB | 5 s, 0.1 GB | 5 s, 0.1 GB |
 | Plan a new rule for the orders | 78 s, 7.2 GB | 25 s, 0.5 GB | 280 s, 0.5 GB |
-| Plan a formula on every order line | not done in 20 minutes | 60 s, 3.1 GB | not measured |
-| Store that formula | not measured | 95 s, 3.3 GB | not measured |
+| Plan a formula on every order line | not done in 20 minutes | 84 s, 0.6 GB | 17 min, 0.6 GB |
+| Plan and store that formula | not measured | 91 s, 0.6 GB | 18 min, 0.6 GB |
 | Check every record | 33 s, 5.2 GB | 65 s, 1.2 GB | 19 min, 1.1 GB |
 
-The database with a million records has 40,000 orders with 120,000 lines, and the larger one ten times as many. By the figure for each record above, the formula would need about 31 GB on the larger one. That is an estimate. `BK_CHANGE=field go test -run TestDefinitionsAtScale -v .` in the ERP repository repeats a measurement on the database that `TestScale` filled.
+The database with a million records has 40,000 orders with 120,000 lines, and the larger one ten times as many. `BK_CHANGE=field go test -run TestDefinitionsAtScale -v .` in the ERP repository repeats a measurement on the database that `TestScale` filled.
 
 File mode writes its complete state file on every save. Use PostgreSQL for more than a few thousand records.
 

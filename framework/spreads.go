@@ -321,7 +321,7 @@ func (a *Engine) spread(s *State, all bool) error {
 			}
 			of = func(id int) []Row { return held[id] }
 		}
-		for id := range a.near(s, doc.Route, ids, column{r.Route, link}) {
+		for id := range rested(a, s, a.near(s, doc.Route, ids, column{r.Route, link})) {
 			if e := a.spreadOne(s, p, &r, doc, id, of(id)); e != nil {
 				return e
 			}

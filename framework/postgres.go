@@ -271,6 +271,12 @@ func (a *Engine) persistSQL(w *writes, s State, init bool) error {
 	for _, r := range a.model {
 		r = a.physical(r)
 		name := ns + q(r.Table)
+		if a.aside.used() && a.aside.count[r.Route] > 0 {
+			if e := a.storeParts(w, s.Revision, r); e != nil {
+				return e
+			}
+			continue
+		}
 		rows := s.Rows[r.Route]
 		if s.touched != nil {
 			rows = nil
@@ -355,9 +361,15 @@ func (a *Engine) removable(route string) bool {
 // removeLine deletes a line the document dropped, a record of an import that
 // is taken back, an emptied cell of a week, a planned part, extra hours of a week that came back, a changed day of a series, the text of a forgotten person, an automation, a record that became another one, or a mention that a message no
 // longer has. Its last image is already in the journal, so the entry written here only marks the removal.
-func (a *Engine) removeLine(w *writes, s State, r Resource, id int) error {
+func (a *Engine) mayRemove(r Resource) error {
 	if !a.removable(r.Route) {
 		return fmt.Errorf("%s records cannot be removed", r.Route)
+	}
+	return nil
+}
+func (a *Engine) removeLine(w *writes, s State, r Resource, id int) error {
+	if e := a.mayRemove(r); e != nil {
+		return e
 	}
 	ns, pk := a.db.schema, r.prefix()+"_id"
 	if e := w.add("DELETE FROM "+ns+q(r.Table)+" WHERE "+q(pk)+"=$1", id); e != nil {

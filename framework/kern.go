@@ -456,7 +456,7 @@ func (a *Engine) plan(s Snapshot, extend bool) (*Engine, error) {
 		}
 	}
 }
-func (a *Engine) compare(s Snapshot, extend, fill bool) (*Engine, error) {
+func (a *Engine) compare(s Snapshot, extend, fill bool) (out *Engine, e error) {
 	b := &Engine{config: s.Config, model: s.Model, opt: a.opt, state: a.state, db: a.db, actor: a.actor, version: a.version, unicode: a.unicode}
 	if err := b.checkModel(); err != nil {
 		return nil, err
@@ -490,18 +490,21 @@ func (a *Engine) compare(s Snapshot, extend, fill bool) (*Engine, error) {
 			}
 		}
 	}
-	long := a.state.long()
+	long, planned := a.state.long(), false
 	if long && (fill || !extend) {
-		view, done, err := a.projected(context.Background(), b, extend)
+		b.state.idle = a.unmoved(b)
+		view, done, err := a.projected(context.Background(), b, extend, fill)
 		if err != nil {
 			return nil, err
 		}
-		b.db, b.glimpse, b.unicode, b.state.index = view.db, view.glimpse, view.unicode, view.state.index
+		b.db, b.glimpse, b.unicode, b.state.index, b.aside = view.db, view.glimpse, view.unicode, view.state.index, view.aside
 		defer func() {
 			b.db, b.glimpse = a.db, nil
-			done()
+			if failed := done(planned); failed != nil && e == nil {
+				out, e = nil, failed
+			}
+			b.aside = view.aside
 		}()
-		b.state.idle = a.unmoved(b)
 	}
 	stored := b.state
 	stored.idle = nil
@@ -512,7 +515,7 @@ func (a *Engine) compare(s Snapshot, extend, fill bool) (*Engine, error) {
 		}
 		crowds := next.crowds
 		next.crowds = nil
-		if len(next.touched) > 0 {
+		if len(next.touched) > 0 || b.aside.used() {
 			b.state = next
 			if !long {
 				b.state.ready()
@@ -568,6 +571,7 @@ func (a *Engine) compare(s Snapshot, extend, fill bool) (*Engine, error) {
 	b.state.crowds = nil
 	g := b.graph(true)
 	b.compiled = &g
+	planned = true
 	return b, nil
 }
 func (a *Engine) versionSnapshot(id int64) (Snapshot, error) {
@@ -675,6 +679,7 @@ func (a *Engine) publishPlan(s Snapshot, base int64, author, message string, ext
 	if err != nil {
 		return 0, err
 	}
+	defer b.clearAside()
 	limit := 20 * time.Second
 	long := a.state.long()
 	if b.upgraded != nil {
@@ -682,7 +687,15 @@ func (a *Engine) publishPlan(s Snapshot, base int64, author, message string, ext
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), limit)
 	defer cancel()
-	tx, err := a.db.BeginTx(ctx, nil)
+	begin := a.db.BeginTx
+	if p := b.aside; p != nil {
+		// The records that were put away are only there on this connection.
+		cancel()
+		ctx, cancel = context.WithTimeout(context.Background(), 6*time.Hour)
+		defer cancel()
+		begin = func(ctx context.Context, _ *sql.TxOptions) (*sql.Tx, error) { return p.begin(ctx) }
+	}
+	tx, err := begin(ctx, nil)
 	if err != nil {
 		return 0, err
 	}
@@ -716,7 +729,7 @@ func (a *Engine) publishPlan(s Snapshot, base int64, author, message string, ext
 	}
 	if s := b.upgraded; s != nil {
 		s.Revision = rev + 1
-		w := &Engine{config: b.config, model: b.model, state: a.state, db: a.db, opt: a.opt, actor: a.actor, version: id, principal: author, origin: "upgrade"}
+		w := &Engine{config: b.config, model: b.model, state: a.state, db: a.db, opt: a.opt, actor: a.actor, version: id, principal: author, origin: "upgrade", aside: b.aside}
 		if err = w.persistSQL(directly(ctx, tx), *s, false); err != nil {
 			return 0, err
 		}
@@ -729,9 +742,11 @@ func (a *Engine) publishPlan(s Snapshot, base int64, author, message string, ext
 	if err = b.verifyColumns(ctx, tx); err != nil {
 		return 0, err
 	}
+	asideStep("commit")
 	if err = tx.Commit(); err != nil {
 		return 0, err
 	}
+	asideStep("done")
 	if b.upgraded != nil {
 		a.state = *b.upgraded
 	}
@@ -910,13 +925,12 @@ func (a *Engine) Catalog(op, path string, base, target int64) (any, error) {
 		if e != nil {
 			return nil, e
 		}
+		defer b.clearAside()
 		out := Row{"version": a.version, "changes": changes(a.snapshotModel(), b.snapshotModel())}
 		if b.upgraded != nil {
-			records := map[string]int{}
-			for route, ids := range b.upgraded.touched {
-				records[route] = len(ids)
+			if out["records"], e = b.changed(context.Background()); e != nil {
+				return nil, e
 			}
-			out["records"] = records
 		}
 		return out, nil
 	default:

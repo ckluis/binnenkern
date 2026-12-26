@@ -539,7 +539,7 @@ func (a *Engine) complete(s *State) error {
 			if f.Starts == nil || s.idle[r.Route] {
 				continue
 			}
-			for id := range a.near(s, r.Route, a.lacking(s, *r, f)) {
+			for id := range rested(a, s, a.near(s, r.Route, a.lacking(s, *r, f))) {
 				if day, ok := dated(s.find(r.Route, id)[r.field(f.Starts.Of).Key]); ok {
 					s.edit(r.Route, id)[f.Key] = f.Starts.on(day)
 				}

@@ -781,7 +781,7 @@ func (a *Engine) inOrder(s *State, calculate func(*Resource, Row) (bool, error))
 			} else {
 				var page []int
 				turn := func() {
-					for id := range a.near(s, r.Route, page, below...) {
+					for id := range rested(a, s, a.near(s, r.Route, page, below...)) {
 						if x := s.find(r.Route, id); x != nil {
 							do(x)
 						}

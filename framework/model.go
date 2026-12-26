@@ -379,6 +379,8 @@ type State struct {
 	idle map[string]bool
 	// crowds are set while a change of the definitions may touch every record.
 	crowds map[string]*crowd
+	// laid counts the records in over.
+	laid   int
 	owned  map[string]bool
 	retold map[int]bool
 	// past counts the events that stay in PostgreSQL, and recast holds the ones
@@ -580,6 +582,8 @@ type Engine struct {
 	readTx  *sql.Tx
 	// glimpse is set while everything has to see the records at one point in time.
 	glimpse *glimpse
+	// aside holds the changed records that a plan put away.
+	aside *aside
 	// unplaced tells that the long lists still need the indexes of new definitions.
 	unplaced          bool
 	principal, origin string
@@ -1424,7 +1428,7 @@ func (s State) clone() State {
 	c.single, c.follows = false, nil
 	c.touched, c.owned = map[string]map[int]bool{}, map[string]bool{}
 	c.Rows, c.over = maps.Clone(s.Rows), nil
-	c.crowds = nil
+	c.crowds, c.laid = nil, 0
 	if s.scope != nil {
 		c.Rows = maps.Clone(s.scope.everything())
 		c.scope, c.index = nil, nil

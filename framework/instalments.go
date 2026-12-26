@@ -164,7 +164,7 @@ func (a *Engine) settle(s *State, all, saved bool) error {
 			}
 			held = func(id int) []Row { return of[id] }
 		}
-		for id := range a.near(s, doc.Route, ids, column{r.Route, link}) {
+		for id := range rested(a, s, a.near(s, doc.Route, ids, column{r.Route, link})) {
 			if e := a.settleOne(s, &r, p, doc, id, held(id), saved); e != nil {
 				return e
 			}

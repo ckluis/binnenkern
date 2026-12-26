@@ -39,6 +39,7 @@ func (a *Engine) upgrade(old State, all bool) (State, error) {
 		return old, e
 	}
 	a.sameStages(&s)
+	a.rest(&s)
 	all = all || len(s.touched) > 0
 	for _, r := range a.model {
 		for _, f := range r.Fields {
@@ -52,6 +53,9 @@ func (a *Engine) upgrade(old State, all bool) (State, error) {
 	}
 	if e := a.settle(&s, true, true); e != nil {
 		return old, e
+	}
+	if a.aside.used() && s.laid > 0 {
+		a.putAway(&s)
 	}
 	for route, ids := range s.touched {
 		for id := range ids {
@@ -117,7 +121,7 @@ func (a *Engine) fillRequired(s *State) error {
 				if f.Optional || f.Formula != "" {
 					continue
 				}
-				for id := range a.near(s, r.Route, a.lacking(s, r, f)) {
+				for id := range rested(a, s, a.near(s, r.Route, a.lacking(s, r, f))) {
 					v := a.inherited(*s, r, f, s.find(r.Route, id))
 					if v == nil {
 						// A listed record knows its own value better than the default does.
@@ -162,7 +166,7 @@ func (a *Engine) fillRequired(s *State) error {
 				if a.defaultFor(f) == nil {
 					return fmt.Errorf("%d saved %s have no %s. Give the field a default, or make it optional", short[f.Name], r.Route, f.Name)
 				}
-				for id := range a.near(s, r.Route, a.lacking(s, r, f)) {
+				for id := range rested(a, s, a.near(s, r.Route, a.lacking(s, r, f))) {
 					s.edit(r.Route, id)[f.Key] = a.defaultFor(f)
 				}
 			}
@@ -202,7 +206,7 @@ func (a *Engine) catchUp(s *State) {
 		for _, r := range a.model {
 			for _, f := range r.Fields {
 				if f.Ends != nil {
-					for x := range a.each(s, r.Route) {
+					for x := range rested(a, s, a.each(s, r.Route)) {
 						if from, ok := dated(x[r.field(f.Ends.From).Key]); ok && x[f.Key] == nil && x[r.field(f.Ends.length()).Key] != nil {
 							s.edit(r.Route, num(x["id"]))[f.Key] = f.Ends.of(from, num(x[r.field(f.Ends.length()).Key]))
 						}
@@ -211,7 +215,7 @@ func (a *Engine) catchUp(s *State) {
 				if f.Follows == "" {
 					continue
 				}
-				for x := range a.each(s, r.Route) {
+				for x := range rested(a, s, a.each(s, r.Route)) {
 					if v := a.trailing(s, r, f, x); v != x[f.Key] {
 						s.edit(r.Route, num(x["id"]))[f.Key] = v
 						moved = true

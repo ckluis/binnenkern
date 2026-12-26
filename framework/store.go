@@ -187,6 +187,7 @@ func (s *State) lay(route string, id int, after Row) {
 	x, ok := s.over[route][id]
 	if !ok {
 		x.before = s.far(route).find(id)
+		s.laid++
 	}
 	x.after = after
 	if s.over == nil {

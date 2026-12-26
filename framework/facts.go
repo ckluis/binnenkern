@@ -629,7 +629,7 @@ func (a *Engine) shareOut(s *State, all bool) error {
 					}
 				}
 			}
-			for id := range a.near(s, doc.Route, sortedInts(ids), column{r.Route, link}) {
+			for id := range rested(a, s, a.near(s, doc.Route, sortedInts(ids), column{r.Route, link})) {
 				if x := s.find(doc.Route, id); x != nil {
 					if e := a.shareOne(s, r, f, doc, x); e != nil {
 						return e

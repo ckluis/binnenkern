@@ -742,7 +742,7 @@ func (a *Engine) infer(s *State) error {
 			if f.Infer == nil || s.idle[r.Route] {
 				continue
 			}
-			for id := range a.near(s, r.Route, a.lacking(s, *r, f)) {
+			for id := range rested(a, s, a.near(s, r.Route, a.lacking(s, *r, f))) {
 				last := s.last(f.Ref)
 				if to := a.kept(s, *r, f, s.find(r.Route, id)); to != nil {
 					if num(to["id"]) > last && !a.runs(r, f, s.find(r.Route, id)) {

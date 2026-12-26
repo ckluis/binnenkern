@@ -69,7 +69,14 @@ func (m *glimpse) query(text string, args []any, row func([]byte) error) {
 
 // hold makes every read of this engine see one moment, until release.
 func (a *Engine) hold(ctx context.Context) (release func(), e error) {
-	tx, e := a.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
+	return a.holdOn(ctx, a.db)
+}
+
+// holdOn is hold on a connection of its own, which the caller may give.
+func (a *Engine) holdOn(ctx context.Context, on interface {
+	BeginTx(context.Context, *sql.TxOptions) (*sql.Tx, error)
+}) (release func(), e error) {
+	tx, e := on.BeginTx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
 	if e != nil {
 		return nil, e
 	}
@@ -162,8 +169,10 @@ func (a *Engine) each(s *State, route string) iter.Seq[Row] {
 		slices.Sort(added)
 		for after < top || len(added) > 0 {
 			var page []Row
-			until := top
-			if after < top {
+			until := a.pageEnd(h, after, top)
+			if after < top && a.aside != nil {
+				page = h.read(h.id()+">$1 AND "+h.id()+"<=$2 ORDER BY "+h.id(), after, until)
+			} else if after < top {
 				page = h.read(h.id()+">$1 AND "+h.id()+"<=$2 ORDER BY "+h.id()+" LIMIT "+strconv.Itoa(pageRows), after, top)
 				if len(page) == pageRows {
 					until = num(page[len(page)-1]["id"])
@@ -180,7 +189,7 @@ func (a *Engine) each(s *State, route string) iter.Seq[Row] {
 			}
 			n := 0
 			for n < len(added) && n < pageRows && (added[n] <= until || until == top) {
-				if x := s.over[route][added[n]].after; x != nil {
+				if x := s.find(route, added[n]); x != nil {
 					out = append(out, x)
 				}
 				n++
@@ -360,8 +369,13 @@ func (a *Engine) doubles(h *far, r *Resource, rules []*Rule) map[string]bool {
 		}
 	}
 	for i := range r.Fields {
-		if f := &r.Fields[i]; len(f.Within) > 0 {
+		f := &r.Fields[i]
+		if len(f.Within) > 0 {
 			ask(f.Name, f, f.Within, "")
+		}
+		// Nothing guards the records that a change has put away.
+		if f.Unique && a.aside.used() {
+			ask(f.Name, f, nil, "")
 		}
 	}
 	return out
@@ -395,12 +409,20 @@ func (a *Engine) rebind(s State) *index {
 // PostgreSQL does not have the columns and tables of that yet. Every
 // connection gets views that show them empty. They are temporary, so nobody
 // else sees them, and nobody has to wait for a table that changes.
-func (a *Engine) projected(ctx context.Context, b *Engine, extend bool) (view *Engine, done func(), e error) {
+//
+// When the change can touch long lists, their changed records go to temporary
+// tables of the connection that everything reads from. With keep, done leaves
+// them there for the transaction that stores them.
+func (a *Engine) projected(ctx context.Context, b *Engine, extend, fill bool) (view *Engine, done func(keep bool) error, e error) {
 	view = &Engine{config: b.config, model: b.model, opt: a.opt, state: a.state, db: a.db, actor: a.actor, version: a.version, unicode: a.unicode}
 	view.state.index = view.rebind(a.state)
 	quit := func() {}
+	var put *aside
+	if fill && slices.ContainsFunc(b.model, func(r Resource) bool { return a.state.far(r.Route) != nil && !b.state.idle[r.Route] }) {
+		put = &aside{at: map[string]int{}, count: map[string]int{}, seen: map[string]int{}}
+	}
 	if text := ""; extend {
-		if text, e = a.overlay(ctx, b); e != nil {
+		if text, e = a.overlay(ctx, b, put); e != nil {
 			return nil, nil, e
 		}
 		if text != "" {
@@ -428,19 +450,66 @@ func (a *Engine) projected(ctx context.Context, b *Engine, extend bool) (view *E
 			}
 		}
 	}
-	release, e := view.hold(ctx)
+	if put != nil {
+		if put.conn, e = view.db.Conn(ctx); e != nil {
+			quit()
+			return nil, nil, e
+		}
+		leave := quit
+		quit = func() { put.conn.Close(); leave() }
+		put.close = quit
+		view.aside = put
+	}
+	var release func()
+	if put != nil {
+		release, e = view.holdOn(ctx, put.conn)
+	} else {
+		release, e = view.hold(ctx)
+	}
 	if e != nil {
 		quit()
 		return nil, nil, e
 	}
-	return view, func() { release(); view.db = a.db; quit() }, nil
+	return view, func(keep bool) (e error) {
+		if keep = keep && put.used(); keep {
+			// Temporary tables forget what a transaction wrote that does not end well.
+			e = view.glimpse.tx.Commit()
+			keep = e == nil
+		}
+		release()
+		view.db = a.db
+		if !keep {
+			view.aside = nil
+			quit()
+		}
+		return e
+	}, nil
+}
+
+// pageEnd is the last identifier of the next page. While changed records are
+// put away, a list comes from two tables. Asking both of them for the first
+// thousand records after this one would sort the rest of the list every time.
+func (a *Engine) pageEnd(h *far, after, top int) int {
+	if a.aside == nil || after >= top {
+		return top
+	}
+	until, id := top, q(a.resource(h.route).prefix()+"_id")
+	for _, table := range []string{q("bk_"+a.storeName()) + "." + q(a.resource(h.route).Table), a.aside.rows(h.route)} {
+		h.ask("SELECT "+id+"::text AS body FROM "+table+" WHERE "+id+">$1 ORDER BY "+id+" OFFSET "+strconv.Itoa(pageRows-1)+" LIMIT 1", []any{after}, func(raw []byte) error {
+			n, e := strconv.Atoi(string(raw))
+			until = min(until, n)
+			return e
+		})
+	}
+	return until
 }
 
 // overlay writes the views that show the tables as a new definition has them.
 // It is empty when the tables stay as they are.
-func (a *Engine) overlay(ctx context.Context, b *Engine) (string, error) {
+func (a *Engine) overlay(ctx context.Context, b *Engine, put *aside) (string, error) {
 	extra := map[string]string{}
 	var made []string
+	lists := map[string][2]Resource{}
 	for _, r := range b.model {
 		old := a.resource(r.Route)
 		if old == nil {
@@ -449,16 +518,23 @@ func (a *Engine) overlay(ctx context.Context, b *Engine) (string, error) {
 				columns = append(columns, "NULL::"+columnType(f)+" AS "+q(f.Name))
 			}
 			made = append(made, "CREATE TEMP VIEW "+q(r.Table)+" AS SELECT "+strings.Join(columns, ",")+" WHERE false")
+			if put != nil {
+				put.views = append(put.views, "pg_temp."+q(r.Table))
+			}
 			continue
 		}
 		was := a.physical(*old)
+		if put != nil && a.state.far(r.Route) != nil {
+			put.at[r.Route] = len(put.at)
+			lists[r.Table] = [2]Resource{b.physical(r), was}
+		}
 		for _, f := range b.physical(r).Fields {
 			if was.field(f.Name) == nil {
 				extra[r.Table] += ",NULL::" + columnType(f) + " AS " + q(f.Name)
 			}
 		}
 	}
-	if len(extra) == 0 && len(made) == 0 {
+	if len(extra) == 0 && len(made) == 0 && put == nil {
 		return "", nil
 	}
 	rows, e := a.db.QueryContext(ctx, `SELECT c.relname FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE quote_ident(n.nspname)=quote_ident($1) AND c.relkind IN ('r','p','v') ORDER BY 1`, "bk_"+a.storeName())
@@ -470,6 +546,13 @@ func (a *Engine) overlay(ctx context.Context, b *Engine) (string, error) {
 		var name string
 		if e = rows.Scan(&name); e != nil {
 			return "", e
+		}
+		if put != nil {
+			put.views = append(put.views, "pg_temp."+q(name))
+		}
+		if r, ok := lists[name]; ok {
+			made = append(made, put.setUp(r[0], r[1], a.db.schema+q(name), extra[name])...)
+			continue
 		}
 		made = append(made, "CREATE TEMP VIEW "+q(name)+" AS SELECT t.*"+extra[name]+" FROM "+a.db.schema+q(name)+" t")
 	}
