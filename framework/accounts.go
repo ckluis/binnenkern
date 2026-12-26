@@ -77,6 +77,8 @@ type account struct {
 	Passkeys []passkey `json:"passkeys,omitempty"`
 	// Single lets the password do without a passkey, although there is one.
 	Single bool `json:"single,omitempty"`
+	// Listed is what the directory of the company says about this person.
+	Listed *listing `json:"listed,omitempty"`
 }
 type station struct {
 	Address string    `json:"address"`
@@ -294,7 +296,16 @@ func weakPassword(password string, names ...string) string {
 
 var loginName = regexp.MustCompile(`^[a-z0-9][a-z0-9._+-]{0,60}(@[a-z0-9][a-z0-9.-]{1,120})?$`)
 
-func tidyLogin(s string) string { return strings.ToLower(strings.TrimSpace(s)) }
+// tidyLogin only knows the small letters of ASCII. Other alphabets have letters
+// that become one of these, and then two addresses would be one.
+func tidyLogin(s string) string {
+	return strings.Map(func(r rune) rune {
+		if r >= 'A' && r <= 'Z' {
+			return r + 'a' - 'A'
+		}
+		return r
+	}, strings.TrimSpace(s))
+}
 
 // book keeps the accounts of one application, outside its records. A list of
 // records, an export, a history and a report never hold any of it.
@@ -312,8 +323,10 @@ type book struct {
 	// about itself.
 	through *signOn
 	issuers issuerKnown
-	now     func() time.Time
-	mailed  sync.WaitGroup
+	// directory keeps the people up to date, see there.
+	directory *directory
+	now       func() time.Time
+	mailed    sync.WaitGroup
 	// name and style belong to the application. The pages for people who are not
 	// signed in use them without waiting for it.
 	name, style string
@@ -351,6 +364,7 @@ func (b *book) look(ctx context.Context, hash string) (*session, error) {
 		var people []*account
 		var second []string
 		var through *signOn
+		var from *directory
 		if e = b.store.change(ctx, func(t accountTx) error {
 			people, e = t.accounts()
 			if e == nil {
@@ -362,13 +376,16 @@ func (b *book) look(ctx context.Context, hash string) (*session, error) {
 			if e == nil {
 				through, e = t.signOn()
 			}
+			if e == nil {
+				from, e = t.directory()
+			}
 			return e
 		}); e != nil {
 			return nil, e
 		}
 		b.mu.Lock()
 		if version > b.version || b.people == nil {
-			b.version, b.people, b.second, b.through = version, people, second, through
+			b.version, b.people, b.second, b.through, b.directory = version, people, second, through, from
 		}
 		b.mu.Unlock()
 	}
@@ -491,7 +508,7 @@ func (a *Engine) openAccounts() error {
 		}
 		store = f
 	}
-	a.door = &book{store: store, version: -1, now: a.opt.Now, name: a.config.Name, style: a.config.Accounts.Style}
+	a.door = &book{store: store, issuers: issuerKnown{reading: make(chan struct{}, 4)}, version: -1, now: a.opt.Now, name: a.config.Name, style: a.config.Accounts.Style}
 	if _, e := a.door.look(context.Background(), ""); e != nil {
 		a.door = nil
 		return e
@@ -848,6 +865,10 @@ func (b *book) alter(ctx context.Context, id int, by visitor, what string, chang
 				return e
 			}
 		}
+		if what+more == "" {
+			// The change wrote its own lines, or nobody would notice it.
+			return nil
+		}
 		return t.note(accountNote{At: now, Account: id, Who: x.Login, By: by.login, What: what + more, Address: by.address, Device: by.device})
 	})
 }
@@ -990,7 +1011,7 @@ func (a *Engine) Invite(login, role string, user int) (string, error) {
 		}
 		during = invitationFor
 	} else if x.Stopped {
-		if e := b.alter(ctx, x.ID, by, "Let back in", func(_ accountTx, x *account) (string, error) { x.Stopped = false; return "", nil }); e != nil {
+		if e := b.alter(ctx, x.ID, by, "Let back in", func(_ accountTx, x *account) (string, error) { x.letIn(); return "", nil }); e != nil {
 			return "", e
 		}
 	}

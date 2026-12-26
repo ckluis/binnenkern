@@ -64,6 +64,9 @@ type accessPerson struct {
 	Self, Program, Stopped             bool
 	Team                               map[int]bool
 	Passkeys                           int
+	// Listed tells that the directory looks after this person, and Grouped that
+	// it decides the role as well.
+	Listed, Grouped bool
 }
 type accessOption struct {
 	Value, Label, Note string
@@ -128,6 +131,9 @@ func (v *view) person(x *account, links map[int]time.Time) accessPerson {
 	for _, id := range x.Team {
 		p.Team[id] = true
 	}
+	if l := x.Listed; l != nil && !l.Gone && a.door.listed() != nil {
+		p.Listed, p.Grouped = true, l.Grouped
+	}
 	until, linked := links[x.ID]
 	_, role := a.config.Policies[x.Role]
 	switch {
@@ -141,6 +147,8 @@ func (v *view) person(x *account, links map[int]time.Time) accessPerson {
 		p.State, p.Kind = v.a.say("Ended"), "off"
 	case x.invited() && linked && now.Before(until):
 		p.State, p.Kind = v.a.sayWith("Invited, link works for {1}", timeLeft(v.a.words(), until.Sub(now))), "new"
+	case x.invited() && x.Listed != nil:
+		p.State, p.Kind = v.a.say("Not signed in yet"), "new"
 	case x.invited():
 		p.State, p.Kind = v.a.say("Invited, link is too old"), "warn"
 	case x.locked():
@@ -244,7 +252,7 @@ func (v *view) accessPage() (template.HTML, error) {
 		}
 	}
 	tab := v.args.Get("tab")
-	if !slices.Contains([]string{"keys", "roles", "log", "provider"}, tab) || id > 0 {
+	if !slices.Contains([]string{"keys", "roles", "log", "provider", "directory"}, tab) || id > 0 {
 		tab = "people"
 	}
 	var all []*account
@@ -353,15 +361,20 @@ func (v *view) accessPage() (template.HTML, error) {
 		return v.a.accessPart(name, data)
 	}
 	data["Again"] = "/" + a.opt.AppPrefix + "/access?tab=provider"
+	data["SAML"] = strings.TrimSuffix(v.visit.back, "provider") + "saml"
 	data["Houses"], data["Return"], data["Can"], data["Closed"] = a.opt.Federation == nil && !a.external, v.visit.back, v.visit.session != nil, on != nil && on.Only
 	if tab == "provider" {
 		if on == nil {
 			on = &signOn{}
 		}
 		if form.Get("do") == "connect" {
-			on = &signOn{Name: form.Get("name"), Issuer: form.Get("issuer"), Client: form.Get("client"), Trust: form.Get("trust") == "yes"}
+			on = &signOn{Name: form.Get("name"), Issuer: form.Get("issuer"), Client: form.Get("client"), Trust: form.Get("trust") == "yes", Kind: form.Get("kind"), From: form.Get("from")}
+			data["Pasted"] = form.Get("metadata")
 		}
-		data["Asked"] = on
+		data["Asked"], data["Saml"] = on, on.saml()
+		if until := b.house().certified(); !until.IsZero() {
+			data["Until"], data["Late"] = v.a.fullDate(until.Format(time.DateOnly)), until.Before(b.time())
+		}
 		switch v.args.Get("done") {
 		case "connect":
 			data["Done"] = "The provider answered and is set up. Now try it yourself."
@@ -374,11 +387,14 @@ func (v *view) accessPage() (template.HTML, error) {
 		}
 		through := 0
 		for _, x := range all {
-			if b.house() != nil && strings.HasPrefix(x.Provider, b.house().Issuer+" ") {
+			if b.house() != nil && strings.HasPrefix(x.Provider, b.house().names()) {
 				through++
 			}
 		}
 		data["Came"] = through
+	}
+	if d := b.listed(); tab == "directory" {
+		v.directoryPart(data, d, all)
 	}
 	if id > 0 && shown == nil {
 		data["Wrong"] = cmp.Or(v.visit.wrong, "This sign-in does not exist any more.")
@@ -387,18 +403,21 @@ func (v *view) accessPage() (template.HTML, error) {
 		data["Whole"] = chosen.live(b.time())
 		data["Invitation"] = chosen.invited()
 		data["Federated"] = chosen.Subject != "" || on.closes(chosen)
-		data["Comes"] = on != nil && strings.HasPrefix(chosen.Provider, on.Issuer+" ")
+		data["Comes"] = on != nil && strings.HasPrefix(chosen.Provider, on.names())
 	}
 	role := form.Get("role")
 	if shown != nil {
 		role = shown.RoleKey
+	}
+	if d := b.listed(); tab == "directory" && role == "" && d != nil {
+		role = d.Role
 	}
 	var roles []accessOption
 	teams := false
 	for _, key := range a.roleNames() {
 		note := v.a.config.Accounts.Roles[key].Note
 		team := len(a.config.Policies[key].Owner) > 0
-		if a.open() && key != "admin" {
+		if a.open() && key != "admin" || tab == "directory" && key == "admin" {
 			continue
 		}
 		teams = teams || team
@@ -434,6 +453,8 @@ func (v *view) accessPage() (template.HTML, error) {
 		switch {
 		case chosen != nil:
 			o.Chosen = Identity{Role: "one", Companies: chosen.Companies}.worksIn(strings.TrimPrefix(p.Word, "first"))
+		case tab == "directory" && len(form["company"]) == 0 && b.listed() != nil:
+			o.Chosen = Identity{Role: "one", Companies: b.listed().Companies}.worksIn(strings.TrimPrefix(p.Word, "first"))
 		case len(form["company"]) > 0:
 			o.Chosen = slices.Contains(form["company"], p.Word)
 		}
@@ -456,4 +477,42 @@ func (a *Engine) accessPart(name string, data Row) (template.HTML, error) {
 	var b bytes.Buffer
 	e := accountPages.execute(&b, name, data, a.words())
 	return template.HTML(b.String()), e
+}
+
+// directoryPart fills the tab about the directory of the company.
+func (v *view) directoryPart(data Row, d *directory, all []*account) {
+	switch v.args.Get("done") {
+	case "start":
+		data["Done"] = "The directory can start. Copy the key into it now."
+	case "renew":
+		data["Done"] = "There is a new key. The older one no longer works."
+	case "end":
+		data["Done"] = "The directory is disconnected. Everybody stays as they are, and you look after them here again."
+	case "save":
+		data["Done"] = "This is saved, and everybody has the role that follows from it."
+	}
+	if v.visit.wrong != "" {
+		data["Done"] = ""
+	}
+	data["At"] = strings.TrimSuffix(v.visit.back, "/login/provider") + directoryPath
+	data["Fits"] = v.a.main().nameField() != ""
+	if d == nil {
+		return
+	}
+	type team struct {
+		ID, Name, Role string
+		People, Order  int
+	}
+	var teams []team
+	for i, g := range d.Groups {
+		teams = append(teams, team{g.ID, g.Name, g.Role, len(g.Members), i + 1})
+	}
+	kept := 0
+	for _, x := range all {
+		if x.Listed != nil && !x.Listed.Gone {
+			kept++
+		}
+	}
+	seen := v.a.main().door.time()
+	data["Directory"] = Row{"End": d.End, "Since": v.a.stamp(d.Since.Format(time.RFC3339Nano)), "Seen": v.ago(d.Seen), "Quiet": d.Seen == nil, "People": kept, "Groups": teams, "Several": len(teams) > 1, "Stale": d.Seen != nil && seen.Sub(*d.Seen) > 7*24*time.Hour}
 }

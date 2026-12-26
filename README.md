@@ -82,6 +82,7 @@ Open [Books](http://127.0.0.1:8188/app/books). Change the markup in `my-books/co
 | How do I divide freight over goods to the cent? | [Divide an amount over lines](docs/GUIDE.md#divide-an-amount-over-lines) |
 | How do people sign in, and who decides that? | [People who sign in](docs/GUIDE.md#people-who-sign-in-with-a-password) |
 | Can people sign in with the account of their company? | [Sign in through the company](docs/GUIDE.md#sign-in-through-the-company) |
+| Can the directory of a company add and stop people? | [Let the directory of a company keep the people](docs/GUIDE.md#let-the-directory-of-a-company-keep-the-people) |
 | Can a company sign up and start without us? | [Let companies sign up](docs/GUIDE.md#let-companies-sign-up) |
 | Can customers see their own documents and write to us? | [Let customers sign in](docs/GUIDE.md#let-customers-sign-in) |
 | Who may approve which amount? | [Approve up to an amount](docs/GUIDE.md#approve-up-to-an-amount) |

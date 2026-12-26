@@ -50,6 +50,8 @@ type accountTx interface {
 	setSecond([]string) error
 	signOn() (*signOn, error)
 	setSignOn(*signOn) error
+	directory() (*directory, error)
+	setDirectory(*directory) error
 	pend(pending) error
 	pending(hash string, now time.Time) (*pending, error)
 	pendings(address string) (int, error)
@@ -96,6 +98,7 @@ const accountDDL = `
  CREATE INDEX IF NOT EXISTS access_pending_address ON @access_pending(address);
  CREATE INDEX IF NOT EXISTS access_pending_account ON @access_pending(account);
  ALTER TABLE @access_control ADD COLUMN IF NOT EXISTS provider jsonb;
+ ALTER TABLE @access_control ADD COLUMN IF NOT EXISTS directory jsonb;
  CREATE OR REPLACE FUNCTION @keep_access_log() RETURNS trigger LANGUAGE plpgsql AS $$
  BEGIN
   IF TG_OP='DELETE' THEN IF OLD.at < now()-interval '395 days' THEN RETURN OLD; END IF; END IF;
@@ -118,7 +121,7 @@ func (s *accountTables) prepare(ctx context.Context) error {
 	// A server whose database user may not make tables starts as well, once
 	// they are there.
 	ready := false
-	if e = tx.QueryRowContext(ctx, "SELECT to_regclass($2) IS NOT NULL AND EXISTS(SELECT FROM pg_attribute WHERE attrelid=to_regclass($1) AND attname='provider' AND NOT attisdropped)", s.sql("@access_control"), s.sql("@access_pending")).Scan(&ready); e != nil || ready {
+	if e = tx.QueryRowContext(ctx, "SELECT to_regclass($2) IS NOT NULL AND (SELECT count(*)=2 FROM pg_attribute WHERE attrelid=to_regclass($1) AND attname IN ('provider','directory') AND NOT attisdropped)", s.sql("@access_control"), s.sql("@access_pending")).Scan(&ready); e != nil || ready {
 		return e
 	}
 	if _, e = tx.ExecContext(ctx, s.sql(accountDDL)); e != nil {
@@ -208,7 +211,7 @@ func (t *accountRows) save(x *account) error {
 	if x.ID == 0 {
 		e = t.tx.QueryRowContext(t.ctx, t.s.sql("INSERT INTO @access_account(login,body) VALUES($1,$2) RETURNING id"), x.Login, string(body)).Scan(&x.ID)
 	} else {
-		e = t.run("UPDATE @access_account SET body=$2 WHERE id=$1", x.ID, string(body))
+		e = t.run("UPDATE @access_account SET body=$2,login=$3 WHERE id=$1", x.ID, string(body), x.Login)
 	}
 	if e != nil {
 		return e
@@ -382,6 +385,20 @@ func (t *accountRows) setSignOn(on *signOn) error {
 	}
 	return t.run("UPDATE @access_control SET provider=$1,version=version+1", string(encode(on)))
 }
+func (t *accountRows) directory() (*directory, error) {
+	var b []byte
+	if e := t.tx.QueryRowContext(t.ctx, t.s.sql("SELECT directory FROM @access_control")).Scan(&b); e != nil || b == nil {
+		return nil, e
+	}
+	d := &directory{}
+	return d, json.Unmarshal(b, d)
+}
+func (t *accountRows) setDirectory(d *directory) error {
+	if d == nil {
+		return t.run("UPDATE @access_control SET directory=NULL,version=version+1")
+	}
+	return t.run("UPDATE @access_control SET directory=$1,version=version+1", string(encode(d)))
+}
 func (t *accountRows) pend(x pending) error {
 	return t.run("INSERT INTO @access_pending(hash,kind,account,address,expires,body) VALUES($1,$2,nullif($3::bigint,0),$4,$5,$6)", x.Hash, x.Kind, x.Account, x.Address, x.Expires, x.Body)
 }
@@ -425,6 +442,8 @@ type accountData struct {
 	Second   []string      `json:"second,omitempty"`
 	Pending  []pending     `json:"pending,omitempty"`
 	Provider *signOn       `json:"provider,omitempty"`
+	// Directory is what keeps the people up to date.
+	Directory *directory `json:"directory,omitempty"`
 }
 type fileAccount struct {
 	ID    int     `json:"id"`
@@ -537,6 +556,10 @@ func (t *accountPage) close() error                  { t.data.Closed, t.wrote = 
 func (x fileAccount) copy() *account {
 	y := x.Body
 	y.ID, y.Login, y.Team, y.Places, y.Passkeys = x.ID, x.Login, slices.Clone(y.Team), slices.Clone(y.Places), slices.Clone(y.Passkeys)
+	if y.Listed != nil {
+		l := *y.Listed
+		y.Listed = &l
+	}
 	return &y
 }
 func (t *accountPage) accounts() (out []*account, _ error) {
@@ -572,7 +595,7 @@ func (t *accountPage) save(x *account) error {
 	}
 	for i := range t.data.Accounts {
 		if t.data.Accounts[i].ID == x.ID {
-			t.data.Accounts[i].Body = *x
+			t.data.Accounts[i].Login, t.data.Accounts[i].Body = x.Login, *x
 		}
 	}
 	return nil
@@ -717,6 +740,20 @@ func (t *accountPage) setSignOn(on *signOn) error {
 	t.wrote = true
 	t.data.Version++
 	t.data.Provider = on
+	return nil
+}
+func (t *accountPage) directory() (*directory, error) {
+	if t.data.Directory == nil {
+		return nil, nil
+	}
+	d := *t.data.Directory
+	d.Groups = slices.Clone(d.Groups)
+	return &d, nil
+}
+func (t *accountPage) setDirectory(d *directory) error {
+	t.wrote = true
+	t.data.Version++
+	t.data.Directory = d
 	return nil
 }
 func (t *accountPage) pend(x pending) error {

@@ -125,13 +125,17 @@ func Fleet(hosts map[string]*Engine) (http.Handler, error) {
 			http.NotFound(w, r)
 			return
 		}
-		if origin := r.Header.Get("Origin"); origin != "" && origin != "https://"+r.Host && origin != "http://"+r.Host {
+		// The answer of an identity provider comes from another site.
+		answer := hosts[host].takesAnswers(r)
+		if origin := r.Header.Get("Origin"); !answer && origin != "" && origin != "https://"+r.Host && origin != "http://"+r.Host {
 			http.Error(w, "Invalid origin", 403)
 			return
 		}
 		req := r.Clone(r.Context())
 		req.Host = "localhost"
-		if r.Header.Get("Origin") != "" {
+		if answer {
+			req.Header.Del("Origin")
+		} else if r.Header.Get("Origin") != "" {
 			scheme, _, _ := strings.Cut(r.Header.Get("Origin"), ":")
 			req.Header.Set("Origin", scheme+"://localhost")
 		}

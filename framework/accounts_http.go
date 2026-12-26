@@ -254,6 +254,10 @@ func (a *Engine) enter(w http.ResponseWriter, r *http.Request) (*http.Request, b
 		if v.session != nil && v.person.Role == "admin" && r.Method == "POST" && a.opt.Federation == nil && !a.external {
 			return a.changeSignOn(w, r, v)
 		}
+	case "/access/directory":
+		if v.session != nil && v.person.Role == "admin" && r.Method == "POST" && a.opt.Federation == nil && !a.external {
+			return a.changeDirectory(w, r, v)
+		}
 	case "/my_access":
 		if v.session != nil && r.Method == "POST" {
 			return a.changeMine(w, r, v)
@@ -320,8 +324,11 @@ func (a *Engine) doorPage(w http.ResponseWriter, code int, name string, data Row
 // formOf reads a small form. What stands in the address does not count, so a
 // password cannot end up there by a form that somebody made.
 func formOf(w http.ResponseWriter, r *http.Request) (url.Values, bool) {
+	return formUpTo(w, r, 64*1024)
+}
+func formUpTo(w http.ResponseWriter, r *http.Request, most int64) (url.Values, bool) {
 	kind, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type"))
-	r.Body = http.MaxBytesReader(w, r.Body, 64*1024)
+	r.Body = http.MaxBytesReader(w, r.Body, most)
 	if kind != "application/x-www-form-urlencoded" || r.ParseForm() != nil {
 		http.Error(w, "expected a form", http.StatusBadRequest)
 		return nil, false
@@ -590,7 +597,7 @@ func (a *Engine) forgot(ctx context.Context, login string, v visitor, p *phrases
 		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 		defer cancel()
 		x := b.find(func(x *account) bool { return x.Login == login })
-		if x == nil || !x.live(b.time()) || x.Program || x.Subject != "" || !strings.Contains(login, "@") || b.house().closes(x) {
+		if x == nil || !x.live(b.time()) || x.Program || x.Subject != "" || x.Listed != nil && x.Listed.Moved || !strings.Contains(login, "@") || b.house().closes(x) {
 			return
 		}
 		token, e := b.link(ctx, x.ID, visitor{login: "the sign-in page", address: v.address, device: v.device}, forgotFor, "Asked for a new password by email")
@@ -971,7 +978,16 @@ func (a *Engine) administer(r *http.Request, form url.Values, v *visit) error {
 		}
 		v.done = p.with("{1} now has the role {2} and has to sign in again.", who, p.say(a.roleLabel(role)))
 	case "stop":
-		if e := b.alter(ctx, id, v.visitor, "Access stopped", func(_ accountTx, x *account) (string, error) { x.Stopped = true; return "", nil }); e != nil {
+		if e := b.alter(ctx, id, v.visitor, "Access stopped", func(_ accountTx, x *account) (string, error) {
+			x.Stopped = true
+			if x.Listed != nil {
+				// Now it is up to an administrator, whatever the directory says.
+				l := *x.Listed
+				l.Left = false
+				x.Listed = &l
+			}
+			return "", nil
+		}); e != nil {
 			return e
 		}
 		v.done = p.with("{1} can no longer come in. Everything they did stays.", who)
@@ -980,12 +996,15 @@ func (a *Engine) administer(r *http.Request, form url.Values, v *visit) error {
 			if x.Program {
 				return "", missing
 			}
-			x.Stopped = false
+			x.letIn()
 			return "", nil
 		}); e != nil {
 			return e
 		}
 		v.done = p.with("{1} can sign in again with the same password.", who)
+		if x := b.find(func(x *account) bool { return x.ID == id }); x != nil && x.Secret == "" {
+			v.done = p.with("{1} may come in again.", who)
+		}
 	case "out":
 		if e := b.alter(ctx, id, v.visitor, "Signed out everywhere", func(t accountTx, x *account) (string, error) { return "", t.end(x.ID, "", "") }); e != nil {
 			return e
@@ -1063,6 +1082,13 @@ func (a *Engine) administer(r *http.Request, form url.Values, v *visit) error {
 			}
 			if x == nil || !x.invited() {
 				return missing
+			}
+			if d, e := t.directory(); e != nil || d != nil && x.Listed != nil {
+				if e == nil {
+					// It would only be added again, and come in.
+					e = refuse("The directory looks after this person. Stop the access instead.")
+				}
+				return e
 			}
 			if e = t.drop(id); e != nil {
 				return e

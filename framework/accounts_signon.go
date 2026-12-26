@@ -26,15 +26,22 @@ import (
 )
 
 // signOn lets people come in through the identity provider of their company,
-// with OpenID Connect. An administrator sets it up while the application runs.
+// with OpenID Connect or SAML. An administrator sets it up while the application runs.
 // It only says who somebody is. Who may come in, and with which role, stays
 // with the People page.
 type signOn struct {
-	Name   string `json:"name"`
+	Name string `json:"name"`
+	// Kind is empty for OpenID Connect.
+	Kind   string `json:"kind,omitempty"`
 	Issuer string `json:"issuer"`
-	Client string `json:"client"`
+	Client string `json:"client,omitempty"`
+	// With SAML, Address is where people sign in, Keys are the certificates of
+	// the provider, and From is where it says so itself.
+	Address string   `json:"address,omitempty"`
+	Keys    []string `json:"keys,omitempty"`
+	From    string   `json:"from,omitempty"`
 	// Secret is encrypted with a key that is not in the database.
-	Secret string `json:"secret"`
+	Secret string `json:"secret,omitempty"`
 	// Trust takes an address that the provider does not call confirmed.
 	Trust bool `json:"trust,omitempty"`
 	// Only closes the passwords of everybody who is not an administrator.
@@ -73,6 +80,8 @@ type issuerKnown struct {
 	keys     []issuerKey
 	keysAt   time.Time
 	keysFrom string
+	// reading holds a place for everybody whose answer is read now.
+	reading chan struct{}
 }
 
 // signOnAsked is what this server remembers between leaving for the provider
@@ -80,6 +89,10 @@ type issuerKnown struct {
 type signOnAsked struct {
 	Nonce, Verifier, Next, Back string
 	Since                       time.Time
+	// Answer and Fault are what came of it with SAML, where the answer does not
+	// come with the browser that waits for it.
+	Answer *signOnClaims `json:",omitempty"`
+	Fault  string        `json:",omitempty"`
 }
 
 // signOnClaims is what a provider says about a person, once it is checked.
@@ -94,6 +107,9 @@ type signOnClaims struct {
 	Nonce    string          `json:"nonce"`
 	Email    string          `json:"email"`
 	Verified any             `json:"email_verified"`
+	// Loose tells that the subject is an address, which somebody else can have
+	// later on. Then the address decides every time.
+	Loose bool `json:"loose,omitempty"`
 }
 
 const (
@@ -156,12 +172,23 @@ func (a *Engine) signOnContext(issuer string) []byte {
 // askIssuer reads one answer of a provider. An administrator typed its address,
 // so it has the same limits as every other address outside.
 func (a *Engine) askIssuer(ctx context.Context, address string, form url.Values, prepare func(*http.Request), out any) error {
+	raw, e := a.askRaw(ctx, address, form, "application/json", prepare)
+	if e != nil {
+		return e
+	}
+	if json.Unmarshal(raw, out) != nil {
+		u, _ := url.Parse(strings.TrimSpace(address))
+		return fmt.Errorf("%s does not answer in a way that can be read", u.Host)
+	}
+	return nil
+}
+func (a *Engine) askRaw(ctx context.Context, address string, form url.Values, accept string, prepare func(*http.Request)) ([]byte, error) {
 	u, e := a.serviceAddress(address)
 	if e != nil {
 		if errors.Is(e, errInside) {
 			e = refuse("The address %s is inside the network of the server.", address)
 		}
-		return e
+		return nil, e
 	}
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
@@ -171,9 +198,9 @@ func (a *Engine) askIssuer(ctx context.Context, address string, form url.Values,
 	}
 	req, e := http.NewRequestWithContext(ctx, method, u.String(), strings.NewReader(body))
 	if e != nil {
-		return e
+		return nil, e
 	}
-	req.Header.Set("Accept", "application/json")
+	req.Header.Set("Accept", accept)
 	req.Header.Set("User-Agent", "Binnenkern")
 	if form != nil {
 		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
@@ -184,26 +211,23 @@ func (a *Engine) askIssuer(ctx context.Context, address string, form url.Values,
 	res, e := a.serviceClient(u).Do(req)
 	if e != nil {
 		if errors.Is(e, errInside) {
-			return refuse("The address %s is inside the network of the server.", u.Host)
+			return nil, refuse("The address %s is inside the network of the server.", u.Host)
 		}
-		return fmt.Errorf("%s does not answer", u.Host)
+		return nil, fmt.Errorf("%s does not answer", u.Host)
 	}
 	defer res.Body.Close()
 	raw, e := io.ReadAll(io.LimitReader(res.Body, mostSaid+1))
 	if e != nil || len(raw) > mostSaid {
-		return fmt.Errorf("%s does not answer in a way that can be read", u.Host)
+		return nil, fmt.Errorf("%s does not answer in a way that can be read", u.Host)
 	}
 	if res.StatusCode != http.StatusOK {
 		var said struct {
 			Error string `json:"error"`
 		}
 		json.Unmarshal(raw, &said)
-		return &issuerRefusal{u.Host, res.StatusCode, cut(cleanLine(said.Error), 60)}
+		return nil, &issuerRefusal{u.Host, res.StatusCode, cut(cleanLine(said.Error), 60)}
 	}
-	if json.Unmarshal(raw, out) != nil {
-		return fmt.Errorf("%s does not answer in a way that can be read", u.Host)
-	}
-	return nil
+	return raw, nil
 }
 
 type issuerRefusal struct {
@@ -426,7 +450,7 @@ func (a *Engine) signOnHTTP(w http.ResponseWriter, r *http.Request, v *visit) {
 		return
 	}
 	token := a.readNamed(r, signOnCookie)
-	asked, e := b.signOnAsked(r.Context(), token, q.Get("state"))
+	asked, e := b.signOnAsked(r.Context(), on, token, q.Get("state"))
 	if e != nil {
 		stop(e, "")
 		return
@@ -451,16 +475,22 @@ func (a *Engine) signOnHTTP(w http.ResponseWriter, r *http.Request, v *visit) {
 // signOnStart remembers who leaves, and returns where to.
 func (a *Engine) signOnStart(r *http.Request, on *signOn, next string, v *visit) (to, token string, e error) {
 	b := a.door
-	doc, e := a.issuer(r.Context(), on)
-	if e != nil {
-		// Words for an administrator who types an address are not for everybody.
-		return "", "", fmt.Errorf("%s", e)
+	var doc *issuerDoc
+	if !on.saml() {
+		if doc, e = a.issuer(r.Context(), on); e != nil {
+			// Words for an administrator who types an address are not for
+			// everybody.
+			return "", "", fmt.Errorf("%s", e)
+		}
 	}
 	token, hash := newToken()
 	nonce, _ := newToken()
 	verifier, _ := newToken()
 	back := a.signOnBack(r)
-	body := string(encode(signOnAsked{nonce, verifier, next, back, on.Since}))
+	if on.saml() {
+		back, hash = a.samlBack(r), samlAsked(challenge(token))
+	}
+	body := string(encode(signOnAsked{Nonce: nonce, Verifier: verifier, Next: next, Back: back, Since: on.Since}))
 	if e = b.store.change(r.Context(), func(t accountTx) error {
 		if e := t.prune(b.time()); e != nil {
 			return e
@@ -476,6 +506,10 @@ func (a *Engine) signOnStart(r *http.Request, on *signOn, next string, v *visit)
 	}); e != nil {
 		return "", "", e
 	}
+	if on.saml() {
+		to, e = samlLeave(on, back, challenge(token), b.time())
+		return to, token, e
+	}
 	sum := sha256.Sum256([]byte(verifier))
 	u, _ := url.Parse(doc.Asks)
 	q := u.Query()
@@ -488,7 +522,7 @@ func (a *Engine) signOnStart(r *http.Request, on *signOn, next string, v *visit)
 
 // signOnAsked finds what this browser left with, once. Another browser that
 // follows the same address has no cookie and gets nowhere.
-func (b *book) signOnAsked(ctx context.Context, token, state string) (*signOnAsked, error) {
+func (b *book) signOnAsked(ctx context.Context, on *signOn, token, state string) (*signOnAsked, error) {
 	over := refuse("This took too long, or was started in another browser. Sign in again.")
 	if token == "" || subtle.ConstantTimeCompare([]byte(state), []byte(challenge(token))) != 1 {
 		return nil, over
@@ -496,6 +530,9 @@ func (b *book) signOnAsked(ctx context.Context, token, state string) (*signOnAsk
 	var out *signOnAsked
 	e := b.store.change(ctx, func(t accountTx) error {
 		hash := tokenHash(token)
+		if on.saml() {
+			hash = samlAsked(state)
+		}
 		p, e := t.pending(hash, b.time())
 		if e != nil || p == nil || p.Kind != signOnKind {
 			return e
@@ -523,6 +560,12 @@ func (a *Engine) signOnReturn(ctx context.Context, on *signOn, asked *signOnAske
 	}
 	if !asked.Since.Equal(on.Since) {
 		return "", "", refuse("The settings changed in the meantime. Sign in again.")
+	}
+	if on.saml() {
+		if asked.Fault != "" || asked.Answer == nil {
+			return "", "", errors.New(cmp.Or(asked.Fault, "it came back without an answer"))
+		}
+		return a.door.arrive(ctx, on, asked.Answer, v.visitor)
 	}
 	if q.Get("code") == "" || q.Has("iss") && q.Get("iss") != on.Issuer {
 		return "", "", fmt.Errorf("it came back without a code of its own")
@@ -561,6 +604,15 @@ func (a *Engine) signOnReturn(ctx context.Context, on *signOn, asked *signOnAske
 	return a.door.arrive(ctx, on, c, v.visitor)
 }
 
+// names is what stands before the name of somebody at this provider. The two ways
+// have names of their own, so that they never mean each other's people.
+func (on *signOn) names() string {
+	if on.saml() {
+		return samlKind + " " + on.Issuer + " "
+	}
+	return on.Issuer + " "
+}
+
 // arrive finds the account of a person whom the provider vouches for. The first
 // time the email address decides, and after that the name that the provider
 // never gives to somebody else.
@@ -592,8 +644,8 @@ func (b *book) arrive(ctx context.Context, on *signOn, c *signOnClaims, v visito
 			line.What, refused = "Refused after "+on.Name+": "+what, refuse(text, args...)
 			return t.note(line)
 		}
-		name := on.Issuer + " " + c.Subject
-		x := find(func(x *account) bool { return x.Provider == name })
+		name := on.names() + c.Subject
+		x := find(func(x *account) bool { return !c.Loose && x.Provider == name })
 		fresh := x == nil
 		if fresh {
 			address := tidyLogin(c.Email)
@@ -605,10 +657,13 @@ func (b *book) arrive(ctx context.Context, on *signOn, c *signOnClaims, v visito
 				return no("it did not confirm the email address", "%s did not confirm your email address, so it does not count here. Tell an administrator.", on.Name)
 			}
 			if x = find(func(x *account) bool { return x.Login == address }); x == nil {
+				x = listedAt(all, address)
+			}
+			if x == nil {
 				return no("nobody here has this email address", "Nobody here has the email address %s. Ask an administrator to invite you.", address)
 			}
 			line.Account, line.Who = x.ID, x.Login
-			if strings.HasPrefix(x.Provider, on.Issuer+" ") {
+			if before, ok := strings.CutPrefix(x.Provider, on.names()); ok && !(c.Loose && strings.Contains(before, "@")) {
 				return no("the address belongs to somebody else there than before", "%s knows somebody else with your email address. Ask an administrator to take you in again.", on.Name)
 			}
 		}
@@ -672,7 +727,8 @@ func (b *book) arrive(ctx context.Context, on *signOn, c *signOnClaims, v visito
 // provider first, so it runs before the application is locked, and like every
 // change of who can come in it asks for the password.
 func (a *Engine) changeSignOn(w http.ResponseWriter, r *http.Request, v *visit) (*http.Request, bool) {
-	form, ok := formOf(w, r)
+	// The metadata of a provider can be long.
+	form, ok := formUpTo(w, r, mostSaid)
 	if !ok {
 		return r, true
 	}
@@ -686,7 +742,11 @@ func (a *Engine) changeSignOn(w http.ResponseWriter, r *http.Request, v *visit) 
 	if e == nil {
 		switch done {
 		case "connect":
-			e = a.connectSignOn(r.Context(), form, v)
+			if form.Get("kind") == samlKind {
+				e = a.connectSAML(r.Context(), form, v)
+			} else {
+				e = a.connectSignOn(r.Context(), form, v)
+			}
 		case "only", "both", "remove":
 			e = a.door.turnSignOn(r.Context(), done, v)
 		default:
@@ -728,7 +788,7 @@ func (a *Engine) connectSignOn(ctx context.Context, form url.Values, v *visit) e
 		return e
 	}
 	on.Issuer = doc.Issuer
-	same := was != nil && was.Issuer == on.Issuer
+	same := was != nil && !was.saml() && was.Issuer == on.Issuer
 	switch {
 	case secret != "":
 		if on.Secret, e = a.seal(a.signOnContext(on.Issuer), secret); e != nil {
@@ -743,8 +803,13 @@ func (a *Engine) connectSignOn(ctx context.Context, form url.Values, v *visit) e
 		// Only the name on the button is another one.
 		on.Proven, on.Only, on.Since = was.Proven, was.Only, was.Since
 	}
+	return b.keepSignOn(ctx, &on, v)
+}
+
+// keepSignOn keeps what an administrator set up.
+func (b *book) keepSignOn(ctx context.Context, on *signOn, v *visit) error {
 	return b.store.change(ctx, func(t accountTx) error {
-		if e := t.setSignOn(&on); e != nil {
+		if e := t.setSignOn(on); e != nil {
 			return e
 		}
 		return t.note(accountNote{At: b.time(), Account: v.account, Who: v.login, By: v.login, What: cut("Set up the sign-in with "+on.Name+" at "+on.Issuer, 300), Address: v.address, Device: v.device})
@@ -794,4 +859,20 @@ func (b *book) turnSignOn(ctx context.Context, do string, v *visit) error {
 		}
 		return t.note(accountNote{At: b.time(), Account: v.account, Who: v.login, By: v.login, What: what, Address: v.address, Device: v.device})
 	})
+}
+
+// listedAt finds the one person who has an address in the directory, when that is
+// not the login. It never finds an administrator that way, because whoever keeps
+// the directory cannot make one either.
+func listedAt(all []*account, address string) (found *account) {
+	for _, x := range all {
+		if l := x.Listed; l == nil || x.Program || l.Gone || tidyLogin(l.Email) != address && tidyLogin(l.User) != address {
+			continue
+		}
+		if found != nil || x.Role == "admin" {
+			return nil
+		}
+		found = x
+	}
+	return found
 }

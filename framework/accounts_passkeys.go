@@ -380,6 +380,12 @@ func (b *book) enterWith(ctx context.Context, token string, p *proof, at site, v
 func (b *book) admit(t accountTx, x *account, v visitor, what string) (string, error) {
 	now := b.time()
 	x.Failed, x.Near, x.Seen = 0, 0, &now
+	if x.Listed != nil && x.Listed.Moved {
+		// The person knows the new address too.
+		l := *x.Listed
+		l.Moved = false
+		x.Listed = &l
+	}
 	x.Places = slices.DeleteFunc(x.Places, func(p station) bool { return p.Address == v.address })
 	x.Places = append(x.Places, station{v.address, now})
 	x.Places = x.Places[max(0, len(x.Places)-mostPlaces):]

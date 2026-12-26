@@ -3178,9 +3178,17 @@ Everything lives apart from the records, in tables that start with `access_` or 
 
 A company that has an identity provider can use it here. An administrator opens *Company sign-in* on the People page. No setting of the server is needed, except its `BINNENKERN_ADDRESS`, or the `Address` of a tenant in a fleet.
 
+With **OpenID Connect**, the usual choice:
+
 1. Make an application for a website at the provider. Give it the address to return to that the page shows. It ends in `/app/login/provider`.
 2. Enter a name for the button, the address of the provider, the client ID and the client secret. The framework asks the provider about itself before it keeps anything.
 3. Try it with your own account. Then you can close the passwords.
+
+With **SAML 2.0**, for a provider that asks for metadata:
+
+1. Make an application there with the one address that the page shows. It ends in `/app/login/saml`. It is the address for the answers (ACS), the name of this application (entity ID, audience) and the place of its metadata.
+2. Let the provider sign its answers with SHA-256, without encryption. It sends the email address as the NameID, or as an attribute named `email`.
+3. Enter the address of the metadata of the provider. New certificates are then found there within a day, and older ones stop. You can also paste the metadata.
 
 The provider says who somebody is, and the People page still says who may come in. Invite people as before, with the email address they have at the provider. At the first sign-in the address decides, and after that the number that the provider gave the person, so somebody who later gets an old address does not get the old account. Use *Take in again* when a colleague got a new account there. Nobody comes in who was not invited.
 
@@ -3188,13 +3196,32 @@ With **passwords closed**, everybody comes in through the provider and has to do
 
 | | |
 | --- | --- |
-| Way of signing in | OpenID Connect with a code, PKCE, `state` and `nonce`. Tokens signed with RS256 or ES256 |
-| Email address | The provider has to say that it is confirmed. An administrator can accept a provider that says nothing about it, which is only safe when nobody can choose their own address there |
+| OpenID Connect | With a code, PKCE, `state` and `nonce`. Tokens signed with RS256 or ES256 |
+| SAML 2.0 | Only answers to a question of this server, once, and in the browser that asked. The answer or the claim in it is signed with RSA or ECDSA and at least SHA-256, for this application and this address |
+| Email address | With OpenID Connect the provider has to say that it is confirmed. An administrator can accept a provider that says nothing about it, which is only safe when nobody can choose their own address there |
 | Client secret | Encrypted with a key in the folder with files, and never shown again. Keep that folder with your backup |
 | Provider in your own network | Refused, until the operator names it in `BINNENKERN_INSIDE_SERVICES` |
 | Changes | Need the password of the administrator, and are in the log |
 
-There is no SAML, and people are not added or removed automatically (SCIM).
+With SAML nothing says whether an email address was confirmed, so only connect a provider where nobody can choose their own. Whoever starts at the page of the provider is sent back to it once, because an answer that nobody asked for does not count. Signing out here does not sign out there, and encrypted answers and signed questions are not supported. The checks are in `framework/signedxml.go` and `framework/accounts_saml.go`, and use only the standard library of Go.
+
+### Let the directory of a company keep the people
+
+The directory of a company knows who works there. It can add people here, change their name and address, and stop them on the day they leave, with SCIM 2.0. An administrator opens *Directory* on the People page, chooses the role of somebody new, and gets an address and a key to enter in the directory. The address ends in `/app/scim/v2`. The key is shown once, and opens nothing else.
+
+| The directory | What happens here |
+| --- | --- |
+| adds somebody | They get a sign-in with the first role, and come in through the company. Without company sign-in, make them a link for a password |
+| changes a name or an address | The same person goes on. Another address ends their sessions and older links |
+| sets `active` to false | They are out at once. With true they are back, with the same role |
+| removes somebody | They are out at once, and lose their password and passkeys. What they did stays |
+| sends a group | Nothing, until an administrator gives the group a role. Of several groups the first one counts, in the order that the page shows |
+
+Its key decides which address belongs to whom, so keep it as safe as the directory itself. After it changed an address, nobody gets a link for a password by email until the person came in with the new one.
+
+The directory cannot do everything. It never makes an administrator, never changes the role or the address of one, and cannot stop the last one. Whoever an administrator stopped stays out, whatever the directory says. An address that belonged to somebody who left is only given back to the same person, by their `externalId`.
+
+`Users` and `Groups` can be read, added, changed with `PUT` and `PATCH`, and removed. A filter compares one attribute with `eq`. There is no `Bulk`, no sorting and no `ETag`, and passwords are never taken from a directory. When a person needs more than a name in your application, a directory cannot add anybody. Everything it does is in the log.
 
 ### Let companies sign up
 

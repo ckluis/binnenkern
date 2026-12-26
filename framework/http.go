@@ -8,7 +8,6 @@ import (
 	"fmt"
 
 	"io"
-	"net"
 	"net/http"
 
 	"path/filepath"
@@ -49,12 +48,7 @@ func parse(r *http.Request) (Row, error) {
 // rightPlace refuses a request for another host, and one that a page of another
 // site sends.
 func rightPlace(w http.ResponseWriter, r *http.Request) bool {
-	host := r.Host
-	if h, _, e := net.SplitHostPort(host); e == nil {
-		host = h
-	}
-	if host != "localhost" && host != "127.0.0.1" && host != "::1" {
-		http.Error(w, "Unexpected host", 403)
+	if !rightHost(w, r) {
 		return false
 	}
 	if origin := r.Header.Get("Origin"); origin != "" && origin != "http://"+r.Host && origin != "https://"+r.Host {
@@ -119,6 +113,9 @@ func (root *Engine) Handler() http.Handler {
 			w = output
 		}
 		if root.receiveHTTP(w, r) || root.feedHTTP(w, r, alone) {
+			return
+		}
+		if root.directoryHTTP(w, r, inside) {
 			return
 		}
 		var served bool
@@ -543,9 +540,15 @@ func (root *Engine) Handler() http.Handler {
 		root.attempt(w, r, serve)
 	}))
 	if root.group != nil {
-		return root.group.handler(one)
+		one = root.group.handler(one)
 	}
-	return one
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if root.takesAnswers(r) {
+			root.samlHTTP(&spokenWriter{ResponseWriter: w, texts: root.guest(r), others: root.spokenHere()}, r)
+			return
+		}
+		one.ServeHTTP(w, r)
+	})
 }
 
 func (a *Engine) help(w http.ResponseWriter, r *http.Request, editor bool) {
