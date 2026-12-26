@@ -429,15 +429,15 @@ The part it makes is `$new.asset_parts`, and later steps can use it. There is no
   "Agreement": {"Schedule": "invoices", "Scope": "going", "Start": "agr_start", "Since": "agr_since",
     "When": "agr_when", "Later": "Afterwards"},
   "Lines": {"Resource": "agreement_lines", "Quantity": "agl_quantity", "Price": "agl_price", "Billed": "agl_billed",
-    "Kind": "agl_kind", "Used": "By use", "From": "agl_from", "Until": "agl_until",
+    "Kind": "agl_kind", "Used": "By use", "From": "agl_from", "Until": "agl_until", "Over": "agl_over",
     "Next": {"Price": "agl_new_price", "Day": "agr_rises"}, "Last": {"Price": "agl_old_price", "Day": "agl_risen"}},
   "Usage": {"Resource": "usage", "Line": "usg_agl_fk", "Charge": "usg_chg_fk", "Date": "usg_date"}}
 }
 ```
 
 - The periods follow the `Repeat` of the `Schedule`. They meet on the next date. A period is billed when it begins, or when it is over for an agreement whose `When` is `Later`. Use is always billed when it is over.
-- `Share` is the part of a period that a charge covers, by its days. `Price` is the price of the line for that part, so a first bill from the middle of a month needs nothing special. A line can run from one day until another, and the last day of the agreement ends all of them.
-- `Billed` is the last day of a line that is on a document. The next charge begins on the day after it. Without a `Start`, an agreement begins on its next date. After a pause, set `Since` to the day on which it goes on.
+- `Share` is the part of a period that a charge covers, by its days. `Price` is the price of the line for that part, so a first bill from the middle of a month needs nothing special. A line can run from one day until another, and the last day of the agreement ends all of them. A line that joins later counts from the next bill on, unless it has a first day. The yes/no field in `Over` says that a line has ended, so that totals can leave it out.
+- `Billed` is the last day of a line that is on a document. The next charge begins on the day after it. `Start` is the first day that is billed. Without it, an agreement begins on its next date. After a pause, set `Since` to the day on which it goes on.
 - `Quantity` is a formula of yours. `Number` holds the quantity of the line on the first day, and what was used is a sum over the records of `Usage`. So `max(0, chg_used - chg_included)` bills only what is above the included number.
 - What was used goes on the open charge that covers its day. When that day is on a document already, it goes on the next one. Once it is billed, nobody can change it.
 - `Next` and `Last` are for a price that rises. A period has the price of its first day, so a bill made shortly before the rise already has the new price for days after it, and use from before the rise keeps the old one.

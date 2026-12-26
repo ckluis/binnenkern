@@ -69,6 +69,9 @@ type BillingLines struct {
 	Used                              string `json:"Used,omitempty"`
 	From                              string `json:"From,omitempty"`
 	Until                             string `json:"Until,omitempty"`
+	// Over is a yes/no field. The framework says yes once every day up to Until
+	// is on a document, so that totals can leave the line out.
+	Over string `json:"Over,omitempty"`
 	// Next is the price from a day of the agreement on, and Last the one from
 	// before a day of the line. A period has the price of its first day.
 	Next *BillingPrice `json:"Next,omitempty"`
@@ -145,6 +148,9 @@ func (a *Engine) checkBillings() error {
 			if name != "" && !plain(line, name, "date", true) {
 				return bad("cannot limit a line with " + name)
 			}
+		}
+		if l.Over != "" && (l.Until == "" || !plain(line, l.Over, "boolean", false)) {
+			return bad("needs a last day for lines that are over")
 		}
 		if l.Next != nil && (!numeric(line.fieldOrNil(l.Next.Price)) || !plain(of, l.Next.Day, "date", true)) || l.Last != nil && (!numeric(line.fieldOrNil(l.Last.Price)) || !plain(line, l.Last.Day, "date", true)) {
 			return bad("needs a price and a day for a change of price")
@@ -315,6 +321,15 @@ func (a *Engine) planBill(s *State, b Billing, r, of, line *Resource, id int) er
 		s.remove(r.Route, num(y["id"]))
 	}
 	lines := a.lineRows(*s, line.Route, id)
+	// A line that joins an agreement later counts from the next bill on.
+	running := false
+	for _, list := range charges {
+		for _, y := range list {
+			if _, fresh := b.open(r, y); !fresh {
+				running = true
+			}
+		}
+	}
 	known := map[int]bool{}
 	for _, z := range lines {
 		at := num(z["id"])
@@ -340,10 +355,25 @@ func (a *Engine) planBill(s *State, b Billing, r, of, line *Resource, id int) er
 		if billed {
 			last = dayText(covered)
 		}
-		if z[key(line, l.Billed)] != last {
+		final, limited := day(line, z, l.Until)
+		over := limited && billed && !covered.Before(final)
+		if z[key(line, l.Billed)] != last || l.Over != "" && z[key(line, l.Over)] != over {
+			before := maps.Clone(z)
 			z = s.edit(line.Route, at)
-			z[key(line, l.Billed)] = last
+			if z[key(line, l.Billed)] = last; last == nil {
+				delete(z, key(line, l.Billed))
+			}
+			if l.Over != "" {
+				z[key(line, l.Over)] = over
+			}
 			a.touch(*line, z)
+			if _, e := a.calculate(s, *line, z); e != nil {
+				return e
+			}
+			if e := a.carry(s, *line, before, z); e != nil {
+				return e
+			}
+			x = s.find(of.Route, id)
 		}
 		priced := func(from time.Time, share *big.Rat, y Row) float64 {
 			price := decimal(z[key(line, l.Price)])
@@ -360,14 +390,14 @@ func (a *Engine) planBill(s *State, b Billing, r, of, line *Resource, id int) er
 			return a.in(*r, *r.field(b.Price), y).round(new(big.Rat).Mul(price, share))
 		}
 
-		// The first bill goes back one period at most.
+		// The first bill begins on the first day, or one period back without one.
 		from := stepped(next, length, anchor, -1)
-		if going && !billed && !begun && ahead && !used {
+		if going && !billed && (!begun || running) && ahead && !used {
 			from = next
 		}
 		if billed {
 			from = covered.AddDate(0, 0, 1)
-		} else if begun && start.After(from) {
+		} else if begun && (start.After(from) || !running && start.Before(from)) {
 			from = start
 		}
 		if t, ok := day(line, z, l.From); ok && t.After(from) {
@@ -383,8 +413,8 @@ func (a *Engine) planBill(s *State, b Billing, r, of, line *Resource, id int) er
 		if ends && through.After(end) {
 			through = end
 		}
-		if t, ok := day(line, z, l.Until); ok && through.After(t) {
-			through = t
+		if limited && through.After(final) {
+			through = final
 		}
 		open := going && !through.Before(from)
 		slices.SortFunc(extra, func(x, y Row) int {

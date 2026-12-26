@@ -56,9 +56,9 @@ func leases(t *testing.T, changes ...string) string {
 			field("lse_rise", "number", `,"default":0`), field("lse_rises", "date", maybe), field("lse_raised", "date", maybe),
 			field("lse_each", "number", `,"formula":"sum(lsl_amount)"`+money), field("lse_monthly", "number", `,"formula":"lse_each * is(lse_status, Active)"`+money)),
 		table("lease_lines", "lease_line_lsl", "lsl", field("lsl_lse_fk", "integer", ""), field("lsl_position", "integer", ""), field("lsl_name", "string", ""), field("lsl_kind", "string", `,"enum":["Fixed","Used"],"default":"Fixed"`),
-			field("lsl_quantity", "number", `,"default":1,"minimum":0`), field("lsl_free", "number", `,"default":0`), field("lsl_price", "number", money), field("lsl_from", "date", maybe), field("lsl_until", "date", maybe), field("lsl_billed", "date", maybe),
+			field("lsl_quantity", "number", `,"default":1,"minimum":0`), field("lsl_free", "number", `,"default":0`), field("lsl_price", "number", money), field("lsl_from", "date", maybe), field("lsl_until", "date", maybe), field("lsl_billed", "date", maybe), field("lsl_over", "boolean", `,"default":false`),
 			field("lsl_rise", "number", `,"follows":"lsl_lse_fk.lse_rise","derived":true,"optional":true`), field("lsl_later", "number", `,"formula":"lsl_price * (100 + lsl_rise) / 100"`+money), field("lsl_before", "number", maybe+money), field("lsl_raised", "date", maybe),
-			field("lsl_amount", "number", `,"formula":"lsl_quantity * lsl_price * is(lsl_kind, Fixed)"`+money)),
+			field("lsl_amount", "number", `,"formula":"lsl_quantity * lsl_price * is(lsl_kind, Fixed) * (1 - lsl_over)"`+money)),
 		table("dues", "due_due", "due", field("due_lse_fk", "integer", ""), field("due_lsl_fk", "integer", maybe+`,"cleared":true`), field("due_kind", "string", `,"enum":["Period","Used","More"]`), field("due_from", "date", ""), field("due_through", "date", ""),
 			field("due_share", "number", `,"default":1`), field("due_price", "number", `,"default":0`+money), field("due_left", "boolean", `,"default":false`), field("due_bil_fk", "integer", maybe), field("due_state", "string", `,"enum":["Draft","Sent","Cancelled"],"follows":"due_bil_fk.bil_status","derived":true,"optional":true`),
 			field("due_now", "number", maybe), field("due_free", "number", `,"follows":"due_lsl_fk.lsl_free","while":"planned","keep":true,"derived":true,"optional":true`),
@@ -77,7 +77,7 @@ func leases(t *testing.T, changes ...string) string {
 	"Billings":{"dues":{"Link":"due_lse_fk","Line":"due_lsl_fk","Kind":"due_kind","From":"due_from","Through":"due_through","Share":"due_share","Price":"due_price","Quantity":"due_quantity","Number":"due_now","Was":"due_was","Document":"due_bil_fk","State":"due_state","Again":["Cancelled"],"Left":"due_left",
 		"Kinds":{"Period":"Period","Usage":"Used","Extra":"More"},
 		"Agreement":{"Schedule":"bills","Scope":"going","Start":"lse_start","Since":"lse_since","When":"lse_when","Later":"Later"},
-		"Lines":{"Resource":"lease_lines","Quantity":"lsl_quantity","Price":"lsl_price","Billed":"lsl_billed","Kind":"lsl_kind","Used":"Used","From":"lsl_from","Until":"lsl_until","Next":{"Price":"lsl_later","Day":"lse_rises"},"Last":{"Price":"lsl_before","Day":"lsl_raised"}},
+		"Lines":{"Resource":"lease_lines","Quantity":"lsl_quantity","Price":"lsl_price","Billed":"lsl_billed","Kind":"lsl_kind","Used":"Used","From":"lsl_from","Until":"lsl_until","Over":"lsl_over","Next":{"Price":"lsl_later","Day":"lse_rises"},"Last":{"Price":"lsl_before","Day":"lsl_raised"}},
 		"Usage":{"Resource":"uses","Line":"use_lsl_fk","Charge":"use_due_fk","Date":"use_date"}}},
 	"Trends":{"steps":{"Of":"stp_lse_fk","Day":"stp_day","Kind":"stp_kind","Before":"stp_before","After":"stp_after","Change":"stp_change","Value":"lse_monthly","Start":"lse_start","New":"New","Again":"Again","More":"More","Less":"Less","Stopped":"Ended","Ends":{"paused":"Paused"},"Causes":{"lse_raised":"Rise"}}},
 	"Actions":{
@@ -126,6 +126,7 @@ func TestBillingsAreChecked(t *testing.T) {
 		{`"Scope":"going","Start"`, `"Scope":"gone","Start"`, "agreements that go on"},
 		{`"Later":"Later"`, `"Later":"Never"`, "when a period is billed"},
 		{`"Billed":"lsl_billed"`, `"Billed":"lsl_name"`, "last day on its lines"},
+		{`"Over":"lsl_over"`, `"Over":"lsl_name"`, "lines that are over"},
 		{`"Day":"lse_rises"`, `"Day":"lse_name"`, "a change of price"},
 		{`"Used":"Used"`, `"Used":"Spent"`, "counts what was used"},
 		{`"Date":"use_date"`, `"Date":"use_count"`, "a day on what was used"},
@@ -341,6 +342,16 @@ func TestBillings(t *testing.T) {
 	is("the change after it", dues(plan), "Desk More 2028-01-31..2028-01-31 3 x 0; Desk Period 2027-12-01..2027-12-31 6 x 30")
 	until("2028-01-01")
 	is("the last change", strings.Split(bills(plan), "; ")[2], "2028-01-01 182.91: Desk 2028-01-31..2028-01-31 3x0.97 Desk 2028-01-01..2028-01-31 6x30")
+
+	// A line for some time ends by itself, and one that comes later joins the next bill.
+	some := lease(`{"lse_name":"Some","lse_start":"2027-12-01","lse_next":"2028-02-01","lease_lines":[{"lsl_name":"Set-up","lsl_price":10,"lsl_until":"2028-02-10"},{"lsl_name":"Room","lsl_price":50}]}`)
+	is("from the first day", dues(some), "Set-up Period 2027-12-01..2028-02-10 1 x 23.45; Room Period 2027-12-01..2028-02-29 1 x 150")
+	until("2028-02-01")
+	x = d.a.state.find("leases", some)
+	first := d.a.lineRows(d.a.state, "lease_lines", some)
+	d.patch("boss", fmt.Sprintf("/api/leases/%d", some), fmt.Sprintf(`{"lse_version":%v,"lease_lines":[{"lsl_id":%v,"lsl_name":"Set-up","lsl_price":10,"lsl_until":"2028-02-10"},{"lsl_id":%v,"lsl_name":"Room","lsl_price":50},{"lsl_name":"Lamp","lsl_price":4}]}`, x["version"], first[0]["id"], first[1]["id"]))
+	is("a line that joins", dues(some), "Room Period 2028-03-01..2028-03-31 1 x 50; Lamp Period 2028-03-01..2028-03-31 1 x 4")
+	is("steps of a line that ends", steps(some), "2028-01-01 New 60; 2028-02-01 Less -10; 2028-02-01 More 4")
 
 	// An agreement from before this was kept begins on its next date, and a restart changes nothing.
 	old := lease(`{"lse_name":"Old","lse_next":"2028-02-01","lease_lines":[{"lsl_name":"Rent","lsl_price":80}]}`)
