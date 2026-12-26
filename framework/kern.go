@@ -529,14 +529,17 @@ func (a *Engine) versionSnapshot(id int64) (Snapshot, error) {
 
 // announce keeps the configuration for requests that wait for the engine.
 func (a *Engine) announce() {
-	c := a.config
+	c, routes := a.config, map[string]bool{}
+	for _, r := range a.model {
+		routes[r.Route] = true
+	}
+	a.routes.Store(&routes)
 	a.announced.Store(&c)
 }
 
 func (a *Engine) swap(b *Engine, id int64) {
-	a.config = b.config
+	a.config, a.model = b.config, b.model
 	a.announce()
-	a.model = b.model
 	a.version = id
 	a.state.ready()
 	g := b.graph(true)

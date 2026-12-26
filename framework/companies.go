@@ -401,12 +401,15 @@ func (g *group) handler(first http.Handler) http.Handler {
 }
 
 // freeWord tells whether a word can start the addresses of a company. A page
-// or a list keeps its own.
+// or a list keeps its own. It needs no lock, because every request asks it.
 func (a *Engine) freeWord(word string) bool {
-	if !segment.MatchString(word) || reserved(word) || word == "app" || word == a.opt.AppPrefix || a.config.Aliases["/"+word] != "" {
+	if !segment.MatchString(word) || reserved(word) || word == "app" || word == a.opt.AppPrefix {
 		return false
 	}
-	return !slices.ContainsFunc(a.model, func(r Resource) bool { return r.Route == word }) && !a.hasPage(word, "index.html")
+	if a.announced.Load() == nil {
+		a.announce()
+	}
+	return a.announced.Load().Aliases["/"+word] == "" && !(*a.routes.Load())[word] && !a.hasPage(word, "index.html")
 }
 
 // wordOf makes the start of an address from a name.
@@ -435,9 +438,11 @@ func (a *Engine) news(ctx context.Context) (bool, error) {
 	main := a.opt.group.main
 	seen := int(a.first.seen.Load())
 	if a.db != nil {
+		// The first company is not locked here, and both have the same name.
+		key := storeName(a.config.Name, main.opt.Company)
 		var revision int
 		var version int64
-		if e := a.db.QueryRowContext(ctx, "SELECT revision,(SELECT app_active FROM kern.application_app WHERE app_key=$1) FROM "+main.db.schema+"registry WHERE id=1", main.storeName()).Scan(&revision, &version); e != nil {
+		if e := a.db.QueryRowContext(ctx, "SELECT revision,(SELECT app_active FROM kern.application_app WHERE app_key=$1) FROM "+main.db.schema+"registry WHERE id=1", key).Scan(&revision, &version); e != nil {
 			return false, e
 		}
 		if version != a.state.Follows {

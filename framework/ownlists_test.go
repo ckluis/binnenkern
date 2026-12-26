@@ -412,8 +412,29 @@ func TestOwnListsOfCompanies(t *testing.T) {
 	stop()
 	a, _ = trade(t, o)
 	has(t, a.get("/harbour-north/x_vehicles/1"), "[Car: Plate=Q Name=Boat")
+	// The second company saves while the first changes its lists.
+	busy, enough := make(chan bool), make(chan bool)
+	go func() {
+		defer close(busy)
+		for i := 0; ; i++ {
+			select {
+			case <-enough:
+				return
+			default:
+			}
+			r := httptest.NewRequest("POST", "http://localhost/harbour-north/api/x_vehicles", strings.NewReader(fmt.Sprintf(`{"x0b_name":"Boat %d"}`, i)))
+			r.Header.Set("Content-Type", "application/json")
+			r.Header.Set("Authorization", "Bearer "+a.token)
+			w := httptest.NewRecorder()
+			if a.h.ServeHTTP(w, r); w.Code != 200 {
+				t.Errorf("%d %s", w.Code, w.Body.String())
+			}
+		}
+	}()
 	a.lists(200, `{"op":"add","name":"Empty"}`)
 	a.lists(200, `{"op":"archive","list":"x_empty"}`)
+	close(enough)
+	<-busy
 	if x := a.lists(422, `{"op":"delete","list":"x_empty"}`); !strings.Contains(x.Text, "another company") {
 		t.Fatal(x.Text)
 	}

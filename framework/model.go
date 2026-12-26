@@ -504,6 +504,7 @@ type Engine struct {
 	// announced is the configuration for a request that does not hold the engine
 	// yet. A copy, because another version can arrive meanwhile.
 	announced     atomic.Pointer[Config]
+	routes        atomic.Pointer[map[string]bool] // of the lists, for the same
 	pulse         pulse
 	sources       sources
 	roles         roleModels
