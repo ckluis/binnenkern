@@ -349,9 +349,7 @@ func (a *Engine) removable(route string) bool {
 	// Somebody who followed both records follows one afterwards.
 	merges = merges || d != nil && d.Follows.Resource == route && len(a.config.Merges) > 0
 	// Where an email is elsewhere no longer matters once nobody looks there.
-	b := a.config.Mail
-	copies := b != nil && b.Boxes != nil && b.Boxes.Copies != nil && b.Boxes.Copies.Resource == route
-	return copies || a.extraHours(route) || merges || due || planned || mention || rule || a.isLine(route) || a.config.Imports[route].Batch != "" || a.config.Weeks[route].Day != "" || slices.Contains(a.relationLists(), route)
+	return route == a.copiesRoute() || a.extraHours(route) || merges || due || planned || mention || rule || a.isLine(route) || a.config.Imports[route].Batch != "" || a.config.Weeks[route].Day != "" || slices.Contains(a.relationLists(), route)
 }
 
 // removeLine deletes a line the document dropped, a record of an import that

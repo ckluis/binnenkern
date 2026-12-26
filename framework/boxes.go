@@ -216,13 +216,21 @@ func (a *Engine) sealedMail(r Resource, x Row, short bool) bool {
 	return y == nil || !p.inBox(a, y) && p.level(y) != shareAll
 }
 
+// copiesRoute is the list that says where emails are elsewhere, if there is one.
+func (a *Engine) copiesRoute() string {
+	if m := a.config.Mail; m != nil && m.Boxes != nil && m.Boxes.Copies != nil {
+		return m.Boxes.Copies.Resource
+	}
+	return ""
+}
+
 // isCopies tells whether a field says where an email is elsewhere. Everything it
 // says is about what somebody does with their emails.
 func (a *Engine) isCopies(f Field) bool {
-	if a.config.Mail.Boxes.Copies == nil {
+	name := a.copiesRoute()
+	if name == "" {
 		return false
 	}
-	name := a.config.Mail.Boxes.Copies.Resource
 	r := a.main().resource(name)
 	return r != nil && r.fieldOrNil(f.Name) != nil && f.Name != r.prefix()+"_id" && f.Name != r.prefix()+"_version"
 }
@@ -526,14 +534,14 @@ func (p *post) said(s *State, id int, ours bool, people []*mail.Address, text st
 
 // boxed lets a mailbox take an email. Sent tells that it left from there, by
 // another program.
-func (a *Engine) boxed(box Row, x *received, sent bool) (Row, error) {
+func (a *Engine) boxed(box Row, x *received, sent bool, then func(p *post, s *State, y Row) error) (Row, error) {
 	p := a.post()
 	id := num(box["id"])
 	if y := p.holds(id, x.key); y != nil {
 		return Row{"about": y[p.m.about], "opened": false, "repeated": true}, nil
 	}
 	at := p.goesOn(id, x)
-	of := wrote{box: id, sent: sent || p.fromBox(box, x.from), fetched: true}
+	of := wrote{box: id, sent: sent || p.fromBox(box, x.from), fetched: true, then: then}
 	if at > 0 {
 		of.route, of.id = p.talks.Route, at
 	}

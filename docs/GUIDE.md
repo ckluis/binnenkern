@@ -1643,7 +1643,8 @@ The application needs two more parts for it. The state of a conversation takes a
 - A change waits when the connection breaks or the provider refuses it, and nothing comes twice. After a few tries, `Problem` holds the reason, and the next ones follow at most an hour apart.
 - Before an email is moved, the server checks that it is the right one. The sender chooses the Message-ID, so the check also uses how the email arrived. A second email with the same Message-ID isn't shown here and changes nothing.
 - An email without a Message-ID is read, but not kept the same. Neither is one that somebody sends to their own address.
-- Some providers give what leaves a Message-ID of their own. The email here then takes it over.
+- Some providers give what leaves a Message-ID of their own. The email here then takes it over. What leaves from here says its own name in the header `X-Own-Message-Id`, so an answer written on a phone is never taken for it.
+- An email that the server cannot hand over is left out after four tries, with a line in the log. It keeps neither later emails nor changes waiting.
 - What a person deletes goes to the trash on both sides, never further. The provider empties its trash by its own rules. Here a deleted conversation stays, and somebody can bring it back. Only the members of the mailbox see it, also when it was shared.
 - The first round compares the last `days`. What is read or finished on one side then becomes so on the other. Older emails stay as they are. After a move to another provider, what it doesn't have stays here as it is.
 - Forgetting a person clears their emails here. At the provider, somebody has to delete them.

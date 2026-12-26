@@ -468,7 +468,7 @@ func (a *Engine) receive(raw []byte) (Row, error) {
 			var out Row
 			for _, box := range boxes {
 				// Each mailbox has the email once, whatever happens to the others.
-				if out, e = a.boxed(box, x, false); e != nil {
+				if out, e = a.boxed(box, x, false, nil); e != nil {
 					return nil, e
 				}
 			}
@@ -525,6 +525,8 @@ type wrote struct {
 	// ready values are used as they are, so nothing somebody wrote counts as a
 	// word to replace.
 	ready bool
+	// then is saved together with an email in a mailbox.
+	then func(p *post, s *State, y Row) error
 	// author is the colleague who hears of it when nobody wrote before.
 	author int
 	thank  bool
@@ -612,6 +614,9 @@ func (a *Engine) take(m *mailing, x *received, of wrote) (Row, error) {
 			}
 			if !of.sent && !x.read {
 				p.fresh(s, id)
+			}
+			if of.then != nil {
+				return of.then(p, s, s.find(m.r.Route, mailID))
 			}
 		}
 		return nil

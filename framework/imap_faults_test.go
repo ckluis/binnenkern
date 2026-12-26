@@ -453,16 +453,37 @@ func TestMailboxFar(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	free, mine := p.a.onlyOne(context.Background(), p.b)
-	if _, too := second.onlyOne(context.Background(), p.b); !mine || too {
-		t.Error("both work on it:", mine, too)
+	mine := p.a.onlyOne(context.Background(), p.b)
+	if mine == nil || second.onlyOne(context.Background(), p.b) != nil {
+		t.Fatal("not one at a time")
 	}
-	free()
-	if free, mine = second.onlyOne(context.Background(), p.b); !mine {
-		t.Error("nobody works on it")
-	} else {
-		free()
+	mine.free()
+	other := second.onlyOne(context.Background(), p.b)
+	if other == nil {
+		t.Fatal("nobody works on it")
 	}
+	other.free()
+	// When the connection with the lock breaks, the round notices it.
+	mine = p.a.onlyOne(context.Background(), p.b)
+	if mine == nil || mine.held() != nil {
+		t.Fatal("no lock")
+	}
+	var pid int
+	if e := mine.conn.QueryRowContext(context.Background(), "SELECT pg_backend_pid()").Scan(&pid); e != nil {
+		t.Fatal(e)
+	}
+	if _, e := p.a.db.Exec("SELECT pg_terminate_backend($1)", pid); e != nil {
+		t.Fatal(e)
+	}
+	time.Sleep(200 * time.Millisecond)
+	if mine.held() == nil {
+		t.Error("works on without the lock")
+	}
+	mine.free()
+	if mine = p.a.onlyOne(context.Background(), p.b); mine == nil {
+		t.Fatal("never works on it again")
+	}
+	mine.free()
 	second.Close()
 	// The database fails while an email is looked for.
 	db, e := sql.Open("pgx", dsn)

@@ -82,7 +82,7 @@ func (a *Engine) auditHTTP(w http.ResponseWriter, r *http.Request, editor bool) 
 	if path == "/api/history" {
 		route := query.Get("resource")
 		id := parseID(query.Get("id"))
-		if id <= 0 || a.resource(route) == nil {
+		if id <= 0 || a.resource(route) == nil || route == a.copiesRoute() {
 			result(w, nil, missing)
 			return true
 		}
@@ -119,8 +119,8 @@ func (a *Engine) auditHTTP(w http.ResponseWriter, r *http.Request, editor bool) 
 			}
 			after = n
 		}
-		stmt = `SELECT to_jsonb(c)||jsonb_build_object('records',coalesce((SELECT jsonb_agg(jsonb_build_object('resource',resource,'id',record_id,'body',body) ORDER BY resource,record_id) FROM ` + ns + `record_changes d WHERE d.revision=c.revision),'[]')) FROM ` + ns + `commits c WHERE revision>$1 ORDER BY revision LIMIT 50`
-		args = []any{after}
+		stmt = `SELECT to_jsonb(c)||jsonb_build_object('records',coalesce((SELECT jsonb_agg(jsonb_build_object('resource',resource,'id',record_id,'body',body) ORDER BY resource,record_id) FROM ` + ns + `record_changes d WHERE d.revision=c.revision AND d.resource<>$2),'[]')) FROM ` + ns + `commits c WHERE revision>$1 ORDER BY revision LIMIT 50`
+		args = []any{after, a.copiesRoute()}
 	}
 	rows, e := a.db.QueryContext(ctx, stmt, args...)
 	if e != nil {

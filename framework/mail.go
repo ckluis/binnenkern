@@ -1328,7 +1328,12 @@ func (a *Engine) writeLetter(m *mailing, x Row, report ...*digest) (*letter, err
 	// The same email has the same name on every try, so a mail server that got
 	// it twice can show it once.
 	if outside == "" {
-		fmt.Fprintf(&b, "Message-ID: <%d.%d@%s>\r\n", at.UnixNano(), out.id, domain)
+		name := fmt.Sprintf("<%d.%d@%s>", at.UnixNano(), out.id, domain)
+		fmt.Fprintf(&b, "Message-ID: %s\r\n", name)
+		if set != nil && len(out.from) > 0 && slices.ContainsFunc(set.Boxes, func(b BoxServer) bool { return b.Both && strings.EqualFold(b.Address, out.from[0]) }) {
+			// Some providers give it another name. This one tells that it is ours.
+			fmt.Fprintf(&b, "%s: %s\r\n", ownNameHeader, name)
+		}
 		if x[m.author] == nil {
 			// No program answers this one, so two of them never write in turns.
 			header("Auto-Submitted", "auto-replied")

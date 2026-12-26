@@ -27,6 +27,9 @@ const (
 
 // happened adds an entry with the person who did it.
 func (a *Engine) happened(s *State, r Resource, id int, text string, changes []any) {
+	if r.Route == a.copiesRoute() {
+		return // What somebody does with their emails is nobody else's business.
+	}
 	s.event(r, id, text, "change")
 	if a.signs(s); len(changes) > 0 {
 		s.Events[len(s.Events)-1]["changes"] = changes[:min(len(changes), mostChanges)]

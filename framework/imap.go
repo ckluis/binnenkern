@@ -263,13 +263,18 @@ type fetched struct {
 	raw        []byte
 	sent, read bool
 	place      string // where it is, to know it again
+	// then is saved together with the email.
+	then func(p *post, s *State, y Row) error
 }
 
 // sentFolder asks the server for the folder with what was sent.
-func (c *imapLink) sentFolder() string {
-	list, e := c.do(`LIST "" "*"`)
+func (c *imapLink) sentFolder() (string, error) {
+	list, e := c.ask(`LIST "" "*"`, mostOfSearch)
+	if refusal := (&imapRefusal{}); errors.As(e, &refusal) {
+		return "", nil
+	}
 	if e != nil {
-		return ""
+		return "", e
 	}
 	for _, x := range list {
 		m := imapFolder.FindStringSubmatch(x.line)
@@ -278,14 +283,14 @@ func (c *imapLink) sentFolder() string {
 		}
 		name := m[2]
 		if len(x.texts) > 0 {
-			return string(x.texts[0])
+			return string(x.texts[0]), nil
 		}
 		if len(name) > 1 && name[0] == '"' {
 			name = strings.NewReplacer(`\\`, `\`, `\"`, `"`).Replace(name[1 : len(name)-1])
 		}
-		return name
+		return name, nil
 	}
-	return ""
+	return "", nil
 }
 
 // folder reads what is new in a folder. The place is the validity of its
@@ -456,13 +461,13 @@ func (a *Engine) collect(ctx context.Context, b BoxServer) error {
 	if id == 0 {
 		return nil // Nobody made this mailbox yet.
 	}
+	var lock *boxLock
 	if b.Both {
 		// Two servers would each add what was sent.
-		free, mine := a.onlyOne(ctx, b)
-		if !mine {
+		if lock = a.onlyOne(ctx, b); lock == nil {
 			return nil
 		}
-		defer free()
+		defer lock.free()
 	}
 	inbox, sent, _ := strings.Cut(strings.TrimPrefix(seen, bothMark), " ")
 	sent, _, _ = strings.Cut(sent, " ")
@@ -476,30 +481,29 @@ func (a *Engine) collect(ctx context.Context, b BoxServer) error {
 			if len(x.raw) > 0 {
 				e = a.fetchedMail(id, x)
 			}
-			key, w := b.Address+" "+x.place, &a.boxWork
-			w.mu.Lock()
-			defer w.mu.Unlock()
+			key := b.Address + " " + x.place
 			if e == nil {
-				delete(w.failed, key)
+				a.boxWork.fine(key)
 				return nil
 			}
-			if w.failed == nil {
-				w.failed = map[string]int{}
-			}
-			if w.failed[key]++; w.failed[key] < 4 {
+			if a.boxWork.failed(key) < mostFails {
 				return fmt.Errorf("An email could not be saved. The next round tries again.")
 			}
 			// One email does not keep all later ones out.
 			log.Printf("An email in %s cannot be saved and is left out: %v", b.Address, e)
-			delete(w.failed, key)
+			a.boxWork.fine(key)
 			return nil
 		}
 		if b.Both {
-			if seen, e = a.keepBoth(c, b, id, seen, since, take); e == nil {
+			if seen, e = a.keepBoth(&boxRound{b: b, c: c, box: id, take: take, since: since, lock: lock, again: func() (*imapLink, error) { return b.open(ctx) }, stopped: func() bool { return stopped.Err() != nil }}, seen); e == nil {
 				c.do("LOGOUT")
 			}
 		} else if inbox, e = c.folder("INBOX", inbox, false, since, take); e == nil {
-			if name := cmp.Or(b.Sent, c.sentFolder()); name != "" {
+			name := b.Sent
+			if name == "" {
+				name, e = c.sentFolder()
+			}
+			if e == nil && name != "" {
 				sent, e = c.folder(name, sent, true, since, take)
 			}
 		}
@@ -542,7 +546,7 @@ func (a *Engine) fetchedMail(box int, f fetched) error {
 		return missing
 	}
 	x.read = f.read
-	_, e = a.boxed(at, x, f.sent)
+	_, e = a.boxed(at, x, f.sent, f.then)
 	return e
 }
 
