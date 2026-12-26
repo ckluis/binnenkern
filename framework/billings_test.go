@@ -382,10 +382,10 @@ func TestBillings(t *testing.T) {
 		t.Helper()
 		return argString(d.a.state.find("leases", lease(body)), d.a.resource("leases").field("lse_rises").Key)
 	}
-	is("a first rise", rises(`{"lse_name":"R1","lse_start":"2025-08-31","lse_next":"2028-03-01","lse_rise":5}`), "2028-08-31")
-	is("a first rise by the next bill", rises(`{"lse_name":"R2","lse_next":"2028-03-01","lse_rise":5}`), "2029-03-01")
-	is("a rise with a day", rises(`{"lse_name":"R3","lse_next":"2028-03-01","lse_rise":5,"lse_rises":"2028-05-01"}`), "2028-05-01")
-	is("no rise", rises(`{"lse_name":"R4","lse_start":"2027-08-31","lse_next":"2028-03-01"}`), "")
+	is("a first rise", rises(`{"lse_name":"R1","lse_start":"2025-08-31","lse_next":"2028-03-01","lse_rise":5,"lease_lines":[{"lsl_name":"Rent","lsl_price":8}]}`), "2028-08-31")
+	is("a first rise by the next bill", rises(`{"lse_name":"R2","lse_next":"2028-03-01","lse_rise":5,"lease_lines":[{"lsl_name":"Rent","lsl_price":8}]}`), "2029-03-01")
+	is("a rise with a day", rises(`{"lse_name":"R3","lse_next":"2028-03-01","lse_rise":5,"lse_rises":"2028-05-01","lease_lines":[{"lsl_name":"Rent","lsl_price":8}]}`), "2028-05-01")
+	is("no rise", rises(`{"lse_name":"R4","lse_start":"2027-08-31","lse_next":"2028-03-01","lease_lines":[{"lsl_name":"Rent","lsl_price":8}]}`), "")
 	// More of it within the days that were billed elsewhere is on the first bill.
 	rent := num(d.a.lineRows(d.a.state, "lease_lines", old)[0]["id"])
 	act("extend", "leases", old, fmt.Sprintf(`,"due_lsl_fk":%d,"due_to":3,"due_from":"2028-01-16"`, rent), 200)
