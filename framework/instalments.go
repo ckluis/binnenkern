@@ -173,6 +173,12 @@ func (a *Engine) settle(s *State, all, saved bool) error {
 	if e := a.spread(s, all); e != nil {
 		return e
 	}
+	if e := a.planBills(s, all); e != nil {
+		return e
+	}
+	if e := a.noteTrends(s, all); e != nil {
+		return e
+	}
 	if e := a.shareOut(s, all); e != nil {
 		return e
 	}

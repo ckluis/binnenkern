@@ -68,14 +68,41 @@ type Routine struct {
 // Repeat describes how the date of a record moves. Steps gives the length of
 // each value of the Every field: 7d is seven days and 3m three months.
 type Repeat struct {
-	Every string
-	Steps map[string]string
+	Every string            `json:"Every,omitempty"`
+	Steps map[string]string `json:"Steps,omitempty"`
+	// Length stands in for both when every record moves by the same time, such
+	// as 12m for a price that rises once a year.
+	Length string `json:"Length,omitempty"`
 	// Day keeps the day of the month, so that a date on the 31st comes back to
 	// the 31st after a shorter month.
 	Day string `json:"Day,omitempty"`
 	// Until names the last day. After it, the date is cleared and Last is set.
 	Until string `json:"Until,omitempty"`
 	Last  Row    `json:"Last,omitempty"`
+	// Rest keeps one more date after the last day, for what can be billed only
+	// when it is over.
+	Rest bool `json:"Rest,omitempty"`
+}
+
+// again tells whether a schedule runs an action again and again on one
+// record. The date then moves on, even when there was nothing to make.
+func (a *Engine) again(action string) bool {
+	if a.config.Schedules != nil {
+		for _, x := range a.config.Schedules.Items {
+			if x.Do == action && x.Repeat != nil {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// length says how far the date of a record moves.
+func (p Repeat) length(r *Resource, x Row) string {
+	if p.Length != "" {
+		return p.Length
+	}
+	return p.Steps[argString(x, r.field(p.Every).Key)]
 }
 
 const (
@@ -189,14 +216,26 @@ func (a *Engine) checkSchedules() error {
 		if p == nil {
 			continue
 		}
-		every := plain(p.Every, "string")
-		if every == nil || len(every.Enum) == 0 || !date.Optional || x.Days != 0 {
-			return bad("repeats by a field with fixed values, and by a date that can be empty")
+		if !date.Optional || x.Days != 0 {
+			return bad("repeats by a date that can be empty")
 		}
-		for _, v := range every.Enum {
-			if !stepLength.MatchString(p.Steps[v]) {
-				return bad("needs a length such as 7d or 1m for " + v)
+		if p.Length != "" {
+			if p.Every != "" || len(p.Steps) > 0 || !stepLength.MatchString(p.Length) {
+				return bad("needs either one length such as 12m or a field with fixed values")
 			}
+		} else {
+			every := plain(p.Every, "string")
+			if every == nil || len(every.Enum) == 0 {
+				return bad("repeats by a field with fixed values")
+			}
+			for _, v := range every.Enum {
+				if !stepLength.MatchString(p.Steps[v]) {
+					return bad("needs a length such as 7d or 1m for " + v)
+				}
+			}
+		}
+		if p.Rest && p.Until == "" {
+			return bad("needs a last day to go on after it")
 		}
 		if p.Day != "" && (plain(p.Day, "integer") == nil || !r.field(p.Day).Optional) || p.Until != "" && plain(p.Until, "date") == nil {
 			return bad("names a wrong field to repeat by")
@@ -492,7 +531,7 @@ func (a *Engine) runSchedule(name string, x Routine, row Row, on string, person 
 				if n == mostMissed {
 					return fmt.Errorf("more than %d dates have passed. Set a later date", mostMissed)
 				}
-				from, _ = following(from, p.Steps[argString(row, r.field(p.Every).Key)], 0)
+				from, _ = following(from, p.length(r, row), 0)
 			}
 		}
 		if reason := a.unavailable(x.Do, row, true); reason != "" {
@@ -590,16 +629,26 @@ func (a *Engine) moveOn(s *State, action string, id int) (bool, error) {
 		if p.Day != "" {
 			anchor = num(row[r.field(p.Day).Key])
 		}
-		next, anchor := following(from, p.Steps[argString(row, r.field(p.Every).Key)], anchor)
+		next, anchor := following(from, p.length(r, row), anchor)
 		values := Row{r.prefix() + "_version": row["version"], x.Date: dayText(next)}
 		if p.Day != "" {
 			values[p.Day] = float64(anchor)
 		}
 		if p.Until != "" {
-			if until := argString(row, r.field(p.Until).Key); until != "" && dayText(next) > until {
+			last := next
+			if p.Rest {
+				last = from
+			}
+			if until := argString(row, r.field(p.Until).Key); until != "" && dayText(last) > until {
 				values[x.Date] = nil
 				maps.Copy(values, p.Last)
 			}
+		}
+		if e := a.closeBill(s, name, id); e != nil {
+			return true, e
+		}
+		if y := s.find(x.Resource, id); y != nil {
+			values[r.prefix()+"_version"] = y["version"]
 		}
 		_, e := a.applyOperation(s, *r, id, values, false, x.Do)
 		return true, e
@@ -913,7 +962,7 @@ func (a *Engine) upcoming(name string, id, n int) []string {
 	out := []string{}
 	for len(out) < min(n, mostMissed) && (until == "" || dayText(at) <= until) {
 		out = append(out, dayText(at))
-		at, anchor = following(at, p.Steps[argString(row, r.field(p.Every).Key)], anchor)
+		at, anchor = following(at, p.length(r, row), anchor)
 	}
 	return out
 }

@@ -2906,5 +2906,8 @@
   "You have sent {1} files, and there is no room for more. Send the rest by email.": "Je hebt {1} bestanden gestuurd en er past niets meer bij. Stuur de rest per e-mail.",
   "private link": "privélink",
   "{1} can have {2} decimals at most.": "{1} mag hooguit {2} decimalen hebben.",
-  "{1} cannot be that number.": "{1} kan dat getal niet zijn."
+  "{1} cannot be that number.": "{1} kan dat getal niet zijn.",
+  "{1} changes on {2} already. Choose that day or a later one": "{1} verandert al op {2}. Kies die dag of een latere",
+  "{1} follow from their agreement": "{1} volgen uit hun overeenkomst",
+  "{1} is billed already. Add another one with the difference": "{1} is al gefactureerd. Voeg een andere toe met het verschil"
 }

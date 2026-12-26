@@ -133,6 +133,12 @@ func (a *Engine) applyOperation(s *State, r Resource, id int, input Row, runRule
 	if _, kept := a.config.Instalments[r.Route]; kept {
 		return nil, fmt.Errorf("%s follow from their document", r.Route)
 	}
+	if _, kept := a.config.Billings[r.Route]; kept && action == "" {
+		return nil, fmt.Errorf("%s follow from their agreement", r.Route)
+	}
+	if e := a.billedUsage(s, r, id, input); e != nil {
+		return nil, e
+	}
 	if p, kept := a.config.Spreads[r.Route]; kept {
 		if err := a.booksPart(s, r, p, id, input, action); err != nil {
 			return nil, err

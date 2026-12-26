@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"mime"
 	"net/http"
 	"net/url"
@@ -143,6 +144,9 @@ func (a *Engine) guarded() []string {
 	}
 	for _, t := range a.config.Traces {
 		out = append(out, t.Entries.Resource, t.Places.Resource)
+	}
+	for _, route := range slices.Sorted(maps.Keys(a.config.Trends)) {
+		out = append(out, route)
 	}
 	return append(out, a.relationLists()...)
 }

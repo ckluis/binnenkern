@@ -359,6 +359,8 @@ func (a *Engine) removable(route string) bool {
 	mention = mention || a.config.Calendar != nil && (a.config.Calendar.Changes.Resource == route || slices.Contains(a.config.Calendar.Outside.resources(), route))
 	_, due := a.config.Instalments[route]
 	_, planned := a.config.Spreads[route]
+	_, charged := a.config.Billings[route]
+	planned = planned || charged
 	c := a.config.Automations
 	rule := c != nil && (c.Rules.Resource == route || c.Runs.Resource == route || c.Services != nil && (c.Services.Resource == route || c.Calls.Resource == route))
 	_, merges := a.config.Merges[route]
