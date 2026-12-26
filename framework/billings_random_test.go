@@ -72,8 +72,8 @@ func TestBillingsInAnyOrder(t *testing.T) {
 			to  float64
 		}
 		had := []change{{text(start), 10}}
-		// Days after a last day may stay open, also when it is taken back later.
-		rests, asleep, ended := map[string]bool{}, "", "9"
+		rests, asleep := map[string]bool{}, ""
+		prices := []change{{"", 31}}
 		get := func(y Row, name string) any { return y[dues.field(name).Key] }
 		check := func() {
 			t.Helper()
@@ -84,11 +84,47 @@ func TestBillingsInAnyOrder(t *testing.T) {
 				}
 				t.Fatalf("%s\n%s", strings.Join(note, "; "), fmt.Sprintf(format, args...))
 			}
+			ended := "9"
+			if day := argString(x(), of.field("lse_until").Key); day != "" {
+				ended = day
+			}
+			// Days after the next bill come later, also when its date moved back.
+			planned := "9"
+			if next, ok := dated(x()[of.field("lse_next").Key]); ok {
+				if when == "Ahead" {
+					next = stepped(next, a.config.Schedules.Items["bills"].Repeat.length(of, x()), num(x()[of.field("lse_day").Key]), 1)
+				}
+				planned = text(next)
+			}
+			averaged := map[string]bool{}
 			on, paid := map[string]int{}, map[string]float64{}
 			last := ""
 			for _, y := range a.state.where("dues", dues.field("due_lsl_fk").Key, float64(seat)) {
 				if until := argString(x(), of.field("lse_until").Key); until != "" && get(y, "due_left") != true && (get(y, "due_bil_fk") == nil || get(y, "due_state") == "Cancelled") && argString(y, dues.field("due_through").Key) > until && get(y, "due_share").(float64) > 0 {
 					fail("days after the last one, %s, are up for billing", until)
+				}
+				open := get(y, "due_left") != true && get(y, "due_share").(float64) > 0 && (get(y, "due_bil_fk") == nil || get(y, "due_state") == "Cancelled")
+				if get(y, "due_kind") == "Period" && get(y, "due_share") == 0.0 {
+					continue
+				}
+				if open && get(y, "due_kind") == "Period" {
+					first := get(y, "due_from").(string)
+					if rests[first] || rests[get(y, "due_through").(string)] || asleep != "" && first >= asleep {
+						fail("days of a pause are up for billing from %s", first)
+					}
+					want := 0.0
+					for _, p := range prices {
+						if p.day <= first {
+							want = p.to
+						}
+					}
+					if day := argString(x(), of.field("lse_rises").Key); day != "" && first >= day {
+						want = math.Round(want*110) / 100
+					}
+					got := get(y, "due_price").(float64) * get(y, "due_part").(float64)
+					if want *= get(y, "due_share").(float64); math.Abs(got-want) > 0.006+want*0.005 {
+						fail("from %s the price is %v, wanted %v", first, got, want)
+					}
 				}
 				from, _ := dated(get(y, "due_from"))
 				through, _ := dated(get(y, "due_through"))
@@ -99,12 +135,13 @@ func TestBillingsInAnyOrder(t *testing.T) {
 						last = max(last, text(t))
 					} else if get(y, "due_share").(float64) > 0 {
 						paid[text(t)] += get(y, "due_quantity").(float64)
+						averaged[text(t)] = averaged[text(t)] || get(y, "due_share").(float64) > 1
 					}
 				}
 			}
 			for t := start; text(t) <= last; t = t.AddDate(0, 0, 1) {
 				day := text(t)
-				if on[day] != 1 && !(on[day] == 0 && (rests[day] || day > ended)) {
+				if on[day] != 1 && !(on[day] == 0 && (rests[day] || day >= planned || asleep != "" && day >= asleep || day > ended)) {
 					fail("%s is on %d charges", day, on[day])
 				}
 				if on[day] == 0 || day > ended {
@@ -119,7 +156,7 @@ func TestBillingsInAnyOrder(t *testing.T) {
 						most = max(most, c.to)
 					}
 				}
-				if n := math.Round(paid[day]*1000) / 1000; n != math.Trunc(n) {
+				if n := math.Round(paid[day]*1000) / 1000; n != math.Trunc(n) || averaged[day] {
 					continue // An average over days with different quantities.
 				}
 				if paid[day] < has || paid[day] > most {
@@ -145,7 +182,7 @@ func TestBillingsInAnyOrder(t *testing.T) {
 		}
 		check()
 		for range 14 {
-			switch r.IntN(11) {
+			switch r.IntN(14) {
 			case 0, 1, 2:
 				now = now.AddDate(0, 0, r.IntN(35))
 				note = append(note, text(now))
@@ -189,22 +226,46 @@ func TestBillingsInAnyOrder(t *testing.T) {
 					note = append(note, "go on")
 				}
 			case 8:
-				d.post("boss", "/api/uses", fmt.Sprintf(`{"use_lsl_fk":%d,"use_count":7,"use_date":%q}`, call, text(now.AddDate(0, 0, -r.IntN(40)))), 200)
-				note = append(note, "use")
+				// Use from after the last day is refused.
+				day := text(now.AddDate(0, 0, -r.IntN(40)))
+				if code, _ := d.try("POST", "/api/uses", fmt.Sprintf(`{"use_lsl_fk":%d,"use_count":7,"use_date":%q}`, call, day)); code == 200 {
+					note = append(note, "use on "+day)
+				}
 			case 9:
+				if x()["status"] == "Ended" {
+					break
+				}
 				until := "null"
 				if r.IntN(3) > 0 {
 					until = fmt.Sprintf("%q", text(now.AddDate(0, 0, r.IntN(60)-10)))
 				}
 				if code, _ := d.try("PATCH", fmt.Sprintf("/api/leases/%d", id), fmt.Sprintf(`{"lse_version":%v,"lse_until":%s}`, x()["version"], until)); code == 200 {
 					note = append(note, "until "+until)
-					if until != "null" {
-						ended = min(ended, strings.Trim(until, `"`))
-					}
 				}
 			case 10:
+				day := argString(x(), of.field("lse_rises").Key)
 				if act("raise", "leases", id, "") {
-					note = append(note, "raise")
+					note = append(note, "raise from "+day)
+					prices = append(prices, change{day, math.Round(prices[len(prices)-1].to*110) / 100})
+				}
+			case 11:
+				every := []string{"Week", "Month", "Quarter"}[r.IntN(3)]
+				if code, _ := d.try("PATCH", fmt.Sprintf("/api/leases/%d", id), fmt.Sprintf(`{"lse_version":%v,"lse_every":%q}`, x()["version"], every)); code == 200 {
+					note = append(note, every)
+				}
+			case 12:
+				// A price that was wrong is put right.
+				price := float64(20 + r.IntN(20))
+				if code, _ := d.try("PATCH", fmt.Sprintf("/api/lease_lines/%d", seat), fmt.Sprintf(`{"lsl_version":%v,"lsl_price":%v}`, a.state.find("lease_lines", seat)["version"], price)); code == 200 {
+					note = append(note, fmt.Sprintf("price %v", price))
+					prices[len(prices)-1].to = price
+				}
+			case 13:
+				if next, ok := dated(x()[of.field("lse_next").Key]); ok && asleep == "" {
+					day := text(next.AddDate(0, 0, r.IntN(30)-8))
+					if code, _ := d.try("PATCH", fmt.Sprintf("/api/leases/%d", id), fmt.Sprintf(`{"lse_version":%v,"lse_next":%q}`, x()["version"], day)); code == 200 {
+						note = append(note, "next "+day)
+					}
 				}
 			}
 			check()
@@ -291,10 +352,18 @@ func TestBillingsKeepLastDays(t *testing.T) {
 	if e := os.WriteFile(path, full, 0o600); e != nil {
 		t.Fatal(e)
 	}
-	// Opening it again changes nothing more.
-	for range 2 {
+	// Opening it again changes nothing more, nor an agreement without a charge yet.
+	for n := range 3 {
 		if a, e = Open(o); e != nil {
 			t.Fatal(e)
+		}
+		if n == 1 {
+			desk{t, a}.post("boss", "/api/leases", `{"lse_name":"L","lse_when":"Later","lse_start":"2027-01-01","lse_next":"2027-01-01","lse_until":"2027-06-15","lease_lines":[{"lsl_name":"Rent","lsl_price":100}]}`, 200)
+		} else if n == 2 {
+			id := a.state.last("leases")
+			if got := argString(a.state.find("leases", id), a.resource("leases").field("lse_until").Key); got != "2027-06-15" {
+				t.Errorf("a new agreement ends on %q", got)
+			}
 		}
 		for id, last := range want {
 			if got := argString(a.state.find("leases", id), a.resource("leases").field("lse_until").Key); got != last {

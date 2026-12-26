@@ -65,7 +65,7 @@ func leases(t *testing.T, changes ...string) string {
 	model := "[" + strings.Join([]string{
 		table("users", "user_usr", "usr", field("usr_name", "string", "")),
 		table("leases", "lease_lse", "lse", field("lse_name", "string", ""), field("lse_status", "string", `,"enum":["Active","Paused","Ended"],"default":"Active"`), field("lse_every", "string", `,"enum":["Week","Month","Quarter"],"default":"Month"`),
-			field("lse_when", "string", `,"enum":["Ahead","Later"],"default":"Ahead"`), field("lse_start", "date", maybe), field("lse_since", "date", maybe), field("lse_next", "date", maybe), field("lse_day", "integer", maybe), field("lse_until", "date", maybe),
+			field("lse_when", "string", `,"enum":["Ahead","Later"],"default":"Ahead"`), field("lse_start", "date", maybe), field("lse_since", "date", maybe), field("lse_log", "string", `,"optional":true,"derived":true,"limit":4000`), field("lse_next", "date", maybe), field("lse_day", "integer", maybe), field("lse_until", "date", maybe),
 			field("lse_rise", "number", `,"default":0`), field("lse_rises", "date", maybe), field("lse_raised", "date", maybe),
 			field("lse_each", "number", `,"formula":"sum(lsl_amount)"`+money), field("lse_monthly", "number", `,"formula":"lse_each * is(lse_status, Active)"`+money)),
 		table("lease_lines", "lease_line_lsl", "lsl", field("lsl_lse_fk", "integer", ""), field("lsl_position", "integer", ""), field("lsl_name", "string", ""), field("lsl_kind", "string", `,"enum":["Fixed","Used"],"default":"Fixed"`),
@@ -75,7 +75,7 @@ func leases(t *testing.T, changes ...string) string {
 		table("dues", "due_due", "due", field("due_lse_fk", "integer", ""), field("due_lsl_fk", "integer", maybe+`,"cleared":true`), field("due_kind", "string", `,"enum":["Period","Used","More"]`), field("due_from", "date", ""), field("due_through", "date", ""),
 			field("due_share", "number", `,"default":1`), field("due_price", "number", `,"default":0`+money), field("due_left", "boolean", `,"default":false`), field("due_bil_fk", "integer", maybe), field("due_state", "string", `,"enum":["Draft","Sent","Cancelled"],"follows":"due_bil_fk.bil_status","derived":true,"optional":true`),
 			field("due_now", "number", maybe), field("due_free", "number", `,"follows":"due_lsl_fk.lsl_free","while":"planned","keep":true,"derived":true,"optional":true`),
-			field("due_to", "number", `,"default":0`), field("due_was", "number", `,"default":0,"from":"due_lsl_fk.lsl_quantity"`), field("due_used", "number", `,"formula":"sum(use_count)"`), field("due_over", "number", `,"formula":"max(0, due_used - due_free)"`), field("due_paid", "number", `,"default":0`), field("due_part", "number", `,"default":1`), field("due_more", "number", `,"formula":"max(0, due_to - max(due_was, due_paid))"`),
+			field("due_to", "number", `,"default":0`), field("due_was", "number", `,"default":0,"from":"due_lsl_fk.lsl_quantity"`), field("due_used", "number", `,"formula":"sum(use_count)"`), field("due_over", "number", `,"formula":"max(0, due_used - max(0, due_free - due_taken))"`), field("due_paid", "number", `,"default":0`), field("due_taken", "number", `,"default":0`), field("due_part", "number", `,"default":1`), field("due_more", "number", `,"formula":"max(0, due_to - max(due_was, due_paid))"`),
 			field("due_quantity", "number", `,"formula":"(due_now * is(due_kind, Period) + due_over * is(due_kind, Used) + due_more * is(due_kind, More)) * due_part"`)),
 		table("uses", "use_use", "use", field("use_lsl_fk", "integer", ""), field("use_due_fk", "integer", `,"optional":true,"derived":true`), field("use_date", "date", ""), field("use_count", "number", `,"minimum":0`)),
 		table("bills", "bill_bil", "bil", field("bil_lse_fk", "integer", ""), field("bil_status", "string", `,"enum":["Draft","Sent","Cancelled"],"default":"Draft"`), field("bil_date", "date", ""), field("bil_amount", "number", `,"formula":"sum(bln_amount)"`+money)),
@@ -89,9 +89,9 @@ func leases(t *testing.T, changes ...string) string {
 		"dues":{"planned":[{"Field":"due_bil_fk","Op":"missing"},{"Field":"due_left","Op":"eq","Values":["false"]}],"open":[{"Field":"due_left","Op":"eq","Values":["false"]},{"Field":"due_state","Op":"not","Values":["Draft","Sent"]},{"Field":"due_share","Op":"gt","Values":["0"]}]}},
 	"Billings":{"dues":{"Link":"due_lse_fk","Line":"due_lsl_fk","Kind":"due_kind","From":"due_from","Through":"due_through","Share":"due_share","Price":"due_price","Quantity":"due_quantity","Number":"due_now","Was":"due_was","To":"due_to","Paid":"due_paid","Part":"due_part","Document":"due_bil_fk","State":"due_state","Again":["Cancelled"],"Left":"due_left",
 		"Kinds":{"Period":"Period","Usage":"Used","Extra":"More"},
-		"Agreement":{"Schedule":"bills","Scope":"going","Start":"lse_start","Since":"lse_since","When":"lse_when","Later":"Later","Fixed":["lse_name"]},
+		"Agreement":{"Schedule":"bills","Scope":"going","Start":"lse_start","Since":"lse_since","Log":"lse_log","When":"lse_when","Later":"Later","Fixed":["lse_name"]},
 		"Lines":{"Resource":"lease_lines","Quantity":"lsl_quantity","Price":"lsl_price","Billed":"lsl_billed","Kind":"lsl_kind","Used":"Used","From":"lsl_from","Until":"lsl_until","Over":"lsl_over","Next":{"Price":"lsl_later","Day":"lse_rises"},"Last":{"Price":"lsl_before","Day":"lsl_raised"}},
-		"Usage":{"Resource":"uses","Line":"use_lsl_fk","Charge":"use_due_fk","Date":"use_date"}}},
+		"Usage":{"Resource":"uses","Line":"use_lsl_fk","Charge":"use_due_fk","Date":"use_date","Taken":"due_taken"}}},
 	"Trends":{"steps":{"Of":"stp_lse_fk","Day":"stp_day","Kind":"stp_kind","Before":"stp_before","After":"stp_after","Change":"stp_change","Value":"lse_monthly","Start":"lse_start","New":"New","Again":"Again","More":"More","Less":"Less","Stopped":"Ended","Ends":{"paused":"Paused"},"Causes":{"lse_raised":"Rise"}}},
 	"Actions":{
 		"bill":{"Description":"Make the next bill.","Resource":"leases","Scope":"active","Creates":{"Create":"bills","Filled":true,"Values":{"bil_lse_fk":"$lse_id","bil_date":"$lse_next"},"Lines":[{"Into":"bill_lines","Each":"dues","Link":"due_lse_fk","Scope":"open","Marks":"due_bil_fk","Nonzero":"bln_quantity","Values":{"bln_name":"$due_lsl_fk.lsl_name","bln_from":"$due_from","bln_through":"$due_through","bln_quantity":"$due_quantity","bln_price":"$due_price"}}]}},
@@ -137,6 +137,11 @@ func TestBillingsAreChecked(t *testing.T) {
 		{`"Extra":"More"`, `"Extra":"Less"`, "no kind Less"},
 		{`"Schedule":"bills"`, `"Schedule":"bill"`, "needs the schedule"},
 		{`"Scope":"going","Start"`, `"Scope":"gone","Start"`, "agreements that go on"},
+		{`"Log":"lse_log"`, `"Log":"lse_next"`, "a text for its pauses"},
+		{`"Taken":"due_taken"`, `"Taken":"due_kind"`, "what was billed before"},
+		{`"To":"due_to",`, ``, "what was paid of it"},
+		{`"Part":"due_part"`, `"Part":"due_kind"`, "a part of a period"},
+		{`"Fixed":["lse_name"]`, `"Fixed":["lse_colour"]`, "cannot fix"},
 		{`"Later":"Later"`, `"Later":"Never"`, "when a period is billed"},
 		{`"Billed":"lsl_billed"`, `"Billed":"lsl_name"`, "last day on its lines"},
 		{`"Over":"lsl_over"`, `"Over":"lsl_name"`, "lines that are over"},
@@ -315,7 +320,7 @@ func TestBillings(t *testing.T) {
 	correct(-1, 200)
 	use(2, 5, "2027-02-11")
 	until("2027-04-01")
-	is("bill after a cancelled one", strings.Split(bills(id), "; ")[3], "2027-04-01 820.4: Seat 2027-03-01..2027-03-31 12x34.1 Call 2027-02-01..2027-02-28 1x2 Seat 2027-04-01..2027-04-30 12x34.1")
+	is("bill after a cancelled one", strings.Split(bills(id), "; ")[3], "2027-04-01 830.4: Seat 2027-03-01..2027-03-31 12x34.1 Call 2027-02-01..2027-02-28 6x2 Seat 2027-04-01..2027-04-30 12x34.1")
 	act("cancel", "bills", 4, "", 200)
 	leave := func(id int, before string) {
 		t.Helper()
@@ -332,7 +337,7 @@ func TestBillings(t *testing.T) {
 	act("pause", "leases", id, "", 200)
 	now = now.AddDate(0, 2, 0)
 	act("resume", "leases", id, `,"lse_next":"2027-06-15"`, 200)
-	is("after a pause", dues(id), "Call Used 2027-04-01..2027-06-14 0 x 2.2; Seat Period 2027-06-15..2027-07-14 12 x 34.1")
+	is("after a pause", dues(id), "Call Used 2027-04-01..2027-04-14 0 x 2.2; Seat Period 2027-06-15..2027-07-14 12 x 34.1; Call Used 2027-04-15..2027-05-14 0 x 2.2; Call Used 2027-05-15..2027-06-14 0 x 2.2") // Seat Period 2027-06-15..2027-07-14 12 x 34.1")
 	if got := steps(id); !strings.HasSuffix(got, "2027-04-01 Paused -409.2; 2027-06-01 Again 409.2") {
 		t.Fatal(got)
 	}
@@ -341,7 +346,7 @@ func TestBillings(t *testing.T) {
 	// It ends in the middle of a period, and what was used until then is billed.
 	d.patch("boss", fmt.Sprintf("/api/leases/%d", id), fmt.Sprintf(`{"lse_version":%v,"lse_until":"2027-07-24"}`, d.a.state.find("leases", id)["version"]))
 	use(2, 150, "2027-07-20")
-	use(2, 150, "2027-07-29")
+	d.post("boss", "/api/uses", `{"use_lsl_fk":2,"use_count":150,"use_date":"2027-07-29"}`, 422)
 	until("2027-07-15")
 	is("last period", dues(id), "Call Used 2027-07-15..2027-07-24 50 x 2.2")
 	until("2027-08-15")

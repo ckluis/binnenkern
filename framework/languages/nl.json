@@ -2912,5 +2912,9 @@
   "{1} has days before {2} that are not billed yet. Bill those before its price rises again": "{1} heeft dagen voor {2} die nog niet zijn gefactureerd. Factureer die voordat de prijs weer stijgt",
   "{1} has use that is not billed yet. Add another line instead": "{1} heeft gebruik dat nog niet is gefactureerd. Voeg in plaats daarvan een andere regel toe",
   "{1} is billed already. Credit that document for what was less": "{1} is al gefactureerd. Crediteer dat document voor wat het minder was",
-  "{1} is under way, so its {2} stays. End it and make a new one": "{1} loopt al, dus {2} blijft zoals het is. Beëindig het en maak een nieuwe"
+  "{1} is under way, so its {2} stays. End it and make a new one": "{1} loopt al, dus {2} blijft zoals het is. Beëindig het en maak een nieuwe",
+  "{1} ends on {2}. Use from after that is not billed": "{1} eindigt op {2}. Gebruik van daarna wordt niet gefactureerd",
+  "{1} has a new price from {2} already. Choose a later day for the next one": "{1} heeft al een nieuwe prijs vanaf {2}. Kies een latere dag voor de volgende",
+  "{1} has ended, so its use is not billed any more": "{1} is beëindigd, dus het gebruik wordt niet meer gefactureerd",
+  "{1} is on a document. Give it a last day instead of removing it": "{1} staat op een document. Geef het een laatste dag in plaats van het te verwijderen"
 }
