@@ -353,13 +353,19 @@ func openBoth(t *testing.T, can string) *bothSides {
 		}
 		db.Close()
 	}
+	if lastBoth != nil {
+		lastBoth.a.boxLocks.close() // It works no more, and holds nothing back.
+	}
 	p := openPost(t, `{"route":"others"`, kept, `"enum":["open","done"]`, `"enum":["open","done","trash"]`,
 		`"Others":{"Resource":"others"`, `"Copies":{"Resource":"copies","Email":"cop_eml_fk","Box":"cop_box_fk","Folder":"cop_folder","Name":"cop_name","Mark":"cop_mark","Epoch":"cop_epoch","Number":"cop_number","Read":"cop_read","Want":"cop_want"},"Others":{"Resource":"others"`)
 	h := newBothHost(t, can)
 	b := BoxServer{Address: "ada@us.example", IMAP: h.address, User: "ada", Password: "x", Security: "none", Both: true}
 	p.a.opt.Mailer.Boxes = []BoxServer{b}
-	return &bothSides{p, h, b}
+	lastBoth = &bothSides{p, h, b}
+	return lastBoth
 }
+
+var lastBoth *bothSides // of the part before
 func (p *bothSides) round() {
 	p.t.Helper()
 	if e := p.a.collect(context.Background(), p.b); e != nil {

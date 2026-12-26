@@ -1008,6 +1008,7 @@ func (a *Engine) Close() {
 		<-a.boxesDone
 		a.stopBoxes = nil
 	}
+	a.boxLocks.close()
 	if a.stopMail != nil {
 		a.stopMail()
 		<-a.mailDone

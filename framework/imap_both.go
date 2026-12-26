@@ -485,6 +485,17 @@ func (a *Engine) changeBox(change func(p *post, s *State) error) error {
 	return a.commit(s)
 }
 
+// change is changeBox for a round. A server that no longer has the mailbox says
+// no, so what it saw before undoes nothing of the one that took over.
+func (r *boxRound) change(change func(p *post, s *State) error) error {
+	return r.a.changeBox(func(p *post, s *State) error {
+		if e := r.lock.held(); e != nil {
+			return e
+		}
+		return change(p, s)
+	})
+}
+
 // mailCopy is a copy as a round works with it, apart from the state.
 type mailCopy struct {
 	mailSpot
@@ -1056,7 +1067,7 @@ func (r *boxRound) bring(name string, at mailSpot) (bool, error) {
 		return false, nil
 	}
 	known, was := false, (*mailCopy)(nil)
-	if e := r.a.changeBox(func(p *post, s *State) (e error) {
+	if e := r.change(func(p *post, s *State) (e error) {
 		known, was, e = p.placed(s, r.box, x, at, nil)
 		return e
 	}); e != nil {
@@ -1099,7 +1110,9 @@ func (r *boxRound) bring(name string, at mailSpot) (bool, error) {
 	if e := r.take(fetched{raw: raw, sent: at.place == atSent, read: read, place: name + " " + at.epoch + ":" + strconv.Itoa(at.number), then: func(p *post, s *State, y Row) error {
 		_, _, e := p.placed(s, r.box, x, at, y)
 		return e
-	}}); e != nil {
+	}}); errors.Is(e, errAway) {
+		return false, e
+	} else if e != nil {
 		return false, &notHanded{why: e, ours: true}
 	}
 	return true, nil
@@ -1135,7 +1148,7 @@ func (c *imapLink) begins(ids []int, next string) (int, error) {
 
 // shift notes that an email went to another place, unless it moved again.
 func (r *boxRound) shift(x mailCopy, to mailSpot) error {
-	return r.a.changeBox(func(p *post, s *State) error {
+	return r.change(func(p *post, s *State) error {
 		c := p.copies()
 		y := s.find(c.r.Route, x.id)
 		if y == nil || copied(c, y).mailSpot != x.mailSpot {
@@ -1156,7 +1169,7 @@ func (r *boxRound) shift(x mailCopy, to mailSpot) error {
 
 // drops stops keeping an email the same. Here it stays as it is.
 func (r *boxRound) drops(x mailCopy) error {
-	return r.a.changeBox(func(p *post, s *State) error {
+	return r.change(func(p *post, s *State) error {
 		c := p.copies()
 		if y := s.find(c.r.Route, x.id); y != nil && copied(c, y).mailSpot == x.mailSpot {
 			s.remove(c.r.Route, x.id)
@@ -1325,7 +1338,7 @@ func (r *boxRound) changes(place string) error {
 		}
 	}
 	for part := range slices.Chunk(told, 200) {
-		if e := r.a.changeBox(func(p *post, s *State) error {
+		if e := r.change(func(p *post, s *State) error {
 			c := p.copies()
 			for _, t := range part {
 				x := s.find(c.r.Route, t.id)
@@ -1538,7 +1551,7 @@ func (r *boxRound) can(x mailCopy) bool {
 // granted notes what became of a wish. When somebody changed their mind in the
 // meantime, what they want now is compared with what is there now.
 func (r *boxRound) granted(was, now mailCopy, words string) error {
-	return r.a.changeBox(func(p *post, s *State) error {
+	return r.change(func(p *post, s *State) error {
 		c := p.copies()
 		x := s.find(c.r.Route, was.id)
 		if x == nil {
@@ -1686,7 +1699,7 @@ func (r *boxRound) leave(x mailCopy) error {
 		return r.granted(x, now, atSent)
 	}
 	var raw []byte
-	if e := r.a.changeBox(func(p *post, s *State) error {
+	if e := r.change(func(p *post, s *State) error {
 		c := p.copies()
 		y := s.find(p.m.r.Route, num(s.find(c.r.Route, x.id)[c.email]))
 		if y == nil || y[p.m.status] != mailSent || argString(y, p.m.to) == erasedMail {
@@ -2067,7 +2080,7 @@ func folderName(v string) string {
 type boxLocks struct {
 	mu   sync.Mutex
 	conn *sql.Conn
-	n    int
+	keys map[int64]bool
 }
 
 // boxLock says that only this server works on a mailbox.
@@ -2082,36 +2095,68 @@ var errAway = errors.New("")
 
 const lockTime = 5 * time.Second // a database that says nothing holds nobody up
 
-// toss gives up a connection that did not answer, and with it all locks.
+// toss gives up the connection, and with it all locks.
 func (l *boxLocks) toss() {
-	l.conn.Raw(func(any) error { return driver.ErrBadConn })
-	l.conn.Close()
-	l.conn, l.n = nil, 0
+	if l.conn != nil {
+		l.conn.Raw(func(any) error { return driver.ErrBadConn })
+		l.conn.Close()
+	}
+	l.conn, l.keys = nil, nil
 }
 
-// onlyOne lets only one server work on a mailbox at a time. It gives nothing
-// when another one does.
-func (a *Engine) onlyOne(ctx context.Context, b BoxServer) *boxLock {
+// alive tells whether the connection still answers.
+func (l *boxLocks) alive() bool {
+	if l.conn == nil {
+		return false
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), lockTime)
+	defer cancel()
+	if _, e := l.conn.ExecContext(ctx, "SELECT 1"); e != nil {
+		l.toss()
+		return false
+	}
+	return true
+}
+
+// close lets another server take over at once.
+func (l *boxLocks) close() {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.toss()
+}
+
+// onlyOne lets only one server work on a mailbox. It keeps the mailbox until it
+// stops or cannot reach it, because what the rounds remember is only right when
+// nobody else worked on it. It gives nothing when another server has it.
+func (a *Engine) onlyOne(b BoxServer) *boxLock {
 	if a.db == nil {
 		return &boxLock{}
 	}
-	// A question that is broken off takes the connection along, and with it the
-	// locks of the other mailboxes, so the end of a round does not do that.
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), lockTime)
-	defer cancel()
-	l := &a.boxLocks
+	h := fnv.New64a()
+	io.WriteString(h, a.db.schema+" mailbox "+strings.ToLower(b.Address))
+	key, l := int64(h.Sum64()), &a.boxLocks
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	if l.alive() && l.keys[key] {
+		return &boxLock{l, l.conn, key}
+	}
+	// A question that is broken off takes the connection along, and with it the
+	// locks of the other mailboxes, so the end of a round does not do that.
+	ctx, cancel := context.WithTimeout(context.Background(), lockTime)
+	defer cancel()
 	if l.conn == nil {
 		conn, e := a.db.Conn(ctx)
 		if e != nil {
 			return nil
 		}
-		l.conn = conn
+		l.conn, l.keys = conn, map[int64]bool{}
+		// The database notices soon when this server is gone without a word.
+		if _, e := conn.ExecContext(ctx, "SET tcp_keepalives_idle=30; SET tcp_keepalives_interval=10; SET tcp_keepalives_count=3"); e != nil {
+			l.toss()
+			return nil
+		}
 	}
-	h := fnv.New64a()
-	io.WriteString(h, a.db.schema+" mailbox "+strings.ToLower(b.Address))
-	key, mine := int64(h.Sum64()), false
+	mine := false
 	if e := l.conn.QueryRowContext(ctx, "SELECT pg_try_advisory_lock($1)", key).Scan(&mine); e != nil {
 		l.toss()
 		return nil
@@ -2120,15 +2165,15 @@ func (a *Engine) onlyOne(ctx context.Context, b BoxServer) *boxLock {
 		l.rest()
 		return nil
 	}
-	l.n++
+	l.keys[key] = true
+	a.boxWork.forget(b.Address)
 	return &boxLock{l, l.conn, key}
 }
 
-// rest gives the connection back when nobody needs it.
+// rest gives up the connection when nobody needs it.
 func (l *boxLocks) rest() {
-	if l.n == 0 {
-		l.conn.Close()
-		l.conn = nil
+	if len(l.keys) == 0 {
+		l.toss()
 	}
 }
 
@@ -2139,17 +2184,13 @@ func (k *boxLock) held() error {
 	}
 	k.l.mu.Lock()
 	defer k.l.mu.Unlock()
-	if k.l.conn != k.conn {
-		return errAway
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), lockTime)
-	defer cancel()
-	if _, e := k.conn.ExecContext(ctx, "SELECT 1"); e != nil {
-		k.l.toss()
+	if k.l.conn != k.conn || !k.l.keys[k.key] || !k.l.alive() {
 		return errAway
 	}
 	return nil
 }
+
+// free lets another server try, because this one cannot reach the mailbox.
 func (k *boxLock) free() {
 	if k.l == nil {
 		return
@@ -2165,7 +2206,7 @@ func (k *boxLock) free() {
 		k.l.toss()
 		return
 	}
-	k.l.n--
+	delete(k.l.keys, k.key)
 	k.l.rest()
 }
 
@@ -2185,6 +2226,16 @@ type boxWork struct {
 	done   map[string]map[int]bool // new emails that were handled, after one that waits
 	copies map[string]int          // copies of emails that have to go elsewhere
 	turn   map[int]int             // which folder of a person comes next
+}
+
+// forget leaves out what is no longer sure when another server worked on a
+// mailbox. How often something failed still counts.
+func (w *boxWork) forget(address string) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	maps.DeleteFunc(w.steady, func(k, _ string) bool { return strings.HasPrefix(k, address+" ") })
+	maps.DeleteFunc(w.done, func(k string, _ map[int]bool) bool { return strings.HasPrefix(k, address+" ") })
+	maps.DeleteFunc(w.bad, func(k string, _ int) bool { return strings.HasPrefix(k, address+" without ") })
 }
 
 func (w *boxWork) isHandled(folder string, id int) bool {

@@ -1652,7 +1652,8 @@ The application needs two more parts for it. The state of a conversation takes a
 - What a person deletes goes to the trash on both sides, never further. The provider empties its trash by its own rules. Here a deleted conversation stays, and somebody can bring it back. Only the members of the mailbox see it, also when it was shared.
 - The first round compares the last `days`. What is read or finished on one side then becomes so on the other. Older emails stay as they are. After a move to another provider, what it doesn't have stays here as it is.
 - Forgetting a person clears their emails here. At the provider, somebody has to delete them.
-- Several servers on one database take turns, so only one works on a mailbox at a time.
+- Of several servers on one database, one works on a mailbox, also without `"both"`. It keeps the mailbox until it stops or cannot reach the provider, and then another one takes over within about a minute. When a server disappears from the network without a word, the database notices that first, which can take a minute more. One that comes back to life halfway sees that it no longer has the mailbox and stops. Only a command that was already on its way to the provider at that moment can still arrive there.
+- An email that leaves is claimed by one server first. When that server stops while it sends, the email counts as failed after ten minutes, and only a person sends it again.
 
 Try it with one mailbox first. The provider needs IMAP with a password, or a password for apps.
 

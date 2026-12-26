@@ -284,6 +284,7 @@ type fetched struct {
 	place      string // where it is, to know it again
 	// then is saved together with the email.
 	then func(p *post, s *State, y Row) error
+	may  func() error // says no when another server has the mailbox now
 }
 
 // sentFolder asks the server for the folder with what was sent.
@@ -391,7 +392,9 @@ func (c *imapLink) folder(name, place string, sent bool, since time.Time, work b
 			return reached(), e
 		}
 		if there {
-			if take(fetched{raw: raw, sent: sent, read: read, place: name + " " + validity + ":" + strconv.Itoa(id)}) != nil {
+			if e := take(fetched{raw: raw, sent: sent, read: read, place: name + " " + validity + ":" + strconv.Itoa(id)}); errors.Is(e, errAway) {
+				return reached(), e
+			} else if e != nil {
 				continue // It is tried again, and the later ones come in.
 			}
 		}
@@ -492,6 +495,12 @@ func (a *Engine) collect(ctx context.Context, b BoxServer) error {
 	stopped := ctx
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
 	defer cancel()
+	// Two servers would each add what was sent, and undo what the other did. What
+	// is known about the mailbox is read after the other one is done.
+	lock := a.onlyOne(b)
+	if lock == nil {
+		return nil
+	}
 	id, seen, before, room := 0, "", "", 0
 	if e := a.looks(func(p *post) {
 		if p == nil {
@@ -509,30 +518,25 @@ func (a *Engine) collect(ctx context.Context, b BoxServer) error {
 	if id == 0 {
 		return nil // Nobody made this mailbox yet.
 	}
-	var lock *boxLock
-	if b.Both {
-		// Two servers would each add what was sent.
-		if lock = a.onlyOne(ctx, b); lock == nil {
-			return nil
-		}
-		defer lock.free()
-	}
 	inbox, sent, _ := strings.Cut(strings.TrimPrefix(seen, bothMark), " ")
 	sent, _, _ = strings.Cut(sent, " ")
 	since := a.now().AddDate(0, 0, -cmp.Or(b.Days, 30))
 	until, _ := ctx.Deadline()
 	problem := ""
 	c, e := b.open(ctx)
+	if e != nil && stopped.Err() == nil {
+		defer lock.free()
+	}
 	if e == nil {
 		defer c.conn.Close()
 		unsaved := 0
 		take := func(x fetched) error {
 			e := errHollow
-			if len(x.raw) > 0 {
+			if x.may = lock.held; len(x.raw) > 0 {
 				e = a.fetchedMail(id, x)
 			}
-			if e == nil {
-				return nil
+			if e == nil || errors.Is(e, errAway) {
+				return e
 			}
 			// It waits, and does not keep later ones out.
 			log.Printf("An email in %s cannot be saved yet: %v", b.Address, e)
@@ -574,7 +578,7 @@ func (a *Engine) collect(ctx context.Context, b BoxServer) error {
 	if errors.Is(e, errAway) {
 		e = nil
 	}
-	if e := a.boxNote(id, seen, problem); e != nil {
+	if e := a.boxNote(id, seen, problem, lock); e != nil {
 		return e
 	}
 	return e
@@ -600,6 +604,11 @@ func (a *Engine) fetchedMail(box int, f fetched) error {
 		return e
 	}
 	defer done()
+	if f.may != nil {
+		if e := f.may(); e != nil {
+			return e
+		}
+	}
 	a.principal, a.origin = "worker", "mail"
 	at := a.post().full.state.find(a.config.Mail.Boxes.Resource, box)
 	if at == nil {
@@ -611,7 +620,7 @@ func (a *Engine) fetchedMail(box int, f fetched) error {
 }
 
 // boxNote keeps how far a mailbox was read, and what is wrong with it.
-func (a *Engine) boxNote(id int, seen, problem string) error {
+func (a *Engine) boxNote(id int, seen, problem string, lock *boxLock) error {
 	done, e := a.beginDecision()
 	if e != nil {
 		return e
@@ -620,6 +629,9 @@ func (a *Engine) boxNote(id int, seen, problem string) error {
 	a.principal, a.origin = "worker", "mail"
 	p := a.post()
 	box := p.full.state.find(p.Resource, id)
+	if lock.held() != nil {
+		return nil // The server that has the mailbox now knows better.
+	}
 	if box == nil || p.kept(box, p.Seen) == seen && p.kept(box, p.Problem) == problem {
 		return nil
 	}

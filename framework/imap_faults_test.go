@@ -453,18 +453,18 @@ func TestMailboxFar(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	mine := p.a.onlyOne(context.Background(), p.b)
-	if mine == nil || second.onlyOne(context.Background(), p.b) != nil {
+	mine := p.a.onlyOne(p.b)
+	if mine == nil || second.onlyOne(p.b) != nil {
 		t.Fatal("not one at a time")
 	}
 	mine.free()
-	other := second.onlyOne(context.Background(), p.b)
+	other := second.onlyOne(p.b)
 	if other == nil {
 		t.Fatal("nobody works on it")
 	}
 	other.free()
 	// When the connection with the lock breaks, the round notices it.
-	mine = p.a.onlyOne(context.Background(), p.b)
+	mine = p.a.onlyOne(p.b)
 	if mine == nil || mine.held() != nil {
 		t.Fatal("no lock")
 	}
@@ -480,7 +480,7 @@ func TestMailboxFar(t *testing.T) {
 		t.Error("works on without the lock")
 	}
 	mine.free()
-	if mine = p.a.onlyOne(context.Background(), p.b); mine == nil {
+	if mine = p.a.onlyOne(p.b); mine == nil {
 		t.Fatal("never works on it again")
 	}
 	mine.free()

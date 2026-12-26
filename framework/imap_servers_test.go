@@ -1,0 +1,447 @@
+package binnenkern
+
+import (
+	"context"
+	"fmt"
+	"math/rand"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+)
+
+// Two servers on one database that work for the same mailbox.
+
+// another opens one more server on the same database.
+func (p *bothSides) another() *Engine {
+	p.t.Helper()
+	o := p.a.opt
+	o.InitDatabase = false
+	a, e := Open(o)
+	if e != nil {
+		p.t.Fatal(e)
+	}
+	p.t.Cleanup(func() { a.Close() })
+	a.stopMail()
+	<-a.mailDone
+	a.stopBoxes()
+	<-a.boxesDone
+	a.stopBoxes = nil
+	return a
+}
+
+// off breaks the connection that holds the lock, as when a server is cut off.
+func (p *bothSides) off(a *Engine) {
+	a.boxLocks.mu.Lock()
+	conn := a.boxLocks.conn
+	var pid int
+	if conn != nil {
+		if e := conn.QueryRowContext(context.Background(), "SELECT pg_backend_pid()").Scan(&pid); e != nil {
+			p.t.Error(e)
+		}
+	}
+	a.boxLocks.mu.Unlock()
+	if conn == nil {
+		return
+	}
+	a.db.Exec("SELECT pg_terminate_backend($1)", pid)
+	for range 100 {
+		n := 0
+		if a.db.QueryRow("SELECT count(*) FROM pg_stat_activity WHERE pid=$1", pid).Scan(&n); n == 0 {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	p.t.Error("the connection is still there")
+}
+func twoServers(t *testing.T, can string) (*bothSides, [2]*Engine) {
+	t.Helper()
+	if os.Getenv("BK_CLOCKS_TEST_DATABASE") == "" {
+		t.Skip()
+	}
+	p := openBoth(t, can)
+	return p, [2]*Engine{p.a, p.another()}
+}
+
+// fresh takes over what the other server saved.
+func (p *bothSides) fresh() {
+	p.t.Helper()
+	release, e := p.a.acquire(false)
+	if e != nil {
+		p.t.Fatal(e)
+	}
+	release()
+}
+
+// Whatever happens to two servers, each email is here once, leaves once, is once
+// in the folder with what was sent, and nobody's change is undone.
+func TestMailboxServersRandom(t *testing.T) {
+	rounds := 25
+	if v := parseID(os.Getenv("BK_ROUNDS")); v > 0 {
+		rounds = v
+	}
+	stops := 0
+	for seed := range int64(rounds) {
+		r := rand.New(rand.NewSource(seed))
+		can := []string{"MOVE UIDPLUS", "UIDPLUS", "MOVE"}[r.Intn(3)]
+		p, both := twoServers(t, can)
+		p.h.steady = r.Intn(2) == 0
+		n, letters := 0, 0
+		var free []string
+		want, wrote := map[string]string{}, map[string]string{}
+		pick := func() string {
+			for i, name := range free {
+				for _, x := range p.a.state.all("talks") {
+					if x["name"] == "About "+name {
+						free = append(free[:i:i], free[i+1:]...)
+						return name
+					}
+				}
+			}
+			return ""
+		}
+		// People and phones change something, each email once.
+		change := func() {
+			p.a = both[r.Intn(2)]
+			p.fresh()
+			name := pick()
+			if name == "" {
+				return
+			}
+			switch r.Intn(6) {
+			case 0:
+				p.does2(name, "do", "done")
+				want[name] = "done"
+			case 1:
+				p.does2(name, "do", "trash")
+				want[name] = "trash"
+			case 2:
+				p.h.reads(name, true)
+				want[name] = "read"
+			case 3:
+				p.h.moves(name, "Archief")
+				want[name] = "done"
+			case 4:
+				p.h.moves(name, "Prullenbak")
+				want[name] = "trash"
+			case 5:
+				if _, e := p.writes(1, "helper", "about", fmt.Sprint("talks/", p.about(name)["id"]), "to", "zoe@acme.example", "subject", "Re: About "+name, "body", "To "+name); e != nil {
+					t.Fatal(e)
+				}
+				letters++
+				wrote[name] = "sent"
+			}
+		}
+		// Both send at the same time.
+		send := func() {
+			var all sync.WaitGroup
+			for _, a := range both {
+				all.Go(func() {
+					for {
+						if sent, e := a.mailNext(context.Background(), p.at); e != nil || !sent {
+							return
+						}
+					}
+				})
+			}
+			all.Wait()
+		}
+		for range 6 + r.Intn(14) {
+			for range r.Intn(4) {
+				name := fmt.Sprint("e", n)
+				p.h.put("INBOX", name, false)
+				free = append(free, name)
+				n++
+			}
+			for range r.Intn(3) {
+				change()
+			}
+			send()
+			first := r.Intn(2)
+			switch r.Intn(5) {
+			case 0:
+				// One stops, and starts again later.
+				both[first].Close()
+				p.a = both[1-first]
+				both[first] = p.another()
+			case 1:
+				// Both at once.
+				var all sync.WaitGroup
+				for _, a := range both {
+					all.Go(func() { a.collect(context.Background(), p.b) })
+				}
+				all.Wait()
+			case 2, 3:
+				// One stands still in the middle, and the other takes over. Then
+				// the first one goes on, or it never does.
+				left, busy, gone := r.Intn(40), false, r.Intn(2) == 0
+				ctx, cancel := context.WithCancel(context.Background())
+				p.h.Lock()
+				p.h.before = func(c string) {
+					p.h.Lock()
+					if busy || strings.HasPrefix(c, "UID STORE") || strings.HasPrefix(c, "UID MOVE") || strings.HasPrefix(c, "UID COPY") || strings.HasPrefix(c, "UID EXPUNGE") || strings.HasPrefix(c, "APPEND") {
+						p.h.Unlock()
+						return
+					}
+					if left--; left >= 0 {
+						p.h.Unlock()
+						return
+					}
+					busy = true
+					p.h.Unlock()
+					stops++
+					p.off(both[first])
+					for range 1 + r.Intn(3) {
+						both[1-first].collect(context.Background(), p.b)
+						if r.Intn(2) == 0 {
+							change()
+						}
+					}
+					if gone {
+						cancel()
+						p.h.Lock()
+						p.h.cutFirst = c
+						p.h.Unlock()
+					}
+				}
+				p.h.Unlock()
+				both[first].collect(ctx, p.b)
+				cancel()
+				p.h.Lock()
+				p.h.before, p.h.cutFirst = nil, ""
+				p.h.Unlock()
+				if gone {
+					both[first].Close()
+					p.a = both[1-first]
+					both[first] = p.another()
+				}
+			default:
+				both[first].collect(context.Background(), p.b)
+			}
+			p.at = p.at.Add(time.Duration(1+r.Intn(4)) * time.Minute)
+		}
+		send()
+		for i := range 8 {
+			p.at = p.at.Add(65 * time.Minute)
+			both[i%2].collect(context.Background(), p.b)
+		}
+		p.a = both[seed%2]
+		p.fresh()
+		wrong := func(format string, v ...any) {
+			t.Errorf("seed %d (%s): %s, %s", seed, can, fmt.Sprintf(format, v...), p.box())
+		}
+		got := p.counts()
+		for i := range n {
+			name := fmt.Sprint("e", i)
+			if got["About "+name] != 1 {
+				wrong("%s is here %d times", name, got["About "+name])
+				continue
+			}
+			x, there := p.about(name), p.h.find(name)
+			state, folder := "open", "INBOX new"
+			unread := true
+			switch want[name] {
+			case "done":
+				state, folder, unread = "done", "Archief", x["unread"] == true
+			case "trash":
+				state, folder, unread = "trash", "Prullenbak", x["unread"] == true
+			case "read":
+				folder, unread = "INBOX", false
+			}
+			if wrote[name] != "" {
+				if got["Re: About "+name] != 1 {
+					wrong("the answer to %s is here %d times", name, got["Re: About "+name])
+				}
+				unread, folder = x["unread"] == true, strings.TrimSuffix(folder, " new")
+				there = strings.TrimSuffix(there, " new")
+			}
+			if x["state"] != state || x["unread"] != unread || there != folder && there != folder+" new" || want[name] == "read" && there != "INBOX" {
+				wrong("%s after %q: here %v, unread %v, there %q", name, want[name], x["state"], x["unread"], there)
+			}
+		}
+		if out, _ := filepath.Glob(filepath.Join(p.out, "*.eml")); len(out) != letters {
+			wrong("%d letters left, not %d", len(out), letters)
+		}
+		p.h.Lock()
+		if k := len(p.h.in("Verzonden").list); k != letters {
+			wrong("%d in the folder with what was sent, not %d", k, letters)
+		}
+		p.h.Unlock()
+		both[0].Close()
+		both[1].Close()
+	}
+	if stops == 0 {
+		t.Error("nobody stood still")
+	}
+}
+
+// A server that stood still saw something before the other one took over. What
+// it writes down then undoes nothing.
+func TestMailboxOldNews(t *testing.T) {
+	p, both := twoServers(t, "MOVE UIDPLUS")
+	p.h.steady = true
+	p.h.put("INBOX", "a", true)
+	p.round()
+	p.round()
+	p.h.reads("a", false)
+	seen := false
+	p.h.before = func(c string) {
+		if c == "UID SEARCH UNSEEN" {
+			seen = true
+		} else if seen && c == "UID SEARCH UNDELETED" {
+			p.h.Lock()
+			p.h.before = nil
+			p.h.Unlock()
+			p.off(both[0])
+			p.a = both[1]
+			p.round()
+			if p.about("a")["unread"] != true {
+				t.Error("not unread")
+			}
+			p.does2("a", "do", "read")
+			p.round()
+			p.round()
+			p.same("the other one", "a", "open", false, "INBOX")
+		}
+	}
+	both[0].collect(context.Background(), p.b)
+	if p.a != both[1] {
+		t.Fatal("nobody stood still")
+	}
+	for range 4 {
+		both[1].collect(context.Background(), p.b)
+		both[0].collect(context.Background(), p.b)
+	}
+	p.fresh()
+	p.same("in the end", "a", "open", false, "INBOX")
+	// How far it was read does not go back either.
+	was := p.box()
+	lock := both[0].onlyOne(p.b)
+	if lock != nil || both[0].boxNote(1, "+old", "x", &boxLock{&both[0].boxLocks, nil, 1}) != nil {
+		t.Error("both have the mailbox")
+	}
+	if p.fresh(); p.box() != was {
+		t.Error("written over:", p.box())
+	}
+}
+
+// What a server remembers is worth nothing after another one worked on the
+// mailbox.
+func TestMailboxOldMemory(t *testing.T) {
+	p, both := twoServers(t, "MOVE")
+	p.h.steady = true
+	p.h.put("INBOX", "a", true)
+	p.round()
+	p.h.moves("a", "Projects/Roof")
+	for range 3 {
+		p.round()
+	}
+	p.same("moved", "a", "done", false, "Projects/Roof")
+	// The first one stands still while the folder is away for long.
+	p.off(both[0])
+	name := func(from, to string) {
+		p.h.Lock()
+		p.h.in(from).name = to
+		p.h.Unlock()
+	}
+	name("Projects/Roof", "hidden\x01")
+	p.a = both[1]
+	for range 9 {
+		p.round()
+	}
+	if p.about("a")["state"] != "trash" {
+		t.Fatal("away:", p.about("a")["state"])
+	}
+	name("hidden\x01", "Projects/Roof")
+	both[1].Close()
+	p.a = both[0]
+	for range 3 {
+		p.round()
+	}
+	if p.about("a")["state"] != "done" {
+		t.Error("the folder is back:", p.about("a")["state"])
+	}
+}
+
+// A server that cannot reach the mailbox leaves it to one that can.
+func TestMailboxServersReach(t *testing.T) {
+	p, both := twoServers(t, "MOVE")
+	p.round()
+	if both[1].collect(context.Background(), p.b); both[1].boxLocks.conn != nil {
+		t.Error("both have the mailbox")
+	}
+	p.h.put("INBOX", "a", true)
+	away := p.b
+	away.IMAP = "127.0.0.1:1"
+	if both[0].collect(context.Background(), away) == nil {
+		t.Error("it reached it")
+	}
+	p.a = both[1]
+	if p.round(); !p.has("a") {
+		t.Error("nobody reads the mailbox")
+	}
+	// And when that one stops, the first one has it at once.
+	p.h.put("INBOX", "b", true)
+	both[1].Close()
+	p.a = both[0]
+	if p.round(); !p.has("b") {
+		t.Error("nobody took over")
+	}
+}
+
+// An email whose sender stopped halfway is never sent again by itself, and a
+// provider that gives it another name still has it once.
+func TestMailboxServersSend(t *testing.T) {
+	p, both := twoServers(t, "MOVE UIDPLUS")
+	p.h.put("INBOX", "a", true)
+	p.round()
+	write := func() {
+		if _, e := p.writes(1, "helper", "about", fmt.Sprint("talks/", p.about("a")["id"]), "to", "zoe@acme.example", "subject", "Re: About a", "body", "x"); e != nil {
+			t.Fatal(e)
+		}
+	}
+	left := func() int { out, _ := filepath.Glob(filepath.Join(p.out, "*.eml")); return len(out) }
+	write()
+	p.at = p.at.Add(time.Minute)
+	l, e := both[0].claimMail(p.at)
+	if e != nil || l == nil {
+		t.Fatal(l, e)
+	}
+	if sent, e := both[1].mailNext(context.Background(), p.at); sent || e != nil {
+		t.Error("the other one sends it too", e)
+	}
+	p.at = p.at.Add(11 * time.Minute)
+	both[1].mailNext(context.Background(), p.at)
+	if both[1].mailNext(context.Background(), p.at.Add(time.Hour)); left() != 0 {
+		t.Error("sent again")
+	}
+	// The next one arrives in the folder, and the server stops before it knows.
+	write()
+	p.at = p.at.Add(time.Minute)
+	both[1].mailNext(context.Background(), p.at)
+	p.at = p.at.Add(5 * time.Minute)
+	p.h.Lock()
+	p.h.cut = "APPEND"
+	p.h.Unlock()
+	both[0].collect(context.Background(), p.b)
+	p.off(both[0])
+	p.h.Lock()
+	list := p.h.in("Verzonden").list
+	if len(list) == 1 {
+		i := strings.Index(list[0].raw, "Message-ID: <")
+		j := strings.Index(list[0].raw[i:], ">")
+		list[0].raw = list[0].raw[:i] + "Message-ID: <renamed@provider.example" + list[0].raw[i+j:]
+	}
+	p.h.Unlock()
+	for range 3 {
+		both[1].collect(context.Background(), p.b)
+		p.at = p.at.Add(5 * time.Minute)
+	}
+	p.h.Lock()
+	defer p.h.Unlock()
+	if n := len(p.h.in("Verzonden").list); n != 1 || left() != 1 {
+		t.Error(n, "in the folder,", left(), "left")
+	}
+}
