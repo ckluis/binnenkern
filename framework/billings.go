@@ -555,7 +555,11 @@ func (a *Engine) tieUsage(s *State, b Billing, r *Resource, line int, charge any
 	at, date := used.field(u.Charge).Key, used.field(u.Date).Key
 	for _, x := range slices.Clone(s.where(used.Route, used.field(u.Line).Key, float64(line))) {
 		if y := s.find(r.Route, num(x[at])); y != nil {
-			if _, fresh := b.open(r, y); !fresh {
+			// A charge that came back from a document keeps what was used in its
+			// days, unless somebody put that on another line or a later day.
+			open, fresh := b.open(r, y)
+			moved := num(y[r.field(b.Line).Key]) != line || argString(x, date) > argString(y, r.field(b.Through).Key)
+			if !fresh && !(open && moved) {
 				continue
 			}
 		}
@@ -593,7 +597,7 @@ func (a *Engine) billedUsage(s *State, r Resource, id int, input Row) error {
 		if y == nil {
 			continue
 		}
-		if _, fresh := b.open(charges, y); fresh {
+		if open, _ := b.open(charges, y); open {
 			continue
 		}
 		for _, name := range append(r.field(b.Usage.Charge).uses(a, charges), b.Usage.Line, b.Usage.Date) {
