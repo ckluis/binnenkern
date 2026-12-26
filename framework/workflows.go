@@ -416,7 +416,11 @@ func (a *Engine) advance(s *State, run *Run, now time.Time) error {
 			for k, v := range step.Set {
 				values[k] = a.valueOf(s, v, run.Made, record{r, x})
 			}
-			if _, err := a.applyOperation(s, *to, num(target["id"]), values, false, f.by()); err != nil {
+			by := f.by()
+			if a.isLine(to.Route) {
+				by = "@lines"
+			}
+			if _, err := a.applyOperation(s, *to, num(target["id"]), values, false, by); err != nil {
 				return err
 			}
 			run.History = append(run.History, "updated "+to.Route)

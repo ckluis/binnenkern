@@ -11,6 +11,9 @@ func (a *Engine) directWrite(route string, update bool) bool {
 	if a.isLine(route) || slices.Contains(a.guarded(), route) || slices.Contains(a.shelved(), route) {
 		return false
 	}
+	if _, kept := a.config.Billings[route]; kept {
+		return false
+	}
 	for _, l := range a.config.Lifecycles {
 		if l.Resource == route && (update && l.ActionOnly && len(l.Editable) == 0 || !update && l.WorkflowOnly) {
 			return false

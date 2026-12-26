@@ -416,6 +416,58 @@ To stop in the middle of a month, such as on the day of a sale, a workflow books
 
 The part it makes is `$new.asset_parts`, and later steps can use it. There is none when nothing is left to book, so give a step that needs it an `If`. `"All": true` books everything that is left.
 
+### Bill an agreement by the period and by use
+
+`Billings` works out what the next bill of an agreement holds: a charge for each of its lines, with the days it covers and the price of those days. A schedule makes the bills, and the charges wait in their own list until then, so people can see what is coming.
+
+```json
+"Billings": {"charges": {
+  "Link": "chg_agr_fk", "Line": "chg_agl_fk", "Kind": "chg_kind", "From": "chg_from", "Through": "chg_through",
+  "Share": "chg_share", "Price": "chg_price", "Quantity": "chg_quantity", "Number": "chg_number", "Was": "chg_was",
+  "Document": "chg_inv_fk", "State": "chg_state", "Again": ["Cancelled"], "Left": "chg_left",
+  "Kinds": {"Period": "Period", "Usage": "Used", "Extra": "More"},
+  "Agreement": {"Schedule": "invoices", "Scope": "going", "Start": "agr_start", "Since": "agr_since",
+    "When": "agr_when", "Later": "Afterwards"},
+  "Lines": {"Resource": "agreement_lines", "Quantity": "agl_quantity", "Price": "agl_price", "Billed": "agl_billed",
+    "Kind": "agl_kind", "Used": "By use", "From": "agl_from", "Until": "agl_until",
+    "Next": {"Price": "agl_new_price", "Day": "agr_rises"}, "Last": {"Price": "agl_old_price", "Day": "agl_risen"}},
+  "Usage": {"Resource": "usage", "Line": "usg_agl_fk", "Charge": "usg_chg_fk", "Date": "usg_date"}}
+}
+```
+
+- The periods follow the `Repeat` of the `Schedule`. They meet on the next date. A period is billed when it begins, or when it is over for an agreement whose `When` is `Later`. Use is always billed when it is over.
+- `Share` is the part of a period that a charge covers, by its days. `Price` is the price of the line for that part, so a first bill from the middle of a month needs nothing special. A line can run from one day until another, and the last day of the agreement ends all of them.
+- `Billed` is the last day of a line that is on a document. The next charge begins on the day after it. Without a `Start`, an agreement begins on its next date. After a pause, set `Since` to the day on which it goes on.
+- `Quantity` is a formula of yours. `Number` holds the quantity of the line on the first day, and what was used is a sum over the records of `Usage`. So `max(0, chg_used - chg_included)` bills only what is above the included number.
+- What was used goes on the open charge that covers its day. When that day is on a document already, it goes on the next one. Once it is billed, nobody can change it.
+- `Next` and `Last` are for a price that rises. A period has the price of its first day, so a bill made shortly before the rise already has the new price for days after it, and use from before the rise keeps the old one.
+- An action that creates a charge of the kind in `Extra` changes the quantity from a day. `Was` copies the quantity from before, with `from`, and a workflow gives the line the new one. More is billed for the rest of the period. Less counts from the next period. A change on a later day waits with a share of 0.
+- A document in one of the states of `Again` gives its charges back, and the next document takes them along. Set `Left` to leave a charge out for good.
+
+The action that makes the bill copies the open charges and marks them. `Filled` lets the date move on when there is nothing to bill:
+
+```json
+"Creates": {"Create": "invoices", "Filled": true, "Lines": [{"Into": "invoice_lines", "Each": "charges", "Link": "chg_agr_fk",
+  "Scope": "to_bill", "Marks": "chg_inv_fk", "Nonzero": "ivl_quantity", "Values": {"ivl_quantity": "$chg_quantity", "ivl_price": "$chg_price"}}]}
+```
+
+The view `to_bill` leaves out what is on a document that counts, what is left out and what has a share of 0.
+
+### Keep a history of a number
+
+`Trends` writes down how a number of each record goes up and down, with the reason, such as what a subscription brings in each month:
+
+```json
+"Trends": {"agreement_steps": {
+  "Of": "ags_agr_fk", "Day": "ags_day", "Kind": "ags_kind", "Before": "ags_before", "After": "ags_after", "Change": "ags_change",
+  "Value": "agr_monthly", "Start": "agr_start",
+  "New": "New", "Again": "Started again", "More": "More", "Less": "Less", "Stopped": "Ended",
+  "Ends": {"paused": "Paused"}, "Causes": {"agr_risen": "Price rise"}}
+}
+```
+
+Every save that changes the number adds one record, and nobody can edit them. The changes add up to the total of today, and those of a month say how it came from the month before. `Ends` gives another reason while the record is in a view, and `Causes` one for a field that changed in the same save. With a number in the currency of the record in `Own`, and a field for it in `Kept`, a change that comes only from the exchange rate gets the reason in `Rate`. Records from before you add this get a first step on the day in `Start`.
+
 ### Offer a choice with a default
 
 `"Optional": ["pay_bnk_fk"]` lets a caller leave an input of an action empty. In an action that changes its own record, `null` empties a field that can be empty, and so does a form that suggested the current value. `"Choices": {"pay_bnk_fk": {"First": true}}` offers all records and starts with the first.
@@ -1775,7 +1827,7 @@ The link that confirmed the time stays the key to it. With it the visitor can la
 
 - `Do` is an ordinary action. It runs once for every record in `Scope` that is due, with its own conditions and everything it starts. An input it needs must have a default.
 - `Date` names the field to follow. `Days` moves the run away from it: `-10` is ten days before.
-- `Repeat` moves the date on when the action is done, in the same save. It also does so when a person runs the action early, so nothing is made twice. `Steps` gives the length of each value of `Every` in days or months. `Day` remembers the day of the month, so that a date on the 31st comes back to the 31st after February. After `Until` the date is cleared and `Last` is set.
+- `Repeat` moves the date on when the action is done, in the same save. It also does so when a person runs the action early, so nothing is made twice. `Steps` gives the length of each value of `Every` in days or months. `Day` remembers the day of the month, so that a date on the 31st comes back to the 31st after February. After `Until` the date is cleared and `Last` is set. `"Rest": true` keeps one more date after `Until`, for what can only be billed when it is over. `"Length": "12m"` takes the place of `Every` and `Steps` when every record moves by the same time, such as a price that rises once a year.
 - `Every` is `day`, `week` or `month`, and `On` is a weekday or a day of the month.
 - `Past` also takes dates from before the schedule first ran or was paused, for records that are planned in advance.
 - `Having` and `Without` look at the records that refer to this one, each with a view: a customer who has overdue invoices and got no reminder lately. `Of` looks at the record that a field links to.

@@ -173,6 +173,9 @@ func (a *Engine) checkCompanies() error {
 		if _, kept := a.config.Instalments[route]; kept {
 			return fmt.Errorf("%s follow from documents, so companies cannot share them", route)
 		}
+		if _, kept := a.config.Billings[route]; kept || a.config.Trends[route].Of != "" {
+			return fmt.Errorf("%s follow from agreements, so companies cannot share them", route)
+		}
 		if _, kept := a.config.Spreads[route]; kept {
 			return fmt.Errorf("%s follow from documents, so companies cannot share them", route)
 		}

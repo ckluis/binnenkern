@@ -1456,7 +1456,7 @@ func (a *Engine) checkCreates(name string, d Action) error {
 		}
 	} else {
 		made, ok := a.checkFirst(a.resource(d.Resource), d.Creates)
-		if !ok || d.Event != "" || d.Extension != nil || d.After != "" || d.Self != "" || d.Creates.Each+d.Creates.If+d.Creates.Fills != "" || len(d.Creates.Same) != 0 || d.Creates.Filled || d.Creates.Nothing != "" || !a.checkCreate(a.resource(d.Resource), d.Creates, made) {
+		if !ok || d.Event != "" || d.Extension != nil || d.After != "" || d.Self != "" || d.Creates.Each+d.Creates.If+d.Creates.Fills != "" || len(d.Creates.Same) != 0 || d.Creates.Filled && !a.again(name) || d.Creates.Nothing != "" || !a.checkCreate(a.resource(d.Resource), d.Creates, made) {
 			return bad
 		}
 	}

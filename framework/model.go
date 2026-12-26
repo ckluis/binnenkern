@@ -168,7 +168,8 @@ type Rule struct {
 	Since map[string]string `json:"Since,omitempty"`
 	// Split makes a record for each number of a line.
 	Split *Split `json:"Split,omitempty"`
-	// Filled leaves the document out when none of its lines remain.
+	// Filled leaves the document out when none of its lines remain. An action
+	// can say so when a schedule repeats it.
 	Filled bool `json:"Filled,omitempty"`
 	// Nothing refuses the whole step in these words when Filled leaves every
 	// document out, such as a pick list for each warehouse and no goods in any.
@@ -227,6 +228,10 @@ type Config struct {
 	Locks       map[string]Lock        `json:"Locks,omitempty"`
 	// Spreads lay an amount out over months and book it part by part.
 	Spreads map[string]Spread `json:"Spreads,omitempty"`
+	// Billings say what the next bill of an agreement holds.
+	Billings map[string]Billing `json:"Billings,omitempty"`
+	// Trends write down how a number of a record goes up and down.
+	Trends map[string]Trend `json:"Trends,omitempty"`
 	// Arrangements let people arrange the groups of a report, such as accounts.
 	Arrangements map[string]Arrangement `json:"Arrangements,omitempty"`
 	SavedViews   *SavedViews            `json:"SavedViews,omitempty"`
@@ -785,7 +790,7 @@ func Open(o Options) (*Engine, error) {
 		if e := a.addRecords(&s); e != nil {
 			return nil, e
 		}
-		if len(a.config.Instalments)+len(a.config.Spreads)+len(a.config.Allowances)+len(a.config.Rulebooks) > 0 {
+		if len(a.config.Instalments)+len(a.config.Spreads)+len(a.config.Billings)+len(a.config.Trends)+len(a.config.Allowances)+len(a.config.Rulebooks) > 0 {
 			s.ready()
 			// The parts of a document exist before anything links to them. What
 			// cannot be calculated yet is settled again below.
@@ -1265,6 +1270,12 @@ func (a *Engine) checkModel() error {
 		return err
 	}
 	if err := a.checkSpreads(); err != nil {
+		return err
+	}
+	if err := a.checkBillings(); err != nil {
+		return err
+	}
+	if err := a.checkTrends(); err != nil {
 		return err
 	}
 	if err := a.checkLifecycles(); err != nil {

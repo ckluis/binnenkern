@@ -362,7 +362,9 @@ func (a *Engine) act(name string, in Row, editor bool, trial *State) (Row, error
 			}
 			// A repeated submission must meet a newer version.
 			root.touch(full, updated)
-			before[d.Creates.Create] = num(made["id"])
+			if made != nil {
+				before[d.Creates.Create] = num(made["id"])
+			}
 			updated = state.find(d.Resource, id)
 			state.made = before
 			if trial == nil {

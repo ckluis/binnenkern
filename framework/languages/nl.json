@@ -2885,5 +2885,8 @@
   "This is not a text file. Save it as CSV with UTF-8 first.": "Dit is geen tekstbestand. Sla het eerst op als CSV met UTF-8.",
   "expected add, on, off or save": "add, on, off of save verwacht",
   "the app does not have this text": "de app heeft deze tekst niet",
-  "{1} is there already.": "{1} is er al."
+  "{1} is there already.": "{1} is er al.",
+  "{1} changes on {2} already. Choose that day or a later one": "{1} verandert al op {2}. Kies die dag of een latere",
+  "{1} follow from their agreement": "{1} volgen uit hun overeenkomst",
+  "{1} is billed already. Add another one with the difference": "{1} is al gefactureerd. Voeg een andere toe met het verschil"
 }

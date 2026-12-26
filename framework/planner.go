@@ -80,6 +80,9 @@ func (a *Engine) planEdit(r Resource, in Row) ExecutionPlan {
 	if c := a.config.Rollup; c != nil && c.Child == r.Route && c.Phase != nil {
 		return full("Parent phase")
 	}
+	if a.billedOn(r.Route) || a.movesOn(r.Route) {
+		return full("What the next bill holds")
+	}
 	if a.spreadOn(r.Route) {
 		return full("Amounts spread over time")
 	}
