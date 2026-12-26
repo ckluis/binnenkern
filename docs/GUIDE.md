@@ -1613,7 +1613,7 @@ When the mailbox lives elsewhere, add it to the mail settings. They stay on the 
 ]
 ```
 
-Every minute the server fetches what is new in the inbox, and in `sent` what somebody wrote in another program. It only reads: nothing is marked, moved or deleted at the provider. The first time it goes back `days`, and what is older stays there. An email from this mailbox leaves through `server`. When something is wrong, such as a changed password, the reason stands in the field `Problem`, and the next try follows.
+Every minute the server fetches what is new in the inbox, and in `sent` what somebody wrote in another program. It only reads: nothing is marked, moved or deleted at the provider. The first time it goes back `days`, and what is older stays there. An email from this mailbox leaves through `server`. When something is wrong, such as a changed password, the reason stands in the field `Problem`, and the next try follows. An email that the provider cannot hand over waits, and the others come in.
 
 The connection to the mailbox is encrypted with `"security": "tls"`, which is the default, or `"starttls"`, and the one to `server` with `"sendSecurity"`. The same rules hold as for the mail server: a password never leaves without encryption, except to the same computer with `"none"`. `"authority"` counts for both connections.
 
@@ -1652,8 +1652,10 @@ The application needs two more parts for it. The state of a conversation takes a
 - What a person deletes goes to the trash on both sides, never further. The provider empties its trash by its own rules. Here a deleted conversation stays, and somebody can bring it back. Only the members of the mailbox see it, also when it was shared.
 - The first round compares the last `days`. What is read or finished on one side then becomes so on the other. Older emails stay as they are. After a move to another provider, what it doesn't have stays here as it is.
 - Forgetting a person clears their emails here. At the provider, somebody has to delete them.
-- Of several servers on one database, one works on a mailbox, also without `"both"`. It keeps the mailbox until it stops or cannot reach the provider, and then another one takes over within about a minute. When a server disappears from the network without a word, the database notices that first, which can take a minute more. One that comes back to life halfway sees that it no longer has the mailbox and stops. Only a command that was already on its way to the provider at that moment can still arrive there.
-- An email that leaves is claimed by one server first. When that server stops while it sends, the email counts as failed after ten minutes, and only a person sends it again.
+- When a server stops right after it asked the provider for a change, nobody knows whether it was done. The next round asks for it again, or for what somebody here wants by then.
+- Of several servers on one database, one works on a mailbox, also without `"both"`. It keeps the mailbox until it stops or cannot reach the provider, and then another one takes over within about a minute. When a server disappears from the network without a word, the database notices that first, which can take a minute more. A process that hangs while its connection to the database stays open keeps the mailbox, so stop it or start it again.
+- A server that comes back to life halfway sees that it no longer has the mailbox and stops. Two things can still arrive at the provider: a command that was already on its way, and the next command of a virtual machine that was paused, because its clock stood still as well.
+- An email that leaves is claimed by one server first. When that server stops while it sends, the email counts as failed after ten minutes, and only a person sends it again. When the server turns out to have been slow and the email did leave, it becomes sent after all, also when somebody canceled it or put it in the queue again.
 
 Try it with one mailbox first. The provider needs IMAP with a password, or a password for apps.
 

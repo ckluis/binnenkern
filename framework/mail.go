@@ -1269,6 +1269,9 @@ type letter struct {
 	raw      []byte
 	// digest tells that raw is not what leaves. The report is worked out first.
 	digest bool
+	// tries and until say which claim this is.
+	tries int
+	until string
 }
 
 // writeLetter builds the message of an email. A report goes along only on its
@@ -1572,7 +1575,7 @@ func (a *Engine) mailNext(ctx context.Context, now time.Time) (bool, error) {
 	if sent == nil {
 		sent = a.opt.Mailer.outlet(l.from).send(ctx, l)
 	}
-	return true, a.settleMail(l.id, sent, a.now())
+	return true, a.settleMail(l, sent, a.now())
 }
 func (a *Engine) dueMail(now time.Time) Row {
 	m := a.mailing()
@@ -1650,8 +1653,9 @@ func (a *Engine) claimMail(now time.Time) (*letter, error) {
 	if e != nil {
 		return stop(mailFailed, e.Error())
 	}
+	l.tries, l.until = num(x[m.tries])+1, now.UTC().Add(10*time.Minute).Format(time.RFC3339Nano)
 	return l, a.mailChange(id, func(m *mailing, y Row) {
-		y[m.status], y[m.tries], y[m.next] = mailSending, float64(num(y[m.tries])+1), now.UTC().Add(10*time.Minute).Format(time.RFC3339Nano)
+		y[m.status], y[m.tries], y[m.next] = mailSending, float64(l.tries), l.until
 	})
 }
 
@@ -1663,14 +1667,32 @@ type mailFault struct {
 
 func (f *mailFault) Error() string { return f.text }
 
-func (a *Engine) settleMail(id int, sent error, now time.Time) error {
+// holdsMail tells whether an email is still being sent by this claim.
+func (l *letter) holdsMail(m *mailing, y Row) bool {
+	at, e := time.Parse(time.RFC3339Nano, argString(y, m.next))
+	until, _ := time.Parse(time.RFC3339Nano, l.until)
+	return y[m.status] == mailSending && num(y[m.tries]) == l.tries && e == nil && at.Sub(until).Abs() < time.Millisecond
+}
+
+// settleMail notes what became of an email. A server that stood still for long
+// finds that others went on with it. Then only that it did leave still counts,
+// so nobody sends it once more.
+func (a *Engine) settleMail(l *letter, sent error, now time.Time) error {
 	done, e := a.beginDecision()
 	if e != nil {
 		return e
 	}
 	defer done()
 	a.principal, a.origin = "worker", "mail"
-	return a.mailChange(id, func(m *mailing, y Row) {
+	m := a.mailing()
+	y := a.state.find(m.r.Route, l.id)
+	if y == nil {
+		return missing
+	}
+	if !l.holdsMail(m, y) && (sent != nil || !slices.Contains([]string{mailFailed, mailQueued, mailCanceled}, argString(y, m.status))) {
+		return nil
+	}
+	return a.mailChange(l.id, func(m *mailing, y Row) {
 		delete(y, m.next)
 		delete(y, m.detail)
 		if sent == nil {

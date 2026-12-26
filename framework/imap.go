@@ -115,14 +115,16 @@ func (m *Mailer) outlet(from []string) *Mailer {
 
 // imapLink is a connection to a mailbox elsewhere.
 type imapLink struct {
-	conn net.Conn
-	r    *bufio.Reader
-	n    int
-	can  map[string]bool // what the server knows, in capitals
-	open string          // the folder that is open
-	may  func() error    // tells before a change whether it is still allowed
-	made *boxWork        // remembers the copies we made
-	host string          // goes before the numbering of a folder, so that another server never fits
+	conn  net.Conn
+	r     *bufio.Reader
+	n     int
+	can   map[string]bool // what the server knows, in capitals
+	open  string          // the folder that is open
+	may   func() error    // tells before a change whether it is still allowed
+	made  *boxWork        // remembers the copies we made
+	until time.Time       // when the round ends
+	last  time.Time       // when it ends at the latest
+	host  string          // goes before the numbering of a folder, so that another server never fits
 }
 
 // imapAnswer is one line of a server, with the texts it holds apart.
@@ -137,18 +139,57 @@ type imapRefusal struct{ text string }
 
 func (e *imapRefusal) Error() string { return e.text }
 
+// openUntil opens a connection for a round.
+func (b BoxServer) openUntil(ctx context.Context, until, last time.Time) (*imapLink, error) {
+	c, e := b.open(ctx)
+	if e == nil {
+		c.until, c.last = until, last
+		c.conn.SetDeadline(until)
+	}
+	return c, e
+}
+
+// waitFor gives one large email on a slow line its time, and gives back what
+// ends that. The round lasts longer for it, so the rest has a chance as well.
+func (c *imapLink) waitFor(size int) func() {
+	if c.until.IsZero() {
+		return func() {}
+	}
+	at := time.Now().Add(mostPerEmail + time.Duration(size/slowest)*time.Second)
+	if size == 0 {
+		at = earlier(at, c.until)
+	}
+	c.conn.SetDeadline(earlier(at, c.last))
+	return func() {
+		if size > 0 && time.Now().Add(time.Minute).After(c.until) {
+			c.until = earlier(time.Now().Add(time.Minute), c.last)
+		}
+		c.conn.SetDeadline(c.until)
+	}
+}
+func earlier(x, y time.Time) time.Time {
+	if y.Before(x) {
+		return y
+	}
+	return x
+}
+
+const signInTime = 30 * time.Second // a server that says nothing holds nobody up
+
 func (b BoxServer) open(ctx context.Context) (*imapLink, error) {
 	host, _, _ := net.SplitHostPort(b.IMAP)
 	secure, e := secureTo(host, b.Authority)
 	if e != nil {
 		return nil, e
 	}
+	first, cancel := context.WithTimeout(ctx, signInTime)
+	defer cancel()
 	var conn net.Conn
 	switch {
 	case b.Security == "" || b.Security == "tls":
-		conn, e = (&tls.Dialer{Config: secure}).DialContext(ctx, "tcp", b.IMAP)
+		conn, e = (&tls.Dialer{Config: secure}).DialContext(first, "tcp", b.IMAP)
 	case b.Security == "starttls" || b.Security == "none" && localHost(host):
-		conn, e = (&net.Dialer{}).DialContext(ctx, "tcp", b.IMAP)
+		conn, e = (&net.Dialer{}).DialContext(first, "tcp", b.IMAP)
 	default:
 		return nil, fmt.Errorf("The mailbox offers no secure connection.")
 	}
@@ -158,9 +199,8 @@ func (b BoxServer) open(ctx context.Context) (*imapLink, error) {
 		}
 		return nil, fmt.Errorf("The mailbox cannot be reached.")
 	}
-	if at, ok := ctx.Deadline(); ok {
-		conn.SetDeadline(at)
-	}
+	at, _ := first.Deadline()
+	conn.SetDeadline(at)
 	// Stopping does not wait for a server that says nothing.
 	context.AfterFunc(ctx, func() { conn.Close() })
 	c := &imapLink{conn: conn, r: bufio.NewReader(conn)}
@@ -181,7 +221,7 @@ func (b BoxServer) open(ctx context.Context) (*imapLink, error) {
 			return fail(fmt.Errorf("The connection to the mailbox could not be secured."))
 		}
 		safe := tls.Client(conn, secure)
-		if e := safe.HandshakeContext(ctx); e != nil {
+		if e := safe.HandshakeContext(first); e != nil {
 			if why := notSecure(host, e); why != nil {
 				return fail(why)
 			}
@@ -195,6 +235,7 @@ func (b BoxServer) open(ctx context.Context) (*imapLink, error) {
 		}
 		return fail(e)
 	}
+	conn.SetDeadline(time.Time{})
 	return c, nil
 }
 
@@ -248,6 +289,7 @@ func (c *imapLink) do(command string) ([]*imapAnswer, error) { return c.ask(comm
 func (c *imapLink) ask(command string, limit int) ([]*imapAnswer, error) {
 	c.n++
 	tag := fmt.Sprintf("b%d", c.n)
+	defer c.conn.SetWriteDeadline(c.until)
 	if _, e := io.WriteString(c.conn, tag+" "+command+"\r\n"); e != nil {
 		return nil, fmt.Errorf("The connection to the mailbox broke off.")
 	}
@@ -315,7 +357,7 @@ func (c *imapLink) sentFolder() (string, error) {
 
 // folder reads what is new in a folder. The place is the validity of its
 // numbers and the last number that was read.
-func (c *imapLink) folder(name, place string, sent bool, since time.Time, work boxHandled, take func(fetched) error) (string, error) {
+func (c *imapLink) folder(name, place string, sent bool, since time.Time, work boxHandled, again func() (*imapLink, error), take func(fetched) error) (string, error) {
 	list, e := c.do("EXAMINE " + imapText(name))
 	if e != nil {
 		return place, e
@@ -371,36 +413,92 @@ func (c *imapLink) folder(name, place string, sent bool, since time.Time, work b
 		work.w.isPast(folder, at)
 		return validity + ":" + strconv.Itoa(at)
 	}
+	// What failed before goes last, so it keeps nothing else waiting.
+	bad := func(id int) string { return folder + " bad " + strconv.Itoa(id) }
 	todo := slices.DeleteFunc(slices.Clone(ids), func(id int) bool { return work.w.isHandled(folder, id) })
-	for _, id := range todo[:min(len(todo), mostFetched)] {
-		size, _, e := c.message(id, "RFC822.SIZE")
-		if e != nil {
-			return reached(), e
+	slices.SortStableFunc(todo, func(x, y int) int { return work.w.fails(bad(x)) - work.w.fails(bad(y)) })
+	defer func() {
+		for _, id := range todo {
+			if work.w.fails(bad(id)) > 0 {
+				*work.missing++
+			}
 		}
-		if n := imapWord(size, "RFC822.SIZE"); parseID(n) > maxIncoming {
-			work.w.isDone(folder, id)
+	}()
+	broke, refused := 0, 0
+	for _, id := range todo[:min(len(todo), mostFetched)] {
+		x, e := c.whole(id)
+		if hollow := (&notHanded{}); errors.As(e, &hollow) {
+			work.w.failed(bad(id))
+			if refusal := (&imapRefusal{}); errors.As(hollow.why, &refusal) {
+				if refused++; refused == mostRefused {
+					break
+				}
+				continue
+			}
+			c.conn.Close()
+			fresh, e := again()
+			if e != nil {
+				return reached(), e
+			}
+			*c = *fresh
+			if broke++; broke == 3 {
+				break
+			}
+			list, e := c.do("EXAMINE " + imapText(name))
+			if e != nil {
+				return reached(), e
+			}
+			if !slices.ContainsFunc(list, func(x *imapAnswer) bool {
+				m := imapValidity.FindStringSubmatch(x.line)
+				return m != nil && m[1] == validity
+			}) {
+				return reached(), nil // The next round starts again.
+			}
 			continue
 		}
-		raw, read, there, e := c.contents(id)
-		if e == nil && !there {
-			e = c.absent(id)
-		}
 		if e != nil {
-			if hollow := (&notHanded{}); errors.As(e, &hollow) {
-				e = hollow.why
-			}
 			return reached(), e
 		}
-		if there {
-			if e := take(fetched{raw: raw, sent: sent, read: read, place: name + " " + validity + ":" + strconv.Itoa(id)}); errors.Is(e, errAway) {
+		if x != nil {
+			x.sent, x.place = sent, name+" "+validity+":"+strconv.Itoa(id)
+			if e := take(*x); errors.Is(e, errAway) {
 				return reached(), e
 			} else if e != nil {
+				work.w.failed(bad(id))
 				continue // It is tried again, and the later ones come in.
 			}
 		}
 		work.w.isDone(folder, id)
+		work.w.fine(bad(id))
 	}
 	return reached(), nil
+}
+
+// whole reads one new email. It gives nothing when the email is gone or too
+// large.
+func (c *imapLink) whole(id int) (*fetched, error) {
+	defer c.waitFor(0)()
+	line, _, e := c.message(id, "RFC822.SIZE")
+	if e != nil {
+		return nil, &notHanded{why: e}
+	}
+	size := parseID(imapWord(line, "RFC822.SIZE"))
+	if size > maxIncoming {
+		return nil, nil
+	}
+	done := c.waitFor(size)
+	raw, read, there, e := c.contents(id)
+	done()
+	if e == nil && there && len(raw) == 0 {
+		e = errHollow
+	}
+	if e != nil {
+		return nil, &notHanded{why: e}
+	}
+	if !there {
+		return nil, c.absent(id)
+	}
+	return &fetched{raw: raw, read: read}, nil
 }
 
 // message asks for parts of one email. It can be gone in the meantime.
@@ -440,6 +538,8 @@ func imapWord(line, name string) string {
 	}
 	return ""
 }
+
+const roundTime = 5 * time.Minute
 
 // startBoxes reads the mailboxes elsewhere every minute.
 func (a *Engine) startBoxes() {
@@ -493,7 +593,7 @@ func (a *Engine) looks(read func(p *post)) error {
 // outside of the decisions of the application, so nobody waits for it.
 func (a *Engine) collect(ctx context.Context, b BoxServer) error {
 	stopped := ctx
-	ctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
+	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	// Two servers would each add what was sent, and undo what the other did. What
 	// is known about the mailbox is read after the other one is done.
@@ -521,14 +621,15 @@ func (a *Engine) collect(ctx context.Context, b BoxServer) error {
 	inbox, sent, _ := strings.Cut(strings.TrimPrefix(seen, bothMark), " ")
 	sent, _, _ = strings.Cut(sent, " ")
 	since := a.now().AddDate(0, 0, -cmp.Or(b.Days, 30))
-	until, _ := ctx.Deadline()
+	last := time.Now().Add(roundTime * 6)
+	again := func() (*imapLink, error) { return b.openUntil(ctx, earlier(time.Now().Add(roundTime), last), last) }
 	problem := ""
-	c, e := b.open(ctx)
+	c, e := again()
 	if e != nil && stopped.Err() == nil {
 		defer lock.free()
 	}
 	if e == nil {
-		defer c.conn.Close()
+		defer func() { c.conn.Close() }()
 		unsaved := 0
 		take := func(x fetched) error {
 			e := errHollow
@@ -540,20 +641,19 @@ func (a *Engine) collect(ctx context.Context, b BoxServer) error {
 			}
 			// It waits, and does not keep later ones out.
 			log.Printf("An email in %s cannot be saved yet: %v", b.Address, e)
-			unsaved++
 			return fmt.Errorf("An email could not be saved. The next round tries again.")
 		}
 		if b.Both {
-			if seen, e = a.keepBoth(&boxRound{b: b, c: c, box: id, take: take, since: since, lock: lock, until: until, room: room, again: func() (*imapLink, error) { return b.open(ctx) }, stopped: func() bool { return stopped.Err() != nil }}, seen); e == nil {
+			if seen, e = a.keepBoth(&boxRound{b: b, c: c, box: id, take: take, since: since, lock: lock, room: room, again: again, stopped: func() bool { return stopped.Err() != nil }}, seen); e == nil {
 				c.do("LOGOUT")
 			}
-		} else if inbox, e = c.folder("INBOX", inbox, false, since, a.workOf(b), take); e == nil {
+		} else if inbox, e = c.folder("INBOX", inbox, false, since, boxHandled{&a.boxWork, b.Address, &unsaved}, again, take); e == nil {
 			name := b.Sent
 			if name == "" {
 				name, e = c.sentFolder()
 			}
 			if e == nil && name != "" {
-				sent, e = c.folder(name, sent, true, since, a.workOf(b), take)
+				sent, e = c.folder(name, sent, true, since, boxHandled{&a.boxWork, b.Address, &unsaved}, again, take)
 			}
 		}
 		if e == nil && !b.Both {
@@ -587,11 +687,10 @@ func (a *Engine) collect(ctx context.Context, b BoxServer) error {
 // boxHandled remembers the emails of a folder that were handled after one that
 // waits.
 type boxHandled struct {
-	w   *boxWork
-	key string
+	w       *boxWork
+	key     string
+	missing *int // those that could not be taken in
 }
-
-func (a *Engine) workOf(b BoxServer) boxHandled { return boxHandled{&a.boxWork, b.Address} }
 
 // fetchedMail saves one email from elsewhere.
 func (a *Engine) fetchedMail(box int, f fetched) error {

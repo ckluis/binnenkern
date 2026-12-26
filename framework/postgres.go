@@ -4,9 +4,11 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 
 	"fmt"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/stdlib"
 	"maps"
 	"slices"
@@ -33,6 +35,14 @@ func openPostgres(url string, first ...string) (*sql.DB, error) {
 	}
 	return stdlib.OpenDB(*c, stdlib.OptionAfterConnect(func(ctx context.Context, conn *pgx.Conn) error {
 		_, e := conn.Exec(ctx, "SELECT set_config('plan_cache_mode','force_custom_plan',false),set_config('jit','off',false)")
+		if e == nil {
+			// A server that disappears without a word gives back what it holds soon.
+			// Not every database knows these, and it works without them.
+			_, no := conn.Exec(ctx, "SET tcp_keepalives_idle=30; SET tcp_keepalives_interval=10; SET tcp_keepalives_count=3", pgx.QueryExecModeSimpleProtocol)
+			if refusal := (&pgconn.PgError{}); !errors.As(no, &refusal) {
+				e = no
+			}
+		}
 		for i := 0; i < len(first) && e == nil; i++ {
 			_, e = conn.Exec(ctx, first[i], pgx.QueryExecModeSimpleProtocol)
 		}

@@ -308,7 +308,10 @@ func (h *bothHost) serve(c net.Conn) {
 			i := strings.LastIndex(rest, "{")
 			raw := make([]byte, parseID(strings.TrimSuffix(rest[i+1:], "}")))
 			fmt.Fprint(c, "+ go on\r\n")
-			io.ReadFull(r, raw)
+			if _, e := io.ReadFull(r, raw); e != nil {
+				h.Unlock()
+				return
+			}
 			r.ReadString('\n')
 			h.add(h.in(rest[1:strings.Index(rest[1:], `"`)+1]), string(raw), strings.Contains(rest[:i], `\Seen`))
 		default:

@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"math/rand"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -102,10 +103,17 @@ func TestMailboxServersRandom(t *testing.T) {
 			}
 			return ""
 		}
-		// People and phones change something, each email once.
+		// People and phones change something. A person can change their mind.
+		var mind []string
 		change := func() {
 			p.a = both[r.Intn(2)]
 			p.fresh()
+			if len(mind) > 0 && r.Intn(2) == 0 {
+				i, do := r.Intn(len(mind)), []string{"done", "trash", "open"}[r.Intn(3)]
+				p.does2(mind[i], "do", do)
+				want[mind[i]] = do
+				return
+			}
 			name := pick()
 			if name == "" {
 				return
@@ -113,10 +121,10 @@ func TestMailboxServersRandom(t *testing.T) {
 			switch r.Intn(6) {
 			case 0:
 				p.does2(name, "do", "done")
-				want[name] = "done"
+				want[name], mind = "done", append(mind, name)
 			case 1:
 				p.does2(name, "do", "trash")
-				want[name] = "trash"
+				want[name], mind = "trash", append(mind, name)
 			case 2:
 				p.h.reads(name, true)
 				want[name] = "read"
@@ -173,7 +181,28 @@ func TestMailboxServersRandom(t *testing.T) {
 					all.Go(func() { a.collect(context.Background(), p.b) })
 				}
 				all.Wait()
-			case 2, 3:
+			case 2:
+				// One stops right after a change there, and nobody hears of it.
+				p.h.Lock()
+				p.h.cut = []string{"UID STORE", "UID MOVE", "UID COPY", "UID EXPUNGE", "APPEND"}[r.Intn(5)]
+				cut := p.h.cut
+				ctx, cancel := context.WithCancel(context.Background())
+				p.h.before = func(c string) {
+					if strings.HasPrefix(c, cut) {
+						cancel()
+					}
+				}
+				p.h.Unlock()
+				both[first].collect(ctx, p.b)
+				cancel()
+				p.h.Lock()
+				p.h.before, p.h.cut = nil, ""
+				p.h.Unlock()
+				both[first].Close()
+				p.a = both[1-first]
+				both[first] = p.another()
+				change()
+			case 3:
 				// One stands still in the middle, and the other takes over. Then
 				// the first one goes on, or it never does.
 				left, busy, gone := r.Intn(40), false, r.Intn(2) == 0
@@ -249,6 +278,8 @@ func TestMailboxServersRandom(t *testing.T) {
 				state, folder, unread = "trash", "Prullenbak", x["unread"] == true
 			case "read":
 				folder, unread = "INBOX", false
+			case "open":
+				folder, unread = "INBOX", x["unread"] == true
 			}
 			if wrote[name] != "" {
 				if got["Re: About "+name] != 1 {
@@ -443,5 +474,253 @@ func TestMailboxServersSend(t *testing.T) {
 	defer p.h.Unlock()
 	if n := len(p.h.in("Verzonden").list); n != 1 || left() != 1 {
 		t.Error(n, "in the folder,", left(), "left")
+	}
+}
+
+// A server that stands still while it sends finds later that others went on.
+func TestMailLateSender(t *testing.T) {
+	for _, k := range []struct {
+		do      string
+		arrived bool
+		letters int
+		status  string
+	}{{"", false, 0, mailFailed}, {"", true, 0, mailSent}, {"retry", false, 1, mailSent}, {"retry", true, 1, mailSent}, {"cancel", false, 0, mailCanceled}, {"cancel", true, 0, mailSent}} {
+		p, both := twoServers(t, "MOVE UIDPLUS")
+		p.h.put("INBOX", "a", true)
+		p.round()
+		if _, e := p.writes(1, "helper", "about", "talks/1", "to", "zoe@acme.example", "subject", "Re: About a", "body", "x"); e != nil {
+			t.Fatal(e)
+		}
+		p.at = p.at.Add(time.Minute)
+		l, e := both[0].claimMail(p.at)
+		if l == nil || e != nil {
+			t.Fatal(l, e)
+		}
+		p.a = both[1]
+		p.at = p.at.Add(11 * time.Minute)
+		both[1].mailNext(context.Background(), p.at)
+		if k.do != "" {
+			if _, e := p.does(1, "helper", func(a *Engine) (Row, error) {
+				return a.email(url.Values{"do": {k.do}, "id": {fmt.Sprint(l.id)}})
+			}); e != nil {
+				t.Fatal(e)
+			}
+			p.at = p.at.Add(time.Minute)
+			both[1].mailNext(context.Background(), p.at)
+		}
+		var sent error
+		if !k.arrived {
+			sent = &mailFault{"The connection to the mail server broke off.", true}
+		}
+		if e := both[0].settleMail(l, sent, p.at); e != nil {
+			t.Error(e)
+		}
+		for range 5 {
+			p.at = p.at.Add(10 * time.Minute)
+			both[1].mailNext(context.Background(), p.at)
+		}
+		p.fresh()
+		out, _ := filepath.Glob(filepath.Join(p.out, "*.eml"))
+		if x := p.a.state.find("emails", l.id); x["status"] != k.status || len(out) != k.letters {
+			t.Errorf("%+v: %v, %d letters", k, x["status"], len(out))
+		}
+		both[0].Close()
+		both[1].Close()
+	}
+}
+
+// Something was done there, the server stopped before it knew, and a person
+// wants it otherwise by now.
+func TestMailboxChangedMind(t *testing.T) {
+	for _, can := range []string{"MOVE UIDPLUS", "UIDPLUS", "UIDPLUS copy"} {
+		for _, k := range []struct {
+			command, first, then string
+			read                 bool
+			state, there         string
+		}{{"UID STORE", "read", "unread", false, "open", "INBOX new"}, {"MOVE", "done", "open", true, "open", "INBOX"}, {"MOVE", "trash", "open", true, "open", "INBOX"}, {"MOVE", "done", "trash", true, "trash", "Prullenbak"}, {"MOVE", "done", "done", true, "done", "Archief"}} {
+			for _, servers := range []bool{true, false} {
+				p, both := twoServers(t, strings.TrimSuffix(can, " copy"))
+				p.h.steady = servers
+				p.h.put("INBOX", "a", k.read)
+				p.round()
+				p.does2("a", "do", k.first)
+				command := k.command
+				if command == "MOVE" {
+					command = map[bool]string{true: "UID MOVE", false: "UID EXPUNGE"}[strings.HasPrefix(can, "MOVE")]
+					if strings.HasSuffix(can, "copy") {
+						command = "UID COPY" // The copy is there, and the email is still where it was.
+					}
+				}
+				ctx, cancel := context.WithCancel(context.Background())
+				p.h.Lock()
+				p.h.cut = command
+				p.h.before = func(c string) {
+					if strings.HasPrefix(c, command) {
+						p.h.Lock()
+						p.h.before = nil
+						p.h.Unlock()
+						if servers {
+							p.off(both[0])
+						}
+						cancel()
+					}
+				}
+				p.h.Unlock()
+				both[0].collect(ctx, p.b)
+				cancel()
+				if servers {
+					p.a = both[1]
+				}
+				p.fresh()
+				if there := p.h.find("a"); there == map[bool]string{true: "INBOX", false: "INBOX new"}[k.read] {
+					t.Error("nothing was done there")
+				}
+				if k.then != k.first {
+					p.does2("a", "do", k.then)
+				}
+				for range 4 {
+					p.at = p.at.Add(time.Minute)
+					p.a.collect(context.Background(), p.b)
+				}
+				p.fresh()
+				p.same(fmt.Sprint(can, " ", k.first, " then ", k.then, " ", servers), "a", k.state, !k.read, k.there)
+				if x := p.a.state.find("copies", 1); x["want"] != nil {
+					t.Error("still to do:", x["want"])
+				}
+				both[0].Close()
+				both[1].Close()
+			}
+		}
+	}
+}
+
+// Of two things to do there, only the first one works.
+func TestMailboxHalfDone(t *testing.T) {
+	p := openBoth(t, "MOVE UIDPLUS")
+	p.h.put("INBOX", "a", false)
+	p.round()
+	p.does2("a", "do", "read")
+	p.does2("a", "do", "done")
+	p.h.refuse = "UID MOVE"
+	p.try()
+	if p.h.find("a") != "INBOX" {
+		t.Fatal("there:", p.h.find("a"))
+	}
+	p.does2("a", "do", "unread")
+	p.h.refuse = ""
+	for range 4 {
+		p.at = p.at.Add(time.Hour)
+		p.try()
+	}
+	if p.about("a")["unread"] != true || !strings.HasSuffix(p.h.find("a"), " new") {
+		t.Error("unread again:", p.about("a"), p.h.find("a"))
+	}
+}
+
+// The first server stands still between the command and the text of an email.
+func TestMailboxLateText(t *testing.T) {
+	p, both := twoServers(t, "MOVE UIDPLUS")
+	p.h.put("INBOX", "a", true)
+	p.round()
+	if _, e := p.writes(1, "helper", "about", "talks/1", "to", "zoe@acme.example", "subject", "Re: About a", "body", "x"); e != nil {
+		t.Fatal(e)
+	}
+	p.leaves()
+	p.at = p.at.Add(5 * time.Minute)
+	p.h.before = func(c string) {
+		if strings.HasPrefix(c, "APPEND") {
+			p.h.Lock()
+			p.h.before = nil
+			p.h.Unlock()
+			p.off(both[0])
+			both[1].collect(context.Background(), p.b)
+		}
+	}
+	both[0].collect(context.Background(), p.b)
+	for range 3 {
+		both[1].collect(context.Background(), p.b)
+	}
+	if n := len(p.h.in("Verzonden").list); n != 1 || p.h.before != nil {
+		t.Error("in the sent folder:", n)
+	}
+}
+
+// Whoever stood still after the question changes nothing there any more.
+func TestMailboxLateCommand(t *testing.T) {
+	defer func(v time.Duration) { lineTime = v }(lineTime)
+	lineTime = 50 * time.Millisecond
+	p := openBoth(t, "MOVE")
+	p.h.put("INBOX", "a", false)
+	for _, wait := range []time.Duration{0, 80 * time.Millisecond} {
+		c, e := p.b.openUntil(context.Background(), time.Now().Add(time.Minute), time.Now().Add(time.Minute))
+		if e != nil {
+			t.Fatal(e)
+		}
+		c.may = func() error { time.Sleep(wait); return nil }
+		if _, e := c.enter("INBOX", true); e != nil {
+			t.Fatal(e)
+		}
+		_, e = c.alter(`UID STORE 1 +FLAGS.SILENT (\Seen)`)
+		if want := map[bool]string{true: "INBOX", false: "INBOX new"}[wait == 0]; (e == nil) != (wait == 0) || p.h.find("a") != want {
+			t.Error(wait, e, p.h.find("a"))
+		}
+		p.h.reads("a", false)
+		time.Sleep(80 * time.Millisecond)
+		if _, e := c.do("NOOP"); (e == nil) != (wait == 0) && wait == 0 {
+			t.Error("the line stays closed", e)
+		}
+		c.conn.Close()
+	}
+}
+
+// Many bad emails at the end hold up nothing else, on either kind of mailbox.
+func TestMailboxBadEnd(t *testing.T) {
+	for _, both := range []bool{true, false} {
+		for _, how := range []string{"cut", "NO"} {
+			for _, k := range []int{1, 4, 9, 22} {
+				p := openBoth(t, "MOVE UIDPLUS")
+				p.b.Both = both
+				p.h.put("INBOX", "a", true)
+				p.h.put("INBOX", "keep", false)
+				p.round()
+				for i := range k {
+					p.h.put("INBOX", fmt.Sprint("bad", i), true)
+				}
+				heal := false
+				p.treats(func(c string) string {
+					for i := range k {
+						if !heal && strings.HasPrefix(c, fmt.Sprintf("UID FETCH %d (UID FLAGS BODY.PEEK[])", 3+i)) {
+							return how
+						}
+					}
+					return ""
+				})
+				p.h.put("Verzonden", "phone", true)
+				p.h.reads("keep", true)
+				more := func(n int) {
+					for range n {
+						p.try()
+						p.at = p.at.Add(time.Minute)
+					}
+				}
+				more(12)
+				if !p.has("phone") || both && p.about("keep")["unread"] == true || !strings.Contains(p.box(), fmt.Sprintf("(%d)", k)) {
+					t.Error(both, how, k, "at the end: sent", p.has("phone"), "unread", p.about("keep")["unread"], p.box())
+				}
+				p.h.put("INBOX", "good", true)
+				if more(1); !p.has("good") {
+					t.Error(both, how, k, "a good one waits")
+				}
+				heal = true
+				for range 12 {
+					p.at = p.at.Add(65 * time.Minute)
+					p.try()
+				}
+				if len(p.a.state.all("emails")) != 4+k || strings.Contains(p.box(), "could not") {
+					t.Error(both, how, k, "healed:", len(p.a.state.all("emails")), p.box())
+				}
+				p.a.Close()
+			}
+		}
 	}
 }

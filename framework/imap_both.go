@@ -54,6 +54,11 @@ const (
 	wasAt   = "-"
 
 	wishRead, wishUnread = "read", "unread"
+	// These stand beside a wish as soon as the other side is asked for it. If the
+	// answer never comes, nobody knows how it is there, and whatever people want
+	// next has to be asked for again.
+	// That of a place names it: "~archive".
+	unsureRead, unsurePlace = "~read", "~"
 
 	mostWishes    = 200   // changes that are made there in a round
 	mostWaiting   = 5000  // changes that are read for it
@@ -73,7 +78,10 @@ const (
 	saveAfter    = 2 * time.Minute  // a provider that keeps what we send does so by then
 )
 
-var placeWishes = []string{atInbox, atSent, atArchive, atTrash}
+var (
+	placeWishes  = []string{atInbox, atSent, atArchive, atTrash}
+	unsurePlaces = []string{unsurePlace + atInbox, unsurePlace + atSent, unsurePlace + atArchive, unsurePlace + atTrash}
+)
 
 // boxCopies gives the fields of the copies their keys.
 type boxCopies struct {
@@ -141,17 +149,52 @@ func (c *boxCopies) within(x Row, place string) bool {
 
 // place is where an email is, or where it goes.
 func (c *boxCopies) place(x Row) string {
-	for _, v := range strings.Fields(argString(x, c.want)) {
-		if slices.Contains(placeWishes, v) {
-			return v
-		}
-	}
-	return c.at(x)
+	return cmp.Or(placeWish(argString(x, c.want)), c.at(x))
 }
 
 // lessWish leaves wishes out of a list of them.
 func lessWish(want string, words ...string) string {
 	return strings.Join(slices.DeleteFunc(strings.Fields(want), func(v string) bool { return slices.Contains(words, v) }), " ")
+}
+
+// placeWish is the place in a list of wishes, if there is one.
+func placeWish(want string) string {
+	for _, v := range strings.Fields(want) {
+		if slices.Contains(placeWishes, v) {
+			return v
+		}
+	}
+	return ""
+}
+func readWish(want string) string {
+	for _, v := range strings.Fields(want) {
+		if v == wishRead || v == wishUnread {
+			return v
+		}
+	}
+	return ""
+}
+
+// askedPlace is the place that the other side was asked for without an answer.
+func askedPlace(want string) string {
+	for _, v := range placeWishes {
+		if hasWish(want, unsurePlace+v) {
+			return v
+		}
+	}
+	return ""
+}
+func hasWish(want, word string) bool { return slices.Contains(strings.Fields(want), word) }
+
+// tidyWish leaves out what stands beside a wish that is gone.
+func tidyWish(want string) string {
+	if readWish(want) == "" {
+		want = lessWish(want, unsureRead)
+	}
+	if placeWish(want) == "" {
+		want = lessWish(want, unsurePlaces...)
+	}
+	return want
 }
 func (c *boxCopies) keep(x Row, key, value string) {
 	if x[key] = value; value == "" {
@@ -176,15 +219,15 @@ func (p *post) wish(s *State, email int, word string) {
 		}
 		return
 	case word == wishRead || word == wishUnread:
-		if next = lessWish(want, wishRead, wishUnread); (word == wishRead) != (x[c.read] == true) {
+		if next = lessWish(want, wishRead, wishUnread); hasWish(want, unsureRead) || (word == wishRead) != (x[c.read] == true) {
 			next = strings.TrimSpace(next + " " + word)
 		}
 	default:
-		if next = lessWish(want, placeWishes...); word != at {
+		if next = lessWish(want, placeWishes...); askedPlace(want) != "" || word != at {
 			next = strings.TrimSpace(next + " " + word)
 		}
 	}
-	if next != want {
+	if next = tidyWish(next); next != want {
 		y := s.edit(c.r.Route, num(x["id"]))
 		c.keep(y, c.want, next)
 		y["version"] = float64(num(y["version"]) + 1)
@@ -429,7 +472,7 @@ func (p *post) moved(s *State, x, y Row, to mailSpot, mark string) {
 	if was.mailSpot == to {
 		return
 	}
-	free := c.place(x) == was.place // Nobody here wants it somewhere else.
+	free := placeWish(argString(x, c.want)) == "" // Nobody here wants it somewhere.
 	z := s.edit(c.r.Route, num(x["id"]))
 	c.put(z, to.place)
 	if mark != "" {
@@ -439,7 +482,7 @@ func (p *post) moved(s *State, x, y Row, to mailSpot, mark string) {
 	if strings.HasPrefix(to.place, wasAt) {
 		delete(z, c.want)
 	} else {
-		c.keep(z, c.want, lessWish(argString(z, c.want), to.place))
+		c.keep(z, c.want, tidyWish(lessWish(lessWish(argString(z, c.want), to.place), unsurePlaces...)))
 	}
 	if free && was.place != "" {
 		p.settles(s, y, was.place, to.place)
@@ -502,12 +545,14 @@ type mailCopy struct {
 	id         int
 	name, mark string
 	read       bool
-	want       string
+	want       string // without what is unsure
+	unsure     string
 	at         string
 }
 
 func copied(c *boxCopies, x Row) mailCopy {
-	return mailCopy{mailSpot: mailSpot{c.at(x), argString(x, c.epoch), num(x[c.number])}, id: num(x["id"]), mark: argString(x, c.mark), read: x[c.read] == true, want: argString(x, c.want)}
+	want := lessWish(lessWish(argString(x, c.want), unsureRead), unsurePlaces...)
+	return mailCopy{mailSpot: mailSpot{c.at(x), argString(x, c.epoch), num(x[c.number])}, id: num(x["id"]), mark: argString(x, c.mark), read: x[c.read] == true, want: want, unsure: lessWish(argString(x, c.want), strings.Fields(want)...)}
 }
 
 // is tells whether an email there is the one this copy stands for.
@@ -649,10 +694,10 @@ type boxRound struct {
 	there    map[string][]int
 	sentRead bool // everything in the folder with what was sent is known
 	again    func() (*imapLink, error)
+	broke    int         // how often a new email ended the connection
 	opened   int         // connections after the first one
 	lock     *boxLock    // says that no other server works on this mailbox
 	stopped  func() bool // the application stops
-	until    time.Time   // when the round ends
 	trouble  error       // what did not work, while the rest went on
 	// skipped are new emails that the server cannot hand over, with the role of
 	// their folder. They are tried again later.
@@ -693,7 +738,7 @@ func (r *boxRound) goesOn(why error) error {
 	if r.trouble == nil {
 		r.trouble = why
 	}
-	if r.opened++; r.opened > 6 || r.stopped() || errors.Is(why, errAway) {
+	if r.opened++; r.opened > 9 || r.stopped() || errors.Is(why, errAway) {
 		return why
 	}
 	r.c.conn.Close()
@@ -701,7 +746,8 @@ func (r *boxRound) goesOn(why error) error {
 	if e != nil {
 		return e
 	}
-	c.host, c.can, c.may, c.made, r.c = r.c.host, r.c.can, r.c.may, r.c.made, c
+	c.host, c.can, c.may, c.made, c.until, r.c = r.c.host, r.c.can, r.c.may, r.c.made, r.c.until, c
+	c.conn.SetDeadline(c.until)
 	return nil
 }
 
@@ -925,6 +971,8 @@ func (r *boxRound) news(role, place string) (string, bool, error) {
 			todo = append(todo, id)
 		}
 	}
+	// Whoever failed least goes first, so each gets its turn.
+	slices.SortStableFunc(again, func(x, y int) int { return w.fails(badKey(x)) - w.fails(badKey(y)) })
 	// reached is up to where everything is done.
 	reached := func() string {
 		at := last
@@ -937,10 +985,11 @@ func (r *boxRound) news(role, place string) (string, bool, error) {
 		w.isPast(folder, at)
 		return upTo(at)
 	}
-	loaded, broke, all := 0, 0, true
+	loaded, all := 0, true
 	for i, id := range slices.Concat(todo, again) {
-		if i == mostLookedAt || loaded == mostFetched || broke == 3 || len(failed) == mostRefused {
-			all = false
+		if i == mostLookedAt || loaded == mostFetched || r.broke > 4 || i >= len(todo) && r.broke > 2 || len(failed) == mostRefused {
+			// When only those are left that failed before, the rest goes on.
+			all = i >= len(todo)
 			break
 		}
 		came, e := r.bring(name, at(id))
@@ -948,7 +997,7 @@ func (r *boxRound) news(role, place string) (string, bool, error) {
 			failed = append(failed, id)
 			w.failed(badKey(id))
 			if refusal := (&imapRefusal{}); !hollow.ours && !errors.As(hollow.why, &refusal) {
-				broke++
+				r.broke++
 			}
 			if e := r.resumes(hollow, name, f.epoch); e != nil {
 				return reached(), false, e
@@ -967,7 +1016,6 @@ func (r *boxRound) news(role, place string) (string, bool, error) {
 	}
 	// When others came in meanwhile, it is not the server that is in trouble.
 	// After a few tries such an email is kept apart, so the place moves on.
-	r.missing += len(failed)
 	for _, id := range failed {
 		if loaded > 0 {
 			w.failed(badKey(id) + " alone")
@@ -977,12 +1025,16 @@ func (r *boxRound) news(role, place string) (string, bool, error) {
 		}
 		log.Printf("An email in %s cannot be read and is left out for now: %s", r.b.Address, upTo(id))
 		r.skipped = append(r.skipped, at(id))
-		r.missing--
 		w.fine(badKey(id))
 		w.fine(badKey(id) + " alone")
 		w.isDone(folder, id)
 	}
 	place = reached()
+	for _, id := range ids {
+		if !w.isHandled(folder, id) && id > parseID(strings.TrimPrefix(place, f.epoch+":")) && w.fails(badKey(id)) > 0 {
+			r.missing++
+		}
+	}
 	if !all {
 		return place, false, nil
 	}
@@ -1016,7 +1068,11 @@ func (r *boxRound) news(role, place string) (string, bool, error) {
 		gone()
 	}
 	if role == atSent {
-		r.sentRead = len(failed) == 0
+		// One of ours under another name could be among those that never came in.
+		// Nobody waits for that forever.
+		r.sentRead = !slices.ContainsFunc(ids, func(id int) bool {
+			return !w.isHandled(folder, id) && id > parseID(strings.TrimPrefix(place, f.epoch+":")) && w.fails(badKey(id)) < mostFails
+		})
 	}
 	return place, true, nil
 }
@@ -1054,8 +1110,7 @@ func (r *boxRound) resumes(fault *notHanded, name, epoch string) error {
 // server handed it over.
 func (r *boxRound) bring(name string, at mailSpot) (bool, error) {
 	// One large email on a slow line does not use up the whole round.
-	r.c.conn.SetDeadline(time.Now().Add(mostPerEmail))
-	defer func() { r.c.conn.SetDeadline(r.until) }()
+	defer r.c.waitFor(0)()
 	x, e := r.c.look(at.number)
 	if e != nil {
 		return false, &notHanded{why: e}
@@ -1094,8 +1149,9 @@ func (r *boxRound) bring(name string, at mailSpot) (bool, error) {
 	if known || x.size > maxIncoming {
 		return false, nil
 	}
-	r.c.conn.SetDeadline(time.Now().Add(mostPerEmail + time.Duration(x.size/slowest)*time.Second))
+	done := r.c.waitFor(x.size)
 	raw, read, there, e := r.c.contents(at.number)
+	done()
 	if e == nil && there && len(raw) == 0 {
 		e = errHollow
 	}
@@ -1357,6 +1413,7 @@ func (r *boxRound) changes(place string) error {
 				}
 				z := s.edit(c.r.Route, t.id)
 				z[c.read], z["version"] = t.read, float64(num(z["version"])+1)
+				c.keep(z, c.want, lessWish(argString(z, c.want), unsureRead))
 				if want := argString(z, c.want); lessWish(want, wishRead, wishUnread) != want {
 					// Somebody here says something about it as well, and that counts.
 					p.wish(s, num(x[c.email]), map[bool]string{true: wishRead, false: wishUnread}[strings.Contains(" "+want+" ", " "+wishRead+" ")])
@@ -1558,26 +1615,32 @@ func (r *boxRound) granted(was, now mailCopy, words string) error {
 			return nil
 		}
 		is, place := copied(c, x), c.place(x)
-		next := lessWish(is.want, strings.Fields(words)...)
+		done, unsure := strings.Fields(words), is.unsure
+		if words == was.want || readWish(words) != "" {
+			unsure = lessWish(unsure, unsureRead)
+		}
+		if words == was.want || placeWish(words) != "" {
+			unsure = lessWish(unsure, unsurePlaces...)
+		}
+		next := lessWish(is.want, done...)
 		if is.want != was.want {
 			var list []string
 			if strings.HasPrefix(place, atOther) && place != now.place {
 				place = atArchive
 			}
-			if slices.Contains(placeWishes, place) && place != now.place {
+			if slices.Contains(placeWishes, place) && (place != now.place || askedPlace(unsure) != "") {
 				list = append(list, place)
 			}
 			read := is.read
-			for _, v := range strings.Fields(is.want) {
-				if v == wishRead || v == wishUnread {
-					read = v == wishRead
-				}
+			if v := readWish(is.want); v != "" {
+				read = v == wishRead
 			}
-			if read != now.read {
+			if read != now.read || hasWish(unsure, unsureRead) {
 				list = append(list, map[bool]string{true: wishRead, false: wishUnread}[read])
 			}
 			next = strings.Join(list, " ")
 		}
+		next = tidyWish(strings.TrimSpace(next + " " + unsure))
 		if strings.HasPrefix(now.place, wasAt) {
 			next = ""
 		}
@@ -1589,6 +1652,76 @@ func (r *boxRound) granted(was, now mailCopy, words string) error {
 		z[c.number], z[c.read], z["version"] = float64(now.number), now.read, float64(num(z["version"])+1)
 		return nil
 	})
+}
+
+// clears takes away a copy that was left in a folder, when the server cannot
+// move emails and nobody heard whether the copy was made. By now people want
+// the email somewhere else, and it is still where it was.
+func (r *boxRound) clears(x mailCopy, last, next, name string) error {
+	folder := r.names[last]
+	if r.c.can["MOVE"] || last == "" || last == next || folder == "" || folder == name {
+		return nil
+	}
+	first, e := r.c.look(x.number)
+	if e != nil || !x.is(first) {
+		return e
+	}
+	if _, e := r.c.enter(folder, true); e != nil {
+		return e
+	}
+	l, _, e := r.c.named(x)
+	if e != nil {
+		return e
+	}
+	if l != nil && l.size == first.size {
+		if e := r.c.remove(l.id); e != nil {
+			return e
+		}
+	}
+	f, e := r.c.enter(name, true)
+	if e == nil && f.epoch != x.epoch {
+		e = &imapRefusal{"the folder " + name + " has new numbers"}
+	}
+	return e
+}
+
+// remove takes an email out of the open folder.
+func (c *imapLink) remove(id int) error {
+	if _, e := c.alter(fmt.Sprintf(`UID STORE %d +FLAGS.SILENT (\Deleted)`, id)); e != nil {
+		return e
+	}
+	if c.can["UIDPLUS"] {
+		// Without it, all emails that anybody marked would go.
+		if _, e := c.alter(fmt.Sprintf("UID EXPUNGE %d", id)); e != nil {
+			return e
+		}
+	}
+	return nil
+}
+
+// begins writes down that the other side is asked for something, before it is.
+// It says no when somebody wants something else by now.
+func (r *boxRound) begins(x mailCopy, unsure string) (same bool, e error) {
+	e = r.change(func(p *post, s *State) error {
+		c := p.copies()
+		y := s.find(c.r.Route, x.id)
+		if y == nil || copied(c, y).want != x.want {
+			return nil
+		}
+		same = true
+		want := argString(y, c.want)
+		if !strings.Contains(unsure, unsureRead) && hasWish(want, unsureRead) {
+			unsure += " " + unsureRead
+		}
+		next := x.want + " " + unsure
+		if next == want {
+			return nil
+		}
+		z := s.edit(c.r.Route, x.id)
+		z[c.want], z["version"] = next, float64(num(z["version"])+1)
+		return nil
+	})
+	return same, e
 }
 
 // grant does what is wished for one email.
@@ -1638,6 +1771,24 @@ func (r *boxRound) grant(x mailCopy) error {
 			return nil // The next round looks again.
 		}
 	}
+	unsure := ""
+	if readWish(x.want) != "" {
+		unsure = unsureRead
+	}
+	if word := placeWish(x.want); r.names[word] != "" {
+		// Also when it only has to stay where it is.
+		if e := r.clears(now, askedPlace(x.unsure), word, name); e != nil {
+			return e
+		}
+		if r.names[word] != name {
+			unsure = strings.TrimSpace(unsure + " " + unsurePlace + word)
+		}
+	}
+	if unsure != "" {
+		if same, e := r.begins(x, unsure); e != nil || !same {
+			return e // The next round does what they want now.
+		}
+	}
 	var did []string
 	for _, word := range strings.Fields(x.want) {
 		if word == wishRead || word == wishUnread {
@@ -1657,6 +1808,12 @@ func (r *boxRound) grant(x mailCopy) error {
 		if target != name {
 			to, e := r.c.move(name, target, now)
 			if e != nil {
+				if len(did) > 0 && !errors.Is(e, errAway) {
+					// What did work is not forgotten.
+					if e := r.granted(x, now, strings.Join(did, " ")); e != nil {
+						return e
+					}
+				}
 				return e
 			}
 			now.mailSpot = mailSpot{word, to.epoch, to.number}
@@ -1974,14 +2131,8 @@ func (c *imapLink) move(from, to string, x mailCopy) (mailSpot, error) {
 			return mailSpot{}, &imapRefusal{"the folder " + from + " has new numbers"}
 		}
 	}
-	if _, e := c.alter(fmt.Sprintf(`UID STORE %d +FLAGS.SILENT (\Deleted)`, x.number)); e != nil {
+	if e := c.remove(x.number); e != nil {
 		return mailSpot{}, e
-	}
-	if c.can["UIDPLUS"] {
-		// Without it, all emails that anybody marked would go.
-		if _, e := c.alter(fmt.Sprintf("UID EXPUNGE %d", x.number)); e != nil {
-			return mailSpot{}, e
-		}
 	}
 	c.made.copiedTo(key, 0)
 	return arrived()
@@ -1989,20 +2140,36 @@ func (c *imapLink) move(from, to string, x mailCopy) (mailSpot, error) {
 
 // alter changes something there, as long as no other server works on it.
 func (c *imapLink) alter(command string) ([]*imapAnswer, error) {
-	if c.may != nil {
-		if e := c.may(); e != nil {
-			return nil, e
-		}
+	if e := c.allowed(); e != nil {
+		return nil, e
 	}
 	return c.do(command)
 }
 
+// allowed asks whether this server still has the mailbox. Whoever stood still
+// after the answer writes nothing any more, because it is old by then.
+func (c *imapLink) allowed() error {
+	if c.may == nil {
+		return nil
+	}
+	asked := time.Now()
+	c.conn.SetWriteDeadline(asked.Add(lineTime))
+	if e := c.may(); e != nil {
+		return e
+	}
+	// The deadline alone can come late when the whole server stood still.
+	if time.Since(asked) >= lineTime {
+		return errAway
+	}
+	return nil
+}
+
+var lineTime = 10 * time.Second
+
 // append adds an email to a folder.
 func (c *imapLink) append(name string, raw []byte, at time.Time) error {
-	if c.may != nil {
-		if e := c.may(); e != nil {
-			return e
-		}
+	if e := c.allowed(); e != nil {
+		return e
 	}
 	c.n++
 	tag := fmt.Sprintf("b%d", c.n)
@@ -2017,6 +2184,12 @@ func (c *imapLink) append(name string, raw []byte, at time.Time) error {
 		}
 		if strings.HasPrefix(x.line, "+") && !sent {
 			sent = true
+			// Without its text, nothing is added.
+			if e := c.allowed(); e != nil {
+				c.conn.Close()
+				return e
+			}
+			c.conn.SetWriteDeadline(c.until)
 			if _, e := c.conn.Write(raw); e != nil {
 				return broke
 			}
@@ -2150,11 +2323,6 @@ func (a *Engine) onlyOne(b BoxServer) *boxLock {
 			return nil
 		}
 		l.conn, l.keys = conn, map[int64]bool{}
-		// The database notices soon when this server is gone without a word.
-		if _, e := conn.ExecContext(ctx, "SET tcp_keepalives_idle=30; SET tcp_keepalives_interval=10; SET tcp_keepalives_count=3"); e != nil {
-			l.toss()
-			return nil
-		}
 	}
 	mine := false
 	if e := l.conn.QueryRowContext(ctx, "SELECT pg_try_advisory_lock($1)", key).Scan(&mine); e != nil {
