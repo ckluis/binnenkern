@@ -2,6 +2,7 @@ package binnenkern
 
 import (
 	"bytes"
+	"cmp"
 	"errors"
 	"fmt"
 	"io"
@@ -58,13 +59,8 @@ func (a *Engine) checkPortalAbout(f *PortalForm, inside bool) error {
 		return fmt.Errorf("only a public form can name its own subject or files")
 	}
 	if g := f.Files; g != nil {
-		if a.filing() == nil || f.Talk || g.Label == "" || len(g.Kinds) == 0 || g.Most < 1 || g.Most > mostUploads || g.Size < 1 || int64(g.Size)<<20 > a.filing().limit() {
-			return fmt.Errorf("a form needs a label, the kinds, the number and the size of its files")
-		}
-		for _, k := range g.Kinds {
-			if fileStarts[k] == nil {
-				return fmt.Errorf("a form cannot take files of the kind %q", k)
-			}
+		if e := a.checkPortalFiles(g); e != nil || f.Talk {
+			return cmp.Or(e, fmt.Errorf("a form that opens a conversation takes no files"))
 		}
 	}
 	c := f.About
@@ -90,6 +86,18 @@ func (a *Engine) checkPortalAbout(f *PortalForm, inside bool) error {
 	for k := range c.Names {
 		if !slices.Contains(shown, k) {
 			return fmt.Errorf("%s has a name and is not shown", k)
+		}
+	}
+	return nil
+}
+
+func (a *Engine) checkPortalFiles(g *PortalFiles) error {
+	if a.filing() == nil || g.Label == "" || len(g.Kinds) == 0 || g.Most < 1 || g.Most > mostUploads || g.Size < 1 || int64(g.Size)<<20 > a.filing().limit() {
+		return fmt.Errorf("a form needs a label, the kinds, the number and the size of its files")
+	}
+	for _, k := range g.Kinds {
+		if fileStarts[k] == nil {
+			return fmt.Errorf("a form cannot take files of the kind %q", k)
 		}
 	}
 	return nil

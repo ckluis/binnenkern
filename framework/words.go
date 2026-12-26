@@ -48,6 +48,11 @@ func (a *Engine) eachText(use func(text, where string)) {
 		for _, f := range c.Forms {
 			asked = append(asked, f.Inputs...)
 		}
+		for _, x := range c.Answers {
+			if x.Decline != nil {
+				asked = append(asked, x.Decline.Inputs...)
+			}
+		}
 		for _, x := range c.Records {
 			if x.New != nil {
 				asked = append(asked, x.New.Inputs...)

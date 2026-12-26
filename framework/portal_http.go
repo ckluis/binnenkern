@@ -123,6 +123,10 @@ func (a *Engine) portalHTTP(w http.ResponseWriter, r *http.Request, alone bool) 
 		a.portalMeetHTTP(w, r, c, word, base, alone)
 		return true
 	}
+	if word, ok := strings.CutPrefix(path, "/answer/"); ok {
+		a.portalAnswerHTTP(w, r, word, base, alone)
+		return true
+	}
 	if inCall {
 		a.portalCallHTTP(w, r, c, guest, base, alone)
 		return true
@@ -578,12 +582,14 @@ type portalAsk struct {
 	PortalInput
 	Value string
 	Most  int
+	// Unit stands next to a number, such as EUR.
+	Unit string
 }
 
 func portalAsks(inputs []PortalInput, sent url.Values) []portalAsk {
 	var out []portalAsk
 	for _, in := range inputs {
-		out = append(out, portalAsk{in, sent.Get(in.Name), in.most()})
+		out = append(out, portalAsk{in, sent.Get(in.Name), in.most(), ""})
 	}
 	return out
 }
@@ -860,6 +866,13 @@ func saidIn(inputs []PortalInput, form url.Values) (Row, error) {
 			if _, e := time.Parse(time.DateOnly, text); e != nil {
 				return nil, refuse("%q is not a day.", in.Label)
 			}
+		case in.Kind == "number":
+			n, ok := numberIn(text)
+			if !ok {
+				return nil, refuse("%q is not a number.", in.Label)
+			}
+			out[in.Name] = n
+			continue
 		case in.Kind == "email":
 			x, e := mail.ParseAddress(text)
 			if e != nil || x.Address != text || !strings.Contains(text[strings.LastIndex(text, "@"):], ".") {

@@ -267,12 +267,12 @@ func (a *Engine) checkMail() error {
 			}
 		}
 		for _, m := range mailWord.FindAllStringSubmatch(x.Subject+" "+x.Body, -1) {
-			if x.Words[m[1]] == "" && !slices.Contains(ownWords, m[1]) {
+			if x.Words[m[1]] == "" && !slices.Contains(a.mailOwn(route), m[1]) {
 				return fmt.Errorf("unknown word %q in the mail text for %s", m[1], route)
 			}
 		}
 		for word, name := range x.Words {
-			if f := r.field(name); !mailWord.MatchString("{"+word+"}") || slices.Contains(ownWords, word) || f == nil || f.protected() {
+			if f := r.field(name); !mailWord.MatchString("{"+word+"}") || slices.Contains(ownWords, word) || word == answerWord || f == nil || f.protected() {
 				return fmt.Errorf("invalid word %q for mail about %s", word, route)
 			}
 		}
@@ -296,6 +296,15 @@ func (a *Engine) checkMail() error {
 // A word in braces stands for something of the record.
 var mailWord = regexp.MustCompile(`\{([a-z][a-z ]{0,30})\}`)
 var ownWords = []string{"number", "title", "first name", "me", "company", "today"}
+
+// mailOwn lists the words that every kind of record has, and the page for
+// answers where there is one.
+func (a *Engine) mailOwn(route string) []string {
+	if _, c := a.config.Portal.answer(route); c != nil {
+		return append(slices.Clone(ownWords), answerWord)
+	}
+	return ownWords
+}
 
 type mailing struct {
 	*Mail
@@ -494,6 +503,13 @@ func (a *Engine) companyName() string {
 func (a *Engine) mailText(text, route string, id int, first string) string {
 	r, x := a.resource(route), a.state.find(route, id)
 	words := a.config.Mail.Records[route].Words
+	if link := "{" + answerWord + "}"; strings.Contains(text, link) && slices.Contains(a.mailOwn(route), answerWord) {
+		if to := a.answerLink(route, id); to != "" {
+			text = strings.ReplaceAll(text, link, to)
+		} else {
+			text = withoutParagraphs(text, link)
+		}
+	}
 	var b strings.Builder
 	at := 0
 	for _, m := range mailWord.FindAllStringSubmatchIndex(text, -1) {
@@ -532,6 +548,13 @@ func (a *Engine) mailText(text, route string, id int, first string) string {
 	return b.String()
 }
 
+// withoutParagraphs leaves out what a text says about something that is not
+// there, such as a page that cannot be reached.
+func withoutParagraphs(text, word string) string {
+	parts := strings.Split(text, "\n\n")
+	return strings.Join(slices.DeleteFunc(parts, func(p string) bool { return strings.Contains(p, word) }), "\n\n")
+}
+
 // mailWords lists the words templates can use, for the page that explains them.
 func (a *Engine) mailWords() []Row {
 	out := []Row{}
@@ -540,7 +563,7 @@ func (a *Engine) mailWords() []Row {
 	}
 	for _, route := range slices.Sorted(maps.Keys(a.config.Mail.Records)) {
 		if r := a.resource(route); r != nil {
-			out = append(out, Row{"route": route, "noun": strings.ToLower(r.noun()), "words": append(slices.Sorted(maps.Keys(a.config.Mail.Records[route].Words)), ownWords...)})
+			out = append(out, Row{"route": route, "noun": strings.ToLower(r.noun()), "words": append(slices.Sorted(maps.Keys(a.config.Mail.Records[route].Words)), a.mailOwn(route)...)})
 		}
 	}
 	return out

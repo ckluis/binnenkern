@@ -264,6 +264,25 @@ func (a *Engine) Rights() []string {
 			}
 		}
 	}
+	if p := a.config.Portal; p != nil {
+		for _, name := range sortedKeys(p.Answers) {
+			c := p.Answers[name]
+			asked := func(list []PortalInput) (names []string) {
+				for _, in := range list {
+					names = append(names, in.Name)
+				}
+				return
+			}
+			say("whoever has the address answers %s in %s %s, sees %s and fills in %s", c.Resource, c.Scope, short(a.config.Views[c.Resource][c.Scope]), short(slices.Concat(c.Fields, c.Totals)), short(asked(c.Inputs)))
+			if l := c.Lines; l != nil {
+				say("whoever has the address of %s sees %s with %s and fills in %s", c.Resource, l.Resource, short(l.Columns), short(asked(l.Inputs)))
+			}
+			say("whoever has the address of %s runs %s", c.Resource, c.Action)
+			if d := c.Decline; d != nil {
+				say("whoever has the address of %s runs %s with %s", c.Resource, d.Action, short(asked(d.Inputs)))
+			}
+		}
+	}
 	for i := range out {
 		out[i] = strings.TrimSpace(strings.ReplaceAll(out[i], "\n", " "))
 	}

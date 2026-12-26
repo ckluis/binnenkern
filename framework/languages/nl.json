@@ -2887,5 +2887,17 @@
   "This is not a text file. Save it as CSV with UTF-8 first.": "Dit is geen tekstbestand. Sla het eerst op als CSV met UTF-8.",
   "expected add, on, off or save": "add, on, off of save verwacht",
   "the app does not have this text": "de app heeft deze tekst niet",
-  "{1} is there already.": "{1} is er al."
+  "{1} is there already.": "{1} is er al.",
+  "Fill in {1} for one line or more.": "Vul {1} in voor een of meer regels.",
+  "For": "Voor",
+  "Somebody outside": "Iemand van buiten",
+  "Thank you for telling us.": "Bedankt voor het doorgeven.",
+  "Thank you. We have your answer.": "Bedankt. We hebben je antwoord.",
+  "The address is not complete, or it is an old one. Look for a newer email from us.": "Het adres is niet volledig of het is oud. Kijk of je een nieuwere e-mail van ons hebt.",
+  "This is closed": "Dit is gesloten",
+  "We take no more answers here. Reply to our email if you want to tell us something.": "We nemen hier geen antwoorden meer aan. Beantwoord onze e-mail als je ons iets wilt vertellen.",
+  "What we have from you": "Wat we van je hebben",
+  "You can still change it below, until we decide.": "Je kunt het hieronder nog wijzigen, tot we beslissen.",
+  "{1} is not a number.": "{1} is geen getal.",
+  "{1} is too low.": "{1} is te laag."
 }

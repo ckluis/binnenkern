@@ -40,6 +40,9 @@ type Portal struct {
 	Help *PortalHelp `json:"Help,omitempty"`
 	// Forms are pages that everybody can fill in without signing in.
 	Forms map[string]PortalForm `json:"Forms,omitempty"`
+	// Answers are pages for one record behind a secret address, where somebody
+	// who is asked something answers without signing in.
+	Answers map[string]PortalAnswer `json:"Answers,omitempty"`
 }
 
 // PortalRecord is one kind of record that customers see.
@@ -152,7 +155,8 @@ type PortalForm struct {
 type PortalInput struct {
 	Name, Label string
 	Hint        string `json:"Hint,omitempty"`
-	// Kind is text, which is the default, email, phone, long or date.
+	// Kind is text, which is the default, email, phone, long or date. A page for
+	// answers also takes a number.
 	Kind     string   `json:"Kind,omitempty"`
 	Choices  []string `json:"Choices,omitempty"`
 	Optional bool     `json:"Optional,omitempty"`
@@ -165,7 +169,7 @@ var (
 	portalInput = regexp.MustCompile(`^[a-z][a-z_]{0,40}$`)
 	portalTones = []string{"", "wait", "good", "bad", "off"}
 	// These are words of the portal itself.
-	portalPages = []string{"login", "join", "my_access", "static", "form", "meet", "statement"}
+	portalPages = []string{"login", "join", "my_access", "static", "form", "meet", "answer", "statement"}
 )
 
 func (p *Portal) record(route string) *PortalRecord {
@@ -238,6 +242,17 @@ func (a *Engine) checkPortal() error {
 		}
 		if e := a.checkPortalForm(&f, false); e != nil {
 			return fmt.Errorf("form %s: %w", name, e)
+		}
+	}
+	about := map[string]bool{}
+	for _, name := range sortedKeys(p.Answers) {
+		c := p.Answers[name]
+		if !segment.MatchString(name) || about[c.Resource] {
+			return fmt.Errorf("invalid name %q for a page with answers, or a second one for %s", name, c.Resource)
+		}
+		about[c.Resource] = true
+		if e := a.checkPortalAnswer(&c); e != nil {
+			return fmt.Errorf("answer %s: %w", name, e)
 		}
 	}
 	return nil
@@ -600,6 +615,12 @@ const portalForm = portalWord + "/form"
 func (v *view) outsideName(login string) string {
 	if login == portalForm {
 		return v.a.say("Public form")
+	}
+	if route, id, _ := strings.Cut(strings.TrimPrefix(login, portalWord+"/"), "-"); strings.HasPrefix(login, portalWord+"/") && v.a.config.Portal.asks(v.a, route) {
+		if n := parseID(id); v.a.reads(route, n) {
+			return v.a.readTitle(*v.a.resource(route), v.a.state.find(route, n))
+		}
+		return v.a.say("Somebody outside")
 	}
 	rest, ok := strings.CutPrefix(login, portalWord+"/contact-")
 	if p := v.a.config.Portal; ok && p != nil {
