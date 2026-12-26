@@ -3,6 +3,7 @@ package binnenkern
 import (
 	"bufio"
 	"context"
+	"crypto/tls"
 	"database/sql"
 	"fmt"
 	"io"
@@ -30,6 +31,10 @@ type bothHost struct {
 	refuse   string
 	steady   bool // tells when nothing changed
 	change   int
+	secure   *tls.Config                 // with it, connections are encrypted
+	later    bool                        // only after STARTTLS
+	early    string                      // what somebody in between adds to the answer to STARTTLS
+	open     []string                    // what came in without encryption
 	before   func(command string)        // somebody acts right before a command
 	between  func(command string) string // what the server says before its answer
 }
@@ -140,6 +145,13 @@ func (h *bothHost) reads(name string, read bool) {
 func (h *bothHost) serve(c net.Conn) {
 	defer c.Close()
 	c.SetDeadline(time.Now().Add(20 * time.Second))
+	h.Lock()
+	secure, early := h.secure, h.early
+	safe := secure != nil && !h.later
+	h.Unlock()
+	if safe {
+		c = tls.Server(c, secure)
+	}
 	fmt.Fprint(c, "* OK ready\r\n")
 	r := bufio.NewReader(c)
 	var at *bothFolder
@@ -162,6 +174,16 @@ func (h *bothHost) serve(c net.Conn) {
 		}
 		h.Lock()
 		h.asked = append(h.asked, command)
+		if !safe {
+			h.open = append(h.open, command)
+		}
+		if command == "STARTTLS" && h.refuse == "" && secure != nil && !safe {
+			h.Unlock()
+			fmt.Fprintf(c, "%s OK go\r\n%s", tag, early)
+			c = tls.Server(c, secure)
+			r, safe = bufio.NewReader(c), true
+			continue
+		}
 		if h.cutFirst != "" && strings.HasPrefix(command, h.cutFirst) {
 			h.cutFirst = ""
 			h.Unlock()
@@ -190,6 +212,8 @@ func (h *bothHost) serve(c net.Conn) {
 		}
 		switch word {
 		case "LOGIN", "NOOP":
+		case "STARTTLS":
+			ok = "BAD unknown"
 		case "LOGOUT":
 			out = "* BYE\r\n"
 		case "CAPABILITY":

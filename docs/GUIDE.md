@@ -1536,7 +1536,7 @@ The server reads formatting anew, from people inside as well as outside, and kee
 {"server": "smtp.example.com:587", "user": "office", "password": "...", "from": "Example Shop <office@example.com>", "replyTo": "sales@example.com"}
 ```
 
-The connection has to be encrypted, with `"security": "starttls"`, which is the default, or `"tls"`. Only a server on the same computer may use `"none"`. For tests, `{"folder": "/full/path", "from": "test@example.com"}` writes each email to a file and sends nothing. Without a mail server, emails are kept with the record, and people can open them in their own mail program. Start a copy of a database without `BINNENKERN_MAIL`, or it sends what still waits there.
+The connection has to be encrypted, with `"security": "starttls"`, which is the default, or `"tls"`. Only a server on the same computer may use `"none"`. The certificate has to be valid today, for this name, and from an authority the computer trusts. When it isn't, nobody signs in, the email waits for the next try, and its page gives the reason. A company that signs its own certificates names a file with that of its authority in `"authority"`. For tests, `{"folder": "/full/path", "from": "test@example.com"}` writes each email to a file and sends nothing. Without a mail server, emails are kept with the record, and people can open them in their own mail program. Start a copy of a database without `BINNENKERN_MAIL`, or it sends what still waits there.
 
 **One email for each of several records.** Link to `/email?about=invoices` with the attribute `data-rows` inside a list, and the numbers of the ticked rows follow as `rows=1,2,3`. The page asks `letters "invoices" "1,2,3" ""` for one ready email per record, each with its own address, words and PDF, and a reason for every record that cannot be written to. A form that posts `do=each`, `about` and `rows` to `/api/emails` sends them, up to 100 at once. The reply names what went out and what did not, and `sentMails` lists both on the page after it. `do=cancel` with the numbers of the emails in `id` takes back every email that has not left yet.
 
@@ -1614,6 +1614,8 @@ When the mailbox lives elsewhere, add it to the mail settings. They stay on the 
 ```
 
 Every minute the server fetches what is new in the inbox, and in `sent` what somebody wrote in another program. It only reads: nothing is marked, moved or deleted at the provider. The first time it goes back `days`. An email from this mailbox leaves through `server`. When something is wrong, such as a changed password, the reason stands in the field `Problem`, and the next try follows.
+
+The connection to the mailbox is encrypted with `"security": "tls"`, which is the default, or `"starttls"`, and the one to `server` with `"sendSecurity"`. The same rules hold as for the mail server: a password never leaves without encryption, except to the same computer with `"none"`. `"authority"` counts for both connections.
 
 #### Keep both sides the same
 

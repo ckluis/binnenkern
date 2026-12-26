@@ -111,6 +111,9 @@ type Mailer struct {
 	// Security is starttls, which is the default, or tls. A server on this
 	// computer may use none.
 	Security string `json:"security,omitempty"`
+	// Authority is a file with the certificate of a company that signs its
+	// own.
+	Authority string `json:"authority,omitempty"`
 	// Folder writes each email to a file instead of sending it, for tests.
 	Folder string `json:"folder,omitempty"`
 	// Incoming is the secret of at least 32 letters that signs email from
@@ -153,6 +156,9 @@ func (m *Mailer) check() error {
 		}
 		if !slices.Contains([]string{"", "starttls", "tls", "none"}, m.Security) || m.Security == "none" && !localHost(host) {
 			return fmt.Errorf("use starttls or tls for a mail server on another computer")
+		}
+		if _, e := secureTo(host, m.Authority); e != nil {
+			return e
 		}
 	}
 	if m.Incoming != "" && len(m.Incoming) < 32 {
@@ -1701,15 +1707,23 @@ func (m *Mailer) send(ctx context.Context, l *letter) error {
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 	defer cancel()
 	host, _, _ := net.SplitHostPort(m.Server)
-	secure := &tls.Config{ServerName: host, MinVersion: tls.VersionTLS12}
+	secure, e := secureTo(host, m.Authority)
+	if e != nil {
+		return &mailFault{e.Error(), true}
+	}
 	var conn net.Conn
-	var e error
-	if m.Security == "tls" {
+	switch {
+	case m.Security == "tls":
 		conn, e = (&tls.Dialer{Config: secure}).DialContext(ctx, "tcp", m.Server)
-	} else {
+	case m.Security == "" || m.Security == "starttls" || m.Security == "none" && localHost(host):
 		conn, e = (&net.Dialer{}).DialContext(ctx, "tcp", m.Server)
+	default:
+		return &mailFault{"The mail server offers no secure connection.", false}
 	}
 	if e != nil {
+		if why := notSecure(host, e); why != nil {
+			return &mailFault{why.Error(), true}
+		}
 		return &mailFault{"The mail server cannot be reached.", true}
 	}
 	defer conn.Close()
@@ -1734,6 +1748,9 @@ func (m *Mailer) send(ctx context.Context, l *letter) error {
 			return &mailFault{"The mail server offers no secure connection.", false}
 		}
 		if e = c.StartTLS(secure); e != nil {
+			if why := notSecure(host, e); why != nil {
+				return &mailFault{why.Error(), true} // Somebody can renew it.
+			}
 			return &mailFault{"The connection to the mail server could not be secured.", false}
 		}
 	}

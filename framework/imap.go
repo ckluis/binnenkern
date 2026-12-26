@@ -32,6 +32,9 @@ type BoxServer struct {
 	// Security is tls, which is the default, or starttls. A server on this
 	// computer may use none.
 	Security string `json:"security,omitempty"`
+	// Authority is a file with the certificate of a company that signs its
+	// own. It counts for Server as well.
+	Authority string `json:"authority,omitempty"`
 	// Sent is the folder with what left by another program. Without it, the
 	// server says which one that is.
 	Sent string `json:"sent,omitempty"`
@@ -72,6 +75,9 @@ func (m *Mailer) checkBoxes() error {
 		if !slices.Contains([]string{"", "tls", "starttls", "none"}, b.Security) || b.Security == "none" && !localHost(host) {
 			return fmt.Errorf("use tls or starttls for a mailbox on another computer")
 		}
+		if _, e := secureTo(host, b.Authority); e != nil {
+			return e
+		}
 		if strings.ContainsAny(b.User+b.Password+b.Sent+b.Archive+b.Trash, "\r\n\x00") || b.User == "" || b.Days < 0 || b.Days > mostDays {
 			return fmt.Errorf("check the user, the folder and the days of the mailbox %s", b.Address)
 		}
@@ -101,7 +107,7 @@ func (m *Mailer) outlet(from []string) *Mailer {
 	}
 	for _, b := range m.Boxes {
 		if b.Server != "" && strings.EqualFold(b.Address, from[0]) {
-			return &Mailer{Server: b.Server, User: b.User, Password: b.Password, Security: b.SendSecurity, From: b.Address}
+			return &Mailer{Server: b.Server, User: b.User, Password: b.Password, Security: b.SendSecurity, Authority: b.Authority, From: b.Address}
 		}
 	}
 	return m
@@ -131,15 +137,23 @@ func (e *imapRefusal) Error() string { return e.text }
 
 func (b BoxServer) open(ctx context.Context) (*imapLink, error) {
 	host, _, _ := net.SplitHostPort(b.IMAP)
-	secure := &tls.Config{ServerName: host, MinVersion: tls.VersionTLS12}
+	secure, e := secureTo(host, b.Authority)
+	if e != nil {
+		return nil, e
+	}
 	var conn net.Conn
-	var e error
-	if b.Security == "" || b.Security == "tls" {
+	switch {
+	case b.Security == "" || b.Security == "tls":
 		conn, e = (&tls.Dialer{Config: secure}).DialContext(ctx, "tcp", b.IMAP)
-	} else {
+	case b.Security == "starttls" || b.Security == "none" && localHost(host):
 		conn, e = (&net.Dialer{}).DialContext(ctx, "tcp", b.IMAP)
+	default:
+		return nil, fmt.Errorf("The mailbox offers no secure connection.")
 	}
 	if e != nil {
+		if why := notSecure(host, e); why != nil {
+			return nil, why
+		}
 		return nil, fmt.Errorf("The mailbox cannot be reached.")
 	}
 	if at, ok := ctx.Deadline(); ok {
@@ -166,6 +180,9 @@ func (b BoxServer) open(ctx context.Context) (*imapLink, error) {
 		}
 		safe := tls.Client(conn, secure)
 		if e := safe.HandshakeContext(ctx); e != nil {
+			if why := notSecure(host, e); why != nil {
+				return fail(why)
+			}
 			return fail(fmt.Errorf("The connection to the mailbox could not be secured."))
 		}
 		c.conn, c.r = safe, bufio.NewReader(safe)
