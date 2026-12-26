@@ -1732,6 +1732,7 @@
   "a meeting takes up to 31 days",
   "a message has no preview",
   "a name that is another one every time. Let it send the email address or a persistent name as NameID",
+  "a new line requires {1}",
   "a new record cannot start with {1}",
   "a new workspace would not work: {1}",
   "a paragraph has up to {1} characters",

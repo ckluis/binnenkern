@@ -1745,6 +1745,7 @@
   "a meeting takes up to 31 days": "een afspraak duurt maximaal 31 dagen",
   "a message has no preview": "een bericht heeft geen voorbeeld",
   "a name that is another one every time. Let it send the email address or a persistent name as NameID": "een naam die elke keer anders is. Laat de provider het e-mailadres of een vaste naam sturen als NameID",
+  "a new line requires {1}": "een nieuwe regel vereist {1}",
   "a new record cannot start with {1}": "een nieuw record kan niet met {1} beginnen",
   "a new workspace would not work: {1}": "een nieuwe werkruimte zou niet werken: {1}",
   "a paragraph has up to {1} characters": "een alinea heeft hoogstens {1} tekens",
