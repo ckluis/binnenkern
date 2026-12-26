@@ -553,6 +553,10 @@ func (a *Engine) fitting(s *State, r Resource, before, x Row) error {
 			if x[f.Key] == nil || x[f.Key] == before[f.Key] && x[g.Key] == before[g.Key] {
 				continue
 			}
+			// A form that is not finished yet has nothing to compare with.
+			if x[g.Key] == nil && (s.trial || s.draft != "") {
+				continue
+			}
 			target := a.resource(f.Ref)
 			if to := s.find(f.Ref, num(x[f.Key])); to != nil && to[target.field(theirs).Key] != x[g.Key] {
 				return fmt.Errorf("%s: %s has another %s", f.Label, a.recordTitle(*target, to), strings.ToLower(g.Label))

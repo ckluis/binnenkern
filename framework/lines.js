@@ -304,7 +304,8 @@
   for(const form of all('form[data-calculate][data-create=yes]',root)){
    const known=all('select,input',form).filter(x=>x.name&&x.value&&!x.closest('[data-line]')&&one('[data-from~="'+x.name+'"]',form))
    for(const input of known)for(const other of all('[data-from~="'+input.name+'"]',form))if(!other.closest('[data-line]')&&!asked.has(other.name))other.value=''
-   if(known.length)calculate(form)
+   // Lines that were copied from elsewhere have amounts from the start.
+   if(known.length||'copied' in form.dataset)calculate(form)
   }
   // A saved document says which prices differ from the list.
   for(const form of all('form[data-calculate][data-record]',root))if(one('[data-line] [data-from*="?"]',form))calculate(form)

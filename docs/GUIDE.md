@@ -480,6 +480,8 @@ These settings belong to a field in registry.json.
 - `from` can list several sources, such as `"sol_prd_fk.prd_tax_fk, sor_acc_fk.acc_tax_fk"`. The first one with a value wins.
 - `"within": ["bil_sup_fk"]` makes a value unique among the records that share another one, such as an invoice number per supplier.
 
+Add `data-copied` to a new form whose lines are filled in already, such as a copy of a plan, and it shows its amounts from the start.
+
 In a page, `data-live` on an input of a `data-calculate` form keeps it equal to what the server works out while someone types, such as a due date that follows the payment terms.
 
 In the lines of a `Create`, `"Net": ["jln_debit", "jln_credit"]` keeps only the difference of two amounts, `"-$crl_amount"` turns an amount around, and `"Filled": true` leaves out a document that would have no lines.

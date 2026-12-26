@@ -565,7 +565,7 @@ func (g *patron) listPage(c *PortalRecord, q url.Values) Row {
 	for _, name := range c.Columns {
 		heads = append(heads, g.cell(c, r, name, Row{}))
 	}
-	out["Heads"] = heads
+	out["Heads"], out["States"] = heads, c.State != ""
 	return out
 }
 
