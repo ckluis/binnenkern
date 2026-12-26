@@ -1743,6 +1743,9 @@ func (m *Mailer) send(ctx context.Context, l *letter) error {
 		return answer("did not answer", e)
 	}
 	defer c.Close()
+	if e = c.Hello("localhost"); e != nil {
+		return answer("did not answer", e)
+	}
 	if m.Security == "" || m.Security == "starttls" {
 		if ok, _ := c.Extension("STARTTLS"); !ok {
 			return &mailFault{"The mail server offers no secure connection.", false}
@@ -1751,11 +1754,15 @@ func (m *Mailer) send(ctx context.Context, l *letter) error {
 			if why := notSecure(host, e); why != nil {
 				return &mailFault{why.Error(), true} // Somebody can renew it.
 			}
-			return &mailFault{"The connection to the mail server could not be secured.", false}
+			return &mailFault{"The connection to the mail server could not be secured.", true}
 		}
 	}
 	if m.User != "" {
 		if e = c.Auth(smtp.PlainAuth("", m.User, m.Password, host)); e != nil {
+			// Its own words could repeat the password.
+			if reply := (&textproto.Error{}); errors.As(e, &reply) {
+				return &mailFault{fmt.Sprintf("The mail server refused the sign-in: %d", reply.Code), reply.Code < 500}
+			}
 			return answer("refused the sign-in", e)
 		}
 	}

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http/httptest"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -53,13 +54,13 @@ func TestMailboxHistory(t *testing.T) {
 	p.round()
 	p.h.moves("a", "Projects/Roof")
 	p.round()
-	for _, path := range []string{"/api/history?resource=copies&id=1", "/api/changes?consumer=x", "/api/changes?after=0"} {
+	for _, path := range []string{"/api/history?resource=copies&id=1", "/history?resource=copies&id=1", "/history", "/api/changes?consumer=x", "/api/changes?after=0"} {
 		r := httptest.NewRequest("GET", path, nil)
 		r.Host = "localhost"
 		w := httptest.NewRecorder()
 		p.a.as(Identity{Role: "admin", User: 3}).Handler().ServeHTTP(w, r)
 		b := w.Body.String()
-		if strings.Contains(b, "cop_") || strings.Contains(b, `"copies"`) || strings.Contains(b, "Roof") {
+		if strings.Contains(b, "cop_") || strings.Contains(b, "copies") || strings.Contains(b, "Roof") {
 			at := max(strings.Index(b, "cop_"), strings.Index(b, `"copies"`), strings.Index(b, "Roof"))
 			t.Errorf("%s shows %.300s", path, b[max(0, at-200):])
 		}
@@ -227,5 +228,299 @@ func TestMailboxManyFolders(t *testing.T) {
 		if e := p.a.collect(context.Background(), p.b); e != nil || len(p.a.state.all("emails")) != 2 {
 			t.Error("both", both, e, "emails", len(p.a.state.all("emails")))
 		}
+	}
+}
+
+// Trouble at the provider loses no email, however long it takes.
+func TestMailboxOutage(t *testing.T) {
+	for _, both := range []bool{true, false} {
+		for _, how := range []string{"NO", "cut"} {
+			p := openBoth(t, "MOVE UIDPLUS")
+			p.b.Both = both
+			p.h.put("INBOX", "a", true)
+			p.round()
+			for i := range 5 {
+				p.h.put("INBOX", fmt.Sprint("n", i), false)
+			}
+			for range 30 {
+				p.h.Lock()
+				if how == "NO" {
+					p.h.refuse = "UID FETCH"
+				} else {
+					p.h.cutFirst = "UID FETCH"
+				}
+				p.h.Unlock()
+				p.a.collect(context.Background(), p.b)
+				p.at = p.at.Add(time.Minute)
+			}
+			p.h.Lock()
+			p.h.refuse, p.h.cutFirst = "", ""
+			p.h.Unlock()
+			for range 5 {
+				p.a.collect(context.Background(), p.b)
+				p.at = p.at.Add(time.Hour)
+			}
+			miss := ""
+			for i := range 5 {
+				if !strings.Contains(fmt.Sprint(p.a.state.all("emails")), fmt.Sprint("About n", i)) {
+					miss += fmt.Sprint(" n", i)
+				}
+			}
+			if problem := p.a.state.find("boxes", 1)["problem"]; miss != "" || problem != nil {
+				t.Errorf("both=%v %s: missing%s, problem %v", both, how, miss, problem)
+			}
+		}
+	}
+}
+
+// An email that left a folder and came back is looked at again.
+func TestMailboxBackAgain(t *testing.T) {
+	for _, steady := range []bool{true, false} {
+		p := openBoth(t, "MOVE")
+		p.h.steady = steady
+		p.h.put("INBOX", "a", false)
+		p.round()
+		p.h.moves("a", "Projects/Roof")
+		p.round()
+		p.round()
+		p.h.moves("a", "Archief")
+		p.h.reads("a", true)
+		p.h.moves("a", "Projects/Roof")
+		for range 5 {
+			p.round()
+		}
+		if p.about("a")["unread"] == true {
+			t.Error("moved away and back, steady", steady)
+		}
+		// new numbers
+		p = openBoth(t, "MOVE")
+		p.h.steady = steady
+		p.h.put("INBOX", "a", false)
+		p.round()
+		p.h.moves("a", "Projects/Roof")
+		p.round()
+		p.round()
+		p.h.Lock()
+		f := p.h.in("Projects/Roof")
+		f.epoch += 50
+		f.list[0].id += 7
+		f.next += 7
+		f.list[0].read = true
+		p.h.change++
+		p.h.Unlock()
+		for range 5 {
+			p.round()
+		}
+		if p.about("a")["unread"] == true {
+			t.Error("new numbers, steady", steady)
+		}
+	}
+}
+
+// A folder that a list leaves out once is not gone. One that stays away is.
+func TestMailboxFolderAway(t *testing.T) {
+	p := openBoth(t, "MOVE")
+	p.h.put("INBOX", "a", true)
+	p.round()
+	p.h.moves("a", "Projects/Roof")
+	p.round()
+	p.h.Lock()
+	p.h.in("Projects/Roof").name = "hidden\x01"
+	p.h.Unlock()
+	p.round()
+	p.round()
+	if p.about("a")["state"] != "done" {
+		t.Error("two rounds without the folder:", p.about("a")["state"])
+	}
+	p.h.Lock()
+	p.h.in("hidden\x01").name = "Projects/Roof"
+	p.h.Unlock()
+	p.round()
+	p.round()
+	if p.about("a")["state"] != "done" {
+		t.Error("the folder is back:", p.about("a")["state"])
+	}
+	p.h.Lock()
+	p.h.folders = slices.DeleteFunc(p.h.folders, func(f *bothFolder) bool { return f.name == "Projects/Roof" })
+	p.h.Unlock()
+	for range 8 {
+		p.round()
+	}
+	if p.about("a")["state"] != "trash" {
+		t.Error("somebody deleted the folder:", p.about("a")["state"])
+	}
+}
+
+// Changes that break the connection keep others waiting for a few rounds at most.
+func TestMailboxManyBad(t *testing.T) {
+	p := openBoth(t, "MOVE UIDPLUS")
+	for i := range 20 {
+		p.h.put("INBOX", fmt.Sprint("m", i), true)
+	}
+	p.h.put("INBOX", "good", true)
+	p.h.put("INBOX", "seen", false)
+	p.round()
+	for i := range 20 {
+		p.does2(fmt.Sprint("m", i), "do", "done")
+	}
+	p.does2("good", "do", "done")
+	p.h.reads("seen", true)
+	p.h.before = func(c string) {
+		if strings.HasPrefix(c, "UID MOVE") && !strings.HasPrefix(c, "UID MOVE 21 ") {
+			p.h.Lock()
+			p.h.cutFirst = "UID MOVE"
+			p.h.Unlock()
+		}
+	}
+	good, seen := 0, 0
+	for i := 1; i <= 60; i++ {
+		p.a.collect(context.Background(), p.b)
+		p.at = p.at.Add(time.Minute)
+		if good == 0 && p.h.find("good") == "Archief" {
+			good = i
+		}
+		if seen == 0 && p.about("seen")["unread"] != true {
+			seen = i
+		}
+	}
+	if good == 0 || good > 8 || seen == 0 || seen > 2 {
+		t.Error("the good change in round", good, "and what was read in round", seen)
+	}
+}
+
+// A server that cannot move gets one copy, however often it refuses the rest.
+func TestMailboxOneCopy(t *testing.T) {
+	for _, grow := range []bool{true, false} {
+		p := openBoth(t, "UIDPLUS")
+		p.h.put("INBOX", "a", true)
+		p.round()
+		p.does2("a", "do", "done")
+		p.h.refuse = "UID STORE"
+		p.h.before = func(c string) {
+			if grow && strings.HasPrefix(c, "UID STORE") {
+				p.h.Lock()
+				for _, x := range p.h.in("Archief").list {
+					if !strings.HasSuffix(x.raw, "+\r\n") {
+						x.raw += "+\r\n"
+					}
+				}
+				p.h.Unlock()
+			}
+		}
+		for range 10 {
+			p.a.collect(context.Background(), p.b)
+			p.at = p.at.Add(time.Hour)
+		}
+		if n := len(p.h.in("Archief").list); n != 1 {
+			t.Error("sizes differ", grow, "copies:", n)
+		}
+	}
+}
+
+// What was sent waits when the provider does not say where it goes.
+func TestMailboxNoSentFolder(t *testing.T) {
+	p := openBoth(t, "MOVE UIDPLUS")
+	p.h.put("INBOX", "a", true)
+	p.round()
+	p.writes(1, "helper", "about", "talks/1", "to", "zoe@acme.example", "subject", "Re: About a", "body", "x")
+	p.leaves()
+	p.at = p.at.Add(5 * time.Minute)
+	f := p.h.in("Verzonden")
+	p.h.Lock()
+	f.flags = ""
+	p.h.Unlock()
+	e := p.a.collect(context.Background(), p.b)
+	p.h.Lock()
+	f.flags = `\Sent`
+	p.h.Unlock()
+	for range 4 {
+		p.at = p.at.Add(5 * time.Minute)
+		p.round()
+	}
+	if e == nil || len(f.list) != 1 {
+		t.Error("without a folder:", e, "afterwards:", len(f.list))
+	}
+}
+
+// A lost lock is no fault of a change, and changes nothing about the problem.
+func TestMailboxLockGone(t *testing.T) {
+	if os.Getenv("BK_CLOCKS_TEST_DATABASE") == "" {
+		t.Skip()
+	}
+	p := openBoth(t, "MOVE UIDPLUS")
+	p.h.put("INBOX", "a", true)
+	p.round()
+	p.h.refuse = "UID MOVE"
+	p.does2("a", "do", "done")
+	for range 5 {
+		p.a.collect(context.Background(), p.b)
+	}
+	problem := func() string { return argString(p.a.state.find("boxes", 1), "problem") }
+	if !strings.Contains(problem(), "not now") {
+		t.Fatal("problem:", problem())
+	}
+	p.h.refuse = ""
+	p.at = p.at.Add(time.Hour)
+	for range 5 {
+		p.h.before = func(c string) {
+			if !strings.HasPrefix(c, "LIST") {
+				return
+			}
+			p.h.before = nil
+			var pid int
+			if e := p.a.boxLocks.conn.QueryRowContext(context.Background(), "SELECT pg_backend_pid()").Scan(&pid); e != nil {
+				t.Error(e)
+			}
+			p.a.db.Exec("SELECT pg_terminate_backend($1)", pid)
+			time.Sleep(100 * time.Millisecond)
+		}
+		p.round()
+		if p.h.find("a") != "INBOX" || !strings.Contains(problem(), "not now") {
+			t.Fatal("without the lock:", p.h.find("a"), problem())
+		}
+	}
+	p.round()
+	if p.h.find("a") != "Archief" || problem() != "" {
+		t.Error("with it:", p.h.find("a"), problem())
+	}
+}
+
+// An email that cannot be read is named, also after a restart, and comes in as
+// soon as the server hands it over.
+func TestMailboxLeftOut(t *testing.T) {
+	p := openBoth(t, "MOVE UIDPLUS")
+	p.h.put("INBOX", "a", true)
+	p.round()
+	p.h.put("INBOX", "bad", true)
+	p.h.put("INBOX", "b", true)
+	stop := true
+	p.h.before = func(c string) {
+		if stop && c == "UID FETCH 2 (UID FLAGS BODY.PEEK[])" {
+			p.h.Lock()
+			p.h.cutFirst = c
+			p.h.Unlock()
+		}
+	}
+	for range 6 {
+		p.a.collect(context.Background(), p.b)
+		p.at = p.at.Add(time.Minute)
+	}
+	box := p.a.state.find("boxes", 1)
+	if len(p.a.state.all("emails")) != 2 || !strings.Contains(argString(box, "problem"), "(1)") || !strings.HasSuffix(argString(box, "seen"), " 0=2") {
+		t.Error("left out:", len(p.a.state.all("emails")), box)
+	}
+	p.does2("b", "do", "done")
+	p.a.collect(context.Background(), p.b)
+	if at := p.h.find("b"); at != "Archief" {
+		t.Error("the other one:", at)
+	}
+	p.a.boxWork.mu.Lock()
+	p.a.boxWork.bad, p.a.boxWork.paused, p.a.boxWork.steady = nil, nil, nil // The server starts again.
+	p.a.boxWork.mu.Unlock()
+	stop = false
+	p.round()
+	box = p.a.state.find("boxes", 1)
+	if len(p.a.state.all("emails")) != 3 || box["problem"] != nil || strings.Contains(argString(box, "seen"), "=") {
+		t.Error("handed over:", len(p.a.state.all("emails")), box)
 	}
 }

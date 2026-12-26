@@ -33,10 +33,10 @@ func (a *Engine) journal(w http.ResponseWriter, r *http.Request) {
 	id := parseID(r.URL.Query().Get("id"))
 	res := a.resource(route)
 	ns := a.db.schema
-	stmt := "SELECT revision,model,recorded,principal,origin,events,(SELECT coalesce(jsonb_agg(jsonb_build_object('route',resource,'id',record_id) ORDER BY resource,record_id),'[]') FROM " + ns + "record_changes d WHERE d.revision=c.revision) FROM " + ns + "commits c ORDER BY revision DESC LIMIT 50"
-	var args []any
+	stmt := "SELECT revision,model,recorded,principal,origin,events,(SELECT coalesce(jsonb_agg(jsonb_build_object('route',resource,'id',record_id) ORDER BY resource,record_id),'[]') FROM " + ns + "record_changes d WHERE d.revision=c.revision AND d.resource<>$1) FROM " + ns + "commits c ORDER BY revision DESC LIMIT 50"
+	args := []any{a.copiesRoute()}
 	if route != "" {
-		if res == nil || id < 1 {
+		if res == nil || id < 1 || route == a.copiesRoute() {
 			result(w, nil, missing)
 			return
 		}

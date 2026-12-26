@@ -177,6 +177,7 @@ type postHost struct {
 	later        bool
 	open, asked  []string
 	letters      int
+	says         map[string]string // other answers, and empty ends the connection
 }
 
 func newPostHost(t *testing.T, secure *tls.Config, later bool, can string) *postHost {
@@ -219,6 +220,13 @@ func (h *postHost) serve(c net.Conn) {
 		}
 		h.Unlock()
 		word, _, _ := strings.Cut(line, " ")
+		if x, ok := h.says[word]; ok {
+			if x == "" {
+				return
+			}
+			fmt.Fprint(c, x+"\r\n")
+			continue
+		}
 		switch word {
 		case "EHLO":
 			fmt.Fprintf(c, "250-here\r\n%s250 AUTH PLAIN\r\n", map[bool]string{true: "250-" + h.can + "\r\n"}[h.can != "" && !safe])
@@ -297,5 +305,31 @@ func TestMailSecure(t *testing.T) {
 	}
 	if e := (&Mailer{Server: "mail.example:25", Security: "none", From: "a@us.example"}).send(context.Background(), &letter{}); e == nil || !strings.Contains(e.Error(), "no secure") {
 		t.Error("far away without encryption:", e)
+	}
+}
+
+// Trouble before the encryption passes, so the email is tried again. What a
+// server says about a sign-in is not repeated.
+func TestMailTrouble(t *testing.T) {
+	a := newAuthority(t)
+	good := a.certificates()[""]
+	for name, x := range map[string]struct {
+		says  map[string]string
+		again bool
+	}{
+		"not now":          {map[string]string{"STARTTLS": "454 not available for now"}, true},
+		"too busy":         {map[string]string{"EHLO": "421 too busy", "HELO": "421 too busy"}, true},
+		"gone at hello":    {map[string]string{"EHLO": ""}, true},
+		"gone at STARTTLS": {map[string]string{"STARTTLS": ""}, true},
+		"never":            {map[string]string{"EHLO": "250 AUTH PLAIN"}, false},
+		"wrong password":   {map[string]string{"AUTH": "535 you said AGFkYQBzZWNyZXQtd29yZA=="}, false},
+	} {
+		h := newPostHost(t, good, true, "STARTTLS")
+		h.says = x.says
+		m := &Mailer{Server: h.address, User: "ada", Password: "secret-word", From: "ada@us.example", Authority: a.file}
+		e := m.send(context.Background(), &letter{id: 1, from: []string{"ada@us.example"}, to: []string{"zoe@acme.example"}, raw: []byte("Subject: x\r\n\r\nx\r\n")})
+		if fault, ok := e.(*mailFault); !ok || fault.again != x.again || strings.Contains(e.Error(), "AGFk") || h.letters != 0 {
+			t.Errorf("%s: %v", name, e)
+		}
 	}
 }

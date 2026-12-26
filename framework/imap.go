@@ -120,6 +120,8 @@ type imapLink struct {
 	n    int
 	can  map[string]bool // what the server knows, in capitals
 	open string          // the folder that is open
+	may  func() error    // tells before a change whether it is still allowed
+	made *boxWork        // remembers the copies we made
 	host string          // goes before the numbering of a folder, so that another server never fits
 }
 
@@ -464,13 +466,16 @@ func (a *Engine) collect(ctx context.Context, b BoxServer) error {
 	stopped := ctx
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
 	defer cancel()
-	id, seen, before := 0, "", ""
+	id, seen, before, room := 0, "", "", 0
 	if e := a.looks(func(p *post) {
 		if p == nil {
 			return
 		}
 		if box := p.find(b.Address); box != nil {
 			id, seen, before = num(box["id"]), p.kept(box, p.Seen), p.kept(box, p.Problem)
+			if f := p.boxes.fieldOrNil(p.Seen); f != nil {
+				room = cmp.Or(f.Limit, 300)
+			}
 		}
 	}); e != nil {
 		return e
@@ -489,6 +494,7 @@ func (a *Engine) collect(ctx context.Context, b BoxServer) error {
 	inbox, sent, _ := strings.Cut(strings.TrimPrefix(seen, bothMark), " ")
 	sent, _, _ = strings.Cut(sent, " ")
 	since := a.now().AddDate(0, 0, -cmp.Or(b.Days, 30))
+	until, _ := ctx.Deadline()
 	problem := ""
 	c, e := b.open(ctx)
 	if e == nil {
@@ -512,7 +518,7 @@ func (a *Engine) collect(ctx context.Context, b BoxServer) error {
 			return nil
 		}
 		if b.Both {
-			if seen, e = a.keepBoth(&boxRound{b: b, c: c, box: id, take: take, since: since, lock: lock, again: func() (*imapLink, error) { return b.open(ctx) }, stopped: func() bool { return stopped.Err() != nil }}, seen); e == nil {
+			if seen, e = a.keepBoth(&boxRound{b: b, c: c, box: id, take: take, since: since, lock: lock, until: until, room: room, again: func() (*imapLink, error) { return b.open(ctx) }, stopped: func() bool { return stopped.Err() != nil }}, seen); e == nil {
 				c.do("LOGOUT")
 			}
 		} else if inbox, e = c.folder("INBOX", inbox, false, since, take); e == nil {
@@ -537,8 +543,11 @@ func (a *Engine) collect(ctx context.Context, b BoxServer) error {
 			problem = "The mailbox answers: " + refusal.text
 		}
 	}
-	if stopped.Err() != nil {
+	if stopped.Err() != nil || errors.Is(e, errAway) {
 		problem = before // We went away, and the mailbox did nothing wrong.
+	}
+	if errors.Is(e, errAway) {
+		e = nil
 	}
 	if e := a.boxNote(id, seen, problem); e != nil {
 		return e
