@@ -1,6 +1,7 @@
 package binnenkern
 
 import (
+	"cmp"
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
@@ -42,6 +43,9 @@ type Step struct {
 	// Do runs a named action on the record, with the sequences that action
 	// starts. A record the action does not fit is left alone.
 	Do string `json:"Do,omitempty"`
+	// With answers what that action asks for, such as the date of the document
+	// it makes.
+	With Row `json:"With,omitempty"`
 	// Add puts more lines on the record itself, behind the ones it has, such as
 	// the part of an order line that leaves from another place.
 	Add *LineRule `json:"Add,omitempty"`
@@ -147,7 +151,7 @@ func (a *Engine) validateFlows() error {
 			if step.If != "" && !a.checkIf(step.If, made, a.eachSource(a.resource(f.Resource), step.Each, made)...) {
 				return fail
 			}
-			if (step.Each != "" || step.Split != nil) && (step.Of == "" || len(step.Set) == 0) {
+			if (step.Each != "" || step.Split != nil) && (step.Of == "" || len(step.Set) == 0 && (step.Do == "" || step.Split != nil)) {
 				return fail
 			}
 			if step.When != "" && a.config.Views[a.on(step, f)][step.When] == nil {
@@ -213,9 +217,12 @@ func (a *Engine) validateFlows() error {
 			}
 			if step.Do != "" {
 				n++
-				if d, ok := a.config.Actions[step.Do]; !ok || !d.unattended() || d.Resource != a.on(step, f) {
+				if d, ok := a.config.Actions[step.Do]; !ok || !d.unattended() && !a.supplied(d, step.With, made, a.eachSource(r, step.Each, made)...) || d.Resource != a.on(step, f) {
 					return fail
 				}
+			}
+			if len(step.With) > 0 && (step.Do == "" || a.config.Actions[step.Do].unattended()) {
+				return fail
 			}
 			if n != 1 {
 				return fail
@@ -259,6 +266,26 @@ func ofNew(value any) bool {
 // unattended reports whether an action needs nothing from a person.
 func (d Action) unattended() bool {
 	return d.Event == "" && d.Extension == nil && !d.watched() && d.Creates == nil && len(d.Inputs) == 0
+}
+
+// supplied tells whether With has all that an action asks for, so that it can
+// run without a person. A list to choose from stays with a person.
+func (a *Engine) supplied(d Action, with Row, made []string, from ...*Resource) bool {
+	if d.Event != "" || d.Extension != nil || d.watched() || d.Attach != nil || d.Self != "" || d.Forgets != nil || d.Creates != nil && len(d.Creates.First) > 0 {
+		return false
+	}
+	for _, k := range d.Inputs {
+		_, given := with[k]
+		if _, limited := d.Choices[k]; limited && given || !given && !slices.Contains(d.Optional, k) {
+			return false
+		}
+	}
+	for k, v := range with {
+		if !slices.Contains(d.Inputs, k) || !a.checkValue(a.input(d, k), v, made, from...) {
+			return false
+		}
+	}
+	return true
 }
 
 // loops follows the actions a sequence runs into the sequences they start.
@@ -393,7 +420,7 @@ func (a *Engine) advance(s *State, run *Run, now time.Time) error {
 			if err != nil {
 				return err
 			}
-			run.History = append(run.History, fmt.Sprintf("updated %d %s", done, a.on(step, f)))
+			run.History = append(run.History, fmt.Sprintf("%s %d %s", cmp.Or(step.Do, "updated"), done, a.on(step, f)))
 			continue
 		}
 		if step.Of != "" {
@@ -430,7 +457,11 @@ func (a *Engine) advance(s *State, run *Run, now time.Time) error {
 				run.History = append(run.History, "skipped "+step.Do)
 				continue
 			}
-			if _, err := a.runOn(s, to, target, step.Do); err != nil {
+			with := Row{}
+			for k, v := range step.With {
+				with[k] = a.valueOf(s, v, run.Made, record{r, x})
+			}
+			if _, err := a.runOn(s, to, target, step.Do, with); err != nil {
 				return err
 			}
 			run.History = append(run.History, "ran "+step.Do)
@@ -520,16 +551,32 @@ func (a *Engine) advance(s *State, run *Run, now time.Time) error {
 	return nil
 }
 
-// runOn runs an action that asks for nothing, with the sequences it starts.
-func (a *Engine) runOn(s *State, to *Resource, target Row, name string) (Row, error) {
+// runOn runs an action that no person has to look at, with the sequences it
+// starts. With holds what the action asks for.
+func (a *Engine) runOn(s *State, to *Resource, target Row, name string, with Row) (Row, error) {
 	d := a.config.Actions[name]
+	for k, v := range with {
+		if f := a.input(d, k); v == nil && !slices.Contains(d.Optional, k) || v != nil && !f.check(v) {
+			return nil, fmt.Errorf("%s needs a valid %s", strings.ToLower(a.caption(d, name)), strings.ToLower(f.Label))
+		}
+	}
 	values := Row{to.prefix() + "_version": target["version"]}
+	if d.Creates == nil {
+		maps.Copy(values, with)
+	}
 	maps.Copy(values, a.effects(d, target))
 	// The action starts its own runs. What this one made stays here.
 	made := s.made
 	s.made = nil
 	defer func() { s.made = made }()
 	updated, err := a.applyOperation(s, *to, num(target["id"]), values, true, name)
+	if err == nil && d.Creates != nil {
+		var created Row
+		if created, err = a.create(s, d.Creates, to, updated, nil, with, nil); err == nil && created != nil {
+			s.made = map[string]int{d.Creates.Create: num(created["id"])}
+			updated = s.find(to.Route, num(target["id"]))
+		}
+	}
 	if err == nil {
 		err = a.trigger(s, *to, nil, updated, name)
 	}
@@ -589,6 +636,20 @@ func (a *Engine) setEach(s *State, step Step, f Flow, source record, made map[st
 		}
 		target := s.find(to.Route, id)
 		if target == nil || seen[id] || step.When != "" && !a.eligible(Action{Resource: to.Route, Scope: step.When}, target) {
+			continue
+		}
+		if step.Do != "" {
+			if d := a.config.Actions[step.Do]; !a.eligible(d, target) || a.held(to.Route, target) {
+				continue
+			}
+			seen[id] = true
+			with := Row{}
+			for k, v := range step.With {
+				with[k] = a.valueOf(s, v, made, from...)
+			}
+			if _, e := a.runOn(s, to, target, step.Do, with); e != nil {
+				return 0, e
+			}
 			continue
 		}
 		seen[id] = true

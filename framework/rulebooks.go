@@ -305,7 +305,7 @@ func (t *ruling) sound() error {
 				if failed != nil {
 					return
 				}
-				if n.op == 's' || n.op == 'h' || n.op == 'g' || n.op == 'e' {
+				if strings.ContainsRune("shge", rune(n.op)) || n.op == equalChoice || n.op == inTime {
 					failed = fmt.Errorf("%s: use amounts by their name, min(), max(), ratio() and up()", t.label(line))
 				}
 				if n.op != 'f' || n.name == enteredName || t.values[n.name] != nil {

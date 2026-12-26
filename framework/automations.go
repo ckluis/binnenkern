@@ -974,7 +974,7 @@ func (a *Engine) takeStep(s *State, c *automating, r *Resource, row, run, rule R
 		if why := a.unavailable(step.Action, row, true); why != "" {
 			return "", fmt.Errorf("%s: %s", a.heading(d, step.Action), why)
 		}
-		_, e := w.runOn(s, r, row, step.Action)
+		_, e := w.runOn(s, r, row, step.Action, nil)
 		return a.heading(d, step.Action), e
 	case "create":
 		to := w.resource(step.Create)

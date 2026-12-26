@@ -1106,7 +1106,7 @@ func (a *Engine) carryOut(p *parcel, d Dealing, put func(s *State, status, why, 
 			if x = s.find(to.Route, id); !a.eligible(act, x) {
 				return out, refused{conflict, a.refusalOf(act, x)}
 			}
-			if _, e = w.runOn(&s, to, x, d.Then); e != nil {
+			if _, e = w.runOn(&s, to, x, d.Then, nil); e != nil {
 				return out, e
 			}
 		}

@@ -18,10 +18,12 @@ import (
 // sum(sol_remaining, needed), and then count the records in it only. min(),
 // max() and ratio() take two amounts, and a yes/no field counts as 1 or 0.
 // given(field) is 1 when a field has a value, and is(field, Value) when a
-// choice is that one. same(a, b) is 1 when two choices are equal. It holds no conditions and no side effects, so the
-// catalog can publish it and every surface shows the same amount.
+// choice is that one. same(a, b) is 1 when two choices are equal, and by(a, b)
+// when both days are there and the first is not later than the second. It holds
+// no conditions and no side effects, so the catalog can publish it and every
+// surface shows the same amount.
 type formula struct {
-	op          byte // n number, f field, s sum, h highest, < min, > max, : ratio, ^ up, g given, e is, = same, or one of + - * /
+	op          byte // n number, f field, s sum, h highest, < min, > max, : ratio, ^ up, g given, e is, = same, d by, or one of + - * /
 	value       *big.Rat
 	name        string
 	view        string
@@ -52,6 +54,9 @@ const roundUp = '^'
 // equalChoice compares two fields with a choice, such as two currencies, or two
 // links to the same list.
 const equalChoice = '='
+
+// inTime compares two days.
+const inTime = 'd'
 
 var pairs = map[string]byte{"min": '<', "max": '>', "ratio": ':'}
 
@@ -143,14 +148,17 @@ func (p *formulaParser) term(depth int) (*formula, error) {
 		out.name = x.name
 		return out, nil
 	}
-	if (word == "given" || word == "is" || word == "same") && p.peek() == '(' {
+	if (word == "given" || word == "is" || word == "same" || word == "by") && p.peek() == '(' {
 		inner, _, closed := strings.Cut(p.src[p.at+1:], ")")
 		name, value, two := strings.Cut(inner, ",")
 		name, value = strings.TrimSpace(name), strings.TrimSpace(value)
-		if !closed || !ident.MatchString(name) || two == (word == "given") || word == "same" && !ident.MatchString(value) || two && value == "" {
-			return nil, fmt.Errorf("write given(field), is(field, Value) or same(field, field)")
+		if !closed || !ident.MatchString(name) || two == (word == "given") || (word == "same" || word == "by") && !ident.MatchString(value) || two && value == "" {
+			return nil, fmt.Errorf("write given(field), is(field, Value), same(field, field) or by(day, day)")
 		}
 		p.at += len(inner) + 2
+		if word == "by" {
+			return &formula{op: inTime, name: name, view: value}, nil
+		}
 		if word == "same" {
 			return &formula{op: equalChoice, name: name, view: value}, nil
 		}
@@ -350,6 +358,13 @@ func (a *Engine) checkFormulas() error {
 						e = fmt.Errorf("%s compares %s with %s, which are not alike", f.Name, n.name, n.view)
 					}
 					return
+				case inTime:
+					for _, name := range []string{n.name, n.view} {
+						if src = r.field(name); src == nil || src.protected() || src.Type != "date" {
+							e = fmt.Errorf("%s cannot compare the day in %s", f.Name, name)
+						}
+					}
+					return
 				case 'g', 'e':
 					src = r.field(n.name)
 					if src == nil || src.protected() || src.Formula != "" || n.op == 'e' && !slices.Contains(src.Enum, n.view) {
@@ -471,6 +486,18 @@ func (a *Engine) calculate(s *State, r Resource, x Row) (bool, error) {
 				return nil, fmt.Errorf("unknown field %s", n.name)
 			}
 			if one.isCode() && two.isCode() && a.currencyOf(r, one.Name, x) == a.currencyOf(r, two.Name, x) || x[one.Key] == x[two.Key] {
+				return big.NewRat(1, 1), nil
+			}
+			return new(big.Rat), nil
+		case inTime:
+			one, two := r.field(n.name), r.field(n.view)
+			if one == nil || two == nil {
+				return nil, fmt.Errorf("unknown field %s", n.name)
+			}
+			// Days are written year first, so the text sorts like the calendar.
+			day, _ := x[one.Key].(string)
+			last, _ := x[two.Key].(string)
+			if day != "" && last != "" && day <= last {
 				return big.NewRat(1, 1), nil
 			}
 			return new(big.Rat), nil

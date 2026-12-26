@@ -339,7 +339,7 @@ func (a *Engine) measures(r *Resource, n *formula) ([]currencies, error) {
 			return nil, nil
 		}
 		return []currencies{{}}, nil
-	case 'g':
+	case 'g', inTime:
 		return []currencies{{}}, nil
 	case 'e':
 		if f := r.field(n.name); f.isCode() && n.view == a.config.AccountingCurrency {

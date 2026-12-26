@@ -93,7 +93,7 @@ func (a *Engine) moveUp(s *State) error {
 					break
 				}
 				one := num(x["id"])
-				if _, e := a.runOn(s, r, x, q.Do); e != nil {
+				if _, e := a.runOn(s, r, x, q.Do, nil); e != nil {
 					return e
 				}
 				if old := a.state.find(route, one); q.News != "" && old != nil && a.eligible(d, old) {
