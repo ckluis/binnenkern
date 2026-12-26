@@ -24,7 +24,8 @@ type Billing struct {
 	Quantity, Number string
 	// Was is the quantity of a line before it changed, on a charge for more of
 	// it. The quantity on the first day of a period counts for all of it. More
-	// is billed for the rest of the period, and less counts from the next one.
+	// is billed for the rest of the period. Less counts from the next one, or
+	// from its day as far as more was not billed yet.
 	// A change on a day that is not up for billing yet waits with a Share of 0.
 	Was string `json:"Was,omitempty"`
 	// To is the quantity after a change, and Paid the most that those days were
@@ -63,7 +64,8 @@ type BillingAgreement struct {
 	Start string `json:"Start,omitempty"`
 	Since string `json:"Since,omitempty"`
 	// Log is a text in which the framework keeps since when it plans the
-	// charges, and the days of every pause.
+	// charges, whether one was ever on a document, how the agreement ended, and
+	// the days of every pause.
 	Log string
 	// When is a choice, and Later its value for a period that is billed when it
 	// is over. Without it every period is billed when it begins.
@@ -96,9 +98,8 @@ type BillingPrice struct{ Price, Day string }
 // line. The framework ties it to the charge that covers its day.
 type BillingUsage struct {
 	Resource, Line, Charge, Date string
-	// Taken is a number of the charge: what was billed in the same period
-	// before, for use that is reported after an agreement ended. The part that
-	// is free counts it too.
+	// Taken is a number of the charge: what was used in the same period on
+	// other charges that are settled. The part that is free counts it too.
 	Taken string `json:"Taken,omitempty"`
 }
 
@@ -438,6 +439,69 @@ func (a *Engine) restsOf(s *State, b Billing, of, line *Resource, id int, going,
 	return rests, raised, nil
 }
 
+// billedWord follows the first day in a Log once a charge was on a document.
+// endedWord follows it when the agreement ended, with the date that its next
+// document had, and nowWord when it ended before everything was billed.
+const (
+	billedWord = " billed"
+	endedWord  = " ended "
+	nowWord    = " now"
+)
+
+// logOf reads the first line of the Log of an agreement.
+func (a *Engine) logOf(b Billing, of *Resource, x Row) (ran bool, grid time.Time, now bool) {
+	line, _, _ := strings.Cut(argString(x, of.field(b.Agreement.Log).Key), "\n")
+	line, end, ended := strings.Cut(line, endedWord)
+	if ended {
+		end, now = strings.CutSuffix(end, nowWord)
+		grid, _ = dated(end)
+	}
+	return strings.HasSuffix(line, billedWord), grid, now
+}
+
+// logged writes the first line of the Log of an agreement.
+func (a *Engine) logged(s *State, b Billing, r, of *Resource, id int, going, running bool) error {
+	k := of.field(b.Agreement.Log).Key
+	x, was := s.find(of.Route, id), a.state.find(of.Route, id)
+	routine := a.config.Schedules.Items[b.Agreement.Schedule]
+	line, rest, _ := strings.Cut(argString(x, k), "\n")
+	first, _, ended := strings.Cut(line, endedWord)
+	if running && !strings.HasSuffix(first, billedWord) {
+		first += billedWord
+	}
+	switch {
+	case going:
+		line = first
+	case ended:
+		line = first + line[strings.Index(line, endedWord):]
+	default:
+		line = first
+		if was != nil && argString(was, of.field(routine.Date).Key) != "" && a.eligible(Action{Resource: of.Route, Scope: b.Agreement.Scope}, was) {
+			line += endedWord + argString(was, of.field(routine.Date).Key)
+			until := ""
+			if name := routine.Repeat.Until; name != "" {
+				until = argString(x, of.field(name).Key)
+			}
+			left := slices.ContainsFunc(s.where(r.Route, r.field(b.Link).Key, float64(id)), func(y Row) bool {
+				open, _ := b.open(r, y)
+				return open && decimal(y[r.field(b.Quantity).Key]).Sign() > 0
+			})
+			if until >= a.day(0) || left {
+				line += nowWord
+			}
+		}
+	}
+	text := line + "\n" + rest
+	if text == argString(x, k) {
+		return nil
+	}
+	before := maps.Clone(x)
+	x = s.edit(of.Route, id)
+	x[k] = text
+	a.touch(*of, x)
+	return a.carry(s, *of, before, x)
+}
+
 func (a *Engine) planBill(s *State, b Billing, r, of, line *Resource, id int) error {
 	x := s.find(of.Route, id)
 	if x == nil {
@@ -481,7 +545,23 @@ func (a *Engine) planBill(s *State, b Billing, r, of, line *Resource, id int) er
 	if e != nil {
 		return e
 	}
+	// A line that joins an agreement later counts from the next bill on.
+	running := false
+	for _, list := range charges {
+		for _, y := range list {
+			if _, fresh := b.open(r, y); !fresh {
+				running = true
+			}
+		}
+	}
+	if e := a.logged(s, b, r, of, id, going, running); e != nil {
+		return e
+	}
 	x = s.find(of.Route, id)
+	ran, grid, now := a.logOf(b, of, x)
+	if dueSet {
+		grid = next
+	}
 	length := routine.Repeat.length(of, x)
 	anchor := 0
 	if routine.Repeat.Day != "" {
@@ -500,24 +580,33 @@ func (a *Engine) planBill(s *State, b Billing, r, of, line *Resource, id int) er
 		e := a.keepCharge(s, r, y, Row{key(r, b.Document): nil})
 		return s.find(r.Route, num(y["id"])), e
 	}
-	// empty keeps the days of a charge and bills none of them for now.
-	empty := func(y Row) error {
+	// empty keeps the days of a charge and bills none of them for now. The price
+	// is then the one of a full period.
+	empty := func(y Row, full *big.Rat) error {
 		want := Row{key(r, b.Share): 0.0}
 		if b.Part != "" {
 			want[key(r, b.Part)] = 0.0
+			if full != nil {
+				want[key(r, b.Price)] = a.in(*r, *r.field(b.Price), y).round(full)
+			}
 		} else {
 			want[key(r, b.Price)] = 0.0
 		}
 		return a.keepCharge(s, r, y, want)
 	}
-	// A line that joins an agreement later counts from the next bill on.
-	running := false
-	for _, list := range charges {
-		for _, y := range list {
-			if _, fresh := b.open(r, y); !fresh {
-				running = true
-			}
+	// parts is how many periods some days are.
+	parts := func(d billDays) *big.Rat { return periodsIn(d.from, d.through, grid, length, anchor) }
+	// period is the whole period with a day.
+	period := func(t time.Time) (d billDays) {
+		if grid.IsZero() {
+			return
 		}
+		n := 0
+		for ; n < mostPeriods && !stepped(grid, length, anchor, n).After(t); n++ {
+		}
+		for ; n > -mostPeriods && stepped(grid, length, anchor, n).After(t); n-- {
+		}
+		return billDays{from: stepped(grid, length, anchor, n), through: stepped(grid, length, anchor, n+1).AddDate(0, 0, -1)}
 	}
 	known := map[int]bool{}
 	for _, z := range a.lineRows(*s, line.Route, id) {
@@ -616,6 +705,22 @@ func (a *Engine) planBill(s *State, b Billing, r, of, line *Resource, id int) er
 		if limited && final.Before(limit) {
 			limit = final
 		}
+		if used && old != nil && was != nil {
+			before := farDay
+			if t, ok := day(of, was, routine.Repeat.Until); ok {
+				before = t
+			}
+			if t, ok := day(line, old, l.Until); ok && t.Before(before) {
+				before = t
+			}
+			if limit.Before(before) {
+				for _, y := range a.unbilledUse(s, b, r, at) {
+					if d := argString(y, a.resource(b.Usage.Resource).field(b.Usage.Date).Key); d > dayText(limit) {
+						return fmt.Errorf("%s has use on %s that is not billed yet. Choose that day or a later one, or remove that use", a.recordTitle(*line, z), a.readableDay(d))
+					}
+				}
+			}
+		}
 		// unit is the price of a full period on a charge.
 		unit := func(y Row) *big.Rat {
 			price, share := decimal(y[key(r, b.Price)]), decimal(y[key(r, b.Share)])
@@ -689,11 +794,11 @@ func (a *Engine) planBill(s *State, b Billing, r, of, line *Resource, id int) er
 			if open, _ := b.open(r, y); open || b.Paid == "" || y[key(r, b.Left)] == true || decimal(y[key(r, b.Share)]).Sign() == 0 {
 				return new(big.Rat)
 			}
-			before := decimal(y[key(r, b.Was)])
-			if paid := decimal(y[key(r, b.Paid)]); paid.Cmp(before) > 0 {
-				before = paid
+			n := new(big.Rat).Sub(decimal(y[key(r, b.To)]), decimal(y[key(r, b.Paid)]))
+			if n.Sign() < 0 {
+				n.SetInt64(0)
 			}
-			return before.Sub(decimal(y[key(r, b.To)]), before)
+			return n
 		}
 		// number is the quantity of a period that begins on a day. What is billed
 		// already as a change is not billed again when the period comes back.
@@ -720,7 +825,7 @@ func (a *Engine) planBill(s *State, b Billing, r, of, line *Resource, id int) er
 			if !billed && (!begun || running) && ahead && !used {
 				from = next
 			}
-			if !billed && len(planned) > 0 && (running || !shifted) {
+			if !billed && len(planned) > 0 && (running || ran || !shifted) {
 				// Days that were up for billing stay so while other lines go on.
 				if t := stretch(planned[0]).from; t.Before(from) {
 					from = t
@@ -743,6 +848,13 @@ func (a *Engine) planBill(s *State, b Billing, r, of, line *Resource, id int) er
 				if from = own; begun && start.After(from) {
 					from = start
 				}
+			}
+			if old == nil && running && !ownDay && l.From != "" {
+				// It joined later, and stays so when nothing is billed any more.
+				z = s.edit(line.Route, at)
+				z[key(line, l.From)] = dayText(from)
+				a.touch(*line, z)
+				own, ownDay = from, true
 			}
 			through := next.AddDate(0, 0, -1)
 			if ahead && !used {
@@ -816,8 +928,8 @@ func (a *Engine) planBill(s *State, b Billing, r, of, line *Resource, id int) er
 					list = append(list, one)
 				}
 			}
-			if used && ends {
-				list = append(list, a.lateUse(s, b, r, at, limit, mains, list)...)
+			if used && ends && !now {
+				list = append(list, a.lateUse(s, b, r, at, limit, mains, list, period)...)
 			}
 			slices.SortStableFunc(list, func(x, y billDays) int { return x.from.Compare(y.from) })
 		}
@@ -854,6 +966,13 @@ func (a *Engine) planBill(s *State, b Billing, r, of, line *Resource, id int) er
 		}
 		var current []Row
 		for i, one := range list {
+			if p := period(one.from); used && going && one.kept == nil && !p.from.IsZero() {
+				// A last day that was taken back can leave one period on two charges.
+				one.taken = a.usedOn(s, b, r, mains, func(z Row) bool {
+					d := stretch(z)
+					return p.has(d.from) && p.has(d.through)
+				})
+			}
 			y := same[i]
 			if y == nil && one.kept == nil {
 				y = free(func(y Row) bool { return y[key(r, b.Document)] == nil && !stretch(y).from.After(limit) })
@@ -863,7 +982,16 @@ func (a *Engine) planBill(s *State, b Billing, r, of, line *Resource, id int) er
 				share = periodsIn(one.from, one.through, next, length, anchor)
 			} else if one.kept != nil {
 				all := stretch(one.kept)
-				share = new(big.Rat).Mul(decimal(one.kept[key(r, b.Share)]), big.NewRat(daysFrom(one.from, one.through), daysFrom(all.from, all.through)))
+				share = decimal(one.kept[key(r, b.Share)])
+				if one.from != all.from || one.through != all.through {
+					part := big.NewRat(daysFrom(one.from, one.through), daysFrom(all.from, all.through))
+					if full := new(big.Rat); !grid.IsZero() {
+						if full = parts(all); full.Sign() > 0 {
+							part = new(big.Rat).Quo(parts(one), full)
+						}
+					}
+					share = part.Mul(part, share)
+				}
 			}
 			want := Row{key(r, b.Number): number(one.from), key(r, b.Link): float64(id), key(r, b.Line): float64(at), key(r, b.Kind): kind, key(r, b.From): dayText(one.from), key(r, b.Through): dayText(one.through), key(r, b.Share): r.field(b.Share).round(share)}
 			if one.kept != nil {
@@ -913,7 +1041,7 @@ func (a *Engine) planBill(s *State, b Billing, r, of, line *Resource, id int) er
 		for _, y := range planned {
 			linked := y[key(r, b.Document)] != nil
 			if stretch(y).from.After(limit) && (linked || going && (!billed || stretch(y).from.Before(covered))) {
-				if e := empty(y); e != nil {
+				if e := empty(y, unit(y)); e != nil {
 					return e
 				}
 				continue
@@ -944,7 +1072,7 @@ func (a *Engine) planBill(s *State, b Billing, r, of, line *Resource, id int) er
 		// A change within days that are on a document already, or go on the next.
 		// Without a first day, the days before the first bill were billed elsewhere.
 		elsewhere := !begun && !ownDay
-		if !billed && !begun && !running && ahead && !used {
+		if !billed && !begun && !running && !ran && ahead && !used {
 			covered, billed = next.AddDate(0, 0, -1), true
 		}
 		slices.SortFunc(extra, byDay)
@@ -969,14 +1097,51 @@ func (a *Engine) planBill(s *State, b Billing, r, of, line *Resource, id int) er
 		counting := len(mains)
 		if going && b.Paid != "" {
 			for _, y := range changes {
-				t, to := stretch(y).through.AddDate(0, 0, 1), decimal(y[key(r, b.To)])
-				if more(y).Sign() == 0 || t.After(limit) || !slices.ContainsFunc(mains, func(z Row) bool {
-					return stretch(z).has(t) && stretch(z).from.Before(t) && z[key(r, b.Number)] != nil && decimal(z[key(r, b.Number)]).Cmp(to) < 0
-				}) || slices.ContainsFunc(changes, func(z Row) bool {
-					return partOf(z, y) || stretch(z).has(t) && decimal(z[key(r, b.To)]).Cmp(to) >= 0 && decimal(z[key(r, b.Share)]).Sign() > 0
-				}) {
+				to, first := decimal(y[key(r, b.To)]), time.Time{}
+				if more(y).Sign() == 0 {
 					continue
 				}
+				for _, z := range mains {
+					// The first day that is billed for less than there was.
+					t := stretch(y).through.AddDate(0, 0, 1)
+					if d := stretch(z); d.from.After(t) {
+						t = d.from
+					}
+					if !stretch(z).has(t) || t.After(limit) || !first.IsZero() && !t.Before(first) || z[key(r, b.Number)] == nil || decimal(z[key(r, b.Number)]).Cmp(to) >= 0 || decimal(after(t)).Cmp(to) < 0 {
+						continue
+					}
+					if !slices.ContainsFunc(changes, func(z Row) bool {
+						open, _ := b.open(r, z)
+						return !open && stretch(z).has(t) && decimal(z[key(r, b.To)]).Cmp(to) >= 0 && decimal(z[key(r, b.Share)]).Sign() > 0
+					}) {
+						first = t
+					}
+				}
+				var part Row
+				for _, z := range changes {
+					if partOf(z, y) {
+						part = z
+					}
+				}
+				if part != nil {
+					if open, _ := b.open(r, part); open && !first.IsZero() && !stretch(part).from.Equal(first) {
+						if e := a.keepCharge(s, r, part, Row{key(r, b.From): dayText(first)}); e != nil {
+							return e
+						}
+						for _, list := range [][]Row{extra, changes} {
+							for i, z := range list {
+								if z["id"] == part["id"] {
+									list[i] = s.find(r.Route, num(z["id"]))
+								}
+							}
+						}
+					}
+					continue
+				}
+				if first.IsZero() {
+					continue
+				}
+				t := first
 				z := Row{"id": float64(max(s.Sequences[r.Route], s.last(r.Route)) + 1), "version": 1.0, key(r, b.Left): false, key(r, b.Link): float64(id), key(r, b.Line): float64(at), key(r, b.Kind): b.Kinds.Extra,
 					key(r, b.From): dayText(t), key(r, b.Through): dayText(t), key(r, b.Share): 0.0, key(r, b.Price): 0.0, key(r, b.Number): y[key(r, b.To)], key(r, b.Was): y[key(r, b.Was)], key(r, b.To): y[key(r, b.To)]}
 				a.fill(s, *r, Row{}, z, Row{}, true)
@@ -1010,17 +1175,26 @@ func (a *Engine) planBill(s *State, b Billing, r, of, line *Resource, id int) er
 					}
 					continue
 				}
-				// It ended, so only days after the last one can go.
-				all, days := stretch(y), int64(0)
-				if decimal(y[key(r, b.Share)]).Sign() == 0 || !all.through.After(limit) {
+				// It ended, so only days after the last one and of a pause can go.
+				all := stretch(y)
+				share := decimal(y[key(r, b.Share)])
+				left := all.without(append([]billDays{{from: limit.AddDate(0, 0, 1), through: farDay}}, rests...))
+				if share.Sign() == 0 || len(left) == 1 && left[0].from == all.from && left[0].through == all.through {
 					continue
 				}
-				want := Row{}
-				if !all.from.After(limit) {
-					days = daysFrom(all.from, limit)
-					want[key(r, b.Through)] = dayText(limit)
+				want, sum, days := Row{}, new(big.Rat), int64(0)
+				for _, d := range left {
+					if days += daysFrom(d.from, d.through); !grid.IsZero() {
+						sum.Add(sum, parts(d))
+					}
+					want[key(r, b.Through)] = dayText(d.through)
 				}
-				share := new(big.Rat).Mul(decimal(y[key(r, b.Share)]), big.NewRat(days, daysFrom(all.from, all.through)))
+				if grid.IsZero() {
+					sum.Mul(share, big.NewRat(days, daysFrom(all.from, all.through)))
+				}
+				if sum.Cmp(share) < 0 {
+					share = sum
+				}
 				want[key(r, b.Share)] = r.field(b.Share).round(share)
 				priced(want, unit(y), share, y)
 				if e := a.keepCharge(s, r, y, want); e != nil {
@@ -1076,7 +1250,11 @@ func (a *Engine) planBill(s *State, b Billing, r, of, line *Resource, id int) er
 					// back from a document still need to know the one from before.
 					e := error(nil)
 					if counting > 0 || len(list) > 0 && list[0].from.Before(at) {
-						e = a.keepCharge(s, r, y, Row{key(r, b.Through): dayText(at), key(r, b.Share): 0.0, key(r, b.Price): 0.0, key(r, b.Left): true})
+						want := Row{key(r, b.Through): dayText(at), key(r, b.Share): 0.0, key(r, b.Price): 0.0, key(r, b.Left): true}
+						if b.Paid != "" {
+							want[key(r, b.Paid)] = y[key(r, b.To)]
+						}
+						e = a.keepCharge(s, r, y, want)
 					} else {
 						e = drop(y)
 					}
@@ -1088,6 +1266,12 @@ func (a *Engine) planBill(s *State, b Billing, r, of, line *Resource, id int) er
 			}
 			if last.After(limit) {
 				last = limit
+			}
+			for _, z := range changes {
+				// A later change to less takes over on its day.
+				if d := stretch(z).from; !goesOn(z) && d.After(at) && !d.After(last) && decimal(z[key(r, b.To)]).Cmp(decimal(y[key(r, b.To)])) < 0 && s.find(r.Route, num(z["id"])) != nil {
+					last = d.AddDate(0, 0, -1)
+				}
 			}
 			// Some of these days may have been billed for another quantity or price
 			// than others. What is left to pay is an average over all of them.
@@ -1132,7 +1316,7 @@ func (a *Engine) planBill(s *State, b Billing, r, of, line *Resource, id int) er
 			var most *billDays // The days up to the last one with something to pay.
 			mostSum, mostPrice := new(big.Rat), new(big.Rat)
 			for f := at; !waits && !f.After(last); {
-				t, paid, full := last, before, (*big.Rat)(nil)
+				t, paid, full := last, (*big.Rat)(nil), (*big.Rat)(nil)
 				all := slices.ContainsFunc(levels, func(z level) bool { return z.all && z.has(f) })
 				for _, z := range levels {
 					if z.from.After(f) && !z.from.After(t) {
@@ -1145,10 +1329,13 @@ func (a *Engine) planBill(s *State, b Billing, r, of, line *Resource, id int) er
 						if z.whole != nil {
 							full = z.whole
 						}
-						if z.n.Cmp(paid) > 0 && !(all && z.billed) {
+						if (paid == nil || z.n.Cmp(paid) > 0) && !(all && z.billed) {
 							paid = z.n
 						}
 					}
+				}
+				if paid == nil {
+					paid = before
 				}
 				if full != nil {
 					// Days of a pause are on no charge.
@@ -1173,6 +1360,9 @@ func (a *Engine) planBill(s *State, b Billing, r, of, line *Resource, id int) er
 			}
 			if sum.Sign() == 0 {
 				want := Row{key(r, b.Through): dayText(at), key(r, b.Share): 0.0, key(r, b.Price): 0.0, key(r, b.Left): false}
+				if b.Paid != "" {
+					want[key(r, b.Paid)] = y[key(r, b.To)]
+				}
 				if e := a.keepCharge(s, r, y, want); e != nil {
 					return e
 				}
@@ -1217,11 +1407,11 @@ func (a *Engine) planBill(s *State, b Billing, r, of, line *Resource, id int) er
 // lateUse lists the days of use that was reported after the last document of an
 // agreement that ended. What was billed in the same period before has taken its
 // part of what is free.
-func (a *Engine) lateUse(s *State, b Billing, r *Resource, line int, limit time.Time, mains []Row, open []billDays) (out []billDays) {
+func (a *Engine) lateUse(s *State, b Billing, r *Resource, line int, limit time.Time, mains []Row, open []billDays, period func(time.Time) billDays) (out []billDays) {
 	used := a.resource(b.Usage.Resource)
 	from, through := r.field(b.From).Key, r.field(b.Through).Key
 	type late struct{ first, last, from, through string }
-	groups := map[int]*late{}
+	groups := map[string]*late{}
 	for _, y := range a.unbilledUse(s, b, r, line) {
 		// A charge that came back takes the use of its days.
 		d := argString(y, used.field(b.Usage.Date).Key)
@@ -1235,10 +1425,13 @@ func (a *Engine) lateUse(s *State, b Billing, r *Resource, line int, limit time.
 				id, whole = num(z["id"]), late{"", "", argString(z, from), argString(z, through)}
 			}
 		}
-		one := groups[id]
+		if p := period(t); !p.from.IsZero() && (id == 0 || whole.from >= dayText(p.from) && whole.through <= dayText(p.through)) {
+			whole.from, whole.through = dayText(p.from), dayText(p.through)
+		}
+		one := groups[whole.from]
 		if one == nil {
 			one = &late{d, d, whole.from, whole.through}
-			groups[id] = one
+			groups[whole.from] = one
 		}
 		one.first, one.last = min(one.first, d), max(one.last, d)
 	}
@@ -1246,22 +1439,29 @@ func (a *Engine) lateUse(s *State, b Billing, r *Resource, line int, limit time.
 		if one.from == "" {
 			one.from, one.through = one.first, one.last
 		}
-		taken := new(big.Rat)
-		for _, z := range mains {
-			if z[r.field(b.Kind).Key] != b.Kinds.Usage || z[r.field(b.Document).Key] == nil || argString(z, through) < one.from || argString(z, from) > one.through {
-				continue
-			}
-			for _, y := range s.where(used.Route, used.field(b.Usage.Charge).Key, z["id"]) {
-				for _, name := range used.field(b.Usage.Charge).uses(a, r) {
-					taken.Add(taken, decimal(y[used.field(name).Key]))
-				}
-			}
-		}
+		taken := a.usedOn(s, b, r, mains, func(z Row) bool { return argString(z, through) >= one.from && argString(z, from) <= one.through })
 		f, _ := dated(one.first)
 		t, _ := dated(one.last)
 		out = append(out, billDays{from: f, through: t, taken: taken})
 	}
 	return out
+}
+
+// usedOn adds up what was used on some of the charges.
+func (a *Engine) usedOn(s *State, b Billing, r *Resource, charges []Row, some func(z Row) bool) *big.Rat {
+	used, sum := a.resource(b.Usage.Resource), new(big.Rat)
+	link := used.field(b.Usage.Charge)
+	for _, z := range charges {
+		if z[r.field(b.Kind).Key] != b.Kinds.Usage || !some(z) {
+			continue
+		}
+		for _, y := range s.where(used.Route, link.Key, z["id"]) {
+			for _, name := range link.uses(a, r) {
+				sum.Add(sum, decimal(y[used.field(name).Key]))
+			}
+		}
+	}
+	return sum
 }
 
 // checkChanges refuses a new change before another one of the same line, and
@@ -1519,7 +1719,7 @@ func (a *Engine) usedLater(s *State, route string, b Billing, r Resource, id int
 	if last != "" && date > last {
 		return fmt.Errorf("%s ends on %s. Use from after that is not billed", a.recordTitle(*line, z), a.readableDay(last))
 	}
-	if last == "" && (y[of.field(routine.Date).Key] == nil || !a.eligible(Action{Resource: of.Route, Scope: b.Agreement.Scope}, y)) {
+	if _, _, now := a.logOf(b, of, y); (last == "" || now) && (y[of.field(routine.Date).Key] == nil || !a.eligible(Action{Resource: of.Route, Scope: b.Agreement.Scope}, y)) {
 		return fmt.Errorf("%s has ended, so its use is not billed any more", a.recordTitle(*of, y))
 	}
 	return nil
@@ -1556,6 +1756,30 @@ func (a *Engine) closeBill(s *State, schedule string, id int) error {
 					return e
 				}
 			}
+		}
+	}
+	return nil
+}
+
+// endBill writes down that the schedule itself ended an agreement, so what was
+// used and is not on a document yet can still be billed.
+func (a *Engine) endBill(s *State, schedule string, id int, date string) error {
+	for route, b := range a.config.Billings {
+		if b.Agreement.Schedule != schedule {
+			continue
+		}
+		of := a.resource(a.resource(route).field(b.Link).Ref)
+		k := of.field(b.Agreement.Log).Key
+		line, rest, planned := strings.Cut(argString(s.find(of.Route, id), k), "\n")
+		if !planned || strings.Contains(line, endedWord) {
+			continue
+		}
+		before := maps.Clone(s.find(of.Route, id))
+		x := s.edit(of.Route, id)
+		x[k] = line + endedWord + date + "\n" + rest
+		a.touch(*of, x)
+		if e := a.carry(s, *of, before, x); e != nil {
+			return e
 		}
 	}
 	return nil

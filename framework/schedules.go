@@ -708,6 +708,11 @@ func (a *Engine) moveOn(s *State, action string, id int) (bool, error) {
 		if e := a.closeBill(s, name, id); e != nil {
 			return true, e
 		}
+		if values[x.Date] == nil {
+			if e := a.endBill(s, name, id, dayText(from)); e != nil {
+				return true, e
+			}
+		}
 		if y := s.find(x.Resource, id); y != nil {
 			values[r.prefix()+"_version"] = y["version"]
 		}

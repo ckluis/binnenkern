@@ -75,7 +75,7 @@ func leases(t *testing.T, changes ...string) string {
 		table("dues", "due_due", "due", field("due_lse_fk", "integer", ""), field("due_lsl_fk", "integer", maybe+`,"cleared":true`), field("due_kind", "string", `,"enum":["Period","Used","More"]`), field("due_from", "date", ""), field("due_through", "date", ""),
 			field("due_share", "number", `,"default":1`), field("due_price", "number", `,"default":0`+money), field("due_left", "boolean", `,"default":false`), field("due_bil_fk", "integer", maybe), field("due_state", "string", `,"enum":["Draft","Sent","Cancelled"],"follows":"due_bil_fk.bil_status","derived":true,"optional":true`),
 			field("due_now", "number", maybe), field("due_free", "number", `,"follows":"due_lsl_fk.lsl_free","while":"planned","keep":true,"derived":true,"optional":true`),
-			field("due_to", "number", `,"default":0`), field("due_was", "number", `,"default":0,"from":"due_lsl_fk.lsl_quantity"`), field("due_used", "number", `,"formula":"sum(use_count)"`), field("due_over", "number", `,"formula":"max(0, due_used - max(0, due_free - due_taken))"`), field("due_paid", "number", `,"default":0`), field("due_taken", "number", `,"default":0`), field("due_part", "number", `,"default":1`), field("due_more", "number", `,"formula":"max(0, due_to - max(due_was, due_paid))"`),
+			field("due_to", "number", `,"default":0`), field("due_was", "number", `,"default":0,"from":"due_lsl_fk.lsl_quantity"`), field("due_used", "number", `,"formula":"sum(use_count)"`), field("due_over", "number", `,"formula":"max(0, due_used - max(0, due_free - due_taken))"`), field("due_paid", "number", `,"default":0`), field("due_taken", "number", `,"default":0`), field("due_part", "number", `,"default":1`), field("due_more", "number", `,"formula":"max(0, due_to - due_paid)"`),
 			field("due_quantity", "number", `,"formula":"(due_now * is(due_kind, Period) + due_over * is(due_kind, Used) + due_more * is(due_kind, More)) * due_part"`)),
 		table("uses", "use_use", "use", field("use_lsl_fk", "integer", ""), field("use_due_fk", "integer", `,"optional":true,"derived":true`), field("use_date", "date", ""), field("use_count", "number", `,"minimum":0`)),
 		table("bills", "bill_bil", "bil", field("bil_lse_fk", "integer", ""), field("bil_status", "string", `,"enum":["Draft","Sent","Cancelled"],"default":"Draft"`), field("bil_date", "date", ""), field("bil_amount", "number", `,"formula":"sum(bln_amount)"`+money)),
@@ -282,13 +282,13 @@ func TestBillings(t *testing.T) {
 	now = now.AddDate(0, 0, 20)
 	act("extend", "leases", id, `,"due_lsl_fk":1,"due_to":14,"due_from":"2027-01-22"`, 200)
 	is("more seats", dues(id), "Seat Period 2027-02-01..2027-02-28 14 x 31; Call Used 2027-01-01..2027-01-31 400 x 2; Seat More 2027-01-22..2027-01-31 4 x 10")
-	// Fewer seats count from the next bill.
+	// Fewer seats take over on their day. What is billed stays.
 	act("extend", "leases", id, `,"due_lsl_fk":1,"due_to":12,"due_from":"2027-01-25"`, 200)
-	is("fewer seats", dues(id), "Seat Period 2027-02-01..2027-02-28 12 x 31; Call Used 2027-01-01..2027-01-31 400 x 2; Seat More 2027-01-22..2027-01-31 4 x 10; Seat More 2027-01-25..2027-01-31 0 x 7")
+	is("fewer seats", dues(id), "Seat Period 2027-02-01..2027-02-28 12 x 31; Call Used 2027-01-01..2027-01-31 400 x 2; Seat More 2027-01-22..2027-01-24 4 x 3; Seat More 2027-01-25..2027-01-31 2 x 7")
 	act("extend", "leases", id, `,"due_lsl_fk":1,"due_to":15,"due_from":"2027-01-23"`, 422)
 	is("steps", steps(id), "2026-12-20 New 310; 2027-01-21 More 124; 2027-01-21 Less -62")
 	until("2027-02-01")
-	is("second bill", strings.Split(bills(id), "; ")[1], "2027-02-01 1212: Seat 2027-02-01..2027-02-28 12x31 Call 2027-01-01..2027-01-31 400x2 Seat 2027-01-22..2027-01-31 4x10")
+	is("second bill", strings.Split(bills(id), "; ")[1], "2027-02-01 1198: Seat 2027-02-01..2027-02-28 12x31 Call 2027-01-01..2027-01-31 400x2 Seat 2027-01-22..2027-01-24 4x3 Seat 2027-01-25..2027-01-31 2x7")
 
 	// The new price counts from March, and calls of February keep the old one.
 	use(2, 101, "2027-02-10")
@@ -376,10 +376,10 @@ func TestBillings(t *testing.T) {
 	for _, x := range []string{`"due_to":5,"due_from":"2027-11-16"`, `"due_to":4,"due_from":"2027-11-20"`, `"due_to":6,"due_from":"2027-12-01"`, `"due_to":9,"due_from":"2028-01-31"`} {
 		act("extend", "leases", plan, fmt.Sprintf(`,"due_lsl_fk":%d,%s`, desk, x), 200)
 	}
-	is("later changes", dues(plan), "Desk Period 2027-10-01..2027-11-30 2 x 60; Desk More 2027-11-16..2027-11-30 3 x 15; Desk More 2027-11-20..2027-11-30 0 x 11; Desk More 2027-12-01..2027-12-01 2 x 0; Desk More 2028-01-31..2028-01-31 3 x 0")
+	is("later changes", dues(plan), "Desk Period 2027-10-01..2027-11-30 2 x 60; Desk More 2027-11-16..2027-11-19 3 x 4; Desk More 2027-11-20..2027-11-30 2 x 11; Desk More 2027-12-01..2027-12-01 0 x 0; Desk More 2028-01-31..2028-01-31 0 x 0")
 	until("2027-11-01")
-	is("bill with a later change", bills(plan), "2027-11-01 165: Desk 2027-10-01..2027-11-30 2x60 Desk 2027-11-16..2027-11-30 3x15")
-	is("the change after it", dues(plan), "Desk More 2028-01-31..2028-01-31 3 x 0; Desk Period 2027-12-01..2027-12-31 6 x 30")
+	is("bill with a later change", bills(plan), "2027-11-01 154: Desk 2027-10-01..2027-11-30 2x60 Desk 2027-11-16..2027-11-19 3x4 Desk 2027-11-20..2027-11-30 2x11")
+	is("the change after it", dues(plan), "Desk More 2028-01-31..2028-01-31 0 x 0; Desk Period 2027-12-01..2027-12-31 6 x 30")
 	until("2028-01-01")
 	is("the last change", strings.Split(bills(plan), "; ")[2], "2028-01-01 182.91: Desk 2028-01-31..2028-01-31 3x0.97 Desk 2028-01-01..2028-01-31 6x30")
 
