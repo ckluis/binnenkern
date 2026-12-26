@@ -24,7 +24,7 @@ func bank(t testing.TB, change func(string) string) string {
 		return fmt.Sprintf(`{"route":%q,"table":%q,"fields":[%s]}`, route, table, strings.Join(fields, ","))
 	}
 	model := "[" + strings.Join([]string{
-		table("users", "user_usr", "usr", field("usr_name", "string", ""), field("usr_code", "string", "")),
+		table("users", "user_usr", "usr", field("usr_name", "string", ""), field("usr_code", "string", `,"optional":true`)),
 		table("banks", "bank_bnk", "bnk", field("bnk_name", "string", ""), field("bnk_balance", "number", `,"unit":"USD","signed":true,"formula":"sum(bkl_amount)"`)),
 		table("bank_lines", "bank_line_bkl", "bkl", field("bkl_bnk_fk", "integer", ""), field("bkl_status", "string", `,"enum":["Open","Matched"],"default":"Open"`), field("bkl_date", "date", ""), field("bkl_amount", "number", `,"unit":"USD","signed":true`), field("bkl_text", "string", `,"limit":60`), field("bkl_batch", "string", `,"optional":true,"limit":80`),
 			field("bkl_matched", "number", `,"unit":"USD","signed":true,"formula":"sum(ent_amount)"`)),
@@ -232,7 +232,7 @@ func TestImportStaysInSight(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	seed = []byte(strings.Replace(string(seed), `{"id":1,"version":1,"name":"Ada","code":"A-1815"}`, `{"id":1,"version":1,"name":"Ada"},{"id":2,"version":1,"name":"Bo"}`, 1))
+	seed = []byte(strings.Replace(string(seed), `{"id":1,"version":1,"name":"Ada","code":"A-1815"}`, `{"id":1,"version":1,"name":"Ada","code":"A-1815"},{"id":2,"version":1,"name":"Bo"}`, 1))
 	if e = os.WriteFile(filepath.Join(dir, "seed.json"), seed, 0o600); e != nil {
 		t.Fatal(e)
 	}
