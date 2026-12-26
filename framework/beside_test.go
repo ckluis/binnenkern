@@ -21,6 +21,7 @@ func scattered(change ...string) []string {
 	return append([]string{
 		`{"route":"asks"`, strings.Join([]string{
 			table("heaps", "heap_hea", "hea", field("hea_god_fk", "integer", ""), field("hea_frm_fk", "integer", ""), field("hea_free", "number", "")),
+			table("tills", "till_til", "til", field("til_name", "string", ""), field("til_frm_fk", "integer", "")),
 			table("moves", "move_mve", "mve", field("mve_name", "string", ""), field("mve_frm_fk", "integer", "")),
 			table("move_lines", "move_line_mvl", "mvl", field("mvl_mve_fk", "integer", ""), field("mvl_position", "integer", ""), field("mvl_oln_fk", "integer", ""), field("mvl_before", "number", `,"from":"mvl_oln_fk.oln_count","derived":true,"default":0`), field("mvl_count", "number", ""), field("mvl_rest", "number", `,"formula":"mvl_before - mvl_count","minimum":0,"refusal":"The order asks for less."`)),
 		}, ",") + `,{"route":"asks"`,
@@ -28,8 +29,8 @@ func scattered(change ...string) []string {
 		`{"name":"buy_status"`, field("buy_frm_fk", "integer", `,"optional":true`) + `,{"name":"buy_status"`,
 		`"buy_lines":{`, `"move_lines":{"Parent":"moves","Link":"mvl_mve_fk","Position":"mvl_position","Minimum":1},"buy_lines":{`,
 		`"Views":{`, `"Views":{"firms":{"named":[{"Field":"frm_name","Op":"present"}]},`,
-		`"book":{`, `"part":{"Description":"Let a part leave from another firm.","Resource":"orders","Inputs":["mve_frm_fk"],"Creates":{"Create":"moves","Values":{"mve_name":"$ord_name"},"Lines":[{"Into":"move_lines","Each":"order_lines","Inputs":["mvl_count"],"Nonzero":"mvl_count","Upto":["$hea_free"],"Beside":{"heaps":{"hea_god_fk":"$oln_god_fk","hea_frm_fk":"$mve_frm_fk"}},"Values":{"mvl_oln_fk":"$oln_id","mvl_count":"$oln_count"}}]}},"gather":{"Description":"Make a list for each firm.","Resource":"orders"},"book":{`,
-		`"Workflows":{`, `"Workflows":{"parting":{"Resource":"orders","On":"part","Steps":[{"Each":"move_lines","Of":"$mvl_oln_fk","Set":{"oln_count":"$mvl_rest"}},{"Add":{"Into":"order_lines","Each":"move_lines","Nonzero":"oln_count","Values":{"oln_god_fk":"$mvl_oln_fk.oln_god_fk","oln_price":"$mvl_oln_fk.oln_price","oln_count":"$mvl_count","oln_frm_fk":"$new.moves.mve_frm_fk"}}}]},"gathering":{"Resource":"orders","On":"gather","Steps":[{"Create":{"Create":"buys","Each":"firms","Scope":"named","Filled":true,"Nothing":"Nothing of this order lies at a firm.","Values":{"buy_name":"$ord_name","buy_frm_fk":"$frm_id"},"Lines":[{"Into":"buy_lines","Each":"order_lines","Link":"oln_ord_fk","Match":{"oln_frm_fk":"$buy_frm_fk"},"Marks":"oln_buy_fk","Nonzero":"byl_count","Values":{"byl_god_fk":"$oln_god_fk","byl_count":"$oln_count","byl_price":"$oln_price"}}]}}]},`,
+		`"book":{`, `"part":{"Description":"Let a part leave from another firm.","Resource":"orders","Inputs":["mve_frm_fk"],"Creates":{"Create":"moves","Values":{"mve_name":"$ord_name"},"Lines":[{"Into":"move_lines","Each":"order_lines","Inputs":["mvl_count"],"Nonzero":"mvl_count","Upto":["$hea_free"],"Beside":{"heaps":{"hea_god_fk":"$oln_god_fk","hea_frm_fk":"$mve_frm_fk"}},"Values":{"mvl_oln_fk":"$oln_id","mvl_count":"$oln_count"}}]}},"spread":{"Description":"Bring something to every firm.","Resource":"firms"},"gather":{"Description":"Make a list for each firm.","Resource":"orders"},"book":{`,
+		`"Workflows":{`, `"Workflows":{"spreading":{"Resource":"firms","On":"spread","Steps":[{"Create":{"Create":"tills","Each":"firms","Scope":"named","Values":{"til_name":"$frm_name","til_frm_fk":"$this.frm_id"}}}]},"parting":{"Resource":"orders","On":"part","Steps":[{"Each":"move_lines","Of":"$mvl_oln_fk","Set":{"oln_count":"$mvl_rest"}},{"Add":{"Into":"order_lines","Each":"move_lines","Nonzero":"oln_count","Values":{"oln_god_fk":"$mvl_oln_fk.oln_god_fk","oln_price":"$mvl_oln_fk.oln_price","oln_count":"$mvl_count","oln_frm_fk":"$new.moves.mve_frm_fk"}}}]},"gathering":{"Resource":"orders","On":"gather","Steps":[{"Create":{"Create":"buys","Each":"firms","Scope":"named","Filled":true,"Nothing":"Nothing of this order lies at a firm.","Values":{"buy_name":"$ord_name","buy_frm_fk":"$frm_id"},"Lines":[{"Into":"buy_lines","Each":"order_lines","Link":"oln_ord_fk","Match":{"oln_frm_fk":"$buy_frm_fk"},"Marks":"oln_buy_fk","Nonzero":"byl_count","Values":{"byl_god_fk":"$oln_god_fk","byl_count":"$oln_count","byl_price":"$oln_price"}}]}}]},`,
 	}, change...)
 }
 
@@ -88,6 +89,23 @@ func TestPartsFromOtherPlaces(t *testing.T) {
 	}
 	if len(seen) != 3 || seen[nil] != 3 || seen[buys[0]["buy_id"]]+seen[buys[1]["buy_id"]] != 3 {
 		t.Error(seen)
+	}
+}
+
+func TestARecordNamesItselfAmongOthers(t *testing.T) {
+	a, _ := bazaar(t, scattered()...)
+	var firms, tills []map[string]any
+	if e := json.Unmarshal([]byte(a.get("/api/firms")), &firms); e != nil || len(firms) < 2 {
+		t.Fatal(e, firms)
+	}
+	a.do("POST", "/api/actions/spread", fmt.Sprintf(`{"id":%v,"version":1}`, firms[1]["frm_id"]), 200)
+	if e := json.Unmarshal([]byte(a.get("/api/tills")), &tills); e != nil || len(tills) != len(firms) {
+		t.Fatal(e, tills)
+	}
+	for i, x := range tills {
+		if x["til_frm_fk"] != firms[1]["frm_id"] || x["til_name"] != firms[i]["frm_name"] {
+			t.Error(x)
+		}
 	}
 }
 

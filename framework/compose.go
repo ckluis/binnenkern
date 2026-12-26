@@ -118,6 +118,10 @@ func (a *Engine) matching(s *State, route string, source record) Row {
 	return nil
 }
 
+// thisRecord names the record a sequence runs on. A rule needs it when it goes
+// over other records of the same kind, such as from warehouse to warehouse.
+const thisRecord = "$this."
+
 // checkValue verifies a constant or a $reference against its target field.
 func (a *Engine) checkValue(target *Field, value any, made []string, from ...*Resource) bool {
 	if target == nil || target.Managed || target.Key == "id" || target.Key == "version" {
@@ -152,6 +156,9 @@ func (a *Engine) checkValue(target *Field, value any, made []string, from ...*Re
 		}
 		src := a.resource(route).field(key)
 		return src != nil && !src.protected() && src.Type == target.Type && src.Ref == target.Ref && !target.mixes(src)
+	}
+	if own, ok := strings.CutPrefix(ref, thisRecord); ok {
+		return len(from) > 0 && a.checkValue(target, "$"+own, made, from[len(from)-1])
 	}
 	first, next, related := strings.Cut(ref[1:], ".")
 	for _, r := range from {
@@ -232,6 +239,9 @@ func (a *Engine) valueOf(s *State, value any, made map[string]int, from ...recor
 			return float64(made[route])
 		}
 		return s.find(route, made[route])[a.resource(route).field(key).Key]
+	}
+	if own, ok := strings.CutPrefix(ref, thisRecord); ok && len(from) > 0 {
+		return a.valueOf(s, "$"+own, made, from[len(from)-1])
 	}
 	first, next, related := strings.Cut(ref[1:], ".")
 	for _, src := range from {

@@ -232,6 +232,9 @@ func (a *Engine) validateFlows() error {
 // the source itself, or a record the source links to.
 func (a *Engine) names(f *Field, value any, from ...*Resource) bool {
 	ref, _ := value.(string)
+	if own, ok := strings.CutPrefix(ref, thisRecord); ok {
+		return len(from) > 0 && a.names(f, "$"+own, from[len(from)-1])
+	}
 	ref, ok := strings.CutPrefix(ref, "$")
 	first, next, related := strings.Cut(ref, ".")
 	for _, r := range from {
