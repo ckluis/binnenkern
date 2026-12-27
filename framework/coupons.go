@@ -189,6 +189,9 @@ func (a *Engine) allowsCoupon(s *State, r Resource, before, x Row, action string
 			}
 		}
 		switch {
+		// Whoever tries the code of somebody else hears nothing about its dates.
+		case value(c.Customer) != nil && value(c.Customer) != x[party.Key] || !a.dealFor(s, *l, &r, x, deal):
+			return notTheirs{refuse("the code %s is not for this customer", code)}
 		case value(c.Active) != true || deal[on.field(p.Active).Key] != true || deal[on.field(p.Coded).Key] != true:
 			return refuse("the code %s is not in use", code)
 		case starts > today:
@@ -197,8 +200,6 @@ func (a *Engine) allowsCoupon(s *State, r Resource, before, x Row, action string
 			return refuse("the code %s has ended", code)
 		case where != "" && deal[on.field(where).Key] != true:
 			return refuse("the code %s does not count here", code)
-		case value(c.Customer) != nil && value(c.Customer) != x[party.Key] || !a.dealFor(s, *l, &r, x, deal):
-			return notTheirs{refuse("the code %s is not for this customer", code)}
 		}
 	}
 	most, _ := value(c.Most).(float64)

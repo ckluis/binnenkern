@@ -100,6 +100,16 @@ func pairKey(route string, one, two int) string {
 	return joinRecord(route, min(one, two)) + "-" + strconv.Itoa(max(one, two))
 }
 
+func pairOf(key string) (route string, one, two int) {
+	at := strings.LastIndex(key, "-")
+	if at < 0 {
+		return
+	}
+	route, one = splitRecord(key[:at])
+	two, _ = strconv.Atoi(key[at+1:])
+	return
+}
+
 // into says where a merged record went, or 0.
 func (s State) into(route string, id int) int { return s.Merged[joinRecord(route, id)] }
 
@@ -206,7 +216,6 @@ func (a *Engine) merge(s *State, r Resource, keep, other int, take []string) (ma
 			j.Given[f.Name] = given{mine[f.Key], x[f.Key]}
 		}
 	}
-	a.tiedBefore(s, r, keep, j)
 	return moved, a.noteJoining(s, r, j)
 }
 

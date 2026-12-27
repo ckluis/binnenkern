@@ -366,6 +366,33 @@ func (a *Engine) chosenBy(x Routine) []Row {
 	return rows
 }
 
+// checkActionWaits looks at what holds an action back.
+func (a *Engine) checkActionWaits() error {
+	for _, name := range sortedKeys(a.config.Actions) {
+		d := a.config.Actions[name]
+		if len(d.Without) == 0 {
+			if d.Of != "" {
+				return fmt.Errorf("action %s has Of without Without", name)
+			}
+			continue
+		}
+		r, at := a.resource(d.Resource), d.Resource
+		if d.Of != "" && r != nil {
+			f := r.field(d.Of)
+			if f == nil || f.Ref == "" {
+				return fmt.Errorf("action %s looks at no record through %s", name, d.Of)
+			}
+			at = f.Ref
+		}
+		for _, route := range sortedKeys(d.Without) {
+			if r == nil || a.resource(route) == nil || a.linkTo(route, at) == nil || a.config.Views[route][d.Without[route]] == nil {
+				return fmt.Errorf("action %s needs one link from %s to %s, and a view", name, route, at)
+			}
+		}
+	}
+	return nil
+}
+
 // linkedAs looks again at the records that refer to one of them.
 func (a *Engine) linkedAs(x Routine, row Row) bool {
 	at, key := x.Resource, row["id"]

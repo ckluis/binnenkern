@@ -2570,6 +2570,7 @@
   "{1} are written on the record they belong to",
   "{1} asks for {2}. Save first, then run it",
   "{1} at {2}",
+  "{1} became part of {2} after this merge, and that can no longer be taken back",
   "{1} became part of {2} after this merge. Take that back first",
   "{1} became part of {2} later. Take that back first",
   "{1} bytes",

@@ -2556,6 +2556,7 @@
   "{1} (you) (customer)": "{1} (u)",
   "{1} and {2} are newer than the merge and belong together, but {3} goes back and {4} stays. The merge stays as long as that is so": "{1} en {2} zijn van na de samenvoeging en horen bij elkaar, maar {3} gaat terug en {4} blijft. De samenvoeging blijft staan zolang dat zo is",
   "{1} and {2} were tied together since the merge, and they belong to different records. The merge stays as long as that is so": "{1} en {2} zijn sinds de samenvoeging aan elkaar gekoppeld, en ze horen bij verschillende records. De samenvoeging blijft staan zolang dat zo is",
+  "{1} became part of {2} after this merge, and that can no longer be taken back": "{1} is na deze samenvoeging opgegaan in {2}, en dat kan niet meer worden teruggedraaid",
   "{1} became part of {2} after this merge. Take that back first": "{1} is na deze samenvoeging opgegaan in {2}. Draai dat eerst terug",
   "{1} became part of {2} later. Take that back first": "{1} is later opgegaan in {2}. Draai dat eerst terug",
   "{1} comes first. It was opened again, and what belongs to it would end up here": "{1} gaat voor. Die is weer geopend, en wat daarbij hoort zou anders hier terechtkomen",

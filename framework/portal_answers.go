@@ -225,11 +225,21 @@ func (a *Engine) answerMarkFor(name string, id, party int) (string, error) {
 }
 
 // answerFits tells whether a secret opens a record. One from before its party
-// became part of another keeps working.
+// became part of another keeps working, and so does one from while they were
+// one after somebody took that back.
 func (a *Engine) answerFits(name string, c *PortalAnswer, x Row, mark string) bool {
 	f := a.resource(c.Resource).field(c.Party)
-	party := num(x[f.Key])
-	for _, one := range append([]int{party}, a.writer().state.absorbed(f.Ref, party)...) {
+	party, s := num(x[f.Key]), a.writer().state
+	may := append([]int{party}, s.absorbed(f.Ref, party)...)
+	for key := range s.Apart {
+		// Both that were one are noted as different.
+		if route, one, two := pairOf(key); route == f.Ref && one == party {
+			may = append(may, two)
+		} else if route == f.Ref && two == party {
+			may = append(may, one)
+		}
+	}
+	for _, one := range may {
 		if right, e := a.answerMarkFor(name, num(x["id"]), one); e == nil && hmac.Equal([]byte(right), []byte(mark)) {
 			return true
 		}

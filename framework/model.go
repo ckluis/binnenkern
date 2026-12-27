@@ -1265,6 +1265,9 @@ func (a *Engine) checkModel() error {
 	if err := a.checkActionEmails(); err != nil {
 		return err
 	}
+	if err := a.checkActionWaits(); err != nil {
+		return err
+	}
 	if err := a.checkSchedules(); err != nil {
 		return err
 	}
