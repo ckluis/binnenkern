@@ -2141,6 +2141,47 @@ A shop, a goods desk or a phone order needs lines faster than a table lets you t
 
 `data-then="/till"` on the page that follows takes the next scan too, and starts a new document with it. `data-scan="enter"` on a button lets the camera of a phone fill the same field.
 
+### Go on without a connection
+
+A shop cannot close because the internet is down. Declare in `Offline` which document a page may go on writing, and the form with `data-offline` keeps working: it finds products, reads bar codes and adds everything up on the device. What was finished waits there and is sent when the connection is back.
+
+```json
+"Offline": {"till": {
+  "Resource": "sales", "Page": "till", "Key": "tsl_key", "Action": "pay_sale",
+  "Session": {"Link": "tsl_shf_fk", "Open": "open", "Owner": "shf_usr_fk", "Gives": {"tsl_til_fk": "shf_til_fk"}},
+  "Lines": {"Resource": "sale_lines", "Item": "tsn_prd_fk", "Quantity": "tsn_quantity", "Scope": "offline",
+    "Asks": ["tsn_percent"], "Keeps": ["tsn_price", "tsn_name", "tsn_most", "tsn_rate"]},
+  "Payments": {"Resource": "sale_payments", "Way": "tsp_tnd_fk", "Amount": "tsp_amount", "Scope": "offline", "Keeps": ["tsp_name", "tsp_drawer"], "Cash": "tsp_drawer"},
+  "Asks": ["tsl_percent"], "Keeps": ["tsl_most"], "Total": "tsl_amount", "Days": 3,
+  "Kept": {"Resource": "offline_sales", "Key": "ofs_key", "Status": "ofs_status", "At": "ofs_at", "Reason": "ofs_reason", "Note": "ofs_note",
+    "Data": "ofs_data", "Amount": "ofs_amount", "Session": "ofs_shf_fk", "Person": "ofs_usr_fk", "Record": "ofs_tsl_fk",
+    "Waiting": "Waiting", "Booked": "Booked", "Aside": "Set aside", "Book": "book_offline_sale", "Day": "ofs_date", "Late": "tsl_late"},
+  "Devices": {"Resource": "till_devices", "Key": "tdv_key", "Name": "tdv_name", "Session": "tdv_shf_fk", "Person": "tdv_usr_fk",
+    "Heard": "tdv_heard", "Waiting": "tdv_waiting", "Amount": "tdv_amount"}}}
+```
+
+| Key | Meaning |
+| --- | --- |
+| `Resource`, `Page`, `Key`, `Action` | The document, the page that writes it, an optional unique text by which it is recognized, and the action that finishes it |
+| `Session` | What the person has open while they work, such as a shift at a till. `Open` is the view of those, `Owner` who works there, and `Gives` what the document takes from it. |
+| `Lines` | The lines, with the item, the quantity and the view of the items that may be sold. `Unit` and `Size` are for boxes. |
+| `Payments` | The ways to pay that need no connection. `Cash` says what goes into the drawer. |
+| `Asks`, `Keeps` | What somebody types, and what the rules fill in. `Keeps` comes from the server with a signature. |
+| `Total` | A calculated amount that has to come out the same on the server |
+| `Days` | How long the prices on the device count |
+| `Kept` | The list of everything that came in. `Book` is the action by which somebody books a waiting one, `Day` lets them choose another day, and `Late` marks a document that came after its session was closed. |
+| `Devices` | Optional. Which devices have prices for a session, and what still waits on them, so whoever closes it can see that. |
+
+On the page, put `data-offline="till"` on the form, a `data-offline-bar` for the line that says how it is, a `template` with `data-offline-item` for an item, and a dialog with `data-offline-done` for what is shown afterwards. An element with `data-offline-unsent` shows what still waits on this device, and a button with `data-offline-send` sends it now.
+
+**What counts as true.** The browser is not trusted. Prices, tax rates and limits carry a signature of the server over the company, the session, the person, the item, the quantity and the time. The server works the document out again. It books one that agrees by itself, at the price the customer paid and on the day it was made. Everything else waits with its reason: a price without a signature, prices that are too old, another total, a clock that is wrong or a closed month. Nothing is thrown away, because the customer has left with the goods.
+
+**Nothing counts twice.** The page gives each document a key of its own before it sends it. The server knows the key again, whoever sends it and however often. When an answer never came, the page asks what became of that key before it goes on.
+
+**What stays on the device.** The list of items with prices for the person who is signed in, and the documents that were not sent yet. No customers. Each document is removed as soon as the server confirms it. When somebody else signs in, the prices are removed. What still waits stays, and is sent under the name of who made it.
+
+**What it needs.** The page can only be opened again without a connection when the site uses HTTPS, or runs on the computer itself. Without HTTPS a page that is open goes on, but a reload has to wait. At most 5,000 items go along, and items with batches or serial numbers belong outside `Scope`. Fields that are not in `Asks` stay empty until the connection is back, and the page says so.
+
 ### Count along a list
 
 Somebody who picks an order or unpacks a delivery walks along lines that exist already and says how many are there. Mark an ordinary document form with `data-counts`:

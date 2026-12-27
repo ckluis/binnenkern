@@ -194,6 +194,9 @@ test('points pay no more than they are worth',()=>{
  // Less is still due than the points are worth.
  rows[1].cells.paid.value='55';rows[0].cells.paid.value='0';ctx.pay(form,4,'Points',undefined,undefined,'worth')
  assert.equal(rows.at(-1).cells.paid.value,'5.00')
+ // Nothing on it pays nothing, and not everything.
+ worth.dataset.value='0';rows[1].cells.paid.value='0';rows[0].cells.paid.value='0';ctx.pay(form,4,'Points',undefined,undefined,'worth')
+ assert.equal(rows.at(-1).cells.paid.value,'0.00')
 })
 test('every gift card at the till pays what is on it',()=>{
  const source=read('entry.js')

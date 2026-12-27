@@ -111,6 +111,7 @@ Open [Books](http://127.0.0.1:8188/app/books). Change the markup in `my-books/co
 | Can users write their own calculation rules? | [Rules that users write](docs/GUIDE.md#rules-that-users-write) |
 | How do I follow batches and serial numbers? | [Numbers, scanning and checks](docs/GUIDE.md#follow-batches-and-serial-numbers) |
 | How do I build a till or another fast entry screen? | [Enter lines fast](docs/GUIDE.md#enter-lines-fast) |
+| How does a page go on when the connection is down? | [Go on without a connection](docs/GUIDE.md#go-on-without-a-connection) |
 | How do I notice when a role gains a permission? | [Save what every role may do](docs/GUIDE.md#save-what-every-role-may-do) |
 | Do my tests notice a wrong rule? | [Make deliberate mistakes](docs/GUIDE.md#make-deliberate-mistakes) |
 | How do I print an invoice? | [Print documents](docs/GUIDE.md#print-documents) |

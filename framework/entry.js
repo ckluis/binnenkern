@@ -125,7 +125,7 @@
   cell(line,form.dataset.tender).value=id
   const input=cell(line,form.dataset.paid)
   // How much a card can pay is known when its number is.
-  const most=Number(upto&&one('[data-show="'+upto+'"]',form)?.dataset.value||0)||open
+  const limit=upto&&one('[data-show="'+upto+'"]',form),most=limit?Number(limit.dataset.value||0):open
   input.value=asks?'':(amount??Math.min(open,most)).toFixed(2)
   if(asks)line.dataset.asks=asks;else delete line.dataset.asks
   const text=one('[data-title]',line);if(text)text.textContent=title||''
