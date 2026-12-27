@@ -528,7 +528,7 @@ A number that somebody types or scans can name a record too, such as the number 
 
 `bare` keeps a code in capitals and without spaces and dashes, so it is found however it is written. The default `$code` makes one of twelve signs that nobody can guess, and an action can set it with `"Set": {"crd_name": "$code"}`. The person who types the number does not need the right to read the cards.
 
-`"look": true` next to `always` looks for a match and adds nothing. The link stays empty when there is none. This finds the promise of a service level for a priority:
+`"look": true` next to `always` looks for a match and adds nothing. The link stays empty when there is none. It looks again only when a value it matches on changes, so a card or price that is made later is not used for a record that was finished before. This finds the promise of a service level for a priority:
 
 ```json
 {"name": "iss_svt_fk", "derived": true, "optional": true, "infer": {"match": {"svt_svl_fk": "iss_svl_fk", "svt_priority": "iss_priority"}, "always": true, "look": true}}
@@ -2132,6 +2132,8 @@ A shop, a goods desk or a phone order needs lines faster than a table lets you t
 | `data-payments`, `data-tender`, `data-paid` | On the form: the lines that hold payments, their way to pay and their amount |
 | `data-tender`, `data-notes`, `data-note` | A button for one way to pay, and the box that offers the notes a customer is likely to hand over |
 | `data-asks="tsp_card"`, `data-holds="tsp_has"` | On a way to pay: the field that asks for a number, such as that of a gift card. Every number gets a line of its own. On the form: the field that says how much is on it. The line then pays what is still open, or as much as there is. |
+| `data-upto="tsl_had_worth"` | On a way to pay: the shown value that is the most it can pay, such as what the points of a customer are worth |
+| `data-party="tsl_acc_fk"`, `data-parties="accounts"` | On the form: the choice of the customer and its resource. A code that belongs to a customer, such as a loyalty card with `About` in `Codes`, chooses that customer. |
 | `data-kind="tsn_goods"`, `data-lead="0"` | On the form: the field that says what kind of line it is, which is written on the line for the design. In a line: the field to start with when the line is of that kind, such as what a gift card is worth. |
 | `data-needs="lines"`, `data-needs="paid"` | A button that waits for lines, or until `data-due` shows nothing left to pay |
 | `data-pieces="shf_counted"`, `data-worth="20"` | Fields that count notes and coins and add up to an amount |

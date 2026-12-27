@@ -66,6 +66,9 @@
     if(pack&&pack.length===1){beep(true);return put(pack[0].of,pack[0].about,count,'',pack[0])}
     const number=!found.length&&form.dataset.numbered&&all.filter(x=>x.ofRoute===from&&x.route!==form.dataset.packs)
     if(number&&number.length===1){beep(true);return put(number[0].of,number[0].about,count,number[0].title)}
+    // The card of a customer chooses that customer.
+    const who=!found.length&&form.dataset.party&&all.find(x=>x.ofRoute===form.dataset.parties),box=who&&form.elements.namedItem(form.dataset.party)
+    if(box){beep(true);return (box.closest('[data-picker]')||box).dispatchEvent(new CustomEvent('bk-choose',{detail:{id:who.of,name:who.about}}))}
     // A code of another document, such as a receipt, opens that document.
     const other=!found.length&&all.find(x=>(' '+(form.dataset.opens||'')+' ').includes(' '+x.route+' '))
     if(other){beep(true);return location.assign(pageBase+other.href)}
@@ -108,7 +111,7 @@
  const due=form=>Number(one('[data-due]',form)?.dataset.value||0)
  const paying=form=>form.dataset.payments&&table(form,form.dataset.payments)
  // Pay with one way, for what is still open or for a given amount.
- function pay(form,id,title,amount,asks){
+ function pay(form,id,title,amount,asks,upto){
   const lines=paying(form)
   // The usual way was only a suggestion, so another way takes its place.
   for(const old of all('[data-line][data-suggested]',lines))if(cell(old,form.dataset.tender).value!==String(id))dropLine(old)
@@ -122,7 +125,8 @@
   cell(line,form.dataset.tender).value=id
   const input=cell(line,form.dataset.paid)
   // How much a card can pay is known when its number is.
-  input.value=asks?'':(amount??open).toFixed(2)
+  const most=Number(upto&&one('[data-show="'+upto+'"]',form)?.dataset.value||0)||open
+  input.value=asks?'':(amount??Math.min(open,most)).toFixed(2)
   if(asks)line.dataset.asks=asks;else delete line.dataset.asks
   const text=one('[data-title]',line);if(text)text.textContent=title||''
   told(form)
@@ -231,7 +235,7 @@
    const url=new URL(b.href);history.replaceState(null,'',url)
    search(field()?.value||'',url.href).catch(()=>notice(say('The server did not answer.')));back()
   }else if(b=at('[data-tender]:not(form)')){
-   const input=pay(form,b.dataset.tender,b.dataset.title,undefined,b.dataset.asks)
+   const input=pay(form,b.dataset.tender,b.dataset.title,undefined,b.dataset.asks,b.dataset.upto)
    input.focus();input.select()
   }else if(b=at('[data-note]')){
    const box=b.closest('[data-notes]')

@@ -181,6 +181,20 @@ test('a page for a new record starts in its first empty field, unless somebody i
 })
 
 // The number of a gift card says what is on it, and that pays what is open.
+test('points pay no more than they are worth',()=>{
+ const source=read('entry.js'),from=source.indexOf(' function pay(form'),to=source.indexOf('\n }\n',from)+4
+ const rows=[],form={dataset:{payments:'payments',tender:'way',paid:'paid'}},total={dataset:{value:'60'}},worth={dataset:{value:'11.2'}}
+ const line=()=>{const x={dataset:{},title:{},cells:{way:{value:''},paid:{value:''}}};rows.push(x);return x}
+ const ctx=vm.createContext({paying:()=>({}),cell:(r,n)=>r.cells[n],all:q=>q.includes('suggested')?[]:rows,one:(q,at)=>q==='[data-total]'?total:q==='[data-show="worth"]'?worth:at.title,addLine:line,dropLine(){},told(){},round:n=>Math.round(n*100)/100})
+ vm.runInContext(say+source.slice(from,to),ctx)
+ ctx.pay(form,4,'Points',undefined,undefined,'worth')
+ assert.equal(rows[0].cells.paid.value,'11.20')
+ ctx.pay(form,1,'Cash')
+ assert.equal(rows[1].cells.paid.value,'48.80')
+ // Less is still due than the points are worth.
+ rows[1].cells.paid.value='55';rows[0].cells.paid.value='0';ctx.pay(form,4,'Points',undefined,undefined,'worth')
+ assert.equal(rows.at(-1).cells.paid.value,'5.00')
+})
 test('every gift card at the till pays what is on it',()=>{
  const source=read('entry.js')
  const from=source.indexOf(' function pay(form'),to=source.indexOf(' // ',source.indexOf(' function cards(form'))

@@ -597,7 +597,9 @@ func (a *Engine) fitting(s *State, r Resource, before, x Row) error {
 
 // keep sets a link that follows other fields of the record.
 func (a *Engine) keep(s *State, r Resource, f Field, before, x Row, create bool) {
-	moved := create || x[f.Key] == nil
+	// Something that is only looked up stays empty until the record itself
+	// changes. A price that was agreed later is not for a sale of last week.
+	moved := create || x[f.Key] == nil && !f.Infer.Look
 	keys := []string{}
 	if f.Infer.If != "" {
 		keys = append(keys, r.field(f.Infer.If).Key)

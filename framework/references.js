@@ -181,6 +181,11 @@
  function small(select){
   if(select.dataset.ready||!select.form)return
   select.dataset.ready='yes'
+  const choose=row=>{
+   if(row.id&&![...select.options].some(x=>x.value===String(row.id))){const o=new Option(row.name,row.id);const up=select.dataset.parent&&select.form.elements.namedItem(select.dataset.parent);if(up)o.dataset.ref=up.value;select.add(o)}
+   if(select.value===String(row.id))return
+   select.value=row.id;changed(select)
+  }
   const c=combo(select,{label:select.getAttribute('aria-label')||'',none:select.options[0]?.value===''?select.options[0].text:'',required:select.required,add:select.dataset.add,addNoun:select.dataset.noun||'',
    value:()=>select.value,current:()=>select.value?select.selectedOptions[0]?.text||'':'',
    parent:()=>parentOf(select.form,select.dataset.parent),
@@ -189,14 +194,11 @@
     const first=x=>letters(x.text).startsWith(letters(q))?0:1
     return {rows:fits.sort((x,y)=>first(x)-first(y)).map(x=>({id:x.value,name:x.text}))}
    },
-   choose:row=>{
-    if(row.id&&![...select.options].some(x=>x.value===String(row.id))){const o=new Option(row.name,row.id);const up=select.dataset.parent&&select.form.elements.namedItem(select.dataset.parent);if(up)o.dataset.ref=up.value;select.add(o)}
-    if(select.value===String(row.id))return
-    select.value=row.id;changed(select)
-   }})
+   choose})
   if(document.activeElement===select)c.input.focus()
   select.classList.add('bk-held');select.tabIndex=-1
   select.addEventListener('focus',()=>c.input.focus())
+  select.addEventListener('bk-choose',e=>{choose(e.detail);c.show()})
   follow(select,c.show)
  }
  function large(box){

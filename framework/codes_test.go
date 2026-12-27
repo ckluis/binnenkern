@@ -59,12 +59,25 @@ func TestCodesNobodyCanGuess(t *testing.T) {
 	if x, y, z := a.state.find("uses", 1), a.state.find("uses", 2), a.state.find("uses", 3); num(x["crd_fk"]) != 1 || y["crd_fk"] != nil || z["crd_fk"] != nil {
 		t.Fatalf("found %v, %v and %v", x, y, z)
 	}
+	// A card that is made later is not for what was written before, also when
+	// that is saved again. Typing the number again finds it.
+	d.post("bo", "/api/uses", `{"use_card":"later"}`, 200)
+	d.post("bo", "/api/cards", `{"crd_name":"later","crd_worth":25}`, 200)
+	d.patch("bo", "/api/uses/4", `{"use_version":1}`)
+	if x := a.state.find("uses", 4); x["crd_fk"] != nil {
+		t.Fatalf("a later card was found: %v", x)
+	}
+	d.patch("bo", "/api/uses/4", `{"use_version":1,"use_card":"abc1234"}`)
+	d.patch("bo", "/api/uses/4", `{"use_version":2,"use_card":"later"}`)
+	if x := a.state.find("uses", 4); num(x["crd_fk"]) != 3 {
+		t.Fatalf("the card was not found: %v", x)
+	}
 	if got := a.scanned(typed); len(got) != 1 || num(got[0]["id"]) != 1 {
 		t.Fatalf("scanned %v", got)
 	}
 	d.post("bo", "/api/actions/renumber", `{"id":1,"version":1}`, 200)
 	d.post("bo", "/api/actions/another", `{"id":1,"version":2}`, 200)
-	if len(number(1)) != 12 || number(1) == first || len(number(3)) != 12 || number(3) == number(1) {
-		t.Fatalf("got %q and %q after %q", number(1), number(3), first)
+	if len(number(1)) != 12 || number(1) == first || len(number(4)) != 12 || number(4) == number(1) {
+		t.Fatalf("got %q and %q after %q", number(1), number(4), first)
 	}
 }
