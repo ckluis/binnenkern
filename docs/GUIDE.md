@@ -2179,6 +2179,8 @@ In a form, a button with `name="_then"` and the action as its value does the sam
 
 An action can say in `Refusal` why a record cannot have it, such as `Open a till first`. `Refusals` says it for one field that `Scope` or `Require` looks at, such as `{"sor_answer": "The other company has not agreed yet."}`. Without either, the message names the condition.
 
+`Amount` is for an action that needs more than zero in at least one of its inputs: `{"Of": ["out_good", "out_rejected"], "Refusal": "Enter how many units are good or rejected."}`. With `While`, that holds as long as this field of the record is above zero, such as `wor_remaining`. It looks at the action only, so records that were made before stay as they are.
+
 ### Scan codes
 
 `Codes` lists the fields a scanned code can stand for. `{"Resource": "lots", "Field": "lot_name", "About": "lot_prd_fk"}` finds a number and names its product. Document numbers such as `DLV-12` always work.

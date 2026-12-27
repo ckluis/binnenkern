@@ -681,6 +681,12 @@ func (a *Engine) checkDefinitions() error {
 				return fmt.Errorf("invalid action input %s", key)
 			}
 		}
+		if d.Amount != nil && (len(d.Amount.Of) == 0 || d.Amount.While != "" && r.field(d.Amount.While) == nil || d.Amount.Refusal == "" || slices.ContainsFunc(d.Amount.Of, func(key string) bool {
+			f := a.input(d, key)
+			return !slices.Contains(d.Inputs, key) || f.Type != "number" && f.Type != "integer"
+		})) {
+			return fmt.Errorf("Amount of %s needs number inputs of the action and a refusal", k)
+		}
 		if slices.ContainsFunc(slices.Collect(maps.Values(d.Require)), func(v any) bool { return isRelativeDay(fmt.Sprint(v)) }) {
 			return fmt.Errorf("invalid action requirement %s", k)
 		}

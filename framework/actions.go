@@ -34,7 +34,9 @@ type Action struct {
 	Optional []string `json:"Optional,omitempty"`
 	// Assumes gives an optional input that a caller leaves out the value in
 	// Suggest. A form that sends it empty leaves it empty.
-	Assumes      bool `json:"Assumes,omitempty"`
+	Assumes bool `json:"Assumes,omitempty"`
+	// Amount asks for more than zero in at least one of these inputs.
+	Amount       *SomeAmount `json:"Amount,omitempty"`
 	Require, Set Row
 	After        string
 	Delay        int
@@ -51,6 +53,14 @@ type Action struct {
 	Told bool `json:"Told,omitempty"`
 	// Forgets erases what the record says about a person.
 	Forgets *Forgets `json:"Forgets,omitempty"`
+}
+
+// SomeAmount names inputs that cannot all be zero, and says so in words. With
+// While that holds as long as this field of the record is above zero.
+type SomeAmount struct {
+	Of      []string
+	While   string `json:"While,omitempty"`
+	Refusal string
 }
 
 // watched tells that it matters who runs the action, so nothing does it alone.
@@ -267,6 +277,10 @@ func (a *Engine) actionValues(d Action, x, in Row) (Row, error) {
 			return nil, fmt.Errorf("%s does not fit this record", f.Label)
 		}
 		values[k] = v
+	}
+	above := func(v any) bool { n, ok := v.(float64); return ok && n > 0 }
+	if d.Amount != nil && (d.Amount.While == "" || above(x[r.field(d.Amount.While).Key])) && !slices.ContainsFunc(d.Amount.Of, func(k string) bool { return above(values[k]) }) {
+		return nil, errors.New(d.Amount.Refusal)
 	}
 	return values, nil
 }
