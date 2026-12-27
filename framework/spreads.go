@@ -2,6 +2,7 @@ package binnenkern
 
 import (
 	"fmt"
+	"maps"
 	"math/big"
 	"slices"
 	"time"
@@ -69,12 +70,16 @@ type Booking struct {
 	// Behind lets the day come before the last booked one. Nothing is booked
 	// then, and what was booked early stays.
 	Behind bool `json:"Behind,omitempty"`
+	// Reverse takes back everything that was booked, without a day. The parts
+	// stay as Reversed, and the whole amount is planned again from the start.
+	Reverse bool `json:"Reverse,omitempty"`
 }
 
 const (
-	partPlanned = "Planned"
-	partBooked  = "Booked"
-	mostMonths  = 1200
+	partPlanned  = "Planned"
+	partBooked   = "Booked"
+	partReversed = "Reversed"
+	mostMonths   = 1200
 )
 
 func (a *Engine) checkSpreads() error {
@@ -93,8 +98,8 @@ func (a *Engine) checkSpreads() error {
 		if !is(r, p.Position, "integer") || !is(r, p.Amount, "number") || !is(r, p.From, "date") || !is(r, p.Date, "date") || p.Left != "" && !is(r, p.Left, "number") || p.First != "" && !is(r, p.First, "boolean") {
 			return bad("has parts without the right fields")
 		}
-		if !is(r, p.Status, "string") || !slices.Equal(r.field(p.Status).Enum, []string{partPlanned, partBooked}) {
-			return bad("needs the states Planned and Booked")
+		if !is(r, p.Status, "string") || !slices.Equal(r.field(p.Status).Enum, []string{partPlanned, partBooked}) && !slices.Equal(r.field(p.Status).Enum, []string{partPlanned, partBooked, partReversed}) {
+			return bad("needs the states Planned and Booked, and Reversed if they can be taken back")
 		}
 		value := doc.fieldOrNil(d.Value)
 		if value == nil || !numeric(value) || value.CurrencyField != "" || r.field(p.Amount).CurrencyField != "" || value.Unit != r.field(p.Amount).Unit || !is(doc, d.Start, "date") || !numeric(doc.fieldOrNil(d.Months)) || !is(doc, d.Through, "date") || !doc.field(d.Through).Optional {
@@ -347,10 +352,11 @@ func (a *Engine) spreadOne(s *State, p Spread, r, doc *Resource, id int, current
 	var booked, planned []Row
 	through := argString(x, doc.field(d.Through).Key)
 	for _, y := range current {
-		if y[status] == partBooked {
+		switch y[status] {
+		case partBooked:
 			booked = append(booked, y)
 			through = max(through, argString(y, date))
-		} else {
+		case partPlanned:
 			planned = append(planned, y)
 		}
 	}
@@ -454,12 +460,45 @@ func (a *Engine) checkBooking(b *Booking, r *Resource, made []string) bool {
 	if !ok || a.resource(b.Spread).field(p.Link).Ref != r.Route {
 		return false
 	}
+	if b.Reverse {
+		return b.Through == "" && !b.All && !b.Behind && slices.Contains(a.resource(b.Spread).field(p.Status).Enum, partReversed)
+	}
 	return a.checkValue(a.resource(r.Route).field(p.Document.Through), b.Through, made, r)
+}
+
+// unbook marks what was booked as reversed. The plan then starts over.
+func (a *Engine) unbook(s *State, route string, doc *Resource, x Row) error {
+	p := a.config.Spreads[route]
+	r, id := a.resource(route), num(x["id"])
+	for _, y := range slices.Clone(s.where(route, r.field(p.Link).Key, float64(id))) {
+		if y[r.field(p.Status).Key] != partBooked {
+			continue
+		}
+		before := maps.Clone(y)
+		y = s.edit(route, num(y["id"]))
+		y[r.field(p.Status).Key] = partReversed
+		if _, e := a.calculate(s, *r, y); e != nil {
+			return e
+		}
+		if e := a.carry(s, *r, before, y); e != nil {
+			return e
+		}
+		a.touch(*r, y)
+	}
+	if key := doc.field(p.Document.Through).Key; x[key] != nil {
+		x = s.edit(doc.Route, id)
+		x[key] = nil
+		a.touch(*doc, x)
+	}
+	return nil
 }
 
 // book writes one part from the last booked day through another one.
 func (a *Engine) book(s *State, b *Booking, doc *Resource, x Row, through any) (int, error) {
 	p := a.config.Spreads[b.Spread]
+	if b.Reverse {
+		return 0, a.unbook(s, b.Spread, doc, x)
+	}
 	r, d := a.resource(b.Spread), p.Document
 	day, ok := dated(through)
 	if !ok {

@@ -420,6 +420,8 @@ To stop in the middle of a month, such as on the day of a sale, a workflow books
 
 The part it makes is `$new.asset_parts`, and later steps can use it. There is none when nothing is left to book, so give a step that needs it an `If`. `"All": true` books everything that is left. A day before the last booked one is refused. With `"Behind": true` nothing is booked then, which suits a plan that never reaches the ledger.
 
+`{"Book": {"Spread": "asset_parts", "Reverse": true}}` takes back everything that was booked, for something that was put in use by mistake. The status needs a third value for it, `Reversed`. Those parts stay in the list, and the plan starts over from the first day. The workflow itself takes the amounts out of the value and the ledger.
+
 ### Bill an agreement by the period and by use
 
 `Billings` works out what the next bill of an agreement holds: a charge for each of its lines, with the days it covers and the price of those days. A schedule makes the bills, and the charges wait in their own list until then, so people can see what is coming.
@@ -495,14 +497,15 @@ Add `data-copied` to a new form whose lines are filled in already, such as a cop
 
 In a page, `data-live` on an input of a `data-calculate` form keeps it equal to what the server works out while someone types, such as a due date that follows the payment terms.
 
-In the lines of a `Create`, `"Net": ["jln_debit", "jln_credit"]` keeps only the difference of two amounts, `"-$crl_amount"` turns an amount around, and `"Filled": true` leaves out a document that would have no lines.
+In the lines of a `Create`, `"Net": ["jln_debit", "jln_credit"]` keeps only the difference of two amounts, `"-$crl_amount"` turns an amount around, and `"Filled": true` leaves out a document that would have no lines. `"Nothing": "No paid payslip counts in this time."` next to it refuses the action with that message when nothing is made at all.
 
 ### Set rules for a link
 
-These settings belong to a field that refers to another record.
+These settings belong to a field that refers to another record, except `apart`.
 
 - `"fits": "places"` accepts only records in that view of the other resource, and offers only those in forms and searches. Links that were saved before keep working.
 - `"differs": "trf_whs_from_fk"` refuses the record that the other field already names, such as a transfer to the warehouse it starts from. With the id of the record itself, such as `"differs": "iss_id"`, a record cannot name itself. An action that offers `Choices` leaves it out.
+- `"apart": "pye_until"` belongs to the first day of a record and names its last one. The server then refuses a record that covers a day of another one, such as two years that overlap.
 - `"unless": "tim_iss_fk"` asks for this optional field or the other one, such as hours on a project or on an issue. Without either, the server refuses the record.
 - `"loose": true` says that the link is a habit. When two records link to the same kind of record, such as a delivery and its order to a customer, the server refuses them if they name different ones. The usual supplier of a product is loose, so a price or a problem can name another supplier.
 - `"cleared": true` lets people remove a document line that this optional link refers to. The link becomes empty and the record stays.

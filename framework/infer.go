@@ -295,6 +295,11 @@ func (a *Engine) checkLinks(r *Resource, f Field) error {
 			return fmt.Errorf("%s cannot differ from %s", f.Name, f.Differs)
 		}
 	}
+	if f.Apart != "" {
+		if g := r.field(f.Apart); f.Type != "date" || g == nil || g.Type != "date" || g.Name == f.Name || f.Formula != "" || g.Formula != "" || f.protected() || g.protected() {
+			return fmt.Errorf("%s cannot keep apart until %s", f.Name, f.Apart)
+		}
+	}
 	if f.Unless != "" {
 		if g := r.field(f.Unless); g == nil || g.Name == f.Name || !f.Optional || !g.Optional || f.Derived || g.protected() {
 			return fmt.Errorf("%s cannot depend on %s", f.Name, f.Unless)
@@ -562,6 +567,19 @@ func (a *Engine) fitting(s *State, r Resource, before, x Row) error {
 			target := a.resource(f.Ref)
 			if to := s.find(f.Ref, num(x[f.Key])); to != nil && to[target.field(theirs).Key] != x[g.Key] {
 				return fmt.Errorf("%s: %s has another %s", f.Label, a.recordTitle(*target, to), strings.ToLower(g.Label))
+			}
+		}
+		if e := a.staysCopied(s, r, f, before, x); e != nil {
+			return e
+		}
+		if to := r.fieldOrNil(f.Apart); to != nil && x[f.Key] != nil && x[to.Key] != nil && (x[f.Key] != before[f.Key] || x[to.Key] != before[to.Key]) {
+			for _, y := range s.all(r.Route) {
+				if y["id"] != x["id"] && y[f.Key] != nil && y[to.Key] != nil && argString(y, f.Key) <= argString(x, to.Key) && argString(x, f.Key) <= argString(y, to.Key) {
+					if f.Refusal != "" {
+						return errors.New(f.Refusal)
+					}
+					return fmt.Errorf("%s already covers part of this time", a.recordTitle(r, y))
+				}
 			}
 		}
 		if f.Fits == "" || f.Ref == "" || x[f.Key] == nil || x[f.Key] == before[f.Key] || a.keepsRule(r, f, x) {

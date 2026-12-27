@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"maps"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 )
@@ -32,6 +33,7 @@ func (a *Engine) work(old State, all bool, some *rework) (State, error) {
 		some.restore(&s)
 		s.only = some.only
 	}
+	a.freeWords(&s)
 	if e := a.addRecords(&s); e != nil {
 		return old, e
 	}
@@ -101,10 +103,61 @@ func (a *Engine) addRecords(s *State) error {
 				id = max(s.Sequences[r.Route], s.last(r.Route)) + 1
 				x["id"] = float64(id)
 			}
+			for _, f := range r.Fields {
+				// The same goes for a value that no two records share.
+				if text, ok := x[f.Key].(string); ok && f.Unique && !f.Derived {
+					x[f.Key] = spare(text, func(v string) bool { return len(s.where(r.Route, f.Key, v)) > 0 })
+				}
+			}
 			s.put(r.Route, x)
 		}
 	}
 	return nil
+}
+
+// spare gives a text a number when it is taken.
+func spare(text string, taken func(string) bool) string {
+	out := text
+	for n := 2; taken(out); n++ {
+		out = fmt.Sprintf("%s_%d", text, n)
+	}
+	return out
+}
+
+// freeWords gives a rule another short name when the application now uses its
+// name for something else, such as a new total. The rules that use it, and the
+// ones kept on documents, take the new name along.
+func (a *Engine) freeWords(s *State) {
+	for _, name := range slices.Sorted(maps.Keys(a.config.Rulebooks)) {
+		b := a.config.Rulebooks[name]
+		rules, lines := a.resource(b.Rules.Resource), a.resource(b.Lines.Resource)
+		code, rule := rules.field(b.Rules.Code).Key, rules.field(b.Rules.Rule).Key
+		for _, x := range slices.Clone(s.all(rules.Route)) {
+			word := argString(x, code)
+			if word == "" || b.Names[word] == "" && b.Totals[word] == "" {
+				continue
+			}
+			free := spare(word, func(v string) bool {
+				return b.Names[v] != "" || b.Totals[v] != "" || len(s.where(rules.Route, code, v)) > 0
+			})
+			used := regexp.MustCompile(`\b` + regexp.QuoteMeta(word) + `\b`)
+			swap := func(route, key string, is func(string) bool) {
+				for _, y := range slices.Clone(s.all(route)) {
+					if text := argString(y, key); is(text) {
+						s.edit(route, num(y["id"]))[key] = used.ReplaceAllLiteralString(text, free)
+					}
+				}
+			}
+			s.edit(rules.Route, num(x["id"]))[code] = free
+			swap(rules.Route, rule, used.MatchString)
+			if b.Lines.Shown != "" {
+				swap(lines.Route, lines.field(b.Lines.Shown).Key, used.MatchString)
+			}
+			if own := b.Lines.Keeps[b.Rules.Code]; own != "" {
+				swap(lines.Route, lines.field(own).Key, func(v string) bool { return v == word })
+			}
+		}
+	}
 }
 
 // listed finds the saved record that a record in the definitions stands for. A

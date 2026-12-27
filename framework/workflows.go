@@ -493,6 +493,10 @@ func (a *Engine) advance(s *State, run *Run, now time.Time) error {
 			if err != nil {
 				return err
 			}
+			if step.Book.Reverse {
+				run.History = append(run.History, "reversed "+step.Book.Spread)
+				continue
+			}
 			if id == 0 {
 				run.History = append(run.History, "nothing to book")
 				continue

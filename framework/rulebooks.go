@@ -124,9 +124,9 @@ type ruling struct {
 	total map[string]func(Row) bool
 	// strict also refuses names without a line, for checking the rules.
 	known map[string]bool
-	// past is for a document with lines that were copied. Their rules can name
-	// one that has another name today.
-	past bool
+	// today has the lines by the name their rule has now. A line that was copied
+	// uses the names of its own time, and any other line those of today.
+	today map[string]*ruleLine
 }
 type ruleLine struct {
 	rule    Row
@@ -134,6 +134,8 @@ type ruleLine struct {
 	entered any
 	result  *big.Rat
 	busy    bool
+	// kept is a line that was copied. Its rule can name one that is gone.
+	kept bool
 }
 
 func (a *Engine) ruling(s *State, b Rulebook) *ruling {
@@ -205,7 +207,11 @@ func (t *ruling) name(name string, line *ruleLine) (*big.Rat, error) {
 	if v := t.values[name]; v != nil {
 		return v, nil
 	}
-	if of := t.lines[name]; of != nil {
+	of := t.lines[name]
+	if !line.kept && t.today[name] != nil {
+		of = t.today[name]
+	}
+	if of != nil {
 		return t.line(of)
 	}
 	if counts := t.total[name]; counts != nil {
@@ -221,7 +227,7 @@ func (t *ruling) name(name string, line *ruleLine) (*big.Rat, error) {
 		}
 		return sum, nil
 	}
-	if t.known[name] || t.b.Names[name] != "" || t.past {
+	if t.known[name] || t.b.Names[name] != "" || line.kept {
 		return new(big.Rat), nil
 	}
 	return nil, fmt.Errorf("there is no amount called %s", name)
@@ -400,8 +406,7 @@ func (a *Engine) workOutOne(s *State, b Rulebook, doc, child Resource, x Row) er
 	t := a.ruling(s, b)
 	code := t.rules.field(b.Rules.Code).Key
 	kept := func(line Row) bool { return b.Lines.Kept != "" && line[child.field(b.Lines.Kept).Key] == true }
-	t.past = slices.ContainsFunc(a.lineRows(*s, child.Route, id), kept)
-	if b.Rules.Always != "" && !t.past {
+	if b.Rules.Always != "" && !slices.ContainsFunc(a.lineRows(*s, child.Route, id), kept) {
 		have, last := map[any]bool{}, 0
 		for _, line := range a.lineRows(*s, child.Route, id) {
 			have[line[rule]] = true
@@ -428,11 +433,24 @@ func (a *Engine) workOutOne(s *State, b Rulebook, doc, child Resource, x Row) er
 	}
 	rows := slices.Clone(a.lineRows(*s, child.Route, id))
 	at := map[int]*ruleLine{}
-	for _, line := range rows {
+	t.today = map[string]*ruleLine{}
+	// Copied lines come first, because their names were there first.
+	inTurn := slices.Clone(rows)
+	slices.SortStableFunc(inTurn, func(x, y Row) int {
+		switch {
+		case kept(x) == kept(y):
+			return 0
+		case kept(x):
+			return -1
+		}
+		return 1
+	})
+	for _, line := range inTurn {
 		of := s.find(b.Rules.Resource, num(line[rule]))
 		if of == nil {
 			continue
 		}
+		now := argString(of, code)
 		if kept(line) {
 			// Later changes to a rule say nothing about a document that was final.
 			of = maps.Clone(of)
@@ -441,15 +459,17 @@ func (a *Engine) workOutOne(s *State, b Rulebook, doc, child Resource, x Row) er
 			}
 		}
 		word := argString(of, code)
-		if t.lines[word] != nil {
+		if t.today[now] != nil {
 			return fmt.Errorf("%s is on it twice", a.recordTitle(*t.rules, of))
 		}
 		source := argString(of, t.rules.field(b.Rules.Rule).Key)
 		if kept(line) {
 			source = argString(line, child.field(b.Lines.Shown).Key)
 		}
-		t.lines[word] = &ruleLine{rule: of, source: source, entered: line[entered]}
-		at[num(line["id"])] = t.lines[word]
+		// A rule of today can have the name that another one had then.
+		word = spare(word, func(v string) bool { return t.lines[v] != nil })
+		t.lines[word] = &ruleLine{rule: of, source: source, entered: line[entered], kept: kept(line)}
+		t.today[now], at[num(line["id"])] = t.lines[word], t.lines[word]
 	}
 	for _, line := range rows {
 		of := at[num(line["id"])]
@@ -559,4 +579,17 @@ func (a *Engine) keepsRule(r Resource, f Field, x Row) bool {
 		}
 	}
 	return false
+}
+
+// staysCopied refuses another rule on a line that was copied. What the line had
+// before belongs to its own rule.
+func (a *Engine) staysCopied(s *State, r Resource, f Field, before, x Row) error {
+	if f.Ref == "" || before == nil || x[f.Key] == before[f.Key] || !a.keepsRule(r, f, before) {
+		return nil
+	}
+	name := f.Label
+	if to := s.find(f.Ref, num(before[f.Key])); to != nil {
+		name = a.recordTitle(*a.resource(f.Ref), to)
+	}
+	return fmt.Errorf("%s was copied, so this line keeps it. Enter 0 there, and add a line for another one", name)
 }

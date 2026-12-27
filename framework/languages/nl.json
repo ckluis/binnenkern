@@ -2822,6 +2822,7 @@
   "{1} uses the name {2}. Change that rule first": "{1} gebruikt de naam {2}. Wijzig die regel eerst",
   "{1} waiting for you": "{1} wacht op u",
   "{1} wants to record this call.": "{1} wil dit gesprek opnemen.",
+  "{1} was copied, so this line keeps it. Enter 0 there, and add a line for another one": "{1} is overgenomen, dus deze regel houdt dat. Vul daar 0 in en voeg een regel toe voor iets anders",
   "{1} were there already": "{1} waren er al",
   "{1} with a problem, so they are left out": "{1} hebben een probleem en worden overgeslagen",
   "{1} with {2}": "{1} met {2}",

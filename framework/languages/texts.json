@@ -2836,6 +2836,7 @@
   "{1} uses the name {2}. Change that rule first",
   "{1} waiting for you",
   "{1} wants to record this call.",
+  "{1} was copied, so this line keeps it. Enter 0 there, and add a line for another one",
   "{1} were there already",
   "{1} with a problem, so they are left out",
   "{1} with {2}",

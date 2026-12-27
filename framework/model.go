@@ -92,6 +92,9 @@ type Field struct {
 	// Differs names another link that cannot hold the same record, or the id of
 	// this record, so that it cannot name itself.
 	Differs string `json:"differs,omitempty"`
+	// Apart is for the first day of a record. It names the last one, and no two
+	// records cover the same day.
+	Apart string `json:"apart,omitempty"`
 	// Unless names another field. This one may only stay empty when that one
 	// is filled in.
 	Unless string `json:"unless,omitempty"`

@@ -1,6 +1,7 @@
 package binnenkern
 
 import (
+	"encoding/json"
 	"fmt"
 	"math/big"
 	"os"
@@ -41,7 +42,7 @@ func office(t *testing.T, change ...string) string {
 		table("months", "month_mon", "mon", field("mon_from", "date", ""), field("mon_until", "date", ""), field("mon_status", "string", `,"enum":["Draft","Ready","Paid"],"default":"Draft"`), field("mon_total", "number", `,"formula":"sum(sli_net)"`+usd)),
 		table("slips", "slip_sli", "sli", field("sli_mon_fk", "integer", ""), field("sli_sta_fk", "integer", ""), field("sli_status", "string", `,"enum":["Draft","Ready","Paid"],"follows":"sli_mon_fk.mon_status"`+derived), field("sli_day", "date", derived), field("sli_salary", "number", `,"default":3000`+usd),
 			field("sli_pay", "number", `,"formula":"sum(slp_amount, pay)"`+usd), field("sli_off", "number", `,"formula":"sum(slp_amount, off)"`+usd), field("sli_net", "number", `,"formula":"sli_pay - sli_off"`+usd)),
-		table("slip_parts", "slip_part_slp", "slp", field("slp_sli_fk", "integer", ""), field("slp_position", "integer", ""), field("slp_prt_fk", "integer", ""), field("slp_kind", "string", `,"enum":["Pay","Off","Cost"],"from":"slp_prt_fk.prt_kind"`+derived), field("slp_entered", "number", optional), field("slp_amount", "number", `,"default":0,"derived":true,"signed":true`+usd), field("slp_shown", "string", `,"limit":400`+derived), field("slp_kept", "boolean", `,"derived":true`+no)),
+		table("slip_parts", "slip_part_slp", "slp", field("slp_sli_fk", "integer", ""), field("slp_position", "integer", ""), field("slp_prt_fk", "integer", ""), field("slp_kind", "string", `,"enum":["Pay","Off","Cost"],"from":"slp_prt_fk.prt_kind"`+derived), field("slp_code", "string", `,"from":"slp_prt_fk.prt_code"`+derived), field("slp_entered", "number", optional), field("slp_amount", "number", `,"default":0,"derived":true,"signed":true`+usd), field("slp_shown", "string", `,"limit":400`+derived), field("slp_kept", "boolean", `,"derived":true`+no)),
 	}, ",") + "]"
 	app := `{"name":"Office","home":"/staff","IdentityResource":"users","DefaultUser":1,
 	"Lines":{"opens":{"Parent":"tables","Link":"opn_tbl_fk","Position":"opn_position"},"shut":{"Parent":"tables","Link":"shu_tbl_fk","Position":"shu_position"},"slip_parts":{"Parent":"slips","Link":"slp_sli_fk","Position":"slp_position"}},
@@ -54,12 +55,12 @@ func office(t *testing.T, change ...string) string {
 		"slips":{"final":[{"Field":"sli_status","Op":"not","Values":["Draft"]}],"open":[{"Field":"sli_status","Op":"eq","Values":["Draft"]}]},"months":{"draft":[{"Field":"mon_status","Op":"eq","Values":["Draft"]}]}},
 	"Ranges":{"leave":{"Label":"Leave","Person":"lea_sta_fk","From":"lea_from","Until":"lea_until","Days":"lea_days","Calendar":"lea_tbl_fk","HalfFirst":"lea_late","HalfLast":"lea_early","Open":"counted","Public":"approved"}},
 	"Allowances":{"leave":{"Kind":"lea_knd_fk","Counts":"counted","Link":"lea_rgt_fk","Rights":{"Resource":"rights","Person":"rgt_sta_fk","Kind":"rgt_knd_fk","From":"rgt_from","Until":"rgt_until","Days":"rgt_days","Monthly":"rgt_monthly","Carried":"rgt_carried","Lapses":"rgt_lapses"},"Kinds":{"Tracked":"knd_tracked","Carry":"knd_carry","Months":"knd_months","Below":"knd_below"}}},
-	"Rulebooks":{"pay":{"Label":"Pay","Rules":{"Resource":"parts","Code":"prt_code","Rule":"prt_rule","Scope":"used","Always":"always","Sort":"prt_place"},"Lines":{"Resource":"slip_parts","Link":"slp_prt_fk","Amount":"slp_amount","Entered":"slp_entered","Shown":"slp_shown","Kept":"slp_kept","Keeps":{"prt_kind":"slp_kind"}},"Open":"open","Names":{"salary":"sli_salary"},"Totals":{"gross":"pay"}}},
+	"Rulebooks":{"pay":{"Label":"Pay","Rules":{"Resource":"parts","Code":"prt_code","Rule":"prt_rule","Scope":"used","Always":"always","Sort":"prt_place"},"Lines":{"Resource":"slip_parts","Link":"slp_prt_fk","Amount":"slp_amount","Entered":"slp_entered","Shown":"slp_shown","Kept":"slp_kept","Keeps":{"prt_code":"slp_code","prt_kind":"slp_kind"}},"Open":"open","Names":{"salary":"sli_salary"},"Totals":{"gross":"pay"}}},
 	"Actions":{"approve":{"Description":"Approve it.","Resource":"leave","Scope":"asked","Set":{"lea_status":"Approved"},"Above":{"Person":"lea_sta_fk","Also":["personnel"]}},
 		"hand_in":{"Description":"Hand it in.","Resource":"sheets","Scope":"open","Set":{"she_status":"Handed in"}},
 		"accept":{"Description":"Accept it.","Resource":"sheets","Scope":"handed_in","Set":{"she_status":"Approved"},"Above":{"Person":"she_usr_fk"}},
 		"prepare":{"Description":"Make the payslips.","Resource":"months","Scope":"draft"},
-		"again":{"Description":"Work it out again.","Resource":"slips","Scope":"final","Creates":{"Create":"slips","Values":{"sli_mon_fk":2,"sli_sta_fk":"$sli_sta_fk","sli_salary":"$sli_salary"},"Lines":[{"Into":"slip_parts","Each":"slip_parts","Values":{"slp_prt_fk":"$slp_prt_fk","slp_entered":"$slp_entered","slp_shown":"$slp_shown","slp_kind":"$slp_kind","slp_kept":true}}]}},
+		"again":{"Description":"Work it out again.","Resource":"slips","Scope":"final","Creates":{"Create":"slips","Values":{"sli_mon_fk":2,"sli_sta_fk":"$sli_sta_fk","sli_salary":"$sli_salary"},"Lines":[{"Into":"slip_parts","Each":"slip_parts","Values":{"slp_prt_fk":"$slp_prt_fk","slp_entered":"$slp_entered","slp_shown":"$slp_shown","slp_kind":"$slp_kind","slp_code":"$slp_code","slp_kept":true}}]}},
 		"ready":{"Description":"Fix the payslips.","Resource":"months","Scope":"draft","Set":{"mon_status":"Ready"}}},
 	"Workflows":{"slips":{"Resource":"months","On":"prepare","Steps":[{"Create":{"Create":"slips","Each":"staff","Scope":"paid","Until":{"sta_start":"mon_until"},"Since":{"sta_end":"mon_from"},"Values":{"sli_mon_fk":"$mon_id","sli_sta_fk":"$sta_id"}}}]},
 		"days":{"Resource":"months","On":"ready","Steps":[{"Each":"slips","Match":{"sli_mon_fk":"$mon_id"},"Of":"slips","Set":{"sli_day":"$mon_until"}},{"Each":"slips","Match":{"sli_mon_fk":"$mon_id"},"Of":"$sli_sta_fk","Set":{"sta_ready":"$mon_until"}}]}},
@@ -120,7 +121,7 @@ func TestPeopleAreChecked(t *testing.T) {
 		{`"Totals":{"gross":"pay"}`, `"Totals":{"gross":"day"}`, "known view for gross"},
 		{`"Amount":"slp_amount"`, `"Amount":"slp_position"`, "derived amount"},
 		{`"Kept":"slp_kept"`, `"Kept":"slp_entered"`, "keep the rule in Shown"},
-		{`"Keeps":{"prt_kind":"slp_kind"}`, `"Keeps":{"prt_kind":"slp_shown"}`, "like prt_kind"},
+		{`"prt_kind":"slp_kind"}`, `"prt_kind":"slp_shown"}`, "like prt_kind"},
 		{`"every":"week"`, `"every":"day"`, "week or month"},
 		{`"latest":{"wag_from":"hou_date"}`, `"latest":{"wag_from":"hou_hours"}`, "invalid inference"},
 		{`"look":true,"live":true`, `"live":true`, "invalid inference"},
@@ -320,6 +321,29 @@ func TestPeople(t *testing.T) {
 	d.send("bo", "PATCH", fmt.Sprintf("/api/slips/%d", again), "application/json", strings.NewReader(fmt.Sprintf(`{"sli_version":%v,"sli_salary":2000}`, row("slips", again)["version"])), 200)
 	is("slips", again, "pay", 3000.0)
 	is("slips", again, "off", 810.0) // 300 pension, and 30% of the 1,700 above 1,000
+	// Its lines keep their rule. A new line uses the names of today, and may have
+	// one that an older line had.
+	change := func(lines string, want int) string {
+		t.Helper()
+		out, _ := d.send("bo", "PATCH", fmt.Sprintf("/api/slips/%d", again), "application/json", strings.NewReader(fmt.Sprintf(`{"sli_version":%v,"slip_parts":[%s]}`, row("slips", again)["version"], lines)), want)
+		return out
+	}
+	same, pension := []string{}, 0
+	for _, x := range d.a.state.where("slip_parts", "sli_fk", float64(again)) {
+		if x["prt_fk"] == 3.0 {
+			pension = num(x["id"])
+		}
+		same = append(same, fmt.Sprintf(`{"slp_id":%v,"slp_prt_fk":%v,"slp_entered":%v}`, x["id"], x["prt_fk"], jsonText(x["entered"])))
+	}
+	other := strings.Replace(strings.Join(same, ","), fmt.Sprintf(`"slp_id":%d,"slp_prt_fk":3`, pension), fmt.Sprintf(`"slp_id":%d,"slp_prt_fk":2`, pension), 1)
+	holds(t, change(other, 422), "Pension was copied")
+	rule(4, `"prt_rule":"0"`, 200)
+	rule(5, `"prt_rule":"0"`, 200)
+	rule(3, `"prt_code":"savings"`, 200)
+	d.post("bo", "/api/parts", `{"prt_name":"Fund","prt_code":"pension","prt_kind":"Off","prt_all":false,"prt_rule":"savings * 0.5","prt_place":60}`, 200)
+	change(strings.Join(append(same, `{"slp_prt_fk":7}`), ","), 200)
+	is("slips", again, "off", 960.0) // half of the 300 that was the pension
+	rule(3, `"prt_code":"was_pension"`, 422)
 	try, e := d.a.ruleTrial("pay", func(k string) string { return map[string]string{"salary": "2000", "bonus": "500"}[k] })
 	if e != nil || try["lines"].([]Row)[2]["amount"] != 500.0 || try["totals"].([]Row)[0]["amount"] != 2500.0 {
 		t.Fatal(try, e)
@@ -368,6 +392,27 @@ func TestPeople(t *testing.T) {
 	if after := row("slips", id); after["version"] != before["version"] || after["net"] != before["net"] {
 		t.Fatal(before, after)
 	}
+}
+
+// An application can say that no two records cover the same day.
+func TestStretchesStayApart(t *testing.T) {
+	if a, e := Open(Options{Dir: office(t, `"name":"mon_from"`, `"apart":"mon_status","name":"mon_from"`), CheckOnly: true}); e == nil {
+		a.Close()
+		t.Fatal("a status is no last day")
+	}
+	a, e := Open(Options{Dir: office(t, `"name":"mon_from"`, `"apart":"mon_until","name":"mon_from"`), HoldSchedules: true, Identities: []Identity{{Login: "bo", User: 1, Role: "admin", Secret: "bo"}}})
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer a.Close()
+	d := desk{t, a}
+	holds(t, d.post("bo", "/api/months", `{"mon_from":"2027-01-31","mon_until":"2027-02-27"}`, 422), "already covers part of this time")
+	d.post("bo", "/api/months", `{"mon_from":"2027-02-01","mon_until":"2027-02-28"}`, 200)
+}
+
+func jsonText(v any) string {
+	b, _ := json.Marshal(v)
+	return string(b)
 }
 
 func TestAllowanceBuildsUp(t *testing.T) {

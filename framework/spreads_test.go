@@ -28,7 +28,7 @@ func machines(t *testing.T, change ...string) string {
 			field("thg_method", "string", `,"enum":["Even","Falling","By hand"],"default":"Even"`), field("thg_rate", "number", `,"default":40,"minimum":0`), field("thg_through", "date", optional),
 			field("thg_next", "date", optional), field("thg_part", "number", `,"unit":"USD","minimum":0`+optional), field("thg_end", "date", optional),
 			field("thg_booked", "number", `,"unit":"USD","formula":"sum(prt_amount, booked)"`), field("thg_value", "number", `,"unit":"USD","minimum":0,"formula":"thg_price - thg_booked"`)),
-		table("parts", "part_prt", "prt", field("prt_thg_fk", "integer", ""), field("prt_position", "integer", ""), field("prt_status", "string", `,"enum":["Planned","Booked"],"default":"Planned"`), field("prt_from", "date", ""), field("prt_date", "date", ""),
+		table("parts", "part_prt", "prt", field("prt_thg_fk", "integer", ""), field("prt_position", "integer", ""), field("prt_status", "string", `,"enum":["Planned","Booked","Reversed"],"default":"Planned"`), field("prt_from", "date", ""), field("prt_date", "date", ""),
 			field("prt_amount", "number", usd), field("prt_left", "number", usd), field("prt_first", "boolean", `,"default":false`)),
 		table("notes", "note_not", "not", field("not_prt_fk", "integer", ""), field("not_date", "date", `,"default":"$today"`), field("not_amount", "number", usd)),
 		table("ends", "end_enx", "enx", field("enx_thg_fk", "integer", ""), field("enx_date", "date", `,"default":"$today"`)),
@@ -42,10 +42,12 @@ func machines(t *testing.T, change ...string) string {
 		"Document":{"Value":"thg_value","Rest":"thg_rest","Start":"thg_start","Months":"thg_months","Every":"thg_every","Steps":{"Month":1,"Quarter":3,"Year":12},"Method":"thg_method","Methods":{"Even":"even","Falling":"declining"},"Rate":"thg_rate","Through":"thg_through","Next":"thg_next","Amount":"thg_part","End":"thg_end","Scope":"here"}}},
 	"Actions":{"book":{"Description":"Book it.","Resource":"parts","Set":{"prt_status":"Booked"}},
 		"sell":{"Description":"Sell it.","Resource":"things","Scope":"here","Inputs":["enx_date"],"Creates":{"Create":"ends","Values":{"enx_thg_fk":"$thg_id"}}},
-		"finish":{"Description":"Book all of it.","Resource":"things","Scope":"here"}},
+		"finish":{"Description":"Book all of it.","Resource":"things","Scope":"here"},
+		"restart":{"Description":"It was a mistake.","Resource":"things","Scope":"here"}},
 	"Workflows":{"booking":{"Resource":"parts","On":"book","Steps":[{"Create":{"Create":"notes","Values":{"not_prt_fk":"$prt_id","not_date":"$prt_date","not_amount":"$prt_amount"}}}]},
 		"selling":{"Resource":"things","On":"sell","Steps":[{"Book":{"Spread":"parts","Through":"$new.ends.enx_date"}},{"Create":{"Create":"notes","If":"$new.parts.prt_amount","Values":{"not_prt_fk":"$new.parts","not_date":"$new.ends.enx_date","not_amount":"$new.parts.prt_amount"}}},{"Set":{"thg_status":"Gone"}}]},
-		"finishing":{"Resource":"things","On":"finish","Steps":[{"Book":{"Spread":"parts","Through":"$today","All":true}}]}},
+		"finishing":{"Resource":"things","On":"finish","Steps":[{"Book":{"Spread":"parts","Through":"$today","All":true}}]},
+		"restarting":{"Resource":"things","On":"restart","Steps":[{"Book":{"Spread":"parts","Reverse":true}}]}},
 	"Schedules":{"Log":{"Resource":"runs","Schedule":"run_schedule","Status":"run_status","Day":"run_day","At":"run_at","Person":"run_usr_fk","Done":"run_done","Failed":"run_failed","Detail":"run_detail"},"Items":{
 		"parts":{"Label":"Parts","Resource":"parts","Scope":"next","Do":"book","Date":"prt_date","Past":true}}}}`
 	for i := 0; i < len(change); i += 2 {
@@ -80,6 +82,8 @@ func TestSpreadsAreChecked(t *testing.T) {
 		{`"Scope":"here"}}`, `"Scope":"there"}}`, "unknown view"},
 		{`"Lock":"books"`, `"Lock":"doors"`, "unknown lock"},
 		{`"Spread":"parts","Through":"$today"`, `"Spread":"notes","Through":"$today"`, "finishing"},
+		{`"Reverse":true`, `"Reverse":true,"Through":"$today"`, "restarting"},
+		{`"Booked","Reversed"]`, `"Booked"]`, "restarting"},
 		{`"Through":"$new.ends.enx_date"`, `"Through":"$thg_name"`, "selling"},
 	} {
 		a, e := Open(Options{Dir: machines(t, x[0], x[1]), CheckOnly: true})
@@ -134,6 +138,8 @@ func TestSpreads(t *testing.T) {
 			star := ""
 			if x["status"] == "Booked" {
 				star = "*"
+			} else if x["status"] == "Reversed" {
+				star = "-"
 			}
 			out = append(out, fmt.Sprintf("%s%s %v", star, plain(x["date"])[2:], x["amount"]))
 		}
@@ -263,6 +269,16 @@ func TestSpreads(t *testing.T) {
 		t.Fatal(x)
 	}
 	do("finish", 7, "", 200)
+	// Taking it back starts the plan over, and what was booked stays in sight.
+	do("restart", 7, "", 200)
+	is("taken back", plan(7), "-27-01-20 600, 27-01-31 300, 27-02-28 100, 27-03-31 100, 27-04-30 100")
+	if x := thing(7); x["value"] != 600.0 || x["through"] != nil || x["next"] != "2027-01-31" {
+		t.Fatal(x)
+	}
+	do("finish", 7, "", 200)
+	is("and again", plan(7), "-27-01-20 600, *27-01-20 600")
+	do("restart", 7, "", 200)
+	do("restart", 7, "", 200)
 
 	// Nothing moves when it opens again.
 	before := plan(1) + plan(3) + plan(4) + plan(7) + fmt.Sprint(d.a.state.Revision)
