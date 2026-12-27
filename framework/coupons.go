@@ -22,6 +22,12 @@ type Coupons struct {
 	Customer string `json:"Customer,omitempty"`
 }
 
+// notTheirs is about a code for somebody else. A customer who tries codes does
+// not hear that it exists.
+type notTheirs struct{ error }
+
+func (n notTheirs) Unwrap() error { return n.error }
+
 func (a *Engine) checkCoupons() error {
 	p := a.config.Promotions
 	r := a.resource(p.Resource)
@@ -192,7 +198,7 @@ func (a *Engine) allowsCoupon(s *State, r Resource, before, x Row, action string
 		case where != "" && deal[on.field(where).Key] != true:
 			return refuse("the code %s does not count here", code)
 		case value(c.Customer) != nil && value(c.Customer) != x[party.Key] || !a.dealFor(s, *l, &r, x, deal):
-			return refuse("the code %s is not for this customer", code)
+			return notTheirs{refuse("the code %s is not for this customer", code)}
 		}
 	}
 	most, _ := value(c.Most).(float64)

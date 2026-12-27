@@ -212,13 +212,29 @@ func (a *Engine) checkPortalAnswer(c *PortalAnswer) error {
 
 // answerMark is the secret in the address of one record.
 func (a *Engine) answerMark(name string, c *PortalAnswer, x Row) (string, error) {
+	return a.answerMarkFor(name, num(x["id"]), num(x[a.resource(c.Resource).field(c.Party).Key]))
+}
+func (a *Engine) answerMarkFor(name string, id, party int) (string, error) {
 	key, e := a.serviceKey(true)
 	if e != nil {
 		return "", e
 	}
 	sum := hmac.New(sha256.New, []byte(strings.TrimSpace(key)))
-	fmt.Fprintf(sum, "answer\x00%s\x00%s\x00%d\x00%d", a.opt.Company, name, num(x["id"]), num(x[a.resource(c.Resource).field(c.Party).Key]))
+	fmt.Fprintf(sum, "answer\x00%s\x00%s\x00%d\x00%d", a.opt.Company, name, id, party)
 	return hex.EncodeToString(sum.Sum(nil))[:40], nil
+}
+
+// answerFits tells whether a secret opens a record. One from before its party
+// became part of another keeps working.
+func (a *Engine) answerFits(name string, c *PortalAnswer, x Row, mark string) bool {
+	f := a.resource(c.Resource).field(c.Party)
+	party := num(x[f.Key])
+	for _, one := range append([]int{party}, a.writer().state.absorbed(f.Ref, party)...) {
+		if right, e := a.answerMarkFor(name, num(x["id"]), one); e == nil && hmac.Equal([]byte(right), []byte(mark)) {
+			return true
+		}
+	}
+	return false
 }
 
 // answerPath is the page to answer a record, or nothing while nobody can.
@@ -289,7 +305,7 @@ func (a *Engine) answersHidden(text, route string, id int) string {
 			return at
 		}
 		n := parseID(m[2])
-		if mark := a.answerSecret(m[1], n); mark == "" || !hmac.Equal([]byte(mark), []byte(m[3])) {
+		if x := a.writer().state.find(c.Resource, n); x == nil || !root.answerFits(m[1], &c, x, m[3]) {
 			return at
 		}
 		if c.Resource == route && n == id {
@@ -375,7 +391,7 @@ func (a *Engine) answerAt(name, token string) (*PortalAnswer, Row) {
 	if x == nil {
 		return nil, nil
 	}
-	if right, e := a.answerMark(name, &c, x); e != nil || !hmac.Equal([]byte(right), []byte(mark)) {
+	if !a.answerFits(name, &c, x, mark) {
 		return nil, nil
 	}
 	return &c, x

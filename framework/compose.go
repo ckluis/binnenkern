@@ -622,6 +622,11 @@ func (a *Engine) checkCreate(r *Resource, w *Rule, made []string) bool {
 			return false
 		}
 	}
+	for _, name := range w.Fitting {
+		if f := dest.field(name); f == nil || f.Ref == "" || !f.Optional || w.Values[name] == nil || w.Each != "" || w.Split != nil {
+			return false
+		}
+	}
 	for _, rule := range w.Lines {
 		into := a.resource(rule.Into)
 		if into == nil || a.config.Lines[rule.Into].Parent != w.Create || len(rule.Values) == 0 {
@@ -715,6 +720,27 @@ func (r *Resource) marked(name, route string) bool {
 	return f != nil && f.Ref == route && !f.Managed && f.Optional && !f.Unique && !f.protected()
 }
 
+// elsewhere tells whether a link names something of somebody else than the rest
+// of the values.
+func (a *Engine) elsewhere(s *State, r *Resource, name string, values Row) bool {
+	f := r.field(name)
+	to := s.find(f.Ref, num(values[name]))
+	if to == nil {
+		return false
+	}
+	for _, theirs := range a.resource(f.Ref).Fields {
+		if theirs.Ref == "" || theirs.Ref == f.Ref || theirs.Ref == a.config.IdentityResource || to[theirs.Key] == nil {
+			continue
+		}
+		for _, own := range r.Fields {
+			if own.Ref == theirs.Ref && own.Name == r.prefix()+"_"+a.resource(theirs.Ref).prefix()+"_fk" && values[own.Name] != nil && num(values[own.Name]) != num(to[theirs.Key]) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // create writes a document from a rule inside the caller's transaction.
 func (a *Engine) create(s *State, w *Rule, r *Resource, x Row, made map[string]int, inputs Row, picks map[string][]Row) (Row, error) {
 	source := record{r, x}
@@ -722,6 +748,11 @@ func (a *Engine) create(s *State, w *Rule, r *Resource, x Row, made map[string]i
 	for k, v := range w.Values {
 		if values[k] = a.valueOf(s, v, made, source); v == "$myself" && values[k] == nil {
 			return nil, fmt.Errorf("you are not in the list of %s", strings.ToLower(a.resource(a.config.People.Resource).plural()))
+		}
+	}
+	for _, name := range w.Fitting {
+		if a.elsewhere(s, a.resource(w.Create), name, values) {
+			delete(values, name)
 		}
 	}
 	wanted := a.expects(s, nil, w.Create, w.Values, made, source)

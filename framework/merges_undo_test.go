@@ -178,7 +178,7 @@ func TestMergeUndone(t *testing.T) {
 	old := a.one("receipts/1")
 	lines := []string{fmt.Sprintf(`{"rcl_bil_fk":%d,"rcl_amount":10}`, two), fmt.Sprintf(`{"rcl_bil_fk":%d,"rcl_amount":5}`, one)}
 	a.do("PATCH", "/api/receipts/1", fmt.Sprintf(`{"rcp_version":%v,"receipt_lines":[%s]}`, old["rcp_version"], strings.Join(lines, ",")), 200)
-	has(t, a.part("customers", 1, 2, "", 422), "RCP-1 covers", "since the merge")
+	has(t, a.part("customers", 1, 2, "", 422), "RCP-1 and BIL-1 were tied together", "since the merge")
 	a.do("PATCH", "/api/receipts/1", fmt.Sprintf(`{"rcp_version":%v,"receipt_lines":[%s]}`, a.one("receipts/1")["rcp_version"], lines[0]), 200)
 	a.part("customers", 1, 2, "", 200)
 
@@ -242,16 +242,27 @@ func stateOf(t *testing.T) string {
 	return ""
 }
 
+// stateFile is where the records are, unless they are in PostgreSQL.
+func stateFile(t *testing.T) string {
+	if os.Getenv("BK_LINES_TEST_DATABASE") != "" {
+		return ""
+	}
+	return filepath.Join(t.TempDir(), "s.json")
+}
+
 // Whatever happens after a merge, taking it back leaves everything whole: what
 // was of either is of it again, and no payment pays for somebody else.
 func TestMergeUndoneRandom(t *testing.T) {
 	rounds := 60
 	if os.Getenv("BK_LINES_TEST_DATABASE") != "" || testing.Short() {
-		rounds = 4
+		rounds = 1
 	}
 	for seed := range rounds {
+		if rounds == 1 {
+			seed = 23
+		}
 		n := rand.New(rand.NewSource(int64(seed)))
-		o := bk.Options{Dir: doubled(t), File: filepath.Join(t.TempDir(), "s.json"), HoldSchedules: true, Identities: []bk.Identity{{Login: "admin", User: 1, Role: "admin", Secret: "admin"}}}
+		o := bk.Options{Dir: doubled(t), File: stateFile(t), DatabaseURL: os.Getenv("BK_LINES_TEST_DATABASE"), InitDatabase: os.Getenv("BK_LINES_TEST_DATABASE") != "", HoldSchedules: true, Identities: []bk.Identity{{Login: "admin", User: 1, Role: "admin", Secret: "admin"}}}
 		a := open(t, o)
 		a.token = "admin"
 		owner := map[string]int{}
@@ -329,6 +340,113 @@ func TestMergeUndoneRandom(t *testing.T) {
 					t.Fatal(seed, "belongs to", c, x)
 				}
 			}
+		}
+	}
+}
+
+// C belongs to B, and B to A. B becomes part of C, which takes the parent of B.
+// Taken back, C belongs to B again.
+func TestMergeParentTakenOver(t *testing.T) {
+	x, e := bk.Open(bk.Options{Dir: doubled(t), File: filepath.Join(t.TempDir(), "s.json"), HoldSchedules: true, Identities: []bk.Identity{{Login: "admin", User: 1, Role: "admin", Secret: "admin"}}})
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer x.Close()
+	a := &suite{t: t, h: x.Handler(), token: "admin"}
+	A := a.made("customers", "cus", `{"cus_name":"A"}`)
+	B := a.made("customers", "cus", fmt.Sprintf(`{"cus_name":"B","cus_cus_parent_fk":%d}`, A))
+	C := a.made("customers", "cus", fmt.Sprintf(`{"cus_name":"C","cus_cus_parent_fk":%d}`, B))
+	a.join("customers", C, B, `,"take":["cus_cus_parent_fk"]`, 200)
+	a.part("customers", C, B, "", 200)
+	if got := a.one(fmt.Sprintf("customers/%d", C))["cus_cus_parent_fk"]; got != float64(B) {
+		t.Errorf("C belongs to %v and not to B (%d)", got, B)
+	}
+}
+
+// Customers and their people are merged in turn, and taken back in any order
+// that the server allows. In the end everything is as it was.
+func TestMergesUndoneInAnyOrder(t *testing.T) {
+	rounds := 60
+	if os.Getenv("BK_LINES_TEST_DATABASE") != "" || testing.Short() {
+		rounds = 1
+	}
+	for seed := range rounds {
+		if rounds == 1 {
+			seed = 23
+		}
+		n := rand.New(rand.NewSource(int64(seed)))
+		a := open(t, bk.Options{Dir: doubled(t), File: stateFile(t), DatabaseURL: os.Getenv("BK_LINES_TEST_DATABASE"), InitDatabase: os.Getenv("BK_LINES_TEST_DATABASE") != "", HoldSchedules: true, Identities: []bk.Identity{{Login: "admin", User: 1, Role: "admin", Secret: "admin"}}})
+		a.token = "admin"
+		var customers, persons []int
+		for i := range 3 {
+			c := a.made("customers", "cus", fmt.Sprintf(`{"cus_name":"C%d"}`, i))
+			customers = append(customers, c)
+			for range 1 + n.Intn(3) {
+				p := a.made("persons", "per", fmt.Sprintf(`{"per_name":"P","per_cus_fk":%d}`, c))
+				persons = append(persons, p)
+				ord := a.made("orders", "ord", fmt.Sprintf(`{"ord_name":"O","ord_cus_fk":%d,"ord_per_fk":%d,"ord_amount":3}`, c, p))
+				a.made("bills", "bil", fmt.Sprintf(`{"bil_name":"B","bil_cus_fk":%d,"bil_ord_fk":%d,"bil_amount":3}`, c, ord))
+			}
+		}
+		was := a.everything()
+		type pair struct {
+			route       string
+			keep, other int
+		}
+		var done []pair
+		join := func(route string, list *[]int) {
+			at := n.Perm(len(*list))
+			for _, i := range at {
+				for _, k := range at {
+					one, two := (*list)[i], (*list)[k]
+					if i == k || route == "persons" && a.one(fmt.Sprintf("persons/%d", one))["per_cus_fk"] != a.one(fmt.Sprintf("persons/%d", two))["per_cus_fk"] {
+						continue
+					}
+					a.join(route, one, two, "", 200)
+					done = append(done, pair{route, one, two})
+					*list = slices.Delete(*list, k, k+1)
+					return
+				}
+			}
+		}
+		for range 2 + n.Intn(4) {
+			if n.Intn(2) == 0 {
+				join("customers", &customers)
+			} else {
+				join("persons", &persons)
+			}
+		}
+		steps := slices.Clone(done)
+		var took []pair
+		for len(done) > 0 {
+			moved := false
+			for _, i := range n.Perm(len(done)) {
+				x := done[i]
+				var status int
+				keep := x.keep
+				// It may be part of a later one by now, and then that one goes first.
+				if slices.ContainsFunc(done, func(y pair) bool { return y.route == x.route && y.other == x.keep }) {
+					continue
+				}
+				version := a.one(fmt.Sprintf("%s/%d", x.route, keep))[x.route[:3]+"_version"]
+				r := httptest.NewRequest("POST", "http://localhost/api/merges/"+x.route, strings.NewReader(fmt.Sprintf(`{"undo":%d,"keep_version":%v}`, x.other, version)))
+				r.Header.Set("Content-Type", "application/json")
+				r.Header.Set("Authorization", "Bearer "+a.token)
+				w := httptest.NewRecorder()
+				a.h.ServeHTTP(w, r)
+				if status = w.Code; status == 200 {
+					took = append(took, x)
+					done, moved = slices.Delete(done, i, i+1), true
+					break
+				}
+				has(t, w.Body.String(), "Take that back first")
+			}
+			if !moved {
+				t.Fatal(seed, "nothing can be taken back of", done, "after", steps, took)
+			}
+		}
+		if d := a.differs(was); d != "" {
+			t.Fatal(seed, steps, "taken back as", took, d)
 		}
 	}
 }

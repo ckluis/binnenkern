@@ -191,6 +191,9 @@ type Rule struct {
 	Same  []string `json:"Same,omitempty"`
 	// Marks names a link on the source record that takes the new one.
 	Marks string `json:"Marks,omitempty"`
+	// Fitting names optional links that stay empty when what they name belongs
+	// to somebody else by now, such as a contact who works elsewhere.
+	Fitting []string `json:"Fitting,omitempty"`
 }
 type Condition struct {
 	Field, Op string

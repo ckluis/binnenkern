@@ -1847,6 +1847,7 @@ The link that confirmed the time stays the key to it. With it the visitor can la
 - `Repeat` moves the date on when the action is done, in the same save. It also does so when a person runs the action early, so nothing is made twice. `Steps` gives the length of each value of `Every` in days or months. `Day` remembers the day of the month, so that a date on the 31st comes back to the 31st after February. After `Until` the date is cleared and `Last` is set. `"Rest": true` keeps one more date after `Until`, for what can only be billed when it is over. `"Length": "12m"` takes the place of `Every` and `Steps` when every record moves by the same time, such as a price that rises once a year.
 - `"First": {"From": ["agr_start", "agr_next"], "With": "agr_term"}` under `Repeat` fills the date when it is empty: one length after the first of those dates that is there, and again until it lies ahead. It does so only for a record with a value in `With`, so an agreement without a term gets no date for a new one.
 - `Every` is `day`, `week` or `month`, and `On` is a weekday or a day of the month.
+- `"Within": 14` leaves a record alone when more days than that have passed since it was due. Without it, one that `Without` held back runs as soon as nothing holds it.
 - `Past` also takes dates from before the schedule first ran or was paused, for records that are planned in advance.
 - `Having` and `Without` look at the records that refer to this one, each with a view: a customer who has overdue invoices and got no reminder lately. `Of` looks at the record that a field links to. Both count again right before each record, so two deliveries to one customer do not both lead to a question.
 - `"Off": true` waits until somebody starts the schedule. Use it for what not every company wants, such as emails to customers. What happened before the start is left alone.
@@ -3099,7 +3100,9 @@ A merge can be taken back for 90 days, or for as many as `Undo` says. Whoever ma
 - **What returns:** the other record, with its number, its own values and everything that pointed at it. A record that somebody gave to another one since then, or deleted, stays as it is.
 - **What changes back:** the fields that the one that stayed took over. A value that somebody changed since then stays.
 - **What is new since then:** a record goes back when it is about something that goes back, such as a payment of an old invoice. It stays when it is about something that stays. When nothing tells, it stays unless you choose it.
-- **When it is refused:** something new belongs to both, such as one payment for invoices of both. The message names it, so somebody can change or cancel it first. Of several merges, the last one goes first. Lists that several companies share keep their merges.
+- **When it is refused:** something new belongs to both, such as one payment for invoices of both, or a credit of one that was used on an invoice of the other. The message names it. The merge stays as long as that is so, and for what cannot be undone that is for good. An older record that somebody tied to one of the other counts too. Of several merges, the last one goes first. Lists that several companies share keep their merges.
+- **What may be about both:** `Loose` names lists that never hold a merge, such as reminders that were sent: `"Loose": {"reminders": "", "credit_uses": "undone"}`. The view says for which records that holds, and is empty for all. What is about both stays with the one that stayed.
+- **Merges in several lists:** they can be taken back in any order. A contact who was merged and came back belongs to the customer they had, also when the customers were merged in between.
 
 What this needs is kept with the history, and protected fields in it are encrypted. It goes when the days are over and somebody merges in that list again, or when personal data in it has to go.
 
@@ -3146,12 +3149,12 @@ A promotion can take a fixed amount off, or need a code:
   "Lines": {"order_lines": {"Coupon": "ord_cpn_fk", "Party": "ord_cus_fk", "Counts": "counted"}}}
 ```
 
-- **An amount off:** `Off` is in the currency of the books. It is shared by what the lines cost, to the cent, and comes on top of other discounts. A line whose discount somebody typed takes no part in it. `Extra` is a yes or no that puts a percentage on top too.
+- **An amount off:** `Off` is in the currency of the books. It is shared by what the lines cost, to the cent, and comes on top of other discounts. The lines keep it as a percentage, so invoices for parts of one line are each rounded, and together can differ from the order by a cent for each. A line whose discount somebody typed takes no part in it. `Extra` is a yes or no that puts a percentage on top too.
 - **A code:** a promotion with `Coded` on yes counts only for a document that links to one of its codes in `Coupon`. Codes are kept in capital letters without spaces, however somebody types them.
 - **Limits:** `Most` is for all documents together and `Each` for those of one customer in `Party`. Only documents in the view `Counts` use up a code. Orders that come in at the same moment cannot pass the limit together.
-- **When it is checked:** when somebody enters the code, changes the customer, or brings a document back into `Counts`. Later the document keeps its discount, also after the code has ended. A document that an action creates is not checked, so an accepted quotation keeps what it promised, even when the code is used up.
+- **When it is checked:** when somebody enters the code, changes the customer, or brings a document back into `Counts`. Later the document keeps its discount, also after the code has ended or somebody switched it or its promotion off. A document that an action creates is not checked, so an accepted quotation keeps what it promised, even when the code is used up.
 
-Lines without `Coupon`, such as those of a till, leave out promotions with a code, an amount off or `Extra`. In the portal, `"Codes": true` in `Shop` asks for a code before sending. The customer sees the new price first, and a code that makes nothing cheaper is refused. In a page, `couponWorks "orders" .ord_id` tells whether the code lowers the price now.
+Lines without `Coupon`, such as those of a till, leave out promotions with a code, an amount off or `Extra`. In the portal, `"Codes": true` in `Shop` asks for a code before sending. The customer sees the new price first, and a code that makes nothing cheaper is refused. A code for another customer is answered like one that does not exist. In a page, `couponWorks "orders" .ord_id` tells whether the code lowers the price now.
 
 `Offer` and `Link` are derived, optional fields. In the portal, `Offers` of `Shop` names a text of the promotion that customers read next to the products it covers. The list shows the price of one unit of each product, so nothing in it is cheaper because of its neighbors.
 
@@ -3621,7 +3624,7 @@ This makes a flood slow and costly. It does not stop somebody with thousands of 
   "Decline": {"Action": "decline_request", "Label": "We cannot make an offer", "Inputs": [{"Name": "sqo_reason", "Label": "Why not?", "Optional": true}]}}}
 ```
 
-- **The address:** `/portal/answer/prices/12-` and a secret that belongs to this record and to whoever `Party` names. The server works it out with its own key, so nothing is stored. Another party gets another address. Whoever has the address can answer, so send it only to them.
+- **The address:** `/portal/answer/prices/12-` and a secret that belongs to this record and to whoever `Party` names. The server works it out with its own key, so nothing is stored. Another party gets another address. When the party becomes part of another one by a merge, an address that was sent before keeps working. Whoever has the address can answer, so send it only to them.
 - **Where people find it:** the word `{answer page}` in a [mail text](#send-emails-about-a-record) becomes the address. Without `BINNENKERN_ADDRESS` its paragraph is left out. In a template, `{{answer_page "supplier_quotes" $id}}` gives the path to whoever may run `Action`, and nothing to others. An email is kept without the address, also that of another record, and whoever reads it there sees `[private link]`. The address is put in when the email leaves.
 - **How long it works:** as long as the record is in the view `Scope`. `Answered` is the part of it that has an answer, which can still change. Later the page says that it is closed.
 - **What they see:** `Fields` of the record, or of a record it links to, and the `Columns` of its lines. Personal and restricted fields are refused at the start, and `Names` gives a field another label.
@@ -3635,11 +3638,14 @@ This makes a flood slow and costly. It does not stop somebody with thousands of 
 
 ```json
 "Actions": {"ask_delivery": {"Resource": "deliveries", "Email": true, "Description": "Ask how it went.",
+  "Without": {"surveys": "resting"}, "Of": "dlv_acc_fk",
   "Creates": {"Create": "surveys", "Values": {"svy_name": "$dlv_name", "svy_acc_fk": "$dlv_acc_fk", "svy_rest": "$in90days"}}}},
 "Schedules": {"Items": {"ask_deliveries": {"Label": "Ask after a delivery", "Resource": "deliveries", "Do": "ask_delivery",
-  "Date": "dlv_date", "Days": 3, "Of": "dlv_acc_fk", "Without": {"surveys": "resting"}, "Off": true}}}
+  "Date": "dlv_date", "Days": 3, "Within": 14, "Of": "dlv_acc_fk", "Without": {"surveys": "resting"}, "Off": true}}}
 ```
 
+- `Without` on the action holds it back while such a record refers to the same one, also when somebody starts it by hand. `Of` looks at the record that a field links to. The action then says `Refusal`.
+- `"Fitting": ["svy_con_fk"]` in `Creates` leaves an optional link empty when what it names belongs to somebody else by now, such as a contact who works elsewhere.
 - The record and its email are saved together. A template that the company wrote for these records takes the place of the standard text. The text is in the language of the party.
 - A record whose customer has no email address is passed over, and nothing is made. A server that does not know its own address refuses, and the schedule shows it.
 - The email waits a moment before it leaves, like any other, and stands with the record.

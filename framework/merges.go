@@ -27,6 +27,10 @@ type Merge struct {
 	// Undo is for how many days somebody can take a merge back. It is 90 when
 	// it is left out.
 	Undo int `json:"Undo,omitempty"`
+	// Loose names lists of records that may be about both after a merge is taken
+	// back, such as letters that were sent. They stay with the one that stayed.
+	// The view says for which records it holds, and is empty for all.
+	Loose map[string]string `json:"Loose,omitempty"`
 }
 
 const (
@@ -62,6 +66,11 @@ func (a *Engine) checkMerges() error {
 		}
 		if m.Undo < 0 || m.Undo > 3660 {
 			return fmt.Errorf("merging %s can be taken back for 1 to 3660 days", route)
+		}
+		for name, view := range m.Loose {
+			if c := a.resource(name); c == nil || c.Route == route || a.isLine(name) || view != "" && a.config.Views[name][view] == nil {
+				return fmt.Errorf("merging %s cannot leave %s with both", route, name)
+			}
 		}
 		for _, name := range m.Same {
 			if f := r.field(name); f == nil || f.Managed || f.Formula != "" {
@@ -193,10 +202,11 @@ func (a *Engine) merge(s *State, r Resource, keep, other int, take []string) (ma
 	a.happened(s, r, other, "Merged "+numberOf(&r, other)+" into "+numberOf(&r, keep), differences(r, was, x))
 	j.Given = map[string]given{}
 	for _, f := range r.Fields {
-		if a.movesOver(f) && !alike(mine[f.Key], x[f.Key]) && !slices.Contains(j.Cut, f.Name) {
+		if a.movesOver(f) && !alike(mine[f.Key], x[f.Key]) {
 			j.Given[f.Name] = given{mine[f.Key], x[f.Key]}
 		}
 	}
+	a.tiedBefore(s, r, keep, j)
 	return moved, a.noteJoining(s, r, j)
 }
 

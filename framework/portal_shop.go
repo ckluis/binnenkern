@@ -2,6 +2,7 @@ package binnenkern
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log"
 	"math"
@@ -313,6 +314,9 @@ func (g *patron) takeCode(c *PortalRecord, form url.Values, picks []pick) error 
 	}
 	g.coupon = num(y["id"])
 	less, e := sum()
+	if n := (notTheirs{}); errors.As(e, &n) {
+		e = refuse("We do not know this code.")
+	}
 	if e == nil && less > usual-0.005 {
 		e = refuse("This code does not make your order cheaper.")
 	}

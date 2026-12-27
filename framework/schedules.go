@@ -49,6 +49,9 @@ type Routine struct {
 	// -3 is three days before it.
 	Date string `json:"Date,omitempty"`
 	Days int    `json:"Days,omitempty"`
+	// Within is for how many days after that it still makes sense. A record that
+	// was passed over for longer is left alone.
+	Within int `json:"Within,omitempty"`
 	// Past also takes days from before the schedule began, or was paused.
 	Past bool `json:"Past,omitempty"`
 	// Off waits until a person starts it, such as emails to customers that not
@@ -249,6 +252,9 @@ func (a *Engine) checkSchedules() error {
 			}
 			return nil
 		}
+		if x.Within < 0 || x.Within > 365 || x.Within > 0 && (x.Date == "" || x.Repeat != nil || a.isTarget(x.Resource, x.Date)) {
+			return bad("can wait for up to 365 days after a date that does not repeat")
+		}
 		if a.isTarget(x.Resource, x.Date) && x.Days == 0 && x.Repeat == nil {
 			continue
 		}
@@ -360,8 +366,8 @@ func (a *Engine) chosenBy(x Routine) []Row {
 	return rows
 }
 
-// stillChosen looks again at the records that refer to one of them.
-func (a *Engine) stillChosen(x Routine, row Row) bool {
+// linkedAs looks again at the records that refer to one of them.
+func (a *Engine) linkedAs(x Routine, row Row) bool {
 	at, key := x.Resource, row["id"]
 	if x.Of != "" {
 		f := a.resource(x.Resource).field(x.Of)
@@ -573,6 +579,9 @@ func (a *Engine) due(c *scheduling, name string, x Routine) (rows []Row, on stri
 	if t, ok := dated(since); ok && x.Repeat == nil && !x.Past {
 		first = dayText(t.AddDate(0, 0, -x.Days))
 	}
+	if x.Within > 0 {
+		first = max(first, dayText(today.AddDate(0, 0, -x.Days-x.Within)))
+	}
 	if a.isTarget(x.Resource, x.Date) {
 		last = a.now().Format(momentText)
 	}
@@ -608,7 +617,7 @@ func (a *Engine) runSchedule(name string, x Routine, row Row, on string, person 
 	run := func() error {
 		// What this run did for another record can matter, such as a customer
 		// with two deliveries who was asked something a moment ago.
-		if !a.stillChosen(x, row) {
+		if !a.linkedAs(x, row) {
 			return nothingLeft
 		}
 		if p := x.Repeat; p != nil {

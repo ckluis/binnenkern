@@ -54,6 +54,11 @@ type Action struct {
 	// Email sends the standard email about the record that Creates makes, such
 	// as a question to a customer. Without an address nothing is made either.
 	Email bool `json:"Email,omitempty"`
+	// Without holds the action back while a record of another list, in this view,
+	// refers to the same one, such as a customer who was asked something lately.
+	// Of names the link to look at instead of the record itself.
+	Without map[string]string `json:"Without,omitempty"`
+	Of      string            `json:"Of,omitempty"`
 	// Forgets erases what the record says about a person.
 	Forgets *Forgets `json:"Forgets,omitempty"`
 }
@@ -868,6 +873,9 @@ func (a *Engine) unavailable(name string, x Row, editor bool) string {
 	}
 	if !a.eligible(d, x) {
 		return a.refusalOf(d, x)
+	}
+	if len(d.Without) > 0 && !a.main().linkedAs(Routine{Resource: d.Resource, Of: d.Of, Without: d.Without}, x) {
+		return cmp.Or(d.Refusal, "This was done lately.")
 	}
 	for _, k := range d.Inputs {
 		if list, limited := a.chosen(d, k, x); limited && len(list) == 0 && !slices.Contains(d.Optional, k) {

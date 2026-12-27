@@ -20,6 +20,9 @@ import (
 // undoDays is how long a merge can be taken back when Undo does not say.
 const undoDays = 90
 
+// mostTied is up to how many moved records a merge looks for earlier ties.
+const mostTied = 5000
+
 // joining is what one merge did. Records are named by their number, and fields
 // by their name.
 type joining struct {
@@ -43,6 +46,8 @@ type joining struct {
 	Earlier []int    `json:"earlier,omitempty"`
 	Apart   []string `json:"apart,omitempty"`
 	Runs    []int    `json:"runs,omitempty"`
+	// Tied are records of one that already referred to a record of the other.
+	Tied []string `json:"tied,omitempty"`
 	// Followers followed both.
 	Followers []Row `json:"followers,omitempty"`
 }
@@ -66,6 +71,25 @@ func (j *joining) link(route, field string, id int, both bool) {
 		(*at)[route] = map[string][]int{}
 	}
 	(*at)[route][field] = append((*at)[route][field], id)
+}
+
+func (j *joining) tied(x movable) bool { return slices.Contains(j.Tied, joinRecord(x.Route, x.ID)) }
+
+// tiedBefore notes which of the records that moved already referred to one of
+// the other, so that taking the merge back does not hold it against them.
+func (a *Engine) tiedBefore(s *State, r Resource, keep int, j *joining) {
+	p := &parting{a: a, s: s, r: r, keep: keep, j: j, goes: map[movable]bool{}}
+	p.movedThen()
+	if len(p.goes) > mostTied {
+		return
+	}
+	for x := range p.goes {
+		c, y := a.resource(x.Route), s.find(x.Route, x.ID)
+		if y != nil && !slices.Contains(a.internal(), x.Route) && p.torn(c, y, p.refs(c)) != nil {
+			j.Tied = append(j.Tied, joinRecord(x.Route, x.ID))
+		}
+	}
+	slices.Sort(j.Tied)
 }
 
 func (m Merge) days() int {
@@ -148,22 +172,58 @@ func (s *State) forgetJoining(i int) {
 	delete(s.Events[i], "merge")
 }
 
-// joiningOf reads the note about a record that went away, and forgets it when
-// the caller is about to take the merge back.
-func (a *Engine) joiningOf(s *State, r Resource, id int, forget bool) (*joining, error) {
-	main := a.main()
-	var found Row
-	var drop func()
+// noteOf finds the note about a record that went away as it is kept. The second
+// result keeps another one instead, or none.
+func (a *Engine) noteOf(s *State, r Resource, id int) (found map[string]any, keep func(map[string]any)) {
 	for _, x := range a.main().pastEvents(s, "body->>'kind'=$1 AND body->>'id'=$2 AND body->'merge' IS NOT NULL", r.Alias, fmt.Sprint(id)) {
 		if m, ok := x.body["merge"].(map[string]any); ok {
-			found, drop = m, func() { s.retell(x, argString(x.body, "text")); delete(s.recast[x.at], "merge") }
+			found, keep = m, func(next map[string]any) {
+				s.retell(x, argString(x.body, "text"))
+				if s.recast[x.at]["merge"] = next; next == nil {
+					delete(s.recast[x.at], "merge")
+				}
+			}
 		}
 	}
 	for _, i := range s.about(r.Alias, id) {
 		if m, ok := s.Events[i]["merge"].(map[string]any); ok {
-			found, drop = m, func() { s.forgetJoining(i) }
+			found, keep = m, func(next map[string]any) {
+				if s.forgetJoining(i); next != nil {
+					s.Events[i]["merge"] = next
+				}
+			}
 		}
 	}
+	return
+}
+
+// alsoLinked adds a record to those that pointed at one that went away. It
+// came back itself after that one had gone.
+func (a *Engine) alsoLinked(s *State, gone Resource, id int, route, field string, from int) {
+	for steps := 0; steps < 100 && id > 0 && s.find(gone.Route, id) == nil; steps++ {
+		m, keep := a.noteOf(s, gone, id)
+		if m == nil {
+			return
+		}
+		j := &joining{}
+		if json.Unmarshal(encode(m), j) != nil {
+			return
+		}
+		j.link(route, field, from, false)
+		next := map[string]any{}
+		if json.Unmarshal(encode(j), &next) != nil {
+			return
+		}
+		keep(next)
+		id = j.Into
+	}
+}
+
+// joiningOf reads the note about a record that went away, and forgets it when
+// the caller is about to take the merge back.
+func (a *Engine) joiningOf(s *State, r Resource, id int, forget bool) (*joining, error) {
+	main := a.main()
+	found, keep := a.noteOf(s, r, id)
 	if found == nil {
 		return nil, nil
 	}
@@ -186,7 +246,7 @@ func (a *Engine) joiningOf(s *State, r Resource, id int, forget bool) (*joining,
 		return nil, nil
 	}
 	if forget {
-		drop()
+		keep(nil)
 	}
 	return j, nil
 }
@@ -213,6 +273,7 @@ type newcomer struct {
 	picked bool
 	goes   bool
 	free   bool
+	loose  bool // may be about both
 }
 
 // parting works out what belongs to which of the two.
@@ -245,6 +306,25 @@ func (p *parting) title(x movable) string {
 		}
 	}
 	return numberOf(r, x.ID)
+}
+
+// loose tells whether a record may be about both.
+func (p *parting) loose(x movable) bool {
+	list := p.a.config.Merges[p.r.Route].Loose
+	if len(list) == 0 {
+		return false
+	}
+	y := p.s.find(x.Route, x.ID)
+	if l, ok := p.a.config.Lines[x.Route]; ok && y != nil {
+		x = movable{l.Parent, num(y[p.a.resource(x.Route).field(l.Link).Key])}
+		y = p.s.find(x.Route, x.ID)
+	}
+	view, ok := list[x.Route]
+	if !ok || y == nil {
+		return false
+	}
+	fits := p.a.inView(p.a.resource(x.Route), view)
+	return fits == nil || fits(y)
 }
 
 const (
@@ -282,6 +362,18 @@ func (p *parting) side(x movable, depth int) (int, int) {
 		return p.side(movable{l.Parent, num(y[c.field(l.Link).Key])}, depth+1)
 	}
 	return sideNone, 0
+}
+
+// ends tells whose a record is once every newcomer has its place.
+func (p *parting) ends(x movable) int {
+	side, at := p.side(x, 0)
+	if side != sideNew {
+		return side
+	}
+	if p.since[at].goes {
+		return sideBack
+	}
+	return sideStays
 }
 
 // named lists what a record and its lines refer to. Of a line that belongs to
@@ -335,27 +427,32 @@ func (p *parting) naming(x movable) (out []movable) {
 	return
 }
 
-// sides finds the records that go back and what came since. Picked are the
-// newcomers that a person wants to go along.
-func (a *Engine) sides(s *State, r Resource, keep int, j *joining, picked []movable) (*parting, error) {
-	p := &parting{a: a, s: s, r: r, keep: keep, j: j, goes: map[movable]bool{}, at: map[movable]int{}}
-	for route, fields := range j.Links {
-		c := a.resource(route)
+// movedThen finds what the merge moved and still belongs to the one that stayed.
+func (p *parting) movedThen() {
+	for route, fields := range p.j.Links {
+		c := p.a.resource(route)
 		if c == nil {
 			continue
 		}
 		for name, ids := range fields {
 			f := c.field(name)
-			if f == nil || f.Ref != r.Route {
+			if f == nil || f.Ref != p.r.Route {
 				continue
 			}
 			for _, id := range ids {
-				if y := s.find(route, id); y != nil && num(y[f.Key]) == keep {
+				if y := p.s.find(route, id); y != nil && num(y[f.Key]) == p.keep {
 					p.goes[movable{route, id}] = true
 				}
 			}
 		}
 	}
+}
+
+// sides finds the records that go back and what came since. Picked are the
+// newcomers that a person wants to go along.
+func (a *Engine) sides(s *State, r Resource, keep int, j *joining, picked []movable) (*parting, error) {
+	p := &parting{a: a, s: s, r: r, keep: keep, j: j, goes: map[movable]bool{}, at: map[movable]int{}}
+	p.movedThen()
 	for i := range a.model {
 		c := &a.model[i]
 		if slices.Contains(a.internal(), c.Route) || s.last(c.Route) <= j.Last[c.Route] {
@@ -385,14 +482,23 @@ func (a *Engine) sides(s *State, r Resource, keep int, j *joining, picked []mova
 		}
 	}
 	for i, n := range p.since {
-		for _, x := range slices.Concat(p.named(n.movable), p.naming(n.movable)) {
+		n.loose = p.loose(n.movable)
+		tied := slices.Concat(p.named(n.movable), p.naming(n.movable))
+		for _, x := range tied[:len(tied):len(tied)] {
+			// What belongs to nobody itself can tie two others, such as the use of a
+			// credit for an invoice.
+			if side, _ := p.side(x, 0); side == sideNone && x.ID > j.Last[x.Route] && !p.a.isLine(x.Route) && !p.loose(x) {
+				tied = append(tied, p.named(x)...)
+			}
+		}
+		for _, x := range tied {
 			switch side, at := p.side(x, 0); side {
 			case sideBack:
 				n.back = p.title(x)
 			case sideStays:
 				n.stays = p.title(x)
 			case sideNew:
-				if at != i {
+				if at != i && !n.loose && !p.loose(x) {
 					n.near = append(n.near, at)
 					p.since[at].near = append(p.since[at].near, i)
 				}
@@ -427,11 +533,14 @@ func (a *Engine) sides(s *State, r Resource, keep int, j *joining, picked []mova
 				stays = n
 			}
 		}
+		if len(group) == 1 && p.since[i].loose && stays != nil {
+			back, picked = nil, false
+		}
 		if back != nil && stays != nil {
 			if back == stays {
-				return p, fmt.Errorf("%s is newer than the merge and belongs to both: %s goes back and %s stays. Change or cancel %s first", p.title(back.movable), back.back, stays.stays, p.title(back.movable))
+				return p, fmt.Errorf("%s is newer than the merge and belongs to both: %s goes back and %s stays. The merge stays as long as that is so", p.title(back.movable), back.back, stays.stays)
 			}
-			return p, fmt.Errorf("%s and %s are newer than the merge and belong together, but %s goes back and %s stays. Change or cancel one of them first", p.title(back.movable), p.title(stays.movable), back.back, stays.stays)
+			return p, fmt.Errorf("%s and %s are newer than the merge and belong together, but %s goes back and %s stays. The merge stays as long as that is so", p.title(back.movable), p.title(stays.movable), back.back, stays.stays)
 		}
 		if picked && stays != nil {
 			return p, fmt.Errorf("%s stays, because %s stays", p.title(stays.movable), stays.stays)
@@ -447,72 +556,142 @@ func (a *Engine) sides(s *State, r Resource, keep int, j *joining, picked []mova
 	return p, p.mergedSince()
 }
 
-// crossed finds an older document that got a new line about a record of the
-// other one, such as a payment that covers invoices of both.
+// crossed finds what ties a record that goes back to one that stays, such as a
+// payment that covers invoices of both, or the use of a credit.
 func (p *parting) crossed() error {
 	routes := map[string][]int{}
 	for x := range p.goes {
 		routes[x.Route] = append(routes[x.Route], x.ID)
 	}
-	mixed := func(line movable, other movable) error {
-		return fmt.Errorf("%s covers %s since the merge, and they belong to different records. Take that back first", p.title(line), p.title(other))
+	for _, n := range p.since {
+		if n.goes {
+			routes[n.Route] = append(routes[n.Route], n.ID)
+		}
+	}
+	// The lines of those, for the few lists that refer to a line.
+	idsOf := func(route string) []int {
+		if l, ok := p.a.config.Lines[route]; ok && routes[route] == nil {
+			routes[route] = []int{}
+			for _, id := range routes[l.Parent] {
+				for _, y := range p.a.lineRows(*p.s, route, id) {
+					routes[route] = append(routes[route], num(y["id"]))
+				}
+			}
+		}
+		return routes[route]
 	}
 	for i := range p.a.model {
 		c := &p.a.model[i]
-		l, line := p.a.config.Lines[c.Route]
 		first, last := p.j.Last[c.Route], p.s.last(c.Route)
-		if !line || last <= first {
+		refs := p.refs(c)
+		if last <= first || len(refs) == 0 || slices.Contains(p.a.internal(), c.Route) {
 			continue
 		}
-		for _, f := range c.Fields {
-			if f.Ref == "" || f.Name == l.Link || f.Ref == p.r.Route || p.a.isShared(f.Ref) {
-				continue
-			}
-			look := func(y Row) error {
-				if num(y["id"]) <= first || y[f.Key] == nil {
-					return nil
-				}
-				one := movable{c.Route, num(y["id"])}
-				two := movable{f.Ref, num(y[f.Key])}
-				mine, at := p.side(one, 0)
-				theirs, to := p.side(two, 0)
-				if mine == sideNew {
-					mine = sideStays
-					if p.since[at].goes {
-						mine = sideBack
-					}
-				}
-				if theirs == sideNew {
-					theirs = sideStays
-					if p.since[to].goes {
-						theirs = sideBack
-					}
-				}
-				if mine != theirs && mine != sideNone && theirs != sideNone {
-					return mixed(one, two)
-				}
+		look := func(y Row) error {
+			if num(y["id"]) <= first {
 				return nil
 			}
-			// Whichever is shorter: the new lines, or what goes back.
-			if last-first <= len(routes[f.Ref])+len(routes[l.Parent]) {
-				for id := first + 1; id <= last; id++ {
-					if y := p.s.find(c.Route, id); y != nil {
-						if e := look(y); e != nil {
-							return e
-						}
-					}
-				}
-				continue
-			}
-			for key, ids := range map[string][]int{f.Key: routes[f.Ref], c.field(l.Link).Key: routes[l.Parent]} {
-				for _, id := range ids {
-					for _, y := range p.s.where(c.Route, key, float64(id)) {
-						if e := look(y); e != nil {
-							return e
-						}
+			return p.torn(c, y, refs)
+		}
+		// Whichever is shorter: the new records, or what goes back.
+		n := 0
+		for _, f := range refs {
+			n += len(idsOf(f.Ref))
+		}
+		if last-first <= n {
+			for id := first + 1; id <= last; id++ {
+				if y := p.s.find(c.Route, id); y != nil {
+					if e := look(y); e != nil {
+						return e
 					}
 				}
 			}
+			continue
+		}
+		for _, f := range refs {
+			for _, id := range idsOf(f.Ref) {
+				for _, y := range p.s.where(c.Route, f.Key, float64(id)) {
+					if e := look(y); e != nil {
+						return e
+					}
+				}
+			}
+		}
+	}
+	return p.tiedSince()
+}
+
+// refs are the fields that can tie a record to a record of either.
+func (p *parting) refs(c *Resource) (out []Field) {
+	for _, f := range c.Fields {
+		if f.Ref != "" && f.Key != "id" && f.Ref != p.r.Route && !p.a.isShared(f.Ref) {
+			out = append(out, f)
+		}
+	}
+	return
+}
+
+// torn refuses a record that is about both.
+func (p *parting) torn(c *Resource, y Row, refs []Field) error {
+	x := movable{c.Route, num(y["id"])}
+	var back, stays string
+	put := func(side int, name string) {
+		if side == sideBack && back == "" {
+			back = name
+		} else if side == sideStays && stays == "" {
+			stays = name
+		}
+	}
+	put(p.ends(x), p.title(x))
+	for _, f := range refs {
+		if y[f.Key] != nil {
+			to := movable{f.Ref, num(y[f.Key])}
+			put(p.ends(to), p.title(to))
+		}
+	}
+	if back == "" || stays == "" || p.loose(x) {
+		return nil
+	}
+	if one := p.title(x); one != back && one != stays {
+		return fmt.Errorf("%s ties %s to %s since the merge, and they belong to different records. The merge stays as long as that is so", one, back, stays)
+	}
+	return fmt.Errorf("%s and %s were tied together since the merge, and they belong to different records. The merge stays as long as that is so", back, stays)
+}
+
+// tiedSince looks at older records that changed since the merge. One of them
+// can have got a link to a record of the other.
+func (p *parting) tiedSince() error {
+	seen := map[movable]bool{}
+	look := func(x Row) error {
+		save, ok := x["save"].(float64)
+		id := num(x["id"])
+		if !ok || int(save) <= p.j.Turn {
+			return nil
+		}
+		i := slices.IndexFunc(p.a.model, func(c Resource) bool { return c.Alias == x["kind"] })
+		if i < 0 {
+			return nil
+		}
+		c := &p.a.model[i]
+		at := movable{c.Route, id}
+		if seen[at] || id > p.j.Last[c.Route] || c.Route == p.r.Route || slices.Contains(p.a.internal(), c.Route) || len(p.belongs(c)) == 0 {
+			return nil
+		}
+		seen[at] = true
+		y := p.s.find(c.Route, id)
+		if y == nil || p.j.tied(at) {
+			return nil
+		}
+		return p.torn(c, y, p.refs(c))
+	}
+	for _, x := range p.a.main().pastEvents(p.s, "(body->>'save')::numeric>$1", p.j.Turn) {
+		if e := look(x.body); e != nil {
+			return e
+		}
+	}
+	for _, x := range p.s.Events {
+		if e := look(x); e != nil {
+			return e
 		}
 	}
 	return nil
@@ -550,6 +729,71 @@ func (p *parting) mergedSince() error {
 		}
 	}
 	return nil
+}
+
+// mergedLater corrects the notes of records that became another one after this
+// merge. They would come back with a link to the one that stayed, while they
+// were of the one that returns.
+func (p *parting) mergedLater(other int) {
+	a, s := p.a, p.s
+	was, now := joinRecord(p.r.Route, p.keep), joinRecord(p.r.Route, other)
+	for _, key := range slices.Sorted(maps.Keys(s.Merged)) {
+		route, id := splitRecord(key)
+		c := a.resource(route)
+		if c == nil {
+			continue
+		}
+		var fields []Field
+		for _, f := range c.Fields {
+			if f.Key != "id" && (f.Ref == p.r.Route || f.Any || f.Many == p.r.Route) {
+				fields = append(fields, f)
+			}
+		}
+		moved := func(f Field) bool {
+			if id > p.j.Last[route] {
+				return p.ends(movable{route, s.Merged[key]}) == sideBack
+			}
+			return slices.Contains(p.j.Links[route][f.Name], id)
+		}
+		if !slices.ContainsFunc(fields, moved) {
+			continue
+		}
+		m, keep := a.noteOf(s, *c, id)
+		row, _ := m["row"].(map[string]any)
+		if row == nil {
+			continue
+		}
+		row = maps.Clone(row)
+		changed := false
+		for _, f := range fields {
+			if !moved(f) {
+				continue
+			}
+			v := row[f.Name]
+			switch {
+			case f.Ref == p.r.Route && num(v) == p.keep:
+				v = float64(other)
+			case f.Any && v == was:
+				v = now
+			case f.Many == p.r.Route && slices.Contains(several(v), p.keep):
+				list := several(v)
+				if slices.Contains(p.j.Both[route][f.Name], id) {
+					list = append(list, other)
+				} else {
+					list[slices.Index(list, p.keep)] = other
+				}
+				v = joinSeveral(list)
+			default:
+				continue
+			}
+			row[f.Name], changed = v, true
+		}
+		if changed {
+			m = maps.Clone(m)
+			m["row"] = row
+			keep(m)
+		}
+	}
 }
 
 // unmerge takes a merge back. The record returns with what was its own, as far
@@ -607,7 +851,10 @@ func (a *Engine) unmerge(s *State, r Resource, other int, picked []movable) (*pa
 			v = float64(num(v) + 1)
 		}
 		if f.Ref != "" && s.find(f.Ref, num(v)) == nil && !(f.Ref == r.Route && num(v) == other) {
-			to := s.into(f.Ref, num(v))
+			was, to := num(v), s.into(f.Ref, num(v))
+			if to > 0 {
+				a.alsoLinked(s, *a.resource(f.Ref), was, r.Route, f.Name, other)
+			}
 			if to == 0 && !f.Optional {
 				return p, nil, nil, fmt.Errorf("%s of %s is gone", f.Label, numberOf(&r, other))
 			}
@@ -617,8 +864,30 @@ func (a *Engine) unmerge(s *State, r Resource, other int, picked []movable) (*pa
 		}
 		if f.Any && f.Optional {
 			if at, id := splitRecord(plain(v)); s.find(at, id) == nil {
-				continue
+				to := s.into(at, id)
+				if to == 0 {
+					continue
+				}
+				a.alsoLinked(s, *a.resource(at), id, r.Route, f.Name, other)
+				v = joinRecord(at, to)
 			}
+		}
+		if _, ok := a.config.Merges[f.Many]; ok && f.Many != "" {
+			var list []int
+			for _, id := range several(v) {
+				if s.find(f.Many, id) == nil {
+					to := s.into(f.Many, id)
+					if to == 0 {
+						continue
+					}
+					a.alsoLinked(s, *a.resource(f.Many), id, r.Route, f.Name, other)
+					id = to
+				}
+				if !slices.Contains(list, id) {
+					list = append(list, id)
+				}
+			}
+			v = joinSeveral(list)
 		}
 		y[f.Key] = v
 	}
@@ -685,10 +954,14 @@ func (a *Engine) unmerge(s *State, r Resource, other int, picked []movable) (*pa
 		}
 	}
 	for _, name := range j.Cut {
+		if _, ok := j.Given[name]; ok {
+			continue
+		}
 		if f := r.field(name); f != nil && f.Ref == r.Route && !present(s.find(r.Route, keep)[f.Key]) {
 			c.change(s, r.Route, keep)[f.Key] = float64(other)
 		}
 	}
+	p.mergedLater(other)
 	moved, e := c.follow(s)
 	if e != nil {
 		return p, nil, nil, e
@@ -715,6 +988,10 @@ func (a *Engine) unmerge(s *State, r Resource, other int, picked []movable) (*pa
 			continue
 		}
 		if f.Ref != "" && present(g.From) && s.find(f.Ref, num(g.From)) == nil {
+			if to := s.into(f.Ref, num(g.From)); to > 0 && !(f.Ref == r.Route && to == keep) {
+				input[f.Name] = float64(to)
+				continue
+			}
 			kept = append(kept, Row{"field": f, "was": g.From, "now": x[f.Key]})
 			continue
 		}

@@ -210,7 +210,12 @@ func (a *Engine) promoted(s *State, l PromotionLines, parent *Resource, doc Row,
 		}
 	}
 	var out []Row
-	for _, x := range s.where(p.Resource, r.field(p.Active).Key, true) {
+	list := s.where(p.Resource, r.field(p.Active).Key, true)
+	if y := s.find(p.Resource, num(code)); y != nil && y[r.field(p.Active).Key] != true && y[r.field(p.Coded).Key] == true {
+		// It was in use when somebody entered the code.
+		list = append(slices.Clone(list), y)
+	}
+	for _, x := range list {
 		if p.Coded != "" && x[r.field(p.Coded).Key] == true {
 			// The days and the place were checked when somebody entered the code.
 			if code == x["id"] && a.dealFor(s, l, parent, doc, x) {
@@ -396,14 +401,17 @@ func costs(percent *big.Rat, places int, quantity, price *big.Rat) string {
 	return n.Quo(n, hundred).FloatString(places)
 }
 
+// mostDecimals is enough for a cent of a line of a hundred million.
+const mostDecimals = 11
+
 // shortest is a percentage with as few decimals as give the amount that is wanted.
 func shortest(exact *big.Rat, places int, quantity, price *big.Rat, want string) float64 {
-	for n := 2; n < 6; n++ {
+	for n := 2; n < mostDecimals; n++ {
 		if short, ok := new(big.Rat).SetString(exact.FloatString(n)); ok && costs(short, places, quantity, price) == want {
 			return rounded(short)
 		}
 	}
-	short, _ := new(big.Rat).SetString(exact.FloatString(6))
+	short, _ := new(big.Rat).SetString(exact.FloatString(mostDecimals))
 	return rounded(short)
 }
 
