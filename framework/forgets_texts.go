@@ -309,6 +309,10 @@ func (a *Engine) hushNames(s *State, names []alias, papers map[string][]string) 
 			raw, _ := json.Marshal(x["changes"])
 			text += "\n" + string(raw)
 		}
+		if x["merge"] != nil {
+			// A record that could come back keeps nothing of somebody either.
+			text += "\n" + string(encode(x["merge"]))
+		}
 		if nameless(text, names) == text {
 			return false
 		}
@@ -322,7 +326,7 @@ func (a *Engine) hushNames(s *State, names []alias, papers map[string][]string) 
 	}
 	for _, name := range names {
 		like := "%" + strings.NewReplacer(`\`, `\\`, "%", `\%`, "_", `\_`).Replace(name.rare) + "%"
-		for _, x := range a.main().pastEvents(s, "(body->>'text' ILIKE $1 OR body->>'changes' ILIKE $1)", like) {
+		for _, x := range a.main().pastEvents(s, "(body->>'text' ILIKE $1 OR body->>'changes' ILIKE $1 OR body->>'merge' ILIKE $1)", like) {
 			if has(x.body) {
 				s.retell(x, removedText)
 			}

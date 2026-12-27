@@ -1,0 +1,334 @@
+package binnenkern_test
+
+import (
+	"encoding/json"
+	"fmt"
+	"math/rand"
+	"net/http/httptest"
+	"net/url"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	bk "github.com/ckluis/binnenkern/framework"
+)
+
+var mergedLists = []string{"customers", "persons", "orders", "bills", "receipts", "receipt_lines", "tours", "messages", "follows"}
+
+// everything is what the application holds, without the versions.
+func (a *suite) everything() map[string][]map[string]any {
+	a.t.Helper()
+	out := map[string][]map[string]any{}
+	for _, route := range mergedLists {
+		rows := a.list(route)
+		for _, x := range rows {
+			for k := range x {
+				if strings.HasSuffix(k, "_version") || route == "follows" && k != "flw_usr_fk" && k != "flw_about" {
+					delete(x, k)
+				}
+			}
+		}
+		if route == "follows" {
+			slices.SortFunc(rows, func(x, y map[string]any) int { return strings.Compare(fmt.Sprint(x), fmt.Sprint(y)) })
+		}
+		out[route] = rows
+	}
+	return out
+}
+func (a *suite) differs(was map[string][]map[string]any) string {
+	a.t.Helper()
+	now := a.everything()
+	for _, route := range mergedLists {
+		if x, y := fmt.Sprint(was[route]), fmt.Sprint(now[route]); x != y {
+			return fmt.Sprintf("%s\nwas %s\nnow %s", route, x, y)
+		}
+	}
+	return ""
+}
+func (a *suite) join(route string, keep, other int, more string, status int) string {
+	a.t.Helper()
+	prefix := map[string]string{"customers": "cus", "persons": "per"}[route]
+	return a.do("POST", "/api/merges/"+route, fmt.Sprintf(`{"keep":%d,"other":%d,"keep_version":%v,"other_version":%v%s}`, keep, other, a.one(fmt.Sprintf("%s/%d", route, keep))[prefix+"_version"], a.one(fmt.Sprintf("%s/%d", route, other))[prefix+"_version"], more), status)
+}
+func (a *suite) part(route string, keep, other int, more string, status int) string {
+	a.t.Helper()
+	prefix := map[string]string{"customers": "cus", "persons": "per"}[route]
+	return a.do("POST", "/api/merges/"+route, fmt.Sprintf(`{"undo":%d,"keep_version":%v%s}`, other, a.one(fmt.Sprintf("%s/%d", route, keep))[prefix+"_version"], more), status)
+}
+
+// Set BK_LINES_TEST_DATABASE to repeat the same steps on PostgreSQL.
+func TestMergeUndone(t *testing.T) {
+	now := time.Now().UTC()
+	o := bk.Options{Dir: doubled(t), DatabaseURL: os.Getenv("BK_LINES_TEST_DATABASE"), HoldSchedules: true, Now: func() time.Time { return now }}
+	for _, x := range []string{"admin", "seller", "reader"} {
+		o.Identities = append(o.Identities, bk.Identity{Login: x, User: 1, Role: x, Secret: x})
+	}
+	a, check := bothWays(t, o)
+	say := func(about, text string) {
+		t.Helper()
+		r := httptest.NewRequest("POST", "http://localhost/api/discussions", strings.NewReader(url.Values{"about": {about}, "text": {text}}.Encode()))
+		r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		r.Header.Set("Authorization", "Bearer admin")
+		w := httptest.NewRecorder()
+		if a.h.ServeHTTP(w, r); w.Code >= 400 {
+			t.Fatal(w.Body.String())
+		}
+	}
+	say("customers/1", "Of one")
+	say("customers/2", "Of two")
+	bill := func(name string, customer, order int, amount float64) int {
+		t.Helper()
+		of := "null"
+		if order > 0 {
+			of = fmt.Sprint(order)
+		}
+		return a.made("bills", "bil", fmt.Sprintf(`{"bil_name":%q,"bil_cus_fk":%d,"bil_ord_fk":%s,"bil_amount":%v}`, name, customer, of, amount))
+	}
+	pay := func(name string, customer, status int, bills ...int) int {
+		t.Helper()
+		var lines []string
+		for _, id := range bills {
+			lines = append(lines, fmt.Sprintf(`{"rcl_bil_fk":%d,"rcl_amount":10}`, id))
+		}
+		body := fmt.Sprintf(`{"rcp_name":%q,"rcp_cus_fk":%d,"receipt_lines":[%s]}`, name, customer, strings.Join(lines, ","))
+		if status != 200 {
+			a.do("POST", "/api/receipts", body, status)
+			return 0
+		}
+		return a.made("receipts", "rcp", body)
+	}
+	one, two := bill("A", 1, 1, 100), bill("B", 2, 2, 200)
+	pay("Old", 2, 200, two)
+
+	// Straight back: everything is as it was.
+	was := a.everything()
+	a.token = "seller"
+	a.join("customers", 1, 2, `,"take":["cus_rank"]`, 200)
+	a.token = "admin"
+	if a.differs(was) == "" {
+		t.Fatal("nothing changed")
+	}
+	holds(t, a.one("orders/2"), map[string]any{"ord_cus_fk": 1, "ord_rank": "B"})
+	a.token = "reader"
+	a.do("GET", "/api/merges/customers?undo=2", "", 403)
+	a.do("GET", "/api/merges/customers?recent=1", "", 403)
+	a.do("POST", "/api/merges/customers", `{"undo":2,"keep_version":1}`, 403)
+	a.token = "seller"
+	has(t, a.get("/api/merges/customers?recent=1"), `"id":2`, `"into":1`, `"title":"Harbour Foods Ltd"`, `"who":"Ada"`)
+	has(t, a.get("/api/merges/customers?undo=2"), `"problem":""`, `"back":"A"`, `"now":"B"`, `"name":"cus_rank"`, `"since":[]`)
+	a.do("POST", "/api/merges/customers", `{"undo":2,"keep_version":1}`, 409)
+	a.do("POST", "/api/merges/customers", `{"undo":3,"keep_version":1}`, 404)
+	has(t, a.part("customers", 1, 2, "", 200), `"keep":1`)
+	a.token = "admin"
+	if d := a.differs(was); d != "" {
+		t.Error(d)
+	}
+	has(t, a.get("/customers/2"), "Came back out of CUS-1", "Merged CUS-2 into CUS-1")
+	has(t, a.get("/customers/1"), "Gave back CUS-2")
+	without(t, a.get("/customers/1"), "twin")
+	a.do("GET", "/api/customers/2", "", 200)
+	a.do("POST", "/api/merges/customers", `{"undo":2,"keep_version":1}`, 404)
+	check("/api/customers/1", "/api/customers/2", "/api/orders", "/api/bills", "/api/tours", "/customers/1", "/customers/2")
+
+	// The note about what was merged is for nobody to read.
+	a.join("customers", 1, 2, `,"take":["cus_rank"]`, 200)
+	without(t, a.get("/api/snapshot"), `"merge":`)
+
+	// What came since goes where it belongs.
+	theirs := bill("Of an old order", 1, 2, 50)
+	ours := bill("Of our order", 1, 1, 60)
+	free := bill("Of no order", 1, 0, 70)
+	pay("For theirs", 1, 200, two, theirs)
+	pay("For ours", 1, 200, one)
+	say("customers/1", "After")
+	a.do("PATCH", "/api/customers/1", fmt.Sprintf(`{"cus_version":%v,"cus_city":"Salem"}`, a.one("customers/1")["cus_version"]), 200)
+	a.do("PATCH", "/api/orders/2", fmt.Sprintf(`{"ord_version":%v,"ord_amount":310}`, a.one("orders/2")["ord_version"]), 200)
+	look := a.get("/api/merges/customers?undo=2")
+	has(t, look, `"problem":""`, `"kept":[{"label":"city","name":"cus_city","now":"Salem"}]`,
+		fmt.Sprintf(`"free":false,"goes":true,"id":%d,"key":"bills/%d"`, theirs, theirs),
+		fmt.Sprintf(`"free":false,"goes":false,"id":%d,"key":"bills/%d"`, ours, ours),
+		fmt.Sprintf(`"free":true,"goes":false,"id":%d,"key":"bills/%d"`, free, free))
+	has(t, a.get(fmt.Sprintf("/api/merges/customers?undo=2&along=bills/%d", ours)), "stays")
+	has(t, a.get("/api/merges/customers?undo=2&along=bills/99"), "what goes along has changed")
+	a.part("customers", 1, 2, fmt.Sprintf(`,"along":["bills/%d"]`, free), 200)
+	holds(t, a.one(fmt.Sprintf("bills/%d", theirs)), map[string]any{"bil_cus_fk": 2, "bil_rank": "B"})
+	holds(t, a.one(fmt.Sprintf("bills/%d", ours)), map[string]any{"bil_cus_fk": 1, "bil_rank": "A"})
+	holds(t, a.one(fmt.Sprintf("bills/%d", free)), map[string]any{"bil_cus_fk": 2, "bil_rank": "B"})
+	holds(t, a.one("customers/1"), map[string]any{"cus_city": "Salem", "cus_rank": "A", "cus_site": nil, "cus_owes": 400})
+	holds(t, a.one("customers/2"), map[string]any{"cus_city": "Boston", "cus_site": "harbor.example", "cus_limit": 50, "cus_owes": 310})
+	for _, x := range a.list("receipt_lines") {
+		if of := a.one(fmt.Sprintf("bills/%v", x["rcl_bil_fk"])); of["bil_cus_fk"] != x["rcl_cus_fk"] {
+			t.Error("a payment of one customer for a bill of another", x)
+		}
+	}
+	check("/api/customers/1", "/api/customers/2", "/api/orders", "/api/bills", "/api/receipts", "/customers/1", "/customers/2")
+
+	// A payment for bills of both holds it up, and changing it frees it.
+	a.join("customers", 1, 2, "", 200)
+	both := pay("For both", 1, 200, one, two)
+	has(t, a.part("customers", 1, 2, "", 422), fmt.Sprintf("RCP-%d is newer than the merge and belongs to both", both))
+	a.do("PATCH", fmt.Sprintf("/api/receipts/%d", both), fmt.Sprintf(`{"rcp_version":%v,"receipt_lines":[{"rcl_bil_fk":%d,"rcl_amount":10}]}`, a.one(fmt.Sprintf("receipts/%d", both))["rcp_version"], one), 200)
+	a.part("customers", 1, 2, "", 200)
+
+	// So does a new line in an older payment.
+	a.join("customers", 1, 2, "", 200)
+	old := a.one("receipts/1")
+	lines := []string{fmt.Sprintf(`{"rcl_bil_fk":%d,"rcl_amount":10}`, two), fmt.Sprintf(`{"rcl_bil_fk":%d,"rcl_amount":5}`, one)}
+	a.do("PATCH", "/api/receipts/1", fmt.Sprintf(`{"rcp_version":%v,"receipt_lines":[%s]}`, old["rcp_version"], strings.Join(lines, ",")), 200)
+	has(t, a.part("customers", 1, 2, "", 422), "RCP-1 covers", "since the merge")
+	a.do("PATCH", "/api/receipts/1", fmt.Sprintf(`{"rcp_version":%v,"receipt_lines":[%s]}`, a.one("receipts/1")["rcp_version"], lines[0]), 200)
+	a.part("customers", 1, 2, "", 200)
+
+	// The last merge goes first.
+	a.join("customers", 1, 2, "", 200)
+	a.join("customers", 1, 5, "", 200)
+	has(t, a.part("customers", 1, 2, "", 422), "CUS-5 became part of CUS-1 later")
+	a.part("customers", 1, 5, "", 200)
+	a.join("customers", 5, 1, "", 200)
+	a.do("GET", "/api/customers/2", "", 302)
+	has(t, a.part("customers", 5, 2, "", 422), "CUS-1 became part of CUS-5 later")
+	a.part("customers", 5, 1, "", 200)
+	a.part("customers", 1, 2, "", 200)
+
+	// People who became one after their customers did cannot be on both sides.
+	a.join("customers", 1, 2, "", 200)
+	a.join("persons", 1, 2, "", 200)
+	has(t, a.part("customers", 1, 2, "", 422), "PER-2 became part of PER-1 after this merge")
+	a.part("persons", 1, 2, "", 200)
+	holds(t, a.one("persons/2"), map[string]any{"per_name": "A. Bee", "per_email": "Ann@Harbor.example", "per_job": "Buyer"})
+	holds(t, a.one("orders/2"), map[string]any{"ord_per_fk": 2})
+	a.part("customers", 1, 2, "", 200)
+
+	// Personal data that has to go takes the way back along.
+	a.join("customers", 1, 2, "", 200)
+	a.join("persons", 1, 2, "", 200)
+	var plan map[string]any
+	if e := json.Unmarshal([]byte(a.do("POST", "/api/privacy/cleanup", `{"operation":"pseudonymize","resource":"persons","id":1}`, 200)), &plan); e != nil {
+		t.Fatal(e)
+	}
+	a.do("POST", "/api/privacy/cleanup", fmt.Sprintf(`{"operation":"pseudonymize","resource":"persons","id":1,"confirm":%q,"revision":%v}`, plan["confirmation"], plan["revision"]), 200)
+	has(t, a.part("persons", 1, 2, "", 422), "too old to take back")
+
+	// After its days it stays, and the note goes with the next merge.
+	now = now.AddDate(0, 0, 91)
+	has(t, a.part("customers", 1, 2, "", 422), "too old to take back")
+	without(t, a.get("/api/merges/customers?recent=1"), `"id":2`)
+	a.join("customers", 1, 5, "", 200)
+	if o.DatabaseURL == "" {
+		raw, e := os.ReadFile(stateOf(t))
+		if e != nil {
+			t.Fatal(e)
+		}
+		if n := strings.Count(string(raw), `"merge":{`); n != 1 {
+			for _, x := range strings.Split(string(raw), `"merge":{`)[1:] {
+				t.Error(n, "notes are kept", x[:min(700, len(x))])
+			}
+		}
+	}
+}
+
+func stateOf(t *testing.T) string {
+	t.Helper()
+	found, _ := filepath.Glob(filepath.Join(filepath.Dir(filepath.Dir(t.TempDir())), "*", "*", "state.json"))
+	for _, x := range found {
+		if strings.Contains(x, t.Name()) {
+			return x
+		}
+	}
+	t.Fatal("no state")
+	return ""
+}
+
+// Whatever happens after a merge, taking it back leaves everything whole: what
+// was of either is of it again, and no payment pays for somebody else.
+func TestMergeUndoneRandom(t *testing.T) {
+	rounds := 60
+	if os.Getenv("BK_LINES_TEST_DATABASE") != "" || testing.Short() {
+		rounds = 4
+	}
+	for seed := range rounds {
+		n := rand.New(rand.NewSource(int64(seed)))
+		o := bk.Options{Dir: doubled(t), File: filepath.Join(t.TempDir(), "s.json"), HoldSchedules: true, Identities: []bk.Identity{{Login: "admin", User: 1, Role: "admin", Secret: "admin"}}}
+		a := open(t, o)
+		a.token = "admin"
+		owner := map[string]int{}
+		var bills []int
+		merged := false
+		where := func(c int) int {
+			if merged && c == 2 {
+				return 1
+			}
+			return c
+		}
+		bill := func() {
+			c := 1 + n.Intn(2)
+			id := a.made("bills", "bil", fmt.Sprintf(`{"bil_name":"X","bil_cus_fk":%d,"bil_ord_fk":%d,"bil_amount":%d}`, where(c), c, 1+n.Intn(50)))
+			owner[fmt.Sprint("bills/", id)] = c
+			bills = append(bills, id)
+		}
+		pay := func(mixed bool) (int, bool) {
+			first := bills[n.Intn(len(bills))]
+			c, crossed := owner[fmt.Sprint("bills/", first)], false
+			lines := []string{}
+			for range 1 + n.Intn(3) {
+				b := bills[n.Intn(len(bills))]
+				if of := owner[fmt.Sprint("bills/", b)]; of != c {
+					if !mixed || !merged {
+						continue
+					}
+					crossed = true
+				}
+				lines = append(lines, fmt.Sprintf(`{"rcl_bil_fk":%d,"rcl_amount":1}`, b))
+			}
+			lines = append(lines, fmt.Sprintf(`{"rcl_bil_fk":%d,"rcl_amount":2}`, first))
+			id := a.made("receipts", "rcp", fmt.Sprintf(`{"rcp_name":"P","rcp_cus_fk":%d,"receipt_lines":[%s]}`, where(c), strings.Join(lines, ",")))
+			owner[fmt.Sprint("receipts/", id)] = c
+			return id, crossed
+		}
+		for range 3 + n.Intn(5) {
+			bill()
+			if n.Intn(2) == 0 {
+				pay(false)
+			}
+		}
+		keep, other := 1, 2
+		take := ""
+		if n.Intn(2) == 0 {
+			take = `,"take":["cus_rank","cus_name"]`
+		}
+		was := a.everything()
+		a.join("customers", keep, other, take, 200)
+		merged = true
+		if n.Intn(3) == 0 {
+			a.part("customers", keep, other, "", 200)
+			if d := a.differs(was); d != "" {
+				t.Fatal(seed, d)
+			}
+			continue
+		}
+		crossed := false
+		for range 1 + n.Intn(8) {
+			if n.Intn(2) == 0 {
+				bill()
+			} else if _, both := pay(n.Intn(6) == 0); both {
+				crossed = true
+			}
+		}
+		if crossed {
+			has(t, a.part("customers", keep, other, "", 422), "newer than the merge")
+			continue
+		}
+		a.part("customers", keep, other, "", 200)
+		for _, route := range []string{"bills", "receipts"} {
+			prefix := map[string]string{"bills": "bil", "receipts": "rcp"}[route]
+			for _, x := range a.list(route) {
+				if c := owner[fmt.Sprint(route, "/", x[prefix+"_id"])]; x[prefix+"_cus_fk"] != float64(c) {
+					t.Fatal(seed, "belongs to", c, x)
+				}
+			}
+		}
+	}
+}

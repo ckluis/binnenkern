@@ -3071,9 +3071,20 @@ A customer who was added twice becomes one again with `Merges`:
 
 `Alike` lists what gives two of them away. The fields of one set have to agree together. `Typos` allows one wrong letter in a text. `Same` keeps two records apart that differ there. `"Merge": ["accounts"]` in a policy gives a role the right, and it needs `Edit` as well.
 
-The record that stays gets every link, message, file and follower of the other one, and fills its own empty fields from it. Totals are worked out again. The other record is gone, its history stays readable, and its old address leads to the one that stays. This cannot be undone, so show both first.
+The record that stays gets every link, message, file and follower of the other one, and fills its own empty fields from it. Totals are worked out again. The other record is gone, its history stays readable, and its old address leads to the one that stays. Show both first.
 
 In a page, `duplicates "accounts"` lists the pairs, `twins "accounts" .acc_id` those of one record, and `merging "accounts" 7 12` compares two field by field and counts what moves. Send `keep`, `other`, `keep_version`, `other_version` and `take.acc_city=other` for each field to take from the other one to `POST /api/merges/accounts`. `apart=yes` notes that they are different, and the pair does not come back.
+
+A merge can be taken back for 90 days, or for as many as `Undo` says. Whoever may merge may do this:
+
+- **What returns:** the other record, with its number, its own values and everything that pointed at it. A record that somebody gave to another one since then, or deleted, stays as it is.
+- **What changes back:** the fields that the one that stayed took over. A value that somebody changed since then stays.
+- **What is new since then:** a record goes back when it is about something that goes back, such as a payment of an old invoice. It stays when it is about something that stays. When nothing tells, it stays unless you choose it.
+- **When it is refused:** something new belongs to both, such as one payment for invoices of both. The message names it, so somebody can change or cancel it first. Of several merges, the last one goes first. Lists that several companies share keep their merges.
+
+What this needs is kept with the history, and protected fields in it are encrypted. It goes when the days are over and somebody merges in that list again, or when personal data in it has to go.
+
+In a page, `undoable "accounts" 0` lists the merges that can be taken back, or those into one record when you give its number. `unmerging "accounts" 12` shows what would happen, with a `problem` when it cannot. The same comes from `GET /api/merges/accounts?recent=1` and `?undo=12`. Send `undo`, `keep_version` and `along`, such as `["orders/31"]`, to `POST /api/merges/accounts`.
 
 ### Move a record to another parent
 

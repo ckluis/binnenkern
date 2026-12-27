@@ -24,6 +24,9 @@ type Merge struct {
 	// Same names fields that hold two records apart when they differ, such as
 	// the currency of a customer.
 	Same []string `json:"Same,omitempty"`
+	// Undo is for how many days somebody can take a merge back. It is 90 when
+	// it is left out.
+	Undo int `json:"Undo,omitempty"`
 }
 
 const (
@@ -56,6 +59,9 @@ func (a *Engine) checkMerges() error {
 			if f := r.field(name); f == nil || f.kind() != "text" || !slices.ContainsFunc(m.Alike, func(set []string) bool { return slices.Contains(set, name) }) {
 				return fmt.Errorf("merging %s cannot allow for typing errors in %s", route, name)
 			}
+		}
+		if m.Undo < 0 || m.Undo > 3660 {
+			return fmt.Errorf("merging %s can be taken back for 1 to 3660 days", route)
 		}
 		for _, name := range m.Same {
 			if f := r.field(name); f == nil || f.Managed || f.Formula != "" {
@@ -172,8 +178,9 @@ func (a *Engine) merge(s *State, r Resource, keep, other int, take []string) (ma
 			input[f.Name] = v
 		}
 	}
-	was := maps.Clone(y)
-	moved, e := a.repoint(s, r, other, keep)
+	was, mine := maps.Clone(y), maps.Clone(x)
+	j := &joining{Into: keep, At: a.now().UTC().Format(joiningTime), Turn: s.Revision, Row: r.project(was, true)}
+	moved, e := a.repoint(s, r, other, keep, j)
 	if e != nil {
 		return nil, e
 	}
@@ -184,63 +191,41 @@ func (a *Engine) merge(s *State, r Resource, keep, other int, take []string) (ma
 	}
 	// The second record tells what it said, so nothing gets lost unseen.
 	a.happened(s, r, other, "Merged "+numberOf(&r, other)+" into "+numberOf(&r, keep), differences(r, was, x))
-	return moved, nil
+	j.Given = map[string]given{}
+	for _, f := range r.Fields {
+		if a.movesOver(f) && !alike(mine[f.Key], x[f.Key]) && !slices.Contains(j.Cut, f.Name) {
+			j.Given[f.Name] = given{mine[f.Key], x[f.Key]}
+		}
+	}
+	return moved, a.noteJoining(s, r, j)
 }
 
-// repoint lets everything that belongs to one record belong to another, and
-// removes the first. It counts what moved, by kind.
-func (a *Engine) repoint(s *State, r Resource, from, to int) (map[string]int, error) {
-	unread := a.unreadIn(s, r.Route, from, to)
-	before := map[string]map[int]Row{}
-	moved := map[string]int{}
-	change := func(route string, id int) Row {
-		x := s.edit(route, id)
-		if before[route] == nil {
-			before[route] = map[int]Row{}
-		}
-		if before[route][id] == nil {
-			before[route][id] = maps.Clone(x)
-		}
-		return x
+// relinking changes links of many records, and then lets everything follow
+// that depends on them.
+type relinking struct {
+	a      *Engine
+	before map[string]map[int]Row
+}
+
+func (a *Engine) relinking() *relinking { return &relinking{a, map[string]map[int]Row{}} }
+func (c *relinking) change(s *State, route string, id int) Row {
+	x := s.edit(route, id)
+	if c.before[route] == nil {
+		c.before[route] = map[int]Row{}
 	}
-	old, now := joinRecord(r.Route, from), joinRecord(r.Route, to)
-	for i := range a.model {
-		child := &a.model[i]
-		for _, f := range child.Fields {
-			switch {
-			case f.Ref == r.Route && f.Key != "id":
-				for _, row := range slices.Clone(s.where(child.Route, f.Key, float64(from))) {
-					id := num(row["id"])
-					if child.Route == r.Route && id == from {
-						continue
-					}
-					x := change(child.Route, id)
-					if x[f.Key] = float64(to); child.Route == r.Route && id == to {
-						if !f.Optional {
-							return nil, fmt.Errorf("%s of %s is the other one", f.Label, numberOf(&r, to))
-						}
-						delete(x, f.Key)
-					}
-				}
-			case f.Any:
-				for _, row := range slices.Clone(s.where(child.Route, f.Key, old)) {
-					change(child.Route, num(row["id"]))[f.Key] = now
-				}
-			case f.Many == r.Route:
-				for _, row := range slices.Clone(s.all(child.Route)) {
-					list := several(row[f.Key])
-					if n := slices.Index(list, from); n >= 0 {
-						list[n] = to
-						change(child.Route, num(row["id"]))[f.Key] = joinSeveral(list)
-					}
-				}
-			}
-		}
+	if c.before[route][id] == nil {
+		c.before[route][id] = maps.Clone(x)
 	}
+	return x
+}
+
+// follow counts the changed records, by kind.
+func (c *relinking) follow(s *State) (map[string]int, error) {
+	a, moved := c.a, map[string]int{}
 	for i := range a.model {
 		child := a.model[i]
-		for _, id := range slices.Sorted(maps.Keys(before[child.Route])) {
-			was, x := before[child.Route][id], s.edit(child.Route, id)
+		for _, id := range slices.Sorted(maps.Keys(c.before[child.Route])) {
+			was, x := c.before[child.Route][id], s.edit(child.Route, id)
 			moved[child.Route]++
 			for _, f := range child.Fields {
 				if link, _, _ := strings.Cut(f.Follows, "."); f.Follows != "" && was[child.field(link).Key] != x[child.field(link).Key] {
@@ -263,12 +248,88 @@ func (a *Engine) repoint(s *State, r Resource, from, to int) (map[string]int, er
 			}
 		}
 	}
+	return moved, nil
+}
+
+// repoint lets everything that belongs to one record belong to another, and
+// removes the first. It counts what moved, by kind, and notes what it did.
+func (a *Engine) repoint(s *State, r Resource, from, to int, j *joining) (map[string]int, error) {
+	unread := a.unreadIn(s, r.Route, from, to)
+	c := a.relinking()
+	old, now := joinRecord(r.Route, from), joinRecord(r.Route, to)
+	if j != nil {
+		j.Last = map[string]int{}
+	}
+	for i := range a.model {
+		child := &a.model[i]
+		if j != nil {
+			j.Last[child.Route] = max(s.last(child.Route), s.Sequences[child.Route])
+		}
+		for _, f := range child.Fields {
+			switch {
+			case f.Ref == r.Route && f.Key != "id":
+				for _, row := range slices.Clone(s.where(child.Route, f.Key, float64(from))) {
+					id := num(row["id"])
+					if child.Route == r.Route && id == from {
+						continue
+					}
+					x := c.change(s, child.Route, id)
+					if x[f.Key] = float64(to); child.Route == r.Route && id == to {
+						if !f.Optional {
+							return nil, fmt.Errorf("%s of %s is the other one", f.Label, numberOf(&r, to))
+						}
+						delete(x, f.Key)
+						if j != nil {
+							j.Cut = append(j.Cut, f.Name)
+						}
+						continue
+					}
+					j.link(child.Route, f.Name, id, false)
+				}
+			case f.Any:
+				for _, row := range slices.Clone(s.where(child.Route, f.Key, old)) {
+					c.change(s, child.Route, num(row["id"]))[f.Key] = now
+					j.link(child.Route, f.Name, num(row["id"]), false)
+				}
+			case f.Many == r.Route:
+				for _, row := range slices.Clone(s.all(child.Route)) {
+					list := several(row[f.Key])
+					if n := slices.Index(list, from); n >= 0 {
+						j.link(child.Route, f.Name, num(row["id"]), false)
+						if slices.Contains(list, to) {
+							j.link(child.Route, f.Name, num(row["id"]), true)
+						}
+						list[n] = to
+						c.change(s, child.Route, num(row["id"]))[f.Key] = joinSeveral(list)
+					}
+				}
+			}
+		}
+	}
+	moved, e := c.follow(s)
+	if e != nil {
+		return nil, e
+	}
 	for i := range s.Runs {
 		if x := &s.Runs[i]; x.Resource == r.Route && x.Record == from {
 			x.Record = to
+			if j != nil {
+				j.Runs = append(j.Runs, i+1)
+			}
 		}
 	}
-	a.followOnce(s, now, unread)
+	both := a.followOnce(s, now, unread)
+	if j != nil {
+		j.Followers, j.Earlier = both, s.absorbed(r.Route, from)
+		for key := range s.Apart {
+			if at, two, _ := strings.Cut(key, "-"); two != "" {
+				if route, one := splitRecord(at); route == r.Route && (one == from || parseID(two) == from) {
+					j.Apart = append(j.Apart, key)
+				}
+			}
+		}
+		slices.Sort(j.Apart)
+	}
 	gone := maps.Clone(s.find(r.Route, from))
 	s.gone(r.Route, from, to)
 	s.remove(r.Route, from)
@@ -297,11 +358,12 @@ func (a *Engine) unreadIn(s *State, route string, ids ...int) map[int]int {
 	return out
 }
 
-// followOnce leaves one entry for everybody who followed both records.
-func (a *Engine) followOnce(s *State, about string, unread map[int]int) {
+// followOnce leaves one entry for everybody who followed both records, and
+// lists the entries that went.
+func (a *Engine) followOnce(s *State, about string, unread map[int]int) (both []Row) {
 	t := a.talk()
 	if t == nil {
-		return
+		return nil
 	}
 	first := map[int]Row{}
 	for _, f := range slices.Clone(s.where(t.follows.Route, t.followed, about)) {
@@ -311,6 +373,7 @@ func (a *Engine) followOnce(s *State, about string, unread map[int]int) {
 			first[person] = s.edit(t.follows.Route, num(f["id"]))
 			continue
 		}
+		both = append(both, Row{"person": f[t.person], "seen": f[t.seen], "silence": f[t.silence]})
 		x[t.seen] = float64(max(num(x[t.seen]), num(f[t.seen])))
 		x[t.silence] = x[t.silence] == true && f[t.silence] == true
 		if n, ok := unread[person]; ok {
@@ -319,6 +382,7 @@ func (a *Engine) followOnce(s *State, about string, unread map[int]int) {
 		a.touch(*t.follows, x)
 		s.remove(t.follows.Route, num(f["id"]))
 	}
+	return both
 }
 
 // masks tells whether the caller must not see a value. An administrator sees
@@ -500,6 +564,13 @@ func (v *view) merging(route string, keep, other any) (Row, error) {
 		out["problem"] = e.Error()
 		return out, nil
 	}
+	out["moves"], out["rest"] = v.movesOf(full, moved)
+	return out, nil
+}
+
+// movesOf tells the caller how many records of each kind move, and how many
+// more that they do not see.
+func (v *view) movesOf(full *Engine, moved map[string]int) ([]Row, int) {
 	moves, rest := []Row{}, 0
 	for i := range full.model {
 		c := &full.model[i]
@@ -514,8 +585,7 @@ func (v *view) merging(route string, keep, other any) (Row, error) {
 		moves = append(moves, Row{"route": c.Route, "name": c.plural(), "count": n})
 	}
 	slices.SortStableFunc(moves, func(x, y Row) int { return y["count"].(int) - x["count"].(int) })
-	out["moves"], out["rest"] = moves, rest
-	return out, nil
+	return moves, rest
 }
 
 // mergesHTTP answers GET /api/merges/accounts with probable duplicates, or with
@@ -527,6 +597,9 @@ func (a *Engine) mergesHTTP(w http.ResponseWriter, r *http.Request, editor bool)
 		return false
 	}
 	if r.Method == "GET" {
+		if a.joinedHTTP(w, r, route, editor) {
+			return true
+		}
 		v, ask := &view{a: a}, r.URL.Query()
 		var out Row
 		var e error
@@ -551,7 +624,7 @@ func (a *Engine) mergesHTTP(w http.ResponseWriter, r *http.Request, editor bool)
 			return true
 		}
 		in = Row{"apart": r.PostForm.Get("apart") == "yes"}
-		for _, k := range []string{"keep", "other", "keep_version", "other_version"} {
+		for _, k := range []string{"keep", "other", "keep_version", "other_version", "undo"} {
 			in[k] = float64(parseID(r.PostForm.Get(k)))
 		}
 		take := []any{}
@@ -561,6 +634,14 @@ func (a *Engine) mergesHTTP(w http.ResponseWriter, r *http.Request, editor bool)
 			}
 		}
 		in["take"] = take
+		if in["undo"] == 0.0 {
+			delete(in, "undo")
+		}
+		along := []any{}
+		for _, x := range r.PostForm["along"] {
+			along = append(along, x)
+		}
+		in["along"] = along
 	} else {
 		var e error
 		if in, e = parse(r); e != nil {
@@ -568,9 +649,13 @@ func (a *Engine) mergesHTTP(w http.ResponseWriter, r *http.Request, editor bool)
 			return true
 		}
 	}
-	out, e := a.mergeRequest(route, in, editor)
+	take := a.mergeRequest
+	if in["undo"] != nil {
+		take = a.unmergeRequest
+	}
+	out, e := take(route, in, editor)
 	if e == nil && form && r.Header.Get("Accept") != "application/json" {
-		to := "/" + route + "/" + plain(in["keep"])
+		to := "/" + route + "/" + plain(cmp.Or(in["undo"], in["keep"]))
 		if in["apart"] == true {
 			to = "/merge?" + url.Values{"resource": {route}}.Encode()
 		}

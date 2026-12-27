@@ -228,6 +228,7 @@ func (s *State) retell(x pastEvent, text string) {
 	y["text"] = text
 	if text == removedText || text == expiredText {
 		delete(y, "changes")
+		delete(y, "merge")
 	}
 	if s.recast == nil {
 		s.recast = map[int]Row{}
@@ -254,7 +255,7 @@ func (a *Engine) eventsOf(subjects []subject) []Row {
 			return nil
 		}
 		for _, x := range a.pastEvents(&s, "("+strings.Join(either, " OR ")+")", args...) {
-			out = append(out, x.body)
+			out = append(out, withoutNote(x.body))
 		}
 	}
 	var places []int
@@ -263,7 +264,7 @@ func (a *Engine) eventsOf(subjects []subject) []Row {
 	}
 	slices.Sort(places)
 	for _, n := range places {
-		out = append(out, s.Events[n])
+		out = append(out, withoutNote(s.Events[n]))
 	}
 	return out
 }

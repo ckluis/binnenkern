@@ -29,12 +29,15 @@ func doubled(t testing.TB, change ...string) string {
 			field("cus_limit", "number", `,"derived":true,"optional":true`), field("cus_owes", "number", `,"formula":"sum(ord_amount)"`), field("cus_most", "number", `,"formula":"1000 - cus_owes","minimum":0,"refusal":"More is open than that."`)),
 		table("persons", "person_per", "per", field("per_name", "string", personal), field("per_cus_fk", "integer", ""), field("per_email", "string", optional+personal), field("per_job", "string", optional)),
 		table("orders", "order_ord", "ord", field("ord_name", "string", ""), field("ord_cus_fk", "integer", ""), field("ord_per_fk", "integer", optional+`,"agrees":{"ord_cus_fk":"per_cus_fk"}`), field("ord_rank", "string", `,"derived":true,"optional":true,"follows":"ord_cus_fk.cus_rank"`), field("ord_city", "string", optional+`,"from":"ord_cus_fk.cus_city"`), field("ord_amount", "number", "")),
+		table("bills", "bill_bil", "bil", field("bil_name", "string", ""), field("bil_cus_fk", "integer", ""), field("bil_ord_fk", "integer", optional), field("bil_amount", "number", ""), field("bil_rank", "string", `,"derived":true,"optional":true,"follows":"bil_cus_fk.cus_rank"`), field("bil_paid", "number", `,"formula":"sum(rcl_amount)"`)),
+		table("receipts", "receipt_rcp", "rcp", field("rcp_name", "string", ""), field("rcp_cus_fk", "integer", ""), field("rcp_total", "number", `,"formula":"sum(rcl_amount)"`)),
+		table("receipt_lines", "receipt_line_rcl", "rcl", field("rcl_rcp_fk", "integer", ""), field("rcl_position", "integer", `,"derived":true`), field("rcl_bil_fk", "integer", ""), field("rcl_amount", "number", ""), field("rcl_cus_fk", "integer", `,"derived":true,"optional":true,"follows":"rcl_rcp_fk.rcp_cus_fk"`)),
 		table("tours", "tour_tou", "tou", field("tou_name", "string", ""), field("tou_stops", "string", optional+`,"many":"customers"`)),
 		table("messages", "message_msg", "msg", field("msg_about", "string", `,"any":true`), field("msg_text", "string", `,"limit":4000,"privacy":{"class":"text","subject":"employee","purpose":"operations"}`), field("msg_usr_fk", "integer", ""), field("msg_at", "string", ""), field("msg_edited", "string", optional), field("msg_removed", "boolean", "")),
 		table("mentions", "mention_mnt", "mnt", field("mnt_msg_fk", "integer", ""), field("mnt_target", "string", `,"any":true`)),
 		table("follows", "follow_flw", "flw", field("flw_usr_fk", "integer", ""), field("flw_about", "string", `,"any":true`), field("flw_seen", "integer", ""), field("flw_muted", "boolean", "")),
 	}, ",") + "]"
-	app := `{"name":"Doubled","home":"/customers","IdentityResource":"users","DefaultUser":1,
+	app := `{"name":"Doubled","home":"/customers","IdentityResource":"users","DefaultUser":1,"Lines":{"receipt_lines":{"Parent":"receipts","Link":"rcl_rcp_fk","Position":"rcl_position"}},
 	"Merges":{"customers":{"Alike":[["cus_name"],["cus_site"]],"Typos":["cus_name"],"Same":["cus_kind"]},"persons":{"Alike":[["per_email"],["per_name","per_cus_fk"]],"Same":["per_cus_fk"]}},
 	"Discussions":{"Messages":{"Resource":"messages","About":"msg_about","Text":"msg_text","Author":"msg_usr_fk","At":"msg_at","Edited":"msg_edited","Removed":"msg_removed"},"Mentions":{"Resource":"mentions","Message":"mnt_msg_fk","Target":"mnt_target"},"Follows":{"Resource":"follows","Person":"flw_usr_fk","About":"flw_about","Seen":"flw_seen","Muted":"flw_muted"}},
 	"Policies":{"seller":{"Pages":["customers","persons","merge"],"Shared":["users","customers","persons"],"Create":["customers"],"Edit":["customers","persons"],"Merge":["customers"]},
@@ -50,7 +53,7 @@ func doubled(t testing.TB, change ...string) string {
 		{"id":3,"version":1,"name":"Mill","kind":"Works","cus_parent_fk":2},{"id":4,"version":1,"name":"Mill Inc.","kind":"Shop"},{"id":5,"version":1,"name":"Forma","kind":"Shop"}],
 	"persons":[{"id":1,"version":1,"name":"Ann Bee","cus_fk":1,"email":"ann@harbor.example"},{"id":2,"version":1,"name":"A. Bee","cus_fk":2,"email":"Ann@Harbor.example","job":"Buyer"}],
 	"orders":[{"id":1,"version":1,"name":"One","cus_fk":1,"per_fk":1,"amount":400,"city":"Salem"},{"id":2,"version":1,"name":"Two","cus_fk":2,"per_fk":2,"amount":300,"city":"Lynn"},{"id":3,"version":1,"name":"Three","cus_fk":3,"amount":900}],
-	"tours":[{"id":1,"version":1,"name":"North","stops":"1,2,5"},{"id":2,"version":1,"name":"South","stops":"2,3"}],"messages":[],"mentions":[],"follows":[]}`
+	"bills":[],"receipts":[],"receipt_lines":[],"tours":[{"id":1,"version":1,"name":"North","stops":"1,2,5"},{"id":2,"version":1,"name":"South","stops":"2,3"}],"messages":[],"mentions":[],"follows":[]}`
 	dir := t.TempDir()
 	for name, text := range map[string]string{"registry.json": model, "app.json": app, "seed.json": seed,
 		"pages/customers/index.html": `<p>All</p>`,
@@ -78,6 +81,7 @@ func TestMergeRules(t *testing.T) {
 		{`["cus_site"]]`, `["cus_owes"]]`, "cannot compare cus_owes"},
 		{`"Typos":["cus_name"]`, `"Typos":["cus_city"]`, "typing errors in cus_city"},
 		{`"Same":["cus_kind"]`, `"Same":["cus_owes"]`, "instead of cus_owes"},
+		{`"Same":["cus_kind"]`, `"Same":["cus_kind"],"Undo":-1`, "taken back for 1 to 3660 days"},
 		{`"Merge":["customers"]`, `"Merge":["orders"]`, "role seller cannot merge orders"},
 		{`"Edit":["customers","persons"],"Merge"`, `"Edit":["persons"],"Merge"`, "role seller cannot merge customers"},
 	} {

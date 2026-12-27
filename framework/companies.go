@@ -846,7 +846,7 @@ func (a *Engine) takeOver(s *State, told []sharedRecord) (bool, error) {
 	for _, x := range lost {
 		moved = true
 		if x.into > 0 && s.find(x.route, x.into) != nil {
-			if _, e := a.repoint(s, *a.resource(x.route), x.id, x.into); e != nil {
+			if _, e := a.repoint(s, *a.resource(x.route), x.id, x.into, nil); e != nil {
 				return moved, e
 			}
 			continue

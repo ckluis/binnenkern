@@ -523,6 +523,7 @@ func (s *State) retext(i int, text string) {
 	x["text"] = text
 	if text == removedText || text == expiredText {
 		delete(x, "changes")
+		delete(x, "merge")
 	}
 	s.Events[i] = x
 	if s.retold == nil {

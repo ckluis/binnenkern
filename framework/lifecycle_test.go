@@ -2,6 +2,7 @@ package binnenkern
 
 import (
 	"encoding/json"
+	"maps"
 	"net/http/httptest"
 	"os"
 	"strings"
@@ -139,7 +140,31 @@ func TestPrivacyMaintenance(t *testing.T) {
 	if e != nil || len(files) != 3 {
 		t.Fatal("archive", files, e)
 	}
+	// So does what a merge keeps to be taken back.
+	a.config.Merges = map[string]Merge{"contacts": {Alike: [][]string{{"con_email"}}}}
+	s := a.state.clone()
+	twin := maps.Clone(s.find("contacts", 202))
+	twin["id"], twin["name"], twin["version"] = 299.0, "Twin Person", 1.0
+	s.put("contacts", twin)
+	if e := a.commit(s); e != nil {
+		t.Fatal(e)
+	}
+	s = a.state.clone()
+	if _, e := a.merge(&s, *a.resource("contacts"), 202, 299, nil); e != nil {
+		t.Fatal(e)
+	}
+	if e := a.commit(s); e != nil {
+		t.Fatal(e)
+	}
 	run(Row{"operation": "rotate"})
+	var note string
+	if e := a.db.QueryRow("SELECT body->'merge'->'row'->>'con_name' FROM " + ns + "history WHERE body->'merge' IS NOT NULL").Scan(&note); e != nil || !strings.HasPrefix(note, "bk1:") {
+		t.Fatal("a name in the history", note, e)
+	}
+	s = a.state.clone()
+	if _, _, _, e := a.unmerge(&s, *a.resource("contacts"), 299, nil); e != nil || s.find("contacts", 299)["name"] != "Twin Person" {
+		t.Fatal(e, s.find("contacts", 299))
+	}
 	if c := open(); c.state.find("contacts", 201)["name"] != "Removed 201" {
 		t.Fatal("restart")
 	}

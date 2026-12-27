@@ -261,7 +261,7 @@ func (a *Engine) persistSQL(w *writes, s State, init bool) error {
 			return e
 		}
 		events := s.Events[min(len(a.state.Events), len(s.Events)):]
-		if e := w.add("INSERT INTO "+ns+"commits(revision,model,principal,origin,events) VALUES($1,$2,$3,$4,$5)", s.Revision, a.version, a.principal, a.origin, encode(events)); e != nil {
+		if e := w.add("INSERT INTO "+ns+"commits(revision,model,principal,origin,events) VALUES($1,$2,$3,$4,$5)", s.Revision, a.version, a.principal, a.origin, encode(plainEvents(events))); e != nil {
 			return e
 		}
 		if a.commandKey != "" {
@@ -315,13 +315,14 @@ func (a *Engine) persistSQL(w *writes, s State, init bool) error {
 			}
 			continue
 		}
-		for _, x := range rows {
-			var old Row
+		earlier := func(x Row) Row {
 			if s.index != nil {
-				old = s.before(r.Route, num(x["id"]))
-			} else {
-				old = a.state.find(r.Route, num(x["id"]))
+				return s.before(r.Route, num(x["id"]))
 			}
+			return a.state.find(r.Route, num(x["id"]))
+		}
+		for _, x := range letsGo(r, rows, earlier) {
+			old := earlier(x)
 			if old != nil && old["version"] == x["version"] {
 				continue
 			}
@@ -346,6 +347,30 @@ func (a *Engine) persistSQL(w *writes, s State, init bool) error {
 		}
 	}
 	return nil
+}
+
+// letsGo puts a record that gives up a unique value before the one that gets
+// it, such as the website of a customer after a merge was taken back.
+func letsGo(r Resource, rows []Row, earlier func(Row) Row) []Row {
+	var keys []string
+	for _, f := range r.Fields {
+		if f.Unique && f.Key != "id" {
+			keys = append(keys, f.Key)
+		}
+	}
+	if len(keys) == 0 || len(rows) < 2 {
+		return rows
+	}
+	first, rest := make([]Row, 0, len(rows)), []Row{}
+	for _, x := range rows {
+		old := earlier(x)
+		if old != nil && slices.ContainsFunc(keys, func(k string) bool { return present(old[k]) && !present(x[k]) }) {
+			first = append(first, x)
+		} else {
+			rest = append(rest, x)
+		}
+	}
+	return append(first, rest...)
 }
 
 // removable tells whether records of a list can disappear. All others stay for
