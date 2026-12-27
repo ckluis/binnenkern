@@ -2499,7 +2499,7 @@ A `Rulebook` lets people write calculations as records, such as the parts of a s
   "Open": "open", "Names": {"salary": "psl_salary", "hours": "psl_hours"}, "Totals": {"gross": "earnings", "deductions": "deductions"}}}
 ```
 
-A rule such as `min(gross, 9000) * 0.05` can use the `Names` of the document, the short name of another rule, a total and `entered`. It uses the same language as `formula`. The app orders the rules by what they need and refuses a circle, an unknown name or a name with two meanings when the rule is saved. A document in the `Open` view follows its rules. Outside it, its amounts and the text of each rule stay as they were. `tryRules "pay"` works out the values in the address and saves nothing.
+A rule such as `min(gross, 9000) * 0.05` can use the `Names` of the document, the short name of another rule, a total and `entered`. It uses the same language as `formula`. The app orders the rules by what they need and refuses a circle, an unknown name or a name with two meanings when the rule is saved. A document in the `Open` view follows its rules. Outside it, its amounts and the text of each rule stay as they were. To correct a document that is final, copy its lines to a new one. Name a yes/no field in `Kept` under `Lines`, and let the action set it to `true` and copy `Shown`. Those lines then follow the rule as it was, whatever people changed since, and the new document gets no rules that came later. `tryRules "pay"` works out the values in the address and saves nothing.
 
 The app ships no tax tables. Keep that clear in your screens too.
 

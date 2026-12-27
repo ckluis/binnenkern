@@ -62,6 +62,9 @@ type LineRule struct {
 	// Until leaves out records after a day of the new document, such as hours
 	// after the end of the month it covers.
 	Until map[string]string `json:"Until,omitempty"`
+	// Since leaves out records from before a day of the new document, such as
+	// what was paid before the year it covers.
+	Since map[string]string `json:"Since,omitempty"`
 	// Marks names a link on each record that takes the new document, so that a
 	// later one leaves the record out.
 	Marks string `json:"Marks,omitempty"`
@@ -452,6 +455,11 @@ func (rule LineRule) covers(each *Resource, x, values Row) bool {
 			return false
 		}
 	}
+	for name, limit := range rule.Since {
+		if first, _ := values[limit].(string); first != "" && plain(x[each.field(name).Key]) < first {
+			return false
+		}
+	}
 	return true
 }
 
@@ -645,13 +653,15 @@ func (a *Engine) checkCreate(r *Resource, w *Rule, made []string) bool {
 		if f := into.field(rule.Nonzero); rule.Nonzero != "" && !numeric(f) {
 			return false
 		}
-		if rule.Marks != "" && !a.resource(rule.Each).marked(rule.Marks, w.Create) || len(rule.Until) != 0 && !rule.finds() || len(rule.Adds) != 0 && !rule.Merge {
+		if rule.Marks != "" && !a.resource(rule.Each).marked(rule.Marks, w.Create) || len(rule.Until)+len(rule.Since) != 0 && !rule.finds() || len(rule.Adds) != 0 && !rule.Merge {
 			return false
 		}
-		for name, limit := range rule.Until {
-			own, last := a.resource(rule.Each).fieldOrNil(name), dest.field(limit)
-			if own == nil || own.protected() || own.Type != "date" || last == nil || last.Type != "date" {
-				return false
+		for _, days := range []map[string]string{rule.Until, rule.Since} {
+			for name, limit := range days {
+				own, day := a.resource(rule.Each).fieldOrNil(name), dest.field(limit)
+				if own == nil || own.protected() || own.Type != "date" || day == nil || day.Type != "date" {
+					return false
+				}
 			}
 		}
 		for _, name := range rule.Adds {

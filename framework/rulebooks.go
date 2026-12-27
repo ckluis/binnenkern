@@ -31,6 +31,10 @@ type Rulebook struct {
 		Entered string
 		// Shown keeps the rule as it was when the line was worked out.
 		Shown string `json:"Shown,omitempty"`
+		// Kept is a yes/no field for lines that were copied from another document
+		// to correct it. Such a line follows the rule in Shown, and a document
+		// with one gets no rules that came later.
+		Kept string `json:"Kept,omitempty"`
 	}
 	// Open is the view of documents that still follow their rules.
 	Open string
@@ -72,6 +76,9 @@ func (a *Engine) checkRulebooks() error {
 		if f := lines.field(b.Lines.Shown); b.Lines.Shown != "" && (f == nil || f.Type != "string" || !f.Derived || !f.Optional) {
 			return bad("a derived text to keep the rule in")
 		}
+		if f := lines.field(b.Lines.Kept); b.Lines.Kept != "" && (f == nil || f.Type != "boolean" || !f.Derived || f.Formula != "" || b.Lines.Shown == "") {
+			return bad("a derived yes or no for lines that keep the rule in Shown")
+		}
 		views := a.config.Views[b.Rules.Resource]
 		if views[b.Rules.Scope] == nil || b.Rules.Always != "" && views[b.Rules.Always] == nil || a.config.Views[doc.Route][b.Open] == nil {
 			return bad("known views")
@@ -110,6 +117,7 @@ type ruling struct {
 }
 type ruleLine struct {
 	rule    Row
+	source  string
 	entered any
 	result  *big.Rat
 	busy    bool
@@ -142,10 +150,9 @@ func (t *ruling) line(line *ruleLine) (*big.Rat, error) {
 	}
 	line.busy = true
 	defer func() { line.busy = false }()
-	src := argString(line.rule, t.rules.field(t.b.Rules.Rule).Key)
 	v := decimal(line.entered)
-	if src != "" {
-		x, e := parseFormula(src)
+	if line.source != "" {
+		x, e := parseFormula(line.source)
 		if e == nil {
 			v, e = t.eval(x, line)
 		}
@@ -379,7 +386,8 @@ func (a *Engine) workOutOne(s *State, b Rulebook, doc, child Resource, x Row) er
 	rule, amount, entered := child.field(b.Lines.Link).Key, child.field(b.Lines.Amount).Key, child.field(b.Lines.Entered).Key
 	t := a.ruling(s, b)
 	code := t.rules.field(b.Rules.Code).Key
-	if b.Rules.Always != "" {
+	kept := func(line Row) bool { return b.Lines.Kept != "" && line[child.field(b.Lines.Kept).Key] == true }
+	if b.Rules.Always != "" && !slices.ContainsFunc(a.lineRows(*s, child.Route, id), kept) {
 		have, last := map[any]bool{}, 0
 		for _, line := range a.lineRows(*s, child.Route, id) {
 			have[line[rule]] = true
@@ -415,7 +423,11 @@ func (a *Engine) workOutOne(s *State, b Rulebook, doc, child Resource, x Row) er
 		if t.lines[word] != nil {
 			return fmt.Errorf("%s is on it twice", a.recordTitle(*t.rules, of))
 		}
-		t.lines[word] = &ruleLine{rule: of, entered: line[entered]}
+		source := argString(of, t.rules.field(b.Rules.Rule).Key)
+		if kept(line) {
+			source = argString(line, child.field(b.Lines.Shown).Key)
+		}
+		t.lines[word] = &ruleLine{rule: of, source: source, entered: line[entered]}
 		at[num(line["id"])] = t.lines[word]
 	}
 	for _, line := range rows {
@@ -434,8 +446,8 @@ func (a *Engine) workOutOne(s *State, b Rulebook, doc, child Resource, x Row) er
 		values := Row{amount: n}
 		if b.Lines.Shown != "" {
 			var shown any
-			if src := argString(of.rule, t.rules.field(b.Rules.Rule).Key); src != "" {
-				shown = src
+			if of.source != "" {
+				shown = of.source
 			}
 			values[child.field(b.Lines.Shown).Key] = shown
 		}
@@ -492,7 +504,7 @@ func (a *Engine) ruleTrial(name string, given func(string) string) (Row, error) 
 		if v, ok := new(big.Rat).SetString(strings.TrimSpace(given(argString(x, code)))); ok && len(given(argString(x, code))) <= 20 {
 			entered, _ = v.Float64()
 		}
-		t.lines[argString(x, code)] = &ruleLine{rule: x, entered: entered}
+		t.lines[argString(x, code)] = &ruleLine{rule: x, source: argString(x, t.rules.field(b.Rules.Rule).Key), entered: entered}
 	}
 	lines, totals := []Row{}, []Row{}
 	for _, x := range rules {
