@@ -179,3 +179,29 @@ test('a page for a new record starts in its first empty field, unless somebody i
  assert.deepEqual(start('/create',{active:{}}),[])
  assert.deepEqual(start('/create',{offered:false}),[])
 })
+
+// The number of a gift card says what is on it, and that pays what is open.
+test('every gift card at the till pays what is on it',()=>{
+ const source=read('entry.js')
+ const from=source.indexOf(' function pay(form'),to=source.indexOf(' // ',source.indexOf(' function cards(form'))
+ const rows=[],form={dataset:{payments:'payments',tender:'way',paid:'paid',holds:'has'}},total={dataset:{value:'60'}}
+ const line=()=>{const x={dataset:{},title:{},cells:{way:{value:''},paid:{value:''},card:{value:''}}};rows.push(x);return x}
+ let told=0
+ const ctx=vm.createContext({paying:()=>({}),cell:(r,n)=>r.cells[n],all:q=>q.includes('suggested')?[]:rows,one:(q,at)=>q==='[data-total]'?total:at.title,addLine:line,dropLine(){},told(){told++},round:n=>Math.round(n*100)/100})
+ vm.runInContext(say+source.slice(from,to),ctx)
+ const card=ctx.pay(form,3,'Gift card',undefined,'card')
+ assert.equal(card,rows[0].cells.card);assert.equal(rows[0].cells.paid.value,'')
+ card.value='A'
+ ctx.cards(form,{payments:[{_row:0,has:{input:'25'}}]})
+ assert.equal(rows[0].cells.paid.value,'25.00')
+ // The next number gets a line of its own and pays the rest.
+ ctx.pay(form,3,'Gift card',undefined,'card').value='B'
+ const lines={payments:[{_row:0,has:{input:'25'}},{_row:1,has:{input:'80'}}]}
+ ctx.cards(form,lines)
+ assert.deepEqual(rows.map(x=>x.cells.paid.value),['25.00','35.00'])
+ // An amount that somebody typed stays.
+ rows[1].cells.paid.value='10';told=0;ctx.cards(form,lines)
+ assert.equal(rows[1].cells.paid.value,'10');assert.equal(told,0)
+ ctx.pay(form,1,'Cash')
+ assert.equal(rows[2].cells.paid.value,'25.00');assert.equal('asks' in rows[2].dataset,false)
+})

@@ -65,6 +65,9 @@ type Policy struct {
 	// Only names a view that shared records have to be in for this role. With
 	// several, separated by spaces, one of them is enough.
 	Hidden map[string][]string `json:"Hidden,omitempty"`
+	// Enters lists hidden fields that this role fills in although it never reads
+	// them back, such as the number of a gift card that a customer pays with.
+	Enters map[string][]string `json:"Enters,omitempty"`
 	Only   map[string]string   `json:"Only,omitempty"`
 	// Near lists records this role sees because of the person they are about.
 	Near map[string]Near `json:"Near,omitempty"`
@@ -483,6 +486,16 @@ func (a *Engine) checkSight(role string, p Policy, visible func(string) bool) er
 			needed := f != nil && slices.Contains(p.Create, route) && !f.Optional && f.Default == nil && f.From == "" && f.Formula == "" && !f.Derived && !f.Managed
 			if f == nil || f.Key == "id" || f.Key == "version" || f.Key == "name" || p.Owner[route] == name || p.Near[route].Field == name || needed {
 				return fmt.Errorf("role %s cannot do without %s", role, name)
+			}
+		}
+	}
+	for route, names := range p.Enters {
+		for _, name := range names {
+			if !slices.Contains(p.Hidden[route], name) {
+				return fmt.Errorf("role %s enters %s, which is not hidden from it", role, name)
+			}
+			if f := a.resource(route).field(name); f.Ref != "" || f.Many != "" || f.Any || f.Formula != "" || f.Derived || f.Managed {
+				return fmt.Errorf("role %s cannot enter %s, which is not typed", role, name)
 			}
 		}
 	}

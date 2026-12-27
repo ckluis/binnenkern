@@ -2,6 +2,7 @@ package binnenkern
 
 import (
 	"fmt"
+	"maps"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -44,6 +45,61 @@ func (a *Engine) conceals(f Field) bool {
 	return f.protected() && (f.Private || !f.personal() || !slices.Contains(a.actor.Purposes, f.Privacy.Purpose))
 }
 
+// enters tells whether the caller fills in a field that it never reads back.
+func (a *Engine) enters(route, name string) bool {
+	return a.policy != nil && slices.Contains(a.policy.Enters[route], name)
+}
+
+// withEntered is a resource with the fields that the caller fills in without ever
+// reading them back.
+func (a *Engine) withEntered(r *Resource) *Resource {
+	if a.policy == nil || len(a.policy.Enters[r.Route]) == 0 {
+		return r
+	}
+	x := *r
+	x.Fields = slices.Clone(r.Fields)
+	for _, name := range a.policy.Enters[r.Route] {
+		if f := a.root.resource(r.Route).field(name); f != nil {
+			x.Fields = append(x.Fields, *f)
+		}
+	}
+	return &x
+}
+
+// keepEntered leaves out the empty value of a field that the caller cannot
+// read back, because its form could not show what is there.
+func (a *Engine) keepEntered(r Resource, in Row) Row {
+	if a.policy == nil || len(a.policy.Enters) == 0 {
+		return in
+	}
+	clean := func(route string, x Row) Row {
+		for _, name := range a.policy.Enters[route] {
+			if v, sent := x[name]; sent && (v == nil || v == "") {
+				x = maps.Clone(x)
+				delete(x, name)
+			}
+		}
+		return x
+	}
+	in = clean(r.Route, in)
+	_, lines, e := a.splitLines(r, in)
+	if e != nil {
+		return in
+	}
+	for route, list := range lines {
+		if len(a.policy.Enters[route]) == 0 {
+			continue
+		}
+		var out []Row
+		for _, x := range list {
+			out = append(out, clean(route, x))
+		}
+		in = maps.Clone(in)
+		in[route] = out
+	}
+	return in
+}
+
 // checkRoleInput refuses anything the caller could not have read: a hidden or
 // masked field, and a link to a record outside the role's own view. The
 // current value of a link may stay.
@@ -57,6 +113,9 @@ func (a *Engine) checkRoleInput(r Resource, id int, in Row) error {
 	check := func(r Resource, old, values Row) error {
 		for k, v := range values {
 			f := r.field(k)
+			if f == nil && a.enters(r.Route, k) {
+				continue
+			}
 			if f == nil || a.conceals(*f) || old != nil && slices.Contains(a.keptBack(r.Route, num(old["id"])), k) {
 				return fmt.Errorf("unknown or reserved field %s", k)
 			}
@@ -122,7 +181,7 @@ func (a *Engine) roleWrite(r Resource, id int, in Row, then string) (Row, error)
 	if e := a.checkRoleInput(r, id, in); e != nil {
 		return nil, e
 	}
-	in = a.keepUnseen(r, id, in)
+	in = a.keepUnseen(r, id, a.keepEntered(r, in))
 	full := a.writer()
 	s := full.state.clone()
 	x, e := full.applyDocument(&s, *full.resource(r.Route), id, in, true, "")

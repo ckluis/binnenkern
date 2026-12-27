@@ -209,3 +209,27 @@ func TestRoleAccessDefinitions(t *testing.T) {
 		}
 	}
 }
+
+// A role can type what it never reads back, such as the number of a gift card.
+func TestRoleEnters(t *testing.T) {
+	a := open(t, bk.Options{Dir: roleApp(t, map[string]any{"Create": []string{"orders"}, "Edit": []string{"orders"}, "Hidden": map[string]any{"orders": []string{"sor_date"}}, "Enters": map[string]any{"orders": []string{"sor_date"}}}), Identities: team})
+	date := func() string {
+		a.token = "ada"
+		text := a.get("/api/orders/1")
+		a.token = "ben"
+		return text
+	}
+	a.token = "ben"
+	without(t, a.do("PATCH", "/api/orders/1", `{"sor_version":1,"sor_date":"2027-01-02"}`, 200), "sor_date", "2027")
+	has(t, date(), `"sor_date":"2027-01-02"`)
+	// Its form is empty, because it could not show what was there.
+	a.do("PATCH", "/api/orders/1", `{"sor_version":2,"sor_name":"Renamed","sor_date":""}`, 200)
+	a.do("POST", "/actions/orders/1", "sor_version=3&sor_date=&sor_name=Again", 303)
+	has(t, date(), `"sor_date":"2027-01-02"`, "Again")
+	a.do("POST", "/actions/orders/1", "sor_version=4&sor_date=2027-03-04", 303)
+	has(t, date(), `"sor_date":"2027-03-04"`)
+	a.do("PATCH", "/api/orders/1", `{"sor_version":5,"sor_total":1}`, 422)
+	for _, path := range []string{"/api/orders", "/api/orders/1", "/api/orders?sor_date=2027-03-04", "/api/fields"} {
+		without(t, a.get(path), "sor_date", "2027-03")
+	}
+}

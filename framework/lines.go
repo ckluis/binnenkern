@@ -685,7 +685,7 @@ func (a *Engine) lineValues(res *Resource, form url.Values) (Row, map[string][]i
 			continue
 		}
 		form.Del(route)
-		child := a.resource(route)
+		child := a.withEntered(a.resource(route))
 		rows := map[int]url.Values{}
 		for name, v := range form {
 			if m := lineInput.FindStringSubmatch(name); m != nil && m[1] == route {
@@ -765,7 +765,7 @@ func (a *Engine) calculateHTTP(w http.ResponseWriter, req *http.Request) {
 	}
 	var in Row
 	if e == nil {
-		in, e = valuesFor(r, form)
+		in, e = valuesFor(a.withEntered(r), form)
 	}
 	if e != nil {
 		reply(w, Row{"problem": e.Error()})
@@ -778,7 +778,7 @@ func (a *Engine) calculateHTTP(w http.ResponseWriter, req *http.Request) {
 			reply(w, Row{"problem": e.Error()})
 			return
 		}
-		full = a.writer()
+		in, full = a.keepEntered(*r, in), a.writer()
 	}
 	s := full.state.clone()
 	s.draft = r.Route

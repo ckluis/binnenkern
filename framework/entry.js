@@ -20,7 +20,9 @@
  }
  const packed=(row,pack)=>{const unit=cell(row,entry().dataset.packed);return !unit||(Number(unit.value)||0)===(pack?.id||0)}
  // The same item counts up, unless its line was given something of its own.
- const plain=row=>all('[data-own]',row).every(x=>!x.value||x.value==='0')
+ const plain=row=>all('[data-own]',row).every(x=>!x.value||x.value==='0')&&!lead(row)
+ // A line that starts with a field of its own, such as what a gift card is worth.
+ const lead=row=>row.dataset.kind===undefined?null:one('[data-lead="'+row.dataset.kind+'"]',row)
  // With a number, such as a serial number, the line is for exactly that one. A
  // pack is another unit of the item, such as a box, and has a line of its own.
  function put(id,title,count=1,number='',pack){
@@ -106,21 +108,38 @@
  const due=form=>Number(one('[data-due]',form)?.dataset.value||0)
  const paying=form=>form.dataset.payments&&table(form,form.dataset.payments)
  // Pay with one way, for what is still open or for a given amount.
- function pay(form,id,title,amount){
+ function pay(form,id,title,amount,asks){
   const lines=paying(form)
   // The usual way was only a suggestion, so another way takes its place.
   for(const old of all('[data-line][data-suggested]',lines))if(cell(old,form.dataset.tender).value!==String(id))dropLine(old)
-  const row=all('[data-line]',lines).find(x=>cell(x,form.dataset.tender).value===String(id))
+  // A way that asks for a number, such as a gift card, has a line for each card.
+  const free=x=>!asks||!cell(x,asks)?.value
+  const row=all('[data-line]',lines).find(x=>cell(x,form.dataset.tender).value===String(id)&&free(x))
   const others=all('[data-line]',lines).filter(x=>x!==row).reduce((n,x)=>n+Number(cell(x,form.dataset.paid).value||0),0)
   const open=Math.max(0,round(Number(one('[data-total]',form)?.dataset.value||0)-others))
   delete row?.dataset.suggested
   const line=row||all('[data-line]',lines).find(x=>!cell(x,form.dataset.tender).value)||addLine(lines)
   cell(line,form.dataset.tender).value=id
   const input=cell(line,form.dataset.paid)
-  input.value=(amount??open).toFixed(2)
+  // How much a card can pay is known when its number is.
+  input.value=asks?'':(amount??open).toFixed(2)
+  if(asks)line.dataset.asks=asks;else delete line.dataset.asks
   const text=one('[data-title]',line);if(text)text.textContent=title||''
   told(form)
-  return input
+  return asks?cell(line,asks):input
+ }
+ // The number of a card says what is on it. That pays for what is still open.
+ function cards(form,lines){
+  const table=paying(form)
+  if(!table||!form.dataset.holds)return
+  all('[data-line]',table).forEach((row,i)=>{
+   const code=row.dataset.asks&&cell(row,row.dataset.asks)?.value||'',has=Number(lines?.[form.dataset.payments]?.find(x=>x._row===i)?.[form.dataset.holds]?.input||0)
+   if(!code||row.dataset.card===code||!(has>0))return
+   row.dataset.card=code
+   const others=all('[data-line]',table).filter(x=>x!==row).reduce((n,x)=>n+Number(cell(x,form.dataset.paid).value||0),0)
+   const open=Math.max(0,round(Number(one('[data-total]',form)?.dataset.value||0)-others)),input=cell(row,form.dataset.paid)
+   if(!Number(input.value)&&open){input.value=Math.min(open,has).toFixed(2);told(form)}
+  })
  }
  // The notes a customer is likely to hand over for an amount.
  function notes(amount){
@@ -159,6 +178,13 @@
    for(const x of all('[data-own]',row)){const v=line?.[/\[(\w+)\]$/.exec(x.name)?.[1]];if(v)x.placeholder=v.input}
    const kind=form.dataset.mark&&line?.[form.dataset.mark]?.input
    if(kind)row.dataset.mark=kind
+   // A line of another kind, such as a gift card, starts with its own field.
+   const sort=form.dataset.kind&&line?.[form.dataset.kind]?.input
+   if(sort!==undefined&&sort!==''&&row.dataset.kind!==String(sort)){
+    const first=row.dataset.kind===undefined&&one('[data-lead="'+sort+'"]',row)
+    row.dataset.kind=sort
+    if(first&&!first.value)first.focus()
+   }
    // How many pieces one of this line holds, for the numbers it needs.
    if(form.dataset.packsize)row.dataset.each=line?.[form.dataset.packsize]?.input||1
   })
@@ -169,7 +195,7 @@
   }
   for(const x of all('[data-mirror]')){const from=one('[data-show="'+x.dataset.mirror+'"]:not([data-line] *)',form);if(from)x.textContent=from.textContent}
   for(const x of all('[data-units]'))x.textContent=String(round(all('[data-line]',table(form,form.dataset.entry)).reduce((n,row)=>n+Number(cell(row,form.dataset.amount)?.value||0),0)))
-  offer(form)
+  offer(form);cards(form,e.detail?.lines)
   if('asking' in form.dataset)askNumber(form,true)
  })
  // Every piece with a serial number needs its own before anyone pays. Asking for
@@ -205,7 +231,7 @@
    const url=new URL(b.href);history.replaceState(null,'',url)
    search(field()?.value||'',url.href).catch(()=>notice(say('The server did not answer.')));back()
   }else if(b=at('[data-tender]:not(form)')){
-   const input=pay(form,b.dataset.tender,b.dataset.title)
+   const input=pay(form,b.dataset.tender,b.dataset.title,undefined,b.dataset.asks)
    input.focus();input.select()
   }else if(b=at('[data-note]')){
    const box=b.closest('[data-notes]')

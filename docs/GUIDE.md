@@ -2131,6 +2131,8 @@ A shop, a goods desk or a phone order needs lines faster than a table lets you t
 | `data-by="1"`, `data-by="-1"` | Buttons in a line that count up and down |
 | `data-payments`, `data-tender`, `data-paid` | On the form: the lines that hold payments, their way to pay and their amount |
 | `data-tender`, `data-notes`, `data-note` | A button for one way to pay, and the box that offers the notes a customer is likely to hand over |
+| `data-asks="tsp_card"`, `data-holds="tsp_has"` | On a way to pay: the field that asks for a number, such as that of a gift card. Every number gets a line of its own. On the form: the field that says how much is on it. The line then pays what is still open, or as much as there is. |
+| `data-kind="tsn_goods"`, `data-lead="0"` | On the form: the field that says what kind of line it is, which is written on the line for the design. In a line: the field to start with when the line is of that kind, such as what a gift card is worth. |
 | `data-needs="lines"`, `data-needs="paid"` | A button that waits for lines, or until `data-due` shows nothing left to pay |
 | `data-pieces="shf_counted"`, `data-worth="20"` | Fields that count notes and coins and add up to an amount |
 
@@ -3677,7 +3679,7 @@ Set BINNENKERN_IDENTITIES to the absolute path of an app-specific JSON file outs
 
 Use Basic with login and secret or Bearer with the secret. Leave the demo password and legacy reader token unset for named-only access. Without credentials the loopback demo grants full access. Secrets are stored in plaintext in the local configuration. This setup is for local development.
 
-A role in `Policies` can share a resource without all of it. `"Hidden": {"projects": ["prj_margin"]}` leaves fields out of pages, the API, exports, search and Help. A field the role needs for its work cannot be hidden, and the app says so at the start. `"Only": {"tasks": "project_work"}` limits a shared resource to the records in a view. Name several views with a space between them for the records in any of them.
+A role in `Policies` can share a resource without all of it. `"Hidden": {"projects": ["prj_margin"]}` leaves fields out of pages, the API, exports, search and Help. A field the role needs for its work cannot be hidden, and the app says so at the start. A person who hands over something secret is the exception: `"Enters": {"sale_payments": ["tsp_card"]}` lets a role type a hidden field, such as the number of the gift card that a customer pays with, and never shows it back. An empty value from its form then changes nothing. `"Only": {"tasks": "project_work"}` limits a shared resource to the records in a view. Name several views with a space between them for the records in any of them.
 
 ### Project decisions and their examples
 

@@ -81,7 +81,7 @@ func (a *Engine) form(w http.ResponseWriter, r *http.Request, res *Resource, id 
 			return
 		}
 		var vals Row
-		vals, e = valuesFor(res, form)
+		vals, e = valuesFor(a.withEntered(res), form)
 		if e == nil {
 			s := a.state.clone()
 			for _, item := range ids {
@@ -108,7 +108,7 @@ func (a *Engine) form(w http.ResponseWriter, r *http.Request, res *Resource, id 
 		var vals, lines Row
 		lines, _, e = a.lineValues(res, form)
 		if e == nil {
-			vals, e = valuesFor(res, form)
+			vals, e = valuesFor(a.withEntered(res), form)
 		}
 		if e == nil {
 			var was Row
