@@ -100,6 +100,7 @@
 {{if not .Failed}}<div class="po-page"><section class="po-card po-table po-lines"><table><thead><tr>{{range .Heads}}<th{{if .Number}} data-number{{end}}>{{.Label}}</th>{{end}}</tr></thead><tbody>{{range .Lines}}<tr>{{range $i, $c := .}}<td{{if $i}} data-label="{{.Label}}"{{end}} class="{{if not $i}}po-name{{else if not .Text}}po-empty{{end}}"{{if .Number}} data-number{{end}}>{{.Text}}</td>{{end}}</tr>{{end}}</tbody></table>
 <dl class="po-sums">{{range .Totals}}<div><dt>{{.Label}}</dt><dd>{{.Text}}</dd></div>{{end}}</dl></section>
 <aside><section class="po-card po-form"><form method="post" action="{{.Action}}"><input type="hidden" name="form" value="{{.Nonce}}"><input type="hidden" name="total" value="{{.Total}}">{{range .Hidden}}<input type="hidden" name="{{.Name}}" value="{{.Quantity}}">{{end}}
+{{if .Codes}}<div class="po-code"><label class="ac-field"><span>Do you have a code?</span><input name="code" value="{{.Code}}" maxlength="60" autocomplete="off" autocapitalize="characters" spellcheck="false"></label><button class="po-quiet" name="do" value="code" formnovalidate>Use code</button>{{if .Coupon}}<p class="po-offer" role="status">Your code counts. The prices include it.</p>{{end}}</div>{{end}}
 {{range .Asked}}{{template "input" .}}{{end}}<footer><button class="po-go" name="do" value="order">{{.Form.Button}}</button></footer></form></section></aside></div>{{end}}
 {{template "bottom" .}}{{end}}
 

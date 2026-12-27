@@ -21,6 +21,15 @@ type Promotions struct {
 	// and Percent how much less. Without Get everything the promotion covers has
 	// the discount once there are that many units, or once it costs Amount.
 	Buy, Get, Percent, Amount string
+	// Off is a fixed amount off instead of a percentage, in the currency of the
+	// books. It is shared by what the lines cost, and comes on top of other
+	// discounts. Extra is a boolean that puts a percentage on top as well.
+	Off   string `json:"Off,omitempty"`
+	Extra string `json:"Extra,omitempty"`
+	// Coded is a boolean for promotions that need a code, and Coupons the list
+	// of codes.
+	Coded   string   `json:"Coded,omitempty"`
+	Coupons *Coupons `json:"Coupons,omitempty"`
 	// Lines names the document lines that promotions work on.
 	Lines map[string]PromotionLines
 }
@@ -49,6 +58,11 @@ type PromotionLines struct {
 	// a document has a value in one of the fields of Instead, that boolean does.
 	Where   string            `json:"Where,omitempty"`
 	Instead map[string]string `json:"Instead,omitempty"`
+	// Coupon is the link of the document to a code, and Party the one to the
+	// customer. Counts is the view of documents that use up a code.
+	Coupon string `json:"Coupon,omitempty"`
+	Party  string `json:"Party,omitempty"`
+	Counts string `json:"Counts,omitempty"`
 }
 
 func (a *Engine) checkPromotions() error {
@@ -132,7 +146,7 @@ func (a *Engine) checkPromotions() error {
 			}
 		}
 	}
-	return nil
+	return a.checkCoupons()
 }
 
 // bettered is a copied discount, or the one of a promotion when that is better.
@@ -189,33 +203,57 @@ func (a *Engine) promoted(s *State, l PromotionLines, parent *Resource, doc Row,
 			where = l.Instead[own]
 		}
 	}
+	var code any
+	if p.Coupons != nil && l.Coupon != "" {
+		if y := s.find(p.Coupons.Resource, num(doc[parent.field(l.Coupon).Key])); y != nil {
+			code = y[a.resource(p.Coupons.Resource).field(p.Coupons.Promotion).Key]
+		}
+	}
 	var out []Row
 	for _, x := range s.where(p.Resource, r.field(p.Active).Key, true) {
+		if p.Coded != "" && x[r.field(p.Coded).Key] == true {
+			// The days and the place were checked when somebody entered the code.
+			if code == x["id"] && a.dealFor(s, l, parent, doc, x) {
+				out = append(out, x)
+			}
+			continue
+		}
+		if p.Coupons != nil && l.Coupon == "" {
+			// Where codes do not work, neither does what comes on top.
+			if _, top := a.onTop([]Row{x}); len(top) > 0 {
+				continue
+			}
+		}
 		from, until := argString(x, r.field(p.From).Key), argString(x, r.field(p.Until).Key)
 		if from > day || until != "" && until < day || where != "" && x[r.field(where).Key] != true {
 			continue
 		}
-		fits := true
-		for own, theirs := range l.For {
-			want := x[r.field(own).Key]
-			if want == nil {
-				continue
-			}
-			link, _, further := strings.Cut(theirs, ".")
-			var has any
-			if further {
-				has = a.copied(*s, *parent, theirs, doc)
-			} else {
-				has = doc[parent.field(link).Key]
-			}
-			fits = fits && has == want
-		}
-		if fits {
+		if a.dealFor(s, l, parent, doc, x) {
 			out = append(out, x)
 		}
 	}
 	slices.SortStableFunc(out, func(x, y Row) int { return num(x["id"]) - num(y["id"]) })
 	return out
+}
+
+// dealFor tells whether a promotion is for the customer of a document.
+func (a *Engine) dealFor(s *State, l PromotionLines, parent *Resource, doc, x Row) bool {
+	r := a.resource(a.config.Promotions.Resource)
+	for own, theirs := range l.For {
+		want := x[r.field(own).Key]
+		if want == nil {
+			continue
+		}
+		link, _, further := strings.Cut(theirs, ".")
+		has := doc[parent.field(link).Key]
+		if further {
+			has = a.copied(*s, *parent, theirs, doc)
+		}
+		if has != want {
+			return false
+		}
+	}
+	return true
 }
 
 // covers tells whether a promotion is about a line. Named is false when the
@@ -344,21 +382,24 @@ func (a *Engine) deal(l PromotionLines, promotions []Row, child *Resource, list 
 	}
 }
 
-// percent is the discount of a line. It has as few decimals as give the exact amount.
+// percent is the discount of a line.
 func (g *goods) percent(places int, quantity, price *big.Rat) float64 {
-	hundred := big.NewRat(100, 1)
 	exact := new(big.Rat).Quo(g.off, new(big.Rat).SetFloat64(g.units))
 	if exact.Cmp(hundred) > 0 {
 		exact.Set(hundred)
 	}
-	amount := func(p *big.Rat) string {
-		n := new(big.Rat).Sub(hundred, p)
-		n.Mul(n, quantity).Mul(n, price)
-		return n.Quo(n, hundred).FloatString(places)
-	}
-	want := amount(exact)
+	return shortest(exact, places, quantity, price, costs(exact, places, quantity, price))
+}
+func costs(percent *big.Rat, places int, quantity, price *big.Rat) string {
+	n := new(big.Rat).Sub(hundred, percent)
+	n.Mul(n, quantity).Mul(n, price)
+	return n.Quo(n, hundred).FloatString(places)
+}
+
+// shortest is a percentage with as few decimals as give the amount that is wanted.
+func shortest(exact *big.Rat, places int, quantity, price *big.Rat, want string) float64 {
 	for n := 2; n < 6; n++ {
-		if short, ok := new(big.Rat).SetString(exact.FloatString(n)); ok && amount(short) == want {
+		if short, ok := new(big.Rat).SetString(exact.FloatString(n)); ok && costs(short, places, quantity, price) == want {
 			return rounded(short)
 		}
 	}
@@ -407,7 +448,11 @@ func (a *Engine) promote(s *State, r Resource, doc Row, given map[string][]Row) 
 			list[i] = g
 		}
 		running := a.promoted(s, l, &r, doc, argString(rows[0], child.field(l.Day).Key))
+		running, top := a.onTop(running)
 		if s.single {
+			// A list of prices shows what one costs, without an amount off a whole
+			// order.
+			top = slices.DeleteFunc(top, func(x Row) bool { return a.offOf(x) > 0 })
 			for _, g := range list {
 				a.deal(l, running, child, []*goods{g})
 			}
@@ -415,21 +460,75 @@ func (a *Engine) promote(s *State, r Resource, doc Row, given map[string][]Row) 
 			a.deal(l, running, child, list)
 		}
 		sent := given[route]
+		places := make([]int, len(list))
+		// Offers are what promotions give a line, and usual what it has when nobody
+		// entered a discount.
+		auto, offers, usual := make([]bool, len(list)), make([]any, len(list)), make([]any, len(list))
+		all := make([]*topped, len(list))
 		for i, g := range list {
 			x := maps.Clone(g.row)
-			was := a.usual(*s, *child, percent, x)
-			auto := x[percent.Key] == was
+			auto[i] = x[percent.Key] == a.usual(*s, *child, percent, x)
 			delete(x, offer.Key)
+			unit := percent.Unit
+			if f := child.field(l.Price); f.CurrencyField != "" {
+				unit = a.currencyOf(*child, f.CurrencyField, x)
+			} else if f.Unit != "" {
+				unit = f.Unit
+			}
+			places[i] = max(moneyScale(unit), 0)
+			quantity, price := decimal(x[child.field(l.Quantity).Key]), decimal(x[child.field(l.Price).Key])
 			if g.off.Sign() > 0 {
-				unit := percent.Unit
-				if f := child.field(l.Price); f.CurrencyField != "" {
-					unit = a.currencyOf(*child, f.CurrencyField, x)
-				} else if f.Unit != "" {
-					unit = f.Unit
-				}
-				if n := g.percent(max(moneyScale(unit), 0), decimal(x[child.field(l.Quantity).Key]), decimal(x[child.field(l.Price).Key])); n > 0 {
+				if n := g.percent(places[i], quantity, price); n > 0 {
 					x[offer.Key] = n
 				}
+			}
+			offers[i], usual[i] = x[offer.Key], a.usual(*s, *child, percent, x)
+			all[i] = &topped{goods: g, places: places[i], quantity: quantity, price: price}
+		}
+		// A line whose discount somebody entered takes no part in what comes on
+		// top. Whether they did shows once it is worked out.
+		typed := func(i int, now any) bool {
+			x := list[i].row
+			if s.follows[route][i] || x[percent.Key] == now {
+				return false
+			}
+			known := i < len(sent) && num(sent[i][child.prefix()+"_id"]) > 0
+			if i < len(sent) && sent[i][l.Percent] != nil && !known {
+				return true
+			}
+			return !auto[i]
+		}
+		for again := len(top) > 0; again; {
+			again = false
+			for i, g := range all {
+				n, _ := usual[i].(float64)
+				if g.fixed {
+					n, _ = g.row[percent.Key].(float64)
+				}
+				g.start(n)
+			}
+			if s.single {
+				for _, g := range all {
+					a.addOnTop(l, top, child, []*topped{g})
+				}
+			} else {
+				a.addOnTop(l, top, child, all)
+			}
+			for i, g := range all {
+				if !g.fixed && typed(i, g.now(usual[i])) {
+					g.fixed, again = true, true
+				}
+			}
+		}
+		for i, g := range list {
+			x := maps.Clone(g.row)
+			auto := auto[i]
+			delete(x, offer.Key)
+			if offers[i] != nil {
+				x[offer.Key] = offers[i]
+			}
+			if y := all[i]; y.by != nil && y.percent > y.first {
+				x[offer.Key], g.best = y.percent, y.by
 			}
 			now := a.usual(*s, *child, percent, x)
 			if i < len(sent) && sent[i][l.Percent] != nil {
@@ -469,6 +568,11 @@ func (a *Engine) asksPromotion(r Resource, before, x Row) bool {
 		for _, theirs := range l.For {
 			link, _, _ := strings.Cut(theirs, ".")
 			if key := r.field(link).Key; before[key] != x[key] {
+				return true
+			}
+		}
+		if l.Coupon != "" {
+			if key := r.field(l.Coupon).Key; before[key] != x[key] {
 				return true
 			}
 		}

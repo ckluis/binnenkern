@@ -571,6 +571,9 @@ type patron struct {
 	name     string
 	address  string
 	base     string
+	// coupon is the code that goes with an order, and coded what they typed.
+	coupon int
+	coded  string
 }
 
 // patron finds who a sign-in belongs to. A person who left, moved to another

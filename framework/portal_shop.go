@@ -43,12 +43,15 @@ type PortalShop struct {
 	// Offers is a text of the promotions, such as their name. It is next to the
 	// products they cover.
 	Offers string `json:"Offers,omitempty"`
+	// Codes asks for a coupon code before sending.
+	Codes bool `json:"Codes,omitempty"`
 	// Again is the button on a document that starts a new one with its lines.
 	Again string `json:"Again,omitempty"`
 }
 
 const (
 	shopWord  = "order"
+	codeWord  = "code"
 	shopPage  = 25
 	shopLines = 100
 	shopMost  = 1e6
@@ -101,11 +104,16 @@ func (a *Engine) checkPortalShop(p *Portal, c *PortalRecord, shows func(*Resourc
 			return fmt.Errorf("%q is no text of a promotion", s.Offers)
 		}
 	}
+	if s.Codes && a.couponLines(*r) == nil {
+		return fmt.Errorf("ordering has no codes to ask for")
+	}
 	if len(s.Columns) == 0 {
 		return fmt.Errorf("ordering needs columns")
 	}
 	f := s.PortalForm
-	if f.Talk || f.Opens != "" || slices.ContainsFunc(f.Inputs, func(in PortalInput) bool { return in.Name == "items" || in.Name == "total" }) {
+	if f.Talk || f.Opens != "" || slices.ContainsFunc(f.Inputs, func(in PortalInput) bool {
+		return in.Name == "items" || in.Name == "total" || in.Name == "code" && s.Codes
+	}) {
 		return fmt.Errorf("invalid form for ordering")
 	}
 	f.Opens = c.Resource
@@ -272,7 +280,46 @@ func (g *patron) orderOf(c *PortalRecord, said Row, picks []pick) Row {
 		values[s.Contact] = float64(g.contact)
 	}
 	values[c.Party] = float64(g.party)
+	if g.coupon > 0 {
+		values[g.a.couponLines(*g.a.resource(c.Resource)).Coupon] = float64(g.coupon)
+	}
 	return values
+}
+
+// takeCode reads the coupon code that goes with an order. It has to make the
+// order cheaper, because nobody types one for nothing.
+func (g *patron) takeCode(c *PortalRecord, form url.Values, picks []pick) error {
+	g.coupon, g.coded = 0, cut(strings.TrimSpace(form.Get("code")), 60)
+	if !c.Shop.Codes || g.coded == "" {
+		return nil
+	}
+	y := g.a.couponOf(&g.a.state, g.coded)
+	if y == nil {
+		return refuse("We do not know this code.")
+	}
+	price := g.a.resource(c.Lines.Resource).field(c.Shop.Price).Key
+	sum := func() (float64, error) {
+		_, lines, e := g.priced(c, Row{}, picks, false)
+		n := 0.0
+		for _, y := range lines {
+			x, _ := y[price].(float64)
+			n += x
+		}
+		return n, e
+	}
+	usual, e := sum()
+	if e != nil {
+		return e
+	}
+	g.coupon = num(y["id"])
+	less, e := sum()
+	if e == nil && less > usual-0.005 {
+		e = refuse("This code does not make your order cheaper.")
+	}
+	if e != nil {
+		g.coupon = 0
+	}
+	return e
 }
 
 // priced works a document out on a copy of the records, and saves nothing.
@@ -417,7 +464,7 @@ func (g *patron) checkPage(c *PortalRecord, picks []pick, gone []string, sent ur
 		hidden = append(hidden, shopItem{Name: x.name(), Quantity: x.amount()})
 	}
 	base := g.base + "/" + c.Resource
-	out := Row{"Title": s.Title, "At": c.Resource, "Form": s.PortalForm, "Asked": portalAsks(s.Inputs, sent), "Action": base, "Back": Row{"Href": base + "/" + shopWord + "?" + back.Encode(), "Label": g.a.say("Change what you order")}, "Nonce": newNonce(), "Hidden": hidden, "Gone": strings.Join(gone, ", "), "Many": len(gone) > 1, "Wrong": wrong}
+	out := Row{"Title": s.Title, "At": c.Resource, "Form": s.PortalForm, "Asked": portalAsks(s.Inputs, sent), "Action": base, "Back": Row{"Href": base + "/" + shopWord + "?" + back.Encode(), "Label": g.a.say("Change what you order")}, "Nonce": newNonce(), "Hidden": hidden, "Gone": strings.Join(gone, ", "), "Many": len(gone) > 1, "Wrong": wrong, "Codes": s.Codes, "Code": g.coded, "Coupon": g.coupon > 0}
 	doc, lines, e := g.priced(c, Row{}, picks, false)
 	if e != nil {
 		log.Print("portal: ", e)
@@ -463,6 +510,15 @@ func (a *Engine) portalOrders(ctx context.Context, w http.ResponseWriter, g *pat
 		return
 	}
 	stop := func(code int, text string) { g.show(w, code, "check", g.checkPage(c, picks, gone, form, text)) }
+	e := g.takeCode(c, form, picks)
+	if e != nil {
+		stop(http.StatusUnprocessableEntity, toldOutside(e))
+		return
+	}
+	if form.Get("do") == codeWord {
+		stop(http.StatusOK, "")
+		return
+	}
 	said, e := saidIn(c.Shop.Inputs, form)
 	if e != nil {
 		stop(http.StatusUnprocessableEntity, toldOutside(e))
@@ -490,7 +546,11 @@ func (a *Engine) portalOrders(ctx context.Context, w http.ResponseWriter, g *pat
 	// The customer saw a price. When it changed since, they look again.
 	doc, lines, e := g.priced(c, Row{}, picks, false)
 	if e == nil && (len(gone) > 0 || g.orderTotal(c, doc, lines) != form.Get("total")) {
-		stop(http.StatusConflict, "Prices or products changed in the meantime. Look at your order again before you send it.")
+		text := "Prices or products changed in the meantime. Look at your order again before you send it."
+		if g.coupon > 0 && len(gone) == 0 {
+			text = "This is the price with your code. Look at your order again before you send it."
+		}
+		stop(http.StatusConflict, text)
 		return
 	}
 	id := 0
@@ -500,6 +560,7 @@ func (a *Engine) portalOrders(ctx context.Context, w http.ResponseWriter, g *pat
 	if e != nil {
 		text := toldOutside(e)
 		if h := g.again(a); h != nil {
+			h.coupon, h.coded = g.coupon, g.coded
 			g = h
 		}
 		stop(http.StatusUnprocessableEntity, text)

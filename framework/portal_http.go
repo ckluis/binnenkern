@@ -897,7 +897,7 @@ func (a *Engine) portalWrite(w http.ResponseWriter, r *http.Request, g *patron, 
 	if r.MultipartForm != nil {
 		form = r.MultipartForm.Value
 	}
-	orders := c != nil && c.Shop != nil && len(parts) == 1 && form.Get("do") == shopWord
+	orders := c != nil && c.Shop != nil && len(parts) == 1 && (form.Get("do") == shopWord || c.Shop.Codes && form.Get("do") == codeWord)
 	if c == nil || len(parts) > 2 || len(parts) == 1 && c.New == nil && !orders {
 		a.portalMissing(w, r, g.c, g)
 		return

@@ -3118,6 +3118,22 @@ A promotion is a record that people write. Somebody buys `Buy` units and gets `G
 - **What people enter:** a discount somebody types stays, also 0. `Offer` keeps what promotions would give, and `Link` names the promotion only when the line uses it.
 - **When it is worked out:** on the day of the document, when a person changes the lines, the customer or the date. A quotation keeps its discount after the promotion ends, and what an action creates copies `Offer`, `Link` and the discount.
 
+A promotion can take a fixed amount off, or need a code:
+
+```json
+"Promotions": {"Off": "prm_off", "Extra": "prm_extra", "Coded": "prm_coded",
+  "Coupons": {"Resource": "coupons", "Code": "cpn_code", "Promotion": "cpn_prm_fk", "Active": "cpn_active",
+    "From": "cpn_from", "Until": "cpn_until", "Most": "cpn_most", "Each": "cpn_each", "Customer": "cpn_acc_only_fk"},
+  "Lines": {"order_lines": {"Coupon": "ord_cpn_fk", "Party": "ord_cus_fk", "Counts": "counted"}}}
+```
+
+- **An amount off:** `Off` is in the currency of the books. It is shared by what the lines cost, to the cent, and comes on top of other discounts. A line whose discount somebody typed takes no part in it. `Extra` is a yes or no that puts a percentage on top too.
+- **A code:** a promotion with `Coded` on yes counts only for a document that links to one of its codes in `Coupon`. Codes are kept in capital letters without spaces, however somebody types them.
+- **Limits:** `Most` is for all documents together and `Each` for those of one customer in `Party`. Only documents in the view `Counts` use up a code. Orders that come in at the same moment cannot pass the limit together.
+- **When it is checked:** when somebody enters the code, changes the customer, or brings a document back into `Counts`. Later the document keeps its discount, also after the code has ended. A document that an action creates is not checked, so an accepted quotation keeps what it promised, even when the code is used up.
+
+Lines without `Coupon`, such as those of a till, leave out promotions with a code, an amount off or `Extra`. In the portal, `"Codes": true` in `Shop` asks for a code before sending. The customer sees the new price first, and a code that makes nothing cheaper is refused. In a page, `couponWorks "orders" .ord_id` tells whether the code lowers the price now.
+
 `Offer` and `Link` are derived, optional fields. In the portal, `Offers` of `Shop` names a text of the promotion that customers read next to the products it covers. The list shows the price of one unit of each product, so nothing in it is cheaper because of its neighbors.
 
 ### Relate records to each other

@@ -102,6 +102,7 @@ const highestChosen = 999999999
 func (a *Engine) applyOperation(s *State, r Resource, id int, input Row, runRule bool, action string) (Row, error) {
 	pk, rev := r.prefix()+"_id", r.prefix()+"_version"
 	create := id == 0
+	input = a.evenCode(r, input)
 	if a.isLine(r.Route) && action != "@lines" {
 		return nil, fmt.Errorf("save %s together with their %s", r.Route, a.config.Lines[r.Route].Parent)
 	}
