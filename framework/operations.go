@@ -218,6 +218,9 @@ func (a *Engine) applyOperation(s *State, r Resource, id int, input Row, runRule
 		if f.Own != nil && f.Unique {
 			v = tidied(v)
 		}
+		if f.Bare {
+			v = bared(v)
+		}
 		if f.Many != "" {
 			var err error
 			if v, err = severalIn(v); err != nil {

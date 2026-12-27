@@ -702,7 +702,7 @@ func (a *Engine) checkDefinitions() error {
 		for i, values := range []Row{d.Require, d.Set} {
 			for key, v := range values {
 				f := r.field(key)
-				if f == nil || f.protected() || f.Managed || !f.check(v) && !relativeDay(*f, v) && !(i == 1 && (a.isWho(*f, v) || isNow(*f, v) || r.laterDay(*f, v) || r.ownValue(*f, v, a.alwaysFilled(d, v)) != nil)) || f.Key == "id" || f.Key == "version" {
+				if f == nil || f.protected() || f.Managed || !f.check(v) && !relativeDay(*f, v) && !(i == 1 && (a.isWho(*f, v) || isNow(*f, v) || isCode(*f, v) || r.laterDay(*f, v) || r.ownValue(*f, v, a.alwaysFilled(d, v)) != nil)) || f.Key == "id" || f.Key == "version" {
 					return fmt.Errorf("invalid action value %s", key)
 				}
 			}

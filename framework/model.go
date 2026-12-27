@@ -127,9 +127,13 @@ type Field struct {
 	// line is written, and 0 chooses none although another value would be copied.
 	None string `json:"none,omitempty"`
 	// Cleared empties this link when the line it points at is removed.
-	Cleared       bool     `json:"cleared,omitempty"`
-	Default       any      `json:"default,omitempty"`
-	Unique        bool     `json:"unique,omitempty"`
+	Cleared bool `json:"cleared,omitempty"`
+	Default any  `json:"default,omitempty"`
+	Unique  bool `json:"unique,omitempty"`
+	// Bare keeps a code that people type or scan, such as the number of a gift
+	// card, in capitals and without spaces and dashes. However it is written,
+	// it is found again. The default "$code" makes one that nobody can guess.
+	Bare          bool     `json:"bare,omitempty"`
 	Pattern       string   `json:"pattern,omitempty"`
 	Name          string   `json:"name"`
 	Key           string   `json:"key"`
@@ -1125,6 +1129,9 @@ func (a *Engine) checkModel() error {
 				if f.Type != "number" && f.Type != "integer" || f.Minimum != nil && f.Maximum != nil && *f.Minimum > *f.Maximum || f.MultipleOf != nil && *f.MultipleOf <= 0 {
 					return fmt.Errorf("invalid numeric constraints on %s", f.Name)
 				}
+			}
+			if f.Bare && (f.Type != "string" || len(f.Enum) > 0 || f.Any || f.Many != "" || f.Formula != "" || f.protected()) {
+				return fmt.Errorf("%s cannot be a bare code", f.Name)
 			}
 			if f.Any && (f.Type != "string" || len(f.Enum) > 0 || f.Pattern != "" || f.Formula != "" || f.protected() || f.Unique) {
 				return fmt.Errorf("invalid link to any record %s", f.Name)

@@ -1314,7 +1314,10 @@ func (a *Engine) scanned(code string) []Row {
 		if r == nil || r.field(c.Field) == nil {
 			continue
 		}
-		key := r.field(c.Field).Key
+		key, code := r.field(c.Field).Key, code
+		if r.field(c.Field).Bare {
+			code, _ = bared(code).(string)
+		}
 		for _, x := range a.sameText(r, c.Field, code) {
 			if len(out) < 20 && strings.EqualFold(argString(x, key), code) {
 				add(r, x, c.About)

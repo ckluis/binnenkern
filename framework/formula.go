@@ -1,6 +1,7 @@
 package binnenkern
 
 import (
+	"crypto/rand"
 	"errors"
 	"fmt"
 	"maps"
@@ -11,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"unicode"
 )
 
 // A formula is arithmetic over fields of one record, plus sum() and highest()
@@ -314,7 +316,7 @@ func (a *Engine) checkFormulas() error {
 					return fmt.Errorf("%s cannot name its empty choice with %s", f.Name, f.None)
 				}
 			}
-			if f.Default != nil && (f.Managed || f.Formula != "" || f.Ref != "" && f.Type != "integer" || !relativeDay(*f, f.Default) && !a.isMe(*f) && !isNow(*f, f.Default) && !f.check(f.Default)) {
+			if f.Default != nil && (f.Managed || f.Formula != "" || f.Ref != "" && f.Type != "integer" || !relativeDay(*f, f.Default) && !a.isMe(*f) && !isNow(*f, f.Default) && !isCode(*f, f.Default) && !f.check(f.Default)) {
 				return fmt.Errorf("invalid default for %s", f.Name)
 			}
 			if f.Finally && (f.Formula == "" || f.Minimum == nil && f.Maximum == nil) {
@@ -1036,6 +1038,8 @@ func (a *Engine) effects(d Action, x Row) Row {
 			out[k] = a.whoever()
 		} else if f != nil && isNow(*f, v) {
 			out[k] = a.now().Format(momentText)
+		} else if f != nil && isCode(*f, v) {
+			out[k] = secretCode()
 		} else if f != nil && r.laterDay(*f, v) {
 			out[k] = a.later(x[r.field(laterOf(v.(string))[1:]).Key])
 		} else if f != nil && r.ownValue(*f, v, true) != nil {
@@ -1062,12 +1066,54 @@ func (a *Engine) defaultFor(f Field) any {
 	if isNow(f, f.Default) {
 		return a.now().Format(momentText)
 	}
+	if isCode(f, f.Default) {
+		return secretCode()
+	}
 	return f.Default
 }
 
 // isNow tells whether a value stands for the present moment, kept as text.
 func isNow(f Field, v any) bool {
 	return v == "$now" && f.Type == "string" && len(f.Enum) == 0
+}
+
+// isCode tells whether a value stands for a new code that nobody can guess.
+func isCode(f Field, v any) bool { return v == "$code" && f.Bare }
+
+// codeSigns leaves out what people mix up when they read a code aloud: zero and
+// O, one, I and L, and U and V.
+const codeSigns = "23456789ABCDEFGHJKMNPQRSTWXYZ"
+
+// secretCode makes a code of twelve signs, about 58 bits.
+func secretCode() string {
+	out := make([]byte, 12)
+	for i := range out {
+		n, e := rand.Int(rand.Reader, big.NewInt(int64(len(codeSigns))))
+		if e != nil {
+			panic(e)
+		}
+		out[i] = codeSigns[n.Int64()]
+	}
+	return string(out)
+}
+
+// bared is a code as it is kept: capitals, without spaces and dashes. Text
+// without any sign that counts is no code.
+func bared(v any) any {
+	text, ok := v.(string)
+	if !ok {
+		return v
+	}
+	text = strings.Map(func(c rune) rune {
+		if unicode.IsSpace(c) || unicode.Is(unicode.Pd, c) {
+			return -1
+		}
+		return unicode.ToUpper(c)
+	}, text)
+	if text == "" {
+		return nil
+	}
+	return text
 }
 
 // whoever is the person at work, or nil when the application acts alone.

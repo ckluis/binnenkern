@@ -163,7 +163,7 @@ func (a *Engine) checkValue(target *Field, value any, made []string, from ...*Re
 	if ref == "$myself" {
 		return a.config.People != nil && target.Ref == a.config.People.Resource
 	}
-	if relativeDay(*target, ref) || a.isWho(*target, ref) || isNow(*target, ref) {
+	if relativeDay(*target, ref) || a.isWho(*target, ref) || isNow(*target, ref) || isCode(*target, ref) {
 		return true
 	}
 	if route, ok := strings.CutPrefix(ref, newRecord); ok {
@@ -255,6 +255,9 @@ func (a *Engine) valueOf(s *State, value any, made map[string]int, from ...recor
 	}
 	if ref == "$myself" {
 		return a.ownRecord()
+	}
+	if ref == "$code" {
+		return secretCode()
 	}
 	if ref == "$now" {
 		return a.now().Format(momentText)

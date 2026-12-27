@@ -518,6 +518,16 @@ A link can also follow other fields. This one names the stock record of a produc
 
 With `always`, every write finds the record that matches and adds it when there is none. Totals such as `sum(mov_in)` then work per product and warehouse. `"if": "sol_stocked"` names a yes/no field, and an optional link stays empty while that is no.
 
+A number that somebody types or scans can name a record too, such as the number of a gift card:
+
+```json
+{"name": "crd_name", "type": "string", "unique": true, "bare": true, "default": "$code"},
+{"name": "pay_card", "type": "string", "optional": true, "bare": true},
+{"name": "pay_crd_fk", "derived": true, "optional": true, "infer": {"match": {"crd_name": "pay_card"}, "always": true, "look": true}}
+```
+
+`bare` keeps a code in capitals and without spaces and dashes, so it is found however it is written. The default `$code` makes one of twelve signs that nobody can guess, and an action can set it with `"Set": {"crd_name": "$code"}`. The person who types the number does not need the right to read the cards.
+
 `"look": true` next to `always` looks for a match and adds nothing. The link stays empty when there is none. This finds the promise of a service level for a priority:
 
 ```json
