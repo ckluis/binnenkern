@@ -23,6 +23,7 @@ type Analysis struct {
 	Sources     []Source
 	Measures    []Measure
 	Subjects    []Subject
+	Goals       *Aims `json:"Goals,omitempty"`
 }
 
 // Measure is a figure of an analysis. One without Left is added up by the
@@ -116,6 +117,9 @@ func (a *Engine) checkAnalyses() error {
 			if first == nil {
 				return bad("cannot tell records apart by " + x.Name)
 			}
+		}
+		if e := a.checkAims(d, known); e != nil {
+			return bad(e.Error())
 		}
 	}
 	return nil
@@ -451,6 +455,18 @@ func (a *Engine) analysis(name string, ask url.Values, editor bool) (Row, error)
 	sum, sumBefore := d.values(total[0]), d.values(total[1])
 	lead1 := d.Measures[0].Name
 	rows := []Row{}
+	aims := a.goalbook(d, a.ownFigures(name))
+	aimed := map[string]any{}
+	if aims != nil {
+		aimed = aims.chosen(ask)
+		for _, key := range aims.keys(period, aimed, by) {
+			if lines[key] == nil {
+				lines[key] = &line{key, map[string]*big.Rat{}, map[string]*big.Rat{}}
+				order = append(order, key)
+			}
+		}
+	}
+	var goalSum *big.Rat
 	for _, key := range order {
 		x := lines[key]
 		now, before := d.values(x.now), d.values(x.before)
@@ -458,10 +474,20 @@ func (a *Engine) analysis(name string, ask url.Values, editor bool) (Row, error)
 		for _, m := range d.Measures {
 			empty = empty && asFloat(now[m.Name]) == 0 && asFloat(before[m.Name]) == 0
 		}
-		if empty {
+		var goal Row
+		if aims != nil && key != nil {
+			if n := aims.of(period, with(aimed, by, key)); n != nil {
+				goal = progress(n, now[d.Goals.measure(d)])
+				if goalSum == nil {
+					goalSum = new(big.Rat)
+				}
+				goalSum.Add(goalSum, n)
+			}
+		}
+		if empty && goal == nil {
 			continue
 		}
-		row := Row{"Key": keyText(key), "Title": a.subjectTitle(*about, field, key), "Values": now, "Before": before, "Change": grown(now[lead1], before[lead1]), "Share": nil, "Open": ""}
+		row := Row{"Key": keyText(key), "Title": a.subjectTitle(*about, field, key), "Values": now, "Before": before, "Change": grown(now[lead1], before[lead1]), "Share": nil, "Open": "", "Goal": goal}
 		if t := asFloat(sum[lead1]); t > 0 {
 			row["Share"] = tidy(asFloat(now[lead1]) * 100 / t)
 		}
@@ -528,7 +554,17 @@ func (a *Engine) analysis(name string, ask url.Values, editor bool) (Row, error)
 		fixed = fixed && ask.Get(x.Name) != ""
 		subjects = append(subjects, Row{"Name": x.Name, "Label": x.Label, "Chosen": fixed})
 	}
-	out := Row{"Name": name, "Label": d.Label, "Description": d.Description, "By": by, "About": about.Label, "Period": period, "From": from, "Until": until, "Compare": how, "Measures": measures, "Subjects": subjects, "Only": chosen, "Rows": rows, "Count": count, "Rest": rest, "Trend": bar, "Step": wide, "Next": d.next(by, ask), "Own": a.policy != nil && a.policy.Figures[name] != "", "Before": nil}
+	out := Row{"Name": name, "Label": d.Label, "Description": d.Description, "By": by, "About": about.Label, "Period": period, "From": from, "Until": until, "Compare": how, "Measures": measures, "Subjects": subjects, "Only": chosen, "Rows": rows, "Count": count, "Rest": rest, "Trend": bar, "Step": wide, "Next": d.next(by, ask), "Own": a.policy != nil && a.policy.Figures[name] != "", "Before": nil, "Goals": nil}
+	if aims != nil {
+		// A goal for everything on the page goes before those of its rows.
+		whole := aims.of(period, aimed)
+		summed := whole == nil && goalSum != nil
+		if summed {
+			whole = goalSum
+		}
+		measure := d.Goals.measure(d)
+		out["Goals"] = Row{"Measure": measure, "Unit": units[measure], "Label": main.resource(d.Goals.Resource).field(d.Goals.Amount).Label, "Resource": d.Goals.Resource, "Gone": a.gone(from, until), "Summed": summed, "Rows": goalSum != nil, "Total": progress(whole, sum[measure])}
+	}
 	if compared {
 		out["Before"] = Row{"From": first, "Until": last, "Part": part}
 	}
@@ -564,6 +600,10 @@ func (a *Engine) units(d Analysis) map[string]string {
 
 // figuresHTTP answers for analyses, outlooks and envelopes.
 func (a *Engine) figuresHTTP(w http.ResponseWriter, r *http.Request, editor bool) bool {
+	if name, ok := strings.CutPrefix(r.URL.Path, "/api/analyses/"); ok && r.Method == "POST" && a.config.Analyses[name].Goals != nil {
+		a.goalsHTTP(w, r, name, editor)
+		return true
+	}
 	if r.Method != "GET" {
 		return false
 	}
@@ -618,6 +658,10 @@ func (a *Engine) analysisCSV(w http.ResponseWriter, name string, v Row) {
 			head = append(head, sheetText(m["Label"].(string)+" before"))
 		}
 	}
+	goals, _ := v["Goals"].(Row)
+	if goals != nil {
+		head = append(head, sheetText(goals["Label"].(string)))
+	}
 	out.Write(head)
 	for _, row := range v["Rows"].([]Row) {
 		line := []string{sheetText(row["Title"].(string))}
@@ -627,6 +671,13 @@ func (a *Engine) analysisCSV(w http.ResponseWriter, name string, v Row) {
 			if compared {
 				line = append(line, inputAmount(f, row["Before"].(Row)[m["Name"].(string)]))
 			}
+		}
+		if goals != nil {
+			text := ""
+			if g, _ := row["Goal"].(Row); g != nil {
+				text = inputAmount(Field{Unit: goals["Unit"].(string)}, g["Amount"])
+			}
+			line = append(line, text)
 		}
 		out.Write(line)
 	}
@@ -694,7 +745,7 @@ func (a *Engine) figureTools(editor bool) []Row {
 	text := Row{"type": "string"}
 	var out []Row
 	if len(analyses) > 0 {
-		out = append(out, tool("analysis", "Compare figures by a subject for a period with the period before or the same one a year ago. Only keeps to chosen subjects, by their number.", schema(Row{"name": Row{"type": "string", "enum": analyses}, "by": text, "period": text, "compare": Row{"type": "string", "enum": []string{"prior", "year", "none"}}, "only": Row{"type": "object"}, "limit": Row{"type": "integer", "minimum": 1, "maximum": 10000}}, "name")))
+		out = append(out, tool("analysis", "Compare figures by a subject for a period with the period before or the same one a year ago, and with the goals for them where those are set. Only keeps to chosen subjects, by their number.", schema(Row{"name": Row{"type": "string", "enum": analyses}, "by": text, "period": text, "compare": Row{"type": "string", "enum": []string{"prior", "year", "none"}}, "only": Row{"type": "object"}, "limit": Row{"type": "integer", "minimum": 1, "maximum": 10000}}, "name")))
 	}
 	if len(outlooks) > 0 {
 		out = append(out, tool("outlook", "Say what is expected to come in and go out per week or month, and the balance after each. Late is how many days later others pay than agreed.", schema(Row{"name": Row{"type": "string", "enum": outlooks}, "by": Row{"type": "string", "enum": []string{"week", "month"}}, "count": Row{"type": "integer", "minimum": 1, "maximum": mostBuckets}, "late": Row{"type": "integer", "minimum": 0, "maximum": 365}}, "name")))

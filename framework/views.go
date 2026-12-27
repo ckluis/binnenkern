@@ -678,6 +678,7 @@ func (v *view) functions(ctx Row) template.FuncMap {
 		},
 		"deciders":  v.deciders,
 		"analysis":  func(name string) (Row, error) { return v.a.analysis(name, v.args, v.a.policy == nil) },
+		"goals":     func(name string) (Row, error) { return v.a.goalsAt(name, v.args, v.a.policy == nil) },
 		"outlook":   func(name string) (Row, error) { return v.a.outlook(name, v.args, v.a.policy == nil) },
 		"envelopes": func(name string, ids ...any) ([]Row, error) { return v.a.envelopesOf(name, ids...) },
 		"affects":   v.a.affects,

@@ -624,13 +624,7 @@ func (a *Engine) forecast(name string, ask url.Values, editor bool) (Row, error)
 	for _, x := range d.Subjects {
 		subjects = append(subjects, Row{"Name": x.Name, "Label": x.Label, "Chosen": ask.Get(x.Name) != ""})
 	}
-	gone := 100.0
-	if today < from {
-		gone = 0
-	} else if today < until {
-		gone = tidy(float64(daysBetween(from, today)+1) * 100 / float64(daysBetween(from, until)+1))
-	}
-	return Row{"Name": name, "Label": d.Label, "Description": d.Description, "Unit": r.field(d.Value).Unit, "By": by, "About": about.Label, "Period": period, "From": from, "Until": until, "Gone": gone, "Total": sum, "Rows": rows, "Subjects": subjects, "Only": chosen, "Own": own != "",
+	return Row{"Name": name, "Label": d.Label, "Description": d.Description, "Unit": r.field(d.Value).Unit, "By": by, "About": about.Label, "Period": period, "From": from, "Until": until, "Gone": a.gone(from, until), "Total": sum, "Rows": rows, "Subjects": subjects, "Only": chosen, "Own": own != "",
 		"Deals": list[:min(count, mostDeals)], "Count": count, "Before": Row{"Count": before.slow, "Amount": asAmount(before.late)}, "Since": days, "Moved": moved, "Effect": effect}, nil
 }
 

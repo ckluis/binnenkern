@@ -2921,6 +2921,24 @@ A page posts to `/own-sends` with `report` or `board`, `every`, `weekday`, `mont
 
 A role needs `"Figures": {"sales": ""}` in its policy. `{"sales": "person"}` shows only the records whose subject `person` is the caller. `canFigure "sales"` asks this in a template.
 
+#### Put goals next to the figures
+
+`Goals` reads targets from a list, such as what to sell per month:
+
+```json
+"Goals": {"Resource": "sales_targets", "Period": "stg_name", "Amount": "stg_amount", "Measure": "net",
+  "Links": {"person": "stg_usr_fk", "kind": "stg_pgr_fk"}}
+```
+
+- **Period:** a text such as `2027`, `2027-Q1` or `2027-03`, with every link in its `within`, so that nobody sets the same goal twice.
+- **Whom a goal is for:** the links it fills in. One with a person and a product group is for that group with that person, and shows when both are chosen. One without links is for everything.
+- **Longer periods:** a year adds up its quarters, and a quarter its months, unless it has a goal of its own.
+- **Unit:** the amount has the unit of `Measure`, which is the first measure when left out.
+
+Rows get a `Goal` with `Amount`, `Reached` in percent and `Left`. `Goals` in the result has the `Total`, and `Gone` says how much of the period has passed. When there is no goal for the whole page, `Total` adds up the rows and `Summed` is true. A role that sees only its own figures sees only goals that name itself or its team.
+
+`POST /api/analyses/sales` with `{"divide": "2027", "only": {"person": 4}, "like": "before"}` gives each month its part of the goal for the year. `before` follows the same months of a year earlier, and `even` makes them equal. The parts add up to the cent. Goals that are there already are replaced only with `"replace": true`. The caller must be allowed to create and edit the goals. In a page, `goals "sales"` has what a form to set them needs.
+
 ### Say how much cash to expect
 
 `Outlooks` starts with a balance and adds what should come in and go out, per week or month:
