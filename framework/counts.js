@@ -53,7 +53,7 @@
  // form in it. What is not in the list opens on the page that data-ticks names.
  function tick(list,code){
   const row=all('[data-tick]',list).find(row=>row.dataset.tick.split('\n').some(x=>x.trim()&&same(x.trim(),code)))
-  if(!row){wrong();if(list.dataset.ticks)location.assign(pageBase+list.dataset.ticks+encodeURIComponent(code));else notice(say('{1} is not on this list.',code));return}
+  if(!row){wrong();if(typed)try{sessionStorage.setItem('bk-typed',typed)}catch{};if(list.dataset.ticks)location.assign(pageBase+list.dataset.ticks+encodeURIComponent(code));else notice(say('{1} is not on this list.',code));return}
   if(Date.now()-Number(row.dataset.ticked||0)<5000){wrong();return notice(say('{1} is counted already.',code))}
   good();row.dataset.ticked=Date.now();one('form',row).requestSubmit()
  }
@@ -112,10 +112,13 @@
   if(e.key!=='Enter'||!e.target.matches?.('[data-count-code]')||e.isComposing)return
   e.preventDefault()
   const text=e.target.value
-  e.target.value='';window.countCode(text)
+  typed=Date.now();e.target.value='';window.countCode(text)
  })
- const start=()=>{for(const form of all('form[data-counts]:not([data-counted])'))show(form)}
+ // A scanner that types goes on typing after the page has changed.
+ let typed=0
+ const back=()=>{if(typed&&Date.now()-typed<5000&&(!document.activeElement||document.activeElement===document.body))one('[data-count-code]')?.focus()}
+ const start=()=>{back();for(const form of all('form[data-counts]:not([data-counted])'))show(form)}
  new MutationObserver(start).observe(document.documentElement,{childList:true,subtree:true})
- document.addEventListener('DOMContentLoaded',start)
+ document.addEventListener('DOMContentLoaded',()=>{try{typed=Number(sessionStorage.getItem('bk-typed'))||0;sessionStorage.removeItem('bk-typed')}catch{};start()})
  document.addEventListener('reset',e=>{if(e.target.matches('form[data-counts]'))queueMicrotask(()=>show(e.target))})
 })()
