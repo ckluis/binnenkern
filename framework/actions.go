@@ -51,6 +51,9 @@ type Action struct {
 	// Told keeps the action for what another company tells, so nobody here
 	// starts it by hand.
 	Told bool `json:"Told,omitempty"`
+	// Email sends the standard email about the record that Creates makes, such
+	// as a question to a customer. Without an address nothing is made either.
+	Email bool `json:"Email,omitempty"`
 	// Forgets erases what the record says about a person.
 	Forgets *Forgets `json:"Forgets,omitempty"`
 }
@@ -409,6 +412,11 @@ func (a *Engine) act(name string, in Row, editor bool, trial *State) (Row, error
 		if err = a.writer().trigger(state, full, nil, updated, name); err != nil {
 			return nil, err
 		}
+		if d.Email {
+			if err = a.emailMade(state, d.Creates.Create, state.made[d.Creates.Create]); err != nil {
+				return nil, err
+			}
+		}
 		if later {
 			// The steps can still work with the records that come loose.
 			if err = a.writer().attach(state, d, name, id, attached); err != nil {
@@ -444,7 +452,7 @@ func (a *Engine) act(name string, in Row, editor bool, trial *State) (Row, error
 		_, e = execute(trial, nil)
 		return nil, e
 	}
-	if root.also == nil && root.actionPlan(name, values).Mode == "row" {
+	if root.also == nil && !d.Email && root.actionPlan(name, values).Mode == "row" {
 		return a.rowDecision(full, id, receipt, execute)
 	}
 	state := root.state.clone()

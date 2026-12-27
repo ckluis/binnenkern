@@ -135,16 +135,8 @@ func (a *Engine) writeFor(s *State, c *automating, r *Resource, row, rule Row, s
 	}
 	to, first := step.To, ""
 	if to == "" {
-		who := now.recipients(r.Route, id)
-		if len(who) == 0 {
+		if to, first = now.nearest(r.Route, id); to == "" {
 			return "", fmt.Errorf("%s has nobody with an email address", numberOf(r, id))
-		}
-		to = who[0].String()
-		if m.People != nil {
-			of := a.resource(m.People.Resource)
-			if f := of.field(m.People.Address); f != nil && len(s.where(of.Route, f.Key, who[0].address)) > 0 {
-				first, _, _ = strings.Cut(who[0].name, " ")
-			}
 		}
 	}
 	list, e := addresses(to)
@@ -202,4 +194,78 @@ func (a *Engine) writeFor(s *State, c *automating, r *Resource, row, rule Row, s
 		s.edit(m.r.Route, num(x["id"]))[m.files] = strconv.Itoa(file)
 	}
 	return line + " with " + title, nil
+}
+
+// nearest is the address that an email about a record goes to by itself, and
+// the first name when it belongs to a person.
+func (a *Engine) nearest(route string, id int) (to, first string) {
+	who := a.recipients(route, id)
+	if len(who) == 0 {
+		return "", ""
+	}
+	if p := a.config.Mail.People; p != nil {
+		of := a.resource(p.Resource)
+		if f := of.fieldOrNil(p.Address); f != nil && len(a.state.where(of.Route, f.Key, who[0].address)) > 0 {
+			first, _, _ = strings.Cut(who[0].name, " ")
+		}
+	}
+	return who[0].String(), first
+}
+
+// emailMade sends the standard email about a record that an action made. A
+// template that the company wrote for these records goes before it.
+func (a *Engine) emailMade(s *State, route string, id int) error {
+	m, now := a.main().mailing(), a.amid(s)
+	r := a.main().resource(route)
+	to, first := now.nearest(route, id)
+	if to == "" {
+		// A schedule passes over whoever cannot be reached.
+		return refused{nothingLeft, "There is nobody with an email address to write to."}
+	}
+	said := now.towards(route, id)
+	from := said.config.Mail.Records[route]
+	subject, body := from.Subject, from.Body
+	t := a.main().resource(m.Templates.Resource)
+	for _, x := range s.where(t.Route, t.field(m.Templates.For).Key, route) {
+		subject, body = argString(x, t.field(m.Templates.Subject).Key), argString(x, t.field(m.Templates.Body).Key)
+		break
+	}
+	if link := "{" + answerWord + "}"; strings.Contains(body, link) {
+		if a.main().opt.Address == "" || a.main().lobby == nil {
+			return refuse("This server does not know its own address yet, so a link in an email would lead nowhere.")
+		}
+		// The secret itself is not kept. It comes in when the email goes out.
+		body = strings.ReplaceAll(body, link, answerKept)
+	}
+	at := a.main().now()
+	cut := func(field, text string) string {
+		letters := []rune(strings.TrimSpace(text))
+		return string(letters[:min(len(letters), cmp.Or(m.r.field(field).Limit, 10000))])
+	}
+	in := Row{m.Emails.About: joinRecord(route, id), m.Emails.At: at.Format(time.RFC3339Nano), m.Emails.To: to, m.Emails.Status: mailQueued, m.Emails.Tries: 0.0, m.Emails.Next: at.Add(mailHold).Format(time.RFC3339Nano)}
+	in[m.Emails.Subject] = cut(m.Emails.Subject, strings.Join(strings.Fields(said.mailText(subject, route, id, first)), " "))
+	in[m.Emails.Body] = cut(m.Emails.Body, said.mailText(body, route, id, first))
+	for _, k := range []string{m.Emails.Subject, m.Emails.Body} {
+		if left := mailWord.FindString(in[k].(string)); left != "" || in[k] == "" {
+			return refuse("The email about %s is empty or has a word nobody knows: %s", numberOf(r, id), left)
+		}
+	}
+	if a.actor.User > 0 {
+		in[m.Emails.Author] = float64(a.actor.User)
+	}
+	_, e := m.full.applyDocument(s, *m.r, 0, in, true, keptAction)
+	return e
+}
+
+func (a *Engine) checkActionEmails() error {
+	for _, name := range sortedKeys(a.config.Actions) {
+		d := a.config.Actions[name]
+		if !d.Email {
+			continue
+		}
+		if m := a.config.Mail; m == nil || d.Creates == nil || m.Records[d.Creates.Create].Subject == "" || m.Records[d.Creates.Create].Body == "" {
+			return fmt.Errorf("action %s needs the standard email about what it creates", name)
+		}
+	}
+	return nil
 }

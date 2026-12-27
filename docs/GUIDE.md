@@ -1848,7 +1848,8 @@ The link that confirmed the time stays the key to it. With it the visitor can la
 - `"First": {"From": ["agr_start", "agr_next"], "With": "agr_term"}` under `Repeat` fills the date when it is empty: one length after the first of those dates that is there, and again until it lies ahead. It does so only for a record with a value in `With`, so an agreement without a term gets no date for a new one.
 - `Every` is `day`, `week` or `month`, and `On` is a weekday or a day of the month.
 - `Past` also takes dates from before the schedule first ran or was paused, for records that are planned in advance.
-- `Having` and `Without` look at the records that refer to this one, each with a view: a customer who has overdue invoices and got no reminder lately. `Of` looks at the record that a field links to.
+- `Having` and `Without` look at the records that refer to this one, each with a view: a customer who has overdue invoices and got no reminder lately. `Of` looks at the record that a field links to. Both count again right before each record, so two deliveries to one customer do not both lead to a question.
+- `"Off": true` waits until somebody starts the schedule. Use it for what not every company wants, such as emails to customers. What happened before the start is left alone.
 - `With` gives an action the values it would ask a person for, such as `{"inv_until": "$lastMonthEnd"}`. When the action finds nothing to include, the record is skipped and that is no failure.
 - `Roles` may pause the schedule, start it again and run it now. An administrator always can.
 - `scl_status` needs the values `Running`, `Ran`, `Paused` and `Resumed`. Nobody writes the log by hand.
@@ -3625,7 +3626,23 @@ This makes a flood slow and costly. It does not stop somebody with thousands of 
 - **How long it works:** as long as the record is in the view `Scope`. `Answered` is the part of it that has an answer, which can still change. Later the page says that it is closed.
 - **What they see:** `Fields` of the record, or of a record it links to, and the `Columns` of its lines. Personal and restricted fields are refused at the start, and `Names` gives a field another label.
 - **What happens:** the first answer saves the inputs and runs `Action` in one step. A later one only saves. `Decline` runs its own action. The rules of the application count as they do for anybody else, and history shows that the answer came from outside.
+- **Choices:** an input with `"Kind": "choice"` shows the values of its field as buttons, or only those in `Choices`.
 - **Limits:** one record takes 30 answers an hour. It takes three times `Most` files in all, so somebody can send a better version. A page that is older than the record is refused, so nobody overwrites what came in between. The page is in the language of the party.
+
+#### Ask customers how it went
+
+`"Email": true` on an action with `Creates` writes the standard email about the record it makes, from `Mail.Records`. Together with a page for the answer and a schedule, the application asks by itself:
+
+```json
+"Actions": {"ask_delivery": {"Resource": "deliveries", "Email": true, "Description": "Ask how it went.",
+  "Creates": {"Create": "surveys", "Values": {"svy_name": "$dlv_name", "svy_acc_fk": "$dlv_acc_fk", "svy_rest": "$in90days"}}}},
+"Schedules": {"Items": {"ask_deliveries": {"Label": "Ask after a delivery", "Resource": "deliveries", "Do": "ask_delivery",
+  "Date": "dlv_date", "Days": 3, "Of": "dlv_acc_fk", "Without": {"surveys": "resting"}, "Off": true}}}
+```
+
+- The record and its email are saved together. A template that the company wrote for these records takes the place of the standard text. The text is in the language of the party.
+- A record whose customer has no email address is passed over, and nothing is made. A server that does not know its own address refuses, and the schedule shows it.
+- The email waits a moment before it leaves, like any other, and stands with the record.
 
 ### Named access
 

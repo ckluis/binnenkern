@@ -144,7 +144,17 @@ func (a *Engine) checkPortalAnswer(c *PortalAnswer) error {
 				return fmt.Errorf("people outside cannot fill in %s", in.Name)
 			}
 			kinds := map[string][]string{"number": {"number"}, "date": {"date"}, "string": {"", "text", "long"}}[f.Type]
-			if !slices.Contains(kinds, in.Kind) || len(in.Choices) > 0 || in.Optional && !f.Optional && f.Default == nil {
+			// A choice offers the values of its field, or the ones that are given.
+			if len(f.Enum) > 0 {
+				kinds = []string{"choice"}
+				if len(in.Choices) == 0 {
+					in.Choices = slices.Clone(f.Enum)
+				}
+				if in.Limit == 0 {
+					in.Limit = 200
+				}
+			}
+			if !slices.Contains(kinds, in.Kind) || slices.ContainsFunc(in.Choices, func(v string) bool { return !slices.Contains(f.Enum, v) }) || in.Optional && !f.Optional && f.Default == nil {
 				return fmt.Errorf("the input %s does not fit its field", in.Name)
 			}
 			if f.Type == "string" && (in.Limit == 0 || in.Limit > f.Limit && f.Limit > 0) {

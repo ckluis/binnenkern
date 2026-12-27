@@ -51,6 +51,9 @@ type Routine struct {
 	Days int    `json:"Days,omitempty"`
 	// Past also takes days from before the schedule began, or was paused.
 	Past bool `json:"Past,omitempty"`
+	// Off waits until a person starts it, such as emails to customers that not
+	// every company wants.
+	Off bool `json:"Off,omitempty"`
 	// Repeat moves the date on once the action is done.
 	Repeat *Repeat `json:"Repeat,omitempty"`
 	// Every is day, week or month. On is the weekday, or the day of the month.
@@ -357,6 +360,26 @@ func (a *Engine) chosenBy(x Routine) []Row {
 	return rows
 }
 
+// stillChosen looks again at the records that refer to one of them.
+func (a *Engine) stillChosen(x Routine, row Row) bool {
+	at, key := x.Resource, row["id"]
+	if x.Of != "" {
+		f := a.resource(x.Resource).field(x.Of)
+		at, key = f.Ref, row[f.Key]
+	}
+	for i, list := range []map[string]string{x.Having, x.Without} {
+		for route, view := range list {
+			some := slices.ContainsFunc(a.state.where(route, a.linkTo(route, at).Key, key), func(y Row) bool {
+				return a.eligible(Action{Resource: route, Scope: view}, y)
+			})
+			if some == (i == 1) {
+				return false
+			}
+		}
+	}
+	return true
+}
+
 // isTarget tells whether a field is the moment at which a clock runs out.
 func (a *Engine) isTarget(route, name string) bool {
 	return slices.ContainsFunc(a.clocks(route), func(c clockKeys) bool { return c.Due == name })
@@ -461,7 +484,7 @@ func (c *scheduling) standing(s *State, name string) (on bool, since string) {
 			return true, argString(x, c.day)
 		}
 	}
-	return true, ""
+	return !c.Items[name].Off, ""
 }
 
 func (c *scheduling) write(s *State, name, status, day string, person int) (Row, error) {
@@ -583,6 +606,11 @@ func (a *Engine) runSchedule(name string, x Routine, row Row, on string, person 
 		date = row[r.field(x.Date).Key]
 	}
 	run := func() error {
+		// What this run did for another record can matter, such as a customer
+		// with two deliveries who was asked something a moment ago.
+		if !a.stillChosen(x, row) {
+			return nothingLeft
+		}
 		if p := x.Repeat; p != nil {
 			from, ok := dated(date)
 			if !ok {
@@ -997,7 +1025,7 @@ func (a *Engine) schedules() []Row {
 		case "month":
 			every = a.sayWith("Every month on day {1}", x.On)
 		}
-		out = append(out, Row{"name": name, "label": x.Label, "description": x.Description, "resource": x.Resource, "every": every, "on": on, "since": since, "next": next, "count": count, "runs": runs, "failing": failing, "result": x.Result, "href": address("/"+x.Resource, url.Values{"scope": {x.Scope}}), "may": a.maySchedule(x), "held": full.opt.HoldSchedules})
+		out = append(out, Row{"name": name, "label": x.Label, "description": x.Description, "resource": x.Resource, "every": every, "on": on, "new": x.Off && !on && since == "", "since": since, "next": next, "count": count, "runs": runs, "failing": failing, "result": x.Result, "href": address("/"+x.Resource, url.Values{"scope": {x.Scope}}), "may": a.maySchedule(x), "held": full.opt.HoldSchedules})
 	}
 	return out
 }
