@@ -45,7 +45,8 @@ func stall(t testing.TB, change ...string) string {
 			field("sln_amount", "number", `,"formula":"sln_count * sln_price * (100 - sln_off) / 100"`+usd), field("sln_tax", "number", `,"formula":"sln_amount * sln_rate / 100"`+usd)),
 		table("sale_pays", "sale_pay_spm", "spm", field("spm_sal_fk", "integer", ""), field("spm_position", "integer", ""), field("spm_way_fk", "integer", ""), field("spm_cash", "boolean", `,"default":false,"from":"spm_way_fk.way_cash"`+derived), field("spm_amount", "number", usd)),
 		table("arrivals", "arrival_arr", "arr", field("arr_key", "string", `,"unique":true`+derived), field("arr_status", "string", `,"enum":["Waiting","Booked","Aside"]`+derived), field("arr_at", "string", derived), field("arr_reason", "string", derived+optional), field("arr_note", "string", derived+optional), field("arr_data", "string", derived), field("arr_amount", "number", usd+derived), field("arr_cash", "number", `,"default":0`+usd+derived),
-			field("arr_trn_fk", "integer", derived+optional), field("arr_usr_fk", "integer", derived+optional), field("arr_sal_fk", "integer", derived+optional), field("arr_day", "date", optional)),
+			field("arr_trn_fk", "integer", derived+optional), field("arr_usr_fk", "integer", derived+optional), field("arr_sal_fk", "integer", derived+optional), field("arr_day", "date", optional), field("arr_after", "boolean", `,"default":false`+derived)),
+		table("devices", "device_dev", "dev", field("dev_key", "string", `,"unique":true`+derived), field("dev_name", "string", derived), field("dev_trn_fk", "integer", derived), field("dev_usr_fk", "integer", derived), field("dev_heard", "string", derived), field("dev_waiting", "integer", derived), field("dev_amount", "number", `,"unit":"USD","derived":true`)),
 	}, ",") + "]"
 	app := `{"name":"Stall","home":"/sales","IdentityResource":"users","DefaultUser":1,"Singles":["firm"],"Companies":{"Resource":"firm","Name":"frm_name","Shared":["users"],"Start":"company.json"},
 	"Lines":{"sale_lines":{"Parent":"sales","Link":"sln_sal_fk","Position":"sln_position","Minimum":1},"sale_pays":{"Parent":"sales","Link":"spm_sal_fk","Position":"spm_position"}},
@@ -56,7 +57,7 @@ func stall(t testing.TB, change ...string) string {
 		"Session":{"Link":"sal_trn_fk","Open":"open","Owner":"trn_usr_fk","Gives":{"sal_dsk_fk":"trn_dsk_fk"}},
 		"Lines":{"Resource":"sale_lines","Item":"sln_god_fk","Quantity":"sln_count","Scope":"sold","Unit":"sln_pck_fk","Size":"sln_size","Asks":["sln_off"],"Keeps":["sln_price","sln_rate","sln_size","sln_most"]},
 		"Payments":{"Resource":"sale_pays","Way":"spm_way_fk","Amount":"spm_amount","Scope":"alone","Keeps":["spm_cash"],"Cash":"spm_cash"},
-		"Kept":{"Resource":"arrivals","Key":"arr_key","Status":"arr_status","At":"arr_at","Reason":"arr_reason","Note":"arr_note","Data":"arr_data","Amount":"arr_amount","Cash":"arr_cash","Session":"arr_trn_fk","Person":"arr_usr_fk","Record":"arr_sal_fk","Waiting":"Waiting","Booked":"Booked","Aside":"Aside","Book":"book","Day":"arr_day","Late":"sal_late"}}},
+		"Kept":{"Resource":"arrivals","Key":"arr_key","Status":"arr_status","At":"arr_at","Reason":"arr_reason","Note":"arr_note","Data":"arr_data","Amount":"arr_amount","Cash":"arr_cash","Session":"arr_trn_fk","Person":"arr_usr_fk","Record":"arr_sal_fk","Waiting":"Waiting","Booked":"Booked","Aside":"Aside","Book":"book","Day":"arr_day","Late":"sal_late","After":"arr_after","Allow":{"sln_most":100}},"Devices":{"Resource":"devices","Key":"dev_key","Name":"dev_name","Session":"dev_trn_fk","Person":"dev_usr_fk","Heard":"dev_heard","Waiting":"dev_waiting","Amount":"dev_amount"}}},
 	"Actions":{
 		"pay":{"Description":"Pay.","Resource":"sales","Scope":"payable","Refusal":"It is not paid yet.","Inputs":["sal_trn_fk"],"Choices":{"sal_trn_fk":{"Scope":"open","First":true}},"Set":{"sal_status":"Paid","sal_usr_fk":"$me","sal_day":"$today","sal_paid_at":"$now"}},
 		"shut":{"Description":"Close.","Resource":"turns","Scope":"open","Set":{"trn_status":"Closed"}},
@@ -177,6 +178,14 @@ func (x *stallTest) send(s offlineDoc, status string) map[string]any {
 func (x *stallTest) change(path, prefix, values string) {
 	x.t.Helper()
 	x.do("PATCH", "/api/"+path, fmt.Sprintf(`{"%s_version":%v,%s}`, prefix, x.one(path)[prefix+"_version"], values), 200)
+}
+func (x *stallTest) rows(route string) []map[string]any {
+	x.t.Helper()
+	var out []map[string]any
+	if e := json.Unmarshal([]byte(x.do("GET", "/api/"+route, "", 200)), &out); e != nil {
+		x.t.Fatal(e)
+	}
+	return out
 }
 func (x *stallTest) count(route string) int {
 	x.t.Helper()
@@ -317,6 +326,30 @@ func TestOffline(t *testing.T) {
 	x.do("POST", "/api/offline/stall", `{"key":"x"}`, 422)
 	x.do("POST", "/api/offline/nothing", `{}`, 404)
 
+	// Somebody who looked at it books it as it happened, at what was paid.
+	x.token = "ada"
+	for _, y := range x.rows("arrivals") {
+		if y["arr_status"] == "Waiting" && strings.Contains(fmt.Sprint(y["arr_reason"]), "too high") {
+			x.token = "di"
+			x.do("POST", "/api/actions/book", fmt.Sprintf(`{"id":%v,"version":1}`, y["arr_id"]), 200)
+		}
+	}
+	x.token = "ada"
+	has(t, x.do("GET", "/api/sales/6", "", 200), `"sal_usr_fk":2`, `"sal_amount":3.26`)
+
+	// A device says what it still has, and is known once for a session.
+	x.token = "bo"
+	for _, many := range []int{0, 2} {
+		x.do("POST", "/api/offline/stall/device", fmt.Sprintf(`{"device":"abcdefghijklmnopqrst","waiting":%d,"amount":%d.5}`, many, many), 200)
+	}
+	x.do("POST", "/api/offline/stall/device", `{"device":"short","waiting":0}`, 422)
+	x.token = "ed"
+	x.do("POST", "/api/offline/stall/device", `{"device":"abcdefghijklmnopqrst","waiting":0}`, 403)
+	x.token = "ada"
+	if list := x.rows("devices"); len(list) != 1 || list[0]["dev_waiting"] != 2.0 || list[0]["dev_amount"] != 2.5 || list[0]["dev_trn_fk"] != 1.0 {
+		t.Fatal(list)
+	}
+
 	// A closed session, a restart and three days.
 	x.token = "di"
 	x.do("POST", "/api/actions/shut", `{"id":1,"version":1}`, 200)
@@ -324,7 +357,7 @@ func TestOffline(t *testing.T) {
 	x.token = "di"
 	x.send(x.sell(list, "late", 3.66, 5, []any{"T1", 1}), "Booked")
 	x.token = "ada"
-	has(t, x.do("GET", "/api/sales/6", "", 200), `"sal_late":true`, `"sal_trn_fk":1`)
+	has(t, x.do("GET", "/api/sales/7", "", 200), `"sal_late":true`, `"sal_trn_fk":1`)
 	x.at = made.AddDate(0, 0, 3).Add(time.Hour)
 	x.token = "cy"
 	has(t, fmt.Sprint(x.send(x.sell(list, "old", 3.66, 5, []any{"T1", 1}), "Waiting")["reason"]), "too old")
@@ -332,7 +365,7 @@ func TestOffline(t *testing.T) {
 	x.token = "di"
 	x.do("POST", "/api/actions/book", fmt.Sprintf(`{"id":%d,"version":1,"arr_day":"2026-07-17"}`, last), 200)
 	x.token = "ada"
-	has(t, x.do("GET", "/api/sales/7", "", 200), `"sal_day":"2026-07-17"`)
+	has(t, x.do("GET", "/api/sales/8", "", 200), `"sal_day":"2026-07-17"`)
 
 	// A second server of the same installation knows the signature. One with
 	// another key does not.

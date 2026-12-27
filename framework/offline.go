@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"crypto/hmac"
 	"crypto/sha256"
+	_ "embed"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -44,8 +45,9 @@ type Offline struct {
 	Keeps []string `json:"Keeps,omitempty"`
 	Total string
 	// Days is how long the prices that were fetched count.
-	Days int
-	Kept OfflineKept
+	Days    int
+	Kept    OfflineKept
+	Devices *OfflineDevices `json:"Devices,omitempty"`
 }
 type OfflineSession struct {
 	Link, Open, Owner string
@@ -92,7 +94,29 @@ type OfflineKept struct {
 	// Late is a boolean of the document that says it came after its session was
 	// closed without anybody knowing of it.
 	Late string `json:"Late,omitempty"`
+	// After is the same for the list itself: this came in after the session was
+	// closed.
+	After string `json:"After,omitempty"`
+	// Allow are values for the lines when somebody books it by hand, such as a
+	// higher limit for a discount.
+	Allow Row `json:"Allow,omitempty"`
 }
+
+// OfflineDevices remembers which devices fetched prices for a session, so that
+// whoever closes it knows who can still have something.
+type OfflineDevices struct {
+	Resource                                           string
+	Key, Name, Session, Person, Heard, Waiting, Amount string
+}
+
+//go:embed offline.js
+var offlineJS string
+
+//go:embed offline_math.js
+var offlineMathJS string
+
+//go:embed offline_worker.js
+var offlineWorkerJS string
 
 const (
 	// offlineAction marks a document whose fixed values come from signed ones.
@@ -209,6 +233,9 @@ func (a *Engine) checkOfflineOne(name string, o *Offline) error {
 			return fmt.Errorf("Payments.Cash is a boolean among what is kept")
 		}
 	}
+	if e := a.checkOfflineTotal(o); e != nil {
+		return e
+	}
 	return a.checkOfflineKept(o, link.Ref)
 }
 func (a *Engine) checkOfflineKept(o *Offline, session string) error {
@@ -244,6 +271,29 @@ func (a *Engine) checkOfflineKept(o *Offline, session string) error {
 	d, ok := a.config.Actions[k.Book]
 	if !ok || d.Resource != k.Resource || d.Set[k.Status] != k.Booked {
 		return fmt.Errorf("Book is an action that sets %s to %s", k.Status, k.Booked)
+	}
+	if f := r.fieldOrNil(k.After); k.After != "" && (f == nil || f.Type != "boolean" || !f.Derived) {
+		return fmt.Errorf("%q does not say that something came late", k.After)
+	}
+	child := a.resource(o.Lines.Resource)
+	for name, v := range k.Allow {
+		if f := child.fieldOrNil(name); f == nil || !slices.Contains(o.Lines.Keeps, name) || !f.check(v) {
+			return fmt.Errorf("Kept.Allow cannot set %s", name)
+		}
+	}
+	if d := o.Devices; d != nil {
+		at := a.resource(d.Resource)
+		if at == nil || a.isLine(d.Resource) || d.Resource == k.Resource || d.Resource == o.Resource {
+			return fmt.Errorf("Devices needs a list of its own")
+		}
+		for _, x := range [][3]string{{d.Key, "string", ""}, {d.Name, "string", ""}, {d.Heard, "string", ""}, {d.Waiting, "integer", ""}, {d.Amount, "number", ""}, {d.Session, "integer", session}, {d.Person, "integer", a.config.IdentityResource}} {
+			if f := at.fieldOrNil(x[0]); f == nil || f.Type != x[1] || f.Ref != x[2] || !f.Derived || f.Optional || f.Formula != "" || f.From != "" {
+				return fmt.Errorf("%q of %s cannot say what a device has", x[0], d.Resource)
+			}
+		}
+		if !at.field(d.Key).Unique {
+			return fmt.Errorf("%s has to be unique", d.Key)
+		}
 	}
 	if f := a.resource(o.Resource).fieldOrNil(k.Late); k.Late != "" && (f == nil || f.Type != "boolean" || !f.Derived || f.Default != false) {
 		return fmt.Errorf("%q does not say that a record came late", k.Late)
@@ -307,10 +357,30 @@ func (a *Engine) offlineHTTP(w http.ResponseWriter, r *http.Request) bool {
 	if !ok {
 		return false
 	}
+	name, heard := strings.CutSuffix(name, "/device")
 	o, known := a.config.Offline[name]
 	switch {
-	case !known:
+	case !known || heard && (o.Devices == nil || r.Method != "POST"):
 		http.NotFound(w, r)
+	case heard:
+		in, e := parse(r)
+		if e == nil {
+			e = a.offlineHeard(o, in, cmp.Or(device(r.UserAgent()), "Unknown device"))
+		}
+		result(w, Row{}, e)
+	case r.Method == "GET" && r.URL.Query().Has("key"):
+		// What became of one document, for a page that got no answer.
+		v, e := Row{"record": nil}, error(nil)
+		if !a.sells(o) {
+			e = forbidden
+		} else {
+			full := a.writer()
+			doc := full.resource(o.Resource)
+			for _, y := range full.state.where(o.Resource, doc.field(o.Key).Key, r.URL.Query().Get("key")) {
+				v = Row{"record": y["id"], "total": y[doc.field(o.Total).Key]}
+			}
+		}
+		result(w, v, e)
 	case r.Method == "GET":
 		v, e := a.offlineList(name, o)
 		result(w, v, e)
@@ -376,7 +446,10 @@ func (a *Engine) offlineList(name string, o Offline) (Row, error) {
 	items := []Row{}
 	for _, x := range goods {
 		id := num(x["id"])
-		out := Row{"id": id, "title": full.recordTitle(*of, x), "codes": codes[id], "group": nil}
+		out := Row{"id": id, "title": full.recordTitle(*of, x), "codes": codes[id], "group": nil, "units": []Row{}}
+		if o.Lines.Unit != "" {
+			out["units"] = full.offered(&full.state, *child, *child.field(o.Lines.Unit), Row{child.field(o.Lines.Item).Key: x["id"]}, a)
+		}
 		if o.Lines.Group != "" {
 			out["group"] = x[of.field(o.Lines.Group).Key]
 		}
@@ -390,19 +463,7 @@ func (a *Engine) offlineList(name string, o Offline) (Row, error) {
 		out["prices"] = prices
 		items = append(items, out)
 	}
-	out := Row{"name": name, "open": true, "head": h, "items": items, "days": o.Days, "now": a.now().Format(time.RFC3339Nano), "form": a.offlineForm(o), "waiting": a.offlineWaiting(o, num(session["id"]))}
-	if o.Lines.Unit != "" {
-		units := Row{}
-		to := full.resource(child.field(o.Lines.Unit).Ref)
-		for _, list := range lines {
-			for _, p := range list {
-				if x := full.state.find(to.Route, p.Unit); x != nil {
-					units[fmt.Sprint(p.Unit)] = full.recordTitle(*to, x)
-				}
-			}
-		}
-		out["units"] = units
-	}
+	out := Row{"name": name, "open": true, "head": h, "items": items, "days": o.Days, "gives": o.Session.Gives, "now": a.now().Format(time.RFC3339Nano), "form": a.offlineForm(o), "waiting": a.offlineWaiting(o, num(session["id"]))}
 	if o.Lines.Group != "" {
 		groups := []Row{}
 		to := full.resource(of.field(o.Lines.Group).Ref)
@@ -465,45 +526,132 @@ func (a *Engine) offlineCodes(ref string, child *Resource, o Offline) map[int][]
 	return out
 }
 
-// offlineForm tells the page which formulas there are. It works them out as the
-// server does, and leaves out what it has no values for.
+// offlineShape describes the numbers of one part of the document. A number the
+// page cannot know is unknown there, and so is whatever comes out of it.
+func (a *Engine) offlineShape(route string, given, fixed []string) []Row {
+	out := []Row{}
+	r := a.resource(route)
+	line := a.config.Lines[route]
+	for _, f := range r.Fields {
+		if !numeric(&f) && f.Type != "boolean" || f.protected() || f.Private || f.Own != nil || f.Key == "id" || f.Key == "version" {
+			continue
+		}
+		places := 6
+		if f.Type == "integer" {
+			places = 0
+		} else if isMoney(f.Unit) {
+			places = moneyScale(f.Unit)
+		}
+		x := Row{"name": f.Name, "label": f.Label, "places": places, "unit": f.Unit}
+		if f.Minimum != nil {
+			x["minimum"] = *f.Minimum
+		}
+		if f.Maximum != nil {
+			x["maximum"] = *f.Maximum
+		}
+		if f.Refusal != "" {
+			x["refusal"] = f.Refusal
+		}
+		switch {
+		case f.Yields != "" || f.CurrencyField != "":
+			x["unknown"] = true
+		case f.Formula != "":
+			x["formula"] = f.Formula
+		case slices.Contains(given, f.Name):
+			x["given"], x["value"] = true, f.Default
+			for _, from := range f.sources() {
+				if link, key, _ := strings.Cut(from, "."); link == line.Link {
+					x["up"] = key
+				}
+			}
+		case slices.Contains(fixed, f.Name):
+		case len(f.sources()) == 0 && f.Infer == nil && f.Follows == "" && f.Rate == "":
+			x["value"] = f.Default
+		default:
+			x["unknown"] = true
+		}
+		out = append(out, x)
+	}
+	return out
+}
+
+// offlineShapes has the shape of the document and that of its lines.
+func (a *Engine) offlineShapes(o Offline) map[string][]Row {
+	out := map[string][]Row{
+		o.Resource:       a.offlineShape(o.Resource, o.Asks, o.Keeps),
+		o.Lines.Resource: a.offlineShape(o.Lines.Resource, append([]string{o.Lines.Quantity}, o.Lines.Asks...), o.Lines.Keeps),
+	}
+	if p := o.Payments; p != nil {
+		out[p.Resource] = a.offlineShape(p.Resource, []string{p.Amount}, p.Keeps)
+	}
+	return out
+}
+
+// checkOfflineTotal refuses a total that the page cannot work out by itself.
+func (a *Engine) checkOfflineTotal(o *Offline) error {
+	shapes := a.offlineShapes(*o)
+	find := func(name string, over bool) (string, Row) {
+		for route, list := range shapes {
+			for _, x := range list {
+				if x["name"] == name && over == (route != o.Resource) {
+					return route, x
+				}
+			}
+		}
+		return "", nil
+	}
+	seen := map[string]bool{}
+	var visit func(route string, x Row) error
+	visit = func(route string, x Row) error {
+		name := x["name"].(string)
+		if x["unknown"] != nil {
+			return fmt.Errorf("%s needs %s, which the page does not know. Name it in Keeps", o.Total, name)
+		}
+		src, _ := x["formula"].(string)
+		if src == "" || seen[name] {
+			return nil
+		}
+		seen[name] = true
+		tree, e := parseFormula(src)
+		if e != nil {
+			return e
+		}
+		tree.walk(func(n *formula) {
+			if e != nil {
+				return
+			}
+			switch n.op {
+			case 'f':
+				for _, y := range shapes[route] {
+					if y["name"] == n.name {
+						e = visit(route, y)
+						return
+					}
+				}
+				e = fmt.Errorf("%s needs %s, which the page does not know", o.Total, n.name)
+			case 's', 'h':
+				if to, y := find(n.name, true); y != nil && route == o.Resource && n.view == "" {
+					e = visit(to, y)
+				} else if n.view != "" {
+					e = fmt.Errorf("%s needs a view for %s, which the page does not know", o.Total, name)
+				}
+			case 'g', 'e', equalChoice, inTime:
+				e = fmt.Errorf("%s looks at a choice in %s, which the page cannot", o.Total, name)
+			}
+		})
+		return e
+	}
+	route, x := find(o.Total, false)
+	if x == nil {
+		return fmt.Errorf("the page cannot show %s", o.Total)
+	}
+	return visit(route, x)
+}
+
+// offlineForm tells the page how to work out a document as the server does.
 func (a *Engine) offlineForm(o Offline) Row {
 	full := a.writer()
-	shape := func(route string) []Row {
-		out := []Row{}
-		r := full.resource(route)
-		for _, f := range r.Fields {
-			if !numeric(&f) && f.Type != "boolean" || f.protected() || f.Private || f.Key == "id" || f.Key == "version" {
-				continue
-			}
-			places := 6
-			if f.Type == "integer" {
-				places = 0
-			} else if isMoney(f.Unit) {
-				places = moneyScale(f.Unit)
-			}
-			x := Row{"name": f.Name, "places": places}
-			if f.Formula != "" {
-				x["formula"] = f.Formula
-				if f.Minimum != nil {
-					x["minimum"] = *f.Minimum
-				}
-				if f.Refusal != "" {
-					x["refusal"] = f.Refusal
-				}
-			}
-			if !f.Derived && f.Default != nil {
-				x["default"] = f.Default
-			}
-			out = append(out, x)
-		}
-		return out
-	}
-	form := Row{"route": o.Resource, "fields": shape(o.Resource), "total": o.Total, "lines": Row{o.Lines.Resource: shape(o.Lines.Resource)}, "items": o.Lines, "asks": o.Asks}
-	if o.Payments != nil {
-		form["lines"].(Row)[o.Payments.Resource] = shape(o.Payments.Resource)
-		form["payments"] = o.Payments
-	}
+	form := Row{"route": o.Resource, "key": o.Key, "action": o.Action, "shapes": full.offlineShapes(o), "total": o.Total, "items": o.Lines, "asks": o.Asks, "payments": o.Payments}
 	return form
 }
 
@@ -703,7 +851,7 @@ func (a *Engine) offlineTake(name string, o Offline, in Row) (Row, error) {
 		for _, y := range root.state.where(k.Resource, list.field(k.Key).Key, x.Key) {
 			return Row{"key": x.Key, "status": y[list.field(k.Status).Key], "record": y[list.field(k.Record).Key], "reason": y[list.field(k.Reason).Key]}
 		}
-		for _, y := range root.state.where(o.Resource, r.field(o.Key).Key, x.Key) {
+		if y := root.offlineSaved(o, root.state, x); y != nil {
 			// The connection broke after the server had saved it.
 			return Row{"key": x.Key, "status": k.Booked, "record": y["id"], "reason": nil}
 		}
@@ -746,6 +894,9 @@ func (a *Engine) offlineTake(name string, o Offline, in Row) (Row, error) {
 	if signed && session == nil {
 		doubt("The session is not there any more.")
 	}
+	if len(root.state.where(o.Resource, r.field(o.Key).Key, x.Key)) > 0 {
+		doubt("Something else was saved for this before the connection broke.")
+	}
 	keep := func(s *State, status string, record any, reason, note string) error {
 		x.At = at.UTC().Format(time.RFC3339Nano)
 		values := Row{k.Key: x.Key, k.Status: status, k.At: at.UTC().Format(momentText), k.Data: string(encode(x)), k.Amount: math.Round(x.Total*1e4) / 1e4, k.Record: record, k.Person: float64(person)}
@@ -757,6 +908,9 @@ func (a *Engine) offlineTake(name string, o Offline, in Row) (Row, error) {
 		}
 		if note != "" {
 			values[k.Note] = clipped(note, 1000)
+		}
+		if k.After != "" {
+			values[k.After] = x.Late
 		}
 		if k.Cash != "" {
 			values[k.Cash] = x.cash(o)
@@ -784,10 +938,64 @@ func (a *Engine) offlineTake(name string, o Offline, in Row) (Row, error) {
 		}
 		odd = e.Error()
 	}
-	if e := save(func(s *State) error { return keep(s, k.Waiting, nil, odd, "") }); e != nil {
+	note := ""
+	if session != nil {
+		note = strings.Join(a.offlineChanged(o, x, root.resource(o.Lines.Resource), session), "\n")
+	}
+	if e := save(func(s *State) error { return keep(s, k.Waiting, nil, odd, note) }); e != nil {
 		return nil, e
 	}
 	return known(), nil
+}
+
+// offlineHeard notes that a device is there, and what still waits on it.
+func (a *Engine) offlineHeard(o Offline, in Row, name string) error {
+	if !a.sells(o) {
+		return forbidden
+	}
+	key, _ := in["device"].(string)
+	many, _ := in["waiting"].(float64)
+	amount, _ := in["amount"].(float64)
+	session := a.offlineSessionOf(o)
+	if !offlineKey.MatchString(key) || many < 0 || many > 1e6 || many != math.Trunc(many) || math.Abs(amount) > 1e12 {
+		return errors.New("this is not what the page sends")
+	}
+	if session == nil {
+		return nil
+	}
+	root, d := a.main(), o.Devices
+	list := root.resource(d.Resource)
+	// A device that serves two sessions counts for both.
+	key = clipped(fmt.Sprintf("%v-%s", session["id"], key), 80)
+	values := Row{d.Key: key, d.Name: name, d.Session: session["id"], d.Person: float64(a.actor.User), d.Heard: a.now().UTC().Format(momentText), d.Waiting: many, d.Amount: math.Round(amount*100) / 100}
+	s := root.state.clone()
+	id := 0
+	for _, x := range s.where(d.Resource, list.field(d.Key).Key, key) {
+		id = num(x["id"])
+		values[list.prefix()+"_version"] = x["version"]
+	}
+	if _, e := a.writer().applyOperation(&s, *list, id, values, id == 0, "@workflow"); e != nil {
+		return e
+	}
+	return root.commit(s)
+}
+
+// offlineSaved finds the document when it was saved and finished while there
+// still was a connection. One that somebody changed after that is another one.
+func (a *Engine) offlineSaved(o Offline, s State, x offlineSold) Row {
+	r := a.resource(o.Resource)
+	for _, y := range s.where(o.Resource, r.field(o.Key).Key, x.Key) {
+		done := true
+		for name, v := range a.config.Actions[o.Action].Set {
+			if f := r.field(name); len(f.Enum) > 0 && y[f.Key] != v {
+				done = false
+			}
+		}
+		if total, _ := y[r.field(o.Total).Key].(float64); done && math.Abs(total-x.Total) < tiny {
+			return y
+		}
+	}
+	return nil
 }
 
 // cash is what stayed in the drawer: the cash less the change.
@@ -809,8 +1017,8 @@ func clipped(text string, most int) string {
 	return text
 }
 
-// offlineBook saves the document and finishes it. By hand it books what the
-// rules say now for everything whose price is in doubt.
+// offlineBook saves the document and finishes it. Somebody who books it by hand
+// has seen what is odd about it, so then it is booked as it happened.
 func (a *Engine) offlineBook(s *State, o Offline, x offlineSold, at time.Time, person int, session Row, byHand bool) (any, string, error) {
 	full := a.offlineEngine(*s, person, at, o.Action, o)
 	r, child := full.resource(o.Resource), full.resource(o.Lines.Resource)
@@ -824,8 +1032,14 @@ func (a *Engine) offlineBook(s *State, o Offline, x offlineSold, at time.Time, p
 		}
 		return errors.New(text)
 	}
+	if y := a.offlineSaved(o, *s, x); y != nil {
+		return y["id"], "It was saved already.", nil
+	}
 	signed := a.offlineTrue(x.Head, "head", nil, x.Head.Mark)
-	in := Row{o.Key: x.Key}
+	in := Row{}
+	if len(s.where(o.Resource, r.field(o.Key).Key, x.Key)) == 0 {
+		in[o.Key] = x.Key
+	}
 	for own, theirs := range o.Session.Gives {
 		in[own] = session[from.field(theirs).Key]
 	}
@@ -837,7 +1051,7 @@ func (a *Engine) offlineBook(s *State, o Offline, x offlineSold, at time.Time, p
 		}
 	}
 	asks(in, x.Asks, o.Asks)
-	if signed {
+	if signed || byHand {
 		for _, name := range o.Keeps {
 			in[name] = x.Head.Keeps[name]
 		}
@@ -852,14 +1066,16 @@ func (a *Engine) offlineBook(s *State, o Offline, x offlineSold, at time.Time, p
 			line[o.Lines.Unit] = float64(l.Unit)
 		}
 		asks(line, l.Asks, o.Lines.Asks)
-		if signed && l.Quantity > 0 && l.Quantity >= l.From && a.offlineTrue(x.Head, "item", []any{l.ID, l.Unit, l.From, l.Keeps}, l.Mark) {
-			for _, name := range o.Lines.Keeps {
-				if v := l.Keeps[name]; v != nil {
-					line[name] = v
-				}
+		if !byHand && !a.offlinePriced(x.Head, l) {
+			return nil, "", fmt.Errorf("The price on line %d did not come from this server.", i+1)
+		}
+		for _, name := range o.Lines.Keeps {
+			if v := l.Keeps[name]; v != nil {
+				line[name] = v
 			}
-		} else if e := doubt(fmt.Sprintf("The price on line %d did not come from this server.", i+1)); e != nil {
-			return nil, "", e
+		}
+		if byHand {
+			maps.Copy(line, o.Kept.Allow)
 		}
 		lines = append(lines, line)
 	}
@@ -908,7 +1124,13 @@ func (a *Engine) offlineBook(s *State, o Offline, x offlineSold, at time.Time, p
 	return float64(id), strings.Join(notes, "\n"), nil
 }
 
-// offlineChanged says which prices are different by now.
+// offlinePriced tells whether this server gave the price of a line for that many.
+func (a *Engine) offlinePriced(h offlineHead, l offlineLine) bool {
+	return l.Quantity > 0 && l.Quantity >= l.From && a.offlineTrue(h, "item", []any{l.ID, l.Unit, l.From, l.Keeps}, l.Mark)
+}
+
+// offlineChanged says what is different by now. For a price that did not come
+// from this server it names every number.
 func (a *Engine) offlineChanged(o Offline, x offlineSold, child *Resource, session Row) []string {
 	root := a.main()
 	ref := child.field(o.Lines.Item).Ref
@@ -924,6 +1146,7 @@ func (a *Engine) offlineChanged(o Offline, x offlineSold, child *Resource, sessi
 	}
 	var out []string
 	for _, l := range x.Lines {
+		priced := a.offlinePriced(x.Head, l)
 		var at *offlineItem
 		for i, y := range now[l.ID] {
 			if y.Unit == l.Unit && y.From <= l.Quantity {
@@ -935,7 +1158,7 @@ func (a *Engine) offlineChanged(o Offline, x offlineSold, child *Resource, sessi
 		}
 		for _, name := range o.Lines.Keeps {
 			f := child.field(name)
-			if f.Type != "number" || f.Unit == "" && f.CurrencyField == "" || at.Keeps[name] == l.Keeps[name] || l.Keeps[name] == nil {
+			if f.Type != "number" || f.Unit == "" && f.CurrencyField == "" && priced || at.Keeps[name] == l.Keeps[name] || l.Keeps[name] == nil {
 				continue
 			}
 			out = append(out, fmt.Sprintf("The %s of %s was %s, and is %s now.", strings.ToLower(f.Label), clipped(l.Title, 80), plain(l.Keeps[name]), plain(at.Keeps[name])))

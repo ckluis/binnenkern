@@ -170,6 +170,11 @@ func (a *Engine) enter(w http.ResponseWriter, r *http.Request) (*http.Request, b
 			w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
 			w.Write([]byte(sayJS + accountsJS))
 			return r, true
+		case "/offline-worker.js":
+			w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
+			w.Header().Set("Cache-Control", "no-cache")
+			w.Write([]byte(offlineWorkerJS))
+			return r, true
 		}
 	}
 	if b == nil {

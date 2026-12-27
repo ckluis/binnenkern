@@ -1,5 +1,8 @@
 // Small help on the pages about signing in. Every form works without it.
 (()=>{
+// Nobody is signed in here, so the prices that a till kept can go. What waits to
+// be sent stays.
+if(globalThis.caches)caches.keys().then(list=>{for(const x of list)if(x.startsWith('bk-offline'))caches.delete(x)}).catch(()=>{})
 const all=(q,at=document)=>[...at.querySelectorAll(q)]
 // Bytes travel as text without signs that mean something in an address.
 const text=b=>btoa(String.fromCharCode(...new Uint8Array(b))).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'')
