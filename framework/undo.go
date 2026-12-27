@@ -35,7 +35,7 @@ func alike(x, y any) bool { return bytes.Equal(encode(x), encode(y)) }
 func (a *Engine) wayBack(route string, before Row) Row {
 	b := a.anew()
 	r, x := b.resource(route), b.state.find(route, num(before["id"]))
-	if x == nil || !b.mayWrite(route, true, b.policy == nil) || !b.editable(*r, x) {
+	if x == nil || !b.mayChange(route, true, b.policy == nil) || !b.takesChange(*r, x) {
 		return nil
 	}
 	changes := Row{}
@@ -55,7 +55,7 @@ func (a *Engine) wayBack(route string, before Row) Row {
 // the same record stay as well.
 func (a *Engine) takeBack(route string, in Row, editor, again bool) (Row, error) {
 	r := a.resource(route)
-	if r == nil || !a.mayWrite(route, true, editor) {
+	if r == nil || !a.mayChange(route, true, editor) {
 		return nil, forbidden
 	}
 	items, _ := in["undo"].([]any)

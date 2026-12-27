@@ -3284,6 +3284,37 @@ A group or lane with `data-put="tsk_tst_fk=4"` accepts rows that have `draggable
 
 `Quick` in `Presentation` names the few fields that are enough to add a record. People who may add one then see *Add "Oost"* in the list. A small dialog asks for those fields, saves the record and chooses it, and what they had typed on the form stays. The title of the record has to be among the fields, and so does every field without a default. Records with lines need their own page.
 
+### Work on the lines of a document from a list
+
+A line belongs to its document, so the form of the document saves all of them together. Name `Inline` or `Quick` in `Presentation` of the lines, and one line can also change by itself:
+
+```json
+"order_lines": {"Title": "sol_name", "Inline": ["sol_quantity", "sol_price"], "Quick": ["sol_prd_fk", "sol_quantity"]}
+```
+
+Whoever may change the document may change its lines, in the states in which the document takes changes. The whole document is calculated, checked and saved each time. The other lines stay as they are at that moment, so two people can work on two lines of one order. `POST /actions/order_lines/12` or `PATCH /api/order_lines/12` changes a line with its version, `POST /actions/order_lines` adds one at the end, with the link to its document, and `_action=remove` takes one out.
+
+`folds "lines" .sor_id` tells whether a row is open and gives the address that opens or closes it. The address keeps which rows are open, so it works without a script, and somebody else sees the same when you send it.
+
+```html
+{{$fold := folds "lines" $id}}
+<a data-folds="{{$id}}" data-hotkey="l" href="{{$fold.url}}" aria-expanded="{{$fold.open}}" aria-label="Lines">▾</a>
+```
+
+Below an open row, `lines` and `edits` give the lines and what can change in them. `adds "order_lines" $id` is the name of the link when this person can add a line to this document, and empty otherwise.
+
+```html
+<section data-lines-of="order_lines/{{$id}}"><table>
+  <thead><tr><th data-name="sol_name">Line</th><th data-name="sol_quantity">Quantity</th><th></th></tr></thead>
+  {{range lines "order_lines" $id}}<tr data-for="order_lines/{{sol_id}}" data-edits="{{edits "order_lines" .sol_id}}">
+    <td>{{sol_name}}</td><td>{{plain .sol_quantity}}</td>
+    <td><button data-drop-row="order_lines/{{sol_id}}" data-version="sol_version" value="{{sol_version}}" aria-label="Remove">×</button></td></tr>{{end}}
+</table>
+{{with adds "order_lines" $id}}<button data-add-row="order_lines" data-link="{{.}}" data-value="{{$id}}">Add a line</button>{{end}}</section>
+```
+
+Removing asks for a second click. A changed value can be undone, as in every list.
+
 ### Leave no edit behind
 
 A page at `/create` starts in the first empty field of its form, as a form in a panel does.

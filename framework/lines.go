@@ -1163,3 +1163,102 @@ func running(rows []Row, plus, minus string) []Row {
 	}
 	return out
 }
+
+// mayChange is mayWrite, and tells of a line whether the caller may change it
+// by itself. That goes for lines that name fields under Inline or Quick, for
+// everyone who may change their document.
+func (a *Engine) mayChange(route string, update, editor bool) bool {
+	if !a.isLine(route) {
+		return a.mayWrite(route, update, editor)
+	}
+	p := a.config.Presentation[route]
+	return a.resource(route) != nil && len(p.Inline)+len(p.Quick) > 0 && a.mayWrite(a.config.Lines[route].Parent, true, editor)
+}
+
+// takesChange is editable, and asks the document of a line.
+func (a *Engine) takesChange(r Resource, x Row) bool {
+	if l := a.config.Lines[r.Route]; l.Parent != "" {
+		parent := a.resource(l.Parent)
+		if parent == nil {
+			return false
+		}
+		r, x = *parent, a.state.find(l.Parent, num(x[r.field(l.Link).Key]))
+	}
+	return x != nil && a.editable(r, x)
+}
+
+// writeLine changes, adds or removes one line of a document. The others stay
+// as they are now, so two people can work on two lines of one document. All
+// of the document is checked and saved, as if its form was sent.
+func (a *Engine) writeLine(r Resource, id int, in Row, remove bool) (Row, error) {
+	if !a.mayChange(r.Route, id > 0, a.policy == nil) {
+		return nil, forbidden
+	}
+	l, pk, rev := a.config.Lines[r.Route], r.prefix()+"_id", r.prefix()+"_version"
+	parent, link := *a.resource(l.Parent), r.field(l.Link)
+	in = maps.Clone(in)
+	document := num(in[link.Name])
+	if id > 0 {
+		x := a.state.find(r.Route, id)
+		if x == nil {
+			return nil, missing
+		}
+		if in[rev] != x["version"] {
+			return nil, conflict
+		}
+		if to, given := in[link.Name]; given && num(to) != num(x[link.Key]) {
+			return nil, fmt.Errorf("a line stays with its document")
+		}
+		document = num(x[link.Key])
+	}
+	delete(in, rev)
+	delete(in, link.Name)
+	y := a.state.find(l.Parent, document)
+	if y == nil {
+		return nil, missing
+	}
+	if remove && len(in) > 0 {
+		return nil, fmt.Errorf("a line that goes takes no other values")
+	}
+	if _, given := in[l.Position]; given && l.Position != "" {
+		return nil, fmt.Errorf("the form of the document sets the order of its lines")
+	}
+	// Somebody may see fewer lines than there are. All of them stay.
+	main := a.main()
+	list, had := []Row{}, map[int]bool{}
+	for _, x := range main.lineRows(main.state, r.Route, document) {
+		n := num(x["id"])
+		had[n] = true
+		item := Row{pk: x["id"]}
+		if n == id {
+			if remove {
+				continue
+			}
+			maps.Copy(item, in)
+		}
+		list = append(list, item)
+	}
+	if id == 0 {
+		list = append(list, in)
+	}
+	if _, e := a.write(parent, document, Row{parent.prefix() + "_version": y["version"], r.Route: list}, ""); e != nil {
+		return nil, e
+	}
+	b := a.anew()
+	for _, x := range b.lineRows(b.state, r.Route, document) {
+		if n := num(x["id"]); n == id && !remove || id == 0 && !had[n] {
+			return b.projection(*b.resource(r.Route), b.resource(r.Route).project(x, b.policy == nil), b.policy == nil, false), nil
+		}
+	}
+	return Row{pk: float64(id)}, nil
+}
+
+// adds names the link of a line to its document, where the viewer can add a
+// line to this document by itself with the small form. Otherwise it is empty.
+func (v *view) adds(route string, id any) string {
+	r, link := v.a.resource(route), v.a.config.Lines[route].Link
+	if r == nil || link == "" || len(v.a.quickFields(route)) == 0 || !v.a.takesChange(*r, Row{r.field(link).Key: float64(idIn(id))}) {
+		return ""
+	}
+	return link
+}

@@ -166,6 +166,41 @@
   ;[...form.elements].find(x=>x.type!=='hidden'&&x.localName!=='button'&&!x.value)?.focus()
  }
 
+ // Lines of a document that stand below its row in a list. A link with data-folds
+ // opens and closes them without leaving the page, data-add-row adds one with the
+ // small form, and data-drop-row takes one out after a second click.
+ const again=async(find,way)=>{await refresh(true);one(find)?.focus({preventScroll:true});return way}
+ document.addEventListener('click',async e=>{
+  if(e.ctrlKey||e.metaKey||e.shiftKey||e.defaultPrevented)return
+  const fold=e.target.closest('a[data-folds]'),add=e.target.closest('[data-add-row]'),drop=e.target.closest('[data-drop-row]')
+  if(fold){
+   e.preventDefault()
+   history.replaceState(history.state,'',fold.href)
+   fold.setAttribute('aria-busy','true')
+   const ticked=new Set(all('[data-pick]:checked').map(x=>x.value))
+   await again('[data-folds="'+fold.dataset.folds+'"]')
+   if(ticked.size)for(const root of all('[data-collection]')){for(const x of all('[data-pick]:not(:disabled)',root))x.checked=ticked.has(x.value);selection(root)}
+  }else if(add){
+   const route=add.dataset.addRow,value=add.dataset.value
+   quick(route,'',add,{name:add.dataset.link,value},async()=>{await again('[data-add-row="'+route+'"][data-value="'+value+'"]');notice(say('Line added'))})
+  }else if(drop&&!('sure' in drop.dataset)){
+   const said=drop.innerHTML,label=drop.getAttribute('aria-label')
+   drop.dataset.sure='';drop.textContent=say('Remove?');drop.setAttribute('aria-label',label+'?')
+   drop.addEventListener('blur',()=>{delete drop.dataset.sure;drop.innerHTML=said;drop.setAttribute('aria-label',label)},{once:true})
+   drop.focus()
+  }else if(drop&&!busy){
+   busy=true
+   const table=drop.closest('[data-lines-of]')?.dataset.linesOf
+   try{
+    const response=await send(service('/actions/'+drop.dataset.dropRow),new URLSearchParams({_action:'remove',[drop.dataset.version]:drop.value}))
+    if(!response.ok)throw Error(await refusal(response))
+    const left='[data-lines-of="'+table+'"] '
+    await refresh(true);(one(left+'[data-add-row]')||one(left+':is(a,button)'))?.focus({preventScroll:true})
+    notice(say('Line removed'))
+   }catch(error){notice(error.message)}finally{busy=false}
+  }
+ })
+
  const parentOf=(form,name)=>{const x=name&&form?.elements.namedItem(name);return x?{name,value:x.value}:null}
  // Set by a script, a value changes without an event. The field has to follow.
  function follow(el,show){

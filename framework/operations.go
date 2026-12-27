@@ -459,6 +459,9 @@ func (a *Engine) applyOperation(s *State, r Resource, id int, input Row, runRule
 // write saves a record with its lines. An action can follow in the same
 // transaction.
 func (a *Engine) write(r Resource, id int, in Row, then string) (Row, error) {
+	if p := a.config.Presentation[r.Route]; a.isLine(r.Route) && len(p.Inline)+len(p.Quick) > 0 {
+		return a.writeLine(r, id, in, false)
+	}
 	if a.policy != nil {
 		return a.roleWrite(r, id, in, then)
 	}

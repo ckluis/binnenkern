@@ -27,7 +27,7 @@ func (a *Engine) validInline(r *Resource, p Presentation) error {
 			return fmt.Errorf("invalid or protected field %s to edit in place on %s", name, r.Route)
 		}
 	}
-	if len(p.Inline) > 0 && !a.directWrite(r.Route, true) {
+	if len(p.Inline) > 0 && !a.directWrite(r.Route, true) && !a.isLine(r.Route) {
 		return fmt.Errorf("a record of %s cannot be edited in place", r.Route)
 	}
 	for name, asks := range p.Asks {
@@ -46,7 +46,7 @@ func (a *Engine) validInline(r *Resource, p Presentation) error {
 // inlineFields are those the caller may change in place on some record.
 func (a *Engine) inlineFields(route string) []Field {
 	r := a.resource(route)
-	if r == nil || !a.mayWrite(route, true, a.policy == nil) {
+	if r == nil || !a.mayChange(route, true, a.policy == nil) {
 		return nil
 	}
 	var out []Field
@@ -70,7 +70,7 @@ func (a *Engine) inlineOn(route string, x Row) []Field {
 	if len(fields) == 0 || x == nil {
 		return nil
 	}
-	v, open := view{a: a}, a.editable(*a.resource(route), x)
+	v, open := view{a: a}, a.takesChange(*a.resource(route), x)
 	return slices.DeleteFunc(fields, func(f Field) bool {
 		if f.Own != nil {
 			return !open && !f.Own.Late
@@ -197,7 +197,7 @@ func (a *Engine) inlineForm(w http.ResponseWriter, r *http.Request) {
 // itself, with the checks of a single edit.
 func (a *Engine) changeMany(route string, in Row, editor, again bool) (Row, error) {
 	r := a.resource(route)
-	if r == nil || !a.mayWrite(route, true, editor) {
+	if r == nil || !a.mayChange(route, true, editor) {
 		return nil, forbidden
 	}
 	values, ok := in["values"].(map[string]any)

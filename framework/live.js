@@ -234,7 +234,7 @@ document.addEventListener('click',e=>{
  if(el.closest('[data-back]')){stack.pop();show(stack.at(-1),false);return}
  const arrow=el.closest(arrows)
  if(arrow){step(Number(arrow.dataset.step));return}
- if(!dialog||el.closest('button,select,input,textarea,label'))return
+ if(!dialog||el.closest('button,select,input,textarea,label,[data-folds]'))return
  const row=el.closest('[select] [data-key]')
  const link=el.closest('a[data-open]')||(row&&(row.matches('a')?row:one('a[href]',row)))
  if(!link)return

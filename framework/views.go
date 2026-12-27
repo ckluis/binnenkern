@@ -431,6 +431,31 @@ func (v *view) url(pairs ...string) string {
 	}
 	return v.path + "?" + q.Encode()
 }
+
+// folds tells whether a row of a list is open, and gives the address that
+// opens or closes it. The address keeps which rows are open, so a page that is
+// sent on or drawn again shows the same.
+func (v *view) folds(name string, id any) Row {
+	key, open := plain(id), strings.Split(v.args.Get(name), ",")
+	i := slices.Index(open, key)
+	if i >= 0 {
+		open = slices.Delete(open, i, i+1)
+	} else {
+		open = append(open, key)
+	}
+	open = slices.DeleteFunc(open, func(x string) bool { return parseID(x) < 1 })
+	if len(open) > 50 {
+		open = open[len(open)-50:]
+	}
+	q := maps.Clone(v.args)
+	if q == nil {
+		q = url.Values{}
+	}
+	if q.Del(name); len(open) > 0 {
+		q.Set(name, strings.Join(open, ","))
+	}
+	return Row{"open": i >= 0, "url": v.path + "?" + q.Encode()}
+}
 func (v *view) window(rows []Row, size int) ([]Row, string, string) {
 	start, prev, next := v.pageAt(len(rows), size)
 	return rows[start:min(start+size, len(rows))], prev, next
@@ -967,7 +992,7 @@ func (v *view) functions(ctx Row) template.FuncMap {
 			}
 			return v.a.config.DefaultSort[fmt.Sprint(ctx["route"])][v.args.Get("scope")]
 		},
-		"query": v.args.Get, "url": v.url, "rows": v.listOf, "scope": v.scopeOf, "where": whereOf, "search": v.searchIn,
+		"query": v.args.Get, "url": v.url, "folds": v.folds, "adds": v.adds, "rows": v.listOf, "scope": v.scopeOf, "where": whereOf, "search": v.searchIn,
 		"resource": v.a.resource, "field": v.field, "home": v.home, "totalIn": v.totalIn, "total": v.totalOf, "probability": v.probability,
 		"today": v.a.day, "label": v.a.said, "activity": v.activity, "page": func() Row { return ctx },
 		"feedback": func() []Feedback {

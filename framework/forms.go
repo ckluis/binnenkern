@@ -65,11 +65,20 @@ func (a *Engine) form(w http.ResponseWriter, r *http.Request, res *Resource, id 
 	form.Del("_then")
 	var e error
 	var row Row
-	if a.policy != nil && form.Has("_action") && form.Get("_action") != "note" {
+	leaves := form.Get("_action") == "remove" && a.isLine(res.Route) && id > 0
+	if a.policy != nil && form.Has("_action") && form.Get("_action") != "note" && !leaves {
 		result(w, nil, forbidden)
 		return
 	}
 	switch form.Get("_action") {
+	case "remove":
+		form.Del("_action")
+		var vals Row
+		if vals, e = valuesFor(res, form); e == nil && !leaves {
+			e = forbidden
+		} else if e == nil {
+			row, e = a.writeLine(*res, id, vals, true)
+		}
 	case "note":
 		e = a.note(*res, id, form.Get("_text"), form.Get("_type"))
 	case "bulk":

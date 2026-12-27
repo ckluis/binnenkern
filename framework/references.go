@@ -89,7 +89,7 @@ func (v *view) offered(f Field, list []Row, selected any) Row {
 // application names none or the caller cannot create these records.
 func (a *Engine) quickFields(route string) []Field {
 	r := a.resource(route)
-	if r == nil || !a.mayWrite(route, false, a.policy == nil) {
+	if r == nil || !a.mayChange(route, false, a.policy == nil) {
 		return nil
 	}
 	var out []Field
@@ -113,7 +113,7 @@ func (a *Engine) validQuick(r *Resource, quick []string) error {
 	if len(quick) == 0 {
 		return nil
 	}
-	if !a.directWrite(r.Route, false) || len(a.linesOf(r.Route)) > 0 {
+	if !a.directWrite(r.Route, false) && !a.isLine(r.Route) || len(a.linesOf(r.Route)) > 0 {
 		return fmt.Errorf("a record of %s cannot be added with a small form", r.Route)
 	}
 	for _, name := range quick {
@@ -122,7 +122,7 @@ func (a *Engine) validQuick(r *Resource, quick []string) error {
 		}
 	}
 	for _, f := range r.Fields {
-		if f.Optional || f.Managed || f.Derived || f.Formula != "" || f.Default != nil || f.From != "" || f.Key == "id" || f.Key == "version" || f.Ref != "" && f.Ref == a.config.IdentityResource {
+		if f.Optional || f.Managed || f.Derived || f.Formula != "" || f.Default != nil || f.From != "" || f.Key == "id" || f.Key == "version" || f.Ref != "" && f.Ref == a.config.IdentityResource || f.Name == a.config.Lines[r.Route].Link || f.Name == a.config.Lines[r.Route].Position {
 			continue
 		}
 		if !slices.Contains(quick, f.Name) {
@@ -266,6 +266,14 @@ func (a *Engine) quickForm(w http.ResponseWriter, r *http.Request) {
 	res, v := a.resource(route), view{a: a, args: url.Values{}}
 	title := cmpOr(a.config.Presentation[route].Title, res.prefix()+"_name")
 	given := map[string]string{title: args.Get("name")}
+	if link := a.config.Lines[route].Link; link != "" {
+		// A new line belongs to a document that takes it now.
+		given[link] = args.Get("value")
+		if !a.takesChange(*res, Row{res.field(link).Key: float64(parseID(given[link]))}) {
+			http.Error(w, "This cannot be changed here now.", 422)
+			return
+		}
+	}
 	// The new contact of an order belongs to the customer of that order.
 	if from := args.Get("value"); from != "" {
 		for _, f := range res.Fields {
@@ -280,6 +288,20 @@ func (a *Engine) quickForm(w http.ResponseWriter, r *http.Request) {
 	shown, asked := []Row{}, map[string]bool{}
 	for _, f := range fields {
 		asked[f.Name] = true
+	}
+	// What has to be there and is not asked comes from another record, so that
+	// one has to be chosen, such as the product that names a line.
+	leads := map[string]bool{}
+	for _, f := range res.Fields {
+		if !f.Optional && !asked[f.Name] && f.Default == nil {
+			for _, from := range f.sources() {
+				link, _, _ := strings.Cut(from, ".")
+				leads[link] = true
+			}
+		}
+	}
+	for _, f := range fields {
+		f.Optional = f.Optional && !leads[f.Name]
 		value := given[f.Name]
 		if value == "" && f.Default != nil {
 			value = plain(a.defaultFor(f))
