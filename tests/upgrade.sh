@@ -3,17 +3,19 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 source tests/scratch.sh
-scratch_db upgrade
-BK_UPGRADE_TEST_DATABASE="postgres://127.0.0.1/$db?sslmode=disable" go test -race -count=1 -run '^TestUpgradeDatabase$' -v ./framework
-drop_db
-# The same with every list left in PostgreSQL.
-scratch_db upgrade_long
-BK_KEEP=0 BK_UPGRADE_TEST_DATABASE="postgres://127.0.0.1/$db?sslmode=disable" go test -race -count=1 -run '^TestUpgradeDatabase$' -v ./framework
-drop_db
-# A change that is stopped at any step leaves everything as it was.
-scratch_db stopped
-BK_KEEP=0 BK_STOP_TEST_DATABASE="postgres://127.0.0.1/$db?sslmode=disable" go test -race -count=1 -timeout 20m -run '^TestUpgradeStopped$' -v ./framework
-drop_db
-# What people save during such a change ends up as if they saved it before.
-scratch_db meanwhile
-BK_MEANWHILE_TEST_DATABASE="postgres://127.0.0.1/$db?sslmode=disable" go test -race -count=1 -timeout 20m -run '^TestUpgradeMeanwhile$' -v ./framework
+go test -race -c -o "$scratch/upgrade.test" ./framework
+one() {
+  local at="postgres://127.0.0.1/$db?sslmode=disable"
+  cd framework
+  case $1 in
+    # What people save during such a change ends up as if they saved it before.
+    meanwhile) BK_MEANWHILE_TEST_DATABASE="$at" run_test "$scratch/upgrade.test" TestUpgradeMeanwhile -test.timeout 20m ;;
+    # A change that is stopped at any step leaves everything as it was.
+    stopped) BK_KEEP=0 BK_STOP_TEST_DATABASE="$at" run_test "$scratch/upgrade.test" TestUpgradeStopped -test.timeout 20m ;;
+    near) BK_UPGRADE_TEST_DATABASE="$at" run_test "$scratch/upgrade.test" TestUpgradeDatabase -test.timeout 10m ;;
+    # The same with every list left in PostgreSQL.
+    far) BK_KEEP=0 BK_UPGRADE_TEST_DATABASE="$at" run_test "$scratch/upgrade.test" TestUpgradeDatabase -test.timeout 10m ;;
+    *) return 2 ;;
+  esac
+}
+together upgrade one meanwhile stopped near far

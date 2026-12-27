@@ -1,4 +1,6 @@
 name: Tests
+# The name says what a run has tested, so that main can find it again.
+run-name: Tests${{ inputs.days && inputs.days != '0' && format(', {0} days ahead', inputs.days) || '' }}
 
 on:
   push:
@@ -21,13 +23,43 @@ concurrency:
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
+  # What was tested on a branch, commit for commit, is not tested once more on
+  # main. When this cannot tell, the tests run.
+  before:
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: read
+    outputs:
+      passed: ${{ steps.look.outputs.passed }}
+    steps:
+      - id: look
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          found=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/tests.yml/runs?head_sha=$GITHUB_SHA&event=workflow_dispatch&status=success" \
+            --jq '[.workflow_runs[] | select(.display_title == "Tests") | .html_url][0] // ""') || found=""
+          if [ -n "$found" ]; then
+            echo "This commit passed in $found" | tee -a "$GITHUB_STEP_SUMMARY"
+            echo passed=true >> "$GITHUB_OUTPUT"
+          fi
+
   tests:
+    needs: before
+    if: ${{ !cancelled() && needs.before.outputs.passed != 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
-        part: [files, lines, stores, processes]
+        part: [files, lines, long, others]
+    env:
+      # The machine has four processors.
+      BK_TOGETHER: "4"
+      # Memory is plentiful, so Go may let more of it pile up before it cleans.
+      GOGC: "400"
+      GOMEMLIMIT: 3GiB
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-go@v7
@@ -44,7 +76,12 @@ jobs:
           bash tests/launch.sh
       - if: matrix.part == 'lines'
         run: bash tests/lines.sh
-      - if: matrix.part == 'stores'
-        run: for x in integrity catalog long history upgrade privacy restore; do echo "== $x"; bash "tests/$x.sh"; done
-      - if: matrix.part == 'processes'
-        run: for x in evaluations foundry fleet signup platform product observe resilience; do echo "== $x"; bash "tests/$x.sh"; done
+      # The same tests with every list left in PostgreSQL.
+      - if: matrix.part == 'long'
+        run: bash tests/long.sh
+      - if: matrix.part == 'others'
+        run: |
+          for x in integrity catalog history upgrade privacy restore evaluations foundry fleet signup platform product observe resilience; do
+            echo "== $x"
+            bash "tests/$x.sh"
+          done
