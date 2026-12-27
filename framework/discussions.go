@@ -221,6 +221,12 @@ func (a *Engine) internal() []string {
 	if a.config.Inbox != nil && a.config.Inbox.Marks != nil {
 		out = append(out, a.config.Inbox.Marks.Resource)
 	}
+	for _, name := range sortedKeys(a.config.Offline) {
+		// The devices that sell without a connection say so themselves.
+		if d := a.config.Offline[name].Devices; d != nil {
+			out = append(out, d.Resource)
+		}
+	}
 	return out
 }
 
