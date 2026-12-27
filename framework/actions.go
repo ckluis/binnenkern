@@ -422,6 +422,9 @@ func (a *Engine) act(name string, in Row, editor bool, trial *State) (Row, error
 				return nil, err
 			}
 		}
+		if err = a.writer().booksOffline(state, name, id); err != nil {
+			return nil, err
+		}
 		if later {
 			// The steps can still work with the records that come loose.
 			if err = a.writer().attach(state, d, name, id, attached); err != nil {

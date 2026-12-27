@@ -310,6 +310,8 @@ type Config struct {
 	Merges map[string]Merge `json:"Merges,omitempty"`
 	// Promotions are discounts that look at all lines of a document.
 	Promotions *Promotions `json:"Promotions,omitempty"`
+	// Offline lets pages go on without a connection, such as a till.
+	Offline map[string]Offline `json:"Offline,omitempty"`
 	// Moves give a record another parent, with the work around it.
 	Moves map[string]Move `json:"Moves,omitempty"`
 	// Rounds are periods that repeat for every team, such as cycles.
@@ -1316,6 +1318,9 @@ func (a *Engine) checkModel() error {
 		return err
 	}
 	if err := a.checkPromotions(); err != nil {
+		return err
+	}
+	if err := a.checkOffline(); err != nil {
 		return err
 	}
 	if err := a.checkPlans(); err != nil {

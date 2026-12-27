@@ -319,7 +319,7 @@ func (root *Engine) Handler() http.Handler {
 			if a.regionalHTTP(w, r) {
 				return
 			}
-			if a.accessHTTP(w, r, !reader) || a.doorsHTTP(w, r) || a.outsidersHTTP(w, r, !reader) {
+			if a.accessHTTP(w, r, !reader) || a.offlineHTTP(w, r) || a.doorsHTTP(w, r) || a.outsidersHTTP(w, r, !reader) {
 				return
 			}
 		}
