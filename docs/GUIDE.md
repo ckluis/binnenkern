@@ -2110,7 +2110,7 @@ A shop, a goods desk or a phone order needs lines faster than a table lets you t
 | `data-results`, `data-take` | The items to touch. Typing asks the server for this part of the page again with `?q=`, so the list can be of any length. |
 | `data-own` | A field that makes a line different, such as a discount. The same item then starts a new line. |
 | `data-numbered`, `data-mark` | On the form: the field for batches or serial numbers, and the field that says how the item is counted. A scanned serial number then sells exactly that unit, and each number gets a line. |
-| `data-packs`, `data-packed`, `data-each` | On the form: the resource with other units of an item, the field of the line that takes one, and the field with its size. The code on a box then adds a box, and serial numbers count what is inside. |
+| `data-packs`, `data-packed`, `data-packsize` | On the form: the resource with other units of an item, the field of the line that takes one, and the field with its size. The code on a box then adds a box, and serial numbers count what is inside. |
 | `data-by="1"`, `data-by="-1"` | Buttons in a line that count up and down |
 | `data-payments`, `data-tender`, `data-paid` | On the form: the lines that hold payments, their way to pay and their amount |
 | `data-tender`, `data-notes`, `data-note` | A button for one way to pay, and the box that offers the notes a customer is likely to hand over |

@@ -160,7 +160,7 @@
    const kind=form.dataset.mark&&line?.[form.dataset.mark]?.input
    if(kind)row.dataset.mark=kind
    // How many pieces one of this line holds, for the numbers it needs.
-   if(form.dataset.each)row.dataset.each=line?.[form.dataset.each]?.input||1
+   if(form.dataset.packsize)row.dataset.each=line?.[form.dataset.packsize]?.input||1
   })
   form.dataset.state=!lines?'empty':left>0?'open':'covered'
   for(const b of all('[data-needs]')){
