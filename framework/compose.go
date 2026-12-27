@@ -347,7 +347,17 @@ func (a *Engine) linesFrom(r *Resource, rule LineRule, made []string) []*Resourc
 		return nil
 	}
 	for name, value := range rule.Match {
-		if f := each.field(name); f == nil || f.protected() || !a.checkValue(f, value, made, r, a.resource(a.config.Lines[rule.Into].Parent)) {
+		f := each.field(name)
+		if f != nil && f.Key == "id" {
+			// The one record that a link of the source names.
+			link, _ := value.(string)
+			own := r.fieldOrNil(strings.TrimPrefix(link, "$"))
+			if !strings.HasPrefix(link, "$") || own == nil || own.protected() || own.Ref != each.Route {
+				return nil
+			}
+			continue
+		}
+		if f == nil || f.protected() || !a.checkValue(f, value, made, r, a.resource(a.config.Lines[rule.Into].Parent)) {
 			return nil
 		}
 	}

@@ -49,9 +49,18 @@
  // "B-12 x 10, B-13" as a list.
  const read=text=>text.split(/[,;\n]/).map(x=>/^\s*(.+?)(?:\s*[x×*]\s*(\d+(?:\.\d+)?))?\s*$/i.exec(x)).filter(Boolean).map(x=>({name:x[1],n:Number(x[2]||1)}))
  let turn=Promise.resolve()
+ // A list to tick off, such as assets to look for. The code of a row sends the
+ // form in it. What is not in the list opens on the page that data-ticks names.
+ function tick(list,code){
+  const row=all('[data-tick]',list).find(row=>row.dataset.tick.split('\n').some(x=>x.trim()&&same(x.trim(),code)))
+  if(!row){wrong();if(list.dataset.ticks)location.assign(pageBase+list.dataset.ticks+encodeURIComponent(code));else notice(say('{1} is not on this list.',code));return}
+  if(Date.now()-Number(row.dataset.ticked||0)<5000){wrong();return notice(say('{1} is counted already.',code))}
+  good();row.dataset.ticked=Date.now();one('form',row).requestSubmit()
+ }
  window.countCode=text=>{
   text=text.trim()
-  const form=one('form[data-counts]')
+  const form=one('form[data-counts]'),list=form?null:one('[data-ticks]')
+  if(text&&list){tick(list,text);return turn}
   if(!text||!form)return turn
   return turn=turn.then(async()=>{
    const many=/^(\d+(?:[.,]\d+)?)\s*[*×x]\s*(.+)$/i.exec(text),times=many?Number(many[1].replace(',','.')):1,code=(many?many[2]:text).trim()

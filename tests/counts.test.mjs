@@ -72,3 +72,19 @@ test('a number that lies somewhere else is refused',async()=>{
  assert.deepEqual([p.rows[0].count.value,p.rows[0].numbers.value],[1,'B-1 x 1'])
  assert.deepEqual(p.said,['B-2 is not in stock here.','B-3 is not in stock here.'])
 })
+test('a code sends the form of its row, and opens a page when it is not in the list',async()=>{
+ const said=[],went=[],window={},sent=[]
+ const rows=['AST-1\nSN-9','AST-2'].map((tick,i)=>({dataset:{tick},form:{requestSubmit(){sent.push(i)}}}))
+ const list={dataset:{ticks:'/counts/3?code='}}
+ const ctx=vm.createContext({window,navigator:{},pageBase:'/app',Date,location:{assign:x=>went.push(x)},encodeURIComponent,notice:x=>said.push(x),MutationObserver:class{observe(){}},
+  one:(q,r)=>r?r.form:q==='[data-ticks]'?list:null,all:q=>q==='[data-tick]'?rows:[],document:{addEventListener(){},documentElement:{}}})
+ vm.runInContext(say+source,ctx)
+ await window.countCode('sn-9');await window.countCode('AST-2');await window.countCode('AST-1')
+ assert.deepEqual(sent,[0,1])
+ assert.deepEqual(said,['AST-1 is counted already.'])
+ await window.countCode('AST 7')
+ assert.deepEqual(went,['/app/counts/3?code=AST%207'])
+ list.dataset.ticks=''
+ await window.countCode('AST-8')
+ assert.deepEqual([said[1],went.length],['AST-8 is not on this list.',1])
+})

@@ -172,7 +172,7 @@ Two more keys belong to a workflow `Create`. `Each` with a line resource creates
   "Lines": [{"Into": "supplier_quote_lines", "Each": "request_lines", "Values": {"sql_prd_fk": "$rql_prd_fk", "sql_quantity": "$rql_quantity"}}]}}
 ```
 
-Give each new document its own share of the lines with `Match`. `"Match": {"sol_whs_fk": "$pck_whs_fk"}` compares a line with the document being made. With `Each` over warehouses you get one pick list per warehouse, each with the lines that leave from there. `Filled` leaves out a document without lines. Add `Nothing` with a sentence, and the action refuses in those words when no document is left. `Marks` works here too: each line then points at the document it went to. Lines that got no place in it are marked as well, so clear those in the next step.
+Give each new document its own share of the lines with `Match`. `"Match": {"sol_whs_fk": "$pck_whs_fk"}` compares a line with the document being made. With the id of the other list and a link, such as `"Match": {"rcl_id": "$ast_rcl_fk"}`, a rule for lines takes the one record that the link names. With `Each` over warehouses you get one pick list per warehouse, each with the lines that leave from there. `Filled` leaves out a document without lines. Add `Nothing` with a sentence, and the action refuses in those words when no document is left. `Marks` works here too: each line then points at the document it went to. Lines that got no place in it are marked as well, so clear those in the next step.
 
 When a rule goes over records of the same kind as its source, `$whs_id` is the record it goes over. Write `$this.whs_id` for the record the action runs on.
 
@@ -2144,6 +2144,19 @@ Somebody who picks an order or unpacks a delivery walks along lines that exist a
 - `data-codes` holds the codes of a line, one on each row. A scanned code counts the line up by one, or by the number behind it, such as 12 for a box. `3*code` counts three.
 - The code of a batch or serial number goes to the line of its item, in `data-item`, and is written in `data-count-numbers`, or in the field of a `data-numbers` box, which also refuses a number that lies somewhere else. With `data-mark="Serial"` each number counts once, and the code of the product alone asks for the number. With `data-mark="Batch"` a batch counts one of the line, or names what is counted already, and what follows belongs to the batch that was scanned last. `data-each` says how many units one of the line holds.
 - `max` is how many the list asks for. Nothing counts beyond it, and `data-counted` on a line and on the form says `none`, `part` or `all`, for the design.
+
+### Tick off a list
+
+When every row is a record of its own, such as an asset that somebody looks for, a scan can send the form of its row. Several people can then work through the same list at once.
+
+```html
+<input data-count-code type="search"> <button type="button" data-scan="count">Scan</button>
+<ol data-ticks="/asset_counts/3?code=">
+ <li data-tick="AST-12&#10;SN-0482"><form action="/api/actions/found_asset" method="post">…<button>Found</button></form></li>
+</ol>
+```
+
+`data-tick` holds the codes of the row, one on each line. A code that is not in the list opens the page in `data-ticks`, with the code behind it. Leave the address empty, and people only read that it is not on the list. A form with `data-counts` on the same page goes first.
 
 ### Save a record and act on it
 
