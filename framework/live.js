@@ -571,7 +571,8 @@ async function submit(url,body,form,by,first){
   if(next!==undefined){
    const saved=await response.json(),id=Object.entries(saved).find(([key])=>/^[a-z][a-z0-9]{2}_id$/.test(key))
    forgetKept(form)
-   if(form?.dataset.said)sessionStorage.setItem('bk-said',form.dataset.said)
+   const said=by?.dataset?.said??form?.dataset.said
+   if(said)sessionStorage.setItem('bk-said',said)
    if(back)sessionStorage.setItem('bk-undo',JSON.stringify(back))
    location.assign(pageBase+next.replace('{id}',id?.[1]||''))
    return

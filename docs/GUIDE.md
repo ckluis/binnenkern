@@ -3092,7 +3092,7 @@ A customer who was added twice becomes one again with `Merges`:
 
 The record that stays gets every link, message, file and follower of the other one, and fills its own empty fields from it. Totals are worked out again. The other record is gone, its history stays readable, and its old address leads to the one that stays. Show both first.
 
-In a page, `duplicates "accounts"` lists the pairs, `twins "accounts" .acc_id` those of one record, and `merging "accounts" 7 12` compares two field by field and counts what moves. Send `keep`, `other`, `keep_version`, `other_version` and `take.acc_city=other` for each field to take from the other one to `POST /api/merges/accounts`. `apart=yes` notes that they are different, and the pair does not come back.
+In a page, `duplicates "accounts"` lists the pairs, `twins "accounts" .acc_id` those of one record, and `merging "accounts" 7 12` compares two field by field and counts what moves. Send `keep`, `other`, `keep_version`, `other_version` and `take.acc_city=other` for each field to take from the other one to `POST /api/merges/accounts`. `apart=yes` notes that they are different, and the pair does not come back. Put `data-next="/accounts/7"` on the form, because the page it is on is about a record that is gone afterwards.
 
 A merge can be taken back for 90 days, or for as many as `Undo` says. Whoever may merge may do this:
 

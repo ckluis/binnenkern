@@ -79,6 +79,10 @@ Open [Books](http://127.0.0.1:8188/app/books). Change the markup in `my-books/co
 | How much cash should come in and go out? | [Say how much cash to expect](docs/GUIDE.md#say-how-much-cash-to-expect) |
 | Will we reach the goal of this quarter, per person and team? | [Say how a period will end](docs/GUIDE.md#say-how-a-period-will-end) |
 | How do I merge a customer who was added twice? | [Make one record of two](docs/GUIDE.md#make-one-record-of-two) |
+| How do I take a merge back? | [Make one record of two](docs/GUIDE.md#make-one-record-of-two) |
+| How do I give a discount by code? | [Run promotions](docs/GUIDE.md#run-promotions) |
+| How do I set targets for sales, next to what was sold? | [Put goals next to the figures](docs/GUIDE.md#put-goals-next-to-the-figures) |
+| How do I ask customers how it went? | [Ask customers how it went](docs/GUIDE.md#ask-customers-how-it-went) |
 | How do I warn about a budget, or stop at it? | [Keep to a budget](docs/GUIDE.md#keep-to-a-budget) |
 | How do I divide freight over goods to the cent? | [Divide an amount over lines](docs/GUIDE.md#divide-an-amount-over-lines) |
 | How do people sign in, and who decides that? | [People who sign in](docs/GUIDE.md#people-who-sign-in-with-a-password) |
