@@ -185,13 +185,14 @@ func (a *Engine) settled(s *State, all, saved, complete bool) error {
 			return e
 		}
 	}
-	if e := a.shareOut(s, all); e != nil {
-		return e
-	}
 	if e := a.carryRights(s, all); e != nil {
 		return e
 	}
-	if e := a.workOut(s, all); e != nil || all || saved {
+	if e := a.workOut(s, all); e != nil {
+		return e
+	}
+	// Lines can divide an amount that a rulebook just worked out.
+	if e := a.shareOut(s, all); e != nil || all || saved {
 		return e
 	}
 	return a.within(s)

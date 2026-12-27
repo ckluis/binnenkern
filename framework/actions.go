@@ -3,6 +3,7 @@ package binnenkern
 import (
 	"cmp"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"slices"
@@ -30,7 +31,10 @@ type Action struct {
 	Description, Resource, Scope, Self string
 	Inputs                             []string
 	// Optional names the inputs a caller can leave out.
-	Optional     []string `json:"Optional,omitempty"`
+	Optional []string `json:"Optional,omitempty"`
+	// Assumes gives an optional input that a caller leaves out the value in
+	// Suggest. A form that sends it empty leaves it empty.
+	Assumes      bool `json:"Assumes,omitempty"`
 	Require, Set Row
 	After        string
 	Delay        int
@@ -232,7 +236,12 @@ func (a *Engine) actionValues(d Action, x, in Row) (Row, error) {
 		f.Optional = false
 		v, given := in[k]
 		if !given && slices.Contains(d.Optional, k) {
-			continue
+			if v = nil; d.Assumes && d.Suggest[k] != nil {
+				v = a.suggest(d, k, x)
+			}
+			if v == nil {
+				continue
+			}
 		}
 		if k == d.Self && a.policy != nil && v != float64(a.actor.User) {
 			return nil, forbidden
@@ -246,6 +255,9 @@ func (a *Engine) actionValues(d Action, x, in Row) (Row, error) {
 			continue
 		}
 		if v == nil || !f.check(v) {
+			if _, number := v.(float64); number && f.Refusal != "" {
+				return nil, errors.New(f.Refusal)
+			}
 			return nil, fmt.Errorf("invalid %s%s", k, f.because(v))
 		}
 		if f.Ref != "" && a.state.find(f.Ref, num(v)) == nil {
@@ -745,7 +757,7 @@ func (a *Engine) handleOperations(w http.ResponseWriter, r *http.Request, editor
 			if r.PostForm.Has(k) && strings.TrimSpace(r.PostForm.Get(k)) == "" {
 				r.PostForm.Del(k)
 				// The form showed the value it has, and somebody emptied it.
-				if d.Suggest[k] == "$"+k && !preview && a.clears(d, k) {
+				if (d.Suggest[k] == "$"+k || d.Assumes) && !preview && a.clears(d, k) {
 					in[k] = nil
 				}
 			}

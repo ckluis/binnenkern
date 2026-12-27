@@ -108,6 +108,7 @@ func (a *Engine) eachText(use func(text, where string)) {
 				found(f.Label)
 			}
 			found(f.Description)
+			found(f.Refusal)
 			for _, one := range f.Enum {
 				if isMoney(one) || a.config.Regions[one].Language != "" {
 					continue

@@ -6,6 +6,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"maps"
 	"math"
@@ -1741,6 +1742,9 @@ func (a *Engine) validateRecords(s State, r *Resource, pick map[string]map[int]b
 				if repeated(group, f.Key, v, func(y Row) bool {
 					return !slices.ContainsFunc(f.Within, func(k string) bool { return y[r.field(k).Key] != x[r.field(k).Key] })
 				}) {
+					if f.Refusal != "" {
+						return errors.New(f.Refusal)
+					}
 					// Name what they share. What both leave empty says nothing.
 					by := strings.ToLower(r.noun())
 					var same []string

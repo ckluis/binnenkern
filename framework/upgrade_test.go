@@ -75,6 +75,8 @@ func books(t *testing.T) (string, func(weight any)) {
 							f["formula"] = "sol_weight"
 						}
 					}
+				case "accounts":
+					add("lac_does", "string", "", object{"optional": true, "derived": true, "unique": true})
 				case "orders":
 					add("sor_load", "number", "", object{"formula": "sum(sol_load)"})
 					add("sor_note", "string", "", object{"optional": true})
@@ -94,7 +96,7 @@ func books(t *testing.T) (string, func(weight any)) {
 			delete(app["Actions"].(object), "pay_order")
 			delete(app["Workflows"].(object), "pay_order")
 			app["Lifecycles"].(object)["inv_status"].(object)["Via"].(object)["Paid"] = "record_payment"
-			app["Records"] = object{"accounts": []object{{"lac_id": 1000, "lac_name": "Bank"}, {"lac_id": 1300, "lac_name": "Stock"}}}
+			app["Records"] = object{"accounts": []object{{"lac_id": 1000, "lac_name": "Bank", "lac_does": "bank"}, {"lac_id": 1300, "lac_name": "Stock"}}}
 		})
 	}
 }
@@ -104,6 +106,10 @@ func upgradedBooks(t *testing.T, a *suite) {
 	t.Helper()
 	has(t, a.get("/api/accounts/1300"), `"lac_name":"Stock"`)
 	has(t, a.get("/api/accounts/1000"), `"lac_name":"Cash"`)
+	// Its number was taken, and its mark tells that it is there already.
+	if s := a.get("/api/accounts"); strings.Count(s, `"Bank"`) != 1 {
+		t.Fatal(s)
+	}
 	has(t, a.get("/api/products/2"), `"prd_lac_stock_fk":1300`, `"prd_version":2`, `"prd_weight":2.5`)
 	// Order 2 was written by the earlier version: 3 racks and a one-off line.
 	has(t, a.get("/api/orders/2"), `"sol_weight":2.5`, `"sol_weight":0`, `"sol_discount":2.5`, `"sor_load":7.5`, `"sor_name":"Before"`)
@@ -203,7 +209,7 @@ func TestUpgradeDatabase(t *testing.T) {
 		t.Fatal(e)
 	}
 	b, _ := json.Marshal(p)
-	has(t, string(b), `"accounts":1`, `"products":3`, `"orders":2`, "field:prd_weight")
+	has(t, string(b), `"accounts":2`, `"products":3`, `"orders":2`, "field:prd_weight")
 	if a.get("/api/revision") != revision {
 		t.Fatal("a plan changed the database")
 	}

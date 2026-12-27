@@ -251,6 +251,12 @@ func TestSpreads(t *testing.T) {
 	if s := do("sell", 1, `,"enx_date":"2026-11-10"`, 422); !strings.Contains(s, "booked through Nov 30, 2026") {
 		t.Fatal(s)
 	}
+	// A plan can also stay as it is when something leaves before its last part.
+	one := d.a.config.Workflows["selling"].Steps[0].Book
+	one.Behind = true
+	do("sell", 1, `,"enx_date":"2026-11-10"`, 200)
+	one.Behind = false
+	is("left early", plan(1), "*26-11-30 150")
 	do("finish", 7, "", 200)
 	is("all at once", plan(7), "*27-01-20 600")
 	if x := thing(7); x["value"] != 0.0 || x["next"] != nil || x["end"] != nil {

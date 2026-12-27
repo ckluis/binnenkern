@@ -418,7 +418,7 @@ To stop in the middle of a month, such as on the day of a sale, a workflow books
 {"Book": {"Spread": "asset_parts", "Through": "$new.disposals.dsp_date"}}
 ```
 
-The part it makes is `$new.asset_parts`, and later steps can use it. There is none when nothing is left to book, so give a step that needs it an `If`. `"All": true` books everything that is left.
+The part it makes is `$new.asset_parts`, and later steps can use it. There is none when nothing is left to book, so give a step that needs it an `If`. `"All": true` books everything that is left. A day before the last booked one is refused. With `"Behind": true` nothing is booked then, which suits a plan that never reaches the ledger.
 
 ### Bill an agreement by the period and by use
 
@@ -489,7 +489,7 @@ These settings belong to a field in registry.json.
 
 - `"derived": true` makes a field that only the application writes. People and API clients can read it, and an attempt to set it is refused.
 - `from` can list several sources, such as `"sol_prd_fk.prd_tax_fk, sor_acc_fk.acc_tax_fk"`. The first one with a value wins.
-- `"within": ["bil_sup_fk"]` makes a value unique among the records that share another one, such as an invoice number per supplier.
+- `"within": ["bil_sup_fk"]` makes a value unique among the records that share another one, such as an invoice number per supplier. With `refusal`, the second one gets that text instead of the general one.
 
 Add `data-copied` to a new form whose lines are filled in already, such as a copy of a plan, and it shows its amounts from the start.
 
@@ -867,7 +867,7 @@ Templates build the controls from `listFields`, `activeFilters`, `columns`, `cel
 {"rows": [{"id": 4, "version": 2}, {"id": 7, "version": 1}], "pay_date": "2026-12-21", "pay_reference": "RUN-21"}
 ```
 
-Each record is its own decision with its own version check, so one that no longer fits does not stop the rest. The answer lists `done` and `failed`, with a reason for each refusal. An input with a `Suggest` that you leave out gets the suggestion of each record, such as its own balance. Lines go in full. A text that must be unique ends with the number of its record. Because of the versions, sending the same request again does nothing twice, also without an idempotency key.
+Each record is its own decision with its own version check, so one that no longer fits does not stop the rest. The answer lists `done` and `failed`, with a reason for each refusal. An input with a `Suggest` that you leave out gets the suggestion of each record, such as its own balance. `"Assumes": true` does the same when the action runs on one record, for optional inputs that an API client or the assistant leaves out. Lines go in full. A text that must be unique ends with the number of its record. Because of the versions, sending the same request again does nothing twice, also without an idempotency key.
 
 In a page, put the rows in `data-collection`, give each checkbox `data-pick`, `value="ID:VERSION"` and `data-runs="{{runs .route .id}}"`, and add a form with `data-each="NAME"` for each entry of `batches`. An element with `data-when="NAME"` shows when that action fits a selected row. An input with `Choices` works here when they are a view alone, the same for every row. The entry then has them in `choices`.
 
@@ -2516,7 +2516,7 @@ A `Rulebook` lets people write calculations as records, such as the parts of a s
   "Open": "open", "Names": {"salary": "psl_salary", "hours": "psl_hours"}, "Totals": {"gross": "earnings", "deductions": "deductions"}}}
 ```
 
-A rule such as `min(gross, 9000) * 0.05` can use the `Names` of the document, the short name of another rule, a total and `entered`. It uses the same language as `formula`. The app orders the rules by what they need and refuses a circle, an unknown name or a name with two meanings when the rule is saved. A document in the `Open` view follows its rules. Outside it, its amounts and the text of each rule stay as they were. To correct a document that is final, copy its lines to a new one. Name a yes/no field in `Kept` under `Lines`, and let the action set it to `true` and copy `Shown`. Those lines then follow the rule as it was, whatever people changed since, and the new document gets no rules that came later. `tryRules "pay"` works out the values in the address and saves nothing.
+A rule such as `min(gross, 9000) * 0.05` can use the `Names` of the document, the short name of another rule, a total and `entered`. It uses the same language as `formula`. The app orders the rules by what they need and refuses a circle, an unknown name or a name with two meanings when the rule is saved. A document in the `Open` view follows its rules. Outside it, its amounts and the text of each rule stay as they were. To correct a document that is final, copy its lines to a new one. Name a yes/no field in `Kept` under `Lines`, and let the action set it to `true` and copy `Shown`. Those lines then follow the rule as it was, whatever people changed since, and the new document gets no rules that came later. What else you use of a rule can change too, such as its short name or whether it is taxed. `"Keeps": {"pac_kind": "pyl_kind"}` under `Lines` writes those on the line while the document is open, and a copied line goes by its own. `tryRules "pay"` works out the values in the address and saves nothing.
 
 The app ships no tax tables. Keep that clear in your screens too.
 
@@ -3933,7 +3933,7 @@ When you add fields, formulas or tables to an app, its saved records are brought
 - Documents that get instalments keep their due date and have one part. New terms count from the next document.
 - Formulas are calculated again.
 - When a record in `Records` gives a value for the new field, that record takes it instead of the default.
-- `Records` in app.json lists reference records that the rules rely on, by resource, such as the accounts a workflow posts to. Each one needs its id. Missing ones are added to new and existing workspaces. Existing ones are never overwritten. Where people number records themselves, one of theirs can already have that number. `(shipped "ledger" .lac_id).lac_name` is what the app calls it, so a page can say that the app writes there too.
+- `Records` in app.json lists reference records that the rules rely on, by resource, such as the accounts a workflow posts to. Each one needs its id. Missing ones are added to new and existing workspaces. Existing ones are never overwritten. A record that people made can already have that number. Give the listed one a value in a field with `"derived": true` and `"unique": true`, which nobody else can write. The app then knows it by that value, gives it the next free number when its own is taken, and your views and rules look for the value instead of the number. Where people number records themselves, one of theirs can already have that number. `(shipped "ledger" .lac_id).lac_name` is what the app calls it, so a page can say that the app writes there too.
 - An existing field can become a calculated one, become optional, stop being unique or allow longer text.
 - A restricted field can become personal when its subject and purpose stay the same. From then on, roles with that purpose see it.
 - Each changed record gets a new version, so a form opened before the upgrade cannot overwrite it.

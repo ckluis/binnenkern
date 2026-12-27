@@ -89,17 +89,38 @@ func (a *Engine) addRecords(s *State) error {
 	for _, r := range a.model {
 		for _, given := range a.config.Records[r.Route] {
 			id := num(given[r.prefix()+"_id"])
-			if s.find(r.Route, id) != nil {
+			if _, known := a.listed(s, r, given); known {
 				continue
 			}
 			x := Row{"version": 1.0}
 			for name, v := range given {
 				x[r.field(name).Key] = v
 			}
+			if s.find(r.Route, id) != nil {
+				// Somebody made a record with this number before the app had one.
+				id = max(s.Sequences[r.Route], s.last(r.Route)) + 1
+				x["id"] = float64(id)
+			}
 			s.put(r.Route, x)
 		}
 	}
 	return nil
+}
+
+// listed finds the saved record that a record in the definitions stands for. A
+// derived field with a unique value tells which one it is, since nobody else can
+// write that. Without such a field it is the number.
+func (a *Engine) listed(s *State, r Resource, given Row) (Row, bool) {
+	for _, f := range r.Fields {
+		if v := given[f.Name]; v != nil && f.Derived && f.Unique {
+			if rows := s.where(r.Route, f.Key, v); len(rows) > 0 {
+				return rows[0], true
+			}
+			return nil, false
+		}
+	}
+	x := s.find(r.Route, num(given[r.prefix()+"_id"]))
+	return x, x != nil
 }
 func (a *Engine) checkRecords() error {
 	for route, rows := range a.config.Records {
@@ -143,7 +164,7 @@ func (a *Engine) fillRequired(s *State) error {
 					if v == nil {
 						// A listed record knows its own value better than the default does.
 						for _, given := range a.config.Records[r.Route] {
-							if num(given[r.prefix()+"_id"]) == id {
+							if x, known := a.listed(s, r, given); known && num(x["id"]) == id {
 								v = given[f.Name]
 							}
 						}
@@ -310,7 +331,7 @@ func (v *view) shipped(route string, id any) (Row, error) {
 		return nil, nil
 	}
 	for _, given := range v.a.main().config.Records[route] {
-		if num(given[r.prefix()+"_id"]) != idIn(id) {
+		if x, known := v.a.listed(&v.a.main().state, *r, given); !known || num(x["id"]) != idIn(id) {
 			continue
 		}
 		out := Row{}

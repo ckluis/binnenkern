@@ -35,6 +35,10 @@ type Rulebook struct {
 		// to correct it. Such a line follows the rule in Shown, and a document
 		// with one gets no rules that came later.
 		Kept string `json:"Kept,omitempty"`
+		// Keeps maps other fields of the rule to fields of the line, such as its
+		// kind and its short name. A line takes them while its document is open,
+		// and a kept line goes by its own.
+		Keeps map[string]string `json:"Keeps,omitempty"`
 	}
 	// Open is the view of documents that still follow their rules.
 	Open string
@@ -79,6 +83,12 @@ func (a *Engine) checkRulebooks() error {
 		if f := lines.field(b.Lines.Kept); b.Lines.Kept != "" && (f == nil || f.Type != "boolean" || !f.Derived || f.Formula != "" || b.Lines.Shown == "") {
 			return bad("a derived yes or no for lines that keep the rule in Shown")
 		}
+		for _, name := range slices.Sorted(maps.Keys(b.Lines.Keeps)) {
+			from, to := rules.field(name), lines.field(b.Lines.Keeps[name])
+			if from == nil || to == nil || b.Lines.Kept == "" || from.Name == b.Rules.Rule || from.Type != to.Type || from.Formula != "" || to.Formula != "" || !to.Derived || from.protected() || from.Optional && !to.Optional || !slices.Equal(from.Enum, to.Enum) {
+				return bad("a derived field on the line that is like " + name)
+			}
+		}
 		views := a.config.Views[b.Rules.Resource]
 		if views[b.Rules.Scope] == nil || b.Rules.Always != "" && views[b.Rules.Always] == nil || a.config.Views[doc.Route][b.Open] == nil {
 			return bad("known views")
@@ -114,6 +124,9 @@ type ruling struct {
 	total map[string]func(Row) bool
 	// strict also refuses names without a line, for checking the rules.
 	known map[string]bool
+	// past is for a document with lines that were copied. Their rules can name
+	// one that has another name today.
+	past bool
 }
 type ruleLine struct {
 	rule    Row
@@ -208,7 +221,7 @@ func (t *ruling) name(name string, line *ruleLine) (*big.Rat, error) {
 		}
 		return sum, nil
 	}
-	if t.known[name] || t.b.Names[name] != "" {
+	if t.known[name] || t.b.Names[name] != "" || t.past {
 		return new(big.Rat), nil
 	}
 	return nil, fmt.Errorf("there is no amount called %s", name)
@@ -387,7 +400,8 @@ func (a *Engine) workOutOne(s *State, b Rulebook, doc, child Resource, x Row) er
 	t := a.ruling(s, b)
 	code := t.rules.field(b.Rules.Code).Key
 	kept := func(line Row) bool { return b.Lines.Kept != "" && line[child.field(b.Lines.Kept).Key] == true }
-	if b.Rules.Always != "" && !slices.ContainsFunc(a.lineRows(*s, child.Route, id), kept) {
+	t.past = slices.ContainsFunc(a.lineRows(*s, child.Route, id), kept)
+	if b.Rules.Always != "" && !t.past {
 		have, last := map[any]bool{}, 0
 		for _, line := range a.lineRows(*s, child.Route, id) {
 			have[line[rule]] = true
@@ -418,6 +432,13 @@ func (a *Engine) workOutOne(s *State, b Rulebook, doc, child Resource, x Row) er
 		of := s.find(b.Rules.Resource, num(line[rule]))
 		if of == nil {
 			continue
+		}
+		if kept(line) {
+			// Later changes to a rule say nothing about a document that was final.
+			of = maps.Clone(of)
+			for name, own := range b.Lines.Keeps {
+				of[t.rules.field(name).Key] = line[child.field(own).Key]
+			}
 		}
 		word := argString(of, code)
 		if t.lines[word] != nil {
@@ -450,6 +471,9 @@ func (a *Engine) workOutOne(s *State, b Rulebook, doc, child Resource, x Row) er
 				shown = of.source
 			}
 			values[child.field(b.Lines.Shown).Key] = shown
+		}
+		for name, own := range b.Lines.Keeps {
+			values[child.field(own).Key] = of.rule[t.rules.field(name).Key]
 		}
 		if !slices.ContainsFunc(slices.Collect(maps.Keys(values)), func(k string) bool { return line[k] != values[k] }) {
 			continue
@@ -524,4 +548,15 @@ func (a *Engine) ruleTrial(name string, given func(string) string) (Row, error) 
 		}
 	}
 	return Row{"label": a.say(b.Label), "names": names, "totals": totals, "lines": lines}, nil
+}
+
+// keepsRule tells whether a line keeps the rule of the document it was copied
+// from, which can be one that nobody uses any more.
+func (a *Engine) keepsRule(r Resource, f Field, x Row) bool {
+	for _, b := range a.config.Rulebooks {
+		if b.Lines.Resource == r.Route && b.Lines.Link == f.Name && b.Lines.Kept != "" && x[r.field(b.Lines.Kept).Key] == true {
+			return true
+		}
+	}
+	return false
 }

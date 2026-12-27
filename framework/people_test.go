@@ -54,12 +54,12 @@ func office(t *testing.T, change ...string) string {
 		"slips":{"final":[{"Field":"sli_status","Op":"not","Values":["Draft"]}],"open":[{"Field":"sli_status","Op":"eq","Values":["Draft"]}]},"months":{"draft":[{"Field":"mon_status","Op":"eq","Values":["Draft"]}]}},
 	"Ranges":{"leave":{"Label":"Leave","Person":"lea_sta_fk","From":"lea_from","Until":"lea_until","Days":"lea_days","Calendar":"lea_tbl_fk","HalfFirst":"lea_late","HalfLast":"lea_early","Open":"counted","Public":"approved"}},
 	"Allowances":{"leave":{"Kind":"lea_knd_fk","Counts":"counted","Link":"lea_rgt_fk","Rights":{"Resource":"rights","Person":"rgt_sta_fk","Kind":"rgt_knd_fk","From":"rgt_from","Until":"rgt_until","Days":"rgt_days","Monthly":"rgt_monthly","Carried":"rgt_carried","Lapses":"rgt_lapses"},"Kinds":{"Tracked":"knd_tracked","Carry":"knd_carry","Months":"knd_months","Below":"knd_below"}}},
-	"Rulebooks":{"pay":{"Label":"Pay","Rules":{"Resource":"parts","Code":"prt_code","Rule":"prt_rule","Scope":"used","Always":"always","Sort":"prt_place"},"Lines":{"Resource":"slip_parts","Link":"slp_prt_fk","Amount":"slp_amount","Entered":"slp_entered","Shown":"slp_shown","Kept":"slp_kept"},"Open":"open","Names":{"salary":"sli_salary"},"Totals":{"gross":"pay"}}},
+	"Rulebooks":{"pay":{"Label":"Pay","Rules":{"Resource":"parts","Code":"prt_code","Rule":"prt_rule","Scope":"used","Always":"always","Sort":"prt_place"},"Lines":{"Resource":"slip_parts","Link":"slp_prt_fk","Amount":"slp_amount","Entered":"slp_entered","Shown":"slp_shown","Kept":"slp_kept","Keeps":{"prt_kind":"slp_kind"}},"Open":"open","Names":{"salary":"sli_salary"},"Totals":{"gross":"pay"}}},
 	"Actions":{"approve":{"Description":"Approve it.","Resource":"leave","Scope":"asked","Set":{"lea_status":"Approved"},"Above":{"Person":"lea_sta_fk","Also":["personnel"]}},
 		"hand_in":{"Description":"Hand it in.","Resource":"sheets","Scope":"open","Set":{"she_status":"Handed in"}},
 		"accept":{"Description":"Accept it.","Resource":"sheets","Scope":"handed_in","Set":{"she_status":"Approved"},"Above":{"Person":"she_usr_fk"}},
 		"prepare":{"Description":"Make the payslips.","Resource":"months","Scope":"draft"},
-		"correct":{"Description":"Work it out again.","Resource":"slips","Scope":"final","Creates":{"Create":"slips","Values":{"sli_mon_fk":2,"sli_sta_fk":"$sli_sta_fk","sli_salary":"$sli_salary"},"Lines":[{"Into":"slip_parts","Each":"slip_parts","Values":{"slp_prt_fk":"$slp_prt_fk","slp_entered":"$slp_entered","slp_shown":"$slp_shown","slp_kept":true}}]}},
+		"again":{"Description":"Work it out again.","Resource":"slips","Scope":"final","Creates":{"Create":"slips","Values":{"sli_mon_fk":2,"sli_sta_fk":"$sli_sta_fk","sli_salary":"$sli_salary"},"Lines":[{"Into":"slip_parts","Each":"slip_parts","Values":{"slp_prt_fk":"$slp_prt_fk","slp_entered":"$slp_entered","slp_shown":"$slp_shown","slp_kind":"$slp_kind","slp_kept":true}}]}},
 		"ready":{"Description":"Fix the payslips.","Resource":"months","Scope":"draft","Set":{"mon_status":"Ready"}}},
 	"Workflows":{"slips":{"Resource":"months","On":"prepare","Steps":[{"Create":{"Create":"slips","Each":"staff","Scope":"paid","Until":{"sta_start":"mon_until"},"Since":{"sta_end":"mon_from"},"Values":{"sli_mon_fk":"$mon_id","sli_sta_fk":"$sta_id"}}}]},
 		"days":{"Resource":"months","On":"ready","Steps":[{"Each":"slips","Match":{"sli_mon_fk":"$mon_id"},"Of":"slips","Set":{"sli_day":"$mon_until"}},{"Each":"slips","Match":{"sli_mon_fk":"$mon_id"},"Of":"$sli_sta_fk","Set":{"sta_ready":"$mon_until"}}]}},
@@ -120,6 +120,7 @@ func TestPeopleAreChecked(t *testing.T) {
 		{`"Totals":{"gross":"pay"}`, `"Totals":{"gross":"day"}`, "known view for gross"},
 		{`"Amount":"slp_amount"`, `"Amount":"slp_position"`, "derived amount"},
 		{`"Kept":"slp_kept"`, `"Kept":"slp_entered"`, "keep the rule in Shown"},
+		{`"Keeps":{"prt_kind":"slp_kind"}`, `"Keeps":{"prt_kind":"slp_shown"}`, "like prt_kind"},
 		{`"every":"week"`, `"every":"day"`, "week or month"},
 		{`"latest":{"wag_from":"hou_date"}`, `"latest":{"wag_from":"hou_hours"}`, "invalid inference"},
 		{`"look":true,"live":true`, `"live":true`, "invalid inference"},
@@ -311,7 +312,9 @@ func TestPeople(t *testing.T) {
 	// A correction follows the rules of the payslip it was copied from, and gets
 	// none that came later.
 	d.post("bo", "/api/parts", `{"prt_name":"Later","prt_code":"later","prt_kind":"Off","prt_rule":"gross * 0.5","prt_place":50}`, 200)
-	act("bo", "correct", "slips", id, 200)
+	// Neither does it notice that a rule is something else by now.
+	rule(4, `"prt_kind":"Cost","prt_used":false`, 200)
+	act("bo", "again", "slips", id, 200)
 	again := num(d.a.state.all("slips")[4]["id"])
 	is("slips", again, "off", 1180.0)
 	d.send("bo", "PATCH", fmt.Sprintf("/api/slips/%d", again), "application/json", strings.NewReader(fmt.Sprintf(`{"sli_version":%v,"sli_salary":2000}`, row("slips", again)["version"])), 200)

@@ -66,6 +66,9 @@ type SpreadDocument struct {
 type Booking struct {
 	Spread, Through string
 	All             bool `json:"All,omitempty"`
+	// Behind lets the day come before the last booked one. Nothing is booked
+	// then, and what was booked early stays.
+	Behind bool `json:"Behind,omitempty"`
 }
 
 const (
@@ -467,6 +470,9 @@ func (a *Engine) book(s *State, b *Booking, doc *Resource, x Row, through any) (
 	}
 	id, key := num(x["id"]), doc.field(d.Through).Key
 	if last, ok := dated(x[key]); ok && day.Before(last) && !b.All {
+		if b.Behind {
+			return 0, nil
+		}
 		return 0, fmt.Errorf("this is already booked through %s. Use that day or a later one", readableDay(dayText(last)))
 	}
 	var booked []Row
