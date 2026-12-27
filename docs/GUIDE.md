@@ -2135,6 +2135,7 @@ A shop, a goods desk or a phone order needs lines faster than a table lets you t
 | `data-upto="tsl_had_worth"` | On a way to pay: the shown value that is the most it can pay, such as what the points of a customer are worth |
 | `data-party="tsl_acc_fk"`, `data-parties="accounts"` | On the form: the choice of the customer and its resource. A code that belongs to a customer, such as a loyalty card with `About` in `Codes`, chooses that customer. |
 | `data-kind="tsn_goods"`, `data-lead="0"` | On the form: the field that says what kind of line it is, which is written on the line for the design. In a line: the field to start with when the line is of that kind, such as what a gift card is worth. |
+| `data-with="trl_quantity"` | In a line: a number that goes along with another field of the line until somebody changes it, such as how much of what comes back can be sold again |
 | `data-needs="lines"`, `data-needs="paid"` | A button that waits for lines, or until `data-due` shows nothing left to pay |
 | `data-pieces="shf_counted"`, `data-worth="20"` | Fields that count notes and coins and add up to an amount |
 

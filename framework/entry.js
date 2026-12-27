@@ -307,6 +307,13 @@
   }
  },true)
 
+ // A number that goes along with another one of its line, such as how much of
+ // what comes back can be sold again, until somebody changes it.
+ document.addEventListener('input',e=>{
+  if('with' in (e.target.dataset||{}))return void(e.target.dataset.apart=e.target.value===''?'':'yes')
+  for(const x of all('[data-with]',entry()||document))if(x.dataset.apart!=='yes'){const from=cell(x.closest('[data-line]')||document,x.dataset.with);if(from)x.value=from.value}
+ },true)
+
  // Count notes and coins: the pieces add up to the amount.
  document.addEventListener('input',e=>{
   const box=e.target.closest?.('[data-pieces]')
