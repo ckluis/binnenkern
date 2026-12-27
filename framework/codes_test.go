@@ -17,7 +17,8 @@ func cards() []string {
 	return []string{
 		`[{"route":"users"`, `[{"route":"cards","table":"card_crd","fields":[` + strings.Join([]string{f("crd_id", "integer", ""), f("crd_version", "integer", ""), f("crd_name", "string", `,"unique":true,"bare":true,"default":"$code"`), f("crd_worth", "number", "")}, ",") + `]},` +
 			`{"route":"uses","table":"use_use","fields":[` + strings.Join([]string{f("use_id", "integer", ""), f("use_version", "integer", ""), f("use_card", "string", `,"optional":true,"bare":true`),
-			f("use_crd_fk", "integer", `,"optional":true,"derived":true,"infer":{"match":{"crd_name":"use_card"},"always":true,"look":true}`)}, ",") + `]},{"route":"users"`,
+			f("use_crd_fk", "integer", `,"optional":true,"derived":true,"infer":{"match":{"crd_name":"use_card"},"always":true,"look":true,"still":true}`),
+			f("use_crd_new_fk", "integer", `,"optional":true,"derived":true,"infer":{"match":{"crd_name":"use_card"},"always":true,"look":true}`)}, ",") + `]},{"route":"users"`,
 		`"People":{`, `"Codes":[{"Resource":"cards","Field":"crd_name"}],"People":{`,
 		`"Actions":{`, `"Actions":{"renumber":{"Description":"Give it a new number.","Resource":"cards","Set":{"crd_name":"$code"}},
 			"another":{"Description":"Make another one.","Resource":"cards","Creates":{"Create":"cards","Values":{"crd_name":"$code","crd_worth":"$crd_worth"}}},`,
@@ -66,6 +67,8 @@ func TestCodesNobodyCanGuess(t *testing.T) {
 	d.patch("bo", "/api/uses/4", `{"use_version":1}`)
 	if x := a.state.find("uses", 4); x["crd_fk"] != nil {
 		t.Fatalf("a later card was found: %v", x)
+	} else if num(x["crd_new_fk"]) != 3 {
+		t.Fatalf("a link that does not stand still looks again when somebody saves: %v", x)
 	}
 	d.patch("bo", "/api/uses/4", `{"use_version":1,"use_card":"abc1234"}`)
 	d.patch("bo", "/api/uses/4", `{"use_version":2,"use_card":"later"}`)

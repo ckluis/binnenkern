@@ -150,7 +150,10 @@
   const x=read(form,body)
   if(x.problem)return reply(x.problem,422)
   if(!x.sent.lines.length||Number(one('[data-due]',form)?.dataset.value||0)>0)return reply(say('This is not finished yet.'),422)
-  const key=body.get(book.data.form.key),doc={key,at:now().toISOString(),name:book.data.name,head:book.data.head,total:x.total,...x.sent}
+  let key=body.get(book.data.form.key)
+  // A copy of this page in another tab can have the same key for another sale.
+  if(localStorage.getItem(prefix+key))key=random()
+  const doc={key,at:now().toISOString(),name:book.data.name,head:book.data.head,total:x.total,...x.sent}
   try{localStorage.setItem(prefix+key,JSON.stringify(doc))}catch{return reply(say('This device has no room left. Write it down on paper.'),422)}
   tell()
   return reply(shown(book.data.form.route,x.out.values),200,{'X-Offline':'yes'})

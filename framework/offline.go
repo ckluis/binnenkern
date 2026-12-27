@@ -687,7 +687,15 @@ type offlineSold struct {
 	Payments []offlinePaid `json:"payments"`
 	// Late is only set by the server.
 	Late bool `json:"late,omitempty"`
+	// Said is the time as the device sent it. Only the server sets this too.
+	Said string `json:"said,omitempty"`
 }
+
+// content is what makes two documents the same one.
+func (x offlineSold) content() string {
+	return string(encode([]any{x.Said, x.Total, x.Asks, x.Lines, x.Payments}))
+}
+
 type offlineLine struct {
 	offlineItem
 	Title    string  `json:"title"`
@@ -710,13 +718,16 @@ func (a *Engine) offlineEngine(s State, user int, at time.Time, action string, o
 	delete(d.Choices, o.Session.Link)
 	b.config.Actions = maps.Clone(b.config.Actions)
 	b.config.Actions[action] = d
+	// A promotion looks at the whole document, and the page cannot work it out.
+	// So it does not count without a connection, on either side.
+	b.config.Promotions = nil
 	return b
 }
 
 // offlinePrices lets the rules fill in a line for each item, in each unit and
 // from each quantity where another price starts.
 func (a *Engine) offlinePrices(o Offline, session Row, goods []Row) (map[int][]offlineItem, Row, error) {
-	full := a.writer()
+	full := a.offlineEngine(a.main().state, a.actor.User, a.now(), o.Action, o)
 	r, child := full.resource(o.Resource), full.resource(o.Lines.Resource)
 	from := full.resource(r.field(o.Session.Link).Ref)
 	item, unit := child.field(o.Lines.Item), child.fieldOrNil(o.Lines.Unit)
@@ -853,15 +864,26 @@ func (a *Engine) offlineTake(name string, o Offline, in Row) (Row, error) {
 	if json.Unmarshal(raw, &x) != nil || !offlineKey.MatchString(x.Key) || len(x.Lines) == 0 || len(x.Lines) > offlineLines || len(x.Payments) > 50 {
 		return nil, errors.New("this is not what the page sends")
 	}
+	x.Said = x.At
 	root := a.main()
 	r, list := root.resource(o.Resource), root.resource(k.Resource)
+	sent, twice := x.Key, false
+	for _, y := range root.state.where(k.Resource, list.field(k.Key).Key, x.Key) {
+		var was offlineSold
+		if text, _ := y[list.field(k.Data).Key].(string); json.Unmarshal([]byte(text), &was) == nil && was.content() != x.content() {
+			// Another document has this key, such as one from a copy of the page.
+			// It gets a key that is the same each time this one arrives.
+			sum := sha256.Sum256([]byte(x.content()))
+			x.Key, twice = x.Key[:min(len(x.Key), 40)]+"-"+hex.EncodeToString(sum[:8]), true
+		}
+	}
 	known := func() Row {
 		for _, y := range root.state.where(k.Resource, list.field(k.Key).Key, x.Key) {
-			return Row{"key": x.Key, "status": y[list.field(k.Status).Key], "record": y[list.field(k.Record).Key], "reason": y[list.field(k.Reason).Key]}
+			return Row{"key": sent, "status": y[list.field(k.Status).Key], "record": y[list.field(k.Record).Key], "reason": y[list.field(k.Reason).Key]}
 		}
 		if y := root.offlineSaved(o, root.state, x); y != nil {
 			// The connection broke after the server had saved it.
-			return Row{"key": x.Key, "status": k.Booked, "record": y["id"], "reason": nil}
+			return Row{"key": sent, "status": k.Booked, "record": y["id"], "reason": nil}
 		}
 		return nil
 	}
@@ -871,6 +893,9 @@ func (a *Engine) offlineTake(name string, o Offline, in Row) (Row, error) {
 	now := a.now()
 	odd := ""
 	doubt := func(text string) { odd = cmp.Or(odd, text) }
+	if twice {
+		doubt("Another one with the same key arrived before this.")
+	}
 	signed := x.Head.Name == name && a.offlineTrue(x.Head, "head", nil, x.Head.Mark)
 	made, e := time.Parse(time.RFC3339, x.Head.Made)
 	at, wrong := time.Parse(time.RFC3339Nano, x.At)
@@ -934,15 +959,24 @@ func (a *Engine) offlineTake(name string, o Offline, in Row) (Row, error) {
 		return root.commit(s)
 	}
 	if odd == "" {
-		e := save(func(s *State) error {
-			record, note, e := a.offlineBook(s, o, x, at, person, session, false)
-			if e != nil {
+		// When only the saving goes wrong, nothing is odd about the document. It
+		// is tried once more before somebody has to look at it.
+		for range 2 {
+			sound := false
+			e = save(func(s *State) error {
+				record, note, e := a.offlineBook(s, o, x, at, person, session, false)
+				if e == nil {
+					e = keep(s, k.Booked, record, "", note)
+				}
+				sound = e == nil
 				return e
+			})
+			if out := known(); out != nil {
+				return out, nil
 			}
-			return keep(s, k.Booked, record, "", note)
-		})
-		if e == nil {
-			return known(), nil
+			if !sound {
+				break
+			}
 		}
 		odd = e.Error()
 	}
@@ -1125,6 +1159,11 @@ func (a *Engine) offlineBook(s *State, o Offline, x offlineSold, at time.Time, p
 		if o.Lines.Unit != "" && l.Unit > 0 {
 			line[o.Lines.Unit] = float64(l.Unit)
 		}
+		for _, name := range o.Lines.Asks {
+			// Nothing sent means that the page counted with nothing, whatever a
+			// price list says by now.
+			line[name] = a.offlineUnasked(o, child.field(name), x.Asks)
+		}
 		asks(line, l.Asks, o.Lines.Asks)
 		if !byHand && !a.offlinePriced(x.Head, l) {
 			return nil, "", fmt.Errorf("The price on line %d did not come from this server.", i+1)
@@ -1182,6 +1221,18 @@ func (a *Engine) offlineBook(s *State, o Offline, x offlineSold, at time.Time, p
 	}
 	s.made = nil
 	return float64(id), strings.Join(notes, "\n"), nil
+}
+
+// offlineUnasked is what a page counts with for a field of a line that nobody
+// filled in: what the document gives to its lines, or else the default.
+func (a *Engine) offlineUnasked(o Offline, f *Field, asked Row) any {
+	for _, from := range f.sources() {
+		link, name, _ := strings.Cut(from, ".")
+		if v := asked[name]; link == a.config.Lines[o.Lines.Resource].Link && v != nil && v != "" {
+			return v
+		}
+	}
+	return a.defaultFor(*f)
 }
 
 // offlinePriced tells whether this server gave the price of a line for that many.

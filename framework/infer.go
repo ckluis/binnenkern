@@ -46,6 +46,10 @@ type Infer struct {
 	// name weighs more: a price for the product, then one for its group, then
 	// one for everything.
 	Wide []string `json:"wide,omitempty"`
+	// Still keeps the link as it was found, also when it was empty, until a value
+	// it matches on changes. A customer who joins a scheme later does not turn
+	// up on a sale that was paid before.
+	Still bool `json:"still,omitempty"`
 	// Live looks again when a record that could match is added or changed
 	// later, such as an employee for a login that already writes hours.
 	Live bool `json:"live,omitempty"`
@@ -210,7 +214,7 @@ func (a *Engine) checkInfer() error {
 					return fmt.Errorf("invalid inference for %s", f.Name)
 				}
 			}
-			if n := len(f.Infer.Latest); n > 1 || n == 1 && !f.Infer.Look || f.Infer.Live && (!f.Infer.Look || n > 0) {
+			if n := len(f.Infer.Latest); n > 1 || n == 1 && !f.Infer.Look || f.Infer.Live && (!f.Infer.Look || n > 0) || f.Infer.Still && (!f.Infer.Look || f.Infer.Live) {
 				return fmt.Errorf("invalid inference for %s", f.Name)
 			}
 			for theirs, own := range f.Infer.Latest {
@@ -597,9 +601,7 @@ func (a *Engine) fitting(s *State, r Resource, before, x Row) error {
 
 // keep sets a link that follows other fields of the record.
 func (a *Engine) keep(s *State, r Resource, f Field, before, x Row, create bool) {
-	// Something that is only looked up stays empty until the record itself
-	// changes. A price that was agreed later is not for a sale of last week.
-	moved := create || x[f.Key] == nil && !f.Infer.Look
+	moved := create || x[f.Key] == nil && !f.Infer.Still
 	keys := []string{}
 	if f.Infer.If != "" {
 		keys = append(keys, r.field(f.Infer.If).Key)
@@ -773,7 +775,7 @@ func (a *Engine) infer(s *State) error {
 	for i := range a.model {
 		r := &a.model[i]
 		for _, f := range r.Fields {
-			if f.Infer == nil || s.idle[r.Route] {
+			if f.Infer == nil || f.Infer.Still || s.idle[r.Route] {
 				continue
 			}
 			for id := range rested(a, s, a.near(s, r.Route, a.lacking(s, *r, f))) {

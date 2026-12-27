@@ -420,3 +420,75 @@ func TestOfflineCompanies(t *testing.T) {
 	x.token = "di"
 	x.do("POST", "/north/api/actions/book", `{"id":2,"version":1}`, 200)
 }
+
+// A page that was copied to another tab has the same key for another sale.
+// Neither of the two gets lost, and each still counts once.
+func TestOfflineTwoSalesWithOneKey(t *testing.T) {
+	x := opensStall(t)
+	list := x.list("bo")
+	first := x.sell(list, "a", 3.66, 5, []any{"T1", 1})
+	x.at = x.at.Add(time.Minute)
+	other := x.sell(list, "a", 5, 5, []any{"C1", 1})
+	x.at = x.at.Add(time.Minute)
+	same := x.sell(list, "a", 3.66, 5, []any{"T1", 1})
+	x.at = x.at.Add(time.Minute)
+	x.send(first, "Booked")
+	has(t, fmt.Sprint(x.send(other, "Waiting")["reason"]), "same key")
+	x.send(same, "Waiting")
+	for range 2 {
+		x.send(first, "Booked")
+		if out := x.send(other, "Waiting"); out["key"] != other["key"] {
+			t.Fatal(out)
+		}
+		x.send(same, "Waiting")
+	}
+	if x.count("sales") != 1 || x.count("arrivals") != 3 {
+		t.Fatal("a sale is lost or counts twice")
+	}
+	x.token = "di"
+	x.do("POST", "/api/actions/book", `{"id":2,"version":1}`, 200)
+	x.do("POST", "/api/actions/book", `{"id":3,"version":1}`, 200)
+	x.send(other, "Booked")
+	x.token = "ada"
+	has(t, x.do("GET", "/api/sales/2", "", 200), `"sal_amount":5`)
+	has(t, x.do("GET", "/api/sales/3", "", 200), `"sal_amount":3.66`)
+	if x.count("sales") != 3 {
+		t.Fatal("a sale is lost or counts twice")
+	}
+}
+
+// An action can look again at what the record and its lines found before.
+func TestLooksAgain(t *testing.T) {
+	x := opensStall(t, `"pay":{"Description":"Pay.",`, `"pay":{"Description":"Pay.","Again":["sln_god_fk","sal_dsk_fk"],`)
+	x.token = "bo"
+	x.do("POST", "/api/sales", `{"sal_dsk_fk":1,"sale_lines":[{"sln_god_fk":1,"sln_count":1,"sln_off":10}],"sale_pays":[{"spm_way_fk":1,"spm_amount":3.3}]}`, 200)
+	x.do("POST", "/api/sales", `{"sal_dsk_fk":1,"sale_lines":[{"sln_god_fk":2,"sln_count":1}],"sale_pays":[{"spm_way_fk":1,"spm_amount":5}]}`, 200)
+	pay := func(id, status int) string {
+		token := x.token
+		x.token = "ada"
+		version := x.one(fmt.Sprintf("sales/%d", id))["sal_version"]
+		x.token = token
+		return x.do("POST", "/api/actions/pay", fmt.Sprintf(`{"id":%d,"version":%v,"sal_trn_fk":1}`, id, version), status)
+	}
+	x.token = "ada"
+	x.change("goods/1", "god", `"god_price":4`)
+	x.token = "bo"
+	has(t, pay(1, 409), "not paid yet")
+	x.token = "ada"
+	x.change("goods/1", "god", `"god_price":3`)
+	x.change("desks/1", "dsk", `"dsk_most":5`)
+	x.token = "bo"
+	has(t, pay(1, 422), "too high")
+	pay(2, 200)
+	x.token = "ada"
+	x.change("desks/1", "dsk", `"dsk_most":20`)
+	x.token = "bo"
+	pay(1, 200)
+	x.token = "ada"
+	has(t, x.do("GET", "/api/sales/1", "", 200), `"sal_amount":2.97`, `"sal_most":20`)
+	x.o.Dir = stall(t, `"pay":{"Description":"Pay.",`, `"pay":{"Description":"Pay.","Again":["sln_price"],`)
+	x.o.File, x.o.CheckOnly = "", true
+	if _, e := bk.Open(x.o); e == nil || !strings.Contains(e.Error(), "Again") {
+		t.Fatal(e)
+	}
+}

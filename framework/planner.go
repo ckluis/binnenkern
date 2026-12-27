@@ -224,6 +224,9 @@ func (a *Engine) actionPlan(name string, values Row) ExecutionPlan {
 	if d.Forgets != nil {
 		return full("Erase a person")
 	}
+	if len(d.Again) > 0 {
+		return full("Looks at related records again")
+	}
 	if d.Creates != nil || d.Attach != nil || a.calculated(*a.resource(d.Resource)) {
 		return full("Related documents")
 	}

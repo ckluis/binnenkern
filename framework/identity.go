@@ -670,6 +670,9 @@ func (a *Engine) checkDefinitions() error {
 		if d.DifferentFrom != "" && (a.config.IdentityResource == "" || r.field(d.DifferentFrom) == nil || r.field(d.DifferentFrom).Ref != a.config.IdentityResource || r.field(d.DifferentFrom).protected()) {
 			return fmt.Errorf("invalid separation rule")
 		}
+		if e := a.checkAgain(d); e != nil {
+			return fmt.Errorf("%s: %w", k, e)
+		}
 		if e := a.checkChoices(k, d); e != nil {
 			return e
 		}

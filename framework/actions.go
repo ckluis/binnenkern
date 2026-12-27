@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"slices"
 	"sort"
@@ -42,6 +43,9 @@ type Action struct {
 	Delay        int
 	// Batch lets people run the action on several records of a list at once.
 	Batch bool `json:"Batch,omitempty"`
+	// Again names links of the record and its lines that are looked up once more
+	// before the action runs, together with what was copied along them.
+	Again []string `json:"Again,omitempty"`
 	// Attach ties records that exist already to this one.
 	Attach *Attach `json:"Attach,omitempty"`
 	// Above keeps the action for the manager of the person a record is about.
@@ -377,6 +381,16 @@ func (a *Engine) act(name string, in Row, editor bool, trial *State) (Row, error
 	receipt := &actionReceipt{name, id}
 	full := *root.resource(d.Resource)
 	execute := func(state *State, _ Row) (Row, error) {
+		if err := a.writer().renew(state, full, id, d.Again); err != nil {
+			return nil, err
+		}
+		if now := state.find(d.Resource, id); len(d.Again) > 0 {
+			if !a.writer().eligible(d, now) {
+				return nil, refused{conflict, a.writer().refusalOf(d, now)}
+			}
+			values = maps.Clone(values)
+			values[full.prefix()+"_version"] = now["version"]
+		}
 		updated, err := a.writer().applyOperation(state, full, id, values, true, name)
 		if err != nil {
 			return nil, err
