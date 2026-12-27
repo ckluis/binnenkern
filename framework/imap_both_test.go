@@ -346,6 +346,9 @@ func openBoth(t *testing.T, can string) *bothSides {
 	kept := `{"route":"copies","table":"copy_cop","fields":[{"name":"cop_id","label":"Id","type":"integer","description":"A field."},{"name":"cop_version","label":"Version","type":"integer","description":"A field."},{"name":"cop_eml_fk","label":"Email","type":"integer","description":"A field."},{"name":"cop_box_fk","label":"Box","type":"integer","description":"A field."},
 		{"name":"cop_folder","label":"Folder","type":"string","optional":true,"description":"A field."},{"name":"cop_name","label":"Name","type":"string","optional":true,"description":"A field.","privacy":{"class":"personal","subject":"contact","purpose":"help"}},{"name":"cop_mark","label":"Mark","type":"string","optional":true,"description":"A field."},{"name":"cop_epoch","label":"Epoch","type":"string","optional":true,"description":"A field."},{"name":"cop_number","label":"Number","type":"integer","description":"A field."},{"name":"cop_read","label":"Read","type":"boolean","description":"A field."},{"name":"cop_want","label":"Want","type":"string","optional":true,"description":"A field."}]},{"route":"others"`
 	if dsn := os.Getenv("BK_CLOCKS_TEST_DATABASE"); dsn != "" {
+		if lastBoth != nil {
+			lastBoth.a.Close() // What still works there would wait for the tables that go, and they for it.
+		}
 		db, e := sql.Open("pgx", dsn)
 		if e != nil {
 			t.Fatal(e)
@@ -355,9 +358,6 @@ func openBoth(t *testing.T, can string) *bothSides {
 			t.Fatal(e)
 		}
 		db.Close()
-	}
-	if lastBoth != nil {
-		lastBoth.a.boxLocks.close() // It works no more, and holds nothing back.
 	}
 	p := openPost(t, `{"route":"others"`, kept, `"enum":["open","done"]`, `"enum":["open","done","trash"]`,
 		`"Others":{"Resource":"others"`, `"Copies":{"Resource":"copies","Email":"cop_eml_fk","Box":"cop_box_fk","Folder":"cop_folder","Name":"cop_name","Mark":"cop_mark","Epoch":"cop_epoch","Number":"cop_number","Read":"cop_read","Want":"cop_want"},"Others":{"Resource":"others"`)
