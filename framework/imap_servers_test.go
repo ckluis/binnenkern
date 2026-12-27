@@ -413,11 +413,16 @@ func TestMailboxServersReach(t *testing.T) {
 	if p.round(); !p.has("a") {
 		t.Error("nobody reads the mailbox")
 	}
-	// And when that one stops, the first one has it at once.
+	// And when that one stops, the first one has it.
 	p.h.put("INBOX", "b", true)
 	both[1].Close()
 	p.a = both[0]
-	if p.round(); !p.has("b") {
+	// PostgreSQL needs a moment to see that a connection is gone.
+	for n := 0; n < 50 && !p.has("b"); n++ {
+		time.Sleep(20 * time.Millisecond)
+		p.round()
+	}
+	if !p.has("b") {
 		t.Error("nobody took over")
 	}
 }
