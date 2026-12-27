@@ -60,7 +60,7 @@ func office(t *testing.T, change ...string) string {
 		"hand_in":{"Description":"Hand it in.","Resource":"sheets","Scope":"open","Set":{"she_status":"Handed in"}},
 		"accept":{"Description":"Accept it.","Resource":"sheets","Scope":"handed_in","Set":{"she_status":"Approved"},"Above":{"Person":"she_usr_fk"}},
 		"prepare":{"Description":"Make the payslips.","Resource":"months","Scope":"draft"},
-		"again":{"Description":"Work it out again.","Resource":"slips","Scope":"final","Creates":{"Create":"slips","Values":{"sli_mon_fk":2,"sli_sta_fk":"$sli_sta_fk","sli_salary":"$sli_salary"},"Lines":[{"Into":"slip_parts","Each":"slip_parts","Values":{"slp_prt_fk":"$slp_prt_fk","slp_entered":"$slp_entered","slp_shown":"$slp_shown","slp_kind":"$slp_kind","slp_code":"$slp_code","slp_kept":true}}]}},
+		"correct_slip":{"Description":"Work it out again.","Resource":"slips","Scope":"final","Creates":{"Create":"slips","Values":{"sli_mon_fk":2,"sli_sta_fk":"$sli_sta_fk","sli_salary":"$sli_salary"},"Lines":[{"Into":"slip_parts","Each":"slip_parts","Values":{"slp_prt_fk":"$slp_prt_fk","slp_entered":"$slp_entered","slp_shown":"$slp_shown","slp_kind":"$slp_kind","slp_code":"$slp_code","slp_kept":true}}]}},
 		"ready":{"Description":"Fix the payslips.","Resource":"months","Scope":"draft","Set":{"mon_status":"Ready"}}},
 	"Workflows":{"slips":{"Resource":"months","On":"prepare","Steps":[{"Create":{"Create":"slips","Each":"staff","Scope":"paid","Until":{"sta_start":"mon_until"},"Since":{"sta_end":"mon_from"},"Values":{"sli_mon_fk":"$mon_id","sli_sta_fk":"$sta_id"}}}]},
 		"days":{"Resource":"months","On":"ready","Steps":[{"Each":"slips","Match":{"sli_mon_fk":"$mon_id"},"Of":"slips","Set":{"sli_day":"$mon_until"}},{"Each":"slips","Match":{"sli_mon_fk":"$mon_id"},"Of":"$sli_sta_fk","Set":{"sta_ready":"$mon_until"}}]}},
@@ -315,7 +315,7 @@ func TestPeople(t *testing.T) {
 	d.post("bo", "/api/parts", `{"prt_name":"Later","prt_code":"later","prt_kind":"Off","prt_rule":"gross * 0.5","prt_place":50}`, 200)
 	// Neither does it notice that a rule is something else by now.
 	rule(4, `"prt_kind":"Cost","prt_used":false`, 200)
-	act("bo", "again", "slips", id, 200)
+	act("bo", "correct_slip", "slips", id, 200)
 	again := num(d.a.state.all("slips")[4]["id"])
 	is("slips", again, "off", 1180.0)
 	d.send("bo", "PATCH", fmt.Sprintf("/api/slips/%d", again), "application/json", strings.NewReader(fmt.Sprintf(`{"sli_version":%v,"sli_salary":2000}`, row("slips", again)["version"])), 200)
