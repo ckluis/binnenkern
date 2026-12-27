@@ -2527,6 +2527,7 @@
   "{1} (you)": "{1} (jij)",
   "{1} (you) (customer)": "{1} (u)",
   "{1} comes first. It was opened again, and what belongs to it would end up here": "{1} gaat voor. Die is weer geopend, en wat daarbij hoort zou anders hier terechtkomen",
+  "{1} has use on {2} that is not billed yet. Choose that day or a later one, or remove that use": "{1} heeft verbruik op {2} dat nog niet gefactureerd is. Kies die dag of een latere, of verwijder dat verbruik",
   "{1} needs a valid {2}": "{1} heeft een geldige waarde nodig voor {2}",
   "{1} of {2} came in again after this and is somewhere else now. Undo what came later first": "{1} van {2} is hierna opnieuw binnengekomen en is nu ergens anders. Maak eerst ongedaan wat later kwam",
   "{1} UTC · Catalog v{2} · {3}": "{1} UTC · Catalogus v{2} · {3}",
