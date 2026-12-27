@@ -688,7 +688,7 @@ func (a *Engine) carry(s *State, r Resource, before, after Row) error {
 			next := maps.Clone(x)
 			changed, e := a.calculate(s, parent, next)
 			if e != nil {
-				return fmt.Errorf("%s: %w", a.recordTitle(parent, x), e)
+				return a.refusing(parent, x, e)
 			}
 			if changed {
 				old = maps.Clone(old)

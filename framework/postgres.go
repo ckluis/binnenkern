@@ -391,6 +391,9 @@ func (a *Engine) removable(route string) bool {
 	_, merges := a.config.Merges[route]
 	// Somebody who followed both records follows one afterwards.
 	merges = merges || d != nil && d.Follows.Resource == route && len(a.config.Merges) > 0
+	for _, m := range a.config.Merges {
+		merges = merges || m.Along[route] != nil
+	}
 	// Where an email is elsewhere no longer matters once nobody looks there.
 	return route == a.copiesRoute() || a.extraHours(route) || merges || due || planned || mention || rule || a.isLine(route) || a.config.Imports[route].Batch != "" || a.config.Weeks[route].Day != "" || slices.Contains(a.relationLists(), route)
 }

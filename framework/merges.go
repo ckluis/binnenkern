@@ -35,6 +35,10 @@ type Merge struct {
 	// more, such as invoices that were sent and payments, with a view that is
 	// empty for all. One from after the merge keeps the two together.
 	Booked map[string]string `json:"Booked,omitempty"`
+	// Along lists what each record can have only one of, such as the loyalty card
+	// of a customer. When both have one, those become one as well, as long as the
+	// fields named here are the same.
+	Along map[string][]string `json:"Along,omitempty"`
 }
 
 const (
@@ -84,6 +88,12 @@ func (a *Engine) checkMerges() error {
 		for _, name := range m.Same {
 			if f := r.field(name); f == nil || f.Managed || f.Formula != "" {
 				return fmt.Errorf("merging %s needs a field instead of %s", route, name)
+			}
+		}
+		for with, same := range m.Along {
+			to := a.resource(with)
+			if to == nil || a.isLine(with) || len(a.linesOf(with)) > 0 || to.only(route) == nil || slices.ContainsFunc(same, func(name string) bool { return to.field(name) == nil }) {
+				return fmt.Errorf("%s cannot be merged along with %s", with, route)
 			}
 		}
 	}
@@ -208,9 +218,16 @@ func (a *Engine) merge(s *State, r Resource, keep, other int, take []string) (ma
 	}
 	was, mine := maps.Clone(y), maps.Clone(x)
 	j := &joining{Into: keep, At: a.now().UTC().Format(joiningTime), Turn: s.Revision, Row: r.project(was, true)}
+	along, e := a.mergeAlong(s, r, keep, other, j)
+	if e != nil {
+		return nil, e
+	}
 	moved, e := a.repoint(s, r, other, keep, j)
 	if e != nil {
 		return nil, e
+	}
+	for route, n := range along {
+		moved[route] += n
 	}
 	input[r.prefix()+"_version"] = s.find(r.Route, keep)["version"]
 	x, e = a.applyOperation(s, r, keep, input, false, mergeAction)
@@ -226,6 +243,47 @@ func (a *Engine) merge(s *State, r Resource, keep, other int, take []string) (ma
 		}
 	}
 	return moved, a.noteJoining(s, r, j)
+}
+
+// only is the link of which a record can have no more than one, or nothing.
+func (r *Resource) only(route string) *Field {
+	for i, f := range r.Fields {
+		if f.Ref == route && f.Unique {
+			return &r.Fields[i]
+		}
+	}
+	return nil
+}
+
+// mergeAlong makes one of what both records have, and can have only one of.
+func (a *Engine) mergeAlong(s *State, r Resource, keep, other int, j *joining) (map[string]int, error) {
+	out := map[string]int{}
+	along := a.config.Merges[r.Route].Along
+	for _, route := range sortedKeys(along) {
+		child := *a.resource(route)
+		link := child.only(r.Route)
+		ours, theirs := s.where(route, link.Key, float64(keep)), s.where(route, link.Key, float64(other))
+		if len(ours) == 0 || len(theirs) == 0 {
+			continue
+		}
+		x, y := num(ours[0]["id"]), maps.Clone(theirs[0])
+		for _, name := range along[route] {
+			if f := child.field(name); ours[0][f.Key] != y[f.Key] {
+				return nil, fmt.Errorf("both are in the %s, and the %s differs. As long as it does, these two stay apart", strings.ToLower(label(route)), strings.ToLower(f.Label))
+			}
+		}
+		moved, e := a.repoint(s, child, num(y["id"]), x, nil)
+		if e != nil {
+			return nil, e
+		}
+		for k, n := range moved {
+			out[k] += n
+		}
+		out[route]++
+		j.Along = append(j.Along, route)
+		a.happened(s, child, num(y["id"]), "Merged "+numberOf(&child, num(y["id"]))+" into "+numberOf(&child, x), differences(child, y, s.find(route, x)))
+	}
+	return out, nil
 }
 
 // relinking changes links of many records, and then lets everything follow
@@ -265,7 +323,7 @@ func (c *relinking) follow(s *State) (map[string]int, error) {
 				}
 			}
 			if _, e := a.calculate(s, child, x); e != nil {
-				return nil, fmt.Errorf("%s: %w", a.recordTitle(child, x), e)
+				return nil, a.refusing(child, x, e)
 			}
 			a.touch(child, x)
 			if e := a.carry(s, child, was, x); e != nil {

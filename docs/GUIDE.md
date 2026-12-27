@@ -299,6 +299,8 @@ The lines can also come from records that refer to the source, such as the open 
 
 An amount that equals exactly one document pays that document, whatever its age. `Rest` names an amount of the new document that takes what the lines leave, such as a deposit. The lines may then add up to less than the amount, and there may be no lines at all. `Match` limits the lines to records with the same value, for example `{"inv_acc_fk": "$pay_acc_fk"}`.
 
+Some time can pass between saving a document and finishing it. `"Again": ["tsl_lyc_fk", "tsp_gfc_fk"]` names links of the record and its lines that the action looks up once more before it runs, together with everything that was copied along them. A sale that was parked for an hour then pays with what is on the gift card now. When the action does not fit any more, or a limit is passed, it is refused and nothing changes.
+
 `Early` is for documents that cost less until a day, such as an invoice with a discount for paying early: `"Early": {"Value": "$inv_less", "Until": "$inv_early_until", "Day": "pay_date"}`. When the `Day` of the new document is not later than `Until`, each line first gets that lower `Value`. What is left after that fills the lines up to their full amount. An amount that equals the lower value of one document pays that document. In a form, `.until` and `.early` of a line go in `data-until` and `data-early` of its input, and `data-day="pay_date"` on the amount names the date.
 
 In a form, put `data-spread` on the amount and `data-part` on the input of each line. `lines.js` divides a new amount over the lines, and adds up the lines when one of them changes. With `Rest`, add `data-rest` to the amount too, so that it stays when a line gets less.
@@ -523,12 +525,12 @@ A number that somebody types or scans can name a record too, such as the number 
 ```json
 {"name": "crd_name", "type": "string", "unique": true, "bare": true, "default": "$code"},
 {"name": "pay_card", "type": "string", "optional": true, "bare": true},
-{"name": "pay_crd_fk", "derived": true, "optional": true, "infer": {"match": {"crd_name": "pay_card"}, "always": true, "look": true}}
+{"name": "pay_crd_fk", "derived": true, "optional": true, "infer": {"match": {"crd_name": "pay_card"}, "always": true, "look": true, "still": true}}
 ```
 
 `bare` keeps a code in capitals and without spaces and dashes, so it is found however it is written. The default `$code` makes one of twelve signs that nobody can guess, and an action can set it with `"Set": {"crd_name": "$code"}`. The person who types the number does not need the right to read the cards.
 
-`"look": true` next to `always` looks for a match and adds nothing. The link stays empty when there is none. It looks again only when a value it matches on changes, so a card or price that is made later is not used for a record that was finished before. This finds the promise of a service level for a priority:
+`"look": true` next to `always` looks for a match and adds nothing. The link stays empty when there is none. While it is empty it looks again at every write, so a promise that is agreed later still gets on a record that is open. Add `"still": true` when it may only look again after a value it matches on changes. A customer who joins a scheme later then does not turn up on a sale that was paid before. This finds the promise of a service level for a priority:
 
 ```json
 {"name": "iss_svt_fk", "derived": true, "optional": true, "infer": {"match": {"svt_svl_fk": "iss_svl_fk", "svt_priority": "iss_priority"}, "always": true, "look": true}}
@@ -2174,9 +2176,9 @@ A shop cannot close because the internet is down. Declare in `Offline` which doc
 
 On the page, put `data-offline="till"` on the form, a `data-offline-bar` for the line that says how it is, a `template` with `data-offline-item` for an item, and a dialog with `data-offline-done` for what is shown afterwards. An element with `data-offline-unsent` shows what still waits on this device, and a button with `data-offline-send` sends it now.
 
-**What counts as true.** The browser is not trusted. Prices, tax rates and limits carry a signature of the server over the company, the session, the person, the item, the quantity and the time. The server works the document out again. It books one that agrees by itself, at the price the customer paid and on the day it was made. Everything else waits with its reason: a price without a signature, prices that are too old, another total, a clock that is wrong or a closed month. Nothing is thrown away, because the customer has left with the goods.
+**What counts as true.** The browser is not trusted. Prices, tax rates and limits carry a signature of the server over the company, the session, the person, the item, the quantity and the time. The server works the document out again. Promotions look at the whole document, so they do not count without a connection, on the page or on the server. It books one that agrees by itself, at the price the customer paid and on the day it was made. Everything else waits with its reason: a price without a signature, prices that are too old, another total, a clock that is wrong or a closed month. Nothing is thrown away, because the customer has left with the goods.
 
-**Nothing counts twice.** The page gives each document a key of its own before it sends it. The server knows the key again, whoever sends it and however often. When an answer never came, the page asks what became of that key before it goes on.
+**Nothing counts twice.** The page gives each document a key of its own before it sends it. The server knows the key again, whoever sends it and however often. Another document with the same key, such as one from a copy of the page, is kept for somebody to look at. When an answer never came, the page asks what became of that key before it goes on.
 
 **What stays on the device.** The list of items with prices for the person who is signed in, and the documents that were not sent yet. No customers. Each document is removed as soon as the server confirms it. When somebody else signs in, the prices are removed. What still waits stays, and is sent under the name of who made it.
 
@@ -3142,10 +3144,10 @@ A customer who was added twice becomes one again with `Merges`:
 
 ```json
 "Merges": {"accounts": {"Alike": [["acc_name"], ["acc_email"], ["acc_taxid"]],
-  "Typos": ["acc_name"], "Same": ["acc_currency"]}}
+  "Typos": ["acc_name"], "Same": ["acc_currency"], "Along": {"loyalty_cards": ["lyc_status"]}}}
 ```
 
-`Alike` lists what gives two of them away. The fields of one set have to agree together. `Typos` allows one wrong letter in a text. `Same` keeps two records apart that differ there. `"Merge": ["accounts"]` in a policy gives a role the right, and it needs `Edit` as well.
+`Alike` lists what gives two of them away. The fields of one set have to agree together. `Typos` allows one wrong letter in a text. `Same` keeps two records apart that differ there. `Along` is for what a record can have only one of, by a unique link. When both have one, those become one too, unless they differ in the fields it names. `"Merge": ["accounts"]` in a policy gives a role the right, and it needs `Edit` as well.
 
 The record that stays gets every link, message, file and follower of the other one, and fills its own empty fields from it. Totals are worked out again. The other record is gone, its history stays readable, and its old address leads to the one that stays. Show both first.
 
@@ -3157,6 +3159,7 @@ A merge can be taken back for 90 days, or for as many as `Undo` says. Whoever ma
 - **What changes back:** the fields that the one that stayed took over. A value that somebody changed since then stays.
 - **What is new since then:** a record goes back when it is about something that goes back, such as an order that follows from an old quotation. It stays when it is about something that stays. When nothing tells, it stays unless you choose it. An older record that got the customer since then counts as new.
 - **When it is refused:** something new belongs to both, such as one payment for invoices of both, or a credit of one that was used on an invoice of the other. The message names it. The merge stays as long as that is so, and for what cannot be undone that is for good. An older record, or one of its lines, that somebody tied to one of the other since then counts too. A link from before the merge does not. Of several merges, the last one goes first. Lists that several companies share keep their merges.
+- **What went `Along`:** when both had one, such as a loyalty card, those became one. Nobody can tell what is left of whom, so the two stay together. When only one of them had a card, it goes back with its owner.
 - **What was booked:** `Booked` names lists that nobody can move to somebody else any more, with a view that is empty for all: `"Booked": {"invoices": "issued", "payments": ""}`. When one of them is from after the merge, the two stay together, whoever it is for. The refusal names it. So take a wrong merge back before you send invoices or book payments. Drafts are free.
 - **What was copied:** while the two are one, a new document copies taxes, terms and prices of either. So the taxes, terms and price list of an open one have to be those of the customer it belongs to, also when somebody chose others on purpose. Otherwise the undo is refused until they are. An address becomes that of the one it belongs to. A record without amounts, such as an issue, keeps what it copied, such as its service level.
 - **What may be about both:** `Loose` names lists that never hold a merge, such as reminders that were sent: `"Loose": {"reminders": "", "credit_uses": "undone"}`. The view says for which records that holds, and is empty for all. What is about both stays with the one that stayed.

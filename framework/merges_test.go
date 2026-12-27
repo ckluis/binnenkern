@@ -82,6 +82,7 @@ func TestMergeRules(t *testing.T) {
 		{`"Typos":["cus_name"]`, `"Typos":["cus_city"]`, "typing errors in cus_city"},
 		{`"Same":["cus_kind"]`, `"Same":["cus_owes"]`, "instead of cus_owes"},
 		{`"Same":["cus_kind"]`, `"Same":["cus_kind"],"Undo":-1`, "taken back for 1 to 3660 days"},
+		{`"Same":["cus_kind"]`, `"Same":["cus_kind"],"Along":{"persons":[]}`, "persons cannot be merged along with customers"},
 		{`"Merge":["customers"]`, `"Merge":["orders"]`, "role seller cannot merge orders"},
 		{`"Edit":["customers","persons"],"Merge"`, `"Edit":["persons"],"Merge"`, "role seller cannot merge customers"},
 	} {
@@ -270,4 +271,59 @@ func TestMergesOfCompanies(t *testing.T) {
 	without(t, a.get("/api/orders"), `"ord_cus_fk":3`)
 	has(t, a.get("/api/customers/1"), `"cus_owes":228.5`)
 	a.do("GET", "/api/customers/3", "", 302)
+}
+
+// Each customer can have one card. Two customers who both have one become one
+// with one card, on which everything of both adds up.
+func TestMergesAlong(t *testing.T) {
+	field := func(name, kind, more string) string {
+		return fmt.Sprintf(`{"name":%q,"label":%q,"type":%q,"description":"A field."%s}`, name, strings.TrimSuffix(name[4:], "_fk"), kind, more)
+	}
+	cards := `{"route":"cards","table":"card_crd","fields":[` + strings.Join([]string{field("crd_id", "integer", ""), field("crd_version", "integer", ""), field("crd_name", "string", `,"bare":true,"unique":true,"default":"$code"`), field("crd_cus_fk", "integer", `,"unique":true`), field("crd_status", "string", `,"enum":["Open","Shut"],"default":"Open"`),
+		field("crd_points", "number", `,"formula":"sum(stm_in) - sum(stm_out)","minimum":0,"refusal":"There are not that many."`)}, ",") + `]},
+	{"route":"stamps","table":"stamp_stm","fields":[` + strings.Join([]string{field("stm_id", "integer", ""), field("stm_version", "integer", ""), field("stm_crd_fk", "integer", ""), field("stm_in", "number", `,"default":0`), field("stm_out", "number", `,"default":0`)}, ",") + `]},`
+	o := bk.Options{Dir: doubled(t, `"Same":["cus_kind"]`, `"Same":["cus_kind"],"Along":{"cards":["crd_status"]}`, `{"route":"tours"`, cards+`{"route":"tours"`), DatabaseURL: os.Getenv("BK_LINES_TEST_DATABASE"), HoldSchedules: true}
+	o.Identities = []bk.Identity{{Login: "admin", User: 1, Role: "admin", Secret: "admin"}}
+	a, check := bothWays(t, o)
+	a.token = "admin"
+	for _, x := range []string{`{"crd_cus_fk":1}`, `{"crd_cus_fk":2,"crd_status":"Shut"}`, `{"crd_cus_fk":4}`} {
+		a.do("POST", "/api/cards", x, 200)
+	}
+	for _, x := range []string{`{"stm_crd_fk":2,"stm_in":50}`, `{"stm_crd_fk":2,"stm_out":45}`, `{"stm_crd_fk":1,"stm_in":10}`} {
+		a.do("POST", "/api/stamps", x, 200)
+	}
+	// What a card is called is as good as money, so a refusal leaves it out.
+	code := fmt.Sprint(a.one("cards/1")["crd_name"])
+	if text := a.do("POST", "/api/stamps", `{"stm_crd_fk":1,"stm_out":11}`, 422); strings.Contains(text, code) || !strings.Contains(text, "not that many") {
+		t.Fatal(text)
+	}
+	merge := func(keep, other, status int) string {
+		t.Helper()
+		return a.do("POST", "/api/merges/customers", fmt.Sprintf(`{"keep":%d,"other":%d,"keep_version":%v,"other_version":%v}`, keep, other, a.one(fmt.Sprintf("customers/%d", keep))["cus_version"], a.one(fmt.Sprintf("customers/%d", other))["cus_version"]), status)
+	}
+	has(t, merge(1, 2, 422), "the status differs")
+	a.do("PATCH", "/api/cards/2", fmt.Sprintf(`{"crd_version":%v,"crd_status":"Open"}`, a.one("cards/2")["crd_version"]), 200)
+	merge(1, 2, 200)
+	// Only one of these two has a card, so it goes along by itself.
+	merge(5, 4, 200)
+	check("/api/cards", "/api/stamps", "/api/customers")
+	if x := a.one("cards/1"); x["crd_points"] != 15.0 || x["crd_cus_fk"] != 1.0 {
+		t.Fatal(x)
+	}
+	if x := a.one("cards/3"); x["crd_cus_fk"] != 5.0 {
+		t.Fatal(x)
+	}
+	// Nobody can tell what is left of whom on a card that was two, so those two
+	// customers stay together. A card that only went along goes back.
+	has(t, a.get("/api/merges/customers?undo=2"), "their cards became one as well")
+	undo := func(other, keep, status int) string {
+		t.Helper()
+		return a.do("POST", "/api/merges/customers", fmt.Sprintf(`{"undo":%d,"keep_version":%v}`, other, a.one(fmt.Sprintf("customers/%d", keep))["cus_version"]), status)
+	}
+	has(t, undo(2, 1, 422), "their cards became one as well")
+	undo(4, 5, 200)
+	check("/api/cards", "/api/stamps", "/api/customers")
+	if x := a.one("cards/3"); x["crd_cus_fk"] != 4.0 {
+		t.Fatal(x)
+	}
 }

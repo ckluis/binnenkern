@@ -2556,6 +2556,7 @@
   "{1} (you) (customer)": "{1} (u)",
   "{1} and {2} were added since the merge and belong together, but {3} goes back and {4} stays. The merge stays as long as that is so": "{1} en {2} zijn sinds de samenvoeging toegevoegd en horen bij elkaar, maar {3} gaat terug en {4} blijft. De samenvoeging blijft staan zolang dat zo is",
   "{1} and {2} were tied together since the merge, and they belong to different records. The merge stays as long as that is so": "{1} en {2} zijn sinds de samenvoeging aan elkaar gekoppeld, en ze horen bij verschillende records. De samenvoeging blijft staan zolang dat zo is",
+  "their {1} became one as well, and nobody can tell what is left of whom, so the two stay together": "hun {1} zijn ook één geworden, en niemand kan zeggen wat er van wie over is, dus de twee blijven samen",
   "{1} became part of {2} after this merge, and that can no longer be taken back": "{1} is na deze samenvoeging opgegaan in {2}, en dat kan niet meer worden teruggedraaid",
   "{1} became part of {2} after this merge. Take that back first": "{1} is na deze samenvoeging opgegaan in {2}. Draai dat eerst terug",
   "{1} became part of {2} later. Take that back first": "{1} is later opgegaan in {2}. Draai dat eerst terug",
@@ -2995,5 +2996,7 @@
   "You are signed out. Sign in to send what waits here.": "Je bent afgemeld. Meld je aan om te verzenden wat hier wacht.",
   "You may not send what waits here. Somebody who may has to sign in on this device.": "Je mag niet verzenden wat hier wacht. Iemand die dat wel mag, moet zich op dit apparaat aanmelden.",
   "{1} cannot be {2}.": "{1} kan niet {2} zijn.",
-  "{1} needs the connection. Leave it empty for now.": "Voor {1} is de verbinding nodig. Laat het voorlopig leeg."
+  "{1} needs the connection. Leave it empty for now.": "Voor {1} is de verbinding nodig. Laat het voorlopig leeg.",
+  "Another one with the same key arrived before this.": "Er kwam eerder al een andere binnen met dezelfde sleutel.",
+  "both are in the {1}, and the {2} differs. As long as it does, these two stay apart": "beide staan bij {1}, en {2} is niet hetzelfde. Zolang dat zo is, blijven deze twee apart"
 }

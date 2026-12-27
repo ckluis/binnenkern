@@ -220,6 +220,17 @@ func (r Resource) noun() string {
 }
 func (a *Engine) recordTitle(r Resource, x Row) string { return a.titleFor(r, x, a.policy != nil) }
 
+// refusing says which record a refusal is about. A record that is called by a
+// secret code stays unnamed, because the code itself is worth something.
+func (a *Engine) refusing(r Resource, x Row, e error) error {
+	for _, f := range r.Fields {
+		if isCode(f, f.Default) {
+			return e
+		}
+	}
+	return fmt.Errorf("%s: %w", a.recordTitle(r, x), e)
+}
+
 // readTitle is the title on a page. Whoever reads the page as an administrator
 // sees the same names there as in the record itself. What is kept, sent or
 // logged uses recordTitle, which leaves personal names out.

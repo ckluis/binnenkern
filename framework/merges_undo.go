@@ -45,6 +45,8 @@ type joining struct {
 	Runs    []int    `json:"runs,omitempty"`
 	// Followers followed both.
 	Followers []Row `json:"followers,omitempty"`
+	// Along are the lists of which both had one, and those became one as well.
+	Along []string `json:"along,omitempty"`
 }
 type given struct {
 	From any `json:"from"`
@@ -444,6 +446,9 @@ func (p *parting) movedThen() {
 // newcomers that a person wants to go along.
 func (a *Engine) sides(s *State, r Resource, keep int, j *joining, picked []movable) (*parting, error) {
 	p := &parting{a: a, s: s, r: r, keep: keep, j: j, goes: map[movable]bool{}, at: map[movable]int{}}
+	if len(j.Along) > 0 {
+		return p, fmt.Errorf("their %s became one as well, and nobody can tell what is left of whom, so the two stay together", strings.ToLower(label(j.Along[0])))
+	}
 	p.movedThen()
 	p.readHistory()
 	gained := map[string]bool{}
