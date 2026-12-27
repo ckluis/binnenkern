@@ -449,6 +449,7 @@ The part it makes is `$new.asset_parts`, and later steps can use it. There is no
 - While a record is outside the `Scope` of the schedule, it rests. A pause begins on its own day. Days from before it that are on no document stay up for billing.
 - A line that is on a document cannot be removed. Give it a last day.
 - `Part` is for small prices. It is 1, unless rounding the price of a part of a period would change it by more than 0.5%. Then the price stays whole and `Part` holds the share, so multiply the quantity by it.
+- Two rare cases are not exact yet. When a change of quantity was billed over several periods and older documents are taken back after it, a period that comes back can have an average, such as 10.47 instead of 10. When a quantity changes three times for the same day, and two older documents around it are taken back, some of the extra quantity can stay unbilled. Check the next bill after such steps.
 - `Fixed` names fields that stay once something is billed or used, such as the customer.
 - When you add `Billings` to agreements that exist, a last day that said until when documents are made becomes the last day that the last of them covers, so they bill as much as before.
 
