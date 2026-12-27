@@ -770,12 +770,18 @@ func (a *Engine) handleOperations(w http.ResponseWriter, r *http.Request, editor
 			if preview && v[0] == "" {
 				continue
 			}
-			if f := a.input(d, k); k == "message" || f != nil && (f.Type == "string" || f.Type == "date") {
+			f := a.input(d, k)
+			if k == "message" || f != nil && (f.Type == "string" || f.Type == "date") {
 				in[k] = v[0]
 			} else {
 				var value any
 				if json.Unmarshal([]byte(v[0]), &value) != nil {
-					http.Error(w, "Invalid input", 422)
+					// Say which field it is, as for a value that does not fit.
+					said := "Invalid input"
+					if f != nil {
+						said = "invalid " + k + f.because(v[0])
+					}
+					http.Error(w, said, 422)
 					return true
 				}
 				in[k] = value

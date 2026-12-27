@@ -310,9 +310,12 @@
   // A form that is part of the page shows its outcome without a click.
   for(const form of all('form[data-preview]:not([popover])',root))if(!form.closest('details:not([open])'))calculate(form)
   // A new document that already names a customer starts with their terms and
-  // address, not with what everybody else gets.
+  // address, not with what everybody else gets. That happens once: hydrate runs
+  // again when a colleague saves something, and what is typed by then stays.
   const asked=new URLSearchParams(location.search)
   for(const form of all('form[data-calculate][data-create=yes]',root)){
+   if(form.begun||'dirty' in form.dataset)continue
+   form.begun=true
    const known=all('select,input',form).filter(x=>x.name&&x.value&&!x.closest('[data-line]')&&one('[data-from~="'+x.name+'"]',form))
    for(const input of known)for(const other of all('[data-from~="'+input.name+'"]',form))if(!other.closest('[data-line]')&&!asked.has(other.name))other.value=''
    // Lines that were copied from elsewhere have amounts from the start.

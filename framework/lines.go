@@ -672,7 +672,9 @@ var lineInput = regexp.MustCompile(`^([a-z][a-zA-Z0-9_]*)\[([0-9]{1,6})\]\[([a-z
 
 // lineValues reads repeated form rows named lines[0][field]. An empty input
 // named after the collection marks it as present, so a form can clear it.
-// A new row that holds nothing beyond its defaults is ignored.
+// A new row that holds nothing beyond its defaults, with a cell still empty, is
+// ignored. When the defaults fill every cell, the row is what somebody sees and
+// means, such as all of an amount within 30 days.
 func (a *Engine) lineValues(res *Resource, form url.Values) (Row, map[string][]int, error) {
 	out, places := Row{}, map[string][]int{}
 	for _, route := range a.linesOf(res.Route) {
@@ -695,13 +697,16 @@ func (a *Engine) lineValues(res *Resource, form url.Values) (Row, map[string][]i
 		list := []Row{}
 		for _, i := range slices.Sorted(maps.Keys(rows)) {
 			row := rows[i]
-			blank := true
+			blank, open := true, false
 			for k := range row {
 				f := child.field(k)
 				if f == nil {
 					return nil, nil, fmt.Errorf("unknown field %s", k)
 				}
 				v := strings.TrimSpace(row.Get(k))
+				if f.Key != "id" && (v == "" || f.None != "" && v == "0") {
+					open = true
+				}
 				if v == "" {
 					if !f.Optional {
 						delete(row, k)
@@ -710,7 +715,7 @@ func (a *Engine) lineValues(res *Resource, form url.Values) (Row, map[string][]i
 					blank = false
 				}
 			}
-			if blank && !row.Has(child.prefix()+"_id") {
+			if blank && open && !row.Has(child.prefix()+"_id") {
 				continue
 			}
 			values, e := valuesFor(child, row)
