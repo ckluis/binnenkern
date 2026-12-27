@@ -534,7 +534,7 @@ async function submit(url,body,form,by,first){
  try{
   const response=await send(url,body,form)
   if(!response.ok)throw Error(await refusal(response))
-  if(response.headers.get('X-Offline'))return await keptHere(form,response)
+  if(response.headers?.get('X-Offline'))return await keptHere(form,response)
   form?.closest?.('dialog.bk-ask')?.close()
   if(form?.matches?.('[popover]:popover-open'))form.hidePopover()
   if(form){if(form.querySelector)one('[data-error]',form)?.remove();delete form.dataset.dirty;drafts.delete(draftKey(form));if(form.dataset?.keep){clearTimeout(form.keeping);sessionStorage.removeItem(keepKey(form))}}

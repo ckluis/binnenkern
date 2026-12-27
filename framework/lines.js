@@ -328,7 +328,7 @@
  // A native reset cannot bring removed rows back, so read the saved record again.
  document.addEventListener('reset',e=>{
   if(!e.target.dataset?.calculate)return
-  dialog?.open?show(stack.at(-1),false):refresh(true)
+  (dialog?.open?show(stack.at(-1),false):refresh(true)).catch(()=>{})
  })
  document.addEventListener('bk-refresh',()=>hydrate())
  document.addEventListener('DOMContentLoaded',()=>hydrate())

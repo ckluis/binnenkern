@@ -126,7 +126,7 @@
  }
  function search(url){
   const words=(url.searchParams.get('q')||'').toLowerCase().split(/\s+/).filter(Boolean),group=Number(url.searchParams.get('group'))
-  const fits=book.data.items.filter(x=>(!group||x.group===group)&&words.every(w=>x.title.toLowerCase().includes(w)||(x.codes||[]).some(c=>c.code.toLowerCase().includes(w))))
+  const fits=book.data.items.filter(x=>(!group||x.group===group)&&words.every(w=>x.title.toLowerCase().includes(w)||(x.codes||[]).some(c=>c.code.toLowerCase().includes(w)))).sort((a,b)=>a.title.localeCompare(b.title))
   const doc=document.implementation.createHTMLDocument(''),box=one('[data-results]').cloneNode(false),shape=one('template[data-offline-item]'),price=book.data.form.items.Keeps[0]
   const unit=book.data.form.shapes[book.data.form.items.Resource].find(f=>f.name===price)?.unit
   for(const x of fits.slice(0,60)){
@@ -211,8 +211,10 @@
   bar.hidden=!bar.textContent
   bar.toggleAttribute('data-away',away)
  }
+ // The products on the page are those that can be sold now.
+ const again=()=>one('form[data-offline] [data-enter]')?.dispatchEvent(new Event('input',{bubbles:true}))
  function lost(){
-  if(!away){away=true;tell()}
+  if(!away){away=true;tell();again()}
   clearTimeout(asking)
   asking=setTimeout(async()=>{if(await reached())back();else lost()},5000)
  }
@@ -220,7 +222,7 @@
   clearTimeout(asking);away=false;tell()
   await flush()
   const f=form()
-  if(f){await remember(f.dataset.offline).catch(()=>{});tell();one('[name]',f)?.dispatchEvent(new Event('input',{bubbles:true}))}
+  if(f){await remember(f.dataset.offline).catch(()=>{});tell();again();one('[name]',f)?.dispatchEvent(new Event('input',{bubbles:true}))}
  }
  // One tab sends at a time. Whatever the server has is gone from here.
  async function flush(){
@@ -264,7 +266,8 @@
   delete form.dataset.dirty;delete form.sendKey
   const done=one('dialog[data-offline-done]')
   if(done){for(const x of all('[data-show]',done))x.textContent=data[x.dataset.show]?.text||'';done.showModal()}
-  one('[name]',form)?.dispatchEvent(new Event('input',{bubbles:true}))
+  // The submit is still going on, and stops a calculation.
+  setTimeout(()=>one('[name]',form)?.dispatchEvent(new Event('input',{bubbles:true})))
  }
  window.addEventListener('online',()=>{if(away)reached().then(yes=>yes&&back());else flush()})
  window.addEventListener('offline',()=>{if(form())reached().then(yes=>yes||lost())})

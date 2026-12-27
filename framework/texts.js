@@ -1180,20 +1180,20 @@ function saveTitle(field){
  }),500)
 }
 const fitTitle=field=>{field.style.height='auto';field.style.height=field.scrollHeight+'px'}
-document.addEventListener('input',e=>{if(e.target.matches?.('[data-title]')){if(/\n/.test(e.target.value))e.target.value=e.target.value.replace(/\s*\n\s*/g,' ');fitTitle(e.target);saveTitle(e.target)}})
+document.addEventListener('input',e=>{if(e.target.matches?.('textarea[data-title]')){if(/\n/.test(e.target.value))e.target.value=e.target.value.replace(/\s*\n\s*/g,' ');fitTitle(e.target);saveTitle(e.target)}})
 document.addEventListener('keydown',e=>{
- if(!e.target.matches?.('[data-title]')||e.isComposing)return
+ if(!e.target.matches?.('textarea[data-title]')||e.isComposing)return
  if(e.key==='Enter'||e.key==='ArrowDown'&&e.target.selectionStart===e.target.value.length){const t=[...texts.values()].find(t=>t.about===e.target.dataset.title);e.preventDefault();if(t?.ready&&t.may)t.focus()}
 })
-document.addEventListener('focusin',e=>{if(e.target.matches?.('[data-title]')&&e.target.value==='Untitled')e.target.select()})
+document.addEventListener('focusin',e=>{if(e.target.matches?.('textarea[data-title]')&&e.target.value==='Untitled')e.target.select()})
 document.addEventListener('bk-news',async e=>{
- for(const field of all('[data-title]')){
+ for(const field of all('textarea[data-title]')){
   const [route,id]=field.dataset.title.split('/')
   if(document.activeElement===field||!e.detail.lists?.split(',').includes(route))continue
   try{const x=await(await fetch(service('/api/'+route+'/'+id))).json(),value=x[field.name];if(value&&document.activeElement!==field&&value!==field.value){field.value=field.dataset.saved=value;fitTitle(field)}}catch{/* The next news brings it. */}
  }
 })
-const fitTitles=()=>all('[data-title]').forEach(fitTitle)
+const fitTitles=()=>all('textarea[data-title]').forEach(fitTitle)
 document.addEventListener('DOMContentLoaded',fitTitles);window.addEventListener('resize',fitTitles)
 
 // Comments on a passage. The page lists them, each marked data-passage with the
