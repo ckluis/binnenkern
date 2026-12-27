@@ -218,3 +218,54 @@ func TestSpreadOverEarlyAmounts(t *testing.T) {
 		}
 	}
 }
+
+// A rule for lines finds the one record that a link of the source names.
+func TestLineOfTheRecordALinkNames(t *testing.T) {
+	with := func(match string) string {
+		dir := dues(t, func(app string) string {
+			app = strings.Replace(app, `"remind":{`, `"chase":{"Description":"Send a notice about the invoice it follows.","Resource":"invoices","Creates":{"Create":"notices","Values":{"ntc_cus_fk":"$inv_cus_fk"},"Lines":[{"Into":"notice_lines","Each":"invoices","Match":`+match+`,"Values":{"nln_inv_fk":"$inv_id"}}]}},
+		"remind":{`, 1)
+			return strings.Replace(app, `"Actions":["collect",`, `"Actions":["chase","collect",`, 1)
+		})
+		file := filepath.Join(dir, "registry.json")
+		b, e := os.ReadFile(file)
+		if e != nil {
+			t.Fatal(e)
+		}
+		text := strings.Replace(string(b), `{"name":"inv_date"`, `{"name":"inv_inv_fk","label":"Follows","type":"integer","description":"A field.","optional":true},{"name":"inv_date"`, 1)
+		if e = os.WriteFile(file, []byte(text), 0o600); e != nil {
+			t.Fatal(e)
+		}
+		file = filepath.Join(dir, "seed.json")
+		if b, e = os.ReadFile(file); e != nil {
+			t.Fatal(e)
+		}
+		text = strings.Replace(string(b), `"name":"New",`, `"name":"New","inv_fk":2,`, 1)
+		if e = os.WriteFile(file, []byte(text), 0o600); e != nil {
+			t.Fatal(e)
+		}
+		return dir
+	}
+	for _, bad := range []string{`{"inv_id":"$inv_cus_fk"}`, `{"inv_id":"$inv_name"}`, `{"inv_id":"2"}`, `{"inv_id":2}`} {
+		if x, e := bk.Open(bk.Options{Dir: with(bad)}); e == nil {
+			x.Close()
+			t.Error("opened with", bad)
+		}
+	}
+	o := bk.Options{Dir: with(`{"inv_id":"$inv_inv_fk"}`), DatabaseURL: os.Getenv("BK_DUES_TEST_DATABASE")}
+	if o.DatabaseURL != "" {
+		o.InitDatabase = true
+		x, e := bk.Open(o)
+		if e != nil {
+			t.Fatal(e)
+		}
+		x.Close()
+		o.InitDatabase = false
+	}
+	a := open(t, o)
+	a.do("POST", "/api/actions/chase", `{"id":3,"version":1}`, 200)
+	has(t, a.get("/api/invoices/2"), `"inv_notices":1`)
+	has(t, a.get("/api/invoices/1"), `"inv_notices":0`)
+	// Without a link there is nothing to write about.
+	a.do("POST", "/api/actions/chase", `{"id":4,"version":1}`, 422)
+}
