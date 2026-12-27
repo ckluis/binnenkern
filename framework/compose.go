@@ -1643,15 +1643,15 @@ func (a *Engine) on(s Step, f Flow) string {
 func (a *Engine) checkOf(s Step, f Flow, made []string) bool {
 	source := a.resource(f.Resource)
 	if s.Split != nil {
-		each := a.eachSource(source, s.Each, made)
+		each := a.stepSource(source, s, made)
 		return each != nil && a.resource(s.Of) != nil && len(s.Split.Values) > 0 && a.checkSplit(s.Split, a.resource(s.Of), made, each...)
 	}
 	if s.Each != "" {
 		if s.Of == s.Each {
-			return a.eachSource(source, s.Each, made) != nil
+			return a.stepSource(source, s, made) != nil
 		}
 		// Each line has to name the record it changes, or change itself.
-		if source = a.resource(s.Each); a.eachSource(a.resource(f.Resource), s.Each, made) == nil || !strings.HasPrefix(s.Of, "$") || strings.HasPrefix(s.Of, newRecord) {
+		if source = a.resource(s.Each); a.stepSource(a.resource(f.Resource), s, made) == nil || !strings.HasPrefix(s.Of, "$") || strings.HasPrefix(s.Of, newRecord) {
 			return false
 		}
 	}

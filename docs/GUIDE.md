@@ -192,6 +192,8 @@ Add `Each` to repeat the change for every line of a document. `Of` then names a 
 {"Each": "payment_lines", "Of": "$pml_inv_paid_fk", "When": "settled", "Set": {"inv_status": "Paid"}}
 ```
 
+With `Match`, `Each` finds any records instead of lines, such as the payslips of a pay run: `{"Each": "payslips", "Match": {"psl_pyr_fk": "$pyr_id"}, "Of": "$psl_adv_fk", "When": "settled", "Set": {"adv_status": "Settled"}}`.
+
 ### Make the records a new one needs
 
 An inquiry becomes a deal, and the deal needs an account and a contact. List those in `First`. They are made in order, before the record itself, and all of it is saved together or not at all.
@@ -2257,6 +2259,8 @@ A policy shows records because they are about the caller. `Near` names the link 
 "Near": {"payslips": {"Field": "psl_emp_fk", "Reach": "self", "Scope": "final"}, "leave": {"Field": "lea_emp_fk", "Reach": "team"}}
 ```
 
+`Others` is a view for what a manager sees of the people below them, such as advances that did not come from a payslip. Their own records do not have to be in it.
+
 `Everyone` is a policy that each role gets on top of its own. A resource that a role already sees on its own terms stays as it is, and so does an action it already has: a gate of `Everyone` does not narrow it. `Pages` go to the roles that have pages.
 
 An action with `Above` is for somebody above the person it is about, or for the roles in `Also`. Nobody can use it on themselves:
@@ -2518,6 +2522,8 @@ These settings keep records in step without code:
   "Marks": "tim_inv_fk", "Merge": true, "Adds": ["ivl_quantity"],
   "Values": {"ivl_prd_fk": "$tim_prd_fk", "ivl_quantity": "$tim_hours", "ivl_price": "$tim_price"}}
 ```
+
+`Since` does the same at the other end and leaves out records from before a day of the new document.
 
 A `Create` step can repeat too: `Each` with a `Scope`, a `Match` or both makes one record for each record it finds, such as a payslip for everyone on the payroll. `Until` and `Since` leave out records that start later or ended before.
 
@@ -3654,7 +3660,7 @@ Each entry in Workflows in app.json has a Resource and either an On signal or a 
 ```
 
 - An action's own `Set` takes a date relative to today as well, such as `{"rmd_sent": "$today"}`.
-- Create writes a related record with validated constants, source fields such as $opp_id, or a date: $today, $tomorrow, $monthStart, $monthEnd, $lastMonthEnd or a number of days ahead such as $in30days. Once limits a named flow to one run per record. Preserve its name across releases. Existing onboarding markers and legacy fired keys still prevent duplicate kickoffs.
+- Create writes a related record with validated constants, source fields such as $opp_id, or a date: $today, $tomorrow, $monthStart, $monthEnd, $lastMonthEnd, $lastYearStart, $lastYearEnd or a number of days ahead such as $in30days. Once limits a named flow to one run per record. Preserve its name across releases. Existing onboarding markers and legacy fired keys still prevent duplicate kickoffs.
 - Do runs a named action on the source, or on the record named by Of, with everything that action starts: `{"Do": "win_deal", "Of": "$quo_opp_fk"}`. The action takes no input. When the record does not meet its conditions the step is skipped, and the run says so. The app refuses to start when a workflow would start itself again. `With` answers what the action asks for, and then it may also make a document: `{"Each": "payment_lines", "Of": "$pml_inv_paid_fk", "If": "$pml_early", "Do": "give_discount", "With": {"crd_date": "$new.payments.pay_date"}}` gives a discount on each invoice that one payment covers. Every input without an answer has to be in `Optional`. Lines that a person could choose follow their suggestion.
 - `$latest(inv_issued)` is the later of today and that day of the source. Use it for what undoes a document, so the opposite entry never comes before the entry itself.
 - A value that starts with `=` is worked out when the rule runs: `{"mov_used": "= min(crl_cost, crl_prd_fk.prd_worth)"}`. It takes numbers of the source and of records it links to, with the same signs and functions as a formula, except the ones that look at other lists or at choices. A rule that repeats over lines sees what the lines before it did.

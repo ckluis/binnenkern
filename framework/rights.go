@@ -58,6 +58,9 @@ func (a *Engine) Rights() []string {
 					if near.Scope != "" {
 						how = append(how, "in "+near.Scope+" "+short(a.config.Views[r.Route][near.Scope]))
 					}
+					if near.Others != "" {
+						how = append(how, "of others in "+near.Others+" "+short(a.config.Views[r.Route][near.Others]))
+					}
 				}
 			}
 			if slices.Contains(p.Inside, r.Route) {

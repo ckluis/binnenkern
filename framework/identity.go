@@ -197,9 +197,16 @@ func (a *Engine) rulesSQL(r *Resource, alias string, bind func(any) string) stri
 	}
 	k, near := a.policy.Owner[r.Route], ""
 	if n := a.policy.Near[r.Route]; n.Field != "" {
-		near = a.nearSQL(n, a.main().resource(r.Route).field(n.Field), alias+"."+q(n.Field), bind)
+		field, column := a.main().resource(r.Route).field(n.Field), alias+"."+q(n.Field)
+		in := func(near, view string) string {
+			return "(" + near + " AND " + strings.Join(a.conditionsSQL(r.Route, view, func(k string) string { return alias + "." + q(k) }, bind), " AND ") + ")"
+		}
+		near = a.nearSQL(n, field, column, bind)
+		if n.Others != "" {
+			near = "(" + in(near, n.Others) + " OR " + a.nearSQL(Near{Reach: reachSelf}, field, column, bind) + ")"
+		}
 		if n.Scope != "" {
-			near = "(" + near + " AND " + strings.Join(a.conditionsSQL(r.Route, n.Scope, func(k string) string { return alias + "." + q(k) }, bind), " AND ") + ")"
+			near = in(near, n.Scope)
 		}
 	}
 	if k == "" {

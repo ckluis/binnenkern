@@ -20,6 +20,9 @@ type People struct {
 type Near struct {
 	Field, Reach string
 	Scope        string `json:"Scope,omitempty"`
+	// Others is a view for the records of the people below the caller. Their
+	// own records do not have to be in it.
+	Others string `json:"Others,omitempty"`
 }
 
 const (
@@ -57,7 +60,7 @@ func (a *Engine) checkPeople() error {
 	for role, policy := range a.config.Policies {
 		for route, n := range policy.Near {
 			r := a.resource(route)
-			if p == nil || r == nil || a.isLine(route) || !a.aboutPerson(r.field(n.Field)) || n.Reach != reachSelf && n.Reach != reachTeam || n.Scope != "" && !a.steady(route, n.Scope) || slices.Contains(policy.Shared, route) {
+			if p == nil || r == nil || a.isLine(route) || !a.aboutPerson(r.field(n.Field)) || n.Reach != reachSelf && n.Reach != reachTeam || n.Scope != "" && !a.steady(route, n.Scope) || n.Others != "" && (n.Reach != reachTeam || !a.steady(route, n.Others)) || slices.Contains(policy.Shared, route) {
 				return fmt.Errorf("role %s cannot see %s through %s", role, route, n.Field)
 			}
 		}
@@ -139,6 +142,11 @@ func (a *Engine) nearby(user int, n Near, route *Resource, field *Field) func(Ro
 		}
 	}
 	in := a.inView(route, n.Scope)
+	if n.Others != "" {
+		own := a.nearby(user, Near{Field: n.Field, Reach: reachSelf}, route, field)
+		others, all := a.inView(route, n.Others), in
+		in = func(x Row) bool { return (all == nil || all(x)) && (own(x) || others(x)) }
+	}
 	return func(x Row) bool { return x[field.Key] != nil && about[num(x[field.Key])] && (in == nil || in(x)) }
 }
 

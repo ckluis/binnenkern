@@ -34,6 +34,9 @@ type Step struct {
 	// Each repeats Set for the record that every line of a document names in Of,
 	// such as the invoices one payment covers.
 	Each string `json:"Each,omitempty"`
+	// Match lets Each name any records, such as the payslips of a pay run. Of
+	// is their route, or a link of them.
+	Match Row `json:"Match,omitempty"`
 	// Split goes further, to the records that belong to each number of those
 	// lines. Of is their route then, and the values of Split find them.
 	Split *Split `json:"Split,omitempty"`
@@ -151,7 +154,10 @@ func (a *Engine) validateFlows() error {
 			if step.Of != "" && (len(step.Set) == 0 && step.Do == "" || !a.checkOf(step, f, made)) {
 				return fail
 			}
-			if step.If != "" && !a.checkIf(step.If, made, a.eachSource(a.resource(f.Resource), step.Each, made)...) {
+			if len(step.Match) > 0 && (step.Each == "" || step.Split != nil) {
+				return fail
+			}
+			if step.If != "" && !a.checkIf(step.If, made, a.stepSource(a.resource(f.Resource), step, made)...) {
 				return fail
 			}
 			if (step.Each != "" || step.Split != nil) && (step.Of == "" || len(step.Set) == 0 && (step.Do == "" || step.Split != nil)) {
@@ -198,7 +204,7 @@ func (a *Engine) validateFlows() error {
 			}
 			if len(step.Set) > 0 {
 				n++
-				from := a.eachSource(r, step.Each, made)
+				from := a.stepSource(r, step, made)
 				for key, value := range step.Set {
 					if f := a.resource(a.on(step, f)).field(key); f == nil || f.Ref != "" && value != nil && !a.names(f, value, from...) && !ofNew(value) || !a.checkValue(f, value, made, from...) {
 						return fail
@@ -220,7 +226,7 @@ func (a *Engine) validateFlows() error {
 			}
 			if step.Do != "" {
 				n++
-				if d, ok := a.config.Actions[step.Do]; !ok || !d.unattended() && !a.supplied(d, step.With, made, a.eachSource(r, step.Each, made)...) || d.Resource != a.on(step, f) {
+				if d, ok := a.config.Actions[step.Do]; !ok || !d.unattended() && !a.supplied(d, step.With, made, a.stepSource(r, step, made)...) || d.Resource != a.on(step, f) {
 					return fail
 				}
 			}
@@ -606,11 +612,34 @@ func (f Flow) by() string {
 	return f.On
 }
 
+// stepSource checks what a step repeats over, and stepRecords finds it.
+func (a *Engine) stepSource(r *Resource, step Step, made []string) []*Resource {
+	each := a.resource(step.Each)
+	if len(step.Match) == 0 {
+		return a.eachSource(r, step.Each, made)
+	}
+	if each == nil {
+		return nil
+	}
+	for name, value := range step.Match {
+		if f := each.field(name); f == nil || f.protected() || !a.checkValue(f, value, made, r) {
+			return nil
+		}
+	}
+	return []*Resource{each, r}
+}
+func (a *Engine) stepRecords(s *State, source record, step Step, made map[string]int) [][]record {
+	if len(step.Match) == 0 {
+		return a.eachRecord(s, source, step.Each, made)
+	}
+	return a.eachOf(s, &Rule{Each: step.Each, Match: step.Match}, source, made)
+}
+
 // setEach changes the record each line names, once, when it meets the condition.
 func (a *Engine) setEach(s *State, step Step, f Flow, source record, made map[string]int) (int, error) {
 	to := a.resource(a.on(step, f))
 	seen := map[int]bool{}
-	for _, from := range a.eachRecord(s, source, step.Each, made) {
+	for _, from := range a.stepRecords(s, source, step, made) {
 		if step.If != "" && !present(a.valueOf(s, step.If, made, from...)) {
 			continue
 		}

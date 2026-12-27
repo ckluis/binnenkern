@@ -452,6 +452,10 @@ func (a *Engine) resolveDay(s string) string {
 	case "monthEnd":
 		now := a.now().In(a.location())
 		return time.Date(now.Year(), now.Month()+1, 0, 0, 0, 0, 0, time.UTC).Format(time.DateOnly)
+	case "lastYearStart":
+		return fmt.Sprintf("%04d-01-01", a.now().In(a.location()).Year()-1)
+	case "lastYearEnd":
+		return fmt.Sprintf("%04d-12-31", a.now().In(a.location()).Year()-1)
 	case "lastMonthEnd":
 		now := a.now().In(a.location())
 		return time.Date(now.Year(), now.Month(), 0, 0, 0, 0, 0, time.UTC).Format(time.DateOnly)
