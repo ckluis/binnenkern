@@ -3,7 +3,7 @@
 // finished until the server has it. The names are those of Offline in app.json.
 ;(()=>{
  const viewer=document.currentScript.dataset.viewer||''
- const store='bk-offline'+pageBase,prefix='bk-unsent|'+pageBase+'|',device='bk-device'
+ const store='bk-offline'+pageBase,prefix='bk-unsent|'+pageBase+'|',device='bk-device'+pageBase
  const net=globalThis.fetch.bind(globalThis)
  const form=()=>one('form[data-offline]')
  const path=name=>service('/api/offline/'+name)
@@ -159,6 +159,8 @@
  async function before(form,key,total){
   const response=await quick(path(form.dataset.offline)+'?key='+encodeURIComponent(key)),was=response.ok&&await response.json()
   if(!was?.record)return
+  // Somebody parked it with this key. The server says what is wrong.
+  if(!was.finished)return
   const name=book.data.form.key.slice(0,4)+'id'
   if(Math.abs(was.total-total)<1e-9)return reply({[name]:was.record})
   form.elements[book.data.form.key].value=''
@@ -238,7 +240,19 @@
    tell()
    if(sent)notice(aside?say('Sent: {1}. Somebody has to look at {2} of them.',sent,aside):say('Sent: {1}.',sent))
   }
-  return navigator.locks?navigator.locks.request(store,{ifAvailable:true},lock=>lock&&run()):run()
+  await (navigator.locks?navigator.locks.request(store,{ifAvailable:true},lock=>lock&&run()):run())
+  await report()
+ }
+ // Whoever closes the session sees which devices still have something.
+ let told=''
+ async function report(always){
+  if(away||!book?.data.device)return
+  const own=list().map(x=>x[1]).filter(x=>x.head.session===book.data.head.session)
+  const text=JSON.stringify([book.data.head.session,own.length])
+  if(!always&&text===told)return
+  let key;try{key=localStorage.getItem(device);if(!key)localStorage.setItem(device,key=random())}catch{return}
+  const response=await quick(path(book.data.name)+'/device',{method:'POST',body:JSON.stringify({device:key,waiting:own.length,amount:own.reduce((n,x)=>n+x.total,0)})}).catch(()=>null)
+  if(response?.ok)told=text
  }
  // The document stays on this device, and the next one can start.
  globalThis.keptHere=async(form,response)=>{
@@ -260,8 +274,8 @@
   const name=form()?.dataset.offline
   if(name){
    await recall(name).catch(()=>{})
-   await remember(name).catch(async()=>{if(!await reached())lost()})
-   setInterval(()=>{if(!away)remember(name).then(tell,()=>{})},6e5)
+   await remember(name).then(()=>report(true)).catch(async()=>{if(!await reached())lost()})
+   setInterval(()=>{if(!away)remember(name).then(()=>{tell();return report(true)}).catch(()=>{})},6e5)
   }else if(globalThis.caches){
    // Somebody else signed in on this device.
    for(const key of await caches.keys().catch(()=>[]))if(key.startsWith('bk-offline'))for(const x of await (await caches.open(key)).keys())if(new URL(x.url).pathname.startsWith('/'+key)){

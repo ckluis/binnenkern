@@ -951,6 +951,7 @@ func (v *view) functions(ctx Row) template.FuncMap {
 		"allCompanies": v.a.allCompanies,
 		"shipped":      v.shipped,
 		"companyName":  v.a.nameOfOther,
+		"takenIn":      v.takenIn,
 		"deals":        v.dealsWith,
 		"dealing":      v.dealingOf,
 		// addsCompany tells whether the viewer may add one here, and notTaken what

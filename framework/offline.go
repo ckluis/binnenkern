@@ -377,7 +377,7 @@ func (a *Engine) offlineHTTP(w http.ResponseWriter, r *http.Request) bool {
 			full := a.writer()
 			doc := full.resource(o.Resource)
 			for _, y := range full.state.where(o.Resource, doc.field(o.Key).Key, r.URL.Query().Get("key")) {
-				v = Row{"record": y["id"], "total": y[doc.field(o.Total).Key]}
+				v = Row{"record": y["id"], "total": y[doc.field(o.Total).Key], "finished": full.offlineFinished(o, y)}
 			}
 		}
 		result(w, v, e)
@@ -463,7 +463,7 @@ func (a *Engine) offlineList(name string, o Offline) (Row, error) {
 		out["prices"] = prices
 		items = append(items, out)
 	}
-	out := Row{"name": name, "open": true, "head": h, "items": items, "days": o.Days, "gives": o.Session.Gives, "now": a.now().Format(time.RFC3339Nano), "form": a.offlineForm(o), "waiting": a.offlineWaiting(o, num(session["id"]))}
+	out := Row{"name": name, "open": true, "head": h, "items": items, "days": o.Days, "device": o.Devices != nil, "gives": o.Session.Gives, "now": a.now().Format(time.RFC3339Nano), "form": a.offlineForm(o), "waiting": a.offlineWaiting(o, num(session["id"]))}
 	if o.Lines.Group != "" {
 		groups := []Row{}
 		to := full.resource(of.field(o.Lines.Group).Ref)
@@ -650,8 +650,16 @@ func (a *Engine) checkOfflineTotal(o *Offline) error {
 
 // offlineForm tells the page how to work out a document as the server does.
 func (a *Engine) offlineForm(o Offline) Row {
-	full := a.writer()
-	form := Row{"route": o.Resource, "key": o.Key, "action": o.Action, "shapes": full.offlineShapes(o), "total": o.Total, "items": o.Lines, "asks": o.Asks, "payments": o.Payments}
+	shapes := a.writer().offlineShapes(o)
+	for _, list := range shapes {
+		for _, x := range list {
+			x["label"] = a.labelOf(x["label"].(string))
+			if text, ok := x["refusal"].(string); ok {
+				x["refusal"] = a.say(text)
+			}
+		}
+	}
+	form := Row{"route": o.Resource, "key": o.Key, "action": o.Action, "shapes": shapes, "total": o.Total, "items": o.Lines, "asks": o.Asks, "payments": o.Payments}
 	return form
 }
 
@@ -985,15 +993,67 @@ func (a *Engine) offlineHeard(o Offline, in Row, name string) error {
 func (a *Engine) offlineSaved(o Offline, s State, x offlineSold) Row {
 	r := a.resource(o.Resource)
 	for _, y := range s.where(o.Resource, r.field(o.Key).Key, x.Key) {
-		done := true
-		for name, v := range a.config.Actions[o.Action].Set {
-			if f := r.field(name); len(f.Enum) > 0 && y[f.Key] != v {
-				done = false
-			}
-		}
-		if total, _ := y[r.field(o.Total).Key].(float64); done && math.Abs(total-x.Total) < tiny {
+		if total, _ := y[r.field(o.Total).Key].(float64); a.offlineFinished(o, y) && math.Abs(total-x.Total) < tiny {
 			return y
 		}
+	}
+	return nil
+}
+
+// offlineFinished tells whether the action was done, and not only the document
+// saved.
+func (a *Engine) offlineFinished(o Offline, y Row) bool {
+	r := a.resource(o.Resource)
+	for name, v := range a.config.Actions[o.Action].Set {
+		if f := r.field(name); len(f.Enum) > 0 && y[f.Key] != v {
+			return false
+		}
+	}
+	return true
+}
+
+// takenIn is a document that came in, for a page that shows it. It is nothing
+// for somebody who may not read what was sent.
+func (v *view) takenIn(route string, id any) Row {
+	for _, name := range sortedKeys(v.a.config.Offline) {
+		o := v.a.config.Offline[name]
+		r := v.a.resource(route)
+		if o.Kept.Resource != route || r == nil {
+			continue
+		}
+		f, y := r.fieldOrNil(o.Kept.Data), v.a.state.find(route, num(id))
+		var x offlineSold
+		if f == nil || y == nil || json.Unmarshal([]byte(argString(y, f.Key)), &x) != nil {
+			return nil
+		}
+		full := v.a.main()
+		lines, paid := []Row{}, []Row{}
+		for _, l := range x.Lines {
+			line := Row{}
+			for _, k := range o.Lines.Keeps {
+				line[k] = l.Keeps[k]
+			}
+			for _, k := range o.Lines.Asks {
+				line[k] = l.Asks[k]
+			}
+			line["title"], line["quantity"], line["signed"] = l.Title, l.Quantity, v.a.offlinePriced(x.Head, l)
+			lines = append(lines, line)
+		}
+		if p := o.Payments; p != nil {
+			ways := full.resource(full.resource(p.Resource).field(p.Way).Ref)
+			for _, w := range x.Payments {
+				title := ""
+				if way := full.state.find(ways.Route, w.ID); way != nil {
+					title = full.recordTitle(*ways, way)
+				}
+				paid = append(paid, Row{"title": title, "amount": w.Amount})
+			}
+		}
+		asks := Row{}
+		for _, k := range o.Asks {
+			asks[k] = x.Asks[k]
+		}
+		return Row{"lines": lines, "payments": paid, "asks": asks, "total": x.Total, "made": x.Head.Made}
 	}
 	return nil
 }
