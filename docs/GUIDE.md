@@ -3916,7 +3916,7 @@ Installation adds compatible entities, fields, workflows and lifecycles. Conflic
 When you add fields, formulas or tables to an app, its saved records are brought up to date.
 
 - A new required field takes the value it copies with `from`, or else its `default`. If it has neither, the upgrade stops and names the field and the number of records.
-- A new required link can look for its record with `infer`. `{"match": {"txc_rate": "sol_rate"}, "add": {"txc_name": "{txc_rate}% tax"}}` links each line to the tax code with its rate, and adds that code when there is none.
+- A new required link can look for its record with `infer`. `{"match": {"txc_rate": "sol_rate"}, "add": {"txc_name": "{txc_rate}% tax"}}` links each line to the tax code with its rate, and adds that code when there is none. An optional link takes `"look": true` instead: it is filled when exactly one record matches, and stays empty otherwise.
 - Documents that get instalments keep their due date and have one part. New terms count from the next document.
 - Formulas are calculated again.
 - When a record in `Records` gives a value for the new field, that record takes it instead of the default.

@@ -25,7 +25,7 @@ func office(t *testing.T, change ...string) string {
 	model := "[" + strings.Join([]string{
 		table("users", "user_usr", "usr", field("usr_name", "string", "")),
 		table("staff", "staff_sta", "sta", field("sta_name", "string", ""), field("sta_usr_fk", "integer", `,"unique":true`+optional), field("sta_sta_boss_fk", "integer", `,"ref":"staff","key":"boss"`+optional),
-			field("sta_tbl_fk", "integer", optional), field("sta_paid", "boolean", `,"default":true`), field("sta_start", "date", `,"default":"2026-01-01"`), field("sta_end", "date", optional), field("sta_ready", "date", derived)),
+			field("sta_tbl_fk", "integer", optional), field("sta_paid", "boolean", `,"default":true`), field("sta_start", "date", `,"default":"2026-01-01"`), field("sta_end", "date", optional), field("sta_ready", "date", derived), field("sta_usr_same_fk", "integer", `,"ref":"users","key":"same","infer":{"match":{"usr_name":"sta_name"},"look":true}`+derived), field("sta_wag_fk", "integer", `,"infer":{"match":{"wag_usr_fk":"sta_usr_fk"},"look":true}`+derived)),
 		table("tables", "table_tbl", "tbl", field("tbl_name", "string", "")),
 		table("opens", "open_opn", "opn", field("opn_tbl_fk", "integer", ""), field("opn_position", "integer", ""), field("opn_day", "string", `,"enum":["Monday","Tuesday","Wednesday","Thursday","Friday","Saturday","Sunday"]`), field("opn_from", "string", `,"pattern":"^([01][0-9]|2[0-3]):[0-5][0-9]$"`), field("opn_to", "string", `,"pattern":"^([01][0-9]|2[0-3]):[0-5][0-9]$"`)),
 		table("shut", "shut_shu", "shu", field("shu_tbl_fk", "integer", ""), field("shu_position", "integer", ""), field("shu_date", "date", "")),
@@ -123,6 +123,7 @@ func TestPeopleAreChecked(t *testing.T) {
 		{`"every":"week"`, `"every":"day"`, "week or month"},
 		{`"latest":{"wag_from":"hou_date"}`, `"latest":{"wag_from":"hou_hours"}`, "invalid inference"},
 		{`"look":true,"live":true`, `"live":true`, "invalid inference"},
+		{`"match":{"wag_usr_fk":"sta_usr_fk"},"look":true`, `"match":{"wag_usr_fk":"sta_usr_fk"},"latest":{"wag_from":"sta_start"},"look":true`, "invalid inference"},
 		{`"default":0,"minimum":0`, `"default":"many","minimum":0`, "invalid default for knd_below"},
 		{`"Since":{"sta_end":"mon_from"}`, `"Since":{"sta_name":"mon_from"}`, "invalid workflow"},
 	} {
@@ -178,6 +179,9 @@ func TestPeople(t *testing.T) {
 		return d.post(who, "/api/actions/"+name, fmt.Sprintf(`{"id":%d,"version":%v}`, id, row(route, id)["version"]), want)
 	}
 
+	// A link that is new finds the one record it can be. Tim has two wages.
+	is("staff", 12, "same", 2.0)
+	is("staff", 13, "wag_fk", nil)
 	// Four working days are counted for a week, because Friday is free.
 	is("leave", 1, "days", 4.0)
 	is("leave", 1, "rgt_fk", 1.0)

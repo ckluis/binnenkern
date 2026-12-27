@@ -28,7 +28,9 @@ type Infer struct {
 	Always bool              `json:"always,omitempty"`
 	If     string            `json:"if,omitempty"`
 	// Look only finds a record, and leaves the link empty when there is none.
-	// It can find a line, such as the hours a service level allows.
+	// It can find a line, such as the hours a service level allows. Without
+	// Always it only fills the link of records from before the field existed,
+	// and leaves it empty when several records match.
 	Look bool `json:"look,omitempty"`
 	// Latest picks the last one that applies on a day, such as a salary with a
 	// first day. It pairs that date with a date of this record.
@@ -180,7 +182,7 @@ func (a *Engine) checkInfer() error {
 				continue
 			}
 			to := a.resource(f.Ref)
-			if to == nil || f.Optional && !f.Infer.Always || len(f.Infer.Match) == 0 || f.Infer.Look && (!f.Infer.Always || !f.Optional || len(f.Infer.Add) > 0) {
+			if to == nil || f.Optional && !f.Infer.Always && !f.Infer.Look || len(f.Infer.Match) == 0 || f.Infer.Look && (!f.Optional || len(f.Infer.Add) > 0) || !f.Infer.Always && f.Infer.Look && len(f.Infer.Latest)+len(f.Infer.Until)+len(f.Infer.Upto)+len(f.Infer.Wide) > 0 {
 				return fmt.Errorf("invalid inference for %s", f.Name)
 			}
 			if f.Infer.Always {
@@ -640,6 +642,9 @@ func (a *Engine) kept(s *State, r Resource, f Field, x Row) Row {
 		slices.SortStableFunc(found, func(x, y Row) int {
 			return strings.Compare(argString(y, to.field(theirs).Key), argString(x, to.field(theirs).Key))
 		})
+	}
+	if len(found) > 1 && f.Infer.Look && !f.Infer.Always {
+		return nil
 	}
 	if len(found) > 0 {
 		return found[0]
