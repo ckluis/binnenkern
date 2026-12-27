@@ -1048,8 +1048,13 @@ func (v *view) dependsOn(route string, f Field) Row {
 			return Row{"own": own, "ref": f.Agrees[own]}
 		}
 	}
+	// What the server does not hold against a record is no reason to leave it out:
+	// a manager with other working days, or a link with a role of its own.
+	if f.Ref == route {
+		return nil
+	}
 	for _, p := range target.Fields {
-		if parent := v.a.resource(p.Ref); parent != nil && p.Ref != f.Ref && !p.Optional && p.Ref != v.a.config.IdentityResource {
+		if parent := v.a.resource(p.Ref); parent != nil && p.Ref != f.Ref && !p.Optional && !p.Loose && !p.Derived && p.Name == target.prefix()+"_"+parent.prefix()+"_fk" && p.Ref != v.a.config.IdentityResource {
 			key := r.prefix() + "_" + parent.prefix() + "_fk"
 			if own := r.field(key); own != nil && own.From == "" && own.Ref == p.Ref {
 				return Row{"own": key, "ref": p.Name}

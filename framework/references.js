@@ -107,7 +107,8 @@
    close();show()
   }
   input.addEventListener('focus',()=>input.select())
-  input.addEventListener('click',begin)
+  // Safari drops the selection again when the mouse button comes up.
+  input.addEventListener('click',()=>{if(!open&&input.selectionStart===input.selectionEnd)input.select();begin()})
   input.addEventListener('blur',leave)
   // What is typed here is a search and no value of the form.
   for(const kind of ['input','change'])input.addEventListener(kind,e=>{e.stopPropagation();if(kind==='input'){begin();look()}})
