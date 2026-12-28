@@ -248,6 +248,53 @@ func TestAssistantAnswers(t *testing.T) {
 	a.do("GET", fmt.Sprintf("/api/assistant?chat=%d", x.ID), "", 404)
 }
 
+// Whoever may change the fields of a record hears how, also when an action has
+// more of the words of the question. A small model said that it was impossible.
+func TestAssistantFindsHowToChangeAField(t *testing.T) {
+	a := newAdvice(t)
+	type way struct {
+		Name, Use, Description string
+	}
+	found := func(who, words string) (ways []way, list map[string]any) {
+		t.Helper()
+		a.will(uses("find", fmt.Sprintf(`{"words":%q}`, words)), replies("Fine."))
+		a.ask(who, "How?")
+		var x struct {
+			Lists []map[string]any
+			Tools []way
+		}
+		if e := json.Unmarshal([]byte(a.model.last().Text), &x); e != nil {
+			t.Fatal(e, a.model.last().Text)
+		}
+		if len(x.Lists) > 0 {
+			list = x.Lists[0]
+		}
+		return x.Tools, list
+	}
+	for _, words := range []string{"win deal", "set deal stage", "stage", "deals"} {
+		ways, list := found("root", words)
+		i := slices.IndexFunc(ways, func(x way) bool { return x.Name == "update_deals" })
+		if i < 0 || i > 1 || ways[i].Use != "change" || !strings.Contains(ways[i].Description, "only the fields that change") || list["list"] != "deals" || list["to_edit"] != "change with the name update_deals" || list["to_add"] != "change with the name create_deals" {
+			t.Errorf("%s: %v %v", words, ways, list)
+		}
+	}
+	// Cy sees no deals, and hears of no way.
+	if ways, list := found("cy", "deals"); len(ways) != 0 || list != nil {
+		t.Error(ways, list)
+	}
+	a.will(uses("change", `{"name":"update_deals","in":{"dea_id":1,"dea_version":1,"dea_stage":"Won"}}`))
+	x := a.ask("root", "Set the stage of DEA-1 to Won")
+	if x.State != "waiting" || !strings.Contains(x.String(), "Stage Open Won") {
+		t.Fatal(x)
+	}
+	a.will(replies("Done."))
+	a.tell("root", 200, "chat", fmt.Sprint(x.ID), "turn", fmt.Sprint(x.Items[len(x.Items)-1].ID), "do", "approve")
+	a.token = "root"
+	if got := a.get("/api/deals/1"); !strings.Contains(got, `"dea_stage":"Won"`) {
+		t.Fatal(got)
+	}
+}
+
 func TestAssistantHasTheRightsOfThePerson(t *testing.T) {
 	a := newAdvice(t)
 	// Cy sees no deals, whatever the model tries.
