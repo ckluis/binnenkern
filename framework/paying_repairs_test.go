@@ -146,7 +146,7 @@ func TestPayingPageOfAnotherAccount(t *testing.T) {
 	one := x.offer(1, "Lamps", true)
 	x.begin(x.zoe, one, "120")
 	x.m.other("acct_another")
-	x.connect(200, "do", "key", "mode", "test", "key", mockKey)
+	x.connect(200, "do", "key", "mode", "test", "key", mockOther)
 	x.connect(200, "do", "settings", "into", "1", "party", "1")
 	x.later(5 * time.Minute)
 	x.round()
@@ -203,7 +203,7 @@ func TestPayingWithAnotherAccount(t *testing.T) {
 		x.m.lost = false
 		x.autos(payStarting)
 		back := x.m.other("acct_another")
-		x.connect(200, "do", "key", "mode", "test", "key", mockKey)
+		x.connect(200, "do", "key", "mode", "test", "key", mockOther)
 		if now := x.a.payKept.value; now.Account == name || now.Secret != "" {
 			t.Fatal(silent, "the same account", now.Account)
 		}
@@ -364,5 +364,103 @@ func TestPayingWithoutAReadableKey(t *testing.T) {
 	}
 	if said != 1 {
 		t.Fatal("said", said, "times")
+	}
+}
+
+// Two movements that are new in one look are both kept.
+func TestPayingTwoMovementsAtOnce(t *testing.T) {
+	x := newCounter(t, true)
+	one := x.offer(1, "Lamps", true)
+	cs := x.begin(x.zoe, one, "120")
+	x.m.pays(cs, "card")
+	pi := x.m.sessions[cs]["payment_intent"].(string)
+	x.m.back(pi, 2000, "")
+	x.later(2 * time.Minute)
+	x.round()
+	x.moves("Payment 120 Booked fee 2.05", "Refund 20 Booked fee 0")
+	x.opens(one, 20)
+	x.m.back(pi, 1000, "")
+	x.m.back(pi, 500, "")
+	x.later(2 * time.Hour)
+	x.connect(200, "do", "ask")
+	x.round()
+	x.moves("Payment 120 Booked fee 2.05", "Refund 20 Booked fee 0", "Refund 10 Booked fee 0", "Refund 5 Booked fee 0")
+	x.opens(one, 35)
+}
+
+// The fee that comes later is asked for before another account takes over, and
+// when the first one is back.
+func TestPayingFeeOfAnotherAccount(t *testing.T) {
+	x := newCounter(t, true)
+	x.m.late = true
+	one := x.offer(1, "Lamps", true)
+	cs := x.begin(x.zoe, one, "120")
+	x.m.pays(cs, "card")
+	x.later(2 * time.Minute)
+	x.round()
+	x.moves("Payment 120 Booked")
+	back := x.m.other("acct_another")
+	x.connect(200, "do", "key", "mode", "test", "key", mockOther)
+	x.later(5 * time.Minute)
+	x.round()
+	holds(t, x.payment(1)["detail"].(string), "costs may be missing")
+	back()
+	x.m.intents[x.m.sessions[cs]["payment_intent"].(string)]["latest_charge"].(Row)["balance_transaction"] = x.m.balance(12000, 205, "usd")
+	x.connect(200, "do", "key", "mode", "test", "key", mockKey)
+	x.connect(200, "do", "settings", "into", "1", "party", "1")
+	x.later(5 * time.Minute)
+	x.round()
+	if n := x.a.state.size("moves"); n != 2 || x.payment(1)["detail"] != nil {
+		t.Fatal(n, x.payment(1))
+	}
+	x.opens(one, 0)
+}
+
+// The account changes while a page of the first one is made.
+func TestPayingPageWhileTheAccountChanges(t *testing.T) {
+	x := newCounter(t, true)
+	one := x.offer(1, "Lamps", true)
+	x.m.during = func() {
+		x.m.other("acct_another")
+		x.connect(200, "do", "key", "mode", "test", "key", mockOther)
+		x.connect(200, "do", "settings", "into", "1", "party", "1")
+		x.round()
+	}
+	x.zoe.post(fmt.Sprintf("/portal/offers/%d/pay", one), 422, "amount", "120")
+	for range 3 {
+		if y := x.payment(1); y["status"] != payOpen || y["waits"] != true {
+			t.Fatal(y)
+		}
+		x.zoe.post(fmt.Sprintf("/portal/offers/%d/pay", one), 422, "amount", "120")
+		x.later(10 * time.Minute)
+		x.round()
+	}
+	x.later(2 * time.Hour)
+	x.round()
+	if y := x.payment(1); y["status"] != payOpen || y["waits"] == true {
+		t.Fatal(y)
+	}
+}
+
+// Money that arrives after days and cannot be kept is tried for two days more.
+func TestPayingLateMoneyThatCannotBeKept(t *testing.T) {
+	x := newCounter(t, true, planned(`{"name":"mov_key","label":"Key","type":"string"`, `{"name":"mov_key","label":"Key","limit":4,"type":"string"`)...)
+	x.d.post("boss", "/api/plans", `{"pln_name":"Lamps","pln_shp_fk":1}`, 200)
+	cs := x.begin(x.zoe, x.bill(1, 0), "120")
+	x.m.pays(cs, "debit")
+	x.later(5 * 24 * time.Hour)
+	pi := x.m.intents[x.m.sessions[cs]["payment_intent"].(string)]
+	charge := pi["latest_charge"].(Row)
+	x.m.sessions[cs]["payment_status"], pi["status"], charge["status"] = "paid", "succeeded", "succeeded"
+	charge["balance_transaction"] = x.m.balance(12000, 205, "usd")
+	x.round()
+	if y := x.payment(1); y["status"] != payWorking || y["waits"] != true {
+		t.Fatal(y)
+	}
+	holds(t, x.payment(1)["detail"].(string), "cannot be kept here")
+	x.later(49 * time.Hour)
+	x.round()
+	if y := x.payment(1); y["status"] != payWorking || y["waits"] == true {
+		t.Fatal(y)
 	}
 }

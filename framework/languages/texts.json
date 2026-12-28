@@ -1640,6 +1640,7 @@
   "This was decided already.",
   "This was done lately.",
   "This was paid with another account than the one that is used now. Look there whether the money went back, before you refund it in another way.",
+  "This was paid with another key, so its costs may be missing.",
   "This was saved already, but with another amount, as number {1}. Look at that one first.",
   "This was started with another key, so nobody can ask how it ended.",
   "This was started with the connection, and goes on when it is back.",

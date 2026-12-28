@@ -639,6 +639,10 @@ func (root *Engine) payRewake() error {
 			root.wake(num(y["id"]))
 		}
 	}
+	// Of what was paid, the fee may still be missing.
+	for _, y := range root.state.where(c.list.Route, c.list.field(c.Payments.Waits).Key, true) {
+		root.wake(num(y["id"]))
+	}
 	return nil
 }
 

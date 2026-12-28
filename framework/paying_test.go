@@ -22,6 +22,7 @@ import (
 // These look like keys, and belong to nobody.
 const (
 	mockKey    = "sk_test_" + "standinstandin1234"
+	mockOther  = "sk_test_" + "standinstandin5678"
 	mockLive   = "sk_live_" + "standinstandin9999"
 	mockSecret = "whsec_" + "standinstandinstandin"
 )
@@ -54,6 +55,10 @@ type mockStripe struct {
 	lost bool
 	// account is who the key is for.
 	account string
+	// only is the one key that works, when there is another account.
+	only string
+	// during happens once, while a page is made.
+	during func()
 }
 
 func newMockStripe(t *testing.T, now func() time.Time) *mockStripe {
@@ -68,6 +73,10 @@ func (m *mockStripe) fail(w http.ResponseWriter, code int, kind, word string) {
 	w.Write(encode(Row{"error": Row{"type": kind, "code": word, "message": "Your key " + mockKey + " is part of this message"}}))
 }
 func (m *mockStripe) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if f := m.during; f != nil && r.Method == "POST" && r.URL.Path == "/v1/checkout/sessions" {
+		m.during = nil
+		defer f()
+	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	raw, _ := io.ReadAll(r.Body)
@@ -78,7 +87,7 @@ func (m *mockStripe) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case m.down:
 		w.WriteHeader(503)
 		return
-	case key != mockKey && key != mockLive:
+	case key != mockKey && key != mockLive && key != mockOther || m.only != "" && key != m.only:
 		m.fail(w, 401, "invalid_request_error", "api_key_invalid")
 		return
 	case r.Header.Get("Stripe-Version") != stripeVersion:
@@ -236,11 +245,13 @@ func (m *mockStripe) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 }
 
 // other goes over to an account that knows nothing of this one, and gives the
-// way back.
+// way back. The key of the first account does not work meanwhile.
 func (m *mockStripe) other(name string) func() {
 	was, sessions, intents, refunds, events := m.account, m.sessions, m.intents, m.refunds, m.events
+	m.only = mockOther
 	m.account, m.sessions, m.intents, m.refunds, m.events = name, map[string]Row{}, map[string]Row{}, nil, nil
 	return func() {
+		m.only = ""
 		m.account, m.sessions, m.intents, m.refunds, m.events = was, sessions, intents, refunds, events
 	}
 }
