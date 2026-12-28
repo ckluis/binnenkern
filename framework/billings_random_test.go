@@ -43,9 +43,10 @@ func TestBillingsInAnyOrder(t *testing.T) {
 		seeds = append(seeds, first+n)
 	}
 	if first == 1 {
-		// Rounds that went wrong once: days that were never billed again, and a
-		// change that was right only when it was planned twice.
-		seeds = append(seeds, 1372, 7106, 8308, 12499)
+		// Rounds that went wrong once: days that were never billed again, a
+		// change that was right only when it was planned twice, and days after a
+		// pause that took the whole first period.
+		seeds = append(seeds, 1372, 7106, 8308, 12499, 13905)
 	}
 	for n, seed := range seeds {
 		if n%20 == 0 {

@@ -870,7 +870,10 @@ func (a *Engine) planBill(s *State, b Billing, r, of, line *Resource, id int) er
 				if begun && start.After(from) {
 					from = start
 				}
-			} else if begun && (start.After(from) || !running && start.Before(from)) {
+			} else if begun && (start.After(from) || (!running || len(rests) > 0 && l.From != "" && old != nil) && start.Before(from)) {
+				// A line that joined later has its own first day. This one was
+				// there from the start, and a pause can be why nothing of it is
+				// billed while other lines are.
 				from = start
 			}
 			if ownDay && (own.After(from) || billed || running || begun) {
