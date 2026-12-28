@@ -75,7 +75,7 @@ func TestMergeOldLineTied(t *testing.T) {
 func TestMergeOldLinkEdited(t *testing.T) {
 	for _, c := range [][2]int{{1, 2}, {2, 1}} {
 		t.Run(fmt.Sprint("of customer ", c[0]), func(t *testing.T) {
-			a, _ := mergeable(t, doubled(t, `{"name":"bil_amount"`, `{"name":"bil_bil_before_fk","label":"before","type":"integer","description":"A field.","optional":true},{"name":"bil_amount"`))
+			a, _ := mergeable(t, doubled(t, `"name":"Doubled"`, fmt.Sprintf(`"name":"Doubled%d"`, c[0]), `{"name":"bil_amount"`, `{"name":"bil_bil_before_fk","label":"before","type":"integer","description":"A field.","optional":true},{"name":"bil_amount"`))
 			one := a.made("bills", "bil", fmt.Sprintf(`{"bil_name":"A","bil_cus_fk":%d,"bil_amount":100}`, c[1]))
 			two := a.made("bills", "bil", fmt.Sprintf(`{"bil_name":"B","bil_cus_fk":%d,"bil_bil_before_fk":%d,"bil_amount":100}`, c[0], one))
 			a.join("customers", 1, 2, "", 200)
@@ -317,7 +317,7 @@ func TestMergeRandom(t *testing.T) {
 func TestMergeErasedPersonHolds(t *testing.T) {
 	for _, same := range []bool{true, false} {
 		t.Run(fmt.Sprint("same customer ", same), func(t *testing.T) {
-			a, _ := mergeable(t, doubled(t))
+			a, _ := mergeable(t, doubled(t, `"name":"Doubled"`, fmt.Sprintf(`"name":"Doubled%t"`, same)))
 			p := 1
 			if same {
 				p = a.made("persons", "per", `{"per_name":"P","per_cus_fk":2}`)

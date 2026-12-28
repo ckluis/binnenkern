@@ -10,10 +10,11 @@ import (
 )
 
 func TestRolesPostgres(t *testing.T) {
-	dsn := os.Getenv("BK_TEST_TEMP_DATABASE")
+	dsn := os.Getenv("BK_LINES_TEST_DATABASE")
 	if dsn == "" {
-		t.Skip("temporary migrated database only")
+		t.Skip("needs BK_LINES_TEST_DATABASE")
 	}
+	open(t, bk.Options{Dir: "../apps/fieldwork", DatabaseURL: dsn, InitDatabase: true})
 	compareStorage(t, dsn)
 	verifyRelayDB(t, dsn)
 	a := open(t, bk.Options{Dir: "../apps/fieldwork", DatabaseURL: dsn})

@@ -1,0 +1,11 @@
+# Tests that could use PostgreSQL, and need only files. TestEveryTestIsListed
+# reads this. Every other test that can use a database is in one of the scripts
+# next to this file, so that it runs with one.
+
+TestCalls               # TestCallsOutside does the same with PostgreSQL
+TestCompaniesDealOnce   # breaks the files on purpose
+TestKeyIsKeptEncrypted  # looks in the file with the data
+
+# These serve a page for a test in a browser, and skip without it.
+TestFitting
+TestPassages

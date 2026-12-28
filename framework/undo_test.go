@@ -118,5 +118,5 @@ func TestUndo(t *testing.T) {
 	if x := a.one(at(two)); x["buy_name"] != "Saw" {
 		t.Fatal(x)
 	}
-	check(at(one), at(two))
+	check("/api/"+at(one), "/api/"+at(two))
 }
