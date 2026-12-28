@@ -736,3 +736,84 @@ func TestMeetingsKeepTheirRules(t *testing.T) {
 	c.d.post("ben", "/api/meetings", `{"mee_name":"Long","mee_start":"2027-05-03T08:00:00Z","mee_end":"2027-06-03T08:01:00Z"}`, 422)
 	c.d.post("ben", "/api/meetings", `{"mee_name":"None","mee_start":"2027-05-03T08:00:00Z","mee_end":"2027-05-03T08:00:00Z"}`, 422)
 }
+
+// Forgetting somebody empties the meetings about them: the title, the place, the
+// text and the guests go. Colleagues and other meetings stay.
+func TestForgottenMeetings(t *testing.T) {
+	c := newAgenda(t)
+	ids := []int{}
+	for range 2 {
+		ids = append(ids, num(c.do("ben", 200, `{"do":"plan","title":"Talk with Quill","start":"2026-12-21T10:00","minutes":30}`)["id"]))
+	}
+	a := c.d.a.as(Identity{User: 2, Role: "admin"}).main()
+	p, s := a.planner(), a.state.clone()
+	for i, id := range ids {
+		x := s.edit(p.meetings.Route, id)
+		x[p.about], x[p.place], x[p.text] = fmt.Sprintf("customers/%d", i+1), "Quill street", "Ring Quill"
+		n := float64(900 + i)
+		s.put(p.people.Route, Row{"id": n, "version": 1.0, p.of: float64(id), p.address: "quill@shop.example"})
+		s.put(p.people.Route, Row{"id": n + 10, "version": 1.0, p.of: float64(id), p.user: 3.0})
+	}
+	guests := func(id int) (n, colleagues int) {
+		for _, y := range s.where(p.people.Route, p.of, float64(id)) {
+			if n++; num(y[p.user]) > 0 {
+				colleagues++
+			}
+		}
+		return
+	}
+	n, colleagues := guests(ids[0])
+	gone := a.eraseMeetings(&s, "customers/1")
+	if len(gone) != 2 || colleagues == 0 || n != colleagues+1 {
+		t.Fatal(gone, n, colleagues)
+	}
+	x := s.find(p.meetings.Route, ids[0])
+	if x[p.title] != fmt.Sprintf("Removed %d", ids[0]) || x[p.place] != nil || x[p.text] != nil || x[p.canceled] != true {
+		t.Error(x)
+	}
+	if left, same := guests(ids[0]); left != colleagues || same != colleagues {
+		t.Error("people left:", left, same)
+	}
+	x = s.find(p.meetings.Route, ids[1])
+	if left, _ := guests(ids[1]); left != n || x[p.title] != "Talk with Quill" || x[p.place] != "Quill street" || x[p.text] != "Ring Quill" {
+		t.Error("the other meeting:", x, left)
+	}
+}
+
+// A schedule runs for records that have one kind of record and not another.
+func TestWhomAScheduleConcerns(t *testing.T) {
+	field := func(name, kind, ref string) Field { return Field{Name: name, Key: name[4:], Type: kind, Ref: ref} }
+	a := &Engine{model: []Resource{
+		{Route: "customers", Table: "customer_cus", Fields: []Field{field("cus_id", "integer", "")}},
+		{Route: "deals", Table: "deal_dea", Fields: []Field{field("dea_id", "integer", ""), field("dea_customer", "integer", "customers")}},
+		{Route: "bills", Table: "bill_bil", Fields: []Field{field("bil_id", "integer", ""), field("bil_customer", "integer", "customers")}},
+		{Route: "letters", Table: "letter_let", Fields: []Field{field("let_id", "integer", ""), field("let_customer", "integer", "customers")}},
+	}}
+	of := func(customers ...float64) (out []Row) {
+		for i, id := range customers {
+			out = append(out, Row{"id": float64(i + 1), "customer": id})
+		}
+		return
+	}
+	a.state = State{Rows: map[string][]Row{"customers": {{"id": 1.0}, {"id": 2.0}, {"id": 3.0}, {"id": 4.0}}, "bills": of(2, 3, 3), "letters": of(3, 4), "deals": of(4, 3, 2, 1)}}
+	having, without := map[string]string{"bills": ""}, map[string]string{"letters": ""}
+	for _, x := range []struct {
+		about string
+		of    Routine
+		want  string
+	}{
+		{"all", Routine{Resource: "customers"}, "1 2 3 4"},
+		{"having", Routine{Resource: "customers", Having: having}, "2 3"},
+		{"without", Routine{Resource: "customers", Without: without}, "1 2"},
+		{"both", Routine{Resource: "customers", Having: having, Without: without}, "2"},
+		{"through a link", Routine{Resource: "deals", Of: "dea_customer", Having: having, Without: without}, "3"},
+	} {
+		var ids []string
+		for _, y := range a.chosenBy(x.of) {
+			ids = append(ids, fmt.Sprint(y["id"]))
+		}
+		if got := strings.Join(ids, " "); got != x.want {
+			t.Errorf("%s: %s, wanted %s", x.about, got, x.want)
+		}
+	}
+}
