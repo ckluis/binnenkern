@@ -115,11 +115,14 @@ func (a *Engine) addRecords(s *State) error {
 	return nil
 }
 
-// spare gives a text a number when it is taken.
+// spare gives a text a number when it is taken, such as rate_2 or Gift card 2.
 func spare(text string, taken func(string) bool) string {
-	out := text
+	out, join := text, "_"
+	if strings.Contains(text, " ") {
+		join = " "
+	}
 	for n := 2; taken(out); n++ {
-		out = fmt.Sprintf("%s_%d", text, n)
+		out = fmt.Sprintf("%s%s%d", text, join, n)
 	}
 	return out
 }

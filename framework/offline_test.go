@@ -487,7 +487,7 @@ func TestLooksAgain(t *testing.T) {
 	x.token = "ada"
 	has(t, x.do("GET", "/api/sales/1", "", 200), `"sal_amount":2.97`, `"sal_most":20`)
 	x.o.Dir = stall(t, `"pay":{"Description":"Pay.",`, `"pay":{"Description":"Pay.","Again":["sln_price"],`)
-	x.o.File, x.o.CheckOnly = "", true
+	x.o.File, x.o.DatabaseURL, x.o.CheckOnly = "", "", true
 	if _, e := bk.Open(x.o); e == nil || !strings.Contains(e.Error(), "Again") {
 		t.Fatal(e)
 	}
