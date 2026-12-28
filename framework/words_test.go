@@ -24,7 +24,7 @@ var englishFuncs = regexp.MustCompile(`^(check|validate)([A-Z]|$)`)
 // names of texts that a page shows.
 var saysTo = map[string]bool{"say": true, "sayWith": true, "with": true, "refuse": true, "badRequest": true, "Errorf": true}
 var spokenKeys = map[string]bool{"Title": true, "Text": true, "Wrong": true, "Done": true, "Note": true, "Problem": true, "Error": true, "Button": true, "Label": true, "Reason": true}
-var wordLists = map[string]bool{"spans": true, "comparisons": true, "reportHows": true, "reportSteps": true, "reportCharts": true, "wordOrder": true, "shareWords": true, "ownKinds": true}
+var wordLists = map[string]bool{"mailWords": true, "spans": true, "comparisons": true, "reportHows": true, "reportSteps": true, "reportCharts": true, "wordOrder": true, "shareWords": true, "ownKinds": true}
 
 // frameworkWords reads the texts of the framework from its own source, so a
 // new one cannot be forgotten.

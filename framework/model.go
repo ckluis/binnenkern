@@ -512,7 +512,10 @@ type Options struct {
 	Calls CallServer `json:"-"`
 	// ModelAddresses replaces where a provider of models is reached, by its
 	// word, such as anthropic. It is for a relay of your own and for tests.
-	ModelAddresses            map[string]string
+	ModelAddresses map[string]string
+	// MailAddresses does the same for the providers of mailboxes, google and
+	// microsoft.
+	MailAddresses             map[string]string
 	StrictText, ReplayPrivacy bool
 	PrivacyKey                []byte
 	Protect                   bool
@@ -565,6 +568,9 @@ type Engine struct {
 	boxesDone     chan struct{}
 	boxWork       boxWork
 	boxLocks      boxLocks
+	signedMail    mailSigned
+	stopSigned    context.CancelFunc
+	signedDone    chan struct{}
 	stopSchedules context.CancelFunc
 	schedulesDone chan struct{}
 	// automatedAt is the state in which no automation had anything to do, and
@@ -972,6 +978,7 @@ func Open(o Options) (*Engine, error) {
 		a.startDelivery()
 		a.startMail()
 		a.startBoxes()
+		a.startSigned()
 		a.startSchedules()
 		a.startAutomations()
 		a.startSends()
@@ -1036,6 +1043,11 @@ func (a *Engine) Close() {
 		a.calling.close(a.opt.Calls, a.callRoom)
 	}
 	a.outsideRead.close()
+	if a.stopSigned != nil {
+		a.stopSigned()
+		<-a.signedDone
+		a.stopSigned = nil
+	}
 	if a.stopBoxes != nil {
 		a.stopBoxes()
 		<-a.boxesDone

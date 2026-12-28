@@ -240,8 +240,13 @@ func (a *Engine) localSecret(create bool) (string, error) {
 // connectionKey encrypts the key or reads it. It belongs to its provider, so
 // nobody can send it to another one by changing a word in the database.
 func (a *Engine) connectionKey(x *connection, value string, seal bool) (string, error) {
-	about := "assistant/key/" + x.Provider
-	if !x.Local {
+	return a.sealed("assistant/key/"+x.Provider, x.Local, value, seal)
+}
+
+// sealed encrypts something or reads it, with the privacy key or with the file
+// of this server.
+func (a *Engine) sealed(about string, local bool, value string, seal bool) (string, error) {
+	if !local {
 		return a.crypt(value, about, seal)
 	}
 	secret, e := a.localSecret(seal)

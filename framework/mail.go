@@ -610,7 +610,7 @@ func (a *Engine) composeOver(route string, id, template int, period string) Row 
 	for _, p := range who {
 		people = append(people, Row{"name": p.name, "address": p.address, "value": p.String()})
 	}
-	out := Row{"about": joinRecord(route, id), "route": route, "id": id, "number": numberOf(r, id), "title": a.recordTitle(*r, x), "href": a.mailPath(route, id), "people": people, "to": "", "copy": "", "subject": "", "body": "", "template": 0, "templates": []Row{}, "document": nil, "period": "", "then": nil, "files": []Row{}, "from": a.sender(), "ready": a.main().opt.Mailer != nil, "hold": int(mailHold / time.Second)}
+	out := Row{"about": joinRecord(route, id), "route": route, "id": id, "number": numberOf(r, id), "title": a.recordTitle(*r, x), "href": a.mailPath(route, id), "people": people, "to": "", "copy": "", "subject": "", "body": "", "template": 0, "templates": []Row{}, "document": nil, "period": "", "then": nil, "files": []Row{}, "from": a.sender(), "ready": a.leavesFrom(route, id), "hold": int(mailHold / time.Second)}
 	if len(who) > 0 {
 		out["to"] = who[0].String()
 		if out["ready"] == false {
@@ -782,7 +782,7 @@ func (a *Engine) email(form url.Values, uploads ...receivedFile) (Row, error) {
 	switch {
 	case do == "cancel" && did != "" && did == rule.Then && slices.Contains([]string{mailQueued, mailFailed}, status):
 		next = rule.Back
-	case do == "retry" && a.main().opt.Mailer != nil && (status == mailKept || status == mailCanceled && did != "" && did == rule.Then):
+	case do == "retry" && a.leavesFrom(route, record) && (status == mailKept || status == mailCanceled && did != "" && did == rule.Then):
 		next = rule.Then
 	}
 	if y := a.state.find(route, record); next != "" && a.permits(next, true, a.policy == nil) && a.unavailable(next, y, a.policy == nil) == "" {
@@ -802,7 +802,11 @@ func (a *Engine) email(form url.Values, uploads ...receivedFile) (Row, error) {
 		delete(y, m.next)
 		delete(y, m.detail)
 	case do == "retry" && slices.Contains([]string{mailFailed, mailKept, mailCanceled}, status) && argString(x, m.to) != erasedMail:
-		if a.main().opt.Mailer == nil {
+		if signed, leaves, e := a.leavesBy(a.post().letterBox(route, record)); e != nil {
+			return nil, e
+		} else if signed != nil && !leaves {
+			return nil, errors.New(mailOnlyRead)
+		} else if !leaves {
 			return nil, fmt.Errorf("no mail server is set up yet")
 		}
 		y[m.status], y[m.tries], y[m.next] = mailQueued, 0.0, a.now().Format(time.RFC3339Nano)
@@ -1176,6 +1180,7 @@ func (a *Engine) emails(route string, id int) Row {
 	if m == nil || !a.readsMail(route, id) {
 		return nil
 	}
+	leaves := a.leavesFrom(route, id)
 	k := a.filing()
 	about, items := joinRecord(route, id), []Row{}
 	p := a.post()
@@ -1233,10 +1238,10 @@ func (a *Engine) emails(route string, id int) Row {
 			y := p.copyOf(&p.full.state, num(x["id"]))
 			gone = y != nil && goneFrom(p.copies().place(y))
 		}
-		items = append(items, Row{"id": x["id"], "gone": gone, "closed": closed, "from": show(argString(x, m.from)), "incoming": !inside, "fresh": status == mailReceived && a.mayMail(route), "to": show(argString(x, m.to)), "copy": show(argString(x, m.copy)), "toNames": namesOf(show(argString(x, m.to))), "copyNames": namesOf(show(argString(x, m.copy))), "subject": argString(x, m.subject), "rule": argString(x, m.rule), "body": body, "styled": shaped, "files": files, "status": status, "detail": a.words().message(argString(x, m.detail)), "at": argString(x, m.at), "author": author, "by": by, "href": href, "erased": erased, "cancel": mine && (status == mailQueued || status == mailFailed), "retry": mine && !erased && a.main().opt.Mailer != nil && slices.Contains([]string{mailFailed, mailKept, mailCanceled}, status)})
+		items = append(items, Row{"id": x["id"], "gone": gone, "closed": closed, "from": show(argString(x, m.from)), "incoming": !inside, "fresh": status == mailReceived && a.mayMail(route), "to": show(argString(x, m.to)), "copy": show(argString(x, m.copy)), "toNames": namesOf(show(argString(x, m.to))), "copyNames": namesOf(show(argString(x, m.copy))), "subject": argString(x, m.subject), "rule": argString(x, m.rule), "body": body, "styled": shaped, "files": files, "status": status, "detail": a.words().message(argString(x, m.detail)), "at": argString(x, m.at), "author": author, "by": by, "href": href, "erased": erased, "cancel": mine && (status == mailQueued || status == mailFailed), "retry": mine && !erased && leaves && slices.Contains([]string{mailFailed, mailKept, mailCanceled}, status)})
 	}
 	slices.Reverse(items)
-	return Row{"about": about, "count": len(items), "items": items, "may": a.goesOut(route, id), "ready": a.main().opt.Mailer != nil || a.reaches(route, id, "")}
+	return Row{"about": about, "count": len(items), "items": items, "may": a.goesOut(route, id), "ready": leaves || a.reaches(route, id, "")}
 }
 
 // namesOf leaves out the addresses of people whose names are known.
@@ -1371,6 +1376,9 @@ type letter struct {
 	// tries and until say which claim this is.
 	tries int
 	until string
+	// signed is the sign-in it leaves by, of the mailbox box.
+	signed *mailAccess
+	box    int
 }
 
 // writeLetter builds the message of an email. A report goes along only on its
@@ -1404,10 +1412,18 @@ func (a *Engine) writeLetter(m *mailing, x Row, report ...*digest) (*letter, err
 	}
 	domain := "localhost"
 	set := a.main().opt.Mailer
+	box := a.post().letterBox(splitRecord(x[m.about]))
+	signed, leaves, e := a.leavesBy(box)
+	if e != nil {
+		return nil, e
+	}
+	if signed != nil {
+		out.box, out.signed = num(box["id"]), signed
+	}
 	outside := argString(x, m.from)
 	if outside != "" {
 		header("From", outside)
-	} else if box := a.post().letterBox(splitRecord(x[m.about])); box != nil && set != nil {
+	} else if box != nil && (set != nil || leaves) {
 		from := a.post().sender(box)
 		out.from = []string{from.address}
 		_, domain, _ = strings.Cut(from.address, "@")
@@ -1444,7 +1460,7 @@ func (a *Engine) writeLetter(m *mailing, x Row, report ...*digest) (*letter, err
 	if outside == "" {
 		name := fmt.Sprintf("<%d.%d@%s>", at.UnixNano(), out.id, domain)
 		fmt.Fprintf(&b, "Message-ID: %s\r\n", name)
-		if set != nil && len(out.from) > 0 && slices.ContainsFunc(set.Boxes, func(b BoxServer) bool { return b.Both && strings.EqualFold(b.Address, out.from[0]) }) {
+		if signed != nil || set != nil && len(out.from) > 0 && slices.ContainsFunc(set.Boxes, func(b BoxServer) bool { return b.Both && strings.EqualFold(b.Address, out.from[0]) }) {
 			// Some providers give it another name. This one tells that it is ours.
 			fmt.Fprintf(&b, "%s: %s\r\n", ownNameHeader, name)
 		}
@@ -1678,7 +1694,11 @@ func (a *Engine) mailNext(ctx context.Context, now time.Time) (bool, error) {
 		sent = a.fillDigest(l)
 	}
 	if sent == nil {
-		sent = a.opt.Mailer.outlet(l.from).send(ctx, l)
+		if l.signed != nil {
+			sent = a.sendSigned(ctx, l.box, l.signed, l)
+		} else {
+			sent = a.opt.Mailer.outlet(l.from).send(ctx, l)
+		}
 	}
 	return true, a.settleMail(l, sent, a.now())
 }
@@ -1744,7 +1764,14 @@ func (a *Engine) claimMail(now time.Time) (*letter, error) {
 	if x[m.status] == mailSending {
 		return stop(mailFailed, "Sending was interrupted. The email may have arrived, so ask before you send it again.")
 	}
-	if a.opt.Mailer == nil {
+	signed, leaves, e := a.leavesBy(a.post().letterBox(splitRecord(x[m.about])))
+	if e != nil {
+		return nil, e
+	}
+	if signed != nil && !leaves {
+		return stop(mailKept, mailOnlyRead)
+	}
+	if !leaves {
 		if route, about := splitRecord(x[m.about]); a.reaches(route, about, argString(x, m.to)+","+argString(x, m.copy)) {
 			// They read it in the portal, so it did arrive.
 			return stop(mailSent, "")

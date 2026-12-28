@@ -864,13 +864,18 @@ func (a *Engine) draft(box int, to string) Row {
 	if chosen == nil {
 		return nil
 	}
+	for _, x := range list {
+		y, _, _ := a.leavesBy(p.full.state.find(p.Resource, num(x["id"])))
+		x["only"] = y != nil && !y.Send
+	}
 	if found, e := addresses(to); e != nil || len(found) > maxRecipients {
 		to = ""
 	} else {
 		to = joinAddresses(found)
 	}
 	at := p.full.state.find(p.Resource, chosen["id"].(int))
-	return Row{"box": chosen["id"], "boxes": list, "to": to, "from": p.sender(at).String(), "signature": argString(at, p.signature), "ready": a.main().opt.Mailer != nil, "hold": int(mailHold / time.Second)}
+	signed, leaves, e := a.leavesBy(at)
+	return Row{"box": chosen["id"], "boxes": list, "to": to, "from": p.sender(at).String(), "signature": argString(at, p.signature), "ready": leaves && e == nil, "only": signed != nil && !signed.Send, "hold": int(mailHold / time.Second)}
 }
 
 // replies fills in an answer to a conversation.

@@ -173,6 +173,9 @@ func main() {
 	if path := os.Getenv("BINNENKERN_MODEL_ADDRESSES"); path != "" {
 		readConfig(path, &o.ModelAddresses)
 	}
+	if path := os.Getenv("BINNENKERN_MAIL_ADDRESSES"); path != "" {
+		readConfig(path, &o.MailAddresses)
+	}
 	if !o.CheckOnly {
 		defer startCalls()()
 		o.Calls = callsHere

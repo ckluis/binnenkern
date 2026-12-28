@@ -557,6 +557,12 @@ async function submit(url,body,form,by,first){
    location.assign((await response.json()).address+form.dataset.visit)
    return
   }
+  // Signing in at a provider of mail goes on at the provider.
+  if(form&&'away' in form.dataset){
+   const {away}=await response.json()
+   if(/^https?:\/\//.test(away)){form.removeAttribute('data-dirty');location.assign(away)}
+   return
+  }
   if(form&&'leave' in form.dataset){
    const saved=await response.json()
    if(form.dataset.said!=='')sessionStorage.setItem('bk-said',form.dataset.said||say('Saved'))

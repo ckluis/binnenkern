@@ -36,6 +36,8 @@ type view struct {
 	byReference map[reference][]Row
 	// chosenZone is the time zone somebody looks at the calendar from.
 	chosenZone string
+	// base is where the application is opened.
+	base string
 }
 type reference struct {
 	key string
@@ -572,6 +574,8 @@ func (v *view) functions(ctx Row) template.FuncMap {
 		"callOn":       func(about any) Row { return v.a.callOn(splitRecord(v.a.recordLink(about))) },
 		"callsNow":     v.a.callsNow,
 		"mailboxes":    func() []Row { return v.a.mailboxes() },
+		"mailSignIn":   func(id any) Row { return v.mailSignIn(idIn(id)) },
+		"mailApps":     v.mailApps,
 		"contacted":    func(route string, id any) Row { return v.a.contacted(route, idIn(id)) },
 		"draft":        func(box any, to string) Row { return v.a.draft(idIn(box), to) },
 		"inBoxes":      func(box any, scope string) Row { return v.inBoxes(idIn(box), scope) },
@@ -1057,7 +1061,7 @@ func (a *Engine) newView(r *http.Request) *view {
 		zone, _ = url.QueryUnescape(c.Value)
 	}
 	said, _ := r.Context().Value(doorKey{}).(*doorSaid)
-	return &view{a: a, door: said, path: r.URL.Path, args: r.URL.Query(), cache: map[string][]Row{}, visit: visitOf(r), trouble: troubleOf(r), chosenZone: zone}
+	return &view{a: a, door: said, path: r.URL.Path, args: r.URL.Query(), cache: map[string][]Row{}, visit: visitOf(r), trouble: troubleOf(r), chosenZone: zone, base: a.main().publicBase(r)}
 }
 
 // dependsOn names the field of a record that decides which linked records a

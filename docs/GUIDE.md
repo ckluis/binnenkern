@@ -1719,6 +1719,48 @@ Every minute the server fetches what is new in the inbox, and in `sent` what som
 
 The connection to the mailbox is encrypted with `"security": "tls"`, which is the default, or `"starttls"`, and the one to `server` with `"sendSecurity"`. The same rules hold as for the mail server: a password never leaves without encryption, except to the same computer with `"none"`. `"authority"` counts for both connections.
 
+#### Sign in with Google or Microsoft
+
+People can also connect a mailbox at Google or Microsoft themselves. They sign in at the provider, so no password comes to your server. It needs [sign-in in the application](#people-who-sign-in-with-a-password), because the access belongs to the person who gave it.
+
+An administrator registers your application once at the provider, as a web application, and gives it this redirect address: your own address followed by `/api/mailbox/google` or `/api/mailbox/microsoft`. The two codes that come back go in the application. Without them no button is offered.
+
+| Provider | To read | To send as well |
+| --- | --- | --- |
+| Google, with the Gmail API turned on | `gmail.readonly` | `gmail.send` |
+| Microsoft | `offline_access`, `User.Read`, `Mail.Read` | `Mail.Send` |
+
+Whoever connects a mailbox chooses to only read or to send as well, and from how many days back: 1, 3, 7, 14, 30 or 90. The inbox and the sent emails are read. Nothing is ever marked, moved or deleted at the provider. With only reading, nothing leaves either: an email that somebody writes from such a mailbox is kept and not sent. The provider would refuse it as well, unless somebody allowed this application to send before. Then `strict` in `.now` is false.
+
+A page builds this with two functions and one address:
+
+```html
+{{with mailSignIn .id}}
+  {{if .now}}Connected with {{.now.name}}{{else}}
+  <form method="post" action="/api/mailbox/sign-in" data-away>
+    <input type="hidden" name="box" value="{{$.id}}">
+    <select name="days">{{range .days}}<option>{{.}}</option>{{end}}</select>
+    <label><input type="checkbox" name="send" value="true"> Send as well</label>
+    {{range .providers}}<button name="start" value="{{.id}}">Sign in with {{.name}}</button>{{end}}
+  </form>{{end}}
+{{end}}
+```
+
+`data-away` takes people to the provider. They come back to the page of the mailbox with `mail` in the address, and `mailSignIn` has the sentence for it in `said`. `.now` tells who signed in, whether it sends, from when it reads and whether it ended. To end it, send `do=disconnect` and `box` to `/api/mailbox/` with the name of the provider. For an administrator, `mailApps` lists the providers with their redirect address and permissions. Send `do=app` with `client` and `secret` to the address of the provider to set it up, and `do=forget` to remove it with all its mailboxes.
+
+- Only somebody in the mailbox connects it, with the account that has the address of the mailbox. Administrators can disconnect it.
+- The secret and the access are encrypted with the key of the server and never shown again. In `KeyDirectory` they turn with the other keys.
+- The access ends when the provider ends it, and when whoever signed in leaves the mailbox or loses their sign-in. It rests while the mailbox has another address. `Problem` says so, and somebody in the mailbox can sign in again. What came in since the last sign-in is then read as well, also when that is longer ago than the chosen days, and no email comes twice.
+- As long as the project at Google is in testing, Google ends each sign-in after 7 days.
+- An email that comes back to the inbox, for example out of spam, is found within a quarter of an hour when it came in less than a week ago. An older one is not. One of more than 30 MB is left out.
+- An email that the provider does not hand over holds up no other. `Problem` counts it, and the server keeps trying for a week. One that somebody throws away or files in the meantime stays out.
+- Somebody can choose fewer days or only reading while the sign-in still works. That holds from then on. With as many days, reading goes on where it was. Emails that came in before stay here. Google keeps an earlier right to send until the mailbox is disconnected, so disconnect it first to withdraw that too.
+- With several servers, one that cannot reach the provider leaves the mailbox to the others.
+- Disconnecting withdraws the access at Google, except when another mailbox uses the same account. Microsoft has no way to do that, so the page asks people to remove the application in their account.
+- What was read stays when a mailbox is disconnected.
+- A mailbox in the mail settings of the server goes by those, and gets no button.
+- It does not keep both sides the same.
+
 #### Keep both sides the same
 
 People also read their email on a phone. With `"both": true` in the settings of the mailbox, what somebody does on one side is so on the other within a minute:
