@@ -3,6 +3,7 @@ package binnenkern
 import (
 	"fmt"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 )
@@ -524,5 +525,47 @@ func TestPayingNothingMissingAfterAnotherAccount(t *testing.T) {
 	x.round()
 	if y := x.payment(1); y["status"] != payPaid || y["waits"] == true {
 		t.Fatal(y)
+	}
+}
+
+// The card of one customer pays nothing for another, neither a document nor an
+// agreement that somebody gave to them.
+func TestPayingCardStaysWithItsCustomer(t *testing.T) {
+	// Without the link that says so, an offer and its plan can differ.
+	x := newCounter(t, true, planned(`{"name":"pln_shp_fk",`, `{"name":"pln_shp_fk","loose":true,`)...)
+	x.d.post("boss", "/api/plans", `{"pln_name":"Lamps","pln_shp_fk":1}`, 200)
+	x.saves(1)
+	x.d.post("boss", "/api/shops", `{"shp_name":"Other"}`, 200)
+	other := x.a.state.size("shops")
+	give := func(route, prefix string, id, to int) {
+		t.Helper()
+		x.d.send("boss", "PATCH", fmt.Sprintf("/api/%s/%d", route, id), "application/json", strings.NewReader(fmt.Sprintf(`{"%s_version":%d,"%s_shp_fk":%d}`, prefix, num(x.a.state.find(route, id)["version"]), prefix, to)), 200)
+	}
+	tries := func() {
+		t.Helper()
+		x.later(2 * time.Minute)
+		x.round()
+	}
+	two := x.bill(1, 0)
+	give("offers", "ofr", two, other)
+	tries()
+	x.opens(two, 120)
+	x.autos()
+
+	three := x.bill(1, 0)
+	give("plans", "pln", 1, other)
+	tries()
+	x.opens(three, 120)
+	x.autos()
+
+	// Back with its own customer the card pays again, once.
+	give("plans", "pln", 1, 1)
+	tries()
+	tries()
+	x.opens(two, 120)
+	x.opens(three, 0)
+	x.autos(payPaid)
+	if x.charges() != 1 {
+		t.Fatal(x.charges(), "charges")
 	}
 }

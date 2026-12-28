@@ -128,8 +128,30 @@ func (c *cashier) agreement(s *State, route string, doc Row) (*Resource, Row) {
 }
 
 // cardOf is the card that pays an agreement, or nothing when it is not used any
-// more.
+// more. The card of a customer pays nothing of an agreement that was given to
+// another one.
 func (c *cashier) cardOf(s *State, agreements *Resource, x Row) Row {
+	if card := c.linkedCard(s, agreements, x); card != nil && c.sameParty(agreements.Route, x, card) {
+		return card
+	}
+	return nil
+}
+
+// sameParty tells whether a document or an agreement is of the customer who
+// saved a card.
+func (c *cashier) sameParty(route string, x, card Row) bool {
+	party := c.cards().field(c.Saved.Party)
+	var link *Field
+	if i := slices.IndexFunc(c.full.config.Portal.Records, func(r PortalRecord) bool { return r.Resource == route }); i >= 0 {
+		link = c.full.resource(route).field(c.full.config.Portal.Records[i].Party)
+	} else {
+		link = c.full.linkTo(route, party.Ref)
+	}
+	return link == nil || num(x[link.Key]) == num(card[party.Key])
+}
+
+// linkedCard is the card in use that an agreement names, whoever saved it.
+func (c *cashier) linkedCard(s *State, agreements *Resource, x Row) Row {
 	if c.Saved == nil || x == nil {
 		return nil
 	}
@@ -169,7 +191,7 @@ func (c *cashier) covers(s *State, route string, doc, card Row) bool {
 	v := c.Saved
 	at, e := time.Parse(time.RFC3339, c.card(card, v.At))
 	day := argString(doc, c.full.resource(route).field(v.Agreements[route].Due).Key)
-	if e != nil || day == "" || day < at.In(c.full.location()).Format(time.DateOnly) {
+	if e != nil || !c.sameParty(route, doc, card) || day == "" || day < at.In(c.full.location()).Format(time.DateOnly) {
 		return false
 	}
 	first := s.find(c.list.Route, num(card[c.cards().field(v.Payment).Key]))
@@ -193,7 +215,7 @@ func (c *cashier) saveCard(s *State, y Row, seen payState) error {
 		return nil
 	}
 	// Another card takes the place of the one before.
-	if old := c.cardOf(s, agreements, x); old != nil {
+	if old := c.linkedCard(s, agreements, x); old != nil {
 		if _, e := c.keep(s, r, num(old["id"]), Row{v.Status: v.Leaving}); e != nil {
 			return e
 		}
