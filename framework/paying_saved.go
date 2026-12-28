@@ -622,7 +622,7 @@ func (g *patron) savedOffer(c *cashier, route string, x Row, out Row) {
 	if card == nil || e != nil || !c.fits(card, conn) {
 		// Somebody who does not see the agreement cannot decide about it.
 		if seen {
-			out["Words"] = payWords
+			out["Words"] = g.a.say(payWords)
 		}
 		return
 	}
@@ -641,7 +641,7 @@ func (g *patron) savedOffer(c *cashier, route string, x Row, out Row) {
 	switch {
 	case stopped:
 		if out["Refused"] = true; seen {
-			out["Words"] = payWords
+			out["Words"] = g.a.say(payWords)
 		}
 	case tried:
 		out["Again"] = true

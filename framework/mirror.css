@@ -16,6 +16,7 @@
 [dir=rtl] :is(a,b,i,em,span,strong,small,label,option,button,summary,h1,h2,h3,h4,h5,p,li,dt,dd,td,input,textarea,figcaption,legend,bdi):not(:has(>*)){unicode-bidi:plaintext}
 [dir=rtl] :is(input,textarea:not([data-title]),select){text-align:right;text-align-last:right}
 [dir=rtl] :is(code,pre,kbd,samp,input[type=email],input[type=url],input[type=tel]){direction:ltr}
+[dir=rtl] :is(code,kbd,samp){unicode-bidi:isolate}
 /* Time and amounts on a chart run from left to right, and a canvas is a place. */
 [dir=rtl] :is(svg,.bk-layer,[data-plan-scroll]){direction:ltr}
 [dir=rtl] .bk-combo>input{background-position:left 9px center,left 13px center}
