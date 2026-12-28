@@ -111,7 +111,8 @@ func TestForgetsIsChecked(t *testing.T) {
 		`"Fields":["tic_nothing"]`: "cannot forget tic_nothing",
 		`"Fields":["tic_status"]`:  "cannot forget tic_status",
 		`"Fields":["tic_sold"],"With":{"shops":{"Link":"shp_name","Fields":[]}}`: "does not link",
-		`"Fields":["tic_priority"]`: "cannot forget tic_priority",
+		`"Fields":["tic_priority"]`:                       "cannot forget tic_priority",
+		`"Fields":["tic_text"]},"Set":{"tic_text":"Gone"`: "sets tic_text and forgets it",
 	} {
 		_, e := Open(Options{Dir: helpdesk(t, `"Actions":{`, `"Actions":{"wipe":{"Description":"Forget.","Resource":"tickets","Forgets":{`+change+`}},`), File: filepath.Join(t.TempDir(), "s.json")})
 		if e == nil || !strings.Contains(e.Error(), want) {

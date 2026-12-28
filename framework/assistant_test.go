@@ -186,7 +186,7 @@ func TestAssistantForgets(t *testing.T) {
 	a.token = "ada"
 	a.do("PATCH", "/api/deals/1", `{"dea_version":1,"dea_name":"Zoë Quill"}`, 200)
 	a.will(replies("Fine."))
-	about := a.ask("ada", "How is this one?", "about", "deals/1")
+	about := a.ask("ada", "Is the zanzibar matter settled?", "about", "deals/1")
 	a.will(uses("change", `{"name":"create_deals","in":{"dea_name":"Friend of Zoë Quill","dea_usr_fk":1}}`))
 	other := a.ask("ada", "Who is Zoë Quill?")
 	a.will(replies("Zoë Quill and zoë quillson are waiting."))
@@ -203,6 +203,8 @@ func TestAssistantForgets(t *testing.T) {
 	a.token = "root"
 	if all := a.get("/api/snapshot"); strings.Contains(strings.ReplaceAll(all, "quillson", ""), "Quill") {
 		t.Fatal("the name is still kept")
+	} else if strings.Contains(all, "zanzibar") {
+		t.Fatal("the question about the deal is still kept")
 	}
 }
 

@@ -578,6 +578,9 @@ func TestPortalIsChecked(t *testing.T) {
 		{`"Title":"Help for customers"`, `"Title":"Help"`, "title of its own"},
 		{`"ofr_signer":"{person}"`, `"ofr_signer":"{contact}"`, "does not take ofr_signer"},
 		{`"Stewards":["helper"]`, `"Stewards":["boss"]`, "unknown role"},
+		{`"Lines":{"Resource":"offer_lines"`, `"Lines":{"Resource":"tickets"`, "tickets are not its lines"},
+		{`"Columns":["ofl_name","ofl_price"]}`, `"Columns":[]}`, "offer_lines are not its lines"},
+		{`"decline":{`, `"decline":{"Told":true,`, "decline is not for people outside"},
 	} {
 		if _, e := Open(Options{Dir: portalApp(t, x[0], x[1])}); e == nil || !strings.Contains(e.Error(), x[2]) {
 			t.Errorf("%s: %v", x[1], e)

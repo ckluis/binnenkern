@@ -129,6 +129,7 @@ func TestInbox(t *testing.T) {
 	mark("read", "drafts/1", "", 200)
 	mark("snooze", "drafts/1", "2026-01-01", 422)
 	mark("snooze", "drafts/1", "whenever", 422)
+	has(t, mark("snooze", "drafts/1", "nextMonthStart", 200), `"done":1`)
 	mark("snooze", "drafts/1", soon, 200)
 	has(t, a.get("/desk"), "2 waiting, 2 new: mine/3")
 	has(t, a.do("GET", "/api/inbox", "", 200), `"until":"`+soon+`"`)
