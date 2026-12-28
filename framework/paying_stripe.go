@@ -299,7 +299,7 @@ func (s *stripeMoney) look(ctx context.Context, ref string) (payState, error) {
 		c.Balance.moved(&m)
 		out.Moves = append(out.Moves, m)
 		if undone {
-			back := payMove{Key: c.ID + ":failed", Kind: payUndone, At: m.At, Amount: m.Amount, Currency: m.Currency}
+			back := payMove{Key: c.ID + "-failed", Kind: payUndone, At: m.At, Amount: m.Amount, Currency: m.Currency}
 			var b stripeBalance
 			if json.Unmarshal(c.Undone, &b) == nil && b.ID != "" {
 				b.moved(&back)
@@ -348,7 +348,7 @@ func (s *stripeMoney) refunds(ctx context.Context, intent string, out *payState)
 			r.Balance.moved(&m)
 			out.Moves = append(out.Moves, m)
 			if r.Back != nil {
-				back := payMove{Key: r.ID + ":failed", Kind: payBack, At: time.Unix(r.Back.Created, 0), Amount: m.Amount, Currency: code}
+				back := payMove{Key: r.ID + "-failed", Kind: payBack, At: time.Unix(r.Back.Created, 0), Amount: m.Amount, Currency: code}
 				r.Back.moved(&back)
 				out.Moves = append(out.Moves, back)
 			}

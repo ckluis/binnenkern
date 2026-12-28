@@ -240,7 +240,7 @@ func (a *Engine) checkPayingOne(p *Paying) error {
 			return fmt.Errorf("Book.%s is an action that sets %s to %s", kind, m.Status, m.Booked)
 		}
 		for _, in := range d.Inputs {
-			if !slices.Contains(d.Optional, in) && in != m.Date {
+			if _, known := d.Suggest[in]; !slices.Contains(d.Optional, in) && !known {
 				return fmt.Errorf("nobody is there to answer %s", in)
 			}
 		}
@@ -691,7 +691,7 @@ func (a *Engine) paySettle(id int, seen payState, started time.Time) error {
 		for _, x := range seen.Moves {
 			old := known[x.Key]
 			if old != nil {
-				if c.move(old, m.Fee) != nil || known[x.Key+":fee"] != nil {
+				if c.move(old, m.Fee) != nil || known[x.Key+"-fee"] != nil {
 					continue
 				}
 				if x.Pending {
@@ -699,7 +699,7 @@ func (a *Engine) paySettle(id int, seen payState, started time.Time) error {
 					continue
 				}
 				// The fee became known after the money was booked.
-				x = payMove{Key: x.Key + ":fee", Kind: payFee, At: x.At, Currency: x.Currency, Fee: x.Fee, SettledCurrency: x.SettledCurrency}
+				x = payMove{Key: x.Key + "-fee", Kind: payFee, At: x.At, Currency: x.Currency, Fee: x.Fee, SettledCurrency: x.SettledCurrency}
 				if x.Fee == 0 {
 					// Nothing to book, and nothing to ask for any more.
 					if _, e := c.keep(s, c.moves, num(old["id"]), Row{m.Fee: 0.0, m.FeeIn: x.SettledCurrency}); e != nil {
@@ -807,7 +807,15 @@ func (a *Engine) payBook(id int) error {
 	}
 	who := a.actor
 	a.actor = Identity{Role: "admin", Login: "payments"}
-	_, wrong := a.act(c.Moves.Book[argString(x, c.moves.field(c.Moves.Kind).Key)], Row{"id": x["id"], "version": x["version"]}, true, nil)
+	name, in := c.Moves.Book[argString(x, c.moves.field(c.Moves.Kind).Key)], Row{"id": x["id"], "version": x["version"]}
+	d := a.config.Actions[name]
+	for _, key := range d.Inputs {
+		// What a person would find filled in, such as the day.
+		if _, known := d.Suggest[key]; known {
+			in[key] = a.suggest(d, key, x)
+		}
+	}
+	_, wrong := a.act(name, in, true, nil)
 	a.actor = who
 	if wrong == nil {
 		return nil

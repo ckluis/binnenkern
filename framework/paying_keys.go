@@ -496,10 +496,22 @@ func (root *Engine) payingWith(r *http.Request, by string, found func(what, text
 			x.Into, x.Party = into, cmp.Or(party, x.Party)
 			return nil
 		})
+	case "ask":
+		// Nobody has to wait for the next round.
+		if old == nil {
+			return missing
+		}
+		root.paysOnline.mu.Lock()
+		root.paysOnline.asked = time.Time{}
+		root.paysOnline.mu.Unlock()
+		if e := root.payRewake(); e != nil {
+			return e
+		}
+		return root.payRound(ctx)
 	case "disconnect":
 		return root.changePay(func(f *payFile) error { *f = payFile{}; return nil })
 	}
-	return fmt.Errorf("choose key, secret, settings or disconnect")
+	return fmt.Errorf("choose key, secret, settings, ask or disconnect")
 }
 
 func (root *Engine) changeConnection(old *payConnection, now time.Time, by string, work func(*payConnection) error) error {
