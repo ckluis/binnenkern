@@ -1385,7 +1385,7 @@ Programs can post `do`, `text`, `wish` and `about` to `/api/assistant/write` as 
 
 With `data-from="conversations/1"` the form fills itself from that record once, such as an email. A link to `/create?resource=leads&from=conversations/1` is then enough to start a lead from an email.
 
-The model gets the names of the fields that this person may fill in and that the form has, and never a private one. Every value is checked like one that was typed. A customer or product in the text is looked up among the records the person can open. When none or several fit, the page lists it under “Look at this yourself”. Lines of a document are filled in too. What somebody typed stays. Each text counts in the budget like a question.
+The model gets the names of the fields that this person may fill in and that the form has, and never a private one. Every value is checked like one that was typed. A customer or product in the text is looked up among the records the person can open. When none or several fit, the page lists it under “Look at this yourself”. Lines of a document are filled in too. One with a product that is not found, and without a price of its own, is listed there with all that the text said. What somebody typed stays. Each text counts in the budget like a question.
 
 Programs can post `resource`, `text`, `about` and `fields` to `/api/assistant/fill`, and get `fields`, `lines` and `left`.
 
