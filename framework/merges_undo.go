@@ -622,7 +622,9 @@ func (p *parting) recopy(merged Row, other int) error {
 	c, s := p.a.relinking(), p.s
 	look := func(at movable, id int) error {
 		r, x, owner := p.a.resource(at.Route), s.find(at.Route, at.ID), s.find(p.r.Route, id)
-		if x == nil || owner == nil || p.a.over(*r, x) {
+		// What was booked can still lead to an invoice, such as the last days of
+		// a subscription that ended.
+		if x == nil || owner == nil || p.a.over(*r, x) && !p.among(p.a.config.Merges[p.r.Route].Booked, at) {
 			return nil
 		}
 		money := slices.ContainsFunc(r.Fields, func(f Field) bool { return f.CurrencyField != "" })

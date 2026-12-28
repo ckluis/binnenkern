@@ -76,8 +76,8 @@ type LineRule struct {
 	// tax of a sale over the state and the city.
 	Parts *LineParts `json:"Parts,omitempty"`
 	// Today names values that a line of a repeated document gets anew, such as
-	// the tax of a customer that changed since. The history of the new document
-	// tells what was different. When nothing gives a value, the old one stays.
+	// the tax of a customer that changed since. A value that somebody chose on
+	// the old document stays. The history of the new document tells about both.
 	Today []string `json:"Today,omitempty"`
 }
 
@@ -774,7 +774,7 @@ func (a *Engine) create(s *State, w *Rule, r *Resource, x Row, made map[string]i
 	a.resource(w.Create).usual(values)
 	maps.Copy(values, inputs)
 	alongOwn(s, r, x, a.resource(w.Create), values)
-	lines, changed := map[string][]Row{}, []any{}
+	lines, changed, kept := map[string][]Row{}, []any{}, false
 	marks, marking := map[*Resource]map[int]string{}, false
 	for _, rule := range w.Lines {
 		if rule.Marks != "" {
@@ -820,8 +820,13 @@ func (a *Engine) create(s *State, w *Rule, r *Resource, x Row, made map[string]i
 				if now := a.today(s, *a.resource(w.Create), values, *into, line, f); now != nil && !alike(now, line[name]) {
 					// It is taken off again before the document is saved.
 					was, _ := line[wasBefore].([]any)
-					line[wasBefore] = append(was, map[string]any{"field": f.Name, "from": line[name], "to": now})
-					line[name] = now
+					if a.copiedThen(s, *r, x, from[0], strings.TrimPrefix(argString(rule.Values, name), "$")) {
+						line[wasBefore] = append(was, map[string]any{"field": f.Name, "from": line[name], "to": now})
+						line[name] = now
+					} else {
+						line[wasBefore] = append(was, map[string]any{"field": f.Name, "from": now, "to": line[name]})
+						kept = true
+					}
 				}
 			}
 			if rule.Merge && merge(into, added, line, rule.Adds...) {
@@ -892,7 +897,11 @@ func (a *Engine) create(s *State, w *Rule, r *Resource, x Row, made map[string]i
 		m["id"] = a.lineRows(*s, m["line"].(string), num(document["id"]))[m["id"].(int)]["id"]
 	}
 	if len(changed) > 0 {
-		a.happened(s, *a.resource(w.Create), num(document["id"]), "Took values of today", changed)
+		text := "Took values of today"
+		if kept {
+			text = "Kept values that somebody chose"
+		}
+		a.happened(s, *a.resource(w.Create), num(document["id"]), text, changed)
 	}
 	for each, ids := range marks {
 		for _, id := range slices.Sorted(maps.Keys(ids)) {

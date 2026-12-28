@@ -81,3 +81,52 @@ func (a *Engine) moveAlong(s *State, r Resource, before, x Row) error {
 	}
 	return nil
 }
+
+// copiedThen tells whether a value on a line of an older document came from the
+// records it copies from, and not from a person. The document itself, those
+// records and their history show it. When they do not, somebody chose it.
+func (a *Engine) copiedThen(s *State, doc Resource, x Row, line record, name string) bool {
+	f := line.resource.fieldOrNil(name)
+	if f == nil {
+		return false
+	}
+	v := line.row[f.Key]
+	for _, from := range f.sources() {
+		link, key, _ := strings.Cut(from, ".")
+		if l, ok := a.config.Lines[line.resource.Route]; ok && l.Parent == doc.Route && link == l.Link {
+			g := doc.field(key)
+			if head := x[g.Key]; head == nil {
+				continue
+			} else if !alike(head, v) {
+				return false
+			}
+			return g.From == "" || slices.ContainsFunc(g.sources(), func(from string) bool {
+				link, key, _ := strings.Cut(from, ".")
+				via := doc.field(link)
+				return a.everHeld(s, via.Ref, num(x[via.Key]), key, v)
+			})
+		}
+		if via := line.resource.field(link); line.row[via.Key] != nil {
+			return a.everHeld(s, via.Ref, num(line.row[via.Key]), key, v)
+		}
+	}
+	return alike(v, f.Default)
+}
+
+// everHeld tells whether a field of a record has a value, or had it before.
+func (a *Engine) everHeld(s *State, route string, id int, name string, v any) bool {
+	r, x := a.resource(route), s.find(route, id)
+	if x == nil {
+		return false
+	}
+	if alike(x[r.field(name).Key], v) {
+		return true
+	}
+	return slices.ContainsFunc(a.main().eventsOf([]subject{{r.Alias, id}}), func(e Row) bool {
+		list, _ := e["changes"].([]any)
+		return slices.ContainsFunc(list, func(one any) bool {
+			m, _ := one.(map[string]any)
+			return argString(m, "field") == name && argString(m, "line") == "" && alike(m["from"], v)
+		})
+	})
+}
