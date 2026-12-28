@@ -112,7 +112,7 @@ func (root *Engine) Handler() http.Handler {
 			}()
 			w = output
 		}
-		if root.receiveHTTP(w, r) || root.feedHTTP(w, r, alone) {
+		if root.receiveHTTP(w, r) || root.payHeardHTTP(w, r) || root.feedHTTP(w, r, alone) {
 			return
 		}
 		if root.directoryHTTP(w, r, inside) {
@@ -134,7 +134,7 @@ func (root *Engine) Handler() http.Handler {
 			root.readRequest(w, r)
 			return
 		}
-		if root.connectHTTP(w, r) || root.mailSignHTTP(w, r) || root.writeHTTP(w, r) || root.fillHTTP(w, r) {
+		if root.connectHTTP(w, r) || root.mailSignHTTP(w, r) || root.payingHTTP(w, r) || root.writeHTTP(w, r) || root.fillHTTP(w, r) {
 			return
 		}
 		// Bound request size and receive write payloads before taking a database

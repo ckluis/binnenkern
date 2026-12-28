@@ -188,6 +188,9 @@ func (a *Engine) rotate(ctx context.Context, now time.Time) error {
 	if e = a.rotateMailBook(ctx, tx, next); e != nil {
 		return e
 	}
+	if e = a.rotatePaying(ctx, tx, next); e != nil {
+		return e
+	}
 	if e = a.rotateJoinings(ctx, tx, next); e != nil {
 		return e
 	}

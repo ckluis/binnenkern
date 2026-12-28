@@ -49,6 +49,10 @@
 <p class="po-back"><a href="{{.Back.Href}}">{{.Back.Label}}</a></p>
 <div class="po-title"><div><h1>{{or .Item.Title .Item.Number}}</h1><p>{{.One}} {{.Item.Number}} {{template "state" .Item}}</p></div>{{with .Again}}<a class="po-quiet" href="{{.Href}}">{{.Label}}</a>{{end}}{{if .Print}}<a class="po-quiet" href="{{.Item.Href}}/pdf" download>Download PDF</a>{{end}}</div>
 {{template "says" .}}
+{{with .Pay}}<section class="po-card po-pay"><h2>{{if .Offer}}Pay online{{else}}Payment under way{{end}}</h2>
+{{if .Test}}<p class="po-test" role="note"><strong>This is a test.</strong> No real money moves, and only cards for tests work.</p>{{end}}
+{{range .Working}}<p>A payment of {{.}} is under way. With some ways to pay that takes a few days.</p>{{end}}
+{{if .Offer}}<form method="post" action="{{$.Item.Href}}/pay"><label class="ac-field"><span>Amount in {{.Currency}}</span><input type="number" name="amount" value="{{.Amount}}" min="{{.Step}}" max="{{.Limit}}" step="{{.Step}}" inputmode="decimal" required><small>{{.Most}} is still to pay.</small></label><button class="po-go">Go on to pay</button></form><p class="po-dim">You pay on the page of {{.Provider}}. We never see the details of your card.</p>{{end}}</section>{{end}}
 {{if .Ways}}<section class="po-card po-ways">{{$href := .Item.Href}}{{$version := .Version}}{{range $i, $way := .Ways}}<details{{if .Wrong}} open{{end}}{{if .Quiet}} data-quiet{{end}} name="ways"><summary>{{.Label}}</summary>
 <form method="post" action="{{$href}}">{{with .Wrong}}<p class="ac-say" data-bad role="alert">{{.}}</p>{{end}}{{with .Text}}<p>{{.}}</p>{{end}}<input type="hidden" name="version" value="{{$version}}">{{range .Asked}}{{template "input" .}}{{end}}<button class="{{if .Quiet}}po-quiet{{else}}po-go{{end}}" name="do" value="{{.Action}}">{{.Label}}</button></form></details>{{end}}</section>{{end}}
 <div class="po-page"><div>
@@ -66,6 +70,11 @@
 {{if .Related}}<section class="po-card"><h2>Belongs together</h2><ul class="po-list po-short po-related">{{range .Related}}<li><a href="{{.Href}}"><span class="po-name"><strong>{{range .Cells}}{{.Text}}{{end}} {{.Number}}</strong><small>{{.Title}}</small></span>{{template "state" .}}</a></li>{{end}}</ul></section>{{end}}
 {{with .Ask}}<section class="po-card po-ask"><h2>Is something wrong?</h2><p>Tell us, and we get back to you.</p><a class="po-quiet" href="{{.Href}}">{{.Label}}</a></section>{{end}}
 </aside></div>
+{{template "bottom" .}}{{end}}
+
+{{define "paygo"}}{{template "top" .}}
+<p class="po-back"><a href="{{.Back.Href}}">{{.Back.Label}}</a></p>
+<section class="po-card po-none"><h2>One moment</h2>{{if .Test}}<p class="po-test" role="note"><strong>This is a test.</strong> No real money moves, and only cards for tests work.</p>{{end}}<p>You go on to {{.Provider}} to pay {{.Amount}}.</p><p><a class="po-go" href="{{.Address}}" rel="noreferrer">Go on now</a></p></section>
 {{template "bottom" .}}{{end}}
 
 {{define "write"}}{{template "top" .}}

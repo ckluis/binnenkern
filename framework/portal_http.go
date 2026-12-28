@@ -178,6 +178,10 @@ func (a *Engine) portalInside(w http.ResponseWriter, r *http.Request, v *visit, 
 			a.portalStop(w, wrongCode(w, e), "One moment", complain(e))
 			return
 		}
+		if len(parts) == 3 && parts[2] == "pay" && a.announced.Load().Paying != nil {
+			a.portalPays(w, r, v, parts)
+			return
+		}
 	}
 	var release func()
 	var e error
@@ -241,7 +245,9 @@ func (a *Engine) portalInside(w http.ResponseWriter, r *http.Request, v *visit, 
 	case id == 0 || parts[1] != strconv.Itoa(id) || g.sees(c.Resource, id) == nil:
 		a.portalMissing(w, r, g.c, g)
 	case len(parts) == 2:
-		g.show(w, 200, "record", g.recordPage(c, id, doneWord(g.c, c, q.Get("done")), "", nil, ""))
+		done, wrong := g.payReturn(w, r, c, id)
+		g.show(w, 200, "record", g.recordPage(c, id, cmpOr(done, doneWord(g.c, c, q.Get("done"))), wrong, nil, ""))
+	case len(parts) == 3 && parts[2] == "pay" && g.payGoes(w, r, c, id):
 	case len(parts) == 3 && parts[2] == "pdf" && c.Print && g.fits(c.Resource, c.Scope, g.sees(c.Resource, id)):
 		name, raw, e := g.a.printPDF(c.Resource, id, "")
 		g.send(w, r, name, "application/pdf", raw, e)
@@ -686,6 +692,13 @@ func (g *patron) recordPage(c *PortalRecord, id int, done, wrong string, sent ur
 		ways = append(ways, y)
 	}
 	out["Ways"] = ways
+	paying := ""
+	if do == "pay" {
+		paying = sent.Get("amount")
+	}
+	if y := g.payPanel(c, x, paying); y != nil {
+		out["Pay"] = y
+	}
 	if c.Talk {
 		out["Talk"], out["Mails"] = true, g.thread(c, id)
 		out["Upload"] = g.upload()
