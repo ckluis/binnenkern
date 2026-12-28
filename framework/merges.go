@@ -255,6 +255,18 @@ func (r *Resource) only(route string) *Field {
 	return nil
 }
 
+// bothHave names what two records both have and that becomes one with them, or
+// nothing. Such a merge cannot be taken back.
+func (a *Engine) bothHave(s *State, r Resource, one, two int) string {
+	for _, route := range sortedKeys(a.config.Merges[r.Route].Along) {
+		link := a.resource(route).only(r.Route).Key
+		if len(s.where(route, link, float64(one))) > 0 && len(s.where(route, link, float64(two))) > 0 {
+			return strings.ToLower(label(route))
+		}
+	}
+	return ""
+}
+
 // mergeAlong makes one of what both records have, and can have only one of.
 func (a *Engine) mergeAlong(s *State, r Resource, keep, other int, j *joining) (map[string]int, error) {
 	out := map[string]int{}
@@ -639,15 +651,16 @@ func (v *view) merging(route string, keep, other any) (Row, error) {
 	}
 	full := v.a.writer()
 	s := full.state.clone()
+	lasting := full.bothHave(&s, *r, one, two)
 	moved, e := full.merge(&s, *full.resource(route), one, two, nil)
 	if e == nil {
 		if e = full.settle(&s, false, false); e == nil {
 			e = full.validate(s)
 		}
 	}
-	out := Row{"route": route, "keep": v.a.context(*r, x, 0), "other": v.a.context(*r, y, 0), "keepNumber": numberOf(r, one), "otherNumber": numberOf(r, two), "fields": fields, "problem": "", "moves": []Row{}, "rest": 0}
+	out := Row{"route": route, "keep": v.a.context(*r, x, 0), "other": v.a.context(*r, y, 0), "keepNumber": numberOf(r, one), "otherNumber": numberOf(r, two), "fields": fields, "problem": "", "moves": []Row{}, "rest": 0, "lasting": lasting}
 	if e != nil {
-		out["problem"] = e.Error()
+		out["problem"] = v.a.words().message(e.Error())
 		return out, nil
 	}
 	out["moves"], out["rest"] = v.movesOf(full, moved)

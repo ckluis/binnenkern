@@ -9,6 +9,7 @@ func TestTranslateSource(t *testing.T) {
 	p, e := newPhrases("nl", map[string]string{
 		"Open deals": "Open kansen", "{1} of {2} open": "Van {2} zijn er {1} open", "Search": "Zoeken", "Nothing yet.": "Nog niets.",
 		"Write to {1}": "Schrijf aan {1}", "Open": "Geopend", "{1} is not a reference": "{1} is geen verwijzing", "A > B now": "A > B nu", "{1} from {2}": "van {2}: {1}",
+		"their {1} became one as well": "hun {1} zijn ook één geworden", "Loyalty cards": "Klantenkaarten",
 	})
 	if e != nil {
 		t.Fatal(e)
@@ -33,6 +34,13 @@ func TestTranslateSource(t *testing.T) {
 	}
 	if got := p.said("Contact is not a reference"); got != "Contact is geen verwijzing" {
 		t.Error(got)
+	}
+	for from, want := range map[string]string{
+		"their loyalty cards became one as well": "hun klantenkaarten zijn ook één geworden",
+	} {
+		if got := p.said(from); got != want {
+			t.Errorf("%s: got %s", from, got)
+		}
 	}
 	if _, e := newPhrases("nl", map[string]string{"{1} open": "open"}); e == nil || !strings.Contains(e.Error(), "fills in") {
 		t.Error("a lost gap was accepted", e)

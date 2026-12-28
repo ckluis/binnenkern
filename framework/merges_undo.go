@@ -1301,7 +1301,7 @@ func (v *view) joined(route string, id any) []Row {
 		from := num(x["id"])
 		to := s.into(route, from)
 		made, e := time.Parse(time.RFC3339Nano, argString(m, "at"))
-		if m == nil || to == 0 || e != nil || at > 0 && to != at || !v.a.reads(route, to) {
+		if m == nil || m["along"] != nil || to == 0 || e != nil || at > 0 && to != at || !v.a.reads(route, to) {
 			return
 		}
 		until := made.AddDate(0, 0, main.config.Merges[route].days())
@@ -1363,7 +1363,7 @@ func (v *view) unmerging(route string, other any, along ...string) (Row, error) 
 		}
 	}
 	if e != nil {
-		out["problem"] = e.Error()
+		out["problem"] = v.a.words().message(e.Error())
 	}
 	if j != nil {
 		fields := []Row{}

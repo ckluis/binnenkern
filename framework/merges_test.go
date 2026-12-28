@@ -303,6 +303,8 @@ func TestMergesAlong(t *testing.T) {
 	}
 	has(t, merge(1, 2, 422), "the status differs")
 	a.do("PATCH", "/api/cards/2", fmt.Sprintf(`{"crd_version":%v,"crd_status":"Open"}`, a.one("cards/2")["crd_version"]), 200)
+	has(t, a.get("/api/merges/customers?keep=1&other=2"), `"lasting":"cards"`)
+	has(t, a.get("/api/merges/customers?keep=5&other=4"), `"lasting":""`)
 	merge(1, 2, 200)
 	// Only one of these two has a card, so it goes along by itself.
 	merge(5, 4, 200)
@@ -321,6 +323,9 @@ func TestMergesAlong(t *testing.T) {
 		return a.do("POST", "/api/merges/customers", fmt.Sprintf(`{"undo":%d,"keep_version":%v}`, other, a.one(fmt.Sprintf("customers/%d", keep))["cus_version"]), status)
 	}
 	has(t, undo(2, 1, 422), "their cards became one as well")
+	if text := a.get("/api/merges/customers?recent=1"); strings.Contains(text, `"id":2`) || !strings.Contains(text, `"id":4`) {
+		t.Fatal(text)
+	}
 	undo(4, 5, 200)
 	check("/api/cards", "/api/stamps", "/api/customers")
 	if x := a.one("cards/3"); x["crd_cus_fk"] != 4.0 {

@@ -20,6 +20,7 @@ import (
 	"sync"
 	"time"
 	"unicode"
+	"unicode/utf8"
 )
 
 // Texts are written in English. A file such as languages/nl.json gives each of
@@ -1432,6 +1433,16 @@ func (p *phrases) part(s string) string {
 	}
 	if to, ok := p.exact[s]; ok {
 		return to
+	}
+	// The name of a list or field stands in small letters inside a refusal.
+	if first, n := utf8.DecodeRuneInString(s); unicode.IsLower(first) {
+		if to, ok := p.exact[string(unicode.ToUpper(first))+s[n:]]; ok {
+			if strings.HasPrefix(p.lang, "de") {
+				return to
+			}
+			first, n = utf8.DecodeRuneInString(to)
+			return string(unicode.ToLower(first)) + to[n:]
+		}
 	}
 	if englishDay.MatchString(s) {
 		if d, e := time.Parse("Jan 2, 2006", s); e == nil {
