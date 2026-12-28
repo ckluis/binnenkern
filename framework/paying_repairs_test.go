@@ -569,3 +569,53 @@ func TestPayingCardStaysWithItsCustomer(t *testing.T) {
 		t.Fatal(x.charges(), "charges")
 	}
 }
+
+// What was on a void document can come back on the next one. The card takes
+// nothing that the customer took back, or that is on its way already.
+func TestPayingCardAfterAVoidDocument(t *testing.T) {
+	x := newPlans(t)
+	x.saves(1)
+	void := func(id int) {
+		t.Helper()
+		x.d.send("boss", "PATCH", fmt.Sprintf("/api/offers/%d", id), "application/json", strings.NewReader(fmt.Sprintf(`{"ofr_version":%d,"ofr_status":"Declined"}`, num(x.a.state.find("offers", id)["version"]))), 200)
+	}
+	tries := func() {
+		t.Helper()
+		for range 3 {
+			x.later(2 * time.Minute)
+			x.round()
+		}
+	}
+	// A void document without a payment changes nothing.
+	void(x.bill(1, 5))
+	x.bill(1, 0)
+	tries()
+	x.autos(payPaid)
+
+	// This one is being paid when it becomes void.
+	four := x.bill(1, 5)
+	x.again()
+	cs := x.begin(x.zoe, four, "120")
+	x.m.pays(cs, "debit")
+	tries()
+	void(four)
+	five := x.bill(1, 0)
+	tries()
+	x.opens(five, 120)
+	x.autos(payPaid)
+	if s := x.a.state.find("cards", 1)["status"]; s != "In use" {
+		t.Fatal("the card is", s)
+	}
+
+	// Its money arrives after all.
+	pi := x.m.sessions[cs]["payment_intent"].(string)
+	x.m.sessions[cs]["payment_status"], x.m.intents[pi]["status"] = "paid", "succeeded"
+	x.m.intents[pi]["latest_charge"].(Row)["status"] = "succeeded"
+	x.later(24 * time.Hour)
+	tries()
+	x.opens(five, 120)
+	x.autos(payPaid)
+	if card := x.a.state.find("cards", 1); card["status"] != "Removed" || !strings.HasPrefix(card["detail"].(string), "A void document") {
+		t.Fatal("the card is", card)
+	}
+}

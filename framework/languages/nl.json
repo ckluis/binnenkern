@@ -3190,5 +3190,6 @@
   "We are still checking an earlier payment of this. Ask us before you pay again.": "We controleren nog een eerdere betaling hiervan. Vraag het ons voordat je opnieuw betaalt.",
   "This was paid with another key, so its costs may be missing.": "Dit is betaald met een andere sleutel, dus de kosten ontbreken misschien.",
   "The card was not charged before another key took over.": "De kaart is niet belast voordat een andere sleutel het overnam.",
-  "The payment is here, but the card could not be saved: {1}": "De betaling is binnen, maar de kaart kon niet worden bewaard: {1}"
+  "The payment is here, but the card could not be saved: {1}": "De betaling is binnen, maar de kaart kon niet worden bewaard: {1}",
+  "A void document had an online payment, so this card pays nothing by itself any more. The customer can save one again.": "Een tegengeboekt document had een online betaling, dus deze kaart betaalt niets meer vanzelf. De klant kan er weer een bewaren."
 }

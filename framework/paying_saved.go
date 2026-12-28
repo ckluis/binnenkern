@@ -24,8 +24,10 @@ type PayingSaved struct {
 	Ready, Leaving, Gone                                      string
 	// Auto, Save, With and Stopped are fields of a payment. Auto says that it
 	// went by itself with the card in With. Save says that the customer agreed to
-	// save the card. Stopped says that nobody tries again.
+	// save the card. Stopped says that nobody tries again. Said, if there is one,
+	// has the words that the customer agreed to, in the language they read.
 	Auto, Save, With, Stopped string
+	Said                      string `json:"Said,omitempty"`
 	// Agreements are what the documents belong to, by the list of the documents.
 	Agreements map[string]PayingAgreement
 }
@@ -34,8 +36,11 @@ type PayingAgreement struct {
 	// agreement to the card, and Due the day when a document has to be paid.
 	// Scope is the view of agreements that go on. When one has ended and nothing
 	// of it is due any more, its card is removed.
-	// Void is the view of documents that nobody has to pay any more.
+	// Void is the view of documents that nobody has to pay any more. Left, if
+	// there is one, is the view of agreements that have ended with something that
+	// still has to go on a document.
 	Link, Card, Due, Scope, Void string
+	Left                         string `json:"Left,omitempty"`
 }
 
 const (
@@ -68,6 +73,11 @@ func (a *Engine) checkSaved(p *Paying, kept func(string, []wantedField) error, p
 	if e := kept(p.Payments.Resource, []wantedField{{v.Auto, "boolean", "", false, false, ""}, {v.Save, "boolean", "", false, false, ""}, {v.With, "integer", v.Resource, false, true, ""}, {v.Stopped, "boolean", "", false, false, ""}}); e != nil {
 		return e
 	}
+	if v.Said != "" {
+		if e := kept(p.Payments.Resource, []wantedField{{v.Said, "string", "", false, true, ""}}); e != nil {
+			return e
+		}
+	}
 	cards := a.resource(v.Resource)
 	for _, x := range []string{v.Ready, v.Leaving, v.Gone} {
 		if f := cards.fieldOrNil(v.Status); f == nil || !slices.Contains(f.Enum, x) {
@@ -92,6 +102,9 @@ func (a *Engine) checkSaved(p *Paying, kept func(string, []wantedField) error, p
 		}
 		if y.Void != "" && len(a.config.Views[route][y.Void]) == 0 {
 			return fmt.Errorf("%q is no view of %s", y.Void, route)
+		}
+		if y.Left != "" && len(a.config.Views[link.Ref][y.Left]) == 0 {
+			return fmt.Errorf("%q is no view of %s", y.Left, link.Ref)
 		}
 		if len(a.config.Views[link.Ref][y.Scope]) == 0 {
 			return fmt.Errorf("%q is no view of %s that go on", y.Scope, link.Ref)
@@ -220,8 +233,12 @@ func (c *cashier) saveCard(s *State, y Row, seen payState) error {
 			return e
 		}
 	}
+	words := payWords
+	if v.Said != "" {
+		words = cmp.Or(c.text(y, v.Said), words)
+	}
 	made, e := c.keep(s, r, 0, Row{v.Party: c.of(y, c.Payments.Party), v.Person: c.of(y, c.Payments.Person), v.Provider: c.of(y, c.Payments.Provider), v.Account: c.of(y, c.Payments.Account), v.Test: c.of(y, c.Payments.Test), v.Label: clipped(cmp.Or(seen.Method, "Card"), 60), v.Status: v.Ready,
-		v.At: stamp(c.full.now()), v.Customer: seen.Customer, v.Method: seen.Saved, v.Words: payWords, v.Payment: y["id"]})
+		v.At: stamp(c.full.now()), v.Customer: seen.Customer, v.Method: seen.Saved, v.Words: words, v.Payment: y["id"]})
 	if e != nil {
 		return e
 	}
@@ -238,6 +255,11 @@ func (c *cashier) collectable(s *State, conn *payConnection, route string, doc, 
 	day := argString(doc, a.resource(route).field(v.Agreements[route].Due).Key)
 	if amount <= 0 || day > a.now().In(a.location()).Format(time.DateOnly) || !c.covers(s, route, doc, card) {
 		return 0, 0
+	}
+	if _, x := c.agreement(s, route, doc); x != nil {
+		if waits, spoiled := c.voided(s, route, x, card); waits || spoiled {
+			return 0, 0
+		}
 	}
 	d := c.Documents[route]
 	if early, ok := a.config.Actions[d.Action].Early[d.Amount]; ok {
@@ -290,14 +312,53 @@ func (c *cashier) collectable(s *State, conn *payConnection, route string, doc, 
 	return amount, try + 1
 }
 
-// over tells whether an agreement has ended and nothing of it can still be due.
-func (c *cashier) over(s *State, route string, x Row) bool {
+// voided looks at documents of an agreement that nobody has to pay any more.
+// What was on them can come back on a later one. When a payment of such a
+// document is not over yet, the card waits. When its money went back, or came in
+// after all, a next payment by itself would take what the customer took back or
+// paid already. The card is then spoiled, and only the customer can save one again.
+func (c *cashier) voided(s *State, route string, x, card Row) (waits, spoiled bool) {
+	v, y := c.Saved, c.Saved.Agreements[route]
+	if y.Void == "" {
+		return false, false
+	}
+	at, _ := time.Parse(time.RFC3339, c.card(card, v.At))
+	for _, doc := range s.where(route, c.full.resource(route).field(y.Link).Key, x["id"]) {
+		if !c.full.eligible(Action{Resource: route, Scope: y.Void}, doc) {
+			continue
+		}
+		for _, z := range c.ofDocument(s, route, num(doc["id"])) {
+			if num(z["id"]) == num(card[c.cards().field(v.Payment).Key]) {
+				return false, true
+			}
+			for _, m := range s.where(c.moves.Route, c.moves.field(c.Moves.Payment).Key, z["id"]) {
+				moved, e := time.Parse(time.RFC3339Nano, argString(m, c.moves.field(c.Moves.At).Key))
+				if e != nil || !moved.Before(at) {
+					return false, true
+				}
+			}
+			status := c.of(z, c.Payments.Status)
+			waits = waits || !c.elsewhere(z) && (status == payStarting || status == payOpen || status == payWorking)
+		}
+	}
+	return waits, false
+}
+
+// over tells whether an agreement has ended and nothing of it can still be due
+// for the customer who saved a card.
+func (c *cashier) over(s *State, route string, x, card Row) bool {
 	y, r := c.Saved.Agreements[route], c.full.resource(route)
 	link := r.field(y.Link)
 	if c.full.eligible(Action{Resource: link.Ref, Scope: y.Scope}, x) {
 		return false
 	}
+	if y.Left != "" && c.full.eligible(Action{Resource: link.Ref, Scope: y.Left}, x) && c.sameParty(link.Ref, x, card) {
+		return false
+	}
 	for _, doc := range s.where(route, link.Key, x["id"]) {
+		if !c.sameParty(route, doc, card) {
+			continue
+		}
 		void := y.Void != "" && c.full.eligible(Action{Resource: route, Scope: y.Void}, doc)
 		if open, _ := doc[r.field(c.Documents[route].Open).Key].(float64); open > tiny && !void {
 			return false
@@ -326,7 +387,7 @@ func (a *Engine) collectNow(ctx context.Context, provider payProvider, conn *pay
 	v := c.Saved
 	r := c.cards()
 	var turns []payTurn
-	var leaving, ended []int
+	var leaving, ended, spoiled []int
 	for _, card := range a.state.where(r.Route, r.field(v.Status).Key, v.Leaving) {
 		leaving = append(leaving, num(card["id"]))
 	}
@@ -339,7 +400,9 @@ func (a *Engine) collectNow(ctx context.Context, provider payProvider, conn *pay
 			docs := a.resource(route)
 			link := docs.field(y.Link)
 			for _, x := range a.state.where(link.Ref, a.resource(link.Ref).field(y.Card).Key, card["id"]) {
-				if c.over(&a.state, route, x) {
+				if _, wrong := c.voided(&a.state, route, x, card); wrong {
+					spoiled = append(spoiled, num(card["id"]))
+				} else if c.over(&a.state, route, x, card) {
 					ended = append(ended, num(card["id"]))
 				}
 				for _, doc := range a.state.where(route, link.Key, x["id"]) {
@@ -351,10 +414,15 @@ func (a *Engine) collectNow(ctx context.Context, provider payProvider, conn *pay
 		}
 	}
 	release()
-	if len(ended) > 0 {
+	if len(ended)+len(spoiled) > 0 {
 		e = a.payChange(func(c *cashier, s *State) error {
 			for _, id := range ended {
 				if _, e := c.keep(s, c.cards(), id, Row{c.Saved.Status: c.Saved.Leaving}); e != nil {
+					return e
+				}
+			}
+			for _, id := range spoiled {
+				if _, e := c.keep(s, c.cards(), id, Row{c.Saved.Status: c.Saved.Leaving, c.Saved.Detail: "A void document had an online payment, so this card pays nothing by itself any more. The customer can save one again."}); e != nil {
 					return e
 				}
 			}
@@ -547,7 +615,7 @@ func (a *Engine) forgetCard(ctx context.Context, provider payProvider, conn *pay
 	if card == nil {
 		return nil
 	}
-	detail := any(nil)
+	detail := card[c.cards().field(v.Detail).Key]
 	if mine {
 		if e = provider.forget(ctx, method); e != nil {
 			var t *payTrouble

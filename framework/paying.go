@@ -1285,6 +1285,9 @@ func (a *Engine) payStart(ctx context.Context, who *account, accept, route strin
 				p.At: stamp(a.now()), p.Until: stamp(until), p.Waits: true, p.Next: stamp(a.now().Add(2 * time.Minute)), c.Documents[route].Link: float64(id)}
 			if c.Saved != nil {
 				row[c.Saved.Auto], row[c.Saved.Save], row[c.Saved.Stopped] = false, saves, false
+				if saves && c.Saved.Said != "" {
+					row[c.Saved.Said] = g.a.say(payWords)
+				}
 			}
 			made, e := c.keep(s, c.list, 0, row)
 			payment = num(made["id"])
