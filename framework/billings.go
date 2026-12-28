@@ -849,12 +849,14 @@ func (a *Engine) planBill(s *State, b Billing, r, of, line *Resource, id int) er
 		var list []billDays
 		own, ownDay := day(line, z, l.From)
 		// joins tells that the line goes on from now: it is new, or somebody took
-		// away its own first day.
-		joins := !ownDay && l.From != "" && !billed && (old == nil || old[key(line, l.From)] != nil)
+		// away its own first day, and the agreement was billed before. That also
+		// counts when all its documents were taken back. One that is billed
+		// already keeps the first day of that.
+		joins := !ownDay && l.From != "" && (running || ran) && (old == nil || old[key(line, l.From)] != nil)
 		if going {
 			// The first bill begins on the first day, or one period back without one.
 			from := stepped(next, length, anchor, -1)
-			if !billed && (!begun || running) && ahead && !used {
+			if !billed && (!begun || running || joins) && ahead && !used {
 				from = next
 			}
 			if !billed && len(planned) > 0 && (running || ran || !shifted) {
@@ -873,7 +875,7 @@ func (a *Engine) planBill(s *State, b Billing, r, of, line *Resource, id int) er
 				if begun && start.After(from) {
 					from = start
 				}
-			} else if begun && (start.After(from) || (!running || len(rests) > 0 && l.From != "" && !joins) && start.Before(from)) {
+			} else if begun && (start.After(from) || !joins && (!running || len(rests) > 0 && l.From != "") && start.Before(from)) {
 				// A line that joined later has its own first day. This one was
 				// there from the start, and a pause can be why nothing of it is
 				// billed while other lines are.
@@ -884,7 +886,7 @@ func (a *Engine) planBill(s *State, b Billing, r, of, line *Resource, id int) er
 					from = start
 				}
 			}
-			if joins && running {
+			if joins {
 				// It joined later, and stays so when nothing is billed any more.
 				z = s.edit(line.Route, at)
 				z[key(line, l.From)] = dayText(from)
