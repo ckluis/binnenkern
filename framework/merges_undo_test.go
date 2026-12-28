@@ -169,7 +169,7 @@ func TestMergeUndone(t *testing.T) {
 	// A payment for bills of both holds it up, and changing it frees it.
 	a.join("customers", 1, 2, "", 200)
 	both := pay("For both", 1, 200, one, two)
-	has(t, a.part("customers", 1, 2, "", 422), fmt.Sprintf("RCP-%d is newer than the merge and belongs to both", both))
+	has(t, a.part("customers", 1, 2, "", 422), fmt.Sprintf("RCP-%d was added since the merge and belongs to both", both))
 	a.do("PATCH", fmt.Sprintf("/api/receipts/%d", both), fmt.Sprintf(`{"rcp_version":%v,"receipt_lines":[{"rcl_bil_fk":%d,"rcl_amount":10}]}`, a.one(fmt.Sprintf("receipts/%d", both))["rcp_version"], one), 200)
 	a.part("customers", 1, 2, "", 200)
 
@@ -329,7 +329,7 @@ func TestMergeUndoneRandom(t *testing.T) {
 			}
 		}
 		if crossed {
-			has(t, a.part("customers", keep, other, "", 422), "newer than the merge")
+			has(t, a.part("customers", keep, other, "", 422), "added since the merge")
 			continue
 		}
 		a.part("customers", keep, other, "", 200)

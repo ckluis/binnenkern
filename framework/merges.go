@@ -31,6 +31,11 @@ type Merge struct {
 	// back, such as letters that were sent. They stay with the one that stayed.
 	// The view says for which records it holds, and is empty for all.
 	Loose map[string]string `json:"Loose,omitempty"`
+	// Booked names lists of records that nobody can move to somebody else any
+	// more, such as invoices that were sent and payments, with a view that is
+	// empty for all. One from after the merge keeps the two together, unless it
+	// follows from something older of the one that stayed.
+	Booked map[string]string `json:"Booked,omitempty"`
 }
 
 const (
@@ -70,6 +75,11 @@ func (a *Engine) checkMerges() error {
 		for name, view := range m.Loose {
 			if c := a.resource(name); c == nil || c.Route == route || a.isLine(name) || view != "" && a.config.Views[name][view] == nil {
 				return fmt.Errorf("merging %s cannot leave %s with both", route, name)
+			}
+		}
+		for name, view := range m.Booked {
+			if c := a.resource(name); c == nil || c.Route == route || a.isLine(name) || view != "" && a.config.Views[name][view] == nil || a.linkTo(name, route) == nil {
+				return fmt.Errorf("merging %s cannot look at what is booked in %s", route, name)
 			}
 		}
 		for _, name := range m.Same {
