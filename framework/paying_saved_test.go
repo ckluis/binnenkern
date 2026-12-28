@@ -97,9 +97,9 @@ func TestPayingBySavedCard(t *testing.T) {
 	if card == nil || card["name"] != "Visa ···· 4242" || card["status"] != "In use" || card["words"] != payWords || num(x.a.state.find("plans", 1)["crd_fk"]) != 1 {
 		t.Fatal("kept as", card)
 	}
-	holds(t, x.zoe.get("/portal/plans/1", 200).body, "Visa ···· 4242 pays the invoices")
+	holds(t, x.zoe.get("/portal/plans/1", 200).body, "Visa ···· 4242 pays each invoice")
 	two := x.bill(1, 5)
-	holds(t, x.zoe.get(fmt.Sprintf("/portal/offers/%d", two), 200).body, "pays this by itself on", "You can also pay now")
+	holds(t, x.zoe.get(fmt.Sprintf("/portal/offers/%d", two), 200).body, "pays this automatically on", "You can also pay now")
 	x.later(2 * time.Minute)
 	x.round()
 	x.autos()

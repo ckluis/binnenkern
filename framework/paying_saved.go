@@ -45,7 +45,7 @@ const (
 	payRepeat      = 20 * time.Hour
 	payCollectEach = time.Minute
 	// payWords is what a customer agrees to. It is kept with the card.
-	payWords = "Save this card, and pay the next invoices with it on the day they are due. I can stop this here at any time."
+	payWords = "Save this card, and pay the next invoices with it on the day they are due. I can stop this in the portal at any time."
 )
 
 type payCharge struct {
