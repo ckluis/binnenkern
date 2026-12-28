@@ -17,7 +17,9 @@ func answersApp(t *testing.T, change ...string) string {
 }
 
 func TestSomebodyAnswersBehindALink(t *testing.T) {
-	c := newCustomers(t, func(o *Options) { o.Dir = answersApp(t) })
+	c := newCustomers(t, func(o *Options) {
+		o.Dir = answersApp(t, `{"name":"ofl_cost","label":"Cost","type":"number","description":"A field.","optional":true`, `{"name":"ofl_cost","label":"Cost","type":"number","description":"A field.","unit":"USD","optional":true`)
+	})
 	v := &view{a: c.a}
 	first, second, draft := c.offer(1, "Bread", true), c.offer(2, "Rolls", true), c.offer(1, "Later", false)
 	if at := v.answerPage("offers", draft); at != "" {
@@ -50,6 +52,8 @@ func TestSomebodyAnswersBehindALink(t *testing.T) {
 	holds(t, g.post(path(first), 422, "version", version(first), "ofr_reference", "K-77", field(first), "").body, "Cost", "K-77")
 	holds(t, g.post(path(first), 422, "version", version(first), "ofr_reference", "K-77", field(first), "much").body, "is not a number", "much")
 	g.post(path(first), 422, "version", version(first), "ofr_reference", strings.Repeat("9", 21), field(first), "1")
+	holds(t, g.post(path(first), 422, "version", version(first), field(first), "-1").body, "too low")
+	holds(t, g.post(path(first), 422, "version", version(first), field(first), "1.234").body, "decimals at most")
 	g.post(path(first), 409, "version", "77", field(first), "1")
 	if c.a.state.find("offers", first)["status"] != "Sent" {
 		t.Fatal("it was taken")
@@ -75,6 +79,10 @@ func TestSomebodyAnswersBehindALink(t *testing.T) {
 	// Saying no needs its reason, and closes the page.
 	at := path(second)
 	holds(t, g.post(at, 422, "do", "decline", "version", version(second)).body, "Why not?")
+	g.post(at, 409, "do", "decline", "version", "77", "ofr_reason", "Too few")
+	if x = c.a.state.find("offers", second); x["status"] != "Sent" {
+		t.Fatal(x)
+	}
 	g.post(at, 303, "do", "decline", "version", version(second), "ofr_reason", "Too few")
 	if x = c.a.state.find("offers", second); x["status"] != "Declined" || x["reason"] != "Too few" {
 		t.Fatal(x)
@@ -83,6 +91,10 @@ func TestSomebodyAnswersBehindALink(t *testing.T) {
 	holds(t, g.get(at, 200).body, "This is closed")
 	lacks(t, g.get(at, 200).body, "<form")
 	g.post(at, 422, "version", version(second), field(second), "5")
+	g.post(at, 422, "do", "decline", "version", version(second), "ofr_reason", "Still no")
+	if x = c.a.state.find("offers", second); x["reason"] != "Too few" {
+		t.Fatal(x)
+	}
 	if line(second)["cost"] != 43219.0 {
 		t.Fatal("a closed page takes answers")
 	}

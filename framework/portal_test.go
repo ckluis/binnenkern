@@ -360,6 +360,11 @@ func TestPortalLetsInOnlyWhoWasInvited(t *testing.T) {
 	// Stopping works at once as well, and a program or a role is no way in.
 	c.d.form("ben", "/outsiders", 200, "person", "1", "do", "stop")
 	zoe.get("/portal/offers", 303)
+	// An invitation is no way around that, and nobody
+	// comes back who never came.
+	holds(t, c.d.form("ben", "/outsiders", 200, "person", "1", "do", "invite"), "back in first")
+	lacks(t, c.d.form("ben", "/outsiders", 200, "person", "2", "do", "back"), "can sign in again")
+	c.d.get("boss", "/portal/offers", 401)
 	x := c.guest("203.0.113.5").post("/portal/login", 422, "login", "zoe@home.example", "password", testWords)
 	holds(t, x.body, "stopped")
 	lacks(t, x.body, "administrator")

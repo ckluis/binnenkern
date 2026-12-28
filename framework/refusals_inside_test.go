@@ -8,8 +8,10 @@ import (
 	"crypto/rsa"
 	"crypto/sha256"
 	"encoding/base64"
+	"encoding/json"
 	"fmt"
 	"math/big"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"slices"
@@ -247,5 +249,167 @@ func TestKeysOfAProvider(t *testing.T) {
 	weak := issuerKey{Kind: "RSA", N: big64(new(big.Int).Rsh(key.N, 1024)), E: "AQAB"}
 	if weak.signed("RS256", sum[:], sign[:128]) {
 		t.Error("1024 bits are enough")
+	}
+}
+
+// Only the role that is asked decides, not on its own work, on what it saw, and
+// once.
+func TestApprovalsAreRefused(t *testing.T) {
+	dir := amend(t, altogether(t, "../apps/fieldwork"), `"Workflows": {`, `"Workflows": {"review_call":{"Resource":"opportunities","On":"Call","Steps":[{"Approve":"rep"},{"Emit":"A second rep reviewed the call"}]},`)
+	d := started(t, Options{Dir: dir, Identities: []Identity{{Login: "boss", User: 1, Role: "admin", Secret: "boss"}, {Login: "own", User: 1, Role: "rep", Secret: "own"}, {Login: "rep", User: 2, Role: "rep", Secret: "rep"}, {Login: "manager", User: 3, Role: "manager", Secret: "manager"}}})
+	r := d.a.resource("opportunities")
+	owner := num(d.a.state.find("opportunities", 100)[r.field("opp_usr_owner_fk").Key])
+	if owner != 2 {
+		s := d.a.state.clone()
+		s.edit("opportunities", 100)[r.field("opp_usr_owner_fk").Key] = 2.0
+		if e := d.a.commit(s); e != nil {
+			t.Fatal(e)
+		}
+	}
+	version := num(d.a.state.find("opportunities", 100)["version"])
+	call := func() {
+		t.Helper()
+		d.post("boss", "/api/actions/log_call", fmt.Sprintf(`{"id":100,"version":%v,"message":"Called"}`, d.a.state.find("opportunities", 100)["version"]), 200)
+	}
+	call()
+	version = num(d.a.state.find("opportunities", 100)["version"])
+	run := len(d.a.state.Runs)
+	step := d.a.state.Runs[run-1].Next
+	ask := func(who string, run any, step, version int, decision string, status int) {
+		t.Helper()
+		d.post(who, "/api/approvals", fmt.Sprintf(`{"run":%v,"step":%d,"version":%d,"decision":%q}`, run, step, version, decision), status)
+	}
+	ask("boss", run, step, version, "approve", 403)
+	ask("own", run, step, version, "approve", 403)
+	ask("manager", run, step, version, "approve", 403)
+	ask("rep", 0, step, version, "approve", 404)
+	ask("rep", run+1, step, version, "approve", 404)
+	ask("rep", float64(run)+.5, step, version, "approve", 404)
+	ask("rep", run, step+1, version, "approve", 409)
+	ask("rep", run, step, version+1, "approve", 409)
+	ask("rep", run, step, version, "maybe", 422)
+	d.send("rep", "PUT", "/api/approvals", "application/json", strings.NewReader(`{}`), 405)
+	if x := d.a.state.Runs[run-1]; x.Status != "approval" || x.Waiting != "rep" {
+		t.Fatal(x)
+	}
+	ask("rep", run, step, version, "reject", 200)
+	if x := d.a.state.Runs[run-1]; x.Status != "rejected" {
+		t.Fatal(x)
+	}
+	ask("rep", run, step, version, "approve", 403)
+	for _, x := range d.a.state.Events {
+		if strings.Contains(argString(x, "text"), "second rep") {
+			t.Fatal("it went on")
+		}
+	}
+	// The page sends a form.
+	call()
+	run = len(d.a.state.Runs)
+	version = num(d.a.state.find("opportunities", 100)["version"])
+	d.form("rep", "/approvals", 409, "run", fmt.Sprint(run), "step", fmt.Sprint(step), "version", "1", "decision", "approve")
+	d.form("rep", "/approvals", 303, "run", fmt.Sprint(run), "step", fmt.Sprint(step), "version", fmt.Sprint(version), "decision", "approve")
+	if x := d.a.state.Runs[run-1]; x.Status != "done" {
+		t.Fatal(x.Status)
+	}
+}
+
+// altogether copies an application, so that a test can change it.
+func altogether(t *testing.T, from string) string {
+	t.Helper()
+	dir := t.TempDir()
+	if e := os.CopyFS(dir, os.DirFS(from)); e != nil {
+		t.Fatal(e)
+	}
+	return dir
+}
+
+// A colleague reads an email about their record. Taking it back or sending it
+// again is up to whoever wrote it.
+func TestEmailOfAColleague(t *testing.T) {
+	d := startCorrespondence(t, Options{Dir: corresponding(t, nil), File: filepath.Join(t.TempDir(), "state.json"), Mailer: &Mailer{Server: "127.0.0.1:9", Security: "none", From: "desk@shop.example"}})
+	d.a.stopMail()
+	<-d.a.mailDone
+	d.form("admin", "/api/emails", 200, "about", "orders/2", "to", "office@acme.example", "subject", "Order", "body", "Hello")
+	status := func(want string) {
+		t.Helper()
+		if x := d.a.state.find("emails", 1); x["status"] != want {
+			t.Fatal(x)
+		}
+	}
+	for _, do := range []string{"cancel", "retry"} {
+		d.form("sam", "/api/emails", 403, "do", do, "id", "1")
+		d.form("ada", "/api/emails", 404, "do", do, "id", "1")
+		d.form("sam", "/api/emails", 404, "do", do, "id", "2")
+	}
+	status("queued")
+	d.form("admin", "/api/emails", 200, "do", "cancel", "id", "1")
+	status("canceled")
+	d.form("sam", "/api/emails", 403, "do", "retry", "id", "1")
+	status("canceled")
+}
+
+// Data that is taken away does not come back, so a cleanup asks for exactly one
+// thing, in the right words, about what is there now.
+func TestCleanupAsksExactly(t *testing.T) {
+	d := startCorrespondence(t, Options{Dir: corresponding(t, nil), File: filepath.Join(t.TempDir(), "state.json")})
+	before := d.a.state.Revision
+	ask := func(who, body string, status int) string {
+		t.Helper()
+		return d.post(who, "/api/privacy/cleanup", body, status)
+	}
+	for _, x := range []struct {
+		body   string
+		status int
+	}{
+		{`{"operation":"expire"}`, 422},
+		{`{"operation":"expire","days":0}`, 422},
+		{`{"operation":"expire","days":-1}`, 422},
+		{`{"operation":"expire","days":36501}`, 422},
+		{`{"operation":"expire","days":1.5}`, 422},
+		{`{"operation":"expire","days":"30"}`, 422},
+		{`{"operation":"pseudonymize","resource":"persons"}`, 404},
+		{`{"operation":"pseudonymize","resource":"persons","id":0}`, 404},
+		{`{"operation":"pseudonymize","resource":"persons","id":99}`, 404},
+		{`{"operation":"pseudonymize","resource":"persons","id":1.5}`, 404},
+		{`{"operation":"pseudonymize","resource":"nothing","id":1}`, 404},
+		{`{"operation":"pseudonymize","resource":"clients","id":1}`, 404},
+		{`{"operation":"forget","resource":"orders","id":1}`, 404},
+		{`{"operation":"schedule"}`, 404},
+		{`{"operation":"rotate"}`, 422},
+		{`{"operation":"scrub_history"}`, 404},
+	} {
+		if d.a.state.find("persons", 1) == nil || d.a.state.find("clients", 1) == nil {
+			t.Fatal("no people")
+		}
+		ask("admin", x.body, x.status)
+	}
+	const one = `{"operation":"pseudonymize","resource":"persons","id":1`
+	ask("ben", one+`}`, 403)
+	var plan struct {
+		Confirmation string
+		Revision     int
+	}
+	if e := json.Unmarshal([]byte(ask("admin", one+`}`, 200)), &plan); e != nil {
+		t.Fatal(e)
+	}
+	for _, more := range []string{
+		fmt.Sprintf(`,"revision":%d,"confirm":"yes"}`, plan.Revision),
+		fmt.Sprintf(`,"revision":%d,"confirm":%q}`, plan.Revision+1, plan.Confirmation),
+		fmt.Sprintf(`,"confirm":%q}`, plan.Confirmation),
+	} {
+		r := httptest.NewRequest("POST", "http://localhost/api/privacy/cleanup", strings.NewReader(one+more))
+		r.Header.Set("Content-Type", "application/json")
+		r.Header.Set("Authorization", "Bearer admin")
+		w := httptest.NewRecorder()
+		if d.a.Handler().ServeHTTP(w, r); w.Code < 400 {
+			t.Error(more, w.Code, w.Body)
+		}
+	}
+	if d.a.state.Revision != before {
+		t.Fatal("something was taken away")
+	}
+	ask("admin", fmt.Sprintf(`%s,"revision":%d,"confirm":%q}`, one, plan.Revision, plan.Confirmation), 200)
+	if x := d.a.state.find("persons", 1); x["name"] != "Removed 1" {
+		t.Fatal(x)
 	}
 }
