@@ -320,16 +320,15 @@ func (a *Engine) checkSchedules() error {
 }
 
 // linkTo is the only field of a resource that refers to another. A link that is
-// copied from a record it follows only counts when there is no other.
+// copied from a record it follows only counts when there is no other. One that a
+// company added itself does not count next to one of the application, whose
+// rules mean their own.
 func (a *Engine) linkTo(route, to string) *Field {
-	r := a.resource(route)
-	if r == nil {
-		return nil
-	}
+	links := a.linksInto(a.resource(route), to)
 	for _, copied := range []bool{false, true} {
 		var link *Field
-		for i := range r.Fields {
-			if f := &r.Fields[i]; f.Ref == to && (f.Follows != "") == copied {
+		for _, f := range links {
+			if (f.Follows != "") == copied {
 				if link != nil {
 					return nil
 				}
@@ -341,6 +340,28 @@ func (a *Engine) linkTo(route, to string) *Field {
 		}
 	}
 	return nil
+}
+
+// linksInto lists the fields of a resource that refer to another: those of the
+// application, or without any those that a company added.
+func (a *Engine) linksInto(r *Resource, to string) (ours []*Field) {
+	if r == nil {
+		return nil
+	}
+	var theirs []*Field
+	for i := range r.Fields {
+		if f := &r.Fields[i]; f.Ref != to {
+			continue
+		} else if f.Own != nil {
+			theirs = append(theirs, f)
+		} else {
+			ours = append(ours, f)
+		}
+	}
+	if ours == nil {
+		return theirs
+	}
+	return ours
 }
 
 // chosenBy lists the records a schedule concerns today.

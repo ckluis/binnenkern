@@ -245,7 +245,8 @@ func (f Field) round(v *big.Rat) float64 {
 
 // summed finds the child field a sum() reads and the reference that ties the
 // child to its parent. Of several references, the one without a role in its
-// name counts, such as prd_sup_fk next to prd_sup_work_fk.
+// name counts, such as prd_sup_fk next to prd_sup_work_fk, and never one that a
+// company added.
 func (a *Engine) summed(parent, name string) (*Resource, *Field, *Field) {
 	to := a.resource(parent)
 	for i := range a.model {
@@ -254,26 +255,16 @@ func (a *Engine) summed(parent, name string) (*Resource, *Field, *Field) {
 		if f == nil {
 			continue
 		}
-		var link, plain *Field
-		several := false
-		for j := range r.Fields {
-			if own := &r.Fields[j]; own.Ref == parent {
-				several = several || link != nil
-				link = own
-				if to != nil && own.Name == r.prefix()+"_"+to.prefix()+"_fk" {
-					plain = own
-				}
+		links := a.linksInto(r, parent)
+		if len(links) == 0 {
+			continue
+		}
+		for _, link := range links {
+			if len(links) == 1 || to != nil && link.Name == r.prefix()+"_"+to.prefix()+"_fk" {
+				return r, f, link
 			}
 		}
-		if several {
-			link = plain
-		}
-		if several && link == nil {
-			return nil, nil, nil
-		}
-		if link != nil {
-			return r, f, link
-		}
+		return nil, nil, nil
 	}
 	return nil, nil, nil
 }

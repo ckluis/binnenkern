@@ -59,6 +59,74 @@ func (a *suite) part(route string, keep, other int, more string, status int) str
 	return a.do("POST", "/api/merges/"+route, fmt.Sprintf(`{"undo":%d,"keep_version":%v%s}`, other, a.one(fmt.Sprintf("%s/%d", route, keep))[prefix+"_version"], more), status)
 }
 
+// A company added a link to customers to its orders, next to that of the
+// application. The rules of the application still mean their own, and the link
+// moves with a merge and comes back.
+func TestMergeWithALinkOfTheCompany(t *testing.T) {
+	dir := doubled(t, `"Merges":{`, `"OwnFields":{"Resources":["orders"],"Links":["customers"]},"Merges":{`)
+	o := bk.Options{Dir: dir, DatabaseURL: os.Getenv("BK_LINES_TEST_DATABASE"), HoldSchedules: true, Identities: []bk.Identity{{Login: "admin", User: 1, Role: "admin", Secret: "admin"}}}
+	booked := func() {
+		app := map[string]any{}
+		edit(t, filepath.Join(dir, "app.json"), &app, func() {
+			app["Merges"].(map[string]any)["customers"].(map[string]any)["Booked"] = map[string]string{"orders": "sure"}
+			app["Views"] = map[string]any{"orders": map[string]any{"sure": []any{map[string]any{"Field": "ord_name", "Op": "eq", "Values": []string{"Sure"}}}}}
+		})
+	}
+	var a *suite
+	var before *bk.Engine
+	check := func(...string) {}
+	if o.DatabaseURL != "" {
+		booked()
+		a, check = bothWays(t, o)
+	} else {
+		o.File = filepath.Join(t.TempDir(), "state.json")
+		var e error
+		if before, e = bk.Open(o); e != nil {
+			t.Fatal(e)
+		}
+		a = &suite{t, before.Handler(), "admin"}
+	}
+	owes := a.one("customers/2")["cus_owes"]
+	for _, label := range []string{"Introduced", "Advised"} {
+		a.do("POST", "/api/own-fields", fmt.Sprintf(`{"op":"add","resource":"orders","kind":"link","label":%q,"to":"customers"}`, label), 200)
+	}
+	const link = "ord_cus_x_introduced_fk"
+	set := func(order int, more string) {
+		t.Helper()
+		x := a.one(fmt.Sprintf("orders/%d", order))
+		a.do("PATCH", fmt.Sprintf("/api/orders/%d", order), fmt.Sprintf(`{"ord_version":%v,%s}`, x["ord_version"], more), 200)
+	}
+	set(1, `"`+link+`":1`)
+	set(3, `"`+link+`":2`)
+	if now := a.one("customers/2")["cus_owes"]; now != owes {
+		t.Errorf("what customer 2 owes went from %v to %v because of a link of the company", owes, now)
+	}
+	if before != nil {
+		// The next version of the application looks at what is booked, and opens
+		// what the one before it saved.
+		before.Close()
+		booked()
+		a = open(t, o)
+		a.token = "admin"
+	}
+	check("/api/orders", "/api/customers")
+
+	was := a.everything()
+	a.join("customers", 1, 2, "", 200)
+	holds(t, a.one("orders/3"), map[string]any{"ord_cus_fk": 3, link: 1})
+	a.part("customers", 1, 2, "", 200)
+	if d := a.differs(was); d != "" {
+		t.Error(d)
+	}
+	check("/api/orders", "/api/customers")
+
+	// An order from after the merge keeps the two together when it is booked,
+	// because nobody can tell which of them it means.
+	a.join("customers", 1, 2, "", 200)
+	a.do("POST", "/api/orders", `{"ord_name":"Sure","ord_cus_fk":3,"ord_amount":5,"`+link+`":1}`, 200)
+	has(t, a.part("customers", 1, 2, "", 422), "was booked since the merge")
+}
+
 // Set BK_LINES_TEST_DATABASE to repeat the same steps on PostgreSQL.
 func TestMergeUndone(t *testing.T) {
 	now := time.Now().UTC()
