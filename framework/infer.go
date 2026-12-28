@@ -168,6 +168,7 @@ func (p *Span) of(from time.Time, months int) string {
 }
 
 func (a *Engine) checkInfer() error {
+	towards := a.influences()
 	for i := range a.model {
 		r := &a.model[i]
 		for _, f := range r.Fields {
@@ -179,7 +180,7 @@ func (a *Engine) checkInfer() error {
 			if f.Derived && (f.Managed || f.Formula != "" || f.Key == "id" || f.Key == "version") {
 				return fmt.Errorf("%s cannot be derived", f.Name)
 			}
-			if e := a.checkLinks(r, f); e != nil {
+			if e := a.checkLinks(r, f, towards); e != nil {
 				return e
 			}
 			if f.Infer == nil {
@@ -290,7 +291,7 @@ func (a *Engine) checkRates(r, to *Resource, f Field) bool {
 }
 
 // checkLinks verifies the rules a link can carry.
-func (a *Engine) checkLinks(r *Resource, f Field) error {
+func (a *Engine) checkLinks(r *Resource, f Field, towards map[column][]column) error {
 	if to := cmp.Or(f.Ref, f.Many); f.Fits != "" && (to == "" || a.config.Views[to][f.Fits] == nil) {
 		return fmt.Errorf("%s names unknown view %s", f.Name, f.Fits)
 	}
@@ -339,7 +340,7 @@ func (a *Engine) checkLinks(r *Resource, f Field) error {
 		if !f.Derived || !f.Optional || f.From != "" || f.Default != nil || via == nil || via.protected() || src == nil || src.Managed && src.Formula == "" || src.protected() || src.Type != f.Type || src.Ref != f.Ref || !src.alike(f) {
 			return fmt.Errorf("%s cannot follow %s", f.Name, f.Follows)
 		}
-		if src.Formula != "" && a.leadsTo(column{r.Route, f.Name}, column{via.Ref, src.Name}, map[column]bool{}) {
+		if src.Formula != "" && leadsTo(towards, column{r.Route, f.Name}, column{via.Ref, src.Name}) {
 			return fmt.Errorf("%s cannot follow %s, which depends on it", f.Name, f.Follows)
 		}
 	}
@@ -368,37 +369,59 @@ func (a *Engine) checkLinks(r *Resource, f Field) error {
 	return nil
 }
 
-// leadsTo tells whether a value counts towards another one, through formulas,
-// totals and the values that follow them.
-func (a *Engine) leadsTo(from, to column, seen map[column]bool) bool {
-	if from == to {
-		return true
-	}
-	if seen[from] {
-		return false
-	}
-	seen[from] = true
+// influences tells for every value which others it counts towards directly, through
+// formulas, totals and the values that follow them.
+func (a *Engine) influences() map[column][]column {
+	out := map[column][]column{}
 	for i := range a.model {
 		r := &a.model[i]
 		for _, f := range r.Fields {
-			reads := false
+			to := column{r.Route, f.Name}
+			reads := func(from column) {
+				if on := out[from]; len(on) == 0 || on[len(on)-1] != to {
+					out[from] = append(on, to)
+				}
+			}
 			if link, key, ok := strings.Cut(f.Follows, "."); ok {
-				reads = column{f.linked(r, link), key} == from
+				reads(column{f.linked(r, link), key})
 			}
-			if n, e := parseFormula(f.Formula); f.Formula != "" && e == nil {
-				n.walk(func(n *formula) {
-					route := r.Route
-					if n.over() {
-						if child, _, _ := a.summed(r.Route, n.name); child != nil {
-							route = child.Route
-						}
-						reads = reads || route == from.route && slices.ContainsFunc(a.config.Views[route][n.view], func(c Condition) bool { return c.Field == from.key })
+			if f.Formula == "" {
+				continue
+			}
+			n, e := parseFormula(f.Formula)
+			if e != nil {
+				continue
+			}
+			n.walk(func(n *formula) {
+				route := r.Route
+				if n.over() {
+					if child, _, _ := a.summed(r.Route, n.name); child != nil {
+						route = child.Route
 					}
-					reads = reads || column{route, n.name} == from
-				})
-			}
-			if reads && a.leadsTo(column{r.Route, f.Name}, to, seen) {
-				return true
+					for _, c := range a.config.Views[route][n.view] {
+						reads(column{route, c.Field})
+					}
+				}
+				reads(column{route, n.name})
+			})
+		}
+	}
+	return out
+}
+
+// leadsTo tells whether a value counts towards another one, also through others.
+func leadsTo(towards map[column][]column, from, to column) bool {
+	seen, next := map[column]bool{from: true}, []column{from}
+	for len(next) > 0 {
+		at := next[len(next)-1]
+		next = next[:len(next)-1]
+		if at == to {
+			return true
+		}
+		for _, on := range towards[at] {
+			if !seen[on] {
+				seen[on] = true
+				next = append(next, on)
 			}
 		}
 	}

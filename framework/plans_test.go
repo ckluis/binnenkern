@@ -90,6 +90,32 @@ func TestPlansAreChecked(t *testing.T) {
 	}
 }
 
+// A value cannot follow a calculated one that it counts towards, whether through
+// a formula, a total, the view of a total or another value that follows.
+func TestFollowingInACircle(t *testing.T) {
+	job := func(formula string) string {
+		return `{"name":"job_spent","label":"spent","type":"number","description":"A field.","formula":"` + formula + `"},{"name":"job_open"`
+	}
+	hours := `{"name":"hrs_left","label":"left","type":"number","description":"A field.","optional":true,"derived":true,"follows":"hrs_job_fk.job_spent"},
+		{"name":"hrs_worth","label":"worth","type":"number","description":"A field.","formula":"hrs_amount * hrs_left"},{"name":"hrs_bil_fk"`
+	for _, x := range [][2]string{
+		{"sum(hrs_amount)", ""},
+		{"sum(hrs_amount, free)", ""},
+		{"sum(hrs_left)", "depends on it"},
+		{"sum(hrs_worth)", "depends on it"},
+		{"job_rate + sum(hrs_worth)", "depends on it"},
+		{"sum(hrs_amount, behind)", "depends on it"},
+	} {
+		a, e := Open(Options{Dir: workshop(t, "", `{"name":"job_open"`, job(x[0]), `{"name":"hrs_bil_fk"`, hours, `"week":[`, `"behind":[{"Field":"hrs_left","Op":"gte","Values":["1"]}],"week":[`), File: filepath.Join(t.TempDir(), "s.json")})
+		if e == nil {
+			a.Close()
+		}
+		if (e == nil) != (x[1] == "") || e != nil && !strings.Contains(e.Error(), x[1]) {
+			t.Errorf("%s: %v", x[0], e)
+		}
+	}
+}
+
 // Set BK_PLANS_TEST_DATABASE to repeat the same steps on PostgreSQL.
 func TestPlansAndWeeks(t *testing.T) {
 	o := Options{Dir: workshop(t, ""), DatabaseURL: os.Getenv("BK_PLANS_TEST_DATABASE"), Identities: []Identity{
