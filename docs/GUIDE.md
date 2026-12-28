@@ -3707,6 +3707,55 @@ A name for a link in a record says whose it is. Give one that only records who d
 
 Sign-ins of customers have a book of their own. They work like [those of colleagues](#people-who-sign-in-with-a-password), but neither opens the door of the other. An account can write 40 times in an hour. All addresses that a customer needs start with `/portal/`, so a proxy can publish those and keep the rest inside. Set `BINNENKERN_ADDRESS`, so that links in emails lead there.
 
+### Let customers pay online
+
+`Paying` lets customers of the portal pay what is due on the page of a payment provider. Stripe is the first one. Card numbers go to the provider and never pass through your server. Each company connects its own account, so the money goes straight there.
+
+```json
+"Paying": {
+  "Page": "/online", "Into": "banks",
+  "Payments": {"Resource": "online_payments", "Key": "opy_key", "Provider": "opy_provider", "Reference": "opy_reference", "Intent": "opy_intent",
+    "Address": "opy_address", "Status": "opy_status", "Test": "opy_test", "Method": "opy_method", "Detail": "opy_detail", "Disputed": "opy_disputed",
+    "Amount": "opy_amount", "Currency": "opy_currency", "Party": "opy_acc_fk", "Person": "opy_con_fk", "Into": "opy_bnk_fk",
+    "At": "opy_at", "Until": "opy_until", "Checked": "opy_checked", "Waits": "opy_waits", "Next": "opy_next"},
+  "Moves": {"Resource": "online_moves", "Payment": "omv_opy_fk", "Key": "omv_key", "Kind": "omv_kind", "Status": "omv_status", "At": "omv_at",
+    "Date": "omv_date", "Amount": "omv_amount", "Currency": "omv_currency", "Reason": "omv_reason", "Got": "omv_got", "Fee": "omv_fee", "FeeIn": "omv_fee_in",
+    "Refund": "omv_orf_fk", "Waiting": "To book", "Booked": "Booked",
+    "Book": {"Payment": "book_online_receipt", "Returned": "book_online_receipt", "Refund": "book_online_return",
+      "Dispute": "book_online_return", "Failed": "book_online_return", "Fee": "book_online_fee"}},
+  "Documents": {"invoices": {"Link": "opy_inv_fk", "Scope": "payable_online", "Open": "inv_balance", "Action": "collect_invoice", "Amount": "pay_amount"}}
+}
+```
+
+| Key | Meaning |
+| --- | --- |
+| `Page`, `Into` | Where an administrator gives the keys, and the list of accounts where the money can arrive |
+| `Payments` | One record for each time a customer goes to pay. Its fields are derived, because only the provider fills them. |
+| `Moves` | Every movement of money: a payment, a refund, a dispute, money that came back after one, a payment that failed afterwards, and a fee that was told later. `Book` names the action that books each kind. |
+| `Documents` | What people can pay. `Scope` is the view of what is open, `Open` the amount that is due, and `Action` the action that records a payment by hand. |
+| `Refunds` | Optional. The list where somebody asks to send money back, with its payment, amount and status. |
+| `Saved` | Optional. The cards that pay for an agreement by themselves, see below. |
+
+**What counts as paid.** Coming back from the page of the provider books nothing. The app asks the provider, or gets a signed message that tells it to ask. It books what the provider answers: the amount, the currency and the fee. A movement has the name that the provider gave it, so it counts once, whoever tells about it and however often or late. When a booking is refused, for example by a closed month, the movement waits with the reason, and the app tries again every hour.
+
+**Keys.** The page of `Page` shows what `paying` gives to a template, and its forms go to `/api/payments/connection`. `do` is `key`, `secret`, `settings`, `ask` or `disconnect`. Only an administrator can use it. Keys are encrypted with the privacy key, and no page, export, log or answer has them. A key for real money is refused until somebody chooses real money and confirms it. During a test one customer sees the button to pay, and the portal says that it is a test.
+
+**Messages.** Stripe sends them to `/api/payments/stripe`, with a signature that the app checks with the secret for messages. They are optional, since the app asks for news every few minutes. On your own computer, `stripe listen --forward-to` brings them in without a public address.
+
+**Cards that pay by themselves.** With `Saved`, a customer can agree to save the card while paying a document that belongs to an agreement, such as an invoice of a subscription:
+
+```json
+"Saved": {"Resource": "saved_cards", "Party": "sca_acc_fk", "Person": "sca_con_fk", "Provider": "sca_provider", "Test": "sca_test",
+  "Label": "sca_name", "Status": "sca_status", "At": "sca_at", "Customer": "sca_customer", "Method": "sca_method", "Words": "sca_words",
+  "Payment": "sca_opy_from_fk", "Detail": "sca_detail", "Ready": "In use", "Leaving": "Being removed", "Gone": "Removed",
+  "Auto": "opy_auto", "Save": "opy_save", "With": "opy_sca_fk", "Stopped": "opy_stopped",
+  "Agreements": {"invoices": {"Link": "inv_rin_fk", "Card": "rin_sca_fk", "Due": "inv_due"}}}
+```
+
+`Link` leads from the document to its agreement, `Card` from the agreement to the card, and `Due` is the day it has to be paid. The app takes what is still open on that day and never earlier. It keeps the words that the customer agreed to. When the bank refuses, it tries again as often as the company chose, and stops at once when trying again cannot help, such as with a card that has expired. The document then stays open. A document that a card paid once, or from which money went back, is never collected again. The customer can stop it in the portal, and an action that sets the card to `Leaving` stops it from your side. The card is then removed at the provider as well.
+
+**To test.** `BINNENKERN_PAYMENT_ADDRESSES` names a file such as `{"stripe": "http://127.0.0.1:8482"}`, so that the app talks to a stand-in and not to Stripe.
+
 ### Let customers order
 
 `Shop` on a record of the portal lets a customer make one from products and quantities, such as an order:
