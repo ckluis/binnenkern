@@ -109,10 +109,10 @@ func leases(t *testing.T, changes ...string) string {
 		"rises":{"Label":"Rises","Resource":"leases","Scope":"going","Do":"raise","Date":"lse_rises","Repeat":{"Length":"12m","First":{"From":["lse_start","lse_next"],"With":"lse_rise"}}},
 		"bills":{"Label":"Bills","Resource":"leases","Scope":"active","Do":"bill","Date":"lse_next","Repeat":{"Every":"lse_every","Steps":{"Week":"7d","Month":"1m","Quarter":"3m"},"Day":"lse_day","Until":"lse_until","Rest":true,"Last":{"lse_status":"Ended"}}}}}}`
 	for i := 0; i+1 < len(changes); i += 2 {
-		if !strings.Contains(app, changes[i]) {
+		if !strings.Contains(app+model, changes[i]) {
 			t.Fatal("nothing to change: ", changes[i])
 		}
-		app = strings.Replace(app, changes[i], changes[i+1], 1)
+		app, model = strings.Replace(app, changes[i], changes[i+1], 1), strings.Replace(model, changes[i], changes[i+1], 1)
 	}
 	for name, text := range map[string]string{"registry.json": model, "app.json": app, "seed.json": `{"users":[{"id":1,"version":1,"name":"Ada"}]}`,
 		"pages/leases/index.html": `<main source="leases" live>{{len .rows}}</main>`, "pages/schedules.html": `<main live>{{range schedules}}{{.label}}{{end}}</main>`} {

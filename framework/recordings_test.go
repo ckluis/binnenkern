@@ -64,7 +64,7 @@ func TestRecordings(t *testing.T) {
 	var later atomic.Int64
 	files := t.TempDir()
 	o := bk.Options{Dir: dir, Calls: server, FileDirectory: files, File: filepath.Join(t.TempDir(), "state.json"), Now: func() time.Time { return time.Now().Add(time.Duration(later.Load())) }}
-	o.Identities = []bk.Identity{{Login: "ada", User: 1, Role: "maker", Secret: "ada"}, {Login: "bo", User: 2, Role: "maker", Secret: "bo"}, {Login: "di", User: 4, Role: "packer", Secret: "di"}, {Login: "root", User: 5, Role: "admin", Secret: "root"}}
+	o.Identities = []bk.Identity{{Login: "ada", User: 1, Role: "maker", Secret: "ada"}, {Login: "bo", User: 2, Role: "maker", Secret: "bo"}, {Login: "di", User: 4, Role: "packer", Secret: "di"}, {Login: "cy", User: 3, Role: "maker", Secret: "cy"}, {Login: "root", User: 5, Role: "admin", Secret: "root"}}
 	engine, e := bk.Open(o)
 	if e != nil {
 		t.Fatal(e)
@@ -159,6 +159,12 @@ func TestRecordings(t *testing.T) {
 		t.Error("a player cannot jump", part.Code)
 	}
 	want(404, "di", "GET", "id=1", nil)
+	// Cy reads the deal and was not there, so the recording does not exist.
+	want(404, "cy", "GET", "id=1", nil)
+	want(404, "cy", "DELETE", "id=1", nil)
+	want(404, "di", "DELETE", "id=1", nil)
+	want(404, "root", "DELETE", "id=9", nil)
+	shows("cy", "tape", false)
 	want(403, "bo", "DELETE", "id=1", nil)
 	if kept() != 1 {
 		t.Error(kept(), "files are kept")
@@ -173,6 +179,8 @@ func TestRecordings(t *testing.T) {
 	p.post("ada", 200, m{"do": "leave", "seat": a})
 	want(200, "ada", "PUT", "of="+id+"&n=0&last", nil)
 	shows("bo", "tape 2 of Boats", true)
+	shows("cy", "tape 2 of Boats", true)
+	want(200, "cy", "GET", "id=2", nil)
 	want(200, "ada", "DELETE", "id=2", nil)
 	shows("bo", "tape 2", false)
 	want(404, "bo", "GET", "id=2", nil)
