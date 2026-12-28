@@ -599,8 +599,8 @@ func (p *parting) repicked() (out []movable) {
 
 // recopy looks at what documents copied from the two while they were one, now
 // that each is itself again. A text such as an address becomes that of the one
-// it belongs to. Taxes, terms and prices of the other one would make a wrong
-// document, so those refuse.
+// it belongs to. Taxes, terms and prices have to be those of its owner, because
+// others would make a wrong document.
 func (p *parting) recopy(merged Row, other int) error {
 	c, s := p.a.relinking(), p.s
 	look := func(at movable, id int) error {
@@ -610,7 +610,7 @@ func (p *parting) recopy(merged Row, other int) error {
 		}
 		money := slices.ContainsFunc(r.Fields, func(f Field) bool { return f.CurrencyField != "" })
 		for _, f := range r.Fields {
-			if f.From == "" || !present(x[f.Key]) {
+			if f.From == "" {
 				continue
 			}
 			fields := []*Field{}
@@ -631,15 +631,26 @@ func (p *parting) recopy(merged Row, other int) error {
 				}
 				return nil
 			}
+			if f.Ref != "" {
+				if len(fields) == 0 || !money {
+					continue
+				}
+				// Whatever it copied and when, it has to be what its owner gives.
+				theirs := p.a.inherited(*s, *r, f, x)
+				if theirs == nil {
+					theirs = f.Default
+				}
+				if (present(x[f.Key]) || present(theirs)) && !alike(x[f.Key], theirs) {
+					return fmt.Errorf("%s belongs to %s and has another %s. Change that first, or cancel it", p.title(at), numberOf(&p.r, id), strings.ToLower(f.Label))
+				}
+				continue
+			}
 			now := of(owner)
-			copied := slices.ContainsFunc(fields, func(g *Field) bool {
+			copied := present(x[f.Key]) && slices.ContainsFunc(fields, func(g *Field) bool {
 				return alike(x[f.Key], merged[g.Key]) || slices.ContainsFunc(p.had[g.Name], func(v any) bool { return present(v) && alike(x[f.Key], v) })
 			})
 			if !copied || alike(x[f.Key], now) {
 				continue
-			}
-			if f.Ref != "" && money {
-				return fmt.Errorf("%s belongs to %s and has another %s. Change that first, or cancel it", p.title(at), numberOf(&p.r, id), strings.ToLower(f.Label))
 			}
 			if f.kind() == "text" && p.a.editable(*r, x) {
 				if y := c.change(s, at.Route, at.ID); now == nil {
