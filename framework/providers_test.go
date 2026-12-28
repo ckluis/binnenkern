@@ -702,6 +702,45 @@ func TestOpenRouterFollowsTheAccount(t *testing.T) {
 	}
 }
 
+// Claude behind OpenRouter keeps what it read when it is asked to, and then the
+// next question costs less. Other models get no such words.
+func TestOpenRouterKeepsWhatClaudeRead(t *testing.T) {
+	x := speakers[3]
+	a, s := connecting(t, x, bk.Options{})
+	const all = "/api/v1/models/user"
+	s.list[all] = strings.Replace(s.list[all], "maker/small", "anthropic/claude-new", 1)
+	a.connect("root", 200, "do", "key", "provider", x.id, "key", goodKey)
+	kept := func(i int) (out string) {
+		for _, y := range items(s.asked(i)["messages"]) {
+			out += y["role"].(string)
+			if list := items(y["content"]); len(list) > 0 {
+				if len(list) != 1 || list[0]["type"] != "text" || list[0]["text"] == "" || asText(list[0]["cache_control"]) != `{"type":"ephemeral"}` {
+					t.Error(y)
+				}
+				out += "+"
+			}
+			out += " "
+		}
+		return
+	}
+	for model, want := range map[string][2]string{
+		"anthropic/claude-new": {"system+ user+ ", "system+ user assistant tool+ "},
+		"maker/large":          {"system user ", "system user assistant tool "},
+	} {
+		a.connect("root", 200, "do", "model", "model", model)
+		s.will(x.looks, x.says)
+		if y := a.ask("ada", "Which deals are open?"); y.State != "idle" || !strings.HasSuffix(y.String(), "One deal: DEA-1.") {
+			t.Fatal(y)
+		}
+		if got := [2]string{kept(0), kept(1)}; got != want {
+			t.Errorf("%s keeps %q", model, got)
+		}
+		if raw := asText(s.asked(1)); !strings.Contains(raw, "Boats") {
+			t.Error("what it found is gone:", raw)
+		}
+	}
+}
+
 // A model without a known price needs one, or the budget could not count.
 func TestModelNeedsAPrice(t *testing.T) {
 	a, s := connecting(t, speakers[0], bk.Options{})

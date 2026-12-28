@@ -739,6 +739,15 @@ func openrouterAnswer(ctx context.Context, r *remote, q ModelQuestion) (ModelAns
 			said = append(said, one)
 		}
 	}
+	if strings.HasPrefix(r.model, "anthropic/") {
+		// Claude keeps what it read only when it is asked to: the tools with the
+		// rules, and the conversation so far. Other models do so by themselves.
+		for _, at := range []int{0, len(said) - 1} {
+			if x, ok := said[at].(Row); ok && x["role"] != "assistant" {
+				x["content"] = []Row{{"type": "text", "text": x["content"], "cache_control": Row{"type": "ephemeral"}}}
+			}
+		}
+	}
 	var out struct {
 		Error   *struct{ Code any }
 		Choices []struct {
