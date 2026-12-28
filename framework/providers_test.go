@@ -861,6 +861,9 @@ func TestModelNeedsAPrice(t *testing.T) {
 	a.connect("root", 422, "do", "model", "model", "claude-next-9")
 	a.connect("root", 422, "do", "model", "model", "claude-next-9", "in", "3")
 	a.connect("root", 422, "do", "model", "model", "claude-next-9", "in", "3", "out", "much")
+	for _, price := range []string{"-3", "10001", "NaN", "Inf"} {
+		a.connect("root", 422, "do", "model", "model", "claude-next-9", "in", price, "out", price)
+	}
 	a.connect("root", 200, "do", "model", "model", "claude-next-9", "in", "1000", "out", "9000")
 	s.will(speakers[0].says)
 	a.ask("ada", "Which deals are open?") // costs 5.30 of 10

@@ -332,6 +332,10 @@ func TestMailboxSteps(t *testing.T) {
 	fails(1, "do", "share", "id", "1", "share", "all")
 	fails(1, "do", "link", "id", "1", "about", "tickets/99")
 	fails(1, "do", "link", "id", "1", "about", "talks/2")
+	// It says what is wrong, and not only that something is.
+	if _, e := p.step(1, "do", "share", "id", "1", "share", "all"); e == nil || !strings.Contains(e.Error(), "choose what colleagues see") || p.talk(1)["shared"] != nil {
+		t.Error("share:", e, p.talk(1))
+	}
 
 	// What others see on the page of the customer.
 	see := func(user int, role string) string {

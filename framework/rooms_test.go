@@ -195,6 +195,11 @@ func rooms(t *testing.T, o bk.Options) {
 	a.do("GET", "/channels/2", "", 404)
 	without(t, a.page("bo", "/channels"), "open:Board")
 	a.say("bo", 422, "do", "invite", "about", "channels/1", "person", "9")
+	a.say("bo", 422, "do", "invite", "about", "channels/1", "person", "deals/1")
+	a.say("bo", 422, "do", "invite", "about", "channels/1", "person", "-1")
+	a.say("bo", 404, "do", "leave", "about", "channels/2")
+	a.say("bo", 422, "do", "react", "id", "1", "sign", "<b>")
+	a.say("bo", 404, "do", "react", "id", "99", "sign", "👍")
 	a.say("ada", 422, "do", "invite", "about", "channels/2", "person", "4") // no messages in this role
 	a.say("ada", 200, "do", "invite", "about", "channels/2", "person", "2")
 	has(t, a.page("bo", "/channels/2"), "Board private member with Ada,Bo,", "Added", "@Bo")

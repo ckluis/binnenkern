@@ -166,6 +166,13 @@ func TestPortalShowsOnlyWhatBelongsToACustomer(t *testing.T) {
 	lacks(t, max.get("/portal/tickets/2", 200).body, "Lamps", "Acme")
 	lacks(t, zoe.get(fmt.Sprintf("/portal/offers/%d", mine), 200).body, "Bolt question", "TIC-2")
 
+	// A key of a program opens nothing here, also next to a good sign-in.
+	zoe.header = map[string]string{"Authorization": "Bearer boss"}
+	if x := zoe.do("GET", "/portal/offers", nil); x.code != 401 || strings.Contains(x.body, "Lamps") {
+		t.Fatal(x.code, said(x.body))
+	}
+	zoe.header = nil
+
 	// Nothing else has an address, whatever it is called.
 	for _, path := range []string{"/portal/shops", "/portal/shops/1", "/portal/users", "/portal/persons/2", "/portal/emails", "/portal/emails/1", "/portal/files/1", "/portal/offer_lines/1", "/portal/runs", "/portal/api/tickets", "/portal/api/offers/3", "/portal/query", "/portal/mcp", "/portal/export/offers", "/portal/print/offers/1", "/portal/help", "/portal/access", "/portal/outsiders", "/portal/history", "/portal/observe", "/portal/openapi.json", "/portal/offers/1/pdf", "/portal/offers/1/file/1", "/portal/offers/new", "/portal/statement", "/portal/tickets/1/file/1", "/portal/tickets/1/edit", "/portal/attachment/1", "/portal/live.js", "/portal/api/live", "/portal/../api/tickets", "/portal//api"} {
 		if x := zoe.do("GET", path, nil); x.code != 404 {

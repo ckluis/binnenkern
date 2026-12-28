@@ -518,3 +518,41 @@ func TestPackageKeepsWhatIsThere(t *testing.T) {
 		t.Error("a refused package is in")
 	}
 }
+
+// A sign-in that ended opens nothing for its person, and neither does a program
+// that works under the name of that person.
+func TestWhoCouldOpenARecord(t *testing.T) {
+	past, later := time.Now().Add(-time.Minute), time.Now().Add(time.Hour)
+	for _, c := range []struct {
+		about       string
+		who         Identity
+		read, write bool
+	}{
+		{"an administrator", Identity{Role: "admin"}, true, true},
+		{"until later", Identity{Role: "admin", Expires: &later}, true, true},
+		{"until a minute ago", Identity{Role: "admin", Expires: &past}, false, false},
+		{"a colleague", Identity{Role: "admin", User: 1}, false, false},
+	} {
+		c.who.Login, c.who.Secret = "one", "one"
+		if c.who.User == 0 {
+			c.who.User = 2
+		}
+		a := started(t, Options{Dir: "../apps/fieldwork", Identities: []Identity{c.who, {Login: "boss", User: 1, Role: "admin", Secret: "boss"}}}).a
+		if got := a.canRead(2, "opportunities", 100); got != c.read {
+			t.Errorf("%s reads: %v", c.about, got)
+		}
+		if got := a.canWrite(2, "opportunities", 100); got != c.write {
+			t.Errorf("%s writes: %v", c.about, got)
+		}
+	}
+}
+
+// A record of a list that keeps everything never leaves the database, whatever
+// asks for it.
+func TestRecordsStay(t *testing.T) {
+	a := started(t, Options{Dir: "../apps/fieldwork"}).a
+	w := &writes{}
+	if e := a.removeLine(w, a.state, *a.resource("opportunities"), 100); e == nil || !strings.Contains(e.Error(), "cannot be removed") {
+		t.Fatal(e)
+	}
+}

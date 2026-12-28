@@ -135,6 +135,11 @@ func TestDiscussions(t *testing.T) {
 	as("ben", "GET", "/api/discussions?about=orders/2", 404)
 	talk("ben", 404, "about", "orders/2", "text", "Hello")
 	talk("ben", 422, "about", "orders/3", "text", "  ")
+	talk("ben", 422, "about", "orders/3", "text", strings.Repeat("a", 20001))
+	// Nothing happens to a message that is not there.
+	for _, do := range []string{"edit", "remove"} {
+		talk("ben", 404, "do", do, "id", "999", "text", "Hello")
+	}
 	talk("ben", 404, "about", "orders/99", "text", "Hello")
 	talk("ben", 404, "about", "messages/1", "text", "Hello")
 	has(t, as("admin", "GET", "/api/discussions?about=orders/2&people=b", 200), `"name":"Ben","reads":false`)

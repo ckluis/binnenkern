@@ -176,6 +176,7 @@ func TestMovesKeepToWhatSomebodySees(t *testing.T) {
 	}
 	move("looker", 1, 5, 403)
 	a.do("GET", "/api/moves/persons?id=1&to=5", "", 403)
+	has(t, move("admin", 1, 0, 422), "choose another")
 	move("admin", 99, 5, 404)
 	move("admin", 1, 99, 404)
 	move("shops", 1, work, 404)
@@ -204,6 +205,8 @@ func TestMergeAsksForTwoRecords(t *testing.T) {
 	has(t, a.do("POST", "/api/merges/customers", `{"keep":1,"other":2,"keep_version":1,"other_version":1,"take":"cus_city"}`, 422), "take is a list")
 	has(t, a.do("POST", "/api/merges/customers", `{"keep":1,"other":2,"keep_version":1,"other_version":1,"take":["cus_nothing"]}`, 422), "unknown or reserved")
 	a.do("POST", "/api/merges/persons", `{"keep":1,"other":2,"apart":true}`, 403)
+	a.do("POST", "/api/merges/customers", `{"keep":1,"other":99,"apart":true}`, 404)
+	a.do("POST", "/api/merges/customers", `{"keep":99,"other":1,"keep_version":1,"other_version":1}`, 404)
 	if got := a.get("/api/revision"); got != before {
 		t.Fatal("something was stored")
 	}
