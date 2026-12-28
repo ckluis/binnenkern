@@ -2559,7 +2559,7 @@
   "{1} became part of {2} after this merge, and that can no longer be taken back": "{1} is na deze samenvoeging opgegaan in {2}, en dat kan niet meer worden teruggedraaid",
   "{1} became part of {2} after this merge. Take that back first": "{1} is na deze samenvoeging opgegaan in {2}. Draai dat eerst terug",
   "{1} became part of {2} later. Take that back first": "{1} is later opgegaan in {2}. Draai dat eerst terug",
-  "{1} belongs to {2} and has {3} of the other one. Change that first, or cancel it": "{1} hoort bij {2} en heeft {3} van de andere. Wijzig dat eerst, of annuleer het",
+  "{1} belongs to {2} and has another {3}. Change that first, or cancel it": "{1} hoort bij {2}, maar bij {3} staat iets anders. Wijzig dat eerst, of annuleer het",
   "{1} comes first. It was opened again, and what belongs to it would end up here": "{1} gaat voor. Die is weer geopend, en wat daarbij hoort zou anders hier terechtkomen",
   "{1} has use on {2} that is not billed yet. Choose that day or a later one, or remove that use": "{1} heeft verbruik op {2} dat nog niet gefactureerd is. Kies die dag of een latere, of verwijder dat verbruik",
   "{1} was added since the merge and belongs to both: {2} goes back and {3} stays. The merge stays as long as that is so": "{1} is sinds de samenvoeging toegevoegd en hoort bij allebei: {2} gaat terug en {3} blijft. De samenvoeging blijft staan zolang dat zo is",

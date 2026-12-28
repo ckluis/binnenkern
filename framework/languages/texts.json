@@ -2573,7 +2573,7 @@
   "{1} became part of {2} after this merge, and that can no longer be taken back",
   "{1} became part of {2} after this merge. Take that back first",
   "{1} became part of {2} later. Take that back first",
-  "{1} belongs to {2} and has {3} of the other one. Change that first, or cancel it",
+  "{1} belongs to {2} and has another {3}. Change that first, or cancel it",
   "{1} bytes",
   "{1} called it off",
   "{1} can be in several currencies. Use totalIn, or total with home",

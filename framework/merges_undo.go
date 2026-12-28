@@ -266,6 +266,7 @@ type parting struct {
 	changed map[movable]*earlierLinks
 	order   []movable
 	gained  map[movable]bool // they were of somebody else, or of nobody
+	had     map[string][]any // values the two had together, by field
 }
 
 // belongs lists the fields in which records of a list name whom they belong to.
@@ -612,24 +613,33 @@ func (p *parting) recopy(merged Row, other int) error {
 			if f.From == "" || !present(x[f.Key]) {
 				continue
 			}
+			fields := []*Field{}
+			for _, from := range strings.Split(f.From, ",") {
+				link, name, _ := strings.Cut(strings.TrimSpace(from), ".")
+				if l := r.field(link); l == nil || l.Ref != p.r.Route || num(x[l.Key]) != id {
+					continue
+				}
+				if g := p.r.field(name); g != nil {
+					fields = append(fields, g)
+				}
+			}
 			of := func(row Row) any {
-				for _, from := range strings.Split(f.From, ",") {
-					link, name, _ := strings.Cut(strings.TrimSpace(from), ".")
-					if l := r.field(link); l == nil || l.Ref != p.r.Route || num(x[l.Key]) != id {
-						continue
-					}
-					if g := p.r.field(name); g != nil && present(row[g.Key]) {
+				for _, g := range fields {
+					if present(row[g.Key]) {
 						return row[g.Key]
 					}
 				}
 				return nil
 			}
-			was, now := of(merged), of(owner)
-			if !alike(x[f.Key], was) || alike(was, now) {
+			now := of(owner)
+			copied := slices.ContainsFunc(fields, func(g *Field) bool {
+				return alike(x[f.Key], merged[g.Key]) || slices.ContainsFunc(p.had[g.Name], func(v any) bool { return present(v) && alike(x[f.Key], v) })
+			})
+			if !copied || alike(x[f.Key], now) {
 				continue
 			}
 			if f.Ref != "" && money {
-				return fmt.Errorf("%s belongs to %s and has %s of the other one. Change that first, or cancel it", p.title(at), numberOf(&p.r, id), strings.ToLower(f.Label))
+				return fmt.Errorf("%s belongs to %s and has another %s. Change that first, or cancel it", p.title(at), numberOf(&p.r, id), strings.ToLower(f.Label))
 			}
 			if f.kind() == "text" && p.a.editable(*r, x) {
 				if y := c.change(s, at.Route, at.ID); now == nil {
@@ -782,7 +792,7 @@ type earlierLinks struct {
 
 // readHistory collects the links of older records that changed since the merge.
 func (p *parting) readHistory() {
-	p.changed, p.gained = map[movable]*earlierLinks{}, map[movable]bool{}
+	p.changed, p.gained, p.had = map[movable]*earlierLinks{}, map[movable]bool{}, map[string][]any{}
 	at := func(x movable) *earlierLinks {
 		if p.changed[x] == nil {
 			p.changed[x], p.order = &earlierLinks{was: map[string]any{}}, append(p.order, x)
@@ -796,6 +806,15 @@ func (p *parting) readHistory() {
 			return
 		}
 		c := &p.a.model[i]
+		if c.Route == p.r.Route && num(x["id"]) == p.keep {
+			list, _ := x["changes"].([]any)
+			for _, one := range list {
+				if m, _ := one.(map[string]any); argString(m, "line") == "" {
+					name := argString(m, "field")
+					p.had[name] = append(p.had[name], m["from"], m["to"])
+				}
+			}
+		}
 		if c.Route == p.r.Route || slices.Contains(p.a.internal(), c.Route) {
 			return
 		}
