@@ -208,7 +208,7 @@ func (a *Engine) recordRow(r *Resource, id int, editor bool) (Row, error) {
 		}
 	}
 	for _, f := range r.Fields {
-		if f.Ref == "" || item[f.Name] == nil {
+		if f.Ref == "" || item[f.Name] == nil || f.withheld() {
 			continue
 		}
 		if to, z := a.resource(f.Ref), a.state.find(f.Ref, num(item[f.Name])); to != nil && z != nil {

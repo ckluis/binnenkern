@@ -556,6 +556,9 @@ func (a *Engine) call(editor bool, name string, in Row) (any, error) {
 				ok = fits
 				for _, x := range list {
 					text, fits := x.(string)
+					if r.asksWithheld(text) {
+						return nil, errWithheld
+					}
 					where, ok = append(where, text), ok && fits
 				}
 			}
@@ -702,7 +705,7 @@ func (a *Engine) mcp(w http.ResponseWriter, r *http.Request, editor bool) {
 		raw, _ := json.Marshal(v)
 		text := string(a.outbound(raw, false))
 		if e != nil {
-			text = a.scrub(e.Error())
+			text = a.discreet(a.scrub(e.Error()))
 		}
 		result = Row{"isError": e != nil, "content": []Row{{"type": "text", "text": text}}}
 	case "resources/list":

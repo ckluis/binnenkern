@@ -25,6 +25,23 @@ func (f Field) protected() bool {
 // withheld fields never go to a model or another program. A field that a company
 // made for personal data itself is one of them.
 func (f Field) withheld() bool { return f.protected() || f.Own != nil && f.Own.Personal }
+
+// discreet keeps a refusal from a model when it is about a field that a company
+// made for personal data: it can have the value in it, or confirm a guess.
+func (a *Engine) discreet(refusal string) string {
+	low := strings.ToLower(refusal)
+	if strings.Contains(low, "is private and is not shown to you") {
+		return refusal
+	}
+	for _, r := range a.main().model {
+		for _, f := range r.Fields {
+			if f.Own != nil && f.Own.Personal && strings.Contains(low, strings.ToLower(f.Label)) {
+				return "this was refused for a reason that is about a private field. The person can see why when they try it on the page"
+			}
+		}
+	}
+	return refusal
+}
 func (f Field) historyExcluded() bool {
 	return f.protected() || f.Privacy != nil && f.Privacy.Class == "text" || f.Own != nil && f.Own.Personal
 }

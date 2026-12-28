@@ -688,7 +688,7 @@ func (a *Engine) answer(ctx context.Context, chat int, who Identity, editor bool
 					results[i].Text, e = a.toModel(out)
 				}
 				if e != nil {
-					results[i].Text, results[i].Wrong = a.scrub(refusal(e)), true
+					results[i].Text, results[i].Wrong = a.discreet(a.scrub(refusal(e))), true
 				}
 			}
 			return nil
@@ -823,7 +823,7 @@ func (d *clerk) history(a *Engine, chat int) []ModelTurn {
 				case changeDone:
 					result = "The person approved this and it is done. " + text
 				case changeFailed:
-					result = "The person approved this, but it did not work: " + text
+					result = "The person approved this, but it did not work: " + d.full.discreet(text)
 				case changeStarted:
 					result = "The person approved this. Whether it was done is not known."
 				default:
@@ -950,14 +950,6 @@ func (a *Engine) lookFor(c ModelCall, editor bool) (any, error) {
 	}
 	if strings.HasPrefix(name, "list_") && in["limit"] == nil {
 		in["limit"] = 50.0
-	}
-	if route, ok := strings.CutPrefix(name, "list_"); ok && a.resource(route) != nil {
-		where, _ := in["where"].([]any)
-		for _, x := range where {
-			if a.resource(route).asksWithheld(fmt.Sprint(x)) {
-				return nil, errWithheld
-			}
-		}
 	}
 	out, e := a.call(editor, name, in)
 	if route, ok := strings.CutPrefix(name, "get_"); ok && e == nil && a.resource(route) != nil {

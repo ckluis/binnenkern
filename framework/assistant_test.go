@@ -377,6 +377,108 @@ func ownPersonal(t *testing.T, keep int) {
 	}
 }
 
+// Whatever an agent or a model reads, in any way, what a company marked as
+// personal is not in it: not as a value, a group, a sum, a name or a reason.
+func TestPersonalFieldsStayInside(t *testing.T) {
+	a := newAdvice(t, `"Assistant":{"Chats"`, `"OwnFields":{"Resources":["deals"],"Links":["users"]},"Assistant":{"Chats"`)
+	a.token = "root"
+	for _, x := range []string{`"kind":"text","label":"Illness","unique":true`, `"kind":"number","label":"Weight"`, `"kind":"link","label":"Doctor","to":"users"`, `"kind":"formula","label":"Twice","formula":"[Weight] * 2","result":"number"`} {
+		a.do("POST", "/api/own-fields", `{"op":"add","resource":"deals",`+x+`,"personal":true}`, 200)
+	}
+	a.do("PATCH", "/api/deals/1", `{"dea_version":1,"dea_x_illness":"BROKENLEG","dea_x_weight":8317,"dea_usr_x_doctor_fk":3}`, 200)
+	a.do("POST", "/api/deals", `{"dea_name":"Oars","dea_usr_fk":1}`, 200)
+	told := func(who, name, text string) {
+		t.Helper()
+		text = strings.ReplaceAll(text, `\"`, `"`)
+		for _, no := range []string{"BROKENLEG", "8317", "16634", "doctor_fk_name", `"group":"Cy"`, `"group":3`} {
+			if strings.Contains(text, no) {
+				t.Errorf("%s: %s gives %s: %s", who, name, no, text)
+			}
+		}
+	}
+	for _, who := range []string{"root", "ada"} {
+		a.token = who
+		var all struct {
+			Result struct {
+				Tools []struct {
+					Name        string
+					InputSchema struct {
+						Properties map[string]any
+						Required   []string
+					}
+				}
+			}
+		}
+		if e := json.Unmarshal([]byte(a.do("POST", "/mcp", `{"jsonrpc":"2.0","id":1,"method":"tools/list"}`, 200)), &all); e != nil || len(all.Result.Tools) < 10 {
+			t.Fatal(e, len(all.Result.Tools))
+		}
+		call := func(name, in string) string {
+			return a.do("POST", "/mcp", fmt.Sprintf(`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":%q,"arguments":%s}}`, name, in), 200)
+		}
+		known := map[string]any{"id": 1, "resource": "deals", "route": "deals", "about": "deals/1", "record": "deals/1", "query": "deals illness", "goal": "deal with an illness", "question": "Which deals have an illness?", "from": "deals", "name": "deals", "words": "deals"}
+		read := 0
+		for _, x := range all.Result.Tools {
+			if slices.ContainsFunc([]string{"create_", "update_", "act_", "post_", "execute", "feedback"}, func(s string) bool { return strings.HasPrefix(x.Name, s) }) {
+				continue
+			}
+			in, need := map[string]any{}, map[string]any{}
+			for key := range x.InputSchema.Properties {
+				if v := known[key]; v != nil {
+					in[key] = v
+					if slices.Contains(x.InputSchema.Required, key) {
+						need[key] = v
+					}
+				}
+			}
+			for _, args := range []map[string]any{in, need} {
+				if got := call(x.Name, asText(args)); !strings.Contains(got, `"isError":true`) {
+					read++
+					told(who, x.Name, got)
+				}
+			}
+		}
+		if read < 10 {
+			t.Error(who, "read only", read)
+		}
+		// A sum, a group and a condition are ways to get at a value as well.
+		for _, in := range []string{`{"from":"deals","group":"dea_x_illness"}`, `{"from":"deals","sum":"dea_x_weight"}`, `{"from":"deals","sum":"dea_x_twice"}`, `{"from":"deals","where":{"dea_x_illness":"BROKEN"}}`, `{"from":"deals","group":"dea_usr_x_doctor_fk"}`, `{"from":"deals","group":"dea_usr_x_doctor_fk.usr_name"}`} {
+			if got := call("semantic_query", in); !strings.Contains(got, `"isError":true`) {
+				t.Errorf("%s: %s gives %s", who, in, got)
+			}
+		}
+		if got := call("list_deals", `{"where":["dea_x_illness:has:BROKEN"]}`); !strings.Contains(got, `"isError":true`) {
+			t.Error(who, got)
+		}
+		a.will(uses("records", `{"list":"deals"}`, "story", `{"record":"DEA-1"}`, "look", `{"name":"semantic_query","in":{"from":"deals","group":"dea_x_illness"}}`, "find", `{"words":"illness doctor weight"}`), replies("Fine."))
+		a.ask(who, "Who is ill?")
+		told(who, "the assistant", fmt.Sprint(a.model.got[len(a.model.got)-1].Said))
+		a.will(replies("Dear Bo"))
+		a.help(who, 200, "do", "draft", "about", "deals/1", "wish", "Write")
+		told(who, "a draft", fmt.Sprint(a.model.got[len(a.model.got)-1].Said))
+	}
+	// The reason of a refusal goes to the person, and not to the model.
+	a.token = "root"
+	a.do("POST", "/api/own-fields", `{"op":"add","resource":"deals","kind":"text","label":"Remark"}`, 200)
+	a.do("PATCH", "/api/deals/1", `{"dea_version":2,"dea_x_remark":"Fine"}`, 200)
+	a.do("POST", "/api/own-fields", `{"op":"change","field":"dea_x_remark","required":true,"when":[{"field":"dea_x_illness","op":"eq","values":["BROKENLEG"]}]}`, 200)
+	for _, in := range []string{`{"dea_id":2,"dea_version":1,"dea_x_illness":"BROKENLEG"}`, `{"dea_id":1,"dea_version":3,"dea_x_remark":null}`} {
+		a.will(uses("change", `{"name":"update_deals","in":`+in+`}`))
+		x := a.ask("root", "Change it")
+		if x.State != "waiting" {
+			t.Fatal(x)
+		}
+		a.will(replies("It did not work."))
+		a.tell("root", 200, "chat", fmt.Sprint(x.ID), "turn", fmt.Sprint(x.Items[len(x.Items)-1].ID), "do", "approve")
+		if x = a.see("root", x.ID); !strings.Contains(x.String(), "llness") {
+			t.Error("the person does not hear why:", x)
+		}
+		said := a.model.got[len(a.model.got)-1].Said
+		if last := said[len(said)-1].Text; !strings.Contains(last, "about a private field") {
+			t.Error(last)
+		}
+	}
+}
+
 func TestAssistantHasTheRightsOfThePerson(t *testing.T) {
 	a := newAdvice(t)
 	// Cy sees no deals, whatever the model tries.

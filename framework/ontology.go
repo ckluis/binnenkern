@@ -475,7 +475,7 @@ func (a *Engine) semanticQuery(in Row, editor bool) (Row, error) {
 		}
 		for _, rule := range conditions {
 			f := r.field(rule.Field)
-			if f == nil || f.protected() {
+			if f == nil || f.withheld() {
 				return nil, missing
 			}
 		}
@@ -507,7 +507,7 @@ func (a *Engine) semanticQuery(in Row, editor bool) (Row, error) {
 		current := r
 		for i, part := range parts {
 			f := current.field(part)
-			if f == nil || f.protected() {
+			if f == nil || f.withheld() {
 				return nil, missing
 			}
 			paths[path] = append(paths[path], *f)
