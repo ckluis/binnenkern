@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"maps"
 	"net/http"
 	"net/url"
 	"slices"
@@ -49,6 +50,8 @@ type PayingPayments struct {
 	// At is when it began and Until when the page closes. Checked is when the
 	// provider was asked last, Waits whether to ask again, and Next when.
 	At, Until, Checked, Waits, Next string
+	// Account is the account at the provider that the payment was made with.
+	Account string
 }
 
 // PayingMoves is one record for each time that money moved.
@@ -221,7 +224,7 @@ func (a *Engine) checkPayingOne(p *Paying) error {
 	if e := kept(x.Resource, []wantedField{{x.Key, "string", "", false, false, ""}, {x.Provider, "string", "", false, false, ""}, {x.Reference, "string", "", false, true, ""}, {x.Intent, "string", "", false, true, ""}, {x.Address, "string", "", false, true, ""},
 		{x.Status, "string", "", false, false, ""}, {x.Test, "boolean", "", false, false, ""}, {x.Method, "string", "", false, true, ""}, {x.Detail, "string", "", false, true, ""}, {x.Disputed, "boolean", "", false, false, ""},
 		{x.Amount, "number", "", false, false, ""}, {x.Currency, "string", "", false, false, ""}, {x.Party, "integer", party, false, false, ""}, {x.Person, "integer", a.config.Portal.People, false, true, ""}, {x.Into, "integer", p.Into, false, true, ""},
-		{x.At, "string", "", false, false, ""}, {x.Until, "string", "", false, true, ""}, {x.Checked, "string", "", false, true, ""}, {x.Waits, "boolean", "", false, false, ""}, {x.Next, "string", "", false, true, ""}}); e != nil {
+		{x.At, "string", "", false, false, ""}, {x.Until, "string", "", false, true, ""}, {x.Checked, "string", "", false, true, ""}, {x.Waits, "boolean", "", false, false, ""}, {x.Next, "string", "", false, true, ""}, {x.Account, "string", "", false, true, ""}}); e != nil {
 		return e
 	}
 	if e := kept(m.Resource, []wantedField{{m.Payment, "integer", x.Resource, false, false, ""}, {m.Key, "string", "", false, false, ""}, {m.Kind, "string", "", false, false, ""}, {m.Status, "string", "", false, false, ""}, {m.At, "string", "", false, false, ""},
@@ -389,6 +392,12 @@ func (c *cashier) dueBut(s *State, route string, x Row, but int) float64 {
 func (c *cashier) elsewhere(y Row) bool {
 	conn, e := c.full.main().payConnection()
 	return e == nil && conn != nil && c.of(y, c.Payments.Test) == conn.Live
+}
+
+// belongs tells whether the key that is used now can ask about a payment.
+func (c *cashier) belongs(y Row, conn *payConnection) bool {
+	p := c.Payments
+	return conn != nil && c.of(y, p.Provider) == conn.Provider && c.of(y, p.Test) == !conn.Live && c.text(y, p.Account) == conn.Account
 }
 
 // payKey names a payment. It says nothing about anybody.
@@ -615,7 +624,7 @@ func (a *Engine) payLook(ctx context.Context, id int) error {
 	var ref string
 	surplus, mine, charge := false, false, false
 	if y != nil {
-		ref, mine = c.text(y, c.Payments.Reference), provider != nil && c.of(y, c.Payments.Provider) == x.Provider && c.of(y, c.Payments.Test) == !x.Live
+		ref, mine = c.text(y, c.Payments.Reference), provider != nil && c.belongs(y, x)
 		// Also one that ended without an answer, when news says there is more.
 		charge = mine && ref == "" && c.Saved != nil && c.of(y, c.Saved.Auto) == true
 		if route, doc := c.document(&a.state, y); c.of(y, c.Payments.Status) == payOpen {
@@ -691,7 +700,7 @@ func (a *Engine) payUnseen(id int, mine bool) error {
 			return errPaySame
 		}
 		in := Row{c.Payments.Waits: false, c.Payments.Next: nil}
-		if !mine && c.of(y, c.Payments.Test) == true {
+		if !mine && c.elsewhere(y) && c.of(y, c.Payments.Test) == true {
 			in[c.Payments.Status], in[c.Payments.Address], in[c.Payments.Detail] = payEnded, nil, "The test was over before this ended."
 		} else if mine && c.of(y, c.Payments.Status) == payStarting {
 			in[c.Payments.Status], in[c.Payments.Detail] = payEnded, "The page of the provider did not open."
@@ -784,13 +793,14 @@ func (a *Engine) paySettle(id int, seen payState, started time.Time) error {
 		held, unpriced := false, false
 		// One movement that cannot be kept does not stop the others.
 		var trouble error
-		keep := func(id int, row Row) {
+		keep := func(id int, row Row) bool {
 			next := s.clone()
-			if _, e := c.keep(&next, c.moves, id, row); e != nil {
+			if _, e := c.keep(&next, c.moves, id, maps.Clone(row)); e != nil {
 				trouble = e
-				return
+				return false
 			}
 			*s = next
+			return true
 		}
 		slices.SortStableFunc(seen.Moves, func(x, y payMove) int { return x.At.Compare(y.At) })
 		for _, x := range seen.Moves {
@@ -827,7 +837,15 @@ func (a *Engine) paySettle(id int, seen payState, started time.Time) error {
 			if refund := c.refundOf(s, y, x.Asked); refund > 0 {
 				row[m.Refund] = float64(refund)
 			}
-			keep(0, row)
+			if kept := keep(0, row); !kept && x.Kind != payFee && !x.Pending {
+				// What it cost may be what does not fit. The rest is worth more.
+				row[m.Fee], row[m.FeeIn], row[m.Got] = nil, nil, nil
+				kept = keep(0, row)
+				held = held || !kept && x.Kind == payIn
+			} else if !kept && x.Kind == payIn {
+				// Nobody is asked for this money again.
+				held = true
+			}
 		}
 		status := seen.Status
 		if was := c.text(y, p.Status); was == payPaid || held && status == payPaid {
@@ -867,7 +885,7 @@ func (a *Engine) paySettle(id int, seen payState, started time.Time) error {
 		if trouble != nil {
 			// Money moved, so somebody has to know until it is here.
 			log.Print("online payments: a movement cannot be kept: ", trouble)
-			in[p.Detail], wait = clipped("The provider reports money that cannot be kept here: "+trouble.Error(), 400), time.Hour
+			in[p.Detail], wait = clipped("The provider reports money that cannot be kept here: "+trouble.Error(), 400), min(24*time.Hour, max(time.Hour, now.Sub(c.time(y, p.At))/10))
 		}
 		if wait > 0 {
 			in[p.Waits], in[p.Next] = true, stamp(now.Add(wait))
@@ -1029,10 +1047,10 @@ func (a *Engine) sendRefund(ctx context.Context, provider payProvider, conn *pay
 	}
 	amount, _ := x[r.field(q.Amount).Key].(float64)
 	intent, code, key := c.text(y, c.Payments.Intent), c.text(y, c.Payments.Currency), c.refundKey(y, id)
-	mine := c.of(y, c.Payments.Provider) == conn.Provider && c.of(y, c.Payments.Test) == !conn.Live
+	mine := c.belongs(y, conn)
 	release()
 	if !mine {
-		e = &payTrouble{text: "This was paid with another key than the one that is used now.", detail: "a refund for another key"}
+		e = &payTrouble{text: "This was paid with another account than the one that is used now. Look there whether the money went back, before you refund it in another way.", detail: "a refund for another key"}
 	} else {
 		e = provider.refund(ctx, intent, amount, code, key)
 	}
@@ -1152,7 +1170,7 @@ func (a *Engine) payStart(ctx context.Context, who *account, accept, route strin
 						wait = true
 					}
 				case payOpen:
-					if same := num(c.of(y, p.Person)) == g.contact && old == amount && c.time(y, p.Until).After(a.now().Add(10*time.Minute)) && c.of(y, p.Test) == !conn.Live && (c.Saved == nil || c.of(y, c.Saved.Save) == saves); same {
+					if same := num(c.of(y, p.Person)) == g.contact && old == amount && c.time(y, p.Until).After(a.now().Add(10*time.Minute)) && c.belongs(y, conn) && (c.Saved == nil || c.of(y, c.Saved.Save) == saves); same {
 						again = c.text(y, p.Key)
 					} else {
 						others = append(others, num(y["id"]))
@@ -1168,7 +1186,7 @@ func (a *Engine) payStart(ctx context.Context, who *account, accept, route strin
 			}
 			order = payOrder{Key: key, Title: clipped(title, 200), Currency: code, Email: g.address, Language: g.a.execution().Language, Amount: amount, Until: until, Save: saves,
 				Back: fmt.Sprintf("%s/%s/%d?paid=%s", base, route, id, key), Left: fmt.Sprintf("%s/%s/%d?left=%s", base, route, id, key)}
-			row := Row{p.Key: key, p.Provider: conn.Provider, p.Status: payStarting, p.Test: !conn.Live, p.Disputed: false, p.Amount: amount, p.Currency: code, p.Party: float64(g.party), p.Person: float64(g.contact), p.Into: float64(conn.Into),
+			row := Row{p.Key: key, p.Provider: conn.Provider, p.Account: conn.Account, p.Status: payStarting, p.Test: !conn.Live, p.Disputed: false, p.Amount: amount, p.Currency: code, p.Party: float64(g.party), p.Person: float64(g.contact), p.Into: float64(conn.Into),
 				p.At: stamp(a.now()), p.Until: stamp(until), p.Waits: true, p.Next: stamp(a.now().Add(2 * time.Minute)), c.Documents[route].Link: float64(id)}
 			if c.Saved != nil {
 				row[c.Saved.Auto], row[c.Saved.Save], row[c.Saved.Stopped] = false, saves, false

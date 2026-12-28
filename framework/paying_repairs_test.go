@@ -82,23 +82,23 @@ func TestPayingDisputeInAnotherCurrency(t *testing.T) {
 	x.opens(one, 70)
 }
 
-// Money that cannot be kept is told to somebody, and Stripe is not asked every
-// second.
+const feeField = `{"name":"mov_fee_in","label":"Fee in","type":"string","description":"A field.","derived":true,"optional":true`
+
+// A fee in a currency that nobody knows here does not stop the money itself.
+// Somebody hears of it, and Stripe is not asked every second.
 func TestPayingWhatCannotBeKept(t *testing.T) {
-	x := newCounter(t, true, `{"name":"mov_fee_in","label":"Fee in","type":"string","description":"A field.","derived":true,"optional":true}`, `{"name":"mov_fee_in","label":"Fee in","type":"string","description":"A field.","derived":true,"optional":true,"enum":["USD"]}`)
+	x := newCounter(t, true, feeField+`}`, feeField+`,"enum":["USD"]}`)
 	one := x.offer(1, "Lamps", true)
 	cs := x.begin(x.zoe, one, "120")
 	x.m.pays(cs, "card")
-	pi := x.m.intents[x.m.sessions[cs]["payment_intent"].(string)]
-	good := pi["latest_charge"].(Row)["balance_transaction"]
-	pi["latest_charge"].(Row)["balance_transaction"] = x.m.balance(400000, 9000, "thb")
+	charge := x.m.intents[x.m.sessions[cs]["payment_intent"].(string)]["latest_charge"].(Row)
+	good := charge["balance_transaction"]
+	charge["balance_transaction"] = x.m.balance(400000, 9000, "thb")
 	x.later(2 * time.Minute)
 	x.round()
-	y := x.payment(1)
-	holds(t, y["detail"].(string), "cannot be kept here")
-	if y["status"] != payPaid || y["waits"] != true {
-		t.Fatal(y)
-	}
+	x.moves("Payment 120 Booked")
+	x.opens(one, 0)
+	holds(t, x.payment(1)["detail"].(string), "cannot be kept here")
 	n := len(x.m.calls)
 	for range 60 {
 		x.later(time.Second)
@@ -107,13 +107,114 @@ func TestPayingWhatCannotBeKept(t *testing.T) {
 	if len(x.m.calls)-n > 2 {
 		t.Fatal(len(x.m.calls)-n, "calls in a minute")
 	}
-	pi["latest_charge"].(Row)["balance_transaction"] = good
+	charge["balance_transaction"] = good
 	x.later(2 * time.Hour)
 	x.round()
-	x.opens(one, 0)
+	x.moves("Payment 120 Booked", "Fee 0 Booked fee 2.05")
 	if y := x.payment(1); y["detail"] != nil {
 		t.Fatal(y)
 	}
+}
+
+// Money that cannot be kept at all is not asked for once more, by nobody.
+func TestPayingIsNotAskedTwice(t *testing.T) {
+	x := newCounter(t, true, planned(`{"name":"mov_key","label":"Key","type":"string"`, `{"name":"mov_key","label":"Key","limit":4,"type":"string"`)...)
+	x.d.post("boss", "/api/plans", `{"pln_name":"Lamps","pln_shp_fk":1}`, 200)
+	one := x.bill(1, 0)
+	x.m.pays(x.begin(x.zoe, one, "120"), "card")
+	for range 3 {
+		x.later(2 * time.Hour)
+		x.round()
+	}
+	if y := x.payment(1); y["status"] != payWorking || y["waits"] != true || x.a.state.size("moves") != 0 {
+		t.Fatal(y)
+	}
+	holds(t, x.payment(1)["detail"].(string), "cannot be kept here")
+	x.zoe.post(fmt.Sprintf("/portal/offers/%d/pay", one), 422, "amount", "120")
+}
+
+// Another account knows nothing about what was paid with the one before.
+func TestPayingWithAnotherAccount(t *testing.T) {
+	for _, silent := range []bool{false, true} {
+		x := newPlans(t)
+		if silent {
+			// The key may not say whose it is.
+			x.m.lacks = "/v1/account"
+			x.connect(200, "do", "key", "mode", "test", "key", mockKey)
+			x.connect(200, "do", "settings", "into", "1", "party", "1")
+			x.connect(200, "do", "secret", "secret", mockSecret)
+		}
+		x.saves(1)
+		name := x.a.payKept.value.Account
+		two := x.bill(1, 0)
+		x.m.lost = true
+		x.later(2 * time.Minute)
+		x.round()
+		x.m.lost = false
+		x.autos(payStarting)
+		back := x.m.other("acct_another")
+		x.connect(200, "do", "key", "mode", "test", "key", mockKey)
+		if now := x.a.payKept.value; now.Account == name || now.Secret != "" {
+			t.Fatal(silent, "the same account", now.Account)
+		}
+		x.connect(200, "do", "settings", "into", "1", "party", "1")
+		x.later(5 * time.Minute)
+		x.round()
+		// Nobody knows how it ended, so nobody pays it again.
+		x.autos(payStarting)
+		if y := x.payment(2); y["waits"] == true || y["detail"] != "This was started with another key, so nobody can ask how it ended." {
+			t.Fatal(silent, y)
+		}
+		x.zoe.post(fmt.Sprintf("/portal/offers/%d/pay", two), 422, "amount", "120")
+		// A refund does not go out there either.
+		x.d.post("boss", "/api/backs", `{"bck_onl_fk":1,"bck_amount":30}`, 200)
+		x.round()
+		if y := x.a.state.find("backs", 1); y["status"] != "Refused" {
+			t.Fatal(silent, y)
+		}
+		holds(t, x.a.state.find("backs", 1)["detail"].(string), "Look there")
+		if x.m.lacks == "" && len(x.m.refunds) > 0 || x.succeeded() != 0 {
+			t.Fatal("the other account did something")
+		}
+		// The first account comes back, and knows it all.
+		back()
+		x.connect(200, "do", "key", "mode", "test", "key", mockKey)
+		if now := x.a.payKept.value; now.Account != name {
+			t.Fatal(silent, "another account", now.Account, name)
+		}
+		x.connect(200, "do", "settings", "into", "1", "party", "1")
+		x.later(5 * time.Minute)
+		x.round()
+		x.autos(payPaid)
+		x.opens(two, 0)
+		if x.succeeded() != 2 {
+			t.Fatal(x.succeeded(), "payments")
+		}
+		another(t)
+	}
+}
+
+// A dispute that was won leaves nothing to pay, also when the rate moved.
+func TestPayingDisputeWonAtAnotherRate(t *testing.T) {
+	x := newCounter(t, true)
+	x.d.post("boss", "/api/offers", `{"ofr_name":"Lamps","ofr_shp_fk":1,"ofr_currency":"JPY","ofr_price":12000,"ofr_status":"Sent","offer_lines":[{"ofl_name":"Lamp","ofl_price":12000}]}`, 200)
+	one := x.a.state.size("offers")
+	cs := x.begin(x.zoe, one, "12000")
+	x.m.pays(cs, "card")
+	x.later(2 * time.Minute)
+	x.round()
+	x.opens(one, 0)
+	d := Row{"id": "dp_1", "object": "dispute", "status": "needs_response", "amount": int64(12000), "currency": "jpy", "created": x.clock().Unix(), "payment_intent": x.m.sessions[cs]["payment_intent"], "balance_transactions": []Row{x.m.balance(-8000, 1500, "usd")}}
+	x.m.disputes = append(x.m.disputes, d)
+	x.m.event("charge.dispute.created", d)
+	x.later(6 * time.Minute)
+	x.round()
+	x.opens(one, 12000)
+	d["status"], d["balance_transactions"] = "won", append(d["balance_transactions"].([]Row), x.m.balance(7800, 0, "usd"))
+	x.m.event("charge.dispute.closed", d)
+	x.later(6 * time.Minute)
+	x.round()
+	x.opens(one, 0)
 }
 
 // What was left open in a test does not stand in the way of real money.

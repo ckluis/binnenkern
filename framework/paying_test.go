@@ -52,10 +52,12 @@ type mockStripe struct {
 	gone     map[string]bool
 	// lost takes a payment and gives no answer.
 	lost bool
+	// account is who the key is for.
+	account string
 }
 
 func newMockStripe(t *testing.T, now func() time.Time) *mockStripe {
-	m := &mockStripe{t: t, now: now, sessions: map[string]Row{}, intents: map[string]Row{}, gone: map[string]bool{}, known: map[string][]byte{}, bodies: map[string]string{}}
+	m := &mockStripe{t: t, account: "acct_standin", now: now, sessions: map[string]Row{}, intents: map[string]Row{}, gone: map[string]bool{}, known: map[string][]byte{}, bodies: map[string]string{}}
 	m.server = httptest.NewServer(m)
 	t.Cleanup(m.server.Close)
 	return m
@@ -111,7 +113,7 @@ func (m *mockStripe) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case at == "balance":
 		answer(Row{"object": "balance", "livemode": key == mockLive})
 	case at == "account":
-		answer(Row{"id": "acct_standin", "charges_enabled": true, "settings": Row{"dashboard": Row{"display_name": "Acme Lamps"}}})
+		answer(Row{"id": m.account, "charges_enabled": true, "settings": Row{"dashboard": Row{"display_name": "Acme Lamps"}}})
 	case at == "checkout/sessions" && r.Method == "POST" && len(parts) == 3:
 		amount, _ := strconv.ParseInt(form.Get("line_items[0][price_data][unit_amount]"), 10, 64)
 		if amount < 50 {
@@ -233,6 +235,16 @@ func (m *mockStripe) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+// other goes over to an account that knows nothing of this one, and gives the
+// way back.
+func (m *mockStripe) other(name string) func() {
+	was, sessions, intents, refunds, events := m.account, m.sessions, m.intents, m.refunds, m.events
+	m.account, m.sessions, m.intents, m.refunds, m.events = name, map[string]Row{}, map[string]Row{}, nil, nil
+	return func() {
+		m.account, m.sessions, m.intents, m.refunds, m.events = was, sessions, intents, refunds, events
+	}
+}
+
 // shown leaves out what the question did not ask for, as Stripe does.
 func (m *mockStripe) shown(x Row, r *http.Request) Row {
 	y := cloneRow(x)
@@ -302,7 +314,7 @@ func (m *mockStripe) back(pi string, amount int64, asked string) (Row, string) {
 }
 
 const payingConfig = `"AccountingCurrency":"USD","Paying":{"Page":"/online","Into":"vaults",
-	"Payments":{"Resource":"online","Key":"onl_key","Provider":"onl_provider","Reference":"onl_reference","Intent":"onl_intent","Address":"onl_address","Status":"onl_status","Test":"onl_test","Method":"onl_method","Detail":"onl_detail","Disputed":"onl_disputed","Amount":"onl_amount","Currency":"onl_currency","Party":"onl_shp_fk","Person":"onl_psn_fk","Into":"onl_vlt_fk","At":"onl_at","Until":"onl_until","Checked":"onl_checked","Waits":"onl_waits","Next":"onl_next"},
+	"Payments":{"Resource":"online","Key":"onl_key","Provider":"onl_provider","Reference":"onl_reference","Intent":"onl_intent","Address":"onl_address","Status":"onl_status","Test":"onl_test","Method":"onl_method","Detail":"onl_detail","Disputed":"onl_disputed","Amount":"onl_amount","Currency":"onl_currency","Party":"onl_shp_fk","Person":"onl_psn_fk","Into":"onl_vlt_fk","At":"onl_at","Until":"onl_until","Checked":"onl_checked","Waits":"onl_waits","Next":"onl_next","Account":"onl_account"},
 	"Moves":{"Resource":"moves","Payment":"mov_onl_fk","Key":"mov_key","Kind":"mov_kind","Status":"mov_status","At":"mov_at","Date":"mov_date","Amount":"mov_amount","Currency":"mov_currency","Reason":"mov_reason","Got":"mov_got","Fee":"mov_fee","FeeIn":"mov_fee_in","Waiting":"To book","Booked":"Booked","Refund":"mov_bck_fk","Book":{"Payment":"book","Returned":"book","Refund":"book","Dispute":"book","Failed":"book","Fee":"book"}},
 	"Documents":{"offers":{"Link":"onl_ofr_fk","Scope":"owing","Open":"ofr_open","Action":"pay_by_hand","Amount":"ofr_hand"}},
 	"Refunds":{"Resource":"backs","Payment":"bck_onl_fk","Amount":"bck_amount","Status":"bck_status","Detail":"bck_detail","At":"bck_at","Waiting":"To send","Sent":"Sent","Done":"Done","Refused":"Refused"}},`
@@ -318,7 +330,7 @@ func payingApp(t *testing.T, change ...string) string {
 	const kept, maybe, code = `,"derived":true`, `,"derived":true,"optional":true`, `,"enum":["USD","EUR","JPY","ISK"]`
 	lists := strings.Join([]string{
 		table("vaults", "vault_vlt", "vlt", field("vlt_name", "string", "")),
-		table("online", "online_onl", "onl", field("onl_key", "string", kept+`,"unique":true`), field("onl_provider", "string", kept), field("onl_reference", "string", maybe), field("onl_intent", "string", maybe), field("onl_address", "string", maybe+`,"limit":4000`),
+		table("online", "online_onl", "onl", field("onl_key", "string", kept+`,"unique":true`), field("onl_provider", "string", kept), field("onl_account", "string", maybe), field("onl_reference", "string", maybe), field("onl_intent", "string", maybe), field("onl_address", "string", maybe+`,"limit":4000`),
 			field("onl_status", "string", kept+`,"enum":["Starting","Open","Under way","Paid","Refused","Not paid"]`), field("onl_test", "boolean", kept), field("onl_method", "string", maybe), field("onl_detail", "string", maybe+`,"limit":400`), field("onl_disputed", "boolean", kept),
 			field("onl_amount", "number", kept+`,"currencyField":"onl_currency"`), field("onl_currency", "string", kept+code), field("onl_shp_fk", "integer", kept), field("onl_psn_fk", "integer", maybe), field("onl_vlt_fk", "integer", maybe), field("onl_ofr_fk", "integer", maybe),
 			field("onl_at", "string", kept), field("onl_until", "string", maybe), field("onl_checked", "string", maybe), field("onl_waits", "boolean", kept), field("onl_next", "string", maybe)),
@@ -776,8 +788,9 @@ func TestPayingKeys(t *testing.T) {
 	x.m.lacks = "/v1/disputes"
 	holds(t, x.connect(422, "do", "key", "mode", "test", "key", mockKey), "Disputes")
 	x.m.lacks = "/v1/balance"
-	x.connect(200, "do", "key", "mode", "test", "key", mockKey)
+	holds(t, x.connect(422, "do", "key", "mode", "test", "key", mockKey), "Balance")
 	x.m.lacks = ""
+	x.connect(200, "do", "key", "mode", "test", "key", mockKey)
 	x.connect(422, "do", "settings", "into", "9", "party", "1")
 	x.connect(422, "do", "settings", "into", "1")
 	x.connect(200, "do", "settings", "into", "1", "party", "1")

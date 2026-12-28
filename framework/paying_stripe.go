@@ -530,6 +530,10 @@ func (s *stripeMoney) disputes(ctx context.Context, intent string, c *stripeChar
 			if !strings.EqualFold(b.Currency, code) && taken > 0 {
 				units = int64(math.Round(float64(whole) * float64(units) / float64(taken)))
 			}
+			if len(d.Balances) == 2 && d.Status == "won" && b.Amount > 0 && !strings.EqualFold(b.Currency, code) {
+				// All of it came back. The rate moved in between, and not the debt.
+				units = whole
+			}
 			// What the bank took above the payment is lost, and so a cost.
 			if above := units - all; above > 0 {
 				if units = all; strings.EqualFold(b.Currency, code) {
@@ -669,9 +673,12 @@ func (s *stripeMoney) accept(ctx context.Context) (payAccount, error) {
 		Live bool `json:"livemode"`
 	}
 	lacks := func(e error) bool { t, ok := e.(*payTrouble); return ok && t.key && strings.Contains(t.detail, "403") }
-	if e := s.call(ctx, "GET", "/v1/balance", nil, "", &balance); e != nil && !lacks(e) {
+	if e := s.call(ctx, "GET", "/v1/balance", nil, "", &balance); lacks(e) {
+		// What a payment cost is under the same permission.
+		return out, &payTrouble{text: "This key may not read Balance at Stripe. Give it that permission, or use the secret key.", detail: "no permission for Balance"}
+	} else if e != nil {
 		return out, e
-	} else if e == nil && balance.Live != s.live {
+	} else if balance.Live != s.live {
 		return out, &payTrouble{text: "Stripe says that this key is of another kind than it looks.", detail: "livemode differs"}
 	}
 	for _, x := range [][2]string{{"/v1/checkout/sessions", "Checkout Sessions"}, {"/v1/payment_intents", "PaymentIntents"}, {"/v1/refunds", "Charges and Refunds"}, {"/v1/disputes", "Disputes"}, {"/v1/events", "Events"}} {

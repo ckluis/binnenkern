@@ -10,9 +10,9 @@ import (
 	"time"
 )
 
-const savedConfig = `"Saved":{"Resource":"cards","Party":"crd_shp_fk","Person":"crd_psn_fk","Provider":"crd_provider","Test":"crd_test","Label":"crd_name","Status":"crd_status","At":"crd_at","Customer":"crd_customer","Method":"crd_method","Words":"crd_words","Payment":"crd_onl_from_fk","Detail":"crd_detail",
+const savedConfig = `"Saved":{"Resource":"cards","Party":"crd_shp_fk","Person":"crd_psn_fk","Provider":"crd_provider","Test":"crd_test","Label":"crd_name","Status":"crd_status","At":"crd_at","Customer":"crd_customer","Method":"crd_method","Words":"crd_words","Payment":"crd_onl_from_fk","Detail":"crd_detail","Account":"crd_account",
 	"Ready":"In use","Leaving":"Leaving","Gone":"Removed","Auto":"onl_auto","Save":"onl_save","With":"onl_crd_fk","Stopped":"onl_stopped",
-	"Agreements":{"offers":{"Link":"ofr_pln_fk","Card":"pln_crd_fk","Due":"ofr_due","Scope":"going"}}},`
+	"Agreements":{"offers":{"Link":"ofr_pln_fk","Card":"pln_crd_fk","Due":"ofr_due","Scope":"going","Void":"void"}}},`
 
 // planned adds plans, whose offers a saved card can pay.
 func planned(change ...string) []string {
@@ -22,13 +22,13 @@ func planned(change ...string) []string {
 	const kept, maybe = `,"derived":true`, `,"derived":true,"optional":true`
 	return append([]string{
 		`{"route":"moves"`, `{"route":"plans","table":"plan_pln","fields":[` + strings.Join([]string{field("pln_id", "integer", ""), field("pln_version", "integer", ""), field("pln_name", "string", ""), field("pln_shp_fk", "integer", ""), field("pln_ended", "boolean", `,"default":false`), field("pln_crd_fk", "integer", maybe)}, ",") + `]},
-			{"route":"cards","table":"card_crd","fields":[` + strings.Join([]string{field("crd_id", "integer", ""), field("crd_version", "integer", ""), field("crd_name", "string", kept), field("crd_shp_fk", "integer", kept), field("crd_psn_fk", "integer", maybe), field("crd_provider", "string", kept), field("crd_test", "boolean", kept), field("crd_status", "string", kept+`,"enum":["In use","Leaving","Removed"]`),
+			{"route":"cards","table":"card_crd","fields":[` + strings.Join([]string{field("crd_id", "integer", ""), field("crd_version", "integer", ""), field("crd_name", "string", kept), field("crd_shp_fk", "integer", kept), field("crd_psn_fk", "integer", maybe), field("crd_provider", "string", kept), field("crd_account", "string", maybe), field("crd_test", "boolean", kept), field("crd_status", "string", kept+`,"enum":["In use","Leaving","Removed"]`),
 			field("crd_at", "string", kept), field("crd_customer", "string", kept), field("crd_method", "string", kept), field("crd_words", "string", kept+`,"limit":400`), field("crd_onl_from_fk", "integer", kept), field("crd_detail", "string", maybe)}, ",") + `]},{"route":"moves"`,
 		`{"name":"onl_at"`, field("onl_auto", "boolean", kept) + `,` + field("onl_save", "boolean", kept) + `,` + field("onl_stopped", "boolean", kept) + `,` + field("onl_crd_fk", "integer", maybe) + `,{"name":"onl_at"`,
 		`{"name":"ofr_hand"`, field("ofr_pln_fk", "integer", `,"optional":true`) + `,` + field("ofr_due", "date", `,"optional":true`) + `,{"name":"ofr_hand"`,
 		`"Documents":{"offers":{"Link":"onl_ofr_fk"`, savedConfig + `"Documents":{"offers":{"Link":"onl_ofr_fk"`,
 		`{"Resource":"offers","Party":"ofr_shp_fk"`, `{"Resource":"plans","Party":"pln_shp_fk","Label":"Plans","One":"Plan","Scope":"going"},{"Resource":"offers","Party":"ofr_shp_fk"`,
-		`"offers":{"owing"`, `"plans":{"going":[{"Field":"pln_ended","Op":"eq","Values":["false"]}]},"offers":{"owing"`,
+		`"offers":{"owing"`, `"plans":{"going":[{"Field":"pln_ended","Op":"eq","Values":["false"]}]},"offers":{"void":[{"Field":"ofr_status","Op":"eq","Values":["Declined"]}],"owing"`,
 	}, change...)
 }
 
@@ -261,9 +261,12 @@ func TestPayingBySavedCardLosesNoAnswer(t *testing.T) {
 	x.autos(payPaid, payEnded, payPaid)
 }
 
-func (x *counter) ends(plan int) {
+func (x *counter) ends(plan int) { x.t.Helper(); x.changes("plans", plan, `"pln_ended":true`, "pln") }
+
+// changes edits a record as somebody of the company.
+func (x *counter) changes(route string, id int, field, prefix string) {
 	x.t.Helper()
-	r := httptest.NewRequest("PATCH", fmt.Sprintf("http://localhost/api/plans/%d", plan), strings.NewReader(fmt.Sprintf(`{"pln_version":%v,"pln_ended":true}`, x.a.state.find("plans", plan)["version"])))
+	r := httptest.NewRequest("PATCH", fmt.Sprintf("http://localhost/api/%s/%d", route, id), strings.NewReader(fmt.Sprintf(`{"%s_version":%v,%s}`, prefix, x.a.state.find(route, id)["version"], field)))
 	r.Header.Set("Content-Type", "application/json")
 	r.SetBasicAuth("boss", "boss")
 	w := httptest.NewRecorder()
@@ -365,6 +368,9 @@ func TestPayingBySavedCardUntilTheEnd(t *testing.T) {
 	x := newPlans(t)
 	x.saves(1)
 	last := x.bill(1, 1)
+	// A document that was dropped keeps its amount, and nobody has to pay it.
+	void := x.bill(1, 1)
+	x.changes("offers", void, `"ofr_status":"Declined"`, "ofr")
 	x.ends(1)
 	x.later(25 * time.Hour)
 	x.round()
@@ -384,7 +390,7 @@ func TestPayingBySavedCardIsChecked(t *testing.T) {
 		{`"Gone":"Removed"`, `"Gone":"Lost"`, "Lost"},
 		{`"Card":"pln_crd_fk"`, `"Card":"pln_shp_fk"`, "pln_shp_fk"},
 		{`"Due":"ofr_due"`, `"Due":"ofr_name"`, "ofr_name"},
-		{`"Scope":"going"}}`, `"Scope":"gone"}}`, "gone"},
+		{`"Scope":"going","Void"`, `"Scope":"gone","Void"`, "gone"},
 		{`"Agreements":{"offers"`, `"Agreements":{"plans"`, "plans"},
 		{`"Auto":"onl_auto"`, `"Auto":"onl_nothing"`, "onl_nothing"},
 	} {

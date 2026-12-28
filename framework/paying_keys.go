@@ -12,6 +12,7 @@ import (
 	"log"
 	"net/http"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -62,6 +63,8 @@ const (
 	payPath  = "/api/payments/connection"
 	payHook  = "/api/payments/"
 	paysFile = "payments.json"
+	// payOwn begins the name of an account that the provider did not name.
+	payOwn = "own-"
 )
 
 var payNames = map[string]string{"stripe": "Stripe"}
@@ -446,7 +449,10 @@ func (root *Engine) payingWith(r *http.Request, by string, found func(what, text
 			}
 			return e
 		}
-		x.Account, x.Name = clipped(account.ID, 80), clipped(account.Name, 120)
+		x.Name = clipped(account.Name, 120)
+		if x.Account, e = root.payAccountOf(ctx, x, key, clipped(account.ID, 80)); e != nil {
+			return e
+		}
 		if x.Key, e = root.payCrypt(x, "key", key, true); e != nil {
 			log.Printf("The key for payments could not be encrypted: %v", e)
 			return fmt.Errorf("the key cannot be kept safely on this server")
@@ -540,6 +546,46 @@ func (root *Engine) payingWith(r *http.Request, by string, found func(what, text
 	return fmt.Errorf("choose key, secret, settings, ask or disconnect")
 }
 
+// payAccountOf names the account that a key is for. A key with few permissions
+// does not say so. Then a payment that was made before tells: only the account that
+// has it knows it. Payments, cards and refunds of another account are never asked
+// for with this key, because its answer that they do not exist would mean nothing.
+func (root *Engine) payAccountOf(ctx context.Context, x *payConnection, key, id string) (string, error) {
+	release, e := root.acquire(!root.distant())
+	if e != nil {
+		return "", e
+	}
+	c := root.cashier()
+	last := map[string]Row{}
+	var names []string
+	rows := root.state.where(c.list.Route, c.list.field(c.Payments.Test).Key, !x.Live)
+	for _, y := range slices.Backward(rows) {
+		name := c.text(y, c.Payments.Account)
+		if c.of(y, c.Payments.Provider) == x.Provider && c.text(y, c.Payments.Reference) != "" && last[name] == nil {
+			last[name] = Row{"ref": c.text(y, c.Payments.Reference)}
+			names = append(names, name)
+		}
+	}
+	release()
+	if id != "" && last[id] != nil {
+		return id, nil
+	}
+	provider := root.payWith(x, key)
+	for _, name := range names {
+		if id != "" && !strings.HasPrefix(name, payOwn) {
+			continue
+		}
+		_, e := provider.look(ctx, argString(last[name], "ref"))
+		if e == nil {
+			return name, nil
+		}
+		if t := (*payTrouble)(nil); !errors.As(e, &t) || !t.gone {
+			log.Print("The payment provider was not connected: ", payDetail(e))
+			return "", errors.New("Stripe did not say whether earlier payments are of this account. Try it again.")
+		}
+	}
+	return cmp.Or(id, payOwn+strings.TrimPrefix(payKey(), "pay-")[:16]), nil
+}
 func (root *Engine) changeConnection(old *payConnection, now time.Time, by string, work func(*payConnection) error) error {
 	return root.changePay(func(f *payFile) error {
 		if f.Connection == nil || !f.Connection.At.Equal(old.At) {

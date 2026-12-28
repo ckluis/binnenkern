@@ -18,10 +18,10 @@ import (
 // card. Here is only its name there and its last digits.
 type PayingSaved struct {
 	// Resource is one record for each card that a customer saved.
-	Resource                                         string
-	Party, Person, Provider, Test, Label, Status, At string
-	Customer, Method, Words, Payment, Detail         string
-	Ready, Leaving, Gone                             string
+	Resource                                                  string
+	Party, Person, Provider, Account, Test, Label, Status, At string
+	Customer, Method, Words, Payment, Detail                  string
+	Ready, Leaving, Gone                                      string
 	// Auto, Save, With and Stopped are fields of a payment. Auto says that it
 	// went by itself with the card in With. Save says that the customer agreed to
 	// save the card. Stopped says that nobody tries again.
@@ -34,7 +34,8 @@ type PayingAgreement struct {
 	// agreement to the card, and Due the day when a document has to be paid.
 	// Scope is the view of agreements that go on. When one has ended and nothing
 	// of it is due any more, its card is removed.
-	Link, Card, Due, Scope string
+	// Void is the view of documents that nobody has to pay any more.
+	Link, Card, Due, Scope, Void string
 }
 
 const (
@@ -61,7 +62,7 @@ func (a *Engine) checkSaved(p *Paying, kept func(string, []wantedField) error, p
 		return nil
 	}
 	if e := kept(v.Resource, []wantedField{{v.Party, "integer", party, false, false, ""}, {v.Person, "integer", a.config.Portal.People, false, true, ""}, {v.Provider, "string", "", false, false, ""}, {v.Test, "boolean", "", false, false, ""},
-		{v.Label, "string", "", false, false, ""}, {v.At, "string", "", false, false, ""}, {v.Customer, "string", "", false, false, ""}, {v.Method, "string", "", false, false, ""}, {v.Words, "string", "", false, false, ""}, {v.Payment, "integer", p.Payments.Resource, false, false, ""}, {v.Detail, "string", "", false, true, ""}}); e != nil {
+		{v.Label, "string", "", false, false, ""}, {v.At, "string", "", false, false, ""}, {v.Customer, "string", "", false, false, ""}, {v.Method, "string", "", false, false, ""}, {v.Words, "string", "", false, false, ""}, {v.Payment, "integer", p.Payments.Resource, false, false, ""}, {v.Detail, "string", "", false, true, ""}, {v.Account, "string", "", false, true, ""}}); e != nil {
 		return e
 	}
 	if e := kept(p.Payments.Resource, []wantedField{{v.Auto, "boolean", "", false, false, ""}, {v.Save, "boolean", "", false, false, ""}, {v.With, "integer", v.Resource, false, true, ""}, {v.Stopped, "boolean", "", false, false, ""}}); e != nil {
@@ -88,6 +89,9 @@ func (a *Engine) checkSaved(p *Paying, kept func(string, []wantedField) error, p
 		}
 		if f := a.resource(link.Ref).fieldOrNil(y.Card); f == nil || f.Ref != v.Resource || !f.Optional || !f.Derived {
 			return fmt.Errorf("%q is no optional link of %s to a card", y.Card, link.Ref)
+		}
+		if y.Void != "" && len(a.config.Views[route][y.Void]) == 0 {
+			return fmt.Errorf("%q is no view of %s", y.Void, route)
 		}
 		if len(a.config.Views[link.Ref][y.Scope]) == 0 {
 			return fmt.Errorf("%q is no view of %s that go on", y.Scope, link.Ref)
@@ -144,7 +148,12 @@ func (c *cashier) cardOf(s *State, agreements *Resource, x Row) Row {
 // fits tells whether a card belongs to the account that is connected now.
 func (c *cashier) fits(card Row, conn *payConnection) bool {
 	r := c.cards()
-	return conn != nil && conn.Into > 0 && c.card(card, c.Saved.Provider) == conn.Provider && card[r.field(c.Saved.Test).Key] == !conn.Live && (conn.Live || num(card[r.field(c.Saved.Party).Key]) == conn.Party)
+	return conn != nil && conn.Into > 0 && c.atHand(card, conn) && (conn.Live || num(card[r.field(c.Saved.Party).Key]) == conn.Party)
+}
+
+// atHand tells whether the key that is used now is of the account with a card.
+func (c *cashier) atHand(card Row, conn *payConnection) bool {
+	return c.card(card, c.Saved.Provider) == conn.Provider && card[c.cards().field(c.Saved.Test).Key] == !conn.Live && c.card(card, c.Saved.Account) == conn.Account
 }
 
 // going tells whether a payment by itself is on its way, and its end is not
@@ -189,7 +198,7 @@ func (c *cashier) saveCard(s *State, y Row, seen payState) error {
 			return e
 		}
 	}
-	made, e := c.keep(s, r, 0, Row{v.Party: c.of(y, c.Payments.Party), v.Person: c.of(y, c.Payments.Person), v.Provider: c.of(y, c.Payments.Provider), v.Test: c.of(y, c.Payments.Test), v.Label: clipped(cmp.Or(seen.Method, "Card"), 60), v.Status: v.Ready,
+	made, e := c.keep(s, r, 0, Row{v.Party: c.of(y, c.Payments.Party), v.Person: c.of(y, c.Payments.Person), v.Provider: c.of(y, c.Payments.Provider), v.Account: c.of(y, c.Payments.Account), v.Test: c.of(y, c.Payments.Test), v.Label: clipped(cmp.Or(seen.Method, "Card"), 60), v.Status: v.Ready,
 		v.At: stamp(c.full.now()), v.Customer: seen.Customer, v.Method: seen.Saved, v.Words: payWords, v.Payment: y["id"]})
 	if e != nil {
 		return e
@@ -207,6 +216,14 @@ func (c *cashier) collectable(s *State, conn *payConnection, route string, doc, 
 	day := argString(doc, a.resource(route).field(v.Agreements[route].Due).Key)
 	if amount <= 0 || day > a.now().In(a.location()).Format(time.DateOnly) || !c.covers(s, route, doc, card) {
 		return 0, 0
+	}
+	d := c.Documents[route]
+	if early, ok := a.config.Actions[d.Action].Early[d.Amount]; ok {
+		// Whoever pays in time pays less, also with a card.
+		n, until := a.lowerUntil(s, early, record{a.resource(route), doc})
+		if less, _ := n.(float64); less > 0 && until != "" && a.now().In(a.location()).Format(time.DateOnly) <= until {
+			amount = min(amount, less)
+		}
 	}
 	kind := c.moves.field(c.Moves.Kind).Key
 	var last time.Time
@@ -259,7 +276,8 @@ func (c *cashier) over(s *State, route string, x Row) bool {
 		return false
 	}
 	for _, doc := range s.where(route, link.Key, x["id"]) {
-		if open, _ := doc[r.field(c.Documents[route].Open).Key].(float64); open > tiny {
+		void := y.Void != "" && c.full.eligible(Action{Resource: route, Scope: y.Void}, doc)
+		if open, _ := doc[r.field(c.Documents[route].Open).Key].(float64); open > tiny && !void {
 			return false
 		}
 		for _, z := range c.ofDocument(s, route, num(doc["id"])) {
@@ -358,7 +376,7 @@ func (a *Engine) collectOne(ctx context.Context, conn *payConnection, t payTurn)
 		r := c.full.resource(t.route)
 		// Two copies of a workspace that try the same are one payment there.
 		sum := sha256.Sum256(encode([]any{now.Account, a.config.Name, a.opt.Tenant, a.opt.Company, t.route, t.doc, c.card(card, v.Method), try}))
-		made, e := c.keep(s, c.list, 0, Row{p.Key: "pay-" + hex.EncodeToString(sum[:16]), p.Provider: now.Provider, p.Status: payStarting, p.Test: !now.Live, p.Disputed: false, p.Amount: amount, p.Currency: argString(doc, r.field(r.field(c.Documents[t.route].Open).CurrencyField).Key),
+		made, e := c.keep(s, c.list, 0, Row{p.Key: "pay-" + hex.EncodeToString(sum[:16]), p.Provider: now.Provider, p.Account: now.Account, p.Status: payStarting, p.Test: !now.Live, p.Disputed: false, p.Amount: amount, p.Currency: argString(doc, r.field(r.field(c.Documents[t.route].Open).CurrencyField).Key),
 			p.Party: card[c.cards().field(v.Party).Key], p.Person: card[c.cards().field(v.Person).Key], p.Into: float64(now.Into), p.Method: c.card(card, v.Label), p.At: stamp(a.now()), p.Waits: true, p.Next: stamp(a.now().Add(2 * time.Minute)),
 			c.Documents[t.route].Link: float64(t.doc), v.Auto: true, v.Save: false, v.Stopped: false, v.With: card["id"]})
 		id = num(made["id"])
@@ -390,7 +408,7 @@ func (a *Engine) payCharge(ctx context.Context, id int) error {
 	v := c.Saved
 	card := a.state.find(v.Resource, num(c.of(y, v.With)))
 	route, doc := c.document(&a.state, y)
-	if card == nil || doc == nil || c.of(y, c.Payments.Provider) != conn.Provider || c.elsewhere(y) {
+	if card == nil || doc == nil || !c.belongs(y, conn) {
 		release()
 		return a.payUnseen(id, false)
 	}
@@ -498,7 +516,7 @@ func (a *Engine) forgetCard(ctx context.Context, provider payProvider, conn *pay
 	method, mine := "", false
 	if card != nil {
 		method = c.card(card, v.Method)
-		mine = c.card(card, v.Provider) == conn.Provider && card[c.cards().field(v.Test).Key] == !conn.Live
+		mine = c.atHand(card, conn)
 	}
 	release()
 	if card == nil {
