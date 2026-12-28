@@ -1022,7 +1022,7 @@ func (p *reportAsk) earlier() (*reportAsk, string, bool) {
 		args[k] = list
 	}
 	args.Set("period", from+".."+until)
-	old.v = &view{a: p.a, path: p.v.path, args: args, cache: p.v.cache}
+	old.v = &view{a: p.a, path: p.v.path, args: args, cache: p.v.cache, outward: p.v.outward}
 	return &old, from, part
 }
 

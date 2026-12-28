@@ -397,7 +397,7 @@ func (a *Engine) ownReportsHTTP(w http.ResponseWriter, r *http.Request, editor b
 			result(w, a.reportList(), nil)
 			return true
 		}
-		x, name, e := a.answerFor(ask)
+		x, name, e := a.answerFor(ask, false)
 		if e != nil || ask.Get("format") != "csv" {
 			result(w, x, e)
 			return true
@@ -443,6 +443,9 @@ func (a *Engine) reportList() Row {
 	list := func(kept []keptReport) []Row {
 		out := []Row{}
 		for _, k := range kept {
+			if ask, e := url.ParseQuery(k.Query); e != nil || a.tellsWithheld(ask) {
+				continue
+			}
 			out = append(out, Row{"report": k.ID, "name": k.Name, "query": k.Query, "mine": k.Mine, "ready": k.Ready, "sharedWith": append([]string{}, k.Roles...)})
 		}
 		return out
@@ -451,7 +454,8 @@ func (a *Engine) reportList() Row {
 }
 
 // answerFor works out a kept report, or the one that the address describes.
-func (a *Engine) answerFor(ask url.Values) (*reportAnswer, string, error) {
+// When outward, the answer goes to an agent or a model.
+func (a *Engine) answerFor(ask url.Values, outward bool) (*reportAnswer, string, error) {
 	name := ""
 	if id := ask.Get("report"); id != "" {
 		k, ok := a.ownReport(id)
@@ -463,15 +467,26 @@ func (a *Engine) answerFor(ask url.Values) (*reportAnswer, string, error) {
 			ask, _ = url.ParseQuery(k.Query)
 		}
 	}
+	if outward && a.tellsWithheld(ask) {
+		return nil, "", errWithheld
+	}
 	p, e := a.readReport(ask, nil)
 	if e != nil {
 		return nil, "", e
 	}
+	p.v.outward = outward
 	x, e := p.work()
 	if e == nil && name == "" {
 		name = x.Title
 	}
 	return x, name, e
+}
+
+// tellsWithheld finds a report that chooses its records by a private field. How
+// many there are, or that there are any, says what is in the field.
+func (a *Engine) tellsWithheld(ask url.Values) bool {
+	r := a.resource(ask.Get("on"))
+	return r != nil && slices.ContainsFunc(ask["where"], r.asksWithheld)
 }
 
 func (a *Engine) reportCSV(w http.ResponseWriter, name string, x *reportAnswer) {
@@ -622,7 +637,7 @@ func (a *Engine) ownReportCall(name string, in Row) (any, error) {
 		}
 	}
 	if name == "report" {
-		x, _, e := a.answerFor(ask)
+		x, _, e := a.answerFor(ask, true)
 		return x, e
 	}
 	if ask.Get("on") == "" {

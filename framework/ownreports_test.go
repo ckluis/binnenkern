@@ -63,6 +63,61 @@ func reportingHouse(t *testing.T) (*suite, func(...string)) {
 	return bothWays(t, o)
 }
 
+// keep sends a form of a report or a board.
+func (a *suite) keep(path string, form url.Values, want int) map[string]any {
+	a.t.Helper()
+	r := httptest.NewRequest("POST", "http://localhost"+path, strings.NewReader(form.Encode()))
+	r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	r.Header.Set("Accept", "application/json")
+	r.Header.Set("Authorization", "Bearer "+a.token)
+	w := httptest.NewRecorder()
+	a.h.ServeHTTP(w, r)
+	if w.Code != want {
+		a.t.Fatalf("%s %v returned %d: %s", path, form, w.Code, w.Body.String())
+	}
+	x := map[string]any{}
+	json.Unmarshal(w.Body.Bytes(), &x)
+	return x
+}
+
+// An agent gets no report that chooses, groups or counts by what a company
+// marked as personal, also not one that a person keeps. The person does.
+func TestReportsForAgentsKeepPersonalFields(t *testing.T) {
+	o := bk.Options{Dir: reporting(t, `"OwnReports":{`, `"OwnFields":{"Resources":["sales"]},"OwnReports":{`), DatabaseURL: os.Getenv("BK_FIGURES_TEST_DATABASE"), HoldSchedules: true, Now: func() time.Time { return time.Date(2026, 7, 15, 12, 0, 0, 0, time.UTC) }}
+	o.Identities = []bk.Identity{{Login: "admin", User: 1, Role: "admin", Secret: "admin"}}
+	a, again := bothWays(t, o)
+	a.token = "admin"
+	a.do("POST", "/api/own-fields", `{"op":"add","resource":"sales","kind":"text","label":"Illness","personal":true}`, 200)
+	a.do("POST", "/api/own-fields", `{"op":"add","resource":"sales","kind":"number","label":"Weight","personal":true}`, 200)
+	a.sale(1, 1, "2026-07-01", "Sent", sold(1, 2, 10, 5))
+	sale := a.one("sales/1")
+	a.do("PATCH", "/api/sales/1", fmt.Sprintf(`{"sal_version":%v,"sal_x_illness":"BROKENLEG","sal_x_weight":8317}`, sale["sal_version"]), 200)
+	const chosen = "on=sales&where=sal_x_illness:has:BROKEN"
+	a.keep("/own-reports", url.Values{"name": {"Unwell"}, "query": {chosen}}, 200)
+	again()
+	has(t, a.get("/api/own-reports?"+chosen), `"count":1`)
+	call := func(name, in string) string {
+		return strings.ReplaceAll(a.do("POST", "/mcp", fmt.Sprintf(`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":%q,"arguments":%s}}`, name, in), 200), `\"`, `"`)
+	}
+	for _, in := range []string{`"where":["sal_x_illness:has:BROKEN"]`, `"where":["1~sal_x_illness:has:BROKEN","1~sal_status:is:Sent"]`, `"where":["sal_x_weight:gt:8000"]`, `"where":["sal_x_illness:present"]`, `"where":["sal_secret:present"]`, `"by":["sal_x_illness"]`, `"sum":["sal_x_weight:sum"]`, `"sum":["=[sal_x_weight:sum]*1||Z"]`} {
+		if got := call("report", `{"on":"sales",`+in+`}`); !strings.Contains(got, `"isError":true`) {
+			t.Errorf("a report with %s gives %s", in, got)
+		}
+	}
+	if got := call("report", `{"report":"1"}`); !strings.Contains(got, "private field") {
+		t.Error("a kept report gives", got)
+	}
+	if got := call("report_choices", `{}`); strings.Contains(got, "BROKEN") || !strings.Contains(got, "Units by good") {
+		t.Error(got)
+	}
+	if got := call("report", `{"on":"sales","q":"brokenleg"}`); !strings.Contains(got, `"count":0`) {
+		t.Error("words find", got)
+	}
+	if got := call("report", `{"on":"sales","by":["sal_status"]}`); strings.Contains(got, `"isError":true`) || strings.Contains(got, `"count":0,`) {
+		t.Error(got)
+	}
+}
+
 // asked shortens a report to its groups and numbers.
 func (a *suite) asked(query string) string {
 	a.t.Helper()
@@ -359,21 +414,7 @@ func TestKeptReports(t *testing.T) {
 	a, _ := reportingHouse(t)
 	a.sale(1, 2, "2026-07-01", "Sent", sold(1, 2, 200, 120))
 	a.sale(2, 1, "2026-05-01", "Sent", sold(2, 1, 50, 20))
-	post := func(path string, form url.Values, want int) map[string]any {
-		t.Helper()
-		r := httptest.NewRequest("POST", "http://localhost"+path, strings.NewReader(form.Encode()))
-		r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-		r.Header.Set("Accept", "application/json")
-		r.Header.Set("Authorization", "Bearer "+a.token)
-		w := httptest.NewRecorder()
-		a.h.ServeHTTP(w, r)
-		if w.Code != want {
-			t.Fatalf("%s %v returned %d: %s", path, form, w.Code, w.Body.String())
-		}
-		x := map[string]any{}
-		json.Unmarshal(w.Body.Bytes(), &x)
-		return x
-	}
+	post := a.keep
 	kept := post("/own-reports", url.Values{"name": {"By customer"}, "query": {"sum=count&on=sales&by=sal_cus_fk&page=3"}}, 200)
 	if kept["shared"] != "" || num(kept["id"]) != 1 {
 		t.Fatal(kept)
