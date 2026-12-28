@@ -455,6 +455,8 @@ func (root *Engine) connectHTTP(w http.ResponseWriter, r *http.Request) bool {
 
 var keyShape = regexp.MustCompile(`^[\x21-\x7e]{8,400}$`)
 
+var errNoneLeft = errors.New("The settings of your company at OpenRouter leave no model for the assistant. Look at the providers it allows and at what they may keep, at " + openrouterSettings + ", and try again.")
+
 func (root *Engine) connectWith(r *http.Request, by string) error {
 	form := r.PostForm
 	old, e := root.connection()
@@ -470,6 +472,9 @@ func (root *Engine) connectWith(r *http.Request, by string) error {
 		switch {
 		case errors.As(e, &trouble):
 			log.Printf("The assistant could not be connected: %v", e)
+			if p.id == "openrouter" && strings.Contains(trouble.detail, "answered 404") {
+				return nil, errNoneLeft
+			}
 			if strings.Contains(trouble.detail, "answered 40") {
 				return nil, errors.New(p.name + " does not accept this key. Copy it again, and check that it may read the list of models.")
 			}
@@ -479,6 +484,8 @@ func (root *Engine) connectWith(r *http.Request, by string) error {
 			return nil, errors.New(trouble.text)
 		case e != nil:
 			return nil, errors.New(p.name + " takes too long to answer. Try again in a moment.")
+		case len(list) == 0 && p.id == "openrouter":
+			return nil, errNoneLeft
 		case len(list) == 0:
 			return nil, errors.New(p.name + " offers no model for this key.")
 		}
@@ -540,7 +547,24 @@ func (root *Engine) connectWith(r *http.Request, by string) error {
 			return fmt.Errorf("choose a model from the list")
 		}
 		x := *old
-		x.Model, x.Title, x.In, x.Out, x.At, x.By = old.Offers[i].ID, old.Offers[i].Name, 0, 0, now, by
+		if x.Provider == "openrouter" {
+			// Its settings may block the model by now.
+			key, e := root.connectionKey(old, old.Key, false)
+			if e != nil {
+				return fmt.Errorf("the key cannot be read any more. Give it again")
+			}
+			if x.Offers, e = offers(&x, key); e != nil {
+				return e
+			}
+			title := old.Offers[i].Name
+			if i = slices.IndexFunc(x.Offers, func(y offered) bool { return y.ID == old.Offers[i].ID }); i < 0 {
+				if e := root.keepConnection(old, &x); e != nil {
+					return e
+				}
+				return fmt.Errorf("the settings of your company at OpenRouter block %s now. Choose another model, or change them at %s", title, openrouterSettings)
+			}
+		}
+		x.Model, x.Title, x.In, x.Out, x.At, x.By = x.Offers[i].ID, x.Offers[i].Name, 0, 0, now, by
 		for name, to := range map[string]*float64{"in": &x.In, "out": &x.Out} {
 			text := strings.TrimSpace(form.Get(name))
 			if text == "" {

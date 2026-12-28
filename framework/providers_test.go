@@ -417,7 +417,12 @@ var speakers = []speaking{
 				}
 				return append(out, piece(map[string]any{}, one["finish_reason"]), "data: "+asText(map[string]any{"choices": []any{}, "usage": x["usage"]}), "data: [DONE]")
 			}
-			s.list = map[string]string{"/api/v1/key": `{"data":{"label":"x","limit":null}}`, "/api/v1/models?supported_parameters=tools": `{"data":[{"id":"maker/large","name":"Maker: Large","pricing":{"prompt":"0.000002","completion":"0.00001"}},{"id":"maker/small","name":"Maker: Small","pricing":{"prompt":"0","completion":"0"}},{"id":"router/auto","name":"Auto","pricing":{"prompt":"-1","completion":"-1"}}]}`}
+			// Everybody can read the whole list. The one of a key leaves out what
+			// the settings of its account block, and holds models without tools.
+			large, small, auto := `{"id":"maker/large","name":"Maker: Large","supported_parameters":["max_tokens","tools"],"pricing":{"prompt":"0.000002","completion":"0.00001"}}`, `{"id":"maker/small","name":"Maker: Small","supported_parameters":["tools"],"pricing":{"prompt":"0","completion":"0"}}`, `{"id":"router/auto","name":"Auto","supported_parameters":["tools"],"pricing":{"prompt":"-1","completion":"-1"}}`
+			blocked, plain := `{"id":"other/blocked","name":"Other: Blocked","supported_parameters":["tools"],"pricing":{"prompt":"0.000001","completion":"0.000001"}}`, `{"id":"maker/plain","name":"Maker: Plain","supported_parameters":["max_tokens"],"pricing":{"prompt":"0","completion":"0"}}`
+			s.list = map[string]string{"/api/v1/key": `{"data":{"label":"x","limit":null}}`, "/api/v1/models?supported_parameters=tools": `{"data":[` + strings.Join([]string{large, small, auto, blocked}, ",") + `]}`,
+				"/api/v1/models/user": `{"data":[` + strings.Join([]string{large, plain, small, auto}, ",") + `]}`}
 			s.check = func(x map[string]any) string {
 				if p, _ := x["provider"].(map[string]any); p["data_collection"] != "deny" || p["require_parameters"] != true {
 					return "provider"
@@ -561,10 +566,11 @@ func provided(t *testing.T, x speaking) {
 	for next, want := range map[string]string{
 		x.short:   "not complete",
 		x.refuses: "does not want to answer",
-		`401|{"error":{"message":"wrong key ` + goodKey + `"}}`: "does not accept the key",
-		`402|{"error":{"code":402}}`:                            "no credit left",
-		`400|{"error":{"type":"invalid_request_error"}}`:        "did not take this question",
-		`404|{}`: "does not offer this model",
+		`401|{"error":{"message":"wrong key ` + goodKey + `"}}`:                   "does not accept the key",
+		`402|{"error":{"code":402}}`:                                              "no credit left",
+		`400|{"error":{"type":"invalid_request_error"}}`:                          "did not take this question",
+		`403|{"error":{"code":"model_not_found","type":"invalid_request_error"}}`: "may not use this model",
+		`404|{}`: map[bool]string{true: "no provider is left for it", false: "does not offer this model"}[x.id == "openrouter"],
 		`<html>`: "makes no sense",
 	} {
 		s.will(next)
@@ -614,6 +620,84 @@ func provided(t *testing.T, x speaking) {
 	}
 	a.connect("root", 200, "do", "disconnect")
 	a.tell("ada", 403, "text", "Still there?")
+}
+
+// The account of a company at OpenRouter can block providers, or allow only
+// those that keep nothing. Then a model is not offered, and a refusal says why.
+func TestOpenRouterFollowsTheAccount(t *testing.T) {
+	x := speakers[3]
+	a, s := connecting(t, x, bk.Options{})
+	const all = "/api/v1/models/user"
+	const settings = "https://openrouter.ai/settings/privacy"
+	refused := func(want string, pairs ...string) {
+		t.Helper()
+		form := url.Values{}
+		for i := 0; i < len(pairs); i += 2 {
+			form.Add(pairs[i], pairs[i+1])
+		}
+		r := httptest.NewRequest("POST", "http://localhost"+connection, strings.NewReader(form.Encode()))
+		r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		r.Header.Set("Authorization", "Bearer root")
+		r.Header.Set("Accept", "application/json")
+		w := httptest.NewRecorder()
+		a.h.ServeHTTP(w, r)
+		if w.Code != 422 || !strings.Contains(w.Body.String(), want) || strings.Contains(w.Body.String(), "test-key") {
+			t.Errorf("%v: %d %s, wanted %q", pairs[:2], w.Code, w.Body.String(), want)
+		}
+	}
+	ids := func(x link) (out string) {
+		for _, y := range x.Models {
+			out += y.ID + " "
+		}
+		return
+	}
+	usual := s.list[all]
+
+	// Nothing is left, or nothing that can look things up.
+	for _, none := range []string{`{"data":[]}`, `{"data":[{"id":"maker/plain","supported_parameters":["max_tokens"],"pricing":{"prompt":"0","completion":"0"}}]}`} {
+		s.list[all] = none
+		refused(settings, "do", "key", "provider", x.id, "key", goodKey)
+	}
+	delete(s.list, all) // it answers 404
+	refused(settings, "do", "key", "provider", x.id, "key", goodKey)
+	refused("does not accept this key", "do", "key", "provider", x.id, "key", "test-key-wrong-one")
+
+	s.list[all] = usual
+	if got := ids(a.connect("root", 200, "do", "key", "provider", x.id, "key", goodKey)); got != "maker/large maker/small " {
+		t.Fatal("offered", got)
+	}
+	a.connect("root", 422, "do", "model", "model", "other/blocked")
+
+	// The account changes later. The choice is checked, and the list follows.
+	s.list[all] = strings.Replace(usual, `"maker/small"`, `"maker/tiny"`, 1)
+	refused("block Maker: Small", "do", "model", "model", "maker/small")
+	r := httptest.NewRequest("GET", "http://localhost"+connection, nil)
+	r.Header.Set("Authorization", "Bearer root")
+	w := httptest.NewRecorder()
+	a.h.ServeHTTP(w, r)
+	if strings.Contains(w.Body.String(), "maker/small") || !strings.Contains(w.Body.String(), "maker/tiny") {
+		t.Error("the old list stayed:", w.Body.String())
+	}
+	a.connect("root", 200, "do", "model", "model", "maker/large")
+
+	// A question that is refused names the reason and the place to change it.
+	for next, want := range map[string]string{
+		`{"error":{"code":404,"message":"No allowed providers are available for the selected model.","metadata":{"available_providers":["other"]}}}`:                                              "block every provider of this model",
+		`{"error":{"code":404,"message":"No endpoints found matching your data policy (Zero data retention). Configure: https://openrouter.ai/settings/privacy"}}`:                                "that keep no data",
+		`{"error":{"code":404,"message":"0 endpoints out of 3 requested are available matching your guardrail restrictions and data policy. Configure: https://openrouter.ai/settings/privacy"}}`: "that keep no data",
+		`{"error":{"code":404,"message":"No endpoints found for maker/large."}}`:                                                                                                                  "no provider is left for it",
+	} {
+		s.will("404|" + next)
+		y := a.ask("ada", "And now?")
+		if last := y.Items[len(y.Items)-1]; last.Kind != "problem" || !strings.Contains(last.Text, want) || !strings.Contains(last.Text, settings) {
+			t.Errorf("%s gives %v", next, last)
+		}
+	}
+	s.will(`404|{"error":{"code":404,"message":"No endpoints found that support tool use."}}`)
+	y := a.ask("ada", "And now?")
+	if last := y.Items[len(y.Items)-1]; !strings.Contains(last.Text, "cannot look things up") || strings.Contains(last.Text, settings) {
+		t.Error(last)
+	}
 }
 
 // A model without a known price needs one, or the budget could not count.

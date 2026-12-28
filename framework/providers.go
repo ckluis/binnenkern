@@ -335,6 +335,9 @@ func (r *remote) trouble(status int, raw []byte) error {
 		Error struct {
 			Type, Message string
 			Code, Status  any
+			Metadata      struct {
+				Limit string `json:"limit_source"`
+			}
 		} `json:"error"`
 	}
 	json.Unmarshal(raw, &x)
@@ -345,8 +348,14 @@ func (r *remote) trouble(status int, raw []byte) error {
 	case status == 402, errorWord(x.Error.Code) == "insufficient_quota", strings.Contains(message, "credit balance is too low"):
 		t.text = "The account of your company at " + r.name + " has no credit left."
 		return noCredit{t}
-	case status == 401, status == 403, status == 400 && (strings.Contains(message, "api key not valid") || strings.Contains(message, "api_key_invalid")):
+	case status == 403 && x.Error.Metadata.Limit != "":
+		t.text = "The limit that your company set at " + r.name + " is used up. An administrator can raise it there."
+	case status == 403:
+		t.text = "The key of your company at " + r.name + " may not use this model. An administrator can choose another one, or look at the settings of the key there."
+	case status == 401, status == 400 && (strings.Contains(message, "api key not valid") || strings.Contains(message, "api_key_invalid")):
 		t.text = r.name + " does not accept the key of your company. An administrator can connect the assistant again."
+	case status == 404 && r.id == "openrouter":
+		t.text = blockedAt(message)
 	case status == 404:
 		t.text = r.name + " does not offer this model to your company. An administrator can choose another one."
 	case status == 429:
@@ -359,6 +368,24 @@ func (r *remote) trouble(status int, raw []byte) error {
 		t.text = r.name + " did not take this question. Start a new conversation, or ask an administrator to choose another model."
 	}
 	return t
+}
+
+// openrouterSettings is where a company allows providers, and says what they
+// may keep. Both decide which models it can use.
+const openrouterSettings = "https://openrouter.ai/settings/privacy"
+
+// blockedAt says why OpenRouter found nobody to run a model. It has no codes
+// for that, only words, so another wording gives the general reason.
+func blockedAt(message string) string {
+	switch {
+	case strings.Contains(message, "tool use"), strings.Contains(message, "requested parameters"):
+		return "This model cannot look things up at any provider that your company can use. An administrator can choose another one."
+	case strings.Contains(message, "allowed providers"):
+		return fmt.Sprintf("The settings of your company at OpenRouter block every provider of this model. An administrator can change that at %s, or choose another model.", openrouterSettings)
+	case strings.Contains(message, "data policy"), strings.Contains(message, "data retention"):
+		return fmt.Sprintf("The settings of your company at OpenRouter block this model. They may allow only some providers, or only those that keep no data. An administrator can change that at %s, or choose another model.", openrouterSettings)
+	}
+	return fmt.Sprintf("The settings of your company at OpenRouter may block this model, because no provider is left for it. An administrator can change that at %s, or choose another model.", openrouterSettings)
 }
 
 const (
@@ -681,7 +708,7 @@ func toldModel(x ModelTurn) string {
 }
 
 // openrouterAnswer speaks the chat completions of OpenRouter, which passes them
-// on to many providers. Only those get them that do not keep what they read.
+// on to many providers. Only those get them that do not collect what they read.
 func openrouterAnswer(ctx context.Context, r *remote, q ModelQuestion) (ModelAnswer, error) {
 	tools := []Row{}
 	for _, t := range q.Tools {
@@ -1049,18 +1076,20 @@ func googleModels(ctx context.Context, r *remote) (list []offered, e error) {
 }
 
 func openrouterModels(ctx context.Context, r *remote) (list []offered, e error) {
-	// Everybody can read the list, so the key is tried first.
-	if e = r.call(ctx, "GET", "/api/v1/key", nil, &Row{}); e != nil {
-		return
-	}
+	// This list leaves out what the settings of the account block. The other
+	// one, which everybody can read, does not.
 	var out struct {
 		Data []struct {
 			ID, Name string
 			Pricing  struct{ Prompt, Completion string }
+			Takes    []string `json:"supported_parameters"`
 		}
 	}
-	e = r.call(ctx, "GET", "/api/v1/models?supported_parameters=tools", nil, &out)
+	e = r.call(ctx, "GET", "/api/v1/models/user", nil, &out)
 	for _, x := range out.Data {
+		if !slices.Contains(x.Takes, "tools") {
+			continue
+		}
 		in, _ := strconv.ParseFloat(x.Pricing.Prompt, 64)
 		written, _ := strconv.ParseFloat(x.Pricing.Completion, 64)
 		if in < 0 || written < 0 {

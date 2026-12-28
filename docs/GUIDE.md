@@ -1323,11 +1323,13 @@ In a page of an administrator, `(assistant).connection` gives `providers` with `
   <input type="password" name="key" required autocomplete="off"><button name="do" value="key">Connect</button></form>
 ```
 
+**OpenRouter** passes questions on to other providers, and the [settings of its account](https://openrouter.ai/settings/privacy) decide which. They can allow only some providers, or only those that keep no data. The list has only the models that these settings leave for the key and that can look things up, and choosing one reads it again. When a model is blocked later, the assistant says so with the address of the settings.
+
 **The key** is encrypted with the [privacy key](#storage-protection) of the installation. Without one, the framework makes a file `assistant.key` in the data folder. Keep it out of a backup that others can read, and give each server the same file when several work together. When it is lost, an administrator gives the key again. The key is in no list, export or history.
 
 **Prices.** The framework knows the prices of current models from the day it was released, and OpenRouter tells its own with each answer. Check them on your bill: the budget counts with them, and the provider decides.
 
-**Where questions go.** Straight from your server to the address of the provider, and never on to another one. OpenAI is asked to store nothing, and OpenRouter to use only providers that do not keep what they read. What a provider keeps besides that is between you and them. To send questions through a relay of your own, name a file in `BINNENKERN_MODEL_ADDRESSES` with, for example, `{"openai": "https://relay.example.com"}`.
+**Where questions go.** Straight from your server to the address of the provider, and never on to another one. OpenAI is asked to store nothing, and OpenRouter to use only providers that do not collect what they read. What a provider keeps besides that is between you and them. To send questions through a relay of your own, name a file in `BINNENKERN_MODEL_ADDRESSES` with, for example, `{"openai": "https://relay.example.com"}`.
 
 **A model of your own.** A program that opens the framework can set `Options.Model` to anything with `Name()` and `Answer(ctx, question)`. It answers until a company connects its own. `BINNENKERN_ASSISTANT=practice` chooses a practice model, which follows a few fixed rules, costs nothing and sends nothing anywhere. It is for trying out pages, not for real questions.
 
