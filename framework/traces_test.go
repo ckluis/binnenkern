@@ -432,4 +432,31 @@ func TestNumberThatMovedOn(t *testing.T) {
 	holds(t, undo(3, 422), "SN2 of Mixer came in again after this")
 	count(`"mov_out":1,"mov_numbers":"SN1"`)
 	undo(3, 200)
+
+	// When only some come back, somebody has to say which. A batch cannot come
+	// back larger than it left.
+	d.post("boss", "/api/moves", `{"mov_goo_fk":2,"mov_shl_fk":1,"mov_in":2,"mov_arr_fk":1,"mov_numbers":"SN3, SN4"}`, 200)
+	d.post("boss", "/api/moves", `{"mov_goo_fk":5,"mov_shl_fk":1,"mov_in":9,"mov_arr_fk":1,"mov_numbers":"MINT"}`, 200)
+	d.post("boss", "/api/sales", `{"sal_name":"Sale","sale_lines":[{"sli_goo_fk":2,"sli_quantity":2,"sli_numbers":"SN3, SN4"},{"sli_goo_fk":5,"sli_quantity":3,"sli_numbers":"MINT"}]}`, 200)
+	d.post("boss", "/api/actions/ship", `{"id":4,"version":1}`, 200)
+	d.post("boss", "/api/givebacks", `{"gbk_name":"Some of it","gbk_sal_fk":4}`, 200)
+	some := d.a.state.last("givebacks")
+	back := func(good int, amount, numbers string, want int) string {
+		t.Helper()
+		return d.post("boss", "/api/moves", fmt.Sprintf(`{"mov_goo_fk":%d,"mov_shl_fk":1,"mov_in":%s,"mov_gbk_fk":%d%s}`, good, amount, some, numbers), want)
+	}
+	left := func(name string) string {
+		t.Helper()
+		return fmt.Sprint(d.a.state.find("lots", parseID(numberID(t, d, name)))["left"])
+	}
+	holds(t, back(2, "1", "", 422), "say which serial numbers of Mixer come back")
+	holds(t, back(5, "4", `,"mov_numbers":"MINT x 4"`, 422), "only 3 of MINT went out")
+	if left("SN3") != "0" || left("MINT") != "6" {
+		t.Fatal(left("SN3"), left("MINT"))
+	}
+	back(2, "1", `,"mov_numbers":"SN4"`, 200)
+	back(5, "3", `,"mov_numbers":"MINT x 3"`, 200)
+	if left("SN3") != "0" || left("SN4") != "1" || left("MINT") != "9" {
+		t.Fatal(left("SN3"), left("SN4"), left("MINT"))
+	}
 }

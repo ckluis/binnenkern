@@ -289,6 +289,11 @@ func TestRoster(t *testing.T) {
 
 	// The next weeks look the same. Whoever is away leaves an open shift.
 	holds(t, form("lea", "do=copy&weeks=2&team=1&start=2027-02-01", 422), "nothing is planned")
+	holds(t, form("lea", "do=copy&weeks=9999&"+week, 422), "weeks at most")
+	holds(t, form("lea", "do=copy&team=1&start=soon", 422), "choose a week")
+	holds(t, form("lea", "do=erase&"+week, 422), "copy or publish")
+	form("lea", "do=copy&team=99&start=2027-01-13", 404)
+	form("lea", "do=copy&start=2027-01-13", 404)
 	d.post("tim", "/api/leave", `{"lea_sta_fk":13,"lea_knd_fk":2,"lea_from":"2027-01-18","lea_until":"2027-01-18"}`, 200)
 	act("lea", "approve", "leave", 3, 200)
 	holds(t, form("lea", "do=copy&weeks=2&"+week, 200), `"made":8`, `"free":1`)

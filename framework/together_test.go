@@ -164,3 +164,46 @@ func together(t *testing.T, keep int) {
 		t.Errorf("%d teams have a gap in their numbers", n)
 	}
 }
+
+// A record that is not as this server knows it stays as it is.
+func TestSaveOverSomethingElse(t *testing.T) {
+	address := os.Getenv("BK_FIGURES_TEST_DATABASE")
+	if address == "" {
+		t.Skip("needs PostgreSQL")
+	}
+	db, e := sql.Open("pgx", address)
+	if e != nil {
+		t.Fatal(e)
+	}
+	t.Cleanup(func() { db.Close() })
+	o := bk.Options{Dir: "../apps/fieldwork", DatabaseURL: address, HoldSchedules: true, InitDatabase: true, Identities: []bk.Identity{{Login: "admin", User: 1, Role: "admin", Secret: "admin"}}}
+	first, e := bk.Open(o)
+	if e != nil {
+		t.Fatal(e)
+	}
+	first.Close()
+	var schema, table string
+	if e = db.QueryRow("SELECT schemaname,tablename FROM pg_tables WHERE tablename LIKE 'opportunity%_opp'").Scan(&schema, &table); e != nil {
+		t.Fatal(e)
+	}
+	table = `"` + schema + `".` + table
+	o.InitDatabase = false
+	for _, apart := range []bool{false, true} {
+		o.SaveApart = apart
+		a := open(t, o)
+		a.token = "admin"
+		at := a.one("opportunities/100")["opp_version"].(float64)
+		// Somebody works in the database itself.
+		if _, e = db.Exec("UPDATE "+table+" SET opp_version=opp_version+1,opp_amount=77 WHERE opp_id=$1", 100); e != nil {
+			t.Fatal(e)
+		}
+		a.do("PATCH", "/api/opportunities/100", fmt.Sprintf(`{"opp_version":%v,"opp_amount":5}`, at), 409)
+		var amount float64
+		if e = db.QueryRow("SELECT opp_amount FROM "+table+" WHERE opp_id=$1", 100).Scan(&amount); e != nil || amount != 77 {
+			t.Fatal("the change is gone:", amount, e)
+		}
+		if _, e = db.Exec("UPDATE "+table+" SET opp_version=opp_version-1 WHERE opp_id=$1", 100); e != nil {
+			t.Fatal(e)
+		}
+	}
+}

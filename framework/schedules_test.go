@@ -225,6 +225,8 @@ func TestSchedules(t *testing.T) {
 	d.form("clerk", "/api/schedules", 403, "name", "reviews", "do", "pause")
 	d.form("clerk", "/api/schedules", 200, "name", "fees", "do", "pause")
 	d.form("clerk", "/api/schedules", 409, "name", "fees", "do", "pause")
+	holds(t, d.form("clerk", "/api/schedules", 422, "name", "fees", "do", "run"), "start the schedule again first")
+	d.form("clerk", "/api/schedules", 404, "name", "nothing", "do", "run")
 	add("Paused", `,"ctr_next":"`+in(0)+`"`)
 	settle()
 	if fees(5) != "" {

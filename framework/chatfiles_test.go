@@ -134,6 +134,22 @@ func TestPinnedMessages(t *testing.T) {
 	a.say("ada", 200, "do", "remove", "id", id)
 	pinned(false)
 	a.say("ada", 403, "do", "pin", "id", id)
+
+	// So many that nobody reads them are no longer what matters.
+	for i := range 51 {
+		a.say("ada", 200, "about", "channels/1", "text", fmt.Sprint("Rule ", i))
+		n := a.told("ada", "channels/1").Items
+		last := fmt.Sprint(n[len(n)-1].ID)
+		if i < 50 {
+			a.say("ada", 200, "do", "pin", "id", last)
+			id = last
+			continue
+		}
+		a.say("ada", 422, "do", "pin", "id", last)
+		a.say("ada", 200, "do", "pin", "id", id) // This one is there already.
+		a.say("ada", 200, "do", "unpin", "id", id)
+		a.say("ada", 200, "do", "pin", "id", last)
+	}
 }
 
 func TestFilesWithAMessageDefinitions(t *testing.T) {
