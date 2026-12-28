@@ -38,8 +38,17 @@ func TestBillingsInAnyOrder(t *testing.T) {
 	if n, e := strconv.Atoi(os.Getenv("BK_BILLINGS_FIRST")); e == nil {
 		first = n
 	}
-	for seed := first; seed < first+rounds; seed++ {
-		if (seed-first)%20 == 0 {
+	var seeds []int
+	for n := range rounds {
+		seeds = append(seeds, first+n)
+	}
+	if first == 1 {
+		// Rounds that went wrong once: days that were never billed again, and a
+		// change that was right only when it was planned twice.
+		seeds = append(seeds, 1372, 7106, 8308, 12499)
+	}
+	for n, seed := range seeds {
+		if n%20 == 0 {
 			if e := begin(); e != nil {
 				t.Fatal(e)
 			}
@@ -97,6 +106,15 @@ func TestBillingsInAnyOrder(t *testing.T) {
 				planned = text(next)
 			}
 			averaged := map[string]bool{}
+			// over counts the periods that a change reaches.
+			over := func(y Row) (n int) {
+				for _, z := range a.state.where("dues", dues.field("due_lsl_fk").Key, float64(seat)) {
+					if get(z, "due_kind") == "Period" && get(z, "due_share").(float64) > 0 && get(z, "due_from").(string) <= get(y, "due_through").(string) && get(z, "due_through").(string) >= get(y, "due_from").(string) {
+						n++
+					}
+				}
+				return
+			}
 			on, paid := map[string]int{}, map[string]float64{}
 			last := ""
 			for _, y := range a.state.where("dues", dues.field("due_lsl_fk").Key, float64(seat)) {
@@ -135,7 +153,7 @@ func TestBillingsInAnyOrder(t *testing.T) {
 						last = max(last, text(t))
 					} else if get(y, "due_share").(float64) > 0 {
 						paid[text(t)] += get(y, "due_quantity").(float64)
-						averaged[text(t)] = averaged[text(t)] || get(y, "due_share").(float64) > 1
+						averaged[text(t)] = averaged[text(t)] || get(y, "due_share").(float64) > 1 || over(y) > 1
 					}
 				}
 			}
@@ -371,6 +389,50 @@ func TestBillingsKeepLastDays(t *testing.T) {
 			}
 			if n := len(a.state.where("dues", a.resource("dues").field("due_lse_fk").Key, float64(id))); n != 1 {
 				t.Errorf("agreement %d has %d charges", id, n)
+			}
+		}
+		a.Close()
+	}
+}
+
+// A pause holds back days that are billed already. When their document is taken
+// back during the pause, the days after it are owed again.
+func TestBillingsTakenBackDuringAPause(t *testing.T) {
+	for _, stop := range []string{"2027-03-01", "2027-03-10"} {
+		now := time.Date(2027, 3, 1, 12, 0, 0, 0, time.UTC)
+		a, e := Open(Options{Dir: leases(t), File: filepath.Join(t.TempDir(), "state.json"), Now: func() time.Time { return now }, HoldSchedules: true, Identities: []Identity{{Login: "boss", User: 1, Role: "admin", Secret: "boss"}}})
+		if e != nil {
+			t.Fatal(e)
+		}
+		d := desk{t, a}
+		d.post("boss", "/api/leases", `{"lse_name":"L","lse_start":"2027-03-01","lse_next":"2027-03-01","lease_lines":[{"lsl_name":"Seat","lsl_quantity":2,"lsl_price":31}]}`, 200)
+		act := func(name, route string, id int, more string) {
+			t.Helper()
+			d.post("boss", "/api/actions/"+name, fmt.Sprintf(`{"id":%d,"version":%v%s}`, id, a.state.find(route, id)["version"], more), 200)
+		}
+		dues := a.resource("dues")
+		open := func() (out string) {
+			for _, y := range a.state.all("dues") {
+				get := func(name string) any { return y[dues.field(name).Key] }
+				if get("due_share").(float64) > 0 {
+					out += fmt.Sprintln(get("due_from"), get("due_through"), get("due_quantity"), get("due_share"), get("due_bil_fk"))
+				}
+			}
+			return
+		}
+		act("bill", "leases", 1, "")
+		act("bill", "leases", 1, "")
+		act("pause", "leases", 1, "")
+		act("cancel", "bills", 1, "")
+		if got := open(); got != "2027-04-01 2027-04-30 2 1 2\n" {
+			t.Errorf("during the pause: %s", got)
+		}
+		now, _ = time.Parse(time.DateOnly, stop)
+		act("resume", "leases", 1, fmt.Sprintf(`,"lse_next":%q`, stop))
+		share := map[string]string{"2027-03-01": "1", "2027-03-10": "0.709677"}[stop]
+		for _, want := range []string{"2027-04-01 2027-04-30 2 1 2\n", stop + " 2027-03-31 2 " + share + " <nil>\n"} {
+			if got := open(); !strings.Contains(got, want) || strings.Count(got, "\n") != 2 {
+				t.Errorf("after the pause until %s: %s, wanted %s", stop, got, want)
 			}
 		}
 		a.Close()

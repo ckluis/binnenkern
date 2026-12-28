@@ -1064,8 +1064,22 @@ func (a *Engine) planBill(s *State, b Billing, r, of, line *Resource, id int) er
 		// Days after the last one wait until that day changes. Without them it
 		// would not be known where the days of a line begin.
 		var gone []Row
+		// first tells that nothing else remembers that days were billed from t on.
+		first := func(t time.Time) bool {
+			return going && billed && !(begun && t.Before(start)) && !(ownDay && t.Before(own)) &&
+				!slices.ContainsFunc(mains, func(y Row) bool { return !stretch(y).from.After(t) }) &&
+				!slices.ContainsFunc(list, func(d billDays) bool { return !d.from.After(t) })
+		}
 		for _, y := range planned {
 			linked := y[key(r, b.Document)] != nil
+			if first(stretch(y).from) {
+				// A pause has all its days, or the next bill comes before them.
+				// They were billed before, and may be owed again later.
+				if e := empty(y, unit(y)); e != nil {
+					return e
+				}
+				continue
+			}
 			if stretch(y).from.After(limit) && (linked || going && (!billed || stretch(y).from.Before(covered))) {
 				if e := empty(y, unit(y)); e != nil {
 					return e
@@ -1209,6 +1223,13 @@ func (a *Engine) planBill(s *State, b Billing, r, of, line *Resource, id int) er
 		inside := func(t time.Time) bool {
 			return slices.ContainsFunc(list, func(d billDays) bool { return d.has(t) && t.After(d.from) })
 		}
+		// replaced are changes that another one on the same day takes the place of.
+		replaced := map[int]bool{}
+		for i, y := range extra {
+			if at, _ := day(r, y, b.From); i+1 < len(extra) && going && !goesOn(y) && !goesOn(extra[i+1]) && stretch(extra[i+1]).from.Equal(at) && !(settled(y) && billed && !at.After(covered) && !inside(at)) {
+				replaced[num(y["id"])] = true
+			}
+		}
 		for i, y := range extra {
 			at, _ := day(r, y, b.From)
 			if settled(y) && (!going || billed && !at.After(covered) && !inside(at)) {
@@ -1315,7 +1336,7 @@ func (a *Engine) planBill(s *State, b Billing, r, of, line *Resource, id int) er
 			}
 			for _, z := range changes {
 				// A later change to less takes over on its day.
-				if d := stretch(z).from; !goesOn(z) && d.After(at) && !d.After(last) && decimal(z[key(r, b.To)]).Cmp(decimal(y[key(r, b.To)])) < 0 && s.find(r.Route, num(z["id"])) != nil {
+				if d := stretch(z).from; !goesOn(z) && !replaced[num(z["id"])] && d.After(at) && !d.After(last) && decimal(z[key(r, b.To)]).Cmp(decimal(y[key(r, b.To)])) < 0 && s.find(r.Route, num(z["id"])) != nil {
 					last = d.AddDate(0, 0, -1)
 				}
 			}
