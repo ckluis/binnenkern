@@ -90,7 +90,7 @@ document.addEventListener('input',e=>{
 document.addEventListener('keydown',e=>{
  const cell=e.target
  if(!cell.matches?.('[data-week] input[data-hours]')||e.metaKey||e.ctrlKey||e.altKey)return
- const way={ArrowUp:[-1,0],ArrowDown:[1,0],ArrowLeft:[0,-1],ArrowRight:[0,1]}[e.key]
+ const way={ArrowUp:[-1,0],ArrowDown:[1,0],ArrowLeft:[0,-1],ArrowRight:[0,1]}[keyAlong(e)]
  if(!way||way[1]&&cell.value&&(way[1]<0?cell.selectionStart:cell.value.length-cell.selectionEnd))return
  const rows=all('[data-weekrow]',cell.form),at=rows.indexOf(cell.closest('[data-weekrow]'))
  let y=at+way[0],x=Number(cell.dataset.day)+way[1],next

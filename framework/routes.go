@@ -75,7 +75,7 @@ func (a *Engine) publicPage(w http.ResponseWriter, r *http.Request, base string,
 		text := string(b)
 		if texts != nil {
 			text = translateSource(text, texts.say)
-			text = strings.Replace(text, `<html lang="en"`, `<html lang="`+texts.lang+`"`, 1)
+			text = strings.Replace(text, `<html lang="en"`, `<html lang="`+texts.lang+`" dir="`+texts.side()+`"`, 1)
 		}
 		enter, note := texts.say("Open demo"), texts.say("This local demo opens with editor access. Use fictional data only.")
 		if !a.open() {

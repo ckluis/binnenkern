@@ -345,7 +345,7 @@ func (a *Engine) doorHTTP(w http.ResponseWriter, r *http.Request, alone bool) bo
 		return true
 	}
 	if get {
-		file := map[string][2]string{"/door.css": {"text/css", accountsCSS + doorCSS}, "/door.js": {"text/javascript", doorJS}}[path]
+		file := map[string][2]string{"/door.css": {"text/css", accountsCSS + doorCSS + mirrorCSS}, "/door.js": {"text/javascript", doorJS}}[path]
 		if file[0] != "" {
 			w.Header().Set("Content-Type", file[0]+"; charset=utf-8")
 			w.Write([]byte(file[1]))

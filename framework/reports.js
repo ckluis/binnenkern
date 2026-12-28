@@ -70,7 +70,7 @@ document.addEventListener('dragover',e=>{
  if(!over||over===tile)return
  const box=over.getBoundingClientRect(),same=Math.abs(box.top-tile.getBoundingClientRect().top)<8
  // Past the middle of a neighbour, so two of another size do not keep changing.
- const after=same?e.clientX>box.left+box.width/2:e.clientY>box.top+box.height/2
+ const after=same?e.clientX>box.left+box.width/2!==mirrored(tile.parentElement):e.clientY>box.top+box.height/2
  over[after?'after':'before'](tile)
 })
 document.addEventListener('drop',e=>{if(tile)e.preventDefault()})

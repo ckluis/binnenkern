@@ -3,6 +3,7 @@ package binnenkern
 import (
 	"bytes"
 	_ "embed"
+	"errors"
 	"fmt"
 	"html/template"
 	"io"
@@ -74,13 +75,13 @@ func printStyle(paper string, several bool) string {
 		paper, width = "A4", papers["A4"]
 	}
 	if roll(paper) {
-		return "@page{size:" + paper + " auto;margin:0}:root{--paper:" + width + "}\n" + strings.Replace(printCSS, "@page{margin:16mm 15mm 18mm}\n", "", 1) + rollCSS
+		return "@page{size:" + paper + " auto;margin:0}:root{--paper:" + width + "}\n" + mirrorCSS + strings.Replace(printCSS, "@page{margin:16mm 15mm 18mm}\n", "", 1) + rollCSS
 	}
 	numbers := "@page{@bottom-right{content:counter(page) \" / \" counter(pages);font:8pt system-ui,sans-serif;color:#6b7080}}"
 	if several {
 		numbers = ""
 	}
-	return "@page{size:" + strings.ToLower(paper) + "}" + numbers + ":root{--paper:" + width + "}\n" + printCSS
+	return "@page{size:" + strings.ToLower(paper) + "}" + numbers + ":root{--paper:" + width + "}\n" + mirrorCSS + printCSS
 }
 
 // Receipt printers print black only, and close to the edge.
@@ -278,6 +279,12 @@ func (a *Engine) printHTTP(w http.ResponseWriter, r *http.Request, editor bool) 
 	}
 	if r.URL.Query().Has("pdf") {
 		raw, e := makePDF(title, paper, sheets.Bytes())
+		if usual := a.config.Defaults.Locale; errors.As(e, new(letterMissing)) && r.URL.Query().Get("language") != usual {
+			again := r.URL.Query()
+			again.Set("language", usual)
+			http.Redirect(w, r, r.URL.Path+"?"+again.Encode(), http.StatusSeeOther)
+			return true
+		}
 		if e != nil {
 			http.Error(w, e.Error(), 422)
 			return true
@@ -382,6 +389,10 @@ func (a *Engine) printWith(route string, id int, args url.Values) (name string, 
 	if p.Outside {
 		a = a.towards(route, id)
 	}
+	return a.printIn(p, route, id, args, period)
+}
+func (a *Engine) printIn(p Print, route string, id int, args url.Values, period string) (name string, raw []byte, e error) {
+	r := a.resource(route)
 	on, e := a.printer(&view{a: a, args: args, cache: map[string][]Row{}}, route, id)
 	if e != nil {
 		return "", nil, e
@@ -395,6 +406,13 @@ func (a *Engine) printWith(route string, id int, args url.Values) (name string, 
 		title += " " + a.periodName(period)
 	}
 	raw, e = makePDF(title, a.usualPaper(p), sheet.Bytes())
+	// The letters of the fonts do not cover every language. A document that goes
+	// out is then made in the language of the application.
+	if usual := a.config.Defaults.Locale; errors.As(e, new(letterMissing)) && p.Outside && a.execution().Locale != usual {
+		if name, raw, other := a.speaking(usual).printIn(p, route, id, args, period); other == nil {
+			return name, raw, nil
+		}
+	}
 	return fileName(title + ".pdf"), raw, e
 }
 

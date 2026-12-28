@@ -27,7 +27,7 @@ curl -fsS -H 'Accept-Language: nl-NL' http://127.0.0.1:8182/api/context
 curl -fsSG -H 'Accept-Language: nl-NL' --data-urlencode 'mode=goal' --data-urlencode 'q=Hoe sluit ik een deal af?' http://127.0.0.1:8182/help
 ```
 
-Regions define Language, Direction and a supported date format. Translations are keyed first by language and then by field, tool, choice or authored phrase. Labels, descriptions, terms, administrator answers and scoped answers are separate. A translated topic still passes the original permission checks.
+Regions define Language, Direction and a supported date format. With Direction `rtl` the whole layout mirrors, see "Languages that run from right to left" in GUIDE.md. Translations are keyed first by language and then by field, tool, choice or authored phrase. Labels, descriptions, terms, administrator answers and scoped answers are separate. A translated topic still passes the original permission checks.
 
 ```html
 <h2>{{tr "Opportunities" "Opportunities"}}</h2>

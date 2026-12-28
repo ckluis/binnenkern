@@ -78,7 +78,7 @@ func (a *Engine) portalHTTP(w http.ResponseWriter, r *http.Request, alone bool) 
 	// key each time. Nothing in it is secret.
 	if path == "/portal.css" && r.Method != "POST" {
 		w.Header().Set("Content-Type", "text/css; charset=utf-8")
-		w.Write([]byte(portalCSS))
+		w.Write([]byte(portalCSS + mirrorCSS))
 		return true
 	}
 	// Scripts speak to customers like the pages do.

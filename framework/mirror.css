@@ -1,0 +1,23 @@
+/* A page in a language that runs from right to left is the mirror image of the
+   others. The style sheets say start and end, so most of it follows by itself.
+   These are the parts that have to know. An icon that points along the line gets
+   the class along. The names for the sides are there because a text that finds
+   its own direction would take start and end along with it. */
+[dir=ltr]{--start:left;--end:right}
+[dir=rtl]{--start:right;--end:left}
+[dir=rtl] :is(body,table),.bk-sheet[dir=rtl]{text-align:right}
+.bk-sheet[dir=ltr],.bk-sheet[dir=ltr] table{text-align:left}
+/* A paragraph with a direction of its own starts on its own side, and so does a
+   title or a note. */
+[dir=rtl] [dir]{text-align:var(--start)}
+[dir=rtl] :is(textarea[data-title],.bk-layer){text-align:start}
+[dir=rtl] .along{transform:scaleX(-1)}
+/* A name in other letters keeps its own order, and so does a number. */
+[dir=rtl] :is(a,b,i,em,span,strong,small,label,option,button,summary,h1,h2,h3,h4,h5,p,li,dt,dd,td,input,textarea,figcaption,legend,bdi):not(:has(>*)){unicode-bidi:plaintext}
+[dir=rtl] :is(input,textarea:not([data-title]),select){text-align:right;text-align-last:right}
+[dir=rtl] :is(code,pre,kbd,samp,input[type=email],input[type=url],input[type=tel]){direction:ltr}
+/* Time and amounts on a chart run from left to right, and a canvas is a place. */
+[dir=rtl] :is(svg,.bk-layer,[data-plan-scroll]){direction:ltr}
+[dir=rtl] .bk-combo>input{background-position:left 9px center,left 13px center}
+[dir=rtl] .bk-block[data-remarks]{background-position:left center}
+[dir=rtl] .talk article[data-new]{box-shadow:inset -3px 0 var(--brand)}

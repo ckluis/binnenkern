@@ -337,7 +337,7 @@ func main() {
 		}
 		checks, examples := app.Checks(), app.Examples()
 		if *verify {
-			checks = append(checks, app.TopicChecks()...)
+			checks = append(append(checks, app.TopicChecks()...), app.StyleChecks()...)
 		}
 		fmt.Printf("%d guidance checks, %d page and outcome checks\n", len(checks), len(examples))
 		for _, r := range append(checks, examples...) {

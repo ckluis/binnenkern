@@ -67,7 +67,7 @@ document.addEventListener('click',e=>{
  document.addEventListener('pointermove',e=>{
   if(!held)return
   held.moved=held.moved||Math.abs(e.clientX-held.from)>2
-  if(held.moved){held.width=limit(held.was+e.clientX-held.from);show()}
+  if(held.moved){held.width=limit(held.was+(e.clientX-held.from)*(mirrored(held.table)?-1:1));show()}
  })
  function done(e){
   if(!held)return
@@ -85,7 +85,7 @@ document.addEventListener('click',e=>{
   const x=about(e.target)
   if(!x||!['ArrowLeft','ArrowRight','Escape','Home'].includes(e.key))return
   e.preventDefault();e.stopPropagation()
-  if(e.key==='ArrowLeft'||e.key==='ArrowRight')keep(x.table,x.name,x.head.getBoundingClientRect().width+(e.key==='ArrowRight'?1:-1)*(e.shiftKey?50:10))
+  if(e.key==='ArrowLeft'||e.key==='ArrowRight')keep(x.table,x.name,x.head.getBoundingClientRect().width+(keyAlong(e,x.table)==='ArrowRight'?1:-1)*(e.shiftKey?50:10))
   else keep(x.table,x.name,null)
   show();x.edge.setAttribute('aria-valuenow',Math.round(x.head.getBoundingClientRect().width))
  },true)

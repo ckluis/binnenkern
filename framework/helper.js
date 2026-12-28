@@ -185,7 +185,7 @@ function writeBox({at:place,about,text,use:put,more={}}){
  const set=()=>{
   if(innerWidth<=760)return box.removeAttribute('style')
   const at=place(),h=box.offsetHeight,w=box.offsetWidth
-  box.style.left=Math.max(12,Math.min(at.left,innerWidth-w-12))+'px'
+  box.style.left=Math.max(12,Math.min(mirrored()?at.right-w:at.left,innerWidth-w-12))+'px'
   box.style.top=Math.max(12,at.top-h-8>12?at.top-h-8:Math.min(at.bottom+8,innerHeight-h-12))+'px'
  }
  box.addEventListener('toggle',e=>{if(e.newState==='closed'){ctl?.abort();box.remove()}})

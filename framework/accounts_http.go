@@ -164,7 +164,7 @@ func (a *Engine) enter(w http.ResponseWriter, r *http.Request) (*http.Request, b
 		switch path {
 		case "/accounts.css":
 			w.Header().Set("Content-Type", "text/css; charset=utf-8")
-			w.Write([]byte(accountsCSS))
+			w.Write([]byte(accountsCSS + mirrorCSS))
 			return r, true
 		case "/accounts.js":
 			w.Header().Set("Content-Type", "text/javascript; charset=utf-8")

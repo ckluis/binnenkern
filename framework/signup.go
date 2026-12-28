@@ -648,7 +648,7 @@ func (h *Hall) Handler() http.Handler {
 		case path == "/start":
 			h.begin(w, r)
 		case path == "/accounts.css" && read:
-			serve("text/css", accountsCSS)
+			serve("text/css", accountsCSS+mirrorCSS)
 		case path == "/accounts.js" && read:
 			serve("text/javascript", sayJS+accountsJS)
 		case path == "/portal.js" && read:

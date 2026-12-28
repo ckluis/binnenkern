@@ -86,7 +86,7 @@ function placeSuggestions(box,field){
  const at=field.getBoundingClientRect(),under=innerHeight-at.bottom-12,over=at.top-12,up=under<Math.min(box.scrollHeight,260)&&over>under
  const width=Math.min(Math.max(at.width,240),innerWidth-16)
  box.style.width=width+'px';box.style.maxHeight=Math.max(90,Math.min(260,up?over:under))+'px'
- box.style.left=Math.max(8,Math.min(at.left,innerWidth-width-8))+'px'
+ box.style.left=Math.max(8,Math.min(mirrored()?at.right-width:at.left,innerWidth-width-8))+'px'
  box.style.top=(up?Math.max(4,at.top-box.offsetHeight-4):Math.min(at.bottom+4,innerHeight-box.offsetHeight-4))+'px'
 }
 for(const type of ['scroll','resize'])window.addEventListener(type,e=>{if(suggest.box&&!suggest.box.contains(e.target))placeSuggestions(suggest.box,suggest.field)},true)

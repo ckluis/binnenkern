@@ -937,9 +937,11 @@ function installCommands(){
  const popup=document.createElement('dialog')
  popup.className='bk-commands'
  popup.setAttribute('aria-label',say('Commands and search'))
- popup.innerHTML='<input type="search" role="combobox" aria-expanded="true" aria-controls="bk-options" aria-label="Type a command, a number or a name" placeholder="Type a command, a number or a name…" autofocus autocomplete="off"><div class="bk-options" id="bk-options" role="listbox"></div><footer><span>↑ ↓ Move</span><span>Enter Choose</span><span>Esc Close</span></footer>'
+ popup.innerHTML='<input type="search" role="combobox" aria-expanded="true" aria-controls="bk-options" autofocus autocomplete="off"><div class="bk-options" id="bk-options" role="listbox"></div><footer><span></span><span></span><span></span></footer>'
  document.body.append(popup)
  const search=one('input',popup),options=one('.bk-options',popup)
+ search.ariaLabel=say('Type a command, a number or a name');search.placeholder=search.ariaLabel+'…'
+ all('footer span',popup).forEach((b,i)=>b.textContent=[say('↑↓ to move'),say('Enter to choose'),say('Esc to close')][i])
  const spoken=document.createElement('span')
  spoken.setAttribute('role','status');spoken.className='bk-sr';popup.append(spoken)
  const globalSearch=one('a[data-commands][href]')

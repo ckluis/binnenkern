@@ -110,7 +110,7 @@ function letterEditor(area){
  const chain=add(say('Link'),letterChain,'K',()=>link(),()=>near('a'))
  const marks=()=>{if(inside()){range=getSelection().getRangeAt(0).cloneRange();for(const [b,on] of buttons)b.setAttribute('aria-pressed',String(!!on()))}}
  bar.onkeydown=e=>{
-  const list=buttons.map(x=>x[0]),i=list.indexOf(document.activeElement),to={ArrowRight:i+1,ArrowLeft:i-1,Home:0,End:list.length-1}[e.key]
+  const list=buttons.map(x=>x[0]),i=list.indexOf(document.activeElement),to={ArrowRight:i+1,ArrowLeft:i-1,Home:0,End:list.length-1}[keyAlong(e)]
   if(i<0||to===undefined)return
   e.preventDefault();const next=list[(to+list.length)%list.length];for(const b of list)b.tabIndex=b===next?0:-1;next.focus()
  }

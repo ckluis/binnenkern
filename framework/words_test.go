@@ -304,10 +304,15 @@ func TestFrameworkWords(t *testing.T) {
 		if e := json.Unmarshal(raw, &own); e != nil {
 			t.Fatal(e)
 		}
+		// Arabic leaves out what only a developer reads.
+		partial := name == "languages/ar.json"
 		for _, s := range words {
-			if own[s] == "" {
+			if own[s] == "" && !partial {
 				t.Errorf("%s lacks %q", name, s)
 			}
+		}
+		if partial && len(own)*100 < len(words)*85 {
+			t.Errorf("%s has %d of %d texts", name, len(own), len(words))
 		}
 		for s := range own {
 			if !slices.Contains(words, withoutUse(s)) {

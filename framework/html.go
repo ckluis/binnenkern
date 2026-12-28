@@ -288,7 +288,7 @@ func (a *Engine) parsed(funcs template.FuncMap, name, text string) (parsedText, 
 	}
 	p, ok := known(key)
 	if texts != nil && (!ok || p.varies) {
-		text = translatePage(text, func(s string) string { to, _ := texts.text(s); return to }, numbersAsRead)
+		text = texts.pointed(translatePage(text, func(s string) string { to, _ := texts.text(s); return to }, numbersAsRead))
 	}
 	if !ok {
 		p.varies = typed.MatchString(text)
@@ -694,6 +694,9 @@ func invalidList(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(422)
 	fmt.Fprintf(w, `<!doctype html><title>Check filters</title><main><h1>Check the filters</h1><p>One of them does not fit this list, for example text where a number belongs.</p><a href="%s">Show the whole list</a></main>`, template.HTMLEscapeString(r.URL.Path))
 }
+
+//go:embed mirror.css
+var mirrorCSS string
 
 //go:embed commands.css
 var commandsCSS string

@@ -99,7 +99,7 @@ function picker(options,more={}){
  select.matches=q=>q.startsWith('select')
  const root=new El('html');root.querySelectorAll=()=>[select];root.matches=()=>false
  const changes=[];select.addEventListener('change',()=>changes.push(select.value))
- const ctx=vm.createContext({document:{documentElement:root,body:root,activeElement:null,createElement:n=>new El(n)},MutationObserver:class{observe(){}},Event:class{constructor(type){this.type=type}},addEventListener(){},innerHeight:800,innerWidth:1200,setTimeout,clearTimeout,queueMicrotask,send(){},URLSearchParams})
+ const ctx=vm.createContext({document:{addEventListener(){},documentElement:root,body:root,activeElement:null,createElement:n=>new El(n)},MutationObserver:class{observe(){}},Event:class{constructor(type){this.type=type}},addEventListener(){},innerHeight:800,innerWidth:1200,setTimeout,clearTimeout,queueMicrotask,send(){},URLSearchParams})
  vm.runInContext(say+read('references.js'),ctx)
  const [input,list]=select.previous.children
  const key=k=>input.dispatchEvent({type:'keydown',key:k})

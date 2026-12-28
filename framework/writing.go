@@ -14,6 +14,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 	"unicode/utf8"
 )
 
@@ -1105,6 +1106,31 @@ func holding(r *Resource, full *Engine, field, kind, q string) []Row {
 	return out
 }
 
+// textSide is the direction of one paragraph: that of its first letter. An empty
+// one follows the page, and so does what holds no words of its own.
+func textSide(kind, text string) string {
+	switch kind {
+	case "code":
+		return "ltr"
+	case "text", "h1", "h2", "h3", "bullet", "number", "check", "quote":
+		return sideOf(plainText(text))
+	}
+	return ""
+}
+
+// sideOf is the direction of a text by its first letter, or nothing without one.
+func sideOf(text string) string {
+	for _, r := range text {
+		if unicode.IsLetter(r) {
+			if r >= 0x590 && r <= 0x8ff || r >= 0xfb1d && r <= 0xfdff || r >= 0xfe70 && r <= 0xfefc {
+				return "rtl"
+			}
+			return "ltr"
+		}
+	}
+	return ""
+}
+
 func quoted(name string) string { return q(name) }
 
 func fileHTML(x Row) template.HTML {
@@ -1148,6 +1174,9 @@ func textHTMLOf(x Row) template.HTML {
 			if y["checked"] == true {
 				b.WriteString(` data-checked`)
 			}
+		}
+		if side := textSide(kind, argString(y, "text")); side != "" {
+			fmt.Fprintf(&b, ` dir="%s"`, side)
 		}
 		b.WriteString(">")
 		if kind == "check" {

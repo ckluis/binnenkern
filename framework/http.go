@@ -443,7 +443,7 @@ func (root *Engine) Handler() http.Handler {
 				return
 			case "/commands.css":
 				w.Header().Set("Content-Type", "text/css")
-				fmt.Fprint(w, commandsCSS, "\n", chartsCSS, "\n", calendarCSS, "\n", canvasCSS)
+				fmt.Fprint(w, commandsCSS, "\n", chartsCSS, "\n", calendarCSS, "\n", canvasCSS, "\n", mirrorCSS)
 				return
 			case "/live.js":
 				w.Header().Set("Content-Type", "application/javascript")

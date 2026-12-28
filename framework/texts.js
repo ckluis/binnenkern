@@ -231,6 +231,9 @@ class Text{
    }
    if(!x.text||x.text.endsWith('\n'))body.append(make('br'))
   }
+  // A paragraph runs the way of its own words, and an empty one that of the page.
+  const side=closedKinds.includes(kind)||kind==='table'?'':kind==='code'?'ltr':sideOf(plainInline(x.text))
+  if(side)el.dir=side;else el.removeAttribute('dir')
   el.toggleAttribute('data-blank',!x.text&&!closedKinds.includes(kind))
   let card=el.querySelector(':scope > .bk-card')
   const wanted=same&&this.here!==key?item.card:''
@@ -854,8 +857,8 @@ class Text{
   if(mod&&e.shiftKey&&(e.key==='ArrowUp'||e.key==='ArrowDown')){done();return this.shift(this.chosen(h),e.key==='ArrowUp'?-1:1)}
   if(mod&&e.key==='Enter'){const x=this.now.get(h.from.key);if(x.kind==='check'){done();this.act(()=>{this.set(x.key,{checked:!x.checked});return h})}return}
   if(/^Arrow/.test(e.key)&&!mod&&!e.altKey&&!e.shiftKey&&h.single){
-   const down=e.key==='ArrowDown'||e.key==='ArrowRight',near=this.order[this.order.indexOf(h.a.key)+(down?1:-1)],g=this.now.get(near)?.kind==='table'&&readGrid(this.now.get(near).text)
-   if(g&&this.leaving(h,e.key)){done();return this.enter(near,down?'':g.rows.at(-1),e.key==='ArrowLeft'?g.cols.at(-1):'',e.key==='ArrowLeft')}
+   const key=keyAlong(e,this.body(h.a.key)),down=key==='ArrowDown'||key==='ArrowRight',near=this.order[this.order.indexOf(h.a.key)+(down?1:-1)],g=this.now.get(near)?.kind==='table'&&readGrid(this.now.get(near).text)
+   if(g&&this.leaving(h,e.key)){done();return this.enter(near,down?'':g.rows.at(-1),key==='ArrowLeft'?g.cols.at(-1):'',key==='ArrowLeft')}
   }
   if(e.key==='Tab'&&!mod&&!e.altKey){
    const x=this.now.get(h.from.key)
@@ -868,7 +871,7 @@ class Text{
  // leaving tells whether an arrow key would go out of the paragraph.
  leaving(h,name){
   if(closedKinds.includes(this.now.get(h.a.key).kind))return true
-  if(name==='ArrowLeft'||name==='ArrowRight')return this.edge(h,name==='ArrowRight')
+  if(name==='ArrowLeft'||name==='ArrowRight')return this.edge(h,(name==='ArrowRight')!==mirrored(this.body(h.a.key)))
   const r=caretRect(this),b=this.body(h.a.key).getBoundingClientRect()
   return !r||(name==='ArrowUp'?r.top-b.top<r.height*.7:b.bottom-r.bottom<r.height*.7)
  }
@@ -1023,7 +1026,7 @@ function float(text,box,at,above){
  if(!at)return
  const w=box.offsetWidth,hgt=box.offsetHeight,room=innerHeight-at.bottom
  let top=above&&at.top-hgt-8>4||!above&&room<hgt+12&&at.top>hgt?at.top-hgt-8:at.bottom+6
- box.style.left=Math.max(8,Math.min(above?at.left+at.width/2-w/2:at.left,innerWidth-w-8))+'px';box.style.top=Math.max(4,Math.min(top,innerHeight-hgt-4))+'px'
+ box.style.left=Math.max(8,Math.min(above?at.left+at.width/2-w/2:mirrored(text.root)?at.right-w:at.left,innerWidth-w-8))+'px';box.style.top=Math.max(4,Math.min(top,innerHeight-hgt-4))+'px'
 }
 // The buttons above selected words.
 const textBar={box:null,
@@ -1080,8 +1083,8 @@ const textHandle={el:null,
   const b=text.body(key),line=b.getBoundingClientRect(),style=getComputedStyle(b),high=Math.min(line.height,parseFloat(style.lineHeight)||22)
   if(this.el.parentNode!==(text.root.closest('dialog')||document.body))(text.root.closest('dialog')||document.body).append(this.el)
   this.el.hidden=false
-  const left=text.block(key).getBoundingClientRect().left
-  this.el.style.left=left-26+'px';this.el.style.top=line.top+high/2-12+'px'
+  const at=text.block(key).getBoundingClientRect()
+  this.el.style.left=(mirrored(text.root)?at.right+2:at.left-26)+'px';this.el.style.top=line.top+high/2-12+'px'
  },
  hide(){if(this.el&&!this.pop&&!this.holding)this.el.hidden=true},
  hold(e){
@@ -1139,7 +1142,7 @@ document.addEventListener('pointermove',e=>{
  for(const t of texts.values()){
   if(!t.may)continue
   const r=t.root.getBoundingClientRect()
-  if(e.clientX<r.left-40||e.clientX>r.right||e.clientY<r.top||e.clientY>r.bottom)continue
+  if(e.clientX<r.left-40||e.clientX>r.right+(mirrored(t.root)?40:0)||e.clientY<r.top||e.clientY>r.bottom)continue
   const over=[...document.elementsFromPoint(Math.max(r.left+4,Math.min(e.clientX,r.right-4)),e.clientY)].find(x=>x.classList?.contains('bk-block')&&x.parentNode===t.root)
   if(over)return textHandle.at(t,over.dataset.key)
  }
@@ -1260,7 +1263,7 @@ document.addEventListener('click',e=>{
   e.preventDefault();el.scrollIntoView({block:'center',behavior:'smooth'});el.dataset.lit='';setTimeout(()=>delete el.dataset.lit,1600);return
  }
  const b=e.target.closest?.('.bk-block[data-remarks]')
- if(b&&e.clientX>b.getBoundingClientRect().right-4){const x=one('[data-passage="'+b.dataset.key+'"]:not([data-settled])');x?.scrollIntoView({block:'center',behavior:'smooth'});if(x){x.dataset.lit='';setTimeout(()=>delete x.dataset.lit,1600)}}
+ if(b&&(mirrored(b)?e.clientX<b.getBoundingClientRect().left+4:e.clientX>b.getBoundingClientRect().right-4)){const x=one('[data-passage="'+b.dataset.key+'"]:not([data-settled])');x?.scrollIntoView({block:'center',behavior:'smooth'});if(x){x.dataset.lit='';setTimeout(()=>delete x.dataset.lit,1600)}}
 })
 // On a phone the buttons stand above the keyboard, as there are no other keys.
 const textKeys={box:null,

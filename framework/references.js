@@ -24,7 +24,7 @@
   function place(){
    const r=input.getBoundingClientRect(),below=innerHeight-r.bottom,up=below<230&&r.top>below
    const width=Math.min(Math.max(r.width,240),innerWidth-16)
-   list.style.width=width+'px';list.style.left=Math.max(8,Math.min(r.left,innerWidth-width-8))+'px'
+   list.style.width=width+'px';list.style.left=Math.max(8,Math.min(mirrored()?r.right-width:r.left,innerWidth-width-8))+'px'
    list.style.maxHeight=Math.min(320,(up?r.top:below)-14)+'px'
    list.style.top=up?'auto':r.bottom+4+'px';list.style.bottom=up?innerHeight-r.top+4+'px':'auto'
   }

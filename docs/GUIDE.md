@@ -2428,6 +2428,37 @@ binnenkern words -app app -language nl -save
 
 The first command fails while something is missing, so a test run can use it. An application does not start with a file in which a translation fills in something else than the English text.
 
+### Languages that run from right to left
+
+A region with `"Direction": "rtl"` turns the page around: `<html dir="rtl">`, the menu on the right, columns, steps and arrows the other way. Arabic comes with the framework:
+
+```json
+"ar-AE": {"Language": "ar", "DateFormat": "02/01/2006", "Direction": "rtl"}
+```
+
+Your own styles have to go along. Write the start and the end of a line instead of left and right:
+
+| Instead of | Write |
+|---|---|
+| `margin-left`, `padding-right`, `border-left` | `margin-inline-start`, `padding-inline-end`, `border-inline-start` |
+| `left: 0`, `right: 0` | `inset-inline-start: 0`, `inset-inline-end: 0` |
+| `border-top-left-radius` | `border-start-start-radius` |
+| `float: left` | `float: inline-start` |
+| `text-align: left`, `text-align: right` | `text-align: var(--start, left)`, `text-align: var(--end, right)` |
+
+The two variables come from the framework. `text-align: start` is not the same: a name in Latin letters has a direction of its own, and would stand on the other side of its column.
+
+As soon as a region runs from right to left, `binnenkern verify` refuses styles in `public` that name a side. A rule that starts with `[dir=rtl]` may, and so may one with the word `either-side` in the comment in front of it, for something like a map.
+
+- **Arrows and chevrons** that point along the line get `class="along"` and turn around. An arrow character at the start or the end of a text turns by itself. A translation keeps the arrow of the English text.
+- **Names beside something else**, such as a picture or a dot, go in `<bdi>`. A piece of text without elements in it keeps its own order without help, and so do amounts and whatever a translation fills in.
+- **What people write** in a document, a message or a field runs in the direction of its first letter.
+- **Charts, timelines and the canvas** keep running from left to right.
+- **Scripts** can ask `mirrored(element)`, and `keyAlong(event)` gives `ArrowRight` for the key that goes on, whichever way the page runs.
+- **PDF** files have no Arabic or Hebrew letters. A download of such a sheet comes in the language of `Defaults`, and so does the sheet that goes along with an email. Printing from the browser has every letter.
+
+Claude wrote the Arabic, and no native speaker has checked it. It covers what people who work with an application read, and leaves out the texts for developers.
+
 ### Let an administrator translate
 
 An administrator can add a language and change texts while the application runs. Give the framework two lists to keep them in:
@@ -3413,7 +3444,7 @@ The reader prints it from the browser, or downloads the PDF that the server make
 | `data-sign="1 1 1"` | Lines to sign on |
 | `data-paper="no"` | Left out of the PDF |
 
-The PDF uses Helvetica and has the letters of Western European languages. It refuses a text with other letters instead of leaving gaps. Print those from the browser.
+The PDF uses Helvetica and has the letters of Western European languages. It refuses a text with other letters instead of leaving gaps. Print those from the browser. A sheet in a language with such letters comes in the language of `Defaults`.
 
 A print can belong to another page. With `"Page": "aging"`, a role that opens `/aging` can print a customer statement at `/print/accounts/7`, even without a page for accounts. The component can read `period` from the address.
 

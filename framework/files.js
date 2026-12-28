@@ -138,7 +138,7 @@ function lookAt(links,i){
   document.body.append(look)
   one('button',look).onclick=()=>look.close()
   look.addEventListener('click',e=>{if(e.target===look)look.close()})
-  look.addEventListener('keydown',e=>{const step={ArrowRight:1,ArrowLeft:-1}[e.key];if(step){e.preventDefault();look.step(step)}})
+  look.addEventListener('keydown',e=>{const step={ArrowRight:1,ArrowLeft:-1}[keyAlong(e)];if(step){e.preventDefault();look.step(step)}})
  }
  const link=links[i]
  look.step=n=>lookAt(links,(i+n+links.length)%links.length)

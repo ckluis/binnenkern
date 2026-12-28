@@ -109,7 +109,7 @@ document.addEventListener('click',e=>{
  foot.append(go);box.append(field,status,foot);(dialog?.open?dialog:document.body).append(box);box.showPopover()
  if(innerWidth>760){
   const at=button.getBoundingClientRect()
-  box.style.left=Math.max(12,Math.min(at.right-box.offsetWidth,innerWidth-box.offsetWidth-12))+'px'
+  box.style.left=Math.max(12,Math.min(mirrored()?at.left:at.right-box.offsetWidth,innerWidth-box.offsetWidth-12))+'px'
   box.style.top=Math.max(12,Math.min(at.bottom+8,innerHeight-box.offsetHeight-12))+'px'
  }
  field.focus()

@@ -39,7 +39,7 @@
   const row=place.row?.isConnected&&place.row.matches('[data-edits]')?place.row:null
   if(!row)return
   const cell=e.target.matches?.('td')&&row.contains(e.target)?e.target:null
-  const to=walk(e.key,row,cell,row.contains(e.target))
+  const to=walk(keyAlong(e),row,cell,row.contains(e.target))
   if(!to&&e.key.toLowerCase()!=='e'&&!(cell&&(e.key==='Enter'||e.key==='F2')))return
   const spot=to||cell||spots(row)[0]
   if(!spot)return

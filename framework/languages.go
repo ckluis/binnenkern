@@ -64,6 +64,10 @@ func newPhrases(lang string, all map[string]string) (*phrases, error) {
 		if a, b := gapsOf(from), gapsOf(to); !slices.Equal(a, b) {
 			return nil, fmt.Errorf("the translation of %q fills in %v instead of %v", from, b, a)
 		}
+		if p.side() == "rtl" && hasWords(to) {
+			// What is filled in keeps its own order: 23-1100987 is not 1100987-23.
+			to = gap.ReplaceAllString(to, "\u2068$0\u2069")
+		}
 		p.exact[from] = to
 		if !gap.MatchString(from) {
 			continue
@@ -1077,8 +1081,8 @@ func (o *ownPage) in(p *phrases) *template.Template {
 	}
 	text := strings.ReplaceAll(o.text, "</main></body>", `{{template "tongues" .}}</main></body>`) + tonguesHTML
 	if p != nil {
-		text = translateSource(text, func(s string) string { to, _ := p.text(s); return to })
-		text = strings.ReplaceAll(text, `<html lang="en"`, `<html lang="`+p.lang+`"`)
+		text = p.pointed(translateSource(text, func(s string) string { to, _ := p.text(s); return to }))
+		text = strings.ReplaceAll(text, `<html lang="en"`, `<html lang="`+p.lang+`" dir="`+p.side()+`"`)
 	}
 	t := template.Must(template.New(o.name).Funcs(template.FuncMap{"word": p.word}).Funcs(o.funcs).Parse(text))
 	if o.known == nil || len(o.known) > 20 {
@@ -1303,7 +1307,15 @@ func (p *phrases) message(s string) string {
 
 // A script writes say("{1} of {2} left", a, b) for what people read. The texts
 // change while the script is sent, so it needs no list of its own.
-const sayJS = `globalThis.say??=(text,...with_)=>text.replace(/\{([1-9])\}/g,(m,n)=>with_[n-1]??m);` + "\n"
+//
+// A page can run from right to left. mirrored tells whether an element does, or
+// the page, and keyAlong names a sideways arrow as if it did not: ArrowRight goes
+// on, and ArrowLeft goes back. sideOf is the direction of a text itself.
+const sayJS = `globalThis.say??=(text,...with_)=>text.replace(/\{([1-9])\}/g,(m,n)=>with_[n-1]??m);
+globalThis.mirrored??=el=>el?getComputedStyle(el).direction==='rtl':document.documentElement?.dir==='rtl';
+globalThis.keyAlong??=(e,el)=>mirrored(el)&&{ArrowLeft:'ArrowRight',ArrowRight:'ArrowLeft'}[e.key]||e.key;
+globalThis.sideOf??=text=>{const m=/\p{L}/u.exec(text||'');return m?/[\u0590-\u08ff\ufb1d-\ufdff\ufe70-\ufefc]/.test(m[0])?'rtl':'ltr':''};
+`
 
 var scriptText = regexp.MustCompile(`\bsay\((?:"((?:[^"\\\n]|\\.)*)"|'((?:[^'\\\n]|\\.)*)')`)
 
@@ -1504,6 +1516,21 @@ func (p *phrases) side() string {
 	}
 	return "ltr"
 }
+
+// An arrow at the start or the end of a text points to where a link goes.
+var alongText = regexp.MustCompile(`>\s*[←→]|[←→]\s*<`)
+
+// pointed turns the arrows of a page around for a language that runs from right
+// to left. A translation writes its own arrow, and so says the same as English:
+// "← Previous" is still the way back.
+func (p *phrases) pointed(page string) string {
+	if p.side() == "ltr" {
+		return page
+	}
+	return alongText.ReplaceAllStringFunc(page, turned.Replace)
+}
+
+var turned = strings.NewReplacer("←", "→", "→", "←")
 
 // partyWords are the texts for somebody outside, in the language of their company.
 func (a *Engine) partyWords(route string, id int) *phrases {

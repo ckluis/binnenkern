@@ -164,7 +164,7 @@ document.addEventListener('keydown',e=>{
  e.preventDefault()
  if(!nudge||nudge.item!==item)nudge={item,q:0,days:0,longer:0}
  const side={ArrowLeft:-1,ArrowRight:1}[e.key],n={ArrowUp:-1,ArrowDown:1}[e.key]
- if(side)nudge.days+=document.dir==='rtl'?-side:side
+ if(side)nudge.days+=mirrored()?-side:side
  else if(item.dataset.whole||item.closest('[data-cell]'))nudge.days+=7*n
  else if(e.altKey)nudge.longer=Math.max(1-Number(item.dataset.long),nudge.longer+n)
  else nudge.q+=n

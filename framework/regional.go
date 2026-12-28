@@ -249,6 +249,27 @@ func (a *Engine) fullDate(s any) string {
 }
 func (a *Engine) display(unit string, n float64) string {
 	ctx := a.execution()
+	if ctx.Direction == "rtl" {
+		return mirroredMeasure(a.measured(ctx, unit, n))
+	}
+	return a.measured(ctx, unit, n)
+}
+
+// mirroredMeasure keeps the number and its unit in the order of a line that
+// runs from right to left, whatever stands around them. The number itself stays
+// as it is, with its sign in front.
+func mirroredMeasure(text string) string {
+	number, unit, found := strings.Cut(text, "\u00a0")
+	if !found {
+		number, unit, found = strings.Cut(text, " ")
+	}
+	if !found {
+		return text
+	}
+	return "\u200f\u2066" + number + "\u2069\u00a0" + unit
+}
+
+func (a *Engine) measured(ctx ExecutionContext, unit string, n float64) string {
 	if isMoney(unit) && ctx.Locale == "en-US" {
 		return formatMoney(unit, n, false)
 	}

@@ -1,9 +1,9 @@
 *{box-sizing:border-box}body{margin:0;color:#202329;font:14px/1.55 -apple-system,BlinkMacSystemFont,system-ui,sans-serif;--line:#e4e6eb;--ink:#544bc1;--muted:#686f80}
 header,nav,.brand,.top,.tags,.pills{display:flex;align-items:center;gap:18px;flex-wrap:wrap}
-header{padding:12px 24px;border-bottom:1px solid var(--line)}.brand{gap:6px;font-size:16px;letter-spacing:-.5px;font-weight:650;color:#25213b}.brand b{font-size:24px;color:var(--ink)}.brand span,small,.top{color:var(--muted)}nav{margin-left:auto}
+header{padding:12px 24px;border-bottom:1px solid var(--line)}.brand{gap:6px;font-size:16px;letter-spacing:-.5px;font-weight:650;color:#25213b}.brand b{font-size:24px;color:var(--ink)}.brand span,small,.top{color:var(--muted)}nav{margin-inline-start:auto}
 a,summary{color:var(--ink);text-decoration:none;cursor:pointer}a:hover,summary:hover{text-decoration:underline}
 main{display:grid;grid-template-columns:285px minmax(0,1fr)}
-aside{background:#f8f9fb;border-right:1px solid var(--line);padding:12px 14px;position:sticky;top:0;height:100vh;overflow:auto}
+aside{background:#f8f9fb;border-inline-end:1px solid var(--line);padding:12px 14px;position:sticky;top:0;height:100vh;overflow:auto}
 h3{font-size:11px;letter-spacing:1.6px;text-transform:uppercase;color:var(--muted)}
 .tree a{display:block;padding:6px 8px;border-radius:6px;font-weight:510;color:#3e4352;font-size:13px;overflow-wrap:anywhere}
 .tree a:hover,.tree [aria-current]{background:#eae9ff;color:#4139a3;text-decoration:none}.tree small{display:inline-block;min-width:64px}.tree{margin-top:14px}

@@ -132,6 +132,9 @@ func readMarkup(src []byte) (*markup, error) {
 	}
 }
 
+// letterMissing is a letter that the fonts of a PDF do not have.
+type letterMissing struct{ error }
+
 // winAnsi writes a text in the letters of the fonts.
 func winAnsi(v string) (string, error) {
 	var b strings.Builder
@@ -151,7 +154,7 @@ func winAnsi(v string) (string, error) {
 		default:
 			at := strings.IndexRune(pdfExtra, r)
 			if at < 0 {
-				return "", fmt.Errorf("a PDF cannot show the letter %q yet. Print the document from the browser and save it as a PDF there", string(r))
+				return "", letterMissing{fmt.Errorf("a PDF cannot show the letter %q yet. Print the document from the browser and save it as a PDF there", string(r))}
 			}
 			b.WriteByte(byte(0x80 + len([]rune(pdfExtra[:at]))))
 		}

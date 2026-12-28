@@ -212,7 +212,7 @@ class Cell extends Text{
  down(){if(!this.go(1,0,true))this.owner.leaveTable(this.key,1)}
  side(name){
   const h=this.held();if(!h?.single)return false
-  if(name==='ArrowLeft'||name==='ArrowRight')return this.edge(h,name==='ArrowRight')
+  if(name==='ArrowLeft'||name==='ArrowRight')return this.edge(h,(name==='ArrowRight')!==mirrored(this.box))
   const r=caretRect(this),b=this.box.getBoundingClientRect(),s=getComputedStyle(this.box)
   return !r||!this.now.get('cell').text||(name==='ArrowUp'?r.top-b.top-parseFloat(s.paddingTop)<r.height*.7:b.bottom-parseFloat(s.paddingBottom)-r.bottom<r.height*.7)
  }
@@ -232,7 +232,7 @@ class Cell extends Text{
   if(mod&&e.shiftKey&&k==='s'){done();return this.styled('~~')}
   if(mod&&k==='k'){const h=this.held();if(h&&!h.single){done();textBar.link(this,h)}return}
   if(mod&&e.shiftKey&&k==='v'){this.raw=true;setTimeout(()=>this.raw=false,500);return}
-  if(mod&&e.shiftKey&&arrow){done();return tableTools.move(this.owner,this,{ArrowUp:[-1,0],ArrowDown:[1,0],ArrowLeft:[0,-1],ArrowRight:[0,1]}[e.key])}
+  if(mod&&e.shiftKey&&arrow){done();return tableTools.move(this.owner,this,{ArrowUp:[-1,0],ArrowDown:[1,0],ArrowLeft:[0,-1],ArrowRight:[0,1]}[keyAlong(e,this.box.closest('.bk-wide'))])}
   if(e.altKey&&e.key==='F10'){done();return tableTools.focus()}
   if(e.key==='Enter'&&mod||e.key==='Escape'){done();return this.owner.leaveTable(this.key,1)}
   if(e.key==='Enter'&&!e.shiftKey){done();return this.down()}
@@ -241,7 +241,7 @@ class Cell extends Text{
    done()
    if(e.key==='ArrowUp')this.go(-1,0,true)||this.owner.leaveTable(this.key,-1)
    else if(e.key==='ArrowDown')this.go(1,0)||this.owner.leaveTable(this.key,1)
-   else{const right=e.key==='ArrowRight',g=readGrid(this.owner.now.get(this.key).text);this.go(0,right?1:-1,!right)||this.go(right?1:-1,right?1-g.cols.length:g.cols.length-1,!right)||this.owner.leaveTable(this.key,right?1:-1)}
+   else{const right=keyAlong(e,this.box.closest('.bk-wide'))==='ArrowRight',g=readGrid(this.owner.now.get(this.key).text);this.go(0,right?1:-1,!right)||this.go(right?1:-1,right?1-g.cols.length:g.cols.length-1,!right)||this.owner.leaveTable(this.key,right?1:-1)}
   }
  }
  pasted(e){
@@ -321,7 +321,7 @@ const tableTools={box:null,text:null,
    add(say('Row'),b=>this.menu(b,this.rowMenu()),true);add(say('Column'),b=>this.menu(b,this.columnMenu()),true)
    this.heading=add(say('Heading'),()=>{const c=this.text.cell;this.text.alter(c.key,g=>{g.head=!g.head});this.back()})
    add('Delete',()=>{const t=this.text,k=t.cell.key;t.leaveTable(k,1);t.act(()=>{t.remove(k)})}).setAttribute('aria-label',say('Delete this table'))
-   box.onkeydown=e=>{const list=all('button',box),i=list.indexOf(document.activeElement);if(e.key==='Escape'){e.preventDefault();e.stopPropagation();this.back()}else if(e.key==='ArrowLeft'||e.key==='ArrowRight'){e.preventDefault();list.at((i+(e.key==='ArrowRight'?1:-1))%list.length).focus()}}
+   box.onkeydown=e=>{const list=all('button',box),i=list.indexOf(document.activeElement);if(e.key==='Escape'){e.preventDefault();e.stopPropagation();this.back()}else if(e.key==='ArrowLeft'||e.key==='ArrowRight'){e.preventDefault();list.at((i+(keyAlong(e)==='ArrowRight'?1:-1))%list.length).focus()}}
    this.more=[[say('Add a column'),'bk-table-more'],[say('Add a row'),'bk-table-more']].map(([label,name],i)=>{const b=make('button',name,'+');b.type='button';b.tabIndex=-1;b.dataset.at=i?'below':'beside';b.title=label;b.setAttribute('aria-label',label);b.onpointerdown=e=>e.preventDefault();b.onclick=()=>this.grow(!i);return b})
   }
   const home=text.root.closest('dialog')||document.body
@@ -336,9 +336,9 @@ const tableTools={box:null,text:null,
   const r=table.getBoundingClientRect(),w=this.box.offsetWidth,h=this.box.offsetHeight,g=readGrid(this.text.now.get(cell.key).text),seen=r.bottom>0&&r.top<innerHeight
   this.heading.setAttribute('aria-pressed',String(!!g?.head))
   for(const el of [this.box,...this.more])el.style.visibility=seen?'':'hidden'
-  this.box.style.left=Math.max(8,Math.min(r.right,innerWidth-8)-w)+'px';this.box.style.top=Math.max(8,Math.min(r.top-h-6,r.bottom-h))+'px'
+  this.box.style.left=(mirrored(table)?Math.min(innerWidth-8-w,Math.max(r.left,8)):Math.max(8,Math.min(r.right,innerWidth-8)-w))+'px';this.box.style.top=Math.max(8,Math.min(r.top-h-6,r.bottom-h))+'px'
   const [beside,below]=this.more
-  Object.assign(beside.style,{left:Math.min(r.right+4,innerWidth-24)+'px',top:r.top+'px',height:r.height+'px'})
+  Object.assign(beside.style,{left:(mirrored(table)?Math.max(2,r.left-24):Math.min(r.right+4,innerWidth-24))+'px',top:r.top+'px',height:r.height+'px'})
   Object.assign(below.style,{left:r.left+'px',top:r.bottom+4+'px',width:Math.min(r.width,innerWidth-r.left)+'px'})
  },
  grow(column){

@@ -5,7 +5,7 @@ import vm from 'node:vm'
 import {say} from './words.mjs'
 const source=readFileSync(new URL('../framework/lists.js',import.meta.url),'utf8')
 // A small page with one table of three columns.
-function page(stored={},attached=[]){
+function page(stored={},attached=[],direction='ltr'){
  const on={},store=new Map(Object.entries(stored)),sheets=[]
  const table={dataset:{widths:'orders'}},names=[undefined,'sor_name','sor_total']
  const heads=names.map((name,i)=>{
@@ -17,7 +17,7 @@ function page(stored={},attached=[]){
  class CSSStyleSheet{constructor(){sheets.push(this)}replaceSync(text){this.rules=text}}
  const box={inputs:[{value:''},{value:''}],joins:false,toggleAttribute(k,v){this.joins=v}}
  const document={adoptedStyleSheets:[],documentElement:{},addEventListener:(name,run)=>(on[name]??=[]).push(run),createElement:element,getElementById:()=>box}
- const ctx=vm.createContext({document,CSS:{escape:x=>x},CSSStyleSheet,MutationObserver:class{observe(){}},
+ const ctx=vm.createContext({document,CSS:{escape:x=>x},CSSStyleSheet,MutationObserver:class{observe(){}},getComputedStyle:()=>({direction}),
   localStorage:{getItem:k=>store.get(k)??null,setItem:(k,v)=>store.set(k,v),removeItem:k=>store.delete(k)},
   one:(s,root)=>root===box?box.inputs[0]:root?.edge,all:(s,root)=>root===box?box.inputs:[table]})
  vm.runInContext(say+source,ctx)
@@ -68,4 +68,12 @@ test('a filter opens beside the one it belongs to, or on its own',()=>{
  assert.deepEqual([x.box.joins,...x.box.inputs.map(i=>i.value)],[true,'2','2'])
  x.send('click',{target:button()})
  assert.deepEqual([x.box.joins,...x.box.inputs.map(i=>i.value)],[false,'',''])
+})
+test('from right to left a column grows to the left',()=>{
+ const x=page({},[],'rtl'),edge=x.heads[1].edge
+ x.send('pointerdown',{target:edge,clientX:200});x.send('pointermove',{clientX:140});x.send('pointerup',{})
+ assert.deepEqual(kept(x),{sor_name:161})
+ const y=page({},[],'rtl')
+ y.send('keydown',{target:y.heads[1].edge,key:'ArrowLeft',shiftKey:true})
+ assert.deepEqual(kept(y),{sor_name:151})
 })
