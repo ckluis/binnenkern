@@ -619,3 +619,37 @@ func TestPayingCardAfterAVoidDocument(t *testing.T) {
 		t.Fatal("the card is", card)
 	}
 }
+
+// A page that was open before can still save a card after that. The card pays
+// nothing, and the provider forgets it.
+func TestPayingCardFromAnOlderPage(t *testing.T) {
+	x := newPlans(t)
+	one, two := x.bill(1, 5), x.bill(1, 5)
+	debit := x.begin(x.zoe, one, "120")
+	x.m.pays(debit, "debit")
+	x.later(2 * time.Minute)
+	x.round()
+	to := x.zoe.post(fmt.Sprintf("/portal/offers/%d/pay", two), 303, "amount", "120", "save", "yes").to
+	at := goesTo.FindStringSubmatch(x.zoe.get(to, 200).h.Get("Refresh"))
+	x.d.send("boss", "PATCH", fmt.Sprintf("/api/offers/%d", one), "application/json", strings.NewReader(fmt.Sprintf(`{"ofr_version":%d,"ofr_status":"Declined"}`, num(x.a.state.find("offers", one)["version"]))), 200)
+	pi := x.m.sessions[debit]["payment_intent"].(string)
+	x.m.sessions[debit]["payment_status"], x.m.intents[pi]["status"] = "paid", "succeeded"
+	x.m.intents[pi]["latest_charge"].(Row)["status"] = "succeeded"
+	x.later(20 * time.Minute)
+	x.round()
+	x.m.pays(at[1][strings.LastIndex(at[1], "/")+1:], "card")
+	for range 3 {
+		x.later(2 * time.Minute)
+		x.round()
+	}
+	x.opens(two, 0)
+	card := x.a.state.find("cards", 1)
+	if card == nil || card["status"] != "Removed" || len(x.m.gone) != 1 || x.a.state.find("plans", 1)["card"] != nil {
+		t.Fatal(card, x.m.gone, x.a.state.find("plans", 1))
+	}
+	three := x.bill(1, 0)
+	x.later(2 * time.Minute)
+	x.round()
+	x.opens(three, 120)
+	x.autos()
+}

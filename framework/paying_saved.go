@@ -54,6 +54,8 @@ const (
 	payCollectEach = time.Minute
 	// payWords is what a customer agrees to. It is kept with the card.
 	payWords = "Save this card, and pay the next invoices with it on the day they are due. I can stop this in the portal at any time."
+	// paySpoiled is why a card was removed.
+	paySpoiled = "A void document had an online payment, so no card pays this agreement by itself any more."
 )
 
 type payCharge struct {
@@ -235,11 +237,15 @@ func (c *cashier) saveCard(s *State, y Row, seen payState) error {
 	if x == nil {
 		return nil
 	}
-	if _, spoiled := c.voided(s, route, x); spoiled {
-		return nil
+	// A page that was open before a document became void can still save a card. It
+	// pays nothing, and the provider has to forget it.
+	_, spoiled := c.voided(s, route, x)
+	status, detail := v.Ready, any(nil)
+	if spoiled {
+		status, detail = v.Leaving, paySpoiled
 	}
 	// Another card takes the place of the one before.
-	if old := c.linkedCard(s, agreements, x); old != nil {
+	if old := c.linkedCard(s, agreements, x); old != nil && !spoiled {
 		if _, e := c.keep(s, r, num(old["id"]), Row{v.Status: v.Leaving}); e != nil {
 			return e
 		}
@@ -248,9 +254,9 @@ func (c *cashier) saveCard(s *State, y Row, seen payState) error {
 	if v.Said != "" {
 		words = cmp.Or(c.text(y, v.Said), words)
 	}
-	made, e := c.keep(s, r, 0, Row{v.Party: c.of(y, c.Payments.Party), v.Person: c.of(y, c.Payments.Person), v.Provider: c.of(y, c.Payments.Provider), v.Account: c.of(y, c.Payments.Account), v.Test: c.of(y, c.Payments.Test), v.Label: clipped(cmp.Or(seen.Method, "Card"), 60), v.Status: v.Ready,
+	made, e := c.keep(s, r, 0, Row{v.Party: c.of(y, c.Payments.Party), v.Person: c.of(y, c.Payments.Person), v.Provider: c.of(y, c.Payments.Provider), v.Account: c.of(y, c.Payments.Account), v.Test: c.of(y, c.Payments.Test), v.Label: clipped(cmp.Or(seen.Method, "Card"), 60), v.Status: status, v.Detail: detail,
 		v.At: stamp(c.full.now()), v.Customer: seen.Customer, v.Method: seen.Saved, v.Words: words, v.Payment: y["id"]})
-	if e != nil {
+	if e != nil || spoiled {
 		return e
 	}
 	_, e = c.keep(s, agreements, num(x["id"]), Row{v.Agreements[route].Card: made["id"]})
@@ -433,7 +439,7 @@ func (a *Engine) collectNow(ctx context.Context, provider payProvider, conn *pay
 				}
 			}
 			for _, id := range spoiled {
-				if _, e := c.keep(s, c.cards(), id, Row{c.Saved.Status: c.Saved.Leaving, c.Saved.Detail: "A void document had an online payment, so no card pays this agreement by itself any more."}); e != nil {
+				if _, e := c.keep(s, c.cards(), id, Row{c.Saved.Status: c.Saved.Leaving, c.Saved.Detail: paySpoiled}); e != nil {
 					return e
 				}
 			}
