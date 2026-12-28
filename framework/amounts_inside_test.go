@@ -379,3 +379,30 @@ func TestDaysOfTheWeek(t *testing.T) {
 		t.Error(got)
 	}
 }
+
+// Lines that are full leave the rest to the others, by their own weights.
+func TestPortionWithAMost(t *testing.T) {
+	for _, x := range []struct{ amount, weights, most, want string }{
+		{"100", "1 1 2", "10 100 100", "10 30 60"},
+		{"-100", "1 1 2", "10 100 100", "-10 -30 -60"},
+		{"100", "1 1 2", "10 20 100", "10 20 70"},
+		{"100", "1 1 2", "10 20 30", "10 20 30"},
+		{"10", "1 1 1", "2 9 9", "2 4 4"},
+		{"0.05", "1 1 1", "0.01 1 1", "0.01 0.02 0.02"},
+	} {
+		list := func(text string) (out []*big.Rat) {
+			for _, n := range strings.Fields(text) {
+				r, _ := new(big.Rat).SetString(n)
+				out = append(out, r)
+			}
+			return
+		}
+		got := portion(list(x.amount)[0], list(x.weights), list(x.most), 2)
+		for i, want := range list(x.want) {
+			if got[i].Cmp(want) != 0 {
+				t.Errorf("%v: %v", x, got)
+				break
+			}
+		}
+	}
+}

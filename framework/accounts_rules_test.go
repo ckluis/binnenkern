@@ -949,8 +949,11 @@ func TestAccountFile(t *testing.T) {
 	if e := here.change(ctx, func(t accountTx) error {
 		t.pend(pending{Hash: "x"})
 		t.save(&account{Login: "four"})
+		one := here.data.Accounts[0].Body
+		one.ID, one.Stopped = here.data.Accounts[0].ID, true
+		t.save(&one)
 		return forbidden
-	}); e == nil || len(here.data.Accounts) != 3 || len(here.data.Pending) != 0 {
+	}); e == nil || len(here.data.Accounts) != 3 || len(here.data.Pending) != 0 || here.data.Accounts[0].Body.Stopped {
 		t.Fatal(e, len(here.data.Accounts))
 	}
 	was, _ := os.Stat(path)

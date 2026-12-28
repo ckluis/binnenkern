@@ -334,7 +334,13 @@ func TestAccountSAMLForgeries(t *testing.T) {
 			fails(x.where+": "+name, forge)
 		}
 	}
+	// The provider signed something else in the answer, not who somebody is.
 	x.where = "claim"
+	other := x.sign(`<saml:Advice xmlns:saml="`+spaceClaim+`" ID="other1"><saml:Issuer>`+x.entity+`</saml:Issuer></saml:Advice>`, "other1")
+	fails("signed elsewhere", func(s string) string {
+		s = sign.ReplaceAllString(s, "")
+		return strings.Replace(strings.Replace(s, claim.FindString(s), evil(s), 1), "</samlp:Response>", other+"</samlp:Response>", 1)
+	})
 	// The parts of a signature that decide what it covers.
 	for name, forge := range map[string]func(string) string{
 		"about nothing":     swap(`URI="#claim1"`, `URI=""`),
