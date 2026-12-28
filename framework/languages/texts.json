@@ -1720,6 +1720,7 @@
   "Waiting for you",
   "Waiting on this device: {1}.",
   "We are checking your payment. This page shows it in a moment.",
+  "We are still checking an earlier payment of this. Ask us before you pay again.",
   "We could not make the workspace for {1}. That is our fault, and not something you did. We keep what you entered, and send you an email once it is ready.",
   "We do not know this code.",
   "We do not know yet whether your payment arrived. Look again later, and do not pay twice.",

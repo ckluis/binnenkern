@@ -29,6 +29,8 @@ type payConnection struct {
 	Key    string `json:"key"`
 	Secret string `json:"secret,omitempty"`
 	Local  bool   `json:"local,omitempty"`
+	// Unsigned says that there was a secret, and that it may be of another account.
+	Unsigned bool `json:"unsigned,omitempty"`
 	// End are the last letters of the key, to tell keys apart.
 	End     string `json:"end,omitempty"`
 	Account string `json:"account,omitempty"`
@@ -310,7 +312,7 @@ func (v *view) paying() Row {
 	into := root.resource(a.config.Paying.Into)
 	out["connected"], out["provider"], out["live"], out["end"], out["account"], out["name"], out["by"], out["at"] = true, payNames[x.Provider], x.Live, x.End, x.Account, x.Name, x.By, x.At.Format(time.RFC3339)
 	out["tries"], out["days"] = x.tries(), x.days()
-	out["signed"], out["into"], out["party"] = x.Secret != "", x.Into, x.Party
+	out["unsigned"], out["signed"], out["into"], out["party"] = x.Unsigned, x.Secret != "", x.Into, x.Party
 	if y := root.state.find(into.Route, x.Into); y == nil {
 		out["into"] = 0
 	}
@@ -453,6 +455,9 @@ func (root *Engine) payingWith(r *http.Request, by string, found func(what, text
 		if x.Account, e = root.payAccountOf(ctx, x, key, clipped(account.ID, 80)); e != nil {
 			return e
 		}
+		if old != nil && (old.Account != x.Account || old.Live != x.Live) {
+			root.payClose(ctx)
+		}
 		if x.Key, e = root.payCrypt(x, "key", key, true); e != nil {
 			log.Printf("The key for payments could not be encrypted: %v", e)
 			return fmt.Errorf("the key cannot be kept safely on this server")
@@ -477,6 +482,7 @@ func (root *Engine) payingWith(r *http.Request, by string, found func(what, text
 					}
 				}
 			}
+			x.Unsigned = old != nil && x.Secret == "" && (old.Secret != "" || old.Unsigned)
 			f.Connection, f.Heard = x, time.Time{}
 			return nil
 		}); e != nil {
@@ -492,6 +498,7 @@ func (root *Engine) payingWith(r *http.Request, by string, found func(what, text
 			return fmt.Errorf("the secret for messages starts with whsec_")
 		}
 		return root.changeConnection(old, now, by, func(x *payConnection) (e error) {
+			x.Unsigned = false
 			if x.Secret = ""; secret != "" {
 				if x.Secret, e = root.payCrypt(x, "secret", secret, true); e != nil {
 					return fmt.Errorf("the secret cannot be kept safely on this server")
@@ -541,6 +548,7 @@ func (root *Engine) payingWith(r *http.Request, by string, found func(what, text
 		}
 		return root.payRound(ctx)
 	case "disconnect":
+		root.payClose(ctx)
 		return root.changePay(func(f *payFile) error { *f = payFile{}; return nil })
 	}
 	return fmt.Errorf("choose key, secret, settings, ask or disconnect")
@@ -556,18 +564,29 @@ func (root *Engine) payAccountOf(ctx context.Context, x *payConnection, key, id 
 		return "", e
 	}
 	c := root.cashier()
-	last := map[string]Row{}
+	refs := map[string][]string{}
+	paid := map[string]int{}
 	var names []string
 	rows := root.state.where(c.list.Route, c.list.field(c.Payments.Test).Key, !x.Live)
 	for _, y := range slices.Backward(rows) {
 		name := c.text(y, c.Payments.Account)
-		if c.of(y, c.Payments.Provider) == x.Provider && c.text(y, c.Payments.Reference) != "" && last[name] == nil {
-			last[name] = Row{"ref": c.text(y, c.Payments.Reference)}
+		ref, intent := c.text(y, c.Payments.Reference), c.text(y, c.Payments.Intent)
+		if c.of(y, c.Payments.Provider) != x.Provider || ref == "" {
+			continue
+		}
+		if refs[name] == nil {
 			names = append(names, name)
+		}
+		// One can be gone, and what was paid stays the longest.
+		if intent != "" && paid[name] < 3 {
+			paid[name]++
+			refs[name] = append([]string{intent}, refs[name]...)
+		} else if len(refs[name]) < 2 {
+			refs[name] = append(refs[name], ref)
 		}
 	}
 	release()
-	if id != "" && last[id] != nil {
+	if id != "" && refs[id] != nil {
 		return id, nil
 	}
 	provider := root.payWith(x, key)
@@ -575,13 +594,15 @@ func (root *Engine) payAccountOf(ctx context.Context, x *payConnection, key, id 
 		if id != "" && !strings.HasPrefix(name, payOwn) {
 			continue
 		}
-		_, e := provider.look(ctx, argString(last[name], "ref"))
-		if e == nil {
-			return name, nil
-		}
-		if t := (*payTrouble)(nil); !errors.As(e, &t) || !t.gone {
-			log.Print("The payment provider was not connected: ", payDetail(e))
-			return "", errors.New("Stripe did not say whether earlier payments are of this account. Try it again.")
+		for _, ref := range refs[name] {
+			_, e := provider.look(ctx, ref)
+			if e == nil {
+				return name, nil
+			}
+			if t := (*payTrouble)(nil); !errors.As(e, &t) || !t.gone {
+				log.Print("The payment provider was not connected: ", payDetail(e))
+				return "", errors.New("Stripe did not say whether earlier payments are of this account. Try it again.")
+			}
 		}
 	}
 	return cmp.Or(id, payOwn+strings.TrimPrefix(payKey(), "pay-")[:16]), nil

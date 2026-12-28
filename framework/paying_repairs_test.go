@@ -131,6 +131,56 @@ func TestPayingIsNotAskedTwice(t *testing.T) {
 	}
 	holds(t, x.payment(1)["detail"].(string), "cannot be kept here")
 	x.zoe.post(fmt.Sprintf("/portal/offers/%d/pay", one), 422, "amount", "120")
+	// After two days it is for people to decide.
+	x.later(49 * time.Hour)
+	x.round()
+	if y := x.payment(1); y["status"] != payWorking || y["waits"] == true {
+		t.Fatal(y)
+	}
+}
+
+// A page that is open while the account changes and that nobody can close any
+// more stays in the way until it is over, and then somebody decides.
+func TestPayingPageOfAnotherAccount(t *testing.T) {
+	x := newCounter(t, true)
+	one := x.offer(1, "Lamps", true)
+	x.begin(x.zoe, one, "120")
+	x.m.other("acct_another")
+	x.connect(200, "do", "key", "mode", "test", "key", mockKey)
+	x.connect(200, "do", "settings", "into", "1", "party", "1")
+	x.later(5 * time.Minute)
+	x.round()
+	if y := x.payment(1); y["status"] != payOpen || y["waits"] != true {
+		t.Fatal(y)
+	}
+	holds(t, x.zoe.post(fmt.Sprintf("/portal/offers/%d/pay", one), 422, "amount", "120").body, "still checking an earlier payment")
+	x.later(2 * time.Hour)
+	x.round()
+	if y := x.payment(1); y["status"] != payOpen || y["waits"] == true {
+		t.Fatal(y)
+	}
+}
+
+// Stripe does not know the newest page any more, and it is the same account.
+func TestPayingKnowsItsAccount(t *testing.T) {
+	x := newPlans(t)
+	x.m.lacks = "/v1/account"
+	x.connect(200, "do", "secret", "secret", mockSecret)
+	x.connect(200, "do", "key", "mode", "test", "key", mockKey)
+	if y := x.a.payKept.value; y.Secret != "" || !y.Unsigned {
+		t.Fatal("nobody hears that the secret went")
+	}
+	x.connect(200, "do", "settings", "into", "1", "party", "1")
+	x.connect(200, "do", "secret", "secret", mockSecret)
+	x.saves(1)
+	name := x.a.payKept.value.Account
+	delete(x.m.sessions, x.begin(x.zoe, x.offer(1, "Lamps", true), "120"))
+	x.later(3 * time.Hour)
+	x.round()
+	x.connect(200, "do", "key", "mode", "test", "key", mockKey)
+	if y := x.a.payKept.value; y.Account != name || y.Secret == "" || y.Unsigned {
+		t.Fatal("another account", y.Account, name)
+	}
 }
 
 // Another account knows nothing about what was paid with the one before.

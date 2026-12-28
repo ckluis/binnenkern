@@ -691,6 +691,35 @@ var errPaySame = errors.New("nothing changes")
 
 func stamp(t time.Time) string { return t.UTC().Format(time.RFC3339) }
 
+// payKeeps is how long a payment is tried that cannot be kept.
+const payKeeps = 48 * time.Hour
+
+// payClose closes the open pages of a connection that another one replaces. After
+// that nobody could close them, or see that somebody paid there.
+func (a *Engine) payClose(ctx context.Context) {
+	provider, conn, e := a.payProvider()
+	if e != nil || provider == nil {
+		return
+	}
+	release, e := a.acquire(!a.distant())
+	if e != nil {
+		return
+	}
+	c := a.cashier()
+	var open []int
+	for _, y := range a.state.where(c.list.Route, c.list.field(c.Payments.Status).Key, payOpen) {
+		if c.belongs(y, conn) {
+			open = append(open, num(y["id"]))
+		}
+	}
+	release()
+	for _, id := range open {
+		if e := a.payStop(ctx, provider, id); e != nil {
+			log.Print("online payments: a page stays open: ", payDetail(e))
+		}
+	}
+}
+
 // payUnseen ends a payment for which no page was made, and leaves one alone
 // that belongs to another key.
 func (a *Engine) payUnseen(id int, mine bool) error {
@@ -706,6 +735,10 @@ func (a *Engine) payUnseen(id int, mine bool) error {
 			in[c.Payments.Status], in[c.Payments.Detail] = payEnded, "The page of the provider did not open."
 		} else if !mine {
 			in[c.Payments.Detail] = "This was started with another key, so nobody can ask how it ended."
+			if until := c.time(y, c.Payments.Until); c.of(y, c.Payments.Status) == payOpen && a.now().Before(until) {
+				// Somebody can still pay on that page, so nobody ends this yet.
+				in[c.Payments.Waits], in[c.Payments.Next] = true, stamp(until.Add(time.Minute))
+			}
 		}
 		_, e := c.keep(s, c.list, id, in)
 		return e
@@ -886,6 +919,10 @@ func (a *Engine) paySettle(id int, seen payState, started time.Time) error {
 			// Money moved, so somebody has to know until it is here.
 			log.Print("online payments: a movement cannot be kept: ", trouble)
 			in[p.Detail], wait = clipped("The provider reports money that cannot be kept here: "+trouble.Error(), 400), min(24*time.Hour, max(time.Hour, now.Sub(c.time(y, p.At))/10))
+			if held && now.Sub(c.time(y, p.At)) > payKeeps {
+				// Asking again does not help. Now somebody has to decide.
+				wait = 0
+			}
 		}
 		if wait > 0 {
 			in[p.Waits], in[p.Next] = true, stamp(now.Add(wait))
@@ -1170,6 +1207,9 @@ func (a *Engine) payStart(ctx context.Context, who *account, accept, route strin
 						wait = true
 					}
 				case payOpen:
+					if !c.belongs(y, conn) {
+						return refuse("We are still checking an earlier payment of this. Ask us before you pay again.")
+					}
 					if same := num(c.of(y, p.Person)) == g.contact && old == amount && c.time(y, p.Until).After(a.now().Add(10*time.Minute)) && c.belongs(y, conn) && (c.Saved == nil || c.of(y, c.Saved.Save) == saves); same {
 						again = c.text(y, p.Key)
 					} else {

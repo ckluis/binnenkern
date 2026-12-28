@@ -823,7 +823,9 @@ func TestPayingKeys(t *testing.T) {
 	if x.a.payKept.value.Secret != "" {
 		t.Fatal("the secret of the test stays")
 	}
-	x.m.pays(cs, "card")
+	if x.m.sessions[cs]["status"] != "expired" {
+		t.Fatal("somebody can still pay on the page of the test")
+	}
 	x.later(2 * time.Minute)
 	x.round()
 	x.moves()
