@@ -4,9 +4,11 @@ import (
 	"cmp"
 	"encoding/json"
 	"fmt"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -479,4 +481,41 @@ func TestCompaniesDealOnce(t *testing.T) {
 	// The answer was lost, so the first company sends it again.
 	write(o.File, unsent)
 	arrived()
+}
+
+// Somebody asks for addresses that are no company while one is added.
+func TestStrayAddressWhileACompanyIsAdded(t *testing.T) {
+	a, _, _ := associated(t)
+	ask := func(method, path, body string) int {
+		r := httptest.NewRequest(method, "http://localhost"+path, strings.NewReader(body))
+		r.Header.Set("Authorization", "Bearer admin")
+		r.Header.Set("Content-Type", "application/json")
+		w := httptest.NewRecorder()
+		a.h.ServeHTTP(w, r)
+		return w.Code
+	}
+	var over atomic.Bool
+	defer over.Store(true)
+	go func() {
+		for n := 0; !over.Load(); n++ {
+			ask("GET", fmt.Sprintf("/stray%d/orders", n), "")
+		}
+	}()
+	time.Sleep(20 * time.Millisecond)
+	for i := range 5 {
+		done := make(chan int, 1)
+		go func() { done <- ask("POST", "/api/companies", fmt.Sprintf(`{"name":"Port %d","word":"port%d"}`, i, i)) }()
+		select {
+		case code := <-done:
+			if code != 200 {
+				t.Fatal(i, code)
+			}
+			if code = ask("GET", fmt.Sprintf("/port%d/api/orders", i), ""); code != 200 {
+				t.Fatal("not there right away:", i, code)
+			}
+		case <-time.After(time.Minute):
+			// Closing would wait for the same lock.
+			panic(fmt.Sprintf("company %d is not added, and nobody gets an answer", i))
+		}
+	}
 }

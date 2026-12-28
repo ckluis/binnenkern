@@ -464,12 +464,8 @@ func (a *Engine) forgetCaller() {
 // and catalog guard remain authoritative if the connection dies.
 func (a *Engine) lockAlone(ctx context.Context, joins func() bool) (b *bundle, free func(), e error) {
 	// Only the first in the line gets here, so nobody else tries.
-	for pause := 20 * time.Microsecond; !a.mu.TryLock(); pause = min(2*pause, time.Millisecond) {
-		select {
-		case <-ctx.Done():
-			return nil, func() {}, ctx.Err()
-		case <-time.After(pause):
-		}
+	if e = a.lockAfterReaders(ctx); e != nil {
+		return nil, func() {}, e
 	}
 	unlock := func() { a.forgetCaller(); a.mu.Unlock() }
 	if a.db == nil {
@@ -512,6 +508,49 @@ func (a *Engine) lockAlone(ctx context.Context, joins func() bool) (b *bundle, f
 	a.bundle = b
 	return b, func() {}, nil
 }
+
+// lockAfterReaders waits until nobody reads. Pages that follow each other closely
+// leave no moment in between, so after a while new ones let the save go first.
+func (a *Engine) lockAfterReaders(ctx context.Context) error {
+	var gone chan struct{}
+	defer func() {
+		if gone != nil {
+			a.waited.Store(nil)
+			close(gone)
+		}
+	}()
+	turn := time.Now().Add(readersFirst)
+	for pause := 20 * time.Microsecond; !a.mu.TryLock(); pause = min(2*pause, time.Millisecond) {
+		if now := time.Now(); now.After(turn) {
+			// Those who were held up go on together, and the next ones wait again.
+			next := make(chan struct{})
+			a.waited.Store(&next)
+			if gone != nil {
+				close(gone)
+			}
+			gone, turn = next, now.Add(saveFirst)
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(pause):
+		}
+	}
+	return nil
+}
+
+// letSaveGoFirst holds up a reader while a save waits for its turn. It takes a
+// second at most, because the save may wait for a long report.
+func (a *Engine) letSaveGoFirst() {
+	if gone := a.waited.Load(); gone != nil {
+		<-*gone
+	}
+}
+
+const (
+	readersFirst = 20 * time.Millisecond
+	saveFirst    = time.Second
+)
 
 // reader is what reads what the current save has to see.
 type reader interface {

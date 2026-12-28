@@ -1336,7 +1336,7 @@ func (g *group) carryOnce() error {
 	}
 	for _, word := range words {
 		a := all[word]
-		free, e := a.acquire(!a.distant())
+		free, e := a.look(!a.distant())
 		if e != nil {
 			return e
 		}
@@ -1369,7 +1369,7 @@ func (g *group) carryOnce() error {
 			var p *parcel
 			ready, problem := true, error(nil)
 			if x[k.status] == dealSending {
-				free, e := a.acquire(!a.distant())
+				free, e := a.look(!a.distant())
 				if e != nil {
 					return e
 				}
@@ -1395,7 +1395,7 @@ func (g *group) carryOnce() error {
 					return
 				})
 			} else {
-				free, e = other.acquire(!other.distant())
+				free, e = other.look(!other.distant())
 				if e == nil {
 					o := other.dealer()
 					got.status = ""

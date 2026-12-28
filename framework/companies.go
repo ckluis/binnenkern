@@ -74,7 +74,9 @@ type Company struct {
 // group holds the companies that this process serves.
 type group struct {
 	main *Engine
-	mu   sync.Mutex
+	// opening lets one company open at a time, which reads the first one. Mu is
+	// for a moment only, and whoever holds it waits for no company.
+	opening, mu sync.Mutex
 	// members are open. One that did not open is tried again later.
 	members map[string]*Engine
 	doors   map[string]http.Handler
@@ -314,38 +316,70 @@ func (g *group) listed() ([]Company, error) {
 
 // member opens a company at its first use. The caller holds no lock.
 func (g *group) member(word string) (*Engine, http.Handler, error) {
-	g.mu.Lock()
-	defer g.mu.Unlock()
-	if m := g.members[word]; m != nil {
-		return m, g.doors[word], nil
+	// known tells also whether there is no use in trying to open it now.
+	known := func() (*Engine, http.Handler, bool) {
+		g.mu.Lock()
+		defer g.mu.Unlock()
+		return g.members[word], g.doors[word], g.members[word] != nil || g.closed || time.Now().Before(g.retry[word])
 	}
-	if g.closed || time.Now().Before(g.retry[word]) {
-		return nil, nil, missing
-	}
-	list, e := g.listed()
-	if e != nil {
-		return nil, nil, e
-	}
-	at := slices.IndexFunc(list, func(c Company) bool { return c.Word == word })
-	if at < 0 {
+	later := func(wait time.Duration) {
+		g.mu.Lock()
+		defer g.mu.Unlock()
 		// Somebody who tries addresses does not ask the database each time.
 		if len(g.retry) > 1000 {
 			clear(g.retry)
 		}
-		g.retry[word] = time.Now().Add(time.Second)
+		g.retry[word] = time.Now().Add(wait)
+	}
+	m, door, done := known()
+	if !done {
+		g.opening.Lock()
+		defer g.opening.Unlock()
+		m, door, done = known()
+	}
+	if done && m == nil {
+		return nil, nil, missing
+	} else if done {
+		return m, door, nil
+	}
+	free, e := g.main.acquire(true)
+	if e != nil {
+		return nil, nil, e
+	}
+	list := slices.Clone(g.main.state.Companies)
+	at := slices.IndexFunc(list, func(c Company) bool { return c.Word == word })
+	if at < 0 {
+		// Whoever adds it now comes after this, and lets it open at once.
+		later(time.Second)
+	}
+	free()
+	// Whoever added it may have opened it meanwhile.
+	if m, door, _ = known(); m != nil {
+		return m, door, nil
+	}
+	if at < 0 {
 		return nil, nil, missing
 	}
 	o, e := g.main.optionsFor(word, list[at].Books)
-	var m *Engine
 	if e == nil {
 		m, e = Open(o)
 	}
 	if e != nil {
-		g.retry[word] = time.Now().Add(10 * time.Second)
+		later(10 * time.Second)
 		return nil, nil, e
 	}
-	g.members[word], g.doors[word] = m, m.Handler()
-	return m, g.doors[word], nil
+	door = m.Handler()
+	g.mu.Lock()
+	closed := g.closed
+	if !closed {
+		g.members[word], g.doors[word] = m, door
+	}
+	g.mu.Unlock()
+	if closed {
+		m.Close()
+		return nil, nil, missing
+	}
+	return m, door, nil
 }
 
 // know keeps the words, so that links from one company to another stay whole.
@@ -374,6 +408,11 @@ func (g *group) close() {
 	}
 	g.mu.Lock()
 	g.closed = true
+	g.mu.Unlock()
+	// One that is opening now closes again before this goes on.
+	g.opening.Lock()
+	defer g.opening.Unlock()
+	g.mu.Lock()
 	members := slices.Collect(maps.Values(g.members))
 	clear(g.members)
 	g.mu.Unlock()
@@ -455,7 +494,7 @@ func (a *Engine) news(ctx context.Context) (bool, error) {
 			return false, nil
 		}
 	}
-	free, e := main.acquire(true)
+	free, e := main.look(true)
 	if e != nil {
 		return false, e
 	}
@@ -618,7 +657,7 @@ func (a *Engine) catchUpWithFirst(ctx context.Context) error {
 		return e
 	}
 	main := a.opt.group.main
-	free, e := main.acquire(true)
+	free, e := main.look(true)
 	if e != nil {
 		return e
 	}
@@ -1264,8 +1303,9 @@ func (a *Engine) allTogether(alone bool) (func(), error) {
 			f()
 		}
 	}
+	a.letSaveGoFirst()
 	for _, m := range append(list, g.main) {
-		f, e := m.acquire(!alone || m != a)
+		f, e := m.look(!alone || m != a)
 		if e != nil {
 			free()
 			return nil, e

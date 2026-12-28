@@ -623,7 +623,9 @@ type Engine struct {
 	mu       sync.RWMutex
 	// line holds those who wait to save, and bundle the saves that share a
 	// transaction at this moment.
-	line   line
+	line line
+	// waited closes when a save has its turn that waited long for readers.
+	waited atomic.Pointer[chan struct{}]
 	bundle *bundle
 	opt    Options
 	config Config

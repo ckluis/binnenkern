@@ -981,7 +981,15 @@ func (a *Engine) Catalog(op, path string, base, target int64) (any, error) {
 	}
 }
 
+// acquire locks the engine to read, or to write. Who holds another company
+// already uses look, which does not let a waiting save go first.
 func (a *Engine) acquire(read bool) (func(), error) {
+	if read {
+		a.letSaveGoFirst()
+	}
+	return a.look(read)
+}
+func (a *Engine) look(read bool) (func(), error) {
 	if read {
 		a.mu.RLock()
 		if a.db == nil {
