@@ -15,6 +15,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	bk "github.com/ckluis/binnenkern/framework"
 )
@@ -39,6 +40,8 @@ type standIn struct {
 	// parts cuts an answer in the pieces that a stream of this provider has.
 	parts func(whole map[string]any) []string
 	cut   bool // the next stream ends too early
+	// talks answers instead of next, for several people at the same time.
+	talks func(w http.ResponseWriter, r *http.Request, x map[string]any) string
 }
 
 func (s *standIn) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -77,12 +80,18 @@ func (s *standIn) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(400)
 		return
 	}
-	if len(s.next) == 0 {
+	text := ""
+	if talks := s.talks; talks != nil {
+		s.mu.Unlock()
+		text = talks(w, r, x)
+		s.mu.Lock()
+	} else if len(s.next) == 0 {
 		w.WriteHeader(500)
 		return
+	} else {
+		text = s.next[0]
+		s.next = s.next[1:]
 	}
-	text := s.next[0]
-	s.next = s.next[1:]
 	fails := false
 	if status, body, ok := strings.Cut(text, "|"); ok && len(status) == 3 {
 		w.Header().Set("Retry-After", "0")
@@ -745,6 +754,103 @@ func TestOpenRouterKeepsWhatClaudeRead(t *testing.T) {
 		if raw := asText(s.asked(1)); !strings.Contains(raw, "Boats") {
 			t.Error("what it found is gone:", raw)
 		}
+	}
+}
+
+// Four people ask at the same moment. Each gets the answer to the own question,
+// everything is counted, and nobody goes on when the budget is used.
+func TestSeveralPeopleAskAtOnce(t *testing.T) {
+	x := speakers[3]
+	a, s := connecting(t, x, bk.Options{})
+	a.connect("root", 200, "do", "key", "provider", x.id, "key", goodKey)
+	a.connect("root", 200, "do", "model", "model", x.model)
+	people := []string{"root", "ada", "bo", "cy"}
+	round := func(answer string) map[string]string {
+		var here sync.WaitGroup
+		here.Add(len(people))
+		s.mu.Lock()
+		s.got = nil
+		s.talks = func(_ http.ResponseWriter, _ *http.Request, x map[string]any) string {
+			here.Done()
+			here.Wait() // nobody is answered before all have asked
+			said := items(x["messages"])
+			return strings.Replace(answer, "WHO", said[len(said)-1]["content"].(string), 1)
+		}
+		s.mu.Unlock()
+		ids := map[string]int{}
+		for _, who := range people {
+			ids[who] = a.tell(who, 200, "text", "I am "+who).ID
+		}
+		out := map[string]string{}
+		for _, who := range people {
+			out[who] = a.see(who, ids[who]).String()
+		}
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		if len(s.got) != len(people) {
+			t.Errorf("the model was asked %d times", len(s.got))
+		}
+		return out
+	}
+	spent := func() string {
+		return fmt.Sprint(regexp.MustCompile(`spent ([0-9.e-]+)\.`).FindStringSubmatch(a.page("root", "/deals")))
+	}
+	for who, got := range round(`{"choices":[{"finish_reason":"stop","message":{"role":"assistant","content":"Hello, WHO"}}],"usage":{"cost":0.5}}`) {
+		if got != "idle|question:I am "+who+"|answer:Hello, I am "+who {
+			t.Error(who, got)
+		}
+	}
+	if got := spent(); got != "[spent 2. 2]" {
+		t.Error(got)
+	}
+	// All four were let in, and each takes one step. Then it is over for all.
+	for who, got := range round(strings.Replace(x.looks, `"cost":0.02`, `"cost":9`, 1)) {
+		if !strings.HasSuffix(got, "problem:The assistant has used its budget for this month. An administrator can raise it.") {
+			t.Error(who, got)
+		}
+	}
+	if got := spent(); got != "[spent 38. 38]" {
+		t.Error(got)
+	}
+	for _, who := range people {
+		a.tell(who, 422, "text", "And now?")
+	}
+}
+
+// Who stops an answer stops the provider as well, in the middle of a word.
+func TestStoppedAnswerStopsTheProvider(t *testing.T) {
+	x := speakers[3]
+	a, s := connecting(t, x, bk.Options{})
+	a.connect("root", 200, "do", "key", "provider", x.id, "key", goodKey)
+	a.connect("root", 200, "do", "model", "model", x.model)
+	begun, gone := make(chan bool), make(chan bool)
+	s.mu.Lock()
+	s.talks = func(w http.ResponseWriter, r *http.Request, _ map[string]any) string {
+		w.Header().Set("Content-Type", "text/event-stream; charset=utf-8")
+		io.WriteString(w, "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"One de\"}}]}\n\n")
+		w.(http.Flusher).Flush()
+		close(begun)
+		<-r.Context().Done()
+		close(gone)
+		return ""
+	}
+	s.mu.Unlock()
+	id := a.tell("ada", 200, "text", "Which deals are open?").ID
+	<-begun
+	if y := a.tell("ada", 200, "chat", fmt.Sprint(id), "do", "stop"); y.String() != "idle|question:Which deals are open?|problem:Stopped." {
+		t.Fatal(y)
+	}
+	select {
+	case <-gone:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the provider still writes")
+	}
+	s.mu.Lock()
+	s.talks = nil
+	s.mu.Unlock()
+	s.will(x.says)
+	if y := a.ask("ada", "Go on", "chat", fmt.Sprint(id)); !strings.HasSuffix(y.String(), "problem:Stopped.|question:Go on|answer:One deal: DEA-1.") {
+		t.Fatal(y)
 	}
 }
 

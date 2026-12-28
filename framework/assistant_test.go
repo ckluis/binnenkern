@@ -279,8 +279,12 @@ func TestAssistantFindsHowToChangeAField(t *testing.T) {
 		}
 	}
 	// Cy sees no deals, and hears of no way.
-	if ways, list := found("cy", "deals"); len(ways) != 0 || list != nil {
-		t.Error(ways, list)
+	if ways, list := found("cy", "deals"); len(ways) != 0 || list != nil || strings.Contains(a.model.last().Text, "deals") {
+		t.Error(ways, list, a.model.last().Text)
+	}
+	// Words of another language lead to the names that are here.
+	if ways, list := found("ada", "fase van een verkoopkans"); len(ways) != 0 || list != nil || !strings.Contains(a.model.last().Text, `"all_lists":"`) || !strings.Contains(a.model.last().Text, "deals") || strings.Contains(a.model.last().Text, "turns") {
+		t.Error(ways, list, a.model.last().Text)
 	}
 	a.will(uses("change", `{"name":"update_deals","in":{"dea_id":1,"dea_version":1,"dea_stage":"Won"}}`))
 	x := a.ask("root", "Set the stage of DEA-1 to Won")

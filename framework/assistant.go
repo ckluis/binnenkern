@@ -1195,6 +1195,16 @@ func (a *Engine) waysTo(words string, editor bool) Row {
 			out["tools"] = slices.Insert(tools, min(1, len(tools)), a.shownWay(t))
 		}
 	}
+	if len(out["lists"].([]Row)) == 0 {
+		// The words can be of another language than the names here.
+		var names []string
+		for _, x := range lists {
+			names = append(names, argString(x.x, "list"))
+		}
+		if slices.Sort(names); len(names) > 0 {
+			out["all_lists"], out["hint"] = cut(strings.Join(names, ", "), 6000), "No list has these words. Try find again with the name of a list."
+		}
+	}
 	for {
 		raw, e := json.Marshal(out)
 		if e != nil || utf8.RuneCount(raw) <= mostFound-1000 {
