@@ -599,7 +599,10 @@ func (a *Engine) payLook(ctx context.Context, id int) error {
 	return a.paySettle(id, seen, started)
 }
 
-// change saves something about payments under the lock for changes.
+// payActor is who a history names for what happens by itself.
+var payActor = Identity{Role: "admin", Login: "Online payments"}
+
+// payChange saves something about payments under the lock for changes.
 func (a *Engine) payChange(work func(c *cashier, s *State) error) error {
 	done, e := a.beginDecision()
 	if e != nil {
@@ -607,6 +610,9 @@ func (a *Engine) payChange(work func(c *cashier, s *State) error) error {
 	}
 	defer done()
 	a.principal, a.origin = "worker", "payments"
+	who := a.actor
+	a.actor = payActor
+	defer func() { a.actor = who }()
 	c := a.cashier()
 	if c == nil {
 		return missing
@@ -806,7 +812,8 @@ func (a *Engine) payBook(id int) error {
 		return nil
 	}
 	who := a.actor
-	a.actor = Identity{Role: "admin", Login: "payments"}
+	a.actor = payActor
+	defer func() { a.actor = who }()
 	name, in := c.Moves.Book[argString(x, c.moves.field(c.Moves.Kind).Key)], Row{"id": x["id"], "version": x["version"]}
 	d := a.config.Actions[name]
 	for _, key := range d.Inputs {
@@ -816,7 +823,6 @@ func (a *Engine) payBook(id int) error {
 		}
 	}
 	_, wrong := a.act(name, in, true, nil)
-	a.actor = who
 	if wrong == nil {
 		return nil
 	}

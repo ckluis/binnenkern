@@ -292,7 +292,7 @@ func (v *view) paying() Row {
 		return nil
 	}
 	root := a.main()
-	out := Row{"connected": false, "hook": root.payHookHere(), "page": a.config.Paying.Page}
+	out := Row{"connected": false, "live": false, "unreadable": false, "heard": "", "hook": root.payHookHere(), "page": a.config.Paying.Page}
 	x, e := root.payConnection()
 	if e != nil {
 		log.Printf("The connection for payments could not be read: %v", e)
@@ -312,7 +312,7 @@ func (v *view) paying() Row {
 	if _, e := root.payCrypt(x, "key", x.Key, false); e != nil {
 		out["unreadable"] = true
 	}
-	out["ready"] = out["into"] != 0 && (x.Live || x.Party > 0) && out["unreadable"] == nil
+	out["ready"] = out["into"] != 0 && (x.Live || x.Party > 0) && out["unreadable"] == false
 	return out
 }
 
@@ -394,7 +394,7 @@ func (root *Engine) payingHTTP(w http.ResponseWriter, r *http.Request) bool {
 		http.Redirect(w, r, page, 303)
 		return true
 	}
-	result(w, Row{"saved": e == nil}, e)
+	result(w, Row{"saved": e == nil, "href": page}, e)
 	return true
 }
 

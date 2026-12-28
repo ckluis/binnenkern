@@ -408,7 +408,7 @@ func TestPayingOnline(t *testing.T) {
 	x.moves("Payment 50 Booked fee 1")
 	x.opens(one, 70)
 	holds(t, x.zoe.get(page+"?paid="+key, 200).body, "Your payment has arrived", `value="70.00"`)
-	if y := x.payment(1); y["status"] != payPaid || y["address"] != nil || y["method"] != "visa ···· 4242" || y["test"] != true {
+	if y := x.payment(1); y["status"] != payPaid || y["address"] != nil || y["method"] != "Visa ···· 4242" || y["test"] != true {
 		t.Fatal("kept as", y)
 	}
 

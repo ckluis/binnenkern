@@ -239,6 +239,17 @@ func (b *stripeBalance) moved(m *payMove) {
 // look asks what became of a payment. It works everything out from how things
 // stand at Stripe now, so it does not matter which messages came, how often and
 // in what order.
+// stripeWay writes a way to pay as people know it.
+func stripeWay(name string) string {
+	if known := map[string]string{"visa": "Visa", "mastercard": "Mastercard", "amex": "American Express", "sepa_debit": "SEPA", "us_bank_account": "ACH", "ideal": "iDEAL", "paypal": "PayPal", "card": "Card"}[name]; known != "" {
+		return known
+	}
+	if name == "" {
+		return ""
+	}
+	return strings.ToUpper(name[:1]) + strings.ReplaceAll(name[1:], "_", " ")
+}
+
 func (s *stripeMoney) look(ctx context.Context, ref string) (payState, error) {
 	if !stripeName.MatchString(ref) {
 		return payState{}, missing
@@ -285,8 +296,8 @@ func (s *stripeMoney) look(ctx context.Context, ref string) (payState, error) {
 		}
 		return out, nil
 	}
-	if out.Method = c.Method.Type; c.Method.Card.Last4 != "" {
-		out.Method = strings.TrimSpace(c.Method.Card.Brand + " ···· " + c.Method.Card.Last4)
+	if out.Method = stripeWay(c.Method.Type); c.Method.Card.Last4 != "" {
+		out.Method = strings.TrimSpace(stripeWay(c.Method.Card.Brand) + " ···· " + c.Method.Card.Last4)
 	}
 	// Money that came in and went back again counts both ways.
 	undone := len(c.Undone) > 0 && string(c.Undone) != "null"
