@@ -133,7 +133,7 @@ func TestBillingsOfALineThatJoins(t *testing.T) {
 			return code == 200
 		}
 		for range 16 {
-			switch r.IntN(11) {
+			switch r.IntN(12) {
 			case 0, 1, 2:
 				now = now.AddDate(0, 0, r.IntN(45))
 				note = append(note, text(now))
@@ -197,6 +197,11 @@ func TestBillingsOfALineThatJoins(t *testing.T) {
 				d.a, note = a, append(note, "start again")
 				if is := saved(a, id); was != is {
 					t.Fatalf("%s: that changes\n%s\ninto\n%s", strings.Join(note, "; "), was, is)
+				}
+			case 11:
+				moved := start.AddDate(0, 0, r.IntN(90)-45)
+				if code, _ := d.try("PATCH", fmt.Sprintf("/api/leases/%d", id), fmt.Sprintf(`{"lse_version":%v,"lse_start":%q}`, x()["version"], text(moved))); code == 200 {
+					start, note = moved, append(note, "start "+text(moved))
 				}
 			}
 			check()
@@ -285,6 +290,61 @@ func TestBillingsAfterStartingAgain(t *testing.T) {
 		if got := billed(3); len(got) == 0 || !strings.HasPrefix(got[0], "Period 2026-12-01..") {
 			t.Errorf("started again %v: %q", again, got)
 		}
+
+		// A start that is put right first. The days are there as soon as the
+		// document is taken back, and the next one has them.
+		d.post("boss", "/api/leases", `{"lse_name":"D","lse_start":"2027-01-01","lse_next":"2027-01-01",`+one, 200)
+		act("bill", "leases", 4, "")
+		d.patch("boss", "/api/leases/4", fmt.Sprintf(`{"lse_version":%v,"lse_start":"2026-12-01"}`, d.a.state.find("leases", 4)["version"]))
+		act("cancel", "bills", d.a.state.last("bills"), "")
+		if got := billed(4); len(got) == 0 || got[0] != "Period 2026-12-01..2026-12-31 31" {
+			t.Errorf("started again %v: %q", again, got)
+		}
+		perhaps()
+		act("bill", "leases", 4, "")
+		if got := billed(4); len(got) == 0 || got[0] != "Period 2026-12-01..2026-12-31 31" {
+			t.Errorf("started again %v: %q", again, got)
+		}
 		d.a.Close()
+	}
+}
+
+// An agreement and a change of it that are made in one save are checked like
+// any other: only what was saved before is right without asking.
+func TestBillingsMadeWithTheirChange(t *testing.T) {
+	now := time.Date(2027, 1, 1, 12, 0, 0, 0, time.UTC)
+	a, e := Open(Options{Dir: leases(t), File: filepath.Join(t.TempDir(), "state.json"), Now: func() time.Time { return now }, HoldSchedules: true, Identities: []Identity{{Login: "boss", User: 1, Role: "admin", Secret: "boss"}}})
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer a.Close()
+	d, before := desk{t, a}, a.state
+	d.post("boss", "/api/leases", `{"lse_name":"A","lse_start":"2027-01-01","lse_next":"2027-01-01","lease_lines":[{"lsl_name":"Seat","lsl_quantity":1,"lsl_price":31}]}`, 200)
+	d.post("boss", "/api/actions/bill", fmt.Sprintf(`{"id":1,"version":%v}`, a.state.find("leases", 1)["version"]), 200)
+	d.post("boss", "/api/actions/extend", fmt.Sprintf(`{"id":1,"version":%v,"due_lsl_fk":1,"due_to":3,"due_from":"2027-01-10"}`, a.state.find("leases", 1)["version"]), 200)
+	r := a.resource("dues")
+	for _, c := range []struct {
+		day     string
+		all, ok bool
+	}{{"2027-01-10", false, true}, {"2025-01-01", false, false}, {"2025-01-01", true, true}} {
+		s := a.state.clone()
+		s.index, s.touched = &index{rows: a.state.Rows}, nil
+		found := false
+		for _, y := range s.all("dues") {
+			if y[r.field("due_kind").Key] == "More" {
+				s.edit("dues", num(y["id"]))[r.field("due_from").Key], found = c.day, true
+			}
+		}
+		s.touched = nil
+		if !found {
+			t.Fatal(s.all("dues"))
+		}
+		after := a.state
+		a.state = before
+		e := a.settle(&s, c.all, true)
+		a.state = after
+		if (e == nil) != c.ok {
+			t.Errorf("a change from %s, opening %v: %v", c.day, c.all, e)
+		}
 	}
 }

@@ -309,7 +309,7 @@ func (a *Engine) planBills(s *State, all bool) error {
 			ids = slices.Compact(ids)
 		}
 		for id := range rested(a, s, a.near(s, of.Route, ids, column{r.Route, link}, column{line.Route, parent})) {
-			if e := a.planBill(s, b, &r, of, line, id); e != nil {
+			if e := a.planBill(s, b, &r, of, line, id, all); e != nil {
 				return e
 			}
 		}
@@ -527,7 +527,7 @@ func (a *Engine) logged(s *State, b Billing, r, of *Resource, id int, going, run
 	return a.carry(s, *of, before, x)
 }
 
-func (a *Engine) planBill(s *State, b Billing, r, of, line *Resource, id int) error {
+func (a *Engine) planBill(s *State, b Billing, r, of, line *Resource, id int, all bool) error {
 	x := s.find(of.Route, id)
 	if x == nil {
 		return nil
@@ -574,7 +574,9 @@ func (a *Engine) planBill(s *State, b Billing, r, of, line *Resource, id int) er
 	running := false
 	for _, list := range charges {
 		for _, y := range list {
-			if _, fresh := b.open(r, y); !fresh {
+			// A document that was taken back does not count, also not in the save
+			// that takes it back.
+			if open, _ := b.open(r, y); !open {
 				running = true
 			}
 		}
@@ -596,6 +598,8 @@ func (a *Engine) planBill(s *State, b Billing, r, of, line *Resource, id int) er
 	end, ends := day(of, x, routine.Repeat.Until)
 	start, begun := day(of, x, g.Start)
 	was := a.state.find(of.Route, id)
+	// opening tells that the application opens, so that nothing is new.
+	opening := all && was == nil
 	shifted := was != nil && was[key(of, routine.Date)] != x[key(of, routine.Date)]
 	drop := func(y Row) error {
 		s.remove(r.Route, num(y["id"]))
@@ -852,7 +856,7 @@ func (a *Engine) planBill(s *State, b Billing, r, of, line *Resource, id int) er
 		// billed: it is new, or somebody took away its own first day. One that
 		// is billed already keeps the first day of that, also for when its
 		// documents are taken back. Opening the application makes no line new.
-		joins := !ownDay && l.From != "" && running && was != nil && (old == nil && !billed || old != nil && old[key(line, l.From)] != nil)
+		joins := !ownDay && l.From != "" && running && !opening && (old == nil && !billed || old != nil && old[key(line, l.From)] != nil)
 		if going {
 			// The first bill begins on the first day, or one period back without one.
 			from := stepped(next, length, anchor, -1)
@@ -1145,9 +1149,8 @@ func (a *Engine) planBill(s *State, b Billing, r, of, line *Resource, id int) er
 		}
 		slices.SortFunc(extra, byDay)
 		asked := extra
-		if was == nil {
-			// The application opens. What is saved was right when somebody
-			// asked for it.
+		if opening {
+			// What is saved was right when somebody asked for it.
 			asked = nil
 		}
 		if e := a.checkChanges(s, b, r, asked, changes, limit, func() (time.Time, bool) {
