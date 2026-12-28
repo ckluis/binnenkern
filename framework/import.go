@@ -276,14 +276,17 @@ func readCSV(text string) (header []string, rows [][]string, lines []int, e erro
 		if filled(row) < max(2, wide-1) {
 			continue
 		}
-		at = i
-		for _, cell := range row {
-			if _, ok := readNumber(cell, "."); ok {
-				at = -1
-			}
-			if _, ok := readDate(cell, "dmy"); ok {
-				at = -1
-			}
+		data := slices.ContainsFunc(row, func(cell string) bool {
+			_, number := readNumber(cell, ".")
+			_, day := readDate(cell, "dmy")
+			return number || day
+		})
+		if data && len(row) < wide {
+			// The number of the account, above the header.
+			continue
+		}
+		if !data {
+			at = i
 		}
 		break
 	}

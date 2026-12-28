@@ -1,0 +1,193 @@
+package binnenkern
+
+import (
+	"fmt"
+	"math/big"
+	"slices"
+	"strings"
+	"testing"
+)
+
+// What a file says is read as it is meant, or not at all.
+func TestReadingNumbers(t *testing.T) {
+	for _, c := range []struct {
+		text, point string
+		want        float64
+		ok          bool
+	}{
+		{"1", ".", 1, true}, {"0", ".", 0, true}, {"-0", ".", 0, true}, {"1234.5", ".", 1234.5, true}, {"1,234.50", ".", 1234.5, true},
+		{"1.234,50", ",", 1234.5, true}, {"1,234,567", ".", 1234567, true}, {".5", ".", .5, true}, {"5.", ".", 5, true}, {",5", ",", .5, true},
+		{"-12.5", ".", -12.5, true}, {"12.5-", ".", -12.5, true}, {"\u221212.5", ".", -12.5, true}, {"+3", ".", 3, true}, {"(3.25)", ".", -3.25, true},
+		{"(-3)", ".", 3, true}, {"3 DR", ".", -3, true}, {"3cr", ".", 3, true}, {"(3) ", ".", -3, true}, {"$ 1'000", ".", 1000, true}, {"1 000", ".", 1000, true},
+		{"EUR 7", ".", 7, true}, {"7 USD", ".", 7, true}, {"-$7", ".", -7, true},
+		{"12,34", ".", 0, false}, {"1234,567", ".", 1234567, true}, {"1,2345", ".", 0, false}, {"1.2.3", ".", 0, false}, {"1.234.5", ",", 0, false}, {"1,5.5", ",", 0, false},
+		{"", ".", 0, false}, {"-", ".", 0, false}, {"x", ".", 0, false}, {"1x", ".", 0, false}, {"1e5", ".", 0, false}, {".", ".", 0, false}, {"--1", ".", 0, false},
+	} {
+		if n, ok := readNumber(c.text, c.point); ok != c.ok || n != c.want {
+			t.Errorf("%q with %q: %v %v", c.text, c.point, n, ok)
+		}
+	}
+	for _, c := range []struct {
+		cells string
+		point string
+		sure  bool
+	}{
+		{"1|2", ".", true}, {"1.5", ".", true}, {"1,5", ",", true}, {"1,234", ".", false}, {"1.234", ".", false}, {"1,234.5", ".", true}, {"1.234,5", ",", true},
+		{"1.234.567", ",", true}, {"1,234,567", ".", true}, {"1,234|7,25", ",", true}, {"1.234|7.25", ".", true}, {"1,2345", ",", true}, {"none|1,234", ".", false}, {".5", ".", true},
+	} {
+		if point, sure := decimalSign(strings.Split(c.cells, "|")); point != c.point || sure != c.sure {
+			t.Errorf("%s: %q %v", c.cells, point, sure)
+		}
+	}
+}
+
+func TestReadingDays(t *testing.T) {
+	for _, c := range []struct{ text, order, want string }{
+		{"2026-03-04", "", "2026-03-04"}, {"2026/3/04", "dmy", "2026-03-04"}, {"03/04/2026", "mdy", "2026-03-04"}, {"03/04/2026", "dmy", "2026-04-03"}, {"3.4.26", "dmy", "2026-04-03"},
+		{"2026-03-04T10:00:00Z", "", "2026-03-04"}, {"2026-03-04 10:00", "", "2026-03-04"}, {"20260304", "", "2026-03-04"}, {"4 Mar 2026", "", "2026-03-04"}, {"March 4, 2026", "", "2026-03-04"},
+		{"01/01/1900", "dmy", "1900-01-01"}, {"29.02.2028", "dmy", "2028-02-29"},
+		{"31/12/1899", "dmy", ""}, {"29.02.2026", "dmy", ""}, {"13/13/2026", "dmy", ""}, {"25/12/2026", "mdy", ""}, {"2026-03-0412", "", ""}, {"202-03-04", "", ""}, {"3/4/202", "dmy", ""},
+		{"3/4/1", "dmy", ""}, {"", "", ""}, {"soon", "", ""}, {"2026-03-04" + strings.Repeat(" x", 20), "", ""},
+	} {
+		if got, ok := readDate(c.text, c.order); got != c.want || ok != (c.want != "") {
+			t.Errorf("%q %s: %q %v", c.text, c.order, got, ok)
+		}
+	}
+	for _, c := range []struct {
+		cells, order string
+		sure         bool
+	}{
+		{"03/04/2026|25/12/2026", "dmy", true}, {"03/04/2026|12/25/2026", "mdy", true}, {"03/04/2026", "", false}, {"04/04/2026", "", true}, {"2026-03-04", "", true}, {"12/12/2026|11/12/2026", "", false}, {"13/12/2026", "dmy", true}, {"12/13/2026", "mdy", true},
+	} {
+		if order, sure := dateOrder(strings.Split(c.cells, "|")); order != c.order || sure != c.sure {
+			t.Errorf("%s: %q %v", c.cells, order, sure)
+		}
+	}
+}
+
+func TestReadingColumns(t *testing.T) {
+	for _, c := range []struct {
+		text, header string
+		rows, line   int
+	}{
+		{"Day,Amount\n2026-01-01,1\n2026-01-02,2\n", "Day|Amount", 2, 2},
+		// Amounts with a comma do not make it a file with commas.
+		{"Day;Amount;Text\n2026-01-01;1,50;a\n2026-01-02;2,50;b\n", "Day|Amount|Text", 2, 2},
+		{"Day\tAmount\n2026-01-01\t1,5\n", "Day|Amount", 1, 2},
+		{"\ufeffDay|Amount\n2026-01-01|1\n", "Day|Amount", 1, 2},
+		// The bank writes something above it.
+		{"Statement\nAccount,12\n\nDay,Amount,Text\n2026-01-01,1,a\n2026-01-02,1,b\n", "Day|Amount|Text", 2, 5},
+		// There is no header.
+		{"2026-01-01,1\n2026-01-02,2\n", "Column 1|Column 2", 2, 1},
+	} {
+		header, rows, lines, e := readCSV(c.text)
+		if e != nil || strings.Join(header, "|") != c.header || len(rows) != c.rows || len(lines) != c.rows || lines[0] != c.line {
+			t.Errorf("%q: %q %q %v %v", c.text, header, rows, lines, e)
+		}
+	}
+	for _, text := range []string{"", "one\ntwo\n", "a,b\x00\n1,2\n", "a,b\xff\n1,2\n"} {
+		if _, _, _, e := readCSV(text); e == nil {
+			t.Errorf("%q was read", text)
+		}
+	}
+}
+
+// Amounts are exact, and rounded once, half away from zero.
+func TestExactAmounts(t *testing.T) {
+	for _, c := range []struct {
+		v    any
+		want string
+	}{{0.1, "1/10"}, {1.005, "201/200"}, {-2.5, "-5/2"}, {0.000001, "1/1000000"}, {0.0000001, "1/10000000"}, {123456789012.34, "6172839450617/50"}, {-1e9, "-1000000000/1"}, {1e9, "1000000000/1"}, {true, "1/1"}, {nil, "0/1"}, {false, "0/1"}} {
+		if got := decimal(c.v).String(); got != c.want {
+			t.Errorf("%v is %s", c.v, got)
+		}
+	}
+	for _, c := range []struct {
+		f    Field
+		v    string
+		want float64
+	}{
+		{Field{Type: "integer"}, "5/2", 3}, {Field{Type: "integer"}, "-5/2", -3}, {Field{Type: "integer"}, "249/100", 2},
+		{Field{Type: "number", Unit: "USD"}, "1005/1000", 1.01}, {Field{Type: "number", Unit: "USD"}, "-1005/1000", -1.01}, {Field{Type: "number", Unit: "USD"}, "10049/10000", 1},
+		{Field{Type: "number", Unit: "JPY"}, "3/2", 2}, {Field{Type: "number", Unit: "KWD"}, "12345/10000", 1.235}, {Field{Type: "number"}, "1/3", .333333}, {Field{Type: "number"}, "2/3", .666667},
+		{Field{Type: "number", Unit: "USD"}, "7", 7},
+	} {
+		v, _ := new(big.Rat).SetString(c.v)
+		if got := c.f.round(v); got != c.want {
+			t.Errorf("%s of %s %s is %v", c.v, c.f.Type, c.f.Unit, got)
+		}
+	}
+}
+
+// Each sign of a calculation does what it says.
+func TestCalculations(t *testing.T) {
+	r := Resource{Route: "sheets", Table: "sheet_shx", Fields: []Field{{Name: "shx_id", Key: "id", Type: "integer"}, {Name: "shx_a", Key: "a", Type: "number"}, {Name: "shx_b", Key: "b", Type: "number"}, {Name: "shx_yes", Key: "yes", Type: "boolean"},
+		{Name: "shx_from", Key: "from", Type: "date"}, {Name: "shx_to", Key: "to", Type: "date"}, {Name: "shx_kind", Key: "kind", Type: "string", Enum: []string{"One", "Two"}}, {Name: "shx_other", Key: "other", Type: "string", Enum: []string{"One", "Two"}},
+		{Name: "shx_sum", Key: "sum", Type: "number", Label: "Sum"}}}
+	sum := &r.Fields[len(r.Fields)-1]
+	a := &Engine{model: []Resource{r}}
+	for _, c := range []struct {
+		formula string
+		want    float64
+	}{
+		{"shx_a + shx_b", 9.5}, {"shx_a - shx_b", 4.5}, {"shx_a * shx_b", 17.5}, {"shx_a / shx_b", 2.8}, {"shx_a - shx_b - 1", 3.5}, {"shx_a - (shx_b - 1)", 5.5}, {"shx_a + shx_b * 2", 12}, {"(shx_a + shx_b) * 2", 19},
+		{"min(shx_a, shx_b)", 2.5}, {"max(shx_a, shx_b)", 7}, {"min(shx_b, shx_a)", 2.5}, {"max(shx_b, shx_a)", 7}, {"up(shx_b)", 3}, {"up(shx_a)", 7}, {"ratio(shx_a, shx_b)", 2.8}, {"ratio(shx_a, 0)", 0},
+		{"shx_yes * 3", 3}, {"given(shx_kind)", 1}, {"is(shx_kind, One)", 1}, {"is(shx_kind, Two)", 0}, {"same(shx_kind, shx_other)", 0},
+		{"by(shx_from, shx_to)", 1}, {"by(shx_to, shx_from)", 0}, {"by(shx_from, shx_from)", 1}, {strings.Repeat("(", 20) + "1" + strings.Repeat(")", 20), 1},
+	} {
+		sum.Formula = c.formula
+		x := Row{"id": 1.0, "a": 7.0, "b": 2.5, "yes": true, "from": "2026-01-31", "to": "2026-02-01", "kind": "One", "other": "Two"}
+		if changed, e := a.calculate(&State{}, r, x); e != nil || x["sum"] != c.want || !changed {
+			t.Errorf("%s: %v %v %v", c.formula, x["sum"], changed, e)
+		}
+		if changed, e := a.calculate(&State{}, r, x); e != nil || changed {
+			t.Errorf("%s changes again: %v %v", c.formula, x["sum"], e)
+		}
+	}
+	// What is not there counts for nothing, and is never in time.
+	for formula, want := range map[string]float64{"shx_a + 1": 1, "given(shx_kind)": 0, "by(shx_from, shx_to)": 0, "by(shx_to, shx_from)": 0, "given(shx_a)": 0} {
+		sum.Formula = formula
+		x := Row{"id": 1.0, "to": "2026-02-01"}
+		if _, e := a.calculate(&State{}, r, x); e != nil || x["sum"] != want {
+			t.Errorf("%s of nothing: %v %v", formula, x["sum"], e)
+		}
+	}
+	for _, src := range []string{"", "shx_a +", "+ shx_a", "shx_a shx_b", "(shx_a", "shx_a)", "min(shx_a)", "min(shx_a, shx_b", "up()", "sum(1)", "sum(shx_a", "given(shx_a, x)", "is(shx_a)", "is(shx_a, )", "same(shx_a, 1 2)", "by(shx_from)", "1.2.3", strings.Repeat("9", 21), "shx_a % 2",
+		strings.Repeat("(", 21) + "1" + strings.Repeat(")", 21), strings.Repeat("up(", 21) + "1" + strings.Repeat(")", 21), strings.Repeat("min(1,", 21) + "1" + strings.Repeat(")", 21)} {
+		if _, e := parseFormula(src); e == nil {
+			t.Errorf("%q is a calculation", src)
+		}
+	}
+}
+
+// Limits hold at the limit itself.
+func TestLimitsOfAmounts(t *testing.T) {
+	at := func(n float64) *float64 { return &n }
+	for _, c := range []struct {
+		f    Field
+		good []float64
+		bad  []float64
+	}{
+		{Field{Type: "number", Unit: "USD"}, []float64{0, .01, 1000}, []float64{-.01, .001}},
+		{Field{Type: "number", Unit: "USD", Signed: true}, []float64{0, -5.25, 5.25}, []float64{-.001}},
+		{Field{Type: "integer", Minimum: at(2), Maximum: at(5)}, []float64{2, 3, 5}, []float64{1, 6, 2.5}},
+		{Field{Type: "number", Minimum: at(-1.5), Maximum: at(0)}, []float64{-1.5, 0, -1}, []float64{-1.6, .1}},
+	} {
+		for _, n := range c.good {
+			if e := c.f.bounds(n); e != nil {
+				t.Error(n, e)
+			}
+		}
+		for _, n := range c.bad {
+			if c.f.bounds(n) == nil {
+				t.Error(n, "is accepted by", fmt.Sprintf("%+v", c.f))
+			}
+		}
+	}
+	// A total below its minimum waits for the other lines, unless nothing can
+	// still make up for it.
+	least := Field{Type: "number", Minimum: at(10)}
+	if got := []bool{least.settles(5), least.settles(0), least.settles(-1), (Field{Type: "number", Minimum: at(0)}).settles(5), (Field{Type: "number"}).settles(5), (Field{Finally: true}).settles(-1)}; !slices.Equal(got, []bool{true, true, false, false, false, true}) {
+		t.Error(got)
+	}
+}

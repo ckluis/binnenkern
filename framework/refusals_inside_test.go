@@ -474,6 +474,37 @@ func TestStatesOfADocument(t *testing.T) {
 	}
 }
 
+// A form is only open to whoever can save it.
+func TestWhoEditsADocument(t *testing.T) {
+	a := started(t, Options{Dir: "../apps/dispatch"}).a
+	a.actor = Identity{User: 1}
+	r := *a.resource("orders")
+	x := func(state string, owner float64) Row {
+		return Row{"id": 401.0, r.field("ord_status").Key: state, r.field("ord_tec_owner_fk").Key: owner}
+	}
+	for _, c := range []struct {
+		about string
+		l     Lifecycle
+		x     Row
+		want  bool
+	}{
+		{"open to all", Lifecycle{}, x("queued", 2), true},
+		{"only by actions", Lifecycle{ActionOnly: true}, x("queued", 1), false},
+		{"a draft", Lifecycle{ActionOnly: true, Editable: []string{"queued"}}, x("queued", 2), true},
+		{"no longer a draft", Lifecycle{ActionOnly: true, Editable: []string{"queued"}}, x("active", 1), false},
+		{"partly open", Lifecycle{Frozen: []string{"ord_note"}, Partly: []string{"active"}}, x("active", 2), true},
+		{"fixed", Lifecycle{Frozen: []string{"ord_note"}, Partly: []string{"active"}}, x("closed", 2), false},
+		{"a draft of one's own", Lifecycle{ActionOnly: true, Editable: []string{"queued"}, Creator: "ord_tec_owner_fk"}, x("queued", 1), true},
+		{"a draft of somebody else", Lifecycle{ActionOnly: true, Editable: []string{"queued"}, Creator: "ord_tec_owner_fk"}, x("queued", 2), false},
+	} {
+		c.l.Resource = "orders"
+		a.config.Lifecycles = map[string]Lifecycle{"ord_status": c.l}
+		if got := a.editable(r, c.x); got != c.want {
+			t.Errorf("%s: %v", c.about, got)
+		}
+	}
+}
+
 // What comes with a package never replaces what is there.
 func TestPackageKeepsWhatIsThere(t *testing.T) {
 	a := started(t, Options{Dir: "../apps/dispatch"}).a

@@ -215,6 +215,9 @@ func TestTraces(t *testing.T) {
 	move(1, 1, `"mov_in":10`, in, "M0 x 4 exp 2026-12-25, m1", 200)
 	holds(t, d.get("boss", "/api/lots/1", 200), `"lot_expiry":"2026-12-31"`, `"lot_left":11`)
 	holds(t, move(1, 1, `"mov_in":2`, in, "M1 exp 2027-05-05", 422), "is known with the expiry date")
+	if x := d.a.state.find("lots", 1); x["expiry"] != "2026-12-31" {
+		t.Fatal(x)
+	}
 	holds(t, move(1, 1, `"mov_in":5`, in, "M2 x 2, M3 x 1", 422), "add up to 3, but 5 are needed")
 	holds(t, move(3, 1, `"mov_in":5`, in, "S1", 422), "has no batches")
 	move(3, 1, `"mov_in":5`, in, "", 200)
