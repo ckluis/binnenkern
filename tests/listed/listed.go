@@ -28,11 +28,12 @@ var (
 
 // Check gives what is wrong with the lists in some scripts. The tests are in
 // dirs. A test that can use a database, itself or through what it calls, has to
-// be in a script or in the file that names those that run with files only.
-func Check(dirs, scripts []string, filesOnly string) ([]string, error) {
+// be in a script or in the file that names those that run with files only. A
+// function in aside looks at the database for something else, and does not count.
+func Check(dirs, scripts []string, filesOnly string, aside ...string) ([]string, error) {
 	tests, wrong := map[string]bool{}, []string{} // with whether it can use a database
 	for _, dir := range dirs {
-		some, e := testsIn(dir)
+		some, e := testsIn(dir, aside)
 		if e != nil {
 			return nil, e
 		}
@@ -130,7 +131,7 @@ func Check(dirs, scripts []string, filesOnly string) ([]string, error) {
 }
 
 // testsIn finds the tests of a folder, and tells which can use a database.
-func testsIn(dir string) (map[string]bool, error) {
+func testsIn(dir string, aside []string) (map[string]bool, error) {
 	files, e := filepath.Glob(filepath.Join(dir, "*_test.go"))
 	if e != nil || len(files) == 0 {
 		return nil, fmt.Errorf("no tests in %s", dir)
@@ -194,6 +195,10 @@ func testsIn(dir string) (map[string]bool, error) {
 				}
 			}
 		}
+	}
+	for _, name := range aside {
+		delete(needs, name)
+		delete(uses, name)
 	}
 	for more := true; more; {
 		more = false
