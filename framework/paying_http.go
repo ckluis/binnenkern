@@ -33,7 +33,7 @@ func (a *Engine) portalPays(w http.ResponseWriter, r *http.Request, v *visit, pa
 		wrong = refuse("%q is not a number.", "Amount")
 	} else {
 		// Somebody who leaves does not leave half a payment behind.
-		key, wrong = a.payStart(context.WithoutCancel(r.Context()), v.person, asks(r), route, id, amount, here+base)
+		key, wrong = a.payStart(context.WithoutCancel(r.Context()), v.person, asks(r), route, id, amount, r.PostFormValue("save") == "yes", here+base)
 	}
 	if wrong == nil {
 		http.Redirect(w, r, fmt.Sprintf("%s/%s/%d/pay?key=%s", base, route, id, key), http.StatusSeeOther)
@@ -94,7 +94,7 @@ func (g *patron) payPanel(c *PortalRecord, x Row, sent string) Row {
 	offer := g.offers(c.Resource, x)
 	root := g.a.main()
 	k := root.cashier()
-	if k == nil {
+	if k == nil || k.Documents[c.Resource].Link == "" {
 		return nil
 	}
 	out := Row{}
@@ -114,6 +114,9 @@ func (g *patron) payPanel(c *PortalRecord, x Row, sent string) Row {
 			out["Amount"] = sent
 		}
 		out["Currency"], out["Step"], out["Limit"] = argString(x, r.field(f.CurrencyField).Key), strconv.FormatFloat(math.Pow(10, -float64(max(0, scale))), 'f', max(0, scale), 64), strconv.FormatFloat(offer.Most, 'f', max(0, scale), 64)
+	}
+	if offer != nil {
+		g.savedOffer(k, c.Resource, x, out)
 	}
 	if len(out) == 0 {
 		return nil

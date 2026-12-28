@@ -613,6 +613,8 @@ func doneWord(p *Portal, c *PortalRecord, name string) string {
 	switch name {
 	case "":
 		return ""
+	case savedWord:
+		return "The card is not used any more, and it is being removed."
 	case "sent":
 		return "Your message is sent. The answer appears here."
 	case shopWord:
@@ -695,6 +697,9 @@ func (g *patron) recordPage(c *PortalRecord, id int, done, wrong string, sent ur
 	paying := ""
 	if do == "pay" {
 		paying = sent.Get("amount")
+	}
+	if y := g.savedPanel(c.Resource, x); y != nil {
+		out["Card"] = y
 	}
 	if y := g.payPanel(c, x, paying); y != nil {
 		out["Pay"] = y
@@ -954,6 +959,8 @@ func (a *Engine) portalWrite(w http.ResponseWriter, r *http.Request, g *patron, 
 		if e = wrong; e == nil {
 			e = a.portalMessage(g, c, x, form, files)
 		}
+	} else if do == savedWord && g.savedPanel(c.Resource, x) != nil {
+		e = a.portalCard(g, c, id)
 	} else {
 		e = a.portalAct(g, c, x, do, form)
 	}

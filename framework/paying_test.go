@@ -46,10 +46,16 @@ type mockStripe struct {
 	live     bool
 	// late leaves out what a payment cost, as Stripe does for a moment.
 	late bool
+	// declines is why the bank refuses saved cards, and gone the cards that were
+	// removed.
+	declines string
+	gone     map[string]bool
+	// lost takes a payment and gives no answer.
+	lost bool
 }
 
 func newMockStripe(t *testing.T, now func() time.Time) *mockStripe {
-	m := &mockStripe{t: t, now: now, sessions: map[string]Row{}, intents: map[string]Row{}, known: map[string][]byte{}, bodies: map[string]string{}}
+	m := &mockStripe{t: t, now: now, sessions: map[string]Row{}, intents: map[string]Row{}, gone: map[string]bool{}, known: map[string][]byte{}, bodies: map[string]string{}}
 	m.server = httptest.NewServer(m)
 	t.Cleanup(m.server.Close)
 	return m
@@ -121,7 +127,10 @@ func (m *mockStripe) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			m.t.Error("another kind of page", form)
 		}
 		id := m.id("cs")
-		x := Row{"id": id, "object": "checkout.session", "status": "open", "payment_status": "unpaid", "amount_total": amount, "currency": form.Get("line_items[0][price_data][currency]"), "client_reference_id": form.Get("client_reference_id"), "livemode": key == mockLive, "url": m.server.URL + "/pay/" + id, "payment_intent": nil}
+		x := Row{"id": id, "object": "checkout.session", "status": "open", "payment_status": "unpaid", "amount_total": amount, "currency": form.Get("line_items[0][price_data][currency]"), "client_reference_id": form.Get("client_reference_id"), "livemode": key == mockLive, "url": m.server.URL + "/pay/" + id, "payment_intent": nil, "keeps": form.Get("payment_intent_data[setup_future_usage]")}
+		if (x["keeps"] == "off_session") != (form.Get("customer_creation") == "always") {
+			m.t.Error("a card without a customer", form)
+		}
 		m.sessions[id] = x
 		keep(x)
 	case at == "checkout/sessions" && len(parts) == 3:
@@ -170,9 +179,45 @@ func (m *mockStripe) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		list(out)
+	case at == "payment_methods/"+parts[min(2, len(parts)-1)] && r.Method == "POST":
+		if m.gone[parts[2]] {
+			m.fail(w, 400, "invalid_request_error", "resource_missing")
+			return
+		}
+		m.gone[parts[2]] = true
+		answer(Row{"id": parts[2], "customer": nil})
+	case at == "payment_intents" && r.Method == "POST":
+		if form.Get("off_session") != "true" || form.Get("confirm") != "true" {
+			m.t.Error("not a payment by itself", form)
+		}
+		if m.gone[form.Get("payment_method")] {
+			m.fail(w, 400, "invalid_request_error", "resource_missing")
+			return
+		}
+		amount, _ := strconv.ParseInt(form.Get("amount"), 10, 64)
+		x := m.intent(amount, form.Get("currency"), form.Get("metadata[binnenkern]"), key == mockLive)
+		x["customer"], x["payment_method"] = form.Get("customer"), form.Get("payment_method")
+		if m.declines != "" {
+			x["status"], x["latest_charge"].(Row)["status"] = "requires_payment_method", "failed"
+			delete(x["latest_charge"].(Row), "balance_transaction")
+			w.WriteHeader(402)
+			w.Write(encode(Row{"error": Row{"type": "card_error", "code": "card_declined", "decline_code": m.declines, "payment_intent": x}}))
+			return
+		}
+		if m.lost {
+			w.WriteHeader(500)
+			return
+		}
+		keep(x)
 	case parts[1] == "payment_intents":
 		if len(parts) == 2 {
-			list(nil)
+			var out []Row
+			for _, x := range m.intents {
+				if c := r.URL.Query().Get("customer"); c != "" && x["customer"] == c {
+					out = append(out, x)
+				}
+			}
+			list(out)
 		} else if x := m.intents[parts[2]]; x != nil {
 			answer(x)
 		} else {
@@ -197,20 +242,26 @@ func (m *mockStripe) pays(session, how string) Row {
 	if x["status"] != "open" {
 		m.t.Fatal("the page is closed")
 	}
-	pi, ch := m.id("pi"), m.id("ch")
-	amount := x["amount_total"].(int64)
-	charge := Row{"id": ch, "object": "charge", "amount": amount, "amount_captured": amount, "currency": x["currency"], "created": m.now().Unix(), "status": "succeeded", "payment_method_details": Row{"type": "card", "card": Row{"brand": "visa", "last4": "4242"}}}
-	if !m.late {
-		charge["balance_transaction"] = m.balance(amount, amount*15/1000+25, x["currency"].(string))
+	intent := m.intent(x["amount_total"].(int64), x["currency"].(string), x["client_reference_id"].(string), x["livemode"] == true)
+	pi, charge := intent["id"], intent["latest_charge"].(Row)
+	if x["keeps"] == "off_session" {
+		intent["customer"], intent["payment_method"], intent["setup_future_usage"] = m.id("cus"), m.id("pm"), "off_session"
 	}
-	intent := Row{"id": pi, "object": "payment_intent", "status": "succeeded", "amount": amount, "currency": x["currency"], "livemode": x["livemode"], "metadata": Row{stripeMark: x["client_reference_id"]}, "latest_charge": charge}
 	x["status"], x["payment_status"], x["payment_intent"], x["url"] = "complete", "paid", pi, nil
 	if how == "debit" {
 		x["payment_status"], intent["status"], charge["status"] = "unpaid", "processing", "pending"
 		charge["payment_method_details"] = Row{"type": "sepa_debit"}
 	}
-	m.intents[pi] = intent
 	return m.event("checkout.session.completed", x)
+}
+func (m *mockStripe) intent(amount int64, code, key string, live bool) Row {
+	charge := Row{"id": m.id("ch"), "object": "charge", "amount": amount, "amount_captured": amount, "currency": code, "created": m.now().Unix(), "status": "succeeded", "payment_method_details": Row{"type": "card", "card": Row{"brand": "visa", "last4": "4242"}}}
+	if !m.late {
+		charge["balance_transaction"] = m.balance(amount, amount*15/1000+25, code)
+	}
+	x := Row{"id": m.id("pi"), "object": "payment_intent", "status": "succeeded", "amount": amount, "currency": code, "livemode": live, "metadata": Row{stripeMark: key}, "latest_charge": charge}
+	m.intents[x["id"].(string)] = x
+	return x
 }
 func (m *mockStripe) balance(amount, fee int64, code string) Row {
 	if code == "jpy" {

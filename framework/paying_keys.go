@@ -34,8 +34,12 @@ type payConnection struct {
 	Name    string `json:"name,omitempty"`
 	// Into is the account where the money is booked. Party is the customer who
 	// can try it out during a test.
-	Into  int       `json:"into,omitempty"`
-	Party int       `json:"party,omitempty"`
+	Into  int `json:"into,omitempty"`
+	Party int `json:"party,omitempty"`
+	// Tries is how often a saved card is tried, and Days how many days are in
+	// between. Zero is what is usual.
+	Tries int       `json:"tries,omitempty"`
+	Days  int       `json:"days,omitempty"`
 	At    time.Time `json:"at"`
 	By    string    `json:"by,omitempty"`
 }
@@ -292,7 +296,7 @@ func (v *view) paying() Row {
 		return nil
 	}
 	root := a.main()
-	out := Row{"connected": false, "live": false, "unreadable": false, "heard": "", "hook": root.payHookHere(), "page": a.config.Paying.Page}
+	out := Row{"connected": false, "live": false, "unreadable": false, "heard": "", "hook": root.payHookHere(), "tries": payTries, "days": payDays, "saves": a.config.Paying.Saved != nil, "page": a.config.Paying.Page}
 	x, e := root.payConnection()
 	if e != nil {
 		log.Printf("The connection for payments could not be read: %v", e)
@@ -302,6 +306,7 @@ func (v *view) paying() Row {
 	}
 	into := root.resource(a.config.Paying.Into)
 	out["connected"], out["provider"], out["live"], out["end"], out["account"], out["name"], out["by"], out["at"] = true, payNames[x.Provider], x.Live, x.End, x.Account, x.Name, x.By, x.At.Format(time.RFC3339)
+	out["tries"], out["days"] = x.tries(), x.days()
 	out["signed"], out["into"], out["party"] = x.Secret != "", x.Into, x.Party
 	if y := root.state.find(into.Route, x.Into); y == nil {
 		out["into"] = 0
@@ -451,7 +456,7 @@ func (root *Engine) payingWith(r *http.Request, by string, found func(what, text
 				return conflict
 			}
 			if old != nil {
-				x.Into, x.Party = old.Into, old.Party
+				x.Into, x.Party, x.Tries, x.Days = old.Into, old.Party, old.Tries, old.Days
 				if old.Live == x.Live && old.Account == x.Account && old.Secret != "" {
 					// Another key of the same account hears the same messages.
 					plain, e := root.payCrypt(old, "secret", old.Secret, false)
@@ -498,8 +503,20 @@ func (root *Engine) payingWith(r *http.Request, by string, found func(what, text
 				return fmt.Errorf("choose the customer who tries it out")
 			}
 		}
+		tries, days := old.Tries, old.Days
+		for _, x := range []struct {
+			name, wrong string
+			most        int
+			to          *int
+		}{{"tries", "a saved card is tried one to ten times", 10, &tries}, {"days", "between two tries are one to thirty days", 30, &days}} {
+			if text := strings.TrimSpace(form.Get(x.name)); text != "" {
+				if *x.to = parseID(text); *x.to < 1 || *x.to > x.most {
+					return errors.New(x.wrong)
+				}
+			}
+		}
 		return root.changeConnection(old, now, by, func(x *payConnection) error {
-			x.Into, x.Party = into, cmp.Or(party, x.Party)
+			x.Into, x.Party, x.Tries, x.Days = into, cmp.Or(party, x.Party), tries, days
 			return nil
 		})
 	case "ask":
@@ -508,7 +525,7 @@ func (root *Engine) payingWith(r *http.Request, by string, found func(what, text
 			return missing
 		}
 		root.paysOnline.mu.Lock()
-		root.paysOnline.asked = time.Time{}
+		root.paysOnline.asked, root.paysOnline.collected = time.Time{}, time.Time{}
 		root.paysOnline.mu.Unlock()
 		if e := root.payRewake(); e != nil {
 			return e

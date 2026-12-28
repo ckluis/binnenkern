@@ -132,11 +132,20 @@ func (s *stripeMoney) call(ctx context.Context, method, path string, form url.Va
 	case code == 403:
 		t.text, t.key = "The key at Stripe has too few permissions.", true
 	case code == 402:
-		t.text, t.refused = "The payment was refused.", true
+		t.text, t.refused = "The card was refused.", true
+		if x := stripeFinal[wrong.Error.Decline]; x != "" {
+			t.text, t.final = x, true
+		} else if x := stripeFinal[wrong.Error.Code]; x != "" {
+			t.text, t.final = x, true
+		} else if wrong.Error.Decline == "insufficient_funds" {
+			t.text = "There was not enough money for this card."
+		}
 	case code == 404:
 		t.text, t.gone = "Stripe does not know this payment.", true
 	case code == 429 || code == 409 || code >= 500:
 		t.text, t.again = "Stripe is busy. Try again in a moment.", true
+	case wrong.Error.Code == "resource_missing":
+		t.text, t.gone = "Stripe does not know this any more.", true
 	case wrong.Error.Code == "amount_too_small":
 		t.text = "This amount is too small to pay online."
 	case wrong.Error.Code == "amount_too_large":
@@ -169,6 +178,12 @@ func (s *stripeMoney) start(ctx context.Context, o payOrder) (payStarted, error)
 		"adaptive_pricing[enabled]": {"false"},
 		"locale":                    {"auto"},
 	}
+	if o.Save {
+		// Only a card can be kept in a way that the customer recognizes later.
+		form.Set("payment_method_types[0]", "card")
+		form.Set("customer_creation", "always")
+		form.Set("payment_intent_data[setup_future_usage]", "off_session")
+	}
 	if o.Email != "" {
 		form.Set("customer_email", o.Email)
 	}
@@ -193,6 +208,75 @@ func (s *stripeMoney) stop(ctx context.Context, ref string) error {
 	return s.call(ctx, "POST", "/v1/checkout/sessions/"+ref+"/expire", url.Values{}, "", &x)
 }
 
+// stripeFinal are the refusals that another try does not change.
+var stripeFinal = map[string]string{
+	"authentication_required":          "The bank wants the customer to confirm this payment, so the customer has to pay it in the portal.",
+	"expired_card":                     "The card has expired.",
+	"lost_card":                        "The bank does not accept this card any more.",
+	"stolen_card":                      "The bank does not accept this card any more.",
+	"pickup_card":                      "The bank does not accept this card any more.",
+	"revocation_of_authorization":      "The customer told the bank to stop these payments.",
+	"revocation_of_all_authorizations": "The customer told the bank to stop these payments.",
+	"stop_payment_order":               "The customer told the bank to stop these payments.",
+	"card_not_supported":               "This card cannot pay by itself.",
+	"invalid_account":                  "The bank does not accept this card any more.",
+}
+
+func (s *stripeMoney) charge(ctx context.Context, o payCharge) (string, error) {
+	units, ok := stripeUnits(o.Amount, o.Currency)
+	if !ok || units <= 0 {
+		return "", &payTrouble{text: "Stripe cannot take this amount in this currency.", detail: "no units for " + o.Currency}
+	}
+	form := url.Values{"amount": {strconv.FormatInt(units, 10)}, "currency": {strings.ToLower(o.Currency)}, "customer": {o.Customer}, "payment_method": {o.Method}, "payment_method_types[0]": {"card"},
+		"confirm": {"true"}, "off_session": {"true"}, "description": {o.Title}, "metadata[" + stripeMark + "]": {o.Key}}
+	var x stripeIntent
+	if e := s.call(ctx, "POST", "/v1/payment_intents", form, o.Key, &x); e != nil {
+		return "", e
+	}
+	if !stripeName.MatchString(x.ID) || x.Live != s.live {
+		return "", &payTrouble{text: "Stripe answered something else than we asked.", detail: "the payment of Stripe does not fit what was asked", again: true}
+	}
+	return x.ID, nil
+}
+
+// seek finds a payment of a customer by the name it has here.
+func (s *stripeMoney) seek(ctx context.Context, customer, key string) (string, error) {
+	after := ""
+	for range 50 {
+		form := url.Values{"customer": {customer}, "limit": {"100"}}
+		if after != "" {
+			form.Set("starting_after", after)
+		}
+		var list struct {
+			More bool `json:"has_more"`
+			Data []struct {
+				ID       string
+				Metadata map[string]string `json:"metadata"`
+			}
+		}
+		if e := s.call(ctx, "GET", "/v1/payment_intents", form, "", &list); e != nil {
+			return "", e
+		}
+		for _, x := range list.Data {
+			if after = x.ID; x.Metadata[stripeMark] == key {
+				return x.ID, nil
+			}
+		}
+		if !list.More || len(list.Data) == 0 {
+			return "", nil
+		}
+	}
+	return "", &payTrouble{text: "Stripe has too many payments of this customer.", detail: "too many payments to look through", again: true}
+}
+
+func (s *stripeMoney) forget(ctx context.Context, method string) error {
+	if !stripeName.MatchString(method) {
+		return missing
+	}
+	var x struct{}
+	return s.call(ctx, "POST", "/v1/payment_methods/"+method+"/detach", url.Values{}, "", &x)
+}
+
 type stripeSession struct {
 	ID, Status, URL, Currency string
 	Paid                      string        `json:"payment_status"`
@@ -207,6 +291,9 @@ type stripeIntent struct {
 	Live                 bool              `json:"livemode"`
 	Metadata             map[string]string `json:"metadata"`
 	Charge               *stripeCharge     `json:"latest_charge"`
+	Customer             string            `json:"customer"`
+	Way                  string            `json:"payment_method"`
+	Later                string            `json:"setup_future_usage"`
 }
 type stripeCharge struct {
 	ID, Status, Currency string
@@ -236,9 +323,6 @@ func (b *stripeBalance) moved(m *payMove) {
 	m.Fee = stripeAmount(b.Fee, m.SettledCurrency)
 }
 
-// look asks what became of a payment. It works everything out from how things
-// stand at Stripe now, so it does not matter which messages came, how often and
-// in what order.
 // stripeWay writes a way to pay as people know it.
 func stripeWay(name string) string {
 	if known := map[string]string{"visa": "Visa", "mastercard": "Mastercard", "amex": "American Express", "sepa_debit": "SEPA", "us_bank_account": "ACH", "ideal": "iDEAL", "paypal": "PayPal", "card": "Card"}[name]; known != "" {
@@ -250,6 +334,9 @@ func stripeWay(name string) string {
 	return strings.ToUpper(name[:1]) + strings.ReplaceAll(name[1:], "_", " ")
 }
 
+// look asks what became of a payment. It works everything out from how things
+// stand at Stripe now, so it does not matter which messages came, how often and
+// in what order.
 func (s *stripeMoney) look(ctx context.Context, ref string) (payState, error) {
 	if !stripeName.MatchString(ref) {
 		return payState{}, missing
@@ -289,6 +376,9 @@ func (s *stripeMoney) look(ctx context.Context, ref string) (payState, error) {
 		}
 	}
 	out.Intent = intent.ID
+	if intent.Later == "off_session" && stripeName.MatchString(intent.Customer) && stripeName.MatchString(intent.Way) {
+		out.Customer, out.Saved = intent.Customer, intent.Way
+	}
 	c := intent.Charge
 	if c == nil {
 		if out.Status == payPaid {
