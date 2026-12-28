@@ -6,7 +6,8 @@ cd "$(dirname "$0")/.."
 source tests/scratch.sh
 go mod verify
 go vet ./...
-go test -race -count=1 ./...
+# All of them take about ten minutes on GitHub, which is where Go stops by itself.
+go test -race -count=1 -timeout 20m ./...
 node --test tests/*.test.mjs
 # An app folder can point at a live database, so replay on copies without its
 # local settings.
