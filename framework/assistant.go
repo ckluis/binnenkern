@@ -1428,7 +1428,7 @@ func (a *Engine) looked(c ModelCall) string {
 		}
 		return text
 	case c.Name == "story":
-		if route, id := splitRecord(argString(c.In, "record")); a.resource(route) != nil {
+		if route, id := splitRecord(a.recordLink(argString(c.In, "record"))); a.resource(route) != nil {
 			return a.sayWith("Read what happened to {1}", numberOf(a.resource(route), id))
 		}
 	case strings.HasPrefix(c.Name, "get_"):

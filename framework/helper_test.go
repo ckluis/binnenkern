@@ -76,6 +76,10 @@ func TestAssistantReadsWhatHappened(t *testing.T) {
 	a := newAdvice(t)
 	a.token = "ada"
 	a.do("PATCH", "/api/deals/1", `{"dea_version":1,"dea_name":"Yachts"}`, 200)
+	a.will(uses("story", `{"record":"dea-1"}`), replies("The name changed."))
+	if x := a.ask("ada", "What happened to DEA-1?"); !strings.Contains(x.String(), "look:Read what happened to DEA-1") {
+		t.Fatal(x)
+	}
 	a.will(uses("story", `{"record":"deals/1"}`), replies("The name changed."))
 	x := a.ask("ada", "Catch me up", "at", "/deals/1")
 	if got := a.model.last(); got.Wrong || !strings.Contains(got.Text, "Boats → Yachts") || !strings.Contains(got.Text, `"number":"DEA-1"`) {
