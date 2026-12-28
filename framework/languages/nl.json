@@ -3150,7 +3150,6 @@
   "This card cannot pay by itself.": "Deze kaart kan niet vanzelf betalen.",
   "This is a test.": "Dit is een test.",
   "This key may not read {1} at Stripe. Give it that permission, or use the secret key.": "Deze sleutel mag {1} bij Stripe niet lezen. Geef hem dat recht, of gebruik de geheime sleutel.",
-  "This was paid with another key than the one that is used now.": "Dit is betaald met een andere sleutel dan die nu in gebruik is.",
   "This was started with another key, so nobody can ask how it ended.": "Dit begon met een andere sleutel, dus niemand kan navragen hoe het afliep.",
   "Under way": "Onderweg",
   "We are checking your payment. This page shows it in a moment.": "We controleren je betaling. Zo staat die op deze pagina.",
@@ -3184,5 +3183,8 @@
   "{1} was refused. We try it again in a few days, or you pay here now.": "{1} is geweigerd. We proberen het over een paar dagen opnieuw, of je betaalt hier nu.",
   "The money did not reach the customer.": "Het geld is niet bij de klant aangekomen.",
   "The provider reports money that cannot be kept here: {1}": "De aanbieder meldt geld dat hier niet vastgelegd kan worden: {1}",
-  "The test was over before this ended.": "De test was voorbij voordat dit klaar was."
+  "The test was over before this ended.": "De test was voorbij voordat dit klaar was.",
+  "Stripe did not say whether earlier payments are of this account. Try it again.": "Stripe zei niet of eerdere betalingen bij deze rekening horen. Probeer het opnieuw.",
+  "This key may not read Balance at Stripe. Give it that permission, or use the secret key.": "Deze sleutel mag Balance bij Stripe niet lezen. Geef hem dat recht of gebruik de geheime sleutel.",
+  "This was paid with another account than the one that is used now. Look there whether the money went back, before you refund it in another way.": "Dit is betaald met een andere rekening dan die nu gebruikt wordt. Kijk daar of het geld is teruggegaan, voordat je het op een andere manier terugbetaalt."
 }
