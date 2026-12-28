@@ -153,14 +153,22 @@ func (c *cashier) cardOf(s *State, agreements *Resource, x Row) Row {
 // sameParty tells whether a document or an agreement is of the customer who
 // saved a card.
 func (c *cashier) sameParty(route string, x, card Row) bool {
-	party := c.cards().field(c.Saved.Party)
+	id, ok := c.partyOf(route, x)
+	return !ok || id == num(card[c.cards().field(c.Saved.Party).Key])
+}
+
+// partyOf is the customer of a document or an agreement.
+func (c *cashier) partyOf(route string, x Row) (int, bool) {
 	var link *Field
 	if i := slices.IndexFunc(c.full.config.Portal.Records, func(r PortalRecord) bool { return r.Resource == route }); i >= 0 {
 		link = c.full.resource(route).field(c.full.config.Portal.Records[i].Party)
 	} else {
-		link = c.full.linkTo(route, party.Ref)
+		link = c.full.linkTo(route, c.cards().field(c.Saved.Party).Ref)
 	}
-	return link == nil || num(x[link.Key]) == num(card[party.Key])
+	if link == nil {
+		return 0, false
+	}
+	return num(x[link.Key]), true
 }
 
 // linkedCard is the card in use that an agreement names, whoever saved it.
@@ -227,6 +235,9 @@ func (c *cashier) saveCard(s *State, y Row, seen payState) error {
 	if x == nil {
 		return nil
 	}
+	if _, spoiled := c.voided(s, route, x); spoiled {
+		return nil
+	}
 	// Another card takes the place of the one before.
 	if old := c.linkedCard(s, agreements, x); old != nil {
 		if _, e := c.keep(s, r, num(old["id"]), Row{v.Status: v.Leaving}); e != nil {
@@ -257,7 +268,7 @@ func (c *cashier) collectable(s *State, conn *payConnection, route string, doc, 
 		return 0, 0
 	}
 	if _, x := c.agreement(s, route, doc); x != nil {
-		if waits, spoiled := c.voided(s, route, x, card); waits || spoiled {
+		if waits, spoiled := c.voided(s, route, x); waits || spoiled {
 			return 0, 0
 		}
 	}
@@ -314,31 +325,31 @@ func (c *cashier) collectable(s *State, conn *payConnection, route string, doc, 
 
 // voided looks at documents of an agreement that nobody has to pay any more.
 // What was on them can come back on a later one. When a payment of such a
-// document is not over yet, the card waits. When its money went back, or came in
-// after all, a next payment by itself would take what the customer took back or
-// paid already. The card is then spoiled, and only the customer can save one again.
-func (c *cashier) voided(s *State, route string, x, card Row) (waits, spoiled bool) {
-	v, y := c.Saved, c.Saved.Agreements[route]
-	if y.Void == "" {
+// document is not over yet, cards wait. When its money moved, because it went back
+// or came in after all, a payment by itself could take what the customer took back
+// or paid already. Nobody can tell on which later document that is, so the
+// agreement is spoiled for cards, and people pay and settle the rest.
+func (c *cashier) voided(s *State, route string, x Row) (waits, spoiled bool) {
+	y := c.Saved.Agreements[route]
+	if y.Void == "" || x == nil {
 		return false, false
 	}
-	at, _ := time.Parse(time.RFC3339, c.card(card, v.At))
-	for _, doc := range s.where(route, c.full.resource(route).field(y.Link).Key, x["id"]) {
+	link := c.full.resource(route).field(y.Link)
+	party, known := c.partyOf(link.Ref, x)
+	for _, doc := range s.where(route, link.Key, x["id"]) {
 		if !c.full.eligible(Action{Resource: route, Scope: y.Void}, doc) {
 			continue
 		}
 		for _, z := range c.ofDocument(s, route, num(doc["id"])) {
-			if num(z["id"]) == num(card[c.cards().field(v.Payment).Key]) {
+			if c.elsewhere(z) || known && num(c.of(z, c.Payments.Party)) != party {
+				// A test, or the money of another customer.
+				continue
+			}
+			if len(s.where(c.moves.Route, c.moves.field(c.Moves.Payment).Key, z["id"])) > 0 {
 				return false, true
 			}
-			for _, m := range s.where(c.moves.Route, c.moves.field(c.Moves.Payment).Key, z["id"]) {
-				moved, e := time.Parse(time.RFC3339Nano, argString(m, c.moves.field(c.Moves.At).Key))
-				if e != nil || !moved.Before(at) {
-					return false, true
-				}
-			}
 			status := c.of(z, c.Payments.Status)
-			waits = waits || !c.elsewhere(z) && (status == payStarting || status == payOpen || status == payWorking)
+			waits = waits || status == payStarting || status == payOpen || status == payWorking
 		}
 	}
 	return waits, false
@@ -400,7 +411,7 @@ func (a *Engine) collectNow(ctx context.Context, provider payProvider, conn *pay
 			docs := a.resource(route)
 			link := docs.field(y.Link)
 			for _, x := range a.state.where(link.Ref, a.resource(link.Ref).field(y.Card).Key, card["id"]) {
-				if _, wrong := c.voided(&a.state, route, x, card); wrong {
+				if _, wrong := c.voided(&a.state, route, x); wrong {
 					spoiled = append(spoiled, num(card["id"]))
 				} else if c.over(&a.state, route, x, card) {
 					ended = append(ended, num(card["id"]))
@@ -422,7 +433,7 @@ func (a *Engine) collectNow(ctx context.Context, provider payProvider, conn *pay
 				}
 			}
 			for _, id := range spoiled {
-				if _, e := c.keep(s, c.cards(), id, Row{c.Saved.Status: c.Saved.Leaving, c.Saved.Detail: "A void document had an online payment, so this card pays nothing by itself any more. The customer can save one again."}); e != nil {
+				if _, e := c.keep(s, c.cards(), id, Row{c.Saved.Status: c.Saved.Leaving, c.Saved.Detail: "A void document had an online payment, so no card pays this agreement by itself any more."}); e != nil {
 					return e
 				}
 			}
@@ -689,9 +700,13 @@ func (g *patron) savedOffer(c *cashier, route string, x Row, out Row) {
 	card := c.cardOf(&root.state, agreements, y)
 	if card == nil || e != nil || !c.fits(card, conn) {
 		// Somebody who does not see the agreement cannot decide about it.
-		if seen {
+		if _, spoiled := c.voided(&root.state, route, y); seen && !spoiled {
 			out["Words"] = g.a.say(payWords)
 		}
+		return
+	}
+	if waits, spoiled := c.voided(&root.state, route, y); waits || spoiled {
+		// It pays nothing now.
 		return
 	}
 	if !c.covers(&root.state, route, x, card) || !seen && g.payingCard(route, x) == nil {

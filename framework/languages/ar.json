@@ -2902,5 +2902,5 @@
   "This was paid with another key, so its costs may be missing.": "دُفع هذا بمفتاح آخر، لذا قد تنقص تكاليفه.",
   "The card was not charged before another key took over.": "لم يُخصم من البطاقة قبل أن يحل مفتاح آخر محل السابق.",
   "The payment is here, but the card could not be saved: {1}": "وصلت الدفعة، لكن تعذر حفظ البطاقة: {1}",
-  "A void document had an online payment, so this card pays nothing by itself any more. The customer can save one again.": "كانت لمستند ملغى دفعة عبر الإنترنت، لذا لم تعد هذه البطاقة تدفع شيئًا تلقائيًا. يمكن للعميل حفظ بطاقة من جديد."
+  "A void document had an online payment, so no card pays this agreement by itself any more.": "كانت لمستند ملغى دفعة عبر الإنترنت، لذا لم تعد أي بطاقة تدفع هذه الاتفاقية تلقائيًا."
 }

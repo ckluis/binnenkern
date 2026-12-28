@@ -1249,7 +1249,8 @@ func (a *Engine) payStart(ctx context.Context, who *account, accept, route strin
 			}
 			saves := false
 			if agreements, y := c.agreement(s, route, x); save && y != nil {
-				saves = g.sees(agreements.Route, num(y["id"])) != nil
+				_, spoiled := c.voided(s, route, y)
+				saves = !spoiled && g.sees(agreements.Route, num(y["id"])) != nil
 			}
 			for _, y := range c.ofDocument(s, route, id) {
 				old, _ := c.of(y, p.Amount).(float64)
