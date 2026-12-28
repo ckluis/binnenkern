@@ -32,6 +32,7 @@ type view struct {
 	args        url.Values
 	cache       map[string][]Row
 	lists       map[string]*list
+	outward     bool // what is found goes to a model, so private fields do not count
 	byReference map[reference][]Row
 	// chosenZone is the time zone somebody looks at the calendar from.
 	chosenZone string
@@ -251,7 +252,7 @@ func (v *view) search(rows []Row) []Row {
 	}
 	for _, x := range rows {
 		if r != nil {
-			if v.a.mentions(r, v.a.state.find(r.Route, num(x[r.prefix()+"_id"])), q, 0) {
+			if v.a.mentions(r, v.a.state.find(r.Route, num(x[r.prefix()+"_id"])), q, 0, v.outward) {
 				found = append(found, x)
 			}
 		} else if matches(x, q) {

@@ -419,7 +419,7 @@ func (l *list) mentions(r *Resource, alias, word string, depth int) string {
 	for _, f := range l.v.a.searched(r, depth) {
 		col := alias + "." + q(f.Name)
 		switch {
-		case !l.plain(f):
+		case !l.plain(f), l.v.outward && f.withheld():
 		case f.Ref != "":
 			to := l.v.a.resource(f.Ref)
 			if to == nil {
@@ -512,16 +512,17 @@ func (a *Engine) searched(r *Resource, depth int) []Field {
 	return out
 }
 
-// mentions tells whether a record in memory has the words of a search.
-func (a *Engine) mentions(r *Resource, x Row, word string, depth int) bool {
+// mentions tells whether a record in memory has the words of a search. For a
+// model what is private does not count.
+func (a *Engine) mentions(r *Resource, x Row, word string, depth int, outward bool) bool {
 	for _, f := range a.searched(r, depth) {
 		value := x[f.Key]
-		if value == nil || a.closed(f) || a.policy != nil && f.protected() {
+		if value == nil || a.closed(f) || a.policy != nil && f.protected() || outward && f.withheld() {
 			continue
 		}
 		if to := a.resource(f.Ref); f.Ref != "" {
 			if to != nil {
-				if y := a.state.find(f.Ref, num(value)); y != nil && a.mentions(to, y, word, depth+1) {
+				if y := a.state.find(f.Ref, num(value)); y != nil && a.mentions(to, y, word, depth+1, outward) {
 					return true
 				}
 			}

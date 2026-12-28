@@ -30,7 +30,7 @@ func TestMailboxesStayClosed(t *testing.T) {
 	if x := v.rows("talks")[0]; x["tlk_name"] != "[masked]" || x["tlk_start"] != "[masked]" {
 		t.Error("a page gets", x)
 	}
-	if a.mentions(a.resource("talks"), p.talk(1), "walrus", 0) {
+	if a.mentions(a.resource("talks"), p.talk(1), "walrus", 0, false) {
 		t.Error("a search finds what is closed")
 	}
 	for user, title := range map[int]string{1: "Talk #1", 2: "Talk #1"} {

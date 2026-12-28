@@ -1024,7 +1024,7 @@ func (a *Engine) recordsFor(in Row, editor bool) (any, error) {
 	if r == nil || slices.Contains(a.internal(), route) {
 		return nil, fmt.Errorf("there is no list %q, use find first", route)
 	}
-	v := &view{a: a, path: "/" + route, args: url.Values{"q": {argString(in, "words")}}, cache: map[string][]Row{}}
+	v := &view{a: a, path: "/" + route, args: url.Values{"q": {argString(in, "words")}}, cache: map[string][]Row{}, outward: true}
 	rows := v.listOf(route)
 	if name := argString(in, "view"); name != "" {
 		if a.config.Views[route][name] == nil {
