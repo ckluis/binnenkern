@@ -2,8 +2,10 @@ package binnenkern_test
 
 import (
 	"database/sql"
+	"encoding/json"
 	"fmt"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 
@@ -44,7 +46,34 @@ func TestForgottenNameLeavesTheTexts(t *testing.T) {
 		a.token = "ada"
 		a.do("PATCH", "/api/boards/1", `{"brd_version":2,"brd_name":"Shortlist"}`, 200)
 		a.say("ada", 200, "about", "deals/2", "text", "Better than Zoë Quill?")
+		// What was said and done elsewhere stays as it is.
+		told := func() (out []string) {
+			t.Helper()
+			var x struct {
+				Events []struct {
+					Kind string
+					ID   int
+					Text string
+				}
+			}
+			token := a.token
+			a.token = "root"
+			if e := json.Unmarshal([]byte(a.get("/api/snapshot")), &x); e != nil {
+				t.Fatal(e)
+			}
+			a.token = token
+			for _, y := range x.Events {
+				if y.Kind == "deals" && y.ID == 2 && y.Text != "" {
+					out = append(out, y.Text)
+				}
+			}
+			return
+		}
+		before := told()
 		a.do("POST", "/api/actions/wipe", `{"id":1,"version":2}`, 200)
+		if after := told(); len(before) == 0 || !slices.Equal(before, after) {
+			t.Fatal(before, after)
+		}
 
 		a.token = "root"
 		all := a.get("/api/snapshot")
