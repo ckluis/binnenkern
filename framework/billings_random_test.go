@@ -26,11 +26,12 @@ func TestBillingsInAnyOrder(t *testing.T) {
 	dir := leases(t)
 	var a *Engine
 	defer func() { a.Close() }()
+	file := ""
 	begin := func() (e error) {
 		if a != nil {
 			a.Close()
 		}
-		a, e = Open(Options{Dir: dir, File: filepath.Join(t.TempDir(), "state.json"), Now: func() time.Time { return now }, HoldSchedules: true, Identities: []Identity{{Login: "boss", User: 1, Role: "admin", Secret: "boss"}}})
+		a, e = Open(Options{Dir: dir, File: file, Now: func() time.Time { return now }, HoldSchedules: true, Identities: []Identity{{Login: "boss", User: 1, Role: "admin", Secret: "boss"}}})
 		return
 	}
 	text := func(day time.Time) string { return day.Format(time.DateOnly) }
@@ -50,6 +51,7 @@ func TestBillingsInAnyOrder(t *testing.T) {
 	}
 	for n, seed := range seeds {
 		if n%20 == 0 {
+			file = filepath.Join(t.TempDir(), "state.json")
 			if e := begin(); e != nil {
 				t.Fatal(e)
 			}
@@ -289,6 +291,15 @@ func TestBillingsInAnyOrder(t *testing.T) {
 			}
 			check()
 		}
+		// Starting again changes nothing.
+		was := saved(a, id)
+		if e := begin(); e != nil {
+			t.Fatal(strings.Join(note, "; "), ": ", e)
+		}
+		d.a = a
+		if is := saved(a, id); was != is {
+			t.Fatalf("%s: starting again changes\n%s\ninto\n%s", strings.Join(note, "; "), was, is)
+		}
 		// In the end everything that was used is on a bill.
 		if asleep != "" || x()["status"] != "Active" {
 			continue
@@ -314,6 +325,11 @@ func TestBillingsInAnyOrder(t *testing.T) {
 			}
 		}
 	}
+}
+
+// saved is everything there is of an agreement.
+func saved(a *Engine, id int) string {
+	return fmt.Sprintln(a.state.find("leases", id)) + fmt.Sprintln(a.lineRows(a.state, "lease_lines", id)) + strings.Join(strings.Split(fmt.Sprint(a.state.where("dues", a.resource("dues").field("due_lse_fk").Key, float64(id))), "] map["), "\n")
 }
 
 func (d desk) try(method, path, body string) (int, string) {

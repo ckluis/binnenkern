@@ -78,7 +78,10 @@ func TestReadingColumns(t *testing.T) {
 		{"\ufeffDay|Amount\n2026-01-01|1\n", "Day|Amount", 1, 2},
 		// The bank writes something above it.
 		{"Statement\nAccount,12\n\nDay,Amount,Text\n2026-01-01,1,a\n2026-01-02,1,b\n", "Day|Amount|Text", 2, 5},
-		// There is no header.
+		// There is no header, and nothing of the table gets lost.
+		{"WIDGET-1,5\nWIDGET-2,none,shelf A\nWIDGET-3,8,shelf B\nWIDGET-4,9,shelf C\n", "Column 1|Column 2|Column 3", 4, 1},
+		{"Ada,12345\nBob,Baker,Paris\nEve,Cook,Rome\n", "Column 1|Column 2|Column 3", 3, 1},
+		{"2026-01-01,5,x\n2026-01-02,6,x\nPending,Card,,note\n2026-01-03,7,x,y\n2026-01-04,8,x,y\n2026-01-05,9,x,y\n", "Column 1|Column 2|Column 3|Column 4", 6, 1},
 		{"2026-01-01,1\n2026-01-02,2\n", "Column 1|Column 2", 2, 1},
 	} {
 		header, rows, lines, e := readCSV(c.text)

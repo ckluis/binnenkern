@@ -272,23 +272,46 @@ func readCSV(text string) (header []string, rows [][]string, lines []int, e erro
 	}
 	wide, _ := widest(best)
 	at := -1
+	told := func(cell string) bool {
+		_, number := readNumber(cell, ".")
+		_, day := readDate(cell, "dmy")
+		return number || day
+	}
+	var above [][]string
 	for i, row := range best[:min(len(best), 40)] {
 		if filled(row) < max(2, wide-1) {
 			continue
 		}
-		data := slices.ContainsFunc(row, func(cell string) bool {
-			_, number := readNumber(cell, ".")
-			_, day := readDate(cell, "dmy")
-			return number || day
-		})
-		if data && len(row) < wide {
-			// The number of the account, above the header.
+		if !slices.ContainsFunc(row, told) {
+			at = i
+		} else if len(row) < wide {
+			// Perhaps the number of the account, above the header.
+			above = append(above, row)
 			continue
 		}
-		if !data {
-			at = i
-		}
 		break
+	}
+	if at >= 0 && len(above) > 0 {
+		// Nothing of the table may get lost. So this is only the header when some
+		// column below it has numbers or days, and no row above it has them in the
+		// same columns as the table.
+		in := map[int]bool{}
+		for _, row := range best[at+1:] {
+			for i, cell := range row {
+				in[i] = in[i] || told(cell)
+			}
+		}
+		alike := func(row []string) bool {
+			for i, cell := range row {
+				if strings.TrimSpace(cell) != "" && told(cell) != in[i] {
+					return false
+				}
+			}
+			return true
+		}
+		if slices.ContainsFunc(above, alike) || !slices.Contains(slices.Collect(maps.Values(in)), true) {
+			at = -1
+		}
 	}
 	if at >= 0 {
 		for _, cell := range best[at] {

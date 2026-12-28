@@ -14,8 +14,8 @@ import (
 
 // A line joins an agreement that is on its way, and its first day is filled in,
 // moved and emptied between bills and pauses. It is never billed for a period
-// from before it joined, unless somebody says so or nothing was billed yet, and
-// never twice for a day.
+// from before it joined, unless somebody says so or no bill counts, and never
+// twice for a day. Starting the application again changes nothing.
 // Set BK_BILLINGS_ROUNDS for more rounds, and BK_BILLINGS_FIRST for another
 // first one.
 func TestBillingsOfALineThatJoins(t *testing.T) {
@@ -29,15 +29,20 @@ func TestBillingsOfALineThatJoins(t *testing.T) {
 	now := time.Date(2027, 1, 1, 12, 0, 0, 0, time.UTC)
 	dir := leases(t)
 	var a *Engine
+	file := ""
+	begin := func() (e error) {
+		if a != nil {
+			a.Close()
+		}
+		a, e = Open(Options{Dir: dir, File: file, Now: func() time.Time { return now }, HoldSchedules: true, Identities: []Identity{{Login: "boss", User: 1, Role: "admin", Secret: "boss"}}})
+		return
+	}
 	defer func() { a.Close() }()
 	text := func(day time.Time) string { return day.Format(time.DateOnly) }
 	for seed := first; seed < first+rounds; seed++ {
 		if (seed-first)%20 == 0 {
-			if a != nil {
-				a.Close()
-			}
-			var e error
-			if a, e = Open(Options{Dir: dir, File: filepath.Join(t.TempDir(), "state.json"), Now: func() time.Time { return now }, HoldSchedules: true, Identities: []Identity{{Login: "boss", User: 1, Role: "admin", Secret: "boss"}}}); e != nil {
+			file = filepath.Join(t.TempDir(), "state.json")
+			if e := begin(); e != nil {
 				t.Fatal(e)
 			}
 		}
@@ -59,9 +64,9 @@ func TestBillingsOfALineThatJoins(t *testing.T) {
 			}
 			return code == 200
 		}
-		// floor is the first day that may be billed. A line of an agreement of
-		// which nothing was billed yet is there from the start.
-		rests, asleep, floor, ever := map[string]bool{}, "", "9", false
+		// floor is the first day that may be billed. A line without a first day
+		// is there from the start when no bill of the agreement counts.
+		rests, asleep, floor := map[string]bool{}, "", "9"
 		get := func(y Row, name string) any { return y[dues.field(name).Key] }
 		joined := func() string {
 			return argString(a.state.find("lease_lines", help), a.resource("lease_lines").field("lsl_from").Key)
@@ -75,14 +80,14 @@ func TestBillingsOfALineThatJoins(t *testing.T) {
 		}
 		check := func() {
 			t.Helper()
-			if help != 0 && !ever {
-				floor = text(start)
-			}
-			ever = ever || slices.ContainsFunc(a.state.where("dues", dues.field("due_lse_fk").Key, float64(id)), func(y Row) bool {
+			counts := slices.ContainsFunc(a.state.where("dues", dues.field("due_lse_fk").Key, float64(id)), func(y Row) bool {
 				return get(y, "due_bil_fk") != nil && get(y, "due_state") != "Cancelled"
 			})
 			if help == 0 {
 				return
+			}
+			if !counts && joined() == "" {
+				floor = text(start)
 			}
 			fail := func(format string, args ...any) {
 				t.Helper()
@@ -128,7 +133,7 @@ func TestBillingsOfALineThatJoins(t *testing.T) {
 			return code == 200
 		}
 		for range 16 {
-			switch r.IntN(10) {
+			switch r.IntN(11) {
 			case 0, 1, 2:
 				now = now.AddDate(0, 0, r.IntN(45))
 				note = append(note, text(now))
@@ -184,8 +189,102 @@ func TestBillingsOfALineThatJoins(t *testing.T) {
 				if code, _ := d.try("PATCH", fmt.Sprintf("/api/leases/%d", id), fmt.Sprintf(`{"lse_version":%v,"lse_every":%q}`, x()["version"], every)); code == 200 {
 					note = append(note, every)
 				}
+			case 10:
+				was := saved(a, id)
+				if e := begin(); e != nil {
+					t.Fatal(strings.Join(note, "; "), ": ", e)
+				}
+				d.a, note = a, append(note, "start again")
+				if is := saved(a, id); was != is {
+					t.Fatalf("%s: that changes\n%s\ninto\n%s", strings.Join(note, "; "), was, is)
+				}
 			}
 			check()
 		}
+	}
+}
+
+// Opening the application leaves an agreement as somebody saved it: a change
+// from before its first bill is not refused, no line gets a first day, and what
+// is billed afterwards is the same as without opening it again.
+func TestBillingsAfterStartingAgain(t *testing.T) {
+	for _, again := range []bool{false, true} {
+		now := time.Date(2027, 1, 1, 12, 0, 0, 0, time.UTC)
+		dir, file := leases(t), filepath.Join(t.TempDir(), "state.json")
+		var d desk
+		begin := func() {
+			t.Helper()
+			if d.a != nil {
+				d.a.Close()
+			}
+			a, e := Open(Options{Dir: dir, File: file, Now: func() time.Time { return now }, HoldSchedules: true, Identities: []Identity{{Login: "boss", User: 1, Role: "admin", Secret: "boss"}}})
+			if e != nil {
+				t.Fatal(e)
+			}
+			d = desk{t, a}
+		}
+		perhaps := func() {
+			t.Helper()
+			if again {
+				begin()
+			}
+		}
+		act := func(name, route string, id int, more string) {
+			t.Helper()
+			d.post("boss", "/api/actions/"+name, fmt.Sprintf(`{"id":%d,"version":%v%s}`, id, d.a.state.find(route, id)["version"], more), 200)
+		}
+		begin()
+		dues := d.a.resource("dues")
+		// billed gives the days, the quantity and the price of the charges of an
+		// agreement that are not empty.
+		billed := func(id int) (out []string) {
+			for _, y := range d.a.state.where("dues", dues.field("due_lse_fk").Key, float64(id)) {
+				get := func(name string) any { return y[dues.field(name).Key] }
+				if get("due_share").(float64) > 0 {
+					out = append(out, fmt.Sprint(get("due_kind"), " ", get("due_from"), "..", get("due_through"), " ", get("due_price")))
+				}
+			}
+			slices.Sort(out)
+			return
+		}
+		want := func(id int, all ...string) {
+			t.Helper()
+			if got := billed(id); !slices.Equal(got, all) {
+				t.Errorf("started again %v, agreement %d: %q, wanted %q", again, id, got, all)
+			}
+		}
+		one := `"lease_lines":[{"lsl_name":"Seat","lsl_quantity":1,"lsl_price":31}]}`
+
+		// A change from before the first bill.
+		d.post("boss", "/api/leases", `{"lse_name":"A","lse_next":"2027-01-01",`+one, 200)
+		act("bill", "leases", 1, "")
+		perhaps()
+		act("extend", "leases", 1, `,"due_lsl_fk":1,"due_to":3,"due_from":"2026-12-16"`)
+		before := billed(1)
+		perhaps()
+		want(1, before...)
+
+		// A pause on the day of the only bill, which is taken back.
+		d.post("boss", "/api/leases", `{"lse_name":"B","lse_start":"2027-01-01","lse_next":"2027-01-01",`+one, 200)
+		act("bill", "leases", 2, "")
+		act("pause", "leases", 2, "")
+		act("cancel", "bills", 2, "")
+		perhaps()
+		now = time.Date(2027, 1, 10, 12, 0, 0, 0, time.UTC)
+		act("resume", "leases", 2, `,"lse_next":"2027-01-10"`)
+		act("bill", "leases", 2, "")
+		want(2, "Period 2027-01-10..2027-02-09 31", "Period 2027-02-10..2027-03-09 31")
+
+		// A start that is put right.
+		d.post("boss", "/api/leases", `{"lse_name":"C","lse_start":"2027-01-01","lse_next":"2027-01-01",`+one, 200)
+		act("bill", "leases", 3, "")
+		perhaps()
+		act("cancel", "bills", 4, "")
+		perhaps()
+		d.patch("boss", "/api/leases/3", fmt.Sprintf(`{"lse_version":%v,"lse_start":"2026-12-01"}`, d.a.state.find("leases", 3)["version"]))
+		if got := billed(3); len(got) == 0 || !strings.HasPrefix(got[0], "Period 2026-12-01..") {
+			t.Errorf("started again %v: %q", again, got)
+		}
+		d.a.Close()
 	}
 }
