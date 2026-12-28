@@ -71,7 +71,10 @@ type Field struct {
 	// existed. An updated application copies it once.
 	Was string `json:"was,omitempty"`
 	// While names a view of this resource. The value is kept only for records in
-	// it, such as orders that still wait, and is empty for the others.
+	// it, such as orders that still wait, and is empty for the others. With From
+	// it lets a copied value move along with its source for as long as the record
+	// is in the view, unless it was given another one. On a line the view is of
+	// the document.
 	While string `json:"while,omitempty"`
 	// Keep leaves the last value on a record that is no longer in that view, such
 	// as the stock at the moment that something was booked.

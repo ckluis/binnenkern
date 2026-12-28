@@ -576,7 +576,7 @@ func (p *parting) bookedSince() error {
 			return refuse(n.movable)
 		}
 	}
-	for _, x := range p.repicked() {
+	for _, x := range p.repicked(false) {
 		if p.among(list, x) {
 			return refuse(x)
 		}
@@ -585,14 +585,26 @@ func (p *parting) bookedSince() error {
 }
 
 // repicked lists older records of which somebody chose the customer again since
-// the merge, and those of which nobody can tell.
-func (p *parting) repicked() (out []movable) {
+// the merge, and those of which nobody can tell. With copied it also lists those
+// in which a value changed that comes from the customer.
+func (p *parting) repicked(copied bool) (out []movable) {
 	for _, x := range p.order {
 		if _, ok := p.at[x]; ok || x.ID > p.j.Last[x.Route] || p.s.find(x.Route, x.ID) == nil {
 			continue
 		}
-		links := p.changed[x]
-		if slices.ContainsFunc(p.belongs(p.a.resource(x.Route)), func(f Field) bool {
+		links, r := p.changed[x], p.a.resource(x.Route)
+		own := p.belongs(r)
+		if copied {
+			for _, f := range r.Fields {
+				if slices.ContainsFunc(f.sources(), func(from string) bool {
+					link, _, _ := strings.Cut(from, ".")
+					return r.field(link).Ref == p.r.Route
+				}) {
+					own = append(own, f)
+				}
+			}
+		}
+		if slices.ContainsFunc(own, func(f Field) bool {
 			_, ok := links.was[f.Name]
 			return ok || links.unclear
 		}) {
@@ -678,7 +690,7 @@ func (p *parting) recopy(merged Row, other int) error {
 			return e
 		}
 	}
-	for _, x := range p.repicked() {
+	for _, x := range p.repicked(true) {
 		if e := look(x, side(p.goes[x])); e != nil {
 			return e
 		}

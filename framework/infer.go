@@ -343,7 +343,11 @@ func (a *Engine) checkLinks(r *Resource, f Field) error {
 			return fmt.Errorf("%s cannot follow %s, which depends on it", f.Name, f.Follows)
 		}
 	}
-	if f.While != "" && (f.Follows == "" || !a.steady(r.Route, f.While)) {
+	at := r.Route
+	if f.Follows == "" && a.isLine(at) {
+		at = a.config.Lines[at].Parent
+	}
+	if f.While != "" && (f.Follows == "" && (f.From == "" || f.Derived || f.Join != "" || len(f.scales()) != 0 || f.protected()) || !a.steady(at, f.While)) {
 		return fmt.Errorf("%s names unknown view %s", f.Name, f.While)
 	}
 	if f.Keep && f.While == "" {
@@ -412,6 +416,9 @@ func (f Field) linked(r *Resource, name string) string {
 func (a *Engine) keepUp(s *State, r Resource, before, x Row) error {
 	if s.draft != "" {
 		return nil
+	}
+	if e := a.moveAlong(s, r, before, x); e != nil {
+		return e
 	}
 	for i := range a.model {
 		child := &a.model[i]

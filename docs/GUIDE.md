@@ -162,6 +162,8 @@ A workflow `Create` step takes `Lines` to copy or compose child rows. `Each` rep
 
 `Of` is the link of the line, `Lines` are the lines of the record behind it, and each of those names a part in `As`. The `Amounts` are divided by `Share`, and the last part takes what rounding leaves. Other values, such as the taxed amount, are the same on every part. A record without parts leaves the line as it is.
 
+A document that repeats an old one should not repeat an old tax. `"Today": ["ivl_txc_fk"]` on a rule for lines gives that link the value the new document copies by itself, such as the tax of the customer or the product now. When that differs from the old line, the history of the new document shows both. When neither gives a value, the old one stays, because then somebody entered it. A credit or a return has to keep what it corrects, so leave it out there.
+
 Two more keys belong to a workflow `Create`. `Each` with a line resource creates one record per line, such as a stock movement for every delivered product. The lines may belong to the source record or to a document made earlier in the same run. `If` names a value, and nothing is created when that value is zero, false or empty.
 
 `Each` and `Lines` go together when every new document needs the same lines, such as one request for each supplier:
@@ -2885,6 +2887,14 @@ With [books in several currencies](#give-a-company-books-in-another-currency) tw
 Every booked order of a customer over the limit has a value above zero. When a payment arrives, all of them change in the same save. Outside the view the value is empty. An action whose `Scope` asks for zero refuses the others, and says its `Refusal`. The app refuses to start when the followed total depends on the value that follows it.
 
 Several rules with `Marks` can fill one document. The action is offered when any of them finds something.
+
+On a field that copies with `from`, `while` lets the value move along for as long as the record is in the view. Subscriptions that run then take the new tax of their customer, and on a line the view is of its document:
+
+```json
+{"name": "rin_txc_fk", "from": "rin_acc_fk.acc_txc_own_fk", "while": "going", "optional": true}
+```
+
+A record that was given another value than its source had keeps it, and the history of the record shows each move. Records from before you add `while` stay as they are until the source changes again.
 
 With `"keep": true` next to `while`, the value stays as it was when the record left the view. A draft then follows the stock of today, and what was posted keeps the number it was posted with.
 

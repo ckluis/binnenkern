@@ -75,6 +75,10 @@ type LineRule struct {
 	// Parts divides a line over what the record it names is made of, such as the
 	// tax of a sale over the state and the city.
 	Parts *LineParts `json:"Parts,omitempty"`
+	// Today names values that a line of a repeated document gets anew, such as
+	// the tax of a customer that changed since. The history of the new document
+	// tells what was different. When nothing gives a value, the old one stays.
+	Today []string `json:"Today,omitempty"`
 }
 
 // EarlyAmount is what settles a line of a Spread through the day Until, when the
@@ -101,6 +105,9 @@ type record struct {
 }
 
 const newRecord = "$new."
+
+// wasBefore holds what a line had on the document it repeats.
+const wasBefore = "@was"
 
 // counterpart finds the field that ties at most one record of a route to a
 // record of the source, such as the one bill of a receipt. The reference has
@@ -704,6 +711,11 @@ func (a *Engine) checkCreate(r *Resource, w *Rule, made []string) bool {
 				return false
 			}
 		}
+		for _, name := range rule.Today {
+			if f := into.field(name); f == nil || f.Ref == "" || f.From == "" || f.protected() || rule.Values[name] == nil || rule.Merge || rule.Parts != nil || rule.Spread != "" || len(rule.Net) != 0 || len(rule.Inputs) != 0 {
+				return false
+			}
+		}
 		for name, value := range rule.Values {
 			if name == a.config.Lines[rule.Into].Link || !a.fillsIn(into, name, value, made, from...) {
 				return false
@@ -762,7 +774,7 @@ func (a *Engine) create(s *State, w *Rule, r *Resource, x Row, made map[string]i
 	a.resource(w.Create).usual(values)
 	maps.Copy(values, inputs)
 	alongOwn(s, r, x, a.resource(w.Create), values)
-	lines := map[string][]Row{}
+	lines, changed := map[string][]Row{}, []any{}
 	marks, marking := map[*Resource]map[int]string{}, false
 	for _, rule := range w.Lines {
 		if rule.Marks != "" {
@@ -803,6 +815,15 @@ func (a *Engine) create(s *State, w *Rule, r *Resource, x Row, made map[string]i
 				}
 				marks[from[0].resource][num(from[0].row["id"])] = rule.Marks
 			}
+			for _, name := range rule.Today {
+				f := *into.field(name)
+				if now := a.today(s, *a.resource(w.Create), values, *into, line, f); now != nil && !alike(now, line[name]) {
+					// It is taken off again before the document is saved.
+					was, _ := line[wasBefore].([]any)
+					line[wasBefore] = append(was, map[string]any{"field": f.Name, "from": line[name], "to": now})
+					line[name] = now
+				}
+			}
 			if rule.Merge && merge(into, added, line, rule.Adds...) {
 				continue
 			}
@@ -831,7 +852,13 @@ func (a *Engine) create(s *State, w *Rule, r *Resource, x Row, made map[string]i
 			entered = rule.Inputs
 		}
 		for _, line := range added {
+			was, _ := line[wasBefore].([]any)
+			delete(line, wasBefore)
 			if n, _ := line[rule.Nonzero].(float64); rule.Nonzero == "" || n != 0 {
+				for _, one := range was {
+					one.(map[string]any)["line"], one.(map[string]any)["id"] = rule.Into, len(lines[rule.Into])
+					changed = append(changed, one)
+				}
 				atHome(wanted, rule.Into, line, entered...)
 				lines[rule.Into] = append(lines[rule.Into], line)
 			}
@@ -860,6 +887,13 @@ func (a *Engine) create(s *State, w *Rule, r *Resource, x Row, made map[string]i
 	if e != nil {
 		return nil, e
 	}
+	for _, one := range changed {
+		m := one.(map[string]any)
+		m["id"] = a.lineRows(*s, m["line"].(string), num(document["id"]))[m["id"].(int)]["id"]
+	}
+	if len(changed) > 0 {
+		a.happened(s, *a.resource(w.Create), num(document["id"]), "Took values of today", changed)
+	}
 	for each, ids := range marks {
 		for _, id := range slices.Sorted(maps.Keys(ids)) {
 			if _, e = a.settleRow(s, *each, id, Row{each.field(ids[id]).Key: document["id"]}); e != nil {
@@ -873,6 +907,37 @@ func (a *Engine) create(s *State, w *Rule, r *Resource, x Row, made map[string]i
 		}
 	}
 	return document, nil
+}
+
+// today reads what a line of a new document copies by itself, or nothing when
+// no record gives a value.
+func (a *Engine) today(s *State, doc Resource, values Row, into Resource, line Row, f Field) any {
+	keyed := func(r Resource, in Row) Row {
+		out := Row{}
+		for name, v := range in {
+			if f := r.field(name); f != nil {
+				out[f.Key] = v
+			}
+		}
+		return out
+	}
+	head, own := keyed(doc, values), keyed(into, line)
+	for _, from := range f.sources() {
+		link, key, _ := strings.Cut(from, ".")
+		v := any(nil)
+		if link == a.config.Lines[into.Route].Link {
+			g := *doc.field(key)
+			if v = head[g.Key]; v == nil && g.From != "" {
+				v = a.inherited(*s, doc, g, head)
+			}
+		} else {
+			v = a.copied(*s, into, from, own)
+		}
+		if v != nil {
+			return v
+		}
+	}
+	return nil
 }
 
 // usual leaves out empty values that a field can fill in by itself, such as the
