@@ -295,6 +295,36 @@ func TestAssistantFindsHowToChangeAField(t *testing.T) {
 	}
 }
 
+// What is private stays away from the model, which hears that it does not see it
+// and does not take it for empty.
+func TestAssistantSaysWhatItCannotSee(t *testing.T) {
+	a := newAdvice(t, `{"name":"dea_stage"`, `{"name":"dea_email","label":"Email address","type":"string","description":"A field.","optional":true,"privacy":{"class":"personal","subject":"customer","purpose":"sales"}},{"name":"dea_stage"`)
+	a.token = "root"
+	a.do("PATCH", "/api/deals/1", `{"dea_version":1,"dea_email":"zoe.quill@shop.example"}`, 200)
+	for _, who := range []string{"root", "ada"} {
+		a.will(uses("records", `{"list":"deals"}`, "story", `{"record":"DEA-1"}`, "look", `{"name":"get_deals","in":{"id":1}}`, "find", `{"words":"deals"}`, "records", `{"list":"deals","field":"dea_email","op":"missing"}`, "records", `{"list":"deals","order":"dea_email"}`), replies("I cannot see that."))
+		a.ask(who, "What is the email address of zoe.quill@shop.example in DEA-1?")
+		q := a.model.got[len(a.model.got)-1]
+		said := q.Said[len(q.Said)-6:]
+		for i, x := range said {
+			if strings.Contains(x.Text, "quill") {
+				t.Errorf("%s: %d has the address: %s", who, i, x.Text)
+			}
+			if i < 4 {
+				if !strings.Contains(x.Text, `"not_shown":["Email address"]`) {
+					t.Errorf("%s: %d does not say what is missing: %s", who, i, x.Text)
+				}
+			}
+			if i > 3 && (!x.Wrong || who == "root" && !strings.Contains(x.Text, "does not mean that it is empty")) {
+				t.Errorf("%s: %d: %+v", who, i, x)
+			}
+		}
+		if raw := fmt.Sprint(q.Said); strings.Contains(raw, "zoe.quill") || !strings.Contains(raw, "[redacted]") || !strings.Contains(q.Rules, "not_shown") || !strings.Contains(q.Rules, "[redacted] stands for") {
+			t.Error(raw, q.Rules)
+		}
+	}
+}
+
 func TestAssistantHasTheRightsOfThePerson(t *testing.T) {
 	a := newAdvice(t)
 	// Cy sees no deals, whatever the model tries.

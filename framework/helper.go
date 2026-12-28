@@ -192,6 +192,9 @@ func (a *Engine) recordRow(r *Resource, id int, editor bool) (Row, error) {
 		return nil, e
 	}
 	item := Row{"number": numberOf(r, id)}
+	if names := r.notShown(); len(names) > 0 {
+		item["not_shown"] = names
+	}
 	for key, value := range y.(Row) {
 		if value != nil {
 			item[key] = value
@@ -206,6 +209,17 @@ func (a *Engine) recordRow(r *Resource, id int, editor bool) (Row, error) {
 		}
 	}
 	return item, nil
+}
+
+// notShown names the fields that never go to a model, so that it can say so
+// instead of taking them for empty.
+func (r *Resource) notShown() (names []string) {
+	for _, f := range r.Fields {
+		if f.Privacy != nil && f.Privacy.Class == "personal" {
+			names = append(names, f.Label)
+		}
+	}
+	return
 }
 
 // writingTasks are what the assistant does with a text in a form.
