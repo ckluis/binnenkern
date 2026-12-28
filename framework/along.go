@@ -159,3 +159,21 @@ func (a *Engine) gaveThen(s *State, doc Resource, id, line int, child Resource, 
 	}
 	return alike(now, v)
 }
+
+// gaveBefore tells whether a record got a value from what it linked to until
+// now, and not from a person.
+func (a *Engine) gaveBefore(s *State, r Resource, f Field, before Row, v any) bool {
+	if alike(v, a.inherited(*s, r, f, before)) {
+		return true
+	}
+	doc, id, line := r, num(before["id"]), 0
+	if l, ok := a.config.Lines[r.Route]; ok {
+		doc, id, line = *a.resource(l.Parent), num(before[r.field(l.Link).Key]), id
+	}
+	// The other record can have changed since.
+	return slices.ContainsFunc(f.sources(), func(from string) bool {
+		link, key, _ := strings.Cut(from, ".")
+		via := r.field(link)
+		return f.Join == "" && !strings.Contains(key, " ") && before[via.Key] != nil && a.gaveThen(s, doc, id, line, r, &f, via, before, key, v)
+	})
+}

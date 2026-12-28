@@ -960,7 +960,7 @@ func (a *Engine) fill(s *State, r Resource, before, x, input Row, create bool) {
 		if f.Once && !create {
 			continue
 		}
-		sources, moved, looked := f.sources(), create, false
+		sources, moved, looked, another := f.sources(), create, false, false
 		for _, from := range sources {
 			link, _, _ := strings.Cut(from, ".")
 			via := r.field(link)
@@ -971,6 +971,7 @@ func (a *Engine) fill(s *State, r Resource, before, x, input Row, create bool) {
 				looked = true
 			} else {
 				moved = true
+				another = another || !create && x[via.Key] != nil
 			}
 		}
 		for _, name := range f.scales() {
@@ -999,6 +1000,11 @@ func (a *Engine) fill(s *State, r Resource, before, x, input Row, create bool) {
 			}
 			if v := a.inherited(*s, r, f, x); v != nil {
 				x[f.Key] = v
+			} else if another && (f.Optional || f.Default != nil) && (x[f.Key] == nil || a.gaveBefore(s, r, f, before, x[f.Key])) {
+				// The tax or the address of one customer is not that of the next.
+				if delete(x, f.Key); f.Default != nil {
+					x[f.Key] = a.defaultFor(f)
+				}
 			}
 		}
 		if create && f.Default != nil && x[f.Key] == nil {
