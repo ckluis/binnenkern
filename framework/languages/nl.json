@@ -3181,5 +3181,8 @@
   "{1} pays each invoice on the day it is due.": "{1} betaalt elke factuur op de dag dat die betaald moet zijn.",
   "{1} pays this automatically on {2}. You can also pay now.": "{1} betaalt dit automatisch op {2}. Je kunt ook nu betalen.",
   "{1} was refused, so this is not paid yet. Pay it here, with the same card or another one.": "{1} is geweigerd, dus dit is nog niet betaald. Betaal het hier, met dezelfde kaart of een andere.",
-  "{1} was refused. We try it again in a few days, or you pay here now.": "{1} is geweigerd. We proberen het over een paar dagen opnieuw, of je betaalt hier nu."
+  "{1} was refused. We try it again in a few days, or you pay here now.": "{1} is geweigerd. We proberen het over een paar dagen opnieuw, of je betaalt hier nu.",
+  "The money did not reach the customer.": "Het geld is niet bij de klant aangekomen.",
+  "The provider reports money that cannot be kept here: {1}": "De aanbieder meldt geld dat hier niet vastgelegd kan worden: {1}",
+  "The test was over before this ended.": "De test was voorbij voordat dit klaar was."
 }

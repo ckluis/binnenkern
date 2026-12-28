@@ -747,7 +747,9 @@ func (a *Engine) payPause(id int, why error) {
 		if y == nil || c.of(y, c.Payments.Waits) == true && a.now().Before(c.time(y, c.Payments.Next)) {
 			return errPaySame
 		}
-		if c.of(y, c.Payments.Waits) != true && c.of(y, c.Payments.Status) != payPaid && c.of(y, c.Payments.Status) != payWorking && c.of(y, c.Payments.Status) != payOpen {
+		var t *payTrouble
+		if c.of(y, c.Payments.Waits) != true && errors.As(why, &t) {
+			// The provider answered, and that is kept already.
 			return errPaySame
 		}
 		_, e := c.keep(s, c.list, id, Row{c.Payments.Waits: true, c.Payments.Next: stamp(a.now().Add(time.Hour)), c.Payments.Detail: clipped(why.Error(), 400)})

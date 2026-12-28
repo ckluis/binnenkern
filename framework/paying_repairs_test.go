@@ -7,6 +7,10 @@ import (
 	"time"
 )
 
+// another makes room for one more workspace in a test. The database has only one,
+// so the next ones are kept in files.
+func another(t *testing.T) { t.Setenv("BK_PORTAL_TEST_DATABASE", "") }
+
 // paid is an offer that Zoe paid, and what the provider knows about it.
 func (x *counter) paid(how string) (offer int, intent Row) {
 	x.t.Helper()
@@ -130,6 +134,7 @@ func TestPayingAfterATest(t *testing.T) {
 		if x.payment(1)["status"] != payEnded || x.payment(2)["status"] != payOpen || x.payment(2)["test"] == true {
 			t.Fatal(how, x.payment(1), x.payment(2))
 		}
+		another(t)
 	}
 	// A page that Stripe does not know any more is over within the hour.
 	x := newCounter(t, true)
@@ -189,6 +194,7 @@ func TestPayingRefundsThatFail(t *testing.T) {
 			t.Fatal(status, y)
 		}
 		x.opens(1, 0)
+		another(t)
 	}
 }
 
