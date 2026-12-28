@@ -319,20 +319,28 @@ func (a *Engine) checkSchedules() error {
 	return nil
 }
 
-// linkTo is the only field of a resource that refers to another.
+// linkTo is the only field of a resource that refers to another. A link that is
+// copied from a record it follows only counts when there is no other.
 func (a *Engine) linkTo(route, to string) *Field {
-	var link *Field
-	if r := a.resource(route); r != nil {
+	r := a.resource(route)
+	if r == nil {
+		return nil
+	}
+	for _, copied := range []bool{false, true} {
+		var link *Field
 		for i := range r.Fields {
-			if r.Fields[i].Ref == to {
+			if f := &r.Fields[i]; f.Ref == to && (f.Follows != "") == copied {
 				if link != nil {
 					return nil
 				}
-				link = &r.Fields[i]
+				link = f
 			}
 		}
+		if link != nil {
+			return link
+		}
 	}
-	return link
+	return nil
 }
 
 // chosenBy lists the records a schedule concerns today.
