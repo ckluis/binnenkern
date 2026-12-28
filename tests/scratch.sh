@@ -60,14 +60,18 @@ scratch_db() {
 }
 drop_db() { scratch_drop "$db"; }
 
-# One of the runners of together. Whoever makes the directory of a name first
-# has it, so a runner that is ready takes the next one.
+# Makes a file that only one of several processes can make. The mkdir of some
+# systems tells two of them that they made the same directory.
+scratch_claim() { (set -o noclobber; : >"$1") 2>/dev/null; }
+
+# One of the runners of together. Whoever claims a name first has it, so a
+# runner that is ready takes the next one.
 scratch_runner() {
   local command=$1 name out="$scratch/together/out.$2" job="" code began
   shift 2
   trap 'kill $job 2>/dev/null; exit 143' TERM
   for name; do
-    mkdir "$scratch/together/$name" 2>/dev/null || continue
+    scratch_claim "$scratch/together/$name.taken" || continue
     began=$SECONDS
     # Without a clean database the test does not count.
     if scratch_drop "$db" && createdb -w "$db" >"$out" 2>&1; then
@@ -78,11 +82,11 @@ scratch_runner() {
       code=1
     fi
     # What a test says stays in one piece.
-    until mkdir "$scratch/together/.speaks" 2>/dev/null; do sleep .05; done
+    until scratch_claim "$scratch/together/.speaks"; do sleep .05; done
     cat "$out"
     [[ $code == 0 ]] || echo "FAILED $name with $code after $((SECONDS - began)) seconds"
-    rmdir "$scratch/together/.speaks"
-    if [[ $code == 0 ]]; then touch "$scratch/together/$name/passed"; fi
+    rm -f "$scratch/together/.speaks"
+    if [[ $code == 0 ]]; then touch "$scratch/together/$name.passed"; fi
   done
   scratch_drop "$db"
 }
@@ -102,7 +106,7 @@ together() {
   wait $scratch_pid || true
   scratch_pid=""
   # Every name has to have passed. A runner that stopped halfway shows here too.
-  for name; do [[ -e "$scratch/together/$name/passed" ]] || wrong="$wrong $name"; done
+  for name; do [[ -e "$scratch/together/$name.passed" ]] || wrong="$wrong $name"; done
   if [[ -n "$wrong" ]]; then echo "FAILED:$wrong"; return 1; fi
   echo "all $# passed"
 }
