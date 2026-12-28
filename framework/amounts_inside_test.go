@@ -312,3 +312,59 @@ func TestDaysOfARound(t *testing.T) {
 		}
 	}
 }
+
+// A statement lists its documents by day, then by list and number, and the
+// balance beside each one is what the party owed after it.
+func TestRunningBalance(t *testing.T) {
+	field := func(name, kind, ref string) Field { return Field{Name: name, Key: name[4:], Type: kind, Ref: ref} }
+	parties := Resource{Route: "parties", Table: "party_par", Fields: []Field{field("par_id", "integer", ""), field("par_name", "string", "")}}
+	bills := Resource{Route: "bills", Table: "bill_bil", Fields: []Field{field("bil_id", "integer", ""), field("bil_name", "string", ""), field("bil_party", "integer", "parties"), field("bil_day", "date", ""), field("bil_total", "number", ""), field("bil_fee", "number", "")}}
+	receipts := Resource{Route: "receipts", Table: "receipt_rec", Fields: []Field{field("rec_id", "integer", ""), field("rec_name", "string", ""), field("rec_party", "integer", "parties"), field("rec_day", "date", ""), field("rec_total", "number", "")}}
+	a := &Engine{model: []Resource{parties, bills, receipts}, config: Config{Statements: map[string]Statement{"account": {Party: "parties", Entries: []StatementEntry{
+		{Resource: "bills", Party: []string{"bil_party"}, Date: "bil_day", Amount: "bil_total", Label: "Bill"},
+		{Resource: "receipts", Party: []string{"rec_party"}, Date: "rec_day", Amount: "rec_total", Less: true, Label: "Receipt"},
+		{Resource: "bills", Party: []string{"bil_party"}, Date: "bil_day", Amount: "bil_fee", Label: "Fee"},
+	}}}}}
+	bill := func(id, party float64, day any, total, fee float64) Row {
+		return Row{"id": id, "name": "B", "party": party, "day": day, "total": total, "fee": fee}
+	}
+	receipt := func(id float64, day string, total float64) Row {
+		return Row{"id": id, "name": "R", "party": 1.0, "day": day, "total": total}
+	}
+	a.state = State{Rows: map[string][]Row{"parties": {{"id": 1.0, "name": "Ann"}, {"id": 2.0, "name": "Bo"}},
+		"bills":    {bill(4, 1, "2026-03-02", 40.4, 0), bill(2, 1, "2026-03-02", 20.2, 1.5), bill(1, 1, "2026-02-10", 10.1, 0), bill(3, 1, nil, 5, 0), bill(5, 2, "2026-03-02", 900, 0), bill(6, 1, "2026-03-09", -7, 0)},
+		"receipts": {receipt(1, "2026-03-02", 30), receipt(2, "2026-02-28", 12), receipt(3, "2026-03-05", 25)}}}
+	show := func(period string, newest int) string {
+		t.Helper()
+		x, e := a.statement("account", 1, period, true, newest)
+		if e != nil {
+			t.Fatal(e)
+		}
+		early := x["earlier"].(Row)
+		out := fmt.Sprint(x["opening"], " +", x["plus"], " -", x["less"], " =", x["closing"], " of ", x["count"], ", earlier ", early["count"], " ", early["balance"])
+		for _, row := range x["rows"].([]Row) {
+			out += fmt.Sprint("; ", row["date"], " ", row["label"], " ", row["id"], " +", row["plus"], " -", row["less"], " =", row["balance"])
+		}
+		return out
+	}
+	const march = "; 2026-03-02 Bill 2 +20.2 -0 =23.3; 2026-03-02 Fee 2 +1.5 -0 =24.8; 2026-03-02 Bill 4 +40.4 -0 =65.2; 2026-03-02 Receipt 1 +0 -30 =35.2"
+	const later = "; 2026-03-05 Receipt 3 +0 -25 =10.2; 2026-03-09 Bill 6 +-7 -0 =3.2"
+	for _, x := range []struct {
+		period string
+		newest int
+		want   string
+	}{
+		{"", 0, "5 +72.2 -74 =3.2 of 8, earlier 0 5; 2026-02-10 Bill 1 +10.1 -0 =15.1; 2026-02-28 Receipt 2 +0 -12 =3.1" + march + later},
+		{"2026-03", 0, "3.1 +62.1 -62 =3.2 of 6, earlier 0 3.1" + march + later},
+		{"2026-02", 0, "5 +10.1 -12 =3.1 of 2, earlier 0 5; 2026-02-10 Bill 1 +10.1 -0 =15.1; 2026-02-28 Receipt 2 +0 -12 =3.1"},
+		// As many as there are, one fewer, and a day that is cut in two.
+		{"2026-03", 6, "3.1 +62.1 -62 =3.2 of 6, earlier 0 3.1" + march + later},
+		{"2026-03", 2, "3.1 +62.1 -62 =3.2 of 6, earlier 4 35.2" + later},
+		{"2026-03", 3, "3.1 +62.1 -62 =3.2 of 6, earlier 3 65.2; 2026-03-02 Receipt 1 +0 -30 =35.2" + later},
+		{"2026-03-02..2026-03-05", 1, "3.1 +62.1 -55 =10.2 of 5, earlier 4 35.2; 2026-03-05 Receipt 3 +0 -25 =10.2"},
+	} {
+		if got := show(x.period, x.newest); got != x.want {
+			t.Errorf("%q, %d:\n got %s\nwant %s", x.period, x.newest, got, x.want)
+		}
+	}
+}

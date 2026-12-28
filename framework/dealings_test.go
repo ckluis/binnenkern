@@ -391,11 +391,26 @@ func TestCompaniesTogether(t *testing.T) {
 	a.token = "both"
 	has(t, a.do("GET", "/app/sum?period=2026", "", 200), "partial false any true")
 
+	// Goods and a service at once: the service has no part in what goods cost.
+	a.token = "admin"
+	entry("", "2026-07-01", to, 11, 770, 40, -700, 22, -70)
+	entry("", "2026-07-01", to, 50, 300, 12, -300)
+	entry(there, "2026-07-01", from, 12, 500, 60, 200, 13, 70, 20, -770)
+	check("2026-07", "12", 480)
+	check("2026-07", "50", 120)
+	check("2026-07", "60", 10)
+	check("2026-07", "40", -300)
+	// What is on the way in both directions adds up.
+	entry("", "2026-08-01", to, 11, 100, 40, -100)
+	entry(there, "2026-08-01", from, 11, 40, 40, -40)
+	_, page = sums("2026-08")
+	has(t, page, "; Tools &amp; Co Harbour 1110 970 140 140 0 ;")
+	check("2026-08", "11", 0)
+
 	// Lists that stay in PostgreSQL answer the same from their totals per day.
 	if o.DatabaseURL == "" {
 		return
 	}
-	a.token = "admin"
 	periods, near := []string{"2026-02", "2026-03", "2026-04", "2026-05", "2026-Q2", "2026", "all"}, map[string]string{}
 	for _, p := range periods {
 		near[p] = a.do("GET", "/app/sum?period="+p, "", 200)
