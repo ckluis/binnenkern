@@ -1339,6 +1339,7 @@
   "The session is not there any more.",
   "The session was closed before this arrived.",
   "The settings changed in the meantime. Sign in again.",
+  "The settings of your company at OpenRouter allow only providers that keep no data, and none that they allow has this model. An administrator can change that at {1}, or choose another model.",
   "The settings of your company at OpenRouter block every provider of this model. An administrator can change that at {1}, or choose another model.",
   "The settings of your company at OpenRouter block this model. They may allow only some providers, or only those that keep no data. An administrator can change that at {1}, or choose another model.",
   "The settings of your company at OpenRouter leave no model for the assistant. Look at the providers it allows and at what they may keep, at {1}, and try again.",

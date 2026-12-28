@@ -337,6 +337,7 @@ func (r *remote) trouble(status int, raw []byte) error {
 			Code, Status  any
 			Metadata      struct {
 				Limit string `json:"limit_source"`
+				Step  string `json:"failed_routing_step"`
 			}
 		} `json:"error"`
 	}
@@ -355,7 +356,7 @@ func (r *remote) trouble(status int, raw []byte) error {
 	case status == 401, status == 400 && (strings.Contains(message, "api key not valid") || strings.Contains(message, "api_key_invalid")):
 		t.text = r.name + " does not accept the key of your company. An administrator can connect the assistant again."
 	case status == 404 && r.id == "openrouter":
-		t.text = blockedAt(message)
+		t.text = blockedAt(strings.ToLower(x.Error.Metadata.Step), message)
 	case status == 404:
 		t.text = r.name + " does not offer this model to your company. An administrator can choose another one."
 	case status == 429:
@@ -374,15 +375,18 @@ func (r *remote) trouble(status int, raw []byte) error {
 // may keep. Both decide which models it can use.
 const openrouterSettings = "https://openrouter.ai/settings/privacy"
 
-// blockedAt says why OpenRouter found nobody to run a model. It has no codes
-// for that, only words, so another wording gives the general reason.
-func blockedAt(message string) string {
+// blockedAt says why OpenRouter found nobody to run a model. It names the
+// step that left no provider. The words are for more detail, and for an answer
+// without a step. An unknown one gives the general reason.
+func blockedAt(step, message string) string {
 	switch {
 	case strings.Contains(message, "tool use"), strings.Contains(message, "requested parameters"):
 		return "This model cannot look things up at any provider that your company can use. An administrator can choose another one."
-	case strings.Contains(message, "allowed providers"):
+	case step == "filter by allowed providers", strings.Contains(message, "allowed providers"):
 		return fmt.Sprintf("The settings of your company at OpenRouter block every provider of this model. An administrator can change that at %s, or choose another model.", openrouterSettings)
-	case strings.Contains(message, "data policy"), strings.Contains(message, "data retention"):
+	case strings.Contains(message, "zdr"), strings.Contains(message, "data retention"):
+		return fmt.Sprintf("The settings of your company at OpenRouter allow only providers that keep no data, and none that they allow has this model. An administrator can change that at %s, or choose another model.", openrouterSettings)
+	case step == "filter by guardrails", strings.Contains(message, "data policy"), strings.Contains(message, "guardrail"):
 		return fmt.Sprintf("The settings of your company at OpenRouter block this model. They may allow only some providers, or only those that keep no data. An administrator can change that at %s, or choose another model.", openrouterSettings)
 	}
 	return fmt.Sprintf("The settings of your company at OpenRouter may block this model, because no provider is left for it. An administrator can change that at %s, or choose another model.", openrouterSettings)

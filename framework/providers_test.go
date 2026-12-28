@@ -52,7 +52,7 @@ func (s *standIn) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	if r.Method == "GET" {
 		text, ok := s.list[r.URL.RequestURI()]
-		if !ok {
+		if text, _ = strings.CutPrefix(text, "404|"); !ok || text != s.list[r.URL.RequestURI()] {
 			w.WriteHeader(404)
 		}
 		io.WriteString(w, text)
@@ -658,7 +658,7 @@ func TestOpenRouterFollowsTheAccount(t *testing.T) {
 		s.list[all] = none
 		refused(settings, "do", "key", "provider", x.id, "key", goodKey)
 	}
-	delete(s.list, all) // it answers 404
+	s.list[all] = `404|{"error":{"message":"No endpoints found supporting your guardrail restrictions.","code":404}}`
 	refused(settings, "do", "key", "provider", x.id, "key", goodKey)
 	refused("does not accept this key", "do", "key", "provider", x.id, "key", "test-key-wrong-one")
 
@@ -682,10 +682,12 @@ func TestOpenRouterFollowsTheAccount(t *testing.T) {
 
 	// A question that is refused names the reason and the place to change it.
 	for next, want := range map[string]string{
-		`{"error":{"code":404,"message":"No allowed providers are available for the selected model.","metadata":{"available_providers":["other"]}}}`:                                              "block every provider of this model",
-		`{"error":{"code":404,"message":"No endpoints found matching your data policy (Zero data retention). Configure: https://openrouter.ai/settings/privacy"}}`:                                "that keep no data",
-		`{"error":{"code":404,"message":"0 endpoints out of 3 requested are available matching your guardrail restrictions and data policy. Configure: https://openrouter.ai/settings/privacy"}}`: "that keep no data",
-		`{"error":{"code":404,"message":"No endpoints found for maker/large."}}`:                                                                                                                  "no provider is left for it",
+		`{"error":{"message":"No allowed providers are available for the selected model. Providers serving maker/large: other, third, but your account's allowed-providers setting permits only: stealth, cerebras. To change your allowed providers, visit: https://openrouter.ai/settings/privacy.","code":404,"metadata":{"failed_routing_step":"Filter by Allowed Providers"}}}`: "block every provider of this model",
+		`{"error":{"message":"Nobody is left.","code":404,"metadata":{"failed_routing_step":"Filter by Allowed Providers"}}}`: "block every provider of this model",
+		`{"error":{"message":"0 endpoints out of 3 requested are available matching your guardrail restrictions and data policy. We removed them for the following reasons (an endpoint may have matched multiple reasons):\nProvider ZDR not verified (account settings): 3 endpoints excluded; configurable at https://openrouter.ai/settings/privacy\nZDR violation (account settings): 1 endpoint excluded","code":404,"metadata":{"failed_routing_step":"Filter by Guardrails"}}}`: "only providers that keep no data",
+		`{"error":{"message":"No endpoints found matching your data policy (Zero data retention)","code":404}}`:        "only providers that keep no data",
+		`{"error":{"message":"Nobody is left.","code":404,"metadata":{"failed_routing_step":"Filter by Guardrails"}}}`: "may allow only some providers",
+		`{"error":{"message":"No endpoints found for maker/large.","code":404}}`:                                       "no provider is left for it",
 	} {
 		s.will("404|" + next)
 		y := a.ask("ada", "And now?")
