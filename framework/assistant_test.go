@@ -387,12 +387,16 @@ func TestPersonalFieldsStayInside(t *testing.T) {
 	for _, x := range []string{`"kind":"text","label":"Illness","unique":true`, `"kind":"number","label":"Weight"`, `"kind":"link","label":"Doctor","to":"users"`, `"kind":"formula","label":"Twice","formula":"[Weight] * 2","result":"number"`} {
 		a.do("POST", "/api/own-fields", `{"op":"add","resource":"deals",`+x+`,"personal":true}`, 200)
 	}
-	a.do("PATCH", "/api/deals/1", `{"dea_version":1,"dea_x_illness":"BROKENLEG","dea_x_weight":8317,"dea_usr_x_doctor_fk":3}`, 200)
+	a.do("PATCH", "/api/deals/1", `{"dea_version":1,"dea_x_illness":"BROKENLEG","dea_x_weight":831700000123,"dea_usr_x_doctor_fk":3}`, 200)
+	// These numbers are too long to be part of a duration.
+	if x := a.do("GET", "/api/deals/1", "", 200); !strings.Contains(x, "831700000123") || !strings.Contains(x, "1663400000246") {
+		t.Fatal(x)
+	}
 	a.do("POST", "/api/deals", `{"dea_name":"Oars","dea_usr_fk":1}`, 200)
 	told := func(who, name, text string) {
 		t.Helper()
 		text = strings.ReplaceAll(text, `\"`, `"`)
-		for _, no := range []string{"BROKENLEG", "8317", "16634", "doctor_fk_name", `"group":"Cy"`, `"group":3`} {
+		for _, no := range []string{"BROKENLEG", "831700000123", "1663400000246", "doctor_fk_name", `"group":"Cy"`, `"group":3`} {
 			if strings.Contains(text, no) {
 				t.Errorf("%s: %s gives %s: %s", who, name, no, text)
 			}
