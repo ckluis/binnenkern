@@ -413,3 +413,108 @@ func TestCleanupAsksExactly(t *testing.T) {
 		t.Fatal(x)
 	}
 }
+
+// A state is only as good as each rule about it. Every rule here refuses alone.
+func TestStatesOfADocument(t *testing.T) {
+	a := started(t, Options{Dir: "../apps/dispatch"}).a
+	a.actor = Identity{User: 1}
+	r := *a.resource("orders")
+	name, state := "ord_status", r.field("ord_status").Key
+	note, owner := r.field("ord_note").Key, r.field("ord_tec_owner_fk").Key
+	a.config.Actions = map[string]Action{"annotate": {Resource: "orders", Inputs: []string{"ord_note"}}}
+	usual := Lifecycle{Resource: "orders", Allowed: map[string][]string{"": {"queued"}, "queued": {"active"}, "active": {"closed"}}}
+	row := func(at string, more ...any) Row {
+		x := Row{state: at, note: "As agreed", owner: 1.0}
+		for i := 0; i < len(more); i += 2 {
+			x[more[i].(string)] = more[i+1]
+		}
+		return x
+	}
+	for _, c := range []struct {
+		about    string
+		change   func(*Lifecycle)
+		old, now Row
+		action   string
+		refusal  string
+	}{
+		{"an allowed step", nil, row("queued"), row("active"), "", ""},
+		{"a step too far", nil, row("queued"), row("closed"), "", "cannot move"},
+		{"a step back", nil, row("active"), row("queued"), "", "cannot move"},
+		{"a wrong start", nil, nil, row("active"), "", "cannot move"},
+		{"started by hand", func(l *Lifecycle) { l.WorkflowOnly = true }, nil, row("queued"), "", "created by a workflow"},
+		{"started by a workflow", func(l *Lifecycle) { l.WorkflowOnly = true }, nil, row("queued"), "@workflow", ""},
+		{"changed by hand", func(l *Lifecycle) { l.ActionOnly = true }, row("queued"), row("queued", note, "Other"), "", "use a named action"},
+		{"changed by an action", func(l *Lifecycle) { l.ActionOnly = true }, row("queued"), row("queued", note, "Other"), "annotate", ""},
+		{"a draft changed by hand", func(l *Lifecycle) { l.ActionOnly, l.Editable = true, []string{"queued"} }, row("queued"), row("queued", note, "Other"), "", ""},
+		{"a draft moved by hand", func(l *Lifecycle) { l.ActionOnly, l.Editable = true, []string{"queued"} }, row("queued"), row("active"), "", "use a named action"},
+		{"a draft of somebody else", func(l *Lifecycle) { l.ActionOnly, l.Editable, l.Creator = true, []string{"queued"}, "ord_tec_owner_fk" }, row("queued", owner, 2.0), row("queued", owner, 2.0, note, "Other"), "", "only the person who created"},
+		{"a draft of one's own", func(l *Lifecycle) { l.ActionOnly, l.Editable, l.Creator = true, []string{"queued"}, "ord_tec_owner_fk" }, row("queued"), row("queued", note, "Other"), "", ""},
+		{"a fixed field", func(l *Lifecycle) { l.Frozen = []string{"ord_note"} }, row("queued"), row("queued", note, "Other"), "", "fixed after creation"},
+		{"a fixed field in a draft", func(l *Lifecycle) { l.Frozen, l.Editable = []string{"ord_note"}, []string{"queued"} }, row("queued"), row("queued", note, "Other"), "", ""},
+		{"a fixed field that an action asks for", func(l *Lifecycle) { l.Frozen = []string{"ord_note"} }, row("queued"), row("queued", note, "Other"), "annotate", ""},
+		{"a fixed field that no action asks for", func(l *Lifecycle) { l.Frozen = []string{"ord_tec_owner_fk"} }, row("queued"), row("queued", owner, 2.0), "annotate", "fixed after creation"},
+		{"a fixed field when partly open", func(l *Lifecycle) { l.Frozen, l.Partly = []string{"ord_note"}, []string{"queued"} }, row("queued"), row("queued", note, "Other"), "", "fixed after creation"},
+		{"around the action", func(l *Lifecycle) { l.Via = map[string]Names{"active": {"start"}} }, row("queued"), row("active"), "annotate", "use action start"},
+		{"with the action", func(l *Lifecycle) { l.Via = map[string]Names{"active": {"start"}} }, row("queued"), row("active"), "start", ""},
+		{"a value that has to be so", func(l *Lifecycle) { l.Fixed = map[string]Row{"active": {"ord_note": "Checked"}} }, row("queued"), row("active"), "", "must be Checked"},
+		{"a value that is so", func(l *Lifecycle) { l.Fixed = map[string]Row{"active": {"ord_note": "Checked"}} }, row("queued"), row("active", note, "Checked"), "", ""},
+		{"nothing where something is needed", func(l *Lifecycle) { l.Required = map[string][]string{"active": {"ord_tec_owner_fk"}} }, row("queued"), row("active", owner, nil), "", "requires ord_tec_owner_fk"},
+		{"blanks where something is needed", func(l *Lifecycle) { l.Required = map[string][]string{"active": {"ord_note"}} }, row("queued"), row("active", note, "  "), "", "requires ord_note"},
+		{"another list", func(l *Lifecycle) { l.Resource = "technicians" }, row("queued"), row("closed"), "", ""},
+	} {
+		l := usual
+		if c.change != nil {
+			c.change(&l)
+		}
+		a.config.Lifecycles = map[string]Lifecycle{name: l}
+		e := a.enforceState(r, c.old, c.now, true, c.action)
+		if c.refusal == "" && e != nil || c.refusal != "" && (e == nil || !strings.Contains(e.Error(), c.refusal)) {
+			t.Errorf("%s: %v, wanted %q", c.about, e, c.refusal)
+		}
+	}
+}
+
+// What comes with a package never replaces what is there.
+func TestPackageKeepsWhatIsThere(t *testing.T) {
+	a := started(t, Options{Dir: "../apps/dispatch"}).a
+	orders := *a.resource("orders")
+	key := appKey(a.config.Name)
+	status := a.config.Lifecycles["ord_status"]
+	other := status
+	other.Allowed = map[string][]string{"": {"queued"}, "queued": {"closed"}}
+	field := Field{Name: "ord_gate", Type: "string", Optional: true, Label: "Gate", Description: "Where to report."}
+	changed := *orders.field("ord_note")
+	changed.Limit = 7
+	for _, c := range []struct {
+		about   string
+		pkg     Package
+		refusal string
+	}{
+		{"a new field", Package{Entities: []Resource{{Route: "orders", Table: orders.Table, Fields: []Field{field}}}}, ""},
+		{"the same states", Package{Lifecycles: map[string]Lifecycle{"ord_status": status}}, ""},
+		{"other states", Package{Lifecycles: map[string]Lifecycle{"ord_status": other}}, "package conflicts with ord_status"},
+		{"another table", Package{Entities: []Resource{{Route: "orders", Table: "order_two", Fields: []Field{field}}}}, "table conflict"},
+		{"another name", Package{Entities: []Resource{{Route: "orders", Table: orders.Table, Alias: "zzz", Fields: []Field{field}}}}, "table conflict"},
+		{"another field", Package{Entities: []Resource{{Route: "orders", Table: orders.Table, Fields: []Field{changed}}}}, "package conflicts with ord_note"},
+		{"no table", Package{Entities: []Resource{{Route: "orders"}}}, "explicit route and table"},
+		{"no list", Package{Entities: []Resource{{Table: orders.Table}}}, "explicit route and table"},
+		{"another application", Package{Application: "fieldwork"}, "invalid package identity"},
+		{"no name", Package{Name: "Not a name"}, "invalid package identity"},
+	} {
+		c.pkg.Application, c.pkg.Name = cmpOr(c.pkg.Application, key), cmpOr(c.pkg.Name, "gates")
+		_, e := a.packageCandidate(c.pkg, 0, false)
+		if c.refusal == "" && e != nil || c.refusal != "" && (e == nil || !strings.Contains(e.Error(), c.refusal)) {
+			t.Errorf("%s: %v, wanted %q", c.about, e, c.refusal)
+		}
+	}
+	// It goes in on top of what somebody looked at, and nothing else.
+	pkg := Package{Application: key, Name: "gates", Entities: []Resource{{Route: "orders", Table: orders.Table, Fields: []Field{field}}}}
+	for _, base := range []int64{0, a.version + 1} {
+		if _, e := a.packageCandidate(pkg, base, true); e != conflict {
+			t.Error(base, e)
+		}
+	}
+	if a.resource("orders").field("ord_gate") != nil {
+		t.Error("a refused package is in")
+	}
+}

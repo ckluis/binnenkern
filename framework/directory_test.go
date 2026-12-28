@@ -387,6 +387,15 @@ func TestDirectoryLimits(t *testing.T) {
 		t.Fatal(out.code)
 	}
 	boss.says(boss.post("/app/access/directory", 200, "do", "end", "old", otherWords), "not right")
+	// A second one would shut the first one out.
+	boss.says(boss.post("/app/access/directory", 200, "do", "start", "role", "rep", "old", testWords), "There is a directory already")
+	// Nobody gets a role that does not exist, and an administrator is not made
+	// a stranger to the provider by their own hand.
+	boss.says(boss.post("/app/access", 200, "do", "role", "person", p.id("maya@example.com"), "role", "king"), "Choose a role")
+	if x := c.stands(p.id("maya@example.com")); x.Role != "rep" {
+		t.Fatal("maya is now ", x.Role)
+	}
+	boss.says(boss.post("/app/access", 200, "do", "forget", "person", admin), "Another administrator has to do this")
 	c.want(200, "GET", "Users", "")
 
 	// A new address does not carry the password reset of the older one along.

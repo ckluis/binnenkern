@@ -14,6 +14,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -476,4 +477,61 @@ func TestAccountSignOnUpgrade(t *testing.T) {
 	}
 	x.is("s-boss", "boss@example.com", true)
 	x.enter(boss, 303)
+}
+
+// A key that is too weak, meant for something else or for another way to sign
+// proves nothing, also when the signature itself is right.
+func TestKeysOfAnIssuer(t *testing.T) {
+	b64 := base64.RawURLEncoding.EncodeToString
+	sum := sha256.Sum256([]byte("who this is"))
+	of := func(bits int) (issuerKey, []byte) {
+		t.Helper()
+		key, e := rsa.GenerateKey(rand.Reader, bits)
+		if e != nil {
+			t.Fatal(e)
+		}
+		s, e := rsa.SignPKCS1v15(rand.Reader, key, crypto.SHA256, sum[:])
+		if e != nil {
+			t.Fatal(e)
+		}
+		return issuerKey{Kind: "RSA", N: b64(key.N.Bytes()), E: b64(big.NewInt(int64(key.E)).Bytes())}, s
+	}
+	good, right := of(2048)
+	weak, small := of(1024)
+	pair, e := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if e != nil {
+		t.Fatal(e)
+	}
+	m, n, e := ecdsa.Sign(rand.Reader, pair, sum[:])
+	if e != nil {
+		t.Fatal(e)
+	}
+	curve := issuerKey{Kind: "EC", Curve: "P-256", X: b64(pair.X.FillBytes(make([]byte, 32))), Y: b64(pair.Y.FillBytes(make([]byte, 32)))}
+	short := append(m.FillBytes(make([]byte, 32)), n.FillBytes(make([]byte, 32))...)
+	with := func(k issuerKey, change func(*issuerKey)) issuerKey { change(&k); return k }
+	for name, c := range map[string]struct {
+		key  issuerKey
+		alg  string
+		sign []byte
+		want bool
+	}{
+		"right":                 {good, "RS256", right, true},
+		"right and named":       {with(good, func(k *issuerKey) { k.Use, k.Alg = "sig", "RS256" }), "RS256", right, true},
+		"right with a curve":    {curve, "ES256", short, true},
+		"too weak":              {weak, "RS256", small, false},
+		"for hiding":            {with(good, func(k *issuerKey) { k.Use = "enc" }), "RS256", right, false},
+		"for another algorithm": {with(good, func(k *issuerKey) { k.Alg = "RS512" }), "RS256", right, false},
+		"of another kind":       {with(good, func(k *issuerKey) { k.Kind = "EC" }), "RS256", right, false},
+		"no kind of curve":      {with(curve, func(k *issuerKey) { k.Kind = "RSA" }), "ES256", short, false},
+		"another curve":         {with(curve, func(k *issuerKey) { k.Curve = "P-384" }), "ES256", short, false},
+		"a longer signature":    {curve, "ES256", append(slices.Clone(short), 0), false},
+		"no signature":          {curve, "ES256", nil, false},
+		"a number too large":    {with(curve, func(k *issuerKey) { k.X = b64(append([]byte{1}, make([]byte, 32)...)) }), "ES256", short, false},
+		"not a point":           {with(curve, func(k *issuerKey) { k.X = k.Y }), "ES256", short, false},
+		"no algorithm":          {good, "none", nil, false},
+	} {
+		if got := c.key.signed(c.alg, sum[:], c.sign); got != c.want {
+			t.Errorf("%s: %v", name, got)
+		}
+	}
 }
