@@ -140,7 +140,7 @@ func (a *Engine) creates() []Row {
 	hidden := append(slices.Clone(a.config.Singles), a.internal()...)
 	for _, r := range a.model {
 		if a.mayWrite(r.Route, false, a.policy == nil) && a.opens(r.Route) && !slices.Contains(hidden, r.Route) {
-			out = append(out, Row{"resource": r.Route, "label": a.sayWith("New {1}", inside(r.noun())), "href": "/create?resource=" + r.Route})
+			out = append(out, Row{"resource": r.Route, "label": a.sayWith("New {1}", a.midSentence(r.noun())), "href": "/create?resource=" + r.Route})
 		}
 	}
 	return out

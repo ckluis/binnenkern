@@ -147,6 +147,9 @@ func inside(name string) string {
 	return string(unicode.ToLower(first)) + name[size:]
 }
 
+// midSentence writes the name of a list in a sentence, in the language of the reader.
+func (a *Engine) midSentence(name string) string { return inside(a.word(name)) }
+
 // base gives the fields that every own list starts with.
 func (o *OwnList) base(prefix string, people *Resource) []Field {
 	yes := any(true)

@@ -464,7 +464,7 @@ func (a *Engine) ruleWords(x automation) string {
 		if strings.ContainsRune("aeiou", rune(strings.ToLower(r.noun())[0])) {
 			way = "an {1}"
 		}
-		one = a.sayWith(way, inside(r.noun()))
+		one = a.sayWith(way, a.midSentence(r.noun()))
 	}
 	w, start := x.When, ""
 	switch w.Kind {
@@ -580,9 +580,9 @@ func (a *Engine) stepWords(r *Resource, step automationStep) string {
 			return a.sayWith("set {1}", a.both(out...))
 		}
 		if len(out) == 0 {
-			return a.sayWith("add to {1}", inside(to.plural()))
+			return a.sayWith("add to {1}", a.midSentence(to.plural()))
 		}
-		return a.sayWith("add to {1} with {2}", inside(to.plural()), a.both(out...))
+		return a.sayWith("add to {1} with {2}", a.midSentence(to.plural()), a.both(out...))
 	case "turns":
 		var people []string
 		for _, id := range step.People {

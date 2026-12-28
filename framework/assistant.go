@@ -1329,11 +1329,11 @@ func (a *Engine) proposal(c ModelCall) Row {
 		out["title"] = a.caption(d, action)
 	case makes && a.resource(made) != nil:
 		r = a.resource(made)
-		out["title"] = a.sayWith("New {1}", inside(r.noun()))
+		out["title"] = a.sayWith("New {1}", a.midSentence(r.noun()))
 	case edits && a.resource(changed) != nil:
 		r = a.resource(changed)
 		x = a.state.find(changed, num(c.In[r.prefix()+"_id"]))
-		out["title"] = a.sayWith("Change {1}", inside(r.noun()))
+		out["title"] = a.sayWith("Change {1}", a.midSentence(r.noun()))
 	default:
 		out["title"] = a.word(strings.ReplaceAll(c.Name, "_", " "))
 	}
