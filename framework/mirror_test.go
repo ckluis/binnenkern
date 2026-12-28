@@ -51,6 +51,11 @@ func TestStylesMirror(t *testing.T) {
 		`a{border-radius:3px 0 0 3px}b{border-radius:3px 3px 0 0}`: 1,
 		`.a{margin-left:3px;.b{color:red}}`:                        1,
 		`.a{.b{color:red}LEFT:0}`:                                  1,
+		`a{left:50%;right:auto;transform:translate3d(-50%,0,0)}`:   0,
+		`/* either-side */ /* a map */ a{left:0}`:                  0,
+		`a{background:url(it's.png)}b{left:0}`:                     1,
+		"a{content:\"x\n}b{left:0}":                                1,
+		`a{left:0`:                                                 1,
 		`a{content:"}";margin-left:3px}`:                           1,
 		`a{background:url(data:image/png;base64,AA/*B);left:0}`:    1,
 	} {

@@ -52,7 +52,7 @@ func sidedStyles(css string) []string {
 		if b.free {
 			return
 		}
-		moved := strings.Contains(b.values["transform"], "translatex(-50%)") || strings.Contains(b.values["transform"], "translate(-50%") || strings.HasPrefix(b.values["translate"], "-50%")
+		moved := strings.Contains(b.values["transform"], "translatex(-50%)") || strings.Contains(b.values["transform"], "translate(-50%") || strings.Contains(b.values["transform"], "translate3d(-50%") || strings.HasPrefix(b.values["translate"], "-50%")
 		for _, name := range b.order {
 			value, wrong := b.values[name], false
 			switch {
@@ -64,7 +64,7 @@ func sidedStyles(css string) []string {
 					other = strings.Replace(other, "\x00", "right", 1)
 				}
 				same, both := b.values[other]
-				wrong = (!both || same != value) && !(name == "left" && value == "50%" && moved)
+				wrong = (!both || same != value) && !(moved && b.values["left"] == "50%" && (name == "left" || value == "auto"))
 			case styleFour.MatchString(name):
 				parts := styleParts(value)
 				// A turned corner is an arrow, and that one points down.
@@ -91,12 +91,12 @@ func sidedStyles(css string) []string {
 				return out
 			}
 			if strings.TrimSpace(text.String()) == "" {
-				note = css[i : i+2+end]
+				note += css[i : i+2+end]
 			}
 			i += end + 3
-		case c == '"' || c == '\'':
+		case (c == '"' || c == '\'') && !(inside > 0 && !strings.HasSuffix(text.String(), "(")):
 			text.WriteByte(c)
-			for i++; i < len(css) && css[i] != c; i++ {
+			for i++; i < len(css) && css[i] != c && css[i] != '\n'; i++ {
 				if css[i] == '\\' {
 					i++
 				}
@@ -125,6 +125,10 @@ func sidedStyles(css string) []string {
 		default:
 			text.WriteByte(c)
 		}
+	}
+	for len(open) > 1 {
+		declare()
+		closes()
 	}
 	return out
 }
