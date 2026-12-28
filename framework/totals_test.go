@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"math/rand/v2"
 	"os"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"testing"
@@ -36,6 +37,18 @@ func TestStoredTotals(t *testing.T) {
 		app = strings.Replace(app, `"Statements":{`, `"Statements":{"used":{"Description":"What payments covered.","Party":"customers","Entries":[{"Resource":"parts","Party":["prt_inv_fk.inv_cus_fk","prt_pay_fk.pay_cus_fk"],"Date":"prt_pay_fk.pay_date","Amount":"prt_amount","Label":"Part"},{"Resource":"invoices","Scope":"settled","Party":["inv_cus_fk"],"Date":"inv_date","Amount":"inv_amount","Less":true}]},`, 1)
 		return strings.Replace(app, `"Policies":{`, `"Policies":{"narrow":{"Shared":["users","customers","payments","invoices"],"Only":{"invoices":"open"},"Actions":[],"Reports":["sales"]},`, 1)
 	})
+	// Here a payment can also go back.
+	model, e := os.ReadFile(filepath.Join(dir, "registry.json"))
+	if e != nil {
+		t.Fatal(e)
+	}
+	less := regexp.MustCompile(`("name":"pay_amount"[^}]*),"minimum":0`)
+	if !less.Match(model) {
+		t.Fatal("no smallest payment")
+	}
+	if e = os.WriteFile(filepath.Join(dir, "registry.json"), less.ReplaceAll(model, []byte(`$1,"Signed":true`)), 0o600); e != nil {
+		t.Fatal(e)
+	}
 	o := bk.Options{Dir: dir, DatabaseURL: dsn, InitDatabase: true, KeepRows: 1 << 30}
 	o.Identities = []bk.Identity{{Login: "narrow", User: 1, Role: "narrow", Secret: "narrow"}, {Login: "clerk", User: 1, Role: "clerk", Secret: "clerk"}, {Login: "admin", User: 1, Role: "admin", Secret: "admin"}}
 	near := open(t, o)
