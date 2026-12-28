@@ -103,29 +103,28 @@ func (a *Engine) copiedThen(s *State, doc Resource, x Row, line record, name str
 			return g.From == "" || slices.ContainsFunc(g.sources(), func(from string) bool {
 				link, key, _ := strings.Cut(from, ".")
 				via := doc.field(link)
-				return a.everHeld(s, via.Ref, num(x[via.Key]), key, v, since)
+				return a.everHeld(s, doc, num(x["id"]), via, num(x[via.Key]), key, v, since)
 			})
 		}
 		if via := line.resource.field(link); line.row[via.Key] != nil {
-			return a.everHeld(s, via.Ref, num(line.row[via.Key]), key, v, since)
+			return a.everHeld(s, *line.resource, num(line.row["id"]), via, num(line.row[via.Key]), key, v, since)
 		}
 	}
 	return alike(v, f.Default)
 }
 
-// everHeld tells whether a field of a record had a value at some moment since a
-// document was made. That includes the records that became part of it.
-func (a *Engine) everHeld(s *State, route string, id int, name string, v any, since float64) bool {
-	r, x := a.resource(route), s.find(route, id)
+// everHeld tells whether a field of what a link names had a value at some moment
+// since a document was made. When that record took over another one, the note of
+// the merge says which of the two the link named before. A code of the other
+// one proves nothing. Without the note nobody can tell.
+func (a *Engine) everHeld(s *State, child Resource, id int, link *Field, to int, name string, v any, since float64) bool {
+	r, x := a.resource(link.Ref), s.find(link.Ref, to)
 	if x == nil {
 		return false
 	}
-	held := func(id int, now any) bool {
-		if alike(now, v) {
-			return true
-		}
+	changed := func(id int, until float64) bool {
 		return slices.ContainsFunc(a.main().eventsOf([]subject{{r.Alias, id}}), func(e Row) bool {
-			if save, ok := e["save"].(float64); ok && save <= since {
+			if save, ok := e["save"].(float64); ok && (save <= since || until > 0 && save > until) {
 				return false
 			}
 			list, _ := e["changes"].([]any)
@@ -135,16 +134,25 @@ func (a *Engine) everHeld(s *State, route string, id int, name string, v any, si
 			})
 		})
 	}
-	if held(id, x[r.field(name).Key]) {
-		return true
-	}
-	return slices.ContainsFunc(s.absorbed(route, id), func(other int) bool {
+	var first *joining
+	owner, lost := 0, false
+	for _, other := range s.absorbed(link.Ref, to) {
 		j, e := a.joiningOf(s, *r, other, false)
 		if e != nil || j == nil {
-			return held(other, nil)
+			continue
 		}
-		return held(other, j.Row[name])
-	})
+		if slices.Contains(j.Links[child.Route][link.Name], id) && (first == nil || j.Turn < first.Turn) {
+			first, owner = j, other
+		}
+		// What the one that stayed had until the merge gave it another value.
+		if g, ok := j.Given[name]; ok && j.Into == to && float64(j.Turn) >= since {
+			lost = lost || alike(g.From, v)
+		}
+	}
+	if first != nil {
+		return alike(first.Row[name], v) || changed(owner, float64(first.Turn))
+	}
+	return lost || alike(x[r.field(name).Key], v) || changed(to, 0)
 }
 
 // madeAt is the save in which a record was made, or 0 when that is not known.
