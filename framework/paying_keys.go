@@ -362,6 +362,12 @@ func (root *Engine) payingHTTP(w http.ResponseWriter, r *http.Request) bool {
 		// Programs have keys of their own, and none of them touches the money.
 		v := visitOf(r)
 		if may = a.collects() && (v == nil || v.person == nil || !v.person.Program); may {
+			// A form that chooses a record names the field.
+			for name, field := range map[string]string{"into": a.config.Paying.Payments.Into, "party": a.config.Paying.Payments.Party} {
+				if r.PostForm.Get(name) == "" {
+					r.PostForm.Set(name, r.PostForm.Get(field))
+				}
+			}
 			page, by = a.config.Paying.Page, cmp.Or(a.named(id.User), id.Login)
 			known := map[string]bool{}
 			for _, route := range []string{a.config.Paying.Into, a.resource(a.config.Portal.People).field(a.config.Portal.Party).Ref} {
