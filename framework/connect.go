@@ -391,6 +391,8 @@ var firstChoice = map[string][]string{
 	"anthropic": {"claude-opus-5-6", "claude-opus-5-5", "claude-sonnet-5-6"},
 	"openai":    {"gpt-6.3-astra", "gpt-6.2-astra", "gpt-6.1-terra"},
 	"google":    {"gemini-4-carbon", "gemini-4-neon", "gemini-3.8-flash"},
+	// It answered all of a short test with real questions.
+	"openrouter": {"anthropic/claude-sonnet-5.6"},
 }
 
 const connectionPath = "/api/assistant/connection"

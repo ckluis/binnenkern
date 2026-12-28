@@ -710,6 +710,13 @@ func TestOpenRouterKeepsWhatClaudeRead(t *testing.T) {
 	const all = "/api/v1/models/user"
 	s.list[all] = strings.Replace(s.list[all], "maker/small", "anthropic/claude-new", 1)
 	a.connect("root", 200, "do", "key", "provider", x.id, "key", goodKey)
+	if got := a.connect("root", 200, "do", "key", "provider", x.id, "key", goodKey); got.Model != "" {
+		t.Error("chosen by itself:", got.Model)
+	}
+	s.list[all] = strings.Replace(s.list[all], "anthropic/claude-new", "anthropic/claude-sonnet-5.6", 1)
+	if got := a.connect("root", 200, "do", "key", "provider", x.id, "key", goodKey); got.Model != "anthropic/claude-sonnet-5.6" {
+		t.Error("not chosen:", got.Model)
+	}
 	kept := func(i int) (out string) {
 		for _, y := range items(s.asked(i)["messages"]) {
 			out += y["role"].(string)
@@ -724,8 +731,8 @@ func TestOpenRouterKeepsWhatClaudeRead(t *testing.T) {
 		return
 	}
 	for model, want := range map[string][2]string{
-		"anthropic/claude-new": {"system+ user+ ", "system+ user assistant tool+ "},
-		"maker/large":          {"system user ", "system user assistant tool "},
+		"anthropic/claude-sonnet-5.6": {"system+ user+ ", "system+ user assistant tool+ "},
+		"maker/large":                 {"system user ", "system user assistant tool "},
 	} {
 		a.connect("root", 200, "do", "model", "model", model)
 		s.will(x.looks, x.says)
