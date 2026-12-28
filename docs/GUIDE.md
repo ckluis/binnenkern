@@ -2448,7 +2448,7 @@ Your own styles have to go along. Write the start and the end of a line instead 
 
 The two variables come from the framework. `text-align: start` is not the same: a name in Latin letters has a direction of its own, and would stand on the other side of its column.
 
-As soon as a region runs from right to left, `binnenkern verify` refuses styles in `public` that name a side. A rule that starts with `[dir=rtl]` may, and so may one with the word `either-side` in the comment in front of it, for something like a map.
+As soon as a region runs from right to left, `binnenkern verify` refuses styles in `public` that name one side. The same value on the left and on the right is fine. A rule that starts with `[dir=rtl]` may, and so may one with the word `either-side` in the comment in front of it, for something like a map.
 
 - **Arrows and chevrons** that point along the line get `class="along"` and turn around. An arrow character at the start or the end of a text turns by itself. A translation keeps the arrow of the English text.
 - **Names beside something else**, such as a picture or a dot, go in `<bdi>`. A piece of text without elements in it keeps its own order without help, and so do amounts and whatever a translation fills in.

@@ -1,10 +1,10 @@
 package binnenkern
 
 import (
+	"io/fs"
 	"os"
 	"path/filepath"
 	"regexp"
-	"slices"
 	"strings"
 )
 
@@ -12,36 +12,135 @@ import (
 // as its styles speak of the start and the end of a line and not of left and
 // right. These are the styles that do not.
 var (
-	styleComment = regexp.MustCompile(`(?s)/\*.*?\*/`)
-	styleRule    = regexp.MustCompile(`([^{}]*)\{([^{}]*)\}`)
-	styleSided   = regexp.MustCompile(`(?:^|[;\s])((?:margin|padding|scroll-margin|scroll-padding|border)-(?:left|right)(?:-(?:width|color|style))?|border-(?:top|bottom)-(?:left|right)-radius|left|right)\s*:\s*([^;]+)|(?:^|[;\s])((?:text-align|float|clear)\s*:\s*(?:left|right|start|end))\b`)
-	styleOwnSide = regexp.MustCompile(`\[dir\b|:dir\(|@page|either-side`)
+	styleSided   = regexp.MustCompile(`^(?:margin|padding|scroll-margin|scroll-padding|border)-(left|right)(?:-(?:width|color|style))?$|^border-(?:top|bottom)-(left|right)-radius$|^(left|right)$`)
+	styleFour    = regexp.MustCompile(`^(?:margin|padding|inset|scroll-margin|scroll-padding|border-width|border-color|border-style)$`)
+	styleOwnSide = regexp.MustCompile(`\[dir\b|:dir\(|^@page|either-side`)
 )
 
 // sidedStyles lists the declarations of a stylesheet that stay on one side. A
 // rule for one direction is free to, and so is one with the word either-side in a
-// comment in front of it.
+// comment in front of it. What is the same on the left and on the right mirrors.
 func sidedStyles(css string) []string {
-	css = styleComment.ReplaceAllStringFunc(css, func(s string) string {
-		if strings.Contains(s, "either-side") {
-			return "either-side "
-		}
-		return ""
-	})
+	type block struct {
+		name   string
+		free   bool
+		order  []string
+		values map[string]string
+	}
 	var out []string
-	for _, rule := range styleRule.FindAllStringSubmatch(css, -1) {
-		if styleOwnSide.MatchString(rule[1]) {
-			continue
+	open := []*block{{values: map[string]string{}}}
+	var text strings.Builder
+	note, inside := "", 0
+	declare := func() {
+		b := open[len(open)-1]
+		name, value, found := strings.Cut(strings.TrimSpace(text.String()), ":")
+		text.Reset()
+		if !found || b.name == "" {
+			return
 		}
-		middle := strings.Contains(rule[2], "translateX(-50%)") || strings.Contains(rule[2], "translate(-50%")
-		for _, m := range styleSided.FindAllStringSubmatch(rule[2], -1) {
-			if m[1] == "left" && strings.TrimSpace(m[2]) == "50%" && middle {
-				continue
+		name = strings.ToLower(strings.TrimSpace(name))
+		if _, twice := b.values[name]; !twice {
+			b.order = append(b.order, name)
+		}
+		b.values[name] = strings.ToLower(strings.Join(strings.Fields(strings.ReplaceAll(value, "!important", "")), " "))
+	}
+	closes := func() {
+		b := open[len(open)-1]
+		if len(open) > 1 {
+			open = open[:len(open)-1]
+		}
+		if b.free {
+			return
+		}
+		moved := strings.Contains(b.values["transform"], "translatex(-50%)") || strings.Contains(b.values["transform"], "translate(-50%") || strings.HasPrefix(b.values["translate"], "-50%")
+		for _, name := range b.order {
+			value, wrong := b.values[name], false
+			switch {
+			case styleSided.MatchString(name):
+				other := strings.Replace(name, "left", "\x00", 1)
+				if other == name {
+					other = strings.Replace(name, "right", "left", 1)
+				} else {
+					other = strings.Replace(other, "\x00", "right", 1)
+				}
+				same, both := b.values[other]
+				wrong = (!both || same != value) && !(name == "left" && value == "50%" && moved)
+			case styleFour.MatchString(name):
+				parts := styleParts(value)
+				// A turned corner is an arrow, and that one points down.
+				turned := strings.HasPrefix(name, "border-") && strings.Contains(b.values["transform"]+b.values["rotate"], "rotate(")
+				wrong = len(parts) == 4 && parts[1] != parts[3] && !turned
+			case name == "border-radius" && !strings.Contains(value, "/"):
+				parts := styleParts(value)
+				wrong = len(parts) == 4 && (parts[0] != parts[1] || parts[2] != parts[3]) || len(parts) == 3 || len(parts) == 2 && parts[0] != parts[1]
+			case name == "text-align" || name == "text-align-last":
+				wrong = value == "left" || value == "right" || value == "start" || value == "end"
+			case name == "float" || name == "clear":
+				wrong = value == "left" || value == "right"
 			}
-			out = append(out, strings.TrimSpace(rule[1])+" { "+strings.Trim(m[0], "; \n\t")+" }")
+			if wrong {
+				out = append(out, b.name+" { "+name+": "+value+" }")
+			}
+		}
+	}
+	for i := 0; i < len(css); i++ {
+		switch c := css[i]; {
+		case inside == 0 && strings.HasPrefix(css[i:], "/*"):
+			end := strings.Index(css[i+2:], "*/")
+			if end < 0 {
+				return out
+			}
+			if strings.TrimSpace(text.String()) == "" {
+				note = css[i : i+2+end]
+			}
+			i += end + 3
+		case c == '"' || c == '\'':
+			text.WriteByte(c)
+			for i++; i < len(css) && css[i] != c; i++ {
+				if css[i] == '\\' {
+					i++
+				}
+			}
+			text.WriteByte(c)
+		case c == '(':
+			inside++
+			text.WriteByte(c)
+		case c == ')':
+			inside = max(0, inside-1)
+			text.WriteByte(c)
+		case inside > 0:
+			text.WriteByte(c)
+		case c == ';':
+			declare()
+			note = ""
+		case c == '{':
+			name := strings.Join(strings.Fields(text.String()), " ")
+			text.Reset()
+			open = append(open, &block{name: name, free: open[len(open)-1].free || styleOwnSide.MatchString(name) || strings.Contains(note, "either-side"), values: map[string]string{}})
+			note = ""
+		case c == '}':
+			declare()
+			closes()
+			note = ""
+		default:
+			text.WriteByte(c)
 		}
 	}
 	return out
+}
+
+// styleParts splits a value at its spaces, but not inside calc(1px + 2px).
+func styleParts(value string) []string {
+	depth := 0
+	return strings.FieldsFunc(value, func(r rune) bool {
+		switch r {
+		case '(':
+			depth++
+		case ')':
+			depth--
+		}
+		return r == ' ' && depth == 0
+	})
 }
 
 // StyleChecks tells which styles of the application would not mirror. It has
@@ -54,18 +153,21 @@ func (a *Engine) StyleChecks() []CheckResult {
 	if !mirrors {
 		return nil
 	}
-	files, _ := filepath.Glob(filepath.Join(a.opt.Dir, "public", "*.css"))
-	slices.Sort(files)
 	var out []CheckResult
-	for _, name := range files {
+	filepath.WalkDir(filepath.Join(a.opt.Dir, "public"), func(name string, d fs.DirEntry, e error) error {
+		if e != nil || d.IsDir() || filepath.Ext(name) != ".css" {
+			return nil
+		}
+		short, _ := filepath.Rel(a.opt.Dir, name)
 		raw, e := os.ReadFile(name)
-		one := CheckResult{Name: "public/" + filepath.Base(name) + " from right to left", Pass: e == nil, Actual: "mirrors"}
+		one := CheckResult{Name: filepath.ToSlash(short) + " from right to left", Pass: e == nil, Actual: "mirrors"}
 		if e != nil {
 			one.Actual = e.Error()
 		} else if found := sidedStyles(string(raw)); len(found) > 0 {
 			one.Pass, one.Actual = false, "write start and end instead of left and right: "+strings.Join(found[:min(len(found), 5)], "  ")
 		}
 		out = append(out, one)
-	}
+		return nil
+	})
 	return out
 }

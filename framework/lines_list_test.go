@@ -101,6 +101,7 @@ func TestLineByItself(t *testing.T) {
 	post(t, a, at(0), url.Values{"sol_version": {"2"}, "sol_position": {"9"}}, 422)
 	post(t, a, at(0), url.Values{"sol_version": {"2"}, "sol_sor_fk": {"1"}}, 422)
 	post(t, a, at(0), url.Values{"sol_version": {"2"}, "sol_quantity": {"-1"}}, 422)
+	post(t, a, at(0), url.Values{"sol_version": {"2"}, "sol_quantity": {"5"}, "_then": {"confirm"}}, 422)
 	has(t, a.get(doc), `"sol_quantity":5`)
 
 	// A new line comes last and gets what its product says.

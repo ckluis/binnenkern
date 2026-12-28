@@ -1868,6 +1868,7 @@
   "along is a list of records, such as orders/12",
   "along is a list of up to {1} records",
   "ambiguous",
+  "an action follows on the document, not on one of its lines",
   "an administrator sets up mailboxes and their addresses",
   "an answer for another address",
   "an answer for another application. The name of this one there is {1}",

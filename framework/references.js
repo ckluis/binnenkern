@@ -188,7 +188,7 @@
    drop.dataset.sure='';drop.textContent=say('Remove?');drop.setAttribute('aria-label',label+'?')
    drop.addEventListener('blur',()=>{delete drop.dataset.sure;drop.innerHTML=said;drop.setAttribute('aria-label',label)},{once:true})
    drop.focus()
-  }else if(drop&&!busy){
+  }else if(drop&&!busy&&!(e.detail>1)){
    busy=true
    const table=drop.closest('[data-lines-of]')?.dataset.linesOf
    try{

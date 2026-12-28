@@ -30,17 +30,29 @@ func TestStylesMirror(t *testing.T) {
 		}
 	}
 	for css, want := range map[string]int{
-		`a{margin-left:3px}`:                                     1,
-		`a{color:red;right:0}`:                                   1,
-		`a{text-align:left}b{text-align:end}`:                    2,
-		`a{border-top-left-radius:3px;float:right}`:              2,
-		`a{margin-inline-start:3px;text-align:var(--end,right)}`: 0,
-		`[dir=rtl] a{left:0}`:                                    0,
-		`a{left:50%;transform:translateX(-50%)}`:                 0,
-		`/* A map, either-side. */ a{left:0}b{color:red}`:        0,
-		`/* A map. */ a{left:0}`:                                 1,
-		`a{background-position:left;transition:left .2s}`:        0,
-		`@media(max-width:9px){a{padding-right:0}}`:              1,
+		`a{margin-left:3px}`:                                       1,
+		`a{color:red;right:0}`:                                     1,
+		`a{text-align:left}b{text-align:end}`:                      2,
+		`a{border-top-left-radius:3px;float:right}`:                2,
+		`a{margin-inline-start:3px;text-align:var(--end,right)}`:   0,
+		`[dir=rtl] a{left:0}`:                                      0,
+		`a{left:50%;transform:translateX(-50%)}`:                   0,
+		`/* A map, either-side. */ a{left:0}b{color:red}`:          0,
+		`/* A map. */ a{left:0}`:                                   1,
+		`a{background-position:left;transition:left .2s}`:          0,
+		`@media(max-width:9px){a{padding-right:0}}`:                1,
+		`a{left:0;right:0;margin-left:auto;margin-right:auto}`:     0,
+		`a{left:0;right:2px}`:                                      2,
+		`a{left:50%;translate:-50% 0}`:                             0,
+		`[dir=rtl]{a{left:0}}`:                                     0,
+		`a{margin:0 0 0 8px;inset:0 0 0 auto}`:                     2,
+		`a{margin:0 8px 0 8px;padding:1px 2px}`:                    0,
+		`a{margin:0 calc(1px + 2px) 0 calc(1px + 2px)}`:            0,
+		`a{border-radius:3px 0 0 3px}b{border-radius:3px 3px 0 0}`: 1,
+		`.a{margin-left:3px;.b{color:red}}`:                        1,
+		`.a{.b{color:red}LEFT:0}`:                                  1,
+		`a{content:"}";margin-left:3px}`:                           1,
+		`a{background:url(data:image/png;base64,AA/*B);left:0}`:    1,
 	} {
 		if got := sidedStyles(css); len(got) != want {
 			t.Error(css, got)
@@ -85,7 +97,8 @@ func TestPagesFromRightToLeft(t *testing.T) {
 	region := `"de-DE":{"Language":"de"`
 	dir := speakingApp(t, region, `"ar-AE":{"Language":"ar","DateFormat":"02/01/2006","Direction":"rtl"},`+region)
 	os.WriteFile(filepath.Join(dir, "languages", "ar.json"), []byte(arabic), 0o600)
-	os.WriteFile(filepath.Join(dir, "public", "own.css"), []byte("nav{margin-left:3px}"), 0o600)
+	os.MkdirAll(filepath.Join(dir, "public", "more"), 0o755)
+	os.WriteFile(filepath.Join(dir, "public", "more", "own.css"), []byte("nav{margin-left:3px}"), 0o600)
 	c := newCustomers(t, func(o *Options) { o.Dir = dir })
 	d := c.d
 	c.offer(1, "Boats", true)
@@ -110,7 +123,7 @@ func TestPagesFromRightToLeft(t *testing.T) {
 		t.Fatal(found)
 	}
 	for _, one := range found {
-		if strings.Contains(one.Name, "own.css") && (one.Pass || !strings.Contains(one.Actual, "margin-left:3px")) {
+		if strings.Contains(one.Name, "own.css") && (one.Pass || !strings.Contains(one.Actual, "margin-left: 3px")) {
 			t.Fatal(one)
 		}
 	}
