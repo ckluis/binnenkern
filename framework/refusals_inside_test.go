@@ -587,3 +587,22 @@ func TestRecordsStay(t *testing.T) {
 		t.Fatal(e)
 	}
 }
+
+// A text loses what is private before it is stored, and not only before it is
+// shown. Texts of others stay as they are.
+func TestTextsAreCleanedWhenStored(t *testing.T) {
+	d := started(t, Options{Dir: "../apps/dispatch", Identities: []Identity{{Login: "boss", User: 1, Role: "admin", Secret: "boss"}}})
+	patch := func(id int, note string) {
+		t.Helper()
+		x := d.a.state.find("orders", id)
+		d.send("boss", "PATCH", fmt.Sprintf("/api/orders/%d", id), "application/json", strings.NewReader(fmt.Sprintf(`{"ord_version":%d,"ord_note":%q}`, num(x["version"]), note)), 200)
+	}
+	patch(402, "Ring the bell twice")
+	patch(401, "Write to kim@shop.example or 415-555-0134, ring twice")
+	if got := d.a.state.find("orders", 401)["note"]; got != "Write to [redacted] or [redacted], ring twice" {
+		t.Error(got)
+	}
+	if got := d.a.state.find("orders", 402)["note"]; got != "Ring the bell twice" {
+		t.Error(got)
+	}
+}
