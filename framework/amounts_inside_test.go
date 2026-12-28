@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 // What a file says is read as it is meant, or not at all.
@@ -189,5 +190,125 @@ func TestLimitsOfAmounts(t *testing.T) {
 	least := Field{Type: "number", Minimum: at(10)}
 	if got := []bool{least.settles(5), least.settles(0), least.settles(-1), (Field{Type: "number", Minimum: at(0)}).settles(5), (Field{Type: "number"}).settles(5), (Field{Finally: true}).settles(-1)}; !slices.Equal(got, []bool{true, true, false, false, false, true}) {
 		t.Error(got)
+	}
+}
+
+// Each unit of a promotion is used once, and the amount that a promotion asks
+// for is in the money of the books.
+func TestSharingOutPromotions(t *testing.T) {
+	number := func(names ...string) (out []Field) {
+		for _, name := range names {
+			out = append(out, Field{Name: name, Key: name[4:], Type: "number"})
+		}
+		return
+	}
+	deals := Resource{Route: "deals", Table: "deal_dea", Fields: number("dea_id", "dea_buy", "dea_get", "dea_off", "dea_amount", "dea_thing", "dea_gift")}
+	lines := &Resource{Route: "lines", Table: "line_lin", Fields: number("lin_thing")}
+	a := &Engine{model: []Resource{deals, *lines}, config: Config{Promotions: &Promotions{Resource: "deals", Buy: "dea_buy", Get: "dea_get", Percent: "dea_off", Amount: "dea_amount"}}}
+	l := PromotionLines{Covers: map[string]string{"dea_thing": "lin_thing"}, Gets: map[string]string{"dea_gift": "lin_thing"}}
+	// A line is its thing, units, price and what one unit of its money is worth.
+	basket := func(rows ...[4]float64) (out []*goods) {
+		for _, x := range rows {
+			out = append(out, &goods{row: Row{"thing": x[0]}, units: x[1], left: x[1], price: x[2], worth: x[3], off: new(big.Rat)})
+		}
+		return
+	}
+	deal := func(id, buy, get, off, amount float64, more ...float64) Row {
+		x := Row{"id": id, "buy": buy, "get": get, "off": off, "amount": amount}
+		for i, key := range []string{"thing", "gift"}[:len(more)] {
+			if more[i] > 0 {
+				x[key] = more[i]
+			}
+		}
+		return x
+	}
+	for _, c := range []struct {
+		about string
+		deals []Row
+		lines []*goods
+		// The percentages times units that each line gets, and the units left.
+		off, left []float64
+	}{
+		{"two of three lines", []Row{deal(1, 2, 1, 100, 0)}, basket([4]float64{1, 1, 30, 1}, [4]float64{1, 1, 10, 1}, [4]float64{1, 1, 20, 1}), []float64{0, 100, 0}, []float64{0, 0, 0}},
+		{"cheapest in the books", []Row{deal(1, 1, 1, 100, 0)}, basket([4]float64{1, 1, 10, 3}, [4]float64{1, 1, 20, 1}), []float64{0, 100}, []float64{0, 0}},
+		{"too few", []Row{deal(1, 2, 1, 100, 0)}, basket([4]float64{1, 2, 10, 1}), []float64{0}, []float64{2}},
+		{"twice, and one is left", []Row{deal(1, 2, 1, 100, 0)}, basket([4]float64{1, 7, 10, 1}), []float64{200}, []float64{1}},
+		{"over two lines", []Row{deal(1, 2, 1, 100, 0)}, basket([4]float64{1, 1, 10, 1}, [4]float64{1, 5, 20, 1}), []float64{100, 100}, []float64{0, 0}},
+		{"exactly the amount", []Row{deal(1, 0, 0, 10, 100)}, basket([4]float64{1, 5, 10, 2}), []float64{50}, []float64{0}},
+		{"not the amount", []Row{deal(1, 0, 0, 10, 100.01)}, basket([4]float64{1, 5, 10, 2}), []float64{0}, []float64{5}},
+		{"exactly the number", []Row{deal(1, 5, 0, 10, 0)}, basket([4]float64{1, 3, 10, 1}, [4]float64{1, 2, 10, 1}), []float64{30, 20}, []float64{0, 0}},
+		{"no discount", []Row{deal(1, 0, 0, 0, 0)}, basket([4]float64{1, 5, 10, 1}), []float64{0}, []float64{5}},
+		{"another thing", []Row{deal(1, 0, 0, 10, 0, 2)}, basket([4]float64{1, 5, 10, 1}, [4]float64{2, 1, 10, 1}), []float64{0, 10}, []float64{5, 0}},
+		{"a gift for each two", []Row{deal(1, 2, 1, 100, 0, 1, 2)}, basket([4]float64{1, 5, 10, 1}, [4]float64{2, 3, 7, 1}), []float64{0, 200}, []float64{1, 1}},
+		{"fewer gifts than there could be", []Row{deal(1, 1, 1, 100, 0, 1, 2)}, basket([4]float64{1, 5, 10, 1}, [4]float64{2, 2, 7, 1}), []float64{0, 200}, []float64{3, 0}},
+		{"all of the other thing", []Row{deal(1, 1, 0, 50, 0, 1, 2)}, basket([4]float64{1, 1, 10, 1}, [4]float64{2, 4, 7, 1}), []float64{0, 200}, []float64{0, 0}},
+		// The better one goes first, and what it leaves is for the next.
+		{"one after the other", []Row{deal(1, 0, 0, 10, 0), deal(2, 1, 1, 100, 0)}, basket([4]float64{1, 3, 10, 1}), []float64{110}, []float64{0}},
+	} {
+		a.deal(l, c.deals, lines, c.lines)
+		for i, g := range c.lines {
+			if off, _ := g.off.Float64(); off != c.off[i] || g.left != c.left[i] {
+				t.Errorf("%s: line %d has %v off and %v left, wanted %v and %v", c.about, i+1, off, g.left, c.off[i], c.left[i])
+			}
+		}
+	}
+	// The discount of a line has as few decimals as give the exact amount.
+	for _, c := range []struct {
+		units, off, quantity, price string
+		places                      int
+		want                        float64
+	}{
+		{"3", "100", "3", "10", 2, 33.33}, {"7", "200", "7", "10", 2, 28.57}, {"7000", "233300", "7000", "10", 2, 33.32857}, {"2", "300", "2", "10", 2, 100}, {"4", "100", "4", "10", 2, 25}, {"3", "100", "3", "10", 0, 33.33},
+	} {
+		n := func(s string) *big.Rat { r, _ := new(big.Rat).SetString(s); return r }
+		units, _ := n(c.units).Float64()
+		g := &goods{units: units, off: n(c.off)}
+		if got := g.percent(c.places, n(c.quantity), n(c.price)); got != c.want {
+			t.Errorf("%s of %s: %v, wanted %v", c.off, c.units, got, c.want)
+		}
+	}
+}
+
+// The days of a round add up what was done, in records and in points.
+func TestDaysOfARound(t *testing.T) {
+	field := func(name, kind string) Field { return Field{Name: name, Key: name[4:], Type: kind} }
+	rounds := Resource{Route: "cycles", Table: "cycle_cyc", Fields: []Field{field("cyc_id", "integer"), field("cyc_from", "date"), field("cyc_until", "date"), field("cyc_closed", "boolean")}}
+	work := Resource{Route: "jobs", Table: "job_job", Fields: []Field{field("job_id", "integer"), field("job_cycle", "integer"), field("job_done", "boolean"), field("job_stage", "string"), field("job_ended", "date"), field("job_points", "number")}}
+	now := time.Date(2026, 3, 4, 12, 0, 0, 0, time.UTC)
+	a := &Engine{model: []Resource{rounds, work}, opt: Options{Now: func() time.Time { return now }}, config: Config{
+		Rounds: map[string]Rounds{"cycles": {From: "cyc_from", Until: "cyc_until", Closed: "cyc_closed", Work: "jobs", Link: "job_cycle", Points: "job_points"}},
+		Stages: map[string]Stages{"jobs": {Stage: "job_stage", Done: "job_done", Ended: "job_ended", Finished: []string{"Done", "Dropped"}, Active: []string{"Doing"}}},
+	}}
+	job := func(id int, stage, ended string, points any) Row {
+		x := Row{"id": float64(id), "cycle": 1.0, "stage": stage, "done": stage == "Done" || stage == "Dropped", "points": points}
+		if ended != "" {
+			x["ended"] = ended
+		}
+		return x
+	}
+	a.state = State{Rows: map[string][]Row{"cycles": {{"id": 1.0, "from": "2026-03-02", "until": "2026-03-08"}}, "jobs": {
+		job(1, "Done", "2026-02-27", 1.5), job(2, "Done", "2026-02-28", 2.0), job(3, "Done", "2026-03-02", 3.0), job(4, "Done", "2026-03-02", 4.0), job(5, "Done", "2026-03-04", 5.0),
+		job(6, "Doing", "", 6.0), job(7, "Doing", "", nil), job(8, "To do", "", 7.0), job(9, "Dropped", "2026-03-03", 90.0)}}}
+	x, e := (&view{a: a}).round("cycles", 1.0)
+	if e != nil {
+		t.Fatal(e)
+	}
+	got := fmt.Sprint(x["state"], x["count"], x["points"], x["done"], x["donePoints"], x["active"], x["activePoints"], x["blank"], x["left"])
+	if want := fmt.Sprint("now", 8, 28.5, 5, 15.5, 2, 6.0, 1, 5); got != want {
+		t.Errorf("%s, wanted %s", got, want)
+	}
+	var days []string
+	for _, day := range x["days"].([]Row) {
+		days = append(days, fmt.Sprint(day["day"], " ", day["done"], " ", day["donePoints"], " ", day["passed"], " ", day["rest"]))
+	}
+	want := []string{"2026-03-02 4 10.5 true false", "2026-03-03 4 10.5 true false", "2026-03-04 5 15.5 true false", "2026-03-05 5 15.5 false false", "2026-03-06 5 15.5 false false", "2026-03-07 5 15.5 false true", "2026-03-08 5 15.5 false true"}
+	if !slices.Equal(days, want) {
+		t.Errorf("%q", days)
+	}
+	for day, want := range map[string]string{"2026-03-01": "ahead", "2026-03-02": "now", "2026-03-08": "now", "2026-03-09": "over"} {
+		now, _ = time.Parse(time.DateOnly, day)
+		if x, _ := (&view{a: a}).round("cycles", 1.0); x["state"] != want {
+			t.Errorf("on %s it is %v", day, x["state"])
+		}
 	}
 }
