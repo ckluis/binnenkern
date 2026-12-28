@@ -464,3 +464,65 @@ func TestPayingLateMoneyThatCannotBeKept(t *testing.T) {
 		t.Fatal(y)
 	}
 }
+
+// A card that cannot be kept does not stop the payment.
+func TestPayingWhenTheCardCannotBeKept(t *testing.T) {
+	x := newCounter(t, true, planned(`{"name":"crd_name","label":"Name","type":"string"`, `{"name":"crd_name","label":"Name","limit":3,"type":"string"`)...)
+	x.d.post("boss", "/api/plans", `{"pln_name":"Lamps","pln_shp_fk":1}`, 200)
+	x.saves(1)
+	x.moves("Payment 120 Booked fee 2.05")
+	if y := x.payment(1); y["status"] != payPaid || x.a.state.size("cards") != 0 {
+		t.Fatal(y)
+	}
+	holds(t, x.payment(1)["detail"].(string), "card could not be saved")
+}
+
+// Whoever disconnects does not start a charge that never arrived.
+func TestPayingNoChargeWhenDisconnecting(t *testing.T) {
+	x := newPlans(t)
+	x.saves(1)
+	two := x.bill(1, 0)
+	x.m.down = true
+	x.later(2 * time.Minute)
+	x.round()
+	x.m.down = false
+	x.autos(payStarting)
+	n := x.succeeded()
+	x.connect(200, "do", "disconnect")
+	x.autos(payEnded)
+	x.opens(two, 120)
+	if x.succeeded() != n {
+		t.Fatal("the card was charged")
+	}
+}
+
+// What was paid and has its costs is over, whoever connects next.
+func TestPayingNothingMissingAfterAnotherAccount(t *testing.T) {
+	x := newCounter(t, true)
+	x.paid("card")
+	x.later(2 * time.Minute)
+	x.round()
+	// Something is still asked about it.
+	x.m.other("acct_another")
+	x.a.wake(1)
+	x.connect(200, "do", "key", "mode", "test", "key", mockOther)
+	x.later(5 * time.Minute)
+	x.round()
+	if y := x.payment(1); y["status"] != payPaid || y["waits"] == true || y["detail"] != nil {
+		t.Fatal(y)
+	}
+	another(t)
+
+	// A test that is over leaves what was paid as it is.
+	x = newCounter(t, true)
+	x.m.late = true
+	x.paid("card")
+	x.later(2 * time.Minute)
+	x.round()
+	x.connect(200, "do", "key", "mode", "live", "sure", "yes", "key", mockLive)
+	x.later(time.Hour)
+	x.round()
+	if y := x.payment(1); y["status"] != payPaid || y["waits"] == true {
+		t.Fatal(y)
+	}
+}

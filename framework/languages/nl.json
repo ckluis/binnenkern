@@ -3188,5 +3188,7 @@
   "This key may not read Balance at Stripe. Give it that permission, or use the secret key.": "Deze sleutel mag Balance bij Stripe niet lezen. Geef hem dat recht of gebruik de geheime sleutel.",
   "This was paid with another account than the one that is used now. Look there whether the money went back, before you refund it in another way.": "Dit is betaald met een andere rekening dan die nu gebruikt wordt. Kijk daar of het geld is teruggegaan, voordat je het op een andere manier terugbetaalt.",
   "We are still checking an earlier payment of this. Ask us before you pay again.": "We controleren nog een eerdere betaling hiervan. Vraag het ons voordat je opnieuw betaalt.",
-  "This was paid with another key, so its costs may be missing.": "Dit is betaald met een andere sleutel, dus de kosten ontbreken misschien."
+  "This was paid with another key, so its costs may be missing.": "Dit is betaald met een andere sleutel, dus de kosten ontbreken misschien.",
+  "The card was not charged before another key took over.": "De kaart is niet belast voordat een andere sleutel het overnam.",
+  "The payment is here, but the card could not be saved: {1}": "De betaling is binnen, maar de kaart kon niet worden bewaard: {1}"
 }

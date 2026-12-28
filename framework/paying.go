@@ -638,7 +638,7 @@ func (a *Engine) payLook(ctx context.Context, id int) error {
 	}
 	started := a.now()
 	if charge {
-		return a.payCharge(ctx, id)
+		return a.payCharge(ctx, id, true)
 	}
 	if !mine || ref == "" {
 		// Another key is in use now, or the page was never made.
@@ -706,28 +706,53 @@ func (a *Engine) payClose(ctx context.Context) {
 		return
 	}
 	c := a.cashier()
-	var open, others []int
+	var open, others, charges []int
 	for _, y := range a.state.where(c.list.Route, c.list.field(c.Payments.Waits).Key, true) {
 		if !c.belongs(y, conn) {
 			continue
 		}
 		if c.of(y, c.Payments.Status) == payOpen {
 			open = append(open, num(y["id"]))
-		} else if c.text(y, c.Payments.Reference) != "" || c.Saved != nil && c.of(y, c.Saved.Auto) == true {
+		} else if c.text(y, c.Payments.Reference) != "" {
 			others = append(others, num(y["id"]))
+		} else if c.Saved != nil && c.of(y, c.Saved.Auto) == true {
+			charges = append(charges, num(y["id"]))
 		}
 	}
 	release()
-	for _, id := range others {
-		if e := a.payLook(ctx, id); e != nil {
-			log.Print("online payments: ", payDetail(e))
+	several := func(list []int, work func(id int) error) {
+		for len(list) > 0 && ctx.Err() == nil {
+			n := min(len(list), payAtOnce)
+			var all sync.WaitGroup
+			for _, id := range list[:n] {
+				all.Go(func() {
+					if e := steady(func() error { return work(id) }); e != nil {
+						log.Print("online payments: before another account: ", payDetail(e))
+					}
+				})
+			}
+			all.Wait()
+			list = list[n:]
 		}
 	}
-	for _, id := range open {
-		if e := a.payStop(ctx, provider, id); e != nil {
-			log.Print("online payments: a page stays open: ", payDetail(e))
+	// Pages come first, because somebody can still pay there.
+	several(open, func(id int) error { return a.payStop(ctx, provider, id) })
+	several(others, func(id int) error { return a.payLook(ctx, id) })
+	// Whoever leaves an account does not want it to charge a card now.
+	several(charges, func(id int) error { return a.payCharge(ctx, id, false) })
+}
+
+// unpriced tells whether money of a payment came without what it cost.
+func (c *cashier) unpriced(s *State, id int) bool {
+	m := c.Moves
+	key := c.moves.field(m.Key).Key
+	rows := s.where(c.moves.Route, c.moves.field(m.Payment).Key, float64(id))
+	for _, x := range rows {
+		if c.move(x, m.Fee) == nil && !slices.ContainsFunc(rows, func(y Row) bool { return y[key] == argString(x, key)+"-fee" }) {
+			return true
 		}
 	}
+	return false
 }
 
 // payUnseen ends a payment for which no page was made, and leaves one alone
@@ -739,19 +764,20 @@ func (a *Engine) payUnseen(id int, mine bool) error {
 			return errPaySame
 		}
 		in := Row{c.Payments.Waits: false, c.Payments.Next: nil}
-		if !mine && c.elsewhere(y) && c.of(y, c.Payments.Test) == true {
-			in[c.Payments.Status], in[c.Payments.Address], in[c.Payments.Detail] = payEnded, nil, "The test was over before this ended."
-		} else if mine && c.of(y, c.Payments.Status) == payStarting {
-			in[c.Payments.Status], in[c.Payments.Detail] = payEnded, "The page of the provider did not open."
-		} else if !mine {
-			in[c.Payments.Detail] = "This was started with another key, so nobody can ask how it ended."
-			if c.of(y, c.Payments.Status) == payPaid {
+		if c.of(y, c.Payments.Status) == payPaid {
+			if !mine && !c.elsewhere(y) && c.unpriced(s, id) {
 				in[c.Payments.Detail] = "This was paid with another key, so its costs may be missing."
 				if a.now().Sub(c.time(y, c.Payments.At)) < 60*24*time.Hour {
 					// The first key can come back.
 					in[c.Payments.Waits], in[c.Payments.Next] = true, stamp(a.now().Add(24*time.Hour))
 				}
 			}
+		} else if !mine && c.elsewhere(y) && c.of(y, c.Payments.Test) == true {
+			in[c.Payments.Status], in[c.Payments.Address], in[c.Payments.Detail] = payEnded, nil, "The test was over before this ended."
+		} else if mine && c.of(y, c.Payments.Status) == payStarting {
+			in[c.Payments.Status], in[c.Payments.Detail] = payEnded, "The page of the provider did not open."
+		} else if !mine {
+			in[c.Payments.Detail] = "This was started with another key, so nobody can ask how it ended."
 			if until := c.time(y, c.Payments.Until); c.of(y, c.Payments.Status) == payOpen && a.now().Before(until) {
 				// Somebody can still pay on that page, so nobody ends this yet.
 				in[c.Payments.Waits], in[c.Payments.Next] = true, stamp(until.Add(time.Minute))
@@ -773,7 +799,7 @@ func (a *Engine) payLater(id int, why error) error {
 		gone := errors.As(why, &t) && t.gone
 		wait := min(time.Hour, max(time.Minute, a.now().Sub(c.time(y, c.Payments.At))/10))
 		in := Row{c.Payments.Waits: !gone, c.Payments.Next: stamp(a.now().Add(wait))}
-		if t != nil && t.key {
+		if t != nil && t.key && c.of(y, c.Payments.Status) != payPaid {
 			in[c.Payments.Detail] = t.text
 		}
 		if gone && c.of(y, c.Payments.Status) == payOpen {
@@ -925,8 +951,15 @@ func (a *Engine) paySettle(id int, seen payState, started time.Time) error {
 				in[v.Stopped] = c.triedOut(s, conn, y)
 			}
 		}
-		if e := c.saveCard(s, y, seen); e != nil {
-			return e
+		// The money counts, also when the card cannot be kept.
+		next := s.clone()
+		e := c.saveCard(&next, y, seen)
+		if e == nil {
+			e = c.saveCard(s, y, seen)
+		}
+		if e != nil {
+			log.Print("online payments: a card cannot be kept: ", e)
+			in[p.Detail] = clipped("The payment is here, but the card could not be saved: "+e.Error(), 400)
 		}
 		for _, x := range s.where(c.moves.Route, c.moves.field(m.Payment).Key, float64(id)) {
 			if c.move(x, m.Status) == m.Waiting {
@@ -949,7 +982,7 @@ func (a *Engine) paySettle(id int, seen payState, started time.Time) error {
 		if wait > 0 {
 			in[p.Waits], in[p.Next] = true, stamp(now.Add(wait))
 		}
-		_, e := c.keep(s, c.list, id, in)
+		_, e = c.keep(s, c.list, id, in)
 		return e
 	})
 	if e != nil {

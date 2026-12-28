@@ -385,12 +385,12 @@ func (a *Engine) collectOne(ctx context.Context, conn *payConnection, t payTurn)
 	if e != nil || id == 0 {
 		return e
 	}
-	return a.payCharge(ctx, id)
+	return a.payCharge(ctx, id, true)
 }
 
 // payCharge asks the provider to take a payment from a saved card, or finds out
 // what became of it. The same key again is the same payment there.
-func (a *Engine) payCharge(ctx context.Context, id int) error {
+func (a *Engine) payCharge(ctx context.Context, id int, may bool) error {
 	provider, conn, e := a.payProvider()
 	if e != nil {
 		return e
@@ -430,6 +430,9 @@ func (a *Engine) payCharge(ctx context.Context, id int) error {
 	if e == nil && ref == "" {
 		if !going {
 			return nil
+		}
+		if !may {
+			return a.payEnd(id, payEnded, "The card was not charged before another key took over.", false)
 		}
 		if !fresh {
 			return a.payEnd(id, payEnded, "It was not needed any more.", false)
