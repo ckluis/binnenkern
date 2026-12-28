@@ -123,6 +123,15 @@ func TestStoredTotals(t *testing.T) {
 		a.do("PATCH", path, fmt.Sprintf(`{"%s_version":%v,%s}`, prefix, x[prefix+"_version"], body), 200)
 	}
 	invoices, payments := 4, 1
+	// Money that went back counts on the other side.
+	for i, amount := range []int{-40, -7} {
+		[]*suite{near, far}[i].do("POST", "/api/payments", fmt.Sprintf(`{"pay_cus_fk":1,"pay_date":%q,"pay_amount":%d}`, day(-20), amount), 200)
+		payments++
+	}
+	compare(1)
+	if _, wrong := recount(false); len(wrong) > 0 {
+		t.Fatalf("after money that went back: %v", wrong)
+	}
 	for i := 1; i <= 90; i++ {
 		a := []*suite{near, far}[i%2]
 		on, who, amount := day(-random.IntN(100)), random.IntN(3)+1, float64(random.IntN(100000))/100

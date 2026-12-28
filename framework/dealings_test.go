@@ -250,6 +250,30 @@ func TestCompaniesDeal(t *testing.T) {
 	act(there, "decline", "deals", id, `,"dea_why":"Too many"`, 200)
 	is("/api/orders/2", "ord_answer", "Declined")
 	has(t, a.do("GET", "/app/orders", "", 200), "|Declined||", "Too many]")
+	// What was sent names who caused it, and nothing that was never made there.
+	deals := func(at string) (out []map[string]any) {
+		t.Helper()
+		if e := json.Unmarshal([]byte(a.do("GET", at+"/api/deals?limit=50", "", 200)), &out); e != nil {
+			t.Fatal(e)
+		}
+		return
+	}
+	declined := 0
+	for _, at := range []string{"", there} {
+		for _, x := range deals(at) {
+			if x["dea_usr_from_fk"] != 1.0 {
+				t.Errorf("%s deal %v is from %v", at, x["dea_id"], x["dea_usr_from_fk"])
+			}
+			if x["dea_state"] == "Declined" {
+				if declined++; at == "" && (x["dea_their"] != nil || x["dea_list"] != nil) {
+					t.Errorf("%s declined deal %v leads to %v %v", at, x["dea_id"], x["dea_list"], x["dea_their"])
+				}
+			}
+		}
+	}
+	if declined != 2 {
+		t.Errorf("%d declined", declined)
+	}
 
 	// Cancelled here is refused there, and that ends it.
 	order(2)
@@ -430,6 +454,34 @@ func TestCompaniesTogether(t *testing.T) {
 }
 
 // A server can stop at any moment. What was sent arrives later, and once.
+// A rule that only writes a field can end what came before as well, and a line
+// takes over what is empty.
+func TestAnswerThatEndsADeal(t *testing.T) {
+	a, _, _ := associated(t, `"Set":{"ord_answer":"Agreed"}}`, `"Set":{"ord_answer":"Agreed"},"Ends":true}`,
+		`{"name":"orl_count"`, `{"name":"orl_size","label":"size","type":"string","description":"A field.","optional":true},{"name":"orl_count"`,
+		`{"name":"byl_count"`, `{"name":"byl_size","label":"size","type":"string","description":"A field.","default":"Usual"},{"name":"byl_count"`,
+		`"byl_count":"$orl_count"`, `"byl_count":"$orl_count","byl_size":"$orl_size"`)
+	a.do("POST", "/api/orders", `{"ord_name":"Saws","ord_cus_fk":1,"order_lines":[{"orl_god_fk":1,"orl_count":3}]}`, 200)
+	a.do("POST", "/api/actions/book", `{"id":1,"version":1}`, 200)
+	// What was left empty here is what is usual there.
+	has(t, a.do("GET", "/harbour/api/buy_lines/1", "", 200), `"byl_size":"Usual"`)
+	over := func() any {
+		t.Helper()
+		var x map[string]any
+		if e := json.Unmarshal([]byte(a.do("GET", "/api/deals/1", "", 200)), &x); e != nil {
+			t.Fatal(e)
+		}
+		return x["dea_over"]
+	}
+	if got := over(); got != false {
+		t.Errorf("before the answer: %v", got)
+	}
+	a.do("POST", "/harbour/api/actions/agree", `{"id":1,"version":1}`, 200)
+	if got := over(); got != true {
+		t.Errorf("after the answer: %v", got)
+	}
+}
+
 func TestCompaniesDealOnce(t *testing.T) {
 	if os.Getenv("BK_COMPANIES_TEST_DATABASE") != "" {
 		t.Skip("changes files")

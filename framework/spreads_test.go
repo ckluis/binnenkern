@@ -199,6 +199,8 @@ func TestSpreads(t *testing.T) {
 	if s := do("book", num(list[1]["id"]), "", 422); !strings.Contains(s, "Nov 30, 2026 first") {
 		t.Fatal(s)
 	}
+	d.send("boss", "PATCH", fmt.Sprintf("/api/parts/%d", num(list[0]["id"])), "application/json", strings.NewReader(fmt.Sprintf(`{"prt_version":%d,"prt_status":"Booked"}`, num(list[0]["version"]))), 422)
+	is("not booked by hand", plan(1), "26-11-30 150, 26-12-31 300, 27-01-31 300, 27-02-15 150")
 	do("book", num(list[0]["id"]), "", 200)
 	is("booked", plan(1), "*26-11-30 150, 26-12-31 300, 27-01-31 300, 27-02-15 150")
 	if x := thing(1); x["value"] != 850.0 || x["through"] != "2026-11-30" || x["next"] != "2026-12-31" {
@@ -232,6 +234,16 @@ func TestSpreads(t *testing.T) {
 	add("Saw", `,"thg_price":600,"thg_start":"2026-07-01","thg_months":6`)
 	settle()
 	is("scheduled", plan(6), "*26-07-31 100, *26-08-31 100, *26-09-30 100, *26-10-31 100, *26-11-30 100, 26-12-31 100")
+	numbered := func(id int) {
+		t.Helper()
+		for i, x := range parts(id) {
+			if num(x["position"]) != i+1 {
+				t.Fatalf("part %d of %d has number %v", i+1, id, x["position"])
+			}
+		}
+	}
+	numbered(1)
+	numbered(6)
 	if n := len(d.a.state.all("notes")); n != 6 {
 		t.Fatal(n, "notes")
 	}
@@ -279,6 +291,14 @@ func TestSpreads(t *testing.T) {
 	is("and again", plan(7), "-27-01-20 600, *27-01-20 600")
 	do("restart", 7, "", 200)
 	do("restart", 7, "", 200)
+
+	// What a sale books comes after the parts that were booked before it.
+	add("Plane", `,"thg_price":600,"thg_start":"2027-01-01","thg_months":6`)
+	now = time.Date(2027, 3, 1, 12, 0, 0, 0, time.UTC)
+	settle()
+	do("sell", 8, `,"enx_date":"2027-03-31"`, 200)
+	is("sold after two parts", plan(8), "*27-01-31 100, *27-02-28 100, *27-03-31 100")
+	numbered(8)
 
 	// Nothing moves when it opens again.
 	before := plan(1) + plan(3) + plan(4) + plan(7) + fmt.Sprint(d.a.state.Revision)

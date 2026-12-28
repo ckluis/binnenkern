@@ -37,7 +37,7 @@ func studioFiles(t testing.TB, change ...string) string {
 			field("job_usr_fk", "integer", optional), field("job_job_above_fk", "integer", optional), field("job_blocked", "boolean", `,"derived":true,"default":false`), field("job_points", "number", optional), field("job_until", "date", optional), field("job_cyc_fk", "integer", optional+`,"agrees":{"job_tem_fk":"cyc_tem_fk"}`)),
 		table("ties", "tie_tie", "tie", field("tie_job_from_fk", "integer", ""), field("tie_job_to_fk", "integer", ""), field("tie_kind", "string", `,"enum":["Blocks","Duplicate of","Related to"]`)),
 		table("cycles", "cycle_cyc", "cyc", field("cyc_tem_fk", "integer", ""), field("cyc_name", "string", ""), field("cyc_number", "integer", ""), field("cyc_from", "date", ""), field("cyc_until", "date", ""), field("cyc_closed", "boolean", `,"default":false`),
-			field("cyc_count", "integer", derived), field("cyc_done", "integer", derived), field("cyc_moved", "integer", derived), field("cyc_points", "number", derived), field("cyc_worth", "number", derived)),
+			field("cyc_count", "integer", derived), field("cyc_done", "integer", derived), field("cyc_moved", "integer", derived), field("cyc_points", "number", derived), field("cyc_worth", "number", derived), field("cyc_left", "number", derived)),
 	}, ",") + "]"
 	app := `{"name":"Studio","home":"/jobs","IdentityResource":"users","DefaultUser":1,
 	"Views":{"states":{"used":[{"Field":"sta_used","Op":"eq","Values":["true"]}]},"jobs":{"loose":[{"Field":"job_tem_fk","Op":"missing"}],"mine":[{"Field":"job_usr_fk","Op":"eq","Values":["5"]}],"open":[{"Field":"job_done","Op":"not","Values":["true"]}]}},
@@ -47,7 +47,7 @@ func studioFiles(t testing.TB, change ...string) string {
 	"Circles":{"teams":{"Private":"tem_private","Members":"members","Of":"mem_tem_fk","Who":"mem_usr_fk","Active":"mem_here","Records":{"states":"sta_tem_fk","jobs":"job_tem_fk","cycles":"cyc_tem_fk"},"Creator":true}},
 	"Relations":{"jobs":{"List":"ties","From":"tie_job_from_fk","To":"tie_job_to_fk","Kind":"tie_kind","Blocked":"job_blocked","Done":"job_done","Kinds":[{"Name":"Blocks","Inverse":"Blocked by","Straight":true,"Holds":true},{"Name":"Duplicate of","Inverse":"Duplicated by","Stage":"Dropped","Straight":true},{"Name":"Related to"}]}},
 	"Trees":{"jobs":{"Parent":"job_job_above_fk","Upward":"tem_up","Downward":"tem_down","Same":["job_tem_fk","job_cyc_fk"]}},
-	"Rounds":{"cycles":{"Group":"cyc_tem_fk","Number":"cyc_number","Name":"cyc_name","From":"cyc_from","Until":"cyc_until","Closed":"cyc_closed","Weeks":"tem_weeks","Day":"tem_day","Gap":"tem_gap","Ahead":"tem_ahead","Work":"jobs","Link":"job_cyc_fk","Stay":["Triage","Backlog"],"Points":"job_points","Totals":{"Count":"cyc_count","Done":"cyc_done","Moved":"cyc_moved","Points":"cyc_points","DonePoints":"cyc_worth"}}},
+	"Rounds":{"cycles":{"Group":"cyc_tem_fk","Number":"cyc_number","Name":"cyc_name","From":"cyc_from","Until":"cyc_until","Closed":"cyc_closed","Weeks":"tem_weeks","Day":"tem_day","Gap":"tem_gap","Ahead":"tem_ahead","Work":"jobs","Link":"job_cyc_fk","Stay":["Triage","Backlog"],"Points":"job_points","Totals":{"Count":"cyc_count","Done":"cyc_done","Moved":"cyc_moved","Points":"cyc_points","DonePoints":"cyc_worth","MovedPoints":"cyc_left"}}},
 	"Policies":{"maker":{"Shared":["users","teams","members","states","jobs","cycles"],"Pages":["jobs"],"Create":["jobs","teams"],"Edit":["jobs","teams"]},"reader":{"Shared":["users","jobs","states"],"Only":{"jobs":"mine loose"},"Pages":["jobs"]},"guest":{"Shared":["users","states"],"Inside":["teams","jobs"],"Owner":{"jobs":"job_usr_fk"},"Pages":["jobs"],"Edit":["jobs"]}}}`
 	for i := 0; i < len(change); i += 2 {
 		if !strings.Contains(app+model, change[i]) {
@@ -507,7 +507,7 @@ func TestRounds(t *testing.T) {
 	has(t, a.get(page), "now:1 Cycle 1 now 3/1/1 10/2 left:12 days:14")
 	*clock = clock.AddDate(0, 0, 14)
 	a.set("cycles/1", `{"cyc_closed":true}`, 200)
-	if x := a.one("cycles/1"); x["cyc_count"] != 3.0 || x["cyc_done"] != 1.0 || x["cyc_moved"] != 2.0 || x["cyc_points"] != 10.0 || x["cyc_worth"] != 2.0 {
+	if x := a.one("cycles/1"); x["cyc_count"] != 3.0 || x["cyc_done"] != 1.0 || x["cyc_moved"] != 2.0 || x["cyc_points"] != 10.0 || x["cyc_worth"] != 2.0 || x["cyc_left"] != 8.0 {
 		t.Fatal(x)
 	}
 	for id, want := range map[int]any{doing: 2.0, later: nil, done: 1.0, dropped: 1.0} {

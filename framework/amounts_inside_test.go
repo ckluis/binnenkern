@@ -368,3 +368,14 @@ func TestRunningBalance(t *testing.T) {
 		}
 	}
 }
+
+func TestDaysOfTheWeek(t *testing.T) {
+	for i, name := range []string{"Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "saturday"} {
+		if got := weekdayOf(name); got != i {
+			t.Errorf("%s is day %d", name, got)
+		}
+	}
+	if got := weekdayOf("Someday"); got != -1 {
+		t.Error(got)
+	}
+}

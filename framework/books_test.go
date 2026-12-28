@@ -215,12 +215,17 @@ func TestBooksInAnotherCurrency(t *testing.T) {
 	a.do("POST", "/api/orders", `{"ord_name":"Late","ord_cus_fk":1,"ord_state":"Draft","ord_sum":100,"ord_day":"2026-02-25","order_lines":[{"orl_god_fk":1,"orl_count":1}]}`, 200)
 	a.do("POST", "/api/actions/book", `{"id":1,"version":1}`, 200)
 	entry("", "2026-02-25", `"harbour"`, 11, 100, 40, -100)
-	has(t, a.do("GET", "/app/sum?period=2026-02", "", 200), "; 700 600 100 100 0 ")
+	has(t, a.do("GET", "/app/sum?period=2026-02", "", 200), "; 700 600 100 100 0 ", ", 40 700 ", ", 50 -300 ")
+	has(t, a.do("GET", "/harbour/sum?period=2026-02", "", 200), "; 583.33 500 83.33 83.33 0 ")
 	a.do("PATCH", "/api/orders/1", fmt.Sprintf(`{"ord_version":%v,"ord_seen":"2026-03-02"}`, get("/api/orders/1")["ord_version"]), 200)
 	a.do("POST", "/api/actions/cancel", fmt.Sprintf(`{"id":1,"version":%v}`, get("/api/orders/1")["ord_version"]), 200)
 	entry(there, "2026-03-02", `"first"`, 12, 83.33, 20, -83.33)
 	has(t, a.do("GET", "/app/sum?period=2026-02", "", 200), "; 700 600 100 100 0 ")
 	has(t, a.do("GET", "/app/sum?period=2026-03", "", 200), "; 700 700 0 0 0 ")
+	// Work that the other company paid for is no goods, and no change of the rate.
+	entry("", "2026-03-04", `"harbour"`, 11, 120, 40, -120)
+	entry(there, "2026-03-04", `"first"`, 60, 100, 20, -100)
+	has(t, a.do("GET", "/app/sum?period=2026-03", "", 200), "; 820 820 0 0 0 ", ", 50 -300 ", ", 60 -120 ")
 	stop()
 
 	// It opens again with the same books, also when maintenance opens it alone.

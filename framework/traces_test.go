@@ -463,3 +463,18 @@ func TestNumberThatMovedOn(t *testing.T) {
 		t.Fatal(left("SN3"), left("SN4"), left("MINT"))
 	}
 }
+
+// Only goods with a shelf life expire, and only serial numbers need whole units.
+func TestBatchesWithoutAShelfLife(t *testing.T) {
+	a, e := Open(Options{Dir: pantry(t), File: filepath.Join(t.TempDir(), "state.json"), HoldSchedules: true, Identities: []Identity{{Login: "boss", User: 1, Role: "admin", Secret: "boss"}}})
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer a.Close()
+	d := desk{t, a}
+	d.post("boss", "/api/moves", `{"mov_goo_fk":5,"mov_shl_fk":1,"mov_in":2.5,"mov_arr_fk":1,"mov_numbers":"TEA1"}`, 200)
+	if x := a.state.find("lots", 1); x["expiry"] != nil || x["left"] != 2.5 {
+		t.Error(x)
+	}
+	holds(t, d.post("boss", "/api/moves", `{"mov_goo_fk":2,"mov_shl_fk":1,"mov_in":1.5,"mov_arr_fk":1,"mov_numbers":"S1"}`, 422), "move whole units")
+}
