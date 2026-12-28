@@ -32,7 +32,9 @@ type PayingSaved struct {
 type PayingAgreement struct {
 	// Link is the link of a document to its agreement, Card the link of an
 	// agreement to the card, and Due the day when a document has to be paid.
-	Link, Card, Due string
+	// Scope is the view of agreements that go on. When one has ended and nothing
+	// of it is due any more, its card is removed.
+	Link, Card, Due, Scope string
 }
 
 const (
@@ -86,6 +88,9 @@ func (a *Engine) checkSaved(p *Paying, kept func(string, []wantedField) error, p
 		}
 		if f := a.resource(link.Ref).fieldOrNil(y.Card); f == nil || f.Ref != v.Resource || !f.Optional || !f.Derived {
 			return fmt.Errorf("%q is no optional link of %s to a card", y.Card, link.Ref)
+		}
+		if len(a.config.Views[link.Ref][y.Scope]) == 0 {
+			return fmt.Errorf("%q is no view of %s that go on", y.Scope, link.Ref)
 		}
 		if f := r.fieldOrNil(y.Due); f == nil || f.Type != "date" {
 			return fmt.Errorf("%q is no day of %s", y.Due, route)
@@ -145,7 +150,21 @@ func (c *cashier) fits(card Row, conn *payConnection) bool {
 // going tells whether a payment by itself is on its way, and its end is not
 // known yet.
 func (c *cashier) going(y Row) bool {
-	return c.Saved != nil && c.of(y, c.Saved.Auto) == true && c.of(y, c.Payments.Status) == payStarting && c.of(y, c.Payments.Waits) == true
+	return c.Saved != nil && c.of(y, c.Saved.Auto) == true && c.of(y, c.Payments.Status) == payStarting
+}
+
+// covers tells whether the customer agreed that a card pays a document: the ones
+// that are due from the day on which it was saved. What was late already, and the
+// rest of the document that they paid themselves, is not among them.
+func (c *cashier) covers(s *State, route string, doc, card Row) bool {
+	v := c.Saved
+	at, e := time.Parse(time.RFC3339, c.card(card, v.At))
+	day := argString(doc, c.full.resource(route).field(v.Agreements[route].Due).Key)
+	if e != nil || day == "" || day < at.In(c.full.location()).Format(time.DateOnly) {
+		return false
+	}
+	first := s.find(c.list.Route, num(card[c.cards().field(v.Payment).Key]))
+	return first == nil || num(c.of(first, c.Documents[route].Link)) != num(doc["id"])
 }
 
 // saveCard keeps the card of a payment, when the customer agreed to that before
@@ -186,7 +205,7 @@ func (c *cashier) collectable(s *State, conn *payConnection, route string, doc, 
 	a, v, p := c.full, c.Saved, c.Payments
 	amount = c.due(s, route, doc)
 	day := argString(doc, a.resource(route).field(v.Agreements[route].Due).Key)
-	if amount <= 0 || day == "" || day > a.now().In(a.location()).Format(time.DateOnly) {
+	if amount <= 0 || day > a.now().In(a.location()).Format(time.DateOnly) || !c.covers(s, route, doc, card) {
 		return 0, 0
 	}
 	kind := c.moves.field(c.Moves.Kind).Key
@@ -199,6 +218,9 @@ func (c *cashier) collectable(s *State, conn *payConnection, route string, doc, 
 			}
 		}
 		status := c.of(y, p.Status)
+		if c.elsewhere(y) && status != payPaid {
+			continue
+		}
 		if c.of(y, v.Auto) != true {
 			// Somebody may be paying right now. Such a page closes within an hour.
 			if status == payOpen || status == payStarting && a.now().Sub(c.time(y, p.At)) < 5*time.Minute {
@@ -229,6 +251,26 @@ func (c *cashier) collectable(s *State, conn *payConnection, route string, doc, 
 	return amount, try + 1
 }
 
+// over tells whether an agreement has ended and nothing of it can still be due.
+func (c *cashier) over(s *State, route string, x Row) bool {
+	y, r := c.Saved.Agreements[route], c.full.resource(route)
+	link := r.field(y.Link)
+	if c.full.eligible(Action{Resource: link.Ref, Scope: y.Scope}, x) {
+		return false
+	}
+	for _, doc := range s.where(route, link.Key, x["id"]) {
+		if open, _ := doc[r.field(c.Documents[route].Open).Key].(float64); open > tiny {
+			return false
+		}
+		for _, z := range c.ofDocument(s, route, num(doc["id"])) {
+			if c.of(z, c.Payments.Status) == payWorking || c.going(z) {
+				return false
+			}
+		}
+	}
+	return true
+}
+
 type payTurn struct {
 	route     string
 	doc, card int
@@ -244,7 +286,7 @@ func (a *Engine) collectNow(ctx context.Context, provider payProvider, conn *pay
 	v := c.Saved
 	r := c.cards()
 	var turns []payTurn
-	var leaving []int
+	var leaving, ended []int
 	for _, card := range a.state.where(r.Route, r.field(v.Status).Key, v.Leaving) {
 		leaving = append(leaving, num(card["id"]))
 	}
@@ -257,6 +299,9 @@ func (a *Engine) collectNow(ctx context.Context, provider payProvider, conn *pay
 			docs := a.resource(route)
 			link := docs.field(y.Link)
 			for _, x := range a.state.where(link.Ref, a.resource(link.Ref).field(y.Card).Key, card["id"]) {
+				if c.over(&a.state, route, x) {
+					ended = append(ended, num(card["id"]))
+				}
 				for _, doc := range a.state.where(route, link.Key, x["id"]) {
 					if amount, _ := c.collectable(&a.state, conn, route, doc, card); amount > 0 {
 						turns = append(turns, payTurn{route: route, doc: num(doc["id"]), card: num(card["id"])})
@@ -266,6 +311,16 @@ func (a *Engine) collectNow(ctx context.Context, provider payProvider, conn *pay
 		}
 	}
 	release()
+	if len(ended) > 0 {
+		e = a.payChange(func(c *cashier, s *State) error {
+			for _, id := range ended {
+				if _, e := c.keep(s, c.cards(), id, Row{c.Saved.Status: c.Saved.Leaving}); e != nil {
+					return e
+				}
+			}
+			return nil
+		})
+	}
 	for _, id := range leaving {
 		e = errors.Join(e, a.forgetCard(ctx, provider, conn, id))
 	}
@@ -328,34 +383,40 @@ func (a *Engine) payCharge(ctx context.Context, id int) error {
 	}
 	c := a.cashier()
 	y := a.state.find(c.list.Route, id)
-	if y == nil || provider == nil || !c.going(y) || c.text(y, c.Payments.Reference) != "" {
+	if y == nil || provider == nil || c.of(y, c.Saved.Auto) != true || c.text(y, c.Payments.Reference) != "" {
 		release()
 		return nil
 	}
 	v := c.Saved
 	card := a.state.find(v.Resource, num(c.of(y, v.With)))
 	route, doc := c.document(&a.state, y)
-	if card == nil || doc == nil || !c.fits(card, conn) {
+	if card == nil || doc == nil || c.of(y, c.Payments.Provider) != conn.Provider || c.elsewhere(y) {
 		release()
 		return a.payUnseen(id, false)
 	}
+	going := c.going(y)
 	r := a.resource(route)
 	title := numberOf(r, num(doc["id"]))
 	amount, _ := c.of(y, c.Payments.Amount).(float64)
 	order := payCharge{Key: c.text(y, c.Payments.Key), Title: title, Currency: c.text(y, c.Payments.Currency), Customer: c.card(card, v.Customer), Method: c.card(card, v.Method), Amount: amount}
 	// What was settled in another way since, a card that was removed and a key
 	// that the provider forgot by now are no reason to pay any more.
-	fresh := a.now().Sub(c.time(y, c.Payments.At)) < payRepeat && c.card(card, v.Status) == v.Ready && c.dueBut(&a.state, route, doc, id) >= amount-tiny
+	fresh := going && c.fits(card, conn) && a.now().Sub(c.time(y, c.Payments.At)) < payRepeat && c.card(card, v.Status) == v.Ready && c.dueBut(&a.state, route, doc, id) >= amount-tiny
 	release()
 	ctx, cancel := context.WithTimeout(ctx, 2*payWait)
 	defer cancel()
 	// First the provider says whether it has this payment already. An answer can
 	// have been lost, and a workspace can come from an older copy.
+	asked := false
 	ref, e := provider.seek(ctx, order.Customer, order.Key)
 	if e == nil && ref == "" {
+		if !going {
+			return nil
+		}
 		if !fresh {
 			return a.payEnd(id, payEnded, "It was not needed any more.", false)
 		}
+		asked = true
 		ref, e = provider.charge(ctx, order)
 	}
 	var t *payTrouble
@@ -366,8 +427,11 @@ func (a *Engine) payCharge(ctx context.Context, id int) error {
 	case e == nil:
 	case t == nil:
 		return e
-	case t.again:
+	case t.again || t.key && !asked:
+		// Without an answer nobody knows whether an earlier try took the money.
 		return a.payLater(id, e)
+	case !going:
+		return nil
 	case t.key:
 		return a.payEnd(id, payEnded, t.text, false)
 	case t.refused && t.intent != "":
@@ -465,6 +529,24 @@ func (a *Engine) forgetCard(ctx context.Context, provider payProvider, conn *pay
 
 // The portal
 
+// payingCard is the card behind a page: that of an agreement, or of a document
+// whose agreement this person cannot open any more because it has ended.
+func (g *patron) payingCard(route string, x Row) Row {
+	root := g.a.main()
+	c := root.cashier()
+	agreements := c.full.resource(route)
+	if _, ok := c.Saved.Agreements[route]; ok {
+		if agreements, x = c.agreement(&root.state, route, x); x == nil || g.c.record(agreements.Route) != nil && g.sees(agreements.Route, num(x["id"])) != nil {
+			return nil
+		}
+	}
+	card := c.cardOf(&root.state, agreements, x)
+	if card == nil || num(card[c.cards().field(c.Saved.Party).Key]) != g.party {
+		return nil
+	}
+	return card
+}
+
 // savedPanel says on the page of an agreement which card pays for it.
 func (g *patron) savedPanel(route string, x Row) Row {
 	root := g.a.main()
@@ -472,7 +554,7 @@ func (g *patron) savedPanel(route string, x Row) Row {
 	if c == nil || c.Saved == nil {
 		return nil
 	}
-	card := c.cardOf(&root.state, c.full.resource(route), x)
+	card := g.payingCard(route, x)
 	if card == nil {
 		return nil
 	}
@@ -488,15 +570,20 @@ func (g *patron) savedOffer(c *cashier, route string, x Row, out Row) {
 	if y == nil {
 		return
 	}
-	// Somebody who does not see the agreement cannot decide about it.
-	if g.c.record(agreements.Route) == nil || g.sees(agreements.Route, num(y["id"])) == nil {
-		return
+	seen := g.c.record(agreements.Route) != nil && g.sees(agreements.Route, num(y["id"])) != nil
+	if seen {
+		out["Agreement"] = Row{"Href": fmt.Sprintf("%s/%s/%d", g.base, agreements.Route, num(y["id"])), "Label": g.number(agreements.Route, num(y["id"]))}
 	}
-	out["Agreement"] = Row{"Href": fmt.Sprintf("%s/%s/%d", g.base, agreements.Route, num(y["id"])), "Label": g.number(agreements.Route, num(y["id"]))}
 	conn, e := root.payConnection()
 	card := c.cardOf(&root.state, agreements, y)
 	if card == nil || e != nil || !c.fits(card, conn) {
-		out["Words"] = payWords
+		// Somebody who does not see the agreement cannot decide about it.
+		if seen {
+			out["Words"] = payWords
+		}
+		return
+	}
+	if !c.covers(&root.state, route, x, card) || !seen && g.payingCard(route, x) == nil {
 		return
 	}
 	r := c.full.resource(route)
@@ -510,7 +597,9 @@ func (g *patron) savedOffer(c *cashier, route string, x Row, out Row) {
 	}
 	switch {
 	case stopped:
-		out["Refused"], out["Words"] = true, payWords
+		if out["Refused"] = true; seen {
+			out["Words"] = payWords
+		}
 	case tried:
 		out["Again"] = true
 	default:
@@ -525,7 +614,7 @@ func (a *Engine) portalCard(g *patron, c *PortalRecord, id int) error {
 	if k == nil || k.Saved == nil {
 		return missing
 	}
-	card := k.cardOf(&root.state, k.full.resource(c.Resource), root.state.find(c.Resource, id))
+	card := g.payingCard(c.Resource, root.state.find(c.Resource, id))
 	if card == nil {
 		return nil
 	}

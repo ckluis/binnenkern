@@ -1,6 +1,7 @@
 package binnenkern
 
 import (
+	"cmp"
 	"context"
 	"crypto/hmac"
 	"crypto/sha256"
@@ -8,6 +9,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"math"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -46,29 +48,47 @@ var (
 		"charge.dispute.created", "charge.dispute.updated", "charge.dispute.closed", "charge.dispute.funds_withdrawn", "charge.dispute.funds_reinstated"}
 )
 
-// stripeUnits is an amount in the smallest unit that Stripe counts in. Two
-// currencies without cents still have them there.
-func stripeUnits(amount float64, code string) (int64, bool) {
-	extra := int64(1)
-	if code == "ISK" || code == "UGX" {
-		extra = 100
+// stripeWhole are the currencies that Stripe counts without cents.
+var stripeWhole = []string{"BIF", "CLP", "DJF", "GNF", "JPY", "KMF", "KRW", "MGA", "PYG", "RWF", "VND", "VUV", "XAF", "XOF", "XPF"}
+
+// stripeScale is how many decimals Stripe counts a currency in, or below zero
+// for one that it does not take. That is not always what people use: the króna
+// has no cents, and still has two decimals there.
+func stripeScale(code string) int {
+	switch {
+	case moneyScale(code) < 0 || moneyScale(code) > 2:
+		return -1
+	case slices.Contains(stripeWhole, code):
+		return 0
 	}
-	if moneyScale(code) > 2 {
+	return 2
+}
+
+// stripeUnits is an amount in the smallest unit that Stripe counts in.
+func stripeUnits(amount float64, code string) (int64, bool) {
+	scale, own := stripeScale(code), moneyScale(code)
+	n, ok := minorUnits(amount, code)
+	if scale < 0 || !ok {
 		return 0, false
 	}
-	n, ok := minorUnits(amount, code)
-	return n * extra, ok
+	for ; own < scale; own++ {
+		n *= 10
+	}
+	for ; own > scale; own-- {
+		if n%10 != 0 {
+			return 0, false
+		}
+		n /= 10
+	}
+	return n, true
 }
 func stripeAmount(units int64, code string) float64 {
-	n, scale := float64(units), moneyScale(code)
-	if code == "ISK" || code == "UGX" {
-		scale = 2
-	}
-	for range max(0, scale) {
+	n, scale := float64(units), max(0, stripeScale(code))
+	for range scale {
 		n /= 10
 	}
 	// Dividing in steps can leave a tail that no currency has.
-	n, _ = strconv.ParseFloat(strconv.FormatFloat(n, 'f', max(0, scale), 64), 64)
+	n, _ = strconv.ParseFloat(strconv.FormatFloat(n, 'f', scale, 64), 64)
 	return n
 }
 
@@ -301,7 +321,7 @@ type stripeCharge struct {
 	Captured             int64          `json:"amount_captured"`
 	Balance              *stripeBalance `json:"balance_transaction"`
 	// Undone is what took the money back when a payment failed after all.
-	Undone json.RawMessage `json:"failure_balance_transaction"`
+	Undone *stripeBalance `json:"failure_balance_transaction"`
 	Method struct {
 		Type string
 		Card struct{ Brand, Last4 string }
@@ -312,9 +332,19 @@ type stripeBalance struct {
 	Amount, Fee, Created int64
 }
 
+// UnmarshalJSON also reads only the name of a movement. Then the rest is not
+// known yet.
+func (b *stripeBalance) UnmarshalJSON(raw []byte) error {
+	if json.Unmarshal(raw, &b.ID) == nil {
+		return nil
+	}
+	type whole stripeBalance
+	return json.Unmarshal(raw, (*whole)(b))
+}
+
 // moved fills in what a movement did on the account at Stripe.
 func (b *stripeBalance) moved(m *payMove) {
-	if b == nil {
+	if b == nil || b.Currency == "" {
 		m.Pending = true
 		return
 	}
@@ -344,7 +374,7 @@ func (s *stripeMoney) look(ctx context.Context, ref string) (payState, error) {
 	var out payState
 	intent := &stripeIntent{}
 	if strings.HasPrefix(ref, "pi_") {
-		if e := s.call(ctx, "GET", "/v1/payment_intents/"+ref, url.Values{"expand[]": {"latest_charge.balance_transaction"}}, "", intent); e != nil {
+		if e := s.call(ctx, "GET", "/v1/payment_intents/"+ref, url.Values{"expand[]": {"latest_charge.balance_transaction", "latest_charge.failure_balance_transaction"}}, "", intent); e != nil {
 			return out, e
 		}
 		out = payState{Key: intent.Metadata[stripeMark], Live: intent.Live, Status: payWorking}
@@ -357,7 +387,7 @@ func (s *stripeMoney) look(ctx context.Context, ref string) (payState, error) {
 		out.Currency = strings.ToUpper(intent.Currency)
 	} else {
 		var x stripeSession
-		if e := s.call(ctx, "GET", "/v1/checkout/sessions/"+ref, url.Values{"expand[]": {"payment_intent.latest_charge.balance_transaction"}}, "", &x); e != nil {
+		if e := s.call(ctx, "GET", "/v1/checkout/sessions/"+ref, url.Values{"expand[]": {"payment_intent.latest_charge.balance_transaction", "payment_intent.latest_charge.failure_balance_transaction"}}, "", &x); e != nil {
 			return out, e
 		}
 		out = payState{Key: x.Key, Live: x.Live, Currency: strings.ToUpper(x.Currency), Status: payOpen}
@@ -390,7 +420,7 @@ func (s *stripeMoney) look(ctx context.Context, ref string) (payState, error) {
 		out.Method = strings.TrimSpace(stripeWay(c.Method.Card.Brand) + " ···· " + c.Method.Card.Last4)
 	}
 	// Money that came in and went back again counts both ways.
-	undone := len(c.Undone) > 0 && string(c.Undone) != "null"
+	undone := c.Undone != nil
 	if c.Status == "succeeded" && out.Status == payPaid || undone {
 		units := c.Captured
 		if units == 0 {
@@ -398,13 +428,15 @@ func (s *stripeMoney) look(ctx context.Context, ref string) (payState, error) {
 		}
 		m := payMove{Key: c.ID, Kind: payIn, At: time.Unix(c.Created, 0), Amount: stripeAmount(units, strings.ToUpper(c.Currency)), Currency: strings.ToUpper(c.Currency)}
 		c.Balance.moved(&m)
+		if c.Balance != nil && c.Balance.Created > c.Created {
+			// A bank debit begins days before the money is there.
+			m.At = time.Unix(c.Balance.Created, 0)
+		}
 		out.Moves = append(out.Moves, m)
 		if undone {
 			back := payMove{Key: c.ID + "-failed", Kind: payUndone, At: m.At, Amount: m.Amount, Currency: m.Currency}
-			var b stripeBalance
-			if json.Unmarshal(c.Undone, &b) == nil && b.ID != "" {
-				b.moved(&back)
-				back.At = time.Unix(b.Created, 0)
+			if c.Undone.moved(&back); c.Undone.Created > 0 {
+				back.At = time.Unix(c.Undone.Created, 0)
 			}
 			out.Moves = append(out.Moves, back)
 		}
@@ -415,7 +447,7 @@ func (s *stripeMoney) look(ctx context.Context, ref string) (payState, error) {
 	if e := s.refunds(ctx, intent.ID, &out); e != nil {
 		return out, e
 	}
-	return out, s.disputes(ctx, intent.ID, &out)
+	return out, s.disputes(ctx, intent.ID, c, &out)
 }
 
 func (s *stripeMoney) refunds(ctx context.Context, intent string, out *payState) error {
@@ -431,6 +463,7 @@ func (s *stripeMoney) refunds(ctx context.Context, intent string, out *payState)
 				ID, Status, Currency string
 				Amount, Created      int64
 				Metadata             map[string]string
+				Why                  string         `json:"failure_reason"`
 				Balance              *stripeBalance `json:"balance_transaction"`
 				Back                 *stripeBalance `json:"failure_balance_transaction"`
 			}
@@ -440,6 +473,9 @@ func (s *stripeMoney) refunds(ctx context.Context, intent string, out *payState)
 		}
 		for _, r := range list.Data {
 			after = r.ID
+			if r.Metadata[stripeMark] != "" && (r.Status == "failed" || r.Status == "canceled") {
+				out.Unsent = append(out.Unsent, r.Metadata[stripeMark])
+			}
 			// A refund that waits already took the money when Stripe says so.
 			if r.Balance == nil && r.Status != "succeeded" || r.Status == "canceled" && r.Back == nil {
 				continue
@@ -461,7 +497,10 @@ func (s *stripeMoney) refunds(ctx context.Context, intent string, out *payState)
 	return nil
 }
 
-func (s *stripeMoney) disputes(ctx context.Context, intent string, out *payState) error {
+// disputes adds what the bank of the customer took back, and gave back again. What
+// counts is what moved on the account, in the currency of the payment: a part can
+// come back, and a dispute can be in the currency of the customer's bank.
+func (s *stripeMoney) disputes(ctx context.Context, intent string, c *stripeCharge, out *payState) error {
 	var list struct {
 		Data []struct {
 			ID, Status, Currency string
@@ -476,9 +515,32 @@ func (s *stripeMoney) disputes(ctx context.Context, intent string, out *payState
 		if !slices.Contains([]string{"won", "lost", "warning_closed", "prevented"}, d.Status) {
 			out.Disputed = true
 		}
-		code := strings.ToUpper(d.Currency)
+		all, code := cmp.Or(c.Captured, c.Amount), strings.ToUpper(c.Currency)
+		whole, taken := all, int64(0)
+		if strings.EqualFold(d.Currency, code) {
+			whole = d.Amount
+		}
 		for _, b := range d.Balances {
-			m := payMove{Key: b.ID, Kind: payDispute, At: time.Unix(b.Created, 0), Amount: stripeAmount(d.Amount, code), Currency: code}
+			if b.Amount < 0 && taken == 0 {
+				taken = -b.Amount
+			}
+		}
+		for _, b := range d.Balances {
+			units := max(b.Amount, -b.Amount)
+			if !strings.EqualFold(b.Currency, code) && taken > 0 {
+				units = int64(math.Round(float64(whole) * float64(units) / float64(taken)))
+			}
+			// What the bank took above the payment is lost, and so a cost.
+			if above := units - all; above > 0 {
+				if units = all; strings.EqualFold(b.Currency, code) {
+					if b.Amount > 0 {
+						above = -above
+					}
+					b.Fee += above
+					b.Amount += above
+				}
+			}
+			m := payMove{Key: b.ID, Kind: payDispute, At: time.Unix(b.Created, 0), Amount: stripeAmount(units, code), Currency: code}
 			if b.Amount > 0 {
 				m.Kind = payBack
 			}
@@ -645,6 +707,30 @@ func (s *stripeMoney) refund(ctx context.Context, intent string, amount float64,
 	units, ok := stripeUnits(amount, code)
 	if !ok || units <= 0 || !stripeName.MatchString(intent) {
 		return &payTrouble{text: "Stripe cannot pay back this amount.", detail: "no units for " + code}
+	}
+	// Stripe forgets after a day that it had a refund already, so ask for it.
+	after := ""
+	for more := true; more; {
+		form := url.Values{"payment_intent": {intent}, "limit": {"100"}}
+		if after != "" {
+			form.Set("starting_after", after)
+		}
+		var list struct {
+			More bool `json:"has_more"`
+			Data []struct {
+				ID       string
+				Metadata map[string]string
+			}
+		}
+		if e := s.call(ctx, "GET", "/v1/refunds", form, "", &list); e != nil {
+			return e
+		}
+		for _, r := range list.Data {
+			if after = r.ID; r.Metadata[stripeMark] == key {
+				return nil
+			}
+		}
+		more = list.More && len(list.Data) > 0
 	}
 	var x struct{ ID string }
 	return s.call(ctx, "POST", "/v1/refunds", url.Values{"payment_intent": {intent}, "amount": {strconv.FormatInt(units, 10)}, "metadata[" + stripeMark + "]": {key}}, key, &x)

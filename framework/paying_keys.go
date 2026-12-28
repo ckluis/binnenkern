@@ -456,7 +456,10 @@ func (root *Engine) payingWith(r *http.Request, by string, found func(what, text
 				return conflict
 			}
 			if old != nil {
-				x.Into, x.Party, x.Tries, x.Days = old.Into, old.Party, old.Tries, old.Days
+				if x.Tries, x.Days = old.Tries, old.Days; old.Live == x.Live {
+					// Real money does not arrive on an account that was for a test.
+					x.Into, x.Party = old.Into, old.Party
+				}
 				if old.Live == x.Live && old.Account == x.Account && old.Secret != "" {
 					// Another key of the same account hears the same messages.
 					plain, e := root.payCrypt(old, "secret", old.Secret, false)
@@ -564,7 +567,7 @@ func (root *Engine) payRewake() error {
 	if c == nil {
 		return nil
 	}
-	for _, status := range []string{payOpen, payWorking} {
+	for _, status := range []string{payStarting, payOpen, payWorking} {
 		for _, y := range root.state.where(c.list.Route, c.list.field(c.Payments.Status).Key, status) {
 			root.wake(num(y["id"]))
 		}

@@ -150,7 +150,7 @@ func (m *mockStripe) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		y := cloneRow(x)
 		if pi, ok := y["payment_intent"].(string); ok && r.Method == "GET" {
-			y["payment_intent"] = m.intents[pi]
+			y["payment_intent"] = m.shown(m.intents[pi], r)
 		}
 		answer(y)
 	case at == "refunds" && r.Method == "POST":
@@ -158,6 +158,10 @@ func (m *mockStripe) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		x, word := m.back(form.Get("payment_intent"), amount, form.Get("metadata[binnenkern]"))
 		if word != "" {
 			m.fail(w, 400, "invalid_request_error", word)
+			return
+		}
+		if m.lost {
+			w.WriteHeader(500)
 			return
 		}
 		keep(x)
@@ -219,7 +223,7 @@ func (m *mockStripe) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			}
 			list(out)
 		} else if x := m.intents[parts[2]]; x != nil {
-			answer(x)
+			answer(m.shown(x, r))
 		} else {
 			m.fail(w, 404, "invalid_request_error", "resource_missing")
 		}
@@ -227,6 +231,17 @@ func (m *mockStripe) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		m.t.Error("unknown call", r.Method, r.URL)
 		w.WriteHeader(500)
 	}
+}
+
+// shown leaves out what the question did not ask for, as Stripe does.
+func (m *mockStripe) shown(x Row, r *http.Request) Row {
+	y := cloneRow(x)
+	charge := cloneRow(y["latest_charge"].(Row))
+	if b, ok := charge["failure_balance_transaction"].(Row); ok && !strings.Contains(strings.Join(r.URL.Query()["expand[]"], " "), "failure_balance_transaction") {
+		charge["failure_balance_transaction"] = b["id"]
+	}
+	y["latest_charge"] = charge
+	return y
 }
 func (m *mockStripe) event(kind string, x Row) Row {
 	v := Row{"id": m.id("evt"), "object": "event", "type": kind, "created": m.now().Unix(), "livemode": m.live, "data": Row{"object": x}}
@@ -787,6 +802,11 @@ func TestPayingKeys(t *testing.T) {
 	cs := x.begin(x.zoe, one, "20")
 	// Somebody goes over to real money while a test is open.
 	x.connect(200, "do", "key", "mode", "live", "sure", "yes", "key", mockLive)
+	if x.a.payKept.value.Into != 0 {
+		t.Fatal("real money goes to the account of the test")
+	}
+	lacks(t, x.zoe.get(fmt.Sprintf("/portal/offers/%d", one), 200).body, "Pay online")
+	x.connect(200, "do", "settings", "into", "1")
 	if x.a.payKept.value.Secret != "" {
 		t.Fatal("the secret of the test stays")
 	}

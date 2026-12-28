@@ -1,0 +1,211 @@
+package binnenkern
+
+import (
+	"fmt"
+	"slices"
+	"testing"
+	"time"
+)
+
+// paid is an offer that Zoe paid, and what the provider knows about it.
+func (x *counter) paid(how string) (offer int, intent Row) {
+	x.t.Helper()
+	offer = x.offer(1, "Lamps", true)
+	cs := x.begin(x.zoe, offer, "120")
+	x.m.pays(cs, how)
+	x.later(2 * time.Minute)
+	x.round()
+	return offer, x.m.intents[x.m.sessions[cs]["payment_intent"].(string)]
+}
+
+func TestPayingCountsLikeStripe(t *testing.T) {
+	for code, want := range map[string]int64{"USD": 10000, "HUF": 10000, "IDR": 10000, "COP": 10000, "PKR": 10000, "RSD": 10000, "TWD": 10000, "ISK": 10000, "UGX": 10000, "JPY": 100, "KRW": 100, "CLP": 100, "VND": 100, "XAF": 100, "MGA": 100, "KWD": 0, "BHD": 0, "ABC": 0} {
+		n, ok := stripeUnits(100, code)
+		if n != want || ok != (want > 0) {
+			t.Error(code, "is sent as", n, ok)
+		}
+		if ok && stripeAmount(n, code) != 100 {
+			t.Error(code, "comes back as", stripeAmount(n, code))
+		}
+	}
+	if _, ok := stripeUnits(10.5, "JPY"); ok {
+		t.Error("half a yen")
+	}
+}
+
+// A bank debit can fail days after it was paid.
+func TestPayingFailsAfterwards(t *testing.T) {
+	x := newCounter(t, true)
+	one, pi := x.paid("debit")
+	started := x.clock()
+	x.later(6 * 24 * time.Hour)
+	charge := pi["latest_charge"].(Row)
+	pi["status"], charge["status"] = "succeeded", "succeeded"
+	charge["balance_transaction"] = x.m.balance(12000, 200, "usd")
+	x.m.event("payment_intent.succeeded", pi)
+	x.round()
+	x.opens(one, 0)
+	if day := x.a.state.find("moves", 1)["date"]; day != x.clock().Format(time.DateOnly) || day == started.Format(time.DateOnly) {
+		t.Fatal("booked on", day)
+	}
+	x.later(3 * 24 * time.Hour)
+	charge["status"], charge["failure_balance_transaction"] = "failed", x.m.balance(-12000, 400, "usd")
+	x.m.event("charge.failed", charge)
+	x.m.events[len(x.m.events)-1]["data"].(Row)["object"] = Row{"id": charge["id"], "object": "charge", "payment_intent": pi["id"]}
+	x.later(6 * time.Minute)
+	x.round()
+	x.moves("Payment 120 Booked fee 2", "Failed 120 Booked fee 4")
+	x.opens(one, 120)
+}
+
+func TestPayingDisputeInAnotherCurrency(t *testing.T) {
+	x := newCounter(t, true)
+	one, pi := x.paid("card")
+	d := Row{"id": "dp_1", "object": "dispute", "status": "needs_response", "amount": int64(11000), "currency": "eur", "created": x.clock().Unix(), "payment_intent": pi["id"], "balance_transactions": []Row{x.m.balance(-12500, 1500, "usd")}}
+	x.m.disputes = append(x.m.disputes, d)
+	x.m.event("charge.dispute.created", d)
+	x.later(6 * time.Minute)
+	x.round()
+	// What the bank took above the payment is a cost.
+	x.moves("Payment 120 Booked fee 2.05", "Dispute 120 Booked fee 20")
+	x.opens(one, 120)
+	// A part comes back.
+	d["status"], d["balance_transactions"] = "won", append(d["balance_transactions"].([]Row), x.m.balance(5000, 0, "usd"))
+	x.m.event("charge.dispute.closed", d)
+	x.later(6 * time.Minute)
+	x.round()
+	x.moves("Payment 120 Booked fee 2.05", "Dispute 120 Booked fee 20", "Returned 50 Booked fee 0")
+	x.opens(one, 70)
+}
+
+// Money that cannot be kept is told to somebody, and Stripe is not asked every
+// second.
+func TestPayingWhatCannotBeKept(t *testing.T) {
+	x := newCounter(t, true, `{"name":"mov_fee_in","label":"Fee in","type":"string","description":"A field.","derived":true,"optional":true}`, `{"name":"mov_fee_in","label":"Fee in","type":"string","description":"A field.","derived":true,"optional":true,"enum":["USD"]}`)
+	one := x.offer(1, "Lamps", true)
+	cs := x.begin(x.zoe, one, "120")
+	x.m.pays(cs, "card")
+	pi := x.m.intents[x.m.sessions[cs]["payment_intent"].(string)]
+	good := pi["latest_charge"].(Row)["balance_transaction"]
+	pi["latest_charge"].(Row)["balance_transaction"] = x.m.balance(400000, 9000, "thb")
+	x.later(2 * time.Minute)
+	x.round()
+	y := x.payment(1)
+	holds(t, y["detail"].(string), "cannot be kept here")
+	if y["status"] != payPaid || y["waits"] != true {
+		t.Fatal(y)
+	}
+	n := len(x.m.calls)
+	for range 60 {
+		x.later(time.Second)
+		x.round()
+	}
+	if len(x.m.calls)-n > 2 {
+		t.Fatal(len(x.m.calls)-n, "calls in a minute")
+	}
+	pi["latest_charge"].(Row)["balance_transaction"] = good
+	x.later(2 * time.Hour)
+	x.round()
+	x.opens(one, 0)
+	if y := x.payment(1); y["detail"] != nil {
+		t.Fatal(y)
+	}
+}
+
+// What was left open in a test does not stand in the way of real money.
+func TestPayingAfterATest(t *testing.T) {
+	for _, how := range []string{"", "debit"} {
+		x := newCounter(t, true)
+		one := x.offer(1, "Lamps", true)
+		if cs := x.begin(x.zoe, one, "120"); how != "" {
+			x.m.pays(cs, how)
+		}
+		x.later(2 * time.Minute)
+		x.round()
+		x.connect(200, "do", "key", "mode", "live", "sure", "yes", "key", mockLive)
+		x.connect(200, "do", "settings", "into", "1")
+		x.zoe.post(fmt.Sprintf("/portal/offers/%d/pay", one), 303, "amount", "120")
+		x.later(2 * time.Minute)
+		x.round()
+		if x.payment(1)["status"] != payEnded || x.payment(2)["status"] != payOpen || x.payment(2)["test"] == true {
+			t.Fatal(how, x.payment(1), x.payment(2))
+		}
+	}
+	// A page that Stripe does not know any more is over within the hour.
+	x := newCounter(t, true)
+	one := x.offer(1, "Lamps", true)
+	cs := x.begin(x.zoe, one, "120")
+	delete(x.m.sessions, cs)
+	x.later(2 * time.Minute)
+	x.round()
+	x.later(2 * time.Hour)
+	x.round()
+	if x.payment(1)["status"] != payEnded {
+		t.Fatal(x.payment(1))
+	}
+	x.begin(x.zoe, one, "100")
+}
+
+// The answer to a refund was lost, and Stripe forgot by the time it is asked again.
+func TestPayingRefundsOnce(t *testing.T) {
+	x := newCounter(t, true)
+	x.paid("card")
+	x.d.post("boss", "/api/backs", `{"bck_onl_fk":1,"bck_amount":30}`, 200)
+	x.m.lost = true
+	provider, conn, e := x.a.payProvider()
+	if e != nil {
+		t.Fatal(e)
+	}
+	x.a.sendRefund(t.Context(), provider, conn, 1)
+	x.a.paysOnline.wakes, x.m.lost, x.m.known = nil, false, map[string][]byte{}
+	x.later(26 * time.Hour)
+	x.round()
+	x.later(6 * time.Minute)
+	x.round()
+	if len(x.m.refunds) != 1 {
+		t.Fatal(len(x.m.refunds), "refunds")
+	}
+	x.moves("Payment 120 Booked fee 2.05", "Refund 30 Booked fee 0")
+}
+
+// A refund that does not reach the customer is told.
+func TestPayingRefundsThatFail(t *testing.T) {
+	for _, status := range []string{"canceled", "failed"} {
+		x := newCounter(t, true)
+		x.paid("card")
+		x.d.post("boss", "/api/backs", `{"bck_onl_fk":1,"bck_amount":30}`, 200)
+		x.round()
+		re := x.m.refunds[0]
+		if re["status"] = status; status == "canceled" {
+			delete(re, "balance_transaction")
+		} else {
+			re["failure_balance_transaction"] = x.m.balance(3000, 0, "usd")
+		}
+		x.m.events = slices.DeleteFunc(x.m.events, func(v Row) bool { return v["type"] == "refund.created" })
+		x.m.event("refund.failed", re)
+		x.later(6 * time.Minute)
+		x.round()
+		if y := x.a.state.find("backs", 1); y["status"] != "Refused" || y["detail"] != "The money did not reach the customer." {
+			t.Fatal(status, y)
+		}
+		x.opens(1, 0)
+	}
+}
+
+// A key that cannot be read any more is said once, and not every second.
+func TestPayingWithoutAReadableKey(t *testing.T) {
+	x := newCounter(t, true)
+	x.begin(x.zoe, x.offer(1, "Lamps", true), "120")
+	x.a.payKept.value.Key = "nonsense"
+	x.later(2 * time.Minute)
+	said := 0
+	for range 30 {
+		x.later(time.Second)
+		if x.a.payRound(t.Context()) != nil {
+			said++
+		}
+	}
+	if said != 1 {
+		t.Fatal("said", said, "times")
+	}
+}

@@ -148,6 +148,8 @@ type payState struct {
 	Customer, Saved string
 	Live, Disputed  bool
 	Moves           []payMove
+	// Unsent are the refunds, by their key, that never reached the customer.
+	Unsent []string
 }
 type payMove struct {
 	Key, Kind, Currency, SettledCurrency string
@@ -361,7 +363,7 @@ func (c *cashier) dueBut(s *State, route string, x Row, but int) float64 {
 	}
 	open, _ := x[c.full.resource(route).field(d.Open).Key].(float64)
 	for _, y := range c.ofDocument(s, route, num(x["id"])) {
-		if num(y["id"]) != but && (c.of(y, c.Payments.Status) == payWorking || c.going(y)) {
+		if num(y["id"]) != but && !c.elsewhere(y) && (c.of(y, c.Payments.Status) == payWorking || c.going(y)) {
 			amount, _ := c.of(y, c.Payments.Amount).(float64)
 			open -= amount
 		}
@@ -382,6 +384,13 @@ func (c *cashier) dueBut(s *State, route string, x Row, but int) float64 {
 	return max(0, open)
 }
 
+// elsewhere tells whether a payment was made with the other kind of money than
+// the key that is used now. A test says nothing about real money.
+func (c *cashier) elsewhere(y Row) bool {
+	conn, e := c.full.main().payConnection()
+	return e == nil && conn != nil && c.of(y, c.Payments.Test) == conn.Live
+}
+
 // payKey names a payment. It says nothing about anybody.
 func payKey() string {
 	raw := make([]byte, 16)
@@ -398,8 +407,10 @@ type paysOnline struct {
 	asked time.Time
 	// collected is when saved cards had their turn.
 	collected time.Time
-	stop      context.CancelFunc
-	done      chan struct{}
+	// tired is when the key could not be read.
+	tired time.Time
+	stop  context.CancelFunc
+	done  chan struct{}
 }
 
 // wake has the worker look at payments right away.
@@ -490,6 +501,13 @@ func (a *Engine) payRound(ctx context.Context) error {
 	}
 	provider, x, e := a.payProvider()
 	if e != nil {
+		// Saying so every second helps nobody.
+		p.mu.Lock()
+		defer p.mu.Unlock()
+		if since := now.Sub(p.tired); since >= 0 && since < 10*time.Minute {
+			return nil
+		}
+		p.tired = now
 		return e
 	}
 	if provider == nil {
@@ -519,6 +537,10 @@ func (a *Engine) payRound(ctx context.Context) error {
 			all.Go(func() {
 				if e := steady(func() error { return a.payLook(ctx, id) }); e != nil {
 					log.Print("online payments: ", payDetail(e))
+					if ctx.Err() == nil && !errors.Is(e, conflict) {
+						// Whatever went wrong, the next time is later.
+						a.payPause(id, e)
+					}
 				}
 			})
 		}
@@ -594,7 +616,8 @@ func (a *Engine) payLook(ctx context.Context, id int) error {
 	surplus, mine, charge := false, false, false
 	if y != nil {
 		ref, mine = c.text(y, c.Payments.Reference), provider != nil && c.of(y, c.Payments.Provider) == x.Provider && c.of(y, c.Payments.Test) == !x.Live
-		charge = mine && ref == "" && c.going(y)
+		// Also one that ended without an answer, when news says there is more.
+		charge = mine && ref == "" && c.Saved != nil && c.of(y, c.Saved.Auto) == true
 		if route, doc := c.document(&a.state, y); c.of(y, c.Payments.Status) == payOpen {
 			amount, _ := c.of(y, c.Payments.Amount).(float64)
 			surplus = c.due(&a.state, route, doc) < amount-tiny
@@ -668,7 +691,9 @@ func (a *Engine) payUnseen(id int, mine bool) error {
 			return errPaySame
 		}
 		in := Row{c.Payments.Waits: false, c.Payments.Next: nil}
-		if mine && c.of(y, c.Payments.Status) == payStarting {
+		if !mine && c.of(y, c.Payments.Test) == true {
+			in[c.Payments.Status], in[c.Payments.Address], in[c.Payments.Detail] = payEnded, nil, "The test was over before this ended."
+		} else if mine && c.of(y, c.Payments.Status) == payStarting {
 			in[c.Payments.Status], in[c.Payments.Detail] = payEnded, "The page of the provider did not open."
 		} else if !mine {
 			in[c.Payments.Detail] = "This was started with another key, so nobody can ask how it ended."
@@ -689,7 +714,22 @@ func (a *Engine) payLater(id int, why error) error {
 		gone := errors.As(why, &t) && t.gone
 		wait := min(time.Hour, max(time.Minute, a.now().Sub(c.time(y, c.Payments.At))/10))
 		in := Row{c.Payments.Waits: !gone, c.Payments.Next: stamp(a.now().Add(wait))}
+		if t != nil && t.key {
+			in[c.Payments.Detail] = t.text
+		}
+		if gone && c.of(y, c.Payments.Status) == payOpen {
+			// Nobody can pay on a page that is closed.
+			if until := c.time(y, c.Payments.Until); a.now().Before(until) {
+				in[c.Payments.Waits], in[c.Payments.Next] = true, stamp(until.Add(time.Minute))
+			} else {
+				in[c.Payments.Status], in[c.Payments.Address] = payEnded, nil
+			}
+		}
 		if gone {
+			if in[c.Payments.Waits] == true {
+				_, e := c.keep(s, c.list, id, in)
+				return e
+			}
 			in[c.Payments.Next], in[c.Payments.Detail] = nil, "The provider does not know this payment with the key that is used now."
 		} else if c.of(y, c.Payments.Waits) != true && c.of(y, c.Payments.Status) != payPaid {
 			return errPaySame
@@ -697,6 +737,25 @@ func (a *Engine) payLater(id int, why error) error {
 		_, e := c.keep(s, c.list, id, in)
 		return e
 	})
+}
+
+// payPause puts off a payment whose time has come and that went wrong here, and
+// keeps why.
+func (a *Engine) payPause(id int, why error) {
+	e := a.payChange(func(c *cashier, s *State) error {
+		y := s.find(c.list.Route, id)
+		if y == nil || c.of(y, c.Payments.Waits) == true && a.now().Before(c.time(y, c.Payments.Next)) {
+			return errPaySame
+		}
+		if c.of(y, c.Payments.Waits) != true && c.of(y, c.Payments.Status) != payPaid && c.of(y, c.Payments.Status) != payWorking && c.of(y, c.Payments.Status) != payOpen {
+			return errPaySame
+		}
+		_, e := c.keep(s, c.list, id, Row{c.Payments.Waits: true, c.Payments.Next: stamp(a.now().Add(time.Hour)), c.Payments.Detail: clipped(why.Error(), 400)})
+		return e
+	})
+	if e != nil {
+		log.Print("online payments: ", payDetail(e))
+	}
 }
 
 // paySettle keeps what the provider says. First every movement of money is
@@ -721,6 +780,16 @@ func (a *Engine) paySettle(id int, seen payState, started time.Time) error {
 		}
 		books := a.config.AccountingCurrency
 		held, unpriced := false, false
+		// One movement that cannot be kept does not stop the others.
+		var trouble error
+		keep := func(id int, row Row) {
+			next := s.clone()
+			if _, e := c.keep(&next, c.moves, id, row); e != nil {
+				trouble = e
+				return
+			}
+			*s = next
+		}
 		slices.SortStableFunc(seen.Moves, func(x, y payMove) int { return x.At.Compare(y.At) })
 		for _, x := range seen.Moves {
 			old := known[x.Key]
@@ -736,9 +805,7 @@ func (a *Engine) paySettle(id int, seen payState, started time.Time) error {
 				x = payMove{Key: x.Key + "-fee", Kind: payFee, At: x.At, Currency: x.Currency, Fee: x.Fee, SettledCurrency: x.SettledCurrency}
 				if x.Fee == 0 {
 					// Nothing to book, and nothing to ask for any more.
-					if _, e := c.keep(s, c.moves, num(old["id"]), Row{m.Fee: 0.0, m.FeeIn: x.SettledCurrency}); e != nil {
-						return e
-					}
+					keep(num(old["id"]), Row{m.Fee: 0.0, m.FeeIn: x.SettledCurrency})
 					continue
 				}
 			} else if x.Pending {
@@ -758,9 +825,7 @@ func (a *Engine) paySettle(id int, seen payState, started time.Time) error {
 			if refund := c.refundOf(s, y, x.Asked); refund > 0 {
 				row[m.Refund] = float64(refund)
 			}
-			if _, e := c.keep(s, c.moves, 0, row); e != nil {
-				return e
-			}
+			keep(0, row)
 		}
 		status := seen.Status
 		if was := c.text(y, p.Status); was == payPaid || held && status == payPaid {
@@ -797,6 +862,11 @@ func (a *Engine) paySettle(id int, seen payState, started time.Time) error {
 		if held {
 			wait = 2 * time.Minute
 		}
+		if trouble != nil {
+			// Money moved, so somebody has to know until it is here.
+			log.Print("online payments: a movement cannot be kept: ", trouble)
+			in[p.Detail], wait = clipped("The provider reports money that cannot be kept here: "+trouble.Error(), 400), time.Hour
+		}
 		if wait > 0 {
 			in[p.Waits], in[p.Next] = true, stamp(now.Add(wait))
 		}
@@ -810,7 +880,36 @@ func (a *Engine) paySettle(id int, seen payState, started time.Time) error {
 	for _, x := range waiting {
 		e = errors.Join(e, a.payBook(x))
 	}
+	if len(seen.Unsent) > 0 {
+		e = errors.Join(e, a.payUnsent(id, seen.Unsent))
+	}
 	return e
+}
+
+// payUnsent notes the refunds that did not reach the customer. Booking comes
+// first, because a refund can fail after it left.
+func (a *Engine) payUnsent(id int, keys []string) error {
+	return a.payChange(func(c *cashier, s *State) error {
+		y, same := s.find(c.list.Route, id), true
+		for _, key := range keys {
+			q := c.refundOf(s, y, key)
+			if q == 0 {
+				continue
+			}
+			r := c.full.resource(c.Refunds.Resource)
+			if s.find(r.Route, q)[r.field(c.Refunds.Status).Key] == c.Refunds.Refused {
+				continue
+			}
+			same = false
+			if _, e := c.keep(s, r, q, Row{c.Refunds.Status: c.Refunds.Refused, c.Refunds.Detail: "The money did not reach the customer."}); e != nil {
+				return e
+			}
+		}
+		if same {
+			return errPaySame
+		}
+		return nil
+	})
 }
 
 // payAgain is when to ask the next time, or zero for never. News about a
@@ -1042,6 +1141,9 @@ func (a *Engine) payStart(ctx context.Context, who *account, accept, route strin
 			}
 			for _, y := range c.ofDocument(s, route, id) {
 				old, _ := c.of(y, p.Amount).(float64)
+				if c.elsewhere(y) {
+					continue
+				}
 				switch c.of(y, p.Status) {
 				case payStarting:
 					if a.now().Sub(c.time(y, p.At)) < time.Minute {
