@@ -1003,7 +1003,7 @@ In a form, `takes .route .id $field` tells whether this person may fill it in, a
 - **Differs for every record** (`unique`) refuses a value that another record has, also when two people save at the same moment. It works for texts, numbers and links.
 - **Some roles only** (`limited` with `seen`, `guarded` with `changed`) holds in every way in. A calculation is hidden by itself from roles that do not see everything that goes into it.
 - **Stays open** (`late`) leaves the field open when the rest of a document is fixed.
-- **Personal** keeps values out of the history and clears them when you erase a person. It can’t change later.
+- **Personal** keeps values out of the history, away from the assistant and other agents, and clears them when you erase a person. It can’t change later.
 
 The server keeps these rules in every way in. To show them while somebody types, put `data-rules` with the name of the list on the input, and `data-rules-of` with the number of the record. `ownrules.js` then asks `POST /query/rules` which fields are needed and which choices are left. `asks .route .id $field` tells how a field starts: `must`, `live` when it follows another field, the `choices` that are left, and in `first` the field to fill in before. On the settings page, `ownRules .route $name` has the rules of a field and everything they can be made of. The ERP shows how in `own-rules.html`.
 
@@ -1329,7 +1329,7 @@ In a page of an administrator, `(assistant).connection` gives `providers` with `
 
 **Prices.** The framework knows the prices of current models from the day it was released, and OpenRouter tells its own with each answer. Check them on your bill: the budget counts with them, and the provider decides.
 
-**Where questions go.** Straight from your server to the address of the provider, and never on to another one. OpenAI is asked to store nothing, and OpenRouter to use only providers that do not collect what they read. What a provider keeps besides that is between you and them. To send questions through a relay of your own, name a file in `BINNENKERN_MODEL_ADDRESSES` with, for example, `{"openai": "https://relay.example.com"}`.
+**Where questions go.** Straight from your server to the address of the provider, and never on to another one. OpenAI is asked to store nothing, and OpenRouter to use only providers that do not collect what they read. What a provider keeps besides that is between you and them. Claude keeps what it read in memory for about five minutes, so that the next question costs less. To send questions through a relay of your own, name a file in `BINNENKERN_MODEL_ADDRESSES` with, for example, `{"openai": "https://relay.example.com"}`.
 
 **A model of your own.** A program that opens the framework can set `Options.Model` to anything with `Name()` and `Answer(ctx, question)`. It answers until a company connects its own. `BINNENKERN_ASSISTANT=practice` chooses a practice model, which follows a few fixed rules, costs nothing and sends nothing anywhere. It is for trying out pages, not for real questions.
 

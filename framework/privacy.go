@@ -21,6 +21,10 @@ func (f Field) personal() bool { return f.Private || f.Privacy != nil && f.Priva
 func (f Field) protected() bool {
 	return f.personal() || f.Privacy != nil && f.Privacy.Class == "restricted"
 }
+
+// withheld fields never go to a model or another program. A field that a company
+// made for personal data itself is one of them.
+func (f Field) withheld() bool { return f.protected() || f.Own != nil && f.Own.Personal }
 func (f Field) historyExcluded() bool {
 	return f.protected() || f.Privacy != nil && f.Privacy.Class == "text" || f.Own != nil && f.Own.Personal
 }
@@ -243,7 +247,7 @@ func (a *Engine) outbound(raw []byte, history bool) []byte {
 	blocked := map[string]bool{}
 	for _, r := range a.model {
 		for _, f := range r.Fields {
-			if f.protected() || history && f.Privacy != nil && f.Privacy.Class == "text" {
+			if f.withheld() || history && f.Privacy != nil && f.Privacy.Class == "text" {
 				blocked[f.Name] = true
 			}
 		}

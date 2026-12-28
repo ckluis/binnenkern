@@ -82,8 +82,15 @@ func (a *Engine) placeOf(at string) Row {
 		v := &view{a: a, path: "/" + name, args: url.Values{"where": list}, cache: map[string][]Row{}}
 		if _, e := v.filters(r); e == nil {
 			kept["where"] = list
-			raw, _ := json.Marshal(list)
-			said += ", with the conditions " + string(raw) + ", which records takes as where"
+			// What somebody looks for in a private field is private too.
+			open := slices.DeleteFunc(slices.Clone(list), r.asksWithheld)
+			if len(open) > 0 {
+				raw, _ := json.Marshal(open)
+				said += ", with the conditions " + string(raw) + ", which records takes as where"
+			}
+			if len(open) < len(list) {
+				said += ", and narrowed by a private field that you do not see, so say that you may find more records than are there"
+			}
 		}
 	}
 	if words := cleaned(q.Get("q")); words != "" {
@@ -212,10 +219,18 @@ func (a *Engine) recordRow(r *Resource, id int, editor bool) (Row, error) {
 }
 
 // notShown names the fields that never go to a model, so that it can say so
-// instead of taking them for empty.
+// instead of taking them for empty. asksWithheld finds a condition about one.
+func (r *Resource) asksWithheld(condition string) bool {
+	if m := groupMark.FindStringSubmatch(condition); m != nil {
+		condition = condition[len(m[0]):]
+	}
+	name, _, _ := strings.Cut(condition, ":")
+	f := r.field(name)
+	return f != nil && f.withheld()
+}
 func (r *Resource) notShown() (names []string) {
 	for _, f := range r.Fields {
-		if f.Privacy != nil && f.Privacy.Class == "personal" {
+		if f.withheld() && !f.Private {
 			names = append(names, f.Label)
 		}
 	}

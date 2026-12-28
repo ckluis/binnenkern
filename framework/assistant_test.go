@@ -329,6 +329,38 @@ func TestAssistantSaysWhatItCannotSee(t *testing.T) {
 	}
 }
 
+// The same holds for a field that a company made for personal data itself, and
+// for a condition about one.
+func TestAssistantDoesNotSeeOwnPersonalFields(t *testing.T) {
+	a := newAdvice(t, `"Assistant":{"Chats"`, `"OwnFields":{"Resources":["deals"]},"Assistant":{"Chats"`)
+	a.token = "root"
+	a.do("POST", "/api/own-fields", `{"op":"add","resource":"deals","kind":"text","label":"Illness","personal":true}`, 200)
+	a.do("POST", "/api/own-fields", `{"op":"add","resource":"deals","kind":"text","label":"Color"}`, 200)
+	a.do("PATCH", "/api/deals/1", `{"dea_version":1,"dea_x_illness":"BROKENLEG","dea_x_color":"PURPLE"}`, 200)
+	for _, who := range []string{"root", "ada"} {
+		a.will(uses("records", `{"list":"deals"}`, "story", `{"record":"DEA-1"}`, "look", `{"name":"get_deals","in":{"id":1}}`, "look", `{"name":"list_deals"}`, "find", `{"words":"deals illness"}`,
+			"records", `{"list":"deals","field":"dea_x_illness","op":"has","value":"BR"}`, "records", `{"list":"deals","where":["dea_x_illness:has:BR"]}`, "records", `{"list":"deals","where":["1~dea_x_illness:has:BR"]}`, "look", `{"name":"list_deals","in":{"where":["dea_x_illness:present"]}}`), replies("I cannot see that."))
+		a.ask(who, "Who is ill?", "at", "/deals?where=dea_x_illness:has:SECRETWORD&where=dea_x_color:has:PUR")
+		q := a.model.got[len(a.model.got)-1]
+		raw := fmt.Sprint(q.Said)
+		if strings.Contains(raw, "BROKENLEG") || strings.Contains(raw, "SECRETWORD") || !strings.Contains(raw, "PURPLE") || !strings.Contains(raw, `["dea_x_color:has:PUR"]`) || !strings.Contains(raw, "narrowed by a private field") {
+			t.Errorf("%s: %s", who, raw)
+		}
+		for i, x := range q.Said[len(q.Said)-9:] {
+			if i > 4 != x.Wrong {
+				t.Errorf("%s: %d: %+v", who, i, x)
+			}
+			if i < 3 && !strings.Contains(x.Text, `"not_shown":["Illness"]`) {
+				t.Errorf("%s: %d does not say what is missing: %s", who, i, x.Text)
+			}
+		}
+	}
+	// The person sees it on the page.
+	if got := a.page("root", "/api/deals/1"); !strings.Contains(got, "BROKENLEG") {
+		t.Error(got)
+	}
+}
+
 func TestAssistantHasTheRightsOfThePerson(t *testing.T) {
 	a := newAdvice(t)
 	// Cy sees no deals, whatever the model tries.

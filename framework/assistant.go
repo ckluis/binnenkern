@@ -951,6 +951,14 @@ func (a *Engine) lookFor(c ModelCall, editor bool) (any, error) {
 	if strings.HasPrefix(name, "list_") && in["limit"] == nil {
 		in["limit"] = 50.0
 	}
+	if route, ok := strings.CutPrefix(name, "list_"); ok && a.resource(route) != nil {
+		where, _ := in["where"].([]any)
+		for _, x := range where {
+			if a.resource(route).asksWithheld(fmt.Sprint(x)) {
+				return nil, errWithheld
+			}
+		}
+	}
 	out, e := a.call(editor, name, in)
 	if route, ok := strings.CutPrefix(name, "get_"); ok && e == nil && a.resource(route) != nil {
 		if x, ok := out.(Row); ok {
@@ -1007,6 +1015,8 @@ func (a *Engine) toModel(v any) (string, error) {
 	return string(text), nil
 }
 
+var errWithheld = errors.New("a condition is about a private field, which is not shown to you")
+
 // recordsFor reads a part of a list, with the names of what records link to.
 func (a *Engine) recordsFor(in Row, editor bool) (any, error) {
 	route := argString(in, "list")
@@ -1024,8 +1034,8 @@ func (a *Engine) recordsFor(in Row, editor bool) (any, error) {
 	}
 	plainField := func(name string) error {
 		f := r.field(name)
-		if f != nil && f.personal() {
-			return fmt.Errorf("%s is private and is not shown to you. That does not mean that it is empty. The person may see it on the page of the record", f.Label)
+		if f != nil && f.withheld() && !f.Private {
+			return fmt.Errorf("%s is private and is not shown to you. That does not mean that it is empty. The page of the record shows it to whoever may", f.Label)
 		}
 		if f == nil || f.protected() || a.closed(*f) {
 			return fmt.Errorf("%s has no field %q", route, name)
@@ -1045,6 +1055,9 @@ func (a *Engine) recordsFor(in Row, editor bool) (any, error) {
 	}
 	if where, _ := in["where"].([]any); len(where) > 0 {
 		for _, x := range where {
+			if r.asksWithheld(fmt.Sprint(x)) {
+				return nil, errWithheld
+			}
 			v.args.Add("where", fmt.Sprint(x))
 		}
 		filters, e := v.filters(r)
@@ -1140,7 +1153,7 @@ func (a *Engine) waysTo(words string, editor bool) Row {
 		}
 		fields, labels := []Row{}, []string{}
 		for _, f := range r.Fields {
-			if !f.protected() && !a.closed(f) {
+			if !f.withheld() && !a.closed(f) {
 				labels = append(labels, f.Label)
 				x := Row{"name": f.Name, "label": f.Label}
 				if len(f.Enum) > 0 {
