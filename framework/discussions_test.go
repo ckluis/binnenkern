@@ -136,6 +136,10 @@ func TestDiscussions(t *testing.T) {
 	talk("ben", 404, "about", "orders/2", "text", "Hello")
 	talk("ben", 422, "about", "orders/3", "text", "  ")
 	talk("ben", 422, "about", "orders/3", "text", strings.Repeat("a", 20001))
+	// An order is no channel.
+	for _, do := range []string{"join", "leave", "invite"} {
+		talk("ben", 404, "do", do, "about", "orders/3", "person", "1")
+	}
 	// Nothing happens to a message that is not there.
 	for _, do := range []string{"edit", "remove"} {
 		talk("ben", 404, "do", do, "id", "999", "text", "Hello")

@@ -606,3 +606,133 @@ func TestTextsAreCleanedWhenStored(t *testing.T) {
 		t.Error(got)
 	}
 }
+
+// The lines of a document belong to it alone, and there is an end to them.
+func TestLinesAreItsOwn(t *testing.T) {
+	d := started(t, Options{Dir: pantry(t), Identities: []Identity{{Login: "boss", User: 1, Role: "admin", Secret: "boss"}}})
+	sale := func(id, want int, lines string) string {
+		t.Helper()
+		if id == 0 {
+			return d.post("boss", "/api/sales", `{"sal_name":"Fair","sale_lines":`+lines+`}`, want)
+		}
+		out, _ := d.send("boss", "PATCH", fmt.Sprintf("/api/sales/%d", id), "application/json", strings.NewReader(fmt.Sprintf(`{"sal_version":%d,"sale_lines":%s}`, num(d.a.state.find("sales", id)["version"]), lines)), want)
+		return out
+	}
+	sale(0, 200, `[{"sli_goo_fk":3,"sli_quantity":1}]`)
+	sale(0, 200, `[{"sli_goo_fk":3,"sli_quantity":2}]`)
+	before := string(encode(d.a.state.Rows))
+	sale(1, 422, `"none"`)
+	sale(1, 422, `[1]`)
+	sale(1, 422, `{"sli_goo_fk":3}`)
+	sale(1, 422, `[null]`)
+	holds(t, sale(1, 422, `[{"sli_goo_fk":3,"sli_quantity":1,"sli_sal_fk":2}]`), "belongs to another document")
+	sale(1, 422, `[{"sli_id":2,"sli_goo_fk":3,"sli_quantity":1}]`)
+	sale(1, 422, `[{"sli_id":1,"sli_goo_fk":3,"sli_quantity":1},{"sli_id":1,"sli_goo_fk":3,"sli_quantity":1}]`)
+	holds(t, sale(1, 422, `[{"sli_goo_fk":3,"sli_quantity":1},{"sli_goo_fk":3,"sli_quantity":"two"}]`), "line 2")
+	most := d.a.config.Lines["sale_lines"].limit()
+	holds(t, sale(1, 422, "["+strings.TrimSuffix(strings.Repeat(`{"sli_goo_fk":3,"sli_quantity":1},`, most+1), ",")+"]"), fmt.Sprintf("at most %d lines", most))
+	if string(encode(d.a.state.Rows)) != before {
+		t.Fatal("a refused document changed something")
+	}
+}
+
+// An action runs on one record, named by a whole number.
+func TestActionNamesItsRecord(t *testing.T) {
+	d := started(t, Options{Dir: "../apps/dispatch", Identities: []Identity{{Login: "boss", User: 1, Role: "admin", Secret: "boss"}}})
+	before := string(encode(d.a.state.Rows))
+	for _, id := range []string{"0", "-1", "401.5", `"401"`, "null", "99999", "[401]"} {
+		d.post("boss", "/api/actions/dispatch", `{"id":`+id+`,"version":1,"ord_tec_owner_fk":2}`, 404)
+	}
+	d.post("boss", "/api/actions/dispatch", `{"id":401,"version":1,"ord_tec_owner_fk":2,"ord_note":"More"}`, 422)
+	d.post("boss", "/api/actions/dispatch", `{"id":401,"version":1}`, 422)
+	d.post("boss", "/api/actions/dispatch", `{"id":401,"version":1,"ord_tec_owner_fk":99}`, 403)
+	d.post("boss", "/api/actions/dispatch", `{"id":401,"version":1,"ord_tec_owner_fk":2} {}`, 422)
+	d.post("boss", "/api/actions/dispatch", `{"id":401,"version":2,"ord_tec_owner_fk":2}`, 409)
+	d.post("boss", "/api/actions/nothing", `{"id":401,"version":1}`, 403)
+	if string(encode(d.a.state.Rows)) != before {
+		t.Fatal("a refused action changed something")
+	}
+}
+
+// What is kept under a key opens with that key, for the place where it was.
+func TestProtectedValues(t *testing.T) {
+	a := &Engine{config: Config{Name: "One"}, opt: Options{PrivacyKey: []byte(strings.Repeat("k", 32))}}
+	kept, e := a.crypt("kim@shop.example", "contact/con_email/1", true)
+	if e != nil || strings.Contains(kept, "kim") {
+		t.Fatal(kept, e)
+	}
+	if got, e := a.crypt(kept, "contact/con_email/1", false); e != nil || got != "kim@shop.example" {
+		t.Fatal(got, e)
+	}
+	last := kept[:len(kept)-6] + "AAAAAA"
+	if last == kept {
+		last = kept[:len(kept)-6] + "BBBBBB"
+	}
+	for _, x := range []string{"kim@shop.example", strings.TrimPrefix(kept, "bk1:"), "bk1:", "bk1:?", "bk2:" + strings.TrimPrefix(kept, "bk1:"), last} {
+		if got, e := a.crypt(x, "contact/con_email/1", false); e == nil {
+			t.Errorf("%q opened as %q", x, got)
+		}
+	}
+	if _, e := a.crypt(kept, "contact/con_email/2", false); e == nil {
+		t.Error("it opens for another record")
+	}
+	b := &Engine{config: Config{Name: "One"}, opt: Options{PrivacyKey: []byte(strings.Repeat("l", 32))}}
+	if _, e := b.crypt(kept, "contact/con_email/1", false); e == nil {
+		t.Error("another key opens it")
+	}
+	// A file is only read by the name that it was given.
+	for _, name := range []string{"", "../state.json", strings.Repeat("a", 31), strings.Repeat("A", 32), strings.Repeat("a", 32) + "/..", strings.Repeat("a", 33)} {
+		if path, e := a.blobPath(name); e == nil {
+			t.Errorf("%q is a file: %s", name, path)
+		}
+	}
+	for _, key := range []string{"", "?", "c2hvcnQ="} {
+		if _, e := sealer(key); e == nil {
+			t.Errorf("%q is a key", key)
+		}
+	}
+}
+
+// Who is invited, and when, is asked once.
+func TestMeetingsKeepTheirRules(t *testing.T) {
+	c := newAgenda(t)
+	plan := func(want int, more string) Row {
+		t.Helper()
+		return c.do("ben", want, `{"do":"plan","title":"x","start":"2026-12-21T10:00","minutes":30`+more+`}`)
+	}
+	id := num(plan(200, "")["id"])
+	a := c.d.a.as(Identity{User: 2, Role: "admin"}).main()
+	who := a.planner()
+	person := func(want int, values string) string {
+		t.Helper()
+		in := Row{who.People.Meeting: float64(id), "mep_position": float64(len(a.state.all(who.people.Route)) + 1)}
+		if e := json.Unmarshal([]byte("{"+values+"}"), &in); e != nil {
+			t.Fatal(e)
+		}
+		s := a.state.clone()
+		_, e := a.applyOperation(&s, *who.people, 0, in, false, "@lines")
+		if (e == nil) != (want == 200) {
+			t.Fatalf("%s: %v, wanted %d", values, e, want)
+		}
+		if e != nil {
+			return e.Error()
+		}
+		if e = a.commit(s); e != nil {
+			t.Fatal(e)
+		}
+		return ""
+	}
+	p := who.People
+	user, address := fmt.Sprintf("%q", p.User), fmt.Sprintf("%q", p.Address)
+	holds(t, person(422, user+`:3,`+address+`:"kim@shop.example"`), "choose a colleague, a contact or an email address")
+	holds(t, person(422, address+`:"  "`), "choose a colleague, a contact or an email address")
+	holds(t, person(422, user+`:2`), "is in this meeting already")
+	holds(t, person(422, address+`:"kim@shop.example, max@shop.example"`), "one email address")
+	person(200, user+`:3`)
+	holds(t, person(422, user+`:3`), "in this meeting twice")
+	person(200, address+`:"kim@shop.example"`)
+	holds(t, person(422, address+`:"KIM@shop.example"`), "in this meeting twice")
+	c.d.post("ben", "/api/meetings", `{"mee_name":"Days","mee_start":"2027-05-03T08:00:00Z","mee_end":"2027-05-04T00:00:00Z","mee_whole":true}`, 422)
+	c.d.post("ben", "/api/meetings", `{"mee_name":"Long","mee_start":"2027-05-03T08:00:00Z","mee_end":"2027-06-03T08:01:00Z"}`, 422)
+	c.d.post("ben", "/api/meetings", `{"mee_name":"None","mee_start":"2027-05-03T08:00:00Z","mee_end":"2027-05-03T08:00:00Z"}`, 422)
+}

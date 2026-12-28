@@ -109,6 +109,20 @@ func TestPlatform(t *testing.T) {
 	check(a, "demo", "POST", "/api/changes/ack?consumer=sync", `{"previous":0,"revision":3}`, 200, "3")
 	check(a, "demo", "POST", "/api/changes/ack?consumer=sync", `{"previous":0,"revision":3}`, 409, "")
 	check(b, "demo", "GET", "/api/changes?consumer=sync", "", 200, "[]")
+	// What is no step forward leaves the place where the reader was.
+	for _, body := range []string{`{"previous":3,"revision":3}`, `{"previous":3,"revision":2}`, `{"previous":-1,"revision":4}`, `{"previous":3,"revision":3.5}`, `{"revision":"4","previous":3}`, `{`, `{"previous":3,"revision":4}{}`} {
+		check(a, "demo", "POST", "/api/changes/ack?consumer=sync", body, 400, "")
+	}
+	check(a, "demo", "POST", "/api/changes/ack?consumer=No+name", `{"previous":0,"revision":3}`, 400, "")
+	check(a, "demo", "POST", "/api/changes/ack?consumer=sync", `{"previous":3,"revision":99}`, 409, "")
+	check(a, "demo", "GET", "/api/changes/ack?consumer=sync", "", 405, "")
+	check(a, "demo", "GET", "/api/changes?consumer=sync&after=1", "", 400, "")
+	check(a, "demo", "GET", "/api/changes?after=-1", "", 400, "")
+	check(a, "demo", "GET", "/api/changes?after=x", "", 400, "")
+	for _, at := range []string{"0", "-1", "x"} {
+		check(a, "demo", "GET", "/api/history?resource=opportunities&id=100&at="+at, "", 400, "")
+	}
+	check(b, "demo", "GET", "/api/changes?consumer=sync", "", 200, "[]")
 	check(a, "demo", "POST", "/feedback", `{"field":"opp_amount","message":"clarify size"}`, 200, "clarify")
 	check(b, "demo", "GET", "/api/improvements", "", 200, "opp_amount")
 	check(b, "demo", "GET", "/review", "", 200, "Review #1")
