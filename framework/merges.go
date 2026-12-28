@@ -33,8 +33,7 @@ type Merge struct {
 	Loose map[string]string `json:"Loose,omitempty"`
 	// Booked names lists of records that nobody can move to somebody else any
 	// more, such as invoices that were sent and payments, with a view that is
-	// empty for all. One from after the merge keeps the two together, unless it
-	// follows from something older of the one that stayed.
+	// empty for all. One from after the merge keeps the two together.
 	Booked map[string]string `json:"Booked,omitempty"`
 }
 

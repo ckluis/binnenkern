@@ -557,95 +557,108 @@ func (a *Engine) sides(s *State, r Resource, keep int, j *joining, picked []mova
 	return p, p.bookedSince()
 }
 
-// bookedSince refuses when something was booked after the merge, unless it is
-// certain that it belongs to the one that stays. Money cannot be handed to
-// somebody else afterwards, and a guess would leave wrong accounts.
+// bookedSince refuses when anything was booked after the merge. Money cannot be
+// handed to somebody else afterwards, and what a document is tied to does not
+// prove whose it is.
 func (p *parting) bookedSince() error {
 	list := p.a.config.Merges[p.r.Route].Booked
-	booked := make([]bool, len(p.since))
-	some := false
-	for i, n := range p.since {
-		booked[i] = p.among(list, n.movable)
-		some = some || booked[i]
+	refuse := func(x movable) error {
+		return fmt.Errorf("%s was booked since the merge, so the two stay together", p.title(x))
 	}
-	if !some {
-		return nil
-	}
-	// It is certain when it is tied to something older of the one that stays,
-	// also by way of others that are not booked. That one payment covers two
-	// invoices says nothing about the second.
-	sure, next := make([]bool, len(p.since)), []int{}
-	for i, n := range p.since {
-		if n.stays != "" {
-			sure[i], next = true, append(next, i)
+	for _, n := range p.since {
+		if p.among(list, n.movable) {
+			return refuse(n.movable)
 		}
 	}
-	for ; len(next) > 0; next = next[1:] {
-		if booked[next[0]] {
-			continue
-		}
-		for _, at := range p.since[next[0]].near {
-			if !sure[at] {
-				sure[at], next = true, append(next, at)
-			}
-		}
-	}
-	for i, n := range p.since {
-		if booked[i] && (n.goes || !sure[i]) {
-			return fmt.Errorf("%s was booked since the merge, and it is not certain that it belongs to %s alone. The merge stays as long as that is so", p.title(n.movable), numberOf(&p.r, p.keep))
+	for _, x := range p.repicked() {
+		if p.among(list, x) {
+			return refuse(x)
 		}
 	}
 	return nil
 }
 
-// recopy looks at what newcomers that go back copied from the one that stays.
-// A text such as an address becomes that of the one that returns. Taxes, terms
-// and prices of somebody else would make a wrong document, so those refuse.
-func (p *parting) recopy(c *relinking, other int) error {
-	for _, n := range p.since {
-		if !n.goes {
+// repicked lists older records of which somebody chose the customer again since
+// the merge, and those of which nobody can tell.
+func (p *parting) repicked() (out []movable) {
+	for _, x := range p.order {
+		if _, ok := p.at[x]; ok || x.ID > p.j.Last[x.Route] || p.s.find(x.Route, x.ID) == nil {
 			continue
 		}
-		r, x := p.a.resource(n.Route), p.s.find(n.Route, n.ID)
-		if x == nil || p.a.over(*r, x) {
-			continue
+		links := p.changed[x]
+		if slices.ContainsFunc(p.belongs(p.a.resource(x.Route)), func(f Field) bool {
+			_, ok := links.was[f.Name]
+			return ok || links.unclear
+		}) {
+			out = append(out, x)
 		}
+	}
+	return
+}
+
+// recopy looks at what documents copied from the two while they were one, now
+// that each is itself again. A text such as an address becomes that of the one
+// it belongs to. Taxes, terms and prices of the other one would make a wrong
+// document, so those refuse.
+func (p *parting) recopy(merged Row, other int) error {
+	c, s := p.a.relinking(), p.s
+	look := func(at movable, id int) error {
+		r, x, owner := p.a.resource(at.Route), s.find(at.Route, at.ID), s.find(p.r.Route, id)
+		if x == nil || owner == nil || p.a.over(*r, x) {
+			return nil
+		}
+		money := slices.ContainsFunc(r.Fields, func(f Field) bool { return f.CurrencyField != "" })
 		for _, f := range r.Fields {
 			if f.From == "" || !present(x[f.Key]) {
 				continue
 			}
-			of := func(id int) any {
+			of := func(row Row) any {
 				for _, from := range strings.Split(f.From, ",") {
-					from = strings.TrimSpace(from)
-					link, _, _ := strings.Cut(from, ".")
-					if !slices.Contains(n.links, link) {
+					link, name, _ := strings.Cut(strings.TrimSpace(from), ".")
+					if l := r.field(link); l == nil || l.Ref != p.r.Route || num(x[l.Key]) != id {
 						continue
 					}
-					y := maps.Clone(x)
-					y[r.field(link).Key] = float64(id)
-					if v := p.a.copied(*p.s, *r, from, y); present(v) {
-						return v
+					if g := p.r.field(name); g != nil && present(row[g.Key]) {
+						return row[g.Key]
 					}
 				}
 				return nil
 			}
-			mine, theirs := of(p.keep), of(other)
-			if !alike(x[f.Key], mine) || alike(mine, theirs) {
+			was, now := of(merged), of(owner)
+			if !alike(x[f.Key], was) || alike(was, now) {
 				continue
 			}
-			if f.Ref != "" {
-				return fmt.Errorf("%s has %s from %s, and it goes back. Change that first, or cancel it", p.title(n.movable), strings.ToLower(f.Label), numberOf(&p.r, p.keep))
+			if f.Ref != "" && money {
+				return fmt.Errorf("%s belongs to %s and has %s of the other one. Change that first, or cancel it", p.title(at), numberOf(&p.r, id), strings.ToLower(f.Label))
 			}
-			if f.kind() == "text" && f.CurrencyField == "" && p.a.editable(*r, x) {
-				if y := c.change(p.s, n.Route, n.ID); theirs == nil {
+			if f.kind() == "text" && p.a.editable(*r, x) {
+				if y := c.change(s, at.Route, at.ID); now == nil {
 					delete(y, f.Key)
 				} else {
-					y[f.Key] = theirs
+					y[f.Key] = now
 				}
 			}
 		}
+		return nil
 	}
-	return nil
+	side := func(goes bool) int {
+		if goes {
+			return other
+		}
+		return p.keep
+	}
+	for _, n := range p.since {
+		if e := look(n.movable, side(n.goes)); e != nil {
+			return e
+		}
+	}
+	for _, x := range p.repicked() {
+		if e := look(x, side(p.goes[x])); e != nil {
+			return e
+		}
+	}
+	_, e := c.follow(s)
+	return e
 }
 
 // over tells whether nothing can happen to a record any more.
@@ -1012,6 +1025,7 @@ func (a *Engine) unmerge(s *State, r Resource, other int, picked []movable) (*pa
 	if !a.editable(r, x) {
 		return nil, nil, nil, fmt.Errorf("%s cannot be changed any more", numberOf(&r, keep))
 	}
+	merged := maps.Clone(x)
 	p, e := a.sides(s, r, keep, j, picked)
 	if e != nil {
 		return p, nil, nil, e
@@ -1085,9 +1099,6 @@ func (a *Engine) unmerge(s *State, r Resource, other int, picked []movable) (*pa
 
 	// Everything of its own points at it again.
 	c := a.relinking()
-	if e = p.recopy(c, other); e != nil {
-		return p, nil, nil, e
-	}
 	from, to := joinRecord(r.Route, keep), joinRecord(r.Route, other)
 	for _, route := range slices.Sorted(maps.Keys(j.Links)) {
 		child := a.resource(route)
@@ -1186,6 +1197,9 @@ func (a *Engine) unmerge(s *State, r Resource, other int, picked []movable) (*pa
 		return p, nil, nil, e
 	}
 	if e = a.carry(s, r, Row{}, y); e != nil {
+		return p, nil, nil, e
+	}
+	if e = p.recopy(merged, other); e != nil {
 		return p, nil, nil, e
 	}
 	if s.Apart = maps.Clone(s.Apart); s.Apart == nil {
