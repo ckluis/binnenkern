@@ -439,3 +439,50 @@ func TestBillingsTakenBackDuringAPause(t *testing.T) {
 		a.Close()
 	}
 }
+
+// Taking away the first day of a line that joined later does not bill it from
+// the start of the agreement, also when there was a pause.
+func TestBillingsFirstDayTakenAway(t *testing.T) {
+	for _, during := range []bool{true, false} {
+		now := time.Date(2027, 1, 1, 12, 0, 0, 0, time.UTC)
+		a, e := Open(Options{Dir: leases(t), File: filepath.Join(t.TempDir(), "state.json"), Now: func() time.Time { return now }, HoldSchedules: true, Identities: []Identity{{Login: "boss", User: 1, Role: "admin", Secret: "boss"}}})
+		if e != nil {
+			t.Fatal(e)
+		}
+		d := desk{t, a}
+		d.post("boss", "/api/leases", `{"lse_name":"L","lse_start":"2027-01-01","lse_next":"2027-01-01","lease_lines":[{"lsl_name":"Seat","lsl_quantity":1,"lsl_price":31}]}`, 200)
+		act := func(name, more string) {
+			t.Helper()
+			d.post("boss", "/api/actions/"+name, fmt.Sprintf(`{"id":1,"version":%v%s}`, a.state.find("leases", 1)["version"], more), 200)
+		}
+		lines := func(second string) {
+			t.Helper()
+			d.patch("boss", "/api/leases/1", fmt.Sprintf(`{"lse_version":%v,"lease_lines":[{"lsl_id":1},%s]}`, a.state.find("leases", 1)["version"], second))
+		}
+		for range 3 {
+			act("bill", "")
+		}
+		now = time.Date(2027, 3, 20, 12, 0, 0, 0, time.UTC)
+		act("pause", "")
+		now = time.Date(2027, 4, 10, 12, 0, 0, 0, time.UTC)
+		join := `{"lsl_name":"Help","lsl_quantity":1,"lsl_price":310}`
+		if during {
+			lines(join)
+		}
+		act("resume", `,"lse_next":"2027-04-15"`)
+		if !during {
+			lines(join)
+		}
+		lines(`{"lsl_id":2,"lsl_from":null}`)
+		dues := a.resource("dues")
+		for _, y := range a.state.where("dues", dues.field("due_lsl_fk").Key, 2.0) {
+			if from := y[dues.field("due_from").Key].(string); from < "2027-04-15" {
+				t.Errorf("added during the pause %v: billed from %s", during, from)
+			}
+		}
+		if n := len(a.state.where("dues", dues.field("due_lsl_fk").Key, 2.0)); n == 0 {
+			t.Error("the line is not billed at all")
+		}
+		a.Close()
+	}
+}
