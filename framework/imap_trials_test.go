@@ -29,7 +29,7 @@ func (p *bothSides) counts() map[string]int {
 
 // box is what is kept about the mailbox.
 func (p *bothSides) box() string {
-	x := p.a.state.find("boxes", 1)
+	x := p.one("boxes", 1)
 	return fmt.Sprintf("seen %v, problem %v", x["seen"], x["problem"])
 }
 

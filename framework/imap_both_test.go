@@ -7,6 +7,7 @@ import (
 	"database/sql"
 	"fmt"
 	"io"
+	"maps"
 	"net"
 	"net/http/httptest"
 	"os"
@@ -375,9 +376,26 @@ func (p *bothSides) round() {
 		p.t.Fatal(e)
 	}
 }
+
+// all gives copies of the records as they are now. What the server does by
+// itself goes on meanwhile, so this looks while nothing is being written.
+func (p *bothSides) all(route string) []Row {
+	p.a.mu.RLock()
+	defer p.a.mu.RUnlock()
+	out := slices.Clone(p.a.state.all(route))
+	for i, x := range out {
+		out[i] = maps.Clone(x)
+	}
+	return out
+}
+func (p *bothSides) one(route string, id int) Row {
+	p.a.mu.RLock()
+	defer p.a.mu.RUnlock()
+	return maps.Clone(p.a.state.find(route, id))
+}
 func (p *bothSides) about(name string) Row {
 	p.t.Helper()
-	for _, x := range p.a.state.all("talks") {
+	for _, x := range p.all("talks") {
 		if x["name"] == "About "+name {
 			return x
 		}

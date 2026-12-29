@@ -94,7 +94,7 @@ func TestMailboxServersRandom(t *testing.T) {
 		want, wrote := map[string]string{}, map[string]string{}
 		pick := func() string {
 			for i, name := range free {
-				for _, x := range p.a.state.all("talks") {
+				for _, x := range p.all("talks") {
 					if x["name"] == "About "+name {
 						free = append(free[:i:i], free[i+1:]...)
 						return name
@@ -526,7 +526,7 @@ func TestMailLateSender(t *testing.T) {
 		}
 		p.fresh()
 		out, _ := filepath.Glob(filepath.Join(p.out, "*.eml"))
-		if x := p.a.state.find("emails", l.id); x["status"] != k.status || len(out) != k.letters {
+		if x := p.one("emails", l.id); x["status"] != k.status || len(out) != k.letters {
 			t.Errorf("%+v: %v, %d letters", k, x["status"], len(out))
 		}
 		both[0].Close()
@@ -589,7 +589,7 @@ func TestMailboxChangedMind(t *testing.T) {
 				}
 				p.fresh()
 				p.same(fmt.Sprint(can, " ", k.first, " then ", k.then, " ", servers), "a", k.state, !k.read, k.there)
-				if x := p.a.state.find("copies", 1); x["want"] != nil {
+				if x := p.one("copies", 1); x["want"] != nil {
 					t.Error("still to do:", x["want"])
 				}
 				both[0].Close()
@@ -721,8 +721,8 @@ func TestMailboxBadEnd(t *testing.T) {
 					p.at = p.at.Add(65 * time.Minute)
 					p.try()
 				}
-				if len(p.a.state.all("emails")) != 4+k || strings.Contains(p.box(), "could not") {
-					t.Error(both, how, k, "healed:", len(p.a.state.all("emails")), p.box())
+				if len(p.all("emails")) != 4+k || strings.Contains(p.box(), "could not") {
+					t.Error(both, how, k, "healed:", len(p.all("emails")), p.box())
 				}
 				p.a.Close()
 			}
