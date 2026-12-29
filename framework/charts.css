@@ -52,6 +52,6 @@ a.bk-part:hover{background:color-mix(in srgb,var(--bk-mark) 14%,transparent)}
 .bk-figure b{color:var(--bk-ink);font-size:30px;font-weight:600;letter-spacing:-.02em;line-height:1.15}
 .bk-figure em{color:var(--bk-ink);font-style:normal;font-weight:600}.bk-up::before{content:"↑ "}.bk-down::before{content:"↓ "}
 @container (max-width:300px){.bk-bars{grid-template-columns:1fr max-content}.bk-name{grid-column:1/-1;padding-bottom:2px}}
-@container (max-width:430px){.bk-ticks:not(.bk-named) span:nth-child(even){visibility:hidden}.bk-tip{max-width:200px}}
+@container (max-width:430px){.bk-ticks:not(.bk-named) span:nth-child(even){visibility:hidden}.bk-tip{max-width:150px}}
 @media(forced-colors:active){.bk-chart :is(i,rect,path,circle){forced-color-adjust:none}}
 @media print{.bk-tip{display:none}.bk-chart :is(i,svg){print-color-adjust:exact}}

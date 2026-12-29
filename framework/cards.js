@@ -21,6 +21,8 @@
    let slot=head.dataset.card
    if(plain&&!begun&&labelOf(head)){slot='head';begun=true}
    out.push(name+'>:is(tbody,tfoot)'+row+'{'+(looks[slot]||'order:'+(6+(Number(head.dataset.place)||50+i)))+'}')
+   // The word for the total stays whole beside many amounts.
+   if(slot==='head')out.push(name+'>tfoot'+row+'{flex:none}')
    if(!slot&&labelOf(head))out.push(name+'>tbody'+row+':before{content:'+quoted(labelOf(head))+'}')
    // Below the list each amount needs its name when there are several.
    if(!['number','head'].includes(slot)&&table.tFoot?.rows[0]&&[...table.tFoot.rows[0].cells].filter(x=>x.textContent.trim()).length>2)out.push(name+'>tfoot'+row+':before{content:'+quoted(labelOf(head))+'}')
