@@ -460,6 +460,9 @@ type State struct {
 	OwnLists []Resource         `json:"ownLists,omitempty"`
 	Layouts  map[string]Layout  `json:"layouts,omitempty"`
 	Past     []OwnVersion       `json:"past,omitempty"`
+	// Worked tells which definitions the calculated values come from, for a
+	// store in a file.
+	Worked string `json:"worked,omitempty"`
 }
 type Options struct {
 	BootstrapFile   string
@@ -862,6 +865,11 @@ func Open(o Options) (*Engine, error) {
 			if e := a.loadState(o.File, &s); e != nil {
 				return nil, e
 			}
+			var e error
+			if s, e = a.current(s); e != nil {
+				return nil, e
+			}
+			s.Worked = ""
 		}
 		if e := a.connect(&s); e != nil {
 			a.Close()
@@ -884,13 +892,8 @@ func Open(o Options) (*Engine, error) {
 				}
 			}
 			// The file itself changes at the next save.
-			s.ready()
-			if s, e = a.upgrade(s, false); e != nil {
+			if s, e = a.current(s); e != nil {
 				return nil, e
-			}
-			s.crowds = nil
-			if len(s.touched) > 0 {
-				s.Revision++
 			}
 		} else if !os.IsNotExist(e) {
 			return nil, e

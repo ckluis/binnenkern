@@ -407,6 +407,9 @@ func (a *Engine) redefineFile(s Snapshot, own custom, message string) error {
 	st := a.state.clone()
 	st.remember(st.custom(), own, a.ownNow(), cmp.Or(a.userName(a.actor.User), a.actor.Login), message)
 	st.keepCustom(own)
+	if a.opt.File != "" {
+		st.Worked = a.snapshotModel().digest()
+	}
 	for _, r := range old.model {
 		if b.resource(r.Route) == nil {
 			delete(st.Rows, r.Route)

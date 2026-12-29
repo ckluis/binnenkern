@@ -21,6 +21,22 @@ import (
 // because an earlier version may have used another one.
 func (a *Engine) upgrade(old State, all bool) (State, error) { return a.work(old, all, nil) }
 
+// current is upgrade for the contents of a file. Every formula is calculated
+// again when the definitions are not the ones that the file was saved with.
+func (a *Engine) current(old State) (State, error) {
+	old.ready()
+	now := a.snapshotModel().digest()
+	s, e := a.upgrade(old, old.Worked != now)
+	if e != nil {
+		return old, e
+	}
+	s.crowds, s.Worked = nil, now
+	if len(s.touched) > 0 {
+		s.Revision++
+	}
+	return s, nil
+}
+
 // work is upgrade for all records, or only for those that people saved while
 // the change was prepared.
 func (a *Engine) work(old State, all bool, some *rework) (State, error) {
