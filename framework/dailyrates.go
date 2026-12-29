@@ -875,7 +875,7 @@ func (a *Engine) takeDailyRates(file string, days []ratesDay, closed string, fai
 			if was.books = ours == nil; was.books {
 				continue
 			}
-			if slices.ContainsFunc(have[code], func(x aRate) bool { return x.from == from }) && (theirs == nil || early(code, from, one.day) == nil) {
+			if slices.ContainsFunc(have[code], func(x aRate) bool { return x.from == from }) && (theirs == nil || early(code, from, one.day) == nil || closed != "" && !slices.ContainsFunc(have[code], func(x aRate) bool { return x.from < from })) {
 				was.settle(code)
 				continue
 			}
@@ -903,7 +903,7 @@ func (a *Engine) takeDailyRates(file string, days []ratesDay, closed string, fai
 			// Figures of a closed month do not change by themselves. The first rate
 			// also counts before its day, so one before that changes them as well.
 			before := closed != "" && len(have[code]) > 0 && !slices.ContainsFunc(have[code], func(x aRate) bool { return x.from <= from })
-			if before && starts(code) {
+			if before && starts(code) && slices.ContainsFunc(have[code], func(x aRate) bool { return x.from <= today }) {
 				was.settle(code) // The rate that is there counts already.
 				continue
 			}

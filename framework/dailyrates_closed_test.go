@@ -356,3 +356,34 @@ func TestRatesTypedFirst(t *testing.T) {
 		t.Error("just turned on, and the page offers to change a closed month:", d.skipped())
 	}
 }
+
+// The only rate starts later, so what the bank says today is offered.
+func TestRatesOnlyLater(t *testing.T) {
+	d := newClosing(t)
+	d.at("2026-06-16", "09:00")
+	d.post("boss", "/api/months", `{"mon_end":"2026-05-31"}`, 200)
+	d.post("ada", "/api/rates", `{"rat_code":"EUR","rat_from":"2026-07-01","rat_worth":1.25}`, 200)
+	d.bank.days = []string{"2026-06-15 1.1000 0.8000"}
+	d.set("ada", 200, `{'do':'on','currencies':['EUR']}`)
+	d.read()
+	if got := d.euros() + " | " + d.skipped(); got != "2026-07-01 1.25 | EUR 2026-06-16 1.1" {
+		t.Fatal(got)
+	}
+}
+
+// A late list does not replace the first rate of a currency, which counts in
+// the closed months as well.
+func TestRatesLateFirst(t *testing.T) {
+	d := newClosing(t)
+	d.at("2026-06-16", "09:00")
+	d.post("boss", "/api/months", `{"mon_end":"2026-06-15"}`, 200)
+	d.bank.days = []string{"2026-06-12 1.2000 0.8000"}
+	d.set("ada", 200, `{'do':'on','currencies':['EUR']}`)
+	d.read()
+	d.bank.days = append([]string{"2026-06-16 1.2600 0.8000", "2026-06-15 1.2500 0.8000"}, d.bank.days...)
+	d.at("2026-06-16", "16:10")
+	d.read()
+	if got := d.euros(); got != "2026-06-16 1.2, 2026-06-17 1.26" {
+		t.Fatal(got)
+	}
+}
