@@ -1235,12 +1235,23 @@ function remark(text,key,quote){
  const form=make('form','bk-remark bk-float'),said=make('p','',quote?'“'+quote+'”':say('About this paragraph')),field=make('textarea'),row=make('footer'),no=make('button','',say('Cancel')),ok=make('button','primary',say('Comment'))
  field.name='text';field.rows=3;field.maxLength=4000;field.required=true;field.dataset.mentions=text.about;field.placeholder=say('Ask or suggest something. Type @ to name a colleague.');field.setAttribute('aria-label',say('Comment'))
  const area=make('div','writing');area.append(field);no.type='button';no.onclick=()=>form.remove();row.append(no,ok);form.append(said,area,row)
+ // Other words for the whole paragraph, which somebody who writes can take over.
+ const was=text.now.get(key);let words=null
+ if(text.root.dataset.suggests&&was?.text&&!closedKinds.includes(was.kind)&&was.kind!=='table'){
+  const other=make('button','bk-other',say('Suggest other words'));other.type='button'
+  other.onclick=()=>{
+   words=make('textarea');words.name='proposal';words.rows=Math.min(9,2+Math.ceil(was.text.length/42));words.maxLength=10000;words.value=was.text;words.setAttribute('aria-label',say('What the paragraph should say'))
+   said.textContent=say('What the paragraph should say');said.after(words);field.required=false;field.rows=1;field.placeholder=say('Why? You can leave this empty.');ok.textContent=say('Suggest');other.remove();words.focus()
+   const at=was.text.indexOf(quote);if(quote&&at>=0)words.setSelectionRange(at,at+quote.length)
+  }
+  row.prepend(other)
+ }
  form.onsubmit=async e=>{
   e.preventDefault();e.stopPropagation();ok.disabled=true
   await text.sync()
   try{
-   const r=await fetch(service('/api/discussions'),{method:'POST',headers:{Accept:'application/json'},body:new URLSearchParams({do:'post',about:text.about,passage:key,quote,text:field.value})})
-   if(!r.ok)throw Error((await r.text()).trim());form.remove();await refresh(true);notice(say('Comment added'))
+   const r=await fetch(service('/api/discussions'),{method:'POST',headers:{Accept:'application/json'},body:new URLSearchParams({do:'post',about:text.about,passage:key,quote,text:field.value,...words?{was:was.text,proposal:words.value}:{}})})
+   if(!r.ok)throw Error((await r.text()).trim());form.remove();await refresh(true);notice(words?say('Suggestion added'):say('Comment added'))
   }catch(error){ok.disabled=false;notice(error.message)}
  }
  form.onkeydown=e=>{if(e.key==='Escape'&&!suggest.box){e.stopPropagation();form.remove();text.root.focus()}}

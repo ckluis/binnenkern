@@ -467,3 +467,150 @@ func TestPassages(t *testing.T) {
 	p.say("ada", 200, "do", "reopen", "id", "1")
 	without(t, show(), "settled")
 }
+
+func suggesting(more ...string) []string {
+	const kept = `,"privacy":{"class":"text","subject":"employee","purpose":"operations"}`
+	field := func(name, more string) string {
+		return fmt.Sprintf(`{"name":"msg_%s","label":%q,"type":"string","description":"A field.","optional":true%s},`, name, name, more)
+	}
+	return append(papers(more...), `{"name":"msg_edited"`, field("passage", "")+field("quote", "")+field("settled", "")+field("proposal", kept)+field("before", kept)+field("taken", "")+`{"name":"msg_edited"`,
+		`"Messages":{`, `"Messages":{"Passage":"msg_passage","Quote":"msg_quote","Settled":"msg_settled","Proposal":"msg_proposal","Before":"msg_before","Taken":"msg_taken",`)
+}
+
+// Somebody suggests other words, and whoever may write takes them over. What was
+// written meanwhile stays.
+func TestSuggestedWords(t *testing.T) {
+	if os.Getenv("BK_TALK_TEST_DATABASE") != "" {
+		t.Skip("the page is on files only")
+	}
+	dir := chatFiles(t, suggesting()...)
+	page := `<main source="channels" live>{{range comments "papers" 1}}{{with .root}}({{.id}} {{.name}}: {{.text}} [{{.proposal}}]{{if .fits}} fits{{end}}{{if .taken}} taken{{end}}{{if .settled}} settled{{end}}){{end}}{{if .writes}} writer{{end}}{{end}}</main>`
+	if e := os.WriteFile(filepath.Join(dir, "pages/channels/index.html"), []byte(page), 0o600); e != nil {
+		t.Fatal(e)
+	}
+	p := paper{chatting(t, bk.Options{Dir: dir}), "papers/1"}
+	p.token = "ada"
+	p.do("POST", "/api/papers", `{"ppr_name":"Plan"}`, 200)
+	p.steps("ada", 200, m{"key": "aaaaaa", "text": "We open in May"}, m{"key": "bbbbbb", "text": "| A |\n| --- |\n| b |", "kind": "table"}, m{"key": "cccccc", "text": "Bye"})
+	post := func(who string, want int, key, words string, more ...string) {
+		t.Helper()
+		p.say(who, want, append([]string{"do", "post", "about", "papers/1", "passage", key, "was", "We open in May", "proposal", words}, more...)...)
+	}
+	// Cy reads the paper and does not write in it.
+	post("cy", 200, "aaaaaa", "We open in **June**")
+	post("bo", 200, "aaaaaa", "We will open in May", "text", "It is not sure")
+	post("bo", 422, "aaaaaa", "We open in May")
+	post("bo", 422, "aaaaaa", "  ")
+	post("bo", 422, "bbbbbb", "Words")
+	post("bo", 422, "zzzzzz", "Words")
+	post("di", 404, "aaaaaa", "Words")
+	p.say("bo", 404, "do", "post", "about", "papers/1", "proposal", "Words")
+	show := func(who string) string { t.Helper(); return p.page(who, "/channels?") }
+	has(t, show("ada"), "(1 Cy:  [We open in <del>May</del><ins>June</ins>] fits) writer", "(2 Bo: It is not sure [We <ins>will </ins>open in May] fits) writer")
+	if got := p.text("bo"); !strings.HasPrefix(got, "text:We open in May|") {
+		t.Fatal("a suggestion changed the text", got)
+	}
+	p.say("cy", 403, "do", "take", "id", "1")
+	p.say("cy", 403, "do", "settle", "id", "2")
+	p.say("di", 404, "do", "take", "id", "1")
+	p.steps("ada", 200, m{"key": "aaaaaa", "was": "We open in May", "text": "We open in May, at nine"})
+	p.say("ada", 200, "do", "take", "id", "1")
+	p.say("ada", 200, "do", "take", "id", "2")
+	if got := p.text("bo"); !strings.HasPrefix(got, "text:We will open in **June**, at nine|") {
+		t.Fatal(got)
+	}
+	has(t, show("ada"), "] fits taken settled)")
+	for _, do := range []string{"reopen", "settle"} {
+		p.say("ada", 422, "do", do, "id", "1")
+	}
+	p.say("ada", 404, "do", "take", "id", "1")
+	// One that is turned down can come back, and one whose paragraph is gone cannot be used.
+	post("cy", 200, "cccccc", "Goodbye", "was", "Bye")
+	p.say("cy", 200, "do", "settle", "id", "3")
+	p.say("ada", 404, "do", "take", "id", "3")
+	p.say("ada", 200, "do", "reopen", "id", "3")
+	p.steps("ada", 200, m{"key": "cccccc", "do": "remove", "was": "Bye"})
+	p.say("ada", 422, "do", "take", "id", "3")
+	// What somebody takes back leaves nothing of the words.
+	p.say("cy", 200, "do", "remove", "id", "3")
+	without(t, show("ada"), "Goodbye")
+}
+
+// Two older texts next to each other, and one paragraph back.
+func TestEditionsApart(t *testing.T) {
+	if os.Getenv("BK_TALK_TEST_DATABASE") != "" {
+		t.Skip("the page is on files only")
+	}
+	for _, live := range []string{"", `"Live":"ppr_live",`} {
+		dir := chatFiles(t, papers(live)...)
+		page := `<main source="channels" live>{{len (editions "papers" 1)}} editions; {{textHTML (compared "papers" 1 1 2)}}; today {{textHTML (compared "papers" 1 1) "back" "Bring back"}}; plain {{textHTML (edition "papers" 1 1)}}</main>`
+		if e := os.WriteFile(filepath.Join(dir, "pages/channels/index.html"), []byte(page), 0o600); e != nil {
+			t.Fatal(e)
+		}
+		p := paper{chatting(t, bk.Options{Dir: dir}), "papers/1"}
+		p.token = "ada"
+		p.do("POST", "/api/papers", `{"ppr_name":"Plan"}`, 200)
+		p.steps("ada", 200, m{"key": "aaaaaa", "text": "First"}, m{"key": "bbbbbb", "text": "Second"}, m{"key": "cccccc", "text": "Third"})
+		p.send("ada", 200, m{"do": "keep", "name": "One"})
+		p.steps("ada", 200, m{"key": "aaaaaa", "was": "First", "text": "First again"})
+		p.send("ada", 200, m{"do": "keep", "name": "Two"})
+		p.steps("ada", 200, m{"key": "bbbbbb", "do": "remove", "was": "Second"}, m{"key": "cccccc", "was": "Third", "text": "Last"})
+		got := p.page("ada", "/channels?")
+		between, today, _ := strings.Cut(got, "; today")
+		has(t, between, "2 editions", "First<ins> again</ins>", "Second", "Third")
+		without(t, between, "Last", "Bring back", `data-change="gone"`)
+		has(t, today, `data-change="gone"`, "Last", `form="back" name="key" value="bbbbbb"`)
+		if n := strings.Count(today, "bk-bring"); n != 3 {
+			t.Fatal(n, today)
+		}
+		// Whoever reads the paper compares too, unless readers get only what is published.
+		got = p.page("cy", "/channels?")
+		without(t, got, "Bring back")
+		if live == "" {
+			has(t, got, "2 editions", "First<ins> again</ins>")
+		} else {
+			has(t, got, "0 editions")
+			without(t, got, "First", "Second")
+		}
+		p.send("cy", 403, m{"do": "back", "id": 1, "key": "bbbbbb"})
+		p.send("ada", 404, m{"do": "back", "id": 1, "key": "zzzzzz"})
+		p.send("ada", 200, m{"do": "back", "id": 1, "key": "bbbbbb"})
+		if got := p.text("ada"); got != "text:First again|text:Second|text:Last" {
+			t.Fatal(got)
+		}
+		p.send("ada", 200, m{"do": "back", "id": 1, "key": "aaaaaa"})
+		if got := p.text("ada"); got != "text:First|text:Second|text:Last" {
+			t.Fatal(got)
+		}
+	}
+}
+
+// A text that starts from a template has the words of its record filled in, as
+// far as its writer may read them.
+func TestFilledTemplate(t *testing.T) {
+	fill := `"Copy":"ppr_ppr_from_fk","Fill":{"today":["@today"],"author":["@me"],"deal":["@about"],"owner":["deals.dea_usr_fk"]}`
+	swaps := append(papers(), `"Copy":"ppr_ppr_from_fk"`, fill)
+	p := paper{chatting(t, bk.Options{Now: func() time.Time { return time.Date(2026, 12, 24, 9, 0, 0, 0, time.UTC) }}, swaps...), "papers/1"}
+	p.token = "ada"
+	p.do("POST", "/api/papers", `{"ppr_name":"Plan for {deal}"}`, 200)
+	p.steps("ada", 200, m{"key": "aaaaaa", "text": "{Deal} by {author}, {today}. {nothing} {} {"})
+	p.do("POST", "/api/papers", `{"ppr_name":"Plan for {deal}","ppr_ppr_from_fk":1,"ppr_about":"deals/1"}`, 200)
+	title := p.one("papers/2")["ppr_name"].(string)
+	name := strings.TrimPrefix(title, "Plan for ")
+	if strings.Contains(title, "{") || name == "" {
+		t.Fatal(title)
+	}
+	p.about = "papers/2"
+	has(t, p.text("ada"), name+" by Ada, ", "2026", "{nothing} {} {")
+	// Without a record, the word stays for somebody to fill in.
+	p.do("POST", "/api/papers", `{"ppr_name":"Loose","ppr_ppr_from_fk":1}`, 200)
+	p.about = "papers/3"
+	has(t, p.text("ada"), "{Deal} by Ada")
+	p.about = "papers/1"
+	has(t, p.text("ada"), "{Deal} by {author}")
+	for _, bad := range []string{`["deals.nothing"]`, `["nowhere"]`, `["@you"]`} {
+		if _, e := bk.Open(bk.Options{Dir: chatFiles(t, append(papers(), `"Copy":"ppr_ppr_from_fk"`, `"Copy":"ppr_ppr_from_fk","Fill":{"deal":`+bad+`}`)...)}); e == nil || !strings.Contains(e.Error(), "cannot fill in deal") {
+			t.Fatal(bad, e)
+		}
+	}
+}

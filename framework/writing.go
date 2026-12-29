@@ -41,6 +41,9 @@ type WrittenFields struct {
 	// Copy links a new record to the one whose text it starts with, such as a
 	// template.
 	Copy string `json:"Copy,omitempty"`
+	// Fill gives words between braces in a template a value when a text starts
+	// from it. Each word has paths, and the first with a value counts.
+	Fill map[string][]string `json:"Fill,omitempty"`
 }
 
 // BlockFields describe a paragraph. Key is given by the page that made it, so a
@@ -123,6 +126,9 @@ func (a *Engine) checkWriting() error {
 			if f := y.field(name); f == nil || f.Type != x[0] || f.Ref != x[1] || !f.Optional {
 				return fmt.Errorf("invalid field %q for writing", name)
 			}
+		}
+		if e := a.checkFill(route, on); e != nil {
+			return e
 		}
 		if on.Live != "" && w.Editions == nil {
 			return fmt.Errorf("%s has a live edition, which needs Editions", route)
@@ -207,6 +213,7 @@ type writeRequest struct {
 	Do    string      `json:"do"`
 	Name  string      `json:"name"`
 	ID    int         `json:"id"`
+	Key   string      `json:"key"`
 	Steps []writeStep `json:"steps"`
 }
 
@@ -462,11 +469,32 @@ func (a *Engine) writeText(in writeRequest) (Row, error) {
 		return nil, forbidden
 	}
 	s := d.full.state.clone()
+	changed, e := a.rewrite(d, &s, about, in)
+	if e != nil {
+		return nil, e
+	}
+	if !changed {
+		return a.paragraphs(route, id, in.Since), nil
+	}
+	if e = a.main().commit(s); e != nil {
+		return nil, e
+	}
+	if a.root != nil {
+		// Answer with what is saved now.
+		a.state = a.root.as(a.actor).state
+	}
+	return a.paragraphs(route, id, in.Since), nil
+}
+
+// rewrite does the same in a transaction, for somebody who may write, and tells
+// whether there is something to save.
+func (a *Engine) rewrite(d *scribe, s *State, about string, in writeRequest) (bool, error) {
+	route, id := splitRecord(about)
 	on := d.On[route]
 	main := d.full.resource(route)
 	x := s.find(route, id)
 	stamp := Row{}
-	before := d.of(&s, about)
+	before := d.of(s, about)
 	last := ""
 	for _, y := range before {
 		last = max(last, argString(y, d.wrote))
@@ -480,28 +508,34 @@ func (a *Engine) writeText(in writeRequest) (Row, error) {
 	switch in.Do {
 	case "":
 		if paused {
-			if _, e = d.keepEdition(a, &s, about, ""); e != nil {
-				return nil, e
+			if _, e = d.keepEdition(a, s, about, ""); e != nil {
+				return false, e
 			}
 		}
-		e = d.put(a, &s, about, in.Steps)
+		e = d.put(a, s, about, in.Steps)
 	case "keep":
 		name := strings.TrimSpace(in.Name)
 		if d.Editions == nil || name == "" || utf8.RuneCountInString(name) > 100 {
-			return nil, fmt.Errorf("give the edition a name of up to 100 characters")
+			return false, fmt.Errorf("give the edition a name of up to 100 characters")
 		}
-		_, e = d.keepEdition(a, &s, about, name)
+		_, e = d.keepEdition(a, s, about, name)
 	case "back":
-		_, leaves := d.edition(&s, about, in.ID)
+		_, leaves := d.edition(s, about, in.ID)
 		if leaves == nil {
-			return nil, missing
+			return false, missing
 		}
-		if _, e = d.keepEdition(a, &s, about, ""); e == nil {
-			e = d.put(a, &s, about, d.toward(before, leaves))
+		if _, e = d.keepEdition(a, s, about, ""); e == nil {
+			steps := d.toward(before, leaves)
+			if in.Key != "" {
+				if steps = d.towardOne(before, leaves, in.Key); steps == nil {
+					return false, missing
+				}
+			}
+			e = d.put(a, s, about, steps)
 		}
 	case "publish", "withdraw":
 		if on.Live == "" {
-			return nil, missing
+			return false, missing
 		}
 		if in.Do == "withdraw" {
 			stamp[on.Live] = nil
@@ -511,23 +545,23 @@ func (a *Engine) writeText(in writeRequest) (Row, error) {
 			break
 		}
 		if len(before) == 0 {
-			return nil, fmt.Errorf("write something first")
+			return false, fmt.Errorf("write something first")
 		}
 		var n int
-		if n, e = d.keepEdition(a, &s, about, "Published "+now.Format("2006-01-02")); e == nil {
+		if n, e = d.keepEdition(a, s, about, "Published "+now.Format("2006-01-02")); e == nil {
 			stamp[on.Live] = float64(n)
 			if on.Excerpt != "" {
 				stamp[on.Excerpt] = orNil(a.startOf(d, before))
 			}
 		}
 	default:
-		return nil, fmt.Errorf("choose keep, back, publish or withdraw")
+		return false, fmt.Errorf("choose keep, back, publish or withdraw")
 	}
 	if e != nil {
-		return nil, e
+		return false, e
 	}
 	// The record says who wrote last, but not again for every word.
-	after := d.of(&s, about)
+	after := d.of(s, about)
 	wrote := !slices.EqualFunc(before, after, func(x, y Row) bool { return x["id"] == y["id"] && x["version"] == y["version"] })
 	if wrote {
 		by, at := 0, time.Time{}
@@ -549,27 +583,17 @@ func (a *Engine) writeText(in writeRequest) (Row, error) {
 				}
 			}
 		}
-		if e = a.callIn(&s, d, about, before, after); e != nil {
-			return nil, e
+		if e = a.callIn(s, d, about, before, after); e != nil {
+			return false, e
 		}
 	}
 	if len(stamp) > 0 {
 		stamp[main.prefix()+"_version"] = s.find(route, id)["version"]
-		if _, e = d.full.applyDocument(&s, *main, id, stamp, true, keptAction); e != nil {
-			return nil, e
+		if _, e = d.full.applyDocument(s, *main, id, stamp, true, keptAction); e != nil {
+			return false, e
 		}
 	}
-	if !wrote && len(stamp) == 0 && in.Do == "" {
-		return a.paragraphs(route, id, in.Since), nil
-	}
-	if e = a.main().commit(s); e != nil {
-		return nil, e
-	}
-	if a.root != nil {
-		// Answer with what is saved now.
-		a.state = a.root.as(a.actor).state
-	}
-	return a.paragraphs(route, id, in.Since), nil
+	return wrote || len(stamp) > 0 || in.Do != "", nil
 }
 
 // toward gives the steps from a text to an older one.
@@ -601,6 +625,32 @@ func (d *scribe) toward(now []Row, then []leaf) []writeStep {
 		}
 	}
 	return out
+}
+
+// towardOne brings one paragraph back as it was in an older text. One that is
+// gone stands after the last one before it that is still there.
+func (d *scribe) towardOne(now []Row, then []leaf, key string) []writeStep {
+	was := map[string]Row{}
+	for _, x := range now {
+		was[argString(x, d.key)] = x
+	}
+	after := ""
+	for _, x := range then {
+		if x.Key != key {
+			if was[x.Key] != nil {
+				after = x.Key
+			}
+			continue
+		}
+		step := writeStep{Key: key, Text: &x.Text, Kind: &x.Kind, Depth: &x.Depth, Checked: &x.Checked}
+		if y := was[key]; y != nil {
+			step.Was = argString(y, d.text)
+		} else {
+			step.After = &after
+		}
+		return []writeStep{step}
+	}
+	return nil
 }
 
 func orNil(text string) any {
@@ -847,6 +897,10 @@ func (a *Engine) writtenText(route string, id int, which any) Row {
 	if n == 0 {
 		return x
 	}
+	// Whoever only gets what is published does not read older drafts either.
+	if which != "live" && d.On[route].Live != "" && !a.writes(route, id) {
+		return nil
+	}
 	row, leaves := d.edition(&d.full.state, about, n)
 	if row == nil {
 		return nil
@@ -867,7 +921,7 @@ func (a *Engine) editionRow(d *scribe, x Row) Row {
 func (a *Engine) editionsOf(route string, id int) []Row {
 	out := []Row{}
 	d := a.scribe()
-	if d == nil || d.Editions == nil || !a.hasText(route, id) {
+	if d == nil || d.Editions == nil || !a.hasText(route, id) || d.On[route].Live != "" && !a.writes(route, id) {
 		return out
 	}
 	rows := d.full.state.where(d.editions.Route, d.editions.field(d.Editions.About).Key, joinRecord(route, id))
@@ -906,7 +960,7 @@ func (a *Engine) writingHTTP(w http.ResponseWriter, r *http.Request, editor bool
 				http.Error(w, "Invalid form", 400)
 				return true
 			}
-			in = writeRequest{About: r.PostForm.Get("about"), Do: r.PostForm.Get("do"), Name: r.PostForm.Get("name"), ID: parseID(r.PostForm.Get("id"))}
+			in = writeRequest{About: r.PostForm.Get("about"), Do: r.PostForm.Get("do"), Name: r.PostForm.Get("name"), Key: r.PostForm.Get("key"), ID: parseID(r.PostForm.Get("id"))}
 		} else if e := json.NewDecoder(r.Body).Decode(&in); e != nil {
 			http.Error(w, "expected one JSON object", 400)
 			return true
@@ -934,7 +988,18 @@ func (a *Engine) copies(s *State, r Resource, x Row) error {
 	if from == 0 {
 		return nil
 	}
-	d := a.scribe()
+	if !a.hasText(r.Route, from) {
+		return missing
+	}
+	d, fill := a.scribe(), a.filler(r, x)
+	if title := a.headline(r.Route); title != nil && len(w.On[r.Route].Fill) > 0 {
+		if was := argString(x, title.Key); was != "" {
+			if now := cut(fill(was), cmp.Or(title.Limit, 160)); now != was {
+				x = s.edit(r.Route, num(x["id"]))
+				x[title.Key] = now
+			}
+		}
+	}
 	b, now := d.Blocks, a.now().Format(time.RFC3339Nano)
 	place := 0.0
 	for _, y := range d.of(s, joinRecord(r.Route, from)) {
@@ -943,7 +1008,7 @@ func (a *Engine) copies(s *State, r Resource, x Row) error {
 			continue
 		}
 		place++
-		in := Row{b.About: joinRecord(r.Route, num(x["id"])), b.Key: argString(y, d.key), b.Kind: y[d.kind], b.Text: y[d.text], b.Depth: y[d.depth], b.Checked: false, b.Place: place, b.Author: float64(a.actor.User), b.At: now}
+		in := Row{b.About: joinRecord(r.Route, num(x["id"])), b.Key: argString(y, d.key), b.Kind: y[d.kind], b.Text: orNil(cut(fill(argString(y, d.text)), cmp.Or(d.blocks.field(b.Text).Limit, mostBlockText))), b.Depth: y[d.depth], b.Checked: false, b.Place: place, b.Author: float64(a.actor.User), b.At: now}
 		if _, e := d.full.applyOperation(s, *d.blocks, 0, in, false, keptAction); e != nil {
 			return e
 		}
@@ -1144,7 +1209,10 @@ func fileHTML(x Row) template.HTML {
 
 // textHTMLOf draws a whole text for a page. texts.js builds the same when somebody
 // writes in it, so a page looks the same before and after.
-func textHTMLOf(x Row) template.HTML {
+//
+// A comparison can have a button at each paragraph that changed, to bring it
+// back as it was. It gets the id of the form that does so, and its label.
+func textHTMLOf(x Row, bring ...string) template.HTML {
 	if x == nil {
 		return ""
 	}
@@ -1186,7 +1254,11 @@ func textHTMLOf(x Row) template.HTML {
 			}
 			b.WriteString(">")
 		}
-		fmt.Fprintf(&b, `<div class="bk-body">%s</div>%s</div>`, y["html"], y["card"])
+		fmt.Fprintf(&b, `<div class="bk-body">%s</div>%s`, y["html"], y["card"])
+		if len(bring) == 2 && y["bring"] == true {
+			fmt.Fprintf(&b, `<button class="bk-bring" form="%s" name="key" value="%s">%s</button>`, template.HTMLEscapeString(bring[0]), y["key"], template.HTMLEscapeString(bring[1]))
+		}
+		b.WriteString("</div>")
 	}
 	return template.HTML(b.String())
 }
@@ -1213,6 +1285,10 @@ func (a *Engine) comments(route string, id int) []Row {
 		if thread["root"].(Row)["removed"] == true && thread["count"] == 0 {
 			continue
 		}
+		if t.Messages.Proposal != "" {
+			a.showWords(t, d, about, x, thread["root"].(Row))
+		}
+		thread["writes"] = a.writes(route, id)
 		thread["place"] = place[argString(x, passage)]
 		out = append(out, thread)
 	}
@@ -1239,13 +1315,21 @@ func (a *Engine) cardIn(text string) template.HTML {
 
 // compared shows what changed between an older text and the one of today, by
 // paragraph and by word.
-func (a *Engine) compared(route string, id int, which any) []Row {
+func (a *Engine) compared(route string, id int, which, with any) []Row {
 	x := a.writtenText(route, id, which)
-	if x == nil || x["edition"] == nil || !a.writes(route, id) {
+	if x == nil || x["edition"] == nil {
 		return nil
 	}
 	d, about, people := a.scribe(), joinRecord(route, id), a.people()
-	now := d.leaves(d.of(&d.full.state, about))
+	now, later := d.leaves(d.of(&d.full.state, about)), idIn(with)
+	if later > 0 {
+		row, leaves := d.edition(&d.full.state, about, later)
+		if row == nil {
+			return nil
+		}
+		now = leaves
+	}
+	bring := later == 0 && a.writes(route, id)
 	then := map[string]leaf{}
 	_, old := d.edition(&d.full.state, about, idIn(x["edition"].(Row)["id"]))
 	for _, y := range old {
@@ -1267,7 +1351,7 @@ func (a *Engine) compared(route string, id int, which any) []Row {
 		}
 		for ; at < len(old) && !still[old[at].Key]; at++ {
 			row := a.paragraph(old[at], people, about)
-			row["change"] = "gone"
+			row["change"], row["bring"] = "gone", bring
 			out = append(out, row)
 		}
 	}
@@ -1285,6 +1369,7 @@ func (a *Engine) compared(route string, id int, which any) []Row {
 		} else if was.Kind != y.Kind || was.Checked != y.Checked {
 			row["change"] = "changed"
 		}
+		row["bring"] = bring && row["change"] == "changed"
 		out = append(out, row)
 		gone(y.Key)
 	}

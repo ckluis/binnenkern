@@ -566,15 +566,21 @@ func (v *view) functions(ctx Row) template.FuncMap {
 			}
 			return v.a.discussion(route, idIn(id), size)
 		},
-		"written":      func(route string, id any) Row { return v.a.writtenText(route, idIn(id), 0) },
-		"textHTML":     textHTMLOf,
-		"sketch":       func(route string, id any) template.HTML { return v.a.sketch(route, idIn(id)) },
-		"drawing":      func(route string, id any) Row { return v.a.drawing(route, idIn(id), "") },
-		"fitting":      v.fitting,
-		"inMessages":   func(q string) []Row { return v.a.inMessages(q, 50) },
-		"inTexts":      func(q string) []Row { return v.a.inTexts(q, 50) },
-		"textWords":    func(route string, id, which any) string { return v.a.textWords(route, idIn(id), which) },
-		"compared":     func(route string, id, which any) Row { return Row{"items": v.a.compared(route, idIn(id), which)} },
+		"written":    func(route string, id any) Row { return v.a.writtenText(route, idIn(id), 0) },
+		"textHTML":   textHTMLOf,
+		"sketch":     func(route string, id any) template.HTML { return v.a.sketch(route, idIn(id)) },
+		"drawing":    func(route string, id any) Row { return v.a.drawing(route, idIn(id), "") },
+		"fitting":    v.fitting,
+		"inMessages": func(q string) []Row { return v.a.inMessages(q, 50) },
+		"inTexts":    func(q string) []Row { return v.a.inTexts(q, 50) },
+		"textWords":  func(route string, id, which any) string { return v.a.textWords(route, idIn(id), which) },
+		"compared": func(route string, id, which any, with ...any) Row {
+			if len(with) > 0 {
+				return Row{"items": v.a.compared(route, idIn(id), which, with[0])}
+			}
+			return Row{"items": v.a.compared(route, idIn(id), which, 0)}
+		},
+		"fills":        v.a.fills,
 		"comments":     func(route string, id any) []Row { return v.a.comments(route, idIn(id)) },
 		"edition":      func(route string, id, which any) Row { return v.a.writtenText(route, idIn(id), which) },
 		"editions":     func(route string, id any) []Row { return v.a.editionsOf(route, idIn(id)) },

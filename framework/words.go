@@ -43,6 +43,13 @@ func (a *Engine) eachText(use func(text, where string)) {
 	})
 	where = ""
 	eachWord(a.config, found)
+	if w := a.config.Writing; w != nil {
+		for _, on := range w.On {
+			for word := range on.Fill {
+				found(label(word))
+			}
+		}
+	}
 	if c := a.config.Portal; c != nil {
 		asked := []PortalInput{}
 		for _, f := range c.Forms {

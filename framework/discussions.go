@@ -7,6 +7,7 @@ import (
 	_ "embed"
 	"fmt"
 	"html/template"
+	"maps"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -77,6 +78,11 @@ type MessageFields struct {
 	Passage string `json:"Passage,omitempty"`
 	Quote   string `json:"Quote,omitempty"`
 	Settled string `json:"Settled,omitempty"`
+	// Proposal keeps other words that somebody suggests for the paragraph, Before
+	// what it said then, and Taken when they went into the text.
+	Proposal string `json:"Proposal,omitempty"`
+	Before   string `json:"Before,omitempty"`
+	Taken    string `json:"Taken,omitempty"`
 	// Pinned holds the record or room a message is about once somebody pinned it
 	// there, and nothing otherwise.
 	Pinned string `json:"Pinned,omitempty"`
@@ -171,6 +177,20 @@ func (a *Engine) checkDiscussions() error {
 		for _, name := range []string{m.Passage, m.Quote, m.Settled} {
 			if f := a.resource(m.Resource).field(name); f == nil || f.Type != "string" || !f.Optional || f.Private {
 				return fmt.Errorf("invalid field %q for discussions", name)
+			}
+		}
+	}
+	if m.Proposal != "" {
+		if m.Passage == "" {
+			return fmt.Errorf("suggestions need comments on a passage")
+		}
+		for _, name := range []string{m.Proposal, m.Before, m.Taken} {
+			f := a.resource(m.Resource).field(name)
+			if f == nil || f.Type != "string" || !f.Optional || f.Private {
+				return fmt.Errorf("invalid field %q for discussions", name)
+			}
+			if name != m.Taken && (f.Privacy == nil || f.Privacy.Class != "text") {
+				return fmt.Errorf("%s needs the privacy class text", name)
 			}
 		}
 	}
@@ -549,7 +569,7 @@ func (a *Engine) discussWith(form url.Values, sent []receivedFile) (Row, error) 
 	about := argString(Row{"about": a.recordLink(form.Get("about"))}, "about")
 	var message Row
 	opened := false
-	if do == "edit" || do == "remove" || do == "react" || do == "settle" || do == "reopen" || do == "pin" || do == "unpin" {
+	if do == "edit" || do == "remove" || do == "react" || do == "settle" || do == "reopen" || do == "take" || do == "pin" || do == "unpin" {
 		if message = s.find(t.messages.Route, id); message == nil {
 			return nil, missing
 		}
@@ -608,6 +628,10 @@ func (a *Engine) discussWith(form url.Values, sent []receivedFile) (Row, error) 
 			text = cut(strings.Join(names, ", "), cmp.Or(t.messages.field(t.Messages.Text).Limit, maxMessage))
 		}
 	}
+	proposes := form.Has("proposal") && (do == "" || do == "post")
+	if proposes && text == "" {
+		text = suggested
+	}
 	if do == "" || do == "post" || do == "edit" {
 		if limit := cmp.Or(t.messages.field(t.Messages.Text).Limit, maxMessage); text == "" || utf8.RuneCountInString(text) > limit {
 			return nil, fmt.Errorf("write a message of up to %d characters", limit)
@@ -637,11 +661,22 @@ func (a *Engine) discussWith(form url.Values, sent []receivedFile) (Row, error) 
 		if passage != "" && (under > 0 || t.Messages.Passage == "" || !a.hasText(route, record) || !blockKey.MatchString(passage)) {
 			return nil, missing
 		}
+		more := Row{t.Messages.Passage: passage, t.Messages.Quote: excerpt(plainText(form.Get("quote")), 200)}
+		if proposes {
+			if passage == "" {
+				return nil, missing
+			}
+			words, e := a.suggestWords(t, &s, about, passage, form.Get("was"), form.Get("proposal"))
+			if e != nil {
+				return nil, e
+			}
+			maps.Copy(more, words)
+		}
 		if id, e = t.post(a, &s, about, text, under); e != nil {
 			return nil, e
 		}
 		if passage != "" {
-			if _, e = t.save(&s, t.messages, id, Row{t.Messages.Passage: passage, t.Messages.Quote: excerpt(plainText(form.Get("quote")), 200)}); e != nil {
+			if _, e = t.save(&s, t.messages, id, more); e != nil {
 				return nil, e
 			}
 		}
@@ -673,11 +708,27 @@ func (a *Engine) discussWith(form url.Values, sent []receivedFile) (Row, error) 
 		if t.Messages.Passage == "" || message[t.messages.field(t.Messages.Passage).Key] == nil {
 			return nil, missing
 		}
+		if t.proposes(message) {
+			// Whoever only reads does not decide about what a colleague suggests.
+			if num(message[t.author]) != a.actor.User && !a.writes(route, record) {
+				return nil, forbidden
+			}
+			if message[t.messages.field(t.Messages.Taken).Key] != nil {
+				return nil, fmt.Errorf("these words are in the text already")
+			}
+		}
 		var at any
 		if do == "settle" {
 			at = now
 		}
 		if _, e = t.save(&s, t.messages, id, Row{t.Messages.Settled: at}); e != nil {
+			return nil, e
+		}
+	case "take":
+		if e = a.takeWords(t, &s, about, message); e != nil {
+			return nil, e
+		}
+		if _, e = t.save(&s, t.messages, id, Row{t.Messages.Settled: now, t.Messages.Taken: now}); e != nil {
 			return nil, e
 		}
 	case "react":
@@ -703,6 +754,9 @@ func (a *Engine) discussWith(form url.Values, sent []receivedFile) (Row, error) 
 		gone := Row{t.Messages.Text: "[removed]", t.Messages.Removed: true}
 		if t.pinned != "" {
 			gone[t.Messages.Pinned] = nil
+		}
+		if t.Messages.Proposal != "" {
+			gone[t.Messages.Proposal], gone[t.Messages.Before] = nil, nil
 		}
 		if _, e = t.save(&s, t.messages, id, gone); e == nil {
 			e = t.tell(a, &s, id, about, "")

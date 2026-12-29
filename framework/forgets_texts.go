@@ -278,7 +278,7 @@ func (a *Engine) eraseNames(s *State, names []alias) (out []erased) {
 		clean(d.r, d.drew, plain, d.Pieces.Text)
 	}
 	if t := a.talk(); t != nil {
-		clean(t.messages, "", plain, t.Messages.Text, t.Messages.Quote)
+		clean(t.messages, "", plain, t.Messages.Text, t.Messages.Quote, t.Messages.Proposal, t.Messages.Before)
 	}
 	if d := a.clerk(); d != nil {
 		clean(d.chats, "", plain, d.Chats.Title)
