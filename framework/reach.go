@@ -242,6 +242,13 @@ func (t *tracing) standsIn(s *State, number int) bool {
 	return x != nil && t.open(x)
 }
 
+func (t *tracing) in(view string, x Row) bool {
+	return t.full().eligible(Action{Resource: t.numbers.Route, Scope: view}, x)
+}
+
+// called tells whether a number hands its hold on to what is made from it.
+func (t *tracing) called(x Row) bool { return t.Passes != nil && x != nil && t.in(t.Passes.From, x) }
+
 // passAction marks a hold that a number hands on. The lifecycle names the
 // actions of people, and none of them ran on this number.
 const passAction = "@pass"
@@ -251,9 +258,6 @@ func (t *tracing) pass(s *State, move Row, enter []lot) error {
 	if t.Passes == nil || len(enter) == 0 {
 		return nil
 	}
-	in := func(view string, x Row) bool {
-		return t.full().eligible(Action{Resource: t.numbers.Route, Scope: view}, x)
-	}
 	for _, name := range t.Through {
 		f := t.moves.field(name)
 		if move[f.Key] == nil {
@@ -261,14 +265,14 @@ func (t *tracing) pass(s *State, move Row, enter []lot) error {
 		}
 		sums, _ := t.sums(s, passage{f, move[f.Key]})
 		if !slices.ContainsFunc(slices.Collect(maps.Keys(sums)), func(k int) bool {
-			return sums[k].Sign() < 0 && in(t.Passes.From, s.find(t.numbers.Route, k))
+			return sums[k].Sign() < 0 && t.called(s.find(t.numbers.Route, k))
 		}) {
 			continue
 		}
 		for _, l := range enter {
 			x := s.find(t.numbers.Route, num(l.row["id"]))
 			// What only came back unused was not made here.
-			if x == nil || t.open(x) || in(t.Numbers.Held, x) || sums[num(x["id"])].Sign() <= 0 {
+			if x == nil || t.open(x) || t.in(t.Numbers.Held, x) || sums[num(x["id"])].Sign() <= 0 {
 				continue
 			}
 			values := maps.Clone(t.Passes.Set)
@@ -414,7 +418,12 @@ func (a *Engine) numberReach(name, by string, id int) (Row, error) {
 // withParties lists who holds any of some numbers, as far as a role may see.
 func (a *Engine) withParties(h holders, numbers []int) Row {
 	t := h.t
-	parties, unknown, unseen := []Row{}, new(big.Rat), new(big.Rat)
+	parties, unknown, unseen, unsure := []Row{}, new(big.Rat), new(big.Rat), new(big.Rat)
+	for _, n := range numbers {
+		for _, maybe := range h.at(n).maybe {
+			unsure.Add(unsure, maybe)
+		}
+	}
 	for _, x := range h.of(numbers) {
 		if x.party == nil {
 			unknown.Add(unknown, x.sum)
@@ -433,7 +442,7 @@ func (a *Engine) withParties(h holders, numbers []int) Row {
 		}
 		parties = append(parties, Row{"id": x.party, "party": who, "quantity": asNumber(x.sum), "numbers": list})
 	}
-	return Row{"parties": parties, "unknown": asNumber(unknown), "unseen": asNumber(unseen)}
+	return Row{"parties": parties, "unknown": asNumber(unknown), "unseen": asNumber(unseen), "unsure": asNumber(unsure)}
 }
 
 // numberHolders tells who holds the numbers that some records name now, such
@@ -487,40 +496,51 @@ type holders struct {
 	known map[int]*held
 }
 
-// held is what each party has of one number. Loose is what came back without a
-// word on who had it, while more than one could have.
+// held is what each party can have of one number. Maybe is how much of that came
+// back without a word on who had it. It counts as back, but it takes nobody off
+// the list: better one letter too many than a customer who hears nothing.
 type held struct {
-	by    map[any]*big.Rat
-	loose *big.Rat
+	by, maybe map[any]*big.Rat
 }
 
-// back takes an amount from the party that brings it. When that one has less,
-// the rest comes from whoever has the number, if only one can be meant. With
-// several it stays with all of them, so that nobody who may have it is left out.
-func (h *held) back(who any, n *big.Rat) {
-	left := new(big.Rat).Set(n)
-	from := func(who any) {
-		if has := h.by[who]; has != nil && has.Sign() > 0 && left.Sign() > 0 {
-			take := new(big.Rat).Set(left)
-			if has.Cmp(take) < 0 {
-				take.Set(has)
-			}
-			has.Sub(has, take)
-			left.Sub(left, take)
-		}
+func (h *held) of(who any) (has, maybe *big.Rat) {
+	if h.by[who] == nil {
+		h.by[who], h.maybe[who] = new(big.Rat), new(big.Rat)
 	}
-	from(who)
-	from(nil)
+	return h.by[who], h.maybe[who]
+}
+
+// back takes an amount from the party that brings it, and from nobody else.
+func (h *held) back(who any, n *big.Rat) {
+	least := func(x, y *big.Rat) *big.Rat {
+		if x.Cmp(y) < 0 {
+			return new(big.Rat).Set(x)
+		}
+		return new(big.Rat).Set(y)
+	}
+	left := new(big.Rat).Set(n)
 	var others []any
 	for other, has := range h.by {
-		if has.Sign() > 0 {
+		if other != who && has.Sign() > 0 {
 			others = append(others, other)
 		}
 	}
-	if len(others) == 1 {
-		from(others[0])
+	// Without a name it can be anybody, unless nobody with a name has any.
+	if who != nil || len(others) == 0 {
+		has, maybe := h.of(who)
+		take := least(has, left)
+		has.Sub(has, take)
+		left.Sub(left, take)
+		maybe.Set(least(maybe, has))
 	} else {
-		h.loose.Add(h.loose, left)
+		others = append(others, who)
+	}
+	slices.SortFunc(others, func(x, y any) int { return num(x) - num(y) })
+	for _, other := range others {
+		has, maybe := h.of(other)
+		take := least(new(big.Rat).Sub(has, maybe), left)
+		maybe.Add(maybe, take)
+		left.Sub(left, take)
 	}
 }
 
@@ -537,7 +557,7 @@ func (h holders) at(number int) *held {
 	if sums, ok := h.known[number]; ok {
 		return sums
 	}
-	sums, t, e := &held{map[any]*big.Rat{}, new(big.Rat)}, h.t, h.t.entries
+	sums, t, e := &held{map[any]*big.Rat{}, map[any]*big.Rat{}}, h.t, h.t.entries
 	h.known[number] = sums
 	if t.Parties == nil {
 		return sums
@@ -561,10 +581,8 @@ func (h holders) at(number int) *held {
 				sums.back(who, y.sum)
 				continue
 			}
-			if sums.by[who] == nil {
-				sums.by[who] = new(big.Rat)
-			}
-			sums.by[who].Sub(sums.by[who], y.sum)
+			has, _ := sums.of(who)
+			has.Sub(has, y.sum)
 		}
 	}
 	return sums
@@ -619,11 +637,9 @@ func (h holders) with(numbers []int) []Row {
 // count is how much of a number is with parties.
 func (h holders) count(number int) float64 {
 	sum, x := new(big.Rat), h.at(number)
-	for _, n := range x.by {
+	for who, n := range x.by {
 		sum.Add(sum, n)
-	}
-	if sum.Sub(sum, x.loose).Sign() < 0 {
-		return 0
+		sum.Sub(sum, x.maybe[who])
 	}
 	return asNumber(sum)
 }

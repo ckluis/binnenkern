@@ -67,9 +67,9 @@ type Traces struct {
 	// Through lists links of documents that turn goods into other goods, such
 	// as a work order. A trail follows numbers across them.
 	Through []string `json:"Through,omitempty"`
-	// Outside is a path from a move to somebody who works with goods away from
-	// here, such as the supplier of a place. What they used is gone, so it can be
-	// a held number. What they made of it is then on hold too.
+	// Outside is a path from a move to the place of somebody who works for us,
+	// through the document that goods go through. What they used is gone, so it
+	// can be a number that Passes its hold on to what they made of it.
 	Outside string `json:"Outside,omitempty"`
 	// Undone names links of moves that take back what came out of such a
 	// document, with the path to it.
@@ -168,7 +168,8 @@ func (a *Engine) checkTraces() error {
 			}
 		}
 		if c.Outside != "" {
-			if f, _ := a.trace(moves, c.Outside); f == nil || f.Ref == "" || len(c.Through) == 0 {
+			own, _, _ := strings.Cut(c.Outside, ".")
+			if f, _ := a.trace(moves, c.Outside); f == nil || f.Ref == "" || c.Passes == nil || !slices.Contains(c.Through, own) {
 				return bad(fmt.Sprintf("cannot follow %s to somebody outside", c.Outside))
 			}
 		}
@@ -778,13 +779,13 @@ func (t *tracing) leave(s *State, move, thing Row, given []lot, serial bool, wan
 			here = among(here, text)
 		}
 	}
-	free := t.has(move, t.Free) || t.outside(s, move)
+	free, gone := t.has(move, t.Free), t.outside(s, move)
 	var usable, open []lot
 	held := new(big.Rat)
 	for _, x := range here {
 		if t.open(x.row) {
 			open = append(open, x)
-		} else if !free && t.held(x, day) != "" {
+		} else if !free && !(gone && t.called(x.row)) && t.held(x, day) != "" {
 			held.Add(held, x.quantity)
 		} else {
 			usable = append(usable, x)
@@ -829,7 +830,7 @@ func (t *tracing) leave(s *State, move, thing Row, given []lot, serial bool, wan
 		if found.quantity.Cmp(x.quantity) < 0 {
 			return nil, fmt.Errorf("there are only %s of %s here", plain(asNumber(found.quantity)), found.name)
 		}
-		if why := t.held(found, day); why != "" && !free {
+		if why := t.held(found, day); why != "" && !free && !(gone && t.called(found.row)) {
 			return nil, fmt.Errorf("%s of %s cannot be used. It %s", found.name, title, why)
 		}
 		x.row, x.name = found.row, found.name
@@ -863,7 +864,7 @@ func (t *tracing) heldLast(lots []lot, day string) {
 
 // outside tells whether somebody else already used these goods.
 func (t *tracing) outside(s *State, move Row) bool {
-	if t.Outside == "" || !t.has(move, t.Through) {
+	if t.Outside == "" {
 		return false
 	}
 	_, who := t.a.traced(s, t.moves, move, t.Outside)
@@ -906,10 +907,10 @@ func (t *tracing) enter(s *State, move, thing Row, given []lot, serial bool, wan
 	if t.strays(move, reverses) {
 		h := t.holders(s)
 		for _, x := range s.where(t.numbers.Route, t.numbers.field(t.Numbers.Item).Key, thing["id"]) {
-			unclear = unclear || !t.open(x) && t.held(lot{row: x}, "") != "" && h.count(num(x["id"])) > 0
+			unclear = unclear || t.called(x) && h.count(num(x["id"])) > 0
 		}
 	}
-	which := fmt.Errorf("say which number of %s comes back, because some of it is on hold", title)
+	which := fmt.Errorf("say which number of %s comes back, because some of it was called back", title)
 	if len(given) == 0 {
 		if serial && len(back) > 0 && together(back).Cmp(want) > 0 {
 			return nil, fmt.Errorf("say which serial numbers of %s come back. %s are out", title, plain(asNumber(together(back))))
@@ -1256,12 +1257,13 @@ func (a *Engine) numbersFor(name string, item, place int, with, way, only string
 	} else {
 		lots = among(t.ready(s, id, move), only)
 	}
-	free, day := t.has(move, t.Free) || way == "in" || t.outside(s, move), a.day(0)
+	free, day := t.has(move, t.Free) || way == "in", a.day(0)
+	gone := t.outside(s, move)
 	list, usable := []Row{}, []lot{}
 	var open []lot
 	for _, x := range lots {
 		why := ""
-		if !free {
+		if !free && !(gone && t.called(x.row)) {
 			why = t.held(x, day)
 		}
 		row := Row{"id": x.row["id"], "name": x.name, "quantity": asNumber(x.quantity), "expiry": x.expiry, "held": why, "open": t.open(x.row)}
