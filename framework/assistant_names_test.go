@@ -125,7 +125,7 @@ func TestAssistantTypedNames(t *testing.T) {
 func TestAssistantForgetsTypedNames(t *testing.T) {
 	a := newAdvice(t, folk()...)
 	a.token = "root"
-	for _, name := range []string{"Zoe Quill", "John", "Marianne", "Tom & Jo Hart", "Wanda Birch", strings.Repeat("Q", 10) + " Longfellow", "Rosalind", "محمود", "山田太郎", "Mia Torres"} {
+	for _, name := range []string{"Zoe Quill", "John", "Marianne", "Tom & Jo Hart", "Wanda Birch", strings.Repeat("Q", 10) + " Longfellow", "Rosalind", "محمود", "山田太郎", "Mia Torres", "Анна"} {
 		a.do("POST", "/api/folks", fmt.Sprintf(`{"fol_name":%q}`, name), 200)
 	}
 	remove := func(id int) {
@@ -205,6 +205,27 @@ func TestAssistantForgetsTypedNames(t *testing.T) {
 	data := a.ask("ada", `{"password":"hunter2","card":4111111111111111}`).ID
 	if left := all(data); strings.Contains(left, "Torres") || strings.Contains(left, "hunter") {
 		t.Fatal(left)
+	}
+
+	// What the model proposes stays readable when a value in it goes.
+	a.will(uses("change", `{"name":"create_deals","in":{"dea_name":"Reset the token:","dea_usr_fk":1}}`))
+	if x := a.ask("ada", "Make a deal to reset it"); x.State != "waiting" || !strings.Contains(x.String(), "change:New deal") {
+		t.Fatal("no card:", x)
+	}
+
+	// The model does not hear whether it guessed a name that it may not see.
+	for _, name := range []string{"Mia Torres", "Mia Tores"} {
+		a.will(uses("change", fmt.Sprintf(`{"name":"update_folks","in":{"fol_id":10,"fol_version":1,"fol_name":%q}}`, name)), replies("Done."))
+		if x := a.ask("root", "Check FOL-10"); x.State != "waiting" {
+			t.Fatal(name, x)
+		}
+		a.will()
+	}
+
+	// Words of a script with spaces hold no other names.
+	a.will(replies("Анна"))
+	if x := a.ask("ada", "Где Жанна?"); !strings.HasSuffix(x.String(), "answer:[redacted]") {
+		t.Fatal(x)
 	}
 
 	// A title does not end inside a name.

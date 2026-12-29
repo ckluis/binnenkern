@@ -317,21 +317,23 @@ func hasWhole(text, words string) bool {
 
 // standsAlone tells whether a part of a text is a name of its own there, and
 // not a part of a longer one, as in Johnson. Letters of an ending belong to a
-// name, up to so many. Other scripts than Latin write words together, so a part
-// of a word is a name there.
+// name, up to so many. Some scripts write words together, or put short words in
+// front of a name, so a part of a word is a name there.
 func standsAlone(text string, from, to, ending int) bool {
 	word := wholeWords(text, from, to)
 	if word == text[from:to] {
 		return true
 	}
 	for _, r := range word {
-		if unicode.IsLetter(r) && !unicode.Is(unicode.Latin, r) {
+		if unicode.In(r, attached...) {
 			return true
 		}
 	}
 	r, _ := utf8.DecodeLastRuneInString(text[:from])
 	return (from == 0 || !wordy(r)) && len([]rune(word))-len([]rune(text[from:to])) <= ending
 }
+
+var attached = []*unicode.RangeTable{unicode.Han, unicode.Hiragana, unicode.Katakana, unicode.Hangul, unicode.Thai, unicode.Lao, unicode.Khmer, unicode.Myanmar, unicode.Arabic, unicode.Hebrew}
 
 // typedIn tells whether a name in a text is one that somebody typed.
 func typedIn(said, text string, from, to int) bool {
@@ -369,6 +371,9 @@ func inText(v string, change func(string) string) string {
 		changed = changed || text != v
 		return text
 	}
+	// pairs looks at each name with its value, and drops the value when together
+	// they say more than apart.
+	pairs := false
 	var walk func(any) any
 	walk = func(x any) any {
 		switch y := x.(type) {
@@ -385,7 +390,14 @@ func inText(v string, change func(string) string) string {
 		case map[string]any:
 			out := make(map[string]any, len(y))
 			for k, z := range y {
-				out[turn(k)] = walk(z)
+				name, value := turn(k), walk(z)
+				switch value.(type) {
+				case string, json.Number:
+					if pair := string(encode(map[string]any{name: value})); pairs && change(pair) != pair {
+						value, changed = "[redacted]", true
+					}
+				}
+				out[name] = value
 			}
 			return out
 		}
@@ -394,7 +406,11 @@ func inText(v string, change func(string) string) string {
 	if data = walk(data); changed {
 		v = string(encode(data))
 	}
-	return change(v)
+	if text := change(v); json.Valid([]byte(text)) {
+		return text
+	}
+	pairs = true
+	return string(encode(walk(data)))
 }
 
 // namesGone are the names that nobody has any more after a transaction: of
@@ -1274,9 +1290,10 @@ func (a *Engine) wouldWork(name string, in Row) error {
 		sees := a.projection(*r, r.project(x, a.policy == nil), a.policy == nil, false)
 		for _, f := range r.Fields {
 			if v, given := in[f.Name]; given && f.Key != "id" && f.Key != "version" {
-				// A value that this person cannot see is not told here either.
+				// A value that this person or the model cannot see is not told
+				// here either.
 				is, ok := sees[f.Name]
-				changes = changes || !ok || is == "[masked]" || !sameValue(v, is)
+				changes = changes || !ok || f.withheld() || privateWord(f) || is == "[masked]" || !sameValue(v, is)
 			}
 		}
 		for key := range in {
