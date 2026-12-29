@@ -1098,3 +1098,48 @@ func TestSupplyAsksOnce(t *testing.T) {
 		t.Errorf("cakes: %v, and not %v", got, want)
 	}
 }
+
+// The styled text of an email goes with the plain one when somebody is erased.
+func TestForgottenStyledText(t *testing.T) {
+	p := openPost(t)
+	p.comes("Zoe Lamb <zoe@shop.example>", "ada@us.example", "Hello", "Text")
+	m, s := p.a.mailing(), p.a.state.clone()
+	id := num(s.all(m.r.Route)[0]["id"])
+	x := s.edit(m.r.Route, id)
+	x[m.about], x[m.styled] = "shops/1", "<p>Regards, <b>Zoe Lamb</b></p>"
+	m.forget(p.a, &s, "shops", 1)
+	if x = s.find(m.r.Route, id); strings.Contains(string(encode(x)), "Zoe") || x[m.body] != erasedMail {
+		t.Error(x)
+	}
+}
+
+// Who writes to a mailbox is told only to those who may see its conversations,
+// whichever number the line about that person has.
+func TestPeopleOfAClosedMailbox(t *testing.T) {
+	p := openPost(t)
+	p.comes("Zoe <zoe@shop.example>", "ada@us.example, kim@shop.example, lin@shop.example", "One", "Text")
+	p.comes("Ann <ann@shop.example>", "sales@us.example", "Two", "Text")
+	p.comes("Bob <bob@shop.example>", "ada@us.example", "Three", "Text")
+	k, a := p.a.post(), p.as(3, "helper")
+	of, open, closed := k.others.field(p.a.config.Mail.Boxes.Others.Conversation), 0, 0
+	for _, x := range p.a.state.all(k.others.Route) {
+		long := Row{}
+		for _, f := range k.others.Fields {
+			long[f.Name] = x[f.Key]
+		}
+		want := k.level(p.talk(num(x[of.Key]))) != shareAll
+		if want {
+			closed++
+		} else {
+			open++
+		}
+		for short, y := range map[bool]Row{true: x, false: long} {
+			if got := a.sealedMail(*k.others, y, short); got != want {
+				t.Errorf("%v closed: %v, and not %v", y, got, want)
+			}
+		}
+	}
+	if open == 0 || closed < 3 {
+		t.Error("open", open, "closed", closed)
+	}
+}
