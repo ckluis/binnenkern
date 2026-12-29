@@ -800,12 +800,40 @@ func (a *Engine) knows(r *Resource, q url.Values) bool {
 			return false
 		}
 	}
-	return !a.hides(r, q)
+	if a.hides(r, q) {
+		return false
+	}
+	if a.policy != nil {
+		// What somebody typed to narrow by is a value of a field that the caller
+		// reads as masked.
+		list, e := (&view{a: a, path: "/" + r.Route, args: q}).filters(r)
+		if e != nil || slices.ContainsFunc(list, func(x listFilter) bool { return a.conceals(*x.field) }) {
+			return false
+		}
+		for key := range q {
+			if f := r.field(key); f != nil && a.conceals(*f) {
+				return false
+			}
+		}
+	}
+	// The rule of a view can use a field that the caller does not see. The list
+	// would then have other records than its name says.
+	main := a.main()
+	full := main.resource(r.Route)
+	for _, rule := range main.config.Views[r.Route][q.Get("scope")] {
+		if main.finds(full, rule.Field) && !a.finds(r, rule.Field) {
+			return false
+		}
+	}
+	return true
 }
 
 // hides tells whether the address of a list names a field that the application
 // has and the caller does not see.
 func (a *Engine) hides(r *Resource, q url.Values) bool {
+	if a.namesHidden(q) {
+		return true
+	}
 	main := a.main()
 	full := main.resource(r.Route)
 	if full == nil {
@@ -824,6 +852,32 @@ func (a *Engine) hides(r *Resource, q url.Values) bool {
 	return false
 }
 
+// fieldWord is how a field is written in an address.
+var fieldWord = regexp.MustCompile(`[A-Za-z][A-Za-z0-9]{2}_[A-Za-z0-9_]+`)
+
+// namesHidden tells whether an address has the name of a field that the caller does
+// not see, in whatever part of it.
+func (a *Engine) namesHidden(q url.Values) bool {
+	main := a.main()
+	hidden := func(text string) bool {
+		for _, word := range fieldWord.FindAllString(text, -1) {
+			for i := range main.model {
+				full := &main.model[i]
+				if full.prefix() == word[:3] && full.field(word) != nil && a.resource(full.Route).fieldOrNil(word) == nil {
+					return true
+				}
+			}
+		}
+		return false
+	}
+	for key, values := range q {
+		if hidden(key) || slices.ContainsFunc(values, hidden) {
+			return true
+		}
+	}
+	return false
+}
+
 // finds tells whether a name is a field of a list, or of a record it points at.
 func (a *Engine) finds(r *Resource, name string) bool {
 	own, next, linked := strings.Cut(name, ".")
@@ -833,6 +887,19 @@ func (a *Engine) finds(r *Resource, name string) bool {
 	}
 	to := a.resource(f.Ref)
 	return to != nil && to.fieldOrNil(next) != nil
+}
+
+// cardQuery reads the address of a list for a card. Only what is known stays, so
+// nothing else hides in a card.
+func (a *Engine) cardQuery(on, query string) url.Values {
+	q, _ := url.ParseQuery(query)
+	full := a.main().resource(on)
+	for key := range q {
+		if !slices.Contains(cardWords, key) && (full == nil || full.field(key) == nil) {
+			q.Del(key)
+		}
+	}
+	return q
 }
 
 // tidyCard checks a card that somebody adds. They can only add what they see.
@@ -869,14 +936,7 @@ func (v *view) tidyCard(c PageCard, route string) (PageCard, error) {
 		}
 		query, ok := a.tidyQuery(c.On, c.Query)
 		if ok {
-			// Only what is known stays, so nothing else hides in a card.
-			q, _ := url.ParseQuery(query)
-			full := a.main().resource(c.On)
-			for key := range q {
-				if !slices.Contains(cardWords, key) && (full == nil || full.field(key) == nil) {
-					q.Del(key)
-				}
-			}
+			q := a.cardQuery(c.On, query)
 			if r := a.resource(c.On); r != nil && !a.knows(r, q) {
 				return c, errCard
 			}
@@ -1016,6 +1076,11 @@ func cardFields(r *Resource) []Row {
 func (v *view) cardLists(route string) []Row {
 	a, out := v.a, []Row{}
 	add := func(name, on, also string, c PageCard) {
+		q := a.cardQuery(c.On, c.Query)
+		if !a.knows(a.resource(c.On), q) {
+			return
+		}
+		c.Query = strings.TrimPrefix(address("", q), "?")
 		out = append(out, Row{"name": name, "on": on, "also": also, "card": string(encode(c))})
 	}
 	if route == "" {

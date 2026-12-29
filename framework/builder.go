@@ -253,7 +253,7 @@ func lowerFirst(s string) string {
 // readReport reads the address of a report.
 func (a *Engine) readReport(ask url.Values, cache map[string][]Row) (*reportAsk, error) {
 	r := a.reportable(ask.Get("on"))
-	if r == nil {
+	if r == nil || a.namesHidden(ask) {
 		return nil, errReport
 	}
 	if cache == nil {

@@ -58,26 +58,19 @@ func (a *Engine) tidyQuery(page, query string) (string, bool) {
 }
 
 // seenQuery is a saved address without the columns that the caller does not see.
-// An address that sorts or narrows by such a field is not for this caller.
+// An address that names such a field anywhere else is not for this caller.
 func (a *Engine) seenQuery(page, query string) (string, bool) {
-	r := a.resource(page)
-	if r == nil {
-		return query, true
-	}
 	q, _ := url.ParseQuery(query)
-	if a.hides(r, q) {
-		return "", false
-	}
-	main := a.main()
-	full, changed := main.resource(page), false
+	changed := false
 	for i, list := range q["cols"] {
 		names := strings.Split(list, ",")
-		seen := slices.DeleteFunc(slices.Clone(names), func(name string) bool {
-			return full != nil && main.finds(full, name) && !a.finds(r, name)
-		})
+		seen := slices.DeleteFunc(slices.Clone(names), func(name string) bool { return a.namesHidden(url.Values{"cols": {name}}) })
 		if len(seen) != len(names) {
 			q["cols"][i], changed = strings.Join(seen, ","), true
 		}
+	}
+	if r := a.resource(page); r != nil && a.hides(r, q) || a.namesHidden(q) {
+		return "", false
 	}
 	if !changed {
 		return query, true

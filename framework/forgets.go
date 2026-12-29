@@ -29,7 +29,8 @@ type Forgotten struct {
 	Fields []string
 }
 
-// erased is one record that lost values, with the columns they were in.
+// erased is one record that lost values, with the columns they were in. Without
+// a record, the older versions of all records of the list lost them.
 type erased struct {
 	resource string
 	id       int

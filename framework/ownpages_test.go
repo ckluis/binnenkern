@@ -419,27 +419,31 @@ func (a *suite) keepText(path string, form url.Values) string {
 // A list on a card that names a field the reader does not see shows nothing. It
 // must not show other records, or tell about the field.
 func TestCardsKeepHiddenFieldsHidden(t *testing.T) {
-	a, again := arrangingHouse(t)
+	a, again := arrangingHouse(t, `"Views":{"sales":`, `"Views":{"customers":{"grouped":[{"Field":"cus_grp_fk","Op":"present"}]},"sales":`)
 	const page = "/customers/1"
 	board := a.keep("/own-boards", url.Values{"name": {"Week"}, "shared": {"agent"}}, 200)
 	at := fmt.Sprintf("/own-boards/%d", num(board["id"]))
 	cards, order := map[string]string{}, "main:"
-	for i, query := range []string{"cus_grp_fk=1", "cus_grp_fk=missing", "sort=-cus_grp_fk", "sort=cus_name,cus_grp_fk", "group=cus_grp_fk", "where=cus_grp_fk:eq:1", "where=1~cus_name:has:a%26where=1~cus_grp_fk:eq:1"} {
+	for i, query := range []string{"cus_grp_fk=1", "cus_grp_fk=missing", "sort=-cus_grp_fk", "sort=cus_name,cus_grp_fk", "group=cus_grp_fk", "where=cus_grp_fk:eq:1", "where=1~cus_name:has:a%26where=1~cus_grp_fk:eq:1", "sort=cus_name%26sort=cus_grp_fk", "sort=--cus_grp_fk", "sort=cus_grp_fk.nope", "period=cus_grp_fk", "scope=grouped", "sal_secret=Secretperson", "where=sal_secret:eq:Secretperson"} {
+		on := "customers"
+		if strings.Contains(query, "sal_") {
+			on = "sales"
+		}
 		name := fmt.Sprintf("card:%d", i)
-		cards[name] = fmt.Sprintf(`{"kind":"list","name":"Quiet %d","on":"customers","query":%q}`, i, strings.ReplaceAll(query, "%26", "&"))
+		cards[name] = fmt.Sprintf(`{"kind":"list","name":"Quiet %d","on":%q,"query":%q}`, i, on, strings.ReplaceAll(query, "%26", "&"))
 		order += " " + name
 		a.keep(at, url.Values{"card": {cards[name]}}, 200)
 	}
 	a.lay(page, "*", 0, spread(t, order, cards), 200)
 	again()
 	shown := fmt.Sprintf("/board?board=%d", num(board["id"]))
-	has(t, a.get(page), "Quiet 0", "Quiet 6", "/customers?cus_grp_fk=1")
-	has(t, a.get(shown), "Quiet 0", "Quiet 6", "hidden 0")
+	has(t, a.get(page), "Quiet 0", "Quiet 13", "/customers?cus_grp_fk=1")
+	has(t, a.get(shown), "Quiet 0", "Quiet 13", "hidden 0")
 	a.token = "agent"
 	for _, path := range []string{page, page + "?arrange=yes", shown} {
-		without(t, a.get(path), "Quiet", "cus_grp")
+		without(t, a.get(path), "Quiet", "cus_grp", "Secretperson")
 	}
-	has(t, a.get(shown), "hidden 7")
+	has(t, a.get(shown), "hidden 14")
 	for _, card := range cards {
 		a.keep("/own-pages/card", url.Values{"page": {page}, "card": {card}}, 422)
 	}
@@ -539,7 +543,7 @@ func TestSharedListsKeepHiddenFieldsHidden(t *testing.T) {
 		{"name":"viw_shared","label":"Shared","type":"boolean","description":"Shared."},
 		{"name":"viw_removed","label":"Removed","type":"boolean","description":"Removed."}]},{"route":"groups"`
 	a, _ := arrangingHouse(t, `{"route":"groups"`, saved, `"OwnPages":{`, `"SavedViews":{"Resource":"saved_views","Name":"viw_name","Page":"viw_page","Query":"viw_query","Owner":"viw_usr_fk","Shared":"viw_shared","Removed":"viw_removed"},"OwnPages":{`)
-	for name, query := range map[string]string{"By group": "sort=-cus_grp_fk", "One group": "cus_grp_fk=1", "Columns": "cols=cus_name,cus_grp_fk", "By name": "sort=cus_name"} {
+	for name, query := range map[string]string{"By group": "sort=-cus_grp_fk", "One group": "cus_grp_fk=1", "Columns": "cols=cus_name,cus_grp_fk", "By name": "sort=cus_name", "Per day": "mode=calendar&day=cus_grp_fk"} {
 		a.keep("/views", url.Values{"page": {"customers"}, "name": {name}, "query": {query}, "shared": {"yes"}}, 200)
 	}
 	board := func() string {
@@ -550,5 +554,5 @@ func TestSharedListsKeepHiddenFieldsHidden(t *testing.T) {
 	a.token = "agent"
 	page := board()
 	has(t, page, "Columns", "By name")
-	without(t, page, "By group", "One group", "cus_grp")
+	without(t, page, "By group", "One group", "Per day", "cus_grp")
 }

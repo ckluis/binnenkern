@@ -159,7 +159,7 @@ func (a *Engine) cleanupSQL(ctx context.Context, tx *sql.Tx, c *cleanup) error {
 		if err := a.clearLinkedEvents(ctx, tx, &cleanup{resource: x.resource, id: x.id}); err != nil {
 			return err
 		}
-		if _, e := tx.ExecContext(ctx, "UPDATE "+ns+"record_changes SET body=body-$1::text[] WHERE resource=$2 AND record_id=$3 AND body ?| $1::text[]", x.fields, x.resource, x.id); e != nil {
+		if _, e := tx.ExecContext(ctx, "UPDATE "+ns+"record_changes SET body=body-$1::text[] WHERE resource=$2 AND ($3::bigint=0 OR record_id=$3) AND body ?| $1::text[]", x.fields, x.resource, x.id); e != nil {
 			return e
 		}
 	}
@@ -287,7 +287,12 @@ func (a *Engine) runCleanup(in Row, now time.Time, automatic bool) (Row, error) 
 		if c, e = a.erase(&s, c.resource, c.id, g); e != nil {
 			return nil, e
 		}
-		fields, affected = c.erased[0].fields, len(c.erased)
+		fields = c.erased[0].fields
+		for _, x := range c.erased {
+			if x.id > 0 {
+				affected++
+			}
+		}
 		confirm += fmt.Sprintf(" %s/%d", c.resource, c.id)
 	case "expire":
 		days := num(in["days"])

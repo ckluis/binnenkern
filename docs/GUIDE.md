@@ -3043,7 +3043,7 @@ Your application draws the rest with three components. `own-page-bar` is the bar
 
 An arrangement of a record counts for every record of that list. The one of the person comes first, then that of their role, then that of everybody. A part that you add in a later version follows the part before it on your page.
 
-The server draws the page for its reader as always, and moves the parts afterwards. So no arrangement shows something that the page would not show. A card asks again for each reader. A list and a report on it count only what that reader may see, a list that is narrowed or sorted by a field they do not see is not there, a field that their role does not see is left out, and so is a card with nothing left. Whoever arranges a page with such a card reads only that there is one, and keeps it when they save.
+The server draws the page for its reader as always, and moves the parts afterwards. So no arrangement shows something that the page would not show. A card asks again for each reader. A list and a report on it count only what that reader may see, a list that is narrowed or sorted by a field they do not see is not there, also when the rule of its view uses that field, a field that their role does not see is left out, and so is a card with nothing left. Whoever arranges a page with such a card reads only that there is one, and keeps it when they save.
 
 With `Boards` in `OwnReports`, a dashboard takes lists and texts as well. In `ownBoard`, `Lists` has the lists to add, and `Card` is on a tile that is no report. `First` tells for whom this dashboard can open first. Put `Mark` in `data-was` beside `data-order`, so that a drag from an older page is refused.
 
@@ -4428,7 +4428,7 @@ The record stays, so that counts and links still fit. The `Fields` lose their va
 
 The name also leaves every other document, canvas, message and conversation with an assistant, older versions and the names of files included, and "[removed]" takes its place. The same goes for an email address and a phone number among the `Fields`. This looks for the whole name as it was in the record, in small or capital letters. It does not find a first name alone or a nickname, and it leaves a name of one word, because that is often an ordinary word. A name stays in the texts while another record of the same list has it, or a user, or somebody in a list in `Unless`, such as an applicant who works here now.
 
-Tasks and meetings elsewhere stay as they are, so do not write names in them, and what is inside a file is not searched. The commit keeps an erasure instruction, so a restored backup forgets the person again.
+The name also goes from the pages, dashboards, reports and lists that people arranged and kept. The older versions of those go altogether, for everybody, because a name can be anywhere in them. Tasks and meetings elsewhere stay as they are, so do not write names in them, and what is inside a file is not searched. The commit keeps an erasure instruction, so a restored backup forgets the person again.
 
 A field that another list copies has to be forgotten there too, and the app says so at the start. Name the action in `Schedules` with a date field to do it when the time is over. It cannot be undone.
 

@@ -198,6 +198,10 @@ func (a *Engine) clearLinkedEvents(ctx context.Context, tx *sql.Tx, c *cleanup) 
 	if r == nil {
 		return fmt.Errorf("unknown cleanup resource")
 	}
+	if c.id == 0 {
+		_, err := tx.ExecContext(ctx, `UPDATE `+a.db.schema+`commits SET events=(SELECT coalesce(jsonb_agg(CASE WHEN item->>'kind'=$1 THEN item-'text'-'changes' ELSE item END ORDER BY ord),'[]') FROM jsonb_array_elements(events) WITH ORDINALITY AS e(item,ord)) WHERE jsonb_typeof(events)='array' AND events @> $2::jsonb`, r.Alias, encode([]Row{{"kind": r.Alias}}))
+		return err
+	}
 	_, err := tx.ExecContext(ctx, `UPDATE `+a.db.schema+`commits SET events=(SELECT coalesce(jsonb_agg(CASE WHEN item->>'kind'=$1 AND item->>'id'=$2 THEN item-'text'-'changes' ELSE item END ORDER BY ord),'[]') FROM jsonb_array_elements(events) WITH ORDINALITY AS e(item,ord)) WHERE jsonb_typeof(events)='array' AND events @> $3::jsonb`, r.Alias, fmt.Sprint(c.id), encode([]Row{{"kind": r.Alias, "id": c.id}}))
 	return err
 }
