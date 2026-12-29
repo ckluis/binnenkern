@@ -16,6 +16,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 	"unicode/utf8"
 )
 
@@ -279,37 +280,177 @@ func (a *Engine) askedIn(s *State) func(route string, x Row) string {
 	}
 }
 
-// eraseTyped takes values that are removed out of the conversations in which
-// somebody typed them.
-func (a *Engine) eraseTyped(s *State, gone *vocabulary) (out []erased) {
-	d := a.clerk()
-	if d == nil || len(gone.count) == 0 {
-		return nil
+// wholeWords widens a part of a text to the words it is in.
+func wholeWords(text string, from, to int) string {
+	for from > 0 {
+		r, n := utf8.DecodeLastRuneInString(text[:from])
+		if !wordy(r) {
+			break
+		}
+		from -= n
 	}
-	clean := func(r *Resource, names ...string) {
-		done := map[int][]string{}
-		for _, name := range names {
-			f := a.physical(*r).field(name)
-			for _, x := range slices.Clone(a.holding(s, r.Route, *f, gone, true)) {
-				id, was := num(x["id"]), argString(x, f.Key)
-				// The mark can be longer than the name.
-				if text := gone.redact(was); text != was {
-					text = cut(text, f.Limit)
-					y := s.edit(r.Route, id)
-					if y[f.Key] = text; done[id] == nil {
-						y["version"] = float64(num(y["version"]) + 1)
+	for to < len(text) {
+		r, n := utf8.DecodeRuneInString(text[to:])
+		if !wordy(r) {
+			break
+		}
+		to += n
+	}
+	return text[from:to]
+}
+
+// hasWhole tells whether a text has these words, and not only as a part of
+// longer ones.
+func hasWhole(text, words string) bool {
+	for at := 0; ; {
+		i := strings.Index(text[at:], words)
+		if i < 0 || words == "" {
+			return false
+		}
+		if at += i; wholeWords(text, at, at+len(words)) == words {
+			return true
+		}
+		_, n := utf8.DecodeRuneInString(text[at:])
+		at += n
+	}
+}
+
+// inText changes a text, and each text inside it when it is JSON, where some
+// letters are written in another way.
+func inText(v string, change func(string) string) string {
+	var data any
+	if !strings.HasPrefix(v, "{") || json.Unmarshal([]byte(v), &data) != nil {
+		return change(v)
+	}
+	changed := false
+	var walk func(any) any
+	walk = func(x any) any {
+		switch y := x.(type) {
+		case string:
+			text := change(y)
+			changed = changed || text != y
+			return text
+		case []any:
+			for i := range y {
+				y[i] = walk(y[i])
+			}
+		case map[string]any:
+			for k := range y {
+				y[k] = walk(y[k])
+			}
+		}
+		return x
+	}
+	if data = walk(data); !changed {
+		return v
+	}
+	return string(encode(data))
+}
+
+// namesGone are the names that nobody has any more after a transaction: of
+// whoever was removed, and of whoever has another name now. The old
+// name of a person goes even when something else still has it, such as an
+// email. Nobody could connect the two later on.
+func (a *Engine) namesGone(s *State, known *vocabulary) *vocabulary {
+	gone := &vocabulary{}
+	if a.config.Assistant == nil || s.touched == nil || s.index == nil {
+		return gone
+	}
+	left, inside := map[string]int{}, a.internal()
+	for i := range a.model {
+		r := &a.model[i]
+		for _, f := range r.Fields {
+			if !privateWord(f) {
+				continue
+			}
+			for id := range s.touched[r.Route] {
+				y := s.find(r.Route, id)
+				was, is := fold(argString(s.before(r.Route, id), f.Key)), fold(argString(y, f.Key))
+				if was != is {
+					if y != nil && (is == "" || is == fold(removedValue(id))) || !slices.Contains(inside, r.Route) && (y != nil || s.into(r.Route, id) > 0) {
+						if was != "" {
+							gone.add(was, 1)
+						}
 					}
-					done[id] = append(done[id], name)
+					left[was]--
+					left[is]++
 				}
 			}
 		}
-		for _, id := range slices.Sorted(maps.Keys(done)) {
-			out = append(out, erased{r.Route, id, done[id]})
+	}
+	for name, n := range left {
+		if n < 0 && known.count[name] > 0 && known.count[name]+n <= 0 {
+			gone.add(name, 1)
 		}
 	}
-	clean(d.chats, d.Chats.Title)
-	clean(d.turns, d.Turns.Text, d.Turns.Data)
-	return out
+	return gone
+}
+
+// eraseTyped takes names that are gone out of the conversations in which
+// somebody typed them. An answer that is on its way there still has the name,
+// so it does not arrive any more.
+func (a *Engine) eraseTyped(s *State, gone *vocabulary) {
+	d := a.clerk()
+	if d == nil || len(gone.count) == 0 {
+		return
+	}
+	// A name of one word is often a part of another word.
+	stays := func(text string, from, to int) bool {
+		name := text[from:to]
+		return !strings.ContainsFunc(name, unicode.IsSpace) && wholeWords(text, from, to) != name
+	}
+	clean := func(r *Resource, x Row, key string) bool {
+		was := argString(x, key)
+		text := inText(was, func(v string) string { return gone.redactBut(v, stays) })
+		if text == was {
+			return false
+		}
+		// The mark can be longer than the name.
+		for i := range r.Fields {
+			if r.Fields[i].Key == key {
+				text = cut(text, r.Fields[i].Limit)
+			}
+		}
+		d.set(s, r, num(x["id"]), Row{key: text})
+		return true
+	}
+	// Whoever typed a name did so in a question, so that one shows where it is.
+	chats := map[int]bool{}
+	for _, x := range slices.Clone(a.holding(s, d.turns.Route, *a.physical(*d.turns).field(d.Turns.Text), gone, true)) {
+		if gone.redactBut(argString(x, d.text), stays) != argString(x, d.text) {
+			chats[num(x[d.chat])] = true
+		}
+	}
+	for _, x := range slices.Clone(a.holding(s, d.chats.Route, *a.physical(*d.chats).field(d.Chats.Title), gone, true)) {
+		if clean(d.chats, x, d.title) {
+			chats[num(x["id"])] = true
+		}
+	}
+	for _, chat := range slices.Sorted(maps.Keys(chats)) {
+		for _, x := range d.of(s, chat) {
+			clean(d.turns, x, d.text)
+			clean(d.turns, s.find(d.turns.Route, num(x["id"])), d.data)
+		}
+		if x := s.find(d.chats.Route, chat); x != nil && x[d.state] == chatWorking {
+			d.set(s, d.chats, chat, Row{d.state: chatIdle})
+		}
+	}
+}
+
+// titleOf is the start of a question. It does not end inside a name, because
+// half a name would not be found any more.
+func (a *Engine) titleOf(text string, limit int) string {
+	text = strings.Join(strings.Fields(text), " ")
+	if len([]rune(text)) <= limit {
+		return text
+	}
+	a.main().known().redactBut(text, func(folded string, from, to int) bool {
+		if first := len([]rune(folded[:from])); first < limit && len([]rune(folded[:to])) >= limit {
+			limit = max(first, 1)
+		}
+		return true
+	})
+	return cut(text, limit)
 }
 
 func (d *clerk) add(s *State, chat int, kind, text string, data any, state string) (int, error) {
@@ -430,7 +571,7 @@ func (a *Engine) askAssistant(form url.Values, editor bool) (Row, error) {
 		}
 		if x == nil {
 			h := d.Chats
-			title := cut(strings.Join(strings.Fields(text), " "), min(cmp.Or(d.chats.field(h.Title).Limit, 80), 80))
+			title := a.titleOf(text, min(cmp.Or(d.chats.field(h.Title).Limit, 80), 80))
 			in := Row{h.Owner: float64(a.actor.User), h.Title: title, h.State: chatWorking, h.At: now}
 			if about := argString(Row{"about": a.recordLink(cmp.Or(form.Get("about"), argString(place, "about")))}, "about"); about != "" && h.About != "" {
 				if route, n := splitRecord(about); !a.reads(route, n) || slices.Contains(d.full.internal(), route) {
@@ -698,7 +839,21 @@ func (a *Engine) seen(what func(a *Engine) error, who Identity) error {
 // that needs the person.
 func (a *Engine) answer(ctx context.Context, chat int, who Identity, editor bool) error {
 	var q ModelQuestion
+	// asked is the question this answers. After another one, which another server
+	// may work on, this answer is too late.
+	asked := 0
+	current := func(d *clerk, s *State) int {
+		for _, x := range slices.Backward(d.of(s, chat)) {
+			if x[d.kind] == turnQuestion {
+				return num(x["id"])
+			}
+		}
+		return 0
+	}
 	started := func(d *clerk, s *State) error {
+		if asked > 0 && current(d, s) != asked {
+			return errStopped
+		}
 		if x := s.find(d.chats.Route, chat); ctx.Err() != nil || x == nil || x[d.state] != chatWorking || num(x[d.owner]) != who.User {
 			return errStopped
 		}
@@ -712,6 +867,7 @@ func (a *Engine) answer(ctx context.Context, chat int, who Identity, editor bool
 		if e := started(d, &d.full.state); e != nil {
 			return e
 		}
+		asked = current(d, &d.full.state)
 		q = ModelQuestion{Rules: a.rulesFor(d, chat), Tools: assistantTools, Said: d.history(a, chat)}
 		return nil
 	}, who); e != nil {
@@ -769,7 +925,7 @@ func (a *Engine) answer(ctx context.Context, chat int, who Identity, editor bool
 				return e
 			}
 			y := s.find(d.chats.Route, chat)
-			if ctx.Err() != nil || y == nil || y[d.state] != chatWorking {
+			if ctx.Err() != nil || y == nil || y[d.state] != chatWorking || current(d, s) != asked {
 				return nil // Stopped meanwhile. What it cost still counts.
 			}
 			main.endAloud(chat)
@@ -1051,6 +1207,13 @@ func (a *Engine) wouldWork(name string, in Row) error {
 	}
 	if version > 0 && version != num(x["version"]) {
 		return fmt.Errorf("the record is at version %d, read it again", num(x["version"]))
+	}
+	if c := a.config.Rollup; c != nil && route == c.Parent && strings.HasPrefix(name, "update_") && num(x[c.Link]) > 0 {
+		for _, f := range a.resource(route).Fields {
+			if v, given := in[f.Name]; given && (f.Key == c.Text || f.Key == c.Date) && sameValue(v, nil) && !sameValue(x[f.Key], nil) {
+				return fmt.Errorf("%s comes from %s and cannot be empty. Complete that record instead", f.Label, joinRecord(c.Child, num(x[c.Link])))
+			}
+		}
 	}
 	if action, ok := strings.CutPrefix(name, "act_"); ok {
 		if d := a.config.Actions[action]; !a.eligible(d, x) {
@@ -1430,15 +1593,16 @@ func (a *Engine) proposal(c ModelCall, waits bool) Row {
 		if f != nil {
 			name = f.Label
 		}
-		line := Row{"label": name, "to": show(r, f, c.In[key]), "from": ""}
+		line := Row{"key": key, "label": name, "to": show(r, f, c.In[key]), "from": ""}
 		if r != nil && f == nil && slices.Contains(a.linesOf(r.Route), key) {
 			line["to"] = rows(key, c.In[key])
 		}
 		if v, sees := was[key]; sees && f != nil && v != "[masked]" {
-			if line["from"] = show(r, f, v); line["from"] == line["to"] {
+			if sameValue(v, c.In[key]) {
 				named[key] = true
 				continue
 			}
+			line["from"], line["to"] = toldApart(f, show(r, f, v), show(r, f, c.In[key]), v, c.In[key])
 		}
 		named[key], lines = true, append(lines, line)
 	}
@@ -1450,63 +1614,110 @@ func (a *Engine) proposal(c ModelCall, waits bool) Row {
 		}
 	}
 	if edits && x != nil && waits {
-		lines = append(lines, a.alongside(r, x, c.In, show)...)
+		lines = a.alongside(r, x, c.In, lines, show)
 	}
 	out["fields"] = lines
 	return out
 }
 
-// alongside is what a change of one record also changes on another, because the
-// next step of a parent and its first open child are the same thing.
-func (a *Engine) alongside(r *Resource, x, in Row, show func(*Resource, *Field, any) string) (out []Row) {
+// sameValue tells whether a field stays as it is.
+func sameValue(x, y any) bool {
+	blank := func(v any) bool { return v == nil || v == "" }
+	return blank(x) && blank(y) || fmt.Sprint(x) == fmt.Sprint(y)
+}
+
+// toldApart keeps two values apart that read the same, such as two customers with
+// one name.
+func toldApart(f *Field, from, to string, x, y any) (string, string) {
+	if from != to {
+		return from, to
+	}
+	if f.Ref != "" {
+		return fmt.Sprintf("%s (%v)", from, x), fmt.Sprintf("%s (%v)", to, y)
+	}
+	return fmt.Sprint(x), fmt.Sprint(y)
+}
+
+// alongside adds to a card what a change of one record also changes on another,
+// because the next step of a parent and its first open child are the same
+// thing. It tries the change on a copy, so the card says what will be there.
+func (a *Engine) alongside(r *Resource, x, in Row, lines []Row, show func(*Resource, *Field, any) string) []Row {
 	c := a.config.Rollup
-	if c == nil {
-		return nil
+	if c == nil || r.Route != c.Parent && r.Route != c.Child {
+		return lines
 	}
-	given := func(key string) (any, bool) {
-		for _, f := range r.Fields {
-			if f.Key == key {
-				v, ok := in[f.Name]
-				return v, ok
-			}
+	main := a.main()
+	s := main.state.clone()
+	y := s.edit(r.Route, num(x["id"]))
+	if y == nil {
+		return lines
+	}
+	x = maps.Clone(y)
+	for _, f := range r.Fields {
+		if v, ok := in[f.Name]; ok && f.Key != "id" && f.Key != "version" {
+			y[f.Key] = v
 		}
-		return nil, false
 	}
-	add := func(route string, id int, from, to string) {
-		other := a.resource(route)
-		if other == nil || !a.reads(route, id) {
+	child := 0
+	if r.Route == c.Parent {
+		if child = num(x[c.Link]); child > 0 {
+			z := s.edit(c.Child, child)
+			if z == nil {
+				return lines
+			}
+			z[c.Title], z[c.Due] = y[c.Text], y[c.Date]
+		}
+	}
+	main.refreshLinks(&s, false)
+	// add shows a field of another record that changes along.
+	add := func(route string, id int, keys ...string) {
+		other, was, is := a.resource(route), main.state.find(route, id), s.find(route, id)
+		if other == nil || was == nil || is == nil || !a.reads(route, id) {
 			return
 		}
-		y := a.state.find(route, id)
-		if v, ok := given(from); ok && y != nil {
+		sees := a.projection(*other, other.project(was, a.policy == nil), a.policy == nil, false)
+		for _, key := range keys {
 			for _, f := range other.Fields {
-				if f.Key == to && v != y[to] {
-					out = append(out, Row{"label": a.sayWith("{1}, also on {2}", f.Label, numberOf(other, id)+" "+a.recordTitle(*other, y)), "from": show(other, &f, y[to]), "to": show(other, &f, v)})
+				if v, ok := sees[f.Name]; f.Key == key && ok && v != "[masked]" && !sameValue(was[key], is[key]) {
+					from, to := toldApart(&f, show(other, &f, was[key]), show(other, &f, is[key]), was[key], is[key])
+					lines = append(lines, Row{"label": a.sayWith("{1}, also on {2}", f.Label, numberOf(other, id)+" "+a.recordTitle(*other, was)), "from": from, "to": to})
 				}
 			}
 		}
 	}
-	switch r.Route {
-	case c.Parent:
-		if id := num(x[c.Link]); id > 0 {
-			add(c.Child, id, c.Text, c.Title)
-			add(c.Child, id, c.Date, c.Due)
+	if r.Route == c.Child {
+		parents := map[int]bool{num(x[c.Foreign]): true, num(y[c.Foreign]): true}
+		for _, id := range slices.Sorted(maps.Keys(parents)) {
+			add(c.Parent, id, c.Text, c.Date)
 		}
-	case c.Child:
-		id := num(x[c.Foreign])
-		p := a.main().state.find(c.Parent, id)
-		if p == nil || num(p[c.Link]) != num(x["id"]) {
-			return nil
-		}
-		// With another day or parent, another one can become the next.
-		for _, key := range []string{c.Due, c.Done, c.Foreign} {
-			if v, ok := given(key); ok && v != x[key] {
-				return nil
+		return lines
+	}
+	// Another child can come first with the new day, and then the parent shows
+	// that one.
+	y = s.find(c.Parent, num(x["id"]))
+	sees := a.projection(*r, r.project(x, a.policy == nil), a.policy == nil, false)
+	for _, key := range []string{c.Text, c.Date} {
+		for _, f := range r.Fields {
+			v, ok := sees[f.Name]
+			if f.Key != key || !ok || v == "[masked]" {
+				continue
+			}
+			i := slices.IndexFunc(lines, func(line Row) bool { return line["key"] == f.Name })
+			switch {
+			case sameValue(x[key], y[key]) && i >= 0:
+				lines = slices.Delete(lines, i, i+1)
+			case sameValue(x[key], y[key]):
+			case i >= 0:
+				lines[i]["to"] = show(r, &f, y[key])
+			default:
+				lines = append(lines, Row{"label": f.Label, "from": show(r, &f, x[key]), "to": show(r, &f, y[key])})
 			}
 		}
-		add(c.Parent, id, c.Title, c.Text)
 	}
-	return out
+	if child > 0 {
+		add(c.Child, child, c.Title, c.Due)
+	}
+	return lines
 }
 
 var outsideLink = regexp.MustCompile(`<a href="[^"]*" target="_blank"[^>]*>(.*?)</a>`)

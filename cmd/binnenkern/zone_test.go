@@ -18,7 +18,7 @@ func TestZoneOfThisComputer(t *testing.T) {
 		}
 	}
 	for _, x := range [][4]string{
-		{"", "new york", "timezone", "America/New_York"}, {":Europe/Paris", "new york", "timezone", "Europe/Paris"}, {"UTC", "new york", "timezone", "UTC"},
+		{"", "new york", "timezone", "America/New_York"}, {":Europe/Paris", "new york", "timezone", "Europe/Paris"}, {"/usr/share/zoneinfo/Europe/Amsterdam", "new york", "timezone", "Europe/Amsterdam"}, {":" + at("new york"), "new york", "timezone", "America/New_York"}, {"UTC", "new york", "timezone", "UTC"},
 		{"Local", "new york", "timezone", ""}, {"EST5EDT4", "new york", "timezone", ""}, {"", "nowhere", "timezone", "Asia/Tokyo"}, {"", "nowhere", "nothing", ""}, {"", "none", "nothing", ""},
 	} {
 		if got := zoneOf(x[0], at(x[1]), at(x[2])); got != x[3] {

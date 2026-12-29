@@ -2636,6 +2636,7 @@
   "{1} belongs to {2} and has another {3}. Change that first, or cancel it": "{1} hoort bij {2}, maar bij {3} staat iets anders. Wijzig dat eerst, of annuleer het",
   "{1} cannot be reached.": "{1} is niet bereikbaar.",
   "{1} comes first. It was opened again, and what belongs to it would end up here": "{1} gaat voor. Die is weer geopend, en wat daarbij hoort zou anders hier terechtkomen",
+  "{1} comes from {2} and cannot be empty. Complete that record instead": "{1} komt uit {2} en kan niet leeg zijn. Rond dat record af",
   "{1} did not confirm the email. It may have arrived, so ask before you send it again.": "{1} heeft de e-mail niet bevestigd. Misschien is hij wel aangekomen, dus vraag het na voordat je hem opnieuw stuurt.",
   "{1} does not accept the codes of this application. An administrator can give them again.": "{1} accepteert de codes van deze toepassing niet. Een beheerder kan ze opnieuw invullen.",
   "{1} does not answer in a way that can be read.": "{1} antwoordt niet op een leesbare manier.",

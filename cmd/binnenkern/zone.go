@@ -1,6 +1,7 @@
 package main
 
 import (
+	"log"
 	"os"
 	"path/filepath"
 	"strings"
@@ -19,7 +20,14 @@ func zoneOf(asked, link, file string) string {
 		}
 		return name
 	}
-	if asked = strings.TrimPrefix(asked, ":"); asked != "" {
+	if asked = strings.TrimPrefix(asked, ":"); asked != "" && asked != link {
+		// It can be the path of a file as well.
+		if _, name, ok := strings.Cut(asked, "zoneinfo/"); ok {
+			asked = name
+		}
+		if known(asked) == "" {
+			log.Printf("TZ=%s is not a name such as America/Chicago, so days begin in UTC for a company without a time zone", asked)
+		}
 		return known(asked)
 	}
 	if to, e := filepath.EvalSymlinks(link); e == nil {

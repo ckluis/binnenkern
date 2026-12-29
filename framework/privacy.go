@@ -158,6 +158,7 @@ func (a *Engine) clean(s *State) {
 	known := a.known()
 	added := a.introduced(s, known)
 	partial := s.touched != nil && s.index != nil
+	a.eraseTyped(s, a.namesGone(s, known))
 	scrub := func(v string) string {
 		if v == "" {
 			return ""
@@ -234,11 +235,14 @@ func (a *Engine) clean(s *State) {
 				if v, ok := x[f.Key].(string); ok {
 					if said := asked(r.Route, x); said != "" {
 						// What it says about others goes, as everywhere.
-						stays := func(name string) bool {
-							return known.shut[name] == 0 && added.shut[name] == 0 && strings.Contains(said, name)
+						stays := func(text string, from, to int) bool {
+							name := text[from:to]
+							return known.shut[name] == 0 && added.shut[name] == 0 && hasWhole(said, wholeWords(text, from, to))
 						}
-						text := added.redactBut(known.redactBut(screen(v), stays), stays)
-						if text = a.fieldText(*f, text); text != v {
+						text := inText(v, func(v string) string {
+							return a.fieldText(*f, added.redactBut(known.redactBut(screen(v), stays), stays))
+						})
+						if text != v {
 							// The mark can be longer than the name.
 							text = cut(text, f.Limit)
 							s.edit(r.Route, num(x["id"]))[f.Key] = text

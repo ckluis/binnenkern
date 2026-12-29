@@ -2459,6 +2459,7 @@
   "{1} changes something, use change": "يغيّر {1} شيئًا، استخدم change",
   "{1} combinations are too many. Take some choices off the lists": "{1} تركيبات أكثر من اللازم. احذف بعض الخيارات من القوائم",
   "{1} comes from one column, or from money in and money out": "يأتي {1} من عمود واحد، أو من المال الداخل والخارج",
+  "{1} comes from {2} and cannot be empty. Complete that record instead": "يأتي {1} من {2} ولا يمكن أن يكون فارغًا. أكمل ذلك السجل بدلًا من ذلك",
   "{1} coming": "{1} سيحضرون",
   "{1} copied": "نُسخ {1}",
   "{1} days": "{1} أيام",

@@ -727,12 +727,13 @@ func (w *vocabulary) replace(r Resource, before, after Row) {
 
 // match gives the length of the longest known value at the start of a folded
 // text, apart from those that may stay.
-func (w *vocabulary) match(v string, stays func(string) bool) int {
+func (w *vocabulary) match(text string, at int, stays keeping) int {
+	v := text[at:]
 	best := 0
 	for n := 1; n <= min(wordStart, len(v)); n++ {
 		for size := range w.starts[v[:n]] {
 			// A key shorter than the prefix is a whole value.
-			if size > best && size <= len(v) && (n == wordStart || size == n) && w.count[v[:size]] > 0 && (stays == nil || !stays(v[:size])) {
+			if size > best && size <= len(v) && (n == wordStart || size == n) && w.count[v[:size]] > 0 && (stays == nil || !stays(text, at, at+size)) {
 				best = size
 			}
 		}
@@ -741,8 +742,11 @@ func (w *vocabulary) match(v string, stays func(string) bool) int {
 }
 func (w *vocabulary) redact(v string) string { return w.redactBut(v, nil) }
 
-// redactBut leaves the values that may stay. It gets each one folded.
-func (w *vocabulary) redactBut(v string, stays func(string) bool) string {
+// keeping tells whether the value between two places of a folded text may stay.
+type keeping func(text string, from, to int) bool
+
+// redactBut leaves the values that may stay.
+func (w *vocabulary) redactBut(v string, stays keeping) string {
 	if w == nil || len(w.count) == 0 || v == "" {
 		return v
 	}
@@ -762,7 +766,7 @@ func (w *vocabulary) redactBut(v string, stays func(string) bool) string {
 		return
 	}
 	for i := 0; i < len(target); {
-		n := w.match(folded[at:], stays)
+		n := w.match(folded, at, stays)
 		if n == 0 {
 			at += len(string(target[i]))
 			i++
