@@ -1427,6 +1427,8 @@
   "This took too long. Sign in again.": "استغرق هذا وقتًا طويلًا. سجّل الدخول من جديد.",
   "This took too long. Try a smaller question.": "استغرق هذا وقتًا طويلًا. جرّب سؤالًا أصغر.",
   "This userName belonged to somebody who left. If it is the same person, an administrator can let them back in here.": "كان userName هذا لشخص غادر. إذا كان الشخص نفسه، يمكن لمسؤول النظام السماح له بالدخول من جديد هنا.",
+  "this view uses something that is not shown to you": "يستخدم هذا العرض شيئًا لا يظهر لك",
+  "This view uses something that is not shown to you.": "يستخدم هذا العرض شيئًا لا يظهر لك.",
   "This was decided already.": "تقرر هذا من قبل.",
   "This was done lately.": "تم هذا مؤخرًا.",
   "This workspace is not open at the moment. Ask whoever runs {1}.": "مساحة العمل هذه غير مفتوحة حاليًا. اسأل من يدير {1}.",

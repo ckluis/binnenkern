@@ -563,7 +563,7 @@ func (a *Engine) page(w http.ResponseWriter, r *http.Request, parts []string) {
 			}
 			rows, e := v.chosen(res)
 			if e != nil {
-				invalidList(w, r)
+				a.refuseList(w, r, e)
 				return
 			}
 			ctx["allRows"] = rows
@@ -710,6 +710,27 @@ func invalidView(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.WriteHeader(422)
 	fmt.Fprintf(w, `<!doctype html><title>Check filters</title><main><h1>Check the reporting period</h1><p>Choose a quarter such as 2026-Q4.</p><a href="%s">Reset filters</a></main>`, template.HTMLEscapeString(r.URL.Path))
+}
+
+// untoldView answers an old link to a view that the caller has not got.
+func (a *Engine) untoldView(w http.ResponseWriter, r *http.Request) {
+	text := a.say("This view uses something that is not shown to you.")
+	if navigates(r) {
+		http.Error(w, text, 422)
+		return
+	}
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.WriteHeader(422)
+	fmt.Fprintf(w, `<!doctype html><title>%[1]s</title><main><h1>%[1]s</h1><a href="%[2]s">%[3]s</a></main>`, template.HTMLEscapeString(text), template.HTMLEscapeString(r.URL.Path), template.HTMLEscapeString(a.say("Show the whole list")))
+}
+
+// refuseList says why the address of a list gives no records.
+func (a *Engine) refuseList(w http.ResponseWriter, r *http.Request, e error) {
+	if errors.Is(e, errUntold) {
+		a.untoldView(w, r)
+		return
+	}
+	invalidList(w, r)
 }
 
 func invalidList(w http.ResponseWriter, r *http.Request) {

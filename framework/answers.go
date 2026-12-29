@@ -52,6 +52,10 @@ func (a *Engine) helpAnswers(q string) []Row {
 		page, _, _ := strings.Cut(strings.TrimPrefix(link, "/"), "?")
 		page, _, _ = strings.Cut(page, "/")
 		if x.page == "" && page != "" && a.opens(page) {
+			// Without a view that this role has not got, the whole list is the place.
+			if u, e := url.Parse(link); e == nil && u.Path == "/"+page && !a.tells(page, u.Query().Get("scope")) {
+				link = u.Path
+			}
 			x.page, x.href = page, link
 		}
 	}
@@ -60,7 +64,7 @@ func (a *Engine) helpAnswers(q string) []Row {
 		if route == "" {
 			return
 		}
-		if scope != "" && slices.Contains(a.config.Presentation[route].Views, scope) {
+		if scope != "" && slices.Contains(a.viewsOf(route), scope) {
 			place(x, "/"+route+"?"+url.Values{"scope": {scope}}.Encode())
 		}
 		place(x, "/"+route)

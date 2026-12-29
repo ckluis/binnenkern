@@ -712,7 +712,7 @@ func (v *view) ownReportPage() (*reportPage, error) {
 			out.Compare = append(out.Compare, reportEntry{Key: x[0], Label: a.word(x[1]), Href: set("compare", x[0]), Active: p.compare == x[0]})
 		}
 	}
-	for _, name := range a.config.Presentation[r.Route].Views {
+	for _, name := range a.viewsOf(r.Route) {
 		out.Scopes = append(out.Scopes, reportEntry{Key: name, Label: a.word(strings.ReplaceAll(name, "_", " ")), Href: set("scope", name), Active: name == ask.Get("scope")})
 	}
 	if len(out.Scopes) > 0 {

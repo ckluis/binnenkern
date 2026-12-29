@@ -42,13 +42,7 @@ func (a *Engine) topics(query string) []Topic {
 				if a.resource(t.Resource) == nil {
 					continue
 				}
-				safe := true
-				for _, rule := range a.config.Views[t.Resource][t.Scope] {
-					if a.resource(t.Resource).field(rule.Field) == nil {
-						safe = false
-					}
-				}
-				if !safe {
+				if !a.tells(t.Resource, t.Scope) {
 					continue
 				}
 				t.Link = a.reportLink(t.Resource, url.Values{"scope": {t.Scope}})

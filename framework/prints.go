@@ -214,7 +214,7 @@ func (a *Engine) printHTTP(w http.ResponseWriter, r *http.Request, editor bool) 
 	} else {
 		rows, e := v.chosen(res)
 		if e != nil {
-			invalidList(w, r)
+			a.refuseList(w, r, e)
 			return true
 		}
 		v.args.Del("page")

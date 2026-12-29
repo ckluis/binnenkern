@@ -158,7 +158,7 @@ func (a *Engine) eligible(d Action, x Row) bool {
 			return false
 		}
 	}
-	return len((&view{a: a}).scope([]Row{row}, d.Resource, d.Scope)) > 0
+	return len((&view{a: a}).holding([]Row{row}, d.Resource, d.Scope)) > 0
 }
 
 // refusalOf names the first condition of an action that a record does not meet,

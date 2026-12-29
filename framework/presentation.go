@@ -1,6 +1,7 @@
 package binnenkern
 
 import (
+	"errors"
 	"fmt"
 	"maps"
 	"net/url"
@@ -189,10 +190,42 @@ func (a *Engine) quality(v *view) []Row {
 }
 func (a *Engine) qualityReport() []Row { return a.quality(&view{a: a, cache: map[string][]Row{}}) }
 
+// tells whether a view can answer the caller. The rule of a view can use a field
+// that a role does not see. Without that field the view would have the wrong
+// records, and the right ones would tell what is in the field. So such a view is
+// not there for that role.
+func (a *Engine) tells(route, scope string) bool {
+	if a.policy == nil {
+		return true
+	}
+	r, main := a.resource(route), a.main()
+	full := main.resource(route)
+	for _, rule := range a.config.Views[route][scope] {
+		if full != nil && main.finds(full, rule.Field) && (r == nil || !a.finds(r, rule.Field)) {
+			return false
+		}
+	}
+	return true
+}
+
+// viewsOf are the views that a list shows as tabs to the caller.
+func (a *Engine) viewsOf(route string) []string {
+	return slices.DeleteFunc(slices.Clone(a.config.Presentation[route].Views), func(scope string) bool { return !a.tells(route, scope) })
+}
+
+// toldViews are the names of all views of a list that the caller can use.
+func (a *Engine) toldViews(route string) []string {
+	return slices.DeleteFunc(sortedKeys(a.config.Views[route]), func(scope string) bool { return !a.tells(route, scope) })
+}
+
+// errUntold is for an old link to a view that the caller has not got.
+var errUntold = errors.New("this view uses something that is not shown to you")
+
 // presented is how a page shows records. The lines of a document have the fields
 // of an administrator as well, before the amount that closes a line.
 func (a *Engine) presented(route string) Presentation {
 	p := a.config.Presentation[route]
+	p.Views = a.viewsOf(route)
 	r := a.resource(route)
 	if r == nil || !a.isLine(route) || len(p.Columns) == 0 {
 		return p

@@ -257,7 +257,7 @@ func (a *Engine) figures() []Row {
 	out := []Row{}
 	for _, f := range a.config.Homes[role] {
 		r := a.resource(f.Resource)
-		if r == nil || f.Sum != "" && r.field(f.Sum) == nil || f.Owner != "" && r.field(f.Owner) == nil {
+		if r == nil || f.Sum != "" && r.field(f.Sum) == nil || f.Owner != "" && r.field(f.Owner) == nil || !a.tells(f.Resource, f.Scope) {
 			continue
 		}
 		q := url.Values{"scope": {f.Scope}}
@@ -311,7 +311,7 @@ func (a *Engine) figure(f Figure, r *Resource) (int, float64) {
 // viewed is the selection of a view when its list stays in PostgreSQL.
 func (a *Engine) viewed(route, scope string) *list {
 	l := (&view{a: a}).lazily(route)
-	if l == nil {
+	if l == nil || !a.tells(route, scope) {
 		return nil
 	}
 	return l.scoped(route, scope)

@@ -69,7 +69,7 @@ func (a *Engine) seenQuery(page, query string) (string, bool) {
 			q["cols"][i], changed = strings.Join(seen, ","), true
 		}
 	}
-	if r := a.resource(page); r != nil && a.hides(r, q) || a.namesHidden(q) {
+	if r := a.resource(page); r != nil && (a.hides(r, q) || !a.tells(r.Route, q.Get("scope"))) || a.namesHidden(q) {
 		return "", false
 	}
 	if !changed {

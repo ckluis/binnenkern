@@ -808,14 +808,7 @@ func (a *Engine) knows(r *Resource, q url.Values) bool {
 	}
 	// The rule of a view can use a field that the caller does not see. The list
 	// would then have other records than its name says.
-	main := a.main()
-	full := main.resource(r.Route)
-	for _, rule := range main.config.Views[r.Route][q.Get("scope")] {
-		if main.finds(full, rule.Field) && !a.finds(r, rule.Field) {
-			return false
-		}
-	}
-	return true
+	return a.tells(r.Route, q.Get("scope"))
 }
 
 // typedHidden tells whether somebody typed a value to narrow a list by a field
@@ -1116,7 +1109,7 @@ func (v *view) cardLists(route string) []Row {
 			continue
 		}
 		add("", r.Route, "", PageCard{Kind: "list", On: r.Route})
-		for _, scope := range a.config.Presentation[r.Route].Views {
+		for _, scope := range a.viewsOf(r.Route) {
 			also := a.word(strings.ReplaceAll(scope, "_", " "))
 			add("", r.Route, also, PageCard{Kind: "list", On: r.Route, Query: "scope=" + scope})
 		}

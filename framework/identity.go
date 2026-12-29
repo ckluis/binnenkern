@@ -155,6 +155,11 @@ func (a *Engine) permits(name string, action, editor bool) bool {
 	if action {
 		return slices.Contains(a.policy.Actions, name)
 	}
+	for _, c := range a.config.Reports[name].Collections {
+		if !a.tells(c.Resource, c.Scope) {
+			return false
+		}
+	}
 	return slices.Contains(a.policy.Reports, name)
 }
 func (a *Engine) ownerSQL(r *Resource, alias string, bind func(any) string) string {
@@ -527,6 +532,15 @@ func (a *Engine) checkSight(role string, p Policy, visible func(string) bool) er
 		for _, rule := range a.config.Views[d.Resource][d.Scope] {
 			if slices.Contains(p.Hidden[d.Resource], rule.Field) {
 				return fmt.Errorf("role %s needs %s for the action %s", role, rule.Field, name)
+			}
+		}
+	}
+	for _, name := range p.Reports {
+		for _, c := range a.config.Reports[name].Collections {
+			for _, rule := range a.config.Views[c.Resource][c.Scope] {
+				if slices.Contains(p.Hidden[c.Resource], rule.Field) {
+					return fmt.Errorf("role %s needs %s for the report %s", role, rule.Field, name)
+				}
 			}
 		}
 	}

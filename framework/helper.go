@@ -71,7 +71,7 @@ func (a *Engine) placeOf(at string) Row {
 	q, kept := u.Query(), url.Values{}
 	title, said := a.word(name), "the list "+name
 	for _, key := range []string{"scope", "view"} {
-		if view := q.Get(key); view != "" && a.config.Views[name][view] != nil {
+		if view := q.Get(key); view != "" && a.config.Views[name][view] != nil && a.tells(name, view) {
 			kept.Set(key, view)
 			title += " · " + a.word(view)
 			said += ", in the view " + view

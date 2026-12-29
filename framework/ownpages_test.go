@@ -53,7 +53,11 @@ func arranging(t *testing.T, change ...string) string {
 }
 func arrangingHouse(t *testing.T, change ...string) (*suite, func(...string)) {
 	t.Helper()
-	o := bk.Options{Dir: arranging(t, change...), DatabaseURL: os.Getenv("BK_FIGURES_TEST_DATABASE"), HoldSchedules: true, Now: func() time.Time { return time.Date(2026, 7, 15, 12, 0, 0, 0, time.UTC) }}
+	return houseIn(t, arranging(t, change...))
+}
+func houseIn(t *testing.T, dir string) (*suite, func(...string)) {
+	t.Helper()
+	o := bk.Options{Dir: dir, DatabaseURL: os.Getenv("BK_FIGURES_TEST_DATABASE"), HoldSchedules: true, Now: func() time.Time { return time.Date(2026, 7, 15, 12, 0, 0, 0, time.UTC) }}
 	for i, role := range []string{"admin", "agent", "chief", "clerk"} {
 		o.Identities = append(o.Identities, bk.Identity{Login: role, User: i + 1, Role: role, Secret: role})
 	}
@@ -556,4 +560,72 @@ func TestSharedListsKeepHiddenFieldsHidden(t *testing.T) {
 	page := board()
 	has(t, page, "Columns", "By name")
 	without(t, page, "By group", "One group", "Per day", "cus_grp", "One buyer", "Secretperson")
+}
+
+// A view whose rule uses a field that a role does not see is not there for that
+// role. Its records would be the wrong ones, and the right ones would tell what
+// is in the field.
+func TestViewsThatARoleHasNot(t *testing.T) {
+	dir := arranging(t, `"Views":{"sales":`, `"Views":{"customers":{"grouped":[{"Field":"cus_grp_fk","Op":"present"}],"loose":[{"Field":"cus_grp_fk","Op":"missing"}],"other":[{"Field":"cus_grp_fk","Op":"not","Values":["9"]}],"named":[{"Field":"cus_name","Op":"present"}]},"sales":`)
+	if e := os.WriteFile(filepath.Join(dir, "pages/customers/index.html"), []byte(`<main id="app" source="customers" live>{{len .allRows}} shown, {{tally "customers" "grouped"}} and {{len (scope (rows "customers") "customers" "other")}} counted</main>`), 0600); e != nil {
+		t.Fatal(e)
+	}
+	a, again := houseIn(t, dir)
+	again()
+	without(t, a.get("/customers"), " 0 counted")
+	views := []string{"grouped", "loose", "other"}
+	for _, scope := range append(views, "named") {
+		a.do("GET", "/export/customers?scope="+scope, "", 200)
+		a.do("GET", "/customers?scope="+scope, "", 200)
+		a.do("GET", "/api/own-reports?on=customers&sum=count&scope="+scope, "", 200)
+	}
+	a.token = "agent"
+	has(t, a.do("GET", "/customers?scope=named", "", 200), "shown, 0 and 0 counted")
+	a.do("GET", "/export/customers?scope=named", "", 200)
+	a.do("GET", "/api/own-reports?on=customers&sum=count&scope=named", "", 200)
+	for _, scope := range views {
+		page := a.do("GET", "/customers?scope="+scope, "", 422)
+		has(t, page, "This view uses something that is not shown to you.", `/customers">Show the whole list`)
+		without(t, page+a.do("GET", "/export/customers?scope="+scope, "", 422), "cus_grp", "Secretperson")
+		a.do("GET", "/api/own-reports?on=customers&sum=count&scope="+scope, "", 422)
+	}
+}
+
+// The server chooses what fits a link by itself. A hidden field in that view
+// does not switch off its other rules, so what fits is found in a long list too.
+func TestChoicesOfAViewWithAHiddenField(t *testing.T) {
+	a, again := arrangingHouse(t, `{"name":"sal_cus_fk",`, `{"name":"sal_cus_fk","fits":"usable",`, `"Views":{"sales":`, `"Views":{"customers":{"usable":[{"Field":"cus_name","Op":"not","Values":["Old"]},{"Field":"cus_grp_fk","Op":"not","Values":["2"]}]},"sales":`)
+	for i := range 230 {
+		name := "Old"
+		if i > 226 {
+			name = fmt.Sprint("Zed ", i-226)
+		}
+		a.do("POST", "/api/customers", fmt.Sprintf(`{"cus_name":%q}`, name), 200)
+	}
+	again()
+	for _, who := range []string{"admin", "agent"} {
+		a.token = who
+		w := a.send("/query/references", url.Values{"resource": {"sales"}, "field": {"sal_cus_fk"}, "q": {""}})
+		if w.Code != 200 {
+			t.Fatal(who, w.Code, w.Body.String())
+		}
+		has(t, w.Body.String(), "Harbor", "Zed 1", "Zed 2", "Zed 3")
+		without(t, w.Body.String(), "Old")
+	}
+}
+
+// A report that chooses by a hidden field would have the wrong numbers, so a
+// role cannot be given one.
+func TestReportsNeedWhatTheyChooseBy(t *testing.T) {
+	report := `"Reports":{"grouped":{"Description":"Customers in a group.","Metrics":{},"Collections":{"now":{"Resource":"sales","Scope":"mine","Sum":"sal_id"}}}},"Views":{"sales":{"mine":[{"Field":"sal_done","Op":"present"}],`
+	for hidden, wrong := range map[string]string{"": "", `"sales":["sal_done"],`: "role agent needs sal_done for the report grouped"} {
+		dir := arranging(t, `"Views":{"sales":{`, report, `"Hidden":{"customers":["cus_grp_fk"],`, `"Reports":["grouped"],"Hidden":{"customers":["cus_grp_fk"],`+hidden)
+		x, e := bk.Open(bk.Options{Dir: dir, CheckOnly: true})
+		if e == nil {
+			x.Close()
+		}
+		if (e == nil) != (wrong == "") || e != nil && !strings.Contains(e.Error(), wrong) {
+			t.Errorf("%q: %v, and not %q", hidden, e, wrong)
+		}
+	}
 }

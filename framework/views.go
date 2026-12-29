@@ -213,7 +213,18 @@ func filterRows(rows []Row, key, op string, args ...any) []Row {
 	}
 	return out
 }
+
+// scope applies a view. One that does not tell the caller the truth gives nothing.
 func (v *view) scope(rows []Row, route, name string) []Row {
+	if !v.a.tells(route, name) {
+		return nil
+	}
+	return v.holding(rows, route, name)
+}
+
+// holding applies the rules of a view for the server itself, which has to know
+// whether an action fits.
+func (v *view) holding(rows []Row, route, name string) []Row {
 	for _, rule := range v.a.config.Views[route][name] {
 		rows = v.scopeRule(rows, rule)
 	}
@@ -268,6 +279,9 @@ func (v *view) search(rows []Row) []Row {
 
 // selected returns the records that match the address of a list, in its order.
 func (v *view) selected(r *Resource) ([]Row, error) {
+	if !v.a.tells(r.Route, v.args.Get("scope")) {
+		return nil, errUntold
+	}
 	rows := v.scope(v.search(v.rows(r.Route)), r.Route, v.args.Get("scope"))
 	rows, e := v.narrow(r, rows)
 	if e != nil {

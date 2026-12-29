@@ -1346,8 +1346,8 @@ func (a *Engine) recordsFor(in Row, editor bool) (any, error) {
 	v := &view{a: a, path: "/" + route, args: url.Values{"q": {argString(in, "words")}}, cache: map[string][]Row{}, outward: true}
 	rows := v.listOf(route)
 	if name := argString(in, "view"); name != "" {
-		if a.config.Views[route][name] == nil {
-			return nil, fmt.Errorf("%s has no view %q. It has %s", route, name, strings.Join(sortedKeys(a.config.Views[route]), ", "))
+		if a.config.Views[route][name] == nil || !a.tells(route, name) {
+			return nil, fmt.Errorf("%s has no view %q. It has %s", route, name, strings.Join(a.toldViews(route), ", "))
 		}
 		rows = v.scopeOf(rows, route, name)
 	}
@@ -1487,7 +1487,7 @@ func (a *Engine) waysTo(words string, editor bool) Row {
 				fields = append(fields, x)
 			}
 		}
-		views := sortedKeys(a.config.Views[r.Route])
+		views := a.toldViews(r.Route)
 		var spoken []string
 		for _, name := range views {
 			spoken = append(spoken, label(name))

@@ -261,7 +261,7 @@ func (a *Engine) readReport(ask url.Values, cache map[string][]Row) (*reportAsk,
 	}
 	p := &reportAsk{a: a, r: r, dated: ask.Get("dated"), period: ask.Get("period"), compare: ask.Get("compare"), chart: ask.Get("chart"), sort: ask.Get("sort"), limit: parseID(ask.Get("limit"))}
 	args := url.Values{"where": ask["where"], "scope": ask["scope"], "q": ask["q"]}
-	if scope := ask.Get("scope"); scope != "" && a.config.Views[r.Route][scope] == nil {
+	if scope := ask.Get("scope"); scope != "" && (a.config.Views[r.Route][scope] == nil || !a.tells(r.Route, scope)) {
 		return nil, errReport
 	}
 	p.v = &view{a: a, path: "/" + r.Route, args: args, cache: cache}

@@ -127,7 +127,7 @@ func (a *Engine) workspace(w http.ResponseWriter, req *http.Request) bool {
 		} else {
 			var e error
 			if rows, e = v.chosen(&r); e != nil {
-				invalidList(w, req)
+				a.refuseList(w, req, e)
 				return true
 			}
 			if v.args.Get("queue") == "1" {

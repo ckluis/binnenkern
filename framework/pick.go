@@ -246,7 +246,8 @@ func (l *list) filter(key, op string, args ...any) *list {
 	return c
 }
 
-// scoped applies a view.
+// scoped applies a view, also for choices that the server itself makes. What a
+// person asks for has to be told to them first, as in scopeOf.
 func (l *list) scoped(route, name string) *list {
 	for _, rule := range l.v.a.config.Views[route][name] {
 		args := []any{}
@@ -757,6 +758,9 @@ func (v *view) listOf(route string) any {
 	return v.rows(route)
 }
 func (v *view) scopeOf(rows any, route, name string) any {
+	if !v.a.tells(route, name) {
+		return []Row(nil)
+	}
 	return either(rows, func(l *list) *list { return l.scoped(route, name) }, func(rows []Row) []Row { return v.scope(rows, route, name) })
 }
 func whereOf(rows any, key, op string, args ...any) any {
@@ -907,7 +911,12 @@ func (v *view) pick(l *list, r *Resource, filters []listFilter) *list {
 		}
 	}
 	next(func(l *list) *list { return l.found(strings.ToLower(strings.TrimSpace(v.args.Get("q")))) })
-	next(func(l *list) *list { return l.scoped(r.Route, v.args.Get("scope")) })
+	next(func(l *list) *list {
+		if !v.a.tells(r.Route, v.args.Get("scope")) {
+			return nil
+		}
+		return l.scoped(r.Route, v.args.Get("scope"))
+	})
 	plain, groups := grouped(filters)
 	next(func(l *list) *list { return v.fits(l, plain) })
 	for _, group := range groups {

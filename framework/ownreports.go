@@ -669,5 +669,5 @@ func (a *Engine) ownReportCall(name string, in Row) (any, error) {
 	if len(days) > 1 {
 		sum = append(sum, Row{"key": days[0]["key"].(string) + ".." + days[1]["key"].(string) + ":avg", "label": a.say("Average days between two days")})
 	}
-	return Row{"on": r.Route, "by": by, "sum": sum, "days": days, "views": append([]string{}, a.config.Presentation[r.Route].Views...)}, nil
+	return Row{"on": r.Route, "by": by, "sum": sum, "days": days, "views": append([]string{}, a.viewsOf(r.Route)...)}, nil
 }
