@@ -1,6 +1,7 @@
 package binnenkern_test
 
 import (
+	"database/sql"
 	"encoding/json"
 	"maps"
 	"os"
@@ -398,4 +399,41 @@ func TestImportFormula(t *testing.T) {
 		a.Close()
 		o.InitDatabase, o.ImportState = false, false
 	}
+
+	// A value that went wrong before is worked out again when somebody asks to
+	// look at every record.
+	db, e := sql.Open("pgx", url)
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer db.Close()
+	var table string
+	if e = db.QueryRow("SELECT format('%I.%I', table_schema, table_name) FROM information_schema.columns WHERE column_name='sor_net'").Scan(&table); e != nil {
+		t.Fatal(e)
+	}
+	if _, e = db.Exec("UPDATE " + table + " SET sor_net=7 WHERE sor_id=2"); e != nil {
+		t.Fatal(e)
+	}
+	o.CheckOnly, o.Trusted, o.Whole = true, true, true
+	a, e := bk.Open(o)
+	if e != nil {
+		t.Fatal(e)
+	}
+	b, _ := json.Marshal(must(a.Catalog("plan", "", 0, 0)))
+	var plan struct {
+		Version int64
+		Records map[string]int
+	}
+	json.Unmarshal(b, &plan)
+	if plan.Records["orders"] != 1 {
+		t.Fatal(string(b))
+	}
+	must(a.Catalog("extend", "", plan.Version, 0))
+	a.Close()
+	o.CheckOnly, o.Trusted, o.Whole = false, false, false
+	if a, e = bk.Open(o); e != nil {
+		t.Fatal(e)
+	}
+	defer a.Close()
+	has(t, (&suite{t, a.Handler(), ""}).get("/api/orders/2"), `"sor_net":129.94`)
 }
