@@ -2,6 +2,7 @@ package binnenkern
 
 import (
 	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -31,6 +32,8 @@ func recalling(more ...string) []string {
 		`"Through":["mov_mix_fk"]`, `"Through":["mov_mix_fk"],"Parties":{"Field":"ent_sal_fk","Links":["mov_sal_fk","mov_gbk_fk"]},"Passes":{"From":"blocked","Set":{"lot_state":"Blocked"}}`,
 		`"Actions":{`, `"Actions":{"alarm":{"Description":"Call it back.","Resource":"lots","Inputs":["alm_deep"],"Set":{"lot_state":"Blocked"},"Creates":{"Create":"alarms","Values":{"alm_name":"$lot_name"},` + lines("") + `}},
 			"alarm_arrival":{"Description":"Call all of it back.","Resource":"arrivals","Creates":{"Create":"alarms","Values":{"alm_name":"$arr_name"},` + lines(`,"By":"mov_arr_fk"`) + `}},`,
+		`"lots"],"Pages":["goods"]`, `"lots"],"Pages":["goods","lots"]`,
+		`"Policies":{`, `"Lifecycles":{"lot_state":{"Resource":"lots","Allowed":{"":["Fine"],"Fine":["Blocked"]},"Via":{"Blocked":["block","alarm","alarm_arrival"]},"ActionOnly":true}},"Policies":{`,
 		`"Workflows":{`, `"Workflows":{"holding":{"Resource":"arrivals","On":"alarm_arrival","Steps":[{"Of":"$all_lot_fk","Each":"alarm_lots","Set":{"lot_state":"Blocked"}}]},`,
 	}, more...)
 }
@@ -58,7 +61,14 @@ func TestReachIsChecked(t *testing.T) {
 // What was made from a number is part of its trail, in both directions, and an
 // action can start from all of it.
 func TestReach(t *testing.T) {
-	a, e := Open(Options{Dir: pantry(t, recalling()...), File: filepath.Join(t.TempDir(), "state.json"), HoldSchedules: true, Identities: []Identity{{Login: "boss", User: 1, Role: "admin", Secret: "boss"}, {Login: "packer", User: 1, Role: "packer", Secret: "packer"}}})
+	dir := pantry(t, recalling()...)
+	if e := os.MkdirAll(filepath.Join(dir, "pages/lots"), 0o755); e != nil {
+		t.Fatal(e)
+	}
+	if e := os.WriteFile(filepath.Join(dir, "pages/lots/index.html"), []byte(`<main source="lots" live>{{with numberHolders "numbers" .rows "lot_id"}}{{range .parties}}{{.party.sal_name}} {{.quantity}}, {{end}}{{.unseen}} unseen{{end}}</main>`), 0o600); e != nil {
+		t.Fatal(e)
+	}
+	a, e := Open(Options{Dir: dir, File: filepath.Join(t.TempDir(), "state.json"), HoldSchedules: true, Identities: []Identity{{Login: "boss", User: 1, Role: "admin", Secret: "boss"}, {Login: "packer", User: 1, Role: "packer", Secret: "packer"}}})
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -102,6 +112,13 @@ func TestReach(t *testing.T) {
 	d.get("boss", "/api/numbers/numbers?reach=nothing:1", 404)
 
 	holds(t, d.get("packer", "/api/numbers/numbers?reach="+green, 200), `"unseen":3`)
+
+	page := func(token string) string {
+		t.Helper()
+		return d.get(token, "/lots", 200)
+	}
+	holds(t, page("boss"), "Sale 2, Sale 1, Sale 3, 0 unseen")
+	holds(t, page("packer"), "6 unseen")
 
 	// Only the number itself, or all that was made from it.
 	alarm := func(id, lots, sales int) {

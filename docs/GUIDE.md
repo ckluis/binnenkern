@@ -2116,9 +2116,11 @@ In a page, `numberHistory "numbers" .lot_id` returns every move of a number and 
 
 - `start`, `into` and `from`: the first numbers, what they went into and what they were made from. `out` is how much of each is with parties.
 - `origins`: the moves that brought those numbers in from outside.
-- `parties`: who holds any of them, with the amount of each number. `unknown` is what left without a name, and `unseen` is with parties that the role cannot read.
+- `parties`: who holds any of them, by `id`, with the amount of each number. `unknown` is what left without a name, and `unseen` is with parties that the role cannot read.
 - `uses`: every document that used one of them. `made` tells whether anything came out yet, and `loose` lists what came out without a number.
 - `hidden`: how many numbers the role cannot read.
+
+`numberHolders "numbers" $rows "rlt_lot_fk"` returns `parties`, `unknown` and `unseen` for the numbers that some rows name, such as those of a recall.
 
 At `/api/numbers/numbers`, give `reach=12` or `reach=mov_rcp_fk:12`.
 

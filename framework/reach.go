@@ -183,6 +183,10 @@ func (t *tracing) follow(s *State, starts []int, into bool) []hop {
 	return out
 }
 
+// passAction marks a hold that a number hands on. The lifecycle names the
+// actions of people, and none of them ran on this number.
+const passAction = "@pass"
+
 // pass puts what came out of a document on hold when it used such a number.
 func (t *tracing) pass(s *State, move Row, enter []lot) error {
 	if t.Passes == nil || len(enter) == 0 {
@@ -210,7 +214,7 @@ func (t *tracing) pass(s *State, move Row, enter []lot) error {
 			}
 			values := maps.Clone(t.Passes.Set)
 			values[t.numbers.prefix()+"_version"] = x["version"]
-			if _, e := t.full().applyOperation(s, *t.numbers, num(x["id"]), values, false, "@workflow"); e != nil {
+			if _, e := t.full().applyOperation(s, *t.numbers, num(x["id"]), values, false, passAction); e != nil {
 				return e
 			}
 		}
@@ -329,29 +333,50 @@ func (a *Engine) numberReach(name, by string, id int) (Row, error) {
 			}
 		}
 	}
+	out := Row{"id": id, "start": first, "into": list(into), "from": list(from), "uses": uses, "origins": origins, "hidden": len(hidden)}
+	maps.Copy(out, a.withParties(holders, all))
+	return out, nil
+}
+
+// withParties lists who holds any of some numbers, as far as a role may see.
+func (a *Engine) withParties(h holders, numbers []int) Row {
+	t := h.t
 	parties, unknown, unseen := []Row{}, new(big.Rat), new(big.Rat)
-	for _, h := range holders.of(all) {
-		if h.party == nil {
-			unknown.Add(unknown, h.sum)
+	for _, x := range h.of(numbers) {
+		if x.party == nil {
+			unknown.Add(unknown, x.sum)
 			continue
 		}
-		who := a.asSeen(t.entries.field(t.Parties.Field).Ref, h.party)
+		who := a.asSeen(t.entries.field(t.Parties.Field).Ref, x.party)
 		if who == nil {
-			unseen.Add(unseen, h.sum)
+			unseen.Add(unseen, x.sum)
 			continue
 		}
-		row := Row{"party": who, "quantity": asNumber(h.sum)}
-		numbers := []Row{}
-		for _, x := range h.numbers {
-			if seen := number(x.number); seen != nil {
-				numbers = append(numbers, Row{"number": seen, "quantity": asNumber(x.quantity)})
+		list := []Row{}
+		for _, n := range x.numbers {
+			if number := a.asSeen(t.numbers.Route, float64(n.number)); number != nil {
+				list = append(list, Row{"number": number, "quantity": asNumber(n.quantity)})
 			}
 		}
-		row["numbers"] = numbers
-		parties = append(parties, row)
+		parties = append(parties, Row{"id": x.party, "party": who, "quantity": asNumber(x.sum), "numbers": list})
 	}
-	return Row{"id": id, "start": first, "into": list(into), "from": list(from), "uses": uses, "origins": origins,
-		"parties": parties, "unknown": asNumber(unknown), "unseen": asNumber(unseen), "hidden": len(hidden)}, nil
+	return Row{"parties": parties, "unknown": asNumber(unknown), "unseen": asNumber(unseen)}
+}
+
+// numberHolders tells who holds the numbers that some records name now, such
+// as those of a recall.
+func (a *Engine) numberHolders(name string, rows []Row, field string) (Row, error) {
+	t := a.tracing(name)
+	if t == nil || a.resource(t.numbers.Route) == nil {
+		return nil, missing
+	}
+	var numbers []int
+	for _, x := range rows {
+		if n := num(x[field]); n > 0 && !slices.Contains(numbers, n) && a.state.find(t.numbers.Route, n) != nil {
+			numbers = append(numbers, n)
+		}
+	}
+	return a.withParties(t.holders(&t.full().state), numbers), nil
 }
 
 // origins lists what brought a number in from outside: not what it was made
