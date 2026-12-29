@@ -93,6 +93,15 @@ func (a *Engine) takeWords(t *talk, s *State, about string, message Row) error {
 	return e
 }
 
+// messageText is the text of a message, for the reader.
+func (a *Engine) messageText(t *talk, x Row) string {
+	text := a.textValue(argString(x, t.text))
+	if text == suggested && t.proposes(x) {
+		return a.word(suggested)
+	}
+	return text
+}
+
 // showWords adds to a comment what it suggests, for a page.
 func (a *Engine) showWords(t *talk, d *scribe, about string, message, item Row) {
 	item["proposal"], item["taken"], item["fits"] = template.HTML(""), "", false
@@ -104,7 +113,7 @@ func (a *Engine) showWords(t *talk, d *scribe, about string, message, item Row) 
 	item["proposal"] = differs(plainText(a.textValue(k(t.Messages.Before))), plainText(a.textValue(k(t.Messages.Proposal))))
 	item["taken"] = k(t.Messages.Taken)
 	item["fits"] = x != nil && !slices.Contains([]string{"line", "file", "table"}, argString(x, d.kind))
-	if item["text"] == suggested {
+	if argString(message, t.text) == suggested {
 		item["text"], item["html"] = "", template.HTML("")
 	}
 }

@@ -524,7 +524,7 @@ func (a *Engine) shown(t *talk, list []Row, seen int, about string) []Row {
 			item["passage"], item["quote"], item["settled"] = argString(x, t.messages.field(name).Key), a.textValue(argString(x, t.messages.field(t.Messages.Quote).Key)), argString(x, t.messages.field(t.Messages.Settled).Key)
 		}
 		if !gone {
-			text := a.textValue(argString(x, t.text))
+			text := a.messageText(t, x)
 			if list := files[id]; len(list) > 0 {
 				item["files"] = list
 				names := make([]string, len(list))
@@ -867,7 +867,7 @@ func (a *Engine) inMessages(query string, limit int) []Row {
 		if _, known := may[about]; !known {
 			may[about] = a.talks(route, id)
 		}
-		if !may[about] || x[t.removed] == true || !strings.Contains(strings.ToLower(a.textValue(argString(x, t.text))), q) {
+		if !may[about] || x[t.removed] == true || !strings.Contains(strings.ToLower(a.messageText(t, x)), q) {
 			continue
 		}
 		href, own := a.messagePath(t, route, id, x), num(x["id"])
@@ -876,7 +876,7 @@ func (a *Engine) inMessages(query string, limit int) []Row {
 		if room := a.room(route, id); room != nil {
 			title = argString(room, "name")
 		}
-		out = append(out, Row{"id": own, "title": title, "resource": route, "noun": r.noun(), "href": href, "person": num(x[t.author]), "name": a.named(num(x[t.author])), "at": argString(x, t.at), "text": around(plainText(a.textValue(argString(x, t.text))), q, 160)})
+		out = append(out, Row{"id": own, "title": title, "resource": route, "noun": r.noun(), "href": href, "person": num(x[t.author]), "name": a.named(num(x[t.author])), "at": argString(x, t.at), "text": around(plainText(a.messageText(t, x)), q, 160)})
 		if len(out) == limit {
 			break
 		}

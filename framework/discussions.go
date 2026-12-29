@@ -910,7 +910,7 @@ func (a *Engine) mentionedIn(route string, id int) []Row {
 			continue
 		}
 		r := a.resource(at)
-		out = append(out, Row{"title": a.recordTitle(*r, a.state.find(at, record)), "number": numberOf(r, record), "route": at, "noun": r.noun(), "href": a.talkPath(at, record), "name": a.named(num(x[t.author])), "at": argString(x, t.at), "html": a.messageHTML(excerpt(a.textValue(argString(x, t.text)), 160), people)})
+		out = append(out, Row{"title": a.recordTitle(*r, a.state.find(at, record)), "number": numberOf(r, record), "route": at, "noun": r.noun(), "href": a.talkPath(at, record), "name": a.named(num(x[t.author])), "at": argString(x, t.at), "html": a.messageHTML(excerpt(a.messageText(t, x), 160), people)})
 	}
 	return out
 }
@@ -963,7 +963,7 @@ func (a *Engine) unheard() []Row {
 			continue
 		}
 		r := a.resource(route)
-		who, text := t.writer(a, last), excerpt(a.textValue(argString(last, t.text)), 140)
+		who, text := t.writer(a, last), excerpt(a.messageText(t, last), 140)
 		detail := who + ": " + text
 		if named {
 			detail = who + " mentioned you: " + text
