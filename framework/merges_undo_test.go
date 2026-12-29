@@ -545,6 +545,30 @@ func TestMergeTakenBackBelowAnother(t *testing.T) {
 		holds(t, a.one(fmt.Sprintf("persons/%d", id)), map[string]any{"per_rank": "C"})
 	}
 
+	// The page sends a form. What somebody picked there counts as well.
+	form := func(pairs ...string) string {
+		t.Helper()
+		in := url.Values{}
+		for i := 0; i < len(pairs); i += 2 {
+			in.Add(pairs[i], pairs[i+1])
+		}
+		r := httptest.NewRequest("POST", "http://localhost/api/merges/customers", strings.NewReader(in.Encode()))
+		r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		r.Header.Set("Authorization", "Bearer admin")
+		w := httptest.NewRecorder()
+		if a.h.ServeHTTP(w, r); w.Code >= 400 {
+			t.Fatal(w.Code, w.Body.String())
+		}
+		return w.Body.String()
+	}
+	version := func(id int) string { return fmt.Sprint(a.one(fmt.Sprintf("customers/%d", id))["cus_version"]) }
+	form("keep", "1", "other", "2", "keep_version", version(1), "other_version", version(2), "take.cus_name", "other", "take.cus_rank", "keep")
+	holds(t, a.one("customers/1"), map[string]any{"cus_name": "Harbour Foods Ltd", "cus_rank": "A"})
+	free := a.made("bills", "bil", `{"bil_name":"Free","bil_cus_fk":1,"bil_amount":7}`)
+	form("undo", "2", "keep_version", version(1), "along", fmt.Sprintf("bills/%d", free))
+	holds(t, a.one(fmt.Sprintf("bills/%d", free)), map[string]any{"bil_cus_fk": 2})
+	holds(t, a.one("customers/1"), map[string]any{"cus_name": "Harbor Foods"})
+
 	// Who looks at two customers hears beforehand what keeps them apart.
 	a.made("orders", "ord", `{"ord_name":"Big","ord_cus_fk":4,"ord_amount":700}`)
 	has(t, a.get("/api/merges/customers?keep=1&other=4"), `"problem":"Harbor Foods: More is open than that."`)

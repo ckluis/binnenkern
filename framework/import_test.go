@@ -94,6 +94,11 @@ func TestImports(t *testing.T) {
 	}
 	shown := a.do("POST", "/import/bank_lines/preview", file(statement, main), 200)
 	has(t, shown, `"new":5`, `"wrong":1`, `"duplicate":0`, "13/45/2026 is not a date", `"order":"mdy"`, `"orderSure":true`, "-$1,200.00")
+	// Two people with one address in the same file cannot both come in.
+	was := a.token
+	a.token = "admin"
+	has(t, a.do("POST", "/import/people/preview", file("Name,Email,Kind\nLin,lin@example.com,other\nLena,lin@example.com,other\n", ""), 200), `"new":1`, `"wrong":1`)
+	a.token = was
 	if x := a.get("/api/bank_lines"); strings.Contains(x, "bkl_id") {
 		t.Fatal("a preview saved", x)
 	}

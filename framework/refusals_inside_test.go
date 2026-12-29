@@ -977,3 +977,124 @@ func TestActionNeedsAnAmount(t *testing.T) {
 		}
 	}
 }
+
+// A page that is printed has every name with its amount, also in the list of
+// sums below it.
+func TestPaperHasTheAmounts(t *testing.T) {
+	root, e := readMarkup([]byte(`<main><h1>Invoice</h1><table><thead><tr><th>Item</th><th data-number>Price</th></tr></thead><tbody><tr><td>Lamp</td><td data-number>10.25</td></tr></tbody></table><dl data-sums><div><dt>Tax</dt><dd>2.15</dd></div><div data-total><dt>To pay</dt><dd>12.40</dd></div></dl></main>`))
+	if e != nil {
+		t.Fatal(e)
+	}
+	l, text := &pdfLayout{}, ""
+	for _, b := range l.blocks(root, pdfStyle{size: 9, ink: pdfBlack}, 40, 500) {
+		for _, op := range b.ops {
+			text += op.text + " "
+		}
+	}
+	if l.err != nil {
+		t.Fatal(l.err)
+	}
+	for _, want := range []string{"Invoice", "Item", "Price", "Lamp", "10.25", "Tax", "2.15", "pay", "12.40"} {
+		if !strings.Contains(text, want) {
+			t.Errorf("no %q on paper: %s", want, text)
+		}
+	}
+}
+
+// The number of a record that was dropped is not given to another one.
+func TestDroppedNumbersStayAway(t *testing.T) {
+	d := started(t, Options{Dir: "../apps/fieldwork", File: filepath.Join(t.TempDir(), "state.json"), Identities: []Identity{{Login: "boss", User: 1, Role: "admin", Secret: "boss"}}})
+	s := d.a.state.clone()
+	r := *d.a.resource("contacts")
+	made, e := d.a.applyOperation(&s, r, 0, Row{"con_name": "Ann", "con_title": "Buyer", "con_role": "Champion", "con_acc_fk": 1.0, "con_email": "ann@example.com", "con_phone": "", "con_usr_owner_fk": 1.0}, true, "")
+	if e != nil {
+		t.Fatal(e)
+	}
+	id := num(made["id"])
+	if e = d.a.drop(&s, r, id); e != nil || s.find("contacts", id) != nil || s.Sequences["contacts"] < id {
+		t.Error(e, s.find("contacts", id), s.Sequences["contacts"], "after", id)
+	}
+}
+
+// Whoever is forgotten by address is gone from the conversations of a mailbox:
+// from the subject, and from the people in it.
+func TestForgottenConversation(t *testing.T) {
+	p := openPost(t)
+	p.comes("Zoe Lamb <zoe.lamb@shop.example>", "ada@us.example", "About Zoe Lamb", "Text")
+	p.comes("Kim <kim@shop.example>", "ada@us.example", "Something else", "Text")
+	k := p.a.post()
+	s := p.a.state.clone()
+	find := func(word string) (n int) {
+		for _, x := range s.all(k.talks.Route) {
+			if strings.Contains(string(encode(x)), word) {
+				n++
+			}
+		}
+		return
+	}
+	if find("Zoe Lamb") != 1 || find("Something else") != 1 {
+		t.Fatal(s.all(k.talks.Route))
+	}
+	k.forget(&s, "", "zoe.lamb@shop.example")
+	if find("Zoe") != 0 || find(erasedMail) != 1 || find("Something else") != 1 {
+		t.Error(s.all(k.talks.Route))
+	}
+}
+
+// What texts call somebody: a whole name, an address and a telephone number. A
+// name of one word could be anybody.
+func TestWhatSomebodyIsCalled(t *testing.T) {
+	a := started(t, Options{Dir: "../apps/fieldwork"}).a
+	s := a.state.clone()
+	x := s.edit("contacts", 201)
+	x["name"], x["phone"], x["email"], x["title"] = "Elena Brooks", "202-555-0110", "elena@north.example", "Manager"
+	known := func() (out []string) {
+		text := "Elena Brooks, 202-555-0110, elena@north.example, Manager"
+		for _, n := range a.aliases(&s, "contacts", []int{201}, &Forgets{Fields: []string{"con_name", "con_phone", "con_email", "con_title"}}) {
+			out = append(out, n.pattern.FindString(text))
+		}
+		slices.Sort(out)
+		return
+	}
+	if got := strings.Join(known(), "|"); !strings.Contains(got, "Elena Brooks") || !strings.Contains(got, "202-555-0110") || !strings.Contains(got, "elena@north.example") || strings.Contains(got, "Manager") {
+		t.Error(got)
+	}
+	x["name"] = "Elena"
+	if got := strings.Join(known(), "|"); strings.Contains(got, "Elena") {
+		t.Error("a name of one word:", got)
+	}
+}
+
+// A month that did not begin yet has the last rate that is known, and a month
+// that goes has the average of the days so far.
+func TestRateOfAMonth(t *testing.T) {
+	c := &translator{today: "2026-03-02", months: map[string]*big.Rat{}, rates: []aRate{{"2026-01-01", big.NewRat(1, 1)}, {"2026-03-02", big.NewRat(2, 1)}}}
+	for when, want := range map[string]*big.Rat{"2026-02": big.NewRat(1, 1), "2026-03": big.NewRat(3, 2), "2026-09": big.NewRat(2, 1), "2026-03-01": big.NewRat(1, 1)} {
+		if got := c.worth(when, ""); got.Cmp(want) != 0 {
+			t.Errorf("%s: %v, and not %v", when, got, want)
+		}
+	}
+}
+
+// What is made or bought for one day covers that day. The next one asks only for
+// what it needs itself.
+func TestSupplyAsksOnce(t *testing.T) {
+	d := started(t, Options{Dir: bakery(t), File: filepath.Join(t.TempDir(), "state.json"), HoldSchedules: true, Now: func() time.Time { return time.Date(2026, 12, 21, 8, 0, 0, 0, time.UTC) },
+		Identities: []Identity{{Login: "boss", User: 1, Role: "admin", Secret: "boss"}}})
+	d.post("boss", "/api/sales", `{"sal_name":"Party","sal_goo_fk":1,"sal_quantity":10,"sal_due":"2026-12-28"}`, 200)
+	d.post("boss", "/api/sales", `{"sal_name":"Fair","sal_goo_fk":1,"sal_quantity":6,"sal_due":"2027-01-11"}`, 200)
+	var out struct{ Rows []Row }
+	if e := json.Unmarshal([]byte(d.get("boss", "/api/supply/week", 200)), &out); e != nil {
+		t.Fatal(e)
+	}
+	got := []string{}
+	for _, x := range out.Rows {
+		if x["title"] == "Cake" {
+			got = append(got, fmt.Sprint(x["due"], " ", x["quantity"]))
+		}
+	}
+	slices.Sort(got)
+	if want := []string{"2026-12-28 10", "2027-01-11 6"}; !slices.Equal(got, want) {
+		t.Errorf("cakes: %v, and not %v", got, want)
+	}
+}
