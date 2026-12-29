@@ -360,6 +360,12 @@ func (a *Engine) checkLinks(r *Resource, f Field, towards map[column][]column) e
 			return fmt.Errorf("%s cannot agree on %s", f.Name, own)
 		}
 	}
+	if f.Common && len(f.Agrees) == 0 {
+		return fmt.Errorf("%s has nothing to have in common", f.Name)
+	}
+	if rest := r.fieldOrNil(f.Rests); f.Rests != "" && (rest == nil || !numeric(rest) || rest.protected() || f.Derived || f.Formula != "" || rest == r.field(f.Name)) {
+		return fmt.Errorf("%s cannot wait for %s", f.Name, f.Rests)
+	}
 	if f.Loose && (f.Ref == "" || f.Derived) {
 		return fmt.Errorf("%s cannot be loose", f.Name)
 	}
@@ -564,6 +570,54 @@ func (a *Engine) settleRow(s *State, r Resource, id int, values Row) (Row, error
 	return x, a.keepUp(s, r, old, x)
 }
 
+// agreeing compares a linked record with the one that names it.
+func (a *Engine) agreeing(s *State, r Resource, f Field, before, x Row) error {
+	for own, theirs := range f.Agrees {
+		g := r.field(own)
+		if x[f.Key] == nil || x[f.Key] == before[f.Key] && x[g.Key] == before[g.Key] {
+			continue
+		}
+		// A form that is not finished yet has nothing to compare with.
+		if x[g.Key] == nil && (s.trial || s.draft != "") {
+			continue
+		}
+		target := a.resource(f.Ref)
+		to := s.find(f.Ref, num(x[f.Key]))
+		if to == nil || to[target.field(theirs).Key] == x[g.Key] || f.Common && to[target.field(theirs).Key] == nil {
+			continue
+		}
+		if f.Common && f.Refusal != "" {
+			return fmt.Errorf("%s: %s", a.recordTitle(*target, to), f.Refusal)
+		}
+		return fmt.Errorf("%s: %s has another %s", f.Label, a.recordTitle(*target, to), strings.ToLower(g.Label))
+	}
+	return nil
+}
+
+// inCommon looks at the end of a change once more at links to what only some
+// records may use. The value they agree on can come from another record, such as
+// the customer of an order that its lines follow.
+func (a *Engine) inCommon(s *State) error {
+	if s.touched == nil {
+		return nil
+	}
+	for _, r := range a.model {
+		for _, f := range r.Fields {
+			if !f.Common {
+				continue
+			}
+			for _, id := range slices.Sorted(maps.Keys(s.touched[r.Route])) {
+				if x := s.find(r.Route, id); x != nil {
+					if e := a.agreeing(s, r, f, s.before(r.Route, id), x); e != nil {
+						return e
+					}
+				}
+			}
+		}
+	}
+	return nil
+}
+
 // fitting refuses a link to a record that its field is not meant for. Values
 // from before a rule existed stay.
 func (a *Engine) fitting(s *State, r Resource, before, x Row) error {
@@ -589,19 +643,13 @@ func (a *Engine) fitting(s *State, r Resource, before, x Row) error {
 				return fmt.Errorf("%s and %s have to be different", g.Label, strings.ToLower(f.Label))
 			}
 		}
-		for own, theirs := range f.Agrees {
-			g := r.field(own)
-			if x[f.Key] == nil || x[f.Key] == before[f.Key] && x[g.Key] == before[g.Key] {
-				continue
+		if f.Rests != "" && before["id"] != nil && x[f.Key] != before[f.Key] {
+			if rest := r.field(f.Rests); decimal(before[rest.Key]).Sign() != 0 {
+				return fmt.Errorf("%s can change once this is zero: %s", f.Label, strings.ToLower(rest.Label))
 			}
-			// A form that is not finished yet has nothing to compare with.
-			if x[g.Key] == nil && (s.trial || s.draft != "") {
-				continue
-			}
-			target := a.resource(f.Ref)
-			if to := s.find(f.Ref, num(x[f.Key])); to != nil && to[target.field(theirs).Key] != x[g.Key] {
-				return fmt.Errorf("%s: %s has another %s", f.Label, a.recordTitle(*target, to), strings.ToLower(g.Label))
-			}
+		}
+		if e := a.agreeing(s, r, f, before, x); e != nil {
+			return e
 		}
 		if e := a.staysCopied(s, r, f, before, x); e != nil {
 			return e

@@ -93,7 +93,7 @@ func (a *Engine) previewAction(name string, in Row, editor bool) (Row, error) {
 // the place somebody picked. The dialog replaces those nobody has changed.
 func (a *Engine) amounts(d Action, in Row) Row {
 	out := Row{}
-	if !slices.ContainsFunc(d.lineRules(), func(rule LineRule) bool { return len(rule.Beside) > 0 }) {
+	if !slices.ContainsFunc(d.lineRules(), func(rule LineRule) bool { return len(rule.Beside)+len(rule.Follows) > 0 }) {
 		return out
 	}
 	for _, group := range a.choices(d, a.state.find(d.Resource, num(in["id"])), in) {

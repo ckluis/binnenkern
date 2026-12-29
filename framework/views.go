@@ -1076,6 +1076,10 @@ func (v *view) dependsOn(route string, f Field) Row {
 		return nil
 	}
 	for _, own := range slices.Sorted(maps.Keys(f.Agrees)) {
+		if f.Common {
+			// What belongs to nobody fits too, so there is more to offer.
+			break
+		}
 		x, y := r.field(own), target.field(f.Agrees[own])
 		if x != nil && y != nil && x.Ref != "" && x.Ref == y.Ref {
 			return Row{"own": own, "ref": f.Agrees[own]}

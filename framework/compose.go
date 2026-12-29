@@ -72,6 +72,10 @@ type LineRule struct {
 	// of the product in the warehouse a person picks. Rules read its fields like
 	// those of the line, and Upto shares its amounts between lines.
 	Beside map[string]Row `json:"Beside,omitempty"`
+	// Follows names amounts that a person enters on the new document. A suggestion
+	// that is worked out can read them, such as the materials for the units that
+	// arrive, and the form changes it along with them.
+	Follows []string `json:"Follows,omitempty"`
 	// Parts divides a line over what the record it names is made of, such as the
 	// tax of a sale over the state and the city.
 	Parts *LineParts `json:"Parts,omitempty"`
@@ -324,7 +328,7 @@ func (a *Engine) eachSource(r *Resource, each string, made []string) []*Resource
 // lineSource checks what a line rule repeats over.
 func (a *Engine) lineSource(r *Resource, rule LineRule, made []string) []*Resource {
 	from := a.linesFrom(r, rule, made)
-	if from == nil || len(rule.Beside) == 0 {
+	if from == nil || len(rule.Beside)+len(rule.Follows) == 0 {
 		return from
 	}
 	document := a.resource(a.config.Lines[rule.Into].Parent)
@@ -341,6 +345,17 @@ func (a *Engine) lineSource(r *Resource, rule LineRule, made []string) []*Resour
 	}
 	for _, route := range slices.Sorted(maps.Keys(rule.Beside)) {
 		from = append(from, a.resource(route))
+	}
+	if len(rule.Follows) > 0 {
+		if document == nil || len(rule.Inputs) == 0 || slices.Contains(from, document) {
+			return nil
+		}
+		for _, k := range rule.Follows {
+			if f := document.field(k); f == nil || !numeric(f) || f.protected() {
+				return nil
+			}
+		}
+		from = append(from, document)
 	}
 	return from
 }
@@ -397,6 +412,13 @@ func (a *Engine) planned(d Action, x, in Row) Row {
 			values[k] = v
 		}
 	}
+	for _, rule := range d.lineRules() {
+		for _, k := range rule.Follows {
+			if values[k] == nil {
+				values[k] = a.suggest(d, k, x)
+			}
+		}
+	}
 	return values
 }
 
@@ -404,7 +426,7 @@ func (a *Engine) planned(d Action, x, in Row) Row {
 // Values are those of the new document, as far as they are known.
 func (a *Engine) lineRecords(s *State, source record, rule LineRule, made map[string]int, values Row) [][]record {
 	out := a.linesOfRule(s, source, rule, made, values)
-	if len(rule.Beside) == 0 {
+	if len(rule.Beside)+len(rule.Follows) == 0 {
 		return out
 	}
 	document := a.unsaved(rule, values)
@@ -421,6 +443,9 @@ func (a *Engine) lineRecords(s *State, source record, rule LineRule, made map[st
 				}
 			}
 			out[i] = append(out[i], record{found, x})
+		}
+		if len(rule.Follows) > 0 {
+			out[i] = append(out[i], document)
 		}
 	}
 	return out
@@ -1726,6 +1751,9 @@ func (a *Engine) checkCreates(name string, d Action) error {
 		for _, rule := range d.Creates.Lines {
 			_, fixed := d.Creates.Values[rule.Spread]
 			if rule.Spread != "" && !fixed && !slices.Contains(d.Inputs, rule.Spread) || rule.Rest != "" && slices.Contains(d.Inputs, rule.Rest) {
+				return bad
+			}
+			if slices.ContainsFunc(rule.Follows, func(k string) bool { return !slices.Contains(d.Inputs, k) }) {
 				return bad
 			}
 		}

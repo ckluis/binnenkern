@@ -510,6 +510,9 @@ func (a *Engine) letGo(s *State, route string, id int) error {
 // checkDocuments holds at every commit, whichever path wrote the lines. A
 // transaction checks the documents it changed. Nil means all of them.
 func (a *Engine) checkDocuments(s State) error {
+	if e := a.inCommon(&s); e != nil {
+		return e
+	}
 	partial := s.touched != nil && s.index != nil
 	changed := map[string]bool{}
 	for route, ids := range s.touched {

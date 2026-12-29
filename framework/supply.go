@@ -28,6 +28,9 @@ type Supply struct {
 	// here from those that are bought.
 	Days string `json:"Days,omitempty"`
 	Made string `json:"Made,omitempty"`
+	// Given tells items that a customer brings. Nobody buys those, so the plan
+	// says what to ask for.
+	Given string `json:"Given,omitempty"`
 	// Together puts needs of the same item within this many days in one order.
 	Together int `json:"Together,omitempty"`
 	// Needs take from the stock and Coming adds to it.
@@ -64,6 +67,9 @@ func (a *Engine) checkSupply() error {
 		}
 		if f := items.field(c.Made); c.Made != "" && (f == nil || f.Type != "boolean") {
 			return bad("needs a yes/no field for what is made")
+		}
+		if f := items.field(c.Given); c.Given != "" && (f == nil || f.Type != "boolean") {
+			return bad("needs a yes/no field for what customers bring")
 		}
 		if len(c.Needs) == 0 {
 			return bad("needs something to plan for")
@@ -377,6 +383,8 @@ func (a *Engine) proposals(name string) (Row, error) {
 		kind, wait := "buy", 0
 		if p.structure > 0 {
 			kind = "make"
+		} else if f := t.things.field(c.Given); f != nil && full.state.find(t.things.Route, p.item)[f.Key] == true {
+			kind = "ask"
 		}
 		if f := t.things.field(c.Days); f != nil {
 			wait = max(0, num(full.state.find(t.things.Route, p.item)[f.Key]))

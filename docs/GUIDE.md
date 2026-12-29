@@ -275,6 +275,15 @@ The values come from the line and from the new document, here the warehouse in `
 
 When somebody picks another warehouse in the form, `lines.js` changes the suggestions along with it. An amount that person typed stays. The [preview](#show-the-outcome-first) of the action returns the new amounts in `suggested`.
 
+`Follows` names amounts of the new document that a suggestion depends on. Materials then follow the number of units that a person receives:
+
+```json
+"Inputs": ["mil_quantity"], "Nonzero": "mil_quantity", "Follows": ["mis_good"], "Most": "$wom_needed",
+"Values": {"mil_wom_fk": "$wom_id", "mil_quantity": "= max(wom_per * mis_good - wom_issued, 0)"}
+```
+
+The action has to ask for those amounts in its own `Inputs`. The form changes the suggestions along with them, and an amount that somebody typed stays.
+
 `Most` offers a line although its suggestion is zero. Give the amount that can be chosen at most, such as `"Most": "$wom_issued"` for materials that can go back into stock. The form then shows every line that has something to return.
 
 A second rule without `Each` and `Inputs` adds one line of its own to the chosen ones, such as the shipping cost of a supplier. It is left out when nothing is chosen, and with `Nonzero` when its amount is zero.
@@ -511,6 +520,8 @@ These settings belong to a field that refers to another record, except `apart`.
 - `"differs": "trf_whs_from_fk"` refuses the record that the other field already names, such as a transfer to the warehouse it starts from. With the id of the record itself, such as `"differs": "iss_id"`, a record cannot name itself. An action that offers `Choices` leaves it out.
 - `"apart": "pye_until"` belongs to the first day of a record and names its last one. The server then refuses a record that covers a day of another one, such as two years that overlap.
 - `"unless": "tim_iss_fk"` asks for this optional field or the other one, such as hours on a project or on an issue. Without either, the server refuses the record.
+- `"common": true` next to [`agrees`](#keep-linked-values-together) also accepts a record without that value. With `"agrees": {"sol_acc_fk": "prd_acc_fk"}`, a product that belongs to one customer goes only on orders of that customer, and a product of nobody goes on every order. It is judged again when the change is complete, so the customer of an order cannot change while its lines need the one before.
+- `"rests": "prd_onhand"` keeps a value as it is until that amount of the record is zero, such as the owner of goods that are in stock. It works for any field, not only for links.
 - `"loose": true` says that the link is a habit. When two records link to the same kind of record, such as a delivery and its order to a customer, the server refuses them if they name different ones. The usual supplier of a product is loose, so a price or a problem can name another supplier. Forms follow the same rule: once a customer is chosen, they offer only the orders of that customer.
 - `"cleared": true` lets people remove a document line that this optional link refers to. The link becomes empty and the record stays.
 
@@ -2328,9 +2339,10 @@ A number field with `"is": "Fail"` in `judges` is 1 when the check failed. A par
 
 - `Least` is what should stay in stock, `Lot` the smallest amount worth ordering and `Days` how long it takes to get the item.
 - `Together` puts needs of the same item within that many days in one order.
+- `Given` names a yes/no field of items that customers bring. The plan gives those the `kind` `ask`, because nobody buys them.
 - An item that is made needs its parts before it starts, so the plan goes through the structure from top to bottom.
 
-In a page, `proposals "materials"` returns `rows` with the `kind` (`make` or `buy`), `quantity`, `start`, `due`, whether it is `late`, and the `reasons` behind it. `sooner` lists what is already coming, but after the day it is needed. The API has it at `/api/supply/materials` and MCP as `supply`. Nothing is saved until a person turns a row into a document with an action.
+In a page, `proposals "materials"` returns `rows` with the `kind` (`make`, `buy` or `ask`), `quantity`, `start`, `due`, whether it is `late`, and the `reasons` behind it. `sooner` lists what is already coming, but after the day it is needed. The API has it at `/api/supply/materials` and MCP as `supply`. Nothing is saved until a person turns a row into a document with an action.
 
 ### Fit work into the hours of a day
 

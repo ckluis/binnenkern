@@ -122,6 +122,13 @@ type Field struct {
 	// written on has to belong to the project of those hours. The id of this record
 	// asks for a record of its own, such as one of the units of this product.
 	Agrees map[string]string `json:"agrees,omitempty"`
+	// Common lets a linked record without that value agree with every record. A
+	// product that belongs to one customer is only for that customer, and one that
+	// belongs to nobody is for all of them.
+	Common bool `json:"common,omitempty"`
+	// Rests names an amount of this record that has to be zero before the value
+	// can change, such as the stock of a product before it gets another owner.
+	Rests string `json:"rests,omitempty"`
 	// Loose is a link that says nothing about the records that link here. A
 	// product has a usual supplier, and others can sell it too.
 	Loose bool `json:"loose,omitempty"`
