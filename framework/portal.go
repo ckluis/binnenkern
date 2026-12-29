@@ -553,7 +553,7 @@ func (a *Engine) openLobby() error {
 	}
 	// This engine knows no record, no role and none of the settings for people
 	// who work here. All it can do is to check a password.
-	a.lobby = &Engine{external: true, door: b, opt: Options{AppPrefix: prefix, Accounts: true, Dir: a.opt.Dir, Address: a.opt.Address, Mailer: a.opt.Mailer, Now: a.opt.Now}}
+	a.lobby = &Engine{external: true, door: b, opt: Options{AppPrefix: prefix, Accounts: true, Dir: a.opt.Dir, Address: a.opt.Address, Mailer: a.opt.Mailer, Now: a.opt.Now, TimeZone: a.opt.TimeZone}}
 	a.lobby.config.Name = p.Title
 	a.lobby.config.Accounts = &Accounts{Style: p.Style}
 	return nil

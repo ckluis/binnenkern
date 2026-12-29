@@ -640,6 +640,9 @@ func (v *scoped) narrowed(route, key string, value any, fits func(Row) bool, tes
 // counts them, so a value stays known until no record holds it.
 type vocabulary struct {
 	count map[string]int
+	// shut counts the values that are more private than the name of somebody.
+	// They leave a text also when a person typed them.
+	shut map[string]int
 	// The lengths of the known values that begin with a prefix.
 	starts map[string]map[int]int
 }
@@ -663,6 +666,21 @@ func fold(v string) string {
 		}
 		return low
 	}, v)
+}
+
+// learn counts a value of a field.
+func (w *vocabulary) learn(f Field, value string, n int) {
+	w.add(value, n)
+	if f.Private && len(value) >= wordStart {
+		if w.shut == nil {
+			w.shut = map[string]int{}
+		}
+		if v := fold(value); w.shut[v]+n > 0 {
+			w.shut[v] += n
+		} else {
+			delete(w.shut, v)
+		}
+	}
 }
 func (w *vocabulary) add(value string, n int) {
 	if len(value) < 4 {
@@ -701,27 +719,30 @@ func (w *vocabulary) add(value string, n int) {
 func (w *vocabulary) replace(r Resource, before, after Row) {
 	for i := range r.Fields {
 		if f := &r.Fields[i]; privateWord(*f) && before[f.Key] != after[f.Key] {
-			w.add(argString(before, f.Key), -1)
-			w.add(argString(after, f.Key), 1)
+			w.learn(*f, argString(before, f.Key), -1)
+			w.learn(*f, argString(after, f.Key), 1)
 		}
 	}
 }
 
 // match gives the length of the longest known value at the start of a folded
-// text.
-func (w *vocabulary) match(v string) int {
+// text, apart from those that may stay.
+func (w *vocabulary) match(v string, stays func(string) bool) int {
 	best := 0
 	for n := 1; n <= min(wordStart, len(v)); n++ {
 		for size := range w.starts[v[:n]] {
 			// A key shorter than the prefix is a whole value.
-			if size > best && size <= len(v) && (n == wordStart || size == n) && w.count[v[:size]] > 0 {
+			if size > best && size <= len(v) && (n == wordStart || size == n) && w.count[v[:size]] > 0 && (stays == nil || !stays(v[:size])) {
 				best = size
 			}
 		}
 	}
 	return best
 }
-func (w *vocabulary) redact(v string) string {
+func (w *vocabulary) redact(v string) string { return w.redactBut(v, nil) }
+
+// redactBut leaves the values that may stay. It gets each one folded.
+func (w *vocabulary) redactBut(v string, stays func(string) bool) string {
 	if w == nil || len(w.count) == 0 || v == "" {
 		return v
 	}
@@ -741,7 +762,7 @@ func (w *vocabulary) redact(v string) string {
 		return
 	}
 	for i := 0; i < len(target); {
-		n := w.match(folded[at:])
+		n := w.match(folded[at:], stays)
 		if n == 0 {
 			at += len(string(target[i]))
 			i++
@@ -768,11 +789,11 @@ func (a *Engine) secrets(s *State) *vocabulary {
 		for _, f := range r.Fields {
 			if privateWord(f) {
 				if h := s.distant(r.Route); h != nil {
-					h.values(f, func(v string) { w.add(v, 1) })
+					h.values(f, func(v string) { w.learn(f, v, 1) })
 					continue
 				}
 				for _, x := range s.all(r.Route) {
-					w.add(argString(x, f.Key), 1)
+					w.learn(f, argString(x, f.Key), 1)
 				}
 			}
 		}
@@ -807,7 +828,7 @@ func (a *Engine) introduced(s *State, known *vocabulary) *vocabulary {
 			for j := range r.Fields {
 				if f := &r.Fields[j]; privateWord(*f) {
 					if v := argString(x, f.Key); len(v) >= 4 && known.count[fold(v)] == 0 {
-						w.add(v, 1)
+						w.learn(*f, v, 1)
 					}
 				}
 			}

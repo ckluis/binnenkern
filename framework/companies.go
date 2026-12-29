@@ -702,6 +702,20 @@ func (a *Engine) catchUpWithFirst(ctx context.Context) error {
 			told = append(told, x)
 		}
 	}
+	// Who is removed there leaves the conversations here in which somebody typed
+	// the name. This company still has it.
+	gone := &vocabulary{}
+	for _, x := range told {
+		before := a.state.find(x.route, x.id)
+		if before == nil || x.values == nil {
+			continue
+		}
+		for _, f := range a.main().resource(x.route).Fields {
+			if after, shared := x.values[f.Key]; privateWord(f) && shared && (after == nil || after == removedValue(x.id)) {
+				gone.add(argString(before, f.Key), 1)
+			}
+		}
+	}
 	revision, tops := main.state.Revision, map[string]int{}
 	for _, route := range a.config.Companies.Shared {
 		tops[route] = max(main.state.Sequences[route], main.state.last(route))
@@ -747,6 +761,11 @@ func (a *Engine) catchUpWithFirst(ctx context.Context) error {
 			continue
 		}
 		if _, e = a.runCleanup(Row{"operation": "pseudonymize", "resource": x.route, "id": float64(x.id)}, a.now(), true); e != nil {
+			return e
+		}
+	}
+	if s := a.state.clone(); len(a.eraseTyped(&s, gone)) > 0 {
+		if e = a.commit(s); e != nil {
 			return e
 		}
 	}

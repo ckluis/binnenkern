@@ -185,7 +185,8 @@ func (a *Engine) timeline(route string, id int) ([]Row, error) {
 var catalogZones sync.Map
 
 // ZoneField is where the time zone of the application is kept, on the first
-// record of a list such as the company. Empty means the TimeZone of the app.
+// record of a list such as the company. Empty means the TimeZone of the app,
+// and without that the one of the server.
 type ZoneField struct{ Resource, Field string }
 
 func (a *Engine) checkZone() error {
@@ -205,7 +206,7 @@ func (a *Engine) checkZone() error {
 
 // location is the time zone in which a day begins and people read the clock.
 func (a *Engine) location() *time.Location {
-	name := a.config.TimeZone
+	name := cmp.Or(a.config.TimeZone, a.main().opt.TimeZone)
 	if z := a.config.Zone; z != nil {
 		main := a.main()
 		if r := main.resource(z.Resource); r != nil {

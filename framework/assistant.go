@@ -244,6 +244,74 @@ func (d *clerk) of(s *State, chat int) []Row {
 	return out
 }
 
+// askedIn gives, for a record of a conversation, everything that its owner
+// asked there, folded. A name that somebody typed is theirs to use: it goes to
+// the model and stays in what the model proposes with it. Other records give
+// nothing.
+func (a *Engine) askedIn(s *State) func(route string, x Row) string {
+	d := a.clerk()
+	if d == nil {
+		return func(string, Row) string { return "" }
+	}
+	kept := map[int]string{}
+	return func(route string, x Row) string {
+		chat := 0
+		switch route {
+		case d.chats.Route:
+			chat = num(x["id"])
+		case d.turns.Route:
+			chat = num(x[d.chat])
+		default:
+			return ""
+		}
+		said, done := kept[chat]
+		if !done {
+			var all []string
+			for _, y := range s.where(d.turns.Route, d.chat, float64(chat)) {
+				if y[d.kind] == turnQuestion {
+					all = append(all, fold(argString(y, d.text)))
+				}
+			}
+			said = strings.Join(all, "\n")
+			kept[chat] = said
+		}
+		return said
+	}
+}
+
+// eraseTyped takes values that are removed out of the conversations in which
+// somebody typed them.
+func (a *Engine) eraseTyped(s *State, gone *vocabulary) (out []erased) {
+	d := a.clerk()
+	if d == nil || len(gone.count) == 0 {
+		return nil
+	}
+	clean := func(r *Resource, names ...string) {
+		done := map[int][]string{}
+		for _, name := range names {
+			f := a.physical(*r).field(name)
+			for _, x := range slices.Clone(a.holding(s, r.Route, *f, gone, true)) {
+				id, was := num(x["id"]), argString(x, f.Key)
+				// The mark can be longer than the name.
+				if text := gone.redact(was); text != was {
+					text = cut(text, f.Limit)
+					y := s.edit(r.Route, id)
+					if y[f.Key] = text; done[id] == nil {
+						y["version"] = float64(num(y["version"]) + 1)
+					}
+					done[id] = append(done[id], name)
+				}
+			}
+		}
+		for _, id := range slices.Sorted(maps.Keys(done)) {
+			out = append(out, erased{r.Route, id, done[id]})
+		}
+	}
+	clean(d.chats, d.Chats.Title)
+	clean(d.turns, d.Turns.Text, d.Turns.Data)
+	return out
+}
+
 func (d *clerk) add(s *State, chat int, kind, text string, data any, state string) (int, error) {
 	t := d.Turns
 	in := Row{t.Chat: float64(chat), t.Kind: kind, t.At: d.full.now().UTC().Format(time.RFC3339Nano)}
@@ -868,6 +936,7 @@ A question can say what is on the screen. This and here in the question mean tha
 Read a record before you propose to change it, and send the version you read.
 The fields under not_shown are private. You never see what is in them, so do not say that they are empty or missing. Say that you cannot see them, and that the page of the record shows them to whoever may.
 [redacted] stands for something private that was taken out of a text, such as the name or address of a person. When a question has it, ask for the number of the record.
+A name that the person wrote is there to use, such as in the text of a task. Searches do not look in private names, so when one finds nobody, do not say that this person is not there. Ask for the number of the record if you need it.
 Before you say that something cannot be done, use find with the kind of record, such as task. Its to_edit changes the fields of a record, and its to_add makes a new one. A list without them has no fields that this person may change directly.
 Answer briefly, in the language of the question, in plain words. Use short lists with - and **bold** where it helps. Do not use headings, tables or links.
 `)
@@ -1267,7 +1336,7 @@ func (a *Engine) outcome(c ModelCall, out any) string {
 }
 
 // proposal is what a person sees of a change before deciding.
-func (a *Engine) proposal(c ModelCall) Row {
+func (a *Engine) proposal(c ModelCall, waits bool) Row {
 	out := Row{"title": a.word(c.Name), "record": Row(nil), "fields": []Row{}}
 	lines := []Row{}
 	show := func(r *Resource, f *Field, v any) string {
@@ -1343,7 +1412,11 @@ func (a *Engine) proposal(c ModelCall) Row {
 	if x != nil {
 		out["record"] = a.found(*r, x)
 	}
-	named := map[string]bool{}
+	// What it was before is there until it is done, as far as the reader sees it.
+	was, named := Row{}, map[string]bool{}
+	if x != nil && waits {
+		was = a.projection(*r, r.project(x, a.policy == nil), a.policy == nil, false)
+	}
 	for _, key := range sortedKeys(c.In) {
 		if slices.Contains(skip, key) {
 			continue
@@ -1361,8 +1434,9 @@ func (a *Engine) proposal(c ModelCall) Row {
 		if r != nil && f == nil && slices.Contains(a.linesOf(r.Route), key) {
 			line["to"] = rows(key, c.In[key])
 		}
-		if f != nil && x != nil && edits {
-			if line["from"] = show(r, f, x[f.Key]); line["from"] == line["to"] {
+		if v, sees := was[key]; sees && f != nil && v != "[masked]" {
+			if line["from"] = show(r, f, v); line["from"] == line["to"] {
+				named[key] = true
 				continue
 			}
 		}
@@ -1375,7 +1449,63 @@ func (a *Engine) proposal(c ModelCall) Row {
 			}
 		}
 	}
+	if edits && x != nil && waits {
+		lines = append(lines, a.alongside(r, x, c.In, show)...)
+	}
 	out["fields"] = lines
+	return out
+}
+
+// alongside is what a change of one record also changes on another, because the
+// next step of a parent and its first open child are the same thing.
+func (a *Engine) alongside(r *Resource, x, in Row, show func(*Resource, *Field, any) string) (out []Row) {
+	c := a.config.Rollup
+	if c == nil {
+		return nil
+	}
+	given := func(key string) (any, bool) {
+		for _, f := range r.Fields {
+			if f.Key == key {
+				v, ok := in[f.Name]
+				return v, ok
+			}
+		}
+		return nil, false
+	}
+	add := func(route string, id int, from, to string) {
+		other := a.resource(route)
+		if other == nil || !a.reads(route, id) {
+			return
+		}
+		y := a.state.find(route, id)
+		if v, ok := given(from); ok && y != nil {
+			for _, f := range other.Fields {
+				if f.Key == to && v != y[to] {
+					out = append(out, Row{"label": a.sayWith("{1}, also on {2}", f.Label, numberOf(other, id)+" "+a.recordTitle(*other, y)), "from": show(other, &f, y[to]), "to": show(other, &f, v)})
+				}
+			}
+		}
+	}
+	switch r.Route {
+	case c.Parent:
+		if id := num(x[c.Link]); id > 0 {
+			add(c.Child, id, c.Text, c.Title)
+			add(c.Child, id, c.Date, c.Due)
+		}
+	case c.Child:
+		id := num(x[c.Foreign])
+		p := a.main().state.find(c.Parent, id)
+		if p == nil || num(p[c.Link]) != num(x["id"]) {
+			return nil
+		}
+		// With another day or parent, another one can become the next.
+		for _, key := range []string{c.Due, c.Done, c.Foreign} {
+			if v, ok := given(key); ok && v != x[key] {
+				return nil
+			}
+		}
+		add(c.Parent, id, c.Title, c.Text)
+	}
 	return out
 }
 
@@ -1500,7 +1630,7 @@ func (a *Engine) assisted(id int) Row {
 		case turnLook:
 			item["text"] = a.looked(c)
 		case turnChange:
-			item["change"], item["html"] = a.proposal(c), a.answerHTML(text, people)
+			item["change"], item["html"] = a.proposal(c, argString(y, d.done) == changeWaiting), a.answerHTML(text, people)
 		}
 		items = append(items, item)
 	}

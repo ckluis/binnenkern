@@ -503,6 +503,10 @@ type Options struct {
 	// Develop shows a saved page, component, style or script in pages that are
 	// already open. The dev command sets it.
 	Develop bool
+	// TimeZone is where the server stands, such as America/Chicago. It counts
+	// when neither the application nor the company says which zone is theirs.
+	// Empty means UTC.
+	TimeZone string
 	// Now replaces the clock of this computer in tests.
 	Now func() time.Time `json:"-"`
 	// Mailer sends email. Without it, an email is written and kept.
