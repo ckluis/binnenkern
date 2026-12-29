@@ -586,8 +586,10 @@ func (a *Engine) agreeing(s *State, r Resource, f Field, before, x Row) error {
 		if to == nil || to[target.field(theirs).Key] == x[g.Key] || f.Common && to[target.field(theirs).Key] == nil {
 			continue
 		}
-		if f.Common && f.Refusal != "" {
-			return fmt.Errorf("%s: %s", a.recordTitle(*target, to), f.Refusal)
+		if owner := a.resource(g.Ref); f.Common && owner != nil {
+			if x := s.find(owner.Route, num(to[target.field(theirs).Key])); x != nil {
+				return fmt.Errorf("%s is only for %s", a.recordTitle(*target, to), a.recordTitle(*owner, x))
+			}
 		}
 		return fmt.Errorf("%s: %s has another %s", f.Label, a.recordTitle(*target, to), strings.ToLower(g.Label))
 	}

@@ -47,9 +47,10 @@ func (a *Engine) checkWorked(target *Field, sum string, made []string, from ...*
 	x.walk(func(n *formula) {
 		switch n.op {
 		case 'f':
-			// It takes no amount in a currency that a record chose.
+			// A yes counts as one. It takes no amount in a currency that a record
+			// chose.
 			reads++
-			good = good && a.checkValue(&Field{Type: "number", Signed: true, Unit: target.Unit}, "$"+n.name, made, from...)
+			good = good && (a.checkValue(&Field{Type: "number", Signed: true, Unit: target.Unit}, "$"+n.name, made, from...) || a.checkValue(&Field{Type: "boolean"}, "$"+n.name, made, from...))
 		case 's', 'h', 'g', 'e', equalChoice:
 			good = false
 		}

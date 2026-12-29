@@ -74,10 +74,10 @@ func TestEntrusted(t *testing.T) {
 
 	// They go into work for their owner only, next to what belongs to nobody.
 	const batch = `{"bat_name":"Bread","bat_goo_made_fk":2,"bat_rcp_fk":2,"bat_quantity":4%s}`
-	holds(t, d.post("boss", "/api/batches", fmt.Sprintf(batch, ``), 422), "Flour has another for")
-	holds(t, d.post("boss", "/api/batches", fmt.Sprintf(batch, `,"bat_usr_fk":1`), 422), "Flour has another for")
+	holds(t, d.post("boss", "/api/batches", fmt.Sprintf(batch, ``), 422), "Flour is only for Ben")
+	holds(t, d.post("boss", "/api/batches", fmt.Sprintf(batch, `,"bat_usr_fk":1`), 422), "Flour is only for Ben")
 	d.post("boss", "/api/batches", fmt.Sprintf(batch, `,"bat_usr_fk":2`), 200)
-	holds(t, patch("/api/batches/1", `{"bat_usr_fk":1}`, 422), "Flour has another for")
+	holds(t, patch("/api/batches/1", `{"bat_usr_fk":1}`, 422), "Flour is only for Ben")
 
 	// The amounts follow the units that a person enters, up to what is asked.
 	version := func() string {
