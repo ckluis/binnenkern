@@ -4232,14 +4232,14 @@ When you add fields, formulas or tables to an app, its saved records are brought
 - A new required field takes the value it copies with `from`, or else its `default`. If it has neither, the upgrade stops and names the field and the number of records.
 - A new required link can look for its record with `infer`. `{"match": {"txc_rate": "sol_rate"}, "add": {"txc_name": "{txc_rate}% tax"}}` links each line to the tax code with its rate, and adds that code when there is none. An optional link takes `"look": true` instead: it is filled when exactly one record matches, and stays empty otherwise.
 - Documents that get instalments keep their due date and have one part. New terms count from the next document.
-- Formulas are calculated again.
+- Formulas are calculated again, and everything that is worked out from them.
 - When a record in `Records` gives a value for the new field, that record takes it instead of the default.
 - `Records` in app.json lists reference records that the rules rely on, by resource, such as the accounts a workflow posts to. Each one needs its id. Missing ones are added to new and existing workspaces. Existing ones are never overwritten. A record that people made can already have that number. Give the listed one a value in a field with `"derived": true` and `"unique": true`, which nobody else can write. The app then knows it by that value, gives it the next free number when its own is taken, and your views and rules look for the value instead of the number. Where people number records themselves, one of theirs can already have that number. `(shipped "ledger" .lac_id).lac_name` is what the app calls it, so a page can say that the app writes there too.
 - An existing field can become a calculated one, become optional, stop being unique or allow longer text.
 - A restricted field can become personal when its subject and purpose stay the same. From then on, roles with that purpose see it.
 - Each changed record gets a new version, so a form opened before the upgrade cannot overwrite it.
 
-A file workspace upgrades when it opens, and the file itself changes at the next save. Copy it first if you may need to go back. For PostgreSQL, compare the files of the app with the database, then apply the version that the plan prints:
+A file workspace upgrades when it opens, and the file itself changes at the next save. The file says which definitions its calculated values come from. Formulas are calculated again only when `app.json`, `registry.json` or the fields of an administrator are different, so an unchanged workspace starts without that work. A saved record that breaks a rule with its new value, such as a `minimum`, stops the start and is named. The file then stays as it was. Copy it first if you may need to go back. For PostgreSQL, compare the files of the app with the database, then apply the version that the plan prints:
 
 ```bash
 go run ./cmd/binnenkern plan -app path/to/app

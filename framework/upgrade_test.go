@@ -304,3 +304,98 @@ func TestUpgradeDatabase(t *testing.T) {
 		}
 	}
 }
+
+// reformed gives the test app another way to work out the net amount.
+func reformed(t *testing.T, dir, formula string) {
+	t.Helper()
+	var model []object
+	edit(t, filepath.Join(dir, "registry.json"), &model, func() {
+		for _, r := range model {
+			for _, f := range r["fields"].([]any) {
+				if f := f.(object); f["name"] == "sol_net" {
+					f["formula"] = formula
+				}
+			}
+		}
+	})
+}
+
+// A formula that changed counts for the records of a file too, with everything
+// that is worked out from it. Without a change nothing is worked out again.
+func TestUpgradeFormula(t *testing.T) {
+	dir, _ := books(t)
+	o := bk.Options{Dir: dir, File: filepath.Join(t.TempDir(), "state.json")}
+	a := open(t, o)
+	a.do("POST", "/api/orders", before, 200)
+	has(t, a.get("/api/orders/2"), `"sol_net":59.97`, `"sor_net":64.97`, `"sor_version":1`)
+
+	reformed(t, dir, "sol_quantity * sol_price * 2")
+	a = open(t, o)
+	has(t, a.get("/api/orders/2"), `"sol_net":119.94`, `"sor_net":129.94`, `"sor_version":2`)
+	a.do("PATCH", "/api/orders/2", `{"sor_version":1,"sor_name":"Stale"}`, 409)
+	a.do("PATCH", "/api/orders/1", `{"sor_version":2,"sor_name":"First"}`, 200)
+
+	// The value below is one that no formula gives. It stays while the
+	// definitions do, so opening did not go over the records.
+	saved := func(change func(object)) {
+		t.Helper()
+		var s object
+		edit(t, o.File, &s, func() { change(s) })
+	}
+	net := func(s object) object {
+		for _, x := range s["rows"].(object)["orders"].([]any) {
+			if x := x.(object); x["id"] == 2.0 {
+				return x
+			}
+		}
+		t.Fatal("order 2 is not in the file")
+		return nil
+	}
+	saved(func(s object) { net(s)["net"] = 7.0 })
+	has(t, open(t, o).get("/api/orders/2"), `"sor_net":7,`, `"sor_version":2`)
+
+	// A file from before says nothing about its formulas.
+	saved(func(s object) {
+		if s["worked"] == nil {
+			t.Fatal("the file does not say which formulas it has")
+		}
+		delete(s, "worked")
+	})
+	has(t, open(t, o).get("/api/orders/2"), `"sor_net":129.94`, `"sor_version":3`)
+
+	// A value that the new formula may not give stops the start, and leaves the
+	// file as it is.
+	was, _ := os.ReadFile(o.File)
+	reformed(t, dir, "sol_quantity * sol_price * (0 - 1)")
+	if _, e := bk.Open(o); e == nil {
+		t.Fatal("a net amount below zero was accepted")
+	} else {
+		t.Log(e)
+	}
+	if now, _ := os.ReadFile(o.File); string(now) != string(was) {
+		t.Fatal("the file changed")
+	}
+}
+
+// A database made from a file of an earlier version gets the values of today.
+// Set BK_IMPORT_TEST_DATABASE to an empty database.
+func TestImportFormula(t *testing.T) {
+	url := os.Getenv("BK_IMPORT_TEST_DATABASE")
+	if url == "" {
+		t.Skip("set BK_IMPORT_TEST_DATABASE")
+	}
+	dir, _ := books(t)
+	o := bk.Options{Dir: dir, File: filepath.Join(t.TempDir(), "state.json")}
+	open(t, o).do("POST", "/api/orders", before, 200)
+	reformed(t, dir, "sol_quantity * sol_price * 2")
+	o.DatabaseURL, o.InitDatabase, o.ImportState = url, true, true
+	for range 2 {
+		a, e := bk.Open(o)
+		if e != nil {
+			t.Fatal(e)
+		}
+		has(t, (&suite{t, a.Handler(), ""}).get("/api/orders/2"), `"sol_net":119.94`, `"sor_net":129.94`)
+		a.Close()
+		o.InitDatabase, o.ImportState = false, false
+	}
+}

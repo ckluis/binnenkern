@@ -413,6 +413,28 @@ func TestOwnFieldsStay(t *testing.T) {
 	if x := a.one("customers/1"); x["cus_x_old"] != "Kept" || x["cus_code"] != "H" {
 		t.Fatal(x)
 	}
+	// Adding a formula says in the file which definitions it has now, so the
+	// next start has nothing to work out.
+	a.own(200, `{"op":"add","resource":"customers","kind":"amount","label":"Deposit"}`)
+	a.own(200, `{"op":"add","resource":"customers","kind":"formula","label":"Twice","formula":"[Deposit] * 2"}`)
+	worked := func() any {
+		var s map[string]any
+		text, e := os.ReadFile(o.File)
+		if e == nil {
+			e = json.Unmarshal(text, &s)
+		}
+		if e != nil || s["worked"] == nil {
+			t.Fatal(e, "the file does not say which formulas it has")
+		}
+		return s["worked"]
+	}
+	was := worked()
+	a = open1()
+	x := a.one("customers/1")
+	a.do("PATCH", "/api/customers/1", fmt.Sprintf(`{"cus_version":%v,"cus_code":"I"}`, x["cus_version"]), 200)
+	if worked() != was {
+		t.Fatal("the next start took the definitions for other ones")
+	}
 }
 
 // Every company has the same fields. The values of a shared list are shared,
