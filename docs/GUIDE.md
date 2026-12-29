@@ -2837,6 +2837,44 @@ jln_change * is(jln_held, USD) + jln_foreign * same(jln_held, jln_currency) * (1
 
 **Older data.** A new field can start with what another one held: `"was": "pay_amount"` on `pay_home`. A record in another currency starts with the default instead.
 
+### Let the exchange rates arrive
+
+The European Central Bank publishes what a euro is worth on every working day, for free and without an account. Name the list with rates, and a record that remembers what is turned on. Nothing is asked until a person turns it on.
+
+```json
+"Singles": ["rate_feeds"],
+"DailyRates": {
+  "Resource": "rates", "Currency": "rte_currency", "From": "rte_from", "Worth": "rte_worth",
+  "Given": "rte_given", "Note": "rte_note", "Roles": ["finance"], "Page": "rates",
+  "Settings": {"Resource": "rate_feeds", "On": "rtf_on", "Currencies": "rtf_currencies", "New": "rtf_new",
+    "Day": "rtf_day", "Checked": "rtf_checked", "Problem": "rtf_problem", "Person": "rtf_usr_fk"}
+}
+```
+
+The list has one rate per currency and day, so `rte_from` has `"within": ["rte_currency"]`. `Worth` is what one unit is worth in `AccountingCurrency`. `Given` is a date that is `derived` and `optional`. It holds the day on which the bank published the rate, and `Note` shows how it was worked out, such as `ECB: 1 EUR = 1.0662 USD = 0.83415 GBP`. `Roles` can turn it on besides an administrator. The record under `Settings` is under `Singles`, and only this feature reads and writes it.
+
+**In a page**, `daily_rates` gives `on`, `may`, `currencies` with a `code` each, `chosen`, `day`, `checked` and `problem`. A form posts `do` with `on`, `off` or `read` to `/api/daily-rates`, and `currency` once for each that is chosen.
+
+**What a person enters stays.** An existing rate for a currency and a day is never changed or removed. A rate that arrived and that a person changes becomes theirs, so its day and note are cleared. Leave out a currency for which you keep one rate for a month, because a rate counts until the next one.
+
+| What happens | What it does |
+| --- | --- |
+| The bank publishes in the afternoon | The rate counts from the next day. A day never gets a second rate after documents have used the first. |
+| A weekend or a holiday | The last rate goes on. |
+| It is turned on, or a currency is added | It starts with the rate that counts today. |
+| The bank does not answer | It is asked again every hour. After a day the page and the inbox of `Roles` say so. |
+| The server was off, or the bank was away | The working days that were missed are filled in, up to 90 days. |
+| It was turned off for a while | The days in between stay as they are. |
+| The bank has no rate for a currency | The others arrive, and the page names the missing one. If the books are in such a currency, no rates arrive. |
+| A rate is more than a fifth away from the one before it | It is not used. A person looks and enters the right one. |
+| The answer is no list of rates, or one value in it is odd | Nothing of it is used. |
+
+**Several companies.** The first company asks the bank. The others get the rates through [`Rates`](#give-a-company-books-in-another-currency), worked out for their own books.
+
+**What the rates are for.** The bank publishes them for information only, and advises against using them for transactions. Say in the page that the bank is the source and that you worked the rates out from it. The rate at which money is really exchanged is another one, so let a payment have its own.
+
+**To test.** `BINNENKERN_RATES_ADDRESS`, or `RatesAddress` in the options, names a stand-in such as `http://127.0.0.1:8492/`. With `BINNENKERN_SCHEDULES=off` nothing is asked.
+
 ### Keep several companies in one workspace
 
 Two companies with the same owner need books that never mix, and one list of customers. Name the record that describes a company, and the lists that all of them use.
