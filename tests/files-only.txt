@@ -10,3 +10,4 @@ TestKeyIsKeptEncrypted  # looks in the file with the data
 TestFitting
 TestPassages
 TestAssistantStoresNoSecrets # reads the file; TestAssistantForgetsTypedNames has the rest with PostgreSQL
+TestRatesBrokenCompany
