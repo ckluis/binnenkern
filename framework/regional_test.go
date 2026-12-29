@@ -60,6 +60,9 @@ func TestRegionalContext(t *testing.T) {
 		t.Fatal(ctx)
 	}
 	x := a.as(Identity{Role: "admin", Login: "local", Preferences: Preferences{Zone: "America/Los_Angeles", Locale: "nl-NL"}})
+	if x.monthName("2026-05-09") != "mei 2026" || x.monthName(nil) != "" {
+		t.Fatal(x.monthName("2026-05-09"), x.monthName(nil))
+	}
 	if x.viewerDate("2026-01-01T00:01:00Z") != "31-12-2025" || x.viewerDate("2026-01-01") != "01-01-2026" || x.localDate("2026-01-01T00:01:00Z") != "2026-01-01" {
 		t.Fatal("date drift")
 	}

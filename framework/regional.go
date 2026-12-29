@@ -233,6 +233,15 @@ func (a *Engine) viewerDate(s any) string {
 	return d.Format(layout)
 }
 
+// monthName writes the month of a date with its year, in the language of the
+// reader.
+func (a *Engine) monthName(s any) string {
+	if d, e := time.Parse(time.DateOnly, fmt.Sprint(s)); e == nil {
+		return a.when(d, "January 2006")
+	}
+	return ""
+}
+
 // fullDate always names the year, as a document on paper has to.
 func (a *Engine) fullDate(s any) string {
 	layout := a.config.Regions[a.execution().Locale].DateFormat

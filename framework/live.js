@@ -687,12 +687,30 @@ document.addEventListener('drop',e=>{
  e.preventDefault()
  if(lane.contains(drag))return
  if(lane.dataset.ask){
-  const form='#'+lane.dataset.ask+'-'+drag.dataset.key
-  show(linkIn(drag).href+form).then(()=>{if(!one(form,outlet))notice(say('This is not possible for this record now.'))})
+  // A lane can name several steps. The first one that this record can take opens.
+  const [form,...others]=lane.dataset.ask.split(' ').map(x=>'#'+x+'-'+drag.dataset.key)
+  show(linkIn(drag).href+form).then(()=>{
+   if(one(form,outlet))return
+   const other=others.find(x=>one(x,outlet))
+   if(other)arrive(outlet,other)
+   else notice(say('This is not possible for this record now.'))
+  })
  }
  else submit(drag.dataset.action,new URLSearchParams([[drag.dataset.version,drag.dataset.revision],[lane.dataset.field,lane.dataset.lane],...new URLSearchParams(lane.dataset.with||''),...new URLSearchParams(drag.dataset.also||'')]))
 })
 document.addEventListener('dragend',()=>{drag=null;for(const el of all('.over'))el.classList.remove('over')})
+
+// One press answers every question of a form that has no answer yet. Those that
+// somebody answered stay as they are.
+document.addEventListener('click',e=>{
+ const button=e.target.closest('[data-answers]')
+ if(!button?.form)return
+ const open=all('input[type=radio]',button.form).filter(x=>x.value===button.dataset.answers&&!x.disabled&&!all('input[type=radio]',button.form).some(y=>y.name===x.name&&y.checked))
+ for(const x of open){
+  x.checked=true
+  for(const type of ['input','change'])x.dispatchEvent(new Event(type,{bubbles:true}))
+ }
+})
 
 // Progressive collection controls. Each instance owns its filter and counts.
 function syncCollection(root) {

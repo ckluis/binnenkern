@@ -574,7 +574,7 @@ A transition can require a value, note when it happened, and clean up when the r
   "Stamp": "lostAt", "Require": "lossReason", "Clears": ["lossReason", "lostTo"]}]
 ```
 
-The rule holds for every client. To ask for the reason in a page, put `data-ask="lose_deal-12"` on the option of a `data-submit` list. Choosing it then opens the form with that id instead of saving. On a board, `data-ask="lose_deal"` on a `data-lane` opens the dropped record with its own form. A card can carry values of its own: `data-also="id=12&line=3"` on it goes along with the lane it lands in. Put `data-rail` on the element that scrolls when the lanes are not directly inside it, such as the cells of a table.
+The rule holds for every client. To ask for the reason in a page, put `data-ask="lose_deal-12"` on the option of a `data-submit` list. Choosing it then opens the form with that id instead of saving. On a board, `data-ask="lose_deal"` on a `data-lane` opens the dropped record with its own form. When the step depends on where the card came from, name them all, as in `data-ask="take_problem reopen_problem"`. The first one that the record can take opens. A card can carry values of its own: `data-also="id=12&line=3"` on it goes along with the lane it lands in. Put `data-rail` on the element that scrolls when the lanes are not directly inside it, such as the cells of a table.
 
 [The ERP](https://github.com/ckluis/binnenkern-erp) uses `Via` for orders, invoices, credit notes, bills, payments and its journal.
 
@@ -1608,6 +1608,7 @@ In a page, `attachments "orders" .sor_id` returns `items`, `count` and `may`. Th
 
 | Attribute | Effect |
 | --- | --- |
+| `data-answers="Pass"` | On a button in a form. Chooses this value for every question with round buttons that has no answer yet. Answers that somebody gave stay. |
 | `data-files="26214400"` | On a form for `/api/attachments` with a hidden `about` and a file input. Takes files dropped anywhere on the record and pictures from the clipboard. The value is the limit in bytes. |
 | `data-uploads` | The place in that form for the progress of each upload |
 | `data-pictures` and `data-look="NAME"` | A list, and the links in it that open as pictures one after the other |
@@ -3627,7 +3628,7 @@ A print can belong to another page. With `"Page": "aging"`, a role that opens `/
 
 A paper about a stretch of time, such as a statement, says so with `"Period": "month"`, `"quarter"` or `"year"`. The component then always finds a period in `query "period"`: the chosen one, or the current one of that kind. The page above the paper offers the recent months, quarters and years, and the file name ends with the period. An email about the record takes `period` too, from the address of the page and from the form that sends it. Its text can use `{period}`, and `compose` and `letters` give the period back as `.period`.
 
-Some template functions help. `fullDate` always shows the year, and `stamp` adds the time. `subtotals $rows "sil_rate" "sil_net" "sil_tax"` adds up rows per value, such as the tax per rate. `single` reads a one-record resource.
+Some template functions help. `fullDate` always shows the year, and `stamp` adds the time. `monthName` writes the month of a date in the language of the reader, such as December 2026. `subtotals $rows "sil_rate" "sil_net" "sil_tax"` adds up rows per value, such as the tax per rate. `single` reads a one-record resource.
 
 **One record for the whole app.** List a resource in `Singles` when there can only be one, such as the company at the top of an invoice. A second one is refused, and `single "company"` returns the record or nothing.
 

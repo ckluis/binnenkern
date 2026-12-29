@@ -99,3 +99,14 @@ test('a company next to the first has services below its own address',()=>{
   assert.equal(vm.runInContext("service('/api/inbox')",ctx),want)
  }
 })
+test('one press answers only the questions without an answer',()=>{
+ const heard={},box=(name,value,checked)=>({name,value,checked,disabled:false,sent:[],dispatchEvent(e){this.sent.push(e.type)}})
+ const boxes=[box('a','Pass',false),box('a','Fail',true),box('b','Pass',false),box('b','Fail',false)]
+ const document={currentScript:{dataset:{}},documentElement:{classList:{add(){}}},querySelector:()=>null,querySelectorAll:()=>[],addEventListener(type,run){(heard[type]??=[]).push(run)}}
+ const ctx=vm.createContext({document,window:{addEventListener(){}},setInterval(){},Event:class{constructor(type){this.type=type}}})
+ vm.runInContext(say+source,ctx)
+ const run=heard.click.find(x=>String(x).includes('data-answers')),form={querySelectorAll:()=>boxes},button={form,dataset:{answers:'Pass'}}
+ run({target:{closest:()=>button}})
+ assert.deepEqual(boxes.map(x=>x.checked),[false,true,true,false])
+ assert.deepEqual(boxes[2].sent,['input','change'])
+})
