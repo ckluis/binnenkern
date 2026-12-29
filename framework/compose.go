@@ -477,7 +477,11 @@ func (a *Engine) linesOfRule(s *State, source record, rule LineRule, made map[st
 	each := a.resource(rule.Each)
 	var rows []Row
 	if rule.Trail != nil {
-		for _, n := range a.trailOf(s, source, rule, values) {
+		numbers := a.trailOf(s, source, rule, values)
+		if t := a.tracing(rule.Trail.Of); t.Parties != nil && rule.Each == t.entries.Route {
+			rows, numbers = t.holders(s).with(numbers), nil
+		}
+		for _, n := range numbers {
 			if f := each.field(rule.Link); f.Key != "id" {
 				rows = append(rows, a.sameValues(s, each, Row{rule.Link: float64(n)}, a.config.Views[rule.Each][rule.Scope]...)...)
 			} else if x := s.find(each.Route, n); x != nil {

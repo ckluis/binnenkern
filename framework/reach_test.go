@@ -47,6 +47,7 @@ func TestReachIsChecked(t *testing.T) {
 		{`"Trail":{"Of":"numbers","Deep":"alm_deep"},"Link":"lot_id"`, `"Trail":{"Of":"numbers","Deep":"alm_deep"},"Link":"lot_goo_fk"`},
 		{`"Parties":{"Field":"ent_sal_fk"`, `"Parties":{"Field":"ent_in"`},
 		{`"Links":["mov_sal_fk",`, `"Links":["mov_goo_fk",`},
+		{`"Parties":{"Field"`, `"Undone":{"mov_gbk_fk":"mov_gbk_fk"},"Parties":{"Field"`},
 		{`"By":"mov_arr_fk"`, `"By":"mov_sal_fk"`},
 		{`"Trail":{"Of":"numbers","By":"mov_arr_fk","Deep":"alm_deep"},"Link":"lot_id"`, `"Trail":{"Of":"numbers","Deep":"alm_deep"},"Link":"lot_id"`},
 	} {

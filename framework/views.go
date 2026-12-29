@@ -814,7 +814,7 @@ func (v *view) functions(ctx Row) template.FuncMap {
 			}
 			return tidy(x / y)
 		},
-		"difference": func(x, y float64) float64 { return tidy(x - y) },
+		"difference": func(x, y any) float64 { return tidy(quantityOf(x) - quantityOf(y)) },
 		// up gives the next whole number, such as the boxes that hold it all.
 		"up":    func(x float64) float64 { return math.Ceil(tidy(x)) },
 		"lower": func(s string) string { return strings.ToLower(s) },

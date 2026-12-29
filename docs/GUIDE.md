@@ -2097,11 +2097,11 @@ In a page, `exploded "materials" .bom_id 10` returns the parts for ten units as 
 - `Prefix` numbers what arrives without a number, and `Shelf` is how many days a new batch keeps. `Held` is a view of the numbers that nobody may use.
 - `New` lists the links of moves that may bring new numbers. The text of `Counts` is everything found in a place. `Free` may also move held numbers.
 - `Back` finds what a move reverses, so that a return only takes numbers of that delivery. A return that is taken back in its turn has a link of its own here, and its numbers count as out again. `Among` limits a move to the numbers in a text, such as those of an inspection.
-- `Through` names documents that turn goods into others. A trail follows numbers across them.
+- `Through` names documents that turn goods into others. A trail follows numbers across them. `Undone` names links of moves that take something back out of the result, with the path to that document: `{"mov_out_fk": "mov_out_fk.out_wor_fk"}`. What was taken back was not made there.
 - `Passes` holds what comes out of such a document when it used a number in the view `From`, such as a recalled batch. `{"From": "recalled", "Set": {"lot_status": "Blocked"}}` blocks it. Numbers that are held already stay as they are.
-- `Parties` tells who holds a number that left: `{"Field": "trc_acc_fk", "Links": ["mov_dlv_fk", "mov_crd_fk", "mov_tsl_fk"]}`. `Field` names the party on an entry, and `Links` are the moves that go to a party or come back from one.
+- `Parties` tells who holds a number that left: `{"Field": "trc_acc_fk", "Links": ["mov_dlv_fk", "mov_crd_fk", "mov_tsl_fk"]}`. `Field` names the party on an entry, and `Links` are the moves that go to a party or come back from one. A party that brings goods back without the document they left on can name any number that is out. While a held number of that item is out, the number has to be named.
 
-Stock from before an item had numbers stays usable. It gets its numbers when it leaves or is counted.
+Stock from before an item had numbers stays usable. It gets its numbers when it leaves or is counted. A number that is given on the way out counts as gone from there, not as something that came in. Goods that only change place, by a link in `Free` that is its own way `Back`, leave held numbers for last.
 
 `Split` in a workflow step makes or changes one record for each number of a line. `$number.id`, `$number.name`, `$number.quantity` and `$number.expiry` are its values:
 
@@ -2118,6 +2118,7 @@ In a page, `numberHistory "numbers" .lot_id` returns every move of a number and 
 - `origins`: the moves that brought those numbers in from outside.
 - `parties`: who holds any of them, by `id`, with the amount of each number. `unknown` is what left without a name, and `unseen` is with parties that the role cannot read.
 - `uses`: every document that used one of them. `made` tells whether anything came out yet, and `loose` lists what came out without a number.
+- `loose`: all that came out without a number, once for each item. Nobody can follow it any further.
 - `hidden`: how many numbers the role cannot read.
 
 `numberHolders "numbers" $rows "rlt_lot_fk"` returns `parties`, `unknown` and `unseen` for the numbers that some rows name, such as those of a recall.
@@ -2131,8 +2132,10 @@ An action can start from all of that. With a `Trail`, a line rule takes the reco
   "Creates": {"Create": "recalls", "Values": {"rca_rcp_fk": "$rcp_id"}, "Lines": [
     {"Into": "recall_lots", "Each": "lots", "Trail": {"Of": "numbers", "By": "mov_rcp_fk", "Deep": "rca_through"}, "Link": "lot_id", "Values": {"rlt_lot_fk": "$lot_id"}},
     {"Into": "recall_lines", "Each": "traces", "Trail": {"Of": "numbers", "By": "mov_rcp_fk", "Deep": "rca_through"}, "Link": "trc_lot_fk", "Scope": "customers",
-     "Merge": true, "Adds": ["rci_quantity"], "Nonzero": "rci_quantity", "Values": {"rci_acc_fk": "$trc_acc_fk", "rci_quantity": "$trc_net"}}]}}
+     "Merge": true, "Adds": ["rci_quantity"], "Nonzero": "rci_quantity", "Values": {"rci_acc_fk": "$trc_acc_fk", "rci_quantity": "$trc_out"}}]}}
 ```
+
+When the records are the entries of the trace and it has `Parties`, the trail gives one entry for each party and number that is still with it. The amount is in the field for what went out. A document that lists many numbers needs a higher `Maximum` in its `Lines`, up to 5000.
 
 The action is refused when the source has no numbers. One without parties goes through.
 

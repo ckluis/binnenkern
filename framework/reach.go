@@ -75,6 +75,61 @@ func (t *tracing) brought(s *State, link string, id any) []int {
 	return out
 }
 
+// tally is how much of one number a move brought in, or took out below zero.
+type tally struct {
+	number int
+	sum    *big.Rat
+}
+
+// amounts reads what a move did with each number. Stock from before its item had
+// numbers gets one on the way out. That is written down as something that came
+// in, which it did not, and as something the stand-in lost.
+func (t *tracing) amounts(s *State, m Row) []tally {
+	e := t.entries
+	rows := s.where(e.Route, e.field(t.Entries.Move).Key, m["id"])
+	named := new(big.Rat)
+	leaves := decimal(m[t.moves.field(t.Moves.Out).Key]).Sign() > 0 && !t.has(m, t.Counts)
+	var out []tally
+	for _, x := range rows {
+		in, gone := decimal(x[e.field(t.Entries.In).Key]), decimal(x[e.field(t.Entries.Out).Key])
+		if leaves {
+			named.Add(named, in)
+			in = new(big.Rat)
+		}
+		k, net := num(x[e.field(t.Entries.Number).Key]), new(big.Rat).Sub(in, gone)
+		if i := slices.IndexFunc(out, func(a tally) bool { return a.number == k }); i >= 0 {
+			out[i].sum.Add(out[i].sum, net)
+		} else {
+			out = append(out, tally{k, net})
+		}
+	}
+	if named.Sign() > 0 {
+		for _, x := range out {
+			if n := s.find(t.numbers.Route, x.number); n != nil && t.open(n) {
+				x.sum.Add(x.sum, named)
+			}
+		}
+	}
+	return out
+}
+
+// movesOf lists the moves of a document that turns goods into others, with those
+// that took something of it back.
+func (t *tracing) movesOf(s *State, p passage) []Row {
+	moves := slices.Clone(s.where(t.moves.Route, p.link.Key, p.id))
+	for _, path := range slices.Sorted(maps.Values(t.Undone)) {
+		if f, _ := t.full().trace(t.moves, path); f == nil || f.Ref != p.link.Ref {
+			continue
+		}
+		for _, m := range t.full().leading(s, t.moves, path, p.id) {
+			if m[p.link.Key] != p.id {
+				moves = append(moves, m)
+			}
+		}
+	}
+	return moves
+}
+
 // passage is a document that turns goods into others.
 type passage struct {
 	link *Field
@@ -104,16 +159,13 @@ func (t *tracing) passages(s *State, number int) []passage {
 // for it, with the last move of each.
 func (t *tracing) sums(s *State, p passage) (map[int]*big.Rat, map[int]Row) {
 	sums, about := map[int]*big.Rat{}, map[int]Row{}
-	e := t.entries
-	for _, m := range s.where(t.moves.Route, p.link.Key, p.id) {
-		for _, x := range s.where(e.Route, e.field(t.Entries.Move).Key, m["id"]) {
-			k := num(x[e.field(t.Entries.Number).Key])
-			if sums[k] == nil {
-				sums[k] = new(big.Rat)
+	for _, m := range t.movesOf(s, p) {
+		for _, x := range t.amounts(s, m) {
+			if sums[x.number] == nil {
+				sums[x.number] = new(big.Rat)
 			}
-			sums[k].Add(sums[k], decimal(x[e.field(t.Entries.In).Key]))
-			sums[k].Sub(sums[k], decimal(x[e.field(t.Entries.Out).Key]))
-			about[k] = m
+			sums[x.number].Add(sums[x.number], x.sum)
+			about[x.number] = m
 		}
 	}
 	return sums, about
@@ -302,11 +354,24 @@ func (a *Engine) numberReach(name, by string, id int) (Row, error) {
 		all = append(all, x.number)
 	}
 	known := t.summer(s)
+	// loose is all that came out without a number, once for each document.
+	loose, counted := []Row{}, map[string]bool{}
 	for _, n := range all {
 		for _, p := range t.passages(s, n) {
 			sums, _ := known(p)
 			if sums[n] == nil || sums[n].Sign() >= 0 {
 				continue
+			}
+			ends := a.unnumbered(t, s, p)
+			if key := p.link.Key + " " + plain(p.id); !counted[key] {
+				counted[key] = true
+				for _, end := range ends {
+					if i := slices.IndexFunc(loose, func(x Row) bool { return num(x["item"].(Row)["id"]) == num(end["item"].(Row)["id"]) }); i >= 0 {
+						loose[i]["quantity"] = asNumber(new(big.Rat).Add(decimal(loose[i]["quantity"]), decimal(end["quantity"])))
+					} else {
+						loose = append(loose, maps.Clone(end))
+					}
+				}
 			}
 			x := number(n)
 			if x == nil {
@@ -316,7 +381,7 @@ func (a *Engine) numberReach(name, by string, id int) (Row, error) {
 			for _, v := range sums {
 				made = made || v.Sign() > 0
 			}
-			uses = append(uses, about(Row{"number": x, "quantity": asNumber(new(big.Rat).Neg(sums[n])), "made": made, "loose": a.unnumbered(t, s, p)}, p))
+			uses = append(uses, about(Row{"number": x, "quantity": asNumber(new(big.Rat).Neg(sums[n])), "made": made, "loose": ends}, p))
 		}
 	}
 	from := t.follow(s, starts, false)
@@ -333,7 +398,7 @@ func (a *Engine) numberReach(name, by string, id int) (Row, error) {
 			}
 		}
 	}
-	out := Row{"id": id, "start": first, "into": list(into), "from": list(from), "uses": uses, "origins": origins, "hidden": len(hidden)}
+	out := Row{"id": id, "start": first, "into": list(into), "from": list(from), "uses": uses, "loose": loose, "origins": origins, "hidden": len(hidden)}
 	maps.Copy(out, a.withParties(holders, all))
 	return out, nil
 }
@@ -391,6 +456,12 @@ func (t *tracing) origins(s *State, number int) []Row {
 		}
 		row := Row{"move": id, "quantity": asNumber(in), "date": nil}
 		if m := s.find(t.moves.Route, num(id)); m != nil {
+			if decimal(m[t.moves.field(t.Moves.Out).Key]).Sign() > 0 && !t.has(m, t.Counts) {
+				// It was here before its item had numbers.
+				row["move"], row["before"] = nil, true
+				out = append(out, row)
+				continue
+			}
 			if t.has(m, t.Through) || t.has(m, slices.Collect(maps.Keys(t.Back))) {
 				continue
 			}
@@ -426,19 +497,71 @@ func (h holders) at(number int) map[any]*big.Rat {
 	if t.Parties == nil {
 		return sums
 	}
+	seen := map[int]bool{}
 	for _, x := range h.s.where(e.Route, e.field(t.Entries.Number).Key, float64(number)) {
-		m := h.s.find(t.moves.Route, num(x[e.field(t.Entries.Move).Key]))
-		if m == nil || !t.has(m, t.Parties.Links) {
+		id := num(x[e.field(t.Entries.Move).Key])
+		m := h.s.find(t.moves.Route, id)
+		if m == nil || seen[id] || !t.has(m, t.Parties.Links) {
 			continue
 		}
-		who := x[e.field(t.Parties.Field).Key]
+		seen[id] = true
+		who := t.full().sourced(h.s, e, x, e.field(t.Parties.Field), 0)
 		if sums[who] == nil {
 			sums[who] = new(big.Rat)
 		}
-		sums[who].Add(sums[who], decimal(x[e.field(t.Entries.Out).Key]))
-		sums[who].Sub(sums[who], decimal(x[e.field(t.Entries.In).Key]))
+		for _, y := range t.amounts(h.s, m) {
+			if y.number == number {
+				sums[who].Sub(sums[who], y.sum)
+			}
+		}
 	}
 	return sums
+}
+
+// sourced reads a field that follows another one. A record from before the field
+// followed that path has nothing there, so this looks along the path itself.
+func (a *Engine) sourced(s *State, r *Resource, x Row, f *Field, depth int) any {
+	if v := x[f.Key]; v != nil || f.From == "" || depth > 4 {
+		return v
+	}
+	for _, path := range strings.Split(f.From, ",") {
+		at, row := r, x
+		parts := strings.Split(strings.TrimSpace(path), ".")
+		for i, part := range parts {
+			next := at.fieldOrNil(part)
+			if next == nil || row == nil {
+				break
+			}
+			if i == len(parts)-1 {
+				if v := a.sourced(s, at, row, next, depth+1); v != nil {
+					return v
+				}
+				break
+			}
+			at, row = a.resource(next.Ref), s.find(next.Ref, num(row[next.Key]))
+			if at == nil {
+				break
+			}
+		}
+	}
+	return nil
+}
+
+// with lists an entry for each party and number that is still with it: Out holds
+// how much, and In nothing.
+func (h holders) with(numbers []int) []Row {
+	var out []Row
+	e := h.t.entries
+	for _, who := range h.of(numbers) {
+		for _, n := range who.numbers {
+			rows := h.s.where(e.Route, e.field(h.t.Entries.Number).Key, float64(n.number))
+			x := maps.Clone(rows[len(rows)-1])
+			x[e.field(h.t.Parties.Field).Key] = who.party
+			x[e.field(h.t.Entries.In).Key], x[e.field(h.t.Entries.Out).Key] = 0.0, asNumber(n.quantity)
+			out = append(out, x)
+		}
+	}
+	return out
 }
 
 // count is how much of a number is with parties.
@@ -489,7 +612,7 @@ func (h holders) of(numbers []int) []heldBy {
 func (a *Engine) unnumbered(t *tracing, s *State, p passage) []Row {
 	sums := map[int]*big.Rat{}
 	e := t.entries
-	for _, m := range s.where(t.moves.Route, p.link.Key, p.id) {
+	for _, m := range t.movesOf(s, p) {
 		if len(s.where(e.Route, e.field(t.Entries.Move).Key, m["id"])) > 0 {
 			continue
 		}

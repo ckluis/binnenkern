@@ -67,6 +67,9 @@ type Traces struct {
 	// Through lists links of documents that turn goods into other goods, such
 	// as a work order. A trail follows numbers across them.
 	Through []string `json:"Through,omitempty"`
+	// Undone names links of moves that take back what came out of such a
+	// document, with the path to it.
+	Undone map[string]string `json:"Undone,omitempty"`
 	// Passes puts a number on hold when it comes out of such a document that used
 	// a number in the view From, such as a recalled batch. Set is what it gets.
 	// Numbers that are held already stay as they are.
@@ -158,6 +161,13 @@ func (a *Engine) checkTraces() error {
 				if f := numbers.field(name); f == nil || f.protected() || !a.checkValue(f, value, nil) {
 					return bad(fmt.Sprintf("cannot set %q of %s", name, numbers.Route))
 				}
+			}
+		}
+		for link, path := range c.Undone {
+			own, _, _ := strings.Cut(path, ".")
+			to, _ := a.trace(moves, path)
+			if own != link || to == nil || !slices.ContainsFunc(c.Through, func(name string) bool { f := moves.field(name); return f != nil && f.Ref == to.Ref }) {
+				return bad(fmt.Sprintf("cannot follow %s back to a document that goods go through", path))
 			}
 		}
 		var held []string
@@ -361,18 +371,15 @@ func (t *tracing) named(s *State, item any, name string) Row {
 // all of them. What left counts against it.
 func (t *tracing) through(s *State, item any, link string, id, place any) map[int]*big.Rat {
 	sums := map[int]*big.Rat{}
-	e := t.entries
 	for _, m := range t.reversing(s, link, id, map[string]bool{}) {
 		if m[t.moves.field(t.Moves.Item).Key] != item || place != nil && m[t.moves.field(t.Moves.Place).Key] != place {
 			continue
 		}
-		for _, x := range s.where(e.Route, e.field(t.Entries.Move).Key, m["id"]) {
-			n := num(x[e.field(t.Entries.Number).Key])
-			if sums[n] == nil {
-				sums[n] = new(big.Rat)
+		for _, x := range t.amounts(s, m) {
+			if sums[x.number] == nil {
+				sums[x.number] = new(big.Rat)
 			}
-			sums[n].Add(sums[n], decimal(x[e.field(t.Entries.In).Key]))
-			sums[n].Sub(sums[n], decimal(x[e.field(t.Entries.Out).Key]))
+			sums[x.number].Add(sums[x.number], x.sum)
 		}
 	}
 	return sums
@@ -774,6 +781,17 @@ func (t *tracing) leave(s *State, move, thing Row, given []lot, serial bool, wan
 			usable = append(usable, x)
 		}
 	}
+	if t.shifts(move) {
+		// Goods that only change place leave what is on hold for last.
+		slices.SortStableFunc(usable, func(x, y lot) int {
+			if (t.held(x, day) != "") == (t.held(y, day) != "") {
+				return 0
+			} else if t.held(x, day) != "" {
+				return 1
+			}
+			return -1
+		})
+	}
 	if len(given) == 0 {
 		have := together(usable)
 		if serial && have.Cmp(want) != 0 && have.Sign() > 0 {
@@ -818,6 +836,22 @@ func (t *tracing) leave(s *State, move, thing Row, given []lot, serial bool, wan
 	return given, nil
 }
 
+// shifts tells whether a move only brings goods to another place: what goes out
+// comes in again on the same document.
+func (t *tracing) shifts(move Row) bool {
+	for _, link := range t.Free {
+		if move[t.moves.field(link).Key] != nil && slices.Contains(t.Back[link], Back{link, link}) {
+			return true
+		}
+	}
+	return false
+}
+
+// strays tells whether a party brings something back without the document it left on.
+func (t *tracing) strays(move Row, reverses bool) bool {
+	return !reverses && t.Parties != nil && t.has(move, t.Parties.Links)
+}
+
 func (t *tracing) enter(s *State, move, thing Row, given []lot, serial bool, want *big.Rat) ([]lot, error) {
 	title := t.a.recordTitle(*t.items, thing)
 	back, reverses := t.outstanding(s, thing["id"], move)
@@ -840,6 +874,14 @@ func (t *tracing) enter(s *State, move, thing Row, given []lot, serial bool, wan
 		}
 		if fresh {
 			return t.generate(s, move, thing, serial, left)
+		}
+		if h := t.holders(s); t.strays(move, reverses) {
+			// Nobody may sell again what was called back.
+			for _, x := range s.where(t.numbers.Route, t.numbers.field(t.Numbers.Item).Key, thing["id"]) {
+				if !t.open(x) && t.held(lot{row: x}, "") != "" && h.count(num(x["id"])) > 0 {
+					return nil, fmt.Errorf("say which number of %s comes back, because some of it is on hold", title)
+				}
+			}
 		}
 		// It went out before the item had numbers.
 		open, e := t.opened(s, thing)
@@ -867,6 +909,10 @@ func (t *tracing) enter(s *State, move, thing Row, given []lot, serial bool, wan
 		if !fresh {
 			// What went out without a number can come back with one.
 			if j := slices.IndexFunc(back, func(b lot) bool { return t.open(b.row) }); known == nil && (j >= 0 || len(back) == 0) {
+				continue
+			}
+			if known != nil && t.strays(move, reverses) && decimal(t.holders(s).count(num(known["id"]))).Cmp(x.quantity) >= 0 && (!serial || t.holding(s, known).Sign() == 0) {
+				x.row, x.name = known, t.lot(known, nil).name
 				continue
 			}
 			return nil, fmt.Errorf("%s of %s did not go out here, so it cannot come back", x.name, title)

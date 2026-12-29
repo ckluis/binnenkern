@@ -40,6 +40,10 @@ type Fill struct {
 
 const maximumLines = 200
 
+// mostLines is what a document can have when it says so itself, such as one that
+// lists every serial number of a large delivery.
+const mostLines = 5000
+
 //go:embed lines.js
 var linesJS string
 
@@ -64,7 +68,7 @@ func (a *Engine) linesOf(route string) []string {
 func (a *Engine) checkLines() error {
 	for route, l := range a.config.Lines {
 		r, parent := a.resource(route), a.resource(l.Parent)
-		if r == nil || parent == nil || a.isLine(l.Parent) || l.Minimum < 0 || l.Maximum < 0 || l.limit() > 500 || l.Minimum > l.limit() {
+		if r == nil || parent == nil || a.isLine(l.Parent) || l.Minimum < 0 || l.Maximum < 0 || l.limit() > mostLines || l.Minimum > l.limit() {
 			return fmt.Errorf("invalid lines %s", route)
 		}
 		if link := r.field(l.Link); link == nil || link.Ref != l.Parent || link.Optional || link.Managed {

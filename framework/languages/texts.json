@@ -2441,6 +2441,7 @@
   "say what one record is called, such as Vehicle",
   "say when it starts",
   "say which meeting of the series, with was",
+  "say which number of {1} comes back, because some of it is on hold",
   "say which serial numbers of {1} come back. {2} are out",
   "say which serial numbers of {1} leave. {2} can be chosen",
   "second",
