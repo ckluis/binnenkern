@@ -567,6 +567,9 @@ async function submit(url,body,form,by,first){
    const saved=await response.json()
    if(form.dataset.said!=='')sessionStorage.setItem('bk-said',form.dataset.said||say('Saved'))
    form.removeAttribute('data-dirty')
+   // The next page beside the work opens the same conversation, also when this
+   // one is not there yet.
+   if(helperIn&&helperKept()!==null)helperKeep(new URL(saved.href,location.href).searchParams.get('chat')||'')
    location.assign(pageBase+saved.href+(form.dataset.leave||''))
    return
   }

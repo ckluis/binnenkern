@@ -641,6 +641,7 @@ func (a *Engine) page(w http.ResponseWriter, r *http.Request, parts []string) {
 	// A page marked still has the scripts and does not renew itself, such as one
 	// with a call.
 	if strings.Contains(src, " live>") || strings.Contains(src, " still>") {
+		html = *bytes.NewBuffer(withEarly(html.Bytes()))
 		own := ""
 		if a.main().opt.Company != "" {
 			own = " data-own"

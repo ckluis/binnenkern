@@ -29,6 +29,11 @@ function stick(){
 }
 document.addEventListener('bk-refresh',stick);document.addEventListener('bk-grew',stick)
 document.addEventListener('DOMContentLoaded',stick)
+// From here on the listener above hears Enter. What early.js kept goes now.
+if(globalThis.bkEarly){
+ const early=globalThis.bkEarly;early.over=true
+ document.addEventListener('DOMContentLoaded',()=>{const area=early.held;early.held=null;if(area?.isConnected&&area.value.trim())area.form.requestSubmit(one('button[value=post]',area.form))})
+}
 // Typing @ lists colleagues and # lists records. Choosing one writes the name or
 // the number, so the text stays readable everywhere.
 const suggest={box:null,field:null,items:[],at:0,turn:0,ask:null}

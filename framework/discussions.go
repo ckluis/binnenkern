@@ -1,7 +1,9 @@
 package binnenkern
 
 import (
+	"bytes"
 	"cmp"
+	"crypto/sha256"
 	_ "embed"
 	"fmt"
 	"html/template"
@@ -37,6 +39,31 @@ type Discussions struct {
 
 //go:embed talk.js
 var talkJS string
+
+//go:embed early.js
+var earlyJS string
+
+var earlyTag = fmt.Sprintf(`<script src="/early.js?v=%x"></script>`, sha256.Sum256([]byte(earlyJS)))
+
+// entersEarly finds a field in which Enter sends.
+var entersEarly = regexp.MustCompile(`<textarea\b[^>]*\sdata-enter\b`)
+
+// withEarly puts a small script in front of a page in which Enter sends, for
+// whoever types before the other scripts are there. A browser keeps it, so it
+// is fetched once.
+func withEarly(page []byte) []byte {
+	if !entersEarly.Match(page) {
+		return page
+	}
+	at := bytes.Index(page, []byte("</head>"))
+	if at < 0 {
+		at = bytes.Index(page, []byte("<main"))
+	}
+	if at < 0 {
+		return page
+	}
+	return slices.Concat(page[:at], []byte(earlyTag), page[at:])
+}
 
 type MessageFields struct {
 	Resource, About, Text, Author, At, Edited, Removed string

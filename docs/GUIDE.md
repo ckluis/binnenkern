@@ -1579,7 +1579,7 @@ These attributes work on any form in a live page:
 | `data-said="Sent"` | The words shown after saving |
 | `data-said=""` | Says nothing after saving |
 | `data-flow` | For one line after another, as in a chat: the form is empty at once, lines arrive in order, and a refused one comes back |
-| `data-enter` | On a text area: Enter sends and Shift Enter starts a new line. On a phone Enter stays a new line |
+| `data-enter` | On a text area: Enter sends and Shift Enter starts a new line. On a phone Enter stays a new line. A message sent before the scripts of the page are there goes as soon as they are |
 | `data-again="FORM-ID"` | Puts the cursor back in that form, for the next message |
 | `data-fresh="KEY"` | Keeps this part of the page up to date while the rest waits for an unsent draft |
 
