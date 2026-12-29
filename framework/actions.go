@@ -727,6 +727,12 @@ func (a *Engine) handleOperations(w http.ResponseWriter, r *http.Request, editor
 	}
 	if name, ok := strings.CutPrefix(path, "/api/numbers/"); ok && r.Method == "GET" {
 		q := r.URL.Query()
+		if from := q.Get("reach"); from != "" {
+			by, id := reachPath(from)
+			v, e := a.numberReach(name, by, id)
+			result(w, v, e)
+			return true
+		}
 		if id := parseID(q.Get("id")); id > 0 {
 			follow := a.numberHistory
 			if q.Get("trail") != "" {
@@ -907,7 +913,8 @@ func (a *Engine) unavailable(name string, x Row, editor bool) string {
 		// Rules that take over open records share a document. One of them is enough.
 		taken, left := 0, ""
 		for _, rule := range d.Creates.Lines {
-			if rule.Link == "" || rule.Rest != "" {
+			// A number that nobody bought can be called back too.
+			if rule.Link == "" || rule.Rest != "" || rule.Trail != nil && rule.Each != root.config.Traces[rule.Trail.Of].Numbers.Resource {
 				continue
 			}
 			empty := len(root.lineRecords(&root.state, record{root.resource(d.Resource), x}, rule, nil, root.planned(d, x, nil))) == 0

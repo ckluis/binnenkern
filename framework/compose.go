@@ -27,6 +27,9 @@ type LineRule struct {
 	Link  string `json:"Link,omitempty"`
 	Scope string `json:"Scope,omitempty"`
 	Sort  string `json:"Sort,omitempty"`
+	// Trail takes the records of every number the source reaches instead of the
+	// source itself. Link names the number on them.
+	Trail *Trail `json:"Trail,omitempty"`
 	// Match finds the records by value. It can name an input of the new
 	// document, such as the invoices of the customer a person picks.
 	Match Row `json:"Match,omitempty"`
@@ -361,14 +364,14 @@ func (a *Engine) lineSource(r *Resource, rule LineRule, made []string) []*Resour
 }
 func (a *Engine) linesFrom(r *Resource, rule LineRule, made []string) []*Resource {
 	if !rule.finds() {
-		if rule.Scope+rule.Sort != "" {
+		if rule.Scope+rule.Sort != "" || rule.Trail != nil {
 			return nil
 		}
 		return a.eachSource(r, rule.Each, made)
 	}
 	each := a.resource(rule.Each)
 	link := each.fieldOrNil(rule.Link)
-	if each == nil || rule.Link != "" && (link == nil || link.protected() || link.Ref != r.Route) || rule.Scope != "" && a.config.Views[rule.Each][rule.Scope] == nil {
+	if each == nil || rule.Trail != nil && !a.checkTrail(r, rule, link) || rule.Trail == nil && rule.Link != "" && (link == nil || link.protected() || link.Ref != r.Route) || rule.Scope != "" && a.config.Views[rule.Each][rule.Scope] == nil {
 		return nil
 	}
 	for name, value := range rule.Match {
@@ -473,7 +476,15 @@ func (a *Engine) linesOfRule(s *State, source record, rule LineRule, made map[st
 	}
 	each := a.resource(rule.Each)
 	var rows []Row
-	if len(rule.Match) == 0 {
+	if rule.Trail != nil {
+		for _, n := range a.trailOf(s, source, rule, values) {
+			if f := each.field(rule.Link); f.Key != "id" {
+				rows = append(rows, a.sameValues(s, each, Row{rule.Link: float64(n)}, a.config.Views[rule.Each][rule.Scope]...)...)
+			} else if x := s.find(each.Route, n); x != nil {
+				rows = append(rows, x)
+			}
+		}
+	} else if len(rule.Match) == 0 {
 		rows = a.sameValues(s, each, Row{rule.Link: source.row["id"]}, a.config.Views[rule.Each][rule.Scope]...)
 	} else {
 		document := a.unsaved(rule, values)

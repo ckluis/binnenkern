@@ -67,6 +67,26 @@ type Traces struct {
 	// Through lists links of documents that turn goods into other goods, such
 	// as a work order. A trail follows numbers across them.
 	Through []string `json:"Through,omitempty"`
+	// Passes puts a number on hold when it comes out of such a document that used
+	// a number in the view From, such as a recalled batch. Set is what it gets.
+	// Numbers that are held already stay as they are.
+	Passes *Passes `json:"Passes,omitempty"`
+	// Parties tells who holds a number that left, such as the customers of a
+	// batch. Field names them on an entry. Links are the moves that bring numbers
+	// to them and back, also when nobody wrote down who it was.
+	Parties *Parties `json:"Parties,omitempty"`
+}
+
+// Parties are the outsiders who can hold a number.
+type Parties struct {
+	Field string
+	Links []string
+}
+
+// Passes hands a hold on to what was made from a number.
+type Passes struct {
+	From string
+	Set  Row
 }
 
 // Back finds the moves that another one reverses: those whose Link holds the
@@ -130,7 +150,24 @@ func (a *Engine) checkTraces() error {
 		if c.Numbers.Held != "" && a.config.Views[numbers.Route][c.Numbers.Held] == nil {
 			return bad(fmt.Sprintf("names unknown view %s", c.Numbers.Held))
 		}
-		for _, link := range slices.Concat(c.New, c.Counts, c.Free, c.Through, slices.Collect(maps.Keys(c.Back)), slices.Collect(maps.Keys(c.Among))) {
+		if p := c.Passes; p != nil {
+			if a.config.Views[numbers.Route][p.From] == nil || len(p.Set) == 0 || c.Numbers.Held == "" || len(c.Through) == 0 {
+				return bad("needs held numbers, documents they go through, a view and values to pass a hold on")
+			}
+			for name, value := range p.Set {
+				if f := numbers.field(name); f == nil || f.protected() || !a.checkValue(f, value, nil) {
+					return bad(fmt.Sprintf("cannot set %q of %s", name, numbers.Route))
+				}
+			}
+		}
+		var held []string
+		if p := c.Parties; p != nil {
+			if f := entries.field(p.Field); f == nil || f.Ref == "" || f.protected() || len(p.Links) == 0 {
+				return bad("needs a link on its entries and moves to parties")
+			}
+			held = p.Links
+		}
+		for _, link := range slices.Concat(held, c.New, c.Counts, c.Free, c.Through, slices.Collect(maps.Keys(c.Back)), slices.Collect(maps.Keys(c.Among))) {
 			if f := moves.field(link); f == nil || f.Ref == "" || !f.Optional {
 				return bad(fmt.Sprintf("names unknown link %s", link))
 			}
@@ -625,6 +662,9 @@ func (t *tracing) move(s *State, x Row) error {
 		if e = t.enterRow(s, l.row, x["id"], place, l.quantity, nil); e != nil {
 			return e
 		}
+	}
+	if e = t.pass(s, x, enter); e != nil {
+		return e
 	}
 	list := leave
 	if counts {
@@ -1196,88 +1236,6 @@ type Code struct {
 	About string `json:"About,omitempty"`
 }
 
-// numberTrail follows one number across the documents that turn goods into
-// others: what it went into, and what it was made from, however many steps.
-func (a *Engine) numberTrail(name string, id int) (Row, error) {
-	t := a.tracing(name)
-	if t == nil || a.resource(t.numbers.Route) == nil || a.state.find(t.numbers.Route, id) == nil {
-		return nil, missing
-	}
-	s := &t.full().state
-	e := t.entries
-	numberKey, moveKey := e.field(t.Entries.Number).Key, e.field(t.Entries.Move).Key
-	read := func(r *Resource, id int) Row {
-		if r = a.resource(r.Route); r != nil {
-			if row := a.state.find(r.Route, id); row != nil {
-				return a.context(*r, row, 0)
-			}
-		}
-		return nil
-	}
-	follow := func(into bool) []Row {
-		out, seen, next := []Row{}, map[int]bool{id: true}, []int{id}
-		for depth := 1; len(next) > 0 && len(out) < 200; depth++ {
-			from := next
-			next = nil
-			for _, n := range from {
-				for _, entry := range s.where(e.Route, numberKey, float64(n)) {
-					m := s.find(t.moves.Route, num(entry[moveKey]))
-					if m == nil {
-						continue
-					}
-					for _, link := range t.Through {
-						f := t.moves.field(link)
-						if m[f.Key] == nil {
-							continue
-						}
-						// What went in and did not come back is an ingredient.
-						// What came out of it is a result.
-						sums, about := map[int]*big.Rat{}, map[int]Row{}
-						for _, other := range s.where(t.moves.Route, f.Key, m[f.Key]) {
-							for _, x := range s.where(e.Route, moveKey, other["id"]) {
-								k := num(x[numberKey])
-								if sums[k] == nil {
-									sums[k] = new(big.Rat)
-								}
-								sums[k].Add(sums[k], decimal(x[e.field(t.Entries.In).Key]))
-								sums[k].Sub(sums[k], decimal(x[e.field(t.Entries.Out).Key]))
-								about[k] = other
-							}
-						}
-						want := 1
-						if !into {
-							want = -1
-						}
-						if sums[n] == nil || sums[n].Sign() != -want {
-							continue
-						}
-						for _, k := range slices.Sorted(maps.Keys(sums)) {
-							if seen[k] || sums[k].Sign() != want {
-								continue
-							}
-							seen[k] = true
-							next = append(next, k)
-							number := read(t.numbers, k)
-							if number == nil {
-								continue
-							}
-							row := Row{"depth": depth, "number": number, "from": n, "quantity": asNumber(new(big.Rat).Abs(sums[k])), "date": about[k][t.moves.field(t.Moves.Date).Key]}
-							if doc := t.a.resource(f.Ref); doc != nil {
-								if about := read(doc, num(m[f.Key])); about != nil {
-									row["about"], row["route"] = about, doc.Route
-								}
-							}
-							out = append(out, row)
-						}
-					}
-				}
-			}
-		}
-		return out
-	}
-	return Row{"id": id, "into": follow(true), "from": follow(false)}, nil
-}
-
 func (a *Engine) checkCodes() error {
 	for _, c := range a.config.Codes {
 		r := a.resource(c.Resource)
@@ -1351,6 +1309,7 @@ func (a *Engine) traceTools() []Row {
 		id := Row{"type": "integer", "minimum": 1}
 		out = append(out, tool("number_history", "Follow one batch or serial number from where it came to where it went, and say where it is now.", schema(Row{"name": of, "id": id}, "name", "id")),
 			tool("number_trail", "List the numbers that a batch or serial number was made from, and those it went into, across work orders.", schema(Row{"name": of, "id": id}, "name", "id")),
+			tool("number_reach", "Trace a batch or serial number, or everything that one document brought in, both ways: all numbers it reached or was made from, and the documents that used them.", schema(Row{"name": of, "id": id, "by": Row{"type": "string", "description": "Link of a move to the document, such as mov_rcp_fk. Leave it out to start from a number."}}, "name", "id")),
 			tool("numbers_available", "List the batches or serial numbers of an item that can leave a place, the first to expire first, and suggest which to take.", schema(Row{"name": of, "item": id, "place": id, "quantity": Row{"type": "number", "minimum": 0}}, "name", "item", "place")))
 	}
 	if len(a.config.Codes) > 0 {
