@@ -377,6 +377,8 @@ type templates struct {
 	set   *template.Template
 	funcs template.FuncMap
 	trees map[string]*syntax.Tree
+	// parts tells that one of them marks the parts of a page.
+	parts bool
 }
 
 // use adds a component with every component inside it.
@@ -418,6 +420,8 @@ func (t *templates) within(n syntax.Node) error {
 		return list(n.List, n.ElseList)
 	case *syntax.TemplateNode:
 		return t.use(n.Name)
+	case *syntax.TextNode:
+		t.parts = t.parts || bytes.Contains(n.Text, []byte(" data-parts"))
 	}
 	return nil
 }
@@ -460,7 +464,7 @@ func (a *Engine) templates(v *view, ctx Row, fingerprint io.Writer) (*templates,
 	if e != nil {
 		return nil, e
 	}
-	return &templates{a, template.New("").Funcs(funcs).Option("missingkey=error"), funcs, trees}, nil
+	return &templates{a: a, set: template.New("").Funcs(funcs).Option("missingkey=error"), funcs: funcs, trees: trees}, nil
 }
 func (a *Engine) page(w http.ResponseWriter, r *http.Request, parts []string) {
 	if len(parts) > 2 || !ident.MatchString(parts[0]) {
@@ -583,10 +587,21 @@ func (a *Engine) page(w http.ResponseWriter, r *http.Request, parts []string) {
 		http.Error(w, e.Error(), 500)
 		return
 	}
+	var placed pageOrder
+	if known.takesParts() {
+		v.arranges = a.actor.User > 0
+		if placed = a.placement(pageName("/"+parts[0], id), v.args.Get("arrange")); placed.kept != nil || placed.arranging {
+			if e = known.arranging(); e != nil {
+				http.Error(w, e.Error(), 500)
+				return
+			}
+		}
+	}
 	if m, ok := w.(*meterWriter); ok {
 		m.obs.Template = fmt.Sprintf("%x", fingerprint.Sum(nil)[:8])
 		m.mark("templates")
 	}
+	v.arranges = v.arranges && !placed.arranging
 	var html bytes.Buffer
 	if e = t.Execute(&html, ctx); e != nil {
 		if strings.Contains(e.Error(), "use a period such as") {
@@ -600,6 +615,14 @@ func (a *Engine) page(w http.ResponseWriter, r *http.Request, parts []string) {
 		}
 		http.Error(w, e.Error(), 500)
 		return
+	}
+	if placed.kept != nil || placed.arranging {
+		next, e := v.arrangedPage(html.Bytes(), known, placed, ctx)
+		if e != nil {
+			http.Error(w, e.Error(), 500)
+			return
+		}
+		html = *bytes.NewBuffer(next)
 	}
 	if a.policy != nil {
 		closed := a.unlink(html.Bytes())

@@ -262,6 +262,8 @@ type Config struct {
 	SavedViews   *SavedViews            `json:"SavedViews,omitempty"`
 	// OwnReports lets people build reports and put them on dashboards.
 	OwnReports *OwnReports `json:"OwnReports,omitempty"`
+	// OwnPages lets people arrange the pages of records and other pages.
+	OwnPages *OwnPages `json:"OwnPages,omitempty"`
 	// Discussions gives every record a conversation with mentions.
 	Discussions *Discussions `json:"Discussions,omitempty"`
 	Writing     *Writing     `json:"Writing,omitempty"`
@@ -1275,6 +1277,9 @@ func (a *Engine) checkModel() error {
 		return err
 	}
 	if err := a.checkSavedViews(); err != nil {
+		return err
+	}
+	if err := a.checkOwnPages(); err != nil {
 		return err
 	}
 	if err := a.checkOwnReports(); err != nil {

@@ -63,15 +63,20 @@ func reportingHouse(t *testing.T) (*suite, func(...string)) {
 	return bothWays(t, o)
 }
 
-// keep sends a form of a report or a board.
-func (a *suite) keep(path string, form url.Values, want int) map[string]any {
-	a.t.Helper()
+func (a *suite) send(path string, form url.Values) *httptest.ResponseRecorder {
 	r := httptest.NewRequest("POST", "http://localhost"+path, strings.NewReader(form.Encode()))
 	r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	r.Header.Set("Accept", "application/json")
 	r.Header.Set("Authorization", "Bearer "+a.token)
 	w := httptest.NewRecorder()
 	a.h.ServeHTTP(w, r)
+	return w
+}
+
+// keep sends a form of a report or a board.
+func (a *suite) keep(path string, form url.Values, want int) map[string]any {
+	a.t.Helper()
+	w := a.send(path, form)
 	if w.Code != want {
 		a.t.Fatalf("%s %v returned %d: %s", path, form, w.Code, w.Body.String())
 	}

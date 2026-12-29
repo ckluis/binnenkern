@@ -361,7 +361,7 @@ func (root *Engine) Handler() http.Handler {
 			a.calculateHTTP(w, r)
 			return
 		}
-		if a.exportHTTP(w, r, !reader) || a.importHTTP(w, r, !reader) || a.printHTTP(w, r, !reader) || a.viewsHTTP(w, r, !reader) || a.ownReportsHTTP(w, r, !reader) || a.inboxHTTP(w, r, !reader) || a.discussionsHTTP(w, r, !reader) || a.writingHTTP(w, r, !reader) || a.canvasHTTP(w, r, !reader) || a.assistantHTTP(w, r, !reader) || a.calendarHTTP(w, r, !reader) || a.filesHTTP(w, r, !reader) || a.mailHTTP(w, r, !reader) || a.languageHTTP(w, r) || a.textsHTTP(w, r, !reader) || a.schedulesHTTP(w, r, !reader) || a.automationsHTTP(w, r, !reader) || a.weekHTTP(w, r, !reader) || a.rosterHTTP(w, r, !reader) || a.combinationsHTTP(w, r, !reader) || a.companiesHTTP(w, r, !reader) || a.ownHTTP(w, r, !reader) || a.ownListsHTTP(w, r, !reader) || a.commandsHTTP(w, r, !reader) || a.relationsHTTP(w, r, !reader) || a.mergesHTTP(w, r, !reader) || a.movesHTTP(w, r, !reader) || a.movedOn(w, r) {
+		if a.exportHTTP(w, r, !reader) || a.importHTTP(w, r, !reader) || a.printHTTP(w, r, !reader) || a.viewsHTTP(w, r, !reader) || a.ownReportsHTTP(w, r, !reader) || a.ownPagesHTTP(w, r, !reader) || a.inboxHTTP(w, r, !reader) || a.discussionsHTTP(w, r, !reader) || a.writingHTTP(w, r, !reader) || a.canvasHTTP(w, r, !reader) || a.assistantHTTP(w, r, !reader) || a.calendarHTTP(w, r, !reader) || a.filesHTTP(w, r, !reader) || a.mailHTTP(w, r, !reader) || a.languageHTTP(w, r) || a.textsHTTP(w, r, !reader) || a.schedulesHTTP(w, r, !reader) || a.automationsHTTP(w, r, !reader) || a.weekHTTP(w, r, !reader) || a.rosterHTTP(w, r, !reader) || a.combinationsHTTP(w, r, !reader) || a.companiesHTTP(w, r, !reader) || a.ownHTTP(w, r, !reader) || a.ownListsHTTP(w, r, !reader) || a.commandsHTTP(w, r, !reader) || a.relationsHTTP(w, r, !reader) || a.mergesHTTP(w, r, !reader) || a.movesHTTP(w, r, !reader) || a.movedOn(w, r) {
 			return
 		}
 		if a.policy != nil && r.Method == "GET" && a.rolePage(w, r) {
@@ -447,7 +447,7 @@ func (root *Engine) Handler() http.Handler {
 				return
 			case "/live.js":
 				w.Header().Set("Content-Type", "application/javascript")
-				fmt.Fprint(w, sayJS, live, "\n", pushJS, "\n", linesJS, "\n", referencesJS, "\n", inlineJS, "\n", keysJS, "\n", importJS, "\n", talkJS, "\n", mergeJS, "\n", textsJS, "\n", tablesJS, "\n", canvasJS, "\n", callJS, "\n", filesJS, "\n", lettersJS, "\n", plansJS, "\n", calendarJS, "\n", tracesJS, "\n", entryJS, "\n", offlineMathJS, "\n", offlineJS, "\n", countsJS, "\n", layoutsJS, "\n", automationsJS, "\n", ownrulesJS, "\n", listsJS, "\n", cardsJS, "\n", reportsJS, "\n", helperJS, "\n", fillJS)
+				fmt.Fprint(w, sayJS, live, "\n", pushJS, "\n", linesJS, "\n", referencesJS, "\n", inlineJS, "\n", keysJS, "\n", importJS, "\n", talkJS, "\n", mergeJS, "\n", textsJS, "\n", tablesJS, "\n", canvasJS, "\n", callJS, "\n", filesJS, "\n", lettersJS, "\n", plansJS, "\n", calendarJS, "\n", tracesJS, "\n", entryJS, "\n", offlineMathJS, "\n", offlineJS, "\n", countsJS, "\n", layoutsJS, "\n", automationsJS, "\n", ownrulesJS, "\n", listsJS, "\n", cardsJS, "\n", reportsJS, "\n", ownpagesJS, "\n", helperJS, "\n", fillJS)
 				return
 			}
 		}

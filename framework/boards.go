@@ -23,6 +23,8 @@ type shownTile struct {
 	// Gone tells the maker why there is nothing to see.
 	Gone string
 	Last bool
+	// Card is there in place of a report, for a list or a text.
+	Card Row
 }
 
 // Back and On are the places before and after this one, and Less and More the
@@ -43,8 +45,11 @@ type boardPage struct {
 	Edit    bool
 	EditAt  string
 	DoneAt  string
-	// Reports can be added to the board.
+	// Reports and Lists can be added to the board.
 	Reports []keptReport
+	Lists   []Row
+	// First tells for whom this board opens first.
+	First   []Row
 	Roles   []reportEntry
 	Missing bool
 	// Send is there when the reader can send the board by email.
@@ -92,9 +97,15 @@ func (v *view) ownBoard() (*boardPage, error) {
 				break
 			}
 		}
+		if first := a.firstBoard(""); first != "" {
+			if i := slices.IndexFunc(out.Boards, func(k keptReport) bool { return k.ID == first }); i >= 0 {
+				out.Board = out.Boards[i]
+			}
+		}
 	} else {
 		return out, nil
 	}
+	out.First = a.openFirst(out.Board)
 	if _, _, ok := a.span(a.moving(out.Period)); !ok {
 		out.Period = ""
 	}
@@ -122,6 +133,9 @@ func (v *view) ownBoard() (*boardPage, error) {
 	if out.Board.Edits {
 		out.Reports = slices.DeleteFunc(a.ownReports(), func(k keptReport) bool { return k.Broken })
 		out.Roles = a.shareWith(c.Page, out.Board.Shared)
+		if a.config.OwnPages != nil {
+			out.Lists = v.cardLists("")
+		}
 	}
 	var e error
 	out.Tiles, out.Hidden, e = a.tilesOf(out.Board.Tiles, out.Period, out.Board.Edits)
@@ -138,6 +152,18 @@ func (a *Engine) tilesOf(list []BoardTile, period string, edits bool) ([]shownTi
 	cache := map[string][]Row{}
 	for i, t := range list {
 		tile := shownTile{Wide: min(max(t.Wide, 1), 4), At: i, Report: t.Report}
+		if t.Card != nil {
+			if tile.Card = (&view{a: a, cache: map[string][]Row{}}).cardRow(*t.Card, "", Row{}); tile.Card != nil {
+				tile.Name, tile.Href = cmp.Or(tile.Card["name"].(string), tile.Card["label"].(string)), tile.Card["href"].(string)
+			} else if !edits {
+				hidden++
+				continue
+			} else {
+				tile.Gone = a.say("You cannot see what this list has.")
+			}
+			asks, tiles = append(asks, nil), append(tiles, tile)
+			continue
+		}
 		k, ok := a.onBoard(t.Report)
 		var p *reportAsk
 		e := errReport
@@ -178,6 +204,48 @@ func (a *Engine) tilesOf(list []BoardTile, period string, edits bool) ([]shownTi
 		tiles[len(tiles)-1].Last = true
 	}
 	return tiles, hidden, nil
+}
+
+// boardFor tells whether a role sees a board, so that it can open first there.
+func (a *Engine) boardFor(k keptReport, role string) bool {
+	c := a.config.OwnReports.Boards
+	if q, there := a.config.Policies[role]; there && !slices.Contains(q.Pages, c.Page) {
+		return false
+	}
+	roles := choices(k.Shared)
+	if x, ready := c.Ready[k.ID]; ready {
+		if roles = x.Roles; len(roles) == 0 || role == "admin" {
+			return true
+		}
+	}
+	return slices.Contains(roles, mostShared) || slices.Contains(roles, role) || role == "admin" && k.Shared != ""
+}
+
+// openFirst lists for whom the caller can let a board open first: for
+// themselves, and an administrator also for a role or for everybody.
+func (a *Engine) openFirst(k keptReport) []Row {
+	out := []Row{}
+	if a.config.OwnPages == nil || a.actor.User <= 0 {
+		return out
+	}
+	add := func(role, label string) {
+		x := a.placement("/"+a.config.OwnReports.Boards.Page, cmp.Or(role, "yes"))
+		out = append(out, Row{"role": role, "label": label, "version": x.version, "active": x.own && x.kept != nil && x.kept.First == k.ID})
+	}
+	add("", a.say("Only me"))
+	if a.policy == nil {
+		for _, role := range append([]string{everyRole}, a.roleNames()...) {
+			if !a.boardFor(k, role) {
+				continue
+			}
+			if role == everyRole {
+				add(role, a.say("Everybody"))
+			} else {
+				add(role, a.roleLabel(role))
+			}
+		}
+	}
+	return out
 }
 
 // askTogether asks PostgreSQL about several reports at once. The answers are
@@ -270,6 +338,24 @@ func (a *Engine) keepBoard(id string, form url.Values) (Row, error) {
 				wide = 1
 			}
 			tiles = append(tiles, BoardTile{Report: name, Wide: wide})
+		}
+		text := form.Get("card")
+		if form.Get("text") == "yes" {
+			text = string(encode(PageCard{Kind: "text", Name: form.Get("heading"), Text: form.Get("said")}))
+		}
+		if text != "" && a.config.OwnPages != nil {
+			var card PageCard
+			if strictJSON([]byte(text), &card) != nil || card.Kind != "list" && card.Kind != "text" || card.Link != "" {
+				return "", errCard
+			}
+			card, e := (&view{a: a, cache: map[string][]Row{}}).tidyCard(card, "")
+			if e != nil {
+				return "", e
+			}
+			if len(tiles) >= mostTiles {
+				return "", fmt.Errorf("a dashboard has room for %d reports", mostTiles)
+			}
+			tiles = append(tiles, BoardTile{Wide: 1, Card: &card})
 		}
 		if form.Has("order") {
 			var next []BoardTile

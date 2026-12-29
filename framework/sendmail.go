@@ -131,7 +131,12 @@ func (a *Engine) digestOf(m *mailing, x Row) (*digest, error) {
 	if e != nil {
 		return nil, e
 	}
-	if rule.Some && !slices.ContainsFunc(shown, func(t shownTile) bool { return t.Answer.Count > 0 }) {
+	if rule.Some && !slices.ContainsFunc(shown, func(t shownTile) bool {
+		if t.Card != nil {
+			return t.Card["total"].(int) > 0
+		}
+		return t.Answer.Count > 0
+	}) {
 		return nil, mailOmitted{errNothing}
 	}
 	return reader.reportMail(k, what, shown, rule, owner), nil
@@ -161,6 +166,10 @@ func (a *Engine) reportMail(k keptReport, what string, tiles []shownTile, rule s
 		fmt.Fprintf(text, "%s\n%s\n", k.Name, day)
 	}
 	for _, t := range tiles {
+		if t.Card != nil {
+			a.mailCard(w, text, t, link)
+			continue
+		}
 		x := t.Answer
 		sub := x.Period
 		if x.Against != "" {
@@ -207,6 +216,43 @@ func (a *Engine) reportMail(k keptReport, what string, tiles []shownTile, rule s
 	}
 	out.text, out.html = text.String(), w.String()
 	return out
+}
+
+// mailCard writes a list or a text of a dashboard for an email.
+func (a *Engine) mailCard(w *page, text *strings.Builder, t shownTile, link func(string) string) {
+	if t.Name != "" {
+		w.add(`<h2 class="ink" style="margin:24px 0 0;font-size:16px;line-height:1.3;color:#1a1e3a">%s</h2>`, t.Name)
+		fmt.Fprintf(text, "\n%s\n", t.Name)
+	}
+	if t.Card["kind"] == "text" {
+		said := t.Card["text"].(string)
+		text.WriteString("\n" + said + "\n")
+		for _, line := range strings.Split(said, "\n") {
+			if line = strings.TrimSpace(line); line != "" {
+				w.add(`<p class="ink" style="margin:8px 0 0;color:#1a1e3a">%s</p>`, line)
+			}
+		}
+		return
+	}
+	rows := t.Card["rows"].([]Row)
+	if len(rows) == 0 {
+		w.add(`<p class="dim" style="margin:10px 0 0;color:#666b7c">Nothing to show.</p>`)
+		fmt.Fprintf(text, "%s\n", a.say("Nothing to show."))
+	}
+	for _, x := range rows {
+		number, title := x["number"].(string), x["title"].(string)
+		if at := link(x["href"].(string)); at != "" {
+			w.add(`<p class="rule" style="margin:0;padding:6px 0;border-bottom:1px solid #e3e5ec"><span class="dim" style="color:#666b7c;font-size:12px">%s</span> <a href="%s" style="color:#257de0">%s</a></p>`, number, at, title)
+		} else {
+			w.add(`<p class="rule ink" style="margin:0;padding:6px 0;border-bottom:1px solid #e3e5ec;color:#1a1e3a"><span class="dim" style="color:#666b7c;font-size:12px">%s</span> %s</p>`, number, title)
+		}
+		fmt.Fprintf(text, "%s %s\n", number, title)
+	}
+	if at := link(t.Href); at != "" && t.Card["total"].(int) > len(rows) {
+		all := a.sayWith("All {1}", strconv.Itoa(t.Card["total"].(int)))
+		w.add(`<p style="margin:8px 0 0;font-size:13px"><a href="%s" style="color:#257de0">%s</a></p>`, at, all)
+		fmt.Fprintf(text, "%s: %s\n", all, at)
+	}
 }
 
 // mail writes a report for an email.

@@ -56,6 +56,8 @@ type ReadyBoard struct {
 type BoardTile struct {
 	Report string `json:"report"`
 	Wide   int    `json:"wide"`
+	// Card is a list or a text in place of a report.
+	Card *PageCard `json:"card,omitempty"`
 }
 
 const (

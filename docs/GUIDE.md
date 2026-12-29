@@ -3012,6 +3012,41 @@ The parts are rounded to the cent and always add up to the whole. `choose` names
 
 Amounts below zero are divided the same way. When an action changes the amount or makes the document, the shares are ready before its workflow starts, so a step with `Each` can book them.
 
+### Let people arrange pages
+
+People can put the parts of a page in another order, hide some and add cards of their own. An administrator can do the same for a role or for everybody. Mark the parts in your page, and point `OwnPages` to a list that no role opens:
+
+```json
+"OwnPages": {"Resource": "page_layouts", "Page": "plo_page", "Owner": "plo_usr_fk", "Role": "plo_role", "Body": "plo_body"}
+```
+
+The page and the role are texts, the owner is a link to the people, and the body is a text with a `limit` of 60,000. All but the page are optional.
+
+```html
+<div class="grid" data-parts>
+  <section data-column="main"><p>This customer is over their limit.</p>
+    <h2 data-part="details">Details</h2><dl>…</dl>
+    <h2 data-part="orders">Orders</h2> …</section>
+  <aside data-column="side"><h2 data-part="files">Files</h2> …</aside>
+</div>
+```
+
+A part starts at an element with `data-part` and runs to the next one. What stands before the first part of a column always stays there, so put a warning there. A part takes its title from its first heading, or from `data-part-title`. Give each part a name that stays the same, also when its heading changes. If a name stands in two columns, or an element is never closed, the page stays as it is.
+
+`arrangeHere` gives the address for a link to arrange the page, or nothing when this page has no parts:
+
+```html
+{{with arrangeHere}}<a href="{{.}}">Arrange</a>{{end}}
+```
+
+Your application draws the rest with three components. `own-page-bar` is the bar above the page while somebody arranges it, `own-page-part` stands around each part then, and `own-page-card` draws a card. The sample ERP has all three to copy. The framework brings the script that moves the parts, with the mouse and with buttons.
+
+An arrangement of a record counts for every record of that list. The one of the person comes first, then that of their role, then that of everybody. A part that you add in a later version follows the part before it on your page.
+
+The server draws the page for its reader as always, and moves the parts afterwards. So no arrangement shows something that the page would not show. A card asks again for each reader. A list and a report on it count only what that reader may see, a field that their role does not see is left out, and a card with nothing left is not there. Whoever arranges a page with such a card reads only that there is one, and keeps it when they save.
+
+With `Boards` in `OwnReports`, a dashboard takes lists and texts as well. In `ownBoard`, `Lists` has the lists to add, and `Card` is on a tile that is no report. `First` tells for whom this dashboard can open first.
+
 ### Let people build reports and dashboards
 
 `OwnReports` lets everybody count and add up the records they can see, save the result and share it. Two lists keep what they save:

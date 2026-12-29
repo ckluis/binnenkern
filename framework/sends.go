@@ -152,6 +152,9 @@ func (a *Engine) sees(what string, k keptReport) bool {
 		return a.canAsk(k.Query)
 	}
 	return slices.ContainsFunc(k.Tiles, func(t BoardTile) bool {
+		if t.Card != nil {
+			return (&view{a: a, cache: map[string][]Row{}}).cardRow(*t.Card, "", Row{}) != nil
+		}
 		x, ok := a.onBoard(t.Report)
 		return ok && a.canAsk(x.Query)
 	})
