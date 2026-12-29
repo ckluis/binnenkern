@@ -67,6 +67,10 @@ type Traces struct {
 	// Through lists links of documents that turn goods into other goods, such
 	// as a work order. A trail follows numbers across them.
 	Through []string `json:"Through,omitempty"`
+	// Outside is a path from a move to somebody who works with goods away from
+	// here, such as the supplier of a place. What they used is gone, so it can be
+	// a held number. What they made of it is then on hold too.
+	Outside string `json:"Outside,omitempty"`
 	// Undone names links of moves that take back what came out of such a
 	// document, with the path to it.
 	Undone map[string]string `json:"Undone,omitempty"`
@@ -161,6 +165,11 @@ func (a *Engine) checkTraces() error {
 				if f := numbers.field(name); f == nil || f.protected() || !a.checkValue(f, value, nil) {
 					return bad(fmt.Sprintf("cannot set %q of %s", name, numbers.Route))
 				}
+			}
+		}
+		if c.Outside != "" {
+			if f, _ := a.trace(moves, c.Outside); f == nil || f.Ref == "" || len(c.Through) == 0 {
+				return bad(fmt.Sprintf("cannot follow %s to somebody outside", c.Outside))
 			}
 		}
 		for link, path := range c.Undone {
@@ -769,7 +778,7 @@ func (t *tracing) leave(s *State, move, thing Row, given []lot, serial bool, wan
 			here = among(here, text)
 		}
 	}
-	free := t.has(move, t.Free)
+	free := t.has(move, t.Free) || t.outside(s, move)
 	var usable, open []lot
 	held := new(big.Rat)
 	for _, x := range here {
@@ -782,15 +791,7 @@ func (t *tracing) leave(s *State, move, thing Row, given []lot, serial bool, wan
 		}
 	}
 	if t.shifts(move) {
-		// Goods that only change place leave what is on hold for last.
-		slices.SortStableFunc(usable, func(x, y lot) int {
-			if (t.held(x, day) != "") == (t.held(y, day) != "") {
-				return 0
-			} else if t.held(x, day) != "" {
-				return 1
-			}
-			return -1
-		})
+		t.heldLast(usable, day)
 	}
 	if len(given) == 0 {
 		have := together(usable)
@@ -847,6 +848,45 @@ func (t *tracing) shifts(move Row) bool {
 	return false
 }
 
+// heldLast puts what is on hold after the rest. Goods that only change place
+// leave it where it is while there are others.
+func (t *tracing) heldLast(lots []lot, day string) {
+	slices.SortStableFunc(lots, func(x, y lot) int {
+		if (t.held(x, day) != "") == (t.held(y, day) != "") {
+			return 0
+		} else if t.held(x, day) != "" {
+			return 1
+		}
+		return -1
+	})
+}
+
+// outside tells whether somebody else already used these goods.
+func (t *tracing) outside(s *State, move Row) bool {
+	if t.Outside == "" || !t.has(move, t.Through) {
+		return false
+	}
+	_, who := t.a.traced(s, t.moves, move, t.Outside)
+	return who != nil
+}
+
+// used tells whether an item went into the document of a move that may also
+// bring new numbers. What it only took back does not count.
+func (t *tracing) used(s *State, item any, move Row) bool {
+	for _, link := range t.New {
+		f := t.moves.field(link)
+		if move[f.Key] == nil {
+			continue
+		}
+		for _, m := range s.where(t.moves.Route, f.Key, move[f.Key]) {
+			if m[t.moves.field(t.Moves.Item).Key] == item && decimal(m[t.moves.field(t.Moves.Out).Key]).Sign() > 0 {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // strays tells whether a party brings something back without the document it left on.
 func (t *tracing) strays(move Row, reverses bool) bool {
 	return !reverses && t.Parties != nil && t.has(move, t.Parties.Links)
@@ -856,9 +896,20 @@ func (t *tracing) enter(s *State, move, thing Row, given []lot, serial bool, wan
 	title := t.a.recordTitle(*t.items, thing)
 	back, reverses := t.outstanding(s, thing["id"], move)
 	fresh := t.has(move, t.New)
-	if reverses && len(back) > 0 {
-		fresh = false
+	if reverses && len(back) > 0 && fresh {
+		if fresh = !t.used(s, thing["id"], move); fresh && len(given) > 0 {
+			back = nil
+		}
 	}
+	// Nobody may sell again what was called back.
+	unclear := false
+	if t.strays(move, reverses) {
+		h := t.holders(s)
+		for _, x := range s.where(t.numbers.Route, t.numbers.field(t.Numbers.Item).Key, thing["id"]) {
+			unclear = unclear || !t.open(x) && t.held(lot{row: x}, "") != "" && h.count(num(x["id"])) > 0
+		}
+	}
+	which := fmt.Errorf("say which number of %s comes back, because some of it is on hold", title)
 	if len(given) == 0 {
 		if serial && len(back) > 0 && together(back).Cmp(want) > 0 {
 			return nil, fmt.Errorf("say which serial numbers of %s come back. %s are out", title, plain(asNumber(together(back))))
@@ -875,13 +926,8 @@ func (t *tracing) enter(s *State, move, thing Row, given []lot, serial bool, wan
 		if fresh {
 			return t.generate(s, move, thing, serial, left)
 		}
-		if h := t.holders(s); t.strays(move, reverses) {
-			// Nobody may sell again what was called back.
-			for _, x := range s.where(t.numbers.Route, t.numbers.field(t.Numbers.Item).Key, thing["id"]) {
-				if !t.open(x) && t.held(lot{row: x}, "") != "" && h.count(num(x["id"])) > 0 {
-					return nil, fmt.Errorf("say which number of %s comes back, because some of it is on hold", title)
-				}
-			}
+		if unclear {
+			return nil, which
 		}
 		// It went out before the item had numbers.
 		open, e := t.opened(s, thing)
@@ -906,6 +952,9 @@ func (t *tracing) enter(s *State, move, thing Row, given []lot, serial bool, wan
 			continue
 		}
 		known := t.named(s, thing["id"], x.name)
+		if known == nil && unclear {
+			return nil, which
+		}
 		if !fresh {
 			// What went out without a number can come back with one.
 			if j := slices.IndexFunc(back, func(b lot) bool { return t.open(b.row) }); known == nil && (j >= 0 || len(back) == 0) {
@@ -1207,7 +1256,7 @@ func (a *Engine) numbersFor(name string, item, place int, with, way, only string
 	} else {
 		lots = among(t.ready(s, id, move), only)
 	}
-	free, day := t.has(move, t.Free) || way == "in", a.day(0)
+	free, day := t.has(move, t.Free) || way == "in" || t.outside(s, move), a.day(0)
 	list, usable := []Row{}, []lot{}
 	var open []lot
 	for _, x := range lots {
@@ -1222,6 +1271,9 @@ func (a *Engine) numbersFor(name string, item, place int, with, way, only string
 		} else if why == "" {
 			usable = append(usable, x)
 		}
+	}
+	if t.shifts(move) {
+		t.heldLast(usable, day)
 	}
 	out := Row{"kind": kind, "numbers": list, "suggestion": "", "usable": asNumber(new(big.Rat).Add(together(usable), together(open)))}
 	want := decimal(quantity)

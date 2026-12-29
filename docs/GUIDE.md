@@ -2097,9 +2097,10 @@ In a page, `exploded "materials" .bom_id 10` returns the parts for ten units as 
 - `Prefix` numbers what arrives without a number, and `Shelf` is how many days a new batch keeps. `Held` is a view of the numbers that nobody may use.
 - `New` lists the links of moves that may bring new numbers. The text of `Counts` is everything found in a place. `Free` may also move held numbers.
 - `Back` finds what a move reverses, so that a return only takes numbers of that delivery. A return that is taken back in its turn has a link of its own here, and its numbers count as out again. `Among` limits a move to the numbers in a text, such as those of an inspection.
-- `Through` names documents that turn goods into others. A trail follows numbers across them. `Undone` names links of moves that take something back out of the result, with the path to that document: `{"mov_out_fk": "mov_out_fk.out_wor_fk"}`. What was taken back was not made there.
+- `Through` names documents that turn goods into others. A trail follows numbers across them. `Undone` names links of moves that take something back out of the result, with the path to that document: `{"mov_out_fk": "mov_out_fk.out_wor_fk"}`. What was taken back was not made there. No trail leads through stock without numbers.
+- `Outside` is a path from a move to somebody who works with the goods elsewhere, such as `mov_bin_fk.bin_whs_fk.whs_sup_fk`. What they used is gone, so it can be a held number, and `Passes` holds what they made of it.
 - `Passes` holds what comes out of such a document when it used a number in the view `From`, such as a recalled batch. `{"From": "recalled", "Set": {"lot_status": "Blocked"}}` blocks it. Numbers that are held already stay as they are.
-- `Parties` tells who holds a number that left: `{"Field": "trc_acc_fk", "Links": ["mov_dlv_fk", "mov_crd_fk", "mov_tsl_fk"]}`. `Field` names the party on an entry, and `Links` are the moves that go to a party or come back from one. A party that brings goods back without the document they left on can name any number that is out. While a held number of that item is out, the number has to be named.
+- `Parties` tells who holds a number that left: `{"Field": "trc_acc_fk", "Links": ["mov_dlv_fk", "mov_crd_fk", "mov_tsl_fk"]}`. `Field` names the party on an entry, and `Links` are the moves that go to a party or come back from one. A party that brings goods back without the document they left on can name any number that is out. While a held number of that item is out, the number has to be named, and it has to be one that is known. It is taken from that party, or from the only one who has it. When several could have brought it, all of them stay on the list.
 
 Stock from before an item had numbers stays usable. It gets its numbers when it leaves or is counted. A number that is given on the way out counts as gone from there, not as something that came in. Goods that only change place, by a link in `Free` that is its own way `Back`, leave held numbers for last.
 
@@ -2118,10 +2119,10 @@ In a page, `numberHistory "numbers" .lot_id` returns every move of a number and 
 - `origins`: the moves that brought those numbers in from outside.
 - `parties`: who holds any of them, by `id`, with the amount of each number. `unknown` is what left without a name, and `unseen` is with parties that the role cannot read.
 - `uses`: every document that used one of them. `made` tells whether anything came out yet, and `loose` lists what came out without a number.
-- `loose`: all that came out without a number, once for each item. Nobody can follow it any further.
+- `loose`: all that came out without a number, once for each item. Nobody can follow it any further. `without` is the same for what the document itself brought in.
 - `hidden`: how many numbers the role cannot read.
 
-`numberHolders "numbers" $rows "rlt_lot_fk"` returns `parties`, `unknown` and `unseen` for the numbers that some rows name, such as those of a recall.
+`numberHolders "numbers" $rows "rlt_lot_fk"` returns `parties`, `unknown` and `unseen` for the numbers that some rows name, such as those of a recall. `beyond $trail $rows "rlt_lot_fk"` leaves out the numbers of a trail that such rows name.
 
 At `/api/numbers/numbers`, give `reach=12` or `reach=mov_rcp_fk:12`.
 

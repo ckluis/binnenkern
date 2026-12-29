@@ -631,6 +631,7 @@ func (v *view) functions(ctx Row) template.FuncMap {
 		"barcode":       func(v any) template.HTML { return barcode(plain(v)) },
 		"numberTrail":   func(name string, id any) (Row, error) { return v.a.numberTrail(name, int(quantityOf(id))) },
 		"numberReach":   func(name, by string, id any) (Row, error) { return v.a.numberReach(name, by, int(quantityOf(id))) },
+		"beyond":        beyond,
 		"numberHolders": func(name string, rows []Row, field string) (Row, error) { return v.a.numberHolders(name, rows, field) },
 		"numberHistory": func(name string, id any) (Row, error) { return v.a.numberHistory(name, int(quantityOf(id))) },
 		"proposals":     v.a.proposals, "workload": v.a.workload,
