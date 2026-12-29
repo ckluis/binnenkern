@@ -379,7 +379,7 @@ func TestDailyRatesTrouble(t *testing.T) {
 	if p := d.problem(); !strings.Contains(p, "not a list of rates") || strings.Contains(d.get("gus", "/api/daily-rates", 200), "European") {
 		t.Fatal(p)
 	}
-	holds(t, d.get("ben", "/app/rates", 200), "true false The European")
+	holds(t, d.get("ben", "/app/rates", 200), "true false [")
 	holds(t, d.get("ada", "/api/inbox", 200), `"href":"/rates"`, "not a list of rates")
 	lacks(t, d.get("ben", "/api/inbox", 200), "not a list of rates")
 	version := d.porch.a.state.Revision

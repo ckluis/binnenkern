@@ -2859,14 +2859,15 @@ The list has one rate per currency and day, so `rte_from` has `"within": ["rte_c
 
 | What happens | What it does |
 | --- | --- |
-| The bank publishes in the afternoon | The rate counts from the next day. A day never gets a second rate after documents have used the first. |
+| The bank publishes in the afternoon | The rate counts from the next day. |
 | A weekend or a holiday | The last rate goes on. |
 | It is turned on, or a currency is added | It starts with the rate that counts today. |
 | The bank does not answer | It is asked again every hour. After a day the page and the inbox of `Roles` say so. |
-| The server was off, or the bank was away | The working days that were missed are filled in, up to 90 days. |
+| The server was off, or the bank was away | The working days that were missed are filled in, up to 90 days. Documents keep the rate they have. |
 | It was turned off for a while | The days in between stay as they are. |
 | The bank has no rate for a currency | The others arrive, and the page names the missing one. If the books are in such a currency, no rates arrive. |
-| A rate is more than a fifth away from the one before it | It is not used. A person looks and enters the right one. |
+| A rate is more than a fifth away from the one before it | It is not used, and neither are the next ones that are as far away, until a person enters the right one. |
+| The list stands still | After more than four working days without a new list the page and the inbox say so. A list that old is not used to start with. |
 | The answer is no list of rates, or one value in it is odd | Nothing of it is used. |
 
 **Several companies.** The first company asks the bank. The others get the rates through [`Rates`](#give-a-company-books-in-another-currency), worked out for their own books.
@@ -2936,7 +2937,7 @@ Now `POST /api/companies` and the form take a `currency`, and a `rate`: what one
 
 **Amounts in shared lists**, such as the price of a product, become `Own` fields by themselves. They start converted at the rate of the day, and each company changes its own. An amount with a currency next to it, such as a price list in dollars, stays what it is. Amounts in the `Start` file are taken as they are.
 
-**Rates** entered in the first company arrive in the others as seen from there: with 1.25 dollars for a euro, a dollar is 0.8 euros, and a pound comes along. A correction follows, by the link in `Source`. A rate that somebody enters in the other company for the same day counts instead.
+**Rates** entered in the first company arrive in the others as seen from there: with 1.25 dollars for a euro, a dollar is 0.8 euros, and a pound comes along. A correction follows, by the link in `Source`. A rate that somebody enters or changes in the other company counts there instead, and later corrections leave it alone.
 
 **Figures together** are in the currency of the company in which the page is open. Accounts of a kind under `Closing` count at the rate of the last day, those under `Average` at the average rate of each month, and all others, such as capital, at the rate of the day of each entry. So the accounts no longer add up to zero. `Translated` gives the difference, and it belongs in equity:
 

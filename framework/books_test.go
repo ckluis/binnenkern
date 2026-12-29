@@ -343,7 +343,8 @@ func TestRatesThatFollow(t *testing.T) {
 	is(there, "2026-04-10GBP", "9")
 	is(there, "2026-01-01GBP", "7")
 	patch("", "2026-04-10GBP", `"rat_worth":3`)
-	is(there, "2026-04-10GBP", "2.4")
+	// What somebody changed here stays, like what they enter here.
+	is(there, "2026-04-10GBP", "9")
 	// Another day moves it.
 	patch("", "2026-02-20GBP", `"rat_from":"2026-02-21"`)
 	is(there, "2026-02-20GBP", "")
