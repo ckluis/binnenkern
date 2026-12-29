@@ -88,6 +88,10 @@ func TestImports(t *testing.T) {
 	first := a.do("POST", "/import/bank_lines/preview", file(statement, ""), 200)
 	has(t, first, `"missing":["bkl bnk"]`, `"field":"bkl_amount-","header":"Debit"`, `"field":"bkl_amount+"`)
 	main := `,"fixed":{"bkl_bnk_fk":1}`
+	// An amount that nobody can read is never taken for nothing.
+	for _, row := range []string{"11/24/2026,Rent,about 12,", "11/24/2026,Rent,,about 12", "11/24/2026,Rent,about 12,5.00", "11/24/2026,Rent,5.00,about 12"} {
+		has(t, a.do("POST", "/import/bank_lines/preview", file("Posted,Description,Debit,Credit\n11/20/2026,Tea,3.00,\n11/21/2026,Sale,,8.00\n11/22/2026,Tea,4.00,\n11/23/2026,Sale,,9.00\n"+row+"\n", main), 200), `"new":4`, `"wrong":1`, "is not an amount")
+	}
 	shown := a.do("POST", "/import/bank_lines/preview", file(statement, main), 200)
 	has(t, shown, `"new":5`, `"wrong":1`, `"duplicate":0`, "13/45/2026 is not a date", `"order":"mdy"`, `"orderSure":true`, "-$1,200.00")
 	if x := a.get("/api/bank_lines"); strings.Contains(x, "bkl_id") {

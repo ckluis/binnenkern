@@ -453,6 +453,16 @@ func TestCompaniesTogether(t *testing.T) {
 	check("2026-04", "12", 420)
 }
 
+// A loss on an exchange rate is one of the group as well, also when it is about
+// another company of it.
+func TestCompaniesKeepExchangeLosses(t *testing.T) {
+	a, _, _ := associated(t, `"Reclaim":13}`, `"Reclaim":13,"Exchange":61}`)
+	a.do("POST", "/api/accounts", `{"lac_name":"Exchange","lac_type":"Expense"}`, 200)
+	a.do("POST", "/harbour/api/entries", `{"ent_name":"Rate","ent_day":"2026-03-01","ent_word":"first","entry_lines":[{"eln_lac_fk":61,"eln_debit":5},{"eln_lac_fk":20,"eln_credit":5}]}`, 200)
+	page := a.do("GET", "/app/sum?period=2026-03", "", 200)
+	has(t, page, " | 61 5 0 0 ;")
+}
+
 // A server can stop at any moment. What was sent arrives later, and once.
 // A rule that only writes a field can end what came before as well, and a line
 // takes over what is empty.

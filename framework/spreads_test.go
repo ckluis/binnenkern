@@ -300,6 +300,15 @@ func TestSpreads(t *testing.T) {
 	is("sold after two parts", plan(8), "*27-01-31 100, *27-02-28 100, *27-03-31 100")
 	numbered(8)
 
+	// A year loses a part of what something was worth when that year began, also
+	// when it is planned again halfway.
+	add("Boat", `,"thg_price":1200,"thg_start":"2027-01-01","thg_months":60,"thg_method":"Falling"`)
+	settle()
+	const boat = "*27-01-31 40, *27-02-28 40, 27-03-31 40, 27-04-30 40, "
+	is("declining by the month", plan(9)[:len(boat)], boat)
+	patch(9, `"thg_months":61`)
+	is("declining, planned again", plan(9)[:len(boat)], boat)
+
 	// Nothing moves when it opens again.
 	before := plan(1) + plan(3) + plan(4) + plan(7) + fmt.Sprint(d.a.state.Revision)
 	d.a.Close()

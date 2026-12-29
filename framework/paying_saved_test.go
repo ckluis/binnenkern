@@ -403,3 +403,29 @@ func TestPayingBySavedCardIsChecked(t *testing.T) {
 		}
 	}
 }
+
+// Who paid by hand and got the money back does not lose it again to the card.
+func TestPayingBySavedCardAfterARefundByHand(t *testing.T) {
+	x := newPlans(t)
+	x.saves(1)
+	two := x.bill(1, 5)
+	x.m.pays(x.begin(x.zoe, two, "120"), "card")
+	x.later(2 * time.Minute)
+	x.round()
+	x.opens(two, 0)
+	x.d.post("boss", "/api/backs", `{"bck_onl_fk":2,"bck_amount":120}`, 200)
+	for range 2 {
+		x.later(6 * time.Minute)
+		x.round()
+	}
+	x.opens(two, 120)
+	for range 8 {
+		x.later(24 * time.Hour)
+		x.round()
+	}
+	x.autos()
+	x.opens(two, 120)
+	if x.charges() != 0 {
+		t.Fatal(x.charges(), "charges")
+	}
+}

@@ -774,6 +774,22 @@ func TestPayingInOtherCurrencies(t *testing.T) {
 	}
 }
 
+// People are only sent to a page of the provider itself.
+func TestPayingPlaces(t *testing.T) {
+	for address, want := range map[string]bool{
+		"https://checkout.stripe.com/c/pay/1": true, "http://checkout.stripe.com/c/pay/1": false, "https:///c/pay/1": false,
+		"https://checkout.stripe.com@example.com/": false, "javascript:alert(1)": false, "https://a.example/%zz": false,
+		"https://a.example/" + strings.Repeat("a", 4000): false, "http://127.0.0.1:9/pay": true, "http://127.0.0.1:99/pay": false,
+	} {
+		if got := payPlace(address, "http://127.0.0.1:9"); got != want {
+			t.Errorf("%.60s: %v", address, got)
+		}
+	}
+	if payPlace("http://127.0.0.1:9/pay", "") {
+		t.Error("a page without a lock")
+	}
+}
+
 func TestPayingKeys(t *testing.T) {
 	x := newCounter(t, false)
 	one := x.offer(1, "Lamps", true)
