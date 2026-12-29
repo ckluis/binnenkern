@@ -208,7 +208,7 @@ function writeInText(text){
 }
 document.addEventListener('bk-text-bar',e=>{
  const {text,bar}=e.detail;if(text.owner||!text.root.dataset.write)return
- const b=make('button','',say('Rewrite'));b.type='button';b.onpointerdown=x=>x.preventDefault()
+ const b=make('button','',say('Rewrite'));b.type='button';b.onmousedown=x=>x.preventDefault()
  b.onclick=()=>{const h=text.held();if(!h)return;if(text.chosen(h).some(k=>closedKinds.includes(text.now.get(k).kind)))return notice(say('Select only text for this.'));writeInText(text)}
  bar.append(b)
 })

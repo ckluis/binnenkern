@@ -426,7 +426,7 @@ class CanvasView{
    const had=this.more?.contains(document.activeElement)&&document.activeElement.getAttribute('aria-label');this.more?.remove();this.moreOf=key
    const box=this.more=make('div','bk-canvas-more');box.setAttribute('role','toolbar');box.setAttribute('aria-label',say('What is chosen'))
    box.onpointerdown=e=>e.stopPropagation()
-   if(list.some(x=>x.kind!=='record'&&x.kind!=='file'))for(const c of this.data.colors){const b=make('button','bk-color');b.type='button';b.dataset.color=c;b.title=c[0].toUpperCase()+c.slice(1);b.setAttribute('aria-label',b.title);b.setAttribute('aria-pressed',list.every(x=>x.color===c));b.onpointerdown=e=>e.preventDefault();b.onclick=()=>this.paint(c);box.append(b)}
+   if(list.some(x=>x.kind!=='record'&&x.kind!=='file'))for(const c of this.data.colors){const b=make('button','bk-color');b.type='button';b.dataset.color=c;b.title=c[0].toUpperCase()+c.slice(1);b.setAttribute('aria-label',b.title);b.setAttribute('aria-pressed',list.every(x=>x.color===c));b.onmousedown=e=>e.preventDefault();b.onclick=()=>this.paint(c);box.append(b)}
    const x=list.length===1&&list[0]
    if(x&&x.kind==='line')box.append(this.button('turn',say('Turn around'),()=>this.act(()=>this.data.set(x.key,{from:x.to,to:x.from}))))
    if(x&&x.kind!=='record'&&x.kind!=='file')box.append(this.button('edit',say('Write'),()=>this.edit(x.key),'Enter'))

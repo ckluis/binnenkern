@@ -933,7 +933,7 @@ const textMenu={box:null,items:[],at:0,turn:0,
   items.forEach((item,i)=>{
    const row=make('button');row.type='button';row.tabIndex=-1;row.id='bk-text-menu-'+i;row.setAttribute('role','option')
    row.append(make('span','',item.label),make('small','',item.hint));if(item.off)row.dataset.off=''
-   row.onpointerdown=e=>e.preventDefault();row.onclick=()=>this.take(i);box.append(row)
+   row.onmousedown=e=>e.preventDefault();row.onclick=()=>this.take(i);box.append(row)
   })
   Object.assign(this,{box,items,text,word});float(text,box,caretRect(text));this.point(0)
  },
@@ -1038,7 +1038,7 @@ const textBar={box:null,
  },
  buttons(text){
   const out=[]
-  const add=(label,face,run,keys)=>{const b=make('button','',face);b.type='button';b.title=label+(keys?' ('+keys+')':'');b.setAttribute('aria-label',label);b.onpointerdown=e=>e.preventDefault();b.onclick=run;out.push(b);return b}
+  const add=(label,face,run,keys)=>{const b=make('button','',face);b.type='button';b.title=label+(keys?' ('+keys+')':'');b.setAttribute('aria-label',label);b.onmousedown=e=>e.preventDefault();b.onclick=run;out.push(b);return b}
   const cmd=/Mac|iP/.test(navigator.platform)?'⌘':'Ctrl '
   add(say('Bold'),'B',()=>text.styled('**'),cmd+'B').dataset.face='bold';add(say('Italic'),'I',()=>text.styled('_'),cmd+'I').dataset.face='italic';add(say('Strikethrough'),'S',()=>text.styled('~~'),cmd+'Shift S').dataset.face='strike'
   add(say('Code'),'<>',()=>text.mark('`'),cmd+'E');add(say('Link'),say('Link'),()=>{const h=text.held();if(h&&!h.single)this.link(text,h)},cmd+'K')
@@ -1259,7 +1259,7 @@ function remark(text,key,quote){
 }
 document.addEventListener('bk-text-bar',e=>{
  const {text,bar}=e.detail;if(!(text.owner||text).root.dataset.comments)return
- const b=make('button','',say('Comment'));b.type='button';b.onpointerdown=x=>x.preventDefault()
+ const b=make('button','',say('Comment'));b.type='button';b.onmousedown=x=>x.preventDefault()
  b.onclick=()=>{const h=text.held();if(h&&text.owner)return remark(text.owner,text.key,getSelection().toString().trim().slice(0,190));if(h)remark(text,h.from.key,(h.from.key===h.to.key?getSelection().toString():text.body(h.from.key).textContent).trim().slice(0,190))}
  bar.append(b)
 })
@@ -1271,12 +1271,12 @@ const readerBar={box:null,
   const s=getSelection(),range=s.rangeCount&&!s.isCollapsed&&s.getRangeAt(0),text=range&&[...texts.values()].find(t=>t.ready&&!t.may&&t.root.dataset.comments&&!t.root.hasAttribute('data-fixed')&&t.root.contains(range.startContainer))
   const key=text&&text.keyAt(range.startContainer),words=text&&s.toString().trim()
   this.close();if(!key||!words||textBar.down)return
-  const b=make('button','',say('Comment'));b.type='button';b.onpointerdown=e=>{if(e.pointerType==='mouse')e.preventDefault();else this.pressed=true}
+  const b=make('button','',say('Comment'));b.type='button';b.onmousedown=e=>e.preventDefault();b.onpointerdown=()=>{this.pressed=true}
   b.onclick=()=>{this.pressed=false;this.close();remark(text,key,(key===text.keyAt(range.endContainer)?words:text.body(key).textContent).trim().slice(0,190))}
   this.box=make('div','bk-text-bar bk-float');this.box.setAttribute('role','toolbar');this.box.setAttribute('aria-label',say('Comment'));this.box.append(b)
   float(text,this.box,range.getBoundingClientRect(),true)
  }}
-document.addEventListener('pointerdown',e=>{if(!readerBar.box?.contains(e.target))readerBar.pressed=false},true);document.addEventListener('selectionchange',()=>readerBar.look());document.addEventListener('pointerup',()=>setTimeout(()=>readerBar.look(),0))
+document.addEventListener('pointercancel',()=>{readerBar.pressed=false});document.addEventListener('pointerdown',e=>{if(!readerBar.box?.contains(e.target))readerBar.pressed=false},true);document.addEventListener('selectionchange',()=>readerBar.look());document.addEventListener('pointerup',()=>setTimeout(()=>readerBar.look(),0))
 document.addEventListener('bk-text-menu',e=>{const {text,key,add}=e.detail;if(text.root.dataset.comments)add(say('Comment'),'',()=>remark(text,key,''))})
 // A comment leads to its words, and the words lead to their comments.
 document.addEventListener('click',e=>{
@@ -1296,7 +1296,7 @@ const textKeys={box:null,
   if(!text.may||!matchMedia('(pointer:coarse)').matches)return
   this.text=text;this.box?.remove()
   const box=this.box=make('div','bk-text-keys');box.setAttribute('role','toolbar');box.setAttribute('aria-label',say('Writing'))
-  const add=(label,face,run,more)=>{const b=make('button','',face);b.type='button';b.tabIndex=-1;b.setAttribute('aria-label',label);b.onpointerdown=e=>e.preventDefault();b.onclick=()=>{const x=text.cell||text,h=x.held();if(h)run(h,x)};Object.assign(b.dataset,more);box.append(b)}
+  const add=(label,face,run,more)=>{const b=make('button','',face);b.type='button';b.tabIndex=-1;b.setAttribute('aria-label',label);b.onmousedown=e=>e.preventDefault();b.onclick=()=>{const x=text.cell||text,h=x.held();if(h)run(h,x)};Object.assign(b.dataset,more);box.append(b)}
   const turn=kind=>(h,x)=>x.turn(x.chosen(h),kind)
   add(say('Kind of paragraph'),'＋',(h,x)=>x===text&&textMenu.show(text,{sign:'/',text:'',key:h.a.key,from:h.a.pos,typed:0},textMenu.kinds(text,'')))
   add(say('Bold'),'B',(h,x)=>x.styled('**'),{face:'bold'});add(say('Italic'),'I',(h,x)=>x.styled('_'),{face:'italic'})

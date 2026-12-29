@@ -98,7 +98,7 @@ function letterEditor(area){
  const buttons=[]
  const add=(label,face,keys,act,on)=>{
   const b=make('button');b.type='button';b.innerHTML=face;b.title=label+(keys?' '+cmd+keys:'');b.setAttribute('aria-label',label);b.tabIndex=buttons.length?-1:0
-  b.onpointerdown=e=>e.preventDefault();b.onclick=act;bar.append(b);buttons.push([b,on]);return b
+  b.onmousedown=e=>e.preventDefault();b.onclick=act;bar.append(b);buttons.push([b,on]);return b
  }
  const state=name=>()=>document.queryCommandState(name)
  add(say('Bold'),'B','B',()=>run('bold'),state('bold')).dataset.face='bold'

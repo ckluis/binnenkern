@@ -317,12 +317,12 @@ const tableTools={box:null,text:null,
   this.text=text
   if(!this.box){
    const box=this.box=make('div','bk-table-bar bk-float');box.setAttribute('role','toolbar');box.setAttribute('aria-label',say('Table'))
-   const add=(label,run,menu)=>{const b=make('button','',label);b.type='button';b.onpointerdown=e=>e.preventDefault();b.onclick=()=>run(b);if(menu)b.setAttribute('aria-haspopup','menu');box.append(b);return b}
+   const add=(label,run,menu)=>{const b=make('button','',label);b.type='button';b.onmousedown=e=>e.preventDefault();b.onclick=()=>run(b);if(menu)b.setAttribute('aria-haspopup','menu');box.append(b);return b}
    add(say('Row'),b=>this.menu(b,this.rowMenu()),true);add(say('Column'),b=>this.menu(b,this.columnMenu()),true)
    this.heading=add(say('Heading'),()=>{const c=this.text.cell;this.text.alter(c.key,g=>{g.head=!g.head});this.back()})
    add('Delete',()=>{const t=this.text,k=t.cell.key;t.leaveTable(k,1);t.act(()=>{t.remove(k)})}).setAttribute('aria-label',say('Delete this table'))
    box.onkeydown=e=>{const list=all('button',box),i=list.indexOf(document.activeElement);if(e.key==='Escape'){e.preventDefault();e.stopPropagation();this.back()}else if(e.key==='ArrowLeft'||e.key==='ArrowRight'){e.preventDefault();list.at((i+(keyAlong(e)==='ArrowRight'?1:-1))%list.length).focus()}}
-   this.more=[[say('Add a column'),'bk-table-more'],[say('Add a row'),'bk-table-more']].map(([label,name],i)=>{const b=make('button',name,'+');b.type='button';b.tabIndex=-1;b.dataset.at=i?'below':'beside';b.title=label;b.setAttribute('aria-label',label);b.onpointerdown=e=>e.preventDefault();b.onclick=()=>this.grow(!i);return b})
+   this.more=[[say('Add a column'),'bk-table-more'],[say('Add a row'),'bk-table-more']].map(([label,name],i)=>{const b=make('button',name,'+');b.type='button';b.tabIndex=-1;b.dataset.at=i?'below':'beside';b.title=label;b.setAttribute('aria-label',label);b.onmousedown=e=>e.preventDefault();b.onclick=()=>this.grow(!i);return b})
   }
   const home=text.root.closest('dialog')||document.body
   for(const el of [this.box,...this.more])if(el.parentNode!==home)home.append(el)
@@ -383,7 +383,7 @@ const tableTools={box:null,text:null,
   this.pop?.()
   const pop=make('div','bk-suggest bk-float bk-text-actions');pop.setAttribute('role','menu')
   const out=e=>{if(!pop.contains(e.target))leave()},leave=this.pop=()=>{pop.remove();this.pop=null;removeEventListener('pointerdown',out,true)}
-  for(const [label,hint,run] of items.filter(Boolean)){const b=make('button');b.type='button';b.setAttribute('role','menuitem');b.append(make('span','',label),make('small','',hint));b.onpointerdown=e=>e.preventDefault();b.onclick=()=>{leave();this.back();run()};pop.append(b)}
+  for(const [label,hint,run] of items.filter(Boolean)){const b=make('button');b.type='button';b.setAttribute('role','menuitem');b.append(make('span','',label),make('small','',hint));b.onmousedown=e=>e.preventDefault();b.onclick=()=>{leave();this.back();run()};pop.append(b)}
   pop.onkeydown=e=>{const list=all('button',pop),i=list.indexOf(document.activeElement);if(e.key==='Escape'){e.preventDefault();e.stopPropagation();leave();this.back()}else if(e.key==='ArrowDown'||e.key==='ArrowUp'){e.preventDefault();list.at((i+(e.key==='ArrowDown'?1:-1))%list.length).focus()}}
   addEventListener('pointerdown',out,true);float(this.text,pop,button.getBoundingClientRect())
   if(button.matches(':focus-visible'))one('button',pop).focus({preventScroll:true})
