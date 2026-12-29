@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -124,7 +125,7 @@ func TestAssistantTypedNames(t *testing.T) {
 func TestAssistantForgetsTypedNames(t *testing.T) {
 	a := newAdvice(t, folk()...)
 	a.token = "root"
-	for _, name := range []string{"Zoe Quill", "John", "Marianne", "Tom & Jo Hart", "Wanda Birch", strings.Repeat("Q", 10) + " Longfellow"} {
+	for _, name := range []string{"Zoe Quill", "John", "Marianne", "Tom & Jo Hart", "Wanda Birch", strings.Repeat("Q", 10) + " Longfellow", "Rosalind", "محمود", "山田太郎", "Mia Torres"} {
 		a.do("POST", "/api/folks", fmt.Sprintf(`{"fol_name":%q}`, name), 200)
 	}
 	remove := func(id int) {
@@ -158,7 +159,7 @@ func TestAssistantForgetsTypedNames(t *testing.T) {
 		t.Fatal(x)
 	}
 	time.Sleep(100 * time.Millisecond)
-	if left := all(id); strings.Contains(left, "Quill") || !strings.Contains(left, "Is [redacted] a customer?") {
+	if left := all(id); strings.Contains(left, "Quill") || !strings.Contains(left, "Is [redacted] a customer?") || !strings.Contains(left, "Stopped, because a name in this conversation changed. Ask again.") {
 		t.Fatal(left)
 	}
 
@@ -185,12 +186,57 @@ func TestAssistantForgetsTypedNames(t *testing.T) {
 		t.Fatal(left)
 	}
 
+	// Scripts that write words together, and an ending, hide no name either.
+	for n, question := range []string{"Is dit Rosalinds auto?", "هل لمحمود طلب؟", "山田太郎は顧客ですか"} {
+		name := []string{"Rosalind", "محمود", "山田太郎"}[n]
+		a.will(replies(name + "."))
+		chat := a.ask("ada", question).ID
+		if left := all(chat); strings.Count(left, name) < 3 {
+			t.Fatal("a typed name does not stay:", left)
+		}
+		remove(7 + n)
+		if left := all(chat); strings.Contains(left, name) {
+			t.Fatal(left)
+		}
+	}
+
+	// Text that looks like data is text: secrets and names in it go.
+	a.will(replies(`{"Mia Torres":"a customer","phone":6175551234,"password":"hunter3"}`))
+	data := a.ask("ada", `{"password":"hunter2","card":4111111111111111}`).ID
+	if left := all(data); strings.Contains(left, "Torres") || strings.Contains(left, "hunter") {
+		t.Fatal(left)
+	}
+
 	// A title does not end inside a name.
 	a.will(replies("No."))
 	long := a.ask("ada", strings.Repeat("word ", 13)+strings.Repeat("Q", 10)+" Longfellow is it?").ID
 	remove(6)
 	if left := all(long); strings.Contains(left, "QQQ") || strings.Contains(left, "Long") {
 		t.Fatal(left)
+	}
+}
+
+// What looks like data in a question is cleaned before it is stored.
+func TestAssistantStoresNoSecrets(t *testing.T) {
+	if os.Getenv("BK_TALK_TEST_DATABASE") != "" {
+		t.Skip("reads the file")
+	}
+	model, file := &scripted{}, filepath.Join(t.TempDir(), "state.json")
+	a := advice{chatting(t, bk.Options{Model: model, File: file}, advised(folk()...)...), model}
+	a.token = "root"
+	a.do("POST", "/api/limits", `{"lim_money":10}`, 200)
+	a.will(replies(`{"phone":6175551234,"password":"hunter3"}`))
+	a.ask("ada", `Look at this`)
+	a.will(replies("Yes."))
+	a.ask("ada", `{"password":"hunter2","card":4111111111111111}`)
+	raw, e := os.ReadFile(file)
+	if e != nil || !strings.Contains(string(raw), "Look at this") {
+		t.Fatal("the test reads another file:", e)
+	}
+	for _, secret := range []string{"hunter2", "hunter3", "411111", "6175551234"} {
+		if strings.Contains(string(raw), secret) {
+			t.Error("stored:", secret)
+		}
 	}
 }
 

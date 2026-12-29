@@ -315,36 +315,86 @@ func hasWhole(text, words string) bool {
 	}
 }
 
-// inText changes a text, and each text inside it when it is JSON, where some
-// letters are written in another way.
+// standsAlone tells whether a part of a text is a name of its own there, and
+// not a part of a longer one, as in Johnson. Letters of an ending belong to a
+// name, up to so many. Other scripts than Latin write words together, so a part
+// of a word is a name there.
+func standsAlone(text string, from, to, ending int) bool {
+	word := wholeWords(text, from, to)
+	if word == text[from:to] {
+		return true
+	}
+	for _, r := range word {
+		if unicode.IsLetter(r) && !unicode.Is(unicode.Latin, r) {
+			return true
+		}
+	}
+	r, _ := utf8.DecodeLastRuneInString(text[:from])
+	return (from == 0 || !wordy(r)) && len([]rune(word))-len([]rune(text[from:to])) <= ending
+}
+
+// typedIn tells whether a name in a text is one that somebody typed.
+func typedIn(said, text string, from, to int) bool {
+	if hasWhole(said, wholeWords(text, from, to)) {
+		return true
+	}
+	if name := text[from:to]; standsAlone(text, from, to, 1) {
+		for at := 0; ; {
+			i := strings.Index(said[at:], name)
+			if i < 0 {
+				break
+			}
+			if at += i; standsAlone(said, at, at+len(name), 1) {
+				return true
+			}
+			at += len(name)
+		}
+	}
+	return false
+}
+
+// inText changes the JSON that a turn keeps: first each text, name and number
+// in it, because JSON writes some letters in another way, and then all of it,
+// because a name and its value can mean something together.
 func inText(v string, change func(string) string) string {
 	var data any
-	if !strings.HasPrefix(v, "{") || json.Unmarshal([]byte(v), &data) != nil {
+	reader := json.NewDecoder(strings.NewReader(v))
+	reader.UseNumber()
+	if reader.Decode(&data) != nil {
 		return change(v)
 	}
 	changed := false
+	turn := func(v string) string {
+		text := change(v)
+		changed = changed || text != v
+		return text
+	}
 	var walk func(any) any
 	walk = func(x any) any {
 		switch y := x.(type) {
 		case string:
-			text := change(y)
-			changed = changed || text != y
-			return text
+			return turn(y)
+		case json.Number:
+			if text := turn(y.String()); text != y.String() {
+				return text
+			}
 		case []any:
 			for i := range y {
 				y[i] = walk(y[i])
 			}
 		case map[string]any:
-			for k := range y {
-				y[k] = walk(y[k])
+			out := make(map[string]any, len(y))
+			for k, z := range y {
+				out[turn(k)] = walk(z)
 			}
+			return out
 		}
 		return x
 	}
-	if data = walk(data); !changed {
-		return v
+	if data = walk(data); changed {
+		v = string(encode(data))
 	}
-	return string(encode(data))
+	return change(v)
 }
 
 // namesGone are the names that nobody has any more after a transaction: of
@@ -367,6 +417,11 @@ func (a *Engine) namesGone(s *State, known *vocabulary) *vocabulary {
 				y := s.find(r.Route, id)
 				was, is := fold(argString(s.before(r.Route, id), f.Key)), fold(argString(y, f.Key))
 				if was != is {
+					// Whoever two people became can have the same name.
+					if to := s.find(r.Route, s.into(r.Route, id)); y == nil && to != nil && fold(argString(to, f.Key)) == was {
+						left[was]--
+						continue
+					}
 					if y != nil && (is == "" || is == fold(removedValue(id))) || !slices.Contains(inside, r.Route) && (y != nil || s.into(r.Route, id) > 0) {
 						if was != "" {
 							gone.add(was, 1)
@@ -394,14 +449,14 @@ func (a *Engine) eraseTyped(s *State, gone *vocabulary) {
 	if d == nil || len(gone.count) == 0 {
 		return
 	}
-	// A name of one word is often a part of another word.
-	stays := func(text string, from, to int) bool {
-		name := text[from:to]
-		return !strings.ContainsFunc(name, unicode.IsSpace) && wholeWords(text, from, to) != name
-	}
+	stays := func(text string, from, to int) bool { return !standsAlone(text, from, to, 2) }
 	clean := func(r *Resource, x Row, key string) bool {
 		was := argString(x, key)
-		text := inText(was, func(v string) string { return gone.redactBut(v, stays) })
+		change := func(v string) string { return gone.redactBut(v, stays) }
+		text := change(was)
+		if key == d.data {
+			text = inText(was, change)
+		}
 		if text == was {
 			return false
 		}
@@ -926,7 +981,13 @@ func (a *Engine) answer(ctx context.Context, chat int, who Identity, editor bool
 			}
 			y := s.find(d.chats.Route, chat)
 			if ctx.Err() != nil || y == nil || y[d.state] != chatWorking || current(d, s) != asked {
-				return nil // Stopped meanwhile. What it cost still counts.
+				// Stopped meanwhile. What it cost still counts. Whoever stopped it
+				// has said so, but not when a name went.
+				if all := d.of(s, chat); ctx.Err() == nil && y != nil && y[d.state] == chatIdle && current(d, s) == asked && all[len(all)-1][d.kind] != turnProblem {
+					_, e := d.add(s, chat, turnProblem, "Stopped, because a name in this conversation changed. Ask again.", nil, "")
+					return e
+				}
+				return nil
 			}
 			main.endAloud(chat)
 			if strings.TrimSpace(x.Text) != "" {
@@ -1207,6 +1268,23 @@ func (a *Engine) wouldWork(name string, in Row) error {
 	}
 	if version > 0 && version != num(x["version"]) {
 		return fmt.Errorf("the record is at version %d, read it again", num(x["version"]))
+	}
+	if strings.HasPrefix(name, "update_") {
+		changes, r := false, a.resource(route)
+		sees := a.projection(*r, r.project(x, a.policy == nil), a.policy == nil, false)
+		for _, f := range r.Fields {
+			if v, given := in[f.Name]; given && f.Key != "id" && f.Key != "version" {
+				// A value that this person cannot see is not told here either.
+				is, ok := sees[f.Name]
+				changes = changes || !ok || is == "[masked]" || !sameValue(v, is)
+			}
+		}
+		for key := range in {
+			changes = changes || r.field(key) == nil
+		}
+		if !changes {
+			return fmt.Errorf("this changes nothing, the record already says so")
+		}
 	}
 	if c := a.config.Rollup; c != nil && route == c.Parent && strings.HasPrefix(name, "update_") && num(x[c.Link]) > 0 {
 		for _, f := range a.resource(route).Fields {
