@@ -39,7 +39,7 @@ func arranging(t *testing.T, change ...string) string {
 		"components/own-page-bar.html":  `<nav>for {{.role}}:{{.for}} version={{.version}} own={{.own}};{{range .roles}} who={{.role}}{{end}}; fields{{range .fields}} {{.field}}{{end}}; lists{{range .lists}} {{.on}}{{with .also}}/{{.}}{{end}}{{end}}; reports{{range .reports}} {{.name}}{{end}};</nav>`,
 		"components/own-page-part.html": `<div class="part" data-arrange-part="{{.part}}"{{if .off}} data-off{{end}}{{with .card}} data-card="{{.}}"{{end}}><i>{{.title}}{{with .on}} on {{.}}{{end}}</i>{{.inner}}</div>`,
 		"components/own-page-card.html": `{{$c := .}}<aside>{{.kind}} {{.name}}|{{.label}}:{{range .fields}} {{.}}={{index $c.row .}}{{end}}{{range .rows}} <a href="{{.href}}">{{.number}} {{.title}}</a>{{end}} total {{.total}} {{with .href}}all {{.}}{{end}} {{with .answer}}answer{{range .Total.Values}}={{.Text}}{{end}}{{end}}{{.html}}</aside>`,
-		"pages/board.html":              `<main id="app" live>{{$b := ownBoard}}{{$b.Board.Name}} hidden {{$b.Hidden}} first{{range $b.First}} {{.role}}{{if .active}}!{{end}}{{end}};{{range $b.Tiles}} [{{.At}} {{.Name}} {{.Gone}}{{with .Card}}{{template "own-page-card" .}}{{end}}{{with .Answer}} counts{{end}}]{{end}}</main>`,
+		"pages/board.html":              `<main id="app" live>{{$b := ownBoard}}{{$b.Board.Name}} hidden {{$b.Hidden}} first{{range $b.First}} {{.role}}{{if .active}}!{{end}}{{end}};{{range $b.Tiles}} [{{.At}} {{.Name}} {{.Gone}} key {{.Report}}{{with .Card}}{{template "own-page-card" .}}{{end}}{{with .Answer}} counts{{end}}]{{end}}</main>`,
 	} {
 		file := filepath.Join(dir, name)
 		if e := os.MkdirAll(filepath.Dir(file), 0o700); e != nil {
@@ -414,4 +414,94 @@ func (a *suite) keepText(path string, form url.Values) string {
 		a.t.Fatalf("%s returned %d: %s", path, w.Code, w.Body.String())
 	}
 	return w.Body.String()
+}
+
+// A list on a card that names a field the reader does not see shows nothing. It
+// must not show other records, or tell about the field.
+func TestCardsKeepHiddenFieldsHidden(t *testing.T) {
+	a, again := arrangingHouse(t)
+	const page = "/customers/1"
+	board := a.keep("/own-boards", url.Values{"name": {"Week"}, "shared": {"agent"}}, 200)
+	at := fmt.Sprintf("/own-boards/%d", num(board["id"]))
+	cards, order := map[string]string{}, "main:"
+	for i, query := range []string{"cus_grp_fk=1", "cus_grp_fk=missing", "sort=-cus_grp_fk", "sort=cus_name,cus_grp_fk", "group=cus_grp_fk", "where=cus_grp_fk:eq:1", "where=1~cus_name:has:a%26where=1~cus_grp_fk:eq:1"} {
+		name := fmt.Sprintf("card:%d", i)
+		cards[name] = fmt.Sprintf(`{"kind":"list","name":"Quiet %d","on":"customers","query":%q}`, i, strings.ReplaceAll(query, "%26", "&"))
+		order += " " + name
+		a.keep(at, url.Values{"card": {cards[name]}}, 200)
+	}
+	a.lay(page, "*", 0, spread(t, order, cards), 200)
+	again()
+	shown := fmt.Sprintf("/board?board=%d", num(board["id"]))
+	has(t, a.get(page), "Quiet 0", "Quiet 6", "/customers?cus_grp_fk=1")
+	has(t, a.get(shown), "Quiet 0", "Quiet 6", "hidden 0")
+	a.token = "agent"
+	for _, path := range []string{page, page + "?arrange=yes", shown} {
+		without(t, a.get(path), "Quiet", "cus_grp")
+	}
+	has(t, a.get(shown), "hidden 7")
+	for _, card := range cards {
+		a.keep("/own-pages/card", url.Values{"page": {page}, "card": {card}}, 422)
+	}
+	// What a list does not know is not kept.
+	a.lay(page, "", 0, spread(t, "main: card:x", map[string]string{"card:x": `{"kind":"list","on":"customers","query":"bogus=Secretword&cols=cus_name&sort=cus_name"}`}), 200)
+	has(t, a.get(page), "/customers?sort=cus_name")
+	without(t, a.get(page), "Secretword", "bogus")
+}
+
+// What nobody sees any more never keeps somebody from saving.
+func TestOwnPagesHaveRoom(t *testing.T) {
+	a, _ := arrangingHouse(t)
+	const page = "/customers/1"
+	old := "main:"
+	for i := range 78 {
+		old += fmt.Sprintf(" old%d", i)
+	}
+	a.lay(page, "", 0, spread(t, old, nil), 200)
+	a.lay(page, "", 1, spread(t, "main: orders details group | side: notes files", nil), 200)
+	inOrder(t, a.get(page), "Orders", "Details", "Grouped", "No notes", "No files")
+	cards, full := map[string]string{}, "main:"
+	for i := range 24 {
+		name := fmt.Sprintf("card:%d", i)
+		cards[name], full = `{"kind":"text","text":"`+strings.Repeat("<", 2000)+`"}`, full+" "+name
+	}
+	has(t, a.keepText("/own-pages/card", url.Values{"page": {page}, "card": {cards["card:1"]}}), "&lt;&lt;")
+	form := url.Values{"page": {page}, "placed": {spread(t, full, cards)}}
+	if w := a.send("/own-pages", form); w.Code != 422 || !strings.Contains(w.Body.String(), "too much on the cards") {
+		t.Fatal(w.Code, w.Body.String())
+	}
+}
+
+// Two windows that take the same card off a dashboard take off one.
+func TestCardsOnBoardsOnce(t *testing.T) {
+	a, _ := arrangingHouse(t)
+	at := fmt.Sprintf("/own-boards/%d", num(a.keep("/own-boards", url.Values{"name": {"Week"}}, 200)["id"]))
+	for _, said := range []string{"One", "Two", "Three"} {
+		a.keep(at, url.Values{"text": {"yes"}, "said": {said}}, 200)
+	}
+	key := regexp.MustCompile(`\[0 [^\]]*key (card:[0-9a-f]+)`).FindStringSubmatch(a.get("/board?board=1"))[1]
+	a.keep(at, url.Values{"tile": {"0"}, "report": {""}, "drop": {"yes"}}, 409)
+	a.keep(at, url.Values{"tile": {"0"}, "report": {key}, "drop": {"yes"}}, 200)
+	a.keep(at, url.Values{"tile": {"0"}, "report": {key}, "drop": {"yes"}}, 409)
+	has(t, a.get("/board?board=1"), "Two", "Three")
+}
+
+// A page that draws its parts only on one of its tabs has a link only there, and
+// the link keeps the tab.
+func TestArrangeLinkNeedsParts(t *testing.T) {
+	dir := arranging(t)
+	if e := os.WriteFile(filepath.Join(dir, "pages/customers/[id].html"), []byte(`<main id="app">Start {{with arrangeHere}}<a class="x" href="{{.}}"><b>Arrange</b></a>{{end}} middle{{if eq (query "tab") "more"}}<div data-parts><div data-column="main"><p data-part="one">First</p><p data-part="two">Second</p></div></div>{{end}}</main>`), 0o600); e != nil {
+		t.Fatal(e)
+	}
+	a := open(t, bk.Options{Dir: dir, File: filepath.Join(t.TempDir(), "state.json"), HoldSchedules: true, Identities: []bk.Identity{{Login: "admin", User: 1, Role: "admin", Secret: "admin"}}})
+	a.token = "admin"
+	has(t, a.get("/customers/1"), "Start  middle")
+	without(t, a.get("/customers/1"), "Arrange")
+	has(t, a.get("/customers/1?tab=more"), `href="/app/customers/1?arrange=yes&amp;tab=more"`)
+	has(t, a.get("/customers/1?arrange=yes&tab=more"), "<nav>", `data-arrange-part="two"`)
+	made := a.lay("/customers/1?tab=more", "", 0, spread(t, "main: two one", nil), 200)
+	if made["href"] != "/customers/1?tab=more" {
+		t.Fatal(made)
+	}
+	inOrder(t, a.get("/customers/2?tab=more"), "Second", "First")
 }

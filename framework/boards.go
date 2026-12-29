@@ -2,6 +2,7 @@ package binnenkern
 
 import (
 	"cmp"
+	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"net/url"
@@ -151,7 +152,7 @@ func (a *Engine) tilesOf(list []BoardTile, period string, edits bool) ([]shownTi
 	var tiles []shownTile
 	cache := map[string][]Row{}
 	for i, t := range list {
-		tile := shownTile{Wide: min(max(t.Wide, 1), 4), At: i, Report: t.Report}
+		tile := shownTile{Wide: min(max(t.Wide, 1), 4), At: i, Report: t.key()}
 		if t.Card != nil {
 			if tile.Card = (&view{a: a, cache: map[string][]Row{}}).cardRow(*t.Card, "", Row{}); tile.Card != nil {
 				tile.Name, tile.Href = cmp.Or(tile.Card["name"].(string), tile.Card["label"].(string)), tile.Card["href"].(string)
@@ -204,6 +205,15 @@ func (a *Engine) tilesOf(list []BoardTile, period string, edits bool) ([]shownTi
 		tiles[len(tiles)-1].Last = true
 	}
 	return tiles, hidden, nil
+}
+
+// key tells which report or card a tile has, so that two windows do not change
+// each other's.
+func (t BoardTile) key() string {
+	if t.Card == nil {
+		return t.Report
+	}
+	return fmt.Sprintf("%s%x", cardMark, sha256.Sum256(encode(t.Card)))[:20]
 }
 
 // boardFor tells whether a role sees a board, so that it can open first there.
@@ -375,7 +385,7 @@ func (a *Engine) keepBoard(id string, form url.Values) (Row, error) {
 		if form.Has("tile") {
 			// Somebody else may have changed the board since this page was drawn.
 			i, e := strconv.Atoi(form.Get("tile"))
-			if e != nil || i < 0 || i >= len(tiles) || tiles[i].Report != form.Get("report") {
+			if e != nil || i < 0 || i >= len(tiles) || tiles[i].key() != form.Get("report") {
 				return "", conflict
 			}
 			switch {

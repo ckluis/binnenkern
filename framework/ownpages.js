@@ -130,9 +130,15 @@
   for(const old of all('input[name=gone]',e.target))old.remove()
   for(const id of gone){const input=document.createElement('input');input.type='hidden';input.name='gone';input.value=id;e.target.append(input)}
  },true)
+ // Whoever chooses these leaves on purpose.
+ document.addEventListener('click',e=>{
+  if(e.target.closest?.('[data-arrange] [data-arrange-leave]'))form().removeAttribute('data-dirty')
+ })
  document.addEventListener('dragstart',e=>{
   const part=bar()&&e.target.closest?.('[data-arrange-part]')
   if(!part)return
+  // While it moves, news from the server waits.
+  form().setAttribute('data-dirty','')
   held=part;e.dataTransfer.effectAllowed='move';e.dataTransfer.setData('text/plain',nameOf(part))
   setTimeout(()=>{part.setAttribute('data-held','');box().setAttribute('data-moving','')})
  })

@@ -616,6 +616,9 @@ func (a *Engine) page(w http.ResponseWriter, r *http.Request, parts []string) {
 		http.Error(w, e.Error(), 500)
 		return
 	}
+	if v.arranges && !hasParts(html.Bytes()) {
+		html = *bytes.NewBuffer(v.withoutArrange(html.Bytes()))
+	}
 	if placed.kept != nil || placed.arranging {
 		next, e := v.arrangedPage(html.Bytes(), known, placed, ctx)
 		if e != nil {

@@ -75,12 +75,17 @@ const (
 	mostPageCards = 24
 	mostOnCard    = 6
 	mostCardText  = 2000
-	everyRole     = "*"
+	// The text of a whole arrangement.
+	mostPlacedText = 60000
+	everyRole      = "*"
 	// The components of the application that draw an arrangement.
 	pageCardPart, pagePart, pageBar = "own-page-card", "own-page-part", "own-page-bar"
 )
 
-var errCard = fmt.Errorf("this card cannot be shown")
+var (
+	errCard   = fmt.Errorf("this card cannot be shown")
+	errPlaced = fmt.Errorf("there is too much on the cards of this page")
+)
 
 func (a *Engine) checkOwnPages() error {
 	c := a.config.OwnPages
@@ -201,7 +206,43 @@ func (v *view) arrangeHere() string {
 	if !v.arranges {
 		return ""
 	}
-	return v.path + "?arrange=yes"
+	return v.arrangeAt("yes")
+}
+
+// arrangeAt keeps what the address has, such as the tab with the parts.
+func (v *view) arrangeAt(who string) string {
+	q := url.Values{}
+	for key, values := range v.args {
+		if key != "arrange" && key != "page" {
+			q[key] = values
+		}
+	}
+	if who != "" {
+		q.Set("arrange", who)
+	}
+	return address(v.path, q)
+}
+
+// hasParts tells whether a page that was drawn has something to arrange.
+func hasParts(page []byte) bool {
+	return bytes.Contains(page, []byte(" data-parts")) && bytes.Contains(page, []byte(" data-part="))
+}
+
+// withoutArrange takes out the link to arrange a page that turned out to have
+// no parts, because the page draws them for other records or on another tab.
+func (v *view) withoutArrange(page []byte) []byte {
+	link := []byte(`href="` + template.HTMLEscapeString(v.arrangeAt("yes")) + `"`)
+	for {
+		at := bytes.Index(page, link)
+		if at < 0 {
+			return page
+		}
+		from, to := bytes.LastIndex(page[:at], []byte("<a ")), bytes.Index(page[at:], []byte("</a>"))
+		if from < 0 || to < 0 {
+			return page
+		}
+		page = slices.Concat(page[:from], page[at+to+len("</a>"):])
+	}
 }
 
 // pageName is how an arrangement names a page. All records of a list share one.
@@ -534,14 +575,20 @@ func orderedParts(columns []cutColumn, kept *Placed) [][]orderedPart {
 // keepUnseen adds what the page did not show to an arrangement that is about to
 // replace the old one: a part that only some records have, and a card that this
 // reader cannot see. What was taken off is in gone.
+//
+// The page has no room for more than its limits. What nobody sees goes first
+// then, or nothing could be saved any more.
 func keepUnseen(old, next *Placed, gone []string) {
 	if old == nil {
 		return
 	}
-	named := map[string]bool{}
+	named, cards := map[string]bool{}, 0
 	for _, list := range next.Columns {
 		for _, x := range list {
 			named[x.Part] = true
+			if strings.HasPrefix(x.Part, cardMark) {
+				cards++
+			}
 		}
 	}
 	for _, name := range sortedKeys(old.Columns) {
@@ -551,9 +598,15 @@ func keepUnseen(old, next *Placed, gone []string) {
 				after = at + 1
 				continue
 			}
-			if named[x.Part] || slices.Contains(gone, x.Part) {
+			if named[x.Part] || slices.Contains(gone, x.Part) || len(named) >= mostPlaced {
 				continue
 			}
+			if x.Card != nil {
+				if cards++; cards > mostPageCards {
+					continue
+				}
+			}
+			named[x.Part] = true
 			next.Columns[name] = slices.Insert(next.Columns[name], after, x)
 			after++
 		}
@@ -669,7 +722,7 @@ func (v *view) listCard(c PageCard, of int, out Row) error {
 	a := v.a
 	r := a.resource(c.On)
 	q, e := url.ParseQuery(c.Query)
-	if r == nil || e != nil || a.recordPath(c.On, 1) == "" {
+	if r == nil || e != nil || a.recordPath(c.On, 1) == "" || !a.knows(r, q) {
 		return errCard
 	}
 	if c.Link != "" {
@@ -723,6 +776,33 @@ func (v *view) listCard(c PageCard, of int, out Row) error {
 	return nil
 }
 
+// What the address of a list can have on a card, besides its fields. The rest,
+// such as the page and the columns, says how the list itself shows.
+var cardWords = []string{"q", "scope", "where", "sort", "group", "dateField", "period", "fromToday"}
+
+// knows tells whether the caller sees every field that the address of a list
+// names. A list page leaves out what it does not know. On a card that would show
+// other records than the card is about, and give the hidden field away.
+func (a *Engine) knows(r *Resource, q url.Values) bool {
+	for key := range q {
+		if !slices.Contains(cardWords, key) && r.field(key) == nil {
+			return false
+		}
+	}
+	for _, key := range strings.Split(q.Get("sort"), ",") {
+		if key = strings.TrimPrefix(key, "-"); key != "" && r.field(key) == nil {
+			return false
+		}
+	}
+	for _, name := range []string{"group", "fromToday"} {
+		if key := q.Get(name); key != "" && r.field(key) == nil {
+			return false
+		}
+	}
+	key := q.Get("dateField")
+	return key == "" || a.dateField(r, key)
+}
+
 // tidyCard checks a card that somebody adds. They can only add what they see.
 func (v *view) tidyCard(c PageCard, route string) (PageCard, error) {
 	a := v.a
@@ -756,6 +836,20 @@ func (v *view) tidyCard(c PageCard, route string) (PageCard, error) {
 			}
 		}
 		query, ok := a.tidyQuery(c.On, c.Query)
+		if ok {
+			// Only what is known stays, so nothing else hides in a card.
+			q, _ := url.ParseQuery(query)
+			full := a.main().resource(c.On)
+			for key := range q {
+				if !slices.Contains(cardWords, key) && (full == nil || full.field(key) == nil) {
+					q.Del(key)
+				}
+			}
+			if r := a.resource(c.On); r != nil && !a.knows(r, q) {
+				return c, errCard
+			}
+			query = strings.TrimPrefix(address("", q), "?")
+		}
 		if r := a.resource(c.On); r == nil || !ok && (c.Link == "" || c.Query != "") {
 			return c, errCard
 		}
@@ -839,11 +933,11 @@ const cardMark = "card:"
 // arrangeRow is what the bar above a page gets while somebody arranges it.
 func (v *view) arrangeRow(p pageOrder, ctx Row) Row {
 	a := v.a
-	here := v.path
-	at := func(who string) string { return address(here, url.Values{"arrange": {who}}) }
+	here := v.arrangeAt("")
+	at := v.arrangeAt
 	out := Row{"page": here, "done": here, "role": p.role, "for": "", "own": p.own, "version": p.version, "roles": []Row{}, "record": false, "fields": []Row{}, "lists": []Row{}, "reports": []Row{}}
 	if a.policy == nil {
-		root, _, _ := strings.Cut(strings.Trim(here, "/"), "/")
+		root, _, _ := strings.Cut(strings.Trim(v.path, "/"), "/")
 		roles := []Row{{"role": "", "label": a.say("Only me"), "href": at("yes"), "active": p.role == ""}, {"role": everyRole, "label": a.say("Everybody"), "href": at(everyRole), "active": p.role == everyRole}}
 		for _, role := range a.roleNames() {
 			if q, there := a.config.Policies[role]; there && !slices.Contains(q.Pages, root) {
@@ -1002,7 +1096,11 @@ func (a *Engine) ownPagesHTTP(w http.ResponseWriter, r *http.Request, editor boo
 
 // arrangedHere reads which page a form is about. The caller has to see it.
 func (a *Engine) arrangedHere(r *http.Request) (*view, string, int, error) {
-	path := r.PostForm.Get("page")
+	path, query, _ := strings.Cut(r.PostForm.Get("page"), "?")
+	args, e := url.ParseQuery(query)
+	if e != nil {
+		return nil, "", 0, missing
+	}
 	root, rest, record := strings.Cut(strings.Trim(path, "/"), "/")
 	if a.actor.User <= 0 || !a.opens(root) {
 		return nil, "", 0, missing
@@ -1014,7 +1112,7 @@ func (a *Engine) arrangedHere(r *http.Request) (*view, string, int, error) {
 		}
 	}
 	v := a.newView(r)
-	v.path, v.args = "/"+strings.Trim(path, "/"), url.Values{}
+	v.path, v.args = "/"+strings.Trim(path, "/"), args
 	return v, root, id, nil
 }
 func (a *Engine) keepPlaced(r *http.Request) (Row, error) {
@@ -1048,7 +1146,10 @@ func (a *Engine) keepPlaced(r *http.Request) (Row, error) {
 		}
 	} else if form.Get("reset") != "yes" {
 		var next Placed
-		if len(form.Get("placed")) > 60000 || strictJSON([]byte(form.Get("placed")), &next) != nil || next.Columns == nil || next.First != "" {
+		if len(form.Get("placed")) > mostPlacedText {
+			return nil, errPlaced
+		}
+		if strictJSON([]byte(form.Get("placed")), &next) != nil || next.Columns == nil || next.First != "" {
 			return nil, fmt.Errorf("an arrangement has columns with parts")
 		}
 		var old *Placed
@@ -1063,12 +1164,16 @@ func (a *Engine) keepPlaced(r *http.Request) (Row, error) {
 		if e := v.tidyPlaced(&next, old, route); e != nil {
 			return nil, e
 		}
-		body = string(encode(next))
+		text := string(encode(next))
+		if len(text) > mostPlacedText {
+			return nil, errPlaced
+		}
+		body = text
 	}
 	if body == nil && p.id == 0 {
-		return Row{"href": v.path, "changed": false}, nil
+		return Row{"href": v.arrangeAt(""), "changed": false}, nil
 	}
-	return Row{"href": v.path, "changed": true}, a.writePlaced(p, role, c, body)
+	return Row{"href": v.arrangeAt(""), "changed": true}, a.writePlaced(p, role, c, body)
 }
 
 // boardsPage tells whether this is the page with the dashboards. There, an

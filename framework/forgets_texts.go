@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"maps"
+	"net/url"
 	"regexp"
 	"slices"
 	"strings"
@@ -296,7 +297,102 @@ func (a *Engine) eraseNames(s *State, names []alias) (out []erased) {
 	if k := a.filing(); k != nil {
 		clean(k.r, "", plain, k.Title)
 	}
+	out = append(out, a.eraseArranged(s, names)...)
 	return append(out, a.hushNames(s, names, papers)...)
+}
+
+// eraseArranged takes the names out of what people arranged and kept: the cards
+// on their pages, their dashboards, their reports and their saved lists.
+func (a *Engine) eraseArranged(s *State, names []alias) (out []erased) {
+	main := a.main()
+	inQuery := func(text string) string {
+		q, e := url.ParseQuery(text)
+		if e != nil {
+			return nameless(text, names)
+		}
+		changed := false
+		for _, values := range q {
+			for i, was := range values {
+				values[i] = nameless(was, names)
+				changed = changed || values[i] != was
+			}
+		}
+		if !changed {
+			return text
+		}
+		return strings.TrimPrefix(address("", q), "?")
+	}
+	card := func(c *PageCard) {
+		if c != nil {
+			c.Name, c.Text, c.Query = nameless(c.Name, names), nameless(c.Text, names), inQuery(c.Query)
+		}
+	}
+	// These lists are short, and a name can be written in signs of an address.
+	// So every record is read.
+	clean := func(route string, change map[string]func(string) string) {
+		r := main.resource(route)
+		for _, x := range slices.Clone(s.all(route)) {
+			id, done := num(x["id"]), []string{}
+			for _, name := range sortedKeys(change) {
+				key := r.field(name).Key
+				was := argString(x, key)
+				text := change[name](was)
+				if was == "" || text == was {
+					continue
+				}
+				y := s.edit(route, id)
+				if y[key] = text; len(done) == 0 {
+					y["version"] = float64(num(y["version"]) + 1)
+				}
+				done = append(done, name)
+			}
+			if len(done) > 0 {
+				out = append(out, erased{route, id, done})
+			}
+		}
+	}
+	plain := func(text string) string { return nameless(text, names) }
+	if c := main.config.OwnPages; c != nil {
+		clean(c.Resource, map[string]func(string) string{c.Body: func(text string) string {
+			var p Placed
+			if json.Unmarshal([]byte(text), &p) != nil {
+				return plain(text)
+			}
+			was := string(encode(p))
+			for _, list := range p.Columns {
+				for _, x := range list {
+					card(x.Card)
+				}
+			}
+			if now := string(encode(p)); now != was {
+				return now
+			}
+			return text
+		}})
+	}
+	if c := main.config.OwnReports; c != nil {
+		clean(c.Resource, map[string]func(string) string{c.Name: plain, c.Query: inQuery})
+		if b := c.Boards; b != nil {
+			clean(b.Resource, map[string]func(string) string{b.Name: plain, b.Tiles: func(text string) string {
+				var tiles []BoardTile
+				if json.Unmarshal([]byte(text), &tiles) != nil {
+					return plain(text)
+				}
+				was := string(encode(tiles))
+				for _, t := range tiles {
+					card(t.Card)
+				}
+				if now := string(encode(tiles)); now != was {
+					return now
+				}
+				return text
+			}})
+		}
+	}
+	if c := main.config.SavedViews; c != nil {
+		clean(c.Resource, map[string]func(string) string{c.Name: plain, c.Query: inQuery})
+	}
+	return out
 }
 
 // hushNames clears the entries of the history that have a name in them. The
