@@ -14,6 +14,7 @@ import (
 	"net/url"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -38,7 +39,10 @@ type DailyRates struct {
 	// Roles may turn it on and off. An administrator always can.
 	Roles []string `json:"Roles,omitempty"`
 	// Page shows whether they arrive, such as rates. The inbox leads there.
-	Page     string `json:"Page,omitempty"`
+	Page string `json:"Page,omitempty"`
+	// Lock names the one under Locks that closes the books. Days that are closed
+	// in one of the companies get no rate afterwards.
+	Lock     string `json:"Lock,omitempty"`
 	Settings DailyRateSettings
 }
 
@@ -51,6 +55,8 @@ type DailyRateSettings struct {
 	// Day is the last day that was read, Checked when that was, and Problem what
 	// a person has to look at.
 	Day, Checked, Problem string
+	// Skipped holds the rates that were left out because the books are closed.
+	Skipped string `json:"Skipped,omitempty"`
 	// Person turned it on.
 	Person string
 }
@@ -144,16 +150,29 @@ func (a *Engine) checkDailyRates() error {
 	if d.Page != "" && !ident.MatchString(d.Page) {
 		return bad("names a page, such as rates")
 	}
+	if _, ok := a.config.Locks[d.Lock]; d.Lock != "" && !ok {
+		return bad("names unknown lock %s", d.Lock)
+	}
+	if (d.Lock == "") != (d.Settings.Skipped == "") {
+		return bad("needs Lock and Settings.Skipped together")
+	}
 	s := d.Settings
 	if !slices.Contains(a.config.Singles, s.Resource) {
 		return bad("%s has one record, so name it under Singles", s.Resource)
 	}
-	if e := a.checkFields("the settings of daily rates", s.Resource, []wantedField{
+	wanted := []wantedField{
 		{s.On, "boolean", "", false, false, ""}, {s.Currencies, "string", "", false, true, ""}, {s.New, "string", "", false, true, ""},
 		{s.Day, "date", "", false, true, ""}, {s.Checked, "string", "", false, true, ""}, {s.Problem, "string", "", false, true, ""},
 		{s.Person, "integer", a.config.IdentityResource, false, true, ""},
-	}); e != nil {
+	}
+	if s.Skipped != "" {
+		wanted = append(wanted, wantedField{s.Skipped, "string", "", false, true, ""})
+	}
+	if e := a.checkFields("the settings of daily rates", s.Resource, wanted); e != nil {
 		return e
+	}
+	if s.Skipped != "" && a.resource(s.Resource).field(s.Skipped).Limit > 0 {
+		return bad("%s has no Limit, because the list can be long", s.Skipped)
 	}
 	most, codes := a.resource(s.Resource).field(s.Problem).Limit, r.field(d.Currency).Enum
 	if most > 0 && most < 50+12*len(codes) {
@@ -180,6 +199,7 @@ type dailyRates struct {
 	list, r                                     *Resource
 	currency, from, worth, given                string
 	on, codes, fresh, day, checked, problem, by string
+	skipped                                     string // empty without a lock
 }
 
 func (a *Engine) dailyRates() *dailyRates {
@@ -191,9 +211,13 @@ func (a *Engine) dailyRates() *dailyRates {
 	list, r := full.resource(d.Resource), full.resource(d.Settings.Resource)
 	k := func(name string) string { return r.field(name).Key }
 	s := d.Settings
-	return &dailyRates{DailyRates: d, full: full, list: list, r: r,
+	out := &dailyRates{DailyRates: d, full: full, list: list, r: r,
 		currency: list.field(d.Currency).Key, from: list.field(d.From).Key, worth: list.field(d.Worth).Key, given: list.field(d.Given).Key,
 		on: k(s.On), codes: k(s.Currencies), fresh: k(s.New), day: k(s.Day), checked: k(s.Checked), problem: k(s.Problem), by: k(s.Person)}
+	if s.Skipped != "" {
+		out.skipped = k(s.Skipped)
+	}
+	return out
 }
 
 func (d *dailyRates) setting(s *State) Row {
@@ -252,15 +276,19 @@ func (a *Engine) showDailyRates() (Row, error) {
 	for _, code := range d.list.field(d.Currency).Enum {
 		list = append(list, Row{"code": code, "on": slices.Contains(chosen, code), "known": known[code], "given": code == "EUR" || slices.Contains(ratesCodes, code)})
 	}
-	problem, checked := d.open(x), argString(x, d.checked)
+	problem, checked, skipped := d.open(x), argString(x, d.checked), []Row{}
 	reading := on && argString(x, d.fresh) != "" && problem == ""
 	if !a.mayDailyRates() {
 		// Whoever cannot do anything about it need not worry about it.
 		problem, checked = "", ""
+	} else if on {
+		for _, one := range d.left(&main.state, x) {
+			skipped = append(skipped, Row{"currency": one.code, "from": one.from, "worth": one.worth})
+		}
 	}
 	out := Row{"can": true, "may": a.mayDailyRates(), "on": on, "held": main.opt.HoldSchedules, "currencies": list, "chosen": chosen, "books": a.config.AccountingCurrency,
 		"offered": a.config.AccountingCurrency == "EUR" || slices.Contains(ratesCodes, a.config.AccountingCurrency),
-		"day":     argString(x, d.day), "checked": checked, "problem": a.dailyProblem(problem), "reading": reading}
+		"day":     argString(x, d.day), "checked": checked, "problem": a.dailyProblem(problem), "reading": reading, "skipped": skipped}
 	return out, nil
 }
 
@@ -328,6 +356,20 @@ func (a *Engine) setDailyRates(do string, codes []string) (Row, error) {
 			return a.showDailyRates()
 		}
 		in[c.On], in[c.New], in[c.Problem] = false, nil, nil
+		if d.skipped != "" {
+			in[c.Skipped] = nil
+		}
+	case "leave":
+		if d.skipped == "" || argString(x, d.skipped) == "" {
+			return a.showDailyRates()
+		}
+		if e := d.keep(&s, Row{c.Skipped: nil}); e != nil {
+			return nil, e
+		}
+		if e := main.commit(s); e != nil {
+			return nil, e
+		}
+		return a.showDailyRates()
 	case "read":
 		if !was {
 			return nil, refuse("Turn the daily rates on first.")
@@ -335,7 +377,7 @@ func (a *Engine) setDailyRates(do string, codes []string) (Row, error) {
 		main.ratesRead.wake()
 		return a.showDailyRates()
 	default:
-		return nil, badRequest("choose on, off or read")
+		return nil, badRequest("choose on, off, read or leave")
 	}
 	if e := d.keep(&s, in); e != nil {
 		return nil, e
@@ -562,7 +604,11 @@ func (a *Engine) readDailyRates(ctx context.Context, asked bool) error {
 		return ctx.Err()
 	}
 	r.next = now.Add(ratesAgain)
-	if e = steady(func() error { return a.takeDailyRates(file, days, e) }); e != nil {
+	closed := ""
+	if e == nil {
+		closed = a.ratesClosed()
+	}
+	if e = steady(func() error { return a.takeDailyRates(file, days, closed, e) }); e != nil {
 		// Another save came between, or the store was away.
 		r.next = now.Add(time.Minute)
 	}
@@ -648,8 +694,68 @@ func nextDay(day string) string {
 	return dayText(at.AddDate(0, 0, 1))
 }
 
+// ratesClosed is the last day that is closed in one of the other companies. A
+// rate counts in the figures of all of them. The caller holds no lock.
+func (a *Engine) ratesClosed() string {
+	d := a.config.DailyRates
+	if d.Lock == "" || a.group == nil {
+		return ""
+	}
+	last := ""
+	list, e := a.group.listed()
+	for _, c := range list {
+		m, _, e2 := a.group.member(c.Word)
+		if e2 == nil {
+			var free func()
+			if free, e2 = m.acquire(true); e2 == nil {
+				last = max(last, m.closedThrough(&m.state, m.config.Locks[d.Lock], 0))
+				free()
+			}
+		}
+		e = cmp.Or(e, e2)
+	}
+	if e != nil {
+		// Nobody can tell, and the months before this one are closed as a rule.
+		at, _ := dated(a.day(0))
+		last = max(last, dayText(at.AddDate(0, 0, -at.Day())))
+	}
+	return last
+}
+
+// aSkipped is a rate that was left out because its day is closed.
+type aSkipped struct{ code, from, worth string }
+
+// left is what was left out and is still not there, for the currencies that
+// arrive by themselves.
+func (d *dailyRates) left(s *State, x Row) (out []aSkipped) {
+	if d.skipped == "" || argString(x, d.skipped) == "" {
+		return nil
+	}
+	chosen, have := codesIn(argString(x, d.codes)), map[string]bool{}
+	for _, y := range s.all(d.Resource) {
+		have[argString(y, d.currency)+argString(y, d.from)] = true
+	}
+	for _, text := range codesIn(argString(x, d.skipped)) {
+		key, worth, ok := strings.Cut(text, "=")
+		if ok && len(key) == 13 && slices.Contains(chosen, key[:3]) && !have[key] {
+			out = append(out, aSkipped{key[:3], key[3:], worth})
+		}
+	}
+	return out
+}
+
+func skippedText(list []aSkipped) string {
+	slices.SortFunc(list, func(x, y aSkipped) int { return cmp.Or(cmp.Compare(x.from, y.from), cmp.Compare(x.code, y.code)) })
+	var out []string
+	for _, x := range slices.Compact(list) {
+		out = append(out, x.code+x.from+"="+x.worth)
+	}
+	return strings.Join(out, ",")
+}
+
 // takeDailyRates adds what is new to the list, or keeps why there is nothing.
-func (a *Engine) takeDailyRates(file string, days []ratesDay, failed error) error {
+// Closed is the last day that is closed in another company.
+func (a *Engine) takeDailyRates(file string, days []ratesDay, closed string, failed error) error {
 	done, e := a.beginDecision()
 	if e != nil {
 		return e
@@ -703,6 +809,19 @@ func (a *Engine) takeDailyRates(file string, days []ratesDay, failed error) erro
 		return nil // An old copy of the list says nothing.
 	}
 	was.word = ""
+	if d.Lock != "" {
+		closed = max(closed, d.full.closedThrough(&s, d.full.config.Locks[d.Lock], 0))
+	}
+	skipped, late := d.left(&s, x), map[string]ratesDay{}
+	add := func(one ratesDay, code, from string) (*big.Rat, error) {
+		worth := new(big.Rat).Quo(one.worth[home], one.worth[code])
+		in := Row{d.Currency: code, d.From: from, d.Worth: shortRate(worth), d.Given: one.day}
+		if d.Note != "" {
+			in[d.Note] = ratesNote(one, home, code)
+		}
+		_, e := d.full.applyOperation(&s, *d.list, 0, in, true, keptAction)
+		return worth, e
+	}
 	have, typed := map[string][]aRate{}, map[string][]string{}
 	for _, y := range s.all(d.Resource) {
 		if code := argString(y, d.currency); slices.Contains(chosen, code) {
@@ -751,15 +870,41 @@ func (a *Engine) takeDailyRates(file string, days []ratesDay, failed error) erro
 				was.mark(was.leapt, code, from)
 				continue
 			}
-			in := Row{d.Currency: code, d.From: from, d.Worth: shortRate(worth), d.Given: one.day}
-			if d.Note != "" {
-				in[d.Note] = ratesNote(one, home, code)
-			}
-			if _, e = d.full.applyOperation(&s, *d.list, 0, in, true, keptAction); e != nil {
+			if from <= closed && from <= today {
+				// Figures of a closed month do not change by themselves.
+				late[code] = one
+				skipped = append(skipped, aSkipped{code, from, strconv.FormatFloat(shortRate(worth), 'f', -1, 64)})
+			} else if _, e = add(one, code, from); e != nil {
 				return e
 			}
 			have[code] = append(have[code], aRate{from, worth})
 			was.settle(code)
+		}
+	}
+	// The last one that was left out still counts on the days that are open.
+	if len(late) > 0 {
+		if open := nextDay(closed); open <= nextDay(today) {
+			for _, code := range slices.Sorted(maps.Keys(late)) {
+				one := late[code]
+				if slices.ContainsFunc(s.all(d.Resource), func(y Row) bool {
+					from := argString(y, d.from)
+					return argString(y, d.currency) == code && from > nextDay(one.day) && from <= open
+				}) {
+					continue
+				}
+				if _, e = add(one, code, open); e != nil {
+					return e
+				}
+				if slices.Contains(fresh, code) || last == "" {
+					// It starts now, so nothing is missing before.
+					skipped = slices.DeleteFunc(skipped, func(x aSkipped) bool { return x.code == code && x.from == nextDay(one.day) })
+				}
+			}
+		}
+	}
+	if d.skipped != "" {
+		if text := skippedText(skipped); text != argString(x, d.skipped) {
+			in[c.Skipped] = orNone(text)
 		}
 	}
 	in[c.New] = nil

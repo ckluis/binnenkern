@@ -2845,15 +2845,17 @@ The European Central Bank publishes what a euro is worth on every working day, f
 "Singles": ["rate_feeds"],
 "DailyRates": {
   "Resource": "rates", "Currency": "rte_currency", "From": "rte_from", "Worth": "rte_worth",
-  "Given": "rte_given", "Note": "rte_note", "Roles": ["finance"], "Page": "rates",
+  "Given": "rte_given", "Note": "rte_note", "Roles": ["finance"], "Page": "rates", "Lock": "books",
   "Settings": {"Resource": "rate_feeds", "On": "rtf_on", "Currencies": "rtf_currencies", "New": "rtf_new",
-    "Day": "rtf_day", "Checked": "rtf_checked", "Problem": "rtf_problem", "Person": "rtf_usr_fk"}
+    "Day": "rtf_day", "Checked": "rtf_checked", "Problem": "rtf_problem", "Skipped": "rtf_skipped", "Person": "rtf_usr_fk"}
 }
 ```
 
 The list has one rate per currency and day, so `rte_from` has `"within": ["rte_currency"]`. `Worth` is what one unit is worth in `AccountingCurrency`. `Given` is a date that is `derived` and `optional`. It holds the day on which the bank published the rate, and `Note` shows how it was worked out, such as `ECB: 1 EUR = 1.0662 USD = 0.83415 GBP`. `Roles` can turn it on besides an administrator. The record under `Settings` is under `Singles`, and only this feature reads and writes it.
 
-**In a page**, `daily_rates` gives `on`, `may`, `currencies` with a `code` each, `chosen`, `day`, `checked` and `problem`. A form posts `do` with `on`, `off` or `read` to `/api/daily-rates`, and `currency` once for each that is chosen.
+**In a page**, `daily_rates` gives `on`, `may`, `currencies` with a `code` each, `chosen`, `day`, `checked`, `problem` and `skipped`. A form posts `do` with `on`, `off`, `read` or `leave` to `/api/daily-rates`, and `currency` once for each that is chosen.
+
+**Closed months stay as they are.** `Lock` names the entry under `Locks` that closes the books, and `Settings.Skipped` a text without a `Limit`. A rate that is caught up for a day that is closed in one of the companies is not added. The last one that was left out counts from the first open day. `skipped` lists the others with their `currency`, `from` and `worth`, so that a page can offer them, until somebody enters them or posts `leave`. A rate that a person enters for a closed day still counts, and changes translated figures of that month. When a company cannot be opened, the days before this month count as closed.
 
 **What a person enters stays.** An existing rate for a currency and a day is never changed or removed. A rate that arrived and that a person changes becomes theirs, so its day and note are cleared. An import leaves a rate that is there for the same day alone, and says so. Leave out a currency for which you keep one rate for a month, because a rate counts until the next one.
 
@@ -2863,7 +2865,7 @@ The list has one rate per currency and day, so `rte_from` has `"within": ["rte_c
 | A weekend or a holiday | The last rate goes on. |
 | It is turned on, or a currency is added | It starts with the rate that counts today. |
 | The bank does not answer | It is asked again every hour. After a day the page and the inbox of `Roles` say so. |
-| The server was off, or the bank was away | The working days that were missed are filled in, up to 90 days. Documents keep the rate they have. |
+| The server was off, or the bank was away | The working days that were missed are filled in, up to 90 days, except on closed days. Documents keep the rate they have. |
 | It was turned off for a while | The days in between stay as they are. |
 | The bank has no rate for a currency | The others arrive, and the page names the missing one, unless somebody entered a rate for it in the last month. If the books are in such a currency, no rates arrive. |
 | A rate is more than a fifth away from the one before it | It is not used, and neither are the next ones that are as far away, until a person enters the right one. |
