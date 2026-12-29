@@ -3245,5 +3245,8 @@
   "What the paragraph should say": "Wat er in de alinea moet staan",
   "Why? You can leave this empty.": "Waarom? Je mag dit leeg laten.",
   "write what the paragraph should say": "schrijf wat er in de alinea moet staan",
-  "A void document had an online payment, so no card pays this agreement by itself any more.": "Een tegengeboekt document had een online betaling, dus geen kaart betaalt deze afspraak nog vanzelf."
+  "A void document had an online payment, so no card pays this agreement by itself any more.": "Een tegengeboekt document had een online betaling, dus geen kaart betaalt deze afspraak nog vanzelf.",
+  "say which batches of {1} it is about, such as B-12 x 5": "zeg om welke partijen van {1} het gaat, zoals B-12 x 5",
+  "say which serial numbers of {1} it is about": "zeg om welke serienummers van {1} het gaat",
+  "{1} is not one of these numbers: {2}": "{1} is niet een van deze nummers: {2}"
 }

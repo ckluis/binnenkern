@@ -2940,5 +2940,8 @@
   "This was paid with another key, so its costs may be missing.": "دُفع هذا بمفتاح آخر، لذا قد تنقص تكاليفه.",
   "The card was not charged before another key took over.": "لم يُخصم من البطاقة قبل أن يحل مفتاح آخر محل السابق.",
   "The payment is here, but the card could not be saved: {1}": "وصلت الدفعة، لكن تعذر حفظ البطاقة: {1}",
-  "A void document had an online payment, so no card pays this agreement by itself any more.": "كانت لمستند ملغى دفعة عبر الإنترنت، لذا لم تعد أي بطاقة تدفع هذه الاتفاقية تلقائيًا."
+  "A void document had an online payment, so no card pays this agreement by itself any more.": "كانت لمستند ملغى دفعة عبر الإنترنت، لذا لم تعد أي بطاقة تدفع هذه الاتفاقية تلقائيًا.",
+  "say which batches of {1} it is about, such as B-12 x 5": "حدّد دفعات {1} المقصودة، مثل B-12 x 5",
+  "say which serial numbers of {1} it is about": "حدّد الأرقام التسلسلية المقصودة من {1}",
+  "{1} is not one of these numbers: {2}": "{1} ليس من هذه الأرقام: {2}"
 }
