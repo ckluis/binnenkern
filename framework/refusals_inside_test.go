@@ -1,6 +1,7 @@
 package binnenkern
 
 import (
+	"bytes"
 	"crypto"
 	"crypto/ecdsa"
 	"crypto/elliptic"
@@ -14,6 +15,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -815,5 +817,54 @@ func TestWhomAScheduleConcerns(t *testing.T) {
 		if got := strings.Join(ids, " "); got != x.want {
 			t.Errorf("%s: %s, wanted %s", x.about, got, x.want)
 		}
+	}
+}
+
+// A line that something else names stays, unless that link may be emptied.
+func TestLinesInUseStay(t *testing.T) {
+	d := started(t, Options{Dir: leases(t, `{"name":"use_count"`, `{"name":"use_lsl_also_fk","label":"Also","type":"integer","description":"A field.","optional":true},{"name":"use_count"`), HoldSchedules: true,
+		Identities: []Identity{{Login: "boss", User: 1, Role: "admin", Secret: "boss"}}})
+	d.post("boss", "/api/leases", `{"lse_name":"A","lse_start":"2027-01-01","lse_next":"2027-01-01","lease_lines":[{"lsl_name":"Seat","lsl_price":10},{"lsl_name":"Desk","lsl_price":20},{"lsl_name":"Call","lsl_kind":"Used","lsl_price":1}]}`, 200)
+	d.post("boss", "/api/uses", `{"use_lsl_fk":3,"use_lsl_also_fk":2,"use_count":1,"use_date":"2027-01-01"}`, 200)
+	keep := func(ids string, want int) {
+		t.Helper()
+		d.send("boss", "PATCH", "/api/leases/1", "application/json", strings.NewReader(fmt.Sprintf(`{"lse_version":%v,"lease_lines":[%s]}`, d.a.state.find("leases", 1)["version"], ids)), want)
+	}
+	keep(`{"lsl_id":1},{"lsl_id":3}`, 422)
+	if x := d.a.state.find("uses", 1); num(x["lsl_also_fk"]) != 2 || d.a.state.find("lease_lines", 2) == nil {
+		t.Fatal(x)
+	}
+	keep(`{"lsl_id":2},{"lsl_id":3}`, 200)
+}
+
+// A name goes out of whatever holds it, also deep in a list.
+func TestForgottenNameInsideLists(t *testing.T) {
+	names := []alias{{regexp.MustCompile("(?i)Zoe Lamb"), "lamb"}}
+	in := map[string]any{"people": []any{"Zoe Lamb", map[string]any{"who": []any{1.0, "with Zoe Lamb"}}}, "city": "Oslo"}
+	out, changed := namelessIn(in, names)
+	if text := fmt.Sprint(out); !changed || strings.Contains(text, "Zoe") || !strings.Contains(text, "Oslo") {
+		t.Fatal(text, changed)
+	}
+	if _, changed = namelessIn([]any{"Oslo", 1.0, nil}, names); changed {
+		t.Fatal("changed what names nobody")
+	}
+}
+
+// What a merge keeps to take it back is as private as the records were.
+func TestMergeNotesAreSealed(t *testing.T) {
+	a := started(t, Options{Dir: "../apps/fieldwork", PrivacyKey: bytes.Repeat([]byte{7}, 32)}).a
+	r := *a.resource("contacts")
+	j := joining{Row: Row{"con_name": "Zoe Lamb", "con_acc_fk": 1.0}, Given: map[string]given{"con_email": {"old@acme.example", "new@acme.example"}, "con_phone": {nil, "555-0100"}}}
+	was := string(encode(j))
+	if e := a.sealJoining(r, &j, true); e != nil {
+		t.Fatal(e)
+	}
+	for _, s := range []string{"Zoe", "old@acme", "new@acme", "555-0100"} {
+		if strings.Contains(string(encode(j)), s) {
+			t.Errorf("%s can be read in %s", s, encode(j))
+		}
+	}
+	if e := a.sealJoining(r, &j, false); e != nil || string(encode(j)) != was {
+		t.Fatal(string(encode(j)), e)
 	}
 }

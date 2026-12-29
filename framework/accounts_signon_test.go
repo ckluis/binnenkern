@@ -288,6 +288,15 @@ func TestAccountSignOnTokens(t *testing.T) {
 	boss.post("/app/access", 200, "do", "invite", "user", "2", "login", "maya@example.com", "role", "rep")
 	x.is("s-maya", "maya@example.com", true)
 	g := p.guest("10.0.0.2")
+	// An answer that names another provider than the one that was asked is refused
+	// before its code goes anywhere, and so is one without a code.
+	back := x.leave(g, "/app/opportunities")
+	g.get(back+"&iss="+url.QueryEscape("https://other.example"), 502)
+	if len(x.left) != 1 {
+		t.Fatal("the code was used")
+	}
+	g.get(strings.Replace(x.leave(g, "/app/opportunities"), "code=", "none=", 1), 502)
+	clear(x.left)
 	set := func(k string, v any) func(map[string]any) { return func(m map[string]any) { m[k] = v } }
 	soon := func(d time.Duration) int64 { return p.clock().Add(d).Unix() }
 	for name, lie := range map[string][2]func(map[string]any){
@@ -349,7 +358,7 @@ func TestAccountSignOnTokens(t *testing.T) {
 
 	// The way back works once, in the same browser, and not for long.
 	g = p.guest("10.0.0.2")
-	back := x.leave(g, "/app/opportunities")
+	back = x.leave(g, "/app/opportunities")
 	p.guest("10.0.0.6").get(back, 422)
 	g.get(strings.Replace(back, "state=", "state=x", 1), 422)
 	kept := maps.Clone(g.cookies)

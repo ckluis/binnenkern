@@ -580,6 +580,44 @@ func TestOwnFieldsOfTwoServers(t *testing.T) {
 	}
 }
 
+// A server that keeps its records in memory reads the values of a field that
+// came or changed, on this server or on another one.
+func TestOwnFieldsInMemory(t *testing.T) {
+	url := os.Getenv("BK_FIGURES_TEST_DATABASE")
+	if url == "" {
+		t.Skip("needs PostgreSQL")
+	}
+	o := bk.Options{Dir: countingHouse(t, ownHouse()...), DatabaseURL: url, HoldSchedules: true, InitDatabase: true, Identities: []bk.Identity{{Login: "admin", User: 1, Role: "admin", Secret: "admin"}}}
+	first, e := bk.Open(o)
+	if e != nil {
+		t.Fatal(e)
+	}
+	first.Close()
+	o.InitDatabase = false
+	a, b := open(t, o), open(t, o)
+	a.token, b.token = "admin", "admin"
+	b.get("/api/customers")
+	a.own(200, `{"op":"add","resource":"customers","kind":"choice","label":"Tier","choices":["Gold","Silver"]}`)
+	a.do("PATCH", "/api/customers/2", `{"cus_version":1,"cus_x_tier":"Gold"}`, 200)
+	a.do("PATCH", "/api/customers/3", `{"cus_version":1,"cus_x_tier":"Silver"}`, 200)
+	if x := b.one("customers/2"); x["cus_x_tier"] != "Gold" {
+		t.Fatal(x)
+	}
+	a.own(200, `{"op":"change","field":"cus_x_tier","choices":[{"name":"First","was":"Gold"},{"name":"Silver"}]}`)
+	for id, want := range map[int]any{1: nil, 2: "First", 3: "Silver"} {
+		for _, server := range []*suite{a, b} {
+			if x := server.one(fmt.Sprintf("customers/%d", id)); x["cus_x_tier"] != want {
+				t.Error(x)
+			}
+		}
+	}
+	// What this server saves next keeps it.
+	b.do("PATCH", "/api/customers/2", `{"cus_version":`+fmt.Sprint(b.one("customers/2")["cus_version"])+`,"cus_name":"Mill 2"}`, 200)
+	if x := a.one("customers/2"); x["cus_x_tier"] != "First" || x["cus_name"] != "Mill 2" {
+		t.Error(x)
+	}
+}
+
 // People go on working while an administrator changes the fields.
 func TestOwnFieldsMeanwhile(t *testing.T) {
 	a, _ := house(t, ownHouse()...)

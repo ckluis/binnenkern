@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -525,6 +526,17 @@ func TestMailboxSignInRefused(t *testing.T) {
 		t.Error("without the cookie:", to)
 	}
 	none("a stranger")
+	// Coming back a second time leads nowhere either, also with the cookie.
+	back = x.leaves(ada, "google", form...)
+	adas = maps.Clone(ada.cookies)
+	if to := ada.get(back+"&error=access_denied", 303).to; strings.HasSuffix(to, "?mail=late") {
+		t.Error("the first time:", to)
+	}
+	ada.cookies = adas
+	if to := ada.get(back, 303).to; !strings.HasSuffix(to, "?mail=late") {
+		t.Error("the second time:", to)
+	}
+	none("the second time")
 	ada.get("/api/mailbox/google?code=x&state=other.x", 303)
 	ada.get("/api/mailbox/google", 303)
 	if w := p.guest("10.0.0.7").do("GET", back, nil); w.code == 200 {
@@ -552,6 +564,15 @@ func TestMailboxSignInRefused(t *testing.T) {
 	ada.post("/api/mailbox/google", 303, "do", "forget")
 	if b, _ := p.a.mailBook(); len(b.Apps)+len(b.Boxes) != 0 {
 		t.Error("still there:", b)
+	}
+	// What cannot be a secret is refused before anything is kept.
+	for _, secret := range []string{"", "two words", "a\nb", strings.Repeat("a", 5000)} {
+		if w := ada.do("POST", "/api/mailbox/google", twos([]string{"do", "app", "client", "client-of-us", "secret", secret})); w.code != 422 {
+			t.Errorf("%.20q: %d to %s", secret, w.code, w.to)
+		}
+	}
+	if b, _ := p.a.mailBook(); len(b.Apps) != 0 {
+		t.Error("kept:", b)
 	}
 }
 

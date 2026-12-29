@@ -226,9 +226,11 @@ func TestRoleEnters(t *testing.T) {
 	a.do("PATCH", "/api/orders/1", `{"sor_version":2,"sor_name":"Renamed","sor_date":""}`, 200)
 	a.do("POST", "/actions/orders/1", "sor_version=3&sor_date=&sor_name=Again", 303)
 	has(t, date(), `"sor_date":"2027-01-02"`, "Again")
-	a.do("POST", "/actions/orders/1", "sor_version=4&sor_date=2027-03-04", 303)
+	a.do("PATCH", "/api/orders/1", `{"sor_version":4,"sor_name":"Once more","sor_date":null}`, 200)
+	has(t, date(), `"sor_date":"2027-01-02"`, "Once more")
+	a.do("POST", "/actions/orders/1", "sor_version=5&sor_date=2027-03-04", 303)
 	has(t, date(), `"sor_date":"2027-03-04"`)
-	a.do("PATCH", "/api/orders/1", `{"sor_version":5,"sor_total":1}`, 422)
+	a.do("PATCH", "/api/orders/1", `{"sor_version":6,"sor_total":1}`, 422)
 	for _, path := range []string{"/api/orders", "/api/orders/1", "/api/orders?sor_date=2027-03-04", "/api/fields"} {
 		without(t, a.get(path), "sor_date", "2027-03")
 	}

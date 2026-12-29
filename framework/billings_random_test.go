@@ -160,6 +160,29 @@ func TestBillingsInAnyOrder(t *testing.T) {
 					}
 				}
 			}
+			// The days of a line that bills use are on charges too, up to the last one,
+			// as long as the agreement has no last day.
+			// Use goes on the charge of its day, or on a later one when that was
+			// billed before.
+			used, end := map[string]bool{}, ""
+			for _, y := range a.state.where("dues", dues.field("due_lsl_fk").Key, float64(call)) {
+				from, _ := dated(get(y, "due_from"))
+				for t := from; text(t) <= get(y, "due_through").(string); t = t.AddDate(0, 0, 1) {
+					used[text(t)] = true
+					end = max(end, text(t))
+				}
+			}
+			for t := start; ended == "9" && text(t) < end; t = t.AddDate(0, 0, 1) {
+				if day := text(t); !used[day] && !rests[day] && !(asleep != "" && day >= asleep) {
+					fail("use on %s would be on no charge", day)
+				}
+			}
+			for _, z := range a.state.where("uses", a.resource("uses").field("use_lsl_fk").Key, float64(call)) {
+				day := argString(z, a.resource("uses").field("use_date").Key)
+				if y := a.state.find("dues", num(z[a.resource("uses").field("use_due_fk").Key])); y != nil && day > get(y, "due_through").(string) {
+					fail("use on %s is on the charge from %v through %v", day, get(y, "due_from"), get(y, "due_through"))
+				}
+			}
 			for t := start; text(t) <= last; t = t.AddDate(0, 0, 1) {
 				day := text(t)
 				if on[day] != 1 && !(on[day] == 0 && (rests[day] || day >= planned || asleep != "" && day >= asleep || day > ended)) {

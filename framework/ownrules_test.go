@@ -284,22 +284,31 @@ func TestOwnLines(t *testing.T) {
 	a.own(200, `{"op":"add","resource":"buy_lines","kind":"formula","label":"Twice","formula":"[amount] × 2"}`)
 	says(t, a.own(422, `{"op":"add","resource":"buy_lines","kind":"text","label":"Code","unique":true}`).Label, "no other line")
 
+	// What only some roles see goes along to those roles at most.
+	a.own(200, `{"op":"add","resource":"buy_lines","kind":"number","label":"Margin","limited":true,"seen":["chief"]}`)
+	a.own(200, `{"op":"add","resource":"sale_lines","kind":"number","label":"Margin","limited":true,"seen":["clerk"]}`)
+	a.own(200, `{"op":"add","resource":"buy_lines","kind":"number","label":"Rebate","limited":true,"seen":["chief"]}`)
+	a.own(200, `{"op":"add","resource":"sale_lines","kind":"number","label":"Rebate","limited":true,"seen":["chief"]}`)
+	a.own(200, `{"op":"add","resource":"buy_lines","kind":"number","label":"Bonus","limited":true,"seen":["chief"]}`)
+	a.own(200, `{"op":"add","resource":"sale_lines","kind":"number","label":"Bonus"}`)
+
 	buy := func(status int, lines string) string {
 		t.Helper()
 		return a.do("POST", "/api/buys", `{"buy_name":"Rope","buy_day":"2026-07-01","buy_lines":[`+lines+`]}`, status)
 	}
 	says(t, buy(422, `{"byl_act_fk":2,"byl_amount":5,"byl_x_color":"Red"}`), "Fill in Engraving")
 	says(t, buy(422, `{"byl_act_fk":2,"byl_amount":5,"byl_x_color":"Green"}`), "on line 1: must be one of Red, Blue")
-	id := a.made("buys", "buy", `{"buy_name":"Rope","buy_day":"2026-07-01","buy_lines":[{"byl_act_fk":2,"byl_amount":5,"byl_x_color":"Red","byl_x_engraving":"Ada"},{"byl_act_fk":3,"byl_amount":7}]}`)
+	id := a.made("buys", "buy", `{"buy_name":"Rope","buy_day":"2026-07-01","buy_lines":[{"byl_act_fk":2,"byl_amount":5,"byl_x_color":"Red","byl_x_engraving":"Ada","byl_x_margin":41,"byl_x_rebate":42,"byl_x_bonus":43},{"byl_act_fk":3,"byl_amount":7}]}`)
 	text := a.get(fmt.Sprintf("/api/buy_lines?where=byl_buy_fk:eq:%d", id))
 	has(t, text, `"byl_x_color":"Red"`, `"byl_x_engraving":"Ada"`, `"byl_x_twice":10`)
 	has(t, a.do("POST", "/query/rules", "_resource=buys&buy_lines[0][byl_x_color]=Red&buy_lines[1][byl_x_color]=Blue", 200), `"buy_lines[0][byl_x_engraving]":{"needed":true}`, `"buy_lines[1][byl_x_engraving]":{"needed":false}`)
 
 	a.do("POST", "/api/actions/approve", fmt.Sprintf(`{"id":%d,"version":1}`, id), 200)
-	has(t, a.get("/api/sale_lines"), `"sln_x_color":"Red"`)
+	has(t, a.get("/api/sale_lines"), `"sln_x_color":"Red"`, `"sln_x_rebate":42`)
+	without(t, a.get("/api/sale_lines"), ":41", ":43")
 
 	file := a.get("/export/buys?_lines=buy_lines&where=buy_name:eq:Rope")
-	has(t, file, "Number,Buy,act,amount,Color,Engraving,Twice\r\nBUY-1,Rope,Travel,5.00,Red,Ada,10.00\r\n", "BUY-1,Rope,Tools,7.00,,,14.00")
+	has(t, file, "Number,Buy,act,amount,Color,Engraving,Twice,Margin,Rebate,Bonus\r\nBUY-1,Rope,Travel,5.00,Red,Ada,10.00,41,42,43\r\n", "BUY-1,Rope,Tools,7.00,,,14.00")
 	a.do("GET", "/export/buys?_lines=sale_lines", "", 404)
 
 	// Whoever may not see a field does not see it on a line either.

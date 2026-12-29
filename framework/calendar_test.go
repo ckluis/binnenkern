@@ -681,6 +681,8 @@ func TestBooking(t *testing.T) {
 	c := newAgenda(t)
 	c.d.post("ben", "/api/booking_pages", `{"bkp_usr_fk":2,"bkp_word":"ben-call","bkp_name":"A call","bkp_length":30,"bkp_buffer":15,"bkp_notice":2,"bkp_ahead":10,"booking_hours":[{"bkh_day":"Tuesday","bkh_from":"09:00","bkh_to":"12:00"},{"bkh_day":"Friday","bkh_from":"09:00","bkh_to":"12:00"}]}`, 200)
 	c.d.post("ben", "/api/booking_pages", `{"bkp_usr_fk":2,"bkp_word":"Ben Call","bkp_name":"x"}`, 422)
+	// Nobody opens the calendar of a colleague to the world.
+	c.d.post("dan", "/api/booking_pages", `{"bkp_usr_fk":2,"bkp_word":"of-ben","bkp_name":"x"}`, 403)
 	c.d.post("ben", "/api/booking_pages", `{"bkp_usr_fk":2,"bkp_word":"ben-2","bkp_name":"x","bkp_length":0}`, 422)
 	c.d.post("ben", "/api/booking_pages", `{"bkp_usr_fk":2,"bkp_word":"ben-2","bkp_name":"x","booking_hours":[{"bkh_day":"Monday","bkh_from":"12:00","bkh_to":"09:00"}]}`, 422)
 	c.do("ben", 200, `{"do":"plan","title":"Dentist","start":"2026-12-22T10:00","minutes":30,"place":"Clinic"}`)
@@ -900,7 +902,7 @@ func TestBookingChanges(t *testing.T) {
 	// Ben invites somebody else too. The guest stays the same, and canceling
 	// only keeps the guest away.
 	id := c.a.state.size("meetings") - 1
-	c.do("ben", 200, fmt.Sprintf(`{"do":"change","id":%d,"title":"Secret plan","people":[{"address":"max@bolt.example","name":"Max Ohm"},{"user":4}]}`, id))
+	c.do("ben", 200, fmt.Sprintf(`{"do":"change","id":%d,"title":"Secret plan","people":[{"address":"max@bolt.example","name":"Max Ohm"},{"address":"lee@bolt.example","name":"Lee"},{"user":4}]}`, id))
 	body := look("")
 	holds(t, body, "A call", "11:00 to 11:30", "Cancel it")
 	lacks(t, body, "Secret")
@@ -908,6 +910,11 @@ func TestBookingChanges(t *testing.T) {
 	told("I am ill")
 	if c.a.state.find("meetings", id)["mee_canceled"] == true {
 		t.Fatal("canceled for everybody")
+	}
+	for _, x := range c.a.planner().load(&c.a.state, id).people {
+		if (x["answer"] == answerNo) != (x["address"] == "max@bolt.example") {
+			t.Error("who comes and who does not:", x)
+		}
 	}
 	holds(t, look(""), "does not take place")
 	holds(t, do(422, "key", key, "do", "move", "at", nine), "cannot move here")
