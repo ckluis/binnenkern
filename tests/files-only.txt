@@ -9,3 +9,4 @@ TestKeyIsKeptEncrypted  # looks in the file with the data
 # These serve a page for a test in a browser, and skip without it.
 TestFitting
 TestPassages
+TestAssistantStoresNoSecrets # reads the file; TestAssistantForgetsTypedNames has the rest with PostgreSQL

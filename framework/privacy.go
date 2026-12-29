@@ -158,7 +158,6 @@ func (a *Engine) clean(s *State) {
 	known := a.known()
 	added := a.introduced(s, known)
 	partial := s.touched != nil && s.index != nil
-	a.eraseTyped(s, a.namesGone(s, known))
 	scrub := func(v string) string {
 		if v == "" {
 			return ""
@@ -223,7 +222,7 @@ func (a *Engine) clean(s *State) {
 			p.Alias = ""
 		}
 	}
-	asked := a.askedIn(s)
+	asked, d := a.askedIn(s), a.clerk()
 	for i := range a.model {
 		r := &a.model[i]
 		for j := range r.Fields {
@@ -231,42 +230,56 @@ func (a *Engine) clean(s *State) {
 			if f.Privacy == nil || f.Privacy.Class != "text" {
 				continue
 			}
-			settle := func(x Row, clean func(string) string) {
-				if v, ok := x[f.Key].(string); ok {
-					if said := asked(r.Route, x); said != "" {
-						// What it says about others goes, as everywhere.
-						stays := func(text string, from, to int) bool {
-							name := text[from:to]
-							return known.shut[name] == 0 && added.shut[name] == 0 && hasWhole(said, wholeWords(text, from, to))
-						}
-						text := inText(v, func(v string) string {
-							return a.fieldText(*f, added.redactBut(known.redactBut(screen(v), stays), stays))
-						})
-						if text != v {
-							// The mark can be longer than the name.
-							text = cut(text, f.Limit)
-							s.edit(r.Route, num(x["id"]))[f.Key] = text
-						}
-						return
+			// again is for text that was cleaned when it was written.
+			settle := func(x Row, again bool) {
+				v, ok := x[f.Key].(string)
+				if !ok {
+					return
+				}
+				clean := func(v string) string { return a.fieldText(*f, scrub(v)) }
+				if again {
+					clean = added.redact
+				}
+				turn := func(v string, clean func(string) string) string {
+					if d != nil && r.Route == d.turns.Route && f.Key == d.data {
+						return inText(v, clean)
 					}
-					if text := clean(v); text != v {
-						s.edit(r.Route, num(x["id"]))[f.Key] = text
+					return clean(v)
+				}
+				if again && !strings.Contains(v, `\`) && clean(v) == v {
+					return
+				}
+				if said := asked(r.Route, x); said != "" {
+					// What it says about others goes, as everywhere.
+					stays := func(text string, from, to int) bool {
+						name := text[from:to]
+						return known.shut[name] == 0 && added.shut[name] == 0 && typedIn(said, text, from, to)
+					}
+					clean = func(v string) string {
+						if again {
+							return added.redactBut(v, stays)
+						}
+						return a.fieldText(*f, added.redactBut(known.redactBut(screen(v), stays), stays))
 					}
 				}
+				text := turn(v, clean)
+				if text == v {
+					return
+				}
+				if d != nil && (r.Route == d.turns.Route || r.Route == d.chats.Route) {
+					// The mark can be longer than the name.
+					text = cut(text, f.Limit)
+				}
+				s.edit(r.Route, num(x["id"]))[f.Key] = text
 			}
-			written := func(v string) string { return a.fieldText(*f, scrub(v)) }
 			if partial {
 				for id := range s.touched[r.Route] {
-					settle(s.find(r.Route, id), written)
+					settle(s.find(r.Route, id), false)
 				}
 			}
 			if !partial || recheck {
-				clean := written
-				if recheck {
-					clean = added.redact
-				}
 				for _, x := range slices.Clone(a.holding(s, r.Route, *f, added, recheck)) {
-					settle(x, clean)
+					settle(x, recheck)
 				}
 			}
 		}

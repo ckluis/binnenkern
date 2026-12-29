@@ -1930,6 +1930,8 @@ func (a *Engine) commit(s State) error {
 	if s.receipt != nil && !a.included("action:"+s.receipt.Name) {
 		return forbidden
 	}
+	// Another server that hears of this gets the conversations as they are now.
+	a.eraseTyped(&s, a.namesGone(&s, a.known()))
 	a.clean(&s)
 	if e := a.moveUp(&s); e != nil {
 		return e
