@@ -4250,7 +4250,7 @@ When you add fields, formulas or tables to an app, its saved records are brought
 - A restricted field can become personal when its subject and purpose stay the same. From then on, roles with that purpose see it.
 - Each changed record gets a new version, so a form opened before the upgrade cannot overwrite it.
 
-A file workspace upgrades when it opens, and the file itself changes at the next save. The file says which definitions its calculated values come from. Formulas are calculated again only when `app.json`, `registry.json` or the fields of an administrator are different, so an unchanged workspace starts without that work. A saved record that breaks a rule with its new value, such as a `minimum`, stops the start and is named. The file then stays as it was. Copy it first if you may need to go back. For PostgreSQL, compare the files of the app with the database, then apply the version that the plan prints:
+A file workspace upgrades when it opens, and the file itself changes at the next save. The file says which definitions its calculated values come from. Formulas are calculated again only when `app.json`, `registry.json` or the fields of an administrator are different, so an unchanged workspace starts without that work. A saved record that breaks a rule with its new value, such as a `minimum`, stops the start and is named. The file then stays as it was. Copy it first if you may need to go back, because an earlier version of the framework refuses a file that a later one saved. For PostgreSQL, compare the files of the app with the database, then apply the version that the plan prints:
 
 ```bash
 go run ./cmd/binnenkern plan -app path/to/app

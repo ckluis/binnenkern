@@ -70,7 +70,8 @@ func (a *Engine) work(old State, all bool, some *rework) (State, error) {
 	all = all || len(s.touched) > 0
 	for _, r := range a.model {
 		for _, f := range r.Fields {
-			all = all || f.Formula != "" && slices.ContainsFunc(s.all(r.Route), func(x Row) bool { return x[f.Key] == nil })
+			// A calculation of an administrator is empty when it does not work out.
+			all = all || f.Formula != "" && f.Own == nil && slices.ContainsFunc(s.all(r.Route), func(x Row) bool { return x[f.Key] == nil })
 		}
 	}
 	if all {
@@ -370,7 +371,7 @@ func (a *Engine) recalculate(s *State) error {
 		moved, e := a.calculate(s, *r, next)
 		moved = moved || trailed
 		if moved {
-			maps.Copy(s.edit(r.Route, num(x["id"])), next)
+			become(s.edit(r.Route, num(x["id"])), next)
 		}
 		return moved, e
 	})

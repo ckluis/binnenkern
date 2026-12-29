@@ -618,3 +618,105 @@ func TestOwnFieldsMeanwhile(t *testing.T) {
 	close(done)
 	people.Wait()
 }
+
+// workedOut tells which definitions the values in a file come from.
+func workedOut(t *testing.T, file string) string {
+	t.Helper()
+	var s struct{ Worked string }
+	text, e := os.ReadFile(file)
+	if e == nil {
+		e = json.Unmarshal(text, &s)
+	}
+	if e != nil || s.Worked == "" {
+		t.Fatal(e, "the file does not say which definitions it has")
+	}
+	return s.Worked
+}
+
+// A calculation follows the ones it reads, and is empty when it does not work
+// out any more. Files and PostgreSQL give the same.
+func TestOwnCalculationsFollow(t *testing.T) {
+	a, stop, o := dealer(t, `"Singles":["firm"],`, `"Singles":["firm"],"OwnFields":{"Resources":["customers"]},`)
+	is := func(want map[string]any) {
+		t.Helper()
+		x := a.one("customers/1")
+		for name, v := range want {
+			if x[name] != v {
+				t.Errorf("%s is %v and not %v", name, x[name], v)
+			}
+		}
+	}
+	a.own(200, `{"op":"add","resource":"customers","kind":"number","label":"Part"}`)
+	a.own(200, `{"op":"add","resource":"customers","kind":"choice","label":"Tier","choices":["Gold","Silver"]}`)
+	a.own(200, `{"op":"add","resource":"customers","kind":"formula","label":"One","formula":"[Part] * 2","result":"number"}`)
+	a.own(200, `{"op":"add","resource":"customers","kind":"formula","label":"Two","formula":"[One] * 10","result":"number"}`)
+	a.own(200, `{"op":"add","resource":"customers","kind":"formula","label":"Three","formula":"[Two] + 1","result":"number"}`)
+	a.own(200, `{"op":"add","resource":"customers","kind":"formula","label":"Share","formula":"100 / [owes]","result":"number"}`)
+	a.do("PATCH", "/api/customers/1", `{"cus_version":1,"cus_x_part":1}`, 200)
+	is(map[string]any{"cus_x_one": 2.0, "cus_x_two": 20.0, "cus_x_three": 21.0, "cus_owes": 200.0, "cus_x_share": 0.5})
+	a.own(200, `{"op":"change","field":"cus_x_one","formula":"[Part] * 3"}`)
+	is(map[string]any{"cus_x_one": 3.0, "cus_x_two": 30.0, "cus_x_three": 31.0})
+
+	// Nothing is owed any more, so there is no share of it.
+	a.do("PATCH", "/api/orders/1", `{"ord_version":1,"ord_price":0}`, 200)
+	is(map[string]any{"cus_owes": 0.0, "cus_x_share": nil})
+	a.do("PATCH", "/api/orders/1", `{"ord_version":2,"ord_price":50}`, 200)
+	is(map[string]any{"cus_owes": 100.0, "cus_x_share": 1.0})
+
+	// The same when a new version of the application owes nothing.
+	owes := func(formula string) {
+		t.Helper()
+		var model []object
+		edit(t, filepath.Join(o.Dir, "registry.json"), &model, func() {
+			for _, r := range model {
+				for _, f := range r["fields"].([]any) {
+					if f := f.(object); f["name"] == "cus_owes" {
+						f["formula"] = formula
+					}
+				}
+			}
+		})
+		stop()
+		if o.DatabaseURL != "" {
+			x, e := bk.Open(o)
+			if e != nil {
+				t.Fatal(e)
+			}
+			b, _ := json.Marshal(must(x.Catalog("plan", "", 0, 0)))
+			var plan struct{ Version int64 }
+			json.Unmarshal(b, &plan)
+			must(x.Catalog("extend", "", plan.Version, 0))
+			x.Close()
+		}
+		a, stop = trade(t, o)
+	}
+	owes("sum(ord_amount) * 0")
+	is(map[string]any{"cus_owes": 0.0, "cus_x_share": nil})
+	if o.File == "" {
+		return
+	}
+
+	// An empty calculation is no reason to go over all records at every start.
+	version := a.one("customers/1")["cus_version"]
+	a.do("PATCH", "/api/orders/1", `{"ord_version":3,"ord_name":"Again"}`, 200)
+	was := workedOut(t, o.File)
+	stop()
+	var s object
+	edit(t, o.File, &s, func() {
+		s["rows"].(object)["goods"].([]any)[0].(object)["sold"] = 77.0
+	})
+	a, stop = trade(t, o)
+	if x := a.one("goods/1"); x["god_sold"] != 77.0 || a.one("customers/1")["cus_version"] != version {
+		t.Fatal("the start went over the records:", x, version)
+	}
+	if workedOut(t, o.File) != was {
+		t.Fatal("other definitions")
+	}
+}
+
+func must(x any, e error) any {
+	if e != nil {
+		panic(e)
+	}
+	return x
+}

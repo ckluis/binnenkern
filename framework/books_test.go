@@ -34,9 +34,9 @@ func inEuros(change ...string) []string {
 
 // bookkeepers opens it on a fixed day, with some rates and a second company in
 // euros.
-func bookkeepers(t *testing.T) (*suite, func(), bk.Options) {
+func bookkeepers(t *testing.T, change ...string) (*suite, func(), bk.Options) {
 	t.Helper()
-	o := bk.Options{Dir: partners(t, inEuros()...), DatabaseURL: os.Getenv("BK_COMPANIES_TEST_DATABASE"), HoldSchedules: true, Now: func() time.Time { return time.Date(2026, 6, 15, 12, 0, 0, 0, time.UTC) },
+	o := bk.Options{Dir: partners(t, inEuros(change...)...), DatabaseURL: os.Getenv("BK_COMPANIES_TEST_DATABASE"), HoldSchedules: true, Now: func() time.Time { return time.Date(2026, 6, 15, 12, 0, 0, 0, time.UTC) },
 		Identities: []bk.Identity{{Login: "admin", User: 1, Role: "admin", Secret: "admin"}}}
 	page := `{{print books}} {{range booksIn}}{{.}},{{end}}{{range companies}}({{.Word}} {{.Books}}){{end}}{{$a := across "stand" (query "period")}}{{range $a}}[{{.Name}} {{.Rate}}]{{end}}{{range rows "accounts"}}{{$n := $a.Nets "now" .lac_id}} | {{.lac_id}}{{range $n.Each}} {{.}}{{end}} = {{$n.Sum}}{{end}} |{{with $a.Translated "now"}} moved{{range .Each}} {{.}}{{end}} = {{.Sum}} {{.Any}} {{(.Plus .).Sum}} {{end}}{{with between (query "period")}}{{range .Pairs}} ; {{.Here}} {{.There}} {{.Difference}} {{.Unbooked}} {{.Other}}{{end}}{{$b := .}}{{range rows "accounts"}} , {{.lac_id}} {{$b.Less false .lac_id}}{{end}} ,{{end}}`
 	if e := os.WriteFile(filepath.Join(o.Dir, "pages/sum/index.html"), []byte(page), 0o600); e != nil {
@@ -351,4 +351,46 @@ func TestRatesThatFollow(t *testing.T) {
 	// The last rate counts until there is another one.
 	a.do("POST", "/api/rates", `{"rat_code":"GBP","rat_from":"2026-08-01","rat_worth":3.2}`, 200)
 	is(there, "2026-08-01GBP", "2")
+}
+
+// A field of an administrator is in the currency of each company at once, and
+// not only after a restart.
+func TestOwnFieldsInEuros(t *testing.T) {
+	a, stop, o := bookkeepers(t, `"IdentityResource":"users",`, `"IdentityResource":"users","OwnFields":{"Resources":["makers"]},`)
+	a.do("POST", "/api/companies", `{"name":"Euro","word":"euro","currency":"EUR"}`, 200)
+	unit := func() string {
+		t.Helper()
+		var x struct {
+			Fields []struct{ Field, Unit string }
+		}
+		if e := json.Unmarshal([]byte(a.get("/euro/api/own-fields?resource=makers")), &x); e != nil {
+			t.Fatal(e)
+		}
+		for _, f := range x.Fields {
+			if f.Field == "mak_x_room" {
+				return f.Unit
+			}
+		}
+		t.Fatal("no such field", x)
+		return ""
+	}
+	a.own(200, `{"op":"add","resource":"makers","kind":"amount","label":"Room"}`)
+	a.do("POST", "/euro/api/accounts", `{"lac_name":"More","lac_type":"Expense"}`, 200)
+	if u := unit(); u != "EUR" {
+		t.Fatal(u)
+	}
+	file := filepath.Join(filepath.Dir(o.File), "companies", "euro.json")
+	var was string
+	if o.File != "" {
+		was = workedOut(t, file)
+	}
+	stop()
+	a, _ = trade(t, o)
+	if u := unit(); u != "EUR" {
+		t.Fatal(u)
+	}
+	a.do("POST", "/euro/api/accounts", `{"lac_name":"Most","lac_type":"Expense"}`, 200)
+	if o.File != "" && workedOut(t, file) != was {
+		t.Fatal("the next start took the definitions for other ones")
+	}
 }

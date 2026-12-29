@@ -684,7 +684,7 @@ func (a *Engine) carry(s *State, r Resource, before, after Row) error {
 			if changed {
 				old = maps.Clone(old)
 				x = s.edit(parent.Route, num(id))
-				maps.Copy(x, next)
+				become(x, next)
 				a.touch(parent, x)
 				if e = a.carry(s, parent, old, x); e != nil {
 					return e
@@ -696,6 +696,13 @@ func (a *Engine) carry(s *State, r Resource, before, after Row) error {
 		}
 	}
 	return nil
+}
+
+// become gives a record the values of another one. A calculation that no longer
+// works out is not in there, and leaves this record too.
+func become(x, next Row) {
+	maps.DeleteFunc(x, func(key string, _ any) bool { _, stays := next[key]; return !stays })
+	maps.Copy(x, next)
 }
 
 // touch raises the version unless this commit already did.

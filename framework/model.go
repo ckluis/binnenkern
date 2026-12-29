@@ -897,6 +897,8 @@ func Open(o Options) (*Engine, error) {
 			}
 		} else if !os.IsNotExist(e) {
 			return nil, e
+		} else {
+			s.Worked = a.snapshotModel().digest()
 		}
 	}
 	s.ready()
