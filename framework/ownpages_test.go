@@ -550,9 +550,10 @@ func TestSharedListsKeepHiddenFieldsHidden(t *testing.T) {
 		id := num(a.keep("/own-boards", url.Values{"name": {"Lists"}}, 200)["id"])
 		return a.get(fmt.Sprintf("/board?board=%d&edit=yes", id))
 	}
+	a.keep("/views", url.Values{"page": {"sales"}, "name": {"One buyer"}, "query": {"sal_secret=Secretperson"}, "shared": {"yes"}}, 200)
 	has(t, board(), "By group", "One group", "Columns", "By name", "cus_grp_fk")
 	a.token = "agent"
 	page := board()
 	has(t, page, "Columns", "By name")
-	without(t, page, "By group", "One group", "Per day", "cus_grp")
+	without(t, page, "By group", "One group", "Per day", "cus_grp", "One buyer", "Secretperson")
 }

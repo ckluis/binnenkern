@@ -803,18 +803,8 @@ func (a *Engine) knows(r *Resource, q url.Values) bool {
 	if a.hides(r, q) {
 		return false
 	}
-	if a.policy != nil {
-		// What somebody typed to narrow by is a value of a field that the caller
-		// reads as masked.
-		list, e := (&view{a: a, path: "/" + r.Route, args: q}).filters(r)
-		if e != nil || slices.ContainsFunc(list, func(x listFilter) bool { return a.conceals(*x.field) }) {
-			return false
-		}
-		for key := range q {
-			if f := r.field(key); f != nil && a.conceals(*f) {
-				return false
-			}
-		}
+	if a.typedHidden(r, q) {
+		return false
 	}
 	// The rule of a view can use a field that the caller does not see. The list
 	// would then have other records than its name says.
@@ -826,6 +816,24 @@ func (a *Engine) knows(r *Resource, q url.Values) bool {
 		}
 	}
 	return true
+}
+
+// typedHidden tells whether somebody typed a value to narrow a list by a field
+// that the caller reads as masked.
+func (a *Engine) typedHidden(r *Resource, q url.Values) bool {
+	if a.policy == nil {
+		return false
+	}
+	list, e := (&view{a: a, path: "/" + r.Route, args: q}).filters(r)
+	if e != nil || slices.ContainsFunc(list, func(x listFilter) bool { return a.conceals(*x.field) }) {
+		return true
+	}
+	for key := range q {
+		if f := r.field(key); f != nil && a.conceals(*f) {
+			return true
+		}
+	}
+	return false
 }
 
 // hides tells whether the address of a list names a field that the application

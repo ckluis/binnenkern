@@ -368,6 +368,9 @@ func (a *Engine) eraseArranged(s *State, names []alias) (out []erased) {
 	// A text can have an address in it with the name in other signs.
 	inText := func(text string) string {
 		return spelledOut.ReplaceAllStringFunc(nameless(text, names), func(word string) string {
+			if page, query, ok := strings.Cut(word, "?"); ok {
+				word = page + "?" + inQuery(query)
+			}
 			plain := looseUnescape(word)
 			if now := nameless(plain, names); now != plain {
 				return strings.ReplaceAll(now, " ", "+")

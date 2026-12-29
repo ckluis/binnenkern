@@ -105,6 +105,10 @@ func (v *view) savedViews(page ...string) []Row {
 		query, ok := a.tidyQuery(at, argString(x, key(c.Query)))
 		if ok {
 			query, ok = a.seenQuery(at, query)
+			if r := a.resource(at); ok && !mine && r != nil {
+				q, _ := url.ParseQuery(query)
+				ok = !a.typedHidden(r, q)
+			}
 		}
 		if !ok {
 			continue
