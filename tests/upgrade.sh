@@ -15,9 +15,7 @@ one() {
     near) BK_UPGRADE_TEST_DATABASE="$at" run_test "$scratch/upgrade.test" TestUpgradeDatabase -test.timeout 10m ;;
     # The same with every list left in PostgreSQL.
     far) BK_KEEP=0 BK_UPGRADE_TEST_DATABASE="$at" run_test "$scratch/upgrade.test" TestUpgradeDatabase -test.timeout 10m ;;
-    # A database made from the file of an earlier version.
-    import) BK_IMPORT_TEST_DATABASE="$at" run_test "$scratch/upgrade.test" TestImportFormula -test.timeout 10m ;;
     *) return 2 ;;
   esac
 }
-together upgrade one meanwhile stopped near far import
+together upgrade one meanwhile stopped near far

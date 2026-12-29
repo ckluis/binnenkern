@@ -456,10 +456,25 @@ func (a *Engine) rewrites(b *Engine) []rewrite {
 	}
 	now := b.snapshotModel().own().Fields
 	for _, route := range slices.Sorted(maps.Keys(now)) {
+		moved := map[string]bool{}
+		for _, f := range now[route] {
+			if old, there := was[f.Name]; !there || old.Formula != f.Formula || old.Own.Archived != f.Own.Archived || len(f.Own.Renames) > len(old.Own.Renames) {
+				moved[f.Name] = true
+			}
+		}
+		// A calculation that reads one that changed gets another value as well.
+		for more := true; more; {
+			more = false
+			for _, f := range now[route] {
+				if !moved[f.Name] && slices.ContainsFunc(tokenPattern.FindAllString(f.Formula, -1), func(name string) bool { return moved[name] }) {
+					moved[f.Name], more = true, true
+				}
+			}
+		}
 		for _, f := range now[route] {
 			old, there := was[f.Name]
 			delete(was, f.Name)
-			if f.Formula != "" && f.Own.Archived == "" && (!there || old.Formula != f.Formula || old.Own.Archived != "") {
+			if f.Formula != "" && f.Own.Archived == "" && moved[f.Name] {
 				out = append(out, rewrite{route: route, field: f, formula: true})
 			}
 			if there && len(f.Own.Renames) > len(old.Own.Renames) {
@@ -477,6 +492,8 @@ func (a *Engine) rewrites(b *Engine) []rewrite {
 			}
 		}
 	}
+	// A calculation can ask for a choice, so the new names come first.
+	slices.SortStableFunc(out, func(x, y rewrite) int { return cmp.Compare(len(y.renames), len(x.renames)) })
 	return out
 }
 

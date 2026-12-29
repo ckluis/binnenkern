@@ -729,7 +729,11 @@ func (a *Engine) catchUpWithFirst(ctx context.Context) error {
 	a.commandKey, a.commandHash = "", ""
 	defer func() { a.commandKey, a.commandHash = key, hash }()
 	if a.db == nil && !own.same(a.state.custom()) {
-		s, e := a.snapshotModel().withOwn(own).inBooks(a.config.AccountingCurrency)
+		s := a.snapshotModel().withOwn(own)
+		if !a.sameBooks() {
+			// The fields are in the currency of the first company.
+			s, e = definitions.inBooks(a.config.AccountingCurrency)
+		}
 		if e == nil {
 			e = a.redefineFile(s, own, "Follow the first company")
 		}
