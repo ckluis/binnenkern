@@ -720,3 +720,32 @@ func must(x any, e error) any {
 	}
 	return x
 }
+
+// A list without a route in the registry takes that of its table, and keeps its
+// own fields and prices in every company.
+func TestOwnFieldsWithoutRoute(t *testing.T) {
+	a, stop, o := bookkeepers(t, `"IdentityResource":"users",`, `"IdentityResource":"users","OwnFields":{"Resources":["makers"]},`, `{"route":"makers",`, `{`, `{"route":"goods",`, `{`)
+	a.do("POST", "/api/companies", `{"name":"Euro","word":"euro","currency":"EUR"}`, 200)
+	a.own(200, `{"op":"add","resource":"makers","kind":"amount","label":"Room"}`)
+	a.do("PATCH", "/api/makers/1", fmt.Sprintf(`{"mak_version":%v,"mak_x_room":25}`, a.one("makers/1")["mak_version"]), 200)
+	price := func() any {
+		t.Helper()
+		var x map[string]any
+		if e := json.Unmarshal([]byte(a.get("/euro/api/goods/1")), &x); e != nil {
+			t.Fatal(e)
+		}
+		return x["god_price"]
+	}
+	was := price()
+	if was == 100.0 {
+		t.Fatal("the price is not in euros")
+	}
+	stop()
+	a, _ = trade(t, o)
+	if x := a.one("makers/1"); x["mak_x_room"] != 25.0 {
+		t.Fatal(x)
+	}
+	if now := price(); now != was {
+		t.Fatalf("the price was %v and is %v", was, now)
+	}
+}

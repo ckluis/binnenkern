@@ -4246,7 +4246,7 @@ go run ./cmd/binnenkern plan -app path/to/app
 go run ./cmd/binnenkern migrate -app path/to/app -base 4
 ```
 
-The plan lists each changed definition and how many records it will write. It reads only the lists that the change is about. Add `-all` to look at every record again. The files replace the active definitions, so export any changes made in Studio first. The columns, records and new version commit in one transaction. Running servers follow without a restart, except for pages and components, which they read from disk. A server that starts before the migration says in its log what the database lacks.
+The plan lists each changed definition and how many records it will write. It reads only the lists that the change is about. Add `-all` to look at every record again. That also repairs a calculated value that an earlier version of the framework left behind, because every formula is calculated again. The files replace the active definitions, so export any changes made in Studio first. The columns, records and new version commit in one transaction. Running servers follow without a restart, except for pages and components, which they read from disk. A server that starts before the migration says in its log what the database lacks.
 
 `bash tests/upgrade.sh` checks this on a disposable database.
 

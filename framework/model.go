@@ -1094,6 +1094,12 @@ func (a *Engine) Close() {
 
 var ident = regexp.MustCompile(`^[a-z][a-zA-Z0-9_]{0,58}$`)
 
+// named gives a resource the route of its table when it has none of its own.
+func (r *Resource) named() {
+	if r.Route == "" {
+		r.Route = strings.TrimSuffix(r.Table, "_"+r.prefix()) + "s"
+	}
+}
 func (a *Engine) checkModel() error {
 	for alias := range a.config.Aliases {
 		head, _, _ := strings.Cut(strings.TrimPrefix(alias, "/"), "/")
@@ -1117,9 +1123,7 @@ func (a *Engine) checkModel() error {
 				return err
 			}
 		}
-		if r.Route == "" {
-			r.Route = strings.TrimSuffix(r.Table, "_"+r.prefix()) + "s"
-		}
+		r.named()
 		if slices.Contains([]string{"operator", "context", "measure", "evaluations", "quality", "diagnostics", "checks", "capabilities", "operations", "reports", "actions", "workflows", "improvements", "platform", "plan", "usage", "privacy", "history", "approvals", "changes", "contract", "fields", "snapshot", "revision", "batch", "layouts", "observe", "commands", "live", "language", "mailbox"}, r.Route) || r.Route == "texts" && a.config.Writing != nil {
 			return fmt.Errorf("reserved API route %s", r.Route)
 		}

@@ -383,7 +383,12 @@ func definitions(dir string) (Snapshot, error) {
 	if e := load(filepath.Join(dir, "app.json"), &s.Config); e != nil {
 		return s, e
 	}
-	return s, load(filepath.Join(dir, "registry.json"), &s.Model)
+	e := load(filepath.Join(dir, "registry.json"), &s.Model)
+	// Fields of an administrator and other currencies find a list by its route.
+	for i := range s.Model {
+		s.Model[i].named()
+	}
+	return s, e
 }
 func (c *Config) expand() {
 	c.everyone()
