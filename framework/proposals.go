@@ -110,9 +110,15 @@ func (a *Engine) showWords(t *talk, d *scribe, about string, message, item Row) 
 	}
 	k := func(name string) string { return argString(message, t.messages.field(name).Key) }
 	x := d.paragraph(&d.full.state, about, k(t.Messages.Passage))
-	item["proposal"] = differs(plainText(a.textValue(k(t.Messages.Before))), plainText(a.textValue(k(t.Messages.Proposal))))
+	was, words := k(t.Messages.Before), k(t.Messages.Proposal)
 	item["taken"] = k(t.Messages.Taken)
 	item["fits"] = x != nil && !slices.Contains([]string{"line", "file", "table"}, argString(x, d.kind))
+	if item["fits"] == true && k(t.Messages.Settled) == "" {
+		// While it is open, show what the paragraph becomes with what others wrote.
+		now := argString(x, d.text)
+		was, words = now, mergedAs(argString(x, d.kind), was, now, words)
+	}
+	item["proposal"] = changedWords(a.textValue(was), a.textValue(words))
 	if argString(message, t.text) == suggested {
 		item["text"], item["html"] = "", template.HTML("")
 	}
@@ -211,7 +217,7 @@ func (a *Engine) blankValue(path, about string) string {
 		var own string
 		own, rest, linked = strings.Cut(rest, ".")
 		f := r.fieldOrNil(own)
-		if f == nil || f.protected() || f.Private || x[f.Key] == nil {
+		if f == nil || f.protected() || f.Private || f.historyExcluded() || x[f.Key] == nil || x[f.Key] == "[masked]" {
 			return ""
 		}
 		if f.Ref == "" {
@@ -228,7 +234,8 @@ func (a *Engine) blankValue(path, about string) string {
 	if r == nil || x == nil {
 		return ""
 	}
-	return oneLine(a.readTitle(*r, x))
+	// What is kept leaves out the names of people, like other titles that are.
+	return oneLine(a.titleFor(*r, x, false))
 }
 func oneLine(text string) string { return strings.Join(strings.Fields(text), " ") }
 

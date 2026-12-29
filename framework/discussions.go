@@ -1087,5 +1087,10 @@ func (a *Engine) forget(s *State, route string, id int) {
 		if t.pinned != "" {
 			delete(y, t.pinned)
 		}
+		for _, name := range []string{t.Messages.Quote, t.Messages.Proposal, t.Messages.Before} {
+			if name != "" {
+				delete(y, t.messages.field(name).Key)
+			}
+		}
 	}
 }

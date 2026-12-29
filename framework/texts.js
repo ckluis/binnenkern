@@ -1263,6 +1263,19 @@ document.addEventListener('bk-text-bar',e=>{
  b.onclick=()=>{const h=text.held();if(h&&text.owner)return remark(text.owner,text.key,getSelection().toString().trim().slice(0,190));if(h)remark(text,h.from.key,(h.from.key===h.to.key?getSelection().toString():text.body(h.from.key).textContent).trim().slice(0,190))}
  bar.append(b)
 })
+// Whoever only reads gets one button at the words they select.
+const readerBar={box:null,
+ close(){this.box?.remove();this.box=null},
+ look(){
+  const s=getSelection(),text=s.rangeCount&&!s.isCollapsed&&[...texts.values()].find(t=>t.ready&&!t.may&&t.root.dataset.comments&&!t.root.hasAttribute('data-fixed')&&t.root.contains(s.anchorNode)&&t.root.contains(s.focusNode))
+  const range=text&&s.getRangeAt(0),key=text&&text.keyAt(range.startContainer),words=text&&s.toString().trim()
+  this.close();if(!key||!words||textBar.down)return
+  const b=make('button','',say('Comment'));b.type='button';b.onpointerdown=e=>e.preventDefault()
+  b.onclick=()=>{this.close();remark(text,key,(key===text.keyAt(range.endContainer)?words:text.body(key).textContent).trim().slice(0,190))}
+  this.box=make('div','bk-text-bar bk-float');this.box.setAttribute('role','toolbar');this.box.setAttribute('aria-label',say('Comment'));this.box.append(b)
+  float(text,this.box,range.getBoundingClientRect(),true)
+ }}
+document.addEventListener('selectionchange',()=>readerBar.look());document.addEventListener('pointerup',()=>setTimeout(()=>readerBar.look(),0))
 document.addEventListener('bk-text-menu',e=>{const {text,key,add}=e.detail;if(text.root.dataset.comments)add(say('Comment'),'',()=>remark(text,key,''))})
 // A comment leads to its words, and the words lead to their comments.
 document.addEventListener('click',e=>{

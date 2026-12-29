@@ -567,6 +567,8 @@ type Options struct {
 }
 type Engine struct {
 	indexing *background
+	// asker is the view of whoever asked for what this one writes in full.
+	asker *Engine
 	// announced is the configuration for a request that does not hold the engine
 	// yet. A copy, because another version can arrive meanwhile.
 	announced     atomic.Pointer[Config]

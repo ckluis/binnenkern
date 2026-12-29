@@ -988,10 +988,21 @@ func (a *Engine) copies(s *State, r Resource, x Row) error {
 	if from == 0 {
 		return nil
 	}
-	if !a.hasText(r.Route, from) {
-		return missing
+	// The caller gets no more than what they may read themselves, although the
+	// record is written in full.
+	caller := cmp.Or(a.asker, a)
+	d, about := a.scribe(), joinRecord(r.Route, from)
+	text := d.leaves(d.of(s, about))
+	// What this same change made is the caller's own.
+	if y := a.state.find(r.Route, from); y != nil {
+		if !caller.hasText(r.Route, from) {
+			return missing
+		}
+		if live := w.On[r.Route].Live; live != "" && !caller.writes(r.Route, from) {
+			_, text = d.edition(s, about, num(y[r.field(live).Key]))
+		}
 	}
-	d, fill := a.scribe(), a.filler(r, x)
+	fill := caller.filler(r, x)
 	if title := a.headline(r.Route); title != nil && len(w.On[r.Route].Fill) > 0 {
 		if was := argString(x, title.Key); was != "" {
 			if now := cut(fill(was), cmp.Or(title.Limit, 160)); now != was {
@@ -1002,13 +1013,13 @@ func (a *Engine) copies(s *State, r Resource, x Row) error {
 	}
 	b, now := d.Blocks, a.now().Format(time.RFC3339Nano)
 	place := 0.0
-	for _, y := range d.of(s, joinRecord(r.Route, from)) {
+	for _, y := range text {
 		// Files belong to the record they were added to.
-		if argString(y, d.kind) == "file" {
+		if y.Kind == "file" {
 			continue
 		}
 		place++
-		in := Row{b.About: joinRecord(r.Route, num(x["id"])), b.Key: argString(y, d.key), b.Kind: y[d.kind], b.Text: orNil(cut(fill(argString(y, d.text)), cmp.Or(d.blocks.field(b.Text).Limit, mostBlockText))), b.Depth: y[d.depth], b.Checked: false, b.Place: place, b.Author: float64(a.actor.User), b.At: now}
+		in := Row{b.About: joinRecord(r.Route, num(x["id"])), b.Key: y.Key, b.Kind: y.Kind, b.Text: orNil(cut(fill(y.Text), cmp.Or(d.blocks.field(b.Text).Limit, mostBlockText))), b.Depth: float64(y.Depth), b.Checked: false, b.Place: place, b.Author: float64(a.actor.User), b.At: now}
 		if _, e := d.full.applyOperation(s, *d.blocks, 0, in, false, keptAction); e != nil {
 			return e
 		}
@@ -1317,7 +1328,7 @@ func (a *Engine) cardIn(text string) template.HTML {
 // paragraph and by word.
 func (a *Engine) compared(route string, id int, which, with any) []Row {
 	x := a.writtenText(route, id, which)
-	if x == nil || x["edition"] == nil {
+	if x == nil || x["edition"] == nil || a.drafts(route) && !a.writes(route, id) {
 		return nil
 	}
 	d, about, people := a.scribe(), joinRecord(route, id), a.people()
@@ -1362,7 +1373,7 @@ func (a *Engine) compared(route string, id int, which, with any) []Row {
 		if was, ok := then[y.Key]; !ok {
 			row["change"] = "new"
 		} else if was.Text != y.Text && y.Kind != "file" {
-			row["change"], row["html"] = "changed", differs(plainText(spoken(was.Kind, was.Text)), plainText(spoken(y.Kind, y.Text)))
+			row["change"], row["html"] = "changed", changedWords(spoken(was.Kind, was.Text), spoken(y.Kind, y.Text))
 			if was.Kind == "table" && y.Kind == "table" {
 				row["html"] = differsTable(was.Text, y.Text)
 			}
@@ -1374,6 +1385,18 @@ func (a *Engine) compared(route string, id int, which, with any) []Row {
 		gone(y.Key)
 	}
 	return out
+}
+
+var linkTargets = regexp.MustCompile(`\]\(([^()\s]*)\)`)
+
+// changedWords shows what differs without the marks, unless a link leads
+// somewhere else or only the marks changed. Those would stay unseen.
+func changedWords(old, now string) template.HTML {
+	was, is := plainText(old), plainText(now)
+	if was == is || !slices.Equal(linkTargets.FindAllString(old, -1), linkTargets.FindAllString(now, -1)) {
+		was, is = old, now
+	}
+	return differs(was, is)
 }
 
 // differs marks the words that went and came.

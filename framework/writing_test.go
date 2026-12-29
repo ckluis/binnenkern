@@ -614,3 +614,58 @@ func TestFilledTemplate(t *testing.T) {
 		}
 	}
 }
+
+// Readers of a list with published texts never get the draft, not by comparing
+// and not by starting a text of their own from it.
+func TestDraftStaysHome(t *testing.T) {
+	if os.Getenv("BK_TALK_TEST_DATABASE") != "" {
+		t.Skip("the page is on files only")
+	}
+	dir := chatFiles(t, append(papers(`"Live":"ppr_live",`), `"Pages":["channels"]}`, `"Pages":["channels"],"Create":["papers"]}`)...)
+	page := `<main source="channels" live>({{textHTML (compared "papers" 1 "live")}})({{textHTML (compared "papers" 1 "live" 1)}})</main>`
+	if e := os.WriteFile(filepath.Join(dir, "pages/channels/index.html"), []byte(page), 0o600); e != nil {
+		t.Fatal(e)
+	}
+	p := paper{chatting(t, bk.Options{Dir: dir}), "papers/1"}
+	p.token = "ada"
+	p.do("POST", "/api/papers", `{"ppr_name":"Plan"}`, 200)
+	p.steps("ada", 200, m{"key": "aaaaaa", "text": "Public"})
+	p.send("ada", 200, m{"do": "publish"})
+	p.steps("ada", 200, m{"key": "aaaaaa", "was": "Public", "text": "Public and a draft"})
+	has(t, p.page("ada", "/channels?"), "<ins> and a draft</ins>")
+	has(t, p.page("cy", "/channels?"), "()()")
+	for i, who := range []string{"cy", "ada"} {
+		p.token = who
+		p.do("POST", "/api/papers", `{"ppr_name":"Mine","ppr_ppr_from_fk":1}`, 200)
+		p.about = fmt.Sprintf("papers/%d", i+2)
+		if got := p.text("ada"); got != "text:Public"+[]string{"", " and a draft"}[i] {
+			t.Fatal(who, got)
+		}
+	}
+}
+
+// Whoever takes words over sees first what the paragraph becomes, also when only
+// the address of a link would change.
+func TestSuggestionShowsResult(t *testing.T) {
+	if os.Getenv("BK_TALK_TEST_DATABASE") != "" {
+		t.Skip("the page is on files only")
+	}
+	dir := chatFiles(t, suggesting()...)
+	page := `<main source="channels" live>{{range comments "papers" 1}}[{{.root.proposal}}]{{end}}</main>`
+	if e := os.WriteFile(filepath.Join(dir, "pages/channels/index.html"), []byte(page), 0o600); e != nil {
+		t.Fatal(e)
+	}
+	p := paper{chatting(t, bk.Options{Dir: dir}), "papers/1"}
+	p.token = "ada"
+	p.do("POST", "/api/papers", `{"ppr_name":"Plan"}`, 200)
+	bank := "Pay at [the bank](https://good.example)"
+	p.steps("ada", 200, m{"key": "aaaaaa", "text": bank}, m{"key": "bbbbbb", "text": "We open in May"})
+	p.say("cy", 200, "do", "post", "about", "papers/1", "passage", "aaaaaa", "was", bank, "proposal", "Pay at [the bank](https://other.example)")
+	for _, month := range []string{"June", "July"} {
+		p.say("cy", 200, "do", "post", "about", "papers/1", "passage", "bbbbbb", "was", "We open in May", "proposal", "We open in "+month)
+	}
+	got := p.page("ada", "/channels?")
+	has(t, got, "<del>", "good", "other", "<del>May</del><ins>July</ins>")
+	p.say("ada", 200, "do", "take", "id", "2")
+	has(t, p.page("ada", "/channels?"), "We open in June<ins> July</ins>")
+}
