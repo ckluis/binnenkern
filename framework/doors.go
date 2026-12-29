@@ -118,7 +118,7 @@ func (a *Engine) openHall() error {
 	if _, e := b.look(context.Background(), ""); e != nil {
 		return e
 	}
-	a.hall = &Engine{external: true, door: b, opt: Options{AppPrefix: prefix, Dir: a.opt.Dir, Address: a.opt.Address, Now: a.opt.Now}}
+	a.hall = &Engine{external: true, door: b, opt: Options{AppPrefix: prefix, Dir: a.opt.Dir, Address: a.opt.Address, Now: a.opt.Now, TimeZone: a.opt.TimeZone}}
 	return nil
 }
 

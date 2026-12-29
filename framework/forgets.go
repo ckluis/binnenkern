@@ -121,6 +121,12 @@ func (a *Engine) erase(s *State, route string, id int, g *Forgets) (*cleanup, er
 	}
 	c := &cleanup{operation: "forget", resource: route, id: id, also: s.absorbed(route, id)}
 	names := a.aliases(s, route, append([]int{id}, c.also...), g)
+	typed := &vocabulary{}
+	for _, f := range a.physical(*a.resource(route)).Fields {
+		if privateWord(f) {
+			typed.add(argString(s.find(route, id), f.Key), 1)
+		}
+	}
 	c.erased = append(c.erased, a.eraseOne(s, route, id, g.Fields))
 	for _, other := range c.also {
 		c.erased = append(c.erased, erased{route, other, c.erased[0].fields})
@@ -140,6 +146,7 @@ func (a *Engine) erase(s *State, route string, id int, g *Forgets) (*cleanup, er
 		c.erased = append(c.erased, a.eraseMeetings(s, joinRecord(x.resource, x.id))...)
 	}
 	c.erased = append(c.erased, a.eraseNames(s, names)...)
+	c.erased = append(c.erased, a.eraseTyped(s, typed)...)
 	s.event(*a.resource(route), id, "Personal data removed", "privacy")
 	return c, nil
 }
@@ -186,6 +193,10 @@ func (a *Engine) eraseMeetings(s *State, about string) (out []erased) {
 	return out
 }
 
+// removedValue stands where something about a person was and a field needs a
+// value.
+func removedValue(id int) string { return fmt.Sprintf("Removed %d", id) }
+
 func (a *Engine) eraseOne(s *State, route string, id int, names []string) erased {
 	x, out := s.edit(route, id), erased{route, id, nil}
 	for _, f := range a.physical(*a.resource(route)).Fields {
@@ -196,7 +207,7 @@ func (a *Engine) eraseOne(s *State, route string, id int, names []string) erased
 		if f.Optional {
 			delete(x, f.Key)
 		} else {
-			x[f.Key] = fmt.Sprintf("Removed %d", id)
+			x[f.Key] = removedValue(id)
 		}
 	}
 	x["version"] = float64(num(x["version"]) + 1)

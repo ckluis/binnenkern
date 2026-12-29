@@ -222,6 +222,7 @@ func (a *Engine) clean(s *State) {
 			p.Alias = ""
 		}
 	}
+	asked := a.askedIn(s)
 	for i := range a.model {
 		r := &a.model[i]
 		for j := range r.Fields {
@@ -231,6 +232,19 @@ func (a *Engine) clean(s *State) {
 			}
 			settle := func(x Row, clean func(string) string) {
 				if v, ok := x[f.Key].(string); ok {
+					if said := asked(r.Route, x); said != "" {
+						// What it says about others goes, as everywhere.
+						stays := func(name string) bool {
+							return known.shut[name] == 0 && added.shut[name] == 0 && strings.Contains(said, name)
+						}
+						text := added.redactBut(known.redactBut(screen(v), stays), stays)
+						if text = a.fieldText(*f, text); text != v {
+							// The mark can be longer than the name.
+							text = cut(text, f.Limit)
+							s.edit(r.Route, num(x["id"]))[f.Key] = text
+						}
+						return
+					}
 					if text := clean(v); text != v {
 						s.edit(r.Route, num(x["id"]))[f.Key] = text
 					}

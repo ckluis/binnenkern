@@ -711,7 +711,7 @@ type offlinePaid struct {
 // and the name on a document are those of when it was made.
 func (a *Engine) offlineEngine(s State, user int, at time.Time, action string, o Offline) *Engine {
 	root := a.main()
-	b := &Engine{actor: Identity{User: user}, config: root.config, model: root.model, state: s, db: root.db, echo: root.echo, opt: Options{Now: func() time.Time { return at }}}
+	b := &Engine{actor: Identity{User: user}, config: root.config, model: root.model, state: s, db: root.db, echo: root.echo, opt: Options{Now: func() time.Time { return at }, TimeZone: root.opt.TimeZone}}
 	// The session is known, and it can be closed by now.
 	d := b.config.Actions[action]
 	d.Choices = maps.Clone(d.Choices)

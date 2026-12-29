@@ -242,7 +242,11 @@ func (a *Engine) runCleanup(in Row, now time.Time, automatic bool) (Row, error) 
 		if root := a.main(); !automatic && root.follower() && a.isShared(c.resource) {
 			return nil, fmt.Errorf("%s are the same in every company. Remove personal data in %s, and it goes everywhere", label(c.resource), *root.first.name.Load())
 		}
+		gone := &vocabulary{}
 		for _, f := range a.physical(*r).Fields {
+			if privateWord(f) {
+				gone.add(argString(x, f.Key), 1)
+			}
 			if !f.protected() && (f.Own == nil || !f.Own.Personal) {
 				continue
 			}
@@ -250,7 +254,7 @@ func (a *Engine) runCleanup(in Row, now time.Time, automatic bool) (Row, error) 
 			if f.Optional {
 				delete(x, f.Key)
 			} else {
-				x[f.Key] = fmt.Sprintf("Removed %d", c.id)
+				x[f.Key] = removedValue(c.id)
 				if strings.Contains(f.Name, "email") {
 					x[f.Key] = fake(f, c.id)
 				}
@@ -272,6 +276,7 @@ func (a *Engine) runCleanup(in Row, now time.Time, automatic bool) (Row, error) 
 				s.retell(x, removedText)
 			}
 		}
+		a.eraseTyped(&s, gone)
 		a.forget(&s, c.resource, c.id)
 		s.event(*r, c.id, "Protected fields removed", "privacy")
 		affected = 1

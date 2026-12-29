@@ -12,7 +12,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"time"
 )
 
 // PortalShop lets a customer make a document with lines, such as an order. They
@@ -529,7 +528,7 @@ func (a *Engine) portalOrders(ctx context.Context, w http.ResponseWriter, g *pat
 		return
 	}
 	for _, in := range c.Shop.Inputs {
-		if day := argString(said, in.Name); in.Kind == "date" && day != "" && day < a.now().Format(time.DateOnly) {
+		if day := argString(said, in.Name); in.Kind == "date" && day != "" && day < a.day(0) {
 			stop(http.StatusUnprocessableEntity, "Choose a day from today on.")
 			return
 		}
