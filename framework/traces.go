@@ -62,8 +62,12 @@ type Traces struct {
 	// of several paths that leads to such numbers counts.
 	Back map[string][]Back `json:"Back,omitempty"`
 	// Among leads from a link to a text with numbers, such as those of an
-	// inspection. The move takes no others. An empty text allows all.
-	Among map[string]string `json:"Among,omitempty"`
+	// inspection. The move takes no others. Of several paths the first text that
+	// names any counts, and all are allowed when none does.
+	Among map[string]Names `json:"Among,omitempty"`
+	// Names lists records that name numbers without moving them, such as an
+	// inspection of goods in a warehouse.
+	Names []Naming `json:"Names,omitempty"`
 	// Through lists links of documents that turn goods into other goods, such
 	// as a work order. A trail follows numbers across them.
 	Through []string `json:"Through,omitempty"`
@@ -94,6 +98,16 @@ type Parties struct {
 type Passes struct {
 	From string
 	Set  Row
+}
+
+// Naming is a record that says which numbers an amount is about. They have to
+// be in its Place and free to use, or, with Among, to stand in the first text
+// at the end of these paths that names any. Scope limits it to a view.
+type Naming struct {
+	Resource, Item, Quantity, Numbers string
+	Place                             string `json:"Place,omitempty"`
+	Among                             Names  `json:"Among,omitempty"`
+	Scope                             string `json:"Scope,omitempty"`
 }
 
 // Back finds the moves that another one reverses: those whose Link holds the
@@ -193,8 +207,30 @@ func (a *Engine) checkTraces() error {
 			}
 		}
 		for _, link := range slices.Sorted(maps.Keys(c.Among)) {
-			if f, _ := a.trace(moves, c.Among[link]); f == nil || f.Type != "string" {
-				return bad(fmt.Sprintf("finds no text with numbers for %s", link))
+			for _, path := range c.Among[link] {
+				if f, _ := a.trace(moves, path); f == nil || f.Type != "string" {
+					return bad(fmt.Sprintf("finds no text with numbers for %s", link))
+				}
+			}
+		}
+		for _, n := range c.Names {
+			r := a.resource(n.Resource)
+			if r == nil || (n.Place == "") == (len(n.Among) == 0) || n.Scope != "" && a.config.Views[n.Resource][n.Scope] == nil {
+				return bad("needs a known resource, and a place or a text, to name numbers")
+			}
+			item, quantity, numbers := r.fieldOrNil(n.Item), r.fieldOrNil(n.Quantity), r.fieldOrNil(n.Numbers)
+			if item == nil || item.Ref != items.Route || !numeric(quantity) || numbers == nil || numbers.Type != "string" || !numbers.Optional || numbers.protected() || numbers.Formula != "" {
+				return bad(fmt.Sprintf("cannot name numbers on %s", n.Resource))
+			}
+			if n.Place != "" {
+				if f := r.fieldOrNil(n.Place); f == nil || at == nil || f.Ref != at.Ref {
+					return bad(fmt.Sprintf("needs the same places in %s", n.Resource))
+				}
+			}
+			for _, path := range n.Among {
+				if f, _ := a.trace(r, path); f == nil || f.Type != "string" {
+					return bad(fmt.Sprintf("finds no text with numbers for %s", n.Resource))
+				}
 			}
 		}
 		for _, link := range slices.Sorted(maps.Keys(c.Back)) {
@@ -775,8 +811,7 @@ func (t *tracing) leave(s *State, move, thing Row, given []lot, serial bool, wan
 	here := t.ready(s, thing["id"], move)
 	for _, link := range slices.Sorted(maps.Keys(t.Among)) {
 		if move[t.moves.field(link).Key] != nil {
-			_, text := t.a.traced(s, t.moves, move, t.Among[link])
-			here = among(here, text)
+			here = among(here, t.a.naming(s, t.moves, move, t.Among[link]))
 		}
 	}
 	free, gone := t.has(move, t.Free), t.outside(s, move)
@@ -1091,6 +1126,129 @@ func (t *tracing) opened(s *State, thing Row) (Row, error) {
 		return x, nil
 	}
 	return t.a.applyDocument(s, *t.numbers, 0, Row{t.Numbers.Name: unnumberedName, t.Numbers.Item: thing["id"], t.Numbers.Open: true}, false, "@workflow")
+}
+
+// naming is the first text at the end of some paths that names a number.
+func (a *Engine) naming(s *State, r *Resource, x Row, paths []string) string {
+	for _, path := range paths {
+		_, v := a.traced(s, r, x, path)
+		text, _ := v.(string)
+		if given, e := readLots(text); e == nil && len(given) > 0 {
+			return text
+		}
+	}
+	return ""
+}
+
+// namesNumbers settles which numbers a new record is about, before it is saved.
+func (a *Engine) namesNumbers(s *State, r Resource, x Row) error {
+	for _, name := range slices.Sorted(maps.Keys(a.config.Traces)) {
+		t := a.tracing(name)
+		for _, n := range t.Names {
+			if n.Resource != r.Route || n.Scope != "" && !t.full().eligible(Action{Resource: r.Route, Scope: n.Scope}, x) {
+				continue
+			}
+			thing := s.find(t.items.Route, num(x[r.field(n.Item).Key]))
+			want := decimal(x[r.field(n.Quantity).Key])
+			if thing == nil || want.Sign() <= 0 {
+				continue
+			}
+			kind := cmp.Or(argString(thing, t.items.field(t.Items.Kind).Key), "None")
+			if kind == "None" {
+				continue
+			}
+			key := r.field(n.Numbers).Key
+			text, _ := x[key].(string)
+			given, e := readLots(text)
+			if e != nil {
+				return e
+			}
+			var chosen []lot
+			if n.Place != "" {
+				chosen, e = t.here(s, thing, x[r.field(n.Place).Key], given, kind == "Serial", want)
+			} else if from := t.full().naming(s, &r, x, n.Among); from != "" {
+				chosen, e = t.outOf(thing, from, given, kind == "Serial", want)
+			} else {
+				continue
+			}
+			if e != nil {
+				return e
+			}
+			x[key] = t.write(chosen, kind == "Serial")
+			if f := r.field(n.Numbers); !f.check(x[key]) {
+				return fmt.Errorf("invalid %s%s", f.Name, f.because(x[key]))
+			}
+		}
+	}
+	return nil
+}
+
+// which asks for numbers when there is more than one way to choose them.
+func (t *tracing) which(thing Row, serial bool) error {
+	title := t.a.recordTitle(*t.items, thing)
+	if serial {
+		return fmt.Errorf("say which serial numbers of %s it is about", title)
+	}
+	return fmt.Errorf("say which batches of %s it is about, such as B-12 x 5", title)
+}
+
+// here settles numbers that lie in a place and that nobody holds.
+func (t *tracing) here(s *State, thing Row, place any, given []lot, serial bool, want *big.Rat) ([]lot, error) {
+	move := Row{t.moves.field(t.Moves.Place).Key: place}
+	if len(given) == 0 {
+		usable := slices.DeleteFunc(t.at(s, thing["id"], place), func(x lot) bool { return !t.open(x.row) && t.held(x, t.a.day(0)) != "" })
+		if len(usable) != 1 && together(usable).Cmp(want) != 0 || together(usable).Cmp(want) < 0 {
+			return nil, t.which(thing, serial)
+		}
+		out, _ := takes(usable, want)
+		return out, nil
+	}
+	out, e := t.leave(s, move, thing, given, serial, want, t.a.day(0))
+	for _, x := range out {
+		if e == nil && x.row == nil {
+			return nil, fmt.Errorf("%s has no number %s", t.a.recordTitle(*t.items, thing), x.name)
+		}
+	}
+	return out, e
+}
+
+// outOf settles numbers that have to stand in a text.
+func (t *tracing) outOf(thing Row, text string, given []lot, serial bool, want *big.Rat) ([]lot, error) {
+	from, e := readLots(text)
+	if e != nil {
+		return nil, e
+	}
+	for i := range from {
+		if from[i].quantity == nil && (serial || len(from) > 1) {
+			from[i].quantity = big.NewRat(1, 1)
+		} else if from[i].quantity == nil {
+			from[i].quantity = want
+		}
+	}
+	if len(given) == 0 {
+		if len(from) == 1 && !serial {
+			from[0].quantity = want
+			return from, nil
+		}
+		if together(from).Cmp(want) != 0 {
+			return nil, t.which(thing, serial)
+		}
+		return from, nil
+	}
+	if e = settleAmounts(given, serial, want, t.a.recordTitle(*t.items, thing)); e != nil {
+		return nil, e
+	}
+	for i := range given {
+		j := slices.IndexFunc(from, func(x lot) bool { return strings.EqualFold(x.name, given[i].name) })
+		if j < 0 {
+			return nil, fmt.Errorf("%s is not one of these numbers: %s", given[i].name, text)
+		}
+		if from[j].quantity.Cmp(given[i].quantity) < 0 {
+			return nil, fmt.Errorf("there are only %s of %s here", plain(asNumber(from[j].quantity)), from[j].name)
+		}
+		given[i].name = from[j].name
+	}
+	return given, nil
 }
 
 // numbersItem follows an item that starts or stops having numbers. The stock

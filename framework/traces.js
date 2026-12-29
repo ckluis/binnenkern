@@ -57,7 +57,7 @@
   if(!told)return
   const known=list.reduce((sum,x)=>sum+(x.quantity??(serial(box)?x.count:0)),0),loose=!serial(box)&&list.some(x=>x.quantity===null)
   told.classList.toggle('short',list.length>0&&!loose&&round(known)!==round(want))
-  told.textContent=list.length?(loose?'':say('{1} of {2} numbered',round(known),round(want))):want?offer?.suggestion?say('Takes {1}',offer.suggestion):fresh?box.dataset.auto||'':serial(box)?say('Choose {1}',round(want)):'':''
+  told.textContent=list.length?(loose?'':say('{1} of {2} numbered',round(known),round(want))):want?offer?.suggestion&&!(box.dataset.named&&offer.numbers.filter(x=>!x.held).length>1)?say('Takes {1}',offer.suggestion):fresh?box.dataset.auto||'':serial(box)||box.dataset.named?say('Choose {1}',round(want)):'':''
  }
  function toggle(box,name){
   const list=read(input(box).value),at=list.findIndex(x=>same(x.name,name)),x=box.offer?.numbers.find(x=>same(x.name,name))

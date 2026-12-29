@@ -478,3 +478,79 @@ func TestBatchesWithoutAShelfLife(t *testing.T) {
 	}
 	holds(t, d.post("boss", "/api/moves", `{"mov_goo_fk":2,"mov_shl_fk":1,"mov_in":1.5,"mov_arr_fk":1,"mov_numbers":"S1"}`, 422), "move whole units")
 }
+
+// checking keeps machines that name the numbers they were made from, and stops
+// that name some of those again.
+func checking(t *testing.T, change ...string) string {
+	t.Helper()
+	const more = `"description":"A field."`
+	return pantry(t, append([]string{
+		`{"name":"mch_lot_fk",`, `{"name":"mch_shl_fk","label":"Shelf","type":"integer",` + more + `,"default":1},{"name":"mch_numbers","label":"Numbers","type":"string",` + more + `,"optional":true,"fixed":"mch_goo_fk"},{"name":"mch_mch_fk","label":"Part of","type":"integer",` + more + `,"optional":true},{"name":"mch_lot_fk",`,
+		`"machines":{"here":[`, `"machines":{"whole":[{"Field":"mch_mch_fk","Op":"missing"}],"part":[{"Field":"mch_mch_fk","Op":"present"}],"here":[`,
+		`"Counts":["mov_cnt_fk"]`, `"Names":[{"Resource":"machines","Item":"mch_goo_fk","Quantity":"mch_quantity","Numbers":"mch_numbers","Place":"mch_shl_fk","Scope":"whole"},{"Resource":"machines","Item":"mch_goo_fk","Quantity":"mch_quantity","Numbers":"mch_numbers","Among":["mch_mch_fk.mch_numbers"],"Scope":"part"}],"Counts":["mov_cnt_fk"]`,
+	}, change...)...)
+}
+
+func TestNamesAreChecked(t *testing.T) {
+	for _, x := range [][3]string{
+		{`"Scope":"whole"`, `"Scope":"half"`, "known resource"},
+		{`"Place":"mch_shl_fk"`, `"Place":"mch_goo_fk"`, "same places"},
+		{`"Quantity":"mch_quantity"`, `"Quantity":"mch_name"`, "cannot name numbers"},
+		{`"Among":["mch_mch_fk.mch_numbers"]`, `"Among":["mch_mch_fk.mch_quantity"]`, "no text with numbers"},
+		{`"Among":["mch_mch_fk.mch_numbers"],`, ``, "place or a text"},
+		{`"fixed":"mch_goo_fk"`, `"fixed":"mch_nothing"`, "cannot be fixed"},
+	} {
+		a, e := Open(Options{Dir: checking(t, x[0], x[1]), CheckOnly: true})
+		if e == nil {
+			a.Close()
+		}
+		if e == nil || !strings.Contains(e.Error(), x[2]) {
+			t.Errorf("%s: %v", x[1], e)
+		}
+	}
+}
+
+func TestNames(t *testing.T) {
+	a, e := Open(Options{Dir: checking(t), File: filepath.Join(t.TempDir(), "state.json"), Now: func() time.Time { return time.Date(2026, 12, 21, 12, 0, 0, 0, time.UTC) },
+		Identities: []Identity{{Login: "boss", User: 1, Role: "admin", Secret: "boss"}}})
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer a.Close()
+	d := desk{t, a}
+	add := func(route, body string, want int) Row {
+		t.Helper()
+		var x Row
+		json.Unmarshal([]byte(d.post("boss", "/api/"+route, body, want)), &x)
+		return x
+	}
+	id := func(x Row, name string) int { return num(x[name]) }
+	good := id(add("goods", `{"goo_name":"Cheese","goo_kind":"Batch"}`, 200), "goo_id")
+	arrival := id(add("arrivals", `{"arr_name":"Truck"}`, 200), "arr_id")
+	add("moves", fmt.Sprintf(`{"mov_goo_fk":%d,"mov_shl_fk":1,"mov_in":10,"mov_numbers":"A x 6, B x 4","mov_arr_fk":%d}`, good, arrival), 200)
+	machine := func(quantity int, more string, want int) Row {
+		t.Helper()
+		return add("machines", fmt.Sprintf(`{"mch_name":"Slicer","mch_goo_fk":%d,"mch_quantity":%d%s}`, good, quantity, more), want)
+	}
+	machine(3, ``, 422)
+	machine(3, `,"mch_numbers":"C"`, 422)
+	machine(5, `,"mch_numbers":"B"`, 422)
+	machine(3, `,"mch_shl_fk":2,"mch_numbers":"B"`, 422)
+	if x := machine(10, ``, 200); x["mch_numbers"] != "A x 6, B x 4" {
+		t.Error("everything there is needs no word:", x["mch_numbers"])
+	}
+	whole := machine(5, `,"mch_numbers":"a x 3, B"`, 200)
+	if whole["mch_numbers"] != "A x 3, B x 2" {
+		t.Error(whole["mch_numbers"])
+	}
+	part := fmt.Sprintf(`,"mch_mch_fk":%d`, id(whole, "mch_id"))
+	machine(2, part, 422)
+	machine(3, part+`,"mch_numbers":"B"`, 422)
+	if x := machine(2, part+`,"mch_numbers":"b"`, 200); x["mch_numbers"] != "B x 2" {
+		t.Error(x["mch_numbers"])
+	}
+	// The numbers stay what they were, and the rest can change.
+	path := fmt.Sprintf("/api/machines/%d", id(whole, "mch_id"))
+	d.send("boss", "PATCH", path, "application/json", strings.NewReader(`{"mch_version":1,"mch_numbers":"A x 5"}`), 422)
+	d.patch("boss", path, `{"mch_version":1,"mch_name":"Cutter"}`)
+}

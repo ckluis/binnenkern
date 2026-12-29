@@ -521,6 +521,7 @@ These settings belong to a field that refers to another record, except `apart`.
 - `"apart": "pye_until"` belongs to the first day of a record and names its last one. The server then refuses a record that covers a day of another one, such as two years that overlap.
 - `"unless": "tim_iss_fk"` asks for this optional field or the other one, such as hours on a project or on an issue. Without either, the server refuses the record.
 - `"common": true` next to [`agrees`](#keep-linked-values-together) also accepts a record without that value. With `"agrees": {"sol_acc_fk": "prd_acc_fk"}`, a product that belongs to one customer goes only on orders of that customer, and a product of nobody goes on every order. It is judged again when the change is complete, so the customer of an order cannot change while its lines need the one before.
+- `"fixed": "prb_ins_fk"` keeps a value as it was made once that other field has a value, such as the rejected units of a problem that came from an inspection. Actions and rules can still change it.
 - `"rests": "prd_onhand"` keeps a value as it is until that amount of the record is zero, such as the owner of goods that are in stock. It works for any field, not only for links.
 - `"loose": true` says that the link is a habit. When two records link to the same kind of record, such as a delivery and its order to a customer, the server refuses them if they name different ones. The usual supplier of a product is loose, so a price or a problem can name another supplier. Forms follow the same rule: once a customer is chosen, they offer only the orders of that customer.
 - `"cleared": true` lets people remove a document line that this optional link refers to. The link becomes empty and the record stays.
@@ -2104,6 +2105,8 @@ In a page, `exploded "materials" .bom_id 10` returns the parts for ten units as 
 - `Prefix` numbers what arrives without a number, and `Shelf` is how many days a new batch keeps. `Held` is a view of the numbers that nobody may use.
 - `New` lists the links of moves that may bring new numbers. The text of `Counts` is everything found in a place. `Free` may also move held numbers.
 - `Back` finds what a move reverses, so that a return only takes numbers of that delivery. A return that is taken back in its turn has a link of its own here, and its numbers count as out again. `Among` limits a move to the numbers in a text, such as those of an inspection.
+- `Among` can also be a list of paths. The first text that names any number counts: `["mov_ind_fk.ind_ins_fk.ins_faulty", "mov_ind_fk.ind_ins_fk.ins_numbers"]`.
+- `Names` lists records that name numbers without moving them, such as an inspection of goods in a warehouse: `[{"Resource": "inspections", "Item": "ins_prd_fk", "Quantity": "ins_quantity", "Numbers": "ins_numbers", "Place": "ins_bin_fk", "Scope": "by_hand"}]`. A new record then has to say which ones, unless there is only one way to choose them. With `Place` they have to be there and nobody may hold them. With `Among` instead, they have to stand in a text, such as the numbers of the inspection that a problem is about. `Scope` limits it to a view.
 - `Through` names documents that turn goods into others. A trail follows numbers across them. `Undone` names links of moves that take something back out of the result, with the path to that document: `{"mov_out_fk": "mov_out_fk.out_wor_fk"}`. What was taken back was not made there. No trail leads through stock without numbers.
 - `Outside` is a path from a move, through such a document, to the place of somebody who works for us, such as `mov_wor_fk.wor_whs_sup_fk`. What they used is gone, so it can be a number in `From`, and `Passes` holds what they made of it. Other held numbers stay refused.
 - `Passes` holds what comes out of such a document when it used a number in the view `From`, such as a recalled batch. `{"From": "recalled", "Set": {"lot_status": "Blocked"}}` blocks it. Numbers that are held already stay as they are.
@@ -2156,7 +2159,7 @@ A form offers numbers with this markup. It works as a plain text field without J
 </div>
 ```
 
-`data-with="mov_crd_fk:7"` offers what that document can move, and `data-among` limits the offer to the numbers in a text. A hand scanner types a code and presses Enter, which adds it to the list and does not save the form.
+`data-with="mov_crd_fk:7"` offers what that document can move, and `data-among` limits the offer to the numbers in a text. With `data-named="yes"` the form asks for a choice when there is more than one number, for records in `Names`. A hand scanner types a code and presses Enter, which adds it to the list and does not save the form.
 
 ### Count in boxes and in pieces
 

@@ -363,6 +363,9 @@ func (a *Engine) checkLinks(r *Resource, f Field, towards map[column][]column) e
 	if f.Common && len(f.Agrees) == 0 {
 		return fmt.Errorf("%s has nothing to have in common", f.Name)
 	}
+	if f.Fixed != "" && (r.fieldOrNil(f.Fixed) == nil || r.field(f.Fixed).protected() || f.Derived || f.Formula != "") {
+		return fmt.Errorf("%s cannot be fixed by %s", f.Name, f.Fixed)
+	}
 	if rest := r.fieldOrNil(f.Rests); f.Rests != "" && (rest == nil || !numeric(rest) || rest.protected() || f.Derived || f.Formula != "" || rest == r.field(f.Name)) {
 		return fmt.Errorf("%s cannot wait for %s", f.Name, f.Rests)
 	}

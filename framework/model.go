@@ -126,6 +126,9 @@ type Field struct {
 	// product that belongs to one customer is only for that customer, and one that
 	// belongs to nobody is for all of them.
 	Common bool `json:"common,omitempty"`
+	// Fixed names a field of this record. Once that has a value, nobody can
+	// change this one by hand. Actions and rules still can.
+	Fixed string `json:"fixed,omitempty"`
 	// Rests names an amount of this record that has to be zero before the value
 	// can change, such as the stock of a product before it gets another owner.
 	Rests string `json:"rests,omitempty"`
