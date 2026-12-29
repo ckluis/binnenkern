@@ -148,11 +148,18 @@ func (a *Engine) checkDailyRates() error {
 	if !slices.Contains(a.config.Singles, s.Resource) {
 		return bad("%s has one record, so name it under Singles", s.Resource)
 	}
-	return a.checkFields("the settings of daily rates", s.Resource, []wantedField{
+	if e := a.checkFields("the settings of daily rates", s.Resource, []wantedField{
 		{s.On, "boolean", "", false, false, ""}, {s.Currencies, "string", "", false, true, ""}, {s.New, "string", "", false, true, ""},
 		{s.Day, "date", "", false, true, ""}, {s.Checked, "string", "", false, true, ""}, {s.Problem, "string", "", false, true, ""},
 		{s.Person, "integer", a.config.IdentityResource, false, true, ""},
-	})
+	}); e != nil {
+		return e
+	}
+	most, codes := a.resource(s.Resource).field(s.Problem).Limit, r.field(d.Currency).Enum
+	if most > 0 && most < 50+12*len(codes) {
+		return bad("%s has room for %d characters, and needs %d for %d currencies", s.Problem, most, 50+12*len(codes), len(codes))
+	}
+	return nil
 }
 
 // required lists the fields that a new record needs from somebody.
@@ -245,7 +252,7 @@ func (a *Engine) showDailyRates() (Row, error) {
 	for _, code := range d.list.field(d.Currency).Enum {
 		list = append(list, Row{"code": code, "on": slices.Contains(chosen, code), "known": known[code], "given": code == "EUR" || slices.Contains(ratesCodes, code)})
 	}
-	problem, checked := d.open(&main.state, x), argString(x, d.checked)
+	problem, checked := d.open(x), argString(x, d.checked)
 	reading := on && argString(x, d.fresh) != "" && problem == ""
 	if !a.mayDailyRates() {
 		// Whoever cannot do anything about it need not worry about it.
@@ -264,7 +271,7 @@ func (a *Engine) ratesToSee() []Row {
 		return nil
 	}
 	x := d.setting(&a.main().state)
-	problem := d.open(&a.main().state, x)
+	problem := d.open(x)
 	if problem == "" || x[d.on] != true {
 		return nil
 	}
@@ -660,7 +667,7 @@ func (a *Engine) takeDailyRates(file string, days []ratesDay, failed error) erro
 	last, checked := argString(x, d.day), argString(x, d.checked)
 	home, today := a.config.AccountingCurrency, a.day(0)
 	chosen, fresh := codesIn(argString(x, d.codes)), codesIn(argString(x, d.fresh))
-	was := problemsIn(d.open(&s, x))
+	was := problemsIn(d.open(x))
 	if failed != nil {
 		// A bank that is away for an hour needs nobody. Somebody who just
 		// turned it on is looking.
@@ -675,7 +682,9 @@ func (a *Engine) takeDailyRates(file string, days []ratesDay, failed error) erro
 				return nil
 			}
 		}
-		was.word = failed.Error()
+		// The first thing that went wrong stays, or an item in the inbox would be
+		// another one every hour.
+		was.word = cmp.Or(was.word, failed.Error())
 		return d.trouble(a, &s, x, Row{}, was)
 	}
 	if file == ratesDaily && (last == "" || len(fresh) > 0) {
@@ -685,15 +694,22 @@ func (a *Engine) takeDailyRates(file string, days []ratesDay, failed error) erro
 	}
 	in := Row{c.Checked: now.UTC().Format(time.RFC3339)}
 	newest := days[len(days)-1].day
-	if expected, _ := ratesExpected(now); daysBehind(newest, expected) > mostBehind {
-		was.word = ratesOld + " " + newest
+	if expected, _ := ratesExpected(now); daysBehind(max(newest, last), expected) > mostBehind {
+		if was.word = ratesOld + " " + max(newest, last); last == "" || len(fresh) > 0 {
+			in = Row{} // It asks again anyway.
+		}
 		return d.trouble(a, &s, x, in, was)
+	} else if newest < last {
+		return nil // An old copy of the list says nothing.
 	}
 	was.word = ""
-	have := map[string][]aRate{}
+	have, typed := map[string][]aRate{}, map[string][]string{}
 	for _, y := range s.all(d.Resource) {
 		if code := argString(y, d.currency); slices.Contains(chosen, code) {
 			have[code] = append(have[code], aRate{argString(y, d.from), decimal(y[d.worth])})
+			if y[d.given] == nil {
+				typed[code] = append(typed[code], argString(y, d.from))
+			}
 		}
 	}
 	// A currency that is new starts with the rate that counts today.
@@ -717,14 +733,21 @@ func (a *Engine) takeDailyRates(file string, days []ratesDay, failed error) erro
 				continue
 			}
 			if slices.ContainsFunc(have[code], func(x aRate) bool { return x.from == from }) {
+				was.settle(code)
 				continue
 			}
 			if theirs == nil {
+				at, _ := dated(from)
+				if known := dayText(at.AddDate(0, 0, -ratesKnownFor)); slices.ContainsFunc(typed[code], func(day string) bool { return day >= known && day < from }) {
+					// Somebody enters it, such as once a month.
+					was.settle(code)
+					continue
+				}
 				was.mark(was.missing, code, from)
 				continue
 			}
 			worth := new(big.Rat).Quo(ours, theirs)
-			if !d.list.field(d.Worth).check(shortRate(worth)) || leaps(have[code], from, worth, was.leapt[code] != "") {
+			if !d.list.field(d.Worth).check(shortRate(worth)) || leaps(have[code], from, worth, was.missing[code] != "" || was.leapt[code] != "") {
 				was.mark(was.leapt, code, from)
 				continue
 			}
@@ -736,8 +759,7 @@ func (a *Engine) takeDailyRates(file string, days []ratesDay, failed error) erro
 				return e
 			}
 			have[code] = append(have[code], aRate{from, worth})
-			delete(was.missing, code)
-			delete(was.leapt, code)
+			was.settle(code)
 		}
 	}
 	in[c.New] = nil
@@ -835,9 +857,12 @@ func problemsIn(text string) ratesProblems {
 
 func (p ratesProblems) mark(into map[string]string, code, from string) {
 	first := cmp.Or(p.missing[code], p.leapt[code], from)
+	p.settle(code)
+	into[code] = first
+}
+func (p ratesProblems) settle(code string) {
 	delete(p.missing, code)
 	delete(p.leapt, code)
-	into[code] = first
 }
 
 func (p ratesProblems) text(home string) string {
@@ -863,23 +888,48 @@ func (p ratesProblems) text(home string) string {
 	return strings.Join(out, ";")
 }
 
-// open is what is still wrong. A currency that is not chosen any more, or that
-// has a rate by now, needs nobody.
-func (d *dailyRates) open(s *State, x Row) string {
+// open is what is still wrong. A currency that is not chosen any more needs
+// nobody.
+func (d *dailyRates) open(x Row) string {
 	text := argString(x, d.problem)
 	if text == "" {
 		return ""
 	}
 	p, chosen := problemsIn(text), codesIn(argString(x, d.codes))
-	newest := map[string]string{}
-	for _, y := range s.all(d.Resource) {
-		code := argString(y, d.currency)
-		newest[code] = max(newest[code], argString(y, d.from))
-	}
 	for _, list := range []map[string]string{p.missing, p.leapt} {
-		maps.DeleteFunc(list, func(code, from string) bool { return !slices.Contains(chosen, code) || newest[code] >= from })
+		maps.DeleteFunc(list, func(code, _ string) bool { return !slices.Contains(chosen, code) })
 	}
 	return p.text(d.full.config.AccountingCurrency)
+}
+
+// settlesRate takes a currency off what a person has to look at once they
+// entered or changed the rate that counts since then. One for a later day does
+// not settle what counts now.
+func (a *Engine) settlesRate(s *State, r Resource, x Row, action string) error {
+	if a.config.DailyRates == nil || r.Route != a.config.DailyRates.Resource || action == keptAction {
+		return nil
+	}
+	d := a.dailyRates()
+	if d == nil {
+		return nil // The first company keeps what is wrong.
+	}
+	set := d.setting(s)
+	p, code := problemsIn(d.open(set)), argString(x, d.currency)
+	since := cmp.Or(p.missing[code], p.leapt[code])
+	if since == "" {
+		return nil
+	}
+	since, counts := max(since, a.day(1)), ""
+	for _, y := range s.all(d.Resource) {
+		if from := argString(y, d.from); argString(y, d.currency) == code && from <= since {
+			counts = max(counts, from)
+		}
+	}
+	if argString(x, d.from) != counts {
+		return nil
+	}
+	p.settle(code)
+	return d.keep(s, Row{d.Settings.Problem: orNone(p.text(a.config.AccountingCurrency))})
 }
 
 func (a *Engine) dailyProblem(text string) string {

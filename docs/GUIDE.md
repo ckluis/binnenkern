@@ -2855,7 +2855,7 @@ The list has one rate per currency and day, so `rte_from` has `"within": ["rte_c
 
 **In a page**, `daily_rates` gives `on`, `may`, `currencies` with a `code` each, `chosen`, `day`, `checked` and `problem`. A form posts `do` with `on`, `off` or `read` to `/api/daily-rates`, and `currency` once for each that is chosen.
 
-**What a person enters stays.** An existing rate for a currency and a day is never changed or removed. A rate that arrived and that a person changes becomes theirs, so its day and note are cleared. Leave out a currency for which you keep one rate for a month, because a rate counts until the next one.
+**What a person enters stays.** An existing rate for a currency and a day is never changed or removed. A rate that arrived and that a person changes becomes theirs, so its day and note are cleared. An import leaves a rate that is there for the same day alone, and says so. Leave out a currency for which you keep one rate for a month, because a rate counts until the next one.
 
 | What happens | What it does |
 | --- | --- |
@@ -2865,7 +2865,7 @@ The list has one rate per currency and day, so `rte_from` has `"within": ["rte_c
 | The bank does not answer | It is asked again every hour. After a day the page and the inbox of `Roles` say so. |
 | The server was off, or the bank was away | The working days that were missed are filled in, up to 90 days. Documents keep the rate they have. |
 | It was turned off for a while | The days in between stay as they are. |
-| The bank has no rate for a currency | The others arrive, and the page names the missing one. If the books are in such a currency, no rates arrive. |
+| The bank has no rate for a currency | The others arrive, and the page names the missing one, unless somebody entered a rate for it in the last month. If the books are in such a currency, no rates arrive. |
 | A rate is more than a fifth away from the one before it | It is not used, and neither are the next ones that are as far away, until a person enters the right one. |
 | The list stands still | After more than four working days without a new list the page and the inbox say so. A list that old is not used to start with. |
 | The answer is no list of rates, or one value in it is odd | Nothing of it is used. |

@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"regexp"
 	"strings"
 	"sync"
 	"testing"
@@ -287,5 +288,180 @@ func TestRatesProblemSeen(t *testing.T) {
 	d.read()
 	if s := d.get("ben", "/api/daily-rates", 200); strings.Contains(s, "did not answer") || !strings.Contains(s, `"on":true`) {
 		t.Error("a clerk who may not act reads the problem:", s[len(s)-160:])
+	}
+}
+
+func (d *ratesDesk) key() string {
+	m := regexp.MustCompile(`"key":"(rates/[0-9a-f]+)"`).FindStringSubmatch(d.get("ada", "/api/inbox", 200))
+	if m == nil {
+		return ""
+	}
+	return m[1]
+}
+
+// jump makes the lira half as much worth on Friday 19 June.
+func (d *ratesDesk) jump(more string) {
+	d.set("ada", 200, `{'do':'on','currencies':['TRY']}`)
+	d.read()
+	if more != "" {
+		d.post("ada", "/api/rates", more, 200)
+	}
+	d.bank.days = append([]string{"2026-06-19 1.2000 0.8000 160.00 90.0000"}, d.bank.days...)
+	d.at("2026-06-19", "16:10")
+	d.read()
+}
+
+// Finance typed the rate of the next quarter long ago.
+func TestRatesFuture(t *testing.T) {
+	d := newRates(t)
+	d.jump(`{"rat_code":"TRY","rat_from":"2026-10-01","rat_worth":0.02}`)
+	if d.problem() == "" {
+		t.Error("the jump was refused and nobody hears of it, because of a rate for October")
+	}
+}
+
+// The same for a currency that the bank does not have.
+func TestRatesFutureMissing(t *testing.T) {
+	d := newRates(t)
+	d.post("ada", "/api/rates", `{"rat_code":"AED","rat_from":"2026-10-01","rat_worth":0.27}`, 200)
+	d.set("ada", 200, `{'do':'on','currencies':['AED']}`)
+	d.read()
+	if d.problem() == "" {
+		t.Error("there is no rate today and nobody hears of it")
+	}
+}
+
+// A month later the rate that is still refused is taken after all.
+func TestRatesFutureTaken(t *testing.T) {
+	d := newRates(t)
+	d.jump(`{"rat_code":"TRY","rat_from":"2026-10-01","rat_worth":0.02}`)
+	at := time.Date(2026, 6, 22, 0, 0, 0, 0, time.UTC)
+	for i := 0; i < 34; i++ {
+		if day := at.AddDate(0, 0, i); working(day) {
+			d.bank.days = append([]string{dayText(day) + " 1.2000 0.8000 160.00 480.0000"}, d.bank.days...)
+			d.at(dayText(day), "16:10")
+			d.read()
+		}
+	}
+	if strings.Contains(d.listed(), "0.0025") {
+		t.Error("taken without anybody:", d.listed())
+	}
+}
+
+// The form starts with today, so that is the day a person enters.
+func TestRatesToday(t *testing.T) {
+	d := newRates(t)
+	d.jump("")
+	d.post("ada", "/api/rates", `{"rat_code":"TRY","rat_worth":0.0134}`, 200)
+	if d.problem() != "" {
+		t.Error("the right rate counts from today, and all weekend it says:", d.problem())
+	}
+}
+
+// The rate before was the wrong one, and the person puts that right.
+func TestRatesBefore(t *testing.T) {
+	d := newRates(t)
+	d.jump("")
+	x := d.row("", "TRY", "2026-06-16")
+	d.send("ada", "PATCH", fmt.Sprintf("/api/rates/%v", x["rat_id"]), "application/json", strings.NewReader(fmt.Sprintf(`{"rat_version":%v,"rat_worth":0.0134}`, x["rat_version"])), 200)
+	d.later(2 * time.Minute)
+	d.porch.a.readDailyRates(t.Context(), true)
+	if d.problem() != "" {
+		t.Error("the one before is right now, and still:", d.problem())
+	}
+}
+
+// A bank in trouble gives another error every hour.
+func TestRatesAlternates(t *testing.T) {
+	d := newRates(t)
+	d.set("ada", 200, `{'do':'on','currencies':['EUR']}`)
+	d.read()
+	d.at("2026-06-18", "17:00")
+	keys := []string{}
+	for i := range 6 {
+		d.bank.status, d.bank.raw = 0, "<html>busy</html>"
+		if i%2 == 0 {
+			d.bank.status = 503
+		}
+		d.read()
+		keys = append(keys, d.key())
+		d.later(61 * time.Minute)
+	}
+	if keys[0] != keys[1] {
+		t.Error("the inbox item is another one every hour")
+	}
+}
+
+// One old answer after somebody pressed Try again, with everything up to date.
+func TestRatesOldOnce(t *testing.T) {
+	d := newRates(t)
+	d.set("ada", 200, `{'do':'on','currencies':['EUR']}`)
+	d.read()
+	d.bank.days = append([]string{"2026-06-19 1.2100 0.8"}, d.bank.days...)
+	d.at("2026-06-19", "16:10")
+	d.read()
+	good := d.bank.days
+	d.bank.days = []string{"2026-02-02 1.2000 0.8000"}
+	d.later(61 * time.Minute)
+	d.porch.a.readDailyRates(t.Context(), true)
+	d.bank.days = good
+	d.at("2026-06-21", "12:00")
+	d.read()
+	if d.problem() != "" {
+		t.Error("the page has the rates of 19 June and says that none arrived since February")
+	}
+}
+
+// Who enters the rate of a currency that the bank does not have is not asked
+// again on every working day.
+func TestRatesTyped(t *testing.T) {
+	d := newRates(t)
+	d.set("ada", 200, `{'do':'on','currencies':['AED','EUR']}`)
+	d.read()
+	if d.problem() == "" {
+		t.Error("nobody hears that a currency is missing")
+	}
+	d.post("ada", "/api/rates", `{"rat_code":"AED","rat_worth":0.27}`, 200)
+	for _, day := range []string{"2026-06-16", "2026-06-17", "2026-06-18"} {
+		d.bank.days = append([]string{day + " 1.2000 0.8"}, d.bank.days...)
+		d.at(day, "16:10")
+		d.read()
+		if d.problem() != "" {
+			t.Error(day, d.problem())
+		}
+	}
+}
+
+// A list that stands still while a currency waits is one problem, saved once.
+func TestRatesStaleWaiting(t *testing.T) {
+	d := newRates(t)
+	d.bank.days = []string{"2026-02-02 1.2000 0.8000"}
+	d.set("ada", 200, `{'do':'on','currencies':['EUR']}`)
+	revision := d.porch.a.state.Revision
+	for range 24 {
+		d.read()
+		d.later(61 * time.Minute)
+	}
+	if n := d.porch.a.state.Revision - revision; n != 1 || d.problem() == "" {
+		t.Error("saved", n, "times:", d.problem())
+	}
+	d.bank.days = append([]string{"2026-06-16 1.2100 0.8"}, d.bank.days...)
+	d.read()
+	if d.problem() != "" || len(d.rates("")) != 1 {
+		t.Error(d.listed(), d.problem())
+	}
+}
+
+// The right rate can come from another company that shares the list.
+func TestRatesSettledElsewhere(t *testing.T) {
+	d := newRates(t)
+	d.post("boss", "/api/companies", `{"name":"Harbour","word":"harbour"}`, 200)
+	d.jump("")
+	if d.problem() == "" {
+		t.Fatal("nobody hears of the jump")
+	}
+	d.post("boss", "/harbour/api/rates", `{"rat_code":"TRY","rat_worth":0.0134}`, 200)
+	if p := d.problem(); p != "" {
+		t.Error("the rate is there, and still:", p)
 	}
 }
