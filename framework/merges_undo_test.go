@@ -518,3 +518,35 @@ func TestMergesUndoneInAnyOrder(t *testing.T) {
 		}
 	}
 }
+
+// A customer below the one that went away became part of a third one before the
+// merge was taken back. When it returns later, it is below its own parent again,
+// and what it takes from a customer is what that customer has now.
+func TestMergeTakenBackBelowAnother(t *testing.T) {
+	a := open(t, bk.Options{Dir: doubled(t, `{"name":"per_job",`, `{"name":"per_rank","label":"Rank","type":"string","description":"A field.","derived":true,"optional":true,"follows":"per_cus_fk.cus_rank"},{"name":"per_job",`), File: stateFile(t), DatabaseURL: os.Getenv("BK_LINES_TEST_DATABASE"), InitDatabase: os.Getenv("BK_LINES_TEST_DATABASE") != "", HoldSchedules: true, Identities: []bk.Identity{{Login: "admin", User: 1, Role: "admin", Secret: "admin"}}})
+	a.token = "admin"
+	third := a.made("customers", "cus", `{"cus_name":"Mill Two","cus_kind":"Works"}`)
+	was := a.everything()
+	a.join("customers", 1, 2, "", 200) // Customer 3 was below 2, and is below 1 now.
+	holds(t, a.one("customers/3"), map[string]any{"cus_cus_parent_fk": 1})
+	a.join("customers", third, 3, "", 200)
+	a.part("customers", 1, 2, "", 200)
+	a.part("customers", third, 3, "", 200)
+	holds(t, a.one("customers/3"), map[string]any{"cus_cus_parent_fk": 2})
+	if d := a.differs(was); d != "" {
+		t.Error(d)
+	}
+
+	ada, bob := a.made("persons", "per", `{"per_name":"Ada","per_cus_fk":5}`), a.made("persons", "per", `{"per_name":"Bob","per_cus_fk":5}`)
+	a.join("persons", ada, bob, "", 200)
+	a.do("PATCH", "/api/customers/5", fmt.Sprintf(`{"cus_version":%v,"cus_rank":"C"}`, a.one("customers/5")["cus_version"]), 200)
+	a.part("persons", ada, bob, "", 200)
+	for _, id := range []int{ada, bob} {
+		holds(t, a.one(fmt.Sprintf("persons/%d", id)), map[string]any{"per_rank": "C"})
+	}
+
+	// Who looks at two customers hears beforehand what keeps them apart.
+	a.made("orders", "ord", `{"ord_name":"Big","ord_cus_fk":4,"ord_amount":700}`)
+	has(t, a.get("/api/merges/customers?keep=1&other=4"), `"problem":"Harbor Foods: More is open than that."`)
+	has(t, a.join("customers", 1, 4, "", 422), "More is open than that.")
+}

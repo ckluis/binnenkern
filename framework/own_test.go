@@ -611,6 +611,9 @@ func TestOwnFieldsInMemory(t *testing.T) {
 			}
 		}
 	}
+	for _, server := range []*suite{a, b} {
+		has(t, server.get("/export/customers?where=cus_x_tier:eq:First"), "Mill")
+	}
 	// What this server saves next keeps it.
 	b.do("PATCH", "/api/customers/2", `{"cus_version":`+fmt.Sprint(b.one("customers/2")["cus_version"])+`,"cus_name":"Mill 2"}`, 200)
 	if x := a.one("customers/2"); x["cus_x_tier"] != "First" || x["cus_name"] != "Mill 2" {

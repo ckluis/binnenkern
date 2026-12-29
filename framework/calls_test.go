@@ -316,6 +316,14 @@ func calling(t *testing.T, mode string) {
 			about = strings.TrimPrefix(strings.SplitN(x, "#", 2)[0], "/")
 		}
 	}
+	// Who types a name there sees that a third person cannot read it.
+	r := httptest.NewRequest("GET", "http://localhost/api/discussions?people=&about="+url.QueryEscape(about), nil)
+	r.Header.Set("Authorization", "Bearer ada")
+	w := httptest.NewRecorder()
+	p.h.ServeHTTP(w, r)
+	if text := w.Body.String(); !strings.Contains(text, `"name":"Bo","reads":true`) || strings.Count(text, `"reads":true`) != 1 {
+		t.Error("who reads a direct message:", text)
+	}
 	q := phone{p.chat, about}
 	q.post("cy", 404, m{"do": "enter", "offer": "x"})
 	q.post("root", 404, m{"do": "enter", "offer": "x"})

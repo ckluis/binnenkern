@@ -214,6 +214,12 @@ func TestCompaniesDeal(t *testing.T) {
 	has(t, act(there, "refuse_buy", "buys", 1, "", 403), "by itself when the other company does it")
 	act(there, "agree", "buys", 1, "", 200)
 	is("/api/orders/1", "ord_answer", "Agreed")
+	// Neither of them does that a second time.
+	for _, path := range []string{"/api/deals", "/harbour/api/deals"} {
+		text := a.do("GET", path, "", 200)
+		without(t, text, `"dea_state":"Sending"`, `"dea_state":"Taken"`, `"dea_state":"Waiting"`)
+		has(t, text, `"dea_rule":"agreed"`, `"dea_state":"Done"`)
+	}
 
 	// Somebody there looks at it first, and may choose the day.
 	act("", "send", "orders", 1, `,"ord_day":"2026-12-01"`, 200)

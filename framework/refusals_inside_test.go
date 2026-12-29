@@ -752,6 +752,7 @@ func TestForgottenMeetings(t *testing.T) {
 	for i, id := range ids {
 		x := s.edit(p.meetings.Route, id)
 		x[p.about], x[p.place], x[p.text] = fmt.Sprintf("customers/%d", i+1), "Quill street", "Ring Quill"
+		s.Events = append(s.Events, Row{"kind": p.meetings.Alias, "id": float64(id), "text": "Talk with Quill was planned"})
 		n := float64(900 + i)
 		s.put(p.people.Route, Row{"id": n, "version": 1.0, p.of: float64(id), p.address: "quill@shop.example"})
 		s.put(p.people.Route, Row{"id": n + 10, "version": 1.0, p.of: float64(id), p.user: 3.0})
@@ -775,6 +776,9 @@ func TestForgottenMeetings(t *testing.T) {
 	}
 	if left, same := guests(ids[0]); left != colleagues || same != colleagues {
 		t.Error("people left:", left, same)
+	}
+	if told := s.Events[len(s.Events)-2:]; told[0]["text"] != removedText || told[1]["text"] != "Talk with Quill was planned" {
+		t.Error("the history:", told)
 	}
 	x = s.find(p.meetings.Route, ids[1])
 	if left, _ := guests(ids[1]); left != n || x[p.title] != "Talk with Quill" || x[p.place] != "Quill street" || x[p.text] != "Ring Quill" {
@@ -866,5 +870,110 @@ func TestMergeNotesAreSealed(t *testing.T) {
 	}
 	if e := a.sealJoining(r, &j, false); e != nil || string(encode(j)) != was {
 		t.Fatal(string(encode(j)), e)
+	}
+}
+
+// A record is not called by a field that only a few may read, not even where the
+// names of people may be shown.
+func TestTitlesKeepPrivateFields(t *testing.T) {
+	personal := &DataPolicy{Class: "personal", Subject: "contact", Purpose: "sales"}
+	r := Resource{Route: "people", Table: "person_per", Fields: []Field{{Name: "per_id", Key: "id", Type: "integer"}, {Name: "per_name", Key: "name", Type: "string", Privacy: personal}}}
+	a := &Engine{model: []Resource{r}}
+	x := Row{"id": 7.0, "name": "Ann Bee"}
+	if got := a.readTitle(r, x); got != "Ann Bee" {
+		t.Error(got)
+	}
+	if got := a.recordTitle(r, x); got != "Ann Bee" && !strings.Contains(got, "#7") {
+		t.Error(got)
+	}
+	r.Fields = slices.Clone(r.Fields)
+	r.Fields[1].Private = true
+	a.model = []Resource{r}
+	if got := a.readTitle(r, x); strings.Contains(got, "Ann") {
+		t.Error("the title tells a private name:", got)
+	}
+}
+
+// The small form for a new record asks for a field that a company requires, but
+// only from those who may fill it in.
+func TestSmallFormAsksWhomItMay(t *testing.T) {
+	r := Resource{Route: "customers", Table: "customer_cus", Fields: []Field{{Name: "cus_id", Key: "id", Type: "integer"}, {Name: "cus_name", Key: "name", Type: "string"},
+		{Name: "cus_x_margin", Key: "x_margin", Type: "number", Optional: true, Own: &OwnField{Required: true, Guarded: true, Changed: []string{"boss"}}}}}
+	a := &Engine{model: []Resource{r}}
+	a.config.Presentation = map[string]Presentation{"customers": {Quick: []string{"cus_name"}}}
+	for role, want := range map[string]int{"": 2, "boss": 2, "seller": 1} {
+		a.policy, a.actor = nil, Identity{User: 1, Role: role}
+		if role != "" {
+			a.policy = &Policy{Create: []string{"customers"}}
+		}
+		if got := a.quickFields("customers"); len(got) != want {
+			t.Errorf("%q is asked for %d fields, and not %d", role, len(got), want)
+		}
+	}
+}
+
+// The log of one person has no lines about another, a link that waits says until
+// when, and a step that waited too long is gone.
+func TestAccountsInAFile(t *testing.T) {
+	now := time.Now()
+	p := &accountPage{}
+	for i, who := range []int{1, 2, 1, 3} {
+		p.note(accountNote{Account: who, What: fmt.Sprint("step ", i+1)})
+	}
+	told := func(id, before, limit int) (out string) {
+		list, e := p.notes(id, before, limit)
+		if e != nil {
+			t.Fatal(e)
+		}
+		for _, x := range list {
+			out += x.What + ";"
+		}
+		return
+	}
+	for _, c := range []struct {
+		id, before, limit int
+		want              string
+	}{{1, 0, 9, "step 3;step 1;"}, {2, 0, 9, "step 2;"}, {0, 0, 9, "step 4;step 3;step 2;step 1;"}, {0, 3, 9, "step 2;step 1;"}, {1, 3, 9, "step 1;"}, {0, 0, 2, "step 4;step 3;"}} {
+		if got := told(c.id, c.before, c.limit); got != c.want {
+			t.Errorf("%d before %d, %d at most: %s", c.id, c.before, c.limit, got)
+		}
+	}
+	p.link(invitation{Hash: "a", Account: 2, Expires: now})
+	if out, e := p.links(); e != nil || len(out) != 1 || !out[2].Equal(now) {
+		t.Error(out, e)
+	}
+	p.pend(pending{Hash: "h", Kind: "second", Expires: now.Add(time.Minute)})
+	for hash, at := range map[string]time.Time{"h": now.Add(2 * time.Minute), "x": now} {
+		if x, e := p.pending(hash, at); x != nil || e != nil {
+			t.Error(hash, x, e)
+		}
+	}
+	if x, _ := p.pending("h", now); x == nil || x.Kind != "second" {
+		t.Error("the step is gone too early")
+	}
+}
+
+// Only the list that has it forgets people with an action.
+func TestWhichListForgets(t *testing.T) {
+	a := &Engine{config: Config{Actions: map[string]Action{"erase": {Resource: "applicants", Forgets: &Forgets{}}, "close": {Resource: "jobs"}}}}
+	if a.forgetter("applicants") == nil || a.forgetter("jobs") != nil || a.forgetter("customers") != nil {
+		t.Error("the wrong list forgets people")
+	}
+}
+
+// An action that needs some amount refuses without one, while there is something
+// left to give it for.
+func TestActionNeedsAnAmount(t *testing.T) {
+	r := Resource{Route: "bills", Table: "bill_bil", Fields: []Field{{Name: "bil_id", Key: "id", Type: "integer"}, {Name: "bil_open", Key: "open", Type: "number"}, {Name: "bil_cash", Key: "cash", Type: "number"}, {Name: "bil_card", Key: "card", Type: "number"}}}
+	a := &Engine{model: []Resource{r}}
+	d := Action{Resource: "bills", Inputs: []string{"bil_cash", "bil_card"}, Amount: &SomeAmount{Of: []string{"bil_cash", "bil_card"}, While: "bil_open", Refusal: "Fill in what was paid."}}
+	for _, c := range []struct {
+		open, cash, card float64
+		refused          bool
+	}{{10, 0, 0, true}, {10, 4, 0, false}, {10, 0, 4, false}, {0, 0, 0, false}} {
+		_, e := a.actionValues(d, Row{"id": 1.0, "open": c.open}, Row{"id": 1.0, "bil_version": 1.0, "bil_cash": c.cash, "bil_card": c.card})
+		if (e != nil) != c.refused || e != nil && e.Error() != d.Amount.Refusal {
+			t.Error(c, e)
+		}
 	}
 }
