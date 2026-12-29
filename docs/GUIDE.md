@@ -855,6 +855,17 @@ Templates build the controls from `listFields`, `activeFilters`, `columns`, `cel
 
 **Widths.** A table with `data-widths="orders"` lets people drag the edge of each head that has a `data-name`. The arrow keys work on the edge too, and two clicks give the usual width back. The browser keeps the widths for that table by the names of the columns, so they also hold with other columns or another order.
 
+**On a phone.** A table with `data-cards="NAME"` shows each row as a card on a narrow screen, so that nobody has to scroll sideways. Each table on a page needs a name of its own. The first line of a card has the number and the state, the second the heading and the amount, and the other values follow with the names of their columns. Empty values stay away. The heads of the columns say where each value goes, and `columns` knows it:
+
+```html
+<table data-widths="{{.route}}" data-cards="{{.route}}"><thead><tr><th data-card="number">Number</th>
+{{range columns .route}}<th data-name="{{.name}}" data-card="{{.card}}" data-place="{{.place}}">{{.label}}</th>{{end}}</tr></thead>
+```
+
+`First` in `Presentation` names the columns that come first, such as `["inv_name", "inv_acc_fk", "inv_status", "inv_balance", "inv_due"]`. The first of them is the heading, the first choice is the state, and the first number is the amount. Without `First` they are `Title`, `Party`, `State`, `Value` and `Due`, and a list without a `Title` takes its first text as the heading. `First` shows no columns that are not in the list. In a table without `data-card` the first column is the heading.
+
+Checkboxes with `data-pick`, links and folded lines keep working. A row with `data-edits` gets a pencil, which gives each value that can change a pencil of its own, also those that are empty. An element with the class `nil` counts as empty. For a screen reader the table stays a table. `--bk-card-edge` is the space at both sides.
+
 **A calendar.** `onCalendar .route` tells whether a list has a day that people see, and `listCalendar .route .allRows` gives a month of it, or the one in `month`. `Day` and `Until` in `Presentation` name the first and the last day of a record. Without them it goes by `Due`, or by the first day in `List`. People can pick another day with `day`. A card also has `about`, the `Party` of the record. A record moves to another day only where `Inline` lets people change that field.
 
 **Groups and orders.** `groups .route .rows .allRows` divides the rows of a page. Each group has `field`, `key`, `label`, `count`, its `rows` on this page, and `all` for its totals. `all` also has the records of the group on other pages, so `total .all "sor_amount"` is right for the whole group. In a field with `many`, a row stands in the group of each record it holds. That list has no pages: each group shows its first 50 rows, and `more` is the address of all of them when there are more. A list without groups gives one group with an empty `field`, so one loop serves both:

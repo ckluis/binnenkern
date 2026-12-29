@@ -141,6 +141,7 @@ func TestSmallForm(t *testing.T) {
 func TestEaseDefinitions(t *testing.T) {
 	for _, x := range [][3]string{
 		{`"Party":"bil_cus_fk"`, `"Party":"bil_name"`, "invalid or protected party bil_name of bills"},
+		{`"Party":"bil_cus_fk"`, `"Party":"bil_cus_fk","First":["bil_gone"]`, "invalid or protected column bil_gone on bills"},
 		{`"Page":"customers"`, `"Page":"nowhere"`, "no page nowhere for a record of bills"},
 		{`"Actions":["redate","approve"]`, `"Actions":["settle"]`, "no action settle for buys"},
 		{`"Quick":["cus_name","cus_grp_fk"]`, `"Quick":["cus_grp_fk"]`, "the small form of customers does not ask for cus_name"},

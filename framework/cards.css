@@ -1,0 +1,34 @@
+/* A table with data-cards shows each row as a card on a narrow screen. The
+   script puts the values in order and gives them their labels. The name in :is()
+   makes these rules count for more than what a page says about its table. */
+.bk-card-edit{display:none}
+@media (max-width:640px),(max-width:940px) and (max-height:500px){
+:is(table,#bk-card)[data-cards]{display:block;width:auto;min-width:0;white-space:normal}
+:is(table,#bk-card)[data-cards]>:is(thead,tbody,tfoot){display:block}
+:is(table,#bk-card)[data-cards]>*>tr{display:flex;flex-wrap:wrap;align-items:baseline;gap:3px 14px;position:relative;box-sizing:border-box;padding-block:11px;padding-inline:var(--bk-card-edge,16px);border-bottom:1px solid var(--bk-rule)}
+:is(table,#bk-card)[data-cards]>*>tr:has(>*>:is([data-pick],[data-pick-all])){padding-inline-start:calc(var(--bk-card-edge,16px) + 32px)}
+:is(table,#bk-card)[data-cards]>*>tr>:is(td,th){display:block;position:static;box-sizing:border-box;width:auto;min-width:0;max-width:100%;padding:0;border:0;overflow:visible;background:none;text-align:var(--start,left);white-space:normal;overflow-wrap:anywhere}
+:is(table,#bk-card)[data-cards]>*>tr>:is(td,th):has(>:is([data-pick],[data-pick-all])){position:absolute;inset-block-start:0;inset-inline-start:0;display:grid;place-items:center;width:calc(var(--bk-card-edge,16px) + 32px);height:44px}
+:is(table,#bk-card)[data-cards]>*>tr>[colspan]{flex:1 1 100%}
+/* The first line has the number and the state, the second the heading and the
+   amount, and the others follow. */
+:is(table,#bk-card)[data-cards]>tbody>tr:not(:has(>[colspan])):before{content:"";order:2;flex:1 0 100%}
+:is(table,#bk-card)[data-cards]>tbody>tr:not(:has(>[colspan])):after{content:"";order:5;flex:1 0 100%}
+:is(table,#bk-card)[data-cards]>:is(tbody,tfoot)>tr>:is(td:empty,.nil,:has(>.nil:only-child)){display:none}
+:is(table,#bk-card)[data-cards]>:is(tbody,tfoot)>tr>td:before{color:var(--bk-dim);font-size:12px;font-weight:400;font-family:system-ui;letter-spacing:0;text-transform:none;margin-inline-end:2px}
+/* The heads stay for who hears the page. A link in one shows when it has the focus. */
+:is(table,#bk-card)[data-cards]>thead>tr{padding-block:0;min-height:0}
+:is(table,#bk-card)[data-cards]>thead>tr:has([data-pick-all]){align-items:center;min-height:44px}
+:is(table,#bk-card)[data-cards]>thead>tr>th:not(:has(>[data-pick-all]),:focus-within){position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+:is(table,#bk-card)[data-cards]>thead [data-edge]{display:none}
+:is(table,#bk-card)[data-cards]>tfoot>tr{gap:3px 18px}
+/* The pencil of a card opens the values that can change, each with its own. */
+:is(table,#bk-card)[data-cards]>tbody>tr>.bk-card-edit{display:block;order:999;margin-block:-14px;margin-inline:auto -12px}
+.bk-card-edit button{display:grid;place-items:center;width:44px;height:44px;padding:0;border:0;border-radius:8px;background:none;color:var(--bk-dim);cursor:pointer}.bk-card-edit button[aria-expanded=true]{color:var(--bk-brand);background:var(--bk-tint)}
+.bk-card-edit svg{display:block;width:17px;height:17px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linejoin:round;stroke-linecap:round}
+:is(table,#bk-card)[data-cards]>tbody>tr[data-card-open]>td:has(>[data-edit-field]){position:relative;text-align:var(--start,left)!important;flex:1 1 100%;min-height:44px;padding-block:9px;padding-inline-end:48px;margin:0!important;border-top:1px solid var(--bk-rule)}
+:is(table,#bk-card)[data-cards]>tbody>tr[data-card-open]>td>[data-edit-field]{position:absolute;inset-block:0;inset-inline-end:0;margin:auto 0;width:44px;height:44px;opacity:1}
+:is(table,#bk-card)[data-cards]>tbody>tr>td>.bk-inline{margin:2px 0;min-width:0;width:100%}
+:is(table,#bk-card)[data-cards]>tbody>tr>td[data-editing]{position:relative;flex:1 1 100%;padding-inline-end:0!important}
+:is(table,#bk-card)[data-cards]>tbody>tr>td[data-editing]>[data-edit-field]{display:none}
+}

@@ -29,7 +29,7 @@ document.addEventListener('click',e=>{
     if(Number.isFinite(n))rules.push('table[data-widths="'+name+'"]>*>tr:not(.grouphead)>:nth-child('+(i+1)+'){box-sizing:border-box;width:'+limit(n)+'px;min-width:'+limit(n)+'px;max-width:'+limit(n)+'px;overflow:hidden;text-overflow:ellipsis}')
    })
   }
-  const text=rules.join('\n')
+  const text=rules.length?'@media (min-width:641px){'+rules.join('\n')+'}':''
   if(sheet.text!==text){sheet.text=text;sheet.replaceSync(text)}
  }
  function edges(){

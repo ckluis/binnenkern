@@ -22,6 +22,9 @@ type Presentation struct {
 	Totals  []string `json:"Totals,omitempty"`
 	// List names the columns a list shows until a person picks others.
 	List []string `json:"List,omitempty"`
+	// First names the columns that come first where a list shows each record as
+	// a card, on a narrow screen: the heading, and then what matters most.
+	First []string `json:"First,omitempty"`
 	// Party links to who a record is about, such as the customer of an invoice.
 	// The command menu finds the record by that name too. With several links,
 	// separated by commas, any of them counts.
@@ -129,7 +132,7 @@ func (a *Engine) validateSemantics() error {
 				return fmt.Errorf("invalid or protected field %s in the title of %s", m[1], route)
 			}
 		}
-		for _, k := range slices.Concat(p.Columns, p.Totals, p.List) {
+		for _, k := range slices.Concat(p.Columns, p.Totals, p.List, p.First) {
 			if f := r.field(k); f == nil || f.Private {
 				return fmt.Errorf("invalid or protected column %s on %s", k, route)
 			}

@@ -25,6 +25,14 @@ import (
 //go:embed lists.js
 var listsJS string
 
+// A list as cards on a narrow screen.
+//
+//go:embed cards.js
+var cardsJS string
+
+//go:embed cards.css
+var cardsCSS string
+
 const maxFilters = 120
 
 var errFilter = errors.New("check the filters of this list")
@@ -399,7 +407,64 @@ func (v *view) columns(route string) []Row {
 		seen[name] = true
 		out = append(out, Row{"name": name, "label": f.Label, "kind": f.kind(), "field": *f, "sum": numeric(f) && (f.CurrencyField == "" || f.Home != "") && (len(p.Totals) == 0 && name == p.Value || slices.Contains(p.Totals, name))})
 	}
+	onCards(p, out)
 	return out
+}
+
+// onCards says how each column stands on a card, which is how a list shows a
+// record on a narrow screen. "place" counts from 1. "card" is head for the
+// heading, state and amount for the two that stand at the end of a line, plain
+// for a value that explains itself, and nothing for one that needs its label.
+func onCards(p Presentation, columns []Row) {
+	at := map[string]int{}
+	for i, c := range columns {
+		at[c["name"].(string)] = i
+	}
+	first := p.First
+	if len(first) == 0 {
+		title := p.Title
+		if _, ok := at[title]; !ok {
+			if i := slices.IndexFunc(columns, func(c Row) bool { return c["kind"] == "text" }); i >= 0 {
+				title = columns[i]["name"].(string)
+			}
+		}
+		first = append([]string{title}, choices(p.Party)...)
+		first = append(first, p.State, p.Value, p.Due)
+	}
+	place, taken := 0, map[string]bool{}
+	put := func(c Row, slot string) {
+		place++
+		c["place"], c["card"] = place, slot
+	}
+	for _, name := range first {
+		i, ok := at[name]
+		if !ok || columns[i]["card"] != nil {
+			continue
+		}
+		slot := ""
+		switch kind := columns[i]["kind"]; {
+		case place == 0:
+			slot = "head"
+		case kind == "choice" && !taken["state"]:
+			slot = "state"
+		case kind == "number" && !taken["amount"]:
+			slot = "amount"
+		case kind == "link" || kind == "text" || kind == "several":
+			slot = "plain"
+		}
+		taken[slot] = true
+		put(columns[i], slot)
+	}
+	for _, c := range columns {
+		if c["card"] != nil {
+			continue
+		}
+		if place == 0 {
+			put(c, "head")
+		} else {
+			put(c, "")
+		}
+	}
 }
 
 // lineColumns lists what a file with lines has: what their table shows.
