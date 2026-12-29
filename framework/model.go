@@ -1033,6 +1033,7 @@ func Open(o Options) (*Engine, error) {
 }
 func (a *Engine) Close() {
 	a.Quiet()
+	a.ratesRead.close() // It looks in the other companies.
 	if a.group != nil {
 		a.group.close()
 	}
@@ -1078,7 +1079,6 @@ func (a *Engine) Close() {
 		a.calling.close(a.opt.Calls, a.callRoom)
 	}
 	a.outsideRead.close()
-	a.ratesRead.close()
 	if a.stopSigned != nil {
 		a.stopSigned()
 		<-a.signedDone

@@ -905,7 +905,7 @@ func (a *Engine) takeOver(s *State, told []sharedRecord) (bool, error) {
 		if _, e := a.calculate(s, x.r, x.now); e != nil {
 			return moved, e
 		}
-		if e := a.settlesRate(s, x.r, x.now, ""); e != nil {
+		if e := a.settlesRate(s, x.r, x.before, x.now, ""); e != nil {
 			return moved, e
 		}
 		a.touch(x.r, x.now)

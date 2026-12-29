@@ -382,7 +382,7 @@ func (a *Engine) applyOperation(s *State, r Resource, id int, input Row, runRule
 	} else {
 		return x, nil
 	}
-	if err := a.settlesRate(s, r, x, action); err != nil {
+	if err := a.settlesRate(s, r, was, x, action); err != nil {
 		return nil, err
 	}
 	if err := a.tellsBox(s, r, before, x, create); err != nil {

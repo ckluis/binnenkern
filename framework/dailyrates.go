@@ -444,6 +444,9 @@ func (a *Engine) ownRate(r Resource, before, x, input Row, create bool) {
 	if d == nil || r.Route != d.Resource || r.field(d.Given) == nil || x[r.field(d.Given).Key] == nil || !theirs(d.Currency, d.From, d.Worth) {
 		return
 	}
+	if given := r.field(d.Given).Key; x[given] != before[given] {
+		return // The bank itself, which was late with this day.
+	}
 	delete(x, r.field(d.Given).Key)
 	if d.Note != "" {
 		if key := r.field(d.Note).Key; x[key] == before[key] {
@@ -573,9 +576,10 @@ func (a *Engine) readDailyRates(ctx context.Context, asked bool) error {
 	if e != nil {
 		return e
 	}
-	now, file, last := a.now(), "", ""
+	now, file, last, today := a.now(), "", "", ""
 	func() {
 		defer release()
+		today = a.day(0)
 		d := a.dailyRates()
 		if d == nil {
 			return
@@ -606,7 +610,7 @@ func (a *Engine) readDailyRates(ctx context.Context, asked bool) error {
 	r.next = now.Add(ratesAgain)
 	closed := ""
 	if e == nil {
-		closed = a.ratesClosed()
+		closed = a.ratesClosed(today)
 	}
 	if e = steady(func() error { return a.takeDailyRates(file, days, closed, e) }); e != nil {
 		// Another save came between, or the store was away.
@@ -696,7 +700,7 @@ func nextDay(day string) string {
 
 // ratesClosed is the last day that is closed in one of the other companies. A
 // rate counts in the figures of all of them. The caller holds no lock.
-func (a *Engine) ratesClosed() string {
+func (a *Engine) ratesClosed(today string) string {
 	d := a.config.DailyRates
 	if d.Lock == "" || a.group == nil {
 		return ""
@@ -704,19 +708,24 @@ func (a *Engine) ratesClosed() string {
 	last := ""
 	list, e := a.group.listed()
 	for _, c := range list {
-		m, _, e2 := a.group.member(c.Word)
-		if e2 == nil {
-			var free func()
-			if free, e2 = m.acquire(true); e2 == nil {
-				last = max(last, m.closedThrough(&m.state, m.config.Locks[d.Lock], 0))
-				free()
+		e2 := steady(func() error {
+			m, _, e := a.group.member(c.Word)
+			if e != nil {
+				return e
 			}
-		}
+			free, e := m.acquire(true)
+			if e != nil {
+				return e
+			}
+			defer free()
+			last = max(last, m.closedThrough(&m.state, m.config.Locks[d.Lock], 0))
+			return nil
+		})
 		e = cmp.Or(e, e2)
 	}
 	if e != nil {
 		// Nobody can tell, and the months before this one are closed as a rule.
-		at, _ := dated(a.day(0))
+		at, _ := dated(today)
 		last = max(last, dayText(at.AddDate(0, 0, -at.Day())))
 	}
 	return last
@@ -813,14 +822,29 @@ func (a *Engine) takeDailyRates(file string, days []ratesDay, closed string, fai
 		closed = max(closed, d.full.closedThrough(&s, d.full.config.Locks[d.Lock], 0))
 	}
 	skipped, late := d.left(&s, x), map[string]ratesDay{}
-	add := func(one ratesDay, code, from string) (*big.Rat, error) {
+	starts := func(code string) bool { return last == "" || slices.Contains(fresh, code) }
+	// The bank can be late with a day. Its rate takes the place of an earlier one
+	// that counted until then.
+	early := func(code, from, day string) Row {
+		for _, y := range s.all(d.Resource) {
+			if given := argString(y, d.given); argString(y, d.currency) == code && argString(y, d.from) == from && given != "" && given < day {
+				return y
+			}
+		}
+		return nil
+	}
+	add := func(one ratesDay, code, from string) error {
 		worth := new(big.Rat).Quo(one.worth[home], one.worth[code])
 		in := Row{d.Currency: code, d.From: from, d.Worth: shortRate(worth), d.Given: one.day}
 		if d.Note != "" {
 			in[d.Note] = ratesNote(one, home, code)
 		}
-		_, e := d.full.applyOperation(&s, *d.list, 0, in, true, keptAction)
-		return worth, e
+		id := 0
+		if y := early(code, from, one.day); y != nil {
+			id, in[d.list.prefix()+"_version"] = num(y["id"]), y["version"]
+		}
+		_, e := d.full.applyOperation(&s, *d.list, id, in, id == 0, keptAction)
+		return e
 	}
 	have, typed := map[string][]aRate{}, map[string][]string{}
 	for _, y := range s.all(d.Resource) {
@@ -840,7 +864,7 @@ func (a *Engine) takeDailyRates(file string, days []ratesDay, closed string, fai
 	}
 	for _, one := range days {
 		for _, code := range chosen {
-			if slices.Contains(fresh, code) || last == "" {
+			if starts(code) {
 				if one.day < first {
 					continue
 				}
@@ -851,13 +875,19 @@ func (a *Engine) takeDailyRates(file string, days []ratesDay, closed string, fai
 			if was.books = ours == nil; was.books {
 				continue
 			}
-			if slices.ContainsFunc(have[code], func(x aRate) bool { return x.from == from }) {
+			if slices.ContainsFunc(have[code], func(x aRate) bool { return x.from == from }) && (theirs == nil || early(code, from, one.day) == nil) {
 				was.settle(code)
 				continue
 			}
 			if theirs == nil {
 				at, _ := dated(from)
-				if known := dayText(at.AddDate(0, 0, -ratesKnownFor)); slices.ContainsFunc(typed[code], func(day string) bool { return day >= known && day < from }) {
+				counts := ""
+				for _, x := range have[code] {
+					if x.from < from {
+						counts = max(counts, x.from)
+					}
+				}
+				if counts >= dayText(at.AddDate(0, 0, -ratesKnownFor)) && slices.Contains(typed[code], counts) {
 					// Somebody enters it, such as once a month.
 					was.settle(code)
 					continue
@@ -870,11 +900,23 @@ func (a *Engine) takeDailyRates(file string, days []ratesDay, closed string, fai
 				was.mark(was.leapt, code, from)
 				continue
 			}
-			if from <= closed && from <= today {
-				// Figures of a closed month do not change by themselves.
-				late[code] = one
+			// Figures of a closed month do not change by themselves. The first rate
+			// also counts before its day, so one before that changes them as well.
+			before := closed != "" && len(have[code]) > 0 && !slices.ContainsFunc(have[code], func(x aRate) bool { return x.from <= from })
+			if before && starts(code) {
+				was.settle(code) // The rate that is there counts already.
+				continue
+			}
+			if before || from <= closed && from <= today {
+				if !before {
+					late[code] = one
+				}
 				skipped = append(skipped, aSkipped{code, from, strconv.FormatFloat(shortRate(worth), 'f', -1, 64)})
-			} else if _, e = add(one, code, from); e != nil {
+				if before {
+					was.settle(code)
+					continue
+				}
+			} else if e = add(one, code, from); e != nil {
 				return e
 			}
 			have[code] = append(have[code], aRate{from, worth})
@@ -886,18 +928,18 @@ func (a *Engine) takeDailyRates(file string, days []ratesDay, closed string, fai
 		if open := nextDay(closed); open <= nextDay(today) {
 			for _, code := range slices.Sorted(maps.Keys(late)) {
 				one := late[code]
+				if starts(code) {
+					// It starts now, so nothing is missing before.
+					skipped = slices.DeleteFunc(skipped, func(x aSkipped) bool { return x.code == code && x.from == nextDay(one.day) })
+				}
 				if slices.ContainsFunc(s.all(d.Resource), func(y Row) bool {
 					from := argString(y, d.from)
 					return argString(y, d.currency) == code && from > nextDay(one.day) && from <= open
 				}) {
 					continue
 				}
-				if _, e = add(one, code, open); e != nil {
+				if e = add(one, code, open); e != nil {
 					return e
-				}
-				if slices.Contains(fresh, code) || last == "" {
-					// It starts now, so nothing is missing before.
-					skipped = slices.DeleteFunc(skipped, func(x aSkipped) bool { return x.code == code && x.from == nextDay(one.day) })
 				}
 			}
 		}
@@ -1050,13 +1092,16 @@ func (d *dailyRates) open(x Row) string {
 // settlesRate takes a currency off what a person has to look at once they
 // entered or changed the rate that counts since then. One for a later day does
 // not settle what counts now.
-func (a *Engine) settlesRate(s *State, r Resource, x Row, action string) error {
+func (a *Engine) settlesRate(s *State, r Resource, before, x Row, action string) error {
 	if a.config.DailyRates == nil || r.Route != a.config.DailyRates.Resource || action == keptAction {
 		return nil
 	}
 	d := a.dailyRates()
 	if d == nil {
 		return nil // The first company keeps what is wrong.
+	}
+	if !slices.ContainsFunc([]string{d.currency, d.from, d.worth}, func(key string) bool { return before[key] != x[key] }) {
+		return nil // Somebody wrote a note, and the rate is the same.
 	}
 	set := d.setting(s)
 	p, code := problemsIn(d.open(set)), argString(x, d.currency)
