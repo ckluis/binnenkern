@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"html/template"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -138,11 +139,15 @@ type cleanup struct {
 	id        int
 	also      []int // records that became this one
 	cutoff    time.Time
+	// said lists the messages about the record that quoted a text.
+	said []int
 	// erased are the records that an action made forget a person.
 	erased []erased
 }
 
 func (a *Engine) cleanupSQL(ctx context.Context, tx *sql.Tx, c *cleanup) error {
+	// An administrator does not see every list, and this reaches all of them.
+	a = a.main()
 	ns := a.db.schema
 	// No customer identifiers are copied into replay. Erasure invalidates the tenant window.
 	if c.cutoff.IsZero() {
@@ -162,6 +167,9 @@ func (a *Engine) cleanupSQL(ctx context.Context, tx *sql.Tx, c *cleanup) error {
 		if _, e := tx.ExecContext(ctx, "UPDATE "+ns+"record_changes SET body=body-$1::text[] WHERE resource=$2 AND ($3::bigint=0 OR record_id=$3) AND body ?| $1::text[]", x.fields, x.resource, x.id); e != nil {
 			return e
 		}
+	}
+	if e := a.clearQuotes(ctx, tx, c); e != nil {
+		return e
 	}
 	if len(c.erased) > 0 {
 		return nil
@@ -201,6 +209,34 @@ func (a *Engine) cleanupSQL(ctx context.Context, tx *sql.Tx, c *cleanup) error {
 	}
 	return nil
 }
+
+// clearQuotes takes what messages quoted out of the stored changes, all at once
+// because one text can have many comments.
+func (a *Engine) clearQuotes(ctx context.Context, tx *sql.Tx, c *cleanup) error {
+	ids, t := slices.Clone(c.said), a.talk()
+	for _, x := range c.erased {
+		ids = append(ids, x.said...)
+	}
+	if len(ids) == 0 || t == nil {
+		return nil
+	}
+	fields, texts := []string{}, make([]string, len(ids))
+	for _, name := range []string{t.Messages.Quote, t.Messages.Proposal, t.Messages.Before} {
+		if name != "" {
+			fields = append(fields, name)
+		}
+	}
+	for i, id := range ids {
+		texts[i] = strconv.Itoa(id)
+	}
+	ns := a.db.schema
+	if _, e := tx.ExecContext(ctx, "UPDATE "+ns+"record_changes SET body=body-$1::text[] WHERE resource=$2 AND record_id=ANY($3::text[]::bigint[]) AND body ?| $1::text[]", fields, t.messages.Route, texts); e != nil {
+		return e
+	}
+	_, e := tx.ExecContext(ctx, `UPDATE `+ns+`commits SET events=(SELECT coalesce(jsonb_agg(CASE WHEN item->>'kind'=$1 AND item->>'id'=ANY($2::text[]) THEN item-'text'-'changes' ELSE item END ORDER BY ord),'[]') FROM jsonb_array_elements(events) WITH ORDINALITY AS e(item,ord)) WHERE jsonb_typeof(events)='array' AND events @> $3::jsonb`, t.messages.Alias, texts, encode([]Row{{"kind": t.messages.Alias}}))
+	return e
+}
+
 func (a *Engine) cleanupRequest(in Row) (Row, error) {
 	return a.runCleanup(in, time.Now().UTC(), false)
 }
@@ -272,7 +308,7 @@ func (a *Engine) runCleanup(in Row, now time.Time, automatic bool) (Row, error) 
 				s.retell(x, removedText)
 			}
 		}
-		a.forget(&s, c.resource, c.id)
+		c.said = a.forget(&s, c.resource, c.id)
 		s.event(*r, c.id, "Protected fields removed", "privacy")
 		affected = 1
 		confirm += fmt.Sprintf(" %s/%d", c.resource, c.id)
@@ -284,7 +320,7 @@ func (a *Engine) runCleanup(in Row, now time.Time, automatic bool) (Row, error) 
 			return nil, missing
 		}
 		var e error
-		if c, e = a.erase(&s, c.resource, c.id, g); e != nil {
+		if c, e = a.writer().erase(&s, c.resource, c.id, g); e != nil {
 			return nil, e
 		}
 		fields = c.erased[0].fields

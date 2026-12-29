@@ -35,6 +35,8 @@ type erased struct {
 	resource string
 	id       int
 	fields   []string
+	// said lists the messages about it that quoted a text.
+	said []int
 }
 
 func (a *Engine) checkForgets(name string, d Action) error {
@@ -124,7 +126,7 @@ func (a *Engine) erase(s *State, route string, id int, g *Forgets) (*cleanup, er
 	names := a.aliases(s, route, append([]int{id}, c.also...), g)
 	c.erased = append(c.erased, a.eraseOne(s, route, id, g.Fields))
 	for _, other := range c.also {
-		c.erased = append(c.erased, erased{route, other, c.erased[0].fields})
+		c.erased = append(c.erased, erased{resource: route, id: other, fields: c.erased[0].fields})
 		a.hush(s, route, other)
 	}
 	for _, from := range slices.Sorted(maps.Keys(g.With)) {
@@ -168,7 +170,7 @@ func (a *Engine) eraseMeetings(s *State, about string) (out []erased) {
 				continue
 			}
 			at := num(y["id"])
-			out = append(out, erased{p.people.Route, at, names(p.people, p.contact, p.address, p.name)})
+			out = append(out, erased{resource: p.people.Route, id: at, fields: names(p.people, p.contact, p.address, p.name)})
 			for _, z := range slices.Clone(s.where(p.c.Route, p.cperson, float64(at))) {
 				s.remove(p.c.Route, num(z["id"]))
 			}
@@ -176,13 +178,13 @@ func (a *Engine) eraseMeetings(s *State, about string) (out []erased) {
 			s.remove(p.people.Route, at)
 		}
 		a.forgetRecordings(s, joinRecord(p.meetings.Route, id))
-		a.forget(s, p.meetings.Route, id)
+		said := a.forget(s, p.meetings.Route, id)
 		a.hush(s, p.meetings.Route, id)
 		y := s.edit(p.meetings.Route, id)
 		y[p.title], y[p.canceled], y["version"] = fmt.Sprintf("Removed %d", id), true, float64(num(y["version"])+1)
 		delete(y, p.place)
 		delete(y, p.text)
-		out = append(out, erased{p.meetings.Route, id, names(p.meetings, p.title, p.place, p.text)})
+		out = append(out, erased{p.meetings.Route, id, names(p.meetings, p.title, p.place, p.text), said})
 	}
 	return out
 }
@@ -192,7 +194,7 @@ func (a *Engine) eraseMeetings(s *State, about string) (out []erased) {
 func removedValue(id int) string { return fmt.Sprintf("Removed %d", id) }
 
 func (a *Engine) eraseOne(s *State, route string, id int, names []string) erased {
-	x, out := s.edit(route, id), erased{route, id, nil}
+	x, out := s.edit(route, id), erased{resource: route, id: id}
 	for _, f := range a.physical(*a.resource(route)).Fields {
 		if !slices.Contains(names, f.Name) && !f.protected() && !f.historyExcluded() && (f.Own == nil || !f.Own.Personal) {
 			continue
@@ -206,19 +208,26 @@ func (a *Engine) eraseOne(s *State, route string, id int, names []string) erased
 	}
 	x["version"] = float64(num(x["version"]) + 1)
 	a.hush(s, route, id)
-	a.forget(s, route, id)
+	out.said = a.forget(s, route, id)
 	return out
 }
 
 // hush takes the texts and the changes out of the history of a record.
-func (a *Engine) hush(s *State, route string, id int) {
-	alias := a.resource(route).Alias
+func (a *Engine) hush(s *State, route string, ids ...int) {
+	if len(ids) == 0 {
+		return
+	}
+	// An administrator does not see every list, and what is erased is in them too.
+	alias, these, names := a.main().resource(route).Alias, map[int]bool{}, []string{}
+	for _, id := range ids {
+		these[id], names = true, append(names, strconv.Itoa(id))
+	}
 	for i, event := range s.Events {
-		if event["kind"] == alias && num(event["id"]) == id {
+		if event["kind"] == alias && these[num(event["id"])] {
 			s.retext(i, removedText)
 		}
 	}
-	for _, x := range a.main().pastEvents(s, "body->>'kind'=$1 AND body->>'id'=$2", alias, strconv.Itoa(id)) {
+	for _, x := range a.main().pastEvents(s, "body->>'kind'=$1 AND body->>'id'=ANY($2::text[])", alias, names) {
 		s.retell(x, removedText)
 	}
 }

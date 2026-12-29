@@ -468,6 +468,20 @@ func TestPassages(t *testing.T) {
 	without(t, show(), "settled")
 }
 
+// chattingIn opens the application in a directory, on the database for these
+// tests when there is one.
+func chattingIn(t *testing.T, dir string) chat {
+	t.Helper()
+	if at := os.Getenv("BK_TALK_TEST_DATABASE"); at != "" {
+		x, e := bk.Open(bk.Options{Dir: dir, DatabaseURL: at, InitDatabase: true})
+		if e != nil {
+			t.Fatal(e)
+		}
+		x.Close()
+	}
+	return chatting(t, bk.Options{Dir: dir})
+}
+
 func suggesting(more ...string) []string {
 	const kept = `,"privacy":{"class":"text","subject":"employee","purpose":"operations"}`
 	field := func(name, more string) string {
@@ -480,15 +494,12 @@ func suggesting(more ...string) []string {
 // Somebody suggests other words, and whoever may write takes them over. What was
 // written meanwhile stays.
 func TestSuggestedWords(t *testing.T) {
-	if os.Getenv("BK_TALK_TEST_DATABASE") != "" {
-		t.Skip("the page is on files only")
-	}
 	dir := chatFiles(t, suggesting()...)
 	page := `<main source="channels" live>{{range comments "papers" 1}}{{with .root}}({{.id}} {{.name}}: {{.text}} [{{.proposal}}]{{if .fits}} fits{{end}}{{if .taken}} taken{{end}}{{if .settled}} settled{{end}}){{end}}{{if .writes}} writer{{end}}{{end}}</main>`
 	if e := os.WriteFile(filepath.Join(dir, "pages/channels/index.html"), []byte(page), 0o600); e != nil {
 		t.Fatal(e)
 	}
-	p := paper{chatting(t, bk.Options{Dir: dir}), "papers/1"}
+	p := paper{chattingIn(t, dir), "papers/1"}
 	p.token = "ada"
 	p.do("POST", "/api/papers", `{"ppr_name":"Plan"}`, 200)
 	p.steps("ada", 200, m{"key": "aaaaaa", "text": "We open in May"}, m{"key": "bbbbbb", "text": "| A |\n| --- |\n| b |", "kind": "table"}, m{"key": "cccccc", "text": "Bye"})
@@ -538,16 +549,16 @@ func TestSuggestedWords(t *testing.T) {
 
 // Two older texts next to each other, and one paragraph back.
 func TestEditionsApart(t *testing.T) {
-	if os.Getenv("BK_TALK_TEST_DATABASE") != "" {
-		t.Skip("the page is on files only")
-	}
 	for _, live := range []string{"", `"Live":"ppr_live",`} {
+		if live != "" && os.Getenv("BK_TALK_TEST_DATABASE") != "" {
+			break // a database has room for one application
+		}
 		dir := chatFiles(t, papers(live)...)
 		page := `<main source="channels" live>{{len (editions "papers" 1)}} editions; {{textHTML (compared "papers" 1 1 2)}}; today {{textHTML (compared "papers" 1 1) "back" "Bring back"}}; plain {{textHTML (edition "papers" 1 1)}}</main>`
 		if e := os.WriteFile(filepath.Join(dir, "pages/channels/index.html"), []byte(page), 0o600); e != nil {
 			t.Fatal(e)
 		}
-		p := paper{chatting(t, bk.Options{Dir: dir}), "papers/1"}
+		p := paper{chattingIn(t, dir), "papers/1"}
 		p.token = "ada"
 		p.do("POST", "/api/papers", `{"ppr_name":"Plan"}`, 200)
 		p.steps("ada", 200, m{"key": "aaaaaa", "text": "First"}, m{"key": "bbbbbb", "text": "Second"}, m{"key": "cccccc", "text": "Third"})
@@ -618,15 +629,12 @@ func TestFilledTemplate(t *testing.T) {
 // Readers of a list with published texts never get the draft, not by comparing
 // and not by starting a text of their own from it.
 func TestDraftStaysHome(t *testing.T) {
-	if os.Getenv("BK_TALK_TEST_DATABASE") != "" {
-		t.Skip("the page is on files only")
-	}
 	dir := chatFiles(t, append(papers(`"Live":"ppr_live",`), `"Pages":["channels"]}`, `"Pages":["channels"],"Create":["papers"]}`)...)
 	page := `<main source="channels" live>({{textHTML (compared "papers" 1 "live")}})({{textHTML (compared "papers" 1 "live" 1)}})</main>`
 	if e := os.WriteFile(filepath.Join(dir, "pages/channels/index.html"), []byte(page), 0o600); e != nil {
 		t.Fatal(e)
 	}
-	p := paper{chatting(t, bk.Options{Dir: dir}), "papers/1"}
+	p := paper{chattingIn(t, dir), "papers/1"}
 	p.token = "ada"
 	p.do("POST", "/api/papers", `{"ppr_name":"Plan"}`, 200)
 	p.steps("ada", 200, m{"key": "aaaaaa", "text": "Public"})
@@ -647,15 +655,12 @@ func TestDraftStaysHome(t *testing.T) {
 // Whoever takes words over sees first what the paragraph becomes, also when only
 // the address of a link would change.
 func TestSuggestionShowsResult(t *testing.T) {
-	if os.Getenv("BK_TALK_TEST_DATABASE") != "" {
-		t.Skip("the page is on files only")
-	}
 	dir := chatFiles(t, suggesting()...)
 	page := `<main source="channels" live>{{range comments "papers" 1}}[{{.root.proposal}}]{{end}}</main>`
 	if e := os.WriteFile(filepath.Join(dir, "pages/channels/index.html"), []byte(page), 0o600); e != nil {
 		t.Fatal(e)
 	}
-	p := paper{chatting(t, bk.Options{Dir: dir}), "papers/1"}
+	p := paper{chattingIn(t, dir), "papers/1"}
 	p.token = "ada"
 	p.do("POST", "/api/papers", `{"ppr_name":"Plan"}`, 200)
 	bank := "Pay at [the bank](https://good.example)"

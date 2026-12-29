@@ -142,7 +142,7 @@ func (a *Engine) erasePapers(s *State, about string) (out []erased) {
 			own := joinRecord(route, id)
 			drop := func(r *Resource, key string, texts ...string) {
 				for _, y := range slices.Clone(s.where(r.Route, key, own)) {
-					out = append(out, erased{r.Route, num(y["id"]), texts})
+					out = append(out, erased{resource: r.Route, id: num(y["id"]), fields: texts})
 					a.hush(s, r.Route, num(y["id"]))
 					s.remove(r.Route, num(y["id"]))
 				}
@@ -172,7 +172,7 @@ func (a *Engine) eraseAsked(s *State, about string) (out []erased) {
 		return nil
 	}
 	drop := func(r *Resource, id int, texts ...string) {
-		out = append(out, erased{r.Route, id, texts})
+		out = append(out, erased{resource: r.Route, id: id, fields: texts})
 		a.hush(s, r.Route, id)
 		s.remove(r.Route, id)
 	}
@@ -244,7 +244,7 @@ func (a *Engine) eraseNames(s *State, names []alias) (out []erased) {
 			}
 		}
 		for _, id := range slices.Sorted(maps.Keys(done)) {
-			out = append(out, erased{r.Route, id, done[id]})
+			out = append(out, erased{resource: r.Route, id: id, fields: done[id]})
 		}
 	}
 	plain := func(text string) string { return nameless(text, names) }
@@ -403,7 +403,7 @@ func (a *Engine) eraseArranged(s *State, names []alias) (out []erased) {
 				done = append(done, name)
 			}
 			if len(done) > 0 {
-				out = append(out, erased{route, id, done})
+				out = append(out, erased{resource: route, id: id, fields: done})
 			}
 		}
 	}
@@ -504,7 +504,7 @@ func (a *Engine) hushNames(s *State, names []alias, papers map[string][]string) 
 		}
 	}
 	for _, route := range slices.Sorted(maps.Keys(arranged)) {
-		out = append(out, erased{route, 0, arranged[route]})
+		out = append(out, erased{resource: route, id: 0, fields: arranged[route]})
 	}
 	for i := range main.model {
 		r := &main.model[i]
@@ -516,7 +516,7 @@ func (a *Engine) hushNames(s *State, names []alias, papers map[string][]string) 
 		}
 		slices.Sort(ids)
 		for _, id := range ids {
-			out = append(out, erased{r.Route, id, append([]string{}, papers[r.Route]...)})
+			out = append(out, erased{resource: r.Route, id: id, fields: append([]string{}, papers[r.Route]...)})
 		}
 	}
 	return out

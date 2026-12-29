@@ -1393,7 +1393,7 @@ var wholeLinks = regexp.MustCompile(`\[[^\[\]]*\]\([^()\s]*\)`)
 // leads somewhere else, or only the marks changed. Those would stay unseen.
 func changedWords(old, now string) template.HTML {
 	was, is := plainText(old), plainText(now)
-	if was == is || old != "" && now != "" && !slices.Equal(wholeLinks.FindAllString(old, -1), wholeLinks.FindAllString(now, -1)) {
+	if was == is || now != "" && !slices.Equal(wholeLinks.FindAllString(old, -1), wholeLinks.FindAllString(now, -1)) {
 		was, is = old, now
 	}
 	return differs(was, is)

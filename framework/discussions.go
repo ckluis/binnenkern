@@ -1062,7 +1062,8 @@ func (a *Engine) readDiscussion(route string, id int) (Row, error) {
 // forget clears what was said about a record whose private values are erased,
 // its files and its emails. The journal of changes never holds the text of a
 // message, the name of a file or the content of an email.
-func (a *Engine) forget(s *State, route string, id int) {
+// It gives back the messages that quoted a text.
+func (a *Engine) forget(s *State, route string, id int) (quoted []int) {
 	about := joinRecord(route, id)
 	if k := a.filing(); k != nil {
 		for _, x := range k.ofRecord(s, about) {
@@ -1075,7 +1076,7 @@ func (a *Engine) forget(s *State, route string, id int) {
 	a.forgetCalls(s, about)
 	t := a.talk()
 	if t == nil {
-		return
+		return nil
 	}
 	for _, x := range t.said(s, about) {
 		n := num(x["id"])
@@ -1083,8 +1084,7 @@ func (a *Engine) forget(s *State, route string, id int) {
 			s.remove(t.mentions.Route, num(m["id"]))
 		}
 		if t.Messages.Passage != "" && x[t.messages.field(t.Messages.Passage).Key] != nil {
-			// An older history can have the words that were quoted.
-			a.hush(s, t.messages.Route, n)
+			quoted = append(quoted, n)
 		}
 		y := s.edit(t.messages.Route, n)
 		y[t.text], y[t.removed], y["version"] = "[removed]", true, float64(num(y["version"])+1)
@@ -1097,4 +1097,7 @@ func (a *Engine) forget(s *State, route string, id int) {
 			}
 		}
 	}
+	// An older history can have the words that were quoted.
+	a.hush(s, t.messages.Route, quoted...)
+	return quoted
 }
