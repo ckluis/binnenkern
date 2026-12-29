@@ -571,17 +571,20 @@ func (a *Engine) planBill(s *State, b Billing, r, of, line *Resource, id int, al
 		return e
 	}
 	// A line that joins an agreement later counts from the next bill on.
-	running := false
+	running, ever := false, false
 	for _, list := range charges {
 		for _, y := range list {
 			// A document that was taken back does not count, also not in the save
-			// that takes it back.
-			if open, _ := b.open(r, y); !open {
+			// that takes it back. A charge that is left out is on none.
+			if _, fresh := b.open(r, y); !fresh {
+				ever = true
+			}
+			if y[key(r, b.Document)] != nil && !slices.Contains(b.Again, plain(y[key(r, b.State)])) {
 				running = true
 			}
 		}
 	}
-	if e := a.logged(s, b, r, of, id, going, running); e != nil {
+	if e := a.logged(s, b, r, of, id, going, ever); e != nil {
 		return e
 	}
 	x = s.find(of.Route, id)

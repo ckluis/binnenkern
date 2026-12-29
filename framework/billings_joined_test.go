@@ -305,6 +305,23 @@ func TestBillingsAfterStartingAgain(t *testing.T) {
 		if got := billed(4); len(got) == 0 || got[0] != "Period 2026-12-01..2026-12-31 31" {
 			t.Errorf("started again %v: %q", again, got)
 		}
+
+		// The same beside a line that is billed by use, and that nobody used. Its
+		// charge is left out, and that is no bill either.
+		now = time.Date(2027, 2, 1, 12, 0, 0, 0, time.UTC)
+		d.post("boss", "/api/leases", `{"lse_name":"E","lse_when":"Later","lse_start":"2027-01-01","lse_next":"2027-02-01","lease_lines":[{"lsl_name":"Seat","lsl_quantity":1,"lsl_price":31},{"lsl_name":"Call","lsl_kind":"Used","lsl_quantity":1,"lsl_price":1}]}`, 200)
+		for _, y := range d.a.state.where("dues", dues.field("due_lse_fk").Key, float64(5)) {
+			if y[dues.field("due_kind").Key] == "Used" && y[dues.field("due_from").Key] == "2027-01-01" {
+				y[dues.field("due_left").Key] = true
+			}
+		}
+		act("bill", "leases", 5, "")
+		d.patch("boss", "/api/leases/5", fmt.Sprintf(`{"lse_version":%v,"lse_start":"2026-12-15"}`, d.a.state.find("leases", 5)["version"]))
+		act("cancel", "bills", d.a.state.last("bills"), "")
+		perhaps()
+		if got := billed(5); !slices.Contains(got, "Period 2026-12-15..2026-12-31 17") {
+			t.Errorf("started again %v: %q", again, got)
+		}
 		d.a.Close()
 	}
 }
