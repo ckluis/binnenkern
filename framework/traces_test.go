@@ -554,3 +554,42 @@ func TestNames(t *testing.T) {
 	d.send("boss", "PATCH", path, "application/json", strings.NewReader(`{"mch_version":1,"mch_numbers":"A x 5"}`), 422)
 	d.patch("boss", path, `{"mch_version":1,"mch_name":"Cutter"}`)
 }
+
+// A blocked batch cannot leave with a sale, also when sales may move held
+// numbers. What came in on that same sale may.
+func TestNumbersStay(t *testing.T) {
+	stay := `"Free":["mov_cnt_fk","mov_sal_fk"],"Stay":{"View":"blocked","Links":["mov_sal_fk"]}`
+	a, e := Open(Options{Dir: pantry(t, `"New":["mov_arr_fk",`, `"New":["mov_arr_fk","mov_sal_fk",`, `"Free":["mov_cnt_fk"]`, stay), Identities: []Identity{{Login: "boss", User: 1, Role: "admin", Secret: "boss"}}})
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer a.Close()
+	d := desk{t, a}
+	move := func(more string, want int) string {
+		t.Helper()
+		return d.post("boss", "/api/moves", `{"mov_goo_fk":1,`+more+`}`, want)
+	}
+	move(`"mov_shl_fk":1,"mov_in":5,"mov_arr_fk":1,"mov_numbers":"A"`, 200)
+	move(`"mov_shl_fk":1,"mov_in":5,"mov_arr_fk":1,"mov_numbers":"B"`, 200)
+	for n, shelf := range []int{2, 1, 2} {
+		d.post("boss", "/api/sales", fmt.Sprintf(`{"sal_name":"S%d","sal_shl_fk":%d,"sale_lines":[{"sli_goo_fk":1,"sli_quantity":1}]}`, n, shelf), 200)
+	}
+	move(`"mov_shl_fk":2,"mov_in":2,"mov_sal_fk":1,"mov_numbers":"A"`, 200)
+	d.post("boss", "/api/actions/block", `{"id":1,"version":2}`, 200)
+	holds(t, move(`"mov_shl_fk":1,"mov_out":1,"mov_sal_fk":2,"mov_numbers":"A"`, 422), "stays here until somebody decides")
+	holds(t, move(`"mov_shl_fk":1,"mov_out":6,"mov_sal_fk":2`, 422), "only 5 of Milk can be used here")
+	holds(t, d.get("boss", "/api/numbers/numbers?item=1&place=1&quantity=3&with=mov_sal_fk:2", 200), `"suggestion":"B x 3"`, `"held":"is on hold"`)
+	holds(t, move(`"mov_shl_fk":1,"mov_out":5,"mov_sal_fk":2`, 200), `"B x 5"`)
+	holds(t, move(`"mov_shl_fk":2,"mov_out":1,"mov_sal_fk":3,"mov_numbers":"A"`, 422), "stays here")
+	move(`"mov_shl_fk":2,"mov_out":2,"mov_sal_fk":1,"mov_numbers":"A"`, 200)
+
+	for _, x := range [][2]string{{strings.Replace(stay, "blocked", "nothing", 1), "a view of numbers that stay"}, {strings.Replace(stay, `"Links":["mov_sal_fk"]`, `"Links":["mov_name"]`, 1), "a link mov_name"}} {
+		a, e := Open(Options{Dir: pantry(t, `"Free":["mov_cnt_fk"]`, x[0]), CheckOnly: true})
+		if e == nil {
+			a.Close()
+		}
+		if e == nil || !strings.Contains(e.Error(), x[1]) {
+			t.Errorf("%s: %v", x[0], e)
+		}
+	}
+}

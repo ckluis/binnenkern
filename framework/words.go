@@ -78,6 +78,16 @@ func (a *Engine) eachText(use func(text, where string)) {
 		if x.Label == "" {
 			found(label(name))
 		}
+		if x.Creates != nil {
+			found(x.Creates.Nothing)
+		}
+	}
+	for _, w := range a.config.Workflows {
+		for _, step := range w.Steps {
+			if step.Create != nil {
+				found(step.Create.Nothing)
+			}
+		}
 	}
 	for _, x := range a.config.Imports {
 		found(x.Label)

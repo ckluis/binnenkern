@@ -260,6 +260,8 @@ One value must be the id of the source line, here `dll_sol_fk`, because it tells
 
 The suggestion is then at most the sum of these amounts. An amount of the line itself goes first. Lines that link to the same record share its amount, so two lines for one product do not both get the last units. An empty link means no limit. A caller who sends quantities is not limited by `Upto`. The minimum of the calculated fields decides about those. Without `Inputs` nobody chooses, and `Upto` limits the amount itself. A list made in one press, or by a workflow, then holds what is there. When nothing is available for any line, the action says so.
 
+`"Within": "$sol_bin_fk.bin_usable"` is one more limit, for all of them together. Goods that were reserved before somebody put them on hold are then not suggested. It reads a field of a linked record, lines share it in the same way, and it needs `Upto` next to it.
+
 When a line counts something that holds several, such as a box, `"Per": "$sol_size"` says how many. The limits then count pieces and the suggestion counts whole boxes. If everything fits, a part of a box can go along too.
 
 `Beside` finds one more record for each line, by its values. That can be the stock of the product in a warehouse the caller picks in the same form:
@@ -2104,6 +2106,7 @@ In a page, `exploded "materials" .bom_id 10` returns the parts for ten units as 
 - Without a text, the batch that expires first goes out, and what comes back is what went. The framework never guesses which serial number somebody holds.
 - `Prefix` numbers what arrives without a number, and `Shelf` is how many days a new batch keeps. `Held` is a view of the numbers that nobody may use.
 - `New` lists the links of moves that may bring new numbers. The text of `Counts` is everything found in a place. `Free` may also move held numbers.
+- `Stay` keeps numbers where they are, also for a link in `Free`: `{"View": "undecided", "Links": ["mov_trf_fk"]}`. A batch that is being inspected then cannot leave on a transfer. What already came on that same transfer may go on, so goods on their way still arrive.
 - `Back` finds what a move reverses, so that a return only takes numbers of that delivery. A return that is taken back in its turn has a link of its own here, and its numbers count as out again. `Among` limits a move to the numbers in a text, such as those of an inspection.
 - `Among` can also be a list of paths. The first text that names any number counts: `["mov_ind_fk.ind_ins_fk.ins_faulty", "mov_ind_fk.ind_ins_fk.ins_numbers"]`.
 - `Names` lists records that name numbers without moving them, such as an inspection of goods in a warehouse: `[{"Resource": "inspections", "Item": "ins_prd_fk", "Quantity": "ins_quantity", "Numbers": "ins_numbers", "Place": "ins_bin_fk", "Scope": "by_hand"}]`. A new record then has to say which ones, unless there is only one way to choose them. With `Place` they have to be there and nobody may hold them. With `Among` instead, they have to stand in a text, such as the numbers of the inspection that a problem is about. `Scope` limits it to a view.

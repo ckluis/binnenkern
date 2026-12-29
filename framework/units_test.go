@@ -2,6 +2,7 @@ package binnenkern_test
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/url"
 	"slices"
 	"strconv"
@@ -122,8 +123,40 @@ func TestHandingOverKeepsPacksWhole(t *testing.T) {
 	}
 }
 
+// Goods that somebody holds are not suggested, also when they were kept for
+// this order before.
+func TestHandingOverStaysWithinWhatIsUsable(t *testing.T) {
+	a, _ := bazaar(t, packed(
+		`{"name":"god_free"`, `{"name":"god_usable","label":"usable","type":"number","description":"A field.","default":0},{"name":"god_free"`,
+		`"Upto":["$oln_god_fk.god_free"],"Per"`, `"Upto":["$oln_god_fk.god_free"],"Within":"$oln_god_fk.god_usable","Per"`)...)
+	box := strconv.Itoa(a.made("packs", "pck", `{"pck_god_fk":3,"pck_name":"Box of 12","pck_size":12}`))
+	version, seen := 1, 0
+	for _, c := range []struct {
+		usable float64
+		want   []float64
+	}{{100, []float64{3, 4}}, {30.5, []float64{2, 6.5}}, {5, []float64{5}}} {
+		a.do("PATCH", "/api/goods/3", fmt.Sprintf(`{"god_version":%d,"god_free":40,"god_usable":%v}`, version, c.usable), 200)
+		version++
+		id := a.made("orders", "ord", `{"ord_name":"Rope","ord_cus_fk":3,"order_lines":[{"oln_god_fk":3,"oln_count":5,"oln_pck_fk":`+box+`},{"oln_god_fk":3,"oln_count":9}]}`)
+		a.do("POST", "/api/actions/hand_over", `{"id":`+strconv.Itoa(id)+`,"version":1}`, 200)
+		var lines []map[string]any
+		if e := json.Unmarshal([]byte(a.get("/api/buy_lines")), &lines); e != nil {
+			t.Fatal(e)
+		}
+		var got []float64
+		for _, x := range lines[seen:] {
+			got = append(got, x["byl_count"].(float64))
+		}
+		seen = len(lines)
+		if !slices.Equal(got, c.want) {
+			t.Errorf("with %v usable it hands over %v, not %v", c.usable, got, c.want)
+		}
+	}
+}
+
 func TestUnitsAreCheckedAtTheStart(t *testing.T) {
 	for name, c := range map[string][]string{
+		"a limit that is not linked":      {`"Per":"$oln_size"`, `"Within":"$oln_count","Per":"$oln_size"`},
 		"a factor that comes later":       {`{"name":"oln_size"`, `{"name":"oln_later"`, `"formula":"oln_count * oln_size"`, `"formula":"oln_count"`, `{"name":"oln_off"`, `{"name":"oln_size","label":"size","type":"number","description":"A field.","default":1},{"name":"oln_off"`},
 		"a factor that is a formula":      {`god_price * oln_size"`, `god_price * oln_pieces"`},
 		"a factor that is a word":         {`god_price * oln_size"`, `god_price * oln_position / oln_day"`},

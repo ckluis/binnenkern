@@ -2943,5 +2943,6 @@
   "A void document had an online payment, so no card pays this agreement by itself any more.": "كانت لمستند ملغى دفعة عبر الإنترنت، لذا لم تعد أي بطاقة تدفع هذه الاتفاقية تلقائيًا.",
   "say which batches of {1} it is about, such as B-12 x 5": "حدّد دفعات {1} المقصودة، مثل B-12 x 5",
   "say which serial numbers of {1} it is about": "حدّد الأرقام التسلسلية المقصودة من {1}",
-  "{1} is not one of these numbers: {2}": "{1} ليس من هذه الأرقام: {2}"
+  "{1} is not one of these numbers: {2}": "{1} ليس من هذه الأرقام: {2}",
+  "{1} of {2} stays here until somebody decides about it": "تبقى {1} من {2} هنا إلى أن يقرر أحد بشأنها"
 }

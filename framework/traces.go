@@ -57,6 +57,8 @@ type Traces struct {
 	Counts []string `json:"Counts,omitempty"`
 	// Free lists links that may also move held numbers, such as a return.
 	Free []string `json:"Free,omitempty"`
+	// Stay keeps numbers where they are, such as a batch that is being inspected.
+	Stay *Stay `json:"Stay,omitempty"`
 	// Back says what a move reverses, by its link. A return to stock follows a
 	// path to the delivery, and only takes numbers that left on it. The first
 	// of several paths that leads to such numbers counts.
@@ -91,6 +93,14 @@ type Traces struct {
 // Parties are the outsiders who can hold a number.
 type Parties struct {
 	Field string
+	Links []string
+}
+
+// Stay names a view of numbers that cannot leave with these links, such as on a
+// transfer. What came on the same document may go on, so goods that are on
+// their way still arrive.
+type Stay struct {
+	View  string
 	Links []string
 }
 
@@ -170,6 +180,16 @@ func (a *Engine) checkTraces() error {
 		}
 		if c.Numbers.Held != "" && a.config.Views[numbers.Route][c.Numbers.Held] == nil {
 			return bad(fmt.Sprintf("names unknown view %s", c.Numbers.Held))
+		}
+		if p := c.Stay; p != nil {
+			if a.config.Views[numbers.Route][p.View] == nil || len(p.Links) == 0 {
+				return bad("needs a view of numbers that stay and links of moves")
+			}
+			for _, name := range p.Links {
+				if f := moves.field(name); f == nil || f.Ref == "" {
+					return bad(fmt.Sprintf("needs a link %s on its moves", name))
+				}
+			}
 		}
 		if p := c.Passes; p != nil {
 			if a.config.Views[numbers.Route][p.From] == nil || len(p.Set) == 0 || c.Numbers.Held == "" || len(c.Through) == 0 {
@@ -391,10 +411,13 @@ func (t *tracing) held(x lot, day string) string {
 		return "expired on " + x.expiry
 	}
 	if t.Numbers.Held != "" && t.full().eligible(Action{Resource: t.numbers.Route, Scope: t.Numbers.Held}, x.row) {
-		return "is on hold"
+		return onHold
 	}
 	return ""
 }
+
+const onHold = "is on hold"
+
 func (t *tracing) full() *Engine {
 	if t.a.root != nil {
 		return t.a.root
@@ -806,6 +829,22 @@ func settleAmounts(lots []lot, serial bool, want *big.Rat, title string) error {
 	return nil
 }
 
+// stays tells which numbers cannot leave with this move, because somebody has to
+// decide about them where they are.
+func (t *tracing) stays(s *State, item any, move Row) func(Row) bool {
+	if t.Stay != nil {
+		for _, link := range t.Stay.Links {
+			if id := move[t.moves.field(link).Key]; id != nil {
+				came := t.through(s, item, link, id, move[t.moves.field(t.Moves.Place).Key])
+				return func(x Row) bool {
+					n := came[num(x["id"])]
+					return x != nil && t.in(t.Stay.View, x) && (n == nil || n.Sign() <= 0)
+				}
+			}
+		}
+	}
+	return func(Row) bool { return false }
+}
 func (t *tracing) leave(s *State, move, thing Row, given []lot, serial bool, want *big.Rat, day string) ([]lot, error) {
 	title := t.a.recordTitle(*t.items, thing)
 	here := t.ready(s, thing["id"], move)
@@ -814,13 +853,21 @@ func (t *tracing) leave(s *State, move, thing Row, given []lot, serial bool, wan
 			here = among(here, t.a.naming(s, t.moves, move, t.Among[link]))
 		}
 	}
-	free, gone := t.has(move, t.Free), t.outside(s, move)
+	free, gone, stays := t.has(move, t.Free), t.outside(s, move), t.stays(s, thing["id"], move)
+	why := func(x lot) string {
+		if stays(x.row) {
+			return onHold
+		} else if free || gone && t.called(x.row) {
+			return ""
+		}
+		return t.held(x, day)
+	}
 	var usable, open []lot
 	held := new(big.Rat)
 	for _, x := range here {
 		if t.open(x.row) {
 			open = append(open, x)
-		} else if !free && !(gone && t.called(x.row)) && t.held(x, day) != "" {
+		} else if why(x) != "" {
 			held.Add(held, x.quantity)
 		} else {
 			usable = append(usable, x)
@@ -865,8 +912,11 @@ func (t *tracing) leave(s *State, move, thing Row, given []lot, serial bool, wan
 		if found.quantity.Cmp(x.quantity) < 0 {
 			return nil, fmt.Errorf("there are only %s of %s here", plain(asNumber(found.quantity)), found.name)
 		}
-		if why := t.held(found, day); why != "" && !free && !(gone && t.called(found.row)) {
-			return nil, fmt.Errorf("%s of %s cannot be used. It %s", found.name, title, why)
+		if stays(found.row) {
+			return nil, fmt.Errorf("%s of %s stays here until somebody decides about it", found.name, title)
+		}
+		if held := why(found); held != "" {
+			return nil, fmt.Errorf("%s of %s cannot be used. It %s", found.name, title, held)
 		}
 		x.row, x.name = found.row, found.name
 	}
@@ -1416,12 +1466,14 @@ func (a *Engine) numbersFor(name string, item, place int, with, way, only string
 		lots = among(t.ready(s, id, move), only)
 	}
 	free, day := t.has(move, t.Free) || way == "in", a.day(0)
-	gone := t.outside(s, move)
+	gone, stays := t.outside(s, move), t.stays(s, id, move)
 	list, usable := []Row{}, []lot{}
 	var open []lot
 	for _, x := range lots {
 		why := ""
-		if !free && !(gone && t.called(x.row)) {
+		if way != "in" && stays(x.row) {
+			why = onHold
+		} else if !free && !(gone && t.called(x.row)) {
 			why = t.held(x, day)
 		}
 		row := Row{"id": x.row["id"], "name": x.name, "quantity": asNumber(x.quantity), "expiry": x.expiry, "held": why, "open": t.open(x.row)}

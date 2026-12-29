@@ -49,6 +49,9 @@ type LineRule struct {
 	// free stock of a product. Lines that link to one record share its amount.
 	// Without Inputs it limits the amount itself.
 	Upto []string `json:"Upto,omitempty"`
+	// Within is an amount that the suggestion stays under, whatever Upto allows,
+	// such as the stock that nobody holds. Lines share it like those of Upto.
+	Within string `json:"Within,omitempty"`
 	// Less lists amounts that serve the line where it is, such as the free stock
 	// of its own warehouse. A suggestion is about the part they leave.
 	Less []string `json:"Less,omitempty"`
@@ -749,10 +752,14 @@ func (a *Engine) checkCreate(r *Resource, w *Rule, made []string) bool {
 		if rule.Per != "" && (len(rule.Upto) == 0 || !a.checkValue(&Field{Type: "number"}, rule.Per, made, from...)) {
 			return false
 		}
-		if len(rule.Less) != 0 && len(rule.Upto) == 0 {
+		if len(rule.Less) != 0 && len(rule.Upto) == 0 || rule.Within != "" && (len(rule.Upto) == 0 || !strings.Contains(rule.Within, ".")) {
 			return false
 		}
-		for _, v := range slices.Concat(rule.Less, rule.Upto) {
+		amounts := slices.Concat(rule.Less, rule.Upto)
+		if rule.Within != "" {
+			amounts = append(amounts, rule.Within)
+		}
+		for _, v := range amounts {
 			if !strings.HasPrefix(v, "$") || strings.HasPrefix(v, newRecord) || !a.checkValue(&Field{Type: "number"}, v, made, from...) {
 				return false
 			}
@@ -1171,6 +1178,19 @@ func (a *Engine) upto(s *State, rule LineRule, value any, used map[string]*big.R
 			want.Set(whole(have))
 		}
 	}
+	within := ""
+	if rule.Within != "" {
+		if n := a.valueOf(s, rule.Within, nil, from...); n != nil {
+			link, _, _ := strings.Cut(rule.Within[1:], ".")
+			within = pool(rule.Within, n, a.valueOf(s, "$"+link, nil, from...))
+			if pools[within].Cmp(want) < 0 {
+				want.Set(pools[within])
+				if per.Cmp(big.NewRat(1, 1)) != 0 {
+					want.Set(whole(want))
+				}
+			}
+		}
+	}
 	sum := take(own)
 	for _, pool := range order {
 		part := take(pools[pool])
@@ -1179,6 +1199,12 @@ func (a *Engine) upto(s *State, rule LineRule, value any, used map[string]*big.R
 		}
 		used[pool].Add(used[pool], part)
 		sum.Add(sum, part)
+	}
+	if within != "" {
+		if used[within] == nil {
+			used[within] = new(big.Rat)
+		}
+		used[within].Add(used[within], sum)
 	}
 	return a.resource(rule.Into).field(rule.Nonzero).round(sum.Quo(sum, per))
 }
