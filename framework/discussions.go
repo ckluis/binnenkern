@@ -1082,6 +1082,10 @@ func (a *Engine) forget(s *State, route string, id int) {
 		for _, m := range s.where(t.mentions.Route, t.message, float64(n)) {
 			s.remove(t.mentions.Route, num(m["id"]))
 		}
+		if t.Messages.Passage != "" && x[t.messages.field(t.Messages.Passage).Key] != nil {
+			// An older history can have the words that were quoted.
+			a.hush(s, t.messages.Route, n)
+		}
 		y := s.edit(t.messages.Route, n)
 		y[t.text], y[t.removed], y["version"] = "[removed]", true, float64(num(y["version"])+1)
 		if t.pinned != "" {

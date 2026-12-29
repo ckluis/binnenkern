@@ -520,8 +520,8 @@ func differsTable(before, after string) template.HTML {
 	}
 	return all.html(func(r, c, _ string) template.HTML {
 		at := [2]string{r, c}
-		text := func(g *grid) string { return strings.ReplaceAll(plainText(g.cells[at]), cellBreak, "\n") }
-		return differs(text(old), text(now))
+		text := func(g *grid) string { return strings.ReplaceAll(g.cells[at], cellBreak, "\n") }
+		return changedWords(text(old), text(now))
 	}, func(r, c string) string {
 		if r != "" {
 			return mark(slices.Contains(old.rows, r), slices.Contains(now.rows, r))

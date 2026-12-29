@@ -1387,13 +1387,13 @@ func (a *Engine) compared(route string, id int, which, with any) []Row {
 	return out
 }
 
-var linkTargets = regexp.MustCompile(`\]\(([^()\s]*)\)`)
+var wholeLinks = regexp.MustCompile(`\[[^\[\]]*\]\([^()\s]*\)`)
 
-// changedWords shows what differs without the marks, unless a link leads
-// somewhere else or only the marks changed. Those would stay unseen.
+// changedWords shows what differs without the marks, unless a link moved or
+// leads somewhere else, or only the marks changed. Those would stay unseen.
 func changedWords(old, now string) template.HTML {
 	was, is := plainText(old), plainText(now)
-	if was == is || !slices.Equal(linkTargets.FindAllString(old, -1), linkTargets.FindAllString(now, -1)) {
+	if was == is || old != "" && now != "" && !slices.Equal(wholeLinks.FindAllString(old, -1), wholeLinks.FindAllString(now, -1)) {
 		was, is = old, now
 	}
 	return differs(was, is)

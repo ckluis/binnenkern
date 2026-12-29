@@ -664,6 +664,10 @@ func TestSuggestionShowsResult(t *testing.T) {
 	for _, month := range []string{"June", "July"} {
 		p.say("cy", 200, "do", "post", "about", "papers/1", "passage", "bbbbbb", "was", "We open in May", "proposal", "We open in "+month)
 	}
+	two := "[Acme](https://a.example) or Bond"
+	p.steps("ada", 200, m{"key": "cccccc", "text": two})
+	p.say("cy", 200, "do", "post", "about", "papers/1", "passage", "cccccc", "was", two, "proposal", "Acme or [Bond](https://a.example) today")
+	has(t, p.page("ada", "/channels?"), "a.example", "[Bond")
 	got := p.page("ada", "/channels?")
 	has(t, got, "<del>", "good", "other", "<del>May</del><ins>July</ins>")
 	p.say("ada", 200, "do", "take", "id", "2")
