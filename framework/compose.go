@@ -459,6 +459,12 @@ func (a *Engine) unsaved(rule LineRule, values Row) record {
 			document.row[f.Key] = v
 		}
 	}
+	// What nobody filled in gets its usual value when the document is written.
+	for _, f := range document.resource.Fields {
+		if document.row[f.Key] == nil && f.Default != nil && !f.Optional && f.From == "" {
+			document.row[f.Key] = a.defaultFor(f)
+		}
+	}
 	return document
 }
 func (a *Engine) linesOfRule(s *State, source record, rule LineRule, made map[string]int, values Row) [][]record {
