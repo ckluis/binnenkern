@@ -1,6 +1,7 @@
 package binnenkern_test
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -115,6 +116,80 @@ func TestAssistantTypedNames(t *testing.T) {
 	left += a.get("/api/snapshot")
 	left = strings.NewReplacer(`"Call Zoe Quill"`, "", "Deal · Call Zoe Quill", "").Replace(left) // the name of the deal
 	if strings.Contains(left, "Quill") || strings.Contains(left, "Rosalind") || !strings.Contains(left, "Pia Marsh") {
+		t.Fatal(left)
+	}
+}
+
+// What somebody typed about a person does not outlive the name of that person.
+func TestAssistantForgetsTypedNames(t *testing.T) {
+	a := newAdvice(t, folk()...)
+	a.token = "root"
+	for _, name := range []string{"Zoe Quill", "John", "Marianne", "Tom & Jo Hart", "Wanda Birch", strings.Repeat("Q", 10) + " Longfellow"} {
+		a.do("POST", "/api/folks", fmt.Sprintf(`{"fol_name":%q}`, name), 200)
+	}
+	remove := func(id int) {
+		t.Helper()
+		a.token = "root"
+		var plan bk.Row
+		in := fmt.Sprintf(`{"operation":"pseudonymize","resource":"folks","id":%d`, id)
+		json.Unmarshal([]byte(a.do("POST", "/api/privacy/cleanup", in+`}`, 200)), &plan)
+		a.do("POST", "/api/privacy/cleanup", in+fmt.Sprintf(`,"revision":%v,"confirm":%q}`, plan["revision"], plan["confirmation"]), 200)
+	}
+	all := func(id int) string { return a.page("ada", fmt.Sprintf("/api/assistant?chat=%d", id)) }
+
+	// A part of a longer word that was typed is not a name that was typed.
+	a.will(replies("Johnson is one, John is not. Marianne neither."))
+	if x := a.ask("ada", "Is Johnson & Johnson a customer? And Marianneke?"); !strings.Contains(x.String(), "Is Johnson & Johnson a customer? And Marianneke?|answer:Johnson is one, [redacted] is not. [redacted] neither.") {
+		t.Fatal(x)
+	}
+
+	// An answer that is on its way when the name goes does not arrive any more.
+	begun, free := make(chan bool), make(chan bool)
+	a.will(func(context.Context, bk.ModelQuestion) (bk.ModelAnswer, error) {
+		begun <- true
+		<-free
+		return bk.ModelAnswer{Text: "Zoe Quill is a customer."}, nil
+	})
+	id := a.tell("ada", 200, "text", "Is Zoe Quill a customer?").ID
+	<-begun
+	remove(1)
+	free <- true
+	if x := a.see("ada", id); x.State != "idle" {
+		t.Fatal(x)
+	}
+	time.Sleep(100 * time.Millisecond)
+	if left := all(id); strings.Contains(left, "Quill") || !strings.Contains(left, "Is [redacted] a customer?") {
+		t.Fatal(left)
+	}
+
+	// Letters that JSON writes in another way hide nothing, and another name of
+	// the same person takes the old one along.
+	a.will(uses("change", `{"name":"create_deals","in":{"dea_name":"Call Tom & Jo Hart","dea_usr_fk":1}}`))
+	hart := a.ask("ada", "Make a deal to call Tom & Jo Hart").ID
+	if !strings.Contains(a.see("ada", hart).String(), "Call Tom & Jo Hart") {
+		t.Fatal(all(hart))
+	}
+	a.will(uses("change", `{"name":"create_deals","in":{"dea_name":"Call Tom & Jo Hart","dea_usr_fk":1}}`))
+	if x := a.ask("ada", "Make a deal for those two"); strings.Contains(x.String(), "Hart") {
+		t.Fatal("a name that was not typed is on the card:", x)
+	}
+	remove(4)
+	if x := a.see("ada", hart); strings.Contains(x.String(), "Hart") || !strings.Contains(x.String(), "Call [redacted]") {
+		t.Fatal(x)
+	}
+	a.will(replies("Wanda Birch is a customer."))
+	wanda := a.ask("ada", "Is Wanda Birch a customer?").ID
+	a.token = "root"
+	a.do("PATCH", "/api/folks/5", `{"fol_version":1,"fol_name":"Wanda Marsh"}`, 200)
+	if left := all(wanda); strings.Contains(left, "Birch") {
+		t.Fatal(left)
+	}
+
+	// A title does not end inside a name.
+	a.will(replies("No."))
+	long := a.ask("ada", strings.Repeat("word ", 13)+strings.Repeat("Q", 10)+" Longfellow is it?").ID
+	remove(6)
+	if left := all(long); strings.Contains(left, "QQQ") || strings.Contains(left, "Long") {
 		t.Fatal(left)
 	}
 }

@@ -2843,6 +2843,7 @@
   "{1} combinations are too many. Take some choices off the lists",
   "{1} comes first. It was opened again, and what belongs to it would end up here",
   "{1} comes from one column, or from money in and money out",
+  "{1} comes from {2} and cannot be empty. Complete that record instead",
   "{1} coming",
   "{1} copied",
   "{1} days",
