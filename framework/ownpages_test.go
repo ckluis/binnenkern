@@ -39,7 +39,7 @@ func arranging(t *testing.T, change ...string) string {
 		"components/own-page-bar.html":  `<nav>for {{.role}}:{{.for}} version={{.version}} own={{.own}};{{range .roles}} who={{.role}}{{end}}; fields{{range .fields}} {{.field}}{{end}}; lists{{range .lists}} {{.on}}{{with .also}}/{{.}}{{end}}{{end}}; reports{{range .reports}} {{.name}}{{end}};</nav>`,
 		"components/own-page-part.html": `<div class="part" data-arrange-part="{{.part}}"{{if .off}} data-off{{end}}{{with .card}} data-card="{{.}}"{{end}}><i>{{.title}}{{with .on}} on {{.}}{{end}}</i>{{.inner}}</div>`,
 		"components/own-page-card.html": `{{$c := .}}<aside>{{.kind}} {{.name}}|{{.label}}:{{range .fields}} {{.}}={{index $c.row .}}{{end}}{{range .rows}} <a href="{{.href}}">{{.number}} {{.title}}</a>{{end}} total {{.total}} {{with .href}}all {{.}}{{end}} {{with .answer}}answer{{range .Total.Values}}={{.Text}}{{end}}{{end}}{{.html}}</aside>`,
-		"pages/board.html":              `<main id="app" live>{{$b := ownBoard}}{{$b.Board.Name}} hidden {{$b.Hidden}} first{{range $b.First}} {{.role}}{{if .active}}!{{end}}{{end}};{{range $b.Tiles}} [{{.At}} {{.Name}} {{.Gone}} key {{.Report}}{{with .Card}}{{template "own-page-card" .}}{{end}}{{with .Answer}} counts{{end}}]{{end}}</main>`,
+		"pages/board.html":              `<main id="app" live>{{$b := ownBoard}}{{$b.Board.Name}} hidden {{$b.Hidden}} mark {{$b.Mark}} first{{range $b.First}} {{.role}}{{if .active}}!{{end}}{{end}};{{range $b.Tiles}} [{{.At}} {{.Name}} {{.Gone}} key {{.Report}}{{with .Card}}{{template "own-page-card" .}}{{end}}{{with .Answer}} counts{{end}}]{{end}}{{range $b.Lists}}<a>{{.name}} {{.card}}</a>{{end}}</main>`,
 	} {
 		file := filepath.Join(dir, name)
 		if e := os.MkdirAll(filepath.Dir(file), 0o700); e != nil {
@@ -496,7 +496,7 @@ func TestArrangeLinkNeedsParts(t *testing.T) {
 	a := open(t, bk.Options{Dir: dir, File: filepath.Join(t.TempDir(), "state.json"), HoldSchedules: true, Identities: []bk.Identity{{Login: "admin", User: 1, Role: "admin", Secret: "admin"}}})
 	a.token = "admin"
 	has(t, a.get("/customers/1"), "Start  middle")
-	without(t, a.get("/customers/1"), "Arrange")
+	without(t, a.get("/customers/1")+a.get("/customers/1?find=two+words&tab=no"), "Arrange")
 	has(t, a.get("/customers/1?tab=more"), `href="/app/customers/1?arrange=yes&amp;tab=more"`)
 	has(t, a.get("/customers/1?arrange=yes&tab=more"), "<nav>", `data-arrange-part="two"`)
 	made := a.lay("/customers/1?tab=more", "", 0, spread(t, "main: two one", nil), 200)
@@ -504,4 +504,51 @@ func TestArrangeLinkNeedsParts(t *testing.T) {
 		t.Fatal(made)
 	}
 	inOrder(t, a.get("/customers/2?tab=more"), "Second", "First")
+}
+
+// A drag from an older page, and one of two equal cards, change nothing.
+func TestDraggingOnBoardsOnce(t *testing.T) {
+	a, _ := arrangingHouse(t)
+	at := fmt.Sprintf("/own-boards/%d", num(a.keep("/own-boards", url.Values{"name": {"Week"}}, 200)["id"]))
+	for _, said := range []string{"Same", "Same", "Three"} {
+		a.keep(at, url.Values{"text": {"yes"}, "said": {said}}, 200)
+	}
+	mark := func() string {
+		return regexp.MustCompile(`mark ([0-9a-f]+)`).FindStringSubmatch(a.get("/board?board=1"))[1]
+	}
+	was := mark()
+	a.keep(at, url.Values{"order": {"2,0,1"}, "was": {was}}, 200)
+	a.keep(at, url.Values{"order": {"2,0,1"}, "was": {was}}, 409)
+	inOrder(t, a.get("/board?board=1"), "Three", "Same", "Same")
+	key := regexp.MustCompile(`\[1 [^\]]*key (card:[0-9a-f]+ 2)`).FindStringSubmatch(a.get("/board?board=1"))[1]
+	a.keep(at, url.Values{"tile": {"1"}, "report": {key}, "drop": {"yes"}}, 200)
+	a.keep(at, url.Values{"tile": {"1"}, "report": {key}, "drop": {"yes"}}, 409)
+	has(t, a.get("/board?board=1"), "Same", "Three")
+}
+
+// A shared list that sorts or narrows by a field that somebody does not see is
+// not there for them, and a hidden column is left out.
+func TestSharedListsKeepHiddenFieldsHidden(t *testing.T) {
+	saved := `{"route":"saved_views","table":"view_viw","fields":[
+		{"name":"viw_id","label":"View ID","type":"integer","description":"View ID."},
+		{"name":"viw_version","label":"Version","type":"integer","description":"Version."},
+		{"name":"viw_name","label":"Name","type":"string","description":"Name."},
+		{"name":"viw_page","label":"Page","type":"string","description":"Page."},
+		{"name":"viw_query","label":"Address","type":"string","description":"Address.","optional":true},
+		{"name":"viw_usr_fk","label":"Saved by","type":"integer","description":"Saved by."},
+		{"name":"viw_shared","label":"Shared","type":"boolean","description":"Shared."},
+		{"name":"viw_removed","label":"Removed","type":"boolean","description":"Removed."}]},{"route":"groups"`
+	a, _ := arrangingHouse(t, `{"route":"groups"`, saved, `"OwnPages":{`, `"SavedViews":{"Resource":"saved_views","Name":"viw_name","Page":"viw_page","Query":"viw_query","Owner":"viw_usr_fk","Shared":"viw_shared","Removed":"viw_removed"},"OwnPages":{`)
+	for name, query := range map[string]string{"By group": "sort=-cus_grp_fk", "One group": "cus_grp_fk=1", "Columns": "cols=cus_name,cus_grp_fk", "By name": "sort=cus_name"} {
+		a.keep("/views", url.Values{"page": {"customers"}, "name": {name}, "query": {query}, "shared": {"yes"}}, 200)
+	}
+	board := func() string {
+		id := num(a.keep("/own-boards", url.Values{"name": {"Lists"}}, 200)["id"])
+		return a.get(fmt.Sprintf("/board?board=%d&edit=yes", id))
+	}
+	has(t, board(), "By group", "One group", "Columns", "By name", "cus_grp_fk")
+	a.token = "agent"
+	page := board()
+	has(t, page, "Columns", "By name")
+	without(t, page, "By group", "One group", "cus_grp")
 }

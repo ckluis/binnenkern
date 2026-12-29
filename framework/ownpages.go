@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"html/template"
 	"io"
+	"maps"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -228,16 +229,26 @@ func hasParts(page []byte) bool {
 	return bytes.Contains(page, []byte(" data-parts")) && bytes.Contains(page, []byte(" data-part="))
 }
 
+// lastLink is where the last link of a text starts.
+func lastLink(page []byte) int {
+	for at := len(page); ; {
+		if at = bytes.LastIndex(page[:at], []byte("<a")); at < 0 || at+2 >= len(page) || bytes.IndexByte([]byte(" \n\t\r"), page[at+2]) >= 0 {
+			return at
+		}
+	}
+}
+
 // withoutArrange takes out the link to arrange a page that turned out to have
 // no parts, because the page draws them for other records or on another tab.
 func (v *view) withoutArrange(page []byte) []byte {
-	link := []byte(`href="` + template.HTMLEscapeString(v.arrangeAt("yes")) + `"`)
+	// This is how a template writes an address.
+	link := []byte(`href="` + strings.ReplaceAll(template.HTMLEscapeString(v.arrangeAt("yes")), "+", "&#43;") + `"`)
 	for {
 		at := bytes.Index(page, link)
 		if at < 0 {
 			return page
 		}
-		from, to := bytes.LastIndex(page[:at], []byte("<a ")), bytes.Index(page[at:], []byte("</a>"))
+		from, to := lastLink(page[:at]), bytes.Index(page[at:], []byte("</a>"))
 		if from < 0 || to < 0 {
 			return page
 		}
@@ -789,18 +800,39 @@ func (a *Engine) knows(r *Resource, q url.Values) bool {
 			return false
 		}
 	}
+	return !a.hides(r, q)
+}
+
+// hides tells whether the address of a list names a field that the application
+// has and the caller does not see.
+func (a *Engine) hides(r *Resource, q url.Values) bool {
+	main := a.main()
+	full := main.resource(r.Route)
+	if full == nil {
+		return false
+	}
+	names := []string{q.Get("group"), q.Get("fromToday"), q.Get("dateField")}
+	names = append(names, slices.Collect(maps.Keys(q))...)
 	for _, key := range strings.Split(q.Get("sort"), ",") {
-		if key = strings.TrimPrefix(key, "-"); key != "" && r.field(key) == nil {
-			return false
+		names = append(names, strings.TrimPrefix(key, "-"))
+	}
+	for _, name := range names {
+		if main.finds(full, name) && !a.finds(r, name) {
+			return true
 		}
 	}
-	for _, name := range []string{"group", "fromToday"} {
-		if key := q.Get(name); key != "" && r.field(key) == nil {
-			return false
-		}
+	return false
+}
+
+// finds tells whether a name is a field of a list, or of a record it points at.
+func (a *Engine) finds(r *Resource, name string) bool {
+	own, next, linked := strings.Cut(name, ".")
+	f := r.fieldOrNil(own)
+	if f == nil || !linked {
+		return f != nil
 	}
-	key := q.Get("dateField")
-	return key == "" || a.dateField(r, key)
+	to := a.resource(f.Ref)
+	return to != nil && to.fieldOrNil(next) != nil
 }
 
 // tidyCard checks a card that somebody adds. They can only add what they see.

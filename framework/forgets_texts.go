@@ -301,6 +301,25 @@ func (a *Engine) eraseNames(s *State, names []alias) (out []erased) {
 	return append(out, a.hushNames(s, names, papers)...)
 }
 
+// arrangedTexts are the fields of what people arranged and kept that can name
+// somebody.
+func (a *Engine) arrangedTexts() map[string][]string {
+	out := map[string][]string{}
+	if c := a.config.OwnPages; c != nil {
+		out[c.Resource] = []string{c.Body}
+	}
+	if c := a.config.OwnReports; c != nil {
+		out[c.Resource] = []string{c.Name, c.Query}
+		if b := c.Boards; b != nil {
+			out[b.Resource] = []string{b.Name, b.Tiles}
+		}
+	}
+	if c := a.config.SavedViews; c != nil {
+		out[c.Resource] = []string{c.Name, c.Query}
+	}
+	return out
+}
+
 // eraseArranged takes the names out of what people arranged and kept: the cards
 // on their pages, their dashboards, their reports and their saved lists.
 func (a *Engine) eraseArranged(s *State, names []alias) (out []erased) {
@@ -399,6 +418,48 @@ func (a *Engine) eraseArranged(s *State, names []alias) (out []erased) {
 // record of such an entry can have had the name in an older title.
 func (a *Engine) hushNames(s *State, names []alias, papers map[string][]string) (out []erased) {
 	seen := map[subject]bool{}
+	// What people arranged can have a name inside an address, or inside a text
+	// that is written as JSON.
+	main, cards := a.main(), map[string]bool{}
+	arranged := main.arrangedTexts()
+	for route := range arranged {
+		cards[main.resource(route).Alias] = true
+	}
+	var spelled func(...any) bool
+	spelled = func(list ...any) bool {
+		for _, x := range list {
+			switch x := x.(type) {
+			case nil, bool, float64:
+			case string:
+				var in any
+				if nameless(x, names) != x {
+					return true
+				}
+				if text, e := url.QueryUnescape(x); e == nil && nameless(text, names) != text {
+					return true
+				}
+				if strings.HasPrefix(x, "{") || strings.HasPrefix(x, "[") {
+					if json.Unmarshal([]byte(x), &in) == nil && spelled(in) {
+						return true
+					}
+				}
+			case []any:
+				if spelled(x...) {
+					return true
+				}
+			case map[string]any:
+				if spelled(slices.Collect(maps.Values(x))...) {
+					return true
+				}
+			default:
+				var in any
+				if json.Unmarshal(encode(x), &in) == nil && spelled(in) {
+					return true
+				}
+			}
+		}
+		return false
+	}
 	has := func(x Row) bool {
 		text := argString(x, "text")
 		if x["changes"] != nil {
@@ -409,7 +470,7 @@ func (a *Engine) hushNames(s *State, names []alias, papers map[string][]string) 
 			// A record that could come back keeps nothing of somebody either.
 			text += "\n" + string(encode(x["merge"]))
 		}
-		if nameless(text, names) == text {
+		if nameless(text, names) == text && !(cards[argString(x, "kind")] && spelled(x["changes"], x["merge"])) {
 			return false
 		}
 		seen[subject{argString(x, "kind"), num(x["id"])}] = true
@@ -428,8 +489,15 @@ func (a *Engine) hushNames(s *State, names []alias, papers map[string][]string) 
 			}
 		}
 	}
-	for i := range a.model {
-		r := &a.model[i]
+	for kind := range cards {
+		for _, x := range main.pastEvents(s, "body->>'kind'=$1", kind) {
+			if has(x.body) {
+				s.retell(x, removedText)
+			}
+		}
+	}
+	for i := range main.model {
+		r := &main.model[i]
 		var ids []int
 		for at := range seen {
 			if at.alias == r.Alias {
@@ -438,7 +506,7 @@ func (a *Engine) hushNames(s *State, names []alias, papers map[string][]string) 
 		}
 		slices.Sort(ids)
 		for _, id := range ids {
-			out = append(out, erased{r.Route, id, append([]string{}, papers[r.Route]...)})
+			out = append(out, erased{r.Route, id, slices.Concat([]string{}, papers[r.Route], arranged[r.Route])})
 		}
 	}
 	return out

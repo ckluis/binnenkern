@@ -39,6 +39,8 @@ type boardPage struct {
 	Board  keptReport
 	Boards []keptReport
 	Tiles  []shownTile
+	// Mark tells which reports and cards the board has now.
+	Mark string
 	// Hidden is how many reports count what the reader cannot see.
 	Hidden  int
 	Period  string
@@ -139,6 +141,7 @@ func (v *view) ownBoard() (*boardPage, error) {
 		}
 	}
 	var e error
+	out.Mark = markOf(out.Board.Tiles)
 	out.Tiles, out.Hidden, e = a.tilesOf(out.Board.Tiles, out.Period, out.Board.Edits)
 	out.Send = a.sendForm("board", out.Board)
 	return out, e
@@ -152,7 +155,7 @@ func (a *Engine) tilesOf(list []BoardTile, period string, edits bool) ([]shownTi
 	var tiles []shownTile
 	cache := map[string][]Row{}
 	for i, t := range list {
-		tile := shownTile{Wide: min(max(t.Wide, 1), 4), At: i, Report: t.key()}
+		tile := shownTile{Wide: min(max(t.Wide, 1), 4), At: i, Report: tileKey(list, i)}
 		if t.Card != nil {
 			if tile.Card = (&view{a: a, cache: map[string][]Row{}}).cardRow(*t.Card, "", Row{}); tile.Card != nil {
 				tile.Name, tile.Href = cmp.Or(tile.Card["name"].(string), tile.Card["label"].(string)), tile.Card["href"].(string)
@@ -214,6 +217,26 @@ func (t BoardTile) key() string {
 		return t.Report
 	}
 	return fmt.Sprintf("%s%x", cardMark, sha256.Sum256(encode(t.Card)))[:20]
+}
+
+// tileKey tells two tiles with the same content apart from one, so that whoever
+// takes the first of the two off does not take the last one off as well.
+func tileKey(tiles []BoardTile, i int) string {
+	key, same := tiles[i].key(), 0
+	for _, t := range tiles {
+		if t.key() == key {
+			same++
+		}
+	}
+	if same > 1 {
+		key += fmt.Sprintf(" %d", same)
+	}
+	return key
+}
+
+// markOf changes with everything on a board.
+func markOf(tiles []BoardTile) string {
+	return fmt.Sprintf("%x", sha256.Sum256(encode(tiles)))[:20]
 }
 
 // boardFor tells whether a role sees a board, so that it can open first there.
@@ -368,6 +391,10 @@ func (a *Engine) keepBoard(id string, form url.Values) (Row, error) {
 			tiles = append(tiles, BoardTile{Wide: 1, Card: &card})
 		}
 		if form.Has("order") {
+			// A drag tells which board it started from.
+			if was := form.Get("was"); was != "" && was != markOf(tiles) {
+				return "", conflict
+			}
 			var next []BoardTile
 			var seen []int
 			for _, text := range strings.Split(form.Get("order"), ",") {
@@ -385,7 +412,7 @@ func (a *Engine) keepBoard(id string, form url.Values) (Row, error) {
 		if form.Has("tile") {
 			// Somebody else may have changed the board since this page was drawn.
 			i, e := strconv.Atoi(form.Get("tile"))
-			if e != nil || i < 0 || i >= len(tiles) || tiles[i].key() != form.Get("report") {
+			if e != nil || i < 0 || i >= len(tiles) || tileKey(tiles, i) != form.Get("report") {
 				return "", conflict
 			}
 			switch {

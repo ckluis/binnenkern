@@ -57,6 +57,37 @@ func (a *Engine) tidyQuery(page, query string) (string, bool) {
 	return text, true
 }
 
+// seenQuery is a saved address without the columns that the caller does not see.
+// An address that sorts or narrows by such a field is not for this caller.
+func (a *Engine) seenQuery(page, query string) (string, bool) {
+	r := a.resource(page)
+	if r == nil {
+		return query, true
+	}
+	q, _ := url.ParseQuery(query)
+	if a.hides(r, q) {
+		return "", false
+	}
+	main := a.main()
+	full, changed := main.resource(page), false
+	for i, list := range q["cols"] {
+		names := strings.Split(list, ",")
+		seen := slices.DeleteFunc(slices.Clone(names), func(name string) bool {
+			return full != nil && main.finds(full, name) && !a.finds(r, name)
+		})
+		if len(seen) != len(names) {
+			q["cols"][i], changed = strings.Join(seen, ","), true
+		}
+	}
+	if !changed {
+		return query, true
+	}
+	if q.Get("cols") == "" {
+		q.Del("cols")
+	}
+	return strings.TrimPrefix(address("", q), "?"), true
+}
+
 // savedViews lists what the caller saved and what the team shares, for one
 // page or for all of them. A view the caller could not open is left out.
 func (v *view) savedViews(page ...string) []Row {
@@ -79,6 +110,9 @@ func (v *view) savedViews(page ...string) []Row {
 			continue
 		}
 		query, ok := a.tidyQuery(at, argString(x, key(c.Query)))
+		if ok {
+			query, ok = a.seenQuery(at, query)
+		}
 		if !ok {
 			continue
 		}

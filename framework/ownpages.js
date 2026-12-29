@@ -130,9 +130,13 @@
   for(const old of all('input[name=gone]',e.target))old.remove()
   for(const id of gone){const input=document.createElement('input');input.type='hidden';input.name='gone';input.value=id;e.target.append(input)}
  },true)
- // Whoever chooses these leaves on purpose.
+ // Whoever chooses these leaves on purpose. When that is refused, the page warns
+ // again a little later.
+ let leaving=0
  document.addEventListener('click',e=>{
-  if(e.target.closest?.('[data-arrange] [data-arrange-leave]'))form().removeAttribute('data-dirty')
+  // With one of these keys the link opens elsewhere, and this page stays.
+  if(e.button||e.metaKey||e.ctrlKey||e.shiftKey||e.altKey)return
+  if(e.target.closest?.('[data-arrange] [data-arrange-leave]'))leaving=Date.now()
  })
  document.addEventListener('dragstart',e=>{
   const part=bar()&&e.target.closest?.('[data-arrange-part]')
@@ -164,5 +168,5 @@
  }
  document.addEventListener('DOMContentLoaded',begin)
  document.addEventListener('bk-refresh',begin)
- addEventListener('beforeunload',e=>{if(form()?.hasAttribute('data-dirty'))e.preventDefault()})
+ addEventListener('beforeunload',e=>{if(form()?.hasAttribute('data-dirty')&&Date.now()-leaving>5000)e.preventDefault()})
 })()

@@ -78,5 +78,5 @@ document.addEventListener('dragend',()=>{
  if(!tile)return
  const board=tile.closest('[data-order]'),order=all('[data-tile]',board).map(x=>x.dataset.tile)
  delete tile.dataset.moving;tile=null
- if(order.some((x,i)=>Number(x)!==i))submit(board.dataset.order,new URLSearchParams({order:order.join()}))
+ if(order.some((x,i)=>Number(x)!==i))submit(board.dataset.order,new URLSearchParams({order:order.join(),was:board.dataset.was||''}))
 })

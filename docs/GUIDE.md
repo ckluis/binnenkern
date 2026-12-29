@@ -893,7 +893,7 @@ Checkboxes with `data-pick`, links and folded lines keep working. A row with `da
 
 **Files.** `/export/orders` takes the same address and returns CSV with the same rows and columns. A role gets only its own records and fields, private fields stay out, and text that a spreadsheet would run as a formula is quoted.
 
-**Saved views.** Point `SavedViews` in app.json to a resource with a name, page, query, owner and two yes/no fields. People then save a list through `POST /views`, for themselves or for everyone. `savedViews` lists what the caller may open. Give no role access to that resource, since it also holds private views.
+**Saved views.** Point `SavedViews` in app.json to a resource with a name, page, query, owner and two yes/no fields. People then save a list through `POST /views`, for themselves or for everyone. `savedViews` lists what the caller may open. A shared list that sorts or narrows by a field the caller does not see is left out, and so is a hidden column. Give no role access to that resource, since it also holds private views.
 
 ```json
 "SavedViews": {"Resource": "saved_views", "Name": "viw_name", "Page": "viw_page", "Query": "viw_query",
@@ -3045,7 +3045,7 @@ An arrangement of a record counts for every record of that list. The one of the 
 
 The server draws the page for its reader as always, and moves the parts afterwards. So no arrangement shows something that the page would not show. A card asks again for each reader. A list and a report on it count only what that reader may see, a list that is narrowed or sorted by a field they do not see is not there, a field that their role does not see is left out, and so is a card with nothing left. Whoever arranges a page with such a card reads only that there is one, and keeps it when they save.
 
-With `Boards` in `OwnReports`, a dashboard takes lists and texts as well. In `ownBoard`, `Lists` has the lists to add, and `Card` is on a tile that is no report. `First` tells for whom this dashboard can open first.
+With `Boards` in `OwnReports`, a dashboard takes lists and texts as well. In `ownBoard`, `Lists` has the lists to add, and `Card` is on a tile that is no report. `First` tells for whom this dashboard can open first. Put `Mark` in `data-was` beside `data-order`, so that a drag from an older page is refused.
 
 ### Let people build reports and dashboards
 
