@@ -600,17 +600,19 @@ func (a *Engine) agreeing(s *State, r Resource, f Field, before, x Row) error {
 // records may use. The value they agree on can come from another record, such as
 // the customer of an order that its lines follow.
 func (a *Engine) inCommon(s *State) error {
-	if s.touched == nil {
-		return nil
-	}
-	for _, r := range a.model {
-		for _, f := range r.Fields {
+	for _, route := range slices.Sorted(maps.Keys(s.touched)) {
+		r := a.resource(route)
+		if r == nil {
+			continue
+		}
+		for i := range r.Fields {
+			f := &r.Fields[i]
 			if !f.Common {
 				continue
 			}
-			for _, id := range slices.Sorted(maps.Keys(s.touched[r.Route])) {
-				if x := s.find(r.Route, id); x != nil {
-					if e := a.agreeing(s, r, f, s.before(r.Route, id), x); e != nil {
+			for _, id := range slices.Sorted(maps.Keys(s.touched[route])) {
+				if x := s.find(route, id); x != nil {
+					if e := a.agreeing(s, *r, *f, s.before(route, id), x); e != nil {
 						return e
 					}
 				}
