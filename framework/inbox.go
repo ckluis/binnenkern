@@ -463,6 +463,11 @@ func (a *Engine) inbox() Row {
 		add(undone, x)
 	}
 	finish(undone)
+	rates := begin("rates", a.say("Exchange rates to look at"), "/inbox?source=rates")
+	for _, x := range a.ratesToSee() {
+		add(rates, x)
+	}
+	finish(rates)
 	wrong := begin("automations", a.say("Automations with a problem"), "/inbox?source=automations")
 	for _, x := range a.broken() {
 		add(wrong, x)

@@ -719,6 +719,7 @@ func (v *view) functions(ctx Row) template.FuncMap {
 		"meetings_of":       v.meetingsOf,
 		"agenda":            v.agenda,
 		"outside_calendars": func() (Row, error) { return v.a.outsideCalendars() },
+		"daily_rates":       func() (Row, error) { return v.a.showDailyRates() },
 		"feed":              func() (Row, error) { return v.a.feed("look") },
 		"languages":         v.languagesHere,
 		"zones":             func(on string) []zoneChoice { return commonZones(on, v.a.location().String()) },

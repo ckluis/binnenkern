@@ -256,6 +256,9 @@ func (a *Engine) applyOperation(s *State, r Resource, id int, input Row, runRule
 			return nil, err
 		}
 	}
+	if action != keptAction {
+		a.ownRate(r, before, x, input, create)
+	}
 	a.readClock(r, before, x)
 	a.fill(s, r, before, x, input, create)
 	if action != keptAction {

@@ -616,8 +616,11 @@ const portalForm = portalWord + "/form"
 // outsideName turns a login in the history into words. Only who may read the
 // contact sees which one it was.
 func (v *view) outsideName(login string) string {
-	if login == portalForm {
+	switch login {
+	case portalForm:
 		return v.a.say("Public form")
+	case ratesLogin:
+		return v.a.say("European Central Bank")
 	}
 	if route, id, _ := strings.Cut(strings.TrimPrefix(login, portalWord+"/"), "-"); strings.HasPrefix(login, portalWord+"/") && v.a.config.Portal.asks(v.a, route) {
 		if n := parseID(id); v.a.reads(route, n) {

@@ -330,6 +330,8 @@ type Config struct {
 	Offline map[string]Offline `json:"Offline,omitempty"`
 	// Paying lets customers pay a document online.
 	Paying *Paying `json:"Paying,omitempty"`
+	// DailyRates fills in exchange rates by itself, once somebody turns it on.
+	DailyRates *DailyRates `json:"DailyRates,omitempty"`
 	// Moves give a record another parent, with the work around it.
 	Moves map[string]Move `json:"Moves,omitempty"`
 	// Rounds are periods that repeat for every team, such as cycles.
@@ -535,7 +537,10 @@ type Options struct {
 	// microsoft.
 	MailAddresses map[string]string
 	// PaymentAddresses does the same for a provider of payments, for tests.
-	PaymentAddresses          map[string]string
+	PaymentAddresses map[string]string
+	// RatesAddress replaces where the daily exchange rates are read. It is for a
+	// relay of your own and for tests, and ends in a slash.
+	RatesAddress              string
 	StrictText, ReplayPrivacy bool
 	PrivacyKey                []byte
 	Protect                   bool
@@ -588,6 +593,7 @@ type Engine struct {
 	stopMail      context.CancelFunc
 	mailDone      chan struct{}
 	outsideRead   outsideReader
+	ratesRead     ratesReader
 	stopBoxes     context.CancelFunc
 	boxesDone     chan struct{}
 	boxWork       boxWork
@@ -1010,6 +1016,7 @@ func Open(o Options) (*Engine, error) {
 		a.startSends()
 		a.startRecordings()
 		a.startOutsideCalendars()
+		a.startDailyRates()
 		a.startOutside()
 		a.startPaying()
 		if a.group != nil && !o.ReadAPI {
@@ -1071,6 +1078,7 @@ func (a *Engine) Close() {
 		a.calling.close(a.opt.Calls, a.callRoom)
 	}
 	a.outsideRead.close()
+	a.ratesRead.close()
 	if a.stopSigned != nil {
 		a.stopSigned()
 		<-a.signedDone
@@ -1333,6 +1341,9 @@ func (a *Engine) checkModel() error {
 		return err
 	}
 	if err := a.checkAutomations(); err != nil {
+		return err
+	}
+	if err := a.checkDailyRates(); err != nil {
 		return err
 	}
 	if err := a.checkInbox(); err != nil {

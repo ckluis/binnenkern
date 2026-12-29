@@ -179,6 +179,9 @@ func main() {
 	if path := os.Getenv("BINNENKERN_PAYMENT_ADDRESSES"); path != "" {
 		readConfig(path, &o.PaymentAddresses)
 	}
+	if o.RatesAddress = os.Getenv("BINNENKERN_RATES_ADDRESS"); o.RatesAddress != "" && !strings.HasSuffix(o.RatesAddress, "/") {
+		o.RatesAddress += "/"
+	}
 	if !o.CheckOnly {
 		defer startCalls()()
 		o.Calls = callsHere
