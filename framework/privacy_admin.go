@@ -220,20 +220,20 @@ func (a *Engine) clearQuotes(ctx context.Context, tx *sql.Tx, c *cleanup) error 
 	if len(ids) == 0 || t == nil {
 		return nil
 	}
-	fields, texts := []string{}, make([]string, len(ids))
+	fields, texts, these := []string{}, make([]string, len(ids)), make([]string, len(ids))
 	for _, name := range []string{t.Messages.Quote, t.Messages.Proposal, t.Messages.Before} {
 		if name != "" {
 			fields = append(fields, name)
 		}
 	}
 	for i, id := range ids {
-		texts[i] = strconv.Itoa(id)
+		texts[i], these[i] = strconv.Itoa(id), string(encode([]Row{{"kind": t.messages.Alias, "id": id}}))
 	}
 	ns := a.db.schema
 	if _, e := tx.ExecContext(ctx, "UPDATE "+ns+"record_changes SET body=body-$1::text[] WHERE resource=$2 AND record_id=ANY($3::text[]::bigint[]) AND body ?| $1::text[]", fields, t.messages.Route, texts); e != nil {
 		return e
 	}
-	_, e := tx.ExecContext(ctx, `UPDATE `+ns+`commits SET events=(SELECT coalesce(jsonb_agg(CASE WHEN item->>'kind'=$1 AND item->>'id'=ANY($2::text[]) THEN item-'text'-'changes' ELSE item END ORDER BY ord),'[]') FROM jsonb_array_elements(events) WITH ORDINALITY AS e(item,ord)) WHERE jsonb_typeof(events)='array' AND events @> $3::jsonb`, t.messages.Alias, texts, encode([]Row{{"kind": t.messages.Alias}}))
+	_, e := tx.ExecContext(ctx, `UPDATE `+ns+`commits SET events=(SELECT coalesce(jsonb_agg(CASE WHEN item->>'kind'=$1 AND item->>'id'=ANY($2::text[]) THEN item-'text'-'changes' ELSE item END ORDER BY ord),'[]') FROM jsonb_array_elements(events) WITH ORDINALITY AS e(item,ord)) WHERE jsonb_typeof(events)='array' AND events @> ANY($3::text[]::jsonb[])`, t.messages.Alias, texts, these)
 	return e
 }
 

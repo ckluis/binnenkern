@@ -1276,7 +1276,7 @@ const readerBar={box:null,
   this.box=make('div','bk-text-bar bk-float');this.box.setAttribute('role','toolbar');this.box.setAttribute('aria-label',say('Comment'));this.box.append(b)
   float(text,this.box,range.getBoundingClientRect(),true)
  }}
-document.addEventListener('pointercancel',()=>{readerBar.pressed=false});document.addEventListener('pointerdown',e=>{if(!readerBar.box?.contains(e.target))readerBar.pressed=false},true);document.addEventListener('selectionchange',()=>readerBar.look());document.addEventListener('pointerup',()=>setTimeout(()=>readerBar.look(),0))
+document.addEventListener('pointercancel',()=>{textBar.down=readerBar.pressed=false;readerBar.look()});document.addEventListener('pointerdown',e=>{if(!readerBar.box?.contains(e.target))readerBar.pressed=false},true);document.addEventListener('selectionchange',()=>readerBar.look());document.addEventListener('pointerup',()=>setTimeout(()=>readerBar.look(),0))
 document.addEventListener('bk-text-menu',e=>{const {text,key,add}=e.detail;if(text.root.dataset.comments)add(say('Comment'),'',()=>remark(text,key,''))})
 // A comment leads to its words, and the words lead to their comments.
 document.addEventListener('click',e=>{
