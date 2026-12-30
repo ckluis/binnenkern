@@ -382,6 +382,8 @@ func (a *Engine) removable(route string) bool {
 	mention = mention || a.config.Assistant != nil && (a.config.Assistant.Chats.Resource == route || a.config.Assistant.Turns.Resource == route)
 	// A day of a series that is back at its usual time needs no record.
 	mention = mention || a.config.Calendar != nil && (a.config.Calendar.Changes.Resource == route || slices.Contains(a.config.Calendar.Outside.resources(), route))
+	// Who was skipped by a mailing gets another turn when it starts again.
+	mention = mention || a.config.Mail != nil && a.config.Mail.Mailings != nil && a.config.Mail.Mailings.Sent.Resource == route
 	_, due := a.config.Instalments[route]
 	_, planned := a.config.Spreads[route]
 	_, charged := a.config.Billings[route]

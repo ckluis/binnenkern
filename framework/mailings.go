@@ -55,7 +55,11 @@ type MailingSent struct {
 const (
 	mostMailWaits = 40
 	mostMailed    = 5000
-	mailingWord   = "\x01mailing"
+	// After so many in a row from the start, the mailing itself is wrong.
+	mostUnwritten = 5
+	// mailingRest is how long one rests that cannot be saved.
+	mailingRest = 10 * time.Minute
+	mailingWord = "\x01mailing"
 )
 
 func (a *Engine) checkMailings() error {
@@ -178,21 +182,24 @@ func (c *Mailings) next(a *Engine, s *State, x Row, most int) []Row {
 	of, mailing, member, day := r.field(c.Of), n.field(c.Sent.Mailing).Key, n.field(c.Sent.Member).Key, n.field(c.Sent.Day).Key
 	before := 0
 	for _, y := range s.where(r.Route, of.Key, x[of.Key]) {
-		if id := num(y["id"]); id < num(x["id"]) && id > before && len(s.where(n.Route, mailing, y["id"])) > 0 {
+		if id := num(y["id"]); id < num(x["id"]) && id > before && c.written(a, s, y["id"]) > 0 {
 			before = id
 		}
 	}
 	had, addresses := map[int]bool{}, map[string]bool{}
 	for _, y := range s.where(n.Route, mailing, x["id"]) {
 		had[num(y[member])] = true
-		if z := s.find(k.Route, num(y[member])); z != nil {
+		// Who was skipped keeps nobody else with that address from getting it.
+		if z := s.find(k.Route, num(y[member])); z != nil && y[n.field(c.Sent.Email).Key] != nil {
 			_, _, address := c.person(a, s, z)
 			addresses[address] = true
 		}
 	}
 	last := map[int]string{}
 	for _, y := range s.where(n.Route, mailing, float64(before)) {
-		last[num(y[member])] = argString(y, day)
+		if y[n.field(c.Sent.Email).Key] != nil {
+			last[num(y[member])] = argString(y, day)
+		}
 	}
 	until := a.day(-num(x[r.field(c.Days).Key]))
 	stopped := c.stopped(a, s)
@@ -214,6 +221,35 @@ func (c *Mailings) next(a *Engine, s *State, x Row, most int) []Row {
 		out = append(out, y)
 	}
 	return out
+}
+
+// written counts the emails of a mailing. Who was skipped has none.
+func (c *Mailings) written(a *Engine, s *State, mailing any) (out int) {
+	n := a.resource(c.Sent.Resource)
+	for _, y := range s.where(n.Route, n.field(c.Sent.Mailing).Key, mailing) {
+		if y[n.field(c.Sent.Email).Key] != nil {
+			out++
+		}
+	}
+	return out
+}
+
+// restarts lets a mailing that starts again try those it skipped. What was wrong
+// may be repaired by now.
+func (a *Engine) restarts(s *State, r Resource, before, x Row) {
+	if a.config.Mail == nil || a.config.Mail.Mailings == nil || r.Route != a.config.Mail.Mailings.Resource {
+		return
+	}
+	c, status := a.config.Mail.Mailings, r.field(a.config.Mail.Mailings.Status).Key
+	if before == nil || x[status] != c.Live || before[status] == c.Live {
+		return
+	}
+	n := a.resource(c.Sent.Resource)
+	for _, y := range slices.Clone(s.where(n.Route, n.field(c.Sent.Mailing).Key, x["id"])) {
+		if y[n.field(c.Sent.Email).Key] == nil {
+			s.remove(n.Route, num(y["id"]))
+		}
+	}
 }
 
 // without counts who gets no email because nobody knows an address of theirs
@@ -268,7 +304,10 @@ func (a *Engine) runMailings() (bool, error) {
 	if e != nil {
 		return false, e
 	}
-	idle := !slices.ContainsFunc(c.going(a, &a.state), func(x Row) bool { return len(c.next(a, &a.state, x, 1)) > 0 })
+	busy := func(x Row) bool {
+		return a.now().Sub(a.mailingsHeld[num(x["id"])]) >= mailingRest && len(c.next(a, &a.state, x, 1)) > 0
+	}
+	idle := !slices.ContainsFunc(c.going(a, &a.state), busy)
 	release()
 	if idle {
 		return false, nil
@@ -280,29 +319,41 @@ func (a *Engine) runMailings() (bool, error) {
 	defer done()
 	a.principal, a.origin = "worker", "mailings"
 	n := a.writer().resource(c.Sent.Resource)
-	if len(a.state.where(n.Route, n.field(c.Sent.Day).Key, a.day(0))) >= c.Daily || c.waiting(a) >= mostMailWaits {
+	today := 0
+	for _, y := range a.state.where(n.Route, n.field(c.Sent.Day).Key, a.day(0)) {
+		if y[n.field(c.Sent.Email).Key] != nil {
+			today++
+		}
+	}
+	if today >= c.Daily || c.waiting(a) >= mostMailWaits {
 		return false, nil
 	}
 	list := c.going(a, &a.state)
 	// The one that wrote the least goes first, so that a long one holds up no others.
-	wrote := func(x Row) int { return len(a.state.where(n.Route, n.field(c.Sent.Mailing).Key, x["id"])) }
+	wrote := func(x Row) int { return c.written(a, &a.state, x["id"]) }
 	slices.SortStableFunc(list, func(x, y Row) int { return cmp.Compare(wrote(x), wrote(y)) })
-	for _, x := range list {
-		if len(c.next(a, &a.state, x, 1)) == 0 {
-			continue
-		}
-		s, e := a.nextMailing(c, x)
-		if e == nil {
-			return true, a.commit(s)
-		}
-		// This one cannot even be stopped. The others go on.
-		log.Printf("mailings: %s %d: %v", c.Resource, num(x["id"]), e)
+	i := slices.IndexFunc(list, busy)
+	if i < 0 {
+		return false, nil
 	}
-	return false, nil
+	s, e := a.nextMailing(c, list[i])
+	if e == nil {
+		e = a.commit(s)
+	}
+	if e != nil {
+		// Not even the reason could be noted. It rests, and the others go on.
+		log.Printf("mailings: %s %d: %v", c.Resource, num(list[i]["id"]), e)
+		if a.mailingsHeld == nil {
+			a.mailingsHeld = map[int]time.Time{}
+		}
+		a.mailingsHeld[num(list[i]["id"])] = a.now()
+	}
+	return true, nil
 }
 
 // nextMailing writes to the next one on the list. Whoever it cannot write to is
-// skipped with the reason, and a mailing that can go to nobody is halted.
+// skipped with the reason. A mailing that can go to nobody is halted, and so is
+// one that skipped the first few on its list.
 func (a *Engine) nextMailing(c *Mailings, x Row) (State, error) {
 	why := a.mailingFault(a.main(), c, x)
 	if why == nil {
@@ -311,12 +362,18 @@ func (a *Engine) nextMailing(c *Mailings, x Row) (State, error) {
 		if why = a.mailOne(&s, c, x, member); why == nil {
 			return s, nil
 		}
+		if c.written(a, &a.state, x["id"]) == 0 && len(a.state.where(c.Sent.Resource, a.resource(c.Sent.Resource).field(c.Sent.Mailing).Key, x["id"])) >= mostUnwritten-1 {
+			return a.haltMailing(c, x, why)
+		}
 		s = a.state.clone()
 		in := Row{c.Sent.Mailing: x["id"], c.Sent.Member: member["id"], c.Sent.Day: a.day(0), c.Sent.Problem: a.reason(c.Sent.Resource, c.Sent.Problem, why)}
 		if _, e := a.writer().applyDocument(&s, *a.writer().resource(c.Sent.Resource), 0, in, true, keptAction); e == nil {
 			return s, nil
 		}
 	}
+	return a.haltMailing(c, x, why)
+}
+func (a *Engine) haltMailing(c *Mailings, x Row, why error) (State, error) {
 	s, w := a.state.clone(), a.writer()
 	r := w.resource(c.Resource)
 	if _, e := w.runOn(&s, r, x, c.Halt, nil); e != nil {
@@ -360,7 +417,11 @@ func (a *Engine) mailOne(s *State, c *Mailings, x, member Row) error {
 	write := func(name string) string {
 		return said.saying(said.resource(route), who, author, first, argString(x, r.field(name).Key))
 	}
-	in := Row{m.Emails.About: joinRecord(route, id), m.Emails.Author: float64(author), m.Emails.At: at.Format(time.RFC3339Nano), m.Emails.To: joinAddresses(list), m.Emails.Subject: cut(m.Emails.Subject, strings.Join(strings.Fields(write(c.Subject)), " ")), m.Emails.Body: cut(m.Emails.Body, write(c.Body)),
+	subject := strings.Join(strings.Fields(write(c.Subject)), " ")
+	if subject == "" {
+		return fmt.Errorf("the subject is empty for this person")
+	}
+	in := Row{m.Emails.About: joinRecord(route, id), m.Emails.Author: float64(author), m.Emails.At: at.Format(time.RFC3339Nano), m.Emails.To: joinAddresses(list), m.Emails.Subject: cut(m.Emails.Subject, subject), m.Emails.Body: cut(m.Emails.Body, write(c.Body)),
 		m.Emails.Status: mailQueued, m.Emails.Tries: 0.0, m.Emails.Next: at.Add(mailHold).Format(time.RFC3339Nano)}
 	y, e := m.full.applyDocument(s, *m.r, 0, in, true, keptAction)
 	if e != nil {

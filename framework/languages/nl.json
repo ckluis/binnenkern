@@ -3307,5 +3307,6 @@
   "a form has up to {1} questions": "een formulier heeft hoogstens {1} vragen",
   "only one question can go to {1}": "er kan maar één vraag naar {1} gaan",
   "the form has no questions": "het formulier heeft geen vragen",
-  "too much goes to {1}. Ask less, or choose another field for some questions": "er gaat te veel naar {1}. Vraag minder, of kies voor sommige vragen een ander veld"
+  "too much goes to {1}. Ask less, or choose another field for some questions": "er gaat te veel naar {1}. Vraag minder, of kies voor sommige vragen een ander veld",
+  "the subject is empty for this person": "het onderwerp is leeg voor deze persoon"
 }

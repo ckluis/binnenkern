@@ -619,6 +619,7 @@ type Engine struct {
 	stopSends          context.CancelFunc
 	stopMailings       context.CancelFunc
 	mailingsDone       chan struct{}
+	mailingsHeld       map[int]time.Time
 	sendsDone          chan struct{}
 	stopOutside        context.CancelFunc
 	outsideDone        chan struct{}

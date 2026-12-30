@@ -457,6 +457,7 @@ func (a *Engine) applyOperation(s *State, r Resource, id int, input Row, runRule
 	}
 	a.frees(s, r, before, x)
 	a.renewed(s, r, before, x)
+	a.restarts(s, r, before, x)
 	if err := a.closesTree(s, r, before, x); err != nil {
 		return nil, err
 	}

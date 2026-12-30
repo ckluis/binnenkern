@@ -1692,7 +1692,7 @@ The connection has to be encrypted, with `"security": "starttls"`, which is the 
 - **One after the other:** a second email goes `Days` after the one before it, to whoever got that one and is still in `Scope`.
 - **Actions:** `Reach` runs on a member when an email is written, and `Hear` when they answer that email. An automatic answer does not count.
 - **How it stops:** each email has a link below it and the headers `List-Unsubscribe` and `List-Unsubscribe-Post`. The link opens a page with a button, because some mail programs open every link. After that, `Stops` is set on everybody with that address, and an email that still waits is not sent.
-- **When it cannot work:** without a mail server or an `Address` nothing goes out, because nobody could stop it. The action `Halt` stops it, with the reason in `Problem`, and other mailings go on. When it cannot be written for one person, that person is skipped, with the reason in `Problem` of `Sent`.
+- **When it cannot work:** without a mail server or an `Address` nothing goes out, because nobody could stop it. The action `Halt` stops it, with the reason in `Problem`, and other mailings go on. When it cannot be written for one person, that person is skipped, with the reason in `Problem` of `Sent`. It stops when nobody of the first five could get it. Starting it again also tries those who were skipped.
 - **Others first:** an email to one person goes before the ones to a list, and no more than 40 of those wait at a time.
 - `mailing ID` gives a page the counts `sent`, `waiting`, `failed`, `answered` and `next`, and a `fault` before anything went out.
 
