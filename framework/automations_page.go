@@ -317,7 +317,7 @@ func (a *Engine) tryAutomation(x automation) (Row, error) {
 		}
 		out["records"], row = records, fit[len(fit)-1]
 	}
-	lines, e := a.takeSteps(&s, c, r, num(row["id"]), nil, Row{"id": 0.0, c.person: float64(a.actor.User)}, x.Then)
+	lines, e := a.takeSteps(&s, c, r, num(row["id"]), nil, Row{"id": 0.0, c.person: float64(a.actor.User), c.rule: string(encode(x))}, x.Then)
 	if e != nil {
 		out["problem"] = a.inWords(e.Error())
 	}
@@ -366,7 +366,7 @@ func (a *Engine) automations() []Row {
 		if last != nil {
 			at = argString(last, c.at)
 		}
-		out = append(out, Row{"id": num(rule["id"]), "name": argString(rule, c.name), "on": rule[c.on] == true, "of": x.Of, "words": a.ruleWords(x),
+		out = append(out, Row{"id": num(rule["id"]), "name": argString(rule, c.name), "on": rule[c.on] == true, "of": x.Of, "words": a.ruleWords(x), "tells": tells(x.Then),
 			"done": tally[runDone], "failed": tally[runFailed], "waiting": tally[runWaiting], "last": at, "problem": problem, "by": a.named(num(rule[c.person]))})
 	}
 	slices.SortStableFunc(out, func(x, y Row) int {
@@ -471,6 +471,8 @@ func (a *Engine) ruleWords(x automation) string {
 	switch w.Kind {
 	case "created":
 		start = a.sayWith("When {1} is added", one)
+	case "any":
+		start = a.sayWith("When anything changes on {1}", one)
 	case "fits":
 		start = a.sayWith("When {1} starts to fit", one)
 	case "changed":
@@ -615,6 +617,14 @@ func (a *Engine) stepWords(r *Resource, step automationStep) string {
 			}
 		}
 		return a.say("call a service")
+	case "event":
+		name := a.say("a service")
+		if d := a.automating().dialing(); d != nil {
+			if x := a.state.find(d.services.Route, step.Service); x != nil {
+				name = argString(x, d.title)
+			}
+		}
+		return a.eventWords(r, step, name)
 	case "choose":
 		var ways []string
 		for i, b := range step.Branches {
@@ -682,7 +692,7 @@ func (a *Engine) automation(id int, draft, of string) (Row, error) {
 	fields, w := a.ruleFields(r, testable), x.When
 	out["fields"], out["talks"] = fields, a.config.Discussions != nil
 	kinds := []Row{}
-	for _, k := range [][2]string{{"created", "One is added"}, {"changed", "A field changes"}, {"fits", "One starts to meet the conditions"}, {"date", "A date comes near or passes"}, {"every", "On a fixed day"}} {
+	for _, k := range [][2]string{{"created", "One is added"}, {"changed", "A field changes"}, {"any", "Anything on it changes"}, {"fits", "One starts to meet the conditions"}, {"date", "A date comes near or passes"}, {"every", "On a fixed day"}} {
 		kinds = append(kinds, Row{"value": k[0], "label": a.say(k[1]), "on": k[0] == w.Kind})
 	}
 	when := Row{"kinds": kinds, "kind": w.Kind, "field": w.Field, "every": w.Every, "on": w.On, "days": max(w.Days, -w.Days), "side": "after", "to": a.chosenIn(fields, w.Field, w.To)}
@@ -778,7 +788,7 @@ func (a *Engine) stepRows(r *Resource, route string, fields, own []Row, list []a
 		for _, p := range a.people() {
 			people = append(people, Row{"id": p.id, "name": p.name, "on": slices.Contains(step.People, p.id)})
 		}
-		steps = append(steps, Row{"at": here, "inside": at != "", "many": len(list) > 1, "branches": branches, "otherwise": otherwise, "to": step.To, "subject": step.Subject, "document": step.Document, "service": step.Service, "method": step.Method, "path": step.Path, "send": send,
+		steps = append(steps, Row{"at": here, "inside": at != "", "many": len(list) > 1, "branches": branches, "otherwise": otherwise, "to": step.To, "subject": step.Subject, "document": step.Document, "service": step.Service, "method": step.Method, "path": step.Path, "send": send, "event": a.eventRows(r, step.Event),
 			"n": i, "place": i + 1, "do": step.Do, "field": step.Field, "action": step.Action, "create": step.Create, "text": step.Text, "people": people, "values": values, "rest": rest})
 	}
 	return steps

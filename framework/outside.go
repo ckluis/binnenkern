@@ -123,12 +123,14 @@ type access struct {
 	Address string `json:"address"`
 	Header  string `json:"header,omitempty"`
 	Value   string `json:"value,omitempty"`
+	// Sign is a key that both sides know, to prove who a call comes from.
+	Sign string `json:"sign,omitempty"`
 }
 
 // without takes the address and the key out of what a service says. It may
 // repeat only the last word of a key, or only the path of the address.
 func (x access) without(text string) string {
-	list := append(strings.Fields(x.Value), x.Value, x.Address)
+	list := append(strings.Fields(x.Value), x.Value, x.Address, x.Sign)
 	if u, e := url.Parse(x.Address); e == nil {
 		list = append(list, u.RequestURI(), u.EscapedPath(), u.Path, u.RawQuery)
 	}
@@ -146,7 +148,9 @@ type callRequest struct {
 	Method string `json:"method"`
 	Path   string `json:"path,omitempty"`
 	Key    string `json:"key"`
-	Body   string `json:"body"`
+	Body   string `json:"body,omitempty"`
+	// Sealed is the body of an event, encrypted until it goes out.
+	Sealed string `json:"sealed,omitempty"`
 }
 
 // serviceKey is a file next to the files that people add. It is never in the
@@ -337,6 +341,11 @@ func (a *Engine) ring(ctx context.Context, x access, q callRequest) (string, err
 	if x.Header != "" {
 		req.Header.Set(x.Header, x.Value)
 	}
+	if x.Sign != "" {
+		stamp := strconv.FormatInt(time.Now().Unix(), 10)
+		req.Header.Set("X-BK-Time", stamp)
+		req.Header.Set("X-BK-Signature", signature(x.Sign, stamp, q.Body))
+	}
 	client := a.serviceClient(base)
 	res, e := client.Do(req)
 	if e != nil {
@@ -413,13 +422,20 @@ func joinPath(base *url.URL, path string) (*url.URL, error) {
 
 // The step
 
-func (a *Engine) proveCall(r *Resource, step automationStep) error {
+func (a *Engine) proveService(id int) error {
 	d := a.main().automating().dialing()
 	if d == nil {
 		return fmt.Errorf("this application calls no services")
 	}
-	if d.full.state.find(d.services.Route, step.Service) == nil {
+	if d.full.state.find(d.services.Route, id) == nil {
 		return fmt.Errorf("choose the service to call")
+	}
+	return nil
+}
+
+func (a *Engine) proveCall(r *Resource, step automationStep) error {
+	if e := a.proveService(step.Service); e != nil {
+		return e
 	}
 	if step.Method != "" && !slices.Contains(callMethods, step.Method) {
 		return fmt.Errorf("a call is one of %s", strings.Join(callMethods, ", "))
@@ -675,6 +691,8 @@ func (a *Engine) claimCalls() ([]claimedCall, error) {
 			continue
 		} else if c.x, e = a.openAccess(argString(service, d.host), argString(service, d.secret)); e != nil {
 			c.fault = &callFault{text: e.Error()}
+		} else if e = a.main().unsealBody(&c.q, num(x[d.service])); e != nil {
+			c.fault = &callFault{text: e.Error()}
 		}
 		changed = true
 		if e := a.changeCall(&s, d, c.id, func(y Row) {
@@ -803,11 +821,11 @@ func (a *Engine) services() []Row {
 		return out
 	}
 	for _, x := range a.state.all(d.services.Route) {
-		id, problem, header := num(x["id"]), "", ""
+		id, problem, header, signs := num(x["id"]), "", "", false
 		if y, e := a.openAccess(argString(x, d.host), argString(x, d.secret)); e != nil {
 			problem = sentence(e.Error())
 		} else {
-			header = y.Header
+			header, signs = y.Header, y.Sign != ""
 		}
 		failed, last, tested := 0, "", Row(nil)
 		for _, y := range a.state.where(d.calls.Route, d.service, float64(id)) {
@@ -817,7 +835,7 @@ func (a *Engine) services() []Row {
 				failed++
 			}
 		}
-		out = append(out, Row{"id": id, "name": argString(x, d.title), "host": argString(x, d.host), "header": header, "repeats": x[d.repeats] == true, "rules": a.rulesOf(c, id), "failed": failed, "last": last, "problem": problem, "tested": tested})
+		out = append(out, Row{"id": id, "name": argString(x, d.title), "host": argString(x, d.host), "header": header, "signs": signs, "repeats": x[d.repeats] == true, "rules": a.rulesOf(c, id), "failed": failed, "last": last, "problem": problem, "tested": tested})
 	}
 	slices.SortStableFunc(out, func(x, y Row) int {
 		return strings.Compare(strings.ToLower(x["name"].(string)), strings.ToLower(y["name"].(string)))
@@ -831,7 +849,7 @@ func (a *Engine) rulesOf(c *automating, service int) []string {
 	var uses func([]automationStep) bool
 	uses = func(list []automationStep) bool {
 		return slices.ContainsFunc(list, func(x automationStep) bool {
-			return x.Do == "call" && x.Service == service || slices.ContainsFunc(x.Branches, func(b automationBranch) bool { return uses(b.Then) })
+			return (x.Do == "call" || x.Do == "event") && x.Service == service || slices.ContainsFunc(x.Branches, func(b automationBranch) bool { return uses(b.Then) })
 		})
 	}
 	for _, rule := range a.state.all(c.rules.Route) {
@@ -950,6 +968,14 @@ func (a *Engine) changeService(in Row) (Row, error) {
 		}
 	} else if x.Value != "" {
 		return nil, fmt.Errorf("choose the header that the key goes in")
+	}
+	switch x.Sign = strings.TrimSpace(argString(in, "sign")); {
+	case x.Sign == "" && argString(in, "unsigned") != "true" && was.Sign != "":
+		if x.Sign = was.Sign; hostPort(u) != host {
+			return nil, fmt.Errorf("this is another host, so enter the key again")
+		}
+	case x.Sign != "" && (len(x.Sign) < 16 || len(x.Sign) > 200):
+		return nil, fmt.Errorf("a key to sign with has 16 to 200 characters")
 	}
 	sealed, e := a.sealAccess(hostPort(u), x)
 	if e != nil {

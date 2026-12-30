@@ -36,7 +36,7 @@ func newStandIn(t *testing.T) *standIn {
 		if len(x.code) > 0 {
 			code, x.code = x.code[0], x.code[1:]
 		}
-		x.got = append(x.got, map[string]string{"method": r.Method, "path": r.URL.RequestURI(), "key": r.Header.Get("Idempotency-Key"), "token": r.Header.Get("X-Token"), "body": string(raw)})
+		x.got = append(x.got, map[string]string{"method": r.Method, "path": r.URL.RequestURI(), "key": r.Header.Get("Idempotency-Key"), "token": r.Header.Get("X-Token"), "stamp": r.Header.Get("X-BK-Time"), "signed": r.Header.Get("X-BK-Signature"), "body": string(raw)})
 		x.mu.Unlock()
 		if code == 0 {
 			// It takes the call and breaks off without an answer.

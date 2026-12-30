@@ -58,8 +58,9 @@ type automation struct {
 	Then []automationStep `json:"then"`
 }
 type automationWhen struct {
-	// Kind is created, changed, fits, date or every. With fits a run starts when
-	// a record begins to meet the conditions.
+	// Kind is created, changed, any, fits, date or every. With any a run starts
+	// when anything on a record changes, and with fits when a record begins to
+	// meet the conditions.
 	Kind  string `json:"kind"`
 	Field string `json:"field,omitempty"`
 	// To limits a change to these new values.
@@ -75,7 +76,7 @@ type automationTest struct {
 	Values []string `json:"values,omitempty"`
 }
 type automationStep struct {
-	// Do is set, turns, run, create, write, email, call or choose.
+	// Do is set, turns, run, create, write, email, call, event or choose.
 	Do string `json:"do"`
 	// Values are what set and create fill in. A text such as $tsk_name takes a
 	// value of the record, and $in7days a day from now.
@@ -99,6 +100,8 @@ type automationStep struct {
 	Method  string           `json:"method,omitempty"`
 	Path    string           `json:"path,omitempty"`
 	Send    []automationPart `json:"send,omitempty"`
+	// Event is what an event holds. Its Service gets it.
+	Event *eventStep `json:"event,omitempty"`
 	// Branches are for choose. The first one that fits does its steps, and the
 	// others do nothing.
 	Branches []automationBranch `json:"branches,omitempty"`
@@ -245,7 +248,7 @@ func (a *Engine) proveAutomation(x automation) error {
 		return fmt.Errorf("automations cannot follow %s", inside(a.labelOf(x.Of)))
 	}
 	switch w.Kind {
-	case "created":
+	case "created", "any":
 	case "fits":
 		if len(x.If) == 0 {
 			return fmt.Errorf("add a condition, so that it is clear when a record starts to fit")
@@ -439,6 +442,8 @@ func (a *Engine) proveStep(r *Resource, step automationStep) error {
 		return a.proveLetter(r, step)
 	case "call":
 		return a.proveCall(r, step)
+	case "event":
+		return a.proveEvent(r, step)
 	default:
 		return fmt.Errorf("choose what to do")
 	}
@@ -534,6 +539,8 @@ func (a *Engine) starts(r *Resource, x automation, before, after Row) bool {
 	switch x.When.Kind {
 	case "created":
 		return before == nil && a.meets(r, x, after)
+	case "any":
+		return before != nil && moved(r, before, after) && a.meets(r, x, after)
 	case "fits":
 		return !a.meets(r, x, before) && a.meets(r, x, after)
 	case "changed":
@@ -545,6 +552,16 @@ func (a *Engine) starts(r *Resource, x automation, before, after Row) bool {
 			return false
 		}
 		return a.meets(r, x, after)
+	}
+	return false
+}
+
+// moved tells whether something on a record changed that a rule can see.
+func moved(r *Resource, before, after Row) bool {
+	for i := range r.Fields {
+		if f := &r.Fields[i]; f.Key != "version" && !f.Private && !sameValue(before[f.Key], after[f.Key]) {
+			return true
+		}
 	}
 	return false
 }
@@ -992,6 +1009,8 @@ func (a *Engine) takeStep(s *State, c *automating, r *Resource, row, run, rule R
 		return a.writeFor(s, c, r, row, rule, step)
 	case "call":
 		return a.callFor(s, c, r, row, run, rule, step)
+	case "event":
+		return a.sendEvent(s, c, r, row, run, rule, step)
 	case "write":
 		text := inBraces.ReplaceAllStringFunc(step.Text, func(m string) string {
 			f := r.spoken(m)

@@ -35,6 +35,16 @@
   if(part(s,'document')?.checked)x.document=true
   const send=all('[data-rule-send]',s).map(p=>({name:text(p,'key').trim(),text:text(p,'say')}))
   if(send.length)x.send=send
+  // An event holds the fields that are ticked, for the record and for its lines.
+  if(x.do==='event'){
+   const parts=all('[data-rule-event]',s).map(p=>({of:p.dataset.ruleEvent,lines:'lines' in p.dataset,fields:read(p,'fields'),personal:read(p,'personal')}))
+   x.event={}
+   for(const {of,lines,fields,personal} of parts){
+    const y={};if(fields.length)y.fields=fields;if(personal.length)y.personal=personal
+    if(!lines)Object.assign(x.event,y)
+    else if(fields.length||personal.length)(x.event.lines||=[]).push({of,...y})
+   }
+  }
   const people=read(s,'people').map(Number)
   if(people.length)x.people=people
   const values={}
@@ -54,7 +64,7 @@
   const box=holder(x),list=inside(form,rule,box)[kind==='data-rule-step'?'then':'if'],i=within(box,kind).indexOf(x)
   return {list,i,at:box===form?'':box.dataset.at+(kind==='data-rule-step'?'_':'-')}
  }
- const fresh={email:()=>({do:'email',subject:'',text:''}),call:()=>({do:'call',send:[{name:'text',text:''}]}),choose:()=>({do:'choose',branches:[{if:[{field:'',op:''}],then:[{do:'set'}]},{if:[],then:[{do:'set'}]}]})}
+ const fresh={event:()=>({do:'event',event:{}}),email:()=>({do:'email',subject:'',text:''}),call:()=>({do:'call',send:[{name:'text',text:''}]}),choose:()=>({do:'choose',branches:[{if:[{field:'',op:''}],then:[{do:'set'}]},{if:[],then:[{do:'set'}]}]})}
  function ruleOf(form){
   const when=one('[data-rule-when]',form),w={kind:text(when,'kind')}
   for(const k of ['field','every','on'])if(text(when,k))w[k]=text(when,k)
@@ -93,7 +103,7 @@
   if(!form||e.target.name==='name')return
   const rule=ruleOf(form),name=e.target.dataset.rulePart
   // What was chosen for another kind of record means nothing here.
-  if(name==='of'){rule.when={kind:rule.when.kind};rule.if=[];rule.then=[{do:'set'}]}
+  if(name==='of'){rule.when={kind:rule.when.kind};rule.if=[];const was=JSON.parse(form.elements.rule.value||'{}').then?.[0];rule.then=[was?.do==='event'?{do:'event',service:was.service,event:{}}:{do:'set'}]}
   if(name==='kind')rule.when={kind:rule.when.kind}
   if(name==='every')delete rule.when.on
   const test=spot(form,rule,e.target.closest('[data-rule-test]'),'data-rule-test'),step=spot(form,rule,e.target.closest('[data-rule-step]'),'data-rule-step'),value=e.target.closest('[data-rule-value]')
