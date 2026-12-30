@@ -152,16 +152,18 @@ func (a *Engine) startObservation() {
 	}()
 }
 func (a *Engine) sendObservation(e Observation) {
-	if a.rec == nil {
+	// The engine can close meanwhile.
+	rec := a.rec
+	if rec == nil {
 		return
 	}
 	if e.Trace == "" {
 		e.Trace = rand.Text()
 	}
 	select {
-	case a.rec.inbox <- e:
+	case rec.inbox <- e:
 	default:
-		a.rec.dropped.Add(1)
+		rec.dropped.Add(1)
 	}
 }
 func (m *meterWriter) mark(stage string) {

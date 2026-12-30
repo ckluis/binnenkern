@@ -15,7 +15,9 @@ import (
 )
 
 // Each slot always belongs to exactly one host. Never repoint a live engine,
-// reuse a SQL session across tenants, or close an engine serving a request.
+// reuse a SQL session across tenants, or close an
+// engine serving a request, unless the workspace was stopped: then those end,
+// and a save that is under way is there completely or not at all.
 type resident struct {
 	handler http.Handler
 	close   func()

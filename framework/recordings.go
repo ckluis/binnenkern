@@ -2,6 +2,7 @@ package binnenkern
 
 import (
 	"cmp"
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -638,7 +639,21 @@ func (a *Engine) sendRecording(w http.ResponseWriter, r *http.Request, who Ident
 	h.Set("Cross-Origin-Resource-Policy", "same-origin")
 	h.Set("Cache-Control", "private, no-store")
 	_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(time.Hour))
-	http.ServeContent(w, r, "", time.Time{}, io.NewSectionReader(in, 0, in.size))
+	http.ServeContent(w, r, "", time.Time{}, &endingReader{io.NewSectionReader(in, 0, in.size), r.Context()})
+}
+
+// endingReader stops a long download when its request ends, such as when
+// somebody stops the workspace.
+type endingReader struct {
+	io.ReadSeeker
+	ctx context.Context
+}
+
+func (r *endingReader) Read(b []byte) (int, error) {
+	if e := r.ctx.Err(); e != nil {
+		return 0, e
+	}
+	return r.ReadSeeker.Read(b)
 }
 
 func (a *Engine) deleteRecording(who Identity, id int) error {

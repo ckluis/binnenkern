@@ -264,13 +264,20 @@ func TestSignUp(t *testing.T) {
 	g.post("/app/join", 200, "key", keyOf(join), "password", testWords)
 	g = p.signed("10.0.0.1", "ann@harbour.example", testWords)
 	holds(t, g.get("/app/access", 200).body, "Ann Lee")
-	if v, e := p.a.health(t.Context(), true); e != nil || v.LastUse != x.clock().Format(time.DateOnly) {
-		t.Fatal(v, e)
-	}
 	g.header["Accept"] = "application/json"
 	holds(t, g.get("/api/firm", 200).body, "Söhne")
 	if body := strings.TrimSpace(g.get("/api/accounts", 200).body); body != "[]" {
 		t.Fatal("a new workspace has customers of somebody else: ", body)
+	}
+	// Signing out does not take away the last day of use, and the key of a
+	// program is not somebody who uses it.
+	for _, text := range []string{"DELETE FROM @access_session", `UPDATE @access_account SET body=body||'{"seen":"2031-01-02T09:00:00Z"}'`, `INSERT INTO @access_account(login,body) VALUES('robot','{"program":true,"role":"admin","seen":"2032-01-02T09:00:00Z"}')`} {
+		if _, e := p.a.db.Exec(strings.ReplaceAll(text, "@", p.a.db.schema)); e != nil {
+			t.Fatal(e)
+		}
+	}
+	if v, e := p.a.health(t.Context(), true); e != nil || v.LastUse != "2031-01-02" {
+		t.Fatal(v, e)
 	}
 	// From then on the link of the email only shows the way.
 	if out = x.do("10.0.0.1", "POST", "/start", "key", key); out.to != "http://harbour-sohne.localhost:8200/app/login" {

@@ -47,7 +47,7 @@ The desk shows for each workspace what goes wrong in it, with a sentence for eve
 | Schedules | Schedules whose last run left something undone | From one |
 | Server errors | Answers with a code of 500 or more in the last 24 hours, since the server started | From five |
 | Database | How often PostgreSQL could not do its work in those 24 hours, for example without room on the disk or without a free connection. A save that fails so gives a message and no server error, so it is counted apart | From one |
-| Last use | The last day on which somebody signed in, used a session that is still open, or saved something. Where sign-ins come from a gateway or an identity file, only saving counts | Never |
+| Last use | The last day on which somebody signed in, used a session that is still open, or saved something. The key of a program counts only when it saves. Where sign-ins come from a gateway or an identity file, only saving counts | Never |
 | Size | What the workspace takes in PostgreSQL, without its files | Never |
 | Room | The records in memory as a part of `MaxResidentRows`. Above that limit a workspace does not open again. With several companies it is the fullest one, and for all but the first it is an estimate of PostgreSQL | From 90% |
 

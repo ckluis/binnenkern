@@ -156,7 +156,7 @@ func (a *Engine) healthIn(ctx context.Context, v *Health, schema, since string) 
 	}
 	v.Bytes += size
 	used := "SELECT coalesce(to_char(max(recorded) AT TIME ZONE 'UTC','YYYY-MM-DD'),'') FROM (SELECT recorded,origin FROM " + ns + "commits ORDER BY revision DESC LIMIT 2000) x WHERE origin ~ '^(POST|PATCH|PUT|DELETE) '"
-	for _, look := range []struct{ table, text string }{{"commits", used}, {"access_account", "SELECT coalesce(max(left(body->>'seen',10)),'') FROM " + ns + "access_account"}, {"access_session", "SELECT coalesce(to_char(max(seen) AT TIME ZONE 'UTC','YYYY-MM-DD'),'') FROM " + ns + "access_session"}} {
+	for _, look := range []struct{ table, text string }{{"commits", used}, {"access_account", "SELECT coalesce(max(left(body->>'seen',10)),'') FROM " + ns + "access_account WHERE NOT coalesce((body->>'program')::boolean,false)"}, {"access_session", "SELECT coalesce(to_char(max(seen) AT TIME ZONE 'UTC','YYYY-MM-DD'),'') FROM " + ns + "access_session"}} {
 		ok, e := there(look.table)
 		if e != nil {
 			return e
