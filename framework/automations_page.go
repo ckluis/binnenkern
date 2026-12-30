@@ -22,7 +22,14 @@ func (a *Engine) mayAutomate() bool {
 }
 
 func (a *Engine) automationsHTTP(w http.ResponseWriter, r *http.Request, editor bool) bool {
-	if r.URL.Path != "/api/automations" || a.main().config.Automations == nil {
+	if a.main().config.Automations == nil {
+		return false
+	}
+	if r.URL.Path == "/api/automations/press" {
+		a.pressHTTP(w, r, editor)
+		return true
+	}
+	if r.URL.Path != "/api/automations" {
 		return false
 	}
 	if !a.mayAutomate() {
@@ -35,6 +42,36 @@ func (a *Engine) automationsHTTP(w http.ResponseWriter, r *http.Request, editor 
 	}
 	a.answerOwn(w, r, editor, func() any { return a.automations() }, a.changeAutomation)
 	return true
+}
+
+// pressHTTP starts the rule of a button. Everybody who gets one can.
+func (a *Engine) pressHTTP(w http.ResponseWriter, r *http.Request, editor bool) {
+	if !editor || a.actor.User == 0 {
+		result(w, nil, forbidden)
+		return
+	}
+	if r.Method != "POST" {
+		w.WriteHeader(http.StatusMethodNotAllowed)
+		return
+	}
+	var in Row
+	var e error
+	if strings.HasPrefix(r.Header.Get("Content-Type"), "application/json") {
+		in, e = parse(r)
+	} else if form, ok := formOf(w, r); ok {
+		in = ownForm(form)
+	} else {
+		return
+	}
+	var out Row
+	if e == nil {
+		out, e = a.press(in)
+	}
+	if e == nil && strings.Contains(r.Header.Get("Accept"), "text/html") {
+		http.Redirect(w, r, a.formReturn(r), http.StatusSeeOther)
+		return
+	}
+	result(w, out, e)
 }
 
 // changeAutomation is what the page with automations asks for.
@@ -410,8 +447,11 @@ func (a *Engine) automationRuns(id int, status string, most int) []Row {
 		if text := argString(y, c.detail); text != "" {
 			lines = strings.Split(text, "\n")
 		}
-		of := num(y[c.of])
-		out = append(out, Row{"id": num(y["id"]), "rule": of, "name": argString(a.state.find(c.rules.Route, of), c.name), "status": y[c.status], "at": argString(y, c.at), "title": title, "number": number, "href": href, "lines": lines, "calls": calls, "after": len(wordsOf(argString(y, c.through)))})
+		of, by := num(y[c.of]), ""
+		if c.Runs.By != "" && y[c.runs.field(c.Runs.By).Key] != nil {
+			by = a.named(num(y[c.runs.field(c.Runs.By).Key]))
+		}
+		out = append(out, Row{"id": num(y["id"]), "rule": of, "name": argString(a.state.find(c.rules.Route, of), c.name), "status": y[c.status], "at": argString(y, c.at), "title": title, "number": number, "href": href, "lines": lines, "by": by, "calls": calls, "after": len(wordsOf(argString(y, c.through)))})
 	}
 	return out
 }
@@ -475,6 +515,8 @@ func (a *Engine) ruleWords(x automation) string {
 		start = a.sayWith("When {1} is added", one)
 	case "any":
 		start = a.sayWith("When anything changes on {1}", one)
+	case "button":
+		start = a.sayWith("When somebody presses {1} on {2}", w.Label, one)
 	case "fits":
 		start = a.sayWith("When {1} starts to fit", one)
 	case "changed":
@@ -698,13 +740,24 @@ func (a *Engine) automation(id int, draft, of string) (Row, error) {
 	out["links"] = a.links(r)
 	out["fields"], out["talks"] = fields, a.config.Discussions != nil
 	kinds := []Row{}
-	for _, k := range [][2]string{{"created", "One is added"}, {"changed", "A field changes"}, {"any", "Anything on it changes"}, {"fits", "One starts to meet the conditions"}, {"date", "A date comes near or passes"}, {"every", "On a fixed day"}} {
+	for _, k := range [][2]string{{"created", "One is added"}, {"changed", "A field changes"}, {"any", "Anything on it changes"}, {"fits", "One starts to meet the conditions"}, {"date", "A date comes near or passes"}, {"every", "On a fixed day"}, {"button", "Somebody presses a button on it"}} {
+		if k[0] == "button" && (c.Runs.By == "" || r == nil) {
+			continue
+		}
 		kinds = append(kinds, Row{"value": k[0], "label": a.say(k[1]), "on": k[0] == w.Kind})
 	}
 	when := Row{"kinds": kinds, "kind": w.Kind, "field": w.Field, "every": w.Every, "on": w.On, "days": max(w.Days, -w.Days), "side": "after", "to": a.chosenIn(fields, w.Field, w.To)}
 	if w.Days <= 0 {
 		when["side"] = "before"
 	}
+	roles := []Row{}
+	for role, p := range a.config.Policies {
+		if r != nil && role != "admin" && p.sees(r.Route) {
+			roles = append(roles, Row{"value": role, "label": a.roleLabel(role), "on": slices.Contains(w.Roles, role)})
+		}
+	}
+	slices.SortFunc(roles, func(x, y Row) int { return strings.Compare(x["label"].(string), y["label"].(string)) })
+	when["label"], when["roles"] = w.Label, append([]Row{{"value": "admin", "label": a.roleLabel("admin"), "on": slices.Contains(w.Roles, "admin")}}, roles...)
 	out["when"], out["dates"] = when, a.ruleFields(r, func(f *Field) bool { return testable(f) && f.Type == "date" })
 	out["tests"] = a.testRows(r, fields, x.If)
 	out["persons"] = a.ruleFields(r, func(f *Field) bool { return settable(f) && f.Ref == a.config.IdentityResource })

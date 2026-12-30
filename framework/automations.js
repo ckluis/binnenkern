@@ -67,8 +67,9 @@
  const fresh={event:()=>({do:'event',event:{}}),email:()=>({do:'email',subject:'',text:''}),call:()=>({do:'call',send:[{name:'text',text:''}]}),choose:()=>({do:'choose',branches:[{if:[{field:'',op:''}],then:[{do:'set'}]},{if:[],then:[{do:'set'}]}]})}
  function ruleOf(form){
   const when=one('[data-rule-when]',form),w={kind:text(when,'kind')}
-  for(const k of ['field','every','on'])if(text(when,k))w[k]=text(when,k)
+  for(const k of ['field','every','on','label'])if(text(when,k))w[k]=text(when,k)
   if(read(when,'to').length)w.to=read(when,'to')
+  if(read(when,'roles').length)w.roles=read(when,'roles')
   const days=Number.parseInt(text(when,'days'),10)
   if(days)w.days=text(when,'side')==='before'?-Math.abs(days):Math.abs(days)
   const out={when:w,if:testsOf(form),then:stepsOf(form)}

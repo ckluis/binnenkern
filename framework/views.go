@@ -673,6 +673,8 @@ func (v *view) functions(ctx Row) template.FuncMap {
 		"saveRule": func(id any) (Row, error) {
 			return v.a.saveRule(idIn(id), v.args.Get("_rule"), v.args.Get("of"))
 		},
+		// buttons are the automations that somebody can start on a record.
+		"buttons":  func(route string, id any) []Row { return v.a.buttons(route, idIn(id)) },
 		"services": func() []Row { return v.a.services() },
 		"mailing":  v.mailingRow,
 		// automation has one rule for a form, or the draft on the page.

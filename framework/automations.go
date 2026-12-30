@@ -44,6 +44,8 @@ type AutomationRules struct {
 }
 type AutomationRuns struct {
 	Resource, Rule, About, Status, At string
+	// By is who pressed the button of a rule. Leave it out for no buttons.
+	By string `json:"By,omitempty"`
 	// Through lists the rules that led to this run. None of them starts again.
 	Through string
 	// Detail says what a run did, or why it could not.
@@ -61,7 +63,7 @@ type automation struct {
 	Then []automationStep `json:"then"`
 }
 type automationWhen struct {
-	// Kind is created, changed, any, fits, date or every. With any a run starts
+	// Kind is created, changed, any, fits, date, every or button. With any a run starts
 	// when anything on a record changes, and with fits when a record begins to
 	// meet the conditions.
 	Kind  string `json:"kind"`
@@ -72,6 +74,9 @@ type automationWhen struct {
 	Days  int    `json:"days,omitempty"`
 	Every string `json:"every,omitempty"`
 	On    string `json:"on,omitempty"`
+	// Label is what the button on a record says, and Roles are who gets it.
+	Label string   `json:"label,omitempty"`
+	Roles []string `json:"roles,omitempty"`
 }
 type automationTest struct {
 	Field  string   `json:"field"`
@@ -159,6 +164,11 @@ func (a *Engine) checkAutomations() error {
 		{n.At, "string", "", false, false, ""}, {n.Through, "string", "", false, true, ""}, {n.Detail, "string", "", false, true, ""},
 	}); e != nil {
 		return e
+	}
+	if n.By != "" {
+		if e := a.checkKept("automations", n.Resource, []wantedField{{n.By, "integer", a.config.IdentityResource, false, true, ""}}); e != nil {
+			return e
+		}
 	}
 	if states := a.resource(n.Resource).field(n.Status).Enum; !slices.Equal(states, automationStates) {
 		return fmt.Errorf("%s needs the values %v", n.Status, automationStates)
@@ -272,6 +282,21 @@ func (a *Engine) proveAutomation(x automation) error {
 		for _, v := range w.To {
 			if _, e := a.automaticValue(*f, v); e != nil {
 				return e
+			}
+		}
+	case "button":
+		if a.config.Automations.Runs.By == "" {
+			return fmt.Errorf("choose what starts this automation")
+		}
+		if n := utf8.RuneCountInString(w.Label); n == 0 || n > 30 || w.Label != strings.Join(strings.Fields(w.Label), " ") {
+			return fmt.Errorf("say in up to 30 characters what is on the button")
+		}
+		if len(w.Roles) == 0 {
+			return fmt.Errorf("choose who gets the button")
+		}
+		for _, role := range w.Roles {
+			if p, ok := a.config.Policies[role]; role != "admin" && (!ok || !p.sees(x.Of)) {
+				return fmt.Errorf("%s does not see %s", a.roleLabel(role), inside(a.labelOf(x.Of)))
 			}
 		}
 	case "date":
@@ -683,6 +708,62 @@ func (c *automating) queue(s *State, rule Row, about, through string) error {
 	}
 	_, e := c.full.applyOperation(s, *c.runs, 0, in, false, keptAction)
 	return e
+}
+
+// buttons lists the rules that the caller can start on a record now.
+func (a *Engine) buttons(route string, id int) []Row {
+	out := []Row{}
+	m := a.main()
+	c := m.automating()
+	if c == nil || c.Runs.By == "" || !m.automates(route) || a.actor.User == 0 || a.state.find(route, id) == nil {
+		return out
+	}
+	row, about := m.state.find(route, id), joinRecord(route, id)
+	for _, rule := range c.active(&m.state)[route] {
+		x, _ := c.read(rule)
+		if x.When.Kind != "button" || !a.presses(x) || m.proveAutomation(x) != nil || !m.meets(&m.state, m.resource(route), x, row) {
+			continue
+		}
+		out = append(out, Row{"id": num(rule["id"]), "label": x.When.Label, "name": argString(rule, c.name), "busy": c.busy(&m.state, num(rule["id"]), about)})
+	}
+	return out
+}
+
+// presses tells whether the role of the caller gets the button of a rule. The
+// steps go further than the role itself may, so its maker chooses who does.
+func (a *Engine) presses(x automation) bool {
+	return a.policy == nil || slices.Contains(x.When.Roles, a.actor.Role)
+}
+
+// busy tells whether a rule still has to run for a record.
+func (c *automating) busy(s *State, rule int, about string) bool {
+	return slices.ContainsFunc(s.where(c.runs.Route, c.about, about), func(x Row) bool {
+		return num(x[c.of]) == rule && x[c.status] == runWaiting
+	})
+}
+
+// press starts a rule for one record. The run follows right after.
+func (a *Engine) press(in Row) (Row, error) {
+	id := num(in["id"])
+	if text, ok := in["id"].(string); ok {
+		id = parseID(text)
+	}
+	route, record := splitRecord(in["record"])
+	at := slices.IndexFunc(a.buttons(route, record), func(b Row) bool { return b["id"] == id })
+	if at < 0 {
+		return nil, fmt.Errorf("this button is not there any more. Load the page again")
+	}
+	person, m := a.actor.User, a.main()
+	c, s := m.automating(), m.state.clone()
+	about := joinRecord(route, record)
+	if c.busy(&s, id, about) {
+		return nil, fmt.Errorf("this is being done already")
+	}
+	_, e := c.full.applyOperation(&s, *c.runs, 0, Row{c.Runs.Rule: float64(id), c.Runs.Status: runWaiting, c.Runs.About: about, c.Runs.By: float64(person), c.Runs.At: c.full.now().UTC().Format(time.RFC3339Nano)}, false, keptAction)
+	if e == nil {
+		e = m.commit(s)
+	}
+	return Row{"id": id}, e
 }
 
 // automaticKey marks that a rule ran for a day, so that nothing runs twice.
