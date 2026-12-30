@@ -129,7 +129,7 @@ func (a *Engine) eventValue(f *Field, v any, chosen bool, scrub, codes func(stri
 	if text, ok := v.(string); ok && len(f.Enum) == 0 && f.Type == "string" && !chosen {
 		// Somebody may have typed an address in their own words. A short text can
 		// be a barcode or an order number, which only looks like a telephone number.
-		if f.Limit == 0 || f.Limit >= 400 {
+		if (f.Limit == 0 || f.Limit >= 400) && !slices.Contains(a.config.Automations.Codes, f.Name) {
 			return scrub(text)
 		}
 		return codes(text)
@@ -186,6 +186,9 @@ func (a *Engine) sendEvent(s *State, c *automating, r *Resource, row, run, rule 
 		return "", e
 	}
 	text := string(encode(body))
+	if len(text) > mostEventBytes {
+		return "", errTooMuch
+	}
 	// What waits is encrypted. The text of a call loses what looks like personal
 	// data when it is saved, and here somebody chose to send it.
 	sealed, e := a.main().seal(a.main().eventContext(step.Service), packed(text))
@@ -217,7 +220,10 @@ func unpacked(raw []byte) (string, error) {
 	if e != nil {
 		return "", e
 	}
-	text, e := io.ReadAll(io.LimitReader(z, mostEventBytes))
+	text, e := io.ReadAll(io.LimitReader(z, mostEventBytes+1))
+	if e == nil && len(text) > mostEventBytes {
+		e = errTooMuch
+	}
 	return string(text), e
 }
 

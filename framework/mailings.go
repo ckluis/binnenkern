@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 )
 
 // Mailings send an email to everybody on a list, such as the people of a
@@ -19,8 +20,9 @@ import (
 // link to stop, and whoever used it gets none of them any more.
 type Mailings struct {
 	Resource, Of, Subject, Body, Author string
-	// Status says with Live that a mailing goes out. Halted is what a fault makes of it.
-	Status, Live, Halted string
+	// Status says with Live that a mailing goes out. Halt is the action that stops it
+	// after a fault.
+	Status, Live, Halt string
 	// Days is how long after the one before it goes. Problem says why it stopped.
 	Days, Problem string
 	// Going is a view of the campaigns that emails go out for.
@@ -45,12 +47,15 @@ type MailingMembers struct {
 	// Answered is a view of the members who answered.
 	Answered string `json:"Answered,omitempty"`
 }
-type MailingSent struct{ Resource, Mailing, Member, Email, Day string }
+type MailingSent struct {
+	// Email is empty for who could not get one, and Problem says why.
+	Resource, Mailing, Member, Email, Day, Problem string
+}
 
 const (
-	mailingBatch = 20
-	mostMailed   = 5000
-	mailingWord  = "\x01mailing"
+	mostMailWaits = 40
+	mostMailed    = 5000
+	mailingWord   = "\x01mailing"
 )
 
 func (a *Engine) checkMailings() error {
@@ -70,12 +75,12 @@ func (a *Engine) checkMailings() error {
 		r               *Resource
 		name, kind, ref string
 	}{{r, c.Subject, "string", ""}, {r, c.Body, "string", ""}, {r, c.Status, "string", ""}, {r, c.Author, "integer", a.config.IdentityResource}, {r, c.Days, "integer", ""}, {r, c.Problem, "string", ""},
-		{k, c.Members.Of, "integer", of.Ref}, {n, c.Sent.Mailing, "integer", r.Route}, {n, c.Sent.Member, "integer", k.Route}, {n, c.Sent.Email, "integer", a.config.Mail.Emails.Resource}, {n, c.Sent.Day, "date", ""}} {
+		{k, c.Members.Of, "integer", of.Ref}, {n, c.Sent.Mailing, "integer", r.Route}, {n, c.Sent.Member, "integer", k.Route}, {n, c.Sent.Email, "integer", a.config.Mail.Emails.Resource}, {n, c.Sent.Day, "date", ""}, {n, c.Sent.Problem, "string", ""}} {
 		if f := x.r.field(x.name); f == nil || f.Type != x.kind || f.Ref != x.ref || f.Private {
 			return fmt.Errorf("mailings cannot use %q", x.name)
 		}
 	}
-	if list := r.field(c.Status).Enum; !slices.Contains(list, c.Live) || !slices.Contains(list, c.Halted) || c.Live == c.Halted {
+	if list := r.field(c.Status).Enum; !slices.Contains(list, c.Live) {
 		return fmt.Errorf("mailings need a status for going out and one for a fault")
 	}
 	for _, name := range c.Members.People {
@@ -91,6 +96,12 @@ func (a *Engine) checkMailings() error {
 		if to := a.resource(route); to == nil || to.field(name) == nil || to.field(name).Type != "boolean" || a.personAddress(route) == nil {
 			return fmt.Errorf("mailings cannot stop with %q", name)
 		}
+	}
+	if d, ok := a.config.Actions[c.Halt]; !ok || d.Resource != r.Route || len(d.Inputs) > 0 {
+		return fmt.Errorf("invalid action %q for a mailing", c.Halt)
+	}
+	if !n.field(c.Sent.Email).Optional {
+		return fmt.Errorf("mailings cannot use %q", c.Sent.Email)
 	}
 	for route, name := range c.Members.Names {
 		if to := a.resource(route); to == nil || to.field(name) == nil || to.field(name).Type != "string" {
@@ -221,9 +232,9 @@ func (c *Mailings) without(a *Engine, x Row) (n int) {
 }
 
 // mailingFault says why a mailing cannot go out, before anybody gets one.
-func (a *Engine) mailingFault(c *Mailings, x Row) error {
+func (a *Engine) mailingFault(root *Engine, c *Mailings, x Row) error {
 	r := a.resource(c.Resource)
-	if root := a.main(); root.opt.Mailer == nil {
+	if root.opt.Mailer == nil {
 		return fmt.Errorf("no mail server is set up yet")
 	} else if root.opt.Address == "" || root.lobby == nil {
 		return fmt.Errorf("the server does not know its own address, so nobody could stop these emails")
@@ -248,8 +259,9 @@ func (a *Engine) mailingFault(c *Mailings, x Row) error {
 	return nil
 }
 
-// runMailings writes the next emails, a few at a time, and tells whether there
-// are more.
+// runMailings writes the next email of a mailing, and tells whether there can be
+// more. Every email is a save of its own, so that one that cannot be written
+// takes no others along.
 func (a *Engine) runMailings() (bool, error) {
 	c := a.config.Mail.Mailings
 	release, e := a.acquire(!a.distant())
@@ -267,43 +279,56 @@ func (a *Engine) runMailings() (bool, error) {
 	}
 	defer done()
 	a.principal, a.origin = "worker", "mailings"
-	s, w := a.state.clone(), a.writer()
-	n := w.resource(c.Sent.Resource)
-	left := c.Daily - len(s.where(n.Route, n.field(c.Sent.Day).Key, a.day(0)))
-	left = min(left, mailingBatch*2-c.waiting(a))
-	halt := func(x Row, why error) error {
-		r := w.resource(c.Resource)
-		_, e := w.applyDocument(&s, *r, num(x["id"]), Row{r.prefix() + "_version": x["version"], c.Status: c.Halted, c.Problem: sentence(why.Error())}, true, keptAction)
-		return e
-	}
-	wrote := 0
-	for _, x := range c.going(a, &s) {
-		if fault := a.mailingFault(c, x); fault != nil {
-			if e := halt(x, fault); e != nil {
-				return false, e
-			}
-			wrote++
-			continue
-		}
-		for _, member := range c.next(a, &s, x, min(mailingBatch, left)) {
-			one := s.clone()
-			if e := a.mailOne(&one, c, x, member); e != nil {
-				// Somebody has to see why, and the other mailings go on.
-				if e = halt(x, e); e != nil {
-					return false, e
-				}
-				wrote++
-				break
-			}
-			s = one
-			left--
-			wrote++
-		}
-	}
-	if wrote == 0 {
+	n := a.writer().resource(c.Sent.Resource)
+	if len(a.state.where(n.Route, n.field(c.Sent.Day).Key, a.day(0))) >= c.Daily || c.waiting(a) >= mostMailWaits {
 		return false, nil
 	}
-	return left > 0, a.commit(s)
+	list := c.going(a, &a.state)
+	// The one that wrote the least goes first, so that a long one holds up no others.
+	wrote := func(x Row) int { return len(a.state.where(n.Route, n.field(c.Sent.Mailing).Key, x["id"])) }
+	slices.SortStableFunc(list, func(x, y Row) int { return cmp.Compare(wrote(x), wrote(y)) })
+	for _, x := range list {
+		if len(c.next(a, &a.state, x, 1)) == 0 {
+			continue
+		}
+		s, e := a.nextMailing(c, x)
+		if e == nil {
+			return true, a.commit(s)
+		}
+		// This one cannot even be stopped. The others go on.
+		log.Printf("mailings: %s %d: %v", c.Resource, num(x["id"]), e)
+	}
+	return false, nil
+}
+
+// nextMailing writes to the next one on the list. Whoever it cannot write to is
+// skipped with the reason, and a mailing that can go to nobody is halted.
+func (a *Engine) nextMailing(c *Mailings, x Row) (State, error) {
+	why := a.mailingFault(a.main(), c, x)
+	if why == nil {
+		member := c.next(a, &a.state, x, 1)[0]
+		s := a.state.clone()
+		if why = a.mailOne(&s, c, x, member); why == nil {
+			return s, nil
+		}
+		s = a.state.clone()
+		in := Row{c.Sent.Mailing: x["id"], c.Sent.Member: member["id"], c.Sent.Day: a.day(0), c.Sent.Problem: a.reason(c.Sent.Resource, c.Sent.Problem, why)}
+		if _, e := a.writer().applyDocument(&s, *a.writer().resource(c.Sent.Resource), 0, in, true, keptAction); e == nil {
+			return s, nil
+		}
+	}
+	s, w := a.state.clone(), a.writer()
+	r := w.resource(c.Resource)
+	if _, e := w.runOn(&s, r, x, c.Halt, nil); e != nil {
+		return s, e
+	}
+	_, e := w.applyDocument(&s, *r, num(x["id"]), Row{r.prefix() + "_version": s.find(r.Route, num(x["id"]))["version"], c.Problem: a.reason(c.Resource, c.Problem, why)}, true, keptAction)
+	return s, e
+}
+
+// reason is why something went wrong, as long as its field allows.
+func (a *Engine) reason(route, name string, why error) string {
+	return cut(a.main().scrub(sentence(a.inWords(why.Error()))), cmp.Or(a.resource(route).field(name).Limit, 500))
 }
 
 func (a *Engine) mailOne(s *State, c *Mailings, x, member Row) error {
@@ -524,7 +549,16 @@ func (v *view) mailingRow(id any) Row {
 	}
 	m, n := a.mailing(), a.resource(c.Sent.Resource)
 	out := Row{"sent": 0, "waiting": 0, "failed": 0, "answered": 0, "without": c.without(a, x), "next": len(c.next(a, &a.state, x, mostMailed)), "fault": ""}
+	skipped := []Row{}
 	for _, y := range a.state.where(n.Route, n.field(c.Sent.Mailing).Key, x["id"]) {
+		if y[n.field(c.Sent.Email).Key] == nil {
+			out["failed"] = out["failed"].(int) + 1
+			member := a.state.find(c.Members.Resource, num(y[n.field(c.Sent.Member).Key]))
+			if route, who, _ := c.person(a, &a.state, member); who != nil && len(skipped) < 10 && v.a.reads(route, num(who["id"])) {
+				skipped = append(skipped, Row{"href": v.a.recordPath(route, num(who["id"])), "title": v.a.recordTitle(*a.resource(route), who), "why": v.reason(argString(y, n.field(c.Sent.Problem).Key))})
+			}
+			continue
+		}
 		if c.Members.Answered != "" && a.eligible(Action{Resource: c.Members.Resource, Scope: c.Members.Answered}, a.state.find(c.Members.Resource, num(y[n.field(c.Sent.Member).Key]))) {
 			out["answered"] = out["answered"].(int) + 1
 		}
@@ -537,8 +571,23 @@ func (v *view) mailingRow(id any) Row {
 			out["sent"] = out["sent"].(int) + 1
 		}
 	}
-	if e := a.mailingFault(c, x); e != nil {
-		out["fault"] = v.a.inWords(sentence(e.Error()))
+	out["skipped"], out["problem"] = skipped, v.reason(argString(x, a.resource(c.Resource).field(c.Problem).Key))
+	if e := a.mailingFault(v.a.main(), c, x); e != nil {
+		out["fault"] = v.reason(v.a.inWords(e.Error()))
 	}
 	return out
+}
+
+// reason says why something went wrong in the language of the reader, as a
+// sentence. The words of an error have no capital and no full stop.
+func (v *view) reason(text string) string {
+	text = strings.TrimSuffix(text, ".")
+	if text == "" {
+		return ""
+	}
+	first, size := utf8.DecodeRuneInString(text)
+	if to := v.a.words().message(strings.ToLower(string(first)) + text[size:]); to != strings.ToLower(string(first))+text[size:] {
+		return sentence(to)
+	}
+	return sentence(v.a.words().message(text))
 }

@@ -265,7 +265,12 @@ func (a *Engine) ownFormValues(form Row, inputs []PortalInput, said Row) Row {
 			between = "\n"
 		}
 		if text := strings.Join(list, between); text != "" {
-			out[name] = cut(text, cmp.Or(to.field(name).Limit, 500))
+			// What looks like an address in a text gets longer when it is removed.
+			limit := cmp.Or(to.field(name).Limit, 500)
+			if name == c.Rest && utf8.RuneCountInString(screen(text)) > limit {
+				text = screen(text)
+			}
+			out[name] = cut(text, limit)
 		}
 	}
 	for _, name := range c.Titled {
@@ -308,7 +313,7 @@ func (v *view) formFault(id any) string {
 		return ""
 	}
 	if _, e := a.builtForm(p.Own, x); e != nil {
-		return v.a.inWords(sentence(e.Error()))
+		return v.reason(v.a.inWords(e.Error()))
 	}
 	return ""
 }

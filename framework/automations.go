@@ -33,6 +33,9 @@ type Automations struct {
 	// Resources are the records that rules can follow and change. The lists
 	// that an administrator added take part as well.
 	Resources []string
+	// Codes are texts with only numbers of goods, such as serial numbers. An
+	// event sends them as they are, although they can look like telephone numbers.
+	Codes []string `json:"Codes,omitempty"`
 }
 type AutomationRules struct {
 	Resource, Name, On, Rule, Person string
@@ -162,6 +165,14 @@ func (a *Engine) checkAutomations() error {
 	}
 	if e := a.checkServices(); e != nil {
 		return e
+	}
+	for _, name := range c.Codes {
+		if !slices.ContainsFunc(a.model, func(r Resource) bool {
+			f := r.field(name)
+			return f != nil && isPlainText(f) && f.Privacy == nil && !f.Private
+		}) {
+			return fmt.Errorf("automations cannot send %q as numbers of goods", name)
+		}
 	}
 	for _, route := range c.Resources {
 		if a.resource(route) == nil || a.isLine(route) || slices.Contains(a.guarded(), route) {

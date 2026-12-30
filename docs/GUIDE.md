@@ -1681,10 +1681,10 @@ The connection has to be encrypted, with `"security": "starttls"`, which is the 
 ```json
 "Mailings": {"Resource": "campaign_emails", "Of": "cem_cpg_fk", "Going": "running", "Daily": 1000,
   "Subject": "cem_subject", "Body": "cem_body", "Author": "cem_usr_fk", "Days": "cem_days", "Problem": "cem_problem",
-  "Status": "cem_status", "Live": "Sending", "Halted": "Stopped",
+  "Status": "cem_status", "Live": "Sending", "Halt": "stop_campaign_email",
   "Members": {"Resource": "campaign_members", "Of": "cpm_cpg_fk", "Scope": "writable", "Answered": "answered",
     "People": ["cpm_led_fk", "cpm_con_fk"], "Names": {"leads": "led_person"}, "Reach": "reach_member", "Hear": "hear_member"},
-  "Sent": {"Resource": "campaign_sends", "Mailing": "ces_cem_fk", "Member": "ces_cpm_fk", "Email": "ces_eml_fk", "Day": "ces_day"},
+  "Sent": {"Resource": "campaign_sends", "Mailing": "ces_cem_fk", "Member": "ces_cpm_fk", "Email": "ces_eml_fk", "Day": "ces_day", "Problem": "ces_problem"},
   "Stops": {"leads": "led_no_mail", "contacts": "con_no_mail"}}
 ```
 
@@ -1692,7 +1692,7 @@ The connection has to be encrypted, with `"security": "starttls"`, which is the 
 - **One after the other:** a second email goes `Days` after the one before it, to whoever got that one and is still in `Scope`.
 - **Actions:** `Reach` runs on a member when an email is written, and `Hear` when they answer that email. An automatic answer does not count.
 - **How it stops:** each email has a link below it and the headers `List-Unsubscribe` and `List-Unsubscribe-Post`. The link opens a page with a button, because some mail programs open every link. After that, `Stops` is set on everybody with that address, and an email that still waits is not sent.
-- **When it cannot work:** without a mail server or an `Address` nothing goes out, because nobody could stop it. The email gets the status `Halted`, with the reason in `Problem`.
+- **When it cannot work:** without a mail server or an `Address` nothing goes out, because nobody could stop it. The action `Halt` stops it, with the reason in `Problem`, and other mailings go on. When it cannot be written for one person, that person is skipped, with the reason in `Problem` of `Sent`.
 - **Others first:** an email to one person goes before the ones to a list, and no more than 40 of those wait at a time.
 - `mailing ID` gives a page the counts `sent`, `waiting`, `failed`, `answered` and `next`, and a `fault` before anything went out.
 
@@ -2087,7 +2087,7 @@ Send changes to `/api/automations` with `op`: `save`, `on`, `off` and `delete` f
 ```
 
 - **What goes along:** the kind of event, the name of the rule, the time, the number of the record and the chosen fields. A link to another record goes as its number and name. `any` starts it at a new record and at each change.
-- **Personal data:** a field with a `privacy` class, an address that emails go to or a field with a name in it goes only from `personal`, never from `fields`. Private fields, secrets and texts of a mailbox are never offered. A long text loses what looks like an email address or a telephone number, and a short one, such as a barcode, only email addresses.
+- **Personal data:** a field with a `privacy` class, an address that emails go to or a field with a name in it goes only from `personal`, never from `fields`. Private fields, secrets and texts of a mailbox are never offered. A long text loses what looks like an email address or a telephone number, and a short one, such as a barcode, only email addresses. Name long texts with only serial numbers in `Codes` of `Automations`, so that those arrive whole.
 - **Who set it up:** the rule stops when its maker is no longer an administrator. Another administrator can save it again.
 - **While it waits:** the content is encrypted with `services.key`, and deleted when the call is done.
 - **Signing:** a service can have a key to sign with, `sign` in `service-save`. Each call then has `X-BK-Time` and `X-BK-Signature`, which is the HMAC-SHA256 in hexadecimal of the time, a dot and the exact text that was sent. The other system should refuse a time that is more than a few minutes old.
