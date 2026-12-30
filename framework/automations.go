@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"maps"
 	"regexp"
@@ -11,6 +12,8 @@ import (
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	"github.com/jackc/pgx/v5/pgconn"
 )
 
 // Automations are rules that an administrator makes while the application runs:
@@ -696,7 +699,7 @@ func (a *Engine) queueRuns(s *State) error {
 		return nil
 	}
 	for _, route := range slices.Sorted(maps.Keys(s.touched)) {
-		if !a.automates(route) || len(rules[route]) == 0 && !c.resting(s, route) {
+		if !c.waits() || !a.automates(route) {
 			continue
 		}
 		for _, id := range slices.Sorted(maps.Keys(s.touched[route])) {
@@ -871,10 +874,14 @@ func (a *Engine) queueDays(c *automating) error {
 }
 
 // waitingRuns lists the runs that did not happen yet, the oldest first. Those
-// that wake from a wait come after the new ones, which can take their place.
+// that wake from a wait come after the new ones, which can take their place, and
+// those that lost the database before come last.
 func (c *automating) waitingRuns(s *State) []Row {
 	list := slices.Clone(s.where(c.runs.Route, c.status, runWaiting))
 	woke := func(run Row) int {
+		if n := c.full.lostRuns[num(run["id"])]; n > 0 {
+			return 1 + n
+		}
 		if c.waits() && argString(run, c.left) != "" {
 			return 1
 		}
@@ -901,6 +908,9 @@ func (a *Engine) runAutomations() (bool, error) {
 		return false, e
 	}
 	defer done()
+	if a.lostRuns == nil {
+		a.lostRuns = map[int]int{}
+	}
 	c := a.automating()
 	if c == nil {
 		return false, nil
@@ -959,7 +969,9 @@ func (a *Engine) automate(c *automating, id int) error {
 	if left != nil {
 		x.lines = append(slices.Clip(left.Lines), x.lines...)
 	}
-	if failure == nil && rule[c.on] == true {
+	if failure == nil && rule[c.on] == true && left != nil && c.replaced(&s, run, rule) {
+		x.lines[len(x.lines)-1] = replacedRun
+	} else if failure == nil && rule[c.on] == true {
 		if x, failure = a.obey(&s, c, run, rule, left); failure == nil && x.status != runSkipped {
 			failure = a.takePlace(&s, c, run, rule)
 		}
@@ -967,16 +979,14 @@ func (a *Engine) automate(c *automating, id int) error {
 	if failure == nil {
 		if failure = finish(&s, x); failure == nil {
 			if failure = a.commit(s); failure == nil {
+				delete(a.lostRuns, id)
 				return a.tellNow()
 			}
 		}
 	}
 	// A database that is away for a moment is no fault of the rule. The next
 	// round tries again, a few times.
-	if distantFault(failure) && a.lostRuns[id] < 5 {
-		if a.lostRuns == nil {
-			a.lostRuns = map[int]int{}
-		}
+	if distantFault(failure) && !tooSlow(failure) && a.lostRuns[id] < 5 {
 		a.lostRuns[id]++
 		return failure
 	}
@@ -993,16 +1003,36 @@ func (a *Engine) automate(c *automating, id int) error {
 	return a.commit(s)
 }
 
-// takePlace ends the other waits of the same rule for the same record, so that
-// two changes in a row do not both lead to a reminder. Two records that became
-// one can each have brought a wait along. What the calendar starts
-// comes back by itself and stays apart.
-func (a *Engine) takePlace(s *State, c *automating, run, rule Row) error {
+const replacedRun = "Another run for this record took its place"
+
+// tooSlow tells that the database gave up on a step. That happens again.
+func tooSlow(e error) bool {
+	var said *pgconn.PgError
+	return errors.As(e, &said) && said.Code == "57014"
+}
+
+// alone tells whether each run of a rule stands by itself. What the calendar
+// starts comes back, and does not take the place of the one before.
+func (c *automating) alone(rule Row) bool {
 	x, e := c.read(rule)
-	if e != nil || x.When.Kind == "every" || x.When.Kind == "date" {
-		return e
+	return e != nil || x.When.Kind == "every" || x.When.Kind == "date"
+}
+
+// takePlace ends the earlier waits of the same rule for the same record, so that
+// two changes in a row do not both lead to a reminder.
+func (a *Engine) takePlace(s *State, c *automating, run, rule Row) error {
+	if c.alone(rule) {
+		return nil
 	}
-	return c.endWaits(s, num(rule["id"]), argString(run, c.about), num(run["id"]), "Another run for this record took its place")
+	return c.endWaits(s, num(rule["id"]), argString(run, c.about), num(run["id"]), replacedRun)
+}
+
+// replaced tells whether a later run of the rule waits for the same record. The
+// two can belong to records that became one, or somebody runs an old one again.
+func (c *automating) replaced(s *State, run, rule Row) bool {
+	return !c.alone(rule) && argString(run, c.about) != "" && slices.ContainsFunc(s.where(c.runs.Route, c.about, run[c.about]), func(x Row) bool {
+		return x[c.of] == run[c.of] && num(x["id"]) > num(run["id"]) && c.rests(x)
+	})
 }
 
 type untold struct {

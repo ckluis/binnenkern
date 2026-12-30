@@ -2100,7 +2100,7 @@ Whoever presses it has to see the record. The steps go further than the role its
 
 - What came before the wait is saved, and the run rests with the steps it still has. A rule that somebody changes meanwhile does not change them.
 - After the wait, the record has to meet the conditions still, and a value in `to` has to be there still. A condition that the earlier steps ended themselves no longer counts, so a rule for new work can open it first.
-- When the same change starts the rule again for a record, the new run takes the place of the one that waits, also when it has nothing to wait for. After two records become one, the first run that goes on ends the other. Runs that the calendar starts stay apart.
+- When the same change starts the rule again for a record, the new run takes the place of the one that waits, also when it has nothing to wait for. After two records become one, the run that began last goes on. The other one ends when its time comes, and undoing that later does not bring it back. Runs that the calendar starts stay apart.
 - A condition such as “is today” means the day on which the wait began.
 - When the private values of a record are erased, its runs end and what they said is removed.
 - Switching a rule off ends what waits. A server that was off goes on with what is due.

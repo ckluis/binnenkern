@@ -12,3 +12,4 @@ TestPassages
 TestAssistantStoresNoSecrets # reads the file; TestAssistantForgetsTypedNames has the rest with PostgreSQL
 TestRatesBrokenCompany
 TestTimelineNestedGroups
+TestAutomationsWaitAfterAFailedSave

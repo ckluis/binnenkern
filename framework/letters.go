@@ -175,6 +175,16 @@ func (a *Engine) writeFor(s *State, c *automating, r *Resource, row, rule Row, s
 		return "", e
 	}
 	line := "Wrote an email to " + namesOf(joinAddresses(list)) + ": " + subject
+	if num(rule["id"]) > 0 {
+		// What a run says stays, also after somebody has to be forgotten. The email
+		// itself says who got it.
+		line = "Wrote an email: " + strings.Join(strings.Fields(inBraces.ReplaceAllStringFunc(step.Subject, func(m string) string {
+			if m == "{number}" {
+				return numberOf(r, id)
+			}
+			return "…"
+		})), " ")
+	}
 	if !step.Document {
 		return line, nil
 	}

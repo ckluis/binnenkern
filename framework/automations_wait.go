@@ -331,8 +331,8 @@ func (c *automating) forgetWaits(s *State, about string) {
 }
 
 // endWaits ends the runs of a rule that wait, all of them or those for one
-// record. except is the run that takes their place.
-func (c *automating) endWaits(s *State, rule int, about string, except int, why string) error {
+// record that began before another run.
+func (c *automating) endWaits(s *State, rule int, about string, before int, why string) error {
 	if !c.waits() {
 		return nil
 	}
@@ -341,7 +341,7 @@ func (c *automating) endWaits(s *State, rule int, about string, except int, why 
 		list = s.where(c.runs.Route, c.about, about)
 	}
 	for _, run := range slices.Clone(list) {
-		if num(run[c.of]) != rule || !c.rests(run) || num(run["id"]) == except {
+		if num(run[c.of]) != rule || !c.rests(run) || before > 0 && num(run["id"]) >= before {
 			continue
 		}
 		if e := c.stop(s, run, why); e != nil {

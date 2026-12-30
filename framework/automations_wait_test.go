@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/jackc/pgx/v5/pgconn"
 )
 
 // ruleDesk is a bureau that is open, with what a test asks of its rules.
@@ -478,7 +480,7 @@ func TestAutomationsWaitAfterAFailedSave(t *testing.T) {
 }
 
 // One record has one wait of a rule, whatever became of the run that came after
-// it. Two steps such as an email never go out twice.
+// it.
 func TestAutomationsWaitOnce(t *testing.T) {
 	w := openRuleDesk(t, bureau(t))
 	const visit, took = `{"do":"create","create":"visits","values":{"vis_name":"V"}}`, "Skipped|Another run for this record took its place|"
@@ -536,10 +538,32 @@ func TestAutomationsWaitOnce(t *testing.T) {
 	}
 	w.later(20 * 24 * time.Hour)
 	visits(3)
-	if got := w.ran(sized); len(got) != 4 || got[2] != "Done|Added VIS-3|" || got[3] != took {
+	if got := w.ran(sized); len(got) != 4 || got[2] != took || got[3] != "Done|Added VIS-3|" {
 		t.Fatal(got)
 	}
 	w.op("off", sized, 200)
+
+	// An old run that somebody runs again does not end a newer one.
+	twice := w.rule("Twice", `{"of":"jobs","when":{"kind":"changed","field":"job_size"},"then":[{"do":"wait","days":1},`+visit+`,{"do":"wait","days":1},{"do":"run","action":"finish"}]}`, 200)
+	d := w.add("jobs", `{"job_name":"D"}`)
+	w.edit("jobs", d, `"job_size":1`)
+	w.settle()
+	w.later(24 * time.Hour)
+	visits(4)
+	w.edit("jobs", d, `"job_status":"Done"`)
+	w.later(24 * time.Hour)
+	if got := w.ran(twice); !strings.HasPrefix(got[0], "Failed|") {
+		t.Fatal(got)
+	}
+	w.edit("jobs", d, `"job_status":"Open","job_size":2`)
+	w.settle()
+	w.op("again", 7, 200)
+	w.settle()
+	w.later(24 * time.Hour)
+	w.later(24 * time.Hour)
+	visits(5)
+	w.saw(twice, "Skipped|Added VIS-4|Another run for this record took its place|", "Done|Added VIS-5|Finish|")
+	w.op("off", twice, 200)
 
 	// The calendar starts each run for itself.
 	daily := w.rule("Daily", `{"of":"jobs","when":{"kind":"every","every":"day"},"if":[{"field":"job_name","op":"eq","values":["A"]}],"then":[{"do":"wait","days":3},`+visit+`]}`, 200)
@@ -577,5 +601,30 @@ func TestAutomationsWaitKeepsItsMeaning(t *testing.T) {
 	w.is("jobs", moves, "job_note", nil)
 	if got := strings.Join(w.ran(today), "\n"); strings.Count(got, "Done|Filled in Note|") != 2 || strings.Count(got, "Skipped|The record did not meet") != 1 {
 		t.Fatal(got)
+	}
+}
+
+// A run that lost the database lets the others go first, and what succeeds is
+// forgotten.
+func TestAutomationsAfterALostDatabase(t *testing.T) {
+	w := openRuleDesk(t, bureau(t))
+	w.rule("Note", `{"of":"jobs","when":{"kind":"created"},"then":[{"do":"set","values":{"job_note":"Seen"}}]}`, 200)
+	for _, name := range []string{"A", "B", "C"} {
+		w.add("jobs", `{"job_name":"`+name+`"}`)
+	}
+	w.a.lostRuns = map[int]int{1: 2, 2: 1}
+	order := ""
+	for _, run := range w.a.automating().waitingRuns(&w.a.state) {
+		order += fmt.Sprint(num(run["id"]))
+	}
+	if order != "321" {
+		t.Fatal(order)
+	}
+	w.settle()
+	if len(w.a.lostRuns) != 0 {
+		t.Fatal(w.a.lostRuns)
+	}
+	if !tooSlow(fmt.Errorf("a step: %w", &pgconn.PgError{Code: "57014"})) || tooSlow(&pgconn.PgError{Code: "57P01"}) {
+		t.Fatal("a step that takes too long is no lost database")
 	}
 }
