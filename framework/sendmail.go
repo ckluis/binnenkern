@@ -234,6 +234,10 @@ func (a *Engine) mailCard(w *page, text *strings.Builder, t shownTile, link func
 		}
 		return
 	}
+	if t.Card["kind"] == "record" {
+		a.mailRecord(w, text, t, link)
+		return
+	}
 	rows := t.Card["rows"].([]Row)
 	if len(rows) == 0 {
 		w.add(`<p class="dim" style="margin:10px 0 0;color:#666b7c">Nothing to show.</p>`)
@@ -252,6 +256,24 @@ func (a *Engine) mailCard(w *page, text *strings.Builder, t shownTile, link func
 		all := a.sayWith("All {1}", strconv.Itoa(t.Card["total"].(int)))
 		w.add(`<p style="margin:8px 0 0;font-size:13px"><a href="%s" style="color:#257de0">%s</a></p>`, at, all)
 		fmt.Fprintf(text, "%s: %s\n", all, at)
+	}
+}
+
+// mailRecord writes the card of a record, with the fields that the reader sees.
+func (a *Engine) mailRecord(w *page, text *strings.Builder, t shownTile, link func(string) string) {
+	number, title := t.Card["number"].(string), t.Card["label"].(string)
+	if at := link(t.Href); at != "" {
+		w.add(`<p style="margin:6px 0 0"><span class="dim" style="color:#666b7c;font-size:12px">%s</span> <a href="%s" style="color:#257de0">%s</a></p>`, number, at, title)
+	} else {
+		w.add(`<p class="ink" style="margin:6px 0 0;color:#1a1e3a"><span class="dim" style="color:#666b7c;font-size:12px">%s</span> %s</p>`, number, title)
+	}
+	fmt.Fprintf(text, "%s %s\n", number, title)
+	v, r, row := &view{a: a, cache: map[string][]Row{}}, a.resource(t.Card["on"].(string)), t.Card["row"].(Row)
+	for _, name := range t.Card["fields"].([]string) {
+		f := r.field(name)
+		said := v.cell(*f, row)
+		w.add(`<p class="rule ink" style="margin:0;padding:6px 0;border-bottom:1px solid #e3e5ec;color:#1a1e3a"><span class="dim" style="color:#666b7c;font-size:13px">%s</span> %s</p>`, f.Label, said)
+		fmt.Fprintf(text, "%s: %s\n", f.Label, said)
 	}
 }
 

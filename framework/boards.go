@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"unicode/utf8"
 )
 
 // shownTile is a report on a board as its reader sees it.
@@ -24,8 +25,18 @@ type shownTile struct {
 	// Gone tells the maker why there is nothing to see.
 	Gone string
 	Last bool
-	// Card is there in place of a report, for a list or a text.
+	// Card is there in place of a report, for a list, a record or a text.
 	Card Row
+	// Here tells that the report is only on this board. Change is where its
+	// maker builds it further.
+	Here   bool
+	Change string
+	// Periods and Charts are what the maker can choose for this tile alone.
+	Periods, Charts []reportEntry
+	// Fields are what the card of a record can show.
+	Fields []reportEntry
+	// Own is the period that the tile keeps.
+	Own string
 }
 
 // Back and On are the places before and after this one, and Less and More the
@@ -51,12 +62,48 @@ type boardPage struct {
 	// Reports and Lists can be added to the board.
 	Reports []keptReport
 	Lists   []Row
+	// Build is where the maker makes a chart that is only on this board.
+	Build string
 	// First tells for whom this board opens first.
 	First   []Row
 	Roles   []reportEntry
 	Missing bool
 	// Send is there when the reader can send the board by email.
 	Send *sendForm
+}
+
+// onTile finds the report of a tile, which can be only on that board.
+func (a *Engine) onTile(t BoardTile) (keptReport, bool) {
+	if t.Query != "" {
+		return keptReport{Name: t.Name, Query: t.Query}, true
+	}
+	if t.Report == "" {
+		return keptReport{}, false
+	}
+	return a.onBoard(t.Report)
+}
+
+// over puts the period and the chart of a tile, or the period of the whole
+// board, in the address of its report.
+func (t BoardTile) over(q url.Values, period string) {
+	if q.Get("dated") != "" {
+		if period = cmp.Or(t.Period, period); period == always {
+			q.Del("period")
+			q.Del("compare")
+		} else if period != "" {
+			q.Set("period", period)
+		}
+	}
+	if t.Chart != "" {
+		q.Set("chart", t.Chart)
+	}
+}
+
+// always is the period of a tile that counts every day.
+const always = "always"
+
+func isChart(name string) bool {
+	return slices.ContainsFunc(reportCharts, func(c [2]string) bool { return c[0] == name })
 }
 
 // onBoard finds a report by its name on a board. A board shows a report to
@@ -143,6 +190,12 @@ func (v *view) ownBoard() (*boardPage, error) {
 	var e error
 	out.Mark = markOf(out.Board.Tiles)
 	out.Tiles, out.Hidden, e = a.tilesOf(out.Board.Tiles, out.Period, out.Board.Edits)
+	if out.Edit {
+		a.tileChoices(out)
+	}
+	if out.Board.Edits && a.opens(c.Page) {
+		out.Build = address("/"+c.Page, url.Values{"board": {out.Board.ID}})
+	}
 	out.Send = a.sendForm("board", out.Board)
 	return out, e
 }
@@ -162,24 +215,32 @@ func (a *Engine) tilesOf(list []BoardTile, period string, edits bool) ([]shownTi
 			} else if !edits {
 				hidden++
 				continue
-			} else {
-				tile.Gone = a.say("You cannot see what this list has.")
+			} else if tile.Gone = a.say("You cannot see what this list has."); t.Card.Kind == "record" {
+				tile.Gone = a.say("This record is gone, or you cannot see it.")
 			}
 			asks, tiles = append(asks, nil), append(tiles, tile)
 			continue
 		}
-		k, ok := a.onBoard(t.Report)
+		k, ok := a.onTile(t)
 		var p *reportAsk
 		e := errReport
 		if ok {
 			tile.Name = k.Name
 			q, _ := url.ParseQuery(k.Query)
-			if period != "" && q.Get("dated") != "" {
-				q.Set("period", period)
-			}
+			t.over(q, period)
 			tile.Always = period != "" && q.Get("dated") == ""
+			if t.Period != "" && q.Get("dated") != "" {
+				tile.Own = a.periodName(t.Period)
+				if t.Period == always {
+					tile.Own = a.say("Always")
+				} else if slices.ContainsFunc(spans, func(s [2]string) bool { return s[0] == t.Period }) {
+					tile.Own = a.spanName(t.Period)
+				}
+			}
 			p, e = a.readReport(q, cache)
-			q.Set("report", t.Report)
+			if tile.Here = t.Query != ""; !tile.Here {
+				q.Set("report", t.Report)
+			}
 			tile.Href = address("/"+c.Page, q)
 		}
 		if e != nil {
@@ -188,7 +249,7 @@ func (a *Engine) tilesOf(list []BoardTile, period string, edits bool) ([]shownTi
 				continue
 			}
 			if tile.Gone = a.say("This report was removed."); ok {
-				tile.Gone = a.say("You cannot see what this report counts.")
+				tile.Gone, tile.Href = a.say("You cannot see what this report counts."), ""
 			}
 			p = nil
 		}
@@ -202,6 +263,9 @@ func (a *Engine) tilesOf(list []BoardTile, period string, edits bool) ([]shownTi
 				return nil, 0, e
 			}
 			tiles[i].Answer = x
+			if tiles[i].Name == "" {
+				tiles[i].Name = x.Title
+			}
 		}
 	}
 	if len(tiles) > 0 {
@@ -213,10 +277,54 @@ func (a *Engine) tilesOf(list []BoardTile, period string, edits bool) ([]shownTi
 // key tells which report or card a tile has, so that two windows do not change
 // each other's.
 func (t BoardTile) key() string {
-	if t.Card == nil {
-		return t.Report
+	if t.Card != nil {
+		return fmt.Sprintf("%s%x", cardMark, sha256.Sum256(encode(t.Card)))[:20]
 	}
-	return fmt.Sprintf("%s%x", cardMark, sha256.Sum256(encode(t.Card)))[:20]
+	if t.Query != "" {
+		return fmt.Sprintf("%s%x", hereMark, sha256.Sum256(encode([]string{t.Name, t.Query, t.Period, t.Chart})))[:20]
+	}
+	return t.Report
+}
+
+const hereMark = "here:"
+
+// tileChoices gives every report on a board its own menu.
+func (a *Engine) tileChoices(b *boardPage) {
+	c := a.config.OwnReports
+	for i := range b.Tiles {
+		t := &b.Tiles[i]
+		if t.Card != nil && t.Card["kind"] == "record" {
+			chosen := b.Board.Tiles[t.At].Card.Fields
+			for _, x := range cardFields(a.resource(t.Card["on"].(string))) {
+				name := x["field"].(string)
+				t.Fields = append(t.Fields, reportEntry{Key: name, Label: x["label"].(string), Active: slices.Contains(chosen, name)})
+			}
+		}
+		if t.Card != nil || t.Gone != "" {
+			continue
+		}
+		kept := b.Board.Tiles[t.At]
+		k, _ := a.onTile(kept)
+		q, _ := url.ParseQuery(k.Query)
+		if q.Get("dated") != "" {
+			t.Periods = append(t.Periods, reportEntry{Label: a.say("As the dashboard"), Active: kept.Period == ""})
+			for _, s := range spans {
+				t.Periods = append(t.Periods, reportEntry{Key: s[0], Label: a.spanName(s[0]), Active: kept.Period == s[0]})
+			}
+			t.Periods = append(t.Periods, reportEntry{Key: always, Label: a.say("Always"), Active: kept.Period == always})
+			if t.Own != "" && kept.Period != always && !slices.ContainsFunc(spans, func(s [2]string) bool { return s[0] == kept.Period }) {
+				t.Periods = append(t.Periods, reportEntry{Key: kept.Period, Label: t.Own, Active: true})
+			}
+		}
+		if t.Answer != nil {
+			for _, x := range reportCharts {
+				t.Charts = append(t.Charts, reportEntry{Key: x[0], Label: a.word(x[1]), Active: t.Answer.Chart == x[0]})
+			}
+		}
+		if t.Here && a.opens(c.Page) {
+			t.Change = address("/"+c.Page, url.Values{"board": {b.Board.ID}, "tile": {strconv.Itoa(t.At)}, "at": {t.Report}})
+		}
+	}
 }
 
 // tileKey tells two tiles with the same content apart from one, so that whoever
@@ -355,7 +463,14 @@ func (a *Engine) keepBoard(id string, form url.Values) (Row, error) {
 			if i < 0 {
 				return "", missing
 			}
-			tiles = slices.Clone(a.ownBoards()[i].Tiles)
+			// A copy has only what its maker sees. The rest would tell its name
+			// and its filters.
+			v := &view{a: a, cache: map[string][]Row{}}
+			for _, t := range a.ownBoards()[i].Tiles {
+				if k, ok := a.onTile(t); t.Card != nil && v.cardRow(*t.Card, "", Row{}) != nil || ok && a.canAsk(k.Query) {
+					tiles = append(tiles, t)
+				}
+			}
 		}
 		if name := form.Get("add"); name != "" {
 			k, ok := a.ownReport(name)
@@ -365,12 +480,61 @@ func (a *Engine) keepBoard(id string, form url.Values) (Row, error) {
 			if len(tiles) >= mostTiles {
 				return "", fmt.Errorf("a dashboard has room for %d reports", mostTiles)
 			}
-			wide := 2
-			q, _ := url.ParseQuery(k.Query)
-			if p, e := a.readReport(q, nil); e == nil && (len(p.by) == 0 || p.chart == "number") {
-				wide = 1
+			tiles = append(tiles, BoardTile{Report: name, Wide: a.usualWidth(k.Query)})
+		}
+		if text, e := a.hereReport(form); e != nil {
+			return "", e
+		} else if text != "" {
+			name, e := tileName(form.Get("title"))
+			if e != nil {
+				return "", e
 			}
-			tiles = append(tiles, BoardTile{Report: name, Wide: wide})
+			if form.Has("tile") {
+				// The tile keeps its place, and what was chosen for it alone.
+				i, e := strconv.Atoi(form.Get("tile"))
+				if e != nil || i < 0 || i >= len(tiles) || tileKey(tiles, i) != form.Get("report") || tiles[i].Query == "" {
+					return "", conflict
+				}
+				q, _ := url.ParseQuery(text)
+				if own := tiles[i].Period; q.Get("dated") == "" {
+					tiles[i].Period = ""
+				} else if own != "" && cmp.Or(q.Get("period"), always) == own {
+					// The builder showed the period of the tile. The report keeps
+					// the one below it.
+					was, _ := url.ParseQuery(tiles[i].Query)
+					keep := []string{"period"}
+					if own == always {
+						keep = append(keep, "compare")
+					}
+					for _, name := range keep {
+						if q.Del(name); was.Get(name) != "" && was.Get("dated") != "" {
+							q.Set(name, was.Get(name))
+						}
+					}
+					text = reportQuery(q)
+				} else if own != "" {
+					tiles[i].Period = cmp.Or(q.Get("period"), always)
+				}
+				tiles[i].Name, tiles[i].Query, tiles[i].Chart = name, text, ""
+				return string(encode(tiles)), nil
+			}
+			if len(tiles) >= mostTiles {
+				return "", fmt.Errorf("a dashboard has room for %d reports", mostTiles)
+			}
+			tiles = append(tiles, BoardTile{Name: name, Query: text, Wide: a.usualWidth(text)})
+		}
+		// A name that somebody typed goes along with the record they pressed,
+		// which is further down.
+		if all := form["record"]; len(all) > 0 {
+			about := all[len(all)-1]
+			card, e := a.recordCard(about)
+			if e != nil {
+				return "", e
+			}
+			if len(tiles) >= mostTiles {
+				return "", fmt.Errorf("a dashboard has room for %d reports", mostTiles)
+			}
+			tiles = append(tiles, BoardTile{Wide: 1, Card: &card})
 		}
 		text := form.Get("card")
 		if form.Get("text") == "yes" {
@@ -420,6 +584,31 @@ func (a *Engine) keepBoard(id string, form url.Values) (Row, error) {
 				tiles = slices.Delete(tiles, i, i+1)
 			case form.Has("wide"):
 				tiles[i].Wide = min(max(parseID(form.Get("wide")), 1), 4)
+			case form.Has("fields"):
+				if tiles[i].Card == nil || tiles[i].Card.Kind != "record" {
+					return "", errCard
+				}
+				card := *tiles[i].Card
+				card.Fields = slices.DeleteFunc(slices.Clone(form["fields"]), func(name string) bool { return name == "" })
+				card, e := (&view{a: a, cache: map[string][]Row{}}).tidyCard(card, "")
+				if e != nil {
+					return "", e
+				}
+				tiles[i].Card = &card
+			case form.Has("period"):
+				k, _ := a.onTile(tiles[i])
+				q, _ := url.ParseQuery(k.Query)
+				if period := form.Get("period"); period != "" {
+					if _, _, ok := a.span(a.moving(period)); !ok && period != always || q.Get("dated") == "" {
+						return "", errReport
+					}
+				}
+				tiles[i].Period = form.Get("period")
+			case form.Has("chart"):
+				if tiles[i].Card != nil || !isChart(form.Get("chart")) {
+					return "", errReport
+				}
+				tiles[i].Chart = form.Get("chart")
 			case form.Has("move"):
 				to := min(max(parseID(form.Get("move")), 0), len(tiles)-1)
 				t := tiles[i]
@@ -428,6 +617,86 @@ func (a *Engine) keepBoard(id string, form url.Values) (Row, error) {
 		}
 		return string(encode(tiles)), nil
 	})
+}
+
+// hereReport reads a report that somebody builds for one board.
+func (a *Engine) hereReport(form url.Values) (string, error) {
+	if !form.Has("query") {
+		return "", nil
+	}
+	if !a.opens(a.config.OwnReports.Page) {
+		return "", forbidden
+	}
+	return a.keptText(form.Get("query"))
+}
+
+// usualWidth is one column for numbers and two for a chart.
+func (a *Engine) usualWidth(query string) int {
+	q, _ := url.ParseQuery(query)
+	if p, e := a.readReport(q, nil); e == nil && (len(p.by) == 0 || p.chart == "number") {
+		return 1
+	}
+	return 2
+}
+func tileName(text string) (string, error) {
+	text = strings.Join(strings.Fields(text), " ")
+	if utf8.RuneCountInString(text) > 80 {
+		return "", fmt.Errorf("a name can have 80 characters at most")
+	}
+	return text, nil
+}
+
+// recordCard is the card of the record that somebody names, by its number, its
+// address or orders/5. It starts with what the lists show about such a record.
+func (a *Engine) recordCard(about string) (PageCard, error) {
+	route, id := a.recordAt(about)
+	if id < 1 || !a.canOpen(route, id) {
+		return PageCard{}, fmt.Errorf("no record has this number")
+	}
+	r, p := a.resource(route), a.config.Presentation[route]
+	c := PageCard{Kind: "record", On: route, Of: id}
+	add := func(f *Field) {
+		if f != nil && cardField(f) && !f.Quiet && len(c.Fields) < mostOnCard && !slices.Contains(c.Fields, f.Name) && f.Name != a.titleField(r) && (f.Ref == "" || a.resource(f.Ref) != nil) {
+			c.Fields = append(c.Fields, f.Name)
+		}
+	}
+	for _, name := range []string{p.State, p.Value, p.Due} {
+		if name != "" {
+			add(r.fieldOrNil(name))
+		}
+	}
+	listed := r.listed()
+	for i := range listed {
+		add(&listed[i])
+	}
+	return (&view{a: a, cache: map[string][]Row{}}).tidyCard(c, "")
+}
+
+// recordAt reads what people type or paste for a record.
+func (a *Engine) recordAt(text string) (string, int) {
+	text = strings.TrimSpace(text)
+	if u, e := url.Parse(text); e == nil && strings.Contains(u.Path, "/") {
+		parts := strings.Split(strings.Trim(u.Path, "/"), "/")
+		if n := len(parts); n > 1 {
+			return splitRecord(joinRecord(parts[n-2], parseID(parts[n-1])))
+		}
+	}
+	return splitRecord(a.recordLink(text))
+}
+
+// nowAt follows a record that was made one with another.
+func (a *Engine) nowAt(route string, id int) int {
+	if a.resource(route) != nil {
+		if to := a.main().state.into(route, id); to > 0 {
+			return to
+		}
+	}
+	return id
+}
+
+// canOpen tells whether the caller can open the page of a record.
+func (a *Engine) canOpen(route string, id int) bool {
+	return a.reads(route, id) && !a.shut(route, id, a.actor.User) && a.recordPath(route, id) != ""
 }
 
 // What follows is what the page of a report offers.
@@ -491,7 +760,13 @@ type reportPage struct {
 	Boards []keptReport
 	// Boarding tells that the reader may keep dashboards.
 	Boarding bool
-	Roles    []reportEntry
+	// For is the board that the report is built for, and At its tile there when
+	// it has one already.
+	For    *keptReport
+	At     string
+	AtMark string
+	Title  string
+	Roles  []reportEntry
 	// Send is there when the reader can send the report by email, and Sends lists
 	// all that the reader sends or gets.
 	Send  *sendForm
@@ -522,6 +797,8 @@ func (p *boardPage) Watch() string {
 	for _, t := range p.Tiles {
 		if t.Answer != nil {
 			out = append(out, t.Answer.ask.watches()...)
+		} else if t.Card != nil && t.Card["on"] != "" {
+			out = append(out, t.Card["on"].(string))
 		}
 	}
 	slices.Sort(out)
@@ -556,6 +833,39 @@ func (v *view) ownReportPage() (*reportPage, error) {
 	}
 	out := &reportPage{Here: "/" + c.Page}
 	ask := v.args
+	if id := ask.Get("board"); id != "" && c.Boards != nil {
+		boards := a.ownBoards()
+		i := slices.IndexFunc(boards, func(k keptReport) bool { return k.ID == id && k.Edits })
+		if i < 0 {
+			out.Missing = true
+			return out, nil
+		}
+		out.For = &boards[i]
+		if ask.Has("tile") {
+			n, e := strconv.Atoi(ask.Get("tile"))
+			tiles := out.For.Tiles
+			if e != nil || n < 0 || n >= len(tiles) || tiles[n].Query == "" || tileKey(tiles, n) != ask.Get("at") || !a.canAsk(tiles[n].Query) {
+				out.Missing = true
+				return out, nil
+			}
+			out.At, out.AtMark, out.Title = ask.Get("tile"), ask.Get("at"), tiles[n].Name
+			if !ask.Has("on") {
+				ask, _ = url.ParseQuery(tiles[n].Query)
+				tiles[n].over(ask, "")
+			}
+		}
+	}
+	// Every link of the page stays with the board.
+	stay := func(q url.Values) url.Values {
+		if out.For != nil {
+			q.Set("board", out.For.ID)
+			if out.At != "" {
+				q.Set("tile", out.At)
+				q.Set("at", out.AtMark)
+			}
+		}
+		return q
+	}
 	if id := ask.Get("report"); id != "" {
 		k, ok := a.ownReport(id)
 		if !ok && !ask.Has("on") {
@@ -573,7 +883,7 @@ func (v *view) ownReportPage() (*reportPage, error) {
 	}
 	for i := range a.model {
 		if r := a.reportable(a.model[i].Route); r != nil {
-			out.Sources = append(out.Sources, reportEntry{Key: r.Route, Label: r.plural(), Href: address(out.Here, url.Values{"on": {r.Route}}), Active: r.Route == ask.Get("on"), Line: a.isLine(r.Route)})
+			out.Sources = append(out.Sources, reportEntry{Key: r.Route, Label: r.plural(), Href: address(out.Here, stay(otherList(r.Route, ask))), Active: r.Route == ask.Get("on"), Line: a.isLine(r.Route)})
 		}
 	}
 	slices.SortFunc(out.Sources, func(x, y reportEntry) int { return strings.Compare(x.Label, y.Label) })
@@ -594,7 +904,7 @@ func (v *view) ownReportPage() (*reportPage, error) {
 		if out.Report.ID != "" {
 			q.Set("report", out.Report.ID)
 		}
-		return address(out.Here, q)
+		return address(out.Here, stay(q))
 	}
 	set := func(key, value string) string { return at(func(q url.Values) { q.Set(key, value) }) }
 	put := func(key string, i int, value ...string) string {
@@ -763,17 +1073,28 @@ func (v *view) ownReportPage() (*reportPage, error) {
 	if out.Report.ID != "" {
 		now.Set("report", out.Report.ID)
 	}
+	export := "/api/own-reports?format=csv&" + now.Encode()
+	stay(now)
 	if out.Filters, e = here.activeFilters(r.Route); e != nil {
 		return nil, e
 	}
 	out.Keep = here.keep()
-	out.Export = "/api/own-reports?format=csv&" + now.Encode()
+	out.Export = export
 	if c.Boards != nil && a.opens(c.Boards.Page) {
 		out.Boarding = true
 		out.Boards = slices.DeleteFunc(a.ownBoards(), func(k keptReport) bool { return !k.Edits })
 	}
 	out.Roles, out.Send = a.shareWith(c.Page, out.Report.Shared), a.sendForm("report", out.Report)
 	return out, nil
+}
+
+// otherList asks for another list, and keeps the chart that somebody began with.
+func otherList(route string, ask url.Values) url.Values {
+	q := url.Values{"on": {route}}
+	if !ask.Has("on") && ask.Get("chart") != "" {
+		q.Set("chart", ask.Get("chart"))
+	}
+	return q
 }
 
 // byMenus lists what records can be grouped by: their own fields, and those of

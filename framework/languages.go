@@ -1018,7 +1018,7 @@ func translated(v reflect.Value, name string, p *phrases) reflect.Value {
 // readAs marks the names of the reports and boards that come with the
 // application. Those that people make keep the words of their maker.
 func readAs(t reflect.Type, name string) string {
-	if (t == reflect.TypeFor[ReadyReport]() || t == reflect.TypeFor[ReadyBoard]()) && (name == "Name" || name == "About") {
+	if (t == reflect.TypeFor[ReadyReport]() || t == reflect.TypeFor[ReadyBoard]() || t == reflect.TypeFor[BoardTile]()) && (name == "Name" || name == "About") {
 		return "Label"
 	}
 	return name

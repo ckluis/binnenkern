@@ -80,3 +80,28 @@ document.addEventListener('dragend',()=>{
  delete tile.dataset.moving;tile=null
  if(order.some((x,i)=>Number(x)!==i))submit(board.dataset.order,new URLSearchParams({order:order.join(),was:board.dataset.was||''}))
 })
+
+// Type a name or a number to find the record for a card.
+let seek=0
+document.addEventListener('input',async e=>{
+ const field=e.target.closest?.('[data-find-record]')
+ if(!field)return
+ const turn=++seek,q=field.value.trim(),form=field.form,list=one('[data-found-records]',form)
+ if(!list)return
+ await new Promise(done=>setTimeout(done,140))
+ if(turn!==seek)return
+ if(!q)return list.replaceChildren()
+ try{
+  const response=await fetch(service('/api/commands?q=')+encodeURIComponent(q),{headers:{Accept:'application/json'}})
+  if(!response.ok)return
+  const found=(await response.json()).records
+  if(turn!==seek)return
+  list.replaceChildren(...found.map(x=>{
+   const row=document.createElement('button'),name=document.createElement('span'),hint=document.createElement('small')
+   row.name='record';row.value=x.number;name.textContent=x.title;hint.className='quiet';hint.textContent=x.number+' · '+x.noun
+   row.append(name,hint)
+   return row
+  }))
+  if(!found.length){const none=document.createElement('p');none.className='nil';none.textContent=say('Nothing found');list.append(none)}
+ }catch{/* The number can be typed in full. */}
+})

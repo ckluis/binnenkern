@@ -56,7 +56,14 @@ type ReadyBoard struct {
 type BoardTile struct {
 	Report string `json:"report"`
 	Wide   int    `json:"wide"`
-	// Card is a list or a text in place of a report.
+	// Query is a report that is only on this board, with its Name.
+	Query string `json:"query,omitempty"`
+	Name  string `json:"name,omitempty"`
+	// Period and Chart go before those of the report. A tile with a period of
+	// its own keeps it when the reader chooses one for the whole board.
+	Period string `json:"period,omitempty"`
+	Chart  string `json:"chart,omitempty"`
+	// Card is a list, a record or a text in place of a report.
 	Card *PageCard `json:"card,omitempty"`
 }
 
@@ -129,8 +136,23 @@ func (a *Engine) checkOwnReports() error {
 			return fmt.Errorf("invalid ready dashboard %q", name)
 		}
 		for _, t := range x.Tiles {
-			if _, ok := c.Ready[t.Report]; !ok || t.Wide < 1 || t.Wide > 4 {
-				return fmt.Errorf("ready dashboard %q has an invalid tile %q", name, t.Report)
+			text := t.Query
+			if x, ok := c.Ready[t.Report]; ok == (t.Query != "") || t.Card != nil || t.Wide < 1 || t.Wide > 4 {
+				return fmt.Errorf("ready dashboard %q has an invalid tile %q", name, cmp.Or(t.Report, t.Name))
+			} else if ok {
+				text = x.Query
+			}
+			q, e := url.ParseQuery(text)
+			r := a.resource(q.Get("on"))
+			if e != nil || r == nil {
+				return fmt.Errorf("ready dashboard %q has a tile about nothing", name)
+			}
+			t.over(q, "")
+			if e := a.checkReport(r, q); e != nil {
+				return fmt.Errorf("ready dashboard %q: %w", name, e)
+			}
+			if _, _, ok := a.span(a.moving(q.Get("period"))); q.Get("period") != "" && (!ok || q.Get("dated") == "") || t.Chart != "" && !isChart(t.Chart) {
+				return fmt.Errorf("ready dashboard %q has a tile with an unknown period or chart", name)
 			}
 		}
 	}
@@ -161,8 +183,10 @@ func (a *Engine) checkReport(r *Resource, q url.Values) error {
 	if scope := q.Get("scope"); scope != "" && a.config.Views[r.Route][scope] == nil {
 		return fmt.Errorf("no view %q", scope)
 	}
-	if key := q.Get("dated"); key != "" && !a.dateField(r, key) {
-		return fmt.Errorf("no day %q", key)
+	if key := q.Get("dated"); key != "" {
+		if f, _ := a.path(r, key); !reportField(f) || f.kind() != "date" {
+			return fmt.Errorf("no day %q", key)
+		}
 	}
 	for key := range q {
 		if !slices.Contains(reportKeys, key) {
@@ -369,7 +393,7 @@ func (a *Engine) ownBoards() []keptReport {
 	})
 	for _, id := range sortedKeys(c.Boards.Ready) {
 		x := c.Boards.Ready[id]
-		if a.readyFor(x.Roles) && slices.ContainsFunc(x.Tiles, func(t BoardTile) bool { return a.canAsk(c.Ready[t.Report].Query) }) {
+		if a.readyFor(x.Roles) && slices.ContainsFunc(x.Tiles, func(t BoardTile) bool { k, ok := a.onTile(t); return ok && a.canAsk(k.Query) }) {
 			out = append(out, keptReport{ID: id, Name: x.Name, Tiles: x.Tiles, Ready: true})
 		}
 	}
@@ -587,19 +611,24 @@ func (a *Engine) keepReport(id string, form url.Values) (Row, error) {
 		if id != "" && !form.Has("query") {
 			return old, nil
 		}
-		q, e := url.ParseQuery(form.Get("query"))
-		if e != nil {
-			return "", errReport
-		}
-		text := reportQuery(q)
-		if _, e = a.readReport(q, nil); e != nil {
-			return "", e
-		}
-		if len(text) > 4000 {
-			return "", fmt.Errorf("this report has too many filters to keep")
-		}
-		return text, nil
+		return a.keptText(form.Get("query"))
 	})
+}
+
+// keptText checks a report that somebody wants to keep.
+func (a *Engine) keptText(query string) (string, error) {
+	q, e := url.ParseQuery(query)
+	if e != nil {
+		return "", errReport
+	}
+	text := reportQuery(q)
+	if _, e = a.readReport(q, nil); e != nil {
+		return "", e
+	}
+	if len(text) > 4000 {
+		return "", fmt.Errorf("this report has too many filters to keep")
+	}
+	return text, nil
 }
 
 // ownReportTools let an assistant count what its person can see.

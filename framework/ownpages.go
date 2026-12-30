@@ -57,16 +57,18 @@ type PlacedPart struct {
 // PageCard is something that people add to a page or a dashboard. Whoever sees
 // it gets what their own role may see, and no card at all when that is nothing.
 type PageCard struct {
-	// Kind is fields, list, report or text.
+	// Kind is fields, list, record, report or text.
 	Kind string `json:"kind"`
 	Name string `json:"name,omitempty"`
 	// Fields are those of the record that the page is about.
 	Fields []string `json:"fields,omitempty"`
 	// On is the list and Query its address. Link is the field that points at
 	// the record of the page, for the card of a record.
-	On     string `json:"on,omitempty"`
-	Query  string `json:"query,omitempty"`
-	Link   string `json:"link,omitempty"`
+	On    string `json:"on,omitempty"`
+	Query string `json:"query,omitempty"`
+	Link  string `json:"link,omitempty"`
+	// Of is the record that the card is about, whatever page it is on.
+	Of     int    `json:"of,omitempty"`
 	Report string `json:"report,omitempty"`
 	Text   string `json:"text,omitempty"`
 }
@@ -679,6 +681,22 @@ func (v *view) cardRow(c PageCard, id string, ctx Row) Row {
 		if v.listCard(c, of, out) != nil {
 			return nil
 		}
+	case "record":
+		r := a.resource(c.On)
+		c.Of = a.nowAt(c.On, c.Of)
+		if r == nil || !a.canOpen(c.On, c.Of) {
+			return nil
+		}
+		x := a.context(*r, a.state.find(c.On, c.Of), 0)
+		names := []string{}
+		for _, name := range c.Fields {
+			if f := r.fieldOrNil(name); f != nil && cardField(f) && (f.Ref == "" || a.resource(f.Ref) != nil) && x[name] != nil && plain(x[name]) != "" {
+				names = append(names, name)
+			}
+		}
+		out["route"], out["of"], out["fields"], out["row"] = c.On, c.Of, names, x
+		out["label"], out["href"] = a.readTitle(*r, a.state.find(c.On, c.Of)), a.recordPath(c.On, c.Of)
+		out["number"], out["total"] = numberOf(r, c.Of), 0
 	case "report":
 		if a.config.OwnReports == nil {
 			return nil
@@ -950,6 +968,22 @@ func (v *view) tidyCard(c PageCard, route string) (PageCard, error) {
 			return c, errCard
 		}
 		return PageCard{Kind: c.Kind, Name: c.Name, On: c.On, Query: query, Link: c.Link}, nil
+	case "record":
+		r, seen := a.resource(c.On), map[string]bool{}
+		c.Of = a.nowAt(c.On, c.Of)
+		if r == nil || !a.canOpen(c.On, c.Of) {
+			return c, errCard
+		}
+		if len(c.Fields) > 40 {
+			return c, errCard
+		}
+		for _, name := range c.Fields {
+			if f := r.fieldOrNil(name); f == nil || !cardField(f) || seen[name] {
+				return c, fmt.Errorf("this record has no field %s, or it is on the card twice", name)
+			}
+			seen[name] = true
+		}
+		return PageCard{Kind: c.Kind, Name: c.Name, On: c.On, Of: c.Of, Fields: c.Fields}, nil
 	case "report":
 		if a.config.OwnReports == nil {
 			return c, errCard

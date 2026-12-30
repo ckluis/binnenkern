@@ -155,7 +155,7 @@ func (a *Engine) sees(what string, k keptReport) bool {
 		if t.Card != nil {
 			return (&view{a: a, cache: map[string][]Row{}}).cardRow(*t.Card, "", Row{}) != nil
 		}
-		x, ok := a.onBoard(t.Report)
+		x, ok := a.onTile(t)
 		return ok && a.canAsk(x.Query)
 	})
 }

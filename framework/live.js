@@ -812,7 +812,7 @@ document.addEventListener('click',e=>{
 // Type in a long menu to find an entry.
 document.addEventListener('input',e=>{
  if(!e.target.matches('[data-narrow]'))return
- const words=plainWords(e.target.value),list=e.target.closest('[popover],dialog,form')
+ const words=plainWords(e.target.value),list=e.target.closest('[popover],dialog,form,[data-narrows]')
  for(const item of all('[data-entry]',list))item.hidden=!words.every(w=>plainWords(item.dataset.entry).join(' ').includes(w))
 })
 document.addEventListener('keydown',e=>{
@@ -820,7 +820,7 @@ document.addEventListener('keydown',e=>{
  if(e.key==='Escape'){e.preventDefault();e.target.closest('[popover]')?.hidePopover()}
  if(e.key!=='Enter')return
  e.preventDefault()
- const first=all('[data-entry]',e.target.closest('[popover],dialog,form')).find(x=>!x.hidden)
+ const first=all('[data-entry]',e.target.closest('[popover],dialog,form,[data-narrows]')).find(x=>!x.hidden)
  const go=first&&(first.matches('a,summary')?first:one('summary,a,input',first))
  if(first)go.click()
 })

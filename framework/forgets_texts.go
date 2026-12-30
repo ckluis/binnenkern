@@ -435,8 +435,10 @@ func (a *Engine) eraseArranged(s *State, names []alias) (out []erased) {
 					return plain(text)
 				}
 				was := string(encode(tiles))
-				for _, t := range tiles {
+				for i := range tiles {
+					t := &tiles[i]
 					card(t.Card)
+					t.Name, t.Query = plain(t.Name), inQuery(t.Query)
 				}
 				if now := string(encode(tiles)); now != was {
 					return now

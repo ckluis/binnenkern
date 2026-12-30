@@ -102,6 +102,14 @@ func (a *Engine) periodName(period string) string {
 	case from == until:
 		return a.readableDay(from)
 	}
+	// A whole month or year has a name of its own.
+	first, _ := time.Parse(time.DateOnly, from)
+	if first.Day() == 1 && until == first.AddDate(0, 1, -1).Format(time.DateOnly) {
+		return a.when(first, "January 2006")
+	}
+	if a.config.FiscalStart < 2 && first.YearDay() == 1 && until == first.AddDate(1, 0, -1).Format(time.DateOnly) {
+		return from[:4]
+	}
 	return a.sayWith("{1} to {2}", a.readableDay(from), a.readableDay(until))
 }
 

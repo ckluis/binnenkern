@@ -3158,6 +3158,17 @@ A report is an address, as a list is:
 - `dated=sor_date&period=thisQuarter` counts one period, and `compare=prior` or `year` sets an earlier one next to it.
 - `chart` is `bar`, `column`, `line`, `share`, `number` or `table`. `sort` and `limit` choose the order and how many groups show.
 
+A dashboard has up to 24 tiles. In `Ready` a tile names a ready `report`, or brings its own `query` and `name`:
+
+```json
+{"name": "Late invoices", "query": "on=invoices&scope=late&sum=inv_open:sum&chart=number", "wide": 1}
+```
+
+- **What people add:** a form to `/own-boards/3` with `query` and `title` makes a report that is only on that dashboard. `add` puts a saved report on it, `record` a card about one record by its number or address, `card` a list, and `text` with `said` a text.
+- **Each tile by itself:** `period` and `chart` in a tile go before those of its report. A tile with a period of its own keeps it when the reader chooses one for the whole dashboard. People change them with `tile` and `report`, the place and key of the tile, and `period` or `chart`. An empty `period` follows the dashboard again. `fields`, once for each, chooses what the card of a record shows.
+- **In the page:** `ownBoard` gives each tile `Periods`, `Charts` or `Fields` to choose from while it is being arranged, and `Change`, the address where its maker builds it further. `Build` is that address for a new one. `ownReportPage` then has `For`, the dashboard, and every link on the page stays with it.
+- **Who sees it:** a card of a record is there only for those who can open the record, with the fields that their role shows.
+
 A calculation is done for each group and once more for the total, so the margin of the total is right and not a sum of margins. Without one of its numbers, or divided by nothing, there is no answer. Adding days to money is refused. A role that cannot see the cost gets no margin either, so the whole report stays closed for it. A form with `calcText`, `calcName`, `calcShow` and `calcAt` takes the names that people read, such as `([Sales] - [Cost]) / [Sales]`, and `ownReportPage` gives what it needs in `Formula` and `Numbers`.
 
 Every reader gets their own answer. A report counts only the records and fields that the role of the reader opens, also when somebody else made it, and a dashboard leaves out the reports that count what the reader cannot see. A role needs the two pages in `Pages`. A total on a dashboard and the list behind it are always the same records.

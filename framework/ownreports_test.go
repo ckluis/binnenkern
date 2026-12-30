@@ -38,11 +38,12 @@ func reporting(t testing.TB, change ...string) string {
 	}, change...)...)
 	for name, text := range map[string]string{
 		"pages/sales/index.html": `<main id="app" source="sales" live>{{len .allRows}} sales{{range activeFilters "sales"}} [{{.label}} {{.op}} {{.value}}]{{end}}</main>`,
+		"pages/sales/[id].html":  `<main id="app">Sale {{.sal_id}}</main>`,
 		"pages/report.html": `<main id="app" live>{{$p := ownReportPage}}{{range $p.Reports}}<a href="{{.Href}}">{{.Name}}</a>{{if .Mine}} mine{{end}}{{range .Roles}} {{.}}{{end}};{{end}}
-{{with $p.Problem}}problem: {{.}}{{end}}{{with $p.CalcProblem}}calculation: {{.}}{{end}}{{if $p.Missing}}missing{{end}}{{if $p.Changed}}changed{{end}}
+{{with $p.Problem}}problem: {{.}}{{end}}{{with $p.CalcProblem}}calculation: {{.}}{{end}}{{if $p.Missing}}missing{{end}}{{if $p.Changed}}changed{{end}}{{with $p.For}}for {{.Name}} at {{$p.At}} {{$p.Title}} query {{$p.Query}}{{range $p.Charts}} <a href="{{.Href}}">{{.Key}}</a>{{end}}{{range $p.Keep}} keeps {{.}}{{end}}{{end}}
 {{with $p.Answer}}<h1>{{.Title}}</h1>{{.Draw 5}}{{.Href}}{{range .Rows}}<li><a href="{{.Href}}">{{.Label}}</a>{{range .Values}} {{.Text}}{{end}}</li>{{end}}{{end}}
 sources{{range $p.Sources}} {{.Key}}{{end}}; by{{range $p.AddBy}} {{.Title}}:{{range .Entries}} {{.Key}}{{end}}{{end}}; sum{{range $p.AddSum}} {{.Label}}:{{range .Ways}} {{.Key}}{{end}}{{end}};</main>`,
-		"pages/board.html": `<main id="app" live>{{$b := ownBoard}}{{$b.Board.Name}}{{if $b.Missing}}missing{{end}} hidden {{$b.Hidden}}{{range $b.Tiles}} [{{.At}} {{.Name}} {{.Wide}} {{.Gone}}{{if .Always}}always{{end}}{{with .Answer}}{{.Draw 4}}{{range .Total.Values}}={{.Text}}{{end}}{{end}}]{{end}}</main>`,
+		"pages/board.html": `<main id="app" live>{{$b := ownBoard}}{{$b.Board.Name}}{{if $b.Missing}}missing{{end}} hidden {{$b.Hidden}}{{range $b.Tiles}} [{{.At}} {{.Name}} {{.Wide}} {{.Gone}}{{if .Always}}always{{end}}{{with .Answer}}{{.Draw 4}}{{range .Total.Values}}={{.Text}}{{end}}{{end}}{{with .Card}} {{.kind}} {{.number}} {{range .fields}} {{.}}{{end}}{{end}}{{if .Own}} own {{.Own}}{{end}}{{range .Periods}}{{if .Active}} on {{.Label}}{{end}}{{end}}{{with .Change}} <a href="{{.}}">change</a>{{end}}{{range .Fields}}{{if .Active}} +{{.Key}}{{end}}{{end}}{{if $b.Edit}} key {{.Report}}{{end}}]{{end}}</main>`,
 	} {
 		file := filepath.Join(dir, name)
 		if e := os.MkdirAll(filepath.Dir(file), 0o700); e != nil {
@@ -544,4 +545,96 @@ func TestChartsAndCanvasesShareNoClass(t *testing.T) {
 			t.Error("both style", x)
 		}
 	}
+}
+
+// Numbers, charts and records can be made on a dashboard itself. Each keeps its
+// own period when it has one, and every reader sees only what they may.
+func TestBoardCards(t *testing.T) {
+	a, _ := reportingHouse(t)
+	post := a.keep
+	a.sale(1, 2, "2026-07-01", "Sent", sold(1, 2, 200, 120))
+	a.sale(2, 1, "2026-05-01", "Sent", sold(2, 1, 50, 20))
+	key := func(i int) string {
+		t.Helper()
+		page := a.get("/board?board=1&edit=yes")
+		x := regexp.MustCompile(fmt.Sprintf(`(?s)\[%d [^\]]* key ([^\]]+)\]`, i)).FindStringSubmatch(page)
+		if x == nil {
+			t.Fatalf("no tile %d in %s", i, page)
+		}
+		return x[1]
+	}
+	a.token = "admin"
+	post("/own-boards", url.Values{"name": {"Week"}}, 200)
+	const at = "/own-boards/1"
+	post(at, url.Values{"query": {"on=sales&dated=sal_day&period=thisYear&chart=number"}, "title": {" Sales  now "}}, 200)
+	post(at, url.Values{"query": {"on=sales&dated=sal_day&period=thisYear"}}, 200)
+	post(at, url.Values{"query": {"on=nothing"}}, 422)
+	post(at, url.Values{"query": {"on=sales"}, "title": {strings.Repeat("x", 81)}}, 422)
+	has(t, a.get("/board?board=1"), "[0 Sales now 1", "[1 ")
+	without(t, a.get("/report"), "Sales now")
+	both := a.get("/board?board=1&period=lastMonth")
+	if strings.Count(both, "=0") != 2 {
+		t.Error("the period of the dashboard does not reach both numbers", both)
+	}
+	// One of them keeps its own.
+	post(at, url.Values{"tile": {"0"}, "report": {key(0)}, "period": {"thisYear"}}, 200)
+	post(at, url.Values{"tile": {"0"}, "report": {key(0)}, "period": {"whenever"}}, 422)
+	post(at, url.Values{"tile": {"0"}, "report": {"other"}, "period": {""}}, 409)
+	one := a.get("/board?board=1&period=lastMonth")
+	if strings.Count(one, "=0") != 1 || !strings.Contains(one, "own ") {
+		t.Error("the number has no period of its own", one)
+	}
+	// The builder shows that period, and saving it as it is changes nothing below.
+	post(at, url.Values{"tile": {"0"}, "report": {key(0)}, "query": {"on=sales&dated=sal_day&period=thisYear&chart=number"}, "title": {"Sales now"}}, 200)
+	post(at, url.Values{"tile": {"0"}, "report": {key(0)}, "period": {"lastMonth"}}, 200)
+	post(at, url.Values{"tile": {"0"}, "report": {key(0)}, "query": {"on=sales&dated=sal_day&period=lastMonth&chart=number"}, "title": {"Sales now"}}, 200)
+	post(at, url.Values{"tile": {"0"}, "report": {key(0)}, "period": {""}}, 200)
+	has(t, a.get("/board?board=1"), "[0 Sales now 1 <div class=\"bk-figures\"><div class=\"bk-figure\"><b>2</b>")
+	// Every day is a choice too, and stays one after the builder.
+	post(at, url.Values{"tile": {"0"}, "report": {key(0)}, "period": {"lastYear"}}, 200)
+	old := key(0)
+	post(at, url.Values{"tile": {"0"}, "report": {old}, "query": {"on=sales&dated=sal_day&chart=number"}, "title": {"Sales now"}}, 200)
+	has(t, a.get("/board?board=1&period=lastMonth"), "<b>2</b>", "own Always")
+	post(at, url.Values{"tile": {"0"}, "report": {old}, "query": {"on=sales"}}, 409)
+	post(at, url.Values{"tile": {"0"}, "report": {key(0)}, "period": {"thisYear"}}, 200)
+	post(at, url.Values{"tile": {"1"}, "report": {key(1)}, "chart": {"table"}}, 200)
+	post(at, url.Values{"tile": {"1"}, "report": {key(1)}, "chart": {"cake"}}, 422)
+
+	// The builder opens the card again, and all its links stay with it.
+	where := fmt.Sprintf("/report?board=1&tile=0&at=%s", url.QueryEscape(key(0)))
+	page := a.get(where)
+	has(t, page, "for Week at 0 Sales now", "period=thisYear", "board=1", "tile=0", "keeps map[name:board value:1]")
+	has(t, a.get("/report?board=1&tile=0&at=other"), "missing")
+	has(t, a.get("/report?board=9"), "missing")
+	post(at, url.Values{"tile": {"0"}, "report": {key(0)}, "query": {"on=sales&by=sal_status&dated=sal_day&period=lastYear"}, "title": {"By status"}}, 200)
+	has(t, a.get("/board?board=1&edit=yes"), "[0 By status 1", "own ")
+	post(at, url.Values{"tile": {"0"}, "report": {"gone"}, "query": {"on=sales"}}, 409)
+
+	// A record, with the fields that somebody chooses.
+	post(at, url.Values{"record": {"some name", "sal-1"}}, 200)
+	post(at, url.Values{"record": {"http://localhost/sales/1"}}, 200)
+	post(at, url.Values{"record": {"SAL-9999"}}, 422)
+	post(at, url.Values{"record": {"own_reports/1"}}, 422)
+	has(t, a.get("/board?board=1"), "record SAL-1")
+	post(at, url.Values{"tile": {"2"}, "report": {key(2)}, "fields": {"", "sal_status"}}, 200)
+	post(at, url.Values{"tile": {"2"}, "report": {key(2)}, "fields": {"sal_gone"}}, 422)
+	has(t, a.get("/board?board=1&edit=yes"), "SAL-1  sal_status", "+sal_status")
+
+	// What the agent may not see is not there, and is not named. The second sale
+	// belongs to somebody else.
+	post(at, url.Values{"record": {"SAL-2"}}, 200)
+	post(at, url.Values{"query": {"on=sale_lines&sum=sln_cost:sum"}, "title": {"Costs"}}, 200)
+	post(at, url.Values{"shared": {"*"}}, 200)
+	a.token = "agent"
+	seen := a.get("/board?board=1")
+	without(t, seen, "Costs", "sln_cost")
+	has(t, seen, "hidden ", "record SAL-1")
+	without(t, seen, "SAL-2")
+	post(at, url.Values{"query": {"on=sales"}}, 404)
+	has(t, a.get("/report?board=1"), "missing")
+	// A copy has nothing of it either.
+	mine := num(post("/own-boards", url.Values{"copy": {"1"}, "name": {"Mine"}}, 200)["id"])
+	copied := a.get(fmt.Sprintf("/board?board=%d&edit=yes", mine))
+	without(t, copied, "Costs", "sln_cost", "gone")
+	has(t, copied, "By status", "record SAL-1", "hidden 0")
 }
