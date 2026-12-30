@@ -16,7 +16,8 @@ import (
 )
 
 // A formula is arithmetic over fields of one record, plus sum() and highest()
-// over records that reference it. Both can name a view, such as
+// over records that reference it, also those below it in one of the Trees, which
+// can add up their own totals. Both can name a view, such as
 // sum(sol_remaining, needed), and then count the records in it only. min(),
 // max() and ratio() take two amounts, and a yes/no field counts as 1 or 0.
 // given(field) is 1 when a field has a value, and is(field, Value) when a
@@ -274,6 +275,15 @@ func numeric(f *Field) bool {
 
 func (a *Engine) checkFormulas() error {
 	needs := map[string][]string{}
+	// A total over the records below in a tree ends at the last level, so it may
+	// read itself there.
+	down := func(r *Resource, n *formula) bool {
+		if !n.over() {
+			return false
+		}
+		child, _, link := a.summed(r.Route, n.name)
+		return child != nil && child.Route == r.Route && link.Name == a.config.Trees[r.Route].Parent
+	}
 	for i := range a.model {
 		r := &a.model[i]
 		for j := range r.Fields {
@@ -371,7 +381,9 @@ func (a *Engine) checkFormulas() error {
 					e = fmt.Errorf("%s cannot use %s", f.Name, n.name)
 					return
 				}
-				needs[f.Name] = append(needs[f.Name], n.name)
+				if !down(r, n) {
+					needs[f.Name] = append(needs[f.Name], n.name)
+				}
 				if n.view == "" {
 					return
 				}
@@ -387,7 +399,9 @@ func (a *Engine) checkFormulas() error {
 						e = fmt.Errorf("%s cannot total view %s. It has to depend on stored fields of %s alone", f.Name, n.view, child.Route)
 						return
 					}
-					needs[f.Name] = append(needs[f.Name], own.Name)
+					if !down(r, n) {
+						needs[f.Name] = append(needs[f.Name], own.Name)
+					}
 				}
 			})
 			if e == nil {
@@ -793,7 +807,8 @@ func (a *Engine) inOrder(s *State, calculate func(*Resource, Row) (bool, error))
 	}
 	// Lines come before the documents that total them, so most resources need
 	// one turn. One is repeated only when something it totals has moved since.
-	for range len(a.model) + 1 {
+	// A tree that totals itself can need one turn for each level.
+	for range len(a.model) + 1 + deepestTree {
 		for _, r := range order {
 			if !waits[r.Route] {
 				continue

@@ -3,6 +3,7 @@ package binnenkern_test
 import (
 	"encoding/json"
 	"fmt"
+	"math/rand/v2"
 	"net/http/httptest"
 	"net/url"
 	"os"
@@ -470,6 +471,130 @@ func TestTrees(t *testing.T) {
 		deep = below("Deeper", deep)
 	}
 	has(t, a.do("POST", "/api/jobs", fmt.Sprintf(`{"job_name":"Too deep","job_job_above_fk":%d}`, deep), 422), "levels deep")
+}
+
+// A total over what is below a record counts every level, and follows a record
+// that moves, closes or changes.
+func TestTreeTotals(t *testing.T) {
+	const old = `{"name":"job_until",`
+	total := func(more string) string {
+		return `{"name":"job_all","label":"all","type":"number","description":"A field.","formula":"` + more + `"},` + old
+	}
+	a, check, _ := studio(t, old, total("job_points + sum(job_all, open)"))
+	r := rand.New(rand.NewPCG(7, 11))
+	type node struct {
+		above, points int
+		done          bool
+	}
+	made := map[int]*node{}
+	var ids []int
+	same := func() {
+		t.Helper()
+		var all func(int) int
+		all = func(id int) int {
+			n := made[id].points
+			for _, x := range ids {
+				if made[x].above == id && !made[x].done {
+					n += all(x)
+				}
+			}
+			return n
+		}
+		for _, x := range a.all("jobs") {
+			if got, want := num(x["job_all"]), all(num(x["job_id"])); got != want {
+				t.Fatalf("job %v totals %d, wanted %d", x["job_id"], got, want)
+			}
+		}
+	}
+	link := func(id int) string {
+		if id == 0 {
+			return "null"
+		}
+		return fmt.Sprint(id)
+	}
+	for i := 0; i < 14; i++ {
+		x := &node{points: r.IntN(9)}
+		if len(ids) > 0 && r.IntN(4) > 0 {
+			x.above = ids[r.IntN(len(ids))]
+		}
+		id := a.job(fmt.Sprintf(`{"job_name":"J","job_points":%d,"job_job_above_fk":%s}`, x.points, link(x.above)))
+		made[id], ids = x, append(ids, id)
+	}
+	same()
+	under := func(id, top int) bool {
+		for ; id != 0; id = made[id].above {
+			if id == top {
+				return true
+			}
+		}
+		return false
+	}
+	for i := 0; i < 40; i++ {
+		id := ids[r.IntN(len(ids))]
+		x, path := made[id], fmt.Sprintf("jobs/%d", id)
+		switch r.IntN(3) {
+		case 0:
+			x.points = r.IntN(9)
+			a.set(path, fmt.Sprintf(`{"job_points":%d}`, x.points), 200)
+		case 1:
+			x.done = !x.done
+			a.set(path, fmt.Sprintf(`{"job_done":%v}`, x.done), 200)
+		default:
+			to := 0
+			if r.IntN(4) > 0 {
+				to = ids[r.IntN(len(ids))]
+			}
+			status := 200
+			if under(to, id) && to != 0 {
+				status = 422
+			} else {
+				x.above = to
+			}
+			a.set(path, fmt.Sprintf(`{"job_job_above_fk":%s}`, link(to)), status)
+		}
+		same()
+	}
+	check("/app/jobs")
+	// Only the way down ends somewhere. A total next to itself does not.
+	for _, bad := range []string{"job_all + 1", "sum(job_all) + job_all"} {
+		if x, e := bk.Open(bk.Options{Dir: studioFiles(t, old, total(bad)), File: filepath.Join(t.TempDir(), "s.json")}); e == nil {
+			x.Close()
+			t.Error("accepted", bad)
+		}
+	}
+}
+
+// Totals of a tree that existed before the formula did settle at the start.
+func TestTreeTotalsOfBefore(t *testing.T) {
+	at := time.Date(2026, 7, 15, 12, 0, 0, 0, time.UTC)
+	file := filepath.Join(t.TempDir(), "state.json")
+	o := bk.Options{Dir: studioFiles(t), File: file, HoldSchedules: true, Now: func() time.Time { return at }, Identities: []bk.Identity{{Login: "admin", User: 1, Role: "admin", Secret: "admin"}}}
+	x, e := bk.Open(o)
+	if e != nil {
+		t.Fatal(e)
+	}
+	a := &suite{t: t, h: x.Handler(), token: "admin"}
+	above := 0
+	for i := 0; i < 12; i++ {
+		more := ""
+		if above > 0 {
+			more = fmt.Sprintf(`,"job_job_above_fk":%d`, above)
+		}
+		above = a.job(fmt.Sprintf(`{"job_name":"J","job_points":1%s}`, more))
+	}
+	x.Close()
+	const old = `{"name":"job_until",`
+	o.Dir = studioFiles(t, old, `{"name":"job_all","label":"all","type":"number","description":"A field.","formula":"job_points + sum(job_all)"},`+old)
+	if x, e = bk.Open(o); e != nil {
+		t.Fatal(e)
+	}
+	defer x.Close()
+	a.h = x.Handler()
+	for i, row := range a.all("jobs") {
+		if num(row["job_all"]) != 12-i {
+			t.Fatal(i, row["job_all"])
+		}
+	}
 }
 
 func TestRounds(t *testing.T) {

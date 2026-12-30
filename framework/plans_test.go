@@ -456,3 +456,87 @@ func TestTimelineGroupsAndMarks(t *testing.T) {
 		}
 	}
 }
+
+// Groups that form a tree stand below each other, each with the time that
+// everything in it takes. A closed one leaves out what is below it.
+func TestTimelineNestedGroups(t *testing.T) {
+	dir := workshop(t, "", `"Weekdays":true}}`, `"Weekdays":true,"Group":"stp_job_fk","Due":"job_until"}},"Trees":{"jobs":{"Parent":"job_job_above_fk"}}`,
+		`{"name":"job_open",`, `{"name":"job_job_above_fk","label":"above","type":"integer","description":"A field.","optional":true},{"name":"job_until","label":"until","type":"date","description":"A field.","optional":true},{"name":"job_open",`)
+	a, e := Open(Options{Dir: dir, File: filepath.Join(t.TempDir(), "s.json"), Now: func() time.Time { return time.Date(2026, 7, 15, 9, 0, 0, 0, time.UTC) }})
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer a.Close()
+	add := func(route string, x Row) {
+		t.Helper()
+		if _, e := a.write(*a.resource(route), 0, x, ""); e != nil {
+			t.Fatal(e)
+		}
+	}
+	add("jobs", Row{"job_name": "House", "job_until": "2026-07-25"})
+	add("jobs", Row{"job_name": "Roof", "job_job_above_fk": 1.0, "job_until": "2026-08-31"})
+	add("jobs", Row{"job_name": "Tiles", "job_job_above_fk": 2.0, "job_until": "2090-01-01"})
+	add("jobs", Row{"job_name": "Walls", "job_job_above_fk": 1.0})
+	add("jobs", Row{"job_name": "Garden"})
+	add("jobs", Row{"job_name": "Empty", "job_job_above_fk": 1.0})
+	step := func(name string, job any, from, until string) {
+		add("steps", Row{"stp_name": name, "stp_job_fk": job, "stp_start": from, "stp_end": until})
+	}
+	step("Lay", 3.0, "2026-07-20", "2026-07-31")
+	step("Build", 4.0, "2026-07-06", "2026-07-10")
+	step("Dig", 5.0, "2026-07-01", "2026-07-02")
+	step("Loose", nil, "2026-06-01", "2026-06-02")
+	var rows []Row
+	for _, x := range a.state.all("steps") {
+		rows = append(rows, a.context(*a.resource("steps"), x, 0))
+	}
+	drawn := func(more ...any) (*Timeline, string) {
+		t.Helper()
+		l, e := a.laidOut("steps", rows, "weeks", more...)
+		if e != nil {
+			t.Fatal(e)
+		}
+		var got []string
+		for i, x := range l.Lines {
+			if g := x.Heading; g != nil {
+				got = append(got, fmt.Sprintf("%s/%d/%d", g.Title, g.Deep, g.Count))
+				if g.Index != i || g.Y != planHead+i*planRow+planRow/2 {
+					t.Fatal(i, g)
+				}
+				continue
+			}
+			got = append(got, "-"+x.Bar.Title)
+			if x.Bar.Index != i {
+				t.Fatal(i, x.Bar)
+			}
+		}
+		if len(got) != l.Rows || l.Height != planHead+l.Rows*planRow {
+			t.Fatal(got, l.Rows)
+		}
+		return l, strings.Join(got, " ")
+	}
+	l, text := drawn("")
+	if text != "Garden/0/1 -Dig House/0/2 Walls/1/1 -Build Roof/1/1 Tiles/2/1 -Lay Without job fk/0/1 -Loose" {
+		t.Fatal(text)
+	}
+	house, tiles := l.Headings[1], l.Headings[4]
+	if house.From != "2026-07-06" || house.Until != "2026-07-31" || !house.Over || house.Width != 26*14 || house.Due.X < 0 || house.Record["job_name"] != "House" || l.Headings[3].Over || tiles.Due.X != -1 || l.Until > "2027-01-01" {
+		t.Fatal(house, tiles, l.Until)
+	}
+	if _, text = drawn("2"); text != "Garden/0/1 -Dig House/0/2 Walls/1/1 -Build Roof/1/1 Without job fk/0/1 -Loose" {
+		t.Fatal(text)
+	}
+	if l, text = drawn("1,5,x"); text != "Garden/0/1 House/0/2 Without job fk/0/1 -Loose" || !l.Headings[1].Shut || l.Headings[1].Width != 26*14 {
+		t.Fatal(text)
+	}
+	rows = rows[:1]
+	if _, text = drawn("", 2.0); text != "Roof/0/1 Tiles/1/1 -Lay" {
+		t.Fatal(text)
+	}
+	for _, change := range []string{`"Due":"job_name"`, `"Due":"nothing"`} {
+		if x, e := Open(Options{Dir: workshop(t, "", `"Weekdays":true}}`, `"Weekdays":true,"Group":"stp_job_fk",`+change+`}}`), File: filepath.Join(t.TempDir(), "s.json")}); e == nil {
+			x.Close()
+			t.Error("accepted", change)
+		}
+	}
+}

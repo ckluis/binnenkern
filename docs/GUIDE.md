@@ -2039,7 +2039,9 @@ Send changes to `/api/automations` with `op`: `save`, `on`, `off` and `delete` f
 
 `"Group": "prj_ini_fk"` puts the bars under headings, one for each record that this link names. `"Marks": {"Resource": "milestones", "Link": "mls_prj_fk", "Date": "mls_date", "Done": "reached"}` draws days of their own on a bar, and `Done` names the view of those that were reached.
 
-In a page, `timeline "tasks" .rows .args.zoom` returns bars with their place in pixels, the paths between them, the marks for days, weeks and months, and the rows without dates. Records that wait for each other stay together. Draw each bar as a `<g data-span data-key="…">` with a `data-bar` inside a `data-plan` element. People then drag a bar or its end, or use the arrow keys, Shift for the end, Enter to save and Escape to leave it. The ERP has a complete example in `app/components/plan-view.html`.
+When the records of a group form a tree (see [Put records below each other](#put-records-below-each-other)), the headings are nested too. Each one shows the time that all work in it takes, also in the groups below. `"Due": "ini_date"` names the day by which the record of a group should be reached, and `Over` says that its work ends later.
+
+In a page, `timeline "tasks" .rows .args.zoom` returns `Lines` from top to bottom, each with a `Heading` or a `Bar`. A fourth value names groups to close, such as `"3,7"`: their headings stay and their bars do not. A fifth names the group to begin with, and leaves out the ones above it. The timeline also has the bars with their place in pixels, the paths between them, the marks for days, weeks and months, and the rows without dates. Records that wait for each other stay together. Draw each bar as a `<g data-span data-key="…">` with a `data-bar` inside a `data-plan` element. People then drag a bar or its end, or use the arrow keys, Shift for the end, Enter to save and Escape to leave it. The ERP has a complete example in `app/components/plan-view.html`.
 
 ### Measure time against a promise
 
@@ -3467,6 +3469,8 @@ Send `id`, `kind` and `other` to `POST /api/relations/tasks`. `other` can be a n
 ### Put records below each other
 
 `"Trees": {"tasks": {"Parent": "tsk_tsk_above_fk", "Upward": "tem_up", "Downward": "tem_down", "Same": ["tsk_tem_fk"]}}` makes a tree of one list, up to twelve levels deep. Nothing can end up below itself. `Upward` and `Downward` name a yes or no on the team: the last record below closes the one above it, or the one above closes what is below. `Same` lists the fields that a new record takes over.
+
+A total can run down the tree: `"formula": "sum(prj_left) + sum(ini_left, counted)"` on `ini_left` adds up the projects of an initiative and the totals of the initiatives below it. Every level above a change follows.
 
 `joined` puts lists of rows after each other, such as the open tasks and those of last week. It also takes a single row. `branches "tasks" .tsk_id "tsk_id"` gives what is below a record, each with `deep`, `id` and `row`, and `ancestors "tasks" .tsk_id` what is above it.
 

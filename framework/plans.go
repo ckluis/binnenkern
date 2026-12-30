@@ -26,6 +26,8 @@ type Plan struct {
 	// project. Group is a link that puts the bars under headings.
 	Marks *PlanMarks `json:"Marks,omitempty"`
 	Group string     `json:"Group,omitempty"`
+	// Due is the day by which the record of a group should be reached.
+	Due string `json:"Due,omitempty"`
 }
 
 // PlanMarks are records with a day in Date that belong to a planned one by Link.
@@ -63,6 +65,14 @@ func (a *Engine) checkPlans() error {
 		}
 		if f := own(p.Group, "integer"); p.Group != "" && (f == nil || f.Ref == "" || f.Ref == route) {
 			return fmt.Errorf("plan %s needs a link to group by", route)
+		}
+		if p.Due != "" {
+			if p.Group == "" {
+				return fmt.Errorf("plan %s has a day for groups and no groups", route)
+			}
+			if f := a.resource(r.field(p.Group).Ref).field(p.Due); f == nil || f.Type != "date" || f.protected() {
+				return fmt.Errorf("plan %s needs a day of its groups", route)
+			}
 		}
 		if m := p.Marks; m != nil {
 			on := a.resource(m.Resource)
@@ -200,8 +210,11 @@ type Timeline struct {
 	Start, End            string
 	Months, Ticks, Breaks []Mark
 	Bars                  []Bar
-	Paths                 []string
-	Undated               []Row
+	// Headings are the groups, and Lines everything from top to bottom.
+	Headings []PlanHeading
+	Lines    []PlanLine
+	Paths    []string
+	Undated  []Row
 }
 type Mark struct {
 	X, Width int
@@ -220,6 +233,28 @@ type Bar struct {
 	Group   int
 	Marks   []PlanMark
 }
+
+// PlanHeading is a group with the time that all work in it takes, also in the
+// groups below it when they form a tree. See Trees.
+type PlanHeading struct {
+	ID, Deep, Index, X, Y, Width, Height int
+	Title, From, Until                   string
+	// Count is how many bars belong to it. Shut leaves them out.
+	Count int
+	Shut  bool
+	// Due is the day it should be reached, and Over says that its work ends
+	// later. It has no place, and -1 for X, when it is far from the work.
+	Due  *PlanMark
+	Over bool
+	// Record is nil for the bars without a group.
+	Record Row
+}
+
+// PlanLine is one line of a timeline: a heading or a bar.
+type PlanLine struct {
+	Heading *PlanHeading
+	Bar     *Bar
+}
 type PlanMark struct {
 	ID, X, Y   int
 	Title, Day string
@@ -231,8 +266,10 @@ const planRow, planHead, mostPlanned = 36, 46, 400
 var planScales = map[string]int{"days": 30, "weeks": 14, "months": 5}
 
 // laidOut lays rows out, the earliest chain first. The scale is days, weeks or months.
-// Without one it follows from the time the rows span.
-func (a *Engine) laidOut(route string, rows []Row, scale string) (*Timeline, error) {
+// Without one it follows from the time the rows span. More can name groups,
+// with commas between them, whose bars stay out, and then the group to begin
+// with, which leaves out the ones above it.
+func (a *Engine) laidOut(route string, rows []Row, scale string, more ...any) (*Timeline, error) {
 	r, p := a.resource(route), a.config.Plans[route]
 	if r == nil || p.Start == "" {
 		return nil, fmt.Errorf("%s has no plan", route)
@@ -271,7 +308,9 @@ func (a *Engine) laidOut(route string, rows []Row, scale string) (*Timeline, err
 		}
 		group := 0
 		if f := r.field(p.Group); f != nil {
-			group = num(x[f.Key])
+			if group = num(x[f.Key]); a.resource(f.Ref) == nil || a.state.find(f.Ref, group) == nil {
+				group = 0
+			}
 		}
 		done := a.finished(p, r, x)
 		t.Bars = append(t.Bars, Bar{ID: id, Version: num(x["version"]), Index: len(t.Bars), Title: a.recordTitle(*r, x), From: from, Until: until, Done: done, Late: !done && until < today,
@@ -295,22 +334,22 @@ func (a *Engine) laidOut(route string, rows []Row, scale string) (*Timeline, err
 		}
 		head[b.ID] = at
 	}
-	// The groups come in the order in which their work begins, and what has no
-	// group comes last.
-	places, begins := map[int]int{}, map[int]string{}
-	for _, b := range t.Bars {
-		if was, ok := begins[b.Group]; !ok || b.From < was {
-			begins[b.Group] = b.From
-		}
+	shut, top := []string{}, 0
+	if len(more) > 0 {
+		shut = strings.Split(plain(more[0]), ",")
 	}
-	groups := slices.SortedFunc(maps.Keys(begins), func(x, y int) int {
-		if (x == 0) != (y == 0) {
-			return cmp.Compare(y, x)
-		}
-		return cmp.Or(strings.Compare(begins[x], begins[y]), x-y)
-	})
+	if len(more) > 1 {
+		top = idIn(more[1])
+	}
+	groups := a.planGroups(r, p, t.Bars, top)
+	places := map[int]int{}
+	// A day far from the work would leave nothing of it to see.
+	soon, late := nearby(first, -1), nearby(last, 2)
 	for i, g := range groups {
-		places[g] = i
+		places[g.ID] = i
+		if g.Due != nil && g.Due.Day >= soon && g.Due.Day <= late {
+			first, last = min(first, g.Due.Day), max(last, g.Due.Day)
+		}
 	}
 	slices.SortStableFunc(t.Bars, func(x, y Bar) int {
 		p, q := head[x.ID], head[y.ID]
@@ -344,18 +383,22 @@ func (a *Engine) laidOut(route string, rows []Row, scale string) (*Timeline, err
 		return int(math.Round(d.Sub(begin).Hours()/24)) * t.Day
 	}
 	t.From, t.Until = dayText(begin), dayText(end)
-	if f := r.field(p.Group); f != nil && a.resource(f.Ref) != nil {
-		for i := range t.Bars {
-			if i > 0 && t.Bars[i].Group == t.Bars[i-1].Group {
-				continue
-			}
-			t.Rows++
-			t.Bars[i].Heading = "Without " + strings.ToLower(f.Label)
-			if y := a.state.find(f.Ref, t.Bars[i].Group); y != nil {
-				t.Bars[i].Heading = a.recordTitle(*a.resource(f.Ref), y)
-			}
+	// What is in a closed group stays out, and so do the groups below it.
+	hidden, closed := map[int]bool{}, -1
+	for i := range groups {
+		g := &groups[i]
+		if closed >= 0 && g.Deep > closed {
+			hidden[g.ID] = true
+			continue
 		}
+		closed = -1
+		if g.Shut = g.ID > 0 && slices.Contains(shut, fmt.Sprint(g.ID)); g.Shut {
+			hidden[g.ID], closed = true, g.Deep
+		}
+		t.Headings = append(t.Headings, *g)
 	}
+	t.Bars = slices.DeleteFunc(t.Bars, func(b Bar) bool { return hidden[b.Group] })
+	t.Rows = len(t.Headings)
 	t.Rows += len(t.Bars)
 	t.Width, t.Height, t.Today = days*t.Day, planHead+max(1, t.Rows)*planRow, x(today)+t.Day/2
 	for d := begin; !d.After(end); d = d.AddDate(0, 0, 1) {
@@ -382,15 +425,34 @@ func (a *Engine) laidOut(route string, rows []Row, scale string) (*Timeline, err
 			t.Months[i].Label = ""
 		}
 	}
-	line := 0
-	for i := range t.Bars {
-		b := &t.Bars[i]
-		if b.Heading != "" {
-			line++
+	next := 0
+	for i := range t.Headings {
+		g := &t.Headings[i]
+		t.Lines = append(t.Lines, PlanLine{Heading: g})
+		for ; next < len(t.Bars) && t.Bars[next].Group == g.ID; next++ {
+			if b := &t.Bars[next]; next == 0 || t.Bars[next-1].Group != g.ID {
+				b.Heading = g.Title
+			}
+			t.Lines = append(t.Lines, PlanLine{Bar: &t.Bars[next]})
 		}
+	}
+	for ; next < len(t.Bars); next++ {
+		t.Lines = append(t.Lines, PlanLine{Bar: &t.Bars[next]})
+	}
+	for line, l := range t.Lines {
+		if g := l.Heading; g != nil {
+			g.Index, g.X, g.Y, g.Height = line, x(g.From), planHead+line*planRow+planRow/2, 6
+			g.Width = x(g.Until) + t.Day - g.X
+			if g.Due != nil && (g.Due.Day < t.From || g.Due.Day > t.Until) {
+				g.Due.X = -1
+			} else if g.Due != nil {
+				g.Due.X, g.Due.Y = x(g.Due.Day)+t.Day/2, g.Y
+			}
+			continue
+		}
+		b := l.Bar
 		b.Index = line
 		b.X, b.Y, b.Height = x(b.From), planHead+line*planRow+7, planRow-14
-		line++
 		for j := range b.Marks {
 			b.Marks[j].X, b.Marks[j].Y = x(b.Marks[j].Day)+t.Day/2, b.Y+b.Height/2
 		}
@@ -422,6 +484,83 @@ func (a *Engine) laidOut(route string, rows []Row, scale string) (*Timeline, err
 		}
 	}
 	return t, nil
+}
+
+// planGroups lists the groups of the bars in the order in which their work
+// begins, each with the ones below it, and those that only have groups below
+// them too. What has no group comes last.
+func (a *Engine) planGroups(r *Resource, p Plan, bars []Bar, top int) []PlanHeading {
+	f := r.field(p.Group)
+	if f == nil || a.resource(f.Ref) == nil {
+		return nil
+	}
+	of := a.resource(f.Ref)
+	above := func(int) int { return 0 }
+	if up := of.field(a.config.Trees[of.Route].Parent); up != nil {
+		above = func(id int) int {
+			if id == top {
+				return 0
+			}
+			return num(a.state.find(of.Route, num(a.state.find(of.Route, id)[up.Key]))["id"])
+		}
+	}
+	due := of.field(p.Due)
+	all, below := map[int]*PlanHeading{}, map[int][]int{}
+	for _, b := range bars {
+		child := -1
+		for id, n := b.Group, 0; n <= deepestTree; id, n = above(id), n+1 {
+			if id == 0 && n > 0 {
+				break
+			}
+			g := all[id]
+			if g == nil {
+				g = &PlanHeading{ID: id, From: b.From, Until: b.Until, Title: "Without " + strings.ToLower(f.Label)}
+				if y := a.state.find(of.Route, id); y != nil {
+					g.Title, g.Record = a.recordTitle(*of, y), a.context(*of, y, 0)
+					if due != nil && argString(y, due.Key) != "" {
+						g.Due = &PlanMark{ID: id, Title: g.Title, Day: argString(y, due.Key)}
+					}
+				}
+				all[id] = g
+			}
+			g.From, g.Until, g.Count = min(g.From, b.From), max(g.Until, b.Until), g.Count+1
+			if child > 0 && !slices.Contains(below[id], child) {
+				below[id] = append(below[id], child)
+			}
+			if child = id; id == 0 {
+				break
+			}
+		}
+	}
+	var out []PlanHeading
+	var list func([]int, int)
+	list = func(ids []int, deep int) {
+		slices.SortFunc(ids, func(x, y int) int {
+			if (x == 0) != (y == 0) {
+				return cmp.Compare(y, x)
+			}
+			return cmp.Or(strings.Compare(all[x].From, all[y].From), x-y)
+		})
+		for _, id := range ids {
+			g := all[id]
+			g.Deep, g.Over = deep, g.Due != nil && g.Until > g.Due.Day
+			out = append(out, *g)
+			list(below[id], deep+1)
+		}
+	}
+	var tops []int
+	for id := range all {
+		if above(id) == 0 {
+			tops = append(tops, id)
+		}
+	}
+	list(tops, 0)
+	return out
+}
+
+func nearby(day string, years int) string {
+	d, _ := dated(day)
+	return dayText(d.AddDate(years, 0, 0))
 }
 
 // weekOf is the Monday of the week of a day.
