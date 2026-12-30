@@ -2135,7 +2135,7 @@ In a page, `numberHistory "numbers" .lot_id` returns every move of a number and 
 - `loose`: all that came out without a number, once for each item. Nobody can follow it any further. `without` is the same for what the document itself brought in.
 - `hidden`: how many numbers the role cannot read.
 
-`numberHolders "numbers" $rows "rlt_lot_fk"` returns `parties`, `unknown`, `unseen` and `unsure` for the numbers that some rows name, such as those of a recall. `beyond $trail $rows "rlt_lot_fk"` leaves out the numbers of a trail that such rows name.
+`numberHolders "numbers" $rows "rlt_lot_fk"` returns `parties`, `unknown`, `unseen` and `unsure` for the numbers that some rows name, such as those of a recall. `beyond $trail $rows "rlt_lot_fk"` leaves out the numbers of a trail that such rows name. `naming $rows "ins_numbers" "B-7"` keeps the rows whose list of numbers has exactly that one in it.
 
 At `/api/numbers/numbers`, give `reach=12` or `reach=mov_rcp_fk:12`.
 

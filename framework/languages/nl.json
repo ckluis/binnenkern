@@ -2880,6 +2880,7 @@
   "{1} is not among the {2} yet, and could not be added: {3}": "{1} staat nog niet bij de {2} en kon niet worden toegevoegd: {3}",
   "{1} is not an email address": "{1} is geen e-mailadres",
   "{1} is not in stock here.": "{1} ligt hier niet op voorraad.",
+  "{1} cannot be used now.": "{1} kan nu niet worden gebruikt.",
   "{1} is not in this team": "{1} zit niet in dit team",
   "{1} is not on this list.": "{1} staat niet op deze lijst.",
   "{1} is not one of the choices": "{1} is niet een van de keuzes",

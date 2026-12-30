@@ -730,3 +730,15 @@ func beyond(trail, known []Row, field string) []Row {
 	}
 	return out
 }
+
+// naming keeps the rows whose text names a number, such as the inspections of a batch.
+func naming(rows []Row, field, name string) []Row {
+	out := []Row{}
+	for _, x := range rows {
+		text, _ := x[field].(string)
+		if lots, e := readLots(text); e == nil && slices.ContainsFunc(lots, func(y lot) bool { return strings.EqualFold(y.name, name) }) {
+			out = append(out, x)
+		}
+	}
+	return out
+}

@@ -72,3 +72,13 @@ test('a hand scanner adds one unit each time and never saves the form',async()=>
  s.input.value='S001..S004';s.enter()
  assert.equal(s.said.textContent,'4 of 2 numbered')
 })
+test('a number that is held or lies elsewhere is told before saving',async()=>{
+ const offer={numbers:[{name:'B1',quantity:9},{name:'B2',quantity:5,held:'is on hold'}],suggestion:''}
+ const told=async(value,more,from=offer)=>{const p=page('Batch',value,'4',from,more);await p.ready();return p.said}
+ assert.equal((await told('B2 x 4')).textContent,'B2 cannot be used now.')
+ assert.equal((await told('b9 x 4')).textContent,'b9 is not in stock here.')
+ assert.equal((await told('b9 x 4')).classList.short,true)
+ assert.equal((await told('b1 x 4')).textContent,'4 of 4 numbered')
+ for(const more of [{way:'in'},{with:'mov_cnt_fk:1'},{place:''}])assert.equal((await told('B9 x 4',more)).textContent,'4 of 4 numbered')
+ assert.equal((await told('B9 x 4',{},{numbers:[{name:'Not numbered',quantity:9,open:true}],suggestion:''})).textContent,'4 of 4 numbered')
+})

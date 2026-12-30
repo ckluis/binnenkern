@@ -395,6 +395,24 @@ type leaf struct {
 	Checked bool   `json:"c,omitempty"`
 }
 
+// inLeaves changes the text of each paragraph in an edition and nothing else, so
+// that a key is never taken for a telephone number and the list stays whole.
+func inLeaves(v string, change func(string) string) string {
+	var list []leaf
+	if json.Unmarshal([]byte(v), &list) != nil {
+		return change(v)
+	}
+	changed := false
+	for i, x := range list {
+		list[i].Text = change(x.Text)
+		changed = changed || list[i].Text != x.Text
+	}
+	if !changed {
+		return v
+	}
+	return string(encode(list))
+}
+
 func (d *scribe) leaves(rows []Row) []leaf {
 	out := make([]leaf, 0, len(rows))
 	for _, x := range rows {
@@ -453,7 +471,40 @@ func (d *scribe) edition(s *State, about string, id int) (Row, []leaf) {
 	}
 	var out []leaf
 	json.Unmarshal([]byte(argString(x, d.editions.field(d.Editions.Text).Key)), &out)
+	d.rekey(s, about, out)
 	return x, out
+}
+
+// rekey repairs editions from before inLeaves, in which a key could be taken out
+// like a telephone number. The paragraph that says the same now has it.
+func (d *scribe) rekey(s *State, about string, list []leaf) {
+	used, lost := map[string]bool{}, false
+	for _, x := range list {
+		used[x.Key] = true
+		lost = lost || !blockKey.MatchString(x.Key)
+	}
+	if !lost {
+		return
+	}
+	now := d.leaves(d.of(s, about))
+	for i, x := range list {
+		if blockKey.MatchString(x.Key) {
+			continue
+		}
+		list[i].Key = ""
+		for _, y := range now {
+			if !used[y.Key] && y.Kind == x.Kind && y.Text == x.Text {
+				list[i].Key = y.Key
+				break
+			}
+		}
+		for n := i; list[i].Key == ""; n++ {
+			if key := fmt.Sprintf("lost%04d", n); !used[key] {
+				list[i].Key = key
+			}
+		}
+		used[list[i].Key] = true
+	}
 }
 
 // writeText changes a text for the caller, keeps an edition of it, takes an older

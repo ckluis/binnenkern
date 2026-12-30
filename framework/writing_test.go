@@ -678,3 +678,63 @@ func TestSuggestionShowsResult(t *testing.T) {
 	p.say("ada", 200, "do", "take", "id", "2")
 	has(t, p.page("ada", "/channels?"), "We open in June<ins> July</ins>")
 }
+
+// A kept version loses only private words. Its keys are no telephone numbers, and
+// a word at the end of one paragraph takes nothing of the next one along.
+func TestEditionsStayWhole(t *testing.T) {
+	dir := chatFiles(t, papers()...)
+	page := `<main source="channels" live>{{textHTML (compared "papers" 1 1)}}</main>`
+	if e := os.WriteFile(filepath.Join(dir, "pages/channels/index.html"), []byte(page), 0o600); e != nil {
+		t.Fatal(e)
+	}
+	file := filepath.Join(t.TempDir(), "state.json")
+	var p paper
+	if os.Getenv("BK_TALK_TEST_DATABASE") != "" {
+		p = paper{chattingIn(t, dir), "papers/1"}
+	} else {
+		p = paper{chatting(t, bk.Options{Dir: dir, File: file}), "papers/1"}
+	}
+	p.token = "ada"
+	p.do("POST", "/api/papers", `{"ppr_name":"Plan"}`, 200)
+	p.steps("ada", 200, m{"key": "2345672345", "text": "What they said", "kind": "h2"}, m{"key": "bbbbbb", "text": "Password:"}, m{"key": "cccccc", "text": "Ask Bo"}, m{"key": "dddddd", "text": "Call 202 555 0113"})
+	const whole = "h2:What they said|text:Password:|text:Ask Bo|text:Call [redacted]"
+	if got := p.text("ada"); got != whole {
+		t.Fatal(got)
+	}
+	p.send("ada", 200, m{"do": "keep", "name": "One"})
+	p.steps("ada", 200, m{"key": "cccccc", "was": "Ask Bo", "text": "Ask Cy"})
+	got := p.page("ada", "/channels?")
+	has(t, got, "What they said", "Password:", "Call [redacted]")
+	without(t, got, `data-change="gone"`, `data-change="new"`)
+	p.send("ada", 200, m{"do": "back", "id": 1})
+	if got := p.text("ada"); got != whole {
+		t.Fatal(got)
+	}
+	// Versions from before kept a mark instead of such a key.
+	if os.Getenv("BK_TALK_TEST_DATABASE") != "" {
+		return
+	}
+	b, _ := os.ReadFile(file)
+	old := strings.ReplaceAll(string(b), `\"k\":\"2345672345\"`, `\"k\":\"[redacted]\"`)
+	if old == string(b) {
+		t.Fatal("no kept version has the key")
+	}
+	file = filepath.Join(t.TempDir(), "state.json")
+	if e := os.WriteFile(file, []byte(old), 0o600); e != nil {
+		t.Fatal(e)
+	}
+	p = paper{chatting(t, bk.Options{Dir: dir, File: file}), "papers/1"}
+	p.token = "ada"
+	p.steps("ada", 200, m{"key": "cccccc", "was": "Ask Bo", "text": "Ask Cy"})
+	without(t, p.page("ada", "/channels?"), `data-change="gone"`, `data-change="new"`)
+	p.send("ada", 200, m{"do": "back", "id": 1})
+	if got := p.text("ada"); got != whole {
+		t.Fatal(got)
+	}
+	// When no paragraph says the same any more, it comes back as one of its own.
+	p.steps("ada", 200, m{"key": "2345672345", "was": "What they said", "text": "Said"})
+	p.send("ada", 200, m{"do": "back", "id": 1})
+	if got := p.text("ada"); got != whole {
+		t.Fatal(got)
+	}
+}

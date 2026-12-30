@@ -85,7 +85,8 @@
   try{
    const part=await draw(card)
    if(!part)return
-   box?.hidePopover()
+   // The menu that it was chosen from goes too, because the card may lie below it.
+   for(let open=box;open;open=one('[popover]:popover-open [popovertarget="'+open.id+'"]')?.closest('[popover]'))open.hidePopover()
    if(old){
     gone.push(old.dataset.arrangePart);old.replaceWith(part)
    }else{

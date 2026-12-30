@@ -161,3 +161,15 @@ func TestReach(t *testing.T) {
 	}
 	holds(t, move(4, `"mov_out":1`, `"mov_sal_fk":1`, "T1", 422), "on hold")
 }
+
+// Only a whole number counts, not one that starts with it.
+func TestNaming(t *testing.T) {
+	rows := []Row{{"id": 1, "text": "B-12 x 3, B-7 x 2"}, {"id": 2, "text": "B-71"}, {"id": 3, "text": nil}, {"id": 4, "text": "b-6..B-9"}, {"id": 5, "text": "B-7 x 0"}}
+	var got []int
+	for _, x := range naming(rows, "text", "B-7") {
+		got = append(got, x["id"].(int))
+	}
+	if fmt.Sprint(got) != "[1 4]" {
+		t.Fatal(got)
+	}
+}

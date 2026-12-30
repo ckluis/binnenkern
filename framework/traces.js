@@ -36,6 +36,19 @@
   }catch{delete box.dataset.loaded;return}
   draw(box)
  }
+ // What cannot leave from here is told at once, not after saving. The number
+ // somebody is still typing waits until they are done with the field.
+ function offAt(box,list){
+  const known=box.offer?.numbers
+  if(!known||box.dataset.way==='in'||box.dataset.with||!placeOf(box)||known.some(x=>x.open))return ''
+  for(const x of document.activeElement===input(box)?list.slice(0,-1):list){
+   if(x.count>1)continue
+   const here=known.find(y=>same(y.name,x.name))
+   if(!here)return say('{1} is not in stock here.',x.name)
+   if(here.held)return say('{1} cannot be used now.',here.name)
+  }
+  return ''
+ }
  function draw(box){
   const list=read(input(box).value),offer=box.offer,out=one('[data-offer]',box),told=one('[data-said]',box),want=wanted(box)
   const fresh=box.dataset.way==='in'&&!box.dataset.with
@@ -55,6 +68,8 @@
    if(offer.numbers.length>60){const more=document.createElement('small');more.textContent=say('{1} more. Type or scan the number.',offer.numbers.length-60);out.append(more)}
   }
   if(!told)return
+  const off=offAt(box,list)
+  if(off){told.classList.toggle('short',true);told.textContent=off;return}
   const known=list.reduce((sum,x)=>sum+(x.quantity??(serial(box)?x.count:0)),0),loose=!serial(box)&&list.some(x=>x.quantity===null)
   told.classList.toggle('short',list.length>0&&!loose&&round(known)!==round(want))
   told.textContent=list.length?(loose?'':say('{1} of {2} numbered',round(known),round(want))):want?offer?.suggestion&&!(box.dataset.named&&offer.numbers.filter(x=>!x.held).length>1)?say('Takes {1}',offer.suggestion):fresh?box.dataset.auto||'':serial(box)||box.dataset.named?say('Choose {1}',round(want)):'':''
@@ -94,6 +109,7 @@
    else if(e.target===amount(box)||e.target.name===box.dataset.placeBy){clearTimeout(waits.get(box));waits.set(box,setTimeout(()=>load(box),160))}
   }
  })
+ document.addEventListener('focusout',e=>{if(e.target.matches?.('[data-list-of]'))setTimeout(()=>{const box=e.target.closest('[data-numbers]');if(box)draw(box)})})
  document.addEventListener('click',e=>{
   const chip=e.target.closest?.('[data-lot]')
   if(chip)toggle(chip.closest('[data-numbers]'),chip.dataset.lot)

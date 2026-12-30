@@ -2613,6 +2613,7 @@
   "{1} is not among the {2} yet, and could not be added: {3}": "{1} ليس بين {2} بعد، وتعذرت إضافته: {3}",
   "{1} is not an email address": "{1} ليس عنوان بريد",
   "{1} is not in stock here.": "{1} ليس في المخزون هنا.",
+  "{1} cannot be used now.": "لا يمكن استخدام {1} الآن.",
   "{1} is not in this team": "{1} ليس في هذا الفريق",
   "{1} is not on this list.": "{1} ليس في هذه القائمة.",
   "{1} is not one of the choices": "{1} ليس من الخيارات",

@@ -244,6 +244,9 @@ func (a *Engine) clean(s *State) {
 					if d != nil && r.Route == d.turns.Route && f.Key == d.data {
 						return inText(v, clean)
 					}
+					if w := a.config.Writing; w != nil && w.Editions != nil && r.Route == w.Editions.Resource && f.Name == w.Editions.Text {
+						return inLeaves(v, clean)
+					}
 					return clean(v)
 				}
 				if again && !strings.Contains(v, `\`) && clean(v) == v {
