@@ -429,6 +429,7 @@ func (a *Engine) redefineFile(s Snapshot, own custom, message string) error {
 			}
 		}
 	}
+	st.unruled = true
 	if e = a.commit(st); e != nil {
 		a.config, a.model, a.compiled = old.config, old.model, nil
 		a.state.ready()

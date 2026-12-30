@@ -231,7 +231,7 @@ func (root *Engine) Handler() http.Handler {
 				root.principal = fmt.Sprintf("%s/%d", id.Role, id.User)
 			}
 			root.origin = r.Method + " " + r.URL.Path
-			root.acting = id.User
+			root.acting, root.caller = id.User, id
 		}
 		path := r.URL.Path
 		if inside && path == "/" && !reader && r.Method == "GET" {
@@ -361,7 +361,7 @@ func (root *Engine) Handler() http.Handler {
 			a.calculateHTTP(w, r)
 			return
 		}
-		if a.exportHTTP(w, r, !reader) || a.importHTTP(w, r, !reader) || a.printHTTP(w, r, !reader) || a.viewsHTTP(w, r, !reader) || a.ownReportsHTTP(w, r, !reader) || a.ownPagesHTTP(w, r, !reader) || a.inboxHTTP(w, r, !reader) || a.discussionsHTTP(w, r, !reader) || a.writingHTTP(w, r, !reader) || a.canvasHTTP(w, r, !reader) || a.assistantHTTP(w, r, !reader) || a.calendarHTTP(w, r, !reader) || a.dailyRatesHTTP(w, r, !reader) || a.filesHTTP(w, r, !reader) || a.mailHTTP(w, r, !reader) || a.languageHTTP(w, r) || a.textsHTTP(w, r, !reader) || a.schedulesHTTP(w, r, !reader) || a.automationsHTTP(w, r, !reader) || a.weekHTTP(w, r, !reader) || a.rosterHTTP(w, r, !reader) || a.combinationsHTTP(w, r, !reader) || a.companiesHTTP(w, r, !reader) || a.ownHTTP(w, r, !reader) || a.ownListsHTTP(w, r, !reader) || a.commandsHTTP(w, r, !reader) || a.relationsHTTP(w, r, !reader) || a.mergesHTTP(w, r, !reader) || a.movesHTTP(w, r, !reader) || a.movedOn(w, r) {
+		if a.exportHTTP(w, r, !reader) || a.importHTTP(w, r, !reader) || a.printHTTP(w, r, !reader) || a.viewsHTTP(w, r, !reader) || a.ownReportsHTTP(w, r, !reader) || a.ownPagesHTTP(w, r, !reader) || a.inboxHTTP(w, r, !reader) || a.discussionsHTTP(w, r, !reader) || a.writingHTTP(w, r, !reader) || a.canvasHTTP(w, r, !reader) || a.assistantHTTP(w, r, !reader) || a.calendarHTTP(w, r, !reader) || a.dailyRatesHTTP(w, r, !reader) || a.filesHTTP(w, r, !reader) || a.mailHTTP(w, r, !reader) || a.languageHTTP(w, r) || a.textsHTTP(w, r, !reader) || a.schedulesHTTP(w, r, !reader) || a.automationsHTTP(w, r, !reader) || a.saveRulesHTTP(w, r, !reader) || a.weekHTTP(w, r, !reader) || a.rosterHTTP(w, r, !reader) || a.combinationsHTTP(w, r, !reader) || a.companiesHTTP(w, r, !reader) || a.ownHTTP(w, r, !reader) || a.ownListsHTTP(w, r, !reader) || a.commandsHTTP(w, r, !reader) || a.relationsHTTP(w, r, !reader) || a.mergesHTTP(w, r, !reader) || a.movesHTTP(w, r, !reader) || a.movedOn(w, r) {
 			return
 		}
 		if a.policy != nil && r.Method == "GET" && a.rolePage(w, r) {

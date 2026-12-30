@@ -3255,5 +3255,13 @@
   "say which serial numbers of {1} it is about": "zeg om welke serienummers van {1} het gaat",
   "{1} has no view {2}": "{1} heeft geen weergave {2}",
   "{1} is not one of these numbers: {2}": "{1} is niet een van deze nummers: {2}",
-  "{1} of {2} stays here until somebody decides about it": "{1} van {2} blijft hier tot iemand erover beslist"
+  "{1} of {2} stays here until somebody decides about it": "{1} van {2} blijft hier tot iemand erover beslist",
+  "A rule of an administrator does not allow this. Ask them about rule {1}": "Een regel van een beheerder staat dit niet toe. Vraag naar regel {1}",
+  "This cannot be saved like this. Contact us and we will help you": "Dit kan zo niet worden opgeslagen. Neem contact met ons op, dan helpen we je",
+  "add a condition": "voeg een voorwaarde toe",
+  "choose the records it is about": "kies de records waar het over gaat",
+  "expected save, try, on, off or delete": "verwachtte save, try, on, off of delete",
+  "the rule is not complete": "de regel is niet compleet",
+  "there is room for {1} rules": "er is plaats voor {1} regels",
+  "write a sentence of up to 200 characters that says what to do": "schrijf een zin van maximaal 200 tekens die zegt wat iemand moet doen"
 }

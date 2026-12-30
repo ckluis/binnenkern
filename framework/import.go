@@ -871,6 +871,9 @@ func (a *Engine) runImport(route string, in importInput, preview bool) (Row, err
 						e = fmt.Errorf("%s is missing", f.Label)
 					}
 				}
+				if e == nil {
+					e = a.refusesNew(&s, &target, s.find(route, id))
+				}
 				if e != nil {
 					s.remove(route, id)
 					fail("%v", e)

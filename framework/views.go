@@ -667,7 +667,11 @@ func (v *view) functions(ctx Row) template.FuncMap {
 		"businessZone": func() string { return v.a.location().String() },
 		"schedules":    func() []Row { return v.a.schedules() },
 		"automations":  func() []Row { return v.a.automations() },
-		"services":     func() []Row { return v.a.services() },
+		"saveRules":    func() []Row { return v.a.saveRules() },
+		"saveRule": func(id any) (Row, error) {
+			return v.a.saveRule(idIn(id), v.args.Get("_rule"), v.args.Get("of"))
+		},
+		"services": func() []Row { return v.a.services() },
 		// automation has one rule for a form, or the draft on the page.
 		"automation": func(id any) (Row, error) {
 			return v.a.automation(idIn(id), v.args.Get("_rule"), v.args.Get("of"))

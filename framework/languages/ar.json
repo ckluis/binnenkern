@@ -2949,5 +2949,13 @@
   "say which batches of {1} it is about, such as B-12 x 5": "حدّد دفعات {1} المقصودة، مثل B-12 x 5",
   "say which serial numbers of {1} it is about": "حدّد الأرقام التسلسلية المقصودة من {1}",
   "{1} is not one of these numbers: {2}": "{1} ليس من هذه الأرقام: {2}",
-  "{1} of {2} stays here until somebody decides about it": "تبقى {1} من {2} هنا إلى أن يقرر أحد بشأنها"
+  "{1} of {2} stays here until somebody decides about it": "تبقى {1} من {2} هنا إلى أن يقرر أحد بشأنها",
+  "A rule of an administrator does not allow this. Ask them about rule {1}": "قاعدة وضعها أحد المسؤولين لا تسمح بهذا. اسأله عن القاعدة {1}",
+  "This cannot be saved like this. Contact us and we will help you": "لا يمكن حفظ هذا بهذا الشكل. تواصل معنا وسنساعدك",
+  "add a condition": "أضف شرطًا",
+  "choose the records it is about": "اختر السجلات التي تتعلق بها",
+  "expected save, try, on, off or delete": "المتوقع save أو try أو on أو off أو delete",
+  "the rule is not complete": "القاعدة غير مكتملة",
+  "there is room for {1} rules": "هناك متسع لـ {1} من القواعد",
+  "write a sentence of up to 200 characters that says what to do": "اكتب جملة من 200 حرف على الأكثر تقول ما الذي يجب فعله"
 }

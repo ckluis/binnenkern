@@ -499,7 +499,12 @@ func (a *Engine) meets(r *Resource, x automation, row Row) bool {
 			for i := range values {
 				values[i] = a.resolveDay(values[i])
 			}
-			held = has(*f, Condition{Field: t.Field, Op: t.Op, Values: values}, row[f.Key])
+			value := row[f.Key]
+			// A text of nothing but spaces is empty for who reads it.
+			if text, ok := value.(string); ok && strings.TrimSpace(text) == "" {
+				value = nil
+			}
+			held = has(*f, Condition{Field: t.Field, Op: t.Op, Values: values}, value)
 		}
 		if held == x.Any {
 			return held

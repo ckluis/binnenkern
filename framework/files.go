@@ -136,6 +136,9 @@ func (a *Engine) guarded() []string {
 	if a.config.Schedules != nil {
 		out = append(out, a.config.Schedules.Log.Resource)
 	}
+	if c := a.config.SaveRules; c != nil {
+		out = append(out, c.Resource)
+	}
 	if c := a.config.Automations; c != nil {
 		out = append(out, c.Rules.Resource, c.Runs.Resource)
 		if c.Services != nil && c.Calls != nil {

@@ -1953,6 +1953,37 @@ In a page, `schedules` returns each schedule with its next day, how many records
 
 Set `BINNENKERN_SCHEDULES=off`, or `HoldSchedules` in the Go options, for a copy of a database that should not do any work by itself. People can still run a schedule there. Tests need it too when their data has dates that pass.
 
+### Let an administrator refuse a record
+
+`SaveRules` lets an administrator say what a record needs before anybody can save it, in a sentence of their own: a large order needs the purchase order number of the customer. An ordinary list keeps the rules:
+
+```json
+"SaveRules": {"Page": "save_rules", "Resource": "save_rules", "Say": "svr_say", "On": "svr_on",
+  "Rule": "svr_rule", "Person": "svr_usr_fk", "Resources": ["orders", "leads"]}
+```
+
+`Say` and `Rule` are texts, `On` is yes or no, and `Person` links to who saved the rule last. `Resources` are the records that can have rules. Lists that an administrator added count by themselves. Nobody writes in the list directly.
+
+```json
+{"op": "save", "say": "A large order needs the purchase order number of the customer",
+  "rule": {"of": "orders", "if": [{"field": "sor_amount", "op": "gt", "values": ["10000"]},
+    {"field": "sor_reference", "op": "missing"}]}}
+```
+
+The conditions say what may **not** be saved. They are those of automations, below, and `"any": true` lets one be enough. A personal field takes only `present` and `missing`, so what it says never gets into a rule.
+
+- **Every way in keeps to it:** forms, lists, imports, the API, the portal, actions and the assistant. An import refuses only the rows that break a rule. An automation that breaks one fails, and the inbox says why.
+- **What the application does on its own goes through,** such as taking in an email, because nobody is there to repair it. The page of the rule counts it. Erasing a person and undoing a merge go through as well.
+- **Records that break a new rule stay as they are.** People can still change everything the rule is not about. A change is refused when a record begins to break the rule, or when it breaks it and a field of the rule changes.
+- **A refusal tells nothing new.** Somebody who does not see every field of a rule reads its number instead of the sentence. Customers in the portal read `outside` from the rule, or a neutral sentence.
+
+| Function | What it gives |
+|---|---|
+| `saveRules` | Every rule with `say`, `on`, `words` that say when it refuses, `breaking` and `problem` when it can no longer work. |
+| `saveRule ID` | What a form needs for one rule, or for a new one with 0, with the `records` that break it now and the roles in `unseen` that do not see every field. It follows the rule in the `_rule` parameter of the page. |
+
+Send changes to `/api/save-rules` with `op`: `save`, `on`, `off` and `delete`, or `try` to see which records break a rule without saving it. A form with `data-rule` works here as it does for automations.
+
 ### Let an administrator make automations
 
 `Automations` lets an administrator decide what happens by itself, without a new version: new urgent work goes to the next person, a task gets a message two days before its date, or every Monday brings a new one. Two ordinary lists keep the rules and what they did:
@@ -1984,7 +2015,7 @@ A rule has a start, conditions and up to twenty steps, with those in branches in
 
 A value such as `$tsk_name` comes from the record, and `$in7days` is a day from now.
 
-A change is saved first, together with the runs it starts. A server then does each run on its own, usually within a second. So a rule never stops anybody from saving. All steps of a run are saved together, or none of them, and the rules of your application hold for each. A record that no longer meets the conditions is skipped. A rule can start another one, but never itself again, and a chain ends after five. A rule on a date or a day also makes up for the time the server was off, from the day it was switched on. A rule keeps its last 1,000 runs.
+A change is saved first, together with the runs it starts. A server then does each run on its own, usually within a second. So an automation never stops anybody from saving. The rules in the next section do that. All steps of a run are saved together, or none of them, and the rules of your application hold for each. A record that no longer meets the conditions is skipped. A rule can start another one, but never itself again, and a chain ends after five. A rule on a date or a day also makes up for the time the server was off, from the day it was switched on. A rule keeps its last 1,000 runs.
 
 Only an administrator makes rules, because they work without the limits of a role. What fails waits in the inbox of administrators with the reason, when `Page` names a page of yours. The history of a record names the automation. Add an optional text field to your messages and name it as `Rule` under `Discussions.Messages`, so that a message says which automation wrote it.
 

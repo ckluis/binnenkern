@@ -1468,6 +1468,7 @@ func (a *Engine) unmergeRequest(route string, in Row, editor bool) (Row, error) 
 	if e != nil {
 		return nil, e
 	}
+	s.unruled = true
 	if e = a.main().commit(s); e != nil {
 		return nil, e
 	}

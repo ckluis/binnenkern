@@ -294,6 +294,8 @@ type Config struct {
 	SignUp *SignUp `json:"SignUp,omitempty"`
 	// Schedules run actions on a date or by the calendar.
 	Schedules *Schedules `json:"Schedules,omitempty"`
+	// SaveRules are rules of an administrator that refuse a record.
+	SaveRules *SaveRules `json:"SaveRules,omitempty"`
 	// Automations are rules that an administrator makes.
 	Automations *Automations `json:"Automations,omitempty"`
 	// Inbox lists what waits for a person. Homes has the numbers on the home
@@ -439,6 +441,9 @@ type State struct {
 	made    map[string]int
 	draft   string
 	trial   bool
+	// unruled lets records go back to what they were, also when a rule for saving
+	// would refuse that today.
+	unruled bool
 	// single gives every line only the promotions it earns on its own. follows
 	// names the lines whose discount nobody entered while a form is open.
 	single         bool
@@ -659,7 +664,9 @@ type Engine struct {
 	principal, origin string
 	// acting is the person who changes something, and echo the company whose
 	// dealing is taken in, which does not have to hear of it again.
-	acting   int
+	acting int
+	// caller is the person behind this request.
+	caller   Identity
 	echo     string
 	version  int64
 	compiled *Graph
@@ -1343,6 +1350,9 @@ func (a *Engine) checkModel() error {
 	if err := a.checkSchedules(); err != nil {
 		return err
 	}
+	if err := a.checkSaveRules(); err != nil {
+		return err
+	}
 	if err := a.checkAutomations(); err != nil {
 		return err
 	}
@@ -1540,7 +1550,7 @@ func num(x any) int { n, _ := x.(float64); return int(n) }
 // edit, which copies one first. Events are replaced and never changed.
 func (s State) clone() State {
 	c := s
-	c.held, c.made, c.draft, c.trial = nil, nil, "", false
+	c.held, c.made, c.draft, c.trial, c.unruled = nil, nil, "", false, false
 	c.single, c.follows = false, nil
 	c.touched, c.owned = map[string]map[int]bool{}, map[string]bool{}
 	c.Rows, c.over = maps.Clone(s.Rows), nil
@@ -1965,6 +1975,9 @@ func (a *Engine) commit(s State) error {
 		return e
 	}
 	if e := a.settle(&s, false, false); e != nil {
+		return e
+	}
+	if e := a.keepsRules(&s); e != nil {
 		return e
 	}
 	if e := a.queueRuns(&s); e != nil {

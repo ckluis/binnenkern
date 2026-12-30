@@ -231,7 +231,7 @@ func buildPhrases(lang string, texts map[string]string) (*phrases, error) {
 }
 
 // spokenAttributes are the attributes that people read or hear.
-var spokenAttributes = map[string]bool{"title": true, "placeholder": true, "aria-label": true, "alt": true, "aria-description": true, "aria-roledescription": true, "data-said": true, "data-confirm": true, "data-empty": true, "data-label": true, "data-title": true, "data-hint": true}
+var spokenAttributes = map[string]bool{"title": true, "placeholder": true, "aria-label": true, "alt": true, "aria-description": true, "aria-roledescription": true, "data-said": true, "data-confirm": true, "data-empty": true, "data-label": true, "data-title": true, "data-hint": true, "data-fits": true, "data-would": true, "data-failed": true}
 
 // wordKeys are the names under which a page hands a text to a component.
 var wordKeys = map[string]bool{"title": true, "label": true, "head": true, "empty": true, "hint": true, "after": true, "none": true, "note": true, "text": true, "button": true, "question": true, "placeholder": true, "heading": true, "about": true}
