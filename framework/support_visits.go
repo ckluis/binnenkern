@@ -70,6 +70,19 @@ func supportField(f Field) Field {
 	return f
 }
 
+// maskOf stands where a value was. Support finds a record by its number, so that
+// is what it reads in place of a name.
+func (a *Engine) maskOf(r Resource, f Field, id int) string {
+	title := a.config.Presentation[r.Route].Title
+	if title == "" {
+		title = r.prefix() + "_name"
+	}
+	if a.actor.Support != nil && id > 0 && f.Name == title {
+		return numberOf(&r, id)
+	}
+	return "[masked]"
+}
+
 const (
 	supportWord = "support"
 	// mostSupport and leastSupport are the minutes that support can ask for.

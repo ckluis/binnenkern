@@ -390,7 +390,7 @@ func (a *Engine) as(id Identity) *Engine {
 		}
 		for _, name := range policy.masked[route] {
 			if f := a.resource(route).field(name); y[f.Key] != nil {
-				y[f.Key] = "[masked]"
+				y[f.Key] = b.maskOf(*a.resource(route), *f, num(x["id"]))
 			}
 		}
 		return y

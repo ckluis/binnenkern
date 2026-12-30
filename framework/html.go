@@ -96,7 +96,7 @@ func (a *Engine) context(r Resource, x Row, depth int) Row {
 	out := r.project(x, true)
 	for _, f := range r.Fields {
 		if out[f.Name] != nil && a.closed(f) {
-			out[f.Name] = "[masked]"
+			out[f.Name] = a.maskOf(r, f, num(x["id"]))
 		}
 	}
 	if c := a.config.Rollup; c != nil && c.Child == r.Route {

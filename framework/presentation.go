@@ -313,6 +313,9 @@ func (a *Engine) titleFor(r Resource, x Row, reader bool) string {
 			return s
 		}
 	}
+	if a.actor.Support != nil {
+		return numberOf(&r, num(x["id"]))
+	}
 	return fmt.Sprintf("%s #%d", r.noun(), num(x["id"]))
 }
 func (a *Engine) highlights(r Resource, x Row) []Row {
