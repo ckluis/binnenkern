@@ -187,7 +187,7 @@ func (d deployment) open(offline bool) (*bk.Engine, error) {
 func (d deployment) options(offline bool) (bk.Options, error) {
 	if d.hall != nil {
 		o, e := d.hall.Options(d.space)
-		o.CheckOnly = offline
+		o.CheckOnly, o.Portfolio = offline, d.portfolio
 		return o, e
 	}
 	keep := d.KeepRows
@@ -316,6 +316,14 @@ func serveFleet(file, signup string, port, limit int, interval time.Duration) {
 		pool, err := newPool(deployments, limit, hall)
 		if err != nil {
 			log.Fatal(err)
+		}
+		if hasDesk && hall != nil {
+			// The desk reads what the workspaces told last. Opening all of them for
+			// a page would push out those that people work in.
+			if pool.reports = operators.Portfolio; pool.reports == nil {
+				pool.reports = bk.KeptReports(max(5*time.Minute, 3*interval))
+			}
+			operators.Hall, operators.Reports = hall, pool.reports
 		}
 		go pool.run(context.Background(), interval)
 		h = pool

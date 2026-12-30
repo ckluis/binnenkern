@@ -295,7 +295,7 @@ func TestSignUp(t *testing.T) {
 	stranger.post("/app/login", 422, "login", "ann@harbour.example", "password", testWords)
 
 	// The operator stops one, and starts it again.
-	if e := x.h.Turn(t.Context(), "quay", "stop"); e != nil {
+	if e := x.h.Turn(t.Context(), "quay", "stop", "lee"); e != nil {
 		t.Fatal(e)
 	}
 	if w, ok := x.h.Find(t.Context(), "quay.localhost"); !ok || !x.h.Stopped(w) {
@@ -304,10 +304,10 @@ func TestSignUp(t *testing.T) {
 	if n := len(x.h.Hosts(t.Context())); n != 1 {
 		t.Fatal(n)
 	}
-	if x.h.Turn(t.Context(), "quay", "stop") == nil || x.h.Turn(t.Context(), "nobody", "start") == nil || x.h.Turn(t.Context(), "quay", "drop") == nil {
+	if x.h.Turn(t.Context(), "quay", "stop", "lee") == nil || x.h.Turn(t.Context(), "nobody", "start", "lee") == nil || x.h.Turn(t.Context(), "quay", "drop", "lee") == nil {
 		t.Fatal("turned what cannot be turned")
 	}
-	if e := x.h.Turn(t.Context(), "quay", "start"); e != nil {
+	if e := x.h.Turn(t.Context(), "quay", "start", "lee"); e != nil {
 		t.Fatal(e)
 	}
 	for _, host := range []string{"nobody.localhost", "localhost", "a.quay.localhost", "quay.example.com", "start.localhost"} {
@@ -478,7 +478,7 @@ func TestSignUpInterrupted(t *testing.T) {
 	holds(t, page, "This did not work")
 	lacks(t, page, "disk")
 	x.h.broken = nil
-	if e := x.h.Turn(t.Context(), "quay", "retry"); e != nil {
+	if e := x.h.Turn(t.Context(), "quay", "retry", "lee"); e != nil {
 		t.Fatal(e)
 	}
 	// Two processes at once make it once.

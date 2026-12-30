@@ -203,7 +203,10 @@ var takenWords = strings.Fields("www web mail email smtp imap pop mx ns ns1 ns2 
 const hallDDL = `
  CREATE TABLE IF NOT EXISTS @workspace(word text PRIMARY KEY,tenant text NOT NULL UNIQUE,db text NOT NULL,company text NOT NULL,person text NOT NULL,login text NOT NULL,status text NOT NULL,tries int NOT NULL DEFAULT 0,created timestamptz NOT NULL,problem text NOT NULL DEFAULT '');
  CREATE INDEX IF NOT EXISTS workspace_login ON @workspace(login);
- CREATE INDEX IF NOT EXISTS workspace_created ON @workspace(created);`
+ CREATE INDEX IF NOT EXISTS workspace_created ON @workspace(created);
+ CREATE TABLE IF NOT EXISTS @workspace_turn(id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,at timestamptz NOT NULL DEFAULT clock_timestamp(),word text NOT NULL,did text NOT NULL,by text NOT NULL);
+ CREATE OR REPLACE FUNCTION @workspace_turn_stays() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'who stopped or started a workspace stays'; END $$;
+ CREATE OR REPLACE TRIGGER workspace_turn_stays BEFORE UPDATE OR DELETE OR TRUNCATE ON @workspace_turn FOR EACH STATEMENT EXECUTE FUNCTION @workspace_turn_stays();`
 
 // OpenHall opens the place to sign up. It first makes a workspace in memory, so
 // that a mistake in the first records stops the operator and not a customer.
@@ -400,19 +403,31 @@ func (h *Hall) read(ctx context.Context, from asker, where string, args ...any) 
 	return out, rows.Err()
 }
 
-// Turn stops a workspace, starts it again, or tries once more to make it.
-func (h *Hall) Turn(ctx context.Context, word, do string) error {
+// Turn stops a workspace, starts it again, or tries once more to make it. It
+// writes down who did so.
+func (h *Hall) Turn(ctx context.Context, word, do, by string) error {
 	turn, ok := map[string][2]string{"stop": {spaceReady, spaceStopped}, "start": {spaceStopped, spaceReady}, "retry": {spaceFailed, spaceWaiting}}[do]
 	if !ok {
-		return fmt.Errorf("choose stop, start or retry")
+		return refused{conflict, "choose stop, start or retry"}
 	}
 	from, to := turn[0], turn[1]
-	done, e := h.db.ExecContext(ctx, h.sql("UPDATE @workspace SET status=$3,tries=0 WHERE word=$1 AND status=$2"), word, from, to)
+	tx, e := h.db.BeginTx(ctx, nil)
+	if e != nil {
+		return e
+	}
+	defer tx.Rollback()
+	done, e := tx.ExecContext(ctx, h.sql("UPDATE @workspace SET status=$3,tries=0 WHERE word=$1 AND status=$2"), word, from, to)
 	if e != nil {
 		return e
 	}
 	if n, _ := done.RowsAffected(); n == 0 {
-		return fmt.Errorf("there is no workspace %s that is %s", word, from)
+		return refused{conflict, fmt.Sprintf("there is no workspace %s that is %s", word, from)}
+	}
+	if _, e = tx.ExecContext(ctx, h.sql("INSERT INTO @workspace_turn(word,did,by) VALUES($1,$2,$3)"), word, do, by); e != nil {
+		return e
+	}
+	if e = tx.Commit(); e != nil {
+		return e
 	}
 	h.forget()
 	return nil

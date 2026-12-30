@@ -89,7 +89,7 @@ func workspacesCommand(args []string, out, wrong io.Writer) int {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	if len(rest) == 2 {
-		if e = h.Turn(ctx, rest[1], rest[0]); e != nil {
+		if e = h.Turn(ctx, rest[1], rest[0], "command"); e != nil {
 			fmt.Fprintln(wrong, e)
 			return 1
 		}

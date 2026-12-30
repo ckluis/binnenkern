@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log"
+	"sync"
 	"time"
 )
 
@@ -15,6 +16,9 @@ import (
 type Portfolio struct {
 	db  *sql.DB
 	age time.Duration
+	// kept is used instead of the database by KeptReports.
+	mu   sync.Mutex
+	kept map[string][]byte
 }
 
 //go:embed portfolio.sql
@@ -33,12 +37,20 @@ func OpenPortfolio(ctx context.Context, dsn string, maxAge time.Duration) (*Port
 		db.Close()
 		return nil, e
 	}
-	return &Portfolio{db, maxAge}, nil
+	return &Portfolio{db: db, age: maxAge}, nil
 }
-func (p *Portfolio) Close() { p.db.Close() }
+func (p *Portfolio) Close() {
+	if p.db != nil {
+		p.db.Close()
+	}
+}
 func (p *Portfolio) publish(ctx context.Context, v *TenantReport) error {
 	if v.Tenant == "" || v.At.IsZero() {
 		return forbidden
+	}
+	if p.db == nil {
+		p.keep(v)
+		return nil
 	}
 	tx, e := p.db.BeginTx(ctx, nil)
 	if e != nil {
@@ -88,6 +100,9 @@ func (p *Portfolio) publish(ctx context.Context, v *TenantReport) error {
 	return tx.Commit()
 }
 func (p *Portfolio) reports(ctx context.Context, keys []string) (map[string]*TenantReport, error) {
+	if p.db == nil {
+		return p.keptReports(keys)
+	}
 	rows, e := p.db.QueryContext(ctx, `SELECT tenant,report,observed<now()-make_interval(secs=>$2) FROM bk_hub.tenant_tnt WHERE tenant=ANY($1)`, keys, p.age.Seconds())
 	if e != nil {
 		return nil, e
@@ -134,7 +149,7 @@ func (a *Engine) SendReport(ctx context.Context) error {
 	if a.opt.Portfolio == nil || a.db == nil || a.opt.Tenant == "" {
 		return forbidden
 	}
-	c := fleetCall{Tenant: a.opt.Tenant, Op: "report"}
+	c := fleetCall{Tenant: a.opt.Tenant, Op: "report", Counted: true}
 	if e := a.operate(ctx, &c); e != nil {
 		return e
 	}

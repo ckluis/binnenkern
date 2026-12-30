@@ -29,11 +29,42 @@ go run ./cmd/binnenkern -fleet /run/secrets/fleet.json -fleet-capacity 8 -fleet-
 | Tenant administrator | Open /platform/access using a named administrator login. Authorize, inspect or revoke a grant and lift a tenant pause. |
 | Support | View assigned operational summaries. Enter a grant number for a read-only card on one record. Ask a company for a look at its workspace. |
 | Operations | Review base MRR and stage rollouts on assigned tenants. Pause automated writes for one assigned tenant. No customer record access. |
+| Support or operations with `"Workspaces":true` | The same for every workspace from the sign-up, also later ones. Operations can stop, start and retry one. |
 | Aggregate | Receive combined live evaluation counts only for the complete assigned cohort of at least five tenants. |
 
 The dashboard and GET /api/portfolio use the same limited reports. Plan, job counts, feedback volume and up to 100 recent retained live evaluations per tenant are operational signals. A missing report is marked unavailable. Aggregate statistics are suppressed if any member is missing. The minimum cohort size alone cannot prevent inference through repeated observations. Avoid overlapping reporting identities for the same analyst.
 
 Reports visit assigned engines sequentially with a 15-second request budget. This can load parked engines and evict idle ones. Keep assignments small and avoid frequent polling. This is an on-demand view, not a persisted historical warehouse.
+
+## See the health of every workspace
+
+The desk shows for each workspace what goes wrong in it, with a sentence for everything that needs a look. It has counts, a size and a day. It never shows a text, a name, an email address or the words of an error.
+
+| Signal | What it counts | When it needs a look |
+| --- | --- | --- |
+| Failed emails | Emails of the last seven days that were given up | From one |
+| Automations | Runs of the last seven days that failed | From one |
+| Schedules | Schedules whose last run left something undone | From one |
+| Server errors | Answers with a code of 500 or more in the last 24 hours, since the server started | From five |
+| Last use | The last day on which somebody was signed in or saved something | Never |
+| Size | What the workspace takes in PostgreSQL, without its files | Never |
+| Room | The records in memory as a part of `MaxResidentRows`. Above that limit a workspace does not open again | From 90% |
+
+The numbers of a workspace include those of all its companies. Lists can be long, so a stored report can use counts of up to five minutes ago.
+
+**Workspaces from the sign-up.** Give an operator all of them with `Workspaces`, next to or instead of `Tenants`:
+
+```json
+{"Login":"lee","Role":"operations","Secret":"<secret>","Tenants":["north"],"Workspaces":true}
+```
+
+The desk reads what each workspace reported last and opens none of them for it. They report every half minute while people use them, and at each maintenance pass otherwise. Without `StoreEnv` the reports are in memory, so after a restart it takes one pass until all of them are back. A workspace without a fresh report says so, and since when.
+
+The desk names a workspace by its address. Who made it, and why it could not be made, can hold personal details. For those use `binnenkern workspaces`.
+
+**Stop, start and retry.** Operations stops a workspace, starts it again, or lets a failed one be made again. The desk asks to type the address of the workspace first. After a stop nobody gets in from the next request on. Pages that were open, and the work that the workspace does by itself, end at the next maintenance pass. Everything in the workspace is kept. The desk lists the last 30 of these with the operator and the time. The list cannot be changed, and what the command does is in it as `command`.
+
+`tests/desk.mjs` of the ERP sends every form of the desk in a real browser. It stops at a form that it does not know, so add new ones there.
 
 ## Reproduce a support case
 

@@ -3934,7 +3934,7 @@ binnenkern workspaces -signup /run/secrets/signup.json
 binnenkern workspaces -signup /run/secrets/signup.json stop harbor
 ```
 
-`start` opens a workspace again and `retry` makes a failed one again. Nothing deletes a workspace, and nothing charges for one.
+`start` opens a workspace again and `retry` makes a failed one again. The [operator desk](OPERATOR.md#see-the-health-of-every-workspace) does the same in a browser, and shows how each workspace is doing. Nothing deletes a workspace, and nothing charges for one.
 
 **In your own pages.** `{{(signin).mine}}` is true for somebody with a session, and `{{(signin).people}}` for whoever may open the People page. Sign out with a form:
 

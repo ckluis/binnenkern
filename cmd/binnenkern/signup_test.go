@@ -18,6 +18,7 @@ import (
 	"testing"
 	"time"
 
+	bk "github.com/ckluis/binnenkern/framework"
 	_ "github.com/jackc/pgx/v5/stdlib"
 )
 
@@ -87,7 +88,12 @@ func TestSignUpServer(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	server := besideHall(hall, pool)
+	pool.reports = bk.KeptReports(5 * time.Minute)
+	desk, e := bk.OperatorFleet(besideHall(hall, pool), nil, bk.OperatorDirectory{Host: "desk.localhost", Hall: hall, Reports: pool.reports, Users: []bk.Operator{{Login: "olga", Role: "operations", Secret: strings.Repeat("olga", 6), Workspaces: true}}})
+	if e != nil {
+		t.Fatal(e)
+	}
+	server := desk
 	t.Cleanup(func() {
 		for _, r := range pool.live {
 			r.close()
@@ -106,6 +112,10 @@ func TestSignUpServer(t *testing.T) {
 		r := httptest.NewRequest(method, "http://"+host+":8200"+path, strings.NewReader(form.Encode()))
 		r.Header.Set("Accept", "text/html")
 		r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		if host == "desk.localhost" {
+			r.SetBasicAuth("olga", strings.Repeat("olga", 6))
+			r.Header.Set("Origin", "http://desk.localhost:8200")
+		}
 		w := httptest.NewRecorder()
 		server.ServeHTTP(w, r)
 		return w
@@ -149,6 +159,52 @@ func TestSignUpServer(t *testing.T) {
 		t.Fatal(w.Code, w.Body)
 	}
 	pool.sweep(t.Context())
+
+	// The desk reads what the workspace told, and opens nothing for it.
+	for i := 0; !strings.Contains(send("GET", "desk.localhost", "/", nil).Body.String(), "jobs pending"); i++ {
+		if i > 100 {
+			t.Fatal(send("GET", "desk.localhost", "/", nil).Body)
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	if page := send("GET", "desk.localhost", "/", nil).Body.String(); !strings.Contains(page, "quay") || strings.Contains(page, "Ann") || strings.Contains(page, "ann@") {
+		t.Fatal(page)
+	}
+	// A page that listens for changes ends with the workspace, and so does what
+	// runs in it.
+	wait, listening := make(chan bool), make(chan bool)
+	pool.mu.Lock()
+	inside := pool.live["quay.localhost"]
+	real := inside.handler
+	inside.handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		close(listening)
+		<-r.Context().Done()
+		close(wait)
+	})
+	pool.mu.Unlock()
+	go send("GET", "quay.localhost", "/live", nil)
+	<-listening
+	pool.mu.Lock()
+	inside.handler = real
+	pool.mu.Unlock()
+	if w := send("POST", "desk.localhost", "/workspace", url.Values{"word": {"quay"}, "do": {"stop"}, "confirm": {"quay"}}); w.Code != 200 {
+		t.Fatal(w.Code, w.Body)
+	}
+	if w := send("GET", "quay.localhost", "/app/", nil); w.Code != 403 {
+		t.Fatal(w.Code)
+	}
+	pool.sweep(t.Context())
+	select {
+	case <-wait:
+	case <-time.After(5 * time.Second):
+		t.Fatal("a page that listens goes on in a stopped workspace")
+	}
+	if len(pool.live) != 0 {
+		t.Fatal("a stopped workspace still works by itself")
+	}
+	if w := send("POST", "desk.localhost", "/workspace", url.Values{"word": {"quay"}, "do": {"start"}, "confirm": {"quay"}}); w.Code != 200 {
+		t.Fatal(w.Code, w.Body)
+	}
 
 	// The command of the operator reaches a server that runs.
 	run := func(args ...string) (string, int) {

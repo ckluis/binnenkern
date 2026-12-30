@@ -650,6 +650,7 @@ type Engine struct {
 	probes            probes
 	lastOperation     string
 	deliveryFault     atomic.Bool
+	counted           atomic.Pointer[keptHealth]
 	offsite           atomic.Bool
 	// unicode tells that PostgreSQL knows small letters in every language.
 	unicode                 bool

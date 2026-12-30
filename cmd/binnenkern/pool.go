@@ -15,10 +15,14 @@ import (
 // Each slot always belongs to exactly one host. Never repoint a live engine,
 // reuse a SQL session across tenants, or close an engine serving a request.
 type resident struct {
-	handler      http.Handler
-	close        func()
-	ready        chan struct{}
-	users        int
+	handler http.Handler
+	close   func()
+	ready   chan struct{}
+	users   int
+	// life ends when the workspace is stopped. Pages that listen for changes
+	// would otherwise keep it at work for as long as somebody has one open.
+	life         context.Context
+	end          context.CancelFunc
 	used, opened time.Time
 }
 
@@ -30,7 +34,9 @@ type tenantPool struct {
 	hosts map[string]deployment
 	// hall knows the workspaces that people made without help.
 	hall *bk.Hall
-	load func(string, deployment) (http.Handler, func(), error)
+	// reports takes what the workspaces of the hall tell about themselves.
+	reports *bk.Portfolio
+	load    func(string, deployment) (http.Handler, func(), error)
 }
 
 func openHost(host string, d deployment) (http.Handler, func(), error) {
@@ -69,7 +75,7 @@ func (p *tenantPool) find(ctx context.Context, host string) (d deployment, stopp
 		return d, false, ok
 	}
 	w, ok := p.hall.Find(ctx, host)
-	return deployment{hall: p.hall, space: w}, ok && p.hall.Stopped(w), ok
+	return deployment{hall: p.hall, space: w, portfolio: p.reports}, ok && p.hall.Stopped(w), ok
 }
 
 // all are the hosts that are open now.
@@ -79,7 +85,7 @@ func (p *tenantPool) all(ctx context.Context) map[string]deployment {
 	}
 	out := map[string]deployment{}
 	for host, w := range p.hall.Hosts(ctx) {
-		out[host] = deployment{hall: p.hall, space: w}
+		out[host] = deployment{hall: p.hall, space: w, portfolio: p.reports}
 	}
 	for host, d := range p.hosts {
 		out[host] = d
@@ -90,17 +96,30 @@ func (p *tenantPool) all(ctx context.Context) map[string]deployment {
 // release closes the engines of hosts that are no longer open, once nobody
 // uses them.
 func (p *tenantPool) release(open map[string]deployment) {
-	var old []*resident
-	p.mu.Lock()
-	for host, r := range p.live {
-		if _, ok := open[host]; !ok && r.ready == nil && r.users == 0 {
+	// What still listens there ends first, and gets a moment to leave.
+	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(50 * time.Millisecond) {
+		var old []*resident
+		busy := false
+		p.mu.Lock()
+		for host, r := range p.live {
+			if _, ok := open[host]; ok || r.ready != nil {
+				continue
+			}
+			r.end()
+			if r.users > 0 {
+				busy = true
+				continue
+			}
 			old = append(old, r)
 			delete(p.live, host)
 		}
-	}
-	p.mu.Unlock()
-	for _, r := range old {
-		r.close()
+		p.mu.Unlock()
+		for _, r := range old {
+			r.close()
+		}
+		if !busy || time.Now().After(deadline) {
+			return
+		}
 	}
 }
 
@@ -140,9 +159,11 @@ func (p *tenantPool) acquire(ctx context.Context, host string, d deployment) *re
 			delete(p.live, victim)
 		}
 		r := &resident{ready: make(chan struct{}), users: 1}
+		r.life, r.end = context.WithCancel(context.Background())
 		p.live[host] = r
 		p.mu.Unlock()
 		if old != nil {
+			old.end()
 			old.close()
 		}
 		h, stop, err := p.load(host, d)
@@ -182,7 +203,10 @@ func (p *tenantPool) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 	defer func() { p.mu.Lock(); r.users--; r.used = time.Now(); p.mu.Unlock() }()
-	r.handler.ServeHTTP(w, req)
+	ctx, cancel := context.WithCancel(req.Context())
+	defer cancel()
+	defer context.AfterFunc(r.life, cancel)()
+	r.handler.ServeHTTP(w, req.WithContext(ctx))
 }
 
 // A separate, sequential maintenance slot prevents a busy tenant from

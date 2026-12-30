@@ -6,6 +6,7 @@ import (
 	"crypto/subtle"
 	"database/sql"
 	_ "embed"
+	"errors"
 	"fmt"
 	"html/template"
 	"io"
@@ -25,16 +26,24 @@ type OperatorDirectory struct {
 	StoreEnv     string
 	StaleSeconds int
 	Portfolio    *Portfolio `json:"-"`
-	Host         string
-	Users        []Operator
+	// Hall has the workspaces that people made without help, and Reports what
+	// those told last.
+	Hall    *Hall      `json:"-"`
+	Reports *Portfolio `json:"-"`
+	Host    string
+	Users   []Operator
 }
 type Operator struct {
 	Login, Secret, Role string
 	Tenants             []string
+	// Workspaces assigns every workspace from the sign-up, also later ones.
+	Workspaces bool
 }
 type fleetKey struct{}
 type fleetCall struct {
-	Reply                string
+	Reply string
+	// Counted allows a report with what was counted some minutes ago.
+	Counted              bool
 	Directive            *Directive
 	Tenant, Operator, Op string
 	Grant                int64
@@ -54,6 +63,9 @@ type TenantReport struct {
 	Revision, Pending, Failed, Feedback, Trials, Misses int
 	Paused                                              bool
 	At                                                  time.Time
+	Health                                              *Health
+	// Faults are the answers with a server error in 24 hours, as the desk saw them.
+	Faults int
 }
 type SupportRecord struct {
 	Tenant           string
@@ -249,7 +261,7 @@ func (a *Engine) supportHTTP(w http.ResponseWriter, r *http.Request, id Identity
 	}
 	result(w, v, e)
 }
-func (a *Engine) fleetReport(ctx context.Context) (*TenantReport, error) {
+func (a *Engine) fleetReport(ctx context.Context, counted bool) (*TenantReport, error) {
 	v := &TenantReport{Tenant: a.opt.Tenant, Application: a.config.Name, Release: a.releaseName(), Catalog: a.version, Revision: a.state.Revision, Zone: a.location().String(), At: time.Now().UTC()}
 	v.Features = a.features()
 	if s := a.state.Subscription; s != nil {
@@ -276,6 +288,12 @@ func (a *Engine) fleetReport(ctx context.Context) (*TenantReport, error) {
 		return nil, e
 	}
 	e = a.db.QueryRowContext(ctx, "SELECT count(*) FILTER(WHERE status='dead'),count(*) FILTER(WHERE status='ready' AND next_attempt<now()-interval '5 minutes') FROM "+ns+"outbox").Scan(&v.Dead, &v.Overdue)
+	if e != nil {
+		return nil, e
+	}
+	if v.Health, e = a.health(ctx, !counted); e != nil {
+		return nil, e
+	}
 	if v.Failed > 0 {
 		v.Issues = append(v.Issues, "Failed jobs")
 	}
@@ -291,7 +309,8 @@ func (a *Engine) fleetReport(ctx context.Context) (*TenantReport, error) {
 	if v.Paused {
 		v.Issues = append(v.Issues, "Automation paused")
 	}
-	return v, e
+	v.Issues = append(v.Issues, v.Health.issues()...)
+	return v, nil
 }
 func (a *Engine) operate(ctx context.Context, c *fleetCall) error {
 	if c.Tenant != a.opt.Tenant || a.db == nil {
@@ -306,7 +325,7 @@ func (a *Engine) operate(ctx context.Context, c *fleetCall) error {
 	}
 	defer done()
 	if c.Op == "report" {
-		c.Report, e = a.fleetReport(ctx)
+		c.Report, e = a.fleetReport(ctx, c.Counted)
 		return e
 	}
 	if c.Op == "visit" {
@@ -411,11 +430,17 @@ type operatorPage struct {
 	Ask                  *SupportAsk
 	// Place is the tenant that support looks at, and Enter its address.
 	Place, Enter string
+	// Spaces are the workspaces from the sign-up, and Turns who stopped, started
+	// or retried one.
+	Spaces     []*DeskSpace
+	Turns      []SpaceTurn
+	Workspaces bool
+	Since      time.Time
 }
 
 //go:embed operator.html
 var operatorHTML string
-var operatorPageTemplate = template.Must(template.New("operator").Funcs(template.FuncMap{"price": func(c int64) string { return fmt.Sprintf("$%d.%02d", c/100, c%100) }}).Parse(operatorHTML))
+var operatorPageTemplate = template.Must(template.New("operator").Funcs(template.FuncMap{"price": func(c int64) string { return fmt.Sprintf("$%d.%02d", c/100, c%100) }, "size": sizeText}).Parse(operatorHTML))
 
 func OperatorFleet(next http.Handler, hosts map[string]string, d OperatorDirectory) (http.Handler, error) {
 	if d.StoreEnv != "" && d.Portfolio == nil {
@@ -438,7 +463,7 @@ func OperatorFleet(next http.Handler, hosts map[string]string, d OperatorDirecto
 	users := map[string]Operator{}
 	secrets := map[string]bool{}
 	for _, u := range d.Users {
-		if !ident.MatchString(u.Login) || users[u.Login].Login != "" || len(u.Secret) < 24 || secrets[u.Secret] || !slices.Contains([]string{"support", "operations", "aggregate"}, u.Role) || len(u.Tenants) == 0 {
+		if !ident.MatchString(u.Login) || users[u.Login].Login != "" || len(u.Secret) < 24 || secrets[u.Secret] || !slices.Contains([]string{"support", "operations", "aggregate"}, u.Role) || len(u.Tenants) == 0 && !u.Workspaces || u.Workspaces && (d.Hall == nil || u.Role == "aggregate") {
 			return nil, fmt.Errorf("invalid operator")
 		}
 		seen := map[string]bool{}
@@ -450,6 +475,16 @@ func OperatorFleet(next http.Handler, hosts map[string]string, d OperatorDirecto
 		}
 		users[u.Login] = u
 		secrets[u.Secret] = true
+	}
+	faults := &faultWatch{since: time.Now()}
+	place := func(ctx context.Context, u Operator, k string) string {
+		if slices.Contains(u.Tenants, k) {
+			return directory[k]
+		}
+		if u.Workspaces {
+			return d.Hall.place(ctx, k)
+		}
+		return ""
 	}
 	desk := http.NewCrossOriginProtection().Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
@@ -478,7 +513,8 @@ func OperatorFleet(next http.Handler, hosts map[string]string, d OperatorDirecto
 		defer cancel()
 		call := func(k, op string, id int64, change ...any) *fleetCall {
 			c := &fleetCall{Tenant: k, Op: op, Grant: id, Operator: u.Login, Err: forbidden}
-			if !slices.Contains(u.Tenants, k) || ctx.Err() != nil {
+			target := place(ctx, u, k)
+			if target == "" || ctx.Err() != nil {
 				return c
 			}
 			if op == "support" {
@@ -488,12 +524,11 @@ func OperatorFleet(next http.Handler, hosts map[string]string, d OperatorDirecto
 				c.Directive, _ = change[0].(*Directive)
 				c.Ask, _ = change[0].(*SupportAsk)
 			}
-			target := directory[k]
 			req := &http.Request{Method: "GET", URL: &url.URL{Path: "/"}, Host: target, Header: make(http.Header)}
 			next.ServeHTTP(operatorSink{make(http.Header)}, req.WithContext(context.WithValue(ctx, fleetKey{}, c)))
 			return c
 		}
-		p := operatorPage{Login: u.Login, Role: u.Role}
+		p := operatorPage{Login: u.Login, Role: u.Role, Workspaces: u.Workspaces, Since: faults.since}
 		switch {
 		case r.Method == "GET" && (r.URL.Path == "/" || r.URL.Path == "/api/portfolio"):
 			if u.Role == "aggregate" && len(u.Tenants) < 5 {
@@ -540,6 +575,9 @@ func OperatorFleet(next http.Handler, hosts map[string]string, d OperatorDirecto
 				p.Total += c.Report.Trials
 				p.Misses += c.Report.Misses
 				if u.Role != "aggregate" {
+					if c.Report.Faults = faults.count(k, time.Now()); c.Report.Faults >= manyFaults {
+						c.Report.Issues = append(c.Report.Issues, faultsText(c.Report.Faults))
+					}
 					if len(c.Report.Issues) > 0 {
 						p.Attention++
 					}
@@ -550,6 +588,46 @@ func OperatorFleet(next http.Handler, hosts map[string]string, d OperatorDirecto
 					}
 					p.Reports = append(p.Reports, c.Report)
 				}
+			}
+			if u.Workspaces {
+				var err error
+				if p.Spaces, err = d.Hall.spaces(ctx, d, faults); err == nil && u.Role == "operations" {
+					p.Turns, err = d.Hall.turns(ctx, 30)
+				}
+				if err != nil {
+					http.Error(w, "Workspaces unavailable", 503)
+					return
+				}
+				for _, s := range p.Spaces {
+					if len(s.Issues) > 0 {
+						p.Attention++
+					}
+					if s.Report != nil && u.Role != "operations" {
+						s.Report.MRR = 0
+					}
+				}
+			}
+		case r.Method == "POST" && r.URL.Path == "/workspace":
+			r.Body = http.MaxBytesReader(w, r.Body, 2048)
+			if u.Role != "operations" || !u.Workspaces || r.Header.Get("Origin") == "" || r.ParseForm() != nil {
+				result(w, nil, forbidden)
+				return
+			}
+			word, do := r.PostForm.Get("word"), r.PostForm.Get("do")
+			if !spaceWord.MatchString(word) || r.PostForm.Get("confirm") != word {
+				w.WriteHeader(422)
+				p.Notice = "Nothing changed. Type the address of the workspace to confirm."
+				break
+			}
+			switch err := d.Hall.Turn(ctx, word, do, u.Login); {
+			case errors.Is(err, conflict):
+				w.WriteHeader(409)
+				p.Notice = "Nothing changed. Somebody else may have been first, so look at the desk again."
+			case err != nil:
+				http.Error(w, "Workspaces unavailable", 503)
+				return
+			default:
+				p.Notice = map[string]string{"stop": word + " is stopped. Everything in it is kept, and people read that it is stopped.", "start": word + " is open again.", "retry": word + " is being made again."}[do]
 			}
 		case r.Method == "POST" && r.URL.Path == "/rollout":
 			if u.Role != "operations" || r.Header.Get("Origin") == "" {
@@ -644,7 +722,7 @@ func OperatorFleet(next http.Handler, hosts map[string]string, d OperatorDirecto
 			}
 			if p.Ask.Key != "" {
 				// The browser takes the key to the workspace itself.
-				place := directory[p.Place]
+				place := place(ctx, u, p.Place)
 				if _, port, e := net.SplitHostPort(r.Host); e == nil {
 					place += ":" + port
 				}
@@ -670,7 +748,16 @@ func OperatorFleet(next http.Handler, hosts map[string]string, d OperatorDirecto
 		if strings.ToLower(strings.Split(r.Host, ":")[0]) != d.Host {
 			// A workspace looks itself where a request comes from, because some
 			// have to come from elsewhere, such as the key of support.
-			next.ServeHTTP(w, r)
+			faults.watch(next, w, r, func() string {
+				host := strings.ToLower(strings.Split(r.Host, ":")[0])
+				if k := hosts[host]; k != "" || d.Hall == nil {
+					return k
+				}
+				if s, ok := d.Hall.Find(context.WithoutCancel(r.Context()), host); ok {
+					return tenantOf(s.Word)
+				}
+				return ""
+			})
 			return
 		}
 		desk.ServeHTTP(w, r)

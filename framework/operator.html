@@ -2,10 +2,11 @@
 <title>Operator · Binnenkern</title>
 <style>
 *{box-sizing:border-box}body{background:#f7f7f4;color:#1c2023;font:14px/1.55 system-ui;margin:auto;max-width:1180px;padding:0 5vw 8rem}header,section,article,form{display:flex;align-items:center;flex-wrap:wrap;gap:16px}header,article{justify-content:space-between;border-bottom:1px solid #dadbd8;padding:21px 0}header b:before{content:"";display:inline-block;background:#ff642b;width:12px;height:12px;margin-inline-end:10px}main{padding-top:6vh}h1{font-size:clamp(32px,4vw,58px);letter-spacing:-.06em;font-weight:520;margin:0 0 24px;line-height:1.1}h2{font-size:19px;letter-spacing:-.025em;margin:0}section{margin:28px 0}section div{flex:1;min-width:135px;padding:20px;background:white;border:1px solid #e3e4df;border-radius:12px}strong{display:block;font-weight:520;font-size:32px;letter-spacing:-.04em}small,code{color:#646863}small{display:block;font-size:13px}button,input,a{font:inherit;border-radius:6px;border:1px solid #ccc;padding:7px 12px;background:white;color:inherit}input{width:120px}button{background:#212324;color:white;cursor:pointer;border-color:transparent}a{text-decoration:none}aside{padding:18px;background:#ffe3cb;margin:16px 0;border-radius:9px}article div{min-width:120px}article div:first-child{min-width:180px}article span{overflow-wrap:anywhere;max-width:100%}
-main{padding-top:4vh}summary{cursor:pointer;font-weight:550}summary:hover,a:hover{color:#ae450d}details[open]{width:100%;background:white;padding:14px;border-radius:8px}details form{padding:12px 0;border-top:1px solid #eee;margin-top:10px}label{display:flex;gap:8px;align-items:center}input[type=number]{width:90px}em{font-style:normal;color:#99521e}section div:first-child{border-top:3px solid #fa632c}strong{font-variant-numeric:tabular-nums}h3{margin:40px 0 0;font-size:13px;letter-spacing:.08em;text-transform:uppercase}article div{flex:1}article div:first-child{overflow-wrap:anywhere}article:has(em){border-inline-start:3px solid #ef8930;padding-inline-start:14px}code{overflow-wrap:anywhere}@media(max-width:600px){article div:first-child,details{min-width:100%}}
+main{padding-top:4vh}summary{cursor:pointer;font-weight:550}summary:hover,a:hover{color:#ae450d}details[open]{width:100%;background:white;padding:14px;border-radius:8px}details form{padding:12px 0;border-top:1px solid #eee;margin-top:10px}label{display:flex;gap:8px;align-items:center}input[type=number]{width:90px}em{font-style:normal;color:#99521e}article em{display:block}section div:first-child{border-top:3px solid #fa632c}strong{font-variant-numeric:tabular-nums}h3{margin:40px 0 0;font-size:13px;letter-spacing:.08em;text-transform:uppercase}article div{flex:1}article div:first-child{overflow-wrap:anywhere}article:has(em){border-inline-start:3px solid #ef8930;padding-inline-start:14px}code{overflow-wrap:anywhere}@media(max-width:600px){article div:first-child,details{min-width:100%}}
 </style>
 <header><b>Binnenkern &nbsp; / &nbsp; Operator</b><span>{{.Login}} &nbsp; · &nbsp; {{.Role}}</span></header>
-<main>{{if .Record}}{{with .Record}}<h1>{{.Resource}} #{{.Record}}</h1><p>Read only · {{.Ticket}} · Access expires {{.Until.UTC.Format "15:04 UTC"}}</p>
+{{define "legend"}}Failed emails and automations are those of seven days, and schedules those whose last run left something undone. Server errors are counted since {{.Since.UTC.Format "02 Jan 15:04 UTC"}}, for 24 hours at most.{{end}}{{define "health"}}{{with .}}<div>{{size .Bytes}}<small>{{with .LastUse}}last used {{.}}{{else}}no use seen{{end}}</small></div>
+<div>Failed emails: {{.EmailsFailed}}<small>Automations: {{.RunsFailed}} · Schedules: {{.SchedulesFailed}}</small></div>{{end}}{{end}}<main>{{if .Record}}{{with .Record}}<h1>{{.Resource}} #{{.Record}}</h1><p>Read only · {{.Ticket}} · Access expires {{.Until.UTC.Format "15:04 UTC"}}</p>
 {{range .Fields}}<article><div>{{.label}}<small>{{.field}}</small></div><span>{{.value}}</span></article>{{end}}
 <h3>Case updates</h3>{{range .Updates}}<article><div>{{.Party}}<small>{{.At.UTC.Format "15:04 UTC"}}</small></div><span>{{.Text}}</span></article>{{else}}<p>No updates yet.</p>{{end}}
 <form action="/support" method="post"><input type="hidden" name="tenant" value="{{.Tenant}}"><input type="hidden" name="grant" value="{{.Grant}}"><label>Reply <select name="reply" style="max-width:55vw"><option value="">Refresh only</option>{{range $code,$text:=.Replies}}<option value="{{$code}}">{{$text}}</option>{{end}}</select></label><button>Update case</button></form>
@@ -32,11 +33,13 @@ main{padding-top:4vh}summary{cursor:pointer;font-weight:550}summary:hover,a:hove
 <section><div>Reporting tenants<strong>{{.Count}}</strong></div>{{if eq .Role "operations"}}<div>Base MRR · USD<strong>{{price .MRR}}</strong></div><div>Need attention<strong>{{.Attention}}</strong></div>{{end}}<div>Actions checked<strong>{{.Total}}</strong></div><div>Missed outcomes<strong>{{.Misses}}</strong></div></section>
 {{range .Offline}}<aside>{{.}} · Unavailable. Excluded from totals.</aside>{{end}}
 {{range .Stale}}<aside>{{.}} · Stale report. Excluded from totals.</aside>{{end}}
-{{if .Reports}}<h3>Tenant health</h3>{{end}}
+{{if .Reports}}<h3>Tenant health</h3><small>{{template "legend" .}}</small>{{end}}
 {{range .Reports}}{{$tenant:=.}}<article><div><h2>{{.Tenant}}</h2>{{.Application}} · {{.Plan}}<small>{{.Release}} · {{.Zone}}</small>
 {{range .Issues}}<em>{{.}}</em> {{end}}</div>
 <div>{{.Misses}} / {{.Trials}} missed<small>{{.Feedback}} feedback items</small></div>
 <div>{{.Pending}} jobs pending<small>{{.Failed}} failed · {{.Dead}} dead · {{.Overdue}} late</small></div>
+{{template "health" .Health}}
+<div>Server errors: {{.Faults}}<small>24 hours</small></div>
 <div>{{if eq $.Role "operations"}}{{price .MRR}} / mo{{else}}Report time{{end}}<small>{{.At.UTC.Format "02 Jan 15:04:05"}}</small></div>
 {{if eq $.Role "support"}}<form action="/support" method="post"><input type="hidden" name="tenant" value="{{.Tenant}}"><input type="number" required min="1" name="grant" placeholder="Grant ID" aria-label="Grant ID for {{.Tenant}}"><button>Inspect record</button></form><a href="/visits?tenant={{.Tenant}}">Look at the workspace</a>
 {{else}}<details><summary>Controls · {{.Tenant}}</summary>
@@ -45,6 +48,17 @@ main{padding-top:4vh}summary{cursor:pointer;font-weight:550}summary:hover,a:hove
 <label>Coverage <input type="number" min="0" max="100" name="percent" value="{{.Percent}}" required>%</label><button name="confirm" value="apply">Apply to {{$tenant.Tenant}}</button></form>{{end}}
 <small>Coverage uses a fixed bucket for this tenant. Use 0% to disable or 100% to enable for eligible users.</small>
 {{if .Paused}}<b>Automation paused</b>{{else}}<form action="/pause" method="post"><input type="hidden" name="tenant" value="{{.Tenant}}"><label>Type pause <input name="confirm" required pattern="pause"></label><button>Pause automated writes</button></form>{{end}}</details>{{end}}</article>{{end}}
+{{if .Workspaces}}<h3>Workspaces from the sign-up</h3><small>What needs attention comes first. {{if not .Reports}}{{template "legend" .}}{{end}}</small>
+{{range .Spaces}}<article><div><h2>{{.Word}}</h2>{{.Status}}<small>made {{.Created.UTC.Format "02 Jan 2006"}}</small>
+{{range .Issues}}<em>{{.}}</em>{{end}}</div>
+{{with .Report}}{{template "health" .Health}}<div>{{.Pending}} jobs pending<small>{{.Failed}} failed · report {{.At.UTC.Format "02 Jan 15:04 UTC"}}</small></div>{{end}}
+{{if eq .Status "ready"}}<div>Server errors: {{.Faults}}<small>24 hours</small></div>{{end}}
+{{if and (eq $.Role "support") (eq .Status "ready")}}<a href="/visits?tenant={{.Tenant}}">Look at the workspace</a>{{end}}
+{{if and .Do (eq $.Role "operations")}}<details><summary>{{if eq .Do "stop"}}Stop{{else if eq .Do "start"}}Start{{else}}Make again{{end}} · {{.Word}}</summary>
+<form method="post" action="/workspace"><input type="hidden" name="word" value="{{.Word}}"><input type="hidden" name="do" value="{{.Do}}">
+<p>{{if eq .Do "stop"}}Nobody can use it until you start it again, and it sends nothing. Everything in it is kept.{{else if eq .Do "start"}}People can use it again at once, and its work by the calendar goes on.{{else}}The server tries three more times to make it.{{end}}</p>
+<label>Type {{.Word}} <input name="confirm" required pattern="{{.Word}}" autocomplete="off"></label><button>{{if eq .Do "stop"}}Stop this workspace{{else if eq .Do "start"}}Start this workspace{{else}}Make it again{{end}}</button></form></details>{{end}}</article>{{else}}<p>Nobody made a workspace yet.</p>{{end}}
+{{if .Turns}}<h3>Stopped, started and made again</h3>{{range .Turns}}<article><div>{{.Word}}<small>{{.At.UTC.Format "02 Jan 2006 15:04 UTC"}}</small></div><div>{{.Did}}</div><b>{{.By}}</b></article>{{end}}{{end}}{{end}}
 {{if .Days}}<h3>Last seven days</h3><small>Last sample per reporting tenant each UTC day. Coverage can differ from current totals.</small>
 {{range .Days}}<article><div>{{.Day}}</div><div>{{.Reporting}} reporting</div><div>{{.Failed}} failed jobs</div><div>{{.Misses}} / {{.Samples}} missed</div><b>{{price .MRR}}</b></article>{{end}}{{end}}
 {{if .Movements}}<h3>Subscription changes</h3><small>Observed base price in USD. Excludes usage and payments.</small>
