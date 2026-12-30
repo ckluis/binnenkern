@@ -617,6 +617,8 @@ type Engine struct {
 	automationsDone    chan struct{}
 	stopRecordings     func()
 	stopSends          context.CancelFunc
+	stopMailings       context.CancelFunc
+	mailingsDone       chan struct{}
 	sendsDone          chan struct{}
 	stopOutside        context.CancelFunc
 	outsideDone        chan struct{}
@@ -1027,6 +1029,7 @@ func Open(o Options) (*Engine, error) {
 		a.startSchedules()
 		a.startAutomations()
 		a.startSends()
+		a.startMailings()
 		a.startRecordings()
 		a.startOutsideCalendars()
 		a.startDailyRates()
@@ -1067,6 +1070,11 @@ func (a *Engine) Close() {
 		a.stopOutside()
 		<-a.outsideDone
 		a.stopOutside = nil
+	}
+	if a.stopMailings != nil {
+		a.stopMailings()
+		<-a.mailingsDone
+		a.stopMailings = nil
 	}
 	if a.stopSends != nil {
 		a.stopSends()

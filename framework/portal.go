@@ -40,6 +40,8 @@ type Portal struct {
 	Help *PortalHelp `json:"Help,omitempty"`
 	// Forms are pages that everybody can fill in without signing in.
 	Forms map[string]PortalForm `json:"Forms,omitempty"`
+	// Own are forms like those, which people make while the application runs.
+	Own *PortalOwnForms `json:"Own,omitempty"`
 	// Answers are pages for one record behind a secret address, where somebody
 	// who is asked something answers without signing in.
 	Answers map[string]PortalAnswer `json:"Answers,omitempty"`
@@ -169,7 +171,7 @@ var (
 	portalInput = regexp.MustCompile(`^[a-z][a-z_]{0,40}$`)
 	portalTones = []string{"", "wait", "good", "bad", "off"}
 	// These are words of the portal itself.
-	portalPages = []string{"login", "join", "my_access", "static", "form", "meet", "answer", "statement"}
+	portalPages = []string{"login", "join", "my_access", "static", "form", "meet", "answer", "stop", "statement"}
 )
 
 func (p *Portal) record(route string) *PortalRecord {
@@ -242,6 +244,11 @@ func (a *Engine) checkPortal() error {
 		}
 		if e := a.checkPortalForm(&f, false); e != nil {
 			return fmt.Errorf("form %s: %w", name, e)
+		}
+	}
+	if p.Own != nil {
+		if e := a.checkOwnForms(p.Own); e != nil {
+			return e
 		}
 	}
 	about := map[string]bool{}

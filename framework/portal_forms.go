@@ -35,7 +35,13 @@ const (
 // portalFormHTTP shows and takes a public form. It needs no sign-in, and does
 // not look whether there is one.
 func (a *Engine) portalFormHTTP(w http.ResponseWriter, r *http.Request, c *Portal, name, base string) {
-	name, f, id, thanks, ok := formAddress(name, c.Forms)
+	forms, e := a.formsNow(name)
+	if e != nil {
+		log.Print("portal: ", e)
+		a.portalStop(w, http.StatusServiceUnavailable, "This page does not answer now", "Try again in a moment.")
+		return
+	}
+	name, f, id, thanks, ok := formAddress(name, forms)
 	if !ok {
 		a.portalMissing(w, r, c, nil)
 		return
@@ -256,14 +262,21 @@ func (a *Engine) portalTakes(r *http.Request, name string, about int, said Row, 
 		return missing
 	}
 	f, ok := c.Forms[name]
+	var own Row
 	if !ok {
-		return missing
+		// Somebody may have switched it off meanwhile.
+		if f, own, ok = a.ownForm(name); !ok {
+			return refuse("This is no longer open.")
+		}
 	}
 	a.principal, a.origin = portalForm, "form "+name
 	who := a.actor
 	a.actor = Identity{Role: "admin", Login: portalForm}
 	defer func() { a.actor = who }()
 	values := a.formValues(&f, f.Opens, said)
+	if own != nil {
+		values = a.ownFormValues(own, f.Inputs, said)
+	}
 	if f.About != nil {
 		if a.openTo(f.About, about) == nil {
 			return refuse("This is no longer open.")
@@ -275,7 +288,12 @@ func (a *Engine) portalTakes(r *http.Request, name string, about int, said Row, 
 		return e
 	}
 	s := a.state.clone()
-	x, e := a.applyDocument(&s, *a.resource(f.Opens), 0, values, true, "")
+	by := ""
+	if own != nil {
+		// Only this sets which form a record came in with.
+		by = keptAction
+	}
+	x, e := a.applyDocument(&s, *a.resource(f.Opens), 0, values, true, by)
 	if e != nil {
 		return e
 	}

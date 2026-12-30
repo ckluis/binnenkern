@@ -238,6 +238,9 @@
 {{define "closed"}}{{template "head" .}}</head><body class="po po-open"><main class="po-main"><p class="ac-brand"><i></i><span>{{.App}}</span></p>
 <section class="po-card po-none"><h1>{{.Title}}</h1><p>{{.Text}}</p><p><a class="po-quiet" href="{{.Back.Href}}">{{.Back.Label}}</a></p></section></main></body></html>{{end}}
 
+{{define "stop"}}{{template "head" .}}</head><body class="po po-open"><main class="po-main"><p class="ac-brand"><i></i><span>{{.App}}</span></p>
+<section class="po-card po-none"><h1>{{.Title}}</h1><p>You then get no more emails like the one you came from. Emails about something you asked or ordered still come.</p><form method="post" action="{{.Action}}"><button class="po-go">Stop them</button></form></section></main></body></html>{{end}}
+
 {{define "outsiders"}}<div class="ac po-staff"><header class="ac-title"><div><h1>Customer portal</h1><p>People at your customers who can sign in and see what is theirs. They never see anything of another customer.</p></div><a class="ac-button" href="{{.Home}}" target="_blank" rel="noopener">Open the portal</a></header>
 {{template "says" .}}
 {{with .Link}}<div class="ac-handed"><strong>Give this link to the person yourself</strong><p>It works once and is only shown now. Whoever has it can choose the password.</p><span class="ac-copy"><input readonly value="{{.}}" aria-label="Link"><button type="button" data-copy hidden>Copy</button></span></div>{{end}}

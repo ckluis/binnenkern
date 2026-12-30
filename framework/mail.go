@@ -53,6 +53,8 @@ type Mail struct {
 	Incoming *Incoming `json:"Incoming,omitempty"`
 	// Boxes gives people and teams a mailbox of their own.
 	Boxes *Boxes `json:"Boxes,omitempty"`
+	// Mailings send an email to everybody on a list, a few at a time.
+	Mailings *Mailings `json:"Mailings,omitempty"`
 }
 
 // EmailFields names the fields of an email. From and Key are for email from
@@ -295,6 +297,9 @@ func (a *Engine) checkMail() error {
 		return e
 	}
 	if e := a.checkBoxes(); e != nil {
+		return e
+	}
+	if e := a.checkMailings(); e != nil {
 		return e
 	}
 	for role, p := range a.config.Policies {
@@ -1391,6 +1396,10 @@ func (a *Engine) writeLetter(m *mailing, x Row, report ...*digest) (*letter, err
 	}
 	route, id := splitRecord(x[m.about])
 	body, styled = a.answersSent(body, route, id), a.answersSent(styled, route, id)
+	stop, e := a.mailingEnd(num(x["id"]))
+	if e != nil {
+		return nil, e
+	}
 	to, e := addresses(argString(x, m.to))
 	if e != nil {
 		return nil, e
@@ -1443,6 +1452,13 @@ func (a *Engine) writeLetter(m *mailing, x Row, report ...*digest) (*letter, err
 	} else {
 		// Mail programs open such a file as a draft.
 		header("X-Unsent", "1")
+	}
+	if stop != "" {
+		// Mail programs show a button to stop with these.
+		header("List-Unsubscribe", "<"+stop+">")
+		header("List-Unsubscribe-Post", "List-Unsubscribe=One-Click")
+		header("Precedence", "bulk")
+		body += "\n\n" + a.say("Do you want no more of these emails?") + " " + stop
 	}
 	header("To", joinAddresses(to))
 	header("Cc", joinAddresses(cc))
@@ -1782,7 +1798,9 @@ func (a *Engine) claimMail(now time.Time) (*letter, error) {
 	if e == nil {
 		l.digest = a.isDigest(m, x)
 	}
-	if e != nil {
+	if omitted := (mailOmitted{}); errors.As(e, &omitted) {
+		return stop(mailCanceled, sentence(e.Error()))
+	} else if e != nil {
 		return stop(mailFailed, e.Error())
 	}
 	l.tries, l.until = num(x[m.tries])+1, now.UTC().Add(10*time.Minute).Format(time.RFC3339Nano)

@@ -123,6 +123,10 @@ func (a *Engine) portalHTTP(w http.ResponseWriter, r *http.Request, alone bool) 
 		a.portalMeetHTTP(w, r, c, word, base, alone)
 		return true
 	}
+	if word, ok := strings.CutPrefix(path, "/stop/"); ok {
+		a.portalStopHTTP(w, r, c, word, base)
+		return true
+	}
 	if word, ok := strings.CutPrefix(path, "/answer/"); ok {
 		a.portalAnswerHTTP(w, r, word, base, alone)
 		return true

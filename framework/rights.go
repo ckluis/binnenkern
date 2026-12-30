@@ -270,6 +270,9 @@ func (a *Engine) Rights() []string {
 			}
 		}
 	}
+	if p := a.config.Portal; p != nil && p.Own != nil {
+		say("everybody makes %s with the forms in %s that are switched on, with the answers in %s, %s and %s", p.Own.Opens, p.Own.Resource, p.Own.Rest, short(p.Own.Questions.Fields), short(p.Own.Copy))
+	}
 	if p := a.config.Portal; p != nil {
 		for _, name := range sortedKeys(p.Answers) {
 			c := p.Answers[name]

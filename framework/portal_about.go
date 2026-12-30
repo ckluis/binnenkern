@@ -311,7 +311,9 @@ func (v *view) formPath(name string, id ...any) string {
 	}
 	f, ok := c.Forms[name]
 	if !ok {
-		return ""
+		if f, _, ok = v.a.writer().ownForm(name); !ok {
+			return ""
+		}
 	}
 	path := "/" + portalWord + "/form/" + name
 	if company := v.a.main().opt.Company; company != "" {
