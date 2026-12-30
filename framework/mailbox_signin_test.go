@@ -381,7 +381,7 @@ func mailboxSignIn(t *testing.T, maker string) {
 		t.Error("emails came twice")
 	}
 	// Nothing leaves from it, not even by the mail server.
-	if _, e := p.a.as(Identity{User: 1, Role: "admin"}).email(twos([]string{"do", "send", "about", "talks/1", "to", "zoe@acme.example", "subject", "Hello", "body", "Hi"})); e != nil {
+	if _, e := p.emails([]string{"do", "send", "about", "talks/1", "to", "zoe@acme.example", "subject", "Hello", "body", "Hi"}); e != nil {
 		t.Fatal(e)
 	}
 	p.later(time.Hour)
@@ -576,6 +576,17 @@ func TestMailboxSignInRefused(t *testing.T) {
 	}
 }
 
+// emails writes an email in a turn of its own, the way a request does, so that the
+// work in the background never saves at the same moment.
+func (p *porch) emails(pairs []string) (Row, error) {
+	done, e := p.a.beginDecision()
+	if e != nil {
+		return nil, e
+	}
+	defer done()
+	return p.a.as(Identity{User: 1, Role: "admin"}).email(twos(pairs))
+}
+
 // With the right to send, emails leave through the provider, and the copy it
 // keeps does not come back as another one.
 func TestMailboxSignInSendsGoogle(t *testing.T)    { mailboxSignInSends(t, "google") }
@@ -590,7 +601,7 @@ func mailboxSignInSends(t *testing.T, maker string) {
 	p.a.collectSigned(ctx, 1)
 	writes := func() Row {
 		t.Helper()
-		if _, e := p.a.as(Identity{User: 1, Role: "admin"}).email(twos([]string{"do", "send", "about", "talks/1", "to", "zoe@acme.example", "subject", "Re: Letter a", "body", "Hi"})); e != nil {
+		if _, e := p.emails([]string{"do", "send", "about", "talks/1", "to", "zoe@acme.example", "subject", "Re: Letter a", "body", "Hi"}); e != nil {
 			t.Fatal(e)
 		}
 		p.later(time.Minute)
