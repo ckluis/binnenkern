@@ -462,8 +462,8 @@ func (v *view) folds(name string, id any) Row {
 		open = append(open, key)
 	}
 	open = slices.DeleteFunc(open, func(x string) bool { return parseID(x) < 1 })
-	if len(open) > 50 {
-		open = open[len(open)-50:]
+	if len(open) > 300 {
+		open = open[len(open)-300:]
 	}
 	q := maps.Clone(v.args)
 	if q == nil {

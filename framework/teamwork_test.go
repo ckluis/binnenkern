@@ -471,6 +471,15 @@ func TestTrees(t *testing.T) {
 		deep = below("Deeper", deep)
 	}
 	has(t, a.do("POST", "/api/jobs", fmt.Sprintf(`{"job_name":"Too deep","job_job_above_fk":%d}`, deep), 422), "levels deep")
+	// Nor does it get deeper by moving a branch below another one.
+	shallow := a.job(`{"job_name":"Branch"}`)
+	below("Leaf", below("Twig", shallow))
+	up := a.one(fmt.Sprintf("jobs/%d", deep))["job_job_above_fk"]
+	has(t, a.set(fmt.Sprintf("jobs/%d", shallow), fmt.Sprintf(`{"job_job_above_fk":%v}`, up), 422), "levels deep")
+	for range 2 {
+		up = a.one(fmt.Sprintf("jobs/%v", up))["job_job_above_fk"]
+	}
+	a.set(fmt.Sprintf("jobs/%d", shallow), fmt.Sprintf(`{"job_job_above_fk":%v}`, up), 200)
 }
 
 // A total over what is below a record counts every level, and follows a record

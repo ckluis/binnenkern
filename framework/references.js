@@ -175,8 +175,16 @@
   const fold=e.target.closest('a[data-folds]'),add=e.target.closest('[data-add-row]'),drop=e.target.closest('[data-drop-row]')
   if(fold){
    e.preventDefault()
-   history.replaceState(history.state,'',fold.href)
    fold.setAttribute('aria-busy','true')
+   // In the side panel it is the panel that changes, and not the page behind it.
+   if(fold.closest('dialog')&&dialog?.open&&stack.length){
+    const down=dialog.scrollTop
+    stack[stack.length-1]=fold.href
+    await show(fold.href,false)
+    dialog.scrollTop=down;one('[data-folds="'+fold.dataset.folds+'"]',dialog)?.focus({preventScroll:true})
+    return
+   }
+   history.replaceState(history.state,'',fold.href)
    const ticked=new Set(all('[data-pick]:checked').map(x=>x.value))
    await again('[data-folds="'+fold.dataset.folds+'"]')
    if(ticked.size)for(const root of all('[data-collection]')){for(const x of all('[data-pick]:not(:disabled)',root))x.checked=ticked.has(x.value);selection(root)}

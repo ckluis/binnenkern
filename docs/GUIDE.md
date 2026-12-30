@@ -2041,7 +2041,7 @@ Send changes to `/api/automations` with `op`: `save`, `on`, `off` and `delete` f
 
 When the records of a group form a tree (see [Put records below each other](#put-records-below-each-other)), the headings are nested too. Each one shows the time that all work in it takes, also in the groups below. `"Due": "ini_date"` names the day by which the record of a group should be reached, and `Over` says that its work ends later.
 
-In a page, `timeline "tasks" .rows .args.zoom` returns `Lines` from top to bottom, each with a `Heading` or a `Bar`. A fourth value names groups to close, such as `"3,7"`: their headings stay and their bars do not. A fifth names the group to begin with, and leaves out the ones above it. The timeline also has the bars with their place in pixels, the paths between them, the marks for days, weeks and months, and the rows without dates. Records that wait for each other stay together. Draw each bar as a `<g data-span data-key="…">` with a `data-bar` inside a `data-plan` element. People then drag a bar or its end, or use the arrow keys, Shift for the end, Enter to save and Escape to leave it. The ERP has a complete example in `app/components/plan-view.html`.
+In a page, `timeline "tasks" .rows .args.zoom` returns `Lines` from top to bottom, each with a `Heading` or a `Bar`. A fourth value names groups to close, such as `"3,7"`: their headings stay, and the bars and groups below them do not. `More` counts the bars above 400, which are left out. A fifth names the group to begin with, and leaves out the ones above it. The timeline also has the bars with their place in pixels, the paths between them, the marks for days, weeks and months, and the rows without dates. Records that wait for each other stay together. Draw each bar as a `<g data-span data-key="…">` with a `data-bar` inside a `data-plan` element. People then drag a bar or its end, or use the arrow keys, Shift for the end, Enter to save and Escape to leave it. The ERP has a complete example in `app/components/plan-view.html`.
 
 ### Measure time against a promise
 
@@ -3472,7 +3472,7 @@ Send `id`, `kind` and `other` to `POST /api/relations/tasks`. `other` can be a n
 
 A total can run down the tree: `"formula": "sum(prj_left) + sum(ini_left, counted)"` on `ini_left` adds up the projects of an initiative and the totals of the initiatives below it. Every level above a change follows.
 
-`joined` puts lists of rows after each other, such as the open tasks and those of last week. It also takes a single row. `branches "tasks" .tsk_id "tsk_id"` gives what is below a record, each with `deep`, `id` and `row`, and `ancestors "tasks" .tsk_id` what is above it.
+`joined` puts lists of rows after each other, such as the open tasks and those of last week. It also takes a single row. `branches "tasks" .tsk_id "tsk_id"` gives what is below a record, each with `deep`, `id` and `row`, and `ancestors "tasks" .tsk_id` what is above it. The name of a view after the order of `branches`, such as `"counted"`, leaves out the other records with all that is below them.
 
 ### Work in periods that repeat
 

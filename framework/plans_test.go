@@ -533,6 +533,27 @@ func TestTimelineNestedGroups(t *testing.T) {
 	if _, text = drawn("", 2.0); text != "Roof/0/1 Tiles/1/1 -Lay" {
 		t.Fatal(text)
 	}
+	// A target that would make the timeline too long has no place on it.
+	add("steps", Row{"stp_name": "Long", "stp_job_fk": 4.0, "stp_start": "2026-07-06", "stp_end": "2035-06-30"})
+	if _, e := a.write(*a.resource("jobs"), 4, Row{"job_version": 1.0, "job_until": "2037-01-01"}, ""); e != nil {
+		t.Fatal(e)
+	}
+	rows = append(rows, a.context(*a.resource("steps"), a.state.find("steps", 5), 0))
+	if l, _ = drawn(""); l.Until > "2036-01-01" {
+		t.Fatal(l.Until)
+	}
+	// There is room for some bars only, and a closed group takes none of it.
+	rows = nil
+	for range 450 {
+		rows = append(rows, a.context(*a.resource("steps"), a.state.find("steps", 1), 0))
+	}
+	rows = append(rows, a.context(*a.resource("steps"), a.state.find("steps", 2), 0))
+	if l, _ = drawn(""); len(l.Bars) != mostPlanned || l.More != 51 || l.Headings[0].Count != 451 || len(l.Undated) != 0 {
+		t.Fatal(len(l.Bars), l.More, l.Headings)
+	}
+	if l, _ = drawn("2"); len(l.Bars) != 1 || l.More != 0 {
+		t.Fatal(len(l.Bars), l.More)
+	}
 	for _, change := range []string{`"Due":"job_name"`, `"Due":"nothing"`} {
 		if x, e := Open(Options{Dir: workshop(t, "", `"Weekdays":true}}`, `"Weekdays":true,"Group":"stp_job_fk",`+change+`}}`), File: filepath.Join(t.TempDir(), "s.json")}); e == nil {
 			x.Close()

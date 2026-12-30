@@ -215,6 +215,8 @@ type Timeline struct {
 	Lines    []PlanLine
 	Paths    []string
 	Undated  []Row
+	// More counts the bars that there is no room for.
+	More int
 }
 type Mark struct {
 	X, Width int
@@ -285,7 +287,7 @@ func (a *Engine) laidOut(route string, rows []Row, scale string, more ...any) (*
 			continue
 		}
 		from, until := p.spanOf(r, x)
-		if from == "" || len(t.Bars) == mostPlanned {
+		if from == "" {
 			t.Undated = append(t.Undated, row)
 			continue
 		}
@@ -348,12 +350,17 @@ func (a *Engine) laidOut(route string, rows []Row, scale string, more ...any) (*
 	for i, g := range groups {
 		places[g.ID] = i
 		if g.Due != nil && g.Due.Day >= soon && g.Due.Day <= late {
-			first, last = min(first, g.Due.Day), max(last, g.Due.Day)
+			if from, until := min(first, g.Due.Day), max(last, g.Due.Day); until < nearby(from, 9) {
+				first, last = from, until
+			}
 		}
 	}
 	slices.SortStableFunc(t.Bars, func(x, y Bar) int {
 		p, q := head[x.ID], head[y.ID]
-		return cmp.Or(cmp.Compare(places[x.Group], places[y.Group]), strings.Compare(p.From, q.From), p.ID-q.ID, strings.Compare(x.From, y.From), strings.Compare(x.Until, y.Until))
+		if places[x.Group] != places[y.Group] {
+			return places[x.Group] - places[y.Group]
+		}
+		return cmp.Or(strings.Compare(p.From, q.From), p.ID-q.ID, strings.Compare(x.From, y.From), strings.Compare(x.Until, y.Until))
 	})
 	begin, _ := dated(first)
 	end, _ := dated(last)
@@ -398,6 +405,9 @@ func (a *Engine) laidOut(route string, rows []Row, scale string, more ...any) (*
 		t.Headings = append(t.Headings, *g)
 	}
 	t.Bars = slices.DeleteFunc(t.Bars, func(b Bar) bool { return hidden[b.Group] })
+	if t.More = max(0, len(t.Bars)-mostPlanned); t.More > 0 {
+		t.Bars = t.Bars[:mostPlanned]
+	}
 	t.Rows = len(t.Headings)
 	t.Rows += len(t.Bars)
 	t.Width, t.Height, t.Today = days*t.Day, planHead+max(1, t.Rows)*planRow, x(today)+t.Day/2
@@ -508,7 +518,7 @@ func (a *Engine) planGroups(r *Resource, p Plan, bars []Bar, top int) []PlanHead
 	all, below := map[int]*PlanHeading{}, map[int][]int{}
 	for _, b := range bars {
 		child := -1
-		for id, n := b.Group, 0; n <= deepestTree; id, n = above(id), n+1 {
+		for id, n := b.Group, 0; n < 1000; id, n = above(id), n+1 {
 			if id == 0 && n > 0 {
 				break
 			}

@@ -71,6 +71,10 @@ func (a *Engine) grows(s *State, r Resource, before, x, input Row, create bool) 
 			return fmt.Errorf("%s: %s is below this one already", f.Label, a.recordTitle(r, above))
 		}
 	}
+	// What is below a record that moves comes along.
+	if !create {
+		seen += s.levels(r.Route, f.Key, num(x["id"]), deepestTree)
+	}
 	if seen > deepestTree {
 		return fmt.Errorf("%s: this goes more than %d levels deep", f.Label, deepestTree)
 	}
@@ -83,6 +87,22 @@ func (a *Engine) grows(s *State, r Resource, before, x, input Row, create bool) 
 		}
 	}
 	return nil
+}
+
+// levels counts how many levels are below a record, up to a limit.
+func (s *State) levels(route, link string, id, most int) (n int) {
+	for ids := []int{id}; n <= most; n++ {
+		var next []int
+		for _, id := range ids {
+			for _, y := range s.where(route, link, float64(id)) {
+				next = append(next, num(y["id"]))
+			}
+		}
+		if ids = next; len(ids) == 0 {
+			break
+		}
+	}
+	return n
 }
 
 // closesTree passes on that a record is done, up and down its tree.
@@ -130,8 +150,8 @@ func (a *Engine) closesTree(s *State, r Resource, before, x Row) error {
 }
 
 // branches lists what is under a record, level by level in the order given, each
-// with how deep it is.
-func (v *view) branches(route string, id any, order string) ([]Row, error) {
+// with how deep it is. A view leaves out the others with all that is below them.
+func (v *view) branches(route string, id any, order string, within ...string) ([]Row, error) {
 	t, ok := v.a.config.Trees[route]
 	r := v.a.resource(route)
 	if !ok {
@@ -144,6 +164,11 @@ func (v *view) branches(route string, id any, order string) ([]Row, error) {
 	if link == nil {
 		return nil, nil
 	}
+	for _, name := range within {
+		if v.a.config.Views[route][name] == nil {
+			return nil, fmt.Errorf("%s has no view %s", route, name)
+		}
+	}
 	var out []Row
 	seen := map[int]bool{}
 	var walk func(id, deep int)
@@ -154,7 +179,9 @@ func (v *view) branches(route string, id any, order string) ([]Row, error) {
 		seen[id] = true
 		var rows []Row
 		for _, x := range v.a.state.where(route, link.Key, float64(id)) {
-			rows = append(rows, v.a.context(*r, x, 0))
+			if !slices.ContainsFunc(within, func(name string) bool { return !v.a.eligible(Action{Resource: route, Scope: name}, x) }) {
+				rows = append(rows, v.a.context(*r, x, 0))
+			}
 		}
 		for _, x := range orderBy(rows, order) {
 			out = append(out, Row{"row": x, "deep": deep, "id": x[r.prefix()+"_id"]})
