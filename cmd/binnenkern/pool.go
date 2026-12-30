@@ -282,7 +282,13 @@ func (p *tenantPool) sweep(ctx context.Context) {
 		if warm || p.shut(ctx, host) {
 			continue
 		}
-		a, e := hosts[host].open(true)
+		var a *bk.Engine
+		o, e := hosts[host].options(true)
+		if e == nil {
+			// A server that opens does not look at every record again either.
+			o.Trusted = true
+			a, e = bk.Open(o)
+		}
 		if e == nil {
 			e = p.service(ctx, host, a.ServiceTenant)
 			a.Close()
@@ -308,7 +314,10 @@ func (p *tenantPool) service(ctx context.Context, host string, pass func(context
 			}
 		}
 	}()
-	return pass(ctx)
+	if e := pass(ctx); e != nil && !p.shut(ctx, host) {
+		return e
+	}
+	return nil
 }
 
 func (p *tenantPool) run(ctx context.Context, interval time.Duration) {

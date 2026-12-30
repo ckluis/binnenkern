@@ -5,7 +5,10 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"net/http"
 	"slices"
+	"strings"
+	"sync"
 	"time"
 )
 
@@ -19,8 +22,21 @@ func (a *Engine) ServiceTenant(ctx context.Context) error {
 		return ctx.Err()
 	}
 	a.startObservation()
+	until := time.Now().Add(catchUpFor)
+	err := errors.Join(a.serve(ctx, until), a.serveCompanies(ctx, until), a.indexEvaluations(ctx))
+	if ctx.Err() != nil {
+		return errors.Join(err, ctx.Err())
+	}
+	if a.opt.Portfolio != nil {
+		err = errors.Join(err, a.SendReport(ctx))
+	}
+	return err
+}
+
+// serve does the work of one company.
+func (a *Engine) serve(ctx context.Context, until time.Time) error {
 	now := time.Now()
-	err := errors.Join(a.tick(now), a.maintain(now), a.doWaiting(ctx, now.Add(catchUpFor)), a.indexEvaluations(ctx))
+	err := errors.Join(a.tick(now), a.maintain(now), a.doWaiting(ctx, until))
 	if !a.opt.DisableObservation {
 		_, e := a.db.ExecContext(ctx, "DELETE FROM "+a.db.schema+"obs_event WHERE expires<=now()")
 		err = errors.Join(err, e)
@@ -31,15 +47,105 @@ func (a *Engine) ServiceTenant(ctx context.Context) error {
 		}
 		err = errors.Join(err, a.deliverBatch(ctx, name, d, 1))
 	}
-	if a.opt.Portfolio != nil {
-		err = errors.Join(err, a.SendReport(ctx))
+	return err
+}
+
+// serveCompanies opens the companies after the first one by one, so that many
+// of them take no more memory and connections than one. The next pass goes on
+// where the time was up.
+func (a *Engine) serveCompanies(ctx context.Context, until time.Time) error {
+	if a.config.Companies == nil || a.opt.Company != "" || len(a.state.Companies) == 0 {
+		return nil
+	}
+	g := &group{main: a, members: map[string]*Engine{}, doors: map[string]http.Handler{}, retry: map[string]time.Time{}}
+	a.group = g
+	list, e := g.listed()
+	if e != nil {
+		return e
+	}
+	kept := a.betweenPasses()
+	from := max(0, slices.IndexFunc(list, func(c Company) bool { return c.Word == kept.next }))
+	kept.next = ""
+	defer func() { a.keepBetween(kept) }()
+	var err error
+	for i, c := range slices.Concat(list[from:], list[:from]) {
+		if ctx.Err() != nil || i > 0 && time.Now().After(until) {
+			kept.next = c.Word
+			return err
+		}
+		m, _, e := g.member(c.Word)
+		if e == nil {
+			// A company takes over what changed before it does any work.
+			e = steady(func() error {
+				done, e := m.beginDecision()
+				if e == nil {
+					done()
+				}
+				return e
+			})
+		}
+		if e == nil {
+			e = m.serve(ctx, until)
+		}
+		err = errors.Join(err, e)
+		g.empty()
 	}
 	return err
 }
 
-// catchUpFor is how long one pass works on what waits in one workspace. The
-// next pass goes on with the rest, so that a long campaign holds up nobody.
+// empty closes the companies that are open, also those that others needed.
+func (g *group) empty() {
+	g.mu.Lock()
+	open := slices.Collect(maps.Values(g.members))
+	clear(g.members)
+	clear(g.doors)
+	g.mu.Unlock()
+	for _, m := range open {
+		m.Close()
+	}
+}
+
+// catchUpFor is how long one pass starts new work in one workspace. The next
+// pass goes on with the rest, so that a long campaign holds up nobody. Every
+// kind of work gets one turn, however long the workspace took to open.
 const catchUpFor = 20 * time.Second
+
+// between is what an engine that stays open remembers, for one that opens at
+// every pass: the records that a schedule failed on today, the automations
+// that lost the database, the campaigns that wait after a fault, and the
+// company that is next.
+type between struct {
+	tried map[string]bool
+	lost  map[int]int
+	held  map[int]heldMailing
+	next  string
+}
+
+var passes = struct {
+	sync.Mutex
+	of map[string]between
+}{of: map[string]between{}}
+
+func (a *Engine) betweenPasses() between {
+	passes.Lock()
+	defer passes.Unlock()
+	k := passes.of[a.opt.DatabaseURL+" "+a.db.schema]
+	k.tried, k.lost, k.held = maps.Clone(k.tried), maps.Clone(k.lost), maps.Clone(k.held)
+	return k
+}
+
+func (a *Engine) keepBetween(k between) {
+	today := "/" + a.day(0)
+	maps.DeleteFunc(k.tried, func(at string, _ bool) bool { return !strings.HasSuffix(at, today) })
+	name := a.opt.DatabaseURL + " " + a.db.schema
+	passes.Lock()
+	defer passes.Unlock()
+	if len(k.tried)+len(k.lost)+len(k.held) == 0 && k.next == "" {
+		delete(passes.of, name)
+	} else {
+		passes.of[name] = k
+	}
+}
 
 // doWaiting does what a workspace that nobody visits would do by itself: its
 // schedules and automations, also those that waited, and its emails and calls.
@@ -50,56 +156,41 @@ func (a *Engine) doWaiting(ctx context.Context, until time.Time) error {
 	if a.opt.ReadAPI || c.Mail == nil && c.Schedules == nil && c.Automations == nil {
 		return nil
 	}
-	a.openCompanies()
-	all := []*Engine{a}
-	var err error
-	if g := a.group; g != nil {
-		g.mu.Lock()
-		words := slices.Sorted(maps.Keys(g.members))
-		for _, word := range words {
-			all = append(all, g.members[word])
-		}
-		g.mu.Unlock()
-		for _, m := range all[1:] {
-			// A company takes over what changed before it does any work.
-			err = errors.Join(err, steady(func() error {
-				done, e := m.beginDecision()
-				if e == nil {
-					done()
-				}
-				return e
-			}))
-		}
-	}
+	kept := a.betweenPasses()
+	a.tried, a.lostRuns, a.mailingsHeld = kept.tried, kept.lost, kept.held
+	defer func() {
+		kept := a.betweenPasses()
+		kept.tried, kept.lost, kept.held = a.tried, a.lostRuns, a.mailingsHeld
+		a.keepBetween(kept)
+	}()
 	var jobs []func() (bool, error)
-	for _, m := range all {
-		if !m.opt.HoldSchedules {
-			if c.Schedules != nil {
-				jobs = append(jobs, m.runSchedules)
-			}
-			if c.Automations != nil {
-				jobs = append(jobs, m.runAutomations)
-				if c.Automations.Calls != nil {
-					jobs = append(jobs, func() (bool, error) { return m.makeCalls(ctx) })
-				}
-			}
-			if c.OwnReports != nil && c.OwnReports.Sends != nil {
-				jobs = append(jobs, m.runSends)
-			}
-			if c.Mail != nil && c.Mail.Mailings != nil {
-				jobs = append(jobs, m.runMailings)
+	if !a.opt.HoldSchedules {
+		if c.Schedules != nil {
+			jobs = append(jobs, a.runSchedules)
+		}
+		if c.Automations != nil {
+			jobs = append(jobs, a.runAutomations)
+			if c.Automations.Calls != nil {
+				jobs = append(jobs, func() (bool, error) { return a.makeCalls(ctx) })
 			}
 		}
-		if c.Mail != nil {
-			jobs = append(jobs, func() (bool, error) { return m.mailNext(ctx, m.now()) })
+		if c.OwnReports != nil && c.OwnReports.Sends != nil {
+			jobs = append(jobs, a.runSends)
+		}
+		if c.Mail != nil && c.Mail.Mailings != nil {
+			jobs = append(jobs, a.runMailings)
 		}
 	}
+	if c.Mail != nil {
+		jobs = append(jobs, func() (bool, error) { return a.mailNext(ctx, a.now()) })
+	}
+	var err error
 	// One step of each at a time, until a whole round finds nothing. What one
 	// did can give another work, such as the email of an automation.
-	for busy := true; busy; {
+	for round, busy := 0, true; busy; round++ {
 		busy = false
 		for i, job := range jobs {
-			if ctx.Err() != nil || time.Now().After(until) {
+			if ctx.Err() != nil || round > 0 && time.Now().After(until) {
 				return err
 			}
 			if job == nil {

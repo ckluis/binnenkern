@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	bk "github.com/ckluis/binnenkern/framework"
 	"net/http"
 	"net/http/httptest"
@@ -196,5 +197,28 @@ func TestStoppedWhileBusy(t *testing.T) {
 	p.interval, p.pass = time.Minute, 20*time.Minute
 	if p.every() != 21*time.Minute {
 		t.Fatal(p.every())
+	}
+}
+
+// A pass ends soon after somebody stops the workspace, and that is no fault.
+func TestPassEndsWithTheWorkspace(t *testing.T) {
+	p := &tenantPool{}
+	var stopped atomic.Bool
+	p.shut = func(context.Context, string) bool { return stopped.Load() }
+	fault := errors.New("fault")
+	if e := p.service(t.Context(), "a.test", func(context.Context) error { return fault }); e != fault {
+		t.Fatal(e)
+	}
+	if e := p.service(t.Context(), "a.test", func(ctx context.Context) error {
+		stopped.Store(true)
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(20 * time.Second):
+			t.Error("the pass goes on")
+			return nil
+		}
+	}); e != nil {
+		t.Fatal(e)
 	}
 }

@@ -914,7 +914,11 @@ func (a *Engine) runSchedules() (bool, error) {
 		if e != nil {
 			return false, e
 		}
-		y[c.status] = scheduleRan
+		if y[c.status] != scheduleRan {
+			// Without a new version the database would keep the old status, and an
+			// engine that opens later would run it again.
+			y[c.status], y["version"] = scheduleRan, float64(num(y["version"])+1)
+		}
 		if e = a.commit(s); e != nil {
 			return false, e
 		}

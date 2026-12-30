@@ -1919,6 +1919,10 @@ func (m *Mailer) send(ctx context.Context, l *letter) error {
 	if at, ok := ctx.Deadline(); ok {
 		conn.SetDeadline(at)
 	}
+	// Nobody waits for a slow server when the work has to end. Once the letter
+	// is on its way it does wait, because otherwise it could go out twice.
+	leave := context.AfterFunc(ctx, func() { conn.Close() })
+	defer leave()
 	// Whatever the server answers before the letter is complete, nothing left.
 	answer := func(what string, e error) error {
 		reply := &textproto.Error{}
@@ -1966,6 +1970,9 @@ func (m *Mailer) send(ctx context.Context, l *letter) error {
 	w, e := c.Data()
 	if e != nil {
 		return answer("refused the email", e)
+	}
+	if !leave() {
+		return answer("refused the email", ctx.Err())
 	}
 	if _, e = w.Write(l.raw); e != nil {
 		return answer("refused the email", e)
