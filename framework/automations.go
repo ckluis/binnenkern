@@ -768,6 +768,36 @@ func (a *Engine) buttons(route string, id int) []Row {
 	return out
 }
 
+// pausedFor lists the runs that wait to go on with a record, the first one
+// first. Whoever may change the record sees them, because what comes can be of
+// no use any more, and so does whoever gets the button that starts one. Only an administrator reads what the steps are.
+func (a *Engine) pausedFor(route string, id int) []Row {
+	out := []Row{}
+	m := a.main()
+	c := m.automating()
+	if c == nil || !c.waits() || !m.automates(route) || a.actor.User == 0 || a.state.find(route, id) == nil {
+		return out
+	}
+	writes := a.mayWrite(route, true, a.policy == nil)
+	for _, run := range m.state.where(c.runs.Route, c.about, joinRecord(route, id)) {
+		if run[c.status] != runPaused {
+			continue
+		}
+		rule := num(run[c.of])
+		made := m.state.find(c.rules.Route, rule)
+		if of, e := c.read(made); !writes && (e != nil || !a.presses(of)) {
+			continue
+		}
+		x := Row{"id": num(run["id"]), "name": argString(made, c.name), "until": argString(run, c.until), "rule": 0, "still": ""}
+		if a.mayAutomate() {
+			x["rule"], x["still"] = rule, a.full().stillToDo(c, m.resource(route), run)
+		}
+		out = append(out, x)
+	}
+	slices.SortStableFunc(out, func(x, y Row) int { return cmp.Compare(argString(x, "until"), argString(y, "until")) })
+	return out
+}
+
 // presses tells whether the role of the caller gets the button of a rule. The
 // steps go further than the role itself may, so its maker chooses who does.
 func (a *Engine) presses(x automation) bool {

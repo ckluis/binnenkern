@@ -471,17 +471,24 @@ func (a *Engine) automationRuns(id int, status string, most int) []Row {
 		until, still := "", ""
 		if y[c.status] == runPaused {
 			until = argString(y, c.until)
-			if x, e := c.remainsOf(y); e == nil && x != nil {
-				var then []string
-				for _, step := range x.Then {
-					then = append(then, a.stepWords(a.resource(route), step))
-				}
-				still = strings.Join(then, a.say(", then")+" ")
-			}
+			still = a.stillToDo(c, a.resource(route), y)
 		}
 		out = append(out, Row{"id": num(y["id"]), "until": until, "still": still, "rule": of, "name": argString(a.state.find(c.rules.Route, of), c.name), "status": y[c.status], "state": a.word(argString(y, c.status)), "at": argString(y, c.at), "title": title, "number": number, "href": href, "lines": lines, "by": by, "calls": calls, "after": len(wordsOf(argString(y, c.through)))})
 	}
 	return out
+}
+
+// stillToDo says what a run does after its wait.
+func (a *Engine) stillToDo(c *automating, r *Resource, run Row) string {
+	x, e := c.remainsOf(run)
+	if e != nil || x == nil {
+		return ""
+	}
+	var then []string
+	for _, step := range x.Then {
+		then = append(then, a.stepWords(r, step))
+	}
+	return strings.Join(then, a.say(", then")+" ")
 }
 
 // runLine puts a line of a run in the language of the reader. It is stored in

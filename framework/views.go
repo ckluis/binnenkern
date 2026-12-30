@@ -675,6 +675,7 @@ func (v *view) functions(ctx Row) template.FuncMap {
 		},
 		// buttons are the automations that somebody can start on a record.
 		"buttons":  func(route string, id any) []Row { return v.a.buttons(route, idIn(id)) },
+		"paused":   func(route string, id any) []Row { return v.a.pausedFor(route, idIn(id)) },
 		"services": func() []Row { return v.a.services() },
 		"mailing":  v.mailingRow,
 		// automation has one rule for a form, or the draft on the page.

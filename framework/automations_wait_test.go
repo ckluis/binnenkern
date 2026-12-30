@@ -628,3 +628,57 @@ func TestAutomationsAfterALostDatabase(t *testing.T) {
 		t.Fatal("a step that takes too long is no lost database")
 	}
 }
+
+// The page of a record says what waits for it: to whoever may change it, and
+// what the steps are only to an administrator.
+func TestAutomationsPausedOnTheRecord(t *testing.T) {
+	w := openRuleDesk(t, bureau(t))
+	late := w.rule("Late", `{"of":"jobs","when":{"kind":"created"},"then":[{"do":"wait","days":9},{"do":"set","values":{"job_note":"Secret"}}]}`, 200)
+	press := w.rule("Mine", `{"of":"jobs","when":{"kind":"button","label":"Later","roles":["solo"]},"then":[{"do":"wait","days":1},{"do":"set","values":{"job_note":"Secret"}}]}`, 200)
+	w.rule("Soon", `{"of":"jobs","when":{"kind":"created"},"then":[{"do":"wait","days":2},{"do":"set","values":{"job_note":"Seen"}}]}`, 200)
+	theirs, yours := w.add("jobs", `{"job_name":"A","job_usr_fk":2}`), w.add("jobs", `{"job_name":"B","job_usr_fk":3}`)
+	sees := func(role string, user, job int) string {
+		t.Helper()
+		out := ""
+		for _, x := range w.a.as(Identity{Login: role, User: user, Role: role}).pausedFor("jobs", job) {
+			out += fmt.Sprintf("%s %.10s %v %s;", x["name"], x["until"], x["rule"], x["still"])
+		}
+		return out
+	}
+	if got := sees("admin", 1, theirs); got != "" {
+		t.Fatal("before it waits:", got)
+	}
+	w.settle()
+	all := sees("admin", 1, theirs)
+	if !strings.HasPrefix(all, "Soon ") || !strings.Contains(all, "Secret") || !strings.Contains(all, fmt.Sprintf(" %d set ", late)) || strings.Count(all, ";") != 2 {
+		t.Fatal(all)
+	}
+	// This role changes no jobs, and has a button.
+	if got := sees("solo", 3, yours); got != "" {
+		t.Fatal(got)
+	}
+	w.post("solo", "/api/automations/press", fmt.Sprintf(`{"id":%d,"record":"jobs/%d"}`, press, yours), 200)
+	w.settle()
+	if got := sees("solo", 3, yours); !strings.HasPrefix(got, "Mine ") || !strings.HasSuffix(got, " 0 ;") || strings.Count(got, ";") != 1 {
+		t.Fatal(got)
+	}
+	solo := w.a.as(Identity{Login: "solo", User: 3, Role: "solo"})
+	policy := *solo.policy
+	policy.Edit = append([]string{"jobs"}, policy.Edit...)
+	solo.policy = &policy
+	if got := solo.pausedFor("jobs", yours); len(got) != 3 || got[0]["still"] != "" || got[0]["rule"] != 0 {
+		t.Fatal(got)
+	}
+	// Records of others, the guests of a page and a record that is not there.
+	if got := sees("solo", 3, theirs) + sees("admin", 0, theirs) + sees("admin", 1, 99); got != "" {
+		t.Fatal(got)
+	}
+	w.later(2 * 24 * time.Hour)
+	if got := sees("admin", 1, theirs); strings.Count(got, ";") != 1 || !strings.HasPrefix(got, "Late ") {
+		t.Fatal(got)
+	}
+	w.op("off", late, 200)
+	if got := sees("admin", 1, theirs); got != "" {
+		t.Fatal(got)
+	}
+}
