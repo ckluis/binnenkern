@@ -117,20 +117,30 @@ async function page(url,signal,alone){
  return new DOMParser().parseFromString(await response.text(),'text/html')
 }
 // Some choices decide what a form asks next, and the server draws that. drawn
-// gets the page again, and goes on trying while the connection or the server is
-// gone. Without a word the form would look complete. last tells whether nobody chose again.
+// gets the page again, and goes on trying when that fails. Without a word the
+// form would look complete. last tells whether nobody chose again.
 async function drawn(url,last){
+ let told=''
  for(let wait=1000;last();wait=Math.min(wait*2,30000)){
   const response=await fetch(url,{headers:{Accept:'text/html'}}).catch(()=>null)
   if(!last())return null
+  let why=''
   if(response?.ok&&!signedOut(response)){
    const text=await response.text().catch(()=>null)
    if(text!==null)return last()?new DOMParser().parseFromString(text,'text/html'):null
-  }else if(response&&(signedOut(response)||response.status<=500)){notice(await refusal(response));return null}
-  if(wait>1000)notice(say('The next choices are not here yet. Trying again.'))
+  }else if(response&&(signedOut(response)||response.status<=500))why=await refusal(response).catch(()=>'')
+  // A refusal is told once. Signing in elsewhere can end it.
+  if(why){if(why!==told)notice(told=why)}
+  else if(wait>1000)notice(say('The next choices are not here yet. Trying again.'))
   await new Promise(done=>setTimeout(done,wait))
  }
  return null
+}
+// drawing lets the part of a form wait that is drawn again. Afterwards the
+// keyboard goes on from the choice, unless somebody is somewhere else by then.
+function drawing(part,busy,box,focus){
+ part.inert=busy;part.toggleAttribute('data-drawing',busy);part.setAttribute('aria-busy',String(busy))
+ if(!busy&&focus&&(!document.activeElement||document.activeElement===document.body))one(focus,box)?.focus()
 }
 function records(){return all('[select] [data-key]').map(x=>x.matches('a')?x:one('a[href]',x)).filter(Boolean)}
 // Keep independent drafts for forms that share a record action. Scoped to this tab and document.

@@ -21,9 +21,9 @@ test('a connection that stays away is told, and tried less often',async()=>{
  const p=open(['lost',{ok:false,status:502},'lost','lost','lost','lost','lost',good]);assert.equal(await p.drawn(),'page')
  assert.deepEqual(p.waits,[1000,2000,4000,8000,16000,30000,30000]);assert.equal(p.notices.length,6);assert.match(p.notices[0],/Trying again/)
 })
-test('a refusal and a sign-in are told once',async()=>{
+test('a refusal and a sign-in are told once, and tried again',async()=>{
  for(const x of [{ok:false,status:403,why:'No'},{ok:false,status:500,why:'No'},{ok:true,status:200,out:true,why:'No'}]){
-  const p=open([x]);assert.equal(await p.drawn(),null);assert.deepEqual(p.notices,['No']);assert.equal(p.asked(),1)
+  const p=open([x,x,x,good]);assert.equal(await p.drawn(),'page');assert.deepEqual(p.notices,['No']);assert.equal(p.asked(),4)
  }
 })
 test('a newer choice ends the older request',async()=>{

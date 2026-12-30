@@ -304,7 +304,9 @@
   calculate(form)
  }
  // filled tells whether somebody changed a field since the page came.
- const filled=x=>x.type==='hidden'?false:x.type==='checkbox'?x.checked!==x.defaultChecked:x.options?x.selectedIndex!==Math.max(0,[...x.options].findIndex(o=>o.defaultSelected)):x.value!==x.defaultValue
+ // A search box over a list has no name, and a date can come with a default that
+ // is no date.
+ const filled=x=>!x.name||x.type==='hidden'||x.type==='date'&&!x.value?false:x.type==='checkbox'?x.checked!==x.defaultChecked:x.options?x.selectedIndex!==Math.max(0,[...x.options].findIndex(o=>o.defaultSelected)):x.value!==x.defaultValue
  function hydrate(root=document){
   const early=new Set
   for(const row of all('[data-spare]',root)){

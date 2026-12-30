@@ -14,20 +14,23 @@
  }
  const text=(box,name)=>read(box,name)[0]||''
  let later=0,asked=0
- // The forms that wait for a whole drawing, and where the keyboard goes then.
- const owed=new WeakMap
+ // moved tells that the page was drawn for another choice. What stands beside
+ // it belongs to that one.
+ const moved=(box,name)=>{const at=part(box,name);return !!at?.options&&at.value!==(([...at.options].find(o=>o.defaultSelected)||at.options[0])?.value??'')}
  // A step that chooses holds branches with conditions and steps of their own.
  // holder is the branch or the form that an element belongs to.
  const holder=x=>x.parentElement.closest('[data-rule-branch],form[data-rule]')
  const within=(box,kind)=>all('['+kind+']',box).filter(x=>holder(x)===box)
  const own=(box,name)=>{const at=all('[data-rule-part="'+name+'"]',box).find(x=>holder(x)===box&&!x.closest('[data-rule-test]'));return at?.value||''}
  const testsOf=box=>within(box,'data-rule-test').map(t=>{
+  if(moved(t,'field'))return {field:text(t,'field'),op:'',values:[]}
   const op=text(t,'op'),x={field:text(t,'field')+(text(t,'field').endsWith('.')?text(t,'far'):''),op}
   if(op!=='missing'&&op!=='present')x.values=read(t,'values')
   return x
  })
  const stepsOf=box=>within(box,'data-rule-step').map(s=>{
   const x={do:text(s,'do')}
+  if(moved(s,'do'))return fresh[x.do]?.()||x
   if(x.do==='choose'){
    x.branches=all('[data-rule-branch]',s).map(b=>{const y={if:testsOf(b),then:stepsOf(b)};if(own(b,'any')==='true')y.any=true;return y})
    return x
@@ -56,7 +59,7 @@
   const people=read(s,'people').map(Number)
   if(people.length)x.people=people
   const values={}
-  for(const v of all('[data-rule-value]',s))if(text(v,'name'))values[text(v,'name')]=read(v,'value').join(',')
+  if(!moved(s,'create'))for(const v of all('[data-rule-value]',s))if(text(v,'name'))values[text(v,'name')]=read(v,'value').join(',')
   if(Object.keys(values).length)x.values=values
   return x
  })
@@ -75,6 +78,7 @@
  const fresh={wait:()=>({do:'wait',days:1}),event:()=>({do:'event',event:{}}),email:()=>({do:'email',subject:'',text:''}),call:()=>({do:'call',send:[{name:'text',text:''}]}),choose:()=>({do:'choose',branches:[{if:[{field:'',op:''}],then:[{do:'set'}]},{if:[],then:[{do:'set'}]}]})}
  function ruleOf(form){
   const when=one('[data-rule-when]',form),w={kind:text(when,'kind')}
+  if(moved(when,'kind'))return {of:text(form,'of'),when:w,if:testsOf(form),then:stepsOf(form),...own(form,'any')==='true'&&{any:true}}
   for(const k of ['field','every','on','label'])if(text(when,k))w[k]=text(when,k)
   if(read(when,'to').length)w.to=read(when,'to')
   if(read(when,'roles').length)w.roles=read(when,'roles')
@@ -86,23 +90,27 @@
   return out
  }
  const keep=(form,rule)=>{form.dataset.dirty='';form.elements.rule.value=JSON.stringify(rule)}
- // whole draws every choice again. Otherwise only the summary follows, so that
- // nobody loses the place where they type.
+ // whole draws every choice again. The choices wait for that, because what
+ // somebody does in the old ones would get lost. Otherwise only the summary
+ // follows, so that nobody loses the place where they type.
  async function draw(form,whole,focus){
-  if(whole)owed.set(form,focus)
-  whole=owed.has(form)
   const n=++asked,url=new URL(location.href)
   url.searchParams.set('_rule',form.elements.rule.value)
   const page=await drawn(url,()=>n===asked&&form.isConnected)
   if(!page)return
-  if(whole){focus=owed.get(form);owed.delete(form)}
   for(const name of whole?['data-rule-body','data-rule-words']:['data-rule-words']){
    const at=one('['+name+']',form),next=one('['+name+']',page)
    if(at&&next)at.replaceChildren(...next.childNodes)
   }
-  if(whole&&focus)one(focus,form)?.focus()
+  if(whole)drawing(one('[data-rule-body]',form),false,form,focus)
  }
- const follow=(form,whole,focus)=>{clearTimeout(later);later=setTimeout(()=>draw(form,whole,focus).catch(()=>{}),whole?0:300)}
+ const follow=(form,whole,focus)=>{
+  clearTimeout(later);asked++
+  const body=one('[data-rule-body]',form)
+  // Two choices that were made before this script came follow each other.
+  if(whole||body.inert){drawing(body,true);draw(form,true,focus).catch(()=>{})}
+  else later=setTimeout(()=>draw(form,false).catch(()=>{}),300)
+ }
  // where names an element in a way that also finds it in the next drawing.
  function where(form,at){
   const row=at.closest('[data-rule-send],[data-rule-value],[data-rule-test],[data-rule-step],[data-rule-branch],[data-rule-when]')

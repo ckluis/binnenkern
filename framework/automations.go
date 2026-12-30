@@ -797,7 +797,9 @@ func (a *Engine) pausedFor(route string, id int) []Row {
 		}
 		out = append(out, x)
 	}
-	slices.SortStableFunc(out, func(x, y Row) int { return cmp.Compare(argString(x, "until"), argString(y, "until")) })
+	// One without a moment comes last, so its place does not tell it either.
+	key := func(x Row) string { return cmp.Or(argString(x, "until"), "~") }
+	slices.SortStableFunc(out, func(x, y Row) int { return cmp.Compare(key(x), key(y)) })
 	return out
 }
 
