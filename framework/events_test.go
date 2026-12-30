@@ -39,7 +39,7 @@ func TestOutgoingEvents(t *testing.T) {
 	field := func(name, more string) string {
 		return fmt.Sprintf(`{"name":%q,"label":%q,"type":"string","description":"A field.","optional":true%s},`, name, name[4:], more)
 	}
-	change("registry.json", `{"name":"job_due",`, field("job_mail", `,"privacy":{"class":"personal","subject":"customer","purpose":"sales"}`)+field("job_pin", `,"private":true,"privacy":{"class":"restricted","subject":"company","purpose":"security"}`)+`{"name":"job_due",`,
+	change("registry.json", `{"name":"job_due",`, field("job_mail", `,"privacy":{"class":"personal","subject":"customer","purpose":"sales"}`)+field("job_code", `,"limit":40`)+field("job_words", `,"privacy":{"class":"text","subject":"customer","purpose":"sales"}`)+field("job_pin", `,"private":true,"privacy":{"class":"restricted","subject":"company","purpose":"security"}`)+`{"name":"job_due",`,
 		fmt.Sprintf(`{"name":"vis_job_fk","label":%q,"type":"integer","description":"A field.","optional":true}`, label("job_fk")), `{"name":"vis_job_fk","label":"Job","type":"integer","description":"A field."}`,
 		`{"name":"vis_day",`, field("vis_phone", `,"privacy":{"class":"personal","subject":"customer","purpose":"sales"}`)+`{"name":"vis_day",`)
 	change("app.json", `"Automations":{`, `"Lines":{"visits":{"Parent":"jobs","Link":"vis_job_fk","Maximum":50}},"Automations":{`, `"Resources":["jobs","visits"]`, `"Resources":["jobs"]`, `"Shared":["jobs","visits","users"]`, `"Shared":["jobs","users"]`)
@@ -103,6 +103,7 @@ func TestOutgoingEvents(t *testing.T) {
 	// Personal data needs a choice of its own, and secrets never go.
 	for event, words := range map[string]string{
 		`{"fields":["job_mail"]}`:                                       "personal data",
+		`{"fields":["job_words"]}`:                                      "personal data",
 		`{"fields":["job_pin"]}`:                                        "cannot hold",
 		`{"personal":["job_pin"]}`:                                      "cannot hold",
 		`{"fields":["job_none"]}`:                                       "cannot hold",
@@ -116,11 +117,11 @@ func TestOutgoingEvents(t *testing.T) {
 		}
 	}
 	ask("clerk", rule(`{"kind":"created"}`, `{"fields":["job_name"]}`), 403)
-	ask("boss", rule(`{"kind":"any"}`, `{"fields":["job_name","job_size","job_usr_fk","job_note"],"lines":[{"of":"visits","fields":["vis_name"]}]}`), 200)
-	if words := fmt.Sprint(d.a.as(Identity{Login: "boss", User: 1, Role: "admin"}).automations()[0]["words"]); !strings.Contains(words, "anything changes") || !strings.Contains(words, "The shop with 5 fields") {
+	ask("boss", rule(`{"kind":"any"}`, `{"fields":["job_name","job_size","job_usr_fk","job_note","job_code"],"lines":[{"of":"visits","fields":["vis_name"]}]}`), 200)
+	if words := fmt.Sprint(d.a.as(Identity{Login: "boss", User: 1, Role: "admin"}).automations()[0]["words"]); !strings.Contains(words, "anything changes") || !strings.Contains(words, "The shop with 6 fields") {
 		t.Fatal(words)
 	}
-	d.post("boss", "/api/jobs", `{"job_name":"Pump","job_size":4,"job_usr_fk":2,"job_mail":"ann@pump.example","job_note":"First","visits":[{"vis_name":"Look","vis_phone":"555-0100"}]}`, 200)
+	d.post("boss", "/api/jobs", `{"job_name":"Pump","job_size":4,"job_usr_fk":2,"job_mail":"ann@pump.example","job_note":"First","job_code":"8712345678906","visits":[{"vis_name":"Look","vis_phone":"555-0100"}]}`, 200)
 	runs()
 	calls()
 	if list := outer.take(); len(list) != 0 {
@@ -143,6 +144,10 @@ func TestOutgoingEvents(t *testing.T) {
 	record := x["record"].(map[string]any)
 	if x["event"] != "any" || x["type"] != "jobs" || x["name"] != "Tell the shop" || record["job_name"] != "Pump" || record["job_size"] != 4.0 || fmt.Sprint(record["job_usr_fk"]) != "map[id:2 name:Ben number:USR-2]" || fmt.Sprint(record["visits"]) != "[map[id:1 number:VIS-1 vis_name:Look]]" {
 		t.Fatal(x)
+	}
+	// A barcode looks like a telephone number and is none.
+	if record["job_code"] != "8712345678906" {
+		t.Fatal(record)
 	}
 	// Nor does personal data slip out in the words of somebody.
 	if raw := string(encode(x)); strings.Contains(raw, "ann@") || strings.Contains(raw, "job_mail") || strings.Contains(raw, "555") || !strings.Contains(raw, "Ask Ann") {
@@ -200,4 +205,21 @@ func TestOutgoingEvents(t *testing.T) {
 	if broken := fmt.Sprint(d.a.as(Identity{Login: "chief", User: 3, Role: "admin"}).automationRuns(1, runFailed, 5)); !strings.Contains(broken, "no longer an administrator") {
 		t.Fatal(broken)
 	}
+
+	// Another administrator saves it again, and then it is theirs.
+	again := strings.Replace(rule(`{"kind":"changed","field":"job_status","to":["Done"]}`, `{"personal":["job_mail"]}`), `"op":"save"`, `"op":"save","id":1`, 1)
+	ask("chief", again, 200)
+	done := func(events int) {
+		t.Helper()
+		edit(1, `"job_status":"Open"`)
+		edit(1, `"job_status":"Done"`)
+		runs()
+		calls()
+		if list := outer.take(); len(list) != events {
+			t.Fatal(list)
+		}
+	}
+	done(1)
+	d.a.opt.Identities[0].Role, d.a.opt.Identities[1].Role = "admin", "clerk"
+	done(0)
 }

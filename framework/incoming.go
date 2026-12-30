@@ -673,8 +673,8 @@ func (a *Engine) take(m *mailing, x *received, of wrote) (Row, error) {
 	if e = add(&s); e == nil && opened && of.thank {
 		e = a.acknowledge(&s, m, x, route, id)
 	}
-	if e == nil && !opened && !x.automatic {
-		e = a.heard(&s, route, id)
+	if e == nil && answered != nil && !x.automatic && !of.sent {
+		e = a.heard(&s, num(answered["id"]))
 	}
 	if e == nil {
 		e = a.commit(s)

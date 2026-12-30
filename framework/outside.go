@@ -525,11 +525,19 @@ func callKey() string {
 	return string(key)
 }
 
+var errTooMuch = fmt.Errorf("this is too much for one call")
+
+// fits tells whether a call has room to wait.
+func (d *dialing) fits(q callRequest) bool {
+	q.Key = cmp.Or(q.Key, callKey())
+	return len(encode(q)) <= min(mostCallBytes, cmp.Or(d.calls.field(d.Calls.Request).Limit, mostCallBytes))
+}
+
 func (a *Engine) queueCall(s *State, d *dialing, run Row, service int, q callRequest) (string, error) {
 	q.Key = callKey()
 	raw := string(encode(q))
-	if len(raw) > min(mostCallBytes, cmp.Or(d.calls.field(d.Calls.Request).Limit, mostCallBytes)) {
-		return "", fmt.Errorf("this is too much for one call")
+	if !d.fits(q) {
+		return "", errTooMuch
 	}
 	at := a.now().UTC().Format(time.RFC3339Nano)
 	in := Row{d.Calls.Service: float64(service), d.Calls.Status: runWaiting, d.Calls.At: at, d.Calls.Next: at, d.Calls.Tries: 0.0, d.Calls.Request: raw}

@@ -136,8 +136,22 @@ func (a *Engine) textValue(v string) string {
 // from a text. A transaction passes its own state, so that the values it
 // replaces and the values it adds are both removed.
 func (a *Engine) scrubber(extra *State) func(string) string {
+	names := a.redacter(extra)
+	return func(v string) string {
+		if v == "" {
+			return ""
+		}
+		return names(screen(v))
+	}
+}
+
+// emailPattern finds an email address in a text.
+var emailPattern = regexp.MustCompile(`(?i)[a-z0-9._%+\-]+@[a-z0-9.\-]+\.[a-z]{2,}`)
+
+// redacter removes only the private values of any record.
+func (a *Engine) redacter(extra *State) func(string) string {
 	if a.root != nil {
-		return a.root.scrubber(extra)
+		return a.root.redacter(extra)
 	}
 	known, added := a.known(), (*vocabulary)(nil)
 	if extra != nil {
@@ -147,7 +161,7 @@ func (a *Engine) scrubber(extra *State) func(string) string {
 		if v == "" {
 			return ""
 		}
-		return added.redact(known.redact(screen(v)))
+		return added.redact(known.redact(v))
 	}
 }
 func (a *Engine) scrub(v string) string { return a.scrubber(nil)(v) }

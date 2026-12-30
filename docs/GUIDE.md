@@ -1683,16 +1683,17 @@ The connection has to be encrypted, with `"security": "starttls"`, which is the 
   "Subject": "cem_subject", "Body": "cem_body", "Author": "cem_usr_fk", "Days": "cem_days", "Problem": "cem_problem",
   "Status": "cem_status", "Live": "Sending", "Halted": "Stopped",
   "Members": {"Resource": "campaign_members", "Of": "cpm_cpg_fk", "Scope": "writable", "Answered": "answered",
-    "People": ["cpm_led_fk", "cpm_con_fk"], "Reach": "reach_member", "Hear": "hear_member"},
+    "People": ["cpm_led_fk", "cpm_con_fk"], "Names": {"leads": "led_person"}, "Reach": "reach_member", "Hear": "hear_member"},
   "Sent": {"Resource": "campaign_sends", "Mailing": "ces_cem_fk", "Member": "ces_cpm_fk", "Email": "ces_eml_fk", "Day": "ces_day"},
   "Stops": {"leads": "led_no_mail", "contacts": "con_no_mail"}}
 ```
 
-- **Who gets it:** members in the view `Scope`, while the campaign is in the view `Going` and the email has the status `Live`. Nobody gets the same one twice, and an address that is on the list twice counts once. `Daily` is the most that go out in a day.
+- **Who gets it:** members in the view `Scope`, while the campaign is in the view `Going` and the email has the status `Live`. Nobody gets the same one twice, and an address that is on the list twice counts once. It goes to exactly the address of that person, and whoever has none that works is skipped and counted in `without`. `Daily` is the most that go out in a day.
 - **One after the other:** a second email goes `Days` after the one before it, to whoever got that one and is still in `Scope`.
-- **Actions:** `Reach` runs on a member when an email is written, and `Hear` when they answer one. An automatic answer does not count.
+- **Actions:** `Reach` runs on a member when an email is written, and `Hear` when they answer that email. An automatic answer does not count.
 - **How it stops:** each email has a link below it and the headers `List-Unsubscribe` and `List-Unsubscribe-Post`. The link opens a page with a button, because some mail programs open every link. After that, `Stops` is set on everybody with that address, and an email that still waits is not sent.
 - **When it cannot work:** without a mail server or an `Address` nothing goes out, because nobody could stop it. The email gets the status `Halted`, with the reason in `Problem`.
+- **Others first:** an email to one person goes before the ones to a list, and no more than 40 of those wait at a time.
 - `mailing ID` gives a page the counts `sent`, `waiting`, `failed`, `answered` and `next`, and a `fault` before anything went out.
 
 ### Take in email
@@ -2086,7 +2087,7 @@ Send changes to `/api/automations` with `op`: `save`, `on`, `off` and `delete` f
 ```
 
 - **What goes along:** the kind of event, the name of the rule, the time, the number of the record and the chosen fields. A link to another record goes as its number and name. `any` starts it at a new record and at each change.
-- **Personal data:** a field with a `privacy` class or with a name in it goes only from `personal`, never from `fields`. Private fields, secrets and texts of a mailbox are never offered. A free text loses email addresses and telephone numbers.
+- **Personal data:** a field with a `privacy` class, an address that emails go to or a field with a name in it goes only from `personal`, never from `fields`. Private fields, secrets and texts of a mailbox are never offered. A long text loses what looks like an email address or a telephone number, and a short one, such as a barcode, only email addresses.
 - **Who set it up:** the rule stops when its maker is no longer an administrator. Another administrator can save it again.
 - **While it waits:** the content is encrypted with `services.key`, and deleted when the call is done.
 - **Signing:** a service can have a key to sign with, `sign` in `service-save`. Each call then has `X-BK-Time` and `X-BK-Signature`, which is the HMAC-SHA256 in hexadecimal of the time, a dot and the exact text that was sent. The other system should refuse a time that is more than a few minutes old.
@@ -4058,15 +4059,17 @@ Sign-ins of customers have a book of their own. They work like [those of colleag
 "Own": {"Resource": "web_forms", "Title": "wfm_name", "Text": "wfm_text", "Button": "wfm_button", "Done": "wfm_done",
   "Status": "wfm_status", "Open": "Open", "Opens": "leads", "Link": "led_wfm_fk", "Rest": "led_need",
   "Copy": {"led_cpg_from_fk": "wfm_cpg_fk", "led_usr_owner_fk": "wfm_usr_owner_fk"},
-  "Instead": {"led_company": ["led_person", "led_email"]},
+  "Titled": ["led_company"],
   "Questions": {"Resource": "form_questions", "Label": "wfq_label", "Kind": "wfq_kind", "Into": "wfq_into",
     "Choices": "wfq_choices", "Optional": "wfq_optional", "Kinds": {"Short text": "text", "Choice": "choice"},
-    "Fields": {"Contact person": "led_person", "Email": "led_email"}, "Emails": ["Email"]}}
+    "Fields": {"Contact person": "led_person", "Email": "led_email"}, "Emails": ["Email"], "Homes": {"Email": "Email"}}}
 ```
 
 - The questions are the lines of a form, up to 40. The form works at `/portal/form/own-3` while its status is `Open`, and `form_link "own-3"` gives the address in a page.
 - `Fields` says which field an answer fills in. Every other answer goes to `Rest`, with its question. People who make a form can choose only from `Fields`, so a visitor never fills in anything else.
-- `Copy` takes fields of the form, `Link` names the form, and `Instead` fills in a required field that nobody asked for. A linked record that can no longer be chosen, such as a cancelled campaign, is left out.
+- `Copy` takes fields of the form, `Link` names the form, and the fields in `Titled` get the title of the form when nobody asked for them. A linked record that can no longer be chosen, such as a cancelled campaign, is left out.
+- `Homes` sends an answer of the kind `Email` to its own field when nobody chose one, because `Rest` is a text that loses addresses when it is saved.
+- Answers to one field share its room, so that none is cut. When there is too little, or two questions go to one address, nobody can fill in the form, and `form_fault ID` says why.
 - The same limits hold as for other public forms.
 
 #### When many people write

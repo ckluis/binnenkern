@@ -6,6 +6,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
+	"unicode/utf8"
 )
 
 // PortalOwnForms are public forms that people make while the application runs,
@@ -25,8 +27,10 @@ type PortalOwnForms struct {
 	Link   string            `json:"Link,omitempty"`
 	// Rest is the text field for answers that have no field of their own.
 	Rest string
-	// Instead names fields that stand in for one that has to have a value.
-	Instead   map[string][]string `json:"Instead,omitempty"`
+	// Titled are fields that have to have a value. They get the title of the form
+	// when nobody asked for them. An answer never goes there by itself, because it
+	// could be personal and these may not be.
+	Titled    []string `json:"Titled,omitempty"`
 	Questions OwnQuestions
 }
 type OwnQuestions struct {
@@ -35,6 +39,9 @@ type OwnQuestions struct {
 	Kinds map[string]string
 	// Fields says which field each choice of Into fills in.
 	Fields map[string]string
+	// Homes says where the answers to a kind of question go when they would end
+	// up in Rest. That text loses what looks like an address when it is saved.
+	Homes map[string]string `json:"Homes,omitempty"`
 	// Emails lists the choices of Into that hold an email address.
 	Emails []string `json:"Emails,omitempty"`
 }
@@ -91,11 +98,14 @@ func (a *Engine) checkOwnForms(c *PortalOwnForms) error {
 			return fmt.Errorf("a question cannot fill in %q", name)
 		}
 	}
-	for name, list := range c.Instead {
-		for _, x := range append([]string{name}, list...) {
-			if f := to.field(x); f == nil || f.Type != "string" {
-				return fmt.Errorf("%q cannot stand in for %q", x, name)
-			}
+	for _, name := range c.Titled {
+		if f := to.field(name); f == nil || f.Type != "string" || f.Ref != "" {
+			return fmt.Errorf("the title of a form cannot be %q", name)
+		}
+	}
+	for kind, into := range c.Questions.Homes {
+		if !slices.Contains(q.field(c.Questions.Kind).Enum, kind) || c.Questions.Fields[into] == "" {
+			return fmt.Errorf("answers of the kind %q cannot go to %q", kind, into)
 		}
 	}
 	return nil
@@ -114,10 +124,25 @@ func (a *Engine) ownForm(name string) (PortalForm, Row, bool) {
 	if x == nil || strconv.Itoa(id) != number {
 		return PortalForm{}, nil, false
 	}
-	r, q := a.resource(c.Resource), a.resource(c.Questions.Resource)
-	if x[r.field(c.Status).Key] != c.Open {
+	if x[a.resource(c.Resource).field(c.Status).Key] != c.Open {
 		return PortalForm{}, nil, false
 	}
+	f, e := a.builtForm(c, x)
+	return f, x, e == nil
+}
+
+// into is the choice that says where an answer goes, and the field.
+func (c *PortalOwnForms) into(q *Resource, y Row) (choice, field string) {
+	choice = argString(y, q.field(c.Questions.Into).Key)
+	if home := c.Questions.Homes[argString(y, q.field(c.Questions.Kind).Key)]; home != "" && c.Questions.Fields[choice] == "" {
+		choice = home
+	}
+	return choice, c.Questions.Fields[choice]
+}
+
+// builtForm makes the page of a form, or tells what is wrong with its questions.
+func (a *Engine) builtForm(c *PortalOwnForms, x Row) (PortalForm, error) {
+	r, q, to := a.resource(c.Resource), a.resource(c.Questions.Resource), a.resource(c.Opens)
 	text := func(r *Resource, x Row, name string) string {
 		if name == "" {
 			return ""
@@ -125,11 +150,21 @@ func (a *Engine) ownForm(name string) (PortalForm, Row, bool) {
 		return strings.TrimSpace(argString(x, r.field(name).Key))
 	}
 	f := PortalForm{Title: text(r, x, c.Title), Text: text(r, x, c.Text), Button: cmp.Or(text(r, x, c.Button), "Send"), Done: text(r, x, c.Done), Opens: c.Opens}
-	for _, y := range a.questionsOf(c, id) {
-		label, into := text(q, y, c.Questions.Label), text(q, y, c.Questions.Into)
+	addresses := map[string]bool{}
+	// Everything that goes into one field shares its room, so that no answer is lost.
+	fixed, free := map[string]int{}, map[string][]int{}
+	for i, y := range a.lineRows(a.state, c.Questions.Resource, num(x["id"])) {
+		if i == mostQuestions {
+			return f, fmt.Errorf("a form has up to %d questions", mostQuestions)
+		}
+		label := text(q, y, c.Questions.Label)
+		choice, field := c.into(q, y)
 		in := PortalInput{Name: "q" + strconv.Itoa(num(y["id"])), Label: label, Kind: c.Questions.Kinds[text(q, y, c.Questions.Kind)], Optional: y[q.field(c.Questions.Optional).Key] == true}
-		if slices.Contains(c.Questions.Emails, into) {
-			in.Kind = "email"
+		if slices.Contains(c.Questions.Emails, choice) {
+			if addresses[choice] {
+				return f, fmt.Errorf("only one question can go to %s", choice)
+			}
+			addresses[choice], in.Kind = true, "email"
 		}
 		if in.Kind == "choice" {
 			// Without answers to choose from, visitors write their own.
@@ -140,17 +175,39 @@ func (a *Engine) ownForm(name string) (PortalForm, Row, bool) {
 		if in.Kind == "text" {
 			in.Kind = ""
 		}
-		if field := a.resource(c.Opens).field(c.Questions.Fields[into]); field != nil && field.Limit > 0 {
-			in.Limit = field.Limit
+		most := 2
+		if field == "" {
+			field = c.Rest
+			most = utf8.RuneCountInString(label) + 3
+		}
+		fixed[field] += most
+		if len(in.Choices) > 0 {
+			longest := 0
+			for _, w := range in.Choices {
+				longest = max(longest, utf8.RuneCountInString(w))
+			}
+			fixed[field] += longest
+			in.Limit = longest
+		} else if in.Kind == "date" {
+			fixed[field] += len(time.DateOnly)
+		} else {
+			free[field] = append(free[field], len(f.Inputs))
 		}
 		f.Inputs = append(f.Inputs, in)
 	}
-	return f, x, len(f.Inputs) > 0
-}
-
-func (a *Engine) questionsOf(c *PortalOwnForms, id int) []Row {
-	list := a.lineRows(a.state, c.Questions.Resource, id)
-	return list[:min(len(list), mostQuestions)]
+	for field, taken := range fixed {
+		room, n := cmp.Or(to.field(field).Limit, 500)-taken, len(free[field])
+		if room < n*20 || room < -2 {
+			return f, fmt.Errorf("too much goes to %s. Ask less, or choose another field for some questions", to.field(field).Label)
+		}
+		for _, i := range free[field] {
+			f.Inputs[i].Limit = min(f.Inputs[i].most(), room/n)
+		}
+	}
+	if len(f.Inputs) == 0 {
+		return f, fmt.Errorf("the form has no questions")
+	}
+	return f, nil
 }
 
 // splitChoices reads the answers somebody can choose from, with commas or
@@ -194,7 +251,7 @@ func (a *Engine) ownFormValues(form Row, inputs []PortalInput, said Row) Row {
 			continue
 		}
 		y := a.state.find(q.Route, parseID(in.Name[1:]))
-		into := c.Questions.Fields[argString(y, q.field(c.Questions.Into).Key)]
+		_, into := c.into(q, y)
 		if into == "" {
 			rest = append(rest, in.Label+": "+answer)
 		} else {
@@ -211,12 +268,7 @@ func (a *Engine) ownFormValues(form Row, inputs []PortalInput, said Row) Row {
 			out[name] = cut(text, cmp.Or(to.field(name).Limit, 500))
 		}
 	}
-	for name, list := range c.Instead {
-		for _, other := range list {
-			if out[name] == nil && out[other] != nil {
-				out[name] = cut(fmt.Sprint(out[other]), cmp.Or(to.field(name).Limit, 500))
-			}
-		}
+	for _, name := range c.Titled {
 		if out[name] == nil {
 			out[name] = argString(form, r.field(c.Title).Key)
 		}
@@ -242,4 +294,21 @@ func (a *Engine) formsNow(path string) (map[string]PortalForm, error) {
 		return nil, nil
 	}
 	return map[string]PortalForm{name: f}, nil
+}
+
+// formFault tells what keeps a form from working, such as two questions that go
+// to one address.
+func (v *view) formFault(id any) string {
+	p, a := v.a.config.Portal, v.a.writer()
+	if p == nil || p.Own == nil {
+		return ""
+	}
+	x := a.state.find(p.Own.Resource, idIn(id))
+	if x == nil || !v.a.reads(p.Own.Resource, idIn(id)) {
+		return ""
+	}
+	if _, e := a.builtForm(p.Own, x); e != nil {
+		return v.a.inWords(sentence(e.Error()))
+	}
+	return ""
 }

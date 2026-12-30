@@ -3303,5 +3303,9 @@
   "whoever sends this is not here any more": "wie dit verstuurt is hier niet meer",
   "{1} has no such lines": "{1} heeft zulke regels niet",
   "{1} is personal data. Choose it under personal data if the other system needs it": "{1} is een persoonsgegeven. Kies het onder persoonsgegevens als het andere systeem het nodig heeft",
-  "{1}, also personal data: {2}": "{1}, ook persoonsgegevens: {2}"
+  "{1}, also personal data: {2}": "{1}, ook persoonsgegevens: {2}",
+  "a form has up to {1} questions": "een formulier heeft hoogstens {1} vragen",
+  "only one question can go to {1}": "er kan maar één vraag naar {1} gaan",
+  "the form has no questions": "het formulier heeft geen vragen",
+  "too much goes to {1}. Ask less, or choose another field for some questions": "er gaat te veel naar {1}. Vraag minder, of kies voor sommige vragen een ander veld"
 }

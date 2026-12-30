@@ -732,6 +732,7 @@ func (v *view) functions(ctx Row) template.FuncMap {
 		"booking":           v.bookingPath,
 		"form_path":         v.formPath,
 		"form_link":         v.formLink,
+		"form_fault":        v.formFault,
 		"answer_page":       v.answerPage,
 		"away": func(route, month string, people ...[]Row) (Row, error) {
 			if len(people) > 0 {

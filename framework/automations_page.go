@@ -42,6 +42,8 @@ func (a *Engine) changeAutomation(in Row) (Row, error) {
 	if !a.mayAutomate() {
 		return nil, forbidden
 	}
+	// The main engine acts for the default user, and a rule belongs to whoever saves it.
+	person := a.actor.User
 	a = a.main()
 	c := a.automating()
 	op, id := argString(in, "op"), num(in["id"])
@@ -97,7 +99,7 @@ func (a *Engine) changeAutomation(in Row) (Row, error) {
 			return nil, e
 		}
 		if op == "try" {
-			return a.tryAutomation(x)
+			return a.tryAutomation(x, person)
 		}
 		name := strings.Join(strings.Fields(argString(in, "name")), " ")
 		if n := utf8.RuneCountInString(name); n == 0 || n > 80 {
@@ -109,7 +111,7 @@ func (a *Engine) changeAutomation(in Row) (Row, error) {
 		if id == 0 && s.size(c.rules.Route) >= mostAutomations {
 			return nil, fmt.Errorf("there is room for %d automations", mostAutomations)
 		}
-		values := Row{c.Rules.Name: name, c.Rules.Rule: string(encode(x)), c.Rules.Person: float64(a.actor.User)}
+		values := Row{c.Rules.Name: name, c.Rules.Rule: string(encode(x)), c.Rules.Person: float64(person)}
 		if id == 0 {
 			values[c.Rules.On], values[c.Rules.Since] = true, a.day(0)
 		} else if old, e := c.read(rule); e != nil || string(encode(old.When)) != string(encode(x.When)) || old.Of != x.Of {
@@ -292,7 +294,7 @@ func (a *Engine) typedTests(r *Resource, tests []automationTest) {
 
 // tryAutomation says which records a rule would touch now, and what it would
 // do with the latest of them. Nothing is saved.
-func (a *Engine) tryAutomation(x automation) (Row, error) {
+func (a *Engine) tryAutomation(x automation, person int) (Row, error) {
 	if e := a.proveAutomation(x); e != nil {
 		return nil, e
 	}
@@ -317,7 +319,7 @@ func (a *Engine) tryAutomation(x automation) (Row, error) {
 		}
 		out["records"], row = records, fit[len(fit)-1]
 	}
-	lines, e := a.takeSteps(&s, c, r, num(row["id"]), nil, Row{"id": 0.0, c.person: float64(a.actor.User), c.rule: string(encode(x))}, x.Then)
+	lines, e := a.takeSteps(&s, c, r, num(row["id"]), nil, Row{"id": 0.0, c.person: float64(person), c.rule: string(encode(x))}, x.Then)
 	if e != nil {
 		out["problem"] = a.inWords(e.Error())
 	}

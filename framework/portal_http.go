@@ -900,6 +900,10 @@ func saidIn(inputs []PortalInput, form url.Values) (Row, error) {
 			if e != nil || x.Address != text || !strings.Contains(text[strings.LastIndex(text, "@"):], ".") {
 				return nil, refuse("%q is not a complete email address.", in.Label)
 			}
+			// An answer has to be able to reach it.
+			if onlyAddress(text) == "" {
+				return nil, refuse("%q is not a complete email address.", in.Label)
+			}
 		}
 		out[in.Name] = text
 	}

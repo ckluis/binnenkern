@@ -1,6 +1,7 @@
 package binnenkern
 
 import (
+	"cmp"
 	"context"
 	"crypto/hmac"
 	"fmt"
@@ -36,6 +37,8 @@ type MailingMembers struct {
 	// view of the members that still get emails.
 	Resource, Of, Scope string
 	People              []string
+	// Names says, by kind of person, which field has their name.
+	Names map[string]string `json:"Names,omitempty"`
 	// Reach and Hear are actions on a member, for an email to them and an answer.
 	Reach string `json:"Reach,omitempty"`
 	Hear  string `json:"Hear,omitempty"`
@@ -89,6 +92,11 @@ func (a *Engine) checkMailings() error {
 			return fmt.Errorf("mailings cannot stop with %q", name)
 		}
 	}
+	for route, name := range c.Members.Names {
+		if to := a.resource(route); to == nil || to.field(name) == nil || to.field(name).Type != "string" {
+			return fmt.Errorf("mailings cannot use the name %q", name)
+		}
+	}
 	for _, name := range []string{c.Members.Reach, c.Members.Hear} {
 		if d, ok := a.config.Actions[name]; name != "" && (!ok || d.Resource != k.Route || len(d.Inputs) > 0) {
 			return fmt.Errorf("invalid action %q for a mailing", name)
@@ -115,10 +123,19 @@ func (c *Mailings) person(a *Engine, s *State, member Row) (route string, x Row,
 	for _, name := range c.Members.People {
 		f := r.field(name)
 		if x = s.find(f.Ref, num(member[f.Key])); x != nil {
-			return f.Ref, x, strings.ToLower(strings.TrimSpace(argString(x, a.personAddress(f.Ref).Key)))
+			return f.Ref, x, onlyAddress(argString(x, a.personAddress(f.Ref).Key))
 		}
 	}
 	return "", nil, ""
+}
+
+// onlyAddress is the one address in a field, in small letters. It is empty when
+// no email can go there.
+func onlyAddress(text string) string {
+	if list, e := addresses(text); e == nil && len(list) == 1 {
+		return strings.ToLower(list[0].Address)
+	}
+	return ""
 }
 
 // stopped tells whether an address wants no emails of a mailing. It counts for
@@ -128,7 +145,7 @@ func (c *Mailings) stopped(a *Engine, s *State) map[string]bool {
 	for route, name := range c.Stops {
 		key, at := a.resource(route).field(name).Key, a.personAddress(route).Key
 		for _, x := range s.where(route, key, true) {
-			out[strings.ToLower(strings.TrimSpace(argString(x, at)))] = true
+			out[onlyAddress(argString(x, at))] = true
 		}
 	}
 	return out
@@ -171,7 +188,7 @@ func (c *Mailings) next(a *Engine, s *State, x Row, most int) []Row {
 	var out []Row
 	for _, y := range s.where(k.Route, k.field(c.Members.Of).Key, x[of.Key]) {
 		id := num(y["id"])
-		if len(out) == most {
+		if len(out) >= most {
 			break
 		}
 		if had[id] || before > 0 && (last[id] == "" || last[id] > until) || !a.eligible(Action{Resource: k.Route, Scope: c.Members.Scope}, y) {
@@ -186,6 +203,21 @@ func (c *Mailings) next(a *Engine, s *State, x Row, most int) []Row {
 		out = append(out, y)
 	}
 	return out
+}
+
+// without counts who gets no email because nobody knows an address of theirs
+// that works.
+func (c *Mailings) without(a *Engine, x Row) (n int) {
+	k := a.resource(c.Members.Resource)
+	for _, y := range a.state.where(k.Route, k.field(c.Members.Of).Key, x[a.resource(c.Resource).field(c.Of).Key]) {
+		if !a.eligible(Action{Resource: k.Route, Scope: c.Members.Scope}, y) {
+			continue
+		}
+		if _, z, address := c.person(a, &a.state, y); z != nil && address == "" {
+			n++
+		}
+	}
+	return n
 }
 
 // mailingFault says why a mailing cannot go out, before anybody gets one.
@@ -238,20 +270,32 @@ func (a *Engine) runMailings() (bool, error) {
 	s, w := a.state.clone(), a.writer()
 	n := w.resource(c.Sent.Resource)
 	left := c.Daily - len(s.where(n.Route, n.field(c.Sent.Day).Key, a.day(0)))
+	left = min(left, mailingBatch*2-c.waiting(a))
+	halt := func(x Row, why error) error {
+		r := w.resource(c.Resource)
+		_, e := w.applyDocument(&s, *r, num(x["id"]), Row{r.prefix() + "_version": x["version"], c.Status: c.Halted, c.Problem: sentence(why.Error())}, true, keptAction)
+		return e
+	}
 	wrote := 0
 	for _, x := range c.going(a, &s) {
 		if fault := a.mailingFault(c, x); fault != nil {
-			r := w.resource(c.Resource)
-			if _, e := w.applyDocument(&s, *r, num(x["id"]), Row{r.prefix() + "_version": x["version"], c.Status: c.Halted, c.Problem: sentence(fault.Error())}, true, keptAction); e != nil {
+			if e := halt(x, fault); e != nil {
 				return false, e
 			}
 			wrote++
 			continue
 		}
 		for _, member := range c.next(a, &s, x, min(mailingBatch, left)) {
-			if e := a.mailOne(&s, c, x, member); e != nil {
-				return false, e
+			one := s.clone()
+			if e := a.mailOne(&one, c, x, member); e != nil {
+				// Somebody has to see why, and the other mailings go on.
+				if e = halt(x, e); e != nil {
+					return false, e
+				}
+				wrote++
+				break
 			}
+			s = one
 			left--
 			wrote++
 		}
@@ -268,11 +312,18 @@ func (a *Engine) mailOne(s *State, c *Mailings, x, member Row) error {
 	route, who, _ := c.person(a, s, member)
 	id, author := num(who["id"]), num(x[r.field(c.Author).Key])
 	now := a.amid(s)
-	to, first := now.nearest(route, id)
-	list, e := addresses(to)
-	if e != nil {
-		return e
+	// It goes to exactly this person. Whoever wrote about them last, or a
+	// colleague of theirs, may have stopped these emails.
+	who = s.find(route, id)
+	list, e := addresses(argString(who, a.personAddress(route).Key))
+	if e != nil || len(list) != 1 {
+		return cmp.Or(e, fmt.Errorf("check the email addresses"))
 	}
+	name := ""
+	if key := a.config.Mail.Mailings.Members.Names[route]; key != "" {
+		name = argString(who, w.resource(route).field(key).Key)
+	}
+	first, _, _ := strings.Cut(strings.TrimSpace(name), " ")
 	said := now.towards(route, id)
 	cut := func(field, text string) string {
 		letters, limit := []rune(strings.TrimSpace(text)), m.r.field(field).Limit
@@ -309,28 +360,42 @@ func (a *Engine) onMember(s *State, c *Mailings, name string, member Row) error 
 	return e
 }
 
-// heard notes that somebody answered, on each list where they got an email.
-func (a *Engine) heard(s *State, route string, id int) error {
+// heard notes that somebody answered an email of a mailing.
+func (a *Engine) heard(s *State, email int) error {
 	c := a.config.Mail.Mailings
 	if c == nil || c.Members.Hear == "" {
 		return nil
 	}
-	k, n := a.resource(c.Members.Resource), a.resource(c.Sent.Resource)
-	for _, name := range c.Members.People {
-		f := k.field(name)
-		if f.Ref != route {
-			continue
-		}
-		for _, member := range slices.Clone(s.where(k.Route, f.Key, float64(id))) {
-			if len(s.where(n.Route, n.field(c.Sent.Member).Key, member["id"])) == 0 {
-				continue
-			}
+	n := a.resource(c.Sent.Resource)
+	for _, x := range slices.Clone(s.where(n.Route, n.field(c.Sent.Email).Key, float64(email))) {
+		if member := s.find(c.Members.Resource, num(x[n.field(c.Sent.Member).Key])); member != nil {
 			if e := a.onMember(s, c, c.Members.Hear, member); e != nil {
 				return e
 			}
 		}
 	}
 	return nil
+}
+
+// isMailing tells whether an email went to a list.
+func (a *Engine) isMailing(email int) bool {
+	c := a.config.Mail.Mailings
+	if c == nil {
+		return false
+	}
+	n := a.resource(c.Sent.Resource)
+	return len(a.state.where(n.Route, n.field(c.Sent.Email).Key, float64(email))) > 0
+}
+
+// waiting counts the emails to lists that did not leave yet.
+func (c *Mailings) waiting(a *Engine) int {
+	m, out := a.mailing(), 0
+	for _, x := range a.state.where(m.r.Route, m.status, mailQueued) {
+		if a.isMailing(num(x["id"])) {
+			out++
+		}
+	}
+	return out
 }
 
 func (a *Engine) startMailings() {
@@ -408,7 +473,7 @@ func (a *Engine) endMailings(sent int) error {
 		r := w.resource(route)
 		for _, y := range slices.Clone(s.all(route)) {
 			same := route == mine && who != nil && y["id"] == who["id"]
-			if !same && (address == "" || address == erasedMail || strings.ToLower(strings.TrimSpace(argString(y, w.personAddress(route).Key))) != address) || y[r.field(name).Key] == true {
+			if !same && (address == "" || address == erasedMail || onlyAddress(argString(y, w.personAddress(route).Key)) != address) || y[r.field(name).Key] == true {
 				continue
 			}
 			if _, e := w.applyDocument(&s, *r, num(y["id"]), Row{r.prefix() + "_version": y["version"], name: true}, true, keptAction); e != nil {
@@ -458,7 +523,7 @@ func (v *view) mailingRow(id any) Row {
 		return nil
 	}
 	m, n := a.mailing(), a.resource(c.Sent.Resource)
-	out := Row{"sent": 0, "waiting": 0, "failed": 0, "answered": 0, "next": len(c.next(a, &a.state, x, mostMailed)), "fault": ""}
+	out := Row{"sent": 0, "waiting": 0, "failed": 0, "answered": 0, "without": c.without(a, x), "next": len(c.next(a, &a.state, x, mostMailed)), "fault": ""}
 	for _, y := range a.state.where(n.Route, n.field(c.Sent.Mailing).Key, x["id"]) {
 		if c.Members.Answered != "" && a.eligible(Action{Resource: c.Members.Resource, Scope: c.Members.Answered}, a.state.find(c.Members.Resource, num(y[n.field(c.Sent.Member).Key]))) {
 			out["answered"] = out["answered"].(int) + 1

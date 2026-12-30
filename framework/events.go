@@ -1,11 +1,15 @@
 package binnenkern
 
 import (
+	"bytes"
 	"cmp"
+	"compress/gzip"
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"io"
+	"maps"
 	"slices"
 	"strings"
 	"time"
@@ -34,6 +38,7 @@ type eventLines struct {
 const (
 	mostEventFields = 80
 	mostEventLines  = 200
+	mostEventBytes  = 1 << 20
 )
 
 // sendable tells whether a field can be in an event, and whether it needs a
@@ -42,7 +47,15 @@ func (a *Engine) sendable(f *Field) (can, personal bool) {
 	if f == nil || f.Private || f.Key == "id" || f.Privacy != nil && f.Privacy.Class == "restricted" || a.closed(*f) || isCode(*f, f.Default) {
 		return false, false
 	}
-	return true, f.withheld()
+	// An address to write to can be somebody's own, and so can what somebody
+	// wrote in their own words.
+	return true, f.withheld() || f.Privacy != nil || a.mailsTo(f)
+}
+
+// mailsTo tells whether emails go to the address in a field.
+func (a *Engine) mailsTo(f *Field) bool {
+	m := a.config.Mail
+	return m != nil && (slices.Contains(slices.Collect(maps.Values(m.Addresses)), f.Name) || m.People != nil && m.People.Address == f.Name)
 }
 
 // parts lists what goes along, with the record itself first.
@@ -100,7 +113,7 @@ func (a *Engine) stillAdministers(person int) bool {
 
 // eventValue is a value as another system gets it. A link has the id and, when
 // that is no personal data, the name.
-func (a *Engine) eventValue(f *Field, v any, scrub func(string) string) any {
+func (a *Engine) eventValue(f *Field, v any, chosen bool, scrub, codes func(string) string) any {
 	if v == nil {
 		return nil
 	}
@@ -113,21 +126,28 @@ func (a *Engine) eventValue(f *Field, v any, scrub func(string) string) any {
 		}
 		return out
 	}
-	if text, ok := v.(string); ok && len(f.Enum) == 0 && f.Type == "string" && !f.withheld() {
-		// Somebody may have typed an address in their own words.
-		return scrub(text)
+	if text, ok := v.(string); ok && len(f.Enum) == 0 && f.Type == "string" && !chosen {
+		// Somebody may have typed an address in their own words. A short text can
+		// be a barcode or an order number, which only looks like a telephone number.
+		if f.Limit == 0 || f.Limit >= 400 {
+			return scrub(text)
+		}
+		return codes(text)
 	}
 	return v
 }
 
 // eventBody is what another system gets.
 func (a *Engine) eventBody(r *Resource, row, rule Row, name, kind string, x eventStep) (Row, error) {
-	scrub := a.main().scrubber(&a.state)
+	scrub, names := a.main().scrubber(&a.state), a.main().redacter(&a.state)
+	codes := func(text string) string { return emailPattern.ReplaceAllString(names(text), "[redacted]") }
 	fields := func(part eventLines, y Row) Row {
 		of, out := a.resource(part.Of), Row{"id": y["id"], "number": numberOf(a.resource(part.Of), num(y["id"]))}
-		for _, name := range slices.Concat(part.Fields, part.Personal) {
-			f := of.field(name)
-			out[name] = a.eventValue(f, y[f.Key], scrub)
+		for chosen, list := range [][]string{part.Fields, part.Personal} {
+			for _, name := range list {
+				f := of.field(name)
+				out[name] = a.eventValue(f, y[f.Key], chosen == 1, scrub, codes)
+			}
 		}
 		return out
 	}
@@ -137,7 +157,7 @@ func (a *Engine) eventBody(r *Resource, row, rule Row, name, kind string, x even
 		list, parent := []Row{}, a.resource(part.Of).field(a.config.Lines[part.Of].Link)
 		rows := a.state.where(part.Of, parent.Key, row["id"])
 		if len(rows) > mostEventLines {
-			return nil, fmt.Errorf("this is too much for one call")
+			return nil, errTooMuch
 		}
 		for _, y := range rows {
 			list = append(list, fields(part, y))
@@ -166,18 +186,39 @@ func (a *Engine) sendEvent(s *State, c *automating, r *Resource, row, run, rule 
 		return "", e
 	}
 	text := string(encode(body))
-	line := "Sent an event to " + argString(service, d.title)
-	if run == nil {
-		return line + ": " + text, nil
-	}
 	// What waits is encrypted. The text of a call loses what looks like personal
 	// data when it is saved, and here somebody chose to send it.
-	sealed, e := a.main().seal(a.main().eventContext(step.Service), text)
+	sealed, e := a.main().seal(a.main().eventContext(step.Service), packed(text))
 	if e != nil {
 		return "", e
 	}
-	_, e = a.queueCall(s, d, run, step.Service, callRequest{Method: "POST", Sealed: inLetters(sealed)})
+	line, q := "Sent an event to "+argString(service, d.title), callRequest{Method: "POST", Sealed: inLetters(sealed)}
+	if run == nil {
+		// A trial tells as well when it does not fit.
+		if !d.fits(q) {
+			return "", errTooMuch
+		}
+		return line + ": " + text, nil
+	}
+	_, e = a.queueCall(s, d, run, step.Service, q)
 	return line, e
+}
+
+// packed makes a text shorter, because letters take twice the room.
+func packed(text string) []byte {
+	var out bytes.Buffer
+	z := gzip.NewWriter(&out)
+	z.Write([]byte(text))
+	z.Close()
+	return out.Bytes()
+}
+func unpacked(raw []byte) (string, error) {
+	z, e := gzip.NewReader(bytes.NewReader(raw))
+	if e != nil {
+		return "", e
+	}
+	text, e := io.ReadAll(io.LimitReader(z, mostEventBytes))
+	return string(text), e
 }
 
 func (a *Engine) eventContext(service int) []byte {
@@ -215,7 +256,12 @@ func (a *Engine) unsealBody(q *callRequest, service int) error {
 	if q.Sealed == "" {
 		return nil
 	}
-	if a.unseal(a.eventContext(service), fromLetters(q.Sealed), &q.Body) != nil {
+	var raw []byte
+	e := a.unseal(a.eventContext(service), fromLetters(q.Sealed), &raw)
+	if e == nil {
+		q.Body, e = unpacked(raw)
+	}
+	if e != nil {
 		return fmt.Errorf("what to send cannot be read any more")
 	}
 	return nil

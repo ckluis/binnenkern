@@ -330,6 +330,8 @@ func (a *Engine) mailOwn(route string) []string {
 }
 
 type mailing struct {
+	// leaves is set for the email that goes out now.
+	leaves bool
 	*Mail
 	full                                                                           *Engine
 	r                                                                              *Resource
@@ -1396,9 +1398,13 @@ func (a *Engine) writeLetter(m *mailing, x Row, report ...*digest) (*letter, err
 	}
 	route, id := splitRecord(x[m.about])
 	body, styled = a.answersSent(body, route, id), a.answersSent(styled, route, id)
-	stop, e := a.mailingEnd(num(x["id"]))
-	if e != nil {
-		return nil, e
+	stop := ""
+	if m.leaves {
+		// Only the email that leaves has the link, not a copy that a colleague opens.
+		var e error
+		if stop, e = a.mailingEnd(num(x["id"])); e != nil {
+			return nil, e
+		}
 	}
 	to, e := addresses(argString(x, m.to))
 	if e != nil {
@@ -1724,10 +1730,20 @@ func (a *Engine) dueMail(now time.Time) Row {
 		return nil
 	}
 	for _, status := range []string{mailQueued, mailSending} {
+		var later Row
 		for _, x := range a.state.where(m.r.Route, m.status, status) {
-			if at, e := time.Parse(time.RFC3339Nano, argString(x, m.next)); e != nil || !now.Before(at) {
-				return x
+			if at, e := time.Parse(time.RFC3339Nano, argString(x, m.next)); e == nil && now.Before(at) {
+				continue
 			}
+			// What somebody wrote to one person goes before an email to many.
+			if !a.isMailing(num(x["id"])) {
+				return x
+			} else if later == nil {
+				later = x
+			}
+		}
+		if later != nil {
+			return later
 		}
 	}
 	return nil
@@ -1794,6 +1810,7 @@ func (a *Engine) claimMail(now time.Time) (*letter, error) {
 		}
 		return stop(mailKept, "")
 	}
+	m.leaves = true
 	l, e := a.writeLetter(m, x)
 	if e == nil {
 		l.digest = a.isDigest(m, x)
