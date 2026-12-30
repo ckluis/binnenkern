@@ -474,3 +474,56 @@ func TestCompaniesOfTwoServers(t *testing.T) {
 		t.Error("stored totals of the company differ:", wrong, e)
 	}
 }
+
+// A company that is far behind opens while another server keeps saving in the
+// first one, with lists that stay in PostgreSQL. Nobody stays locked out.
+func TestCompanyBehindWhileSomebodySaves(t *testing.T) {
+	if os.Getenv("BK_COMPANIES_TEST_DATABASE") == "" {
+		t.Skip("set BK_COMPANIES_TEST_DATABASE")
+	}
+	_, stop, o := dealer(t)
+	stop()
+	o.KeepRows = -1
+	x, e := bk.Open(o)
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer x.Close()
+	a := &suite{t, x.Handler(), "admin"}
+	a.do("POST", "/api/companies", `{"name":"North"}`, 200)
+	for round := range 3 {
+		for n := range 120 {
+			a.do("POST", "/api/customers", fmt.Sprintf(`{"cus_name":"Customer %d of %d"}`, n, round), 200)
+		}
+		over, saved := make(chan bool), make(chan int)
+		go func() {
+			n := 0
+			defer func() { saved <- n }()
+			for {
+				select {
+				case <-over:
+					return
+				case <-time.After(5 * time.Millisecond):
+					a.do("POST", "/api/lists", `{"lst_name":"More"}`, 200)
+					n++
+				}
+			}
+		}()
+		start := time.Now()
+		y, e := bk.Open(o)
+		if e != nil {
+			t.Fatal(e)
+		}
+		b := &suite{t, y.Handler(), "admin"}
+		has(t, b.do("GET", "/north/api/customers", "", 200), fmt.Sprintf("Customer 119 of %d", round))
+		b.do("POST", "/api/orders", `{"ord_name":"Mine","ord_cus_fk":1,"ord_god_fk":2}`, 200)
+		b.do("POST", "/north/api/customers", fmt.Sprintf(`{"cus_name":"Of the north %d"}`, round), 200)
+		close(over)
+		n := <-saved
+		y.Close()
+		if took := time.Since(start); took > 25*time.Second {
+			t.Fatal("opening took ", took)
+		}
+		t.Log(n, "saves meanwhile")
+	}
+}

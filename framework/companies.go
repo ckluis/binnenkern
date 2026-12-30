@@ -647,20 +647,36 @@ func (a *Engine) tellOf(route string, id int, x Row) sharedRecord {
 	return out
 }
 
-// catchUpWithFirst takes over what changed in the first company. The caller may write.
+// catchUpWithFirst takes over what changed in the first company. The caller may
+// write. When another server saves there meanwhile it reads once more, and the
+// saves of the first company wait for that.
 func (a *Engine) catchUpWithFirst(ctx context.Context) error {
 	if !a.follower() {
 		return nil
 	}
+	read := false
+	e := steady(func() error { return a.takeNews(ctx, true, &read) })
+	if e == conflict && !read {
+		e = steady(func() error { return a.takeNews(ctx, false, &read) })
+	}
+	return e
+}
+
+// takeNews does that. Read tells that nothing more is needed of the first
+// company.
+func (a *Engine) takeNews(ctx context.Context, together bool, read *bool) error {
 	fresh, e := a.news(ctx)
 	if e != nil || !fresh {
 		return e
 	}
 	main := a.opt.group.main
-	free, e := main.look(true)
+	free, e := main.look(together)
 	if e != nil {
 		return e
 	}
+	// A read of a long list can stop halfway, and nobody may stay locked out.
+	free = sync.OnceFunc(free)
+	defer free()
 	a.learnNames()
 	version, definitions, own := main.version, main.snapshotModel(), main.state.custom()
 	var rates []aNewRate
@@ -670,7 +686,6 @@ func (a *Engine) catchUpWithFirst(ctx context.Context) error {
 		erased, e = a.erasures(ctx)
 	}
 	if e != nil {
-		free()
 		return e
 	}
 	// What could not be taken over before gets another chance.
@@ -710,6 +725,7 @@ func (a *Engine) catchUpWithFirst(ctx context.Context) error {
 		rates = main.ratesFor(&main.state, a.config.AccountingCurrency, changed[route], changed == nil)
 	}
 	free()
+	*read = true
 
 	principal, origin := a.principal, a.origin
 	a.principal, a.origin = "companies", "shared lists"

@@ -488,10 +488,10 @@ func (a *Engine) lockAlone(ctx context.Context, joins func() bool) (b *bundle, f
 	}
 	done := func() { gate.Rollback(); stop(); unlock() }
 	if _, e = gate.ExecContext(ctx, "SELECT pg_advisory_xact_lock(hashtext($1))", a.db.schema); e == nil {
-		e = a.refreshCatalog(ctx)
+		e = steady(func() error { return a.refreshCatalog(ctx) })
 	}
 	if e == nil {
-		e = a.syncRecords(ctx)
+		e = steady(func() error { return a.syncRecords(ctx) })
 	}
 	if e == nil {
 		e = a.catchUpWithFirst(ctx)
