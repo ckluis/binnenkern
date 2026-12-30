@@ -148,6 +148,7 @@ func TestParkedCompanies(t *testing.T) {
 	}
 	for i := range 2 {
 		a := open()
+		a.group = &group{main: a, members: map[string]*Engine{}, doors: map[string]http.Handler{}, retry: map[string]time.Time{}}
 		if e := a.serveCompanies(t.Context(), time.Now().Add(-time.Second)); e != nil {
 			t.Fatal(e)
 		}
@@ -207,4 +208,49 @@ func TestMailEndsAtOnce(t *testing.T) {
 	if !errors.As(e, &fault) || !fault.again || time.Since(start) > 10*time.Second {
 		t.Fatal(e, time.Since(start))
 	}
+}
+
+// Somebody saves while others open an application with long lists.
+func TestOpenWhileSomebodySaves(t *testing.T) {
+	dsn := os.Getenv("BK_SCHEDULES_TEST_DATABASE")
+	if dsn == "" {
+		t.Skip("run tests/lines.sh")
+	}
+	o := Options{Dir: bureau(t), DatabaseURL: dsn, KeepRows: -1, InitDatabase: true, HoldSchedules: true, Identities: []Identity{{Login: "boss", User: 1, Role: "admin", Secret: "boss"}}}
+	x, e := Open(o)
+	if e != nil {
+		t.Fatal(e)
+	}
+	x.Close()
+	o.InitDatabase = false
+	a, e := Open(o)
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer a.Close()
+	d := desk{t, a}
+	d.post("boss", "/api/automations", `{"op":"service-save","name":"Chat","address":"https://chat.example.com/x"}`, 200)
+	stop, saved := make(chan bool), make(chan bool)
+	go func() {
+		defer close(saved)
+		for {
+			select {
+			case <-stop:
+				return
+			case <-time.After(time.Millisecond):
+				d.post("boss", "/api/jobs", `{"job_name":"More"}`, 200)
+			}
+		}
+	}()
+	o.CheckOnly, o.Trusted = true, true
+	for range 25 {
+		x, e := Open(o)
+		if e != nil {
+			t.Error(e)
+			break
+		}
+		x.Close()
+	}
+	close(stop)
+	<-saved
 }

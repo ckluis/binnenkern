@@ -729,7 +729,34 @@ func load(path string, out any) error {
 	}
 	return nil
 }
+
+// Open opens an application. Long lists stay in PostgreSQL, so somebody else
+// can save while it reads them. Then it starts again.
 func Open(o Options) (*Engine, error) {
+	for try := 1; ; try++ {
+		var a, begun *Engine
+		whole := false
+		e := steady(func() (e error) {
+			a, e = open(o, &begun, try > 3)
+			whole = true
+			return e
+		})
+		if whole {
+			return a, e
+		}
+		if begun != nil {
+			begun.Close()
+		}
+		if e != conflict || try == 8 {
+			return nil, e
+		}
+		time.Sleep(time.Duration(try) * 50 * time.Millisecond)
+	}
+}
+
+// open does that once, and tells which engine it began with. With alone, the
+// others wait with their saves while it reads.
+func open(o Options, begun **Engine, alone bool) (*Engine, error) {
 	if e := o.alone(); e != nil {
 		return nil, e
 	}
@@ -770,6 +797,7 @@ func Open(o Options) (*Engine, error) {
 		return nil, fmt.Errorf("invalid release label")
 	}
 	a := &Engine{opt: o, initialKey: o.PrivacyKey}
+	*begun = a
 	if o.KeyDirectory != "" {
 		if o.DatabaseURL == "" {
 			return nil, fmt.Errorf("managed key generations require PostgreSQL")
@@ -946,14 +974,25 @@ func Open(o Options) (*Engine, error) {
 		}
 	}
 	s.ready()
+	letGo := func() {}
 	if len(s.index.far) > 0 {
 		// Every record was checked when it was saved. Looking at all of them
 		// again would read the lists that stay in PostgreSQL.
 		a.state = s
-		s = s.clone()
+		if alone {
+			done, e := a.beginDecision()
+			if e != nil {
+				a.Close()
+				return nil, e
+			}
+			letGo = sync.OnceFunc(done)
+			defer letGo()
+		}
+		s = a.state.clone()
 	}
 	a.refreshLinks(&s, true)
 	if e := a.validate(s); e != nil {
+		letGo()
 		a.Close()
 		return nil, e
 	}
@@ -967,6 +1006,7 @@ func Open(o Options) (*Engine, error) {
 	a.clean(&s)
 	s.ready()
 	a.state = s
+	letGo()
 	a.actor = Identity{User: a.config.DefaultUser, Role: "admin"}
 	err = steady(a.checkDefinitions)
 	if err == conflict && a.db != nil {

@@ -217,7 +217,18 @@ func (p *tenantPool) acquire(ctx context.Context, host string, d deployment) *re
 			old.end()
 			old.close()
 		}
-		h, stop, err := p.load(host, d)
+		var h http.Handler
+		var stop func()
+		err := fmt.Errorf("it did not open")
+		func() {
+			// Nobody would get in any more if this ended halfway.
+			defer func() {
+				if v := recover(); v != nil {
+					log.Printf("Fleet host %s: %v", host, v)
+				}
+			}()
+			h, stop, err = p.load(host, d)
+		}()
 		p.mu.Lock()
 		close(r.ready)
 		r.ready = nil

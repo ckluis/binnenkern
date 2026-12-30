@@ -23,12 +23,16 @@ func (a *Engine) ServiceTenant(ctx context.Context) error {
 	}
 	a.startObservation()
 	until := time.Now().Add(catchUpFor)
-	err := errors.Join(a.serve(ctx, until), a.serveCompanies(ctx, until), a.indexEvaluations(ctx))
+	if a.config.Companies != nil && a.opt.Company == "" {
+		// The first company also has to know that there are others.
+		a.group = &group{main: a, members: map[string]*Engine{}, doors: map[string]http.Handler{}, retry: map[string]time.Time{}}
+	}
+	err := errors.Join(a.serve(ctx, until), a.serveCompanies(ctx, until), steady(func() error { return a.indexEvaluations(ctx) }))
 	if ctx.Err() != nil {
 		return errors.Join(err, ctx.Err())
 	}
 	if a.opt.Portfolio != nil {
-		err = errors.Join(err, a.SendReport(ctx))
+		err = errors.Join(err, steady(func() error { return a.SendReport(ctx) }))
 	}
 	return err
 }
@@ -36,7 +40,7 @@ func (a *Engine) ServiceTenant(ctx context.Context) error {
 // serve does the work of one company.
 func (a *Engine) serve(ctx context.Context, until time.Time) error {
 	now := time.Now()
-	err := errors.Join(a.tick(now), a.maintain(now), a.doWaiting(ctx, until))
+	err := errors.Join(steady(func() error { return a.tick(now) }), steady(func() error { return a.maintain(now) }), a.doWaiting(ctx, until))
 	if !a.opt.DisableObservation {
 		_, e := a.db.ExecContext(ctx, "DELETE FROM "+a.db.schema+"obs_event WHERE expires<=now()")
 		err = errors.Join(err, e)
@@ -45,7 +49,7 @@ func (a *Engine) serve(ctx context.Context, until time.Time) error {
 		if ctx.Err() != nil {
 			return errors.Join(err, ctx.Err())
 		}
-		err = errors.Join(err, a.deliverBatch(ctx, name, d, 1))
+		err = errors.Join(err, steady(func() error { return a.deliverBatch(ctx, name, d, 1) }))
 	}
 	return err
 }
@@ -54,11 +58,10 @@ func (a *Engine) serve(ctx context.Context, until time.Time) error {
 // of them take no more memory and connections than one. The next pass goes on
 // where the time was up.
 func (a *Engine) serveCompanies(ctx context.Context, until time.Time) error {
-	if a.config.Companies == nil || a.opt.Company != "" || len(a.state.Companies) == 0 {
+	g := a.group
+	if g == nil || len(a.state.Companies) == 0 {
 		return nil
 	}
-	g := &group{main: a, members: map[string]*Engine{}, doors: map[string]http.Handler{}, retry: map[string]time.Time{}}
-	a.group = g
 	list, e := g.listed()
 	if e != nil {
 		return e

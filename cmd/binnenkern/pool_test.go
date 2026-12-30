@@ -200,6 +200,34 @@ func TestStoppedWhileBusy(t *testing.T) {
 	}
 }
 
+// A workspace that breaks while it opens is tried again later.
+func TestBrokenOpening(t *testing.T) {
+	p, e := newPool(map[string]deployment{"a.test": {Tenant: "a", MaxResidentRows: 100}}, 1, nil)
+	if e != nil {
+		t.Fatal(e)
+	}
+	broken := true
+	p.load = func(string, deployment) (http.Handler, func(), error) {
+		if broken {
+			panic("broken")
+		}
+		return http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}), func() {}, nil
+	}
+	get := func() int {
+		w := httptest.NewRecorder()
+		p.ServeHTTP(w, httptest.NewRequest("GET", "http://a.test/", nil))
+		return w.Code
+	}
+	if code := get(); code != 503 {
+		t.Fatal(code)
+	}
+	broken = false
+	clear(p.retry)
+	if code := get(); code != 200 {
+		t.Fatal(code)
+	}
+}
+
 // A pass ends soon after somebody stops the workspace, and that is no fault.
 func TestPassEndsWithTheWorkspace(t *testing.T) {
 	p := &tenantPool{}
