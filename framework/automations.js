@@ -45,6 +45,12 @@
     else if(fields.length||personal.length)(x.event.lines||=[]).push({of,...y})
    }
   }
+  // A wait lasts for hours or days, or ends around a date of the record.
+  if(x.do==='wait'){
+   const n=Math.abs(Number.parseInt(text(s,'days'),10))||0
+   if(x.field){if(n)x.days=text(s,'side')==='before'?-n:n}
+   else if(n)x[text(s,'unit')==='hours'?'hours':'days']=n
+  }
   const people=read(s,'people').map(Number)
   if(people.length)x.people=people
   const values={}
@@ -64,7 +70,7 @@
   const box=holder(x),list=inside(form,rule,box)[kind==='data-rule-step'?'then':'if'],i=within(box,kind).indexOf(x)
   return {list,i,at:box===form?'':box.dataset.at+(kind==='data-rule-step'?'_':'-')}
  }
- const fresh={event:()=>({do:'event',event:{}}),email:()=>({do:'email',subject:'',text:''}),call:()=>({do:'call',send:[{name:'text',text:''}]}),choose:()=>({do:'choose',branches:[{if:[{field:'',op:''}],then:[{do:'set'}]},{if:[],then:[{do:'set'}]}]})}
+ const fresh={wait:()=>({do:'wait',days:1}),event:()=>({do:'event',event:{}}),email:()=>({do:'email',subject:'',text:''}),call:()=>({do:'call',send:[{name:'text',text:''}]}),choose:()=>({do:'choose',branches:[{if:[{field:'',op:''}],then:[{do:'set'}]},{if:[],then:[{do:'set'}]}]})}
  function ruleOf(form){
   const when=one('[data-rule-when]',form),w={kind:text(when,'kind')}
   for(const k of ['field','every','on','label'])if(text(when,k))w[k]=text(when,k)
@@ -112,6 +118,7 @@
   else if(name==='field'&&!step)delete rule.when.to
   // Another field of the linked record. The test names it already.
   if(name==='far'&&test)test.list[test.i]={field:test.list[test.i].field,op:'',values:[]}
+  if(name==='field'&&step?.list[step.i].do==='wait'){const x=step.list[step.i];step.list[step.i]=x.field?{do:'wait',field:x.field}:{do:'wait',days:1}}
   if(name==='do')step.list[step.i]=(fresh[e.target.value]||(()=>({do:e.target.value})))()
   if(name==='create')delete step.list[step.i].values
   if(name==='name'&&value)step.list[step.i].values[e.target.value]=''

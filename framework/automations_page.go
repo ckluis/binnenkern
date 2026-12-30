@@ -46,7 +46,7 @@ func (a *Engine) automationsHTTP(w http.ResponseWriter, r *http.Request, editor 
 
 // pressHTTP starts the rule of a button. Everybody who gets one can.
 func (a *Engine) pressHTTP(w http.ResponseWriter, r *http.Request, editor bool) {
-	if !editor || a.actor.User == 0 {
+	if !editor && a.policy == nil || a.actor.User == 0 {
 		result(w, nil, forbidden)
 		return
 	}
@@ -101,22 +101,34 @@ func (a *Engine) changeAutomation(in Row) (Row, error) {
 		}
 		return num(x["id"]), e
 	}
-	if op == "again" || op == "leave" {
+	if op == "again" || op == "leave" || op == "now" {
 		run := s.find(c.runs.Route, id)
 		if run == nil {
 			return nil, missing
 		}
-		if run[c.status] != runFailed {
+		if op == "now" && run[c.status] != runPaused {
+			return nil, fmt.Errorf("this run does not wait any more. Load the page again")
+		}
+		if op == "again" && run[c.status] != runFailed || op == "leave" && run[c.status] != runFailed && run[c.status] != runPaused {
 			return nil, fmt.Errorf("only a run that failed can go again")
 		}
-		if op == "leave" {
-			_, e := c.full.applyOperation(&s, *c.runs, id, Row{c.runs.prefix() + "_version": run["version"], c.Runs.Status: runSkipped}, false, keptAction)
-			if e == nil {
-				e = a.commit(s)
+		left, e := c.remainsOf(run)
+		switch {
+		case e != nil:
+		case op == "leave" && run[c.status] == runPaused:
+			e = c.stop(&s, run, "Somebody stopped it")
+		case op == "leave":
+			e = c.mark(&s, id, outcome{status: runSkipped, lines: strings.Split(argString(run, c.detail), "\n")})
+		default:
+			x := outcome{status: runWaiting, rest: left}
+			if left != nil {
+				x.lines = left.Lines
+				if op == "now" {
+					left.Wait = nil
+				}
 			}
-			return Row{"id": id}, e
+			e = c.mark(&s, id, x)
 		}
-		_, e := c.full.applyOperation(&s, *c.runs, id, Row{c.runs.prefix() + "_version": run["version"], c.Runs.Status: runWaiting, c.Runs.Detail: nil}, false, keptAction)
 		if e == nil {
 			e = a.commit(s)
 		}
@@ -171,6 +183,9 @@ func (a *Engine) changeAutomation(in Row) (Row, error) {
 		_, e = save(id, Row{c.Rules.On: true, c.Rules.Since: a.day(0)})
 		return Row{"id": id}, e
 	case "off":
+		if e := c.endWaits(&s, id, "", 0, "The automation was switched off"); e != nil {
+			return nil, e
+		}
 		_, e := save(id, Row{c.Rules.On: false})
 		return Row{"id": id}, e
 	case "delete":
@@ -406,7 +421,7 @@ func (a *Engine) automations() []Row {
 			at = argString(last, c.at)
 		}
 		out = append(out, Row{"id": num(rule["id"]), "name": argString(rule, c.name), "on": rule[c.on] == true, "of": x.Of, "words": a.ruleWords(x), "tells": tells(x.Then),
-			"done": tally[runDone], "failed": tally[runFailed], "waiting": tally[runWaiting], "last": at, "problem": problem, "by": a.named(num(rule[c.person]))})
+			"done": tally[runDone], "failed": tally[runFailed], "waiting": tally[runWaiting], "paused": tally[runPaused], "last": at, "problem": problem, "by": a.named(num(rule[c.person]))})
 	}
 	slices.SortStableFunc(out, func(x, y Row) int {
 		return strings.Compare(strings.ToLower(x["name"].(string)), strings.ToLower(y["name"].(string)))
@@ -451,7 +466,18 @@ func (a *Engine) automationRuns(id int, status string, most int) []Row {
 		if c.Runs.By != "" && y[c.runs.field(c.Runs.By).Key] != nil {
 			by = a.named(num(y[c.runs.field(c.Runs.By).Key]))
 		}
-		out = append(out, Row{"id": num(y["id"]), "rule": of, "name": argString(a.state.find(c.rules.Route, of), c.name), "status": y[c.status], "at": argString(y, c.at), "title": title, "number": number, "href": href, "lines": lines, "by": by, "calls": calls, "after": len(wordsOf(argString(y, c.through)))})
+		until, still := "", ""
+		if y[c.status] == runPaused {
+			until = argString(y, c.until)
+			if x, e := c.remainsOf(y); e == nil && x != nil {
+				var then []string
+				for _, step := range x.Then {
+					then = append(then, a.stepWords(a.resource(route), step))
+				}
+				still = strings.Join(then, a.say(", then "))
+			}
+		}
+		out = append(out, Row{"id": num(y["id"]), "until": until, "still": still, "rule": of, "name": argString(a.state.find(c.rules.Route, of), c.name), "status": y[c.status], "at": argString(y, c.at), "title": title, "number": number, "href": href, "lines": lines, "by": by, "calls": calls, "after": len(wordsOf(argString(y, c.through)))})
 	}
 	return out
 }
@@ -647,6 +673,8 @@ func (a *Engine) stepWords(r *Resource, step automationStep) string {
 		return a.sayWith("give it in turn to {1}", strings.Join(people, ", "))
 	case "run":
 		return inside(a.heading(a.config.Actions[step.Action], step.Action))
+	case "wait":
+		return a.waitWords(r, step)
 	case "email":
 		to := a.say("the customer or supplier")
 		if step.To != "" {
@@ -737,7 +765,7 @@ func (a *Engine) automation(id int, draft, of string) (Row, error) {
 		out["problem"] = a.inWords(e.Error())
 	}
 	fields, w := a.ruleFields(r, testable), x.When
-	out["links"] = a.links(r)
+	out["links"], out["waits"] = a.links(r), c.waits()
 	out["fields"], out["talks"] = fields, a.config.Discussions != nil
 	kinds := []Row{}
 	for _, k := range [][2]string{{"created", "One is added"}, {"changed", "A field changes"}, {"any", "Anything on it changes"}, {"fits", "One starts to meet the conditions"}, {"date", "A date comes near or passes"}, {"every", "On a fixed day"}, {"button", "Somebody presses a button on it"}} {
@@ -807,6 +835,13 @@ func (a *Engine) stepRows(r *Resource, route string, fields, own []Row, list []a
 		for n, p := range step.Send {
 			send = append(send, Row{"n": n, "name": p.Name, "text": p.Text})
 		}
+		unit, side := "days", "after"
+		if step.Hours > 0 {
+			unit = "hours"
+		}
+		if step.Days <= 0 {
+			side = "before"
+		}
 		to := own
 		if step.Do == "create" {
 			to = nil
@@ -847,7 +882,7 @@ func (a *Engine) stepRows(r *Resource, route string, fields, own []Row, list []a
 		for _, p := range a.people() {
 			people = append(people, Row{"id": p.id, "name": p.name, "on": slices.Contains(step.People, p.id)})
 		}
-		steps = append(steps, Row{"at": here, "inside": at != "", "many": len(list) > 1, "branches": branches, "otherwise": otherwise, "to": step.To, "subject": step.Subject, "document": step.Document, "service": step.Service, "method": step.Method, "path": step.Path, "send": send, "event": a.eventRows(r, step.Event),
+		steps = append(steps, Row{"unit": unit, "side": side, "length": max(step.Days, -step.Days, step.Hours), "at": here, "inside": at != "", "many": len(list) > 1, "branches": branches, "otherwise": otherwise, "to": step.To, "subject": step.Subject, "document": step.Document, "service": step.Service, "method": step.Method, "path": step.Path, "send": send, "event": a.eventRows(r, step.Event),
 			"n": i, "place": i + 1, "do": step.Do, "field": step.Field, "action": step.Action, "create": step.Create, "text": step.Text, "people": people, "values": values, "rest": rest})
 	}
 	return steps
@@ -978,7 +1013,7 @@ func (a *Engine) links(r *Resource) []Row {
 		return out
 	}
 	for i := range r.Fields {
-		if f := &r.Fields[i]; !f.Quiet && a.leads(f) && len(a.linkedFields(r, f.Name)) > 0 {
+		if f := &r.Fields[i]; !f.Quiet && a.looksThrough(f) && len(a.linkedFields(r, f.Name)) > 0 {
 			out = append(out, Row{"name": f.Name + ".", "label": f.Label})
 		}
 	}
@@ -988,7 +1023,7 @@ func (a *Engine) links(r *Resource) []Row {
 // linkedFields lists the fields of the record that a link names.
 func (a *Engine) linkedFields(r *Resource, link string) []Row {
 	out, l := []Row{}, r.fieldOrNil(link)
-	if !a.leads(l) {
+	if !a.looksThrough(l) {
 		return out
 	}
 	to := a.resource(l.Ref)

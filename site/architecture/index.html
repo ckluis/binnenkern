@@ -425,7 +425,7 @@ SELECT * FROM jsonb_populate_record(NULL::opportunity_opp, $1)
  <h3>The assistant is one more caller</h3>
  <p>It <a href="https://github.com/ckluis/binnenkern/blob/9ac4f5c/framework/assistant.go#L860">looks things up</a> as the person who asks, so it finds nothing that person couldn’t open, and private fields never go to a model. It can’t save. A change it proposes waits as a card, and when that person says yes, it runs as an ordinary request with all the rules. What it reads does go to the provider you chose.</p>
  <h3>Automations are data as well</h3>
- <p>An administrator builds a rule on a page: when this happens, if that is true, do these steps. The change is saved first, together with the runs it starts. A worker then does each run in one transaction of its own, so a broken rule never stops anybody from saving. A rule can start another one, never itself, and a chain ends after five.</p>
+ <p>An administrator builds a rule on a page: when this happens, if that is true, do these steps. The change is saved first, together with the runs it starts. A worker then does each run in one transaction of its own, so a broken rule never stops anybody from saving. A rule can start another one, never itself, and a chain ends after five. A rule can also wait for days or until a date. What came before is saved, and the run rests with the steps it still has, so a server that was off simply goes on.</p>
 </section>
 
 <section id="agents">

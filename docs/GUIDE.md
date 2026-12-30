@@ -2015,7 +2015,7 @@ Only functions that are known to read no more than support may see work on its p
     {"field": "sor_reference", "op": "missing"}]}}
 ```
 
-The conditions say what may **not** be saved. They are those of automations, below, and `"any": true` lets one be enough. A personal field takes only `present` and `missing`, so what it says never gets into a rule.
+The conditions say what may **not** be saved. They are those of automations, below, also on the record that a link names, and `"any": true` lets one be enough. A personal field takes only `present` and `missing`, so what it says never gets into a rule.
 
 - **Every way in keeps to it:** forms, lists, imports, the API, the portal, actions and the assistant. An import refuses only the rows that break a rule. An automation that breaks one fails, and the inbox says why.
 - **What the application does on its own goes through,** such as taking in an email, because nobody is there to repair it. The page of the rule counts it. A schedule, a document from another company, erasing a person and undoing a merge go through as well.
@@ -2040,10 +2040,11 @@ Send changes to `/api/save-rules` with `op`: `save`, `on`, `off` and `delete`, o
   "Rules": {"Resource": "automations", "Name": "aut_name", "On": "aut_on", "Rule": "aut_rule",
     "Person": "aut_usr_fk", "Since": "aut_since"},
   "Runs": {"Resource": "automation_runs", "Rule": "aur_aut_fk", "About": "aur_about", "Status": "aur_status",
-    "At": "aur_at", "Through": "aur_through", "Detail": "aur_detail"}}
+    "At": "aur_at", "Through": "aur_through", "Detail": "aur_detail",
+    "By": "aur_usr_fk", "Until": "aur_until", "Left": "aur_left"}}
 ```
 
-`Resources` are the records that rules can follow and change. Lists that an administrator added count by themselves. The field for the status has the choices `Waiting`, `Done`, `Skipped` and `Failed`, and nobody writes in either list directly.
+`Resources` are the records that rules can follow and change. Lists that an administrator added count by themselves. The field for the status has the choices `Waiting`, `Done`, `Skipped`, `Failed` and `Paused`, and nobody writes in either list directly. `By` links to who pressed a button. `Until` and `Left` are optional texts for rules that wait, and `Left` needs room for a whole rule, such as a `limit` of 32000. Leave out `By` for no buttons, and `Until` and `Left` together with `Paused` for no waiting.
 
 A rule has a start, conditions and up to twenty steps, with those in branches included:
 
@@ -2056,23 +2057,24 @@ A rule has a start, conditions and up to twenty steps, with those in branches in
 
 | Part | What it takes |
 |---|---|
-| `when.kind` | `created`; `changed` with `field` and maybe the new values in `to`; `fits` for a record that begins to meet the conditions; `date` with `field` and `days`, where `-2` is two days before; or `every` with `day`, `week` or `month` and the day in `on`. |
-| `if` | Fields compared with `eq`, `not`, `gt`, `gte`, `lt`, `lte`, `present` or `missing`. In a text, `contains` and `without` look for words with commas between them. `"any": true` lets one condition be enough. |
-| `then.do` | `set` fills in `values`. `turns` gives the record to the next of `people`. `run` does an `action` that asks nothing. `create` adds a record to the list in `create`. `write` puts `text` on the record as a message, where `{Due}` stands for a value and `@Name` tells somebody. `choose`, `email` and `call` are below. |
+| `when.kind` | `created`; `changed` with `field` and maybe the new values in `to`; `fits` for a record that begins to meet the conditions; `date` with `field` and `days`, where `-2` is two days before; `every` with `day`, `week` or `month` and the day in `on`; or `button`, below. |
+| `if` | Fields compared with `eq`, `not`, `gt`, `gte`, `lt`, `lte`, `present` or `missing`. In a text, `contains` and `without` look for words with commas between them. `"any": true` lets one condition be enough. `sor_acc_fk.acc_limit` looks at the record that a link names, below. |
+| `then.do` | `set` fills in `values`. `turns` gives the record to the next of `people`. `run` does an `action` that asks nothing. `create` adds a record to the list in `create`. `write` puts `text` on the record as a message, where `{Due}` stands for a value and `@Name` tells somebody. `choose`, `wait`, `email`, `call` and `event` are below. |
 
 A value such as `$tsk_name` comes from the record, and `$in7days` is a day from now.
 
-A change is saved first, together with the runs it starts. A server then does each run on its own, usually within a second. So an automation never stops anybody from saving. The rules in the next section do that. All steps of a run are saved together, or none of them, and the rules of your application hold for each. A record that no longer meets the conditions is skipped. A rule can start another one, but never itself again, and a chain ends after five. A rule on a date or a day also makes up for the time the server was off, from the day it was switched on. A rule keeps its last 1,000 runs.
+A change is saved first, together with the runs it starts. A server then does each run on its own, usually within a second. So an automation never stops anybody from saving. The rules in the next section do that. All steps of a run are saved together, or none of them, and the rules of your application hold for each. A wait splits a run into parts, and each part is saved on its own. A record that no longer meets the conditions is skipped. A rule can start another one, but never itself again, and a chain ends after five. A rule on a date or a day also makes up for the time the server was off, from the day it was switched on. A rule keeps its last 1,000 runs.
 
 Only an administrator makes rules, because they work without the limits of a role. What fails waits in the inbox of administrators with the reason, when `Page` names a page of yours. The history of a record names the automation. Add an optional text field to your messages and name it as `Rule` under `Discussions.Messages`, so that a message says which automation wrote it.
 
 | Function | What it gives |
 |---|---|
-| `automations` | Every rule with `name`, `on`, `words` that say what it does, `done`, `failed`, `last` and `problem` when it can no longer work. |
+| `automations` | Every rule with `name`, `on`, `words` that say what it does, `done`, `failed`, `paused`, `last` and `problem` when it can no longer work. |
 | `automation ID` | What a form needs for one rule, or for a new one with 0. It follows the rule in the `_rule` parameter of the page. |
-| `automationRuns ID` | The last runs of one rule, or of all with 0, with `status`, `at`, `lines` and the record. |
+| `automationRuns ID` | The last runs of one rule, or of all with 0, with `status`, `at`, `lines` and the record. One that waits has `until`, and `still` says what it has left. |
+| `buttons ROUTE ID` | The buttons that the reader gets on a record now, with `id`, `label` and `name`. `busy` tells that the rule is at work for this record. |
 
-Send changes to `/api/automations` with `op`: `save`, `on`, `off` and `delete` for a rule, `again` and `leave` for a run that failed, and `try` to see which records a rule fits and what it would do with the latest, without saving. In a form with `data-rule`, the framework keeps the rule while somebody makes it.
+Send changes to `/api/automations` with `op`: `save`, `on`, `off` and `delete` for a rule, `again` and `leave` for a run that failed, `now` and `leave` for one that waits, and `try` to see which records a rule fits and what it would do with the latest, without saving. In a form with `data-rule`, the framework keeps the rule while somebody makes it.
 
 **Branches.** `choose` does the steps of the first branch that fits, and only those. The last branch may leave out its conditions, and then it stands for everything else. A rule has up to six branches in one place, and a branch holds no other choice.
 
@@ -2081,6 +2083,26 @@ Send changes to `/api/automations` with `op`: `save`, `on`, `off` and `delete` f
   {"if": [{"field": "sor_amount", "op": "gte", "values": ["1000"]}], "then": [{"do": "write", "text": "@Alex, a large one."}]},
   {"then": [{"do": "set", "values": {"sor_due": "$in7days"}}]}]}
 ```
+
+**The record that a link names.** A condition in a rule, a branch or a rule for saving can look one link further: `{"field": "sor_acc_fk.acc_status", "op": "eq", "values": ["On hold"]}`. The link names one record, and personal and private fields, people and the records that the framework keeps for itself stay out. Without that record the condition is not met, also not with `missing`. Only the record itself starts a rule. When the customer changes, nothing starts for the orders.
+
+**A button.** `{"kind": "button", "label": "Ask for approval", "roles": ["sales"]}` puts a button on the records that meet the conditions, for the roles you name. Show it with `buttons`:
+
+```html
+{{range buttons "orders" .id}}<form method="post" action="/api/automations/press">
+  <input type="hidden" name="id" value="{{.id}}"><input type="hidden" name="record" value="orders/{{$.id}}">
+  <button {{if .busy}}disabled{{end}}>{{.label}}</button></form>{{end}}
+```
+
+Whoever presses it has to see the record. The steps go further than the role itself may, so the maker of the rule decides who gets that. The run says who pressed, and until it is done the button cannot be pressed again for that record.
+
+**Waiting.** `{"do": "wait", "days": 3}` or `"hours": 4` holds a run up between two steps. `{"do": "wait", "field": "sor_due", "days": -2}` waits until two days before a date of the record, and moves along when somebody changes that date. A date that has passed holds up nothing, and without a date the rest does not happen. A wait stands between steps, not inside a branch.
+
+- What came before the wait is saved, and the run rests with the steps it still has. A rule that somebody changes meanwhile does not change them.
+- After the wait, the record has to meet the conditions still, and a value in `to` has to be there still. A condition that the earlier steps ended themselves no longer counts, so a rule for new work can open it first.
+- When the same change starts the rule again for a record, the new run takes the place of the one that waits. Runs that the calendar starts stay apart.
+- Switching a rule off ends what waits. A server that was off goes on with what is due.
+- A run that fails after a wait goes on from there when somebody runs it again.
 
 **Emails.** `email` needs the emails of the section above. It takes a `subject` and a `text` with values in braces, `"document": true` for the PDF, and addresses in `to`. Without `to` it goes to the contact of the record. The email waits in the same queue as one that somebody writes, and it is saved together with the other steps, so it never goes out for a change that failed. A rule sends up to 500 emails a day and three about one record. They carry `Auto-Submitted: auto-generated`, so that answering machines keep quiet. Add an optional text field to your emails and name it as `Rule` under `Mail.Emails`, so that an email says which automation wrote it. The step is offered only with that field.
 

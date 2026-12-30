@@ -50,9 +50,13 @@ type AutomationRuns struct {
 	Through string
 	// Detail says what a run did, or why it could not.
 	Detail string
+	// Until is when a run that waits goes on, and Left holds the steps it still
+	// has. Leave both out when rules do not wait.
+	Until string `json:"Until,omitempty"`
+	Left  string `json:"Left,omitempty"`
 }
 
-// automation is a rule as it is stored.
+// automation is a rule as it is stored. as it is stored.
 type automation struct {
 	// Of names the records. It is empty for a rule that follows the calendar and
 	// only adds something new.
@@ -84,7 +88,7 @@ type automationTest struct {
 	Values []string `json:"values,omitempty"`
 }
 type automationStep struct {
-	// Do is set, turns, run, create, write, email, call, event or choose.
+	// Do is set, turns, run, create, write, email, call, event, wait or choose.
 	Do string `json:"do"`
 	// Values are what set and create fill in. A text such as $tsk_name takes a
 	// value of the record, and $in7days a day from now.
@@ -110,6 +114,10 @@ type automationStep struct {
 	Send    []automationPart `json:"send,omitempty"`
 	// Event is what an event holds. Its Service gets it.
 	Event *eventStep `json:"event,omitempty"`
+	// Days and Hours are how long a step waits. With a date in Field, Days
+	// moves the end away from it: -2 is two days before that date.
+	Days  int `json:"days,omitempty"`
+	Hours int `json:"hours,omitempty"`
 	// Branches are for choose. The first one that fits does its steps, and the
 	// others do nothing.
 	Branches []automationBranch `json:"branches,omitempty"`
@@ -170,8 +178,15 @@ func (a *Engine) checkAutomations() error {
 			return e
 		}
 	}
-	if states := a.resource(n.Resource).field(n.Status).Enum; !slices.Equal(states, automationStates) {
-		return fmt.Errorf("%s needs the values %v", n.Status, automationStates)
+	wanted := automationStates
+	if n.Until != "" || n.Left != "" {
+		if e := a.checkKept("automations", n.Resource, []wantedField{{n.Until, "string", "", false, true, ""}, {n.Left, "string", "", false, true, ""}}); e != nil {
+			return e
+		}
+		wanted = append(slices.Clone(wanted), runPaused)
+	}
+	if states := a.resource(n.Resource).field(n.Status).Enum; !slices.Equal(states, wanted) {
+		return fmt.Errorf("%s needs the values %v", n.Status, wanted)
 	}
 	if e := a.checkServices(); e != nil {
 		return e
@@ -205,6 +220,7 @@ type automating struct {
 	rules, runs                            *Resource
 	name, on, rule, person, since          string
 	of, about, status, at, through, detail string
+	until, left                            string
 }
 
 func (a *Engine) automating() *automating {
@@ -215,9 +231,13 @@ func (a *Engine) automating() *automating {
 	full := a.writer()
 	u, n := full.resource(c.Rules.Resource), full.resource(c.Runs.Resource)
 	k := func(r *Resource, name string) string { return r.field(name).Key }
-	return &automating{Automations: c, full: full, rules: u, runs: n,
+	out := &automating{Automations: c, full: full, rules: u, runs: n,
 		name: k(u, c.Rules.Name), on: k(u, c.Rules.On), rule: k(u, c.Rules.Rule), person: k(u, c.Rules.Person), since: k(u, c.Rules.Since),
 		of: k(n, c.Runs.Rule), about: k(n, c.Runs.About), status: k(n, c.Runs.Status), at: k(n, c.Runs.At), through: k(n, c.Runs.Through), detail: k(n, c.Runs.Detail)}
+	if c.waits() {
+		out.until, out.left = k(n, c.Runs.Until), k(n, c.Runs.Left)
+	}
+	return out
 }
 
 func (c *automating) read(x Row) (automation, error) {
@@ -336,7 +356,13 @@ func countSteps(list []automationStep) int {
 }
 
 func (a *Engine) proveSteps(r *Resource, list []automationStep, inside bool) error {
-	for _, step := range list {
+	for i, step := range list {
+		if step.Do == "wait" {
+			if e := a.proveWait(r, step, i == len(list)-1, inside); e != nil {
+				return e
+			}
+			continue
+		}
 		if r == nil && step.Do != "create" && step.Do != "call" {
 			return fmt.Errorf("without records, an automation can only add something new or call a service")
 		}
@@ -533,7 +559,7 @@ func (a *Engine) tested(r *Resource, name string) (link, f *Field) {
 		return nil, r.fieldOrNil(name)
 	}
 	link = r.fieldOrNil(near)
-	if !a.leads(link) {
+	if !a.looksThrough(link) {
 		return nil, nil
 	}
 	g := a.resource(link.Ref).fieldOrNil(there)
@@ -545,9 +571,9 @@ func (a *Engine) tested(r *Resource, name string) (link, f *Field) {
 	return link, &far
 }
 
-// leads tells whether conditions can look at the record that a link names. What
+// looksThrough tells whether conditions can look at the record that a link names. What
 // is known about people stays out, and so do records with rights of their own.
-func (a *Engine) leads(link *Field) bool {
+func (a *Engine) looksThrough(link *Field) bool {
 	return testable(link) && link.Ref != "" && link.Many == "" && link.Ref != a.config.IdentityResource && a.resource(link.Ref) != nil && !slices.Contains(a.guarded(), link.Ref)
 }
 
@@ -669,6 +695,16 @@ func (a *Engine) queueRuns(s *State) error {
 	if len(rules) == 0 {
 		return nil
 	}
+	for _, route := range slices.Sorted(maps.Keys(rules)) {
+		if route == "" || !a.automates(route) {
+			continue
+		}
+		for _, id := range slices.Sorted(maps.Keys(s.touched[route])) {
+			if e := a.moveWaits(s, c, a.resource(route), id); e != nil {
+				return e
+			}
+		}
+	}
 	through := wordsOf(a.chain)
 	if len(through) >= mostThrough {
 		return nil
@@ -735,10 +771,10 @@ func (a *Engine) presses(x automation) bool {
 	return a.policy == nil || slices.Contains(x.When.Roles, a.actor.Role)
 }
 
-// busy tells whether a rule still has to run for a record.
+// busy tells whether a rule still has to run for a record, or waits in it.
 func (c *automating) busy(s *State, rule int, about string) bool {
 	return slices.ContainsFunc(s.where(c.runs.Route, c.about, about), func(x Row) bool {
-		return num(x[c.of]) == rule && x[c.status] == runWaiting
+		return num(x[c.of]) == rule && (x[c.status] == runWaiting || x[c.status] == runPaused)
 	})
 }
 
@@ -846,7 +882,7 @@ func (a *Engine) runAutomations() (bool, error) {
 		return false, e
 	}
 	at := fmt.Sprintf("%d %d %s", a.version, a.state.Revision, a.day(0))
-	idle := a.config.Automations == nil || a.automatedAt == at
+	idle := a.config.Automations == nil || a.automatedAt == at && (a.wakesAt == "" || a.wakesAt > instant(a.now()))
 	release()
 	if idle {
 		return false, nil
@@ -868,13 +904,17 @@ func (a *Engine) runAutomations() (bool, error) {
 	if e = a.queueDays(c); e != nil {
 		return false, e
 	}
+	if e = a.wakeRuns(c); e != nil {
+		return false, e
+	}
 	list := c.waitingRuns(&a.state)
 	for _, run := range list[:min(len(list), atOnce)] {
 		if e = a.automate(c, num(run["id"])); e != nil {
 			return false, e
 		}
 	}
-	if len(c.waitingRuns(&a.state)) > 0 {
+	// What ran can wait now. The next round looks when that ends.
+	if len(list) > 0 {
 		return true, nil
 	}
 	a.automatedAt = fmt.Sprintf("%d %d %s", a.version, a.state.Revision, a.day(0))
@@ -891,37 +931,54 @@ func (a *Engine) automate(c *automating, id int) error {
 	a.actor.Login = argString(rule, c.name) + " (automation)"
 	a.chain = strings.Join(append(wordsOf(argString(run, c.through)), fmt.Sprint(num(rule["id"]))), ",")
 	defer func() { a.chain = "" }()
-	finish := func(s *State, status string, lines ...string) error {
-		text := []rune(strings.Join(lines, "\n"))
-		in := Row{c.runs.prefix() + "_version": s.find(c.runs.Route, id)["version"], c.Runs.Status: status, c.Runs.At: a.now().UTC().Format(time.RFC3339Nano), c.Runs.Detail: nil}
-		if limit := cmp.Or(c.runs.field(c.Runs.Detail).Limit, 4000); len(text) > 0 {
-			in[c.Runs.Detail] = string(text[:min(len(text), limit)])
-		}
-		_, e := c.full.applyOperation(s, *c.runs, id, in, false, keptAction)
+	finish := func(s *State, x outcome) error {
+		e := c.mark(s, id, x)
 		if e == nil {
 			c.forget(s, num(rule["id"]))
 		}
 		return e
 	}
-	// A person who switched the rule off does not want what still waits.
-	status, lines, failure := runSkipped, []string{"The automation was switched off"}, error(nil)
 	s := a.state.clone()
 	a.untold = nil
-	if rule[c.on] == true {
-		status, lines, failure = a.obey(&s, c, run, rule)
+	left, failure := c.remainsOf(run)
+	// A person who switched the rule off does not want what still waits.
+	x := outcome{status: runSkipped, lines: []string{"The automation was switched off"}}
+	if left != nil {
+		x.lines = append(slices.Clip(left.Lines), x.lines...)
+	}
+	if failure == nil && rule[c.on] == true {
+		if x, failure = a.obey(&s, c, run, rule, left); failure == nil && x.status == runPaused && left == nil {
+			failure = a.takePlace(&s, c, run, rule)
+		}
 	}
 	if failure == nil {
-		if failure = finish(&s, status, lines...); failure == nil {
+		if failure = finish(&s, x); failure == nil {
 			if failure = a.commit(s); failure == nil {
 				return a.tellNow()
 			}
 		}
 	}
 	s = a.state.clone()
-	if e := finish(&s, runFailed, a.inWords(failure.Error())); e != nil {
+	// It can go again from where it stood. What it did before a wait stays.
+	x = outcome{status: runFailed, lines: []string{a.inWords(failure.Error())}, rest: left}
+	if left != nil && len(left.Lines) > 0 {
+		x.lines = append(append(x.lines, "Done before that:"), left.Lines...)
+	}
+	if e := finish(&s, x); e != nil {
 		return e
 	}
 	return a.commit(s)
+}
+
+// takePlace ends an earlier wait of the same rule for the same record, so that
+// two changes in a row do not both lead to a reminder. What the calendar starts
+// comes back by itself and stays apart.
+func (a *Engine) takePlace(s *State, c *automating, run, rule Row) error {
+	x, e := c.read(rule)
+	if e != nil || x.When.Kind == "every" || x.When.Kind == "date" {
+		return e
+	}
+	return c.endWaits(s, num(rule["id"]), argString(run, c.about), num(run["id"]), "It started again for this record")
 }
 
 type untold struct {
@@ -1010,32 +1067,35 @@ func (a *Engine) broken() []Row {
 }
 
 // obey takes the steps of a rule on a copy of the workspace.
-func (a *Engine) obey(s *State, c *automating, run, rule Row) (string, []string, error) {
+func (a *Engine) obey(s *State, c *automating, run, rule Row, left *remains) (outcome, error) {
+	if left != nil {
+		return a.goOn(s, c, run, rule, *left)
+	}
 	x, e := c.read(rule)
 	if e == nil {
 		// Fields and lists can go away after somebody made the rule.
 		e = a.proveAutomation(x)
 	}
 	if e != nil {
-		return "", nil, e
+		return outcome{}, e
 	}
 	route, id := splitRecord(run[c.about])
 	r := a.resource(route)
 	if x.Of != "" {
 		row := s.find(route, id)
 		if row == nil {
-			return runSkipped, []string{"The record is not there any more"}, nil
+			return outcome{status: runSkipped, lines: []string{"The record is not there any more"}}, nil
 		}
 		// Somebody may have changed it since.
 		if !a.meets(s, r, x, row) {
-			return runSkipped, []string{"The record did not meet the conditions any more"}, nil
+			return outcome{status: runSkipped, lines: []string{"The record did not meet the conditions any more"}}, nil
 		}
 	}
-	lines, e := a.takeSteps(s, c, r, id, run, rule, x.Then)
-	if e != nil {
-		return "", nil, e
+	rest := remains{Any: x.Any, If: x.If, Then: x.Then}
+	if x.When.Kind == "changed" && len(x.When.To) > 0 {
+		rest.To = []automationTest{{Field: x.When.Field, Op: "eq", Values: x.When.To}}
 	}
-	return runDone, lines, nil
+	return a.takeUntilWait(s, c, r, id, run, rule, rest)
 }
 
 // takeSteps says what it did, also when a later step fails.
@@ -1084,9 +1144,6 @@ func (a *Engine) nextInTurn(s *State, c *automating, rule any, people []int) int
 		names[gaveTo+a.named(id)] = i
 	}
 	for _, y := range slices.Backward(s.where(c.runs.Route, c.of, rule)) {
-		if y[c.status] != runDone {
-			continue
-		}
 		for _, line := range slices.Backward(strings.Split(argString(y, c.detail), "\n")) {
 			if i, ok := names[line]; ok {
 				return people[(i+1)%len(people)]
@@ -1138,6 +1195,9 @@ func (a *Engine) takeStep(s *State, c *automating, r *Resource, row, run, rule R
 		return a.callFor(s, c, r, row, run, rule, step)
 	case "event":
 		return a.sendEvent(s, c, r, row, run, rule, step)
+	case "wait":
+		// Only a trial comes here. It shows what follows as well.
+		return label(a.waitWords(r, step)), nil
 	case "write":
 		text := inBraces.ReplaceAllStringFunc(step.Text, func(m string) string {
 			f := r.spoken(m)
