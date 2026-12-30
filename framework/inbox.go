@@ -461,6 +461,11 @@ func (a *Engine) inbox() Row {
 		add(unsent, x)
 	}
 	finish(unsent)
+	wants := begin("support", a.say("Support asks for access"), "/inbox?source=support")
+	for _, x := range a.supportWaiting() {
+		add(wants, x)
+	}
+	finish(wants)
 	undone := begin("schedules", a.say("Schedules with a problem"), "/inbox?source=schedules")
 	for _, x := range a.stuck() {
 		add(undone, x)

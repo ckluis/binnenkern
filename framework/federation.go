@@ -126,7 +126,7 @@ func Fleet(hosts map[string]*Engine) (http.Handler, error) {
 			return
 		}
 		// The answer of an identity provider comes from another site.
-		answer := hosts[host].takesAnswers(r)
+		answer := hosts[host].takesAnswers(r) || hosts[host].takesSupportKey(r)
 		if origin := r.Header.Get("Origin"); !answer && origin != "" && origin != "https://"+r.Host && origin != "http://"+r.Host {
 			http.Error(w, "Invalid origin", 403)
 			return

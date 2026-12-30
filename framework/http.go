@@ -66,12 +66,16 @@ func (root *Engine) Handler() http.Handler {
 	serve := func(w http.ResponseWriter, r *http.Request, alone bool) {
 		started := time.Now()
 		w = &spokenWriter{ResponseWriter: w, texts: root.guest(r), others: root.spokenHere()}
-		if root.picksLanguage(w, r) {
-			return
-		}
 		w.Header().Set("Cache-Control", "no-store")
 		w.Header().Set("Content-Security-Policy", "default-src 'self'; frame-ancestors 'none'; object-src 'none'; base-uri 'none'; form-action 'self'")
 		w.Header().Set("X-Content-Type-Options", "nosniff")
+		// Support gets nothing else than its own pages from here on.
+		if root.supportGate(w, r, files, alone) {
+			return
+		}
+		if root.picksLanguage(w, r) {
+			return
+		}
 		// People outside get nothing else from here on, whatever they ask for.
 		if root.portalHTTP(w, r, alone) || root.doorHTTP(w, r, alone) {
 			return
@@ -361,7 +365,7 @@ func (root *Engine) Handler() http.Handler {
 			a.calculateHTTP(w, r)
 			return
 		}
-		if a.exportHTTP(w, r, !reader) || a.importHTTP(w, r, !reader) || a.printHTTP(w, r, !reader) || a.viewsHTTP(w, r, !reader) || a.ownReportsHTTP(w, r, !reader) || a.ownPagesHTTP(w, r, !reader) || a.inboxHTTP(w, r, !reader) || a.discussionsHTTP(w, r, !reader) || a.writingHTTP(w, r, !reader) || a.canvasHTTP(w, r, !reader) || a.assistantHTTP(w, r, !reader) || a.calendarHTTP(w, r, !reader) || a.dailyRatesHTTP(w, r, !reader) || a.filesHTTP(w, r, !reader) || a.mailHTTP(w, r, !reader) || a.languageHTTP(w, r) || a.textsHTTP(w, r, !reader) || a.schedulesHTTP(w, r, !reader) || a.automationsHTTP(w, r, !reader) || a.saveRulesHTTP(w, r, !reader) || a.weekHTTP(w, r, !reader) || a.rosterHTTP(w, r, !reader) || a.combinationsHTTP(w, r, !reader) || a.companiesHTTP(w, r, !reader) || a.ownHTTP(w, r, !reader) || a.ownListsHTTP(w, r, !reader) || a.commandsHTTP(w, r, !reader) || a.relationsHTTP(w, r, !reader) || a.mergesHTTP(w, r, !reader) || a.movesHTTP(w, r, !reader) || a.movedOn(w, r) {
+		if a.exportHTTP(w, r, !reader) || a.importHTTP(w, r, !reader) || a.printHTTP(w, r, !reader) || a.viewsHTTP(w, r, !reader) || a.ownReportsHTTP(w, r, !reader) || a.ownPagesHTTP(w, r, !reader) || a.inboxHTTP(w, r, !reader) || a.discussionsHTTP(w, r, !reader) || a.writingHTTP(w, r, !reader) || a.canvasHTTP(w, r, !reader) || a.assistantHTTP(w, r, !reader) || a.calendarHTTP(w, r, !reader) || a.dailyRatesHTTP(w, r, !reader) || a.filesHTTP(w, r, !reader) || a.mailHTTP(w, r, !reader) || a.languageHTTP(w, r) || a.textsHTTP(w, r, !reader) || a.schedulesHTTP(w, r, !reader) || a.automationsHTTP(w, r, !reader) || a.saveRulesHTTP(w, r, !reader) || a.supportAccessHTTP(w, r, !reader) || a.weekHTTP(w, r, !reader) || a.rosterHTTP(w, r, !reader) || a.combinationsHTTP(w, r, !reader) || a.companiesHTTP(w, r, !reader) || a.ownHTTP(w, r, !reader) || a.ownListsHTTP(w, r, !reader) || a.commandsHTTP(w, r, !reader) || a.relationsHTTP(w, r, !reader) || a.mergesHTTP(w, r, !reader) || a.movesHTTP(w, r, !reader) || a.movedOn(w, r) {
 			return
 		}
 		if a.policy != nil && r.Method == "GET" && a.rolePage(w, r) {
@@ -546,12 +550,22 @@ func (root *Engine) Handler() http.Handler {
 		}
 		root.attempt(w, r, serve)
 	}))
+	first := one
 	if root.group != nil {
 		one = root.group.handler(one)
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if root.takesAnswers(r) {
 			root.samlHTTP(&spokenWriter{ResponseWriter: w, texts: root.guest(r), others: root.spokenHere()}, r)
+			return
+		}
+		if root.takesSupportKey(r) {
+			root.supportEnters(w, r)
+			return
+		}
+		if root.supportToken(r) != "" {
+			// Support never gets to another company of the same workspace.
+			first.ServeHTTP(w, r)
 			return
 		}
 		one.ServeHTTP(w, r)

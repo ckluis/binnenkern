@@ -31,6 +31,8 @@ type Identity struct {
 	// Companies are the words of the companies somebody works in, and first for
 	// the first one. Without any it is the first one only. See Companies.
 	Companies []string `json:"Companies,omitempty"`
+	// Support is the approved visit of somebody who runs the service.
+	Support *supportVisit `json:"-"`
 }
 type ActionGate struct {
 	Scope, Explanation string
@@ -78,6 +80,8 @@ type Policy struct {
 	// records, also those the role cannot open. A subject that links to a user
 	// keeps the role to its own figures and those of its team.
 	Figures map[string]string `json:"Figures,omitempty"`
+	// masked lists texts that are there and say nothing. See Support.
+	masked map[string][]string
 	// apart lists what a private group can keep from this role.
 	apart []string
 }
@@ -255,6 +259,16 @@ func (a *Engine) as(id Identity) *Engine {
 	b.opt.Dir = a.opt.Dir
 	spoken := b.inLanguage()
 	policy = b.config.Policies[id.Role]
+	key := id.Role
+	if id.Support != nil {
+		// From here on the role can look and not touch.
+		policy = a.supportPolicy(policy, id.Support)
+		b.config = supportConfig(b.config)
+		key += " of support"
+		if id.Support.Personal {
+			key += " with names"
+		}
+	}
 	b.opt.AppPrefix = a.opt.AppPrefix
 	b.opt.Release = a.opt.Release
 	b.opt.Operations = a.opt.Operations
@@ -288,7 +302,7 @@ func (a *Engine) as(id Identity) *Engine {
 		}
 		return b
 	}
-	catalog, model := a.roleModel(b, id.Role, policy)
+	catalog, model := a.roleModel(b, key, policy)
 	b.model = model
 	visible := map[string]func(Row) bool{}
 	for _, res := range catalog {
@@ -338,7 +352,7 @@ func (a *Engine) as(id Identity) *Engine {
 		}
 	}
 	scope := &scoped{root: a.state, seen: map[string]map[int]Row{}, list: map[string][]Row{}}
-	if c := a.planner(); c != nil {
+	if c := a.planner(); c != nil && id.Support == nil {
 		c.openTo(id.User, visible, scope)
 	}
 	for route := range a.config.Tied {
@@ -373,6 +387,11 @@ func (a *Engine) as(id Identity) *Engine {
 		y := b.projection(*a.resource(route), x, false, true)
 		for _, name := range policy.Hidden[route] {
 			delete(y, a.resource(route).field(name).Key)
+		}
+		for _, name := range policy.masked[route] {
+			if f := a.resource(route).field(name); y[f.Key] != nil {
+				y[f.Key] = "[masked]"
+			}
 		}
 		return y
 	}
@@ -467,11 +486,16 @@ func (a *Engine) roleModel(reader *Engine, role string, policy Policy) (catalog,
 
 // trim takes the fields out of a resource that a role does not see.
 func (p Policy) trim(r Resource) Resource {
-	hidden := p.Hidden[r.Route]
-	if len(hidden) == 0 {
+	hidden, masked := p.Hidden[r.Route], p.masked[r.Route]
+	if len(hidden)+len(masked) == 0 {
 		return r
 	}
 	r.Fields = slices.DeleteFunc(slices.Clone(r.Fields), func(f Field) bool { return slices.Contains(hidden, f.Name) })
+	for i, f := range r.Fields {
+		if slices.Contains(masked, f.Name) {
+			r.Fields[i] = supportField(f)
+		}
+	}
 	return r
 }
 

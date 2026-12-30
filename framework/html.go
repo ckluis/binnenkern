@@ -451,6 +451,9 @@ func (t *templates) page(text string) (*template.Template, error) {
 // templates prepares the components. The fingerprint names their exact text.
 func (a *Engine) templates(v *view, ctx Row, fingerprint io.Writer) (*templates, error) {
 	funcs := v.functions(ctx)
+	if a.actor.Support != nil {
+		a.forSupport(funcs)
+	}
 	takeLists(funcs)
 	maps.Copy(funcs, template.FuncMap{"plain": plain, "readable": a.readable, "show": a.fieldMeasure, "usd": a.usd, "tr": a.tr, "measure": a.display, "lang": func(any) string { return a.execution().Language }, "direction": func(any) string { return a.execution().Direction }})
 	files, e := a.components()
@@ -464,7 +467,12 @@ func (a *Engine) templates(v *view, ctx Row, fingerprint io.Writer) (*templates,
 	if e != nil {
 		return nil, e
 	}
-	return &templates{a: a, set: template.New("").Funcs(funcs).Option("missingkey=error"), funcs: funcs, trees: trees}, nil
+	absent := "missingkey=error"
+	if a.actor.Support != nil {
+		// What support does not see is not there, so a page goes on without it.
+		absent = "missingkey=zero"
+	}
+	return &templates{a: a, set: template.New("").Funcs(funcs).Option(absent), funcs: funcs, trees: trees}, nil
 }
 func (a *Engine) page(w http.ResponseWriter, r *http.Request, parts []string) {
 	if len(parts) > 2 || !ident.MatchString(parts[0]) {

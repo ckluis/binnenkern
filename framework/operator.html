@@ -11,6 +11,16 @@ main{padding-top:4vh}summary{cursor:pointer;font-weight:550}summary:hover,a:hove
 <form action="/support" method="post"><input type="hidden" name="tenant" value="{{.Tenant}}"><input type="hidden" name="grant" value="{{.Grant}}"><label>Reply <select name="reply" style="max-width:55vw"><option value="">Refresh only</option>{{range $code,$text:=.Replies}}<option value="{{$code}}">{{$text}}</option>{{end}}</select></label><button>Update case</button></form>
 {{if .Frames}}<h3>Approved interaction history</h3><small>Session wireframes in chronological order. Interactions may span multiple records.</small>
 <section>{{range .Frames}}<div><svg viewBox="0 0 100 100" aria-hidden="true">{{range .Frame.Boxes}}<rect x="{{index . 1}}" y="{{index . 2}}" width="{{index . 3}}" height="{{index . 4}}" fill="#eef1f5" stroke="#737e8a" stroke-width=".6"/>{{end}}<circle cx="{{.Frame.X}}" cy="{{.Frame.Y}}" r="3" fill="#fa632c"/></svg>{{.Frame.Kind}} · {{.Frame.Target}}<small>{{.At.UTC.Format "15:04:05 UTC"}}</small></div>{{end}}</section>{{end}}{{end}}<p><a href="/">Return to portfolio</a></p>
+{{else if .Ask}}{{$place:=.Place}}<h1>{{.Place}}</h1><p>Look at the pages of this company, after one of its administrators says yes. Looking is all you can do, and the company sees which pages you opened.</p>
+{{with .Ask.Wrong}}<aside role="alert">{{.}}</aside>{{end}}
+{{if .Enter}}<form method="post" action="{{.Enter}}"><input type="hidden" name="key" value="{{.Ask.Key}}"><button>Enter the workspace now</button><small>This button works once, for a minute.</small></form>{{end}}
+<h3>Ask for access</h3><form method="post" action="/visits"><input type="hidden" name="do" value="ask"><input type="hidden" name="tenant" value="{{.Place}}">
+<label>Case <input name="ticket" required maxlength="48" pattern="[a-zA-Z0-9_.\-]+"></label><label>Why <input name="reason" required minlength="5" maxlength="300" size="40"></label>
+<label>Minutes <input type="number" name="minutes" min="15" max="480" value="60" required></label><button>Ask the company</button></form>
+<h3>Your requests</h3>{{range .Ask.Visits}}<article><div>{{.Ticket}}<small>{{.Reason}}</small></div><div>{{.State}}<small>{{if eq .State "open"}}until {{.Until.UTC.Format "02 Jan 15:04 UTC"}}, as {{.Role}}{{else}}asked {{.Asked.UTC.Format "02 Jan 15:04 UTC"}} for {{.Minutes}} minutes{{end}}</small></div>
+{{if eq .State "open"}}<form method="post" action="/visits"><input type="hidden" name="do" value="open"><input type="hidden" name="tenant" value="{{$place}}"><input type="hidden" name="visit" value="{{.ID}}"><button>Open</button></form>{{end}}
+{{if or (eq .State "open") (eq .State "asked")}}<form method="post" action="/visits"><input type="hidden" name="do" value="leave"><input type="hidden" name="tenant" value="{{$place}}"><input type="hidden" name="visit" value="{{.ID}}"><button>{{if eq .State "open"}}End it{{else}}Withdraw{{end}}</button></form>{{end}}</article>{{else}}<p>You have not asked this company yet.</p>{{end}}
+<p><a href="/">Return to portfolio</a></p>
 {{else if .Notice}}<aside>{{.Notice}}</aside><a href="/">Return to portfolio</a>
 {{else if .Directives}}<h1>Rollout results</h1>
 {{range .Directives}}<article><div><h2>{{.Tenant}}</h2>{{.Target}} · {{.Percent}}%</div><b>{{.Status}}</b></article>{{end}}
@@ -28,7 +38,7 @@ main{padding-top:4vh}summary{cursor:pointer;font-weight:550}summary:hover,a:hove
 <div>{{.Misses}} / {{.Trials}} missed<small>{{.Feedback}} feedback items</small></div>
 <div>{{.Pending}} jobs pending<small>{{.Failed}} failed · {{.Dead}} dead · {{.Overdue}} late</small></div>
 <div>{{if eq $.Role "operations"}}{{price .MRR}} / mo{{else}}Report time{{end}}<small>{{.At.UTC.Format "02 Jan 15:04:05"}}</small></div>
-{{if eq $.Role "support"}}<form action="/support" method="post"><input type="hidden" name="tenant" value="{{.Tenant}}"><input type="number" required min="1" name="grant" placeholder="Grant ID" aria-label="Grant ID for {{.Tenant}}"><button>Inspect record</button></form>
+{{if eq $.Role "support"}}<form action="/support" method="post"><input type="hidden" name="tenant" value="{{.Tenant}}"><input type="number" required min="1" name="grant" placeholder="Grant ID" aria-label="Grant ID for {{.Tenant}}"><button>Inspect record</button></form><a href="/visits?tenant={{.Tenant}}">Look at the workspace</a>
 {{else}}<details><summary>Controls · {{.Tenant}}</summary>
 {{range .Features}}<form method="post" action="/rollout"><input type="hidden" name="tenant" value="{{$tenant.Tenant}}"><input type="hidden" name="key" value="{{.Key}}"><input type="hidden" name="target" value="{{.Target}}"><input type="hidden" name="catalog" value="{{$tenant.Catalog}}"><input type="hidden" name="generation" value="{{.Generation}}">
 <div><b>{{.Key}} · {{if .Enabled}}on{{else}}off{{end}}</b><small>{{.Target}} · version {{.Generation}}</small></div>

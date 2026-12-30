@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"html/template"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"slices"
@@ -39,6 +40,7 @@ type fleetCall struct {
 	Grant                int64
 	Report               *TenantReport
 	Record               *SupportRecord
+	Ask                  *SupportAsk
 	Err                  error
 }
 type TenantReport struct {
@@ -100,7 +102,7 @@ func (a *Engine) operatorDDL(ctx context.Context, tx *sql.Tx) error {
  CREATE INDEX IF NOT EXISTS case_events ON @operator_audit(grant_id,id);
  CREATE TABLE IF NOT EXISTS @operator_control(
  singleton boolean primary key check(singleton), paused boolean not null default false);
- INSERT INTO @operator_control(singleton) VALUES(true) ON CONFLICT DO NOTHING;`, "@", a.db.schema))
+ INSERT INTO @operator_control(singleton) VALUES(true) ON CONFLICT DO NOTHING;`+supportTables, "@", a.db.schema))
 	return e
 }
 func (a *Engine) operatorLog(ctx context.Context, tx *sql.Tx, actor, action string, grant int64) error {
@@ -307,6 +309,9 @@ func (a *Engine) operate(ctx context.Context, c *fleetCall) error {
 		c.Report, e = a.fleetReport(ctx)
 		return e
 	}
+	if c.Op == "visit" {
+		return a.deskVisit(ctx, c)
+	}
 	tx, e := a.db.BeginTx(ctx, nil)
 	if e != nil {
 		return e
@@ -403,6 +408,9 @@ type operatorPage struct {
 	Record               *SupportRecord
 	Total, Misses, Count int
 	Suppressed           bool
+	Ask                  *SupportAsk
+	// Place is the tenant that support looks at, and Enter its address.
+	Place, Enter string
 }
 
 //go:embed operator.html
@@ -443,12 +451,7 @@ func OperatorFleet(next http.Handler, hosts map[string]string, d OperatorDirecto
 		users[u.Login] = u
 		secrets[u.Secret] = true
 	}
-	return http.NewCrossOriginProtection().Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		host := strings.ToLower(strings.Split(r.Host, ":")[0])
-		if host != d.Host {
-			next.ServeHTTP(w, r)
-			return
-		}
+	desk := http.NewCrossOriginProtection().Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
 		w.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'")
 		w.Header().Set("Referrer-Policy", "no-referrer")
@@ -471,7 +474,7 @@ func OperatorFleet(next http.Handler, hosts map[string]string, d OperatorDirecto
 		}
 		ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
 		defer cancel()
-		call := func(k, op string, id int64, change ...*Directive) *fleetCall {
+		call := func(k, op string, id int64, change ...any) *fleetCall {
 			c := &fleetCall{Tenant: k, Op: op, Grant: id, Operator: u.Login, Err: forbidden}
 			if !slices.Contains(u.Tenants, k) || ctx.Err() != nil {
 				return c
@@ -480,7 +483,8 @@ func OperatorFleet(next http.Handler, hosts map[string]string, d OperatorDirecto
 				c.Reply = r.PostForm.Get("reply")
 			}
 			if len(change) == 1 {
-				c.Directive = change[0]
+				c.Directive, _ = change[0].(*Directive)
+				c.Ask, _ = change[0].(*SupportAsk)
 			}
 			target := directory[k]
 			req := &http.Request{Method: "GET", URL: &url.URL{Path: "/"}, Host: target, Header: make(http.Header)}
@@ -618,6 +622,37 @@ func OperatorFleet(next http.Handler, hosts map[string]string, d OperatorDirecto
 			if op == "pause" {
 				p.Notice = "Automation paused. Only a tenant administrator can resume writes."
 			}
+		case u.Role == "support" && r.URL.Path == "/visits" && (r.Method == "GET" || r.Method == "POST"):
+			p.Ask, p.Place = &SupportAsk{Do: "look"}, r.URL.Query().Get("tenant")
+			if r.Method == "POST" {
+				r.Body = http.MaxBytesReader(w, r.Body, 4096)
+				if r.Header.Get("Origin") == "" || r.ParseForm() != nil {
+					result(w, nil, forbidden)
+					return
+				}
+				form := r.PostForm
+				p.Place = form.Get("tenant")
+				minutes, _ := strconv.Atoi(form.Get("minutes"))
+				visit, _ := strconv.ParseInt(form.Get("visit"), 10, 64)
+				p.Ask = &SupportAsk{Do: form.Get("do"), Ticket: form.Get("ticket"), Reason: form.Get("reason"), Minutes: minutes, Visit: visit}
+			}
+			if c := call(p.Place, "visit", 0, p.Ask); c.Err != nil {
+				result(w, nil, forbidden)
+				return
+			}
+			if p.Ask.Key != "" {
+				// The browser takes the key to the workspace itself.
+				place := directory[p.Place]
+				if _, port, e := net.SplitHostPort(r.Host); e == nil {
+					place += ":" + port
+				}
+				scheme := "http://"
+				if r.TLS != nil || r.Header.Get("X-Forwarded-Proto") == "https" || strings.HasPrefix(r.Header.Get("Origin"), "https://") {
+					scheme = "https://"
+				}
+				p.Enter = scheme + place + "/support/enter"
+				w.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; form-action 'self' "+scheme+place+"; frame-ancestors 'none'; base-uri 'none'")
+			}
 		default:
 			http.NotFound(w, r)
 			return
@@ -628,7 +663,16 @@ func OperatorFleet(next http.Handler, hosts map[string]string, d OperatorDirecto
 		}
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		operatorPageTemplate.Execute(w, p)
-	})), nil
+	}))
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.ToLower(strings.Split(r.Host, ":")[0]) != d.Host {
+			// A workspace looks itself where a request comes from, because some
+			// have to come from elsewhere, such as the key of support.
+			next.ServeHTTP(w, r)
+			return
+		}
+		desk.ServeHTTP(w, r)
+	}), nil
 }
 
 // Only a named tenant administrator can approve a support session or lift a pause.

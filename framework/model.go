@@ -292,6 +292,8 @@ type Config struct {
 	Companies *Companies `json:"Companies,omitempty"`
 	// SignUp says with what a workspace starts that somebody makes without help.
 	SignUp *SignUp `json:"SignUp,omitempty"`
+	// Support lets whoever runs the service look, once a company says yes.
+	Support *Support `json:"Support,omitempty"`
 	// Schedules run actions on a date or by the calendar.
 	Schedules *Schedules `json:"Schedules,omitempty"`
 	// SaveRules are rules of an administrator that refuse a record.
@@ -1360,6 +1362,9 @@ func (a *Engine) checkModel() error {
 		return err
 	}
 	if err := a.checkSchedules(); err != nil {
+		return err
+	}
+	if err := a.checkSupport(); err != nil {
 		return err
 	}
 	if err := a.checkSaveRules(); err != nil {

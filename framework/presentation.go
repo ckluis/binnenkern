@@ -273,6 +273,12 @@ func (a *Engine) refusing(r Resource, x Row, e error) error {
 func (a *Engine) readTitle(r Resource, x Row) string { return a.titleFor(r, x, true) }
 
 func (a *Engine) titleFor(r Resource, x Row, reader bool) string {
+	if a.actor.Support != nil {
+		// Whoever asks, support reads a title from its own masked copy.
+		if x = a.state.find(r.Route, num(x["id"])); x == nil {
+			return "[masked]"
+		}
+	}
 	if peers := a.peersOf(r.Route, x); peers != nil && a.actor.User > 0 {
 		return a.directName(peers)
 	}
