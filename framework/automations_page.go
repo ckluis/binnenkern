@@ -106,8 +106,12 @@ func (a *Engine) changeAutomation(in Row) (Row, error) {
 		if run == nil {
 			return nil, missing
 		}
-		if op == "now" && run[c.status] != runPaused {
+		// A page can show the wait before this one. Nobody means to skip the next.
+		if until, ok := in["until"].(string); op == "now" && (run[c.status] != runPaused || ok && until != argString(run, c.until)) {
 			return nil, fmt.Errorf("this run does not wait any more. Load the page again")
+		}
+		if op == "leave" && (run[c.status] == runWaiting || run[c.status] == runDone) {
+			return nil, fmt.Errorf("this run goes on or is done, so it cannot be stopped")
 		}
 		if op == "again" && run[c.status] != runFailed || op == "leave" && run[c.status] != runFailed && run[c.status] != runPaused {
 			return nil, fmt.Errorf("only a run that failed can go again")

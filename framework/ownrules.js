@@ -21,12 +21,15 @@
   }),depends:text(box,'depends'),allows}
  }
  let asked=0
+ // The boxes that wait for a drawing. What changes meanwhile goes along.
+ const owed=new WeakMap
  async function draw(box,focus){
   const n=++asked,url=new URL(location.href)
   url.searchParams.set('_rules',one('[name=_rules]',box).value)
+  owed.set(box,focus)
   const page=await drawn(url,()=>n===asked&&box.isConnected),next=page&&one('[data-own-rules]',page)
   if(!next)return
-  box.replaceChildren(...next.childNodes)
+  owed.delete(box);box.replaceChildren(...next.childNodes)
   if(focus)one(focus,box)?.focus()
  }
  const keep=(box,rules)=>{one('[name=_rules]',box).value=JSON.stringify(rules);const form=box.closest('form');if(form)form.dataset.dirty=''}
@@ -37,7 +40,7 @@
   if(name==='field'&&test)rules.when[all('[data-rule-test]',box).indexOf(test)]={field:e.target.value,op:'',values:[]}
   if(name==='depends')rules.allows={}
   keep(box,rules)
-  if(['needed','field','op','depends'].includes(name)||e.target.value==='pick')draw(box,test?'#'+CSS.escape(test.id)+' [data-rule-part="'+name+'"]':'[data-rule-part="'+name+'"]')
+  if(['needed','field','op','depends'].includes(name)||e.target.value==='pick'||owed.has(box))draw(box,test?'#'+CSS.escape(test.id)+' [data-rule-part="'+name+'"]':'[data-rule-part="'+name+'"]')
  })
  document.addEventListener('click',e=>{
   const button=e.target.closest?.('[data-rule-add],[data-rule-drop]'),box=button?.closest('[data-own-rules]')

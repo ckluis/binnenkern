@@ -32,7 +32,7 @@ test('a new line, an empty field and a phone send nothing',()=>{
  p=open({phone:true});p.area.value='x';assert.equal(p.enter().defaultPrevented,false);p.ready();assert.deepEqual(p.sent,[])
 })
 test('a choice made early is heard once the page is ready, once',()=>{
- const p=open(),told=[],box=(more={})=>({form:p.form,isConnected:true,matches:q=>/select/.test(q),dispatchEvent(e){told.push(e.type)},...more})
+ const p=open(),told=[],box=(more={})=>({form:p.form,isConnected:true,matches:q=>/data-rule-part/.test(q),dispatchEvent(e){told.push(e.type)},...more})
  const kept=box(),gone=box({isConnected:false}),typed=box({matches:()=>false})
  for(const target of [kept,kept,gone,typed])p.tell('input',{target})
  assert.deepEqual(told,[]);p.ready();assert.deepEqual(told,['input','change'])

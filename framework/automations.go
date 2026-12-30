@@ -791,11 +791,24 @@ func (a *Engine) pausedFor(route string, id int) []Row {
 		x := Row{"id": num(run["id"]), "name": argString(made, c.name), "until": argString(run, c.until), "rule": 0, "still": ""}
 		if a.mayAutomate() {
 			x["rule"], x["still"] = rule, a.full().stillToDo(c, m.resource(route), run)
+		} else if left, e := c.remainsOf(run); e != nil || left == nil || left.Wait != nil && left.Wait.Field != "" && a.unread(route, left.Wait.Field) {
+			// The moment tells what the date is.
+			x["until"] = ""
 		}
 		out = append(out, x)
 	}
 	slices.SortStableFunc(out, func(x, y Row) int { return cmp.Compare(argString(x, "until"), argString(y, "until")) })
 	return out
+}
+
+// unread tells whether a field stays away from the caller.
+func (a *Engine) unread(route, name string) bool {
+	if a.policy == nil {
+		return false
+	}
+	r := a.main().resource(route)
+	f := r.fieldOrNil(name)
+	return f == nil || slices.Contains(a.policy.Hidden[route], name) || slices.Contains(a.policy.masked[route], name) || a.conceals(*f)
 }
 
 // presses tells whether the role of the caller gets the button of a rule. The

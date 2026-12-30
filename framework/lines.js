@@ -303,9 +303,14 @@
   }
   calculate(form)
  }
+ // filled tells whether somebody changed a field since the page came.
+ const filled=x=>x.type==='hidden'?false:x.type==='checkbox'?x.checked!==x.defaultChecked:x.options?x.selectedIndex!==Math.max(0,[...x.options].findIndex(o=>o.defaultSelected)):x.value!==x.defaultValue
  function hydrate(root=document){
+  const early=new Set
   for(const row of all('[data-spare]',root)){
    const table=row.closest('[data-lines]')
+   // A line that somebody filled in before this script was there.
+   if(all('input,select,textarea',row).some(filled)){row.removeAttribute('data-spare');early.add(row.closest('form'));continue}
    row.remove();number(table)
   }
   for(const table of all('[data-lines][data-start]',root))for(let n=rows(table).length;n<Number(table.dataset.start||1);n++)add(table,false)
@@ -319,10 +324,11 @@
    if(form.begun||'dirty' in form.dataset)continue
    form.begun=true
    const known=all('select,input',form).filter(x=>x.name&&x.value&&!x.closest('[data-line]')&&one('[data-from~="'+x.name+'"]',form))
-   for(const input of known)for(const other of all('[data-from~="'+input.name+'"]',form))if(!other.closest('[data-line]')&&!asked.has(other.name))other.value=''
+   for(const input of known)for(const other of all('[data-from~="'+input.name+'"]',form))if(!other.closest('[data-line]')&&!asked.has(other.name)&&!filled(other))other.value=''
    // Lines that were copied from elsewhere have amounts from the start.
    if(known.length||'copied' in form.dataset)calculate(form)
   }
+  for(const form of early)if(form)changed(form)
   // A saved document says which prices differ from the list.
   for(const form of all('form[data-calculate][data-record]',root))if(one('[data-line] [data-from*="?"]',form))calculate(form)
  }

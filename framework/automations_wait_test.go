@@ -669,6 +669,28 @@ func TestAutomationsPausedOnTheRecord(t *testing.T) {
 	if got := solo.pausedFor("jobs", yours); len(got) != 3 || got[0]["still"] != "" || got[0]["rule"] != 0 {
 		t.Fatal(got)
 	}
+	// A wait that follows a date tells what that date is.
+	due := w.rule("Due", `{"of":"jobs","when":{"kind":"changed","field":"job_size"},"then":[{"do":"wait","field":"job_due"},{"do":"set","values":{"job_note":"Seen"}}]}`, 200)
+	w.edit("jobs", yours, `"job_due":"2027-05-19","job_size":4`)
+	w.settle()
+	until := func() string {
+		for _, x := range solo.pausedFor("jobs", yours) {
+			if x["name"] == "Due" {
+				return "at " + argString(x, "until")
+			}
+		}
+		return "none"
+	}
+	solo = w.a.as(Identity{Login: "solo", User: 3, Role: "solo"})
+	solo.policy = &policy
+	if got := until(); !strings.HasPrefix(got, "at 2027-05-1") {
+		t.Fatal(got)
+	}
+	policy.Hidden = map[string][]string{"jobs": {"job_due"}}
+	if got := until(); got != "at " {
+		t.Fatal(got)
+	}
+	w.op("off", due, 200)
 	// Records of others, the guests of a page and a record that is not there.
 	if got := sees("solo", 3, theirs) + sees("admin", 0, theirs) + sees("admin", 1, 99); got != "" {
 		t.Fatal(got)
@@ -681,4 +703,32 @@ func TestAutomationsPausedOnTheRecord(t *testing.T) {
 	if got := sees("admin", 1, theirs); got != "" {
 		t.Fatal(got)
 	}
+}
+
+// A page that shows an earlier wait does not skip the next one, and a run that
+// goes on cannot be stopped any more.
+func TestAutomationsGoOnFromAnOldPage(t *testing.T) {
+	w := openRuleDesk(t, bureau(t))
+	id := w.rule("Two waits", `{"of":"jobs","when":{"kind":"created"},"then":[{"do":"wait","days":5},{"do":"set","values":{"job_note":"One"}},{"do":"wait","days":30},{"do":"set","values":{"job_note":"Two"}}]}`, 200)
+	job := w.add("jobs", `{"job_name":"A"}`)
+	w.settle()
+	shown := func() string {
+		return argString(w.a.as(Identity{Login: "boss", User: 1, Role: "admin"}).automationRuns(id, "", 5)[0], "until")
+	}
+	now := func(until string, status int) string {
+		return w.post("boss", "/api/automations", fmt.Sprintf(`{"op":"now","id":1,"until":%q}`, until), status)
+	}
+	first := shown()
+	now(first, 200)
+	if said := w.post("boss", "/api/automations", `{"op":"leave","id":1}`, 422); !strings.Contains(said, "cannot be stopped") {
+		t.Fatal(said)
+	}
+	w.settle()
+	w.is("jobs", job, "job_note", "One")
+	now(first, 422)
+	w.settle()
+	w.is("jobs", job, "job_note", "One")
+	now(shown(), 200)
+	w.settle()
+	w.is("jobs", job, "job_note", "Two")
 }

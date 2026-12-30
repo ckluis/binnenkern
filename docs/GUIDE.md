@@ -2075,9 +2075,9 @@ Only an administrator makes rules, because they work without the limits of a rol
 | `automation ID` | What a form needs for one rule, or for a new one with 0. It follows the rule in the `_rule` parameter of the page. |
 | `automationRuns ID` | The last runs of one rule, or of all with 0, with `status`, `at`, `lines` and the record. One that waits has `until`, and `still` says what it has left. |
 | `buttons ROUTE ID` | The buttons that the reader gets on a record now, with `id`, `label` and `name`. `busy` tells that the rule is at work for this record. |
-| `paused ROUTE ID` | The runs that wait to go on with a record, with `id`, `name` and the moment `until`, for whoever may change the record or gets the button of that rule. An administrator also gets `rule` and `still`, what it does then. |
+| `paused ROUTE ID` | The runs that wait to go on with a record, with `id`, `name` and the moment `until`, for whoever may change the record or gets the button of that rule. `until` is empty for whoever may not read the date that it follows. An administrator also gets `rule` and `still`, what it does then. |
 
-Send changes to `/api/automations` with `op`: `save`, `on`, `off` and `delete` for a rule, `again` and `leave` for a run that failed, `now` and `leave` for one that waits, and `try` to see which records a rule fits and what it would do with the latest, without saving. In a form with `data-rule`, the framework keeps the rule while somebody makes it.
+Send changes to `/api/automations` with `op`: `save`, `on`, `off` and `delete` for a rule, `again` and `leave` for a run that failed, `now` and `leave` for one that waits, and `try` to see which records a rule fits and what it would do with the latest, without saving. Send the `until` that the page shows along with `now`, so that an old page does not skip the next wait. In a form with `data-rule`, the framework keeps the rule while somebody makes it.
 
 **Branches.** `choose` does the steps of the first branch that fits, and only those. The last branch may leave out its conditions, and then it stands for everything else. A rule has up to six branches in one place, and a branch holds no other choice.
 

@@ -117,14 +117,16 @@ test('a list price follows the quantity until somebody types another',async()=>{
  assert.equal(price.value,'90.00')
 })
 test('a new document starts with what its customer brings along',async()=>{
- const customer={name:'sor_acc_fk',value:'8',dataset:{}},terms={name:'sor_ter_fk',value:'1',dataset:{from:'sor_acc_fk .acc_ter_fk'}},ours={name:'sor_prl_fk',value:'7',dataset:{from:'sor_acc_fk .acc_prl_fk'}}
+ const customer={name:'sor_acc_fk',value:'8',dataset:{}},terms={name:'sor_ter_fk',value:'1',defaultValue:'1',dataset:{from:'sor_acc_fk .acc_ter_fk'}},ours={name:'sor_prl_fk',value:'7',defaultValue:'7',dataset:{from:'sor_acc_fk .acc_prl_fk'}}
  const problem={textContent:'',hidden:true}
  const answer=()=>({problem:'Sales order needs at least 1 line',record:{sor_ter_fk:{input:'3'},sor_prl_fk:{input:'2'}},lines:{}})
- const page=sheet([customer,terms,ours],{cells:[]},answer,{create:'yes',search:'?sor_acc_fk=8&sor_prl_fk=7',problem})
+ // Somebody chose this one before the scripts of the page were there.
+ const early={name:'sor_who_fk',value:'5',defaultValue:'1',dataset:{from:'sor_acc_fk .acc_who_fk'}}
+ const page=sheet([customer,terms,ours,early],{cells:[]},answer,{create:'yes',search:'?sor_acc_fk=8&sor_prl_fk=7',problem})
  page.ctx.window.hydrateLines()
  await new Promise(r=>setTimeout(r,220))
  // What the address names stays, and nothing is wrong before somebody typed.
- assert.deepEqual([terms.value,ours.value,problem.hidden],['3','7',true])
+ assert.deepEqual([terms.value,ours.value,early.value,problem.hidden],['3','7','5',true])
  await page.change(customer)
  assert.equal(problem.hidden,false)
 })

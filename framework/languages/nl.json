@@ -3344,5 +3344,6 @@
   "Added {1}": "{1} toegevoegd",
   "Otherwise:": "Anders:",
   "Wrote an email: {1}": "Schreef een e-mail: {1}",
-  "The next choices are not here yet. Trying again.": "De volgende keuzes zijn er nog niet. Er wordt opnieuw geprobeerd."
+  "The next choices are not here yet. Trying again.": "De volgende keuzes zijn er nog niet. Er wordt opnieuw geprobeerd.",
+  "this run goes on or is done, so it cannot be stopped": "deze uitvoering gaat verder of is klaar en kan niet meer worden gestopt"
 }

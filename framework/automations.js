@@ -14,6 +14,8 @@
  }
  const text=(box,name)=>read(box,name)[0]||''
  let later=0,asked=0
+ // The forms that wait for a whole drawing, and where the keyboard goes then.
+ const owed=new WeakMap
  // A step that chooses holds branches with conditions and steps of their own.
  // holder is the branch or the form that an element belongs to.
  const holder=x=>x.parentElement.closest('[data-rule-branch],form[data-rule]')
@@ -87,10 +89,13 @@
  // whole draws every choice again. Otherwise only the summary follows, so that
  // nobody loses the place where they type.
  async function draw(form,whole,focus){
+  if(whole)owed.set(form,focus)
+  whole=owed.has(form)
   const n=++asked,url=new URL(location.href)
   url.searchParams.set('_rule',form.elements.rule.value)
   const page=await drawn(url,()=>n===asked&&form.isConnected)
   if(!page)return
+  if(whole){focus=owed.get(form);owed.delete(form)}
   for(const name of whole?['data-rule-body','data-rule-words']:['data-rule-words']){
    const at=one('['+name+']',form),next=one('['+name+']',page)
    if(at&&next)at.replaceChildren(...next.childNodes)

@@ -46,8 +46,9 @@ var earlyJS string
 
 var earlyTag = fmt.Sprintf(`<script src="/early.js?v=%x"></script>`, sha256.Sum256([]byte(earlyJS)))
 
-// usedEarly finds a field in which Enter sends, and something to choose.
-var usedEarly = regexp.MustCompile(`<textarea\b[^>]*\sdata-enter\b|<select\b|<input\b[^>]*\stype="(?:checkbox|radio)"`)
+// usedEarly finds a field in which Enter sends, and forms that
+// the server draws again after a choice.
+var usedEarly = regexp.MustCompile(`<textarea\b[^>]*\sdata-enter\b|\sdata-rule-part=|<form\b[^>]*\sdata-layout\b`)
 
 // withEarly puts a small script in front of a page with such a field, for
 // whoever types or chooses before the other scripts are there. A browser keeps it, so it
