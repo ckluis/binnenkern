@@ -1300,6 +1300,9 @@ func (p *phrases) message(s string) string {
 	if p == nil {
 		return s
 	}
+	if _, own := ownSentences.Load(s); own {
+		return p.said(s)
+	}
 	// "ORD-4: " goes before a sentence that an administrator wrote.
 	if front, back, ok := strings.Cut(s, ": "); ok {
 		if _, own := ownSentences.Load(back); own {

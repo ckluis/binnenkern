@@ -160,15 +160,28 @@ func (a *Engine) breaks(s *State, r *Resource, x saveRule, before, after Row) bo
 	if a.meets(r, x.tests(), before) {
 		return slices.ContainsFunc(x.If, func(t automationTest) bool {
 			f := r.field(t.Field)
-			return !keptByApp(f) && before[f.Key] != after[f.Key]
+			return before[f.Key] != after[f.Key] && !a.keptByApp(f)
 		})
 	}
 	return a.changedItself(s, r, before, after)
 }
 
-// keptByApp tells whether the application fills in a number.
-func keptByApp(f *Field) bool {
-	return f.Formula != "" || (f.Derived || f.Managed) && numeric(f)
+// keptByApp tells whether the application fills in a number, or a yes or no, on
+// its own. One that people fill in with an action, such as a credit limit, is
+// theirs, although nobody writes it directly.
+func (a *Engine) keptByApp(f *Field) bool {
+	if f.Formula != "" {
+		return true
+	}
+	if !f.Derived && !f.Managed || !numeric(f) && f.Type != "boolean" {
+		return false
+	}
+	for _, d := range a.config.Actions {
+		if _, sets := d.Set[f.Name]; sets || slices.Contains(d.Inputs, f.Name) {
+			return false
+		}
+	}
+	return true
 }
 
 // changedItself tells whether something other than a number that the application
@@ -178,7 +191,7 @@ func (a *Engine) changedItself(s *State, r *Resource, before, after Row) bool {
 		return true
 	}
 	for i := range r.Fields {
-		if f := &r.Fields[i]; f.Key != "id" && f.Key != "version" && !keptByApp(f) && before[f.Key] != after[f.Key] {
+		if f := &r.Fields[i]; f.Key != "id" && f.Key != "version" && before[f.Key] != after[f.Key] && !a.keptByApp(f) {
 			return true
 		}
 	}
@@ -259,10 +272,11 @@ func (a *Engine) keepsRules(s *State, broken []brokenRule) error {
 	return nil
 }
 
-// seesEach tells whether the caller may open every record of a list.
+// seesEach tells whether the caller may open every record of a list, also those
+// that a view or a private group keeps from others.
 func (a *Engine) seesEach(r *Resource) bool {
 	p, limited := a.config.Policies[a.caller.Role]
-	return !strings.HasPrefix(a.principal, portalWord+"/") && (!limited || slices.Contains(p.Shared, r.Route))
+	return !strings.HasPrefix(a.principal, portalWord+"/") && (!limited || slices.Contains(p.Shared, r.Route) && p.Only[r.Route] == "" && !slices.Contains(p.apart, r.Route))
 }
 
 // changesMore tells whether a transaction changes other records of the lists

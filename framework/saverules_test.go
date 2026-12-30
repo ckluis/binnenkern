@@ -218,7 +218,9 @@ func TestRefusalStaysAsWritten(t *testing.T) {
 	}
 	const say = "Vul een adres of een nummer in"
 	ownSentences.Store(say, true)
-	for _, s := range []string{say, "ORD-4: " + say} {
+	const long = "Let op: vul een adres of een nummer in"
+	ownSentences.Store(long, true)
+	for _, s := range []string{say, "ORD-4: " + say, long, "ORD-4: " + long} {
 		if got := all["nl"].message(s); got != s {
 			t.Fatal(got)
 		}
