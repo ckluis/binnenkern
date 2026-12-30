@@ -356,7 +356,7 @@ func (a *Engine) supportAccess(before ...any) Row {
 	for _, role := range a.supportRoles() {
 		out["roles"] = append(out["roles"].([]Row), Row{"value": role, "label": a.say(label(role))})
 	}
-	list, e := m.visits(ctx, "WHERE $1=0 OR id<$1 ORDER BY id DESC LIMIT $2", olderThan(before), mostVisits+1)
+	list, e := m.visits(ctx, "WHERE $1::bigint=0 OR id<$1::bigint ORDER BY id DESC LIMIT $2", olderThan(before), mostVisits+1)
 	if e != nil {
 		panic(e)
 	}
@@ -364,6 +364,16 @@ func (a *Engine) supportAccess(before ...any) Row {
 		list = list[:mostVisits]
 		out["more"] = list[len(list)-1].ID
 	}
+	// Whoever waits or looks now is always there, however many came later.
+	now, e := m.visits(ctx, "WHERE over IS NULL AND (decision='' AND asked>clock_timestamp()-interval '7 days' OR decision='yes' AND expires>clock_timestamp()) ORDER BY id DESC")
+	if e != nil {
+		panic(e)
+	}
+	known := map[int64]bool{}
+	for _, x := range now {
+		known[x.ID] = true
+	}
+	list = append(now, slices.DeleteFunc(list, func(x *supportVisit) bool { return known[x.ID] })...)
 	for _, x := range list {
 		place := map[string]string{"asked": "asked", "open": "open"}[x.State]
 		if place == "" {
@@ -397,7 +407,7 @@ func (a *Engine) supportSeen(id any, before ...any) (Row, error) {
 		return nil, e
 	}
 	out := a.visitRow(list[0])
-	rows, e := m.db.QueryContext(ctx, m.supportSQL("SELECT id,at,page,record,beside,(SELECT count(*) FROM @support_seen WHERE visit=$1) FROM @support_seen WHERE visit=$1 AND ($3=0 OR id<$3) ORDER BY id DESC LIMIT $2"), list[0].ID, mostSeen+1, olderThan(before))
+	rows, e := m.db.QueryContext(ctx, m.supportSQL("SELECT id,at,page,record,beside,(SELECT count(*) FROM @support_seen WHERE visit=$1) FROM @support_seen WHERE visit=$1 AND ($3::bigint=0 OR id<$3::bigint) ORDER BY id DESC LIMIT $2"), list[0].ID, mostSeen+1, olderThan(before))
 	if e != nil {
 		return nil, e
 	}
