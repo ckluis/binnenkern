@@ -3335,5 +3335,14 @@
   "wait {1} days": "wacht {1} dagen",
   "wait {1} hours": "wacht {1} uur",
   "{1} does not see {2}": "{1} ziet {2} niet",
-  "{1} is empty, so there is nothing to wait for": "{1} is leeg, dus er is niets om op te wachten"
+  "{1} is empty, so there is nothing to wait for": "{1} is leeg, dus er is niets om op te wachten",
+  "a {1} (record)": "een {1}",
+  "an {1} (record)": "een {1}",
+  "today": "vandaag",
+  "tomorrow": "morgen",
+  "Filled in {1}": "Ingevuld: {1}",
+  "Wrote a message": "Schreef een bericht",
+  "Gave it to {1}": "Gaf het aan {1}",
+  "Added {1}": "{1} toegevoegd",
+  "Otherwise:": "Anders:"
 }

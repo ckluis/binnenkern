@@ -80,6 +80,7 @@ var pieced = []string{
 	"This month", "Last month", "This quarter", "Last quarter", "This year", "Last year", "Last 30 days", "Last 90 days", "Last 12 months",
 	"Every day", "Every week", "Every month", "Every year", "Every second day", "Every second week", "Every second month", "Every second year",
 	"Every {1} days", "Every {1} weeks", "Every {1} months", "Every {1} years", "1 time", "{1} times",
+	"Wrote a message", "Gave it to {1}", "Added {1}", "Otherwise:",
 	"Invitation: {1}, {2}", "Changed: {1}, {2}", "Canceled: {1}, {2}",
 }
 

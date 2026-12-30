@@ -2994,5 +2994,14 @@
   "wait {1} days": "انتظر {1} أيام",
   "wait {1} hours": "انتظر {1} ساعات",
   "{1} does not see {2}": "لا يرى {1} {2}",
-  "{1} is empty, so there is nothing to wait for": "{1} فارغ، فلا يوجد ما يُنتظر"
+  "{1} is empty, so there is nothing to wait for": "{1} فارغ، فلا يوجد ما يُنتظر",
+  "a {1} (record)": "{1}",
+  "an {1} (record)": "{1}",
+  "today": "اليوم",
+  "tomorrow": "غدًا",
+  "Filled in {1}": "تم ملء {1}",
+  "Wrote a message": "كتبت رسالة",
+  "Gave it to {1}": "أسندته إلى {1}",
+  "Added {1}": "أضافت {1}",
+  "Otherwise:": "وإلا:"
 }

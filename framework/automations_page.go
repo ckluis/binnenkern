@@ -460,7 +460,9 @@ func (a *Engine) automationRuns(id int, status string, most int) []Row {
 		}
 		lines := []string{}
 		if text := argString(y, c.detail); text != "" {
-			lines = strings.Split(text, "\n")
+			for _, line := range strings.Split(text, "\n") {
+				lines = append(lines, a.runLine(line))
+			}
 		}
 		of, by := num(y[c.of]), ""
 		if c.Runs.By != "" && y[c.runs.field(c.Runs.By).Key] != nil {
@@ -474,12 +476,28 @@ func (a *Engine) automationRuns(id int, status string, most int) []Row {
 				for _, step := range x.Then {
 					then = append(then, a.stepWords(a.resource(route), step))
 				}
-				still = strings.Join(then, a.say(", then "))
+				still = strings.Join(then, a.say(", then")+" ")
 			}
 		}
-		out = append(out, Row{"id": num(y["id"]), "until": until, "still": still, "rule": of, "name": argString(a.state.find(c.rules.Route, of), c.name), "status": y[c.status], "at": argString(y, c.at), "title": title, "number": number, "href": href, "lines": lines, "by": by, "calls": calls, "after": len(wordsOf(argString(y, c.through)))})
+		out = append(out, Row{"id": num(y["id"]), "until": until, "still": still, "rule": of, "name": argString(a.state.find(c.rules.Route, of), c.name), "status": y[c.status], "state": a.word(argString(y, c.status)), "at": argString(y, c.at), "title": title, "number": number, "href": href, "lines": lines, "by": by, "calls": calls, "after": len(wordsOf(argString(y, c.through)))})
 	}
 	return out
+}
+
+// runLine puts a line of a run in the language of the reader. It is stored in
+// English, like the rest of the history.
+func (a *Engine) runLine(line string) string {
+	if a.words() == nil {
+		return line
+	}
+	if verb, names, ok := strings.Cut(line, " in "); ok && verb == "Filled" {
+		list := strings.Split(names, ", ")
+		for i := range list {
+			list[i] = a.words().said(list[i])
+		}
+		return a.sayWith("Filled in {1}", strings.Join(list, ", "))
+	}
+	return a.words().said(line)
 }
 
 var compareWords = map[string]string{"contains": "contains", "without": "does not contain", "eq": "is", "not": "is not", "gt": "is more than", "lt": "is less than", "gte": "is at least", "lte": "is at most", "missing": "is empty", "present": "is filled in"}
@@ -492,8 +510,10 @@ func (a *Engine) valueWords(f *Field, v any) string {
 		switch m := daysAhead.FindStringSubmatch(day); {
 		case m != nil:
 			return a.sayWith("{1} days from now", m[1])
-		case day == "today" || day == "tomorrow":
-			return a.say(day)
+		case day == "today":
+			return a.say("today")
+		case day == "tomorrow":
+			return a.say("tomorrow")
 		}
 		return a.say(map[string]string{"monthStart": "the first of the month", "monthEnd": "the end of the month", "lastMonthEnd": "the end of last month"}[day])
 	}
@@ -529,11 +549,11 @@ func (a *Engine) ruleWords(x automation) string {
 	}
 	one := a.say("a record")
 	if r != nil {
-		way := "a {1}"
-		if strings.ContainsRune("aeiou", rune(strings.ToLower(r.noun())[0])) {
-			way = "an {1}"
+		name := a.midSentence(r.noun())
+		if one = a.sayWith("a {1} (record)", name); strings.ContainsRune("aeiou", rune(strings.ToLower(r.noun())[0])) {
+			one = a.sayWith("an {1} (record)", name)
 		}
-		one = a.sayWith(way, a.midSentence(r.noun()))
+		one = strings.TrimSuffix(one, " (record)")
 	}
 	w, start := x.When, ""
 	switch w.Kind {
@@ -580,7 +600,7 @@ func (a *Engine) ruleWords(x automation) string {
 	for _, step := range x.Then {
 		then = append(then, a.stepWords(r, step))
 	}
-	return start + ": " + strings.Join(then, a.say(", then ")) + "."
+	return start + ": " + strings.Join(then, a.say(", then")+" ") + "."
 }
 
 // both and either write a list the way people do.
@@ -662,9 +682,9 @@ func (a *Engine) stepWords(r *Resource, step automationStep) string {
 			return a.sayWith("set {1}", a.both(out...))
 		}
 		if len(out) == 0 {
-			return a.sayWith("add to {1}", a.midSentence(to.plural()))
+			return a.sayWith("add to {1}", inside(to.plural()))
 		}
-		return a.sayWith("add to {1} with {2}", a.midSentence(to.plural()), a.both(out...))
+		return a.sayWith("add to {1} with {2}", inside(to.plural()), a.both(out...))
 	case "turns":
 		var people []string
 		for _, id := range step.People {
