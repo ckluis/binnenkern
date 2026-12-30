@@ -784,6 +784,10 @@ func (c *automating) dropCalls(s *State, run int, all bool) bool {
 // are erased.
 func (a *Engine) forgetCalls(s *State, about string) {
 	c := a.automating()
+	if c == nil {
+		return
+	}
+	defer c.forgetWaits(s, about)
 	d := c.dialing()
 	if d == nil {
 		return

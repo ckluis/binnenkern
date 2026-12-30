@@ -628,6 +628,8 @@ type Engine struct {
 	automatedAt, chain string
 	// wakesAt is when the first run that waits goes on.
 	wakesAt string
+	// lostRuns counts how often a run could not reach the database.
+	lostRuns map[int]int
 	// untold are the people who could not open a record when an automation wrote
 	// to them. The same run may give it to them.
 	untold []untold

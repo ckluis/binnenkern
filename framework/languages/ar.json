@@ -2972,7 +2972,7 @@
   "a rule can only ask whether {1} is filled in, because it is personal": "يمكن للقاعدة أن تسأل فقط عمّا إذا كان {1} معبأً، لأنه شخصي",
   "{1}: A rule of an administrator does not allow this. Ask them about rule {2}": "{1}: قاعدة وضعها أحد المسؤولين لا تسمح بهذا. اسأله عن القاعدة {2}",
   "Done before that:": "ما تم قبل ذلك:",
-  "It started again for this record": "بدأت من جديد لهذا السجل",
+  "Another run for this record took its place": "حلّ محله تشغيل آخر لهذا السجل",
   "Somebody presses a button on it": "يضغط أحدهم زرًا عليه",
   "Somebody stopped it": "أوقفها أحدهم",
   "When somebody presses {1} on {2}": "عندما يضغط أحدهم {1} على {2}",

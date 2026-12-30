@@ -2086,7 +2086,7 @@ Send changes to `/api/automations` with `op`: `save`, `on`, `off` and `delete` f
 
 **The record that a link names.** A condition in a rule, a branch or a rule for saving can look one link further: `{"field": "sor_acc_fk.acc_status", "op": "eq", "values": ["On hold"]}`. The link names one record, and personal and private fields, people and the records that the framework keeps for itself stay out. Without that record the condition is not met, also not with `missing`. Only the record itself starts a rule. When the customer changes, nothing starts for the orders.
 
-**A button.** `{"kind": "button", "label": "Ask for approval", "roles": ["sales"]}` puts a button on the records that meet the conditions, for the roles you name. Show it with `buttons`:
+**A button.** `{"kind": "button", "label": "Ask for approval", "roles": ["sales"]}` puts a button on the records that meet the conditions, for the roles you name. An administrator gets it when `admin` is one of them. Show it with `buttons`:
 
 ```html
 {{range buttons "orders" .id}}<form method="post" action="/api/automations/press">
@@ -2100,7 +2100,9 @@ Whoever presses it has to see the record. The steps go further than the role its
 
 - What came before the wait is saved, and the run rests with the steps it still has. A rule that somebody changes meanwhile does not change them.
 - After the wait, the record has to meet the conditions still, and a value in `to` has to be there still. A condition that the earlier steps ended themselves no longer counts, so a rule for new work can open it first.
-- When the same change starts the rule again for a record, the new run takes the place of the one that waits. Runs that the calendar starts stay apart.
+- When the same change starts the rule again for a record, the new run takes the place of the one that waits, also when it has nothing to wait for. After two records become one, the first run that goes on ends the other. Runs that the calendar starts stay apart.
+- A condition such as “is today” means the day on which the wait began.
+- When the private values of a record are erased, its runs end and what they said is removed.
 - Switching a rule off ends what waits. A server that was off goes on with what is due.
 - A run that fails after a wait goes on from there when somebody runs it again.
 

@@ -1,6 +1,7 @@
 package binnenkern
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"fmt"
@@ -161,7 +162,7 @@ func (a *Engine) cleanupSQL(ctx context.Context, tx *sql.Tx, c *cleanup) error {
 		return e
 	}
 	for _, x := range c.erased {
-		if err := a.clearLinkedEvents(ctx, tx, &cleanup{resource: x.resource, id: x.id}); err != nil {
+		if err := cmp.Or(a.clearLinkedEvents(ctx, tx, &cleanup{resource: x.resource, id: x.id}), a.clearRuns(ctx, tx, x.resource, x.id)); err != nil {
 			return err
 		}
 		if _, e := tx.ExecContext(ctx, "UPDATE "+ns+"record_changes SET body=body-$1::text[] WHERE resource=$2 AND ($3::bigint=0 OR record_id=$3) AND body ?| $1::text[]", x.fields, x.resource, x.id); e != nil {
@@ -177,7 +178,7 @@ func (a *Engine) cleanupSQL(ctx context.Context, tx *sql.Tx, c *cleanup) error {
 	for _, id := range append([]int{c.id}, c.also...) {
 		one := *c
 		one.id = id
-		if err := a.clearLinkedEvents(ctx, tx, &one); err != nil {
+		if err := cmp.Or(a.clearLinkedEvents(ctx, tx, &one), a.clearRuns(ctx, tx, one.resource, one.id)); err != nil {
 			return err
 		}
 	}
@@ -208,6 +209,21 @@ func (a *Engine) cleanupSQL(ctx context.Context, tx *sql.Tx, c *cleanup) error {
 		}
 	}
 	return nil
+}
+
+// clearRuns takes what automations said about a record out of the stored
+// changes. A step can name a person.
+func (a *Engine) clearRuns(ctx context.Context, tx *sql.Tx, route string, id int) error {
+	c := a.automating()
+	if c == nil || route == "" || id < 1 {
+		return nil
+	}
+	fields := []string{c.Runs.Detail}
+	if c.waits() {
+		fields = append(fields, c.Runs.Left)
+	}
+	_, e := tx.ExecContext(ctx, "UPDATE "+a.db.schema+"record_changes SET body=body-$1::text[] WHERE resource=$2 AND body->>$3=$4 AND body ?| $1::text[]", fields, c.runs.Route, c.Runs.About, joinRecord(route, id))
+	return e
 }
 
 // clearQuotes takes what messages quoted out of the stored changes, all at once

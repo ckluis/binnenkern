@@ -160,7 +160,21 @@ func (a *Engine) stillMet(s *State, r *Resource, x remains, row Row) remains {
 		x.If = slices.DeleteFunc(slices.Clone(x.If), func(t automationTest) bool { return !holds(t) })
 	}
 	x.To = slices.DeleteFunc(slices.Clone(x.To), func(t automationTest) bool { return !holds(t) })
+	x.If, x.To = a.onThisDay(x.If), a.onThisDay(x.To)
 	return x
+}
+
+// onThisDay writes days such as today as the dates they are now. A record that
+// is due today is not due today any more after a wait, though nobody changed it.
+func (a *Engine) onThisDay(list []automationTest) []automationTest {
+	list = slices.Clone(list)
+	for i := range list {
+		list[i].Values = slices.Clone(list[i].Values)
+		for j, v := range list[i].Values {
+			list[i].Values[j] = a.resolveDay(v)
+		}
+	}
+	return list
 }
 
 // goOn takes up a run after its wait.
@@ -225,16 +239,16 @@ func (c *automating) mark(s *State, id int, x outcome) error {
 // wakeRuns lets the runs go on whose wait is over, and keeps when the next one
 // ends. A server that was off finds them the same way.
 func (a *Engine) wakeRuns(c *automating) error {
-	a.wakesAt = ""
 	if !c.waits() {
+		a.wakesAt = ""
 		return nil
 	}
-	now, s, woken := instant(a.now()), a.state.clone(), 0
+	now, next, s, woken := instant(a.now()), "", a.state.clone(), 0
 	for _, run := range slices.Clone(a.state.where(c.runs.Route, c.status, runPaused)) {
 		until := argString(run, c.until)
 		if until > now || woken == mostWoken {
-			if a.wakesAt == "" || until < a.wakesAt {
-				a.wakesAt = until
+			if next == "" || until < next {
+				next = until
 			}
 			continue
 		}
@@ -247,10 +261,14 @@ func (a *Engine) wakeRuns(c *automating) error {
 		}
 		woken++
 	}
-	if woken == 0 {
-		return nil
+	if woken > 0 {
+		if e := a.commit(s); e != nil {
+			// The old moment stays, so the next round tries again.
+			return e
+		}
 	}
-	return a.commit(s)
+	a.wakesAt = next
+	return nil
 }
 
 // moveWaits lets the runs that wait for a date of a record follow that date.
@@ -281,6 +299,37 @@ func (a *Engine) moveWaits(s *State, c *automating, r *Resource, id int) error {
 	return nil
 }
 
+// rests tells whether a run waits between two steps, or just woke from that.
+func (c *automating) rests(run Row) bool {
+	return run[c.status] == runPaused || run[c.status] == runWaiting && argString(run, c.left) != ""
+}
+
+// resting tells whether a run waits for one of these records. Its rule can be
+// about other records by now.
+func (c *automating) resting(s *State, route string) bool {
+	return c.waits() && slices.ContainsFunc(s.where(c.runs.Route, c.status, runPaused), func(run Row) bool {
+		return strings.HasPrefix(argString(run, c.about), route+"/")
+	})
+}
+
+// forgetWaits ends the runs that wait about a record whose private values are
+// erased, and clears what the runs say. A step can name a person.
+func (c *automating) forgetWaits(s *State, about string) {
+	for _, run := range slices.Clone(s.where(c.runs.Route, c.about, about)) {
+		begun := c.waits() && argString(run, c.left) != ""
+		if !begun && argString(run, c.detail) == "" {
+			continue
+		}
+		x := s.edit(c.runs.Route, num(run["id"]))
+		x[c.detail], x["version"] = erasedCall, float64(num(x["version"])+1)
+		if begun {
+			x[c.status] = runSkipped
+			delete(x, c.left)
+			delete(x, c.until)
+		}
+	}
+}
+
 // endWaits ends the runs of a rule that wait, all of them or those for one
 // record. except is the run that takes their place.
 func (c *automating) endWaits(s *State, rule int, about string, except int, why string) error {
@@ -292,7 +341,7 @@ func (c *automating) endWaits(s *State, rule int, about string, except int, why 
 		list = s.where(c.runs.Route, c.about, about)
 	}
 	for _, run := range slices.Clone(list) {
-		if num(run[c.of]) != rule || run[c.status] != runPaused || num(run["id"]) == except {
+		if num(run[c.of]) != rule || !c.rests(run) || num(run["id"]) == except {
 			continue
 		}
 		if e := c.stop(s, run, why); e != nil {

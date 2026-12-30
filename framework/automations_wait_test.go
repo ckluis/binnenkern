@@ -204,7 +204,9 @@ func TestAutomationsByButton(t *testing.T) {
 	sees("clerk", 2, theirs, "Finish false;")
 	sees("solo", 3, theirs, "")
 	sees("solo", 3, yours, "Note false;")
-	sees("admin", 1, yours, "Finish false;Note false;")
+	// An administrator is one of the roles, and not chosen here.
+	sees("admin", 1, yours, "")
+	press("boss", all, yours, 422)
 	press("solo", all, yours, 422)
 	press("solo", own, theirs, 422)
 	press("clerk", own, yours, 422)
@@ -309,7 +311,7 @@ func TestAutomationsWait(t *testing.T) {
 	w.settle()
 	w.later(day)
 	w.is("jobs", x, "job_note", nil)
-	if got := w.ran(quiet); len(got) != 3 || got[0] != "Skipped|It started again for this record|" || got[1] != "Skipped|The record did not meet the conditions any more|" {
+	if got := w.ran(quiet); len(got) != 3 || got[0] != "Skipped|Another run for this record took its place|" || got[1] != "Skipped|The record did not meet the conditions any more|" {
 		t.Fatal(got)
 	}
 	w.later(2 * day)
@@ -448,4 +450,132 @@ func TestSaveRulesLookThroughLinks(t *testing.T) {
 	says(t, edit(2, `"vis_day":null`, 422), say)
 	// A field that is needed looks at its own record only.
 	w.rule("Bad", `{"of":"visits","when":{"kind":"changed","field":"vis_job_fk.job_size"},"then":[{"do":"set","values":{"vis_name":"X"}}]}`, 422)
+}
+
+// A save that fails does not lose a wait. The round after it goes on.
+func TestAutomationsWaitAfterAFailedSave(t *testing.T) {
+	w := openRuleDesk(t, bureau(t))
+	if w.o.DatabaseURL != "" {
+		t.Skip("this makes a folder read-only")
+	}
+	w.rule("Later", `{"of":"jobs","when":{"kind":"created"},"then":[{"do":"wait","hours":1},{"do":"set","values":{"job_note":"Later"}}]}`, 200)
+	job := w.add("jobs", `{"job_name":"A"}`)
+	w.settle()
+	dir := filepath.Dir(w.o.File)
+	if e := os.Chmod(dir, 0o500); e != nil {
+		t.Fatal(e)
+	}
+	*w.now = w.now.Add(2 * time.Hour)
+	_, e := w.a.runAutomations()
+	if no := os.Chmod(dir, 0o700); no != nil {
+		t.Fatal(no)
+	}
+	if e == nil {
+		t.Fatal("the save did not fail")
+	}
+	w.settle()
+	w.is("jobs", job, "job_note", "Later")
+}
+
+// One record has one wait of a rule, whatever became of the run that came after
+// it. Two steps such as an email never go out twice.
+func TestAutomationsWaitOnce(t *testing.T) {
+	w := openRuleDesk(t, bureau(t))
+	const visit, took = `{"do":"create","create":"visits","values":{"vis_name":"V"}}`, "Skipped|Another run for this record took its place|"
+	visits := func(want int) {
+		t.Helper()
+		if n := w.a.state.size("visits"); n != want {
+			t.Fatalf("%d visits, not %d", n, want)
+		}
+	}
+	// The date moves to one that needs no wait.
+	due := w.rule("Due", `{"of":"jobs","when":{"kind":"changed","field":"job_due"},"then":[{"do":"wait","field":"job_due","days":-2},`+visit+`]}`, 200)
+	a := w.add("jobs", `{"job_name":"A"}`)
+	w.edit("jobs", a, `"job_due":"2027-02-01"`)
+	w.settle()
+	w.edit("jobs", a, `"job_due":"2026-12-24"`)
+	w.settle()
+	visits(1)
+	w.saw(due, took, "Done|Added VIS-1|")
+	w.op("off", due, 200)
+
+	// The rule does not wait any more when it starts again.
+	size := func(steps string) string {
+		return `{"of":"jobs","when":{"kind":"changed","field":"job_size"},"then":[` + steps + `]}`
+	}
+	sized := w.rule("Size", size(`{"do":"wait","days":5},`+visit), 200)
+	b, c := w.add("jobs", `{"job_name":"B"}`), w.add("jobs", `{"job_name":"C"}`)
+	w.edit("jobs", b, `"job_size":2`)
+	w.settle()
+	w.post("boss", "/api/automations", fmt.Sprintf(`{"op":"save","id":%d,"name":"Size","rule":%s}`, sized, size(visit)), 200)
+	w.edit("jobs", b, `"job_size":3`)
+	w.settle()
+	w.later(6 * 24 * time.Hour)
+	visits(2)
+	w.saw(sized, took, "Done|Added VIS-2|")
+
+	// Two records become one, and each brings a wait along.
+	w.post("boss", "/api/automations", fmt.Sprintf(`{"op":"save","id":%d,"name":"Size","rule":%s}`, sized, size(`{"do":"wait","days":5},`+visit)), 200)
+	w.edit("jobs", b, `"job_size":4`)
+	w.settle()
+	w.later(24 * time.Hour)
+	w.edit("jobs", c, `"job_size":4`)
+	w.settle()
+	done, e := w.a.beginDecision()
+	if e != nil {
+		t.Fatal(e)
+	}
+	s := w.a.state.clone()
+	about := w.a.resource("rule_runs").field("rrn_about").Key
+	for _, run := range s.where("rule_runs", about, joinRecord("jobs", c)) {
+		s.edit("rule_runs", num(run["id"]))[about] = joinRecord("jobs", b)
+	}
+	e = w.a.commit(s)
+	if done(); e != nil {
+		t.Fatal(e)
+	}
+	w.later(20 * 24 * time.Hour)
+	visits(3)
+	if got := w.ran(sized); len(got) != 4 || got[2] != "Done|Added VIS-3|" || got[3] != took {
+		t.Fatal(got)
+	}
+	w.op("off", sized, 200)
+
+	// The calendar starts each run for itself.
+	daily := w.rule("Daily", `{"of":"jobs","when":{"kind":"every","every":"day"},"if":[{"field":"job_name","op":"eq","values":["A"]}],"then":[{"do":"wait","days":3},`+visit+`]}`, 200)
+	w.settle()
+	w.later(24 * time.Hour)
+	w.op("off", daily, 200)
+	if got := w.ran(daily); len(got) != 2 || strings.Contains(fmt.Sprint(got), "took its place") {
+		t.Fatal(got)
+	}
+}
+
+// What a wait looks at stays the same: the date of a record that the rule is not
+// about any more, and the day that a condition meant.
+func TestAutomationsWaitKeepsItsMeaning(t *testing.T) {
+	w := openRuleDesk(t, bureau(t))
+	const note, day = `{"do":"set","values":{"job_note":"Later"}}`, 24 * time.Hour
+	due := w.rule("Due", `{"of":"jobs","when":{"kind":"created"},"then":[{"do":"wait","field":"job_due"},`+note+`]}`, 200)
+	job := w.add("jobs", `{"job_name":"A","job_due":"2027-03-01"}`)
+	w.settle()
+	w.post("boss", "/api/automations", fmt.Sprintf(`{"op":"save","id":%d,"name":"Due","rule":{"of":"visits","when":{"kind":"created"},"then":[{"do":"set","values":{"vis_name":"X"}}]}}`, due), 200)
+	w.edit("jobs", job, `"job_due":"2026-12-26"`)
+	w.saw(due, "Paused||2026-12-26T00:00:00Z")
+	w.later(3 * day)
+	w.is("jobs", job, "job_note", "Later")
+	w.op("off", due, 200)
+
+	// The first job is due that day too.
+	today := w.rule("Today", `{"of":"jobs","when":{"kind":"every","every":"day"},"if":[{"field":"job_due","op":"eq","values":["today"]}],"then":[{"do":"wait","days":1},`+note+`]}`, 200)
+	date := w.now.Format(time.DateOnly)
+	stays, moves := w.add("jobs", `{"job_name":"B","job_due":"`+date+`"}`), w.add("jobs", `{"job_name":"C","job_due":"`+date+`"}`)
+	w.settle()
+	w.edit("jobs", moves, `"job_due":"2027-05-01"`)
+	w.later(day)
+	w.is("jobs", stays, "job_note", "Later")
+	w.is("jobs", moves, "job_note", nil)
+	if got := strings.Join(w.ran(today), "\n"); strings.Count(got, "Done|Filled in Note|") != 2 || strings.Count(got, "Skipped|The record did not meet") != 1 {
+		t.Fatal(got)
+	}
 }

@@ -56,7 +56,7 @@ type AutomationRuns struct {
 	Left  string `json:"Left,omitempty"`
 }
 
-// automation is a rule as it is stored. as it is stored.
+// automation is a rule as it is stored.
 type automation struct {
 	// Of names the records. It is empty for a rule that follows the calendar and
 	// only adds something new.
@@ -682,7 +682,7 @@ func (c *automating) active(s *State) map[string][]Row {
 func (a *Engine) followedByRules(route string) bool {
 	m := a.main()
 	c := m.automating()
-	return c != nil && m.automates(route) && len(c.active(&m.state)[route]) > 0
+	return c != nil && m.automates(route) && (len(c.active(&m.state)[route]) > 0 || c.resting(&m.state, route))
 }
 
 // queueRuns notes which rules the changes of a transaction start.
@@ -695,8 +695,8 @@ func (a *Engine) queueRuns(s *State) error {
 	if len(rules) == 0 {
 		return nil
 	}
-	for _, route := range slices.Sorted(maps.Keys(rules)) {
-		if route == "" || !a.automates(route) {
+	for _, route := range slices.Sorted(maps.Keys(s.touched)) {
+		if !a.automates(route) || len(rules[route]) == 0 && !c.resting(s, route) {
 			continue
 		}
 		for _, id := range slices.Sorted(maps.Keys(s.touched[route])) {
@@ -768,7 +768,7 @@ func (a *Engine) buttons(route string, id int) []Row {
 // presses tells whether the role of the caller gets the button of a rule. The
 // steps go further than the role itself may, so its maker chooses who does.
 func (a *Engine) presses(x automation) bool {
-	return a.policy == nil || slices.Contains(x.When.Roles, a.actor.Role)
+	return slices.Contains(x.When.Roles, a.actor.Role)
 }
 
 // busy tells whether a rule still has to run for a record, or waits in it.
@@ -870,9 +870,18 @@ func (a *Engine) queueDays(c *automating) error {
 	return a.commit(s)
 }
 
-// waitingRuns lists the runs that did not happen yet, the oldest first.
+// waitingRuns lists the runs that did not happen yet, the oldest first. Those
+// that wake from a wait come after the new ones, which can take their place.
 func (c *automating) waitingRuns(s *State) []Row {
-	return slices.Clone(s.where(c.runs.Route, c.status, runWaiting))
+	list := slices.Clone(s.where(c.runs.Route, c.status, runWaiting))
+	woke := func(run Row) int {
+		if c.waits() && argString(run, c.left) != "" {
+			return 1
+		}
+		return 0
+	}
+	slices.SortStableFunc(list, func(x, y Row) int { return woke(x) - woke(y) })
+	return list
 }
 
 // runAutomations does a part of what waits, and tells whether there is more.
@@ -925,6 +934,10 @@ func (a *Engine) runAutomations() (bool, error) {
 // outcome, or nothing is.
 func (a *Engine) automate(c *automating, id int) error {
 	run := a.state.find(c.runs.Route, id)
+	if run == nil || run[c.status] != runWaiting {
+		// One before it took its place.
+		return nil
+	}
 	rule := a.state.find(c.rules.Route, num(run[c.of]))
 	a.origin = "automation " + argString(rule, c.name)
 	// The history of a record says which automation it was.
@@ -947,7 +960,7 @@ func (a *Engine) automate(c *automating, id int) error {
 		x.lines = append(slices.Clip(left.Lines), x.lines...)
 	}
 	if failure == nil && rule[c.on] == true {
-		if x, failure = a.obey(&s, c, run, rule, left); failure == nil && x.status == runPaused && left == nil {
+		if x, failure = a.obey(&s, c, run, rule, left); failure == nil && x.status != runSkipped {
 			failure = a.takePlace(&s, c, run, rule)
 		}
 	}
@@ -958,6 +971,16 @@ func (a *Engine) automate(c *automating, id int) error {
 			}
 		}
 	}
+	// A database that is away for a moment is no fault of the rule. The next
+	// round tries again, a few times.
+	if distantFault(failure) && a.lostRuns[id] < 5 {
+		if a.lostRuns == nil {
+			a.lostRuns = map[int]int{}
+		}
+		a.lostRuns[id]++
+		return failure
+	}
+	delete(a.lostRuns, id)
 	s = a.state.clone()
 	// It can go again from where it stood. What it did before a wait stays.
 	x = outcome{status: runFailed, lines: []string{a.inWords(failure.Error())}, rest: left}
@@ -970,15 +993,16 @@ func (a *Engine) automate(c *automating, id int) error {
 	return a.commit(s)
 }
 
-// takePlace ends an earlier wait of the same rule for the same record, so that
-// two changes in a row do not both lead to a reminder. What the calendar starts
+// takePlace ends the other waits of the same rule for the same record, so that
+// two changes in a row do not both lead to a reminder. Two records that became
+// one can each have brought a wait along. What the calendar starts
 // comes back by itself and stays apart.
 func (a *Engine) takePlace(s *State, c *automating, run, rule Row) error {
 	x, e := c.read(rule)
 	if e != nil || x.When.Kind == "every" || x.When.Kind == "date" {
 		return e
 	}
-	return c.endWaits(s, num(rule["id"]), argString(run, c.about), num(run["id"]), "It started again for this record")
+	return c.endWaits(s, num(rule["id"]), argString(run, c.about), num(run["id"]), "Another run for this record took its place")
 }
 
 type untold struct {
