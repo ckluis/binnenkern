@@ -30,8 +30,10 @@ type OperatorDirectory struct {
 	// those told last.
 	Hall    *Hall      `json:"-"`
 	Reports *Portfolio `json:"-"`
-	Host    string
-	Users   []Operator
+	// Every tells how long it takes at most until each of them reports again.
+	Every func() time.Duration `json:"-"`
+	Host  string
+	Users []Operator
 }
 type Operator struct {
 	Login, Secret, Role string
@@ -66,6 +68,8 @@ type TenantReport struct {
 	Health                                              *Health
 	// Faults are the answers with a server error in 24 hours, as the desk saw them.
 	Faults int
+	// Refused is how often the database could not do its work in 24 hours.
+	Refused int
 }
 type SupportRecord struct {
 	Tenant           string
@@ -578,6 +582,9 @@ func OperatorFleet(next http.Handler, hosts map[string]string, d OperatorDirecto
 					if c.Report.Faults = faults.count(k, time.Now()); c.Report.Faults >= manyFaults {
 						c.Report.Issues = append(c.Report.Issues, faultsText(c.Report.Faults))
 					}
+					if c.Report.Refused = refusedWork.count(k, time.Now()); c.Report.Refused > 0 {
+						c.Report.Issues = append(c.Report.Issues, refusedText(c.Report.Refused))
+					}
 					if len(c.Report.Issues) > 0 {
 						p.Attention++
 					}
@@ -689,6 +696,10 @@ func OperatorFleet(next http.Handler, hosts map[string]string, d OperatorDirecto
 			}
 			id, _ := strconv.ParseInt(r.PostForm.Get("grant"), 10, 64)
 			op := strings.TrimPrefix(r.URL.Path, "/")
+			if op == "pause" && !slices.Contains(u.Tenants, r.PostForm.Get("tenant")) {
+				result(w, nil, forbidden)
+				return
+			}
 			if op == "pause" && (u.Role != "operations" || r.PostForm.Get("confirm") != "pause") || op == "support" && (u.Role != "support" || id < 1) {
 				result(w, nil, forbidden)
 				return

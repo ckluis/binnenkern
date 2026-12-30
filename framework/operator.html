@@ -56,7 +56,7 @@ main{padding-top:4vh}summary{cursor:pointer;font-weight:550}summary:hover,a:hove
 {{if and (eq $.Role "support") (eq .Status "ready")}}<a href="/visits?tenant={{.Tenant}}">Look at the workspace</a>{{end}}
 {{if and .Do (eq $.Role "operations")}}<details><summary>{{if eq .Do "stop"}}Stop{{else if eq .Do "start"}}Start{{else}}Make again{{end}} · {{.Word}}</summary>
 <form method="post" action="/workspace"><input type="hidden" name="word" value="{{.Word}}"><input type="hidden" name="do" value="{{.Do}}">
-<p>{{if eq .Do "stop"}}Nobody can use it until you start it again, and it sends nothing. Everything in it is kept.{{else if eq .Do "start"}}People can use it again at once, and its work by the calendar goes on.{{else}}The server tries three more times to make it.{{end}}</p>
+<p>{{if eq .Do "stop"}}Nobody can use it until you start it again. Within some seconds it also sends nothing any more. Everything in it is kept.{{else if eq .Do "start"}}People can use it again at once, and its work by the calendar goes on.{{else}}The server tries three more times to make it.{{end}}</p>
 <label>Type {{.Word}} <input name="confirm" required pattern="{{.Word}}" autocomplete="off"></label><button>{{if eq .Do "stop"}}Stop this workspace{{else if eq .Do "start"}}Start this workspace{{else}}Make it again{{end}}</button></form></details>{{end}}</article>{{else}}<p>Nobody made a workspace yet.</p>{{end}}
 {{if .Turns}}<h3>Stopped, started and made again</h3>{{range .Turns}}<article><div>{{.Word}}<small>{{.At.UTC.Format "02 Jan 2006 15:04 UTC"}}</small></div><div>{{.Did}}</div><b>{{.By}}</b></article>{{end}}{{end}}{{end}}
 {{if .Days}}<h3>Last seven days</h3><small>Last sample per reporting tenant each UTC day. Coverage can differ from current totals.</small>

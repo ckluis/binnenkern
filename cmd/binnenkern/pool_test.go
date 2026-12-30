@@ -143,3 +143,58 @@ func TestFleetDatabases(t *testing.T) {
 	call("south", "south", "", 503, "")
 	call("north", "north", "", 200, "192837")
 }
+
+// Somebody downloads something large while the workspace is stopped and started
+// again. The others get in, and the old engine closes.
+func TestStoppedWhileBusy(t *testing.T) {
+	hosts := map[string]deployment{"a.test": {Tenant: "a", MaxResidentRows: 100}}
+	p, e := newPool(hosts, 1, nil)
+	if e != nil {
+		t.Fatal(e)
+	}
+	var opens, closed atomic.Int32
+	var stopped atomic.Bool
+	in, out := make(chan bool), make(chan bool)
+	p.load = func(string, deployment) (http.Handler, func(), error) {
+		opens.Add(1)
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path == "/slow" {
+				close(in)
+				<-out
+				return
+			}
+			if r.Context().Err() != nil {
+				http.Error(w, "over", 500)
+			}
+		}), func() { closed.Add(1) }, nil
+	}
+	p.shut = func(context.Context, string) bool { return stopped.Load() }
+	get := func(path string) int {
+		w := httptest.NewRecorder()
+		p.ServeHTTP(w, httptest.NewRequest("GET", "http://a.test"+path, nil))
+		return w.Code
+	}
+	go get("/slow")
+	<-in
+	p.release(t.Context())
+	if len(p.live) != 1 {
+		t.Fatal("an open workspace was let go")
+	}
+	stopped.Store(true)
+	p.sweep(t.Context())
+	stopped.Store(false)
+	for range 3 {
+		if code := get("/"); code != 200 {
+			t.Fatal("started again, and it answers ", code)
+		}
+	}
+	p.leaving.Wait()
+	if opens.Load() != 2 || closed.Load() != 1 {
+		t.Fatal("the old engine still works: ", opens.Load(), closed.Load())
+	}
+	close(out)
+	p.interval, p.pass = time.Minute, 20*time.Minute
+	if p.every() != 21*time.Minute {
+		t.Fatal(p.every())
+	}
+}

@@ -53,15 +53,15 @@ func TestFaultsAreSeen(t *testing.T) {
 	}
 }
 
-func TestKeptReportsGrowOld(t *testing.T) {
-	p := KeptReports(time.Minute)
+func TestKeptReports(t *testing.T) {
+	p := KeptReports()
 	for tenant, ago := range map[string]time.Duration{"north": 0, "south": time.Hour} {
 		if e := p.publish(t.Context(), &TenantReport{Tenant: tenant, At: time.Now().Add(-ago)}); e != nil {
 			t.Fatal(e)
 		}
 	}
 	all, e := p.reports(t.Context(), []string{"north", "south", "west"})
-	if e != nil || len(all) != 2 || all["north"].Stale || !all["south"].Stale {
+	if e != nil || len(all) != 2 {
 		t.Fatal(all, e)
 	}
 	p.Close()

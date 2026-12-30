@@ -265,6 +265,16 @@ func OpenHall(o HallOptions) (*Hall, error) {
 	h.db = &database{db, q("bk_signup") + "."}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
+	// A server and the command can start together.
+	alone, e := db.Conn(ctx)
+	if e != nil {
+		return fail(e)
+	}
+	defer alone.Close()
+	if _, e = alone.ExecContext(ctx, "SELECT pg_advisory_lock(hashtext('bk_signup tables'))"); e != nil {
+		return fail(e)
+	}
+	defer alone.ExecContext(context.Background(), "SELECT pg_advisory_unlock(hashtext('bk_signup tables'))")
 	if _, e = db.ExecContext(ctx, "CREATE SCHEMA IF NOT EXISTS "+q("bk_signup")); e != nil {
 		return fail(e)
 	}

@@ -5,7 +5,9 @@ import (
 	"fmt"
 	bk "github.com/ckluis/binnenkern/framework"
 	"log"
+	"maps"
 	"net/http"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -26,6 +28,9 @@ type resident struct {
 	used, opened time.Time
 }
 
+// leaveWithin is how long requests of a stopped workspace may still take.
+const leaveWithin = 5 * time.Second
+
 type tenantPool struct {
 	mu    sync.Mutex
 	limit int
@@ -36,7 +41,14 @@ type tenantPool struct {
 	hall *bk.Hall
 	// reports takes what the workspaces of the hall tell about themselves.
 	reports *bk.Portfolio
-	load    func(string, deployment) (http.Handler, func(), error)
+	// shut tells whether a host is not open any more.
+	shut    func(context.Context, string) bool
+	leaving sync.WaitGroup
+	// interval is the rest between two passes, pass how long the last one took
+	// and began when the present one started.
+	interval, pass time.Duration
+	began          time.Time
+	load           func(string, deployment) (http.Handler, func(), error)
 }
 
 func openHost(host string, d deployment) (http.Handler, func(), error) {
@@ -66,7 +78,9 @@ func newPool(hosts map[string]deployment, limit int, hall *bk.Hall) (*tenantPool
 			return nil, fmt.Errorf("%s needs MaxResidentRows in bounded mode", host)
 		}
 	}
-	return &tenantPool{limit: limit, hosts: hosts, hall: hall, live: map[string]*resident{}, retry: map[string]time.Time{}, load: openHost}, nil
+	p := &tenantPool{limit: limit, hosts: hosts, hall: hall, live: map[string]*resident{}, retry: map[string]time.Time{}, load: openHost}
+	p.shut = p.isShut
+	return p, nil
 }
 
 // find tells what belongs to a host, and whether it is stopped.
@@ -93,34 +107,69 @@ func (p *tenantPool) all(ctx context.Context) map[string]deployment {
 	return out
 }
 
-// release closes the engines of hosts that are no longer open, once nobody
-// uses them.
-func (p *tenantPool) release(open map[string]deployment) {
-	// What still listens there ends first, and gets a moment to leave.
-	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(50 * time.Millisecond) {
-		var old []*resident
-		busy := false
+// isShut tells whether a host was open and is not any more.
+func (p *tenantPool) isShut(ctx context.Context, host string) bool {
+	_, stopped, ok := p.find(ctx, host)
+	return stopped || !ok
+}
+
+// release ends what runs for hosts that are not open any more. Whoever comes
+// after a new start gets an engine of its own, so nothing of the old one stays.
+func (p *tenantPool) release(ctx context.Context) {
+	p.mu.Lock()
+	hosts := slices.Collect(maps.Keys(p.live))
+	p.mu.Unlock()
+	for _, host := range hosts {
+		if !p.shut(ctx, host) {
+			continue
+		}
 		p.mu.Lock()
-		for host, r := range p.live {
-			if _, ok := open[host]; ok || r.ready != nil {
-				continue
-			}
-			r.end()
-			if r.users > 0 {
-				busy = true
-				continue
-			}
-			old = append(old, r)
-			delete(p.live, host)
+		r := p.live[host]
+		if r == nil || r.ready != nil {
+			p.mu.Unlock()
+			continue
 		}
+		delete(p.live, host)
 		p.mu.Unlock()
-		for _, r := range old {
+		r.end()
+		p.leaving.Go(func() {
+			// Who still uses it gets a moment to leave. A slow download can take an
+			// hour, and until the engine closes it goes on sending emails.
+			for deadline := time.Now().Add(leaveWithin); time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
+				p.mu.Lock()
+				users := r.users
+				p.mu.Unlock()
+				if users == 0 {
+					break
+				}
+			}
 			r.close()
-		}
-		if !busy || time.Now().After(deadline) {
+		})
+	}
+}
+
+// watch looks every few seconds which workspaces were stopped, also by a
+// command or another server.
+func (p *tenantPool) watch(ctx context.Context) {
+	for {
+		select {
+		case <-ctx.Done():
 			return
+		case <-time.After(3 * time.Second):
+			p.release(ctx)
 		}
 	}
+}
+
+// every is how long it takes at most until a parked workspace reports again.
+func (p *tenantPool) every() time.Duration {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	pass := p.pass
+	if !p.began.IsZero() {
+		pass = max(pass, time.Since(p.began))
+	}
+	return p.interval + pass
 }
 
 func (p *tenantPool) acquire(ctx context.Context, host string, d deployment) *resident {
@@ -213,7 +262,7 @@ func (p *tenantPool) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 // starving parked tenants. The sweep does not displace the request cache.
 func (p *tenantPool) sweep(ctx context.Context) {
 	hosts := p.all(ctx)
-	p.release(hosts)
+	p.release(ctx)
 	names := make([]string, 0, len(hosts))
 	for k := range hosts {
 		names = append(names, k)
@@ -227,7 +276,8 @@ func (p *tenantPool) sweep(ctx context.Context) {
 		r := p.live[host]
 		warm := r != nil && r.ready == nil && time.Since(r.opened) >= time.Minute
 		p.mu.Unlock()
-		if warm {
+		// A pass takes long, and somebody may have stopped it meanwhile.
+		if warm || p.shut(ctx, host) {
 			continue
 		}
 		a, e := hosts[host].open(true)
@@ -242,6 +292,9 @@ func (p *tenantPool) sweep(ctx context.Context) {
 }
 
 func (p *tenantPool) run(ctx context.Context, interval time.Duration) {
+	p.mu.Lock()
+	p.interval = interval
+	p.mu.Unlock()
 	for {
 		select {
 		case <-ctx.Done():
@@ -249,7 +302,13 @@ func (p *tenantPool) run(ctx context.Context, interval time.Duration) {
 		case <-time.After(interval):
 		}
 		start := time.Now()
+		p.mu.Lock()
+		p.began = start
+		p.mu.Unlock()
 		p.sweep(ctx)
+		p.mu.Lock()
+		p.began, p.pass = time.Time{}, time.Since(start)
+		p.mu.Unlock()
 		log.Printf("Fleet maintenance pass duration=%s hosts=%d", time.Since(start), len(p.all(ctx)))
 	}
 }

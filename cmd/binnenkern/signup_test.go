@@ -88,7 +88,7 @@ func TestSignUpServer(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	pool.reports = bk.KeptReports(5 * time.Minute)
+	pool.reports = bk.KeptReports()
 	desk, e := bk.OperatorFleet(besideHall(hall, pool), nil, bk.OperatorDirectory{Host: "desk.localhost", Hall: hall, Reports: pool.reports, Users: []bk.Operator{{Login: "olga", Role: "operations", Secret: strings.Repeat("olga", 6), Workspaces: true}}})
 	if e != nil {
 		t.Fatal(e)
@@ -199,11 +199,15 @@ func TestSignUpServer(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("a page that listens goes on in a stopped workspace")
 	}
+	pool.leaving.Wait()
 	if len(pool.live) != 0 {
 		t.Fatal("a stopped workspace still works by itself")
 	}
 	if w := send("POST", "desk.localhost", "/workspace", url.Values{"word": {"quay"}, "do": {"start"}, "confirm": {"quay"}}); w.Code != 200 {
 		t.Fatal(w.Code, w.Body)
+	}
+	if w := send("GET", "quay.localhost", "/app/", nil); w.Code != 303 {
+		t.Fatal("it does not open again: ", w.Code)
 	}
 
 	// The command of the operator reaches a server that runs.

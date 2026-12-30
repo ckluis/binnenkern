@@ -264,6 +264,9 @@ func TestSignUp(t *testing.T) {
 	g.post("/app/join", 200, "key", keyOf(join), "password", testWords)
 	g = p.signed("10.0.0.1", "ann@harbour.example", testWords)
 	holds(t, g.get("/app/access", 200).body, "Ann Lee")
+	if v, e := p.a.health(t.Context(), true); e != nil || v.LastUse != x.clock().Format(time.DateOnly) {
+		t.Fatal(v, e)
+	}
 	g.header["Accept"] = "application/json"
 	holds(t, g.get("/api/firm", 200).body, "Söhne")
 	if body := strings.TrimSpace(g.get("/api/accounts", 200).body); body != "[]" {
@@ -481,6 +484,23 @@ func TestSignUpInterrupted(t *testing.T) {
 	if e := x.h.Turn(t.Context(), "quay", "retry", "lee"); e != nil {
 		t.Fatal(e)
 	}
+	// The server and the command can start at the same moment.
+	var doors sync.WaitGroup
+	for range 4 {
+		doors.Go(func() {
+			for range 6 {
+				o := x.o
+				o.Idle = true
+				h, e := OpenHall(o)
+				if e != nil {
+					t.Error(e)
+					return
+				}
+				h.Close()
+			}
+		})
+	}
+	doors.Wait()
 	// Two processes at once make it once.
 	two, e := OpenHall(func() HallOptions { o := x.o; o.Idle = true; return o }())
 	if e != nil {

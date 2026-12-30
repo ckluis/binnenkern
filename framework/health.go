@@ -4,12 +4,16 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"slices"
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 )
 
 // Health tells whether a workspace works, for whoever runs the service. It has
@@ -33,6 +37,8 @@ const (
 	fullRoom  = 90
 	// manyFaults is how many answers with a fault in a day need a look.
 	manyFaults = 5
+	// minutesLate is how old a report is before anybody wonders.
+	minutesLate = 5 * time.Minute
 )
 
 type keptHealth struct {
@@ -86,6 +92,21 @@ func (a *Engine) health(ctx context.Context, again bool) (*Health, error) {
 			return nil, e
 		}
 	}
+	if limit := a.opt.MaxResidentRows; limit > 0 && len(names) > 1 {
+		// The others open by themselves, each with the same limit. PostgreSQL
+		// knows about how long their lists are.
+		var tables []string
+		for _, r := range a.model {
+			tables = append(tables, r.Table)
+		}
+		for _, name := range names[1:] {
+			n := 0
+			if e := a.db.QueryRowContext(ctx, "SELECT coalesce(sum(n_live_tup),0)::bigint FROM pg_stat_user_tables WHERE schemaname=$1 AND relname=ANY($2) AND n_live_tup<=$3", "bk_"+name, tables, max(a.keeps(), 0)).Scan(&n); e != nil {
+				return nil, e
+			}
+			v.Room = max(v.Room, n*100/limit)
+		}
+	}
 	a.counted.Store(&keptHealth{v, time.Now()})
 	return v, nil
 }
@@ -135,7 +156,7 @@ func (a *Engine) healthIn(ctx context.Context, v *Health, schema, since string) 
 	}
 	v.Bytes += size
 	used := "SELECT coalesce(to_char(max(recorded) AT TIME ZONE 'UTC','YYYY-MM-DD'),'') FROM (SELECT recorded,origin FROM " + ns + "commits ORDER BY revision DESC LIMIT 2000) x WHERE origin ~ '^(POST|PATCH|PUT|DELETE) '"
-	for _, look := range []struct{ table, text string }{{"commits", used}, {"access_session", "SELECT coalesce(to_char(max(seen) AT TIME ZONE 'UTC','YYYY-MM-DD'),'') FROM " + ns + "access_session"}} {
+	for _, look := range []struct{ table, text string }{{"commits", used}, {"access_account", "SELECT coalesce(max(left(body->>'seen',10)),'') FROM " + ns + "access_account"}, {"access_session", "SELECT coalesce(to_char(max(seen) AT TIME ZONE 'UTC','YYYY-MM-DD'),'') FROM " + ns + "access_session"}} {
 		ok, e := there(look.table)
 		if e != nil {
 			return e
@@ -227,8 +248,8 @@ func (f *faultWatch) watch(next http.Handler, w http.ResponseWriter, r *http.Req
 
 // KeptReports holds the last report of every workspace in memory. It is for a
 // server without a database for its operators.
-func KeptReports(maxAge time.Duration) *Portfolio {
-	return &Portfolio{age: maxAge, kept: map[string][]byte{}}
+func KeptReports() *Portfolio {
+	return &Portfolio{kept: map[string][]byte{}}
 }
 
 func (p *Portfolio) keep(v *TenantReport) {
@@ -246,7 +267,6 @@ func (p *Portfolio) keptReports(keys []string) (map[string]*TenantReport, error)
 			if e := json.Unmarshal(raw, v); e != nil {
 				return nil, e
 			}
-			v.Stale = time.Since(v.At) > p.age
 			out[key] = v
 		}
 	}
@@ -258,7 +278,7 @@ func (p *Portfolio) keptReports(keys []string) (map[string]*TenantReport, error)
 type DeskSpace struct {
 	Word, Tenant, Status string
 	Created              time.Time
-	Faults               int
+	Faults, Refused      int
 	Report               *TenantReport
 	Issues               []string
 	// Do is what an operator can do with it now: stop, start, retry or nothing.
@@ -279,21 +299,31 @@ func (h *Hall) spaces(ctx context.Context, d OperatorDirectory, faults *faultWat
 			return nil, e
 		}
 	}
+	turned, e := h.lastTurns(ctx)
+	if e != nil {
+		return nil, e
+	}
+	late := d.lateAfter()
 	for _, s := range out {
+		// It waits, or is open, since somebody last turned it.
+		since := s.Created
+		if at := turned[s.Word]; at.After(since) {
+			since = at
+		}
 		switch s.Status {
 		case spaceFailed:
 			s.Issues = append(s.Issues, "It could not be made. The command binnenkern workspaces says why")
 		case spaceWaiting, spaceMaking:
-			if now.Sub(s.Created) > 10*time.Minute {
+			if now.Sub(since) > 10*time.Minute {
 				s.Issues = append(s.Issues, "It is still waiting to be made")
 			}
 		case spaceReady:
 			s.Faults = faults.count(s.Tenant, now)
 			s.Report = reports[s.Tenant]
 			switch {
-			case s.Report == nil && now.Sub(s.Created) > d.Reports.lateAfter() && now.Sub(faults.since) > d.Reports.lateAfter():
+			case s.Report == nil && now.Sub(since) > late && now.Sub(faults.since) > late:
 				s.Issues = append(s.Issues, "It gives no report")
-			case s.Report != nil && s.Report.Stale:
+			case s.Report != nil && now.Sub(s.Report.At) > late && now.Sub(since) > late && now.Sub(faults.since) > late:
 				s.Issues = append(s.Issues, "It gave no report since "+s.Report.At.UTC().Format("2 Jan 15:04")+" UTC")
 			}
 			if s.Report != nil {
@@ -302,6 +332,9 @@ func (h *Hall) spaces(ctx context.Context, d OperatorDirectory, faults *faultWat
 			if s.Faults >= manyFaults {
 				s.Issues = append(s.Issues, faultsText(s.Faults))
 			}
+			if s.Refused = refusedWork.count(s.Tenant, now); s.Refused > 0 {
+				s.Issues = append(s.Issues, refusedText(s.Refused))
+			}
 		}
 	}
 	slices.SortFunc(out, func(x, y *DeskSpace) int {
@@ -309,11 +342,17 @@ func (h *Hall) spaces(ctx context.Context, d OperatorDirectory, faults *faultWat
 	})
 	return out, nil
 }
-func (p *Portfolio) lateAfter() time.Duration {
-	if p == nil {
-		return 0
+
+// lateAfter is when a report is missing. A long pass over many workspaces is
+// no fault of any of them.
+func (d OperatorDirectory) lateAfter() time.Duration {
+	if d.Every == nil {
+		return minutesLate
 	}
-	return p.age
+	return max(minutesLate, 3*d.Every())
+}
+func refusedText(n int) string {
+	return fmt.Sprintf("The database could not do its work %d times in the last 24 hours, for example because the disk is full", n)
 }
 func faultsText(n int) string {
 	return fmt.Sprintf("%d answers with a server error in the last 24 hours", n)
@@ -325,6 +364,23 @@ type SpaceTurn struct {
 	Word, Did, By string
 }
 
+func (h *Hall) lastTurns(ctx context.Context) (map[string]time.Time, error) {
+	rows, e := h.db.QueryContext(ctx, h.sql("SELECT word,max(at) FROM @workspace_turn GROUP BY word"))
+	if e != nil {
+		return nil, e
+	}
+	defer rows.Close()
+	out := map[string]time.Time{}
+	for rows.Next() {
+		var word string
+		var at time.Time
+		if e = rows.Scan(&word, &at); e != nil {
+			return nil, e
+		}
+		out[word] = at
+	}
+	return out, rows.Err()
+}
 func (h *Hall) turns(ctx context.Context, n int) (out []SpaceTurn, e error) {
 	rows, e := h.db.QueryContext(ctx, h.sql("SELECT at,word,did,by FROM @workspace_turn ORDER BY id DESC LIMIT $1"), n)
 	if e != nil {
@@ -340,6 +396,39 @@ func (h *Hall) turns(ctx context.Context, n int) (out []SpaceTurn, e error) {
 	}
 	return out, rows.Err()
 }
+
+// refusedWork counts for each workspace of this server what its database could
+// not do: no room, no connections, a broken file. A save that fails so gets an
+// answer that looks like any refusal, so the codes of the answers do not tell.
+var refusedWork = &faultWatch{}
+
+type refusals string
+
+func (t refusals) see(e error) {
+	var said *pgconn.PgError
+	if errors.As(e, &said) && len(said.Code) == 5 && (slices.Contains([]string{"53", "58", "XX"}, said.Code[:2]) || said.Code == "25006") {
+		refusedWork.add(string(t), time.Now())
+	}
+}
+func (t refusals) TraceQueryStart(ctx context.Context, _ *pgx.Conn, _ pgx.TraceQueryStartData) context.Context {
+	return ctx
+}
+func (t refusals) TraceQueryEnd(_ context.Context, _ *pgx.Conn, x pgx.TraceQueryEndData) {
+	t.see(x.Err)
+}
+func (t refusals) TraceBatchStart(ctx context.Context, _ *pgx.Conn, _ pgx.TraceBatchStartData) context.Context {
+	return ctx
+}
+
+// TraceBatchQuery says nothing: the end of the batch has the same error.
+func (t refusals) TraceBatchQuery(context.Context, *pgx.Conn, pgx.TraceBatchQueryData) {}
+func (t refusals) TraceBatchEnd(_ context.Context, _ *pgx.Conn, x pgx.TraceBatchEndData) {
+	t.see(x.Err)
+}
+func (t refusals) TraceConnectStart(ctx context.Context, _ pgx.TraceConnectStartData) context.Context {
+	return ctx
+}
+func (t refusals) TraceConnectEnd(_ context.Context, x pgx.TraceConnectEndData) { t.see(x.Err) }
 
 // place tells at which host a workspace from the sign-up answers.
 func (h *Hall) place(ctx context.Context, tenant string) string {

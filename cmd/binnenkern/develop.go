@@ -321,10 +321,11 @@ func serveFleet(file, signup string, port, limit int, interval time.Duration) {
 			// The desk reads what the workspaces told last. Opening all of them for
 			// a page would push out those that people work in.
 			if pool.reports = operators.Portfolio; pool.reports == nil {
-				pool.reports = bk.KeptReports(max(5*time.Minute, 3*interval))
+				pool.reports = bk.KeptReports()
 			}
-			operators.Hall, operators.Reports = hall, pool.reports
+			operators.Hall, operators.Reports, operators.Every = hall, pool.reports, pool.every
 		}
+		go pool.watch(context.Background())
 		go pool.run(context.Background(), interval)
 		h = pool
 	} else {

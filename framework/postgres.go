@@ -29,9 +29,15 @@ func q(v string) string { return `"` + strings.ReplaceAll(v, `"`, `""`) + `"` }
 // the rules on who may see what make them long, and compiling one can take
 // seconds where running it takes less than a millisecond.
 func openPostgres(url string, first ...string) (*sql.DB, error) {
+	return openWatched(url, "", first...)
+}
+func openWatched(url, tenant string, first ...string) (*sql.DB, error) {
 	c, e := pgx.ParseConfig(url)
 	if e != nil {
 		return nil, e
+	}
+	if tenant != "" {
+		c.Tracer = refusals(tenant)
 	}
 	return stdlib.OpenDB(*c, stdlib.OptionAfterConnect(func(ctx context.Context, conn *pgx.Conn) error {
 		_, e := conn.Exec(ctx, "SELECT set_config('plan_cache_mode','force_custom_plan',false),set_config('jit','off',false)")
@@ -51,7 +57,7 @@ func openPostgres(url string, first ...string) (*sql.DB, error) {
 }
 
 func (a *Engine) connect(s *State) error {
-	db, e := openPostgres(a.opt.DatabaseURL)
+	db, e := openWatched(a.opt.DatabaseURL, a.opt.Tenant)
 	if e != nil {
 		return e
 	}
