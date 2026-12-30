@@ -44,16 +44,16 @@ func (h *Health) issues() (out []string) {
 	if h == nil {
 		return nil
 	}
-	say := func(n int, one, more string) {
+	note := func(n int, one, more string) {
 		if n == 1 {
 			out = append(out, one)
 		} else if n > 1 {
 			out = append(out, fmt.Sprintf(more, n))
 		}
 	}
-	say(h.EmailsFailed, "1 email could not be sent in the last week", "%d emails could not be sent in the last week")
-	say(h.RunsFailed, "1 automation failed in the last week", "%d automations failed in the last week")
-	say(h.SchedulesFailed, "The last run of 1 schedule left something undone", "The last runs of %d schedules left something undone")
+	note(h.EmailsFailed, "1 email could not be sent in the last week", "%d emails could not be sent in the last week")
+	note(h.RunsFailed, "1 automation failed in the last week", "%d automations failed in the last week")
+	note(h.SchedulesFailed, "The last run of 1 schedule left something undone", "The last runs of %d schedules left something undone")
 	if h.Room >= fullRoom {
 		out = append(out, fmt.Sprintf("%d%% of the records it may keep in memory are there", h.Room))
 	}
