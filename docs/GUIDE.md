@@ -1975,6 +1975,29 @@ In a page, `schedules` returns each schedule with its next day, how many records
 
 Set `BINNENKERN_SCHEDULES=off`, or `HoldSchedules` in the Go options, for a copy of a database that should not do any work by itself. People can still run a schedule there. Tests need it too when their data has dates that pass.
 
+### Support looks at a workspace
+
+`Support` lets whoever runs the service look at the real pages of a company, after an administrator of that company says yes. Without this block nobody can ask. It needs PostgreSQL and the [fleet desk](OPERATOR.md):
+
+```json
+"Support": {
+  "Page": "support_access",
+  "Roles": ["sales", "finance"],
+  "Plain": ["home", "search"],
+  "Without": ["payslips"],
+  "Shown": ["*.unit", "orders.name"],
+  "Masked": ["time.rate"]
+}
+```
+
+`Page` is where administrators answer, stop and read back. `Roles` are the ones whose pages they can give. Support opens the lists and records of that role, and of the pages without records only those in `Plain`, so a page that you add later stays closed until you list it. `Without` are records that it never sees. The records of mail, chats, documents, files, calls, meetings, the assistant, automations and online payments are always left out.
+
+Support reads choices, numbers and dates. Every text is masked, unless `Shown` names it as `resource.field`, or as `*.field` for every record. `Masked` takes a text out again, and also hides a number or a date. An administrator can tick personal data for one visit, which opens the texts. Private fields stay closed even then.
+
+In a page `supportAccess` has the requests and visits as `asked`, `open` and `past`, with the `roles` to choose from. `supportSeen` with the number of a visit has what was opened. Both are empty for anybody but an administrator. A form that posts to `/api/support-access` with `op` as `approve`, `refuse` or `stop` answers.
+
+Only functions that are known to read no more than support may see work on its pages. The others answer as if there was nothing.
+
 ### Let an administrator refuse a record
 
 `SaveRules` lets an administrator say what a record needs before anybody can save it, in a sentence of their own: a large order needs the purchase order number of the customer. An ordinary list keeps the rules:

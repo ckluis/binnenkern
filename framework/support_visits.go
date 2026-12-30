@@ -507,6 +507,11 @@ func (a *Engine) supportGate(w http.ResponseWriter, r *http.Request, files http.
 			supportEnds(w, http.StatusOK)
 			return true
 		}
+		if path == "/support/still" {
+			// Another page took the key away already.
+			w.WriteHeader(http.StatusForbidden)
+			return true
+		}
 		return false
 	}
 	if !rightHost(w, r) {
@@ -524,6 +529,11 @@ func (a *Engine) supportGate(w http.ResponseWriter, r *http.Request, files http.
 	}
 	switch {
 	case path == "/support/still" && r.Method == "GET":
+		// A page of an earlier visit does not stay because there is a new one.
+		if r.URL.Query().Get("visit") != fmt.Sprint(x.ID) {
+			w.WriteHeader(http.StatusForbidden)
+			return true
+		}
 		w.WriteHeader(http.StatusNoContent)
 		return true
 	case path == "/support/leave" && r.Method == "POST" && rightPlace(w, r):
@@ -904,8 +914,8 @@ func (w *supportWriter) send(to http.ResponseWriter, a *Engine, x *supportVisit)
 	}
 	body := w.body.Bytes()
 	if at := supportHead.FindIndex(body); at != nil {
-		bar := fmt.Sprintf(`<link rel="stylesheet" href="/support.css"><script defer src="/support.js"></script><div id="support-bar" role="status"><strong>%s</strong> <span>%s · %s · %s</span><form data-plain method="post" action="/support/leave"><button>%s</button></form></div>`,
-			html.EscapeString(a.say("Support, only looking")), html.EscapeString(x.Operator), html.EscapeString(a.say(label(x.Role))), html.EscapeString(a.sayWith("until {1}", x.Until.UTC().Format("15:04")+" UTC")), html.EscapeString(a.say("Leave")))
+		bar := fmt.Sprintf(`<link rel="stylesheet" href="/support.css"><script defer src="/support.js?visit=%d"></script><div id="support-bar" role="status"><strong>%s</strong> <span>%s · %s · %s</span><form data-plain method="post" action="/support/leave"><button>%s</button></form></div>`,
+			x.ID, html.EscapeString(a.say("Support, only looking")), html.EscapeString(x.Operator), html.EscapeString(a.say(label(x.Role))), html.EscapeString(a.sayWith("until {1}", x.Until.UTC().Format("15:04")+" UTC")), html.EscapeString(a.say("Leave")))
 		body = slices.Concat(body[:at[1]], []byte(bar), body[at[1]:])
 	}
 	to.WriteHeader(w.code)

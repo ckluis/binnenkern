@@ -27,7 +27,7 @@ go run ./cmd/binnenkern -fleet /run/secrets/fleet.json -fleet-capacity 8 -fleet-
 | Identity | Allowed |
 | --- | --- |
 | Tenant administrator | Open /platform/access using a named administrator login. Authorize, inspect or revoke a grant and lift a tenant pause. |
-| Support | View assigned operational summaries. Enter a grant number for a read-only card on one record. |
+| Support | View assigned operational summaries. Enter a grant number for a read-only card on one record. Ask a company for a look at its workspace. |
 | Operations | Review base MRR and stage rollouts on assigned tenants. Pause automated writes for one assigned tenant. No customer record access. |
 | Aggregate | Receive combined live evaluation counts only for the complete assigned cohort of at least five tenants. |
 
@@ -42,7 +42,7 @@ Reports visit assigned engines sequentially with a 15-second request budget. Thi
 3. Revoke the grant on the tenant page. The next read is refused. A new grant can explicitly allow one personal column such as con_name. Keep the phone and email hidden.
 4. Inspect the tenant access history. It records successful grants, reads, revocations, pauses and resumes in PostgreSQL. The history view shows the latest 200 events and 100 grants. Rows remain in these tables until managed by the database operator. This log has no independent tamper-proof storage.
 
-A grant binds the tenant database, operator login, catalog version, resource, record ID, record version and a 1–30 minute window. Do not recycle operator login names. The tenant administrator is the approving party. There is no additional internal countersignature. Revocation cannot remove information already viewed. No unrestricted impersonation or session replay access is granted.
+A grant binds the tenant database, operator login, catalog version, resource, record ID, record version and a 1–30 minute window. Do not recycle operator login names. The tenant administrator is the approving party. There is no additional internal countersignature. Revocation cannot remove information already viewed. Neither a grant nor a look at the workspace lets support act as somebody else.
 
 Programmatic administrators can GET /api/operator or POST a JSON body to that path. Example bodies follow, one per request.
 
@@ -53,6 +53,19 @@ Programmatic administrators can GET /api/operator or POST a JSON body to that pa
 ```
 
 The fleet pause blocks commits by identities explicitly bound to Automation. Ordinary staff writes, workflow timers and delivery jobs continue. Lifting the pause leaves individual qualification and suspension decisions intact.
+
+## Look at a workspace with permission
+
+A grant shows one record. When that is not enough, support asks the company for a look at its pages. This needs `Support` in app.json, described in [the guide](GUIDE.md#support-looks-at-a-workspace).
+
+1. Choose Look at the workspace on the desk. Give the case, the reason and how long it takes, from 15 minutes to 8 hours. The company sees your login name and the reason, so write nothing there that it may not read.
+2. Every administrator of the company finds the question in the inbox. One of them approves, shortens or refuses it, and chooses whose pages you see. A request that nobody answers lapses after seven days. One person can have three requests waiting at a company, and ask ten times a day.
+3. Press Open on the desk, and Enter the workspace now within a minute. The button works once. After an hour you press Open again, as long as the access lasts.
+4. Every page has a bar that says you are only looking. Leave ends your session. End it on the desk ends the access as well.
+
+The server refuses everything but reading: saves, exports, prints, files, live connections, calls and outside systems, also when a script asks. Names, addresses and what people wrote are masked unless the administrator ticks them, and private fields never appear. Searching, filtering and sorting do not look at a masked value. Mail, chats, documents, files, meetings and the assistant stay closed.
+
+An administrator can stop it at any moment, and pages that are open go away within a few seconds. What somebody already read cannot be taken back. The company keeps the list of pages and records that were opened. PostgreSQL refuses to change or empty that list, though whoever manages the database itself can remove that protection.
 
 ## Exchange case updates
 
