@@ -169,9 +169,18 @@ func (a *Engine) visits(ctx context.Context, where string, args ...any) (out []*
 	return out, rows.Err()
 }
 
+// supportSettings are the settings for the gate, which stands in front of the
+// lock: somebody can be changing them at the same moment.
+func (a *Engine) supportSettings() *Config {
+	if c := a.main().announced.Load(); c != nil {
+		return c
+	}
+	return &a.main().config
+}
+
 // takesSupport tells whether support can ask for a look here.
 func (a *Engine) takesSupport() bool {
-	return a.config.Support != nil && a.db != nil && a.opt.Tenant != ""
+	return a.supportSettings().Support != nil && a.db != nil && a.opt.Tenant != ""
 }
 
 // The desk
@@ -275,7 +284,7 @@ func (a *Engine) decidesSupport() bool {
 
 // supportRoles are the roles whose view an administrator can give.
 func (a *Engine) supportRoles() []string {
-	c, out := a.main().config, []string{}
+	c, out := a.supportSettings(), []string{}
 	for _, role := range slices.Sorted(maps.Keys(c.Policies)) {
 		if p := c.Policies[role]; role != "admin" && len(p.Pages) > 0 && len(p.Shared) > 0 && (len(c.Support.Roles) == 0 || slices.Contains(c.Support.Roles, role)) {
 			out = append(out, role)
@@ -285,7 +294,7 @@ func (a *Engine) supportRoles() []string {
 }
 
 func (a *Engine) supportAccessHTTP(w http.ResponseWriter, r *http.Request, editor bool) bool {
-	if r.URL.Path != "/api/support-access" || a.main().config.Support == nil {
+	if r.URL.Path != "/api/support-access" || a.supportSettings().Support == nil {
 		return false
 	}
 	if !a.decidesSupport() {
