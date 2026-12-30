@@ -3263,5 +3263,18 @@
   "expected save, try, on, off or delete": "verwachtte save, try, on, off of delete",
   "the rule is not complete": "de regel is niet compleet",
   "there is room for {1} rules": "er is plaats voor {1} regels",
-  "write a sentence of up to 200 characters that says what to do": "schrijf een zin van maximaal 200 tekens die zegt wat iemand moet doen"
+  "write a sentence of up to 200 characters that says what to do": "schrijf een zin van maximaal 200 tekens die zegt wat iemand moet doen",
+  "does not contain": "bevat niet",
+  "is more than": "is meer dan",
+  "is less than": "is minder dan",
+  "is at least": "is minstens",
+  "is at most": "is hoogstens",
+  "is on or after": "is op of na",
+  "is on or before": "is op of voor",
+  "is after": "is na",
+  "is before": "is voor",
+  "a field that is gone": "een veld dat er niet meer is",
+  "Rules that no longer work": "Regels die niet meer werken",
+  "a rule can only ask whether {1} is filled in, because it is personal": "een regel kan alleen vragen of {1} is ingevuld, want dat is persoonlijk",
+  "{1}: A rule of an administrator does not allow this. Ask them about rule {2}": "{1}: Een regel van een beheerder staat dit niet toe. Vraag naar regel {2}"
 }

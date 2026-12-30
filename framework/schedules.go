@@ -652,6 +652,9 @@ func (a *Engine) due(c *scheduling, name string, x Routine) (rows []Row, on stri
 // runSchedule runs the action of a schedule on one record. The marker or the
 // next date is saved in the same commit, and so is the line in the log.
 func (a *Engine) runSchedule(name string, x Routine, row Row, on string, person int) error {
+	// It stays the work of the application when somebody starts it early.
+	defer func(was bool) { a.itself = was }(a.itself)
+	a.itself = true
 	c, r, d := a.scheduling(), a.resource(x.Resource), a.config.Actions[x.Do]
 	id := num(row["id"])
 	title := strings.TrimSpace(numberOf(r, id) + " " + a.recordTitle(*r, row))

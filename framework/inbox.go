@@ -473,6 +473,11 @@ func (a *Engine) inbox() Row {
 		add(wrong, x)
 	}
 	finish(wrong)
+	stopped := begin("rules", a.say("Rules that no longer work"), "/inbox?source=rules")
+	for _, x := range a.stoppedRules() {
+		add(stopped, x)
+	}
+	finish(stopped)
 	approvals := begin("approvals", a.say("Approvals"), "/approvals")
 	for _, x := range a.approvalList() {
 		add(approvals, Row{"key": fmt.Sprintf("approvals/%v-%v", x["run"], x["step"]), "resource": x["resource"], "id": x["record"], "title": x["title"], "number": "", "detail": label(argString(x, "workflow")), "value": "", "due": "", "href": "/approvals", "actions": []Row{}})

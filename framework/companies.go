@@ -996,6 +996,11 @@ func (a *Engine) passToFirst(s *State) error {
 		return nil
 	}
 	main.principal, main.origin = a.principal, a.opt.Company+": "+a.origin
+	// The rules of the first company know who asks as well.
+	main.caller, main.itself = a.caller, a.unattended()
+	main.byPerson = !main.itself
+	defer func() { main.caller, main.itself, main.byPerson = Identity{}, false, false }()
+	t.unruled = t.unruled || s.unruled || s.pendingCleanup != nil
 	return main.commit(t)
 }
 

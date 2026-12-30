@@ -456,7 +456,7 @@ func (a *Engine) forgetCaller() {
 	a.commandHash = ""
 	a.origin = ""
 	a.principal = ""
-	a.acting, a.caller = 0, Identity{}
+	a.acting, a.caller, a.itself, a.byPerson = 0, Identity{}, false, false
 }
 
 // lockAlone locks the engine for one save, or for the first of a bundle. Hold a

@@ -131,6 +131,10 @@ func (p *phrases) text(s string) (string, bool) {
 
 var sentenceEnd = regexp.MustCompile(`[.!?] `)
 
+// ownSentences holds sentences that an administrator wrote for a refusal. They are
+// no text with gaps: "of" can be a word of another language.
+var ownSentences sync.Map
+
 // said translates a message that was filled in already.
 func (p *phrases) said(s string) string {
 	if p == nil || s == "" {
@@ -138,6 +142,9 @@ func (p *phrases) said(s string) string {
 	}
 	if to, ok := p.exact[s]; ok {
 		return to
+	}
+	if _, own := ownSentences.Load(s); own {
+		return s
 	}
 	for _, head := range []string{firstWord(s), ""} {
 		for _, one := range p.shapes[head] {
@@ -1290,7 +1297,16 @@ func (w *spokenWriter) Write(b []byte) (int, error) {
 // message translates an error. One can wrap another after a colon, or name
 // the thing that it is about before one.
 func (p *phrases) message(s string) string {
-	if to := p.said(s); to != s || p == nil {
+	if p == nil {
+		return s
+	}
+	// "ORD-4: " goes before a sentence that an administrator wrote.
+	if front, back, ok := strings.Cut(s, ": "); ok {
+		if _, own := ownSentences.Load(back); own {
+			return front + ": " + p.said(back)
+		}
+	}
+	if to := p.said(s); to != s {
 		return to
 	}
 	for i := range len(s) {

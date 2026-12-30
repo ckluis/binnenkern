@@ -414,7 +414,8 @@ func (a *Engine) automationRuns(id int, status string, most int) []Row {
 	return out
 }
 
-var compareWords = map[string]string{"contains": "{1} contains {2}", "without": "{1} does not contain {2}", "eq": "{1} is {2}", "not": "{1} is not {2}", "gt": "{1} is more than {2}", "lt": "{1} is less than {2}", "gte": "{1} is at least {2}", "lte": "{1} is at most {2}", "missing": "{1} is empty", "present": "{1} is filled in"}
+var compareWords = map[string]string{"contains": "contains", "without": "does not contain", "eq": "is", "not": "is not", "gt": "is more than", "lt": "is less than", "gte": "is at least", "lte": "is at most", "missing": "is empty", "present": "is filled in"}
+var compareDays = map[string]string{"gte": "is on or after", "lte": "is on or before", "gt": "is after", "lt": "is before"}
 
 // valueWords writes a value of a rule for people.
 func (a *Engine) valueWords(f *Field, v any) string {
@@ -526,13 +527,19 @@ func lowerIn(a *Engine, day string) string {
 	return strings.ToLower(a.word(day))
 }
 
+// comparison says how a value compares. Only what stands between the two gets
+// translated: as a text with gaps, "{1} is {2}" would fit half of all messages.
+func (a *Engine) comparison(words, field, value string) string {
+	return strings.TrimSpace(field + " " + a.say(words) + " " + value)
+}
+
 // testWords says which conditions count.
 func (a *Engine) testWords(r *Resource, list []automationTest, anyOf bool) string {
 	name := func(key string) string {
 		if f := r.fieldOrNil(key); f != nil {
 			return f.Label
 		}
-		return key
+		return a.say("a field that is gone")
 	}
 	var tests []string
 	for _, t := range list {
@@ -544,7 +551,7 @@ func (a *Engine) testWords(r *Resource, list []automationTest, anyOf bool) strin
 			}
 			words = a.either(values)
 		}
-		tests = append(tests, a.sayWith(compareWords[t.Op], name(t.Field), words))
+		tests = append(tests, a.comparison(compareWords[t.Op], name(t.Field), words))
 	}
 	if anyOf {
 		return a.either(tests)
@@ -797,9 +804,9 @@ func (a *Engine) testRows(r *Resource, fields []Row, list []automationTest) []Ro
 			for _, op := range names {
 				words := compareWords[op]
 				if in["kind"] == "date" {
-					words = cmp.Or(map[string]string{"gte": "{1} is on or after {2}", "lte": "{1} is on or before {2}", "gt": "{1} is after {2}", "lt": "{1} is before {2}"}[op], words)
+					words = cmp.Or(compareDays[op], words)
 				}
-				ops = append(ops, Row{"value": op, "label": strings.TrimSpace(a.sayWith(words, "", "")), "on": op == t.Op})
+				ops = append(ops, Row{"value": op, "label": a.say(words), "on": op == t.Op})
 			}
 		}
 		tests = append(tests, Row{"n": i, "field": t.Field, "in": in, "ops": ops, "bare": t.Op == "present" || t.Op == "missing"})

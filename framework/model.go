@@ -666,16 +666,19 @@ type Engine struct {
 	// dealing is taken in, which does not have to hear of it again.
 	acting int
 	// caller is the person behind this request.
-	caller   Identity
-	echo     string
-	version  int64
-	compiled *Graph
-	root     *Engine
-	actor    Identity
-	policy   *Policy
-	stop     chan struct{}
-	stopped  chan struct{}
-	mu       sync.RWMutex
+	caller Identity
+	// itself is on while the application does something of its own that somebody
+	// started, and byPerson while another company passes on what a person did.
+	itself, byPerson bool
+	echo             string
+	version          int64
+	compiled         *Graph
+	root             *Engine
+	actor            Identity
+	policy           *Policy
+	stop             chan struct{}
+	stopped          chan struct{}
+	mu               sync.RWMutex
 	// line holds those who wait to save, and bundle the saves that share a
 	// transaction at this moment.
 	line line
@@ -1977,13 +1980,14 @@ func (a *Engine) commit(s State) error {
 	if e := a.settle(&s, false, false); e != nil {
 		return e
 	}
-	if e := a.keepsRules(&s); e != nil {
-		return e
-	}
+	broken := a.breaksRules(&s)
 	if e := a.queueRuns(&s); e != nil {
 		return e
 	}
 	a.refreshLinks(&s, false)
+	if e := a.keepsRules(&s, broken); e != nil {
+		return e
+	}
 	if e := a.informs(&s); e != nil {
 		return e
 	}

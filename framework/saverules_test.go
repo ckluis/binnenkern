@@ -160,11 +160,11 @@ func TestSaveRules(t *testing.T) {
 	// Customers read a sentence of their own.
 	r := d.a.resource("jobs")
 	x := d.a.saveRulesOn(&d.a.state)["jobs"][0]
-	if e := d.a.refusal(r, x, Identity{}, portalWord+"/contact-4"); strings.Contains(e.Error(), say) {
+	if e := d.a.refusal(r, x, Identity{}, portalWord+"/contact-4", ""); strings.Contains(e.Error(), say) {
 		t.Fatal(e)
 	}
 	d.post("boss", "/api/save-rules", `{"op":"save","id":1,"say":"`+say+`","outside":"Tell us more","rule":`+large+`}`, 200)
-	if e := d.a.refusal(r, d.a.saveRulesOn(&d.a.state)["jobs"][0], Identity{}, portalWord+"/contact-4"); e.Error() != "Tell us more" {
+	if e := d.a.refusal(r, d.a.saveRulesOn(&d.a.state)["jobs"][0], Identity{}, portalWord+"/contact-4", ""); e.Error() != "Tell us more" {
 		t.Fatal(e)
 	}
 
@@ -206,5 +206,24 @@ func says(t *testing.T, text string, parts ...string) {
 		if !strings.Contains(text, p) {
 			t.Fatalf("%q is not in %.900s", p, text)
 		}
+	}
+}
+
+// A sentence of an administrator is no text of the application, so no word in it
+// gets translated: "of" is another word in Dutch.
+func TestRefusalStaysAsWritten(t *testing.T) {
+	all, e := readLanguages(t.TempDir())
+	if e != nil {
+		t.Fatal(e)
+	}
+	const say = "Vul een adres of een nummer in"
+	ownSentences.Store(say, true)
+	for _, s := range []string{say, "ORD-4: " + say} {
+		if got := all["nl"].message(s); got != s {
+			t.Fatal(got)
+		}
+	}
+	if got := all["nl"].message("CON-2: A rule of an administrator does not allow this. Ask them about rule 4"); got != "CON-2: Een regel van een beheerder staat dit niet toe. Vraag naar regel 4" {
+		t.Fatal(got)
 	}
 }

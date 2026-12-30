@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"slices"
 	"strings"
@@ -77,7 +78,8 @@ func (a *Engine) checkSaveRules() error {
 // haveRules tells whether these records can have rules.
 func (a *Engine) haveRules(route string) bool {
 	c, r := a.config.SaveRules, a.resource(route)
-	return c != nil && r != nil && (slices.Contains(c.Resources, route) || r.Own != nil && r.Own.Archived == "")
+	// A shared list keeps to the rules of the first company.
+	return c != nil && r != nil && !(a.follower() && a.isShared(route)) && (slices.Contains(c.Resources, route) || r.Own != nil && r.Own.Archived == "")
 }
 
 func (a *Engine) readSaveRule(row Row) (saveRule, error) {
@@ -101,6 +103,11 @@ func (a *Engine) proveSaveRule(x saveRule) error {
 		return fmt.Errorf("there is room for %d conditions", mostTests)
 	}
 	r := a.resource(x.Of)
+	for _, t := range x.If {
+		if f := r.fieldOrNil(t.Field); f != nil && f.withheld() && t.Op != "missing" && t.Op != "present" {
+			return fmt.Errorf("a rule can only ask whether %s is filled in, because it is personal", f.Label)
+		}
+	}
 	return a.proveTests(r, slices.DeleteFunc(slices.Clone(x.If), func(t automationTest) bool {
 		return (t.Op == "missing" || t.Op == "present") && len(t.Values) == 0 && onlyFilled(r.fieldOrNil(t.Field))
 	}))
@@ -109,7 +116,7 @@ func (a *Engine) proveSaveRule(x saveRule) error {
 // onlyFilled tells whether a rule can only ask if a field has a value. What a
 // personal field says never gets into a rule.
 func onlyFilled(f *Field) bool {
-	return f != nil && f.protected() && !f.Private && f.Optional
+	return f != nil && f.withheld() && !f.Private && f.Optional
 }
 
 // saveRulesOn lists the rules that are on and can work, by their records.
@@ -139,65 +146,161 @@ func (a *Engine) hasSaveRules(route string) bool {
 }
 
 // breaks tells whether a change makes a record break a rule. One that broke it
-// before can still change in everything that the rule is not about.
-func (a *Engine) breaks(r *Resource, x saveRule, before, after Row) bool {
+// before can still change in everything that the rule is not about. A number
+// that the application works out changes with other records: a payment must not
+// wait for a rule about what a customer owes. So it only counts together with
+// something that changed in the record itself or its lines.
+func (a *Engine) breaks(s *State, r *Resource, x saveRule, before, after Row) bool {
 	if after == nil || !a.meets(r, x.tests(), after) {
 		return false
 	}
-	return before == nil || !a.meets(r, x.tests(), before) || slices.ContainsFunc(x.If, func(t automationTest) bool {
-		key := r.field(t.Field).Key
-		return before[key] != after[key]
-	})
+	if before == nil {
+		return true
+	}
+	if a.meets(r, x.tests(), before) {
+		return slices.ContainsFunc(x.If, func(t automationTest) bool {
+			f := r.field(t.Field)
+			return !keptByApp(f) && before[f.Key] != after[f.Key]
+		})
+	}
+	return a.changedItself(s, r, before, after)
+}
+
+// keptByApp tells whether the application fills in a number.
+func keptByApp(f *Field) bool {
+	return f.Formula != "" || (f.Derived || f.Managed) && numeric(f)
+}
+
+// changedItself tells whether something other than a number that the application
+// works out changed in a record or in one of its lines.
+func (a *Engine) changedItself(s *State, r *Resource, before, after Row) bool {
+	if before == nil || after == nil {
+		return true
+	}
+	for i := range r.Fields {
+		if f := &r.Fields[i]; f.Key != "id" && f.Key != "version" && !keptByApp(f) && before[f.Key] != after[f.Key] {
+			return true
+		}
+	}
+	for route, l := range a.config.Lines {
+		if l.Parent != r.Route {
+			continue
+		}
+		line := a.resource(route)
+		link := line.field(l.Link).Key
+		for id := range s.touched[route] {
+			x, y := s.before(route, id), s.find(route, id)
+			if (x != nil && num(x[link]) == num(after["id"]) || y != nil && num(y[link]) == num(after["id"])) && a.changedItself(s, line, x, y) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // unattended tells whether the application itself makes this change, with nobody
 // there who can repair it. An automation is no such thing: its run fails, and
 // the inbox of who makes them says so.
 func (a *Engine) unattended() bool {
-	return a.chain == "" && a.acting == 0 && a.caller.Role == "" && (a.principal == "worker" || a.principal == "companies" || a.principal == "restore" || strings.HasPrefix(a.principal, "operator"))
+	if a.itself || a.echo != "" {
+		return true
+	}
+	return !a.byPerson && a.chain == "" && a.acting == 0 && a.caller.Role == "" && (a.principal == "worker" || a.principal == "companies" || a.principal == "restore" || strings.HasPrefix(a.principal, "operator"))
 }
 
-// keepsRules refuses a transaction with a record that breaks a rule.
-func (a *Engine) keepsRules(s *State) error {
+// brokenRule is a record that a change makes break a rule.
+type brokenRule struct {
+	r    *Resource
+	id   int
+	rule saveRule
+}
+
+// breaksRules lists the records that break a rule by what somebody changed.
+func (a *Engine) breaksRules(s *State) []brokenRule {
 	// The right to be forgotten comes before any rule.
 	if a.config.SaveRules == nil || s.touched == nil || s.index == nil || s.unruled || s.pendingCleanup != nil || a.unattended() {
 		return nil
 	}
 	rules := a.saveRulesOn(s)
-	about := 0
-	for route := range rules {
-		about += len(s.touched[route])
-	}
-	for _, r := range a.model {
-		for id := range s.touched[r.Route] {
-			before, after := s.before(r.Route, id), s.find(r.Route, id)
+	var out []brokenRule
+	for i := range a.model {
+		r := &a.model[i]
+		if len(rules[r.Route]) == 0 {
+			continue
+		}
+		for _, id := range slices.Sorted(maps.Keys(s.touched[r.Route])) {
 			for _, x := range rules[r.Route] {
-				if !a.breaks(&r, x, before, after) {
-					continue
+				if a.breaks(s, r, x, s.before(r.Route, id), s.find(r.Route, id)) {
+					out = append(out, brokenRule{r, id, x})
 				}
-				e := a.refusal(&r, x, a.caller, a.principal)
-				if p, limited := a.config.Policies[a.caller.Role]; about > 1 && before != nil && (!limited || p.sees(r.Route)) && !strings.HasPrefix(a.principal, portalWord+"/") {
-					// Somebody who changes many has to know which one it is.
-					return fmt.Errorf("%s: %w", numberOf(&r, id), e)
-				}
-				return e
 			}
 		}
+	}
+	return out
+}
+
+// keepsRules refuses a transaction with a record that still breaks a rule after
+// the application filled in what follows from other records, such as the next
+// step of a deal from its first open task. What only that makes empty is no
+// reason to refuse: somebody who finishes a task did not touch the deal.
+func (a *Engine) keepsRules(s *State, broken []brokenRule) error {
+	for _, b := range broken {
+		before, after := s.before(b.r.Route, b.id), s.find(b.r.Route, b.id)
+		if !a.breaks(s, b.r, b.rule, before, after) {
+			continue
+		}
+		number := ""
+		if before != nil && a.seesEach(b.r) && a.changesMore(s, b.r.Route, b.id) {
+			// Somebody who changes many has to know which one it is.
+			number = numberOf(b.r, b.id)
+		}
+		return a.refusal(b.r, b.rule, a.caller, a.principal, number)
 	}
 	return nil
 }
 
+// seesEach tells whether the caller may open every record of a list.
+func (a *Engine) seesEach(r *Resource) bool {
+	p, limited := a.config.Policies[a.caller.Role]
+	return !strings.HasPrefix(a.principal, portalWord+"/") && (!limited || slices.Contains(p.Shared, r.Route))
+}
+
+// changesMore tells whether a transaction changes other records of the lists
+// that people work with as well.
+func (a *Engine) changesMore(s *State, route string, id int) bool {
+	for i := range a.model {
+		r := &a.model[i]
+		if a.isLine(r.Route) || !slices.Contains(a.config.SaveRules.Resources, r.Route) && r.Own == nil {
+			continue
+		}
+		for other := range s.touched[r.Route] {
+			if (r.Route != route || other != id) && a.changedItself(s, r, s.before(r.Route, other), s.find(r.Route, other)) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // refusal is what somebody reads. The sentence can name a field, so whoever
 // misses a field of the rule reads one that tells nothing.
-func (a *Engine) refusal(r *Resource, x saveRule, who Identity, login string) error {
+func (a *Engine) refusal(r *Resource, x saveRule, who Identity, login, number string) error {
 	if strings.HasPrefix(login, portalWord+"/") {
 		if x.Outside != "" {
-			return errors.New(x.Outside)
+			ownSentences.Store(x.Outside, true)
+			return refuse("%s", x.Outside)
 		}
-		return errors.New("This cannot be saved like this. Contact us and we will help you")
+		return refuse("This cannot be saved like this. Contact us and we will help you")
 	}
 	if a.misses(r, x, who) {
+		if number != "" {
+			return fmt.Errorf("%s: A rule of an administrator does not allow this. Ask them about rule %d", number, x.id)
+		}
 		return fmt.Errorf("A rule of an administrator does not allow this. Ask them about rule %d", x.id)
+	}
+	ownSentences.Store(x.say, true)
+	if number != "" {
+		return errors.New(number + ": " + x.say)
 	}
 	return errors.New(x.say)
 }
@@ -205,8 +308,8 @@ func (a *Engine) refusal(r *Resource, x saveRule, who Identity, login string) er
 // misses tells whether somebody does not see every field of a rule. Personal
 // fields are for who has their purpose.
 func (a *Engine) misses(r *Resource, x saveRule, who Identity) bool {
-	_, limited := a.config.Policies[who.Role]
-	return limited && who.Role != "admin" && (a.outOfSight(r, x, who.Role) || slices.ContainsFunc(x.If, func(t automationTest) bool {
+	p, limited := a.config.Policies[who.Role]
+	return limited && who.Role != "admin" && (!p.sees(r.Route) || a.outOfSight(r, x, who.Role) || slices.ContainsFunc(x.If, func(t automationTest) bool {
 		return (&Engine{actor: who}).conceals(*r.field(t.Field))
 	}))
 }
@@ -223,11 +326,17 @@ func (a *Engine) outOfSight(r *Resource, x saveRule, role string) bool {
 func (a *Engine) refusesNew(s *State, r *Resource, x Row) error {
 	m := a.main()
 	for _, rule := range m.saveRulesOn(&m.state)[r.Route] {
-		if m.breaks(r, rule, nil, x) {
-			return m.refusal(r, rule, a.actor, a.actor.Login)
+		if m.breaks(s, r, rule, nil, x) {
+			return m.refusal(r, rule, a.actor, a.actor.Login, "")
 		}
 	}
 	return nil
+}
+
+// blank tells whether a condition counts a text of only spaces as empty, which
+// a database does not.
+func blank(t automationTest, f *Field) bool {
+	return (t.Op == "missing" || t.Op == "present") && f.Type == "string"
 }
 
 // breaking lists the records that break a rule now.
@@ -235,7 +344,7 @@ func (a *Engine) breaking(x saveRule) []Row {
 	r, rules := a.resource(x.Of), []Condition{}
 	if !x.Any {
 		for _, t := range x.If {
-			if t.Op != "contains" && t.Op != "without" && r.field(t.Field).Many == "" && !r.field(t.Field).protected() {
+			if t.Op != "contains" && t.Op != "without" && r.field(t.Field).Many == "" && !blank(t, r.field(t.Field)) {
 				rules = append(rules, Condition{Field: t.Field, Op: t.Op, Values: t.Values})
 			}
 		}
@@ -367,6 +476,28 @@ func (a *Engine) changeSaveRule(in Row) (Row, error) {
 	return nil, fmt.Errorf("expected save, try, on, off or delete")
 }
 
+// stoppedRules lists the rules that are on and no longer work, for the inbox:
+// a record that they name was merged, a choice got another name, or a field is
+// gone.
+func (a *Engine) stoppedRules() []Row {
+	if !a.mayRule() || a.config.SaveRules.Page == "" {
+		return nil
+	}
+	m := a.main()
+	c := m.config.SaveRules
+	r, out := m.resource(c.Resource), []Row(nil)
+	for _, row := range m.state.where(c.Resource, r.field(c.On).Key, true) {
+		x, e := m.readSaveRule(row)
+		if e == nil {
+			e = m.proveSaveRule(x)
+		}
+		if e != nil {
+			out = append(out, Row{"key": fmt.Sprintf("rules/%d", x.id), "resource": c.Resource, "id": 0, "title": x.say, "number": "", "detail": a.words().message(a.inWords(e.Error())), "value": "", "due": "", "href": fmt.Sprintf("/%s?id=%d", c.Page, x.id), "actions": []Row{}})
+		}
+	}
+	return out
+}
+
 // saveRules lists the rules for the page of an administrator.
 func (a *Engine) saveRules() []Row {
 	out := []Row{}
@@ -386,7 +517,7 @@ func (a *Engine) saveRules() []Row {
 			y["label"], y["words"] = to.plural(), a.testWords(to, x.If, x.Any)
 		}
 		if e != nil {
-			y["problem"] = a.inWords(e.Error())
+			y["problem"] = a.words().message(a.inWords(e.Error()))
 		} else {
 			y["breaking"] = len(a.breaking(x))
 		}
@@ -435,6 +566,15 @@ func (a *Engine) saveRule(id int, draft, of string) (Row, error) {
 		r = nil
 	}
 	out["raw"] = string(encode(automation{Of: x.Of, Any: x.Any, If: x.If, Then: []automationStep{}}))
+	first := []string{}
+	if a.follower() {
+		for _, route := range a.config.SaveRules.Resources {
+			if a.isShared(route) {
+				first = append(first, a.resource(route).plural())
+			}
+		}
+	}
+	out["first"] = first
 	out["lists"], out["of"], out["any"], out["words"], out["problem"], out["breaking"], out["records"], out["unseen"] = lists, "", x.Any, "", "", 0, []Row{}, []string{}
 	fields := a.ruleFields(r, func(f *Field) bool { return testable(f) || onlyFilled(f) })
 	tests := a.testRows(r, fields, x.If)
@@ -449,7 +589,7 @@ func (a *Engine) saveRule(id int, draft, of string) (Row, error) {
 		out["words"] = a.testWords(r, slices.DeleteFunc(slices.Clone(x.If), func(t automationTest) bool { return t.Field == "" }), x.Any)
 	}
 	if e := a.proveSaveRule(x); e != nil {
-		out["problem"] = a.inWords(e.Error())
+		out["problem"] = a.words().message(a.inWords(e.Error()))
 		return out, nil
 	}
 	list := a.breaking(x)
@@ -461,6 +601,6 @@ func (a *Engine) saveRule(id int, draft, of string) (Row, error) {
 		}
 	}
 	slices.Sort(unseen)
-	out["unseen"], out["personal"] = unseen, slices.ContainsFunc(x.If, func(t automationTest) bool { return r.field(t.Field).protected() })
+	out["unseen"], out["personal"] = unseen, slices.ContainsFunc(x.If, func(t automationTest) bool { return r.field(t.Field).withheld() })
 	return out, nil
 }

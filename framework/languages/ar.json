@@ -2957,5 +2957,18 @@
   "expected save, try, on, off or delete": "المتوقع save أو try أو on أو off أو delete",
   "the rule is not complete": "القاعدة غير مكتملة",
   "there is room for {1} rules": "هناك متسع لـ {1} من القواعد",
-  "write a sentence of up to 200 characters that says what to do": "اكتب جملة من 200 حرف على الأكثر تقول ما الذي يجب فعله"
+  "write a sentence of up to 200 characters that says what to do": "اكتب جملة من 200 حرف على الأكثر تقول ما الذي يجب فعله",
+  "does not contain": "لا يحتوي على",
+  "is more than": "أكثر من",
+  "is less than": "أقل من",
+  "is at least": "لا يقل عن",
+  "is at most": "لا يزيد على",
+  "is on or after": "في أو بعد",
+  "is on or before": "في أو قبل",
+  "is after": "بعد",
+  "is before": "قبل",
+  "a field that is gone": "حقل لم يعد موجودًا",
+  "Rules that no longer work": "قواعد لم تعد تعمل",
+  "a rule can only ask whether {1} is filled in, because it is personal": "يمكن للقاعدة أن تسأل فقط عمّا إذا كان {1} معبأً، لأنه شخصي",
+  "{1}: A rule of an administrator does not allow this. Ask them about rule {2}": "{1}: قاعدة وضعها أحد المسؤولين لا تسمح بهذا. اسأله عن القاعدة {2}"
 }
