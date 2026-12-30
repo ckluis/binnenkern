@@ -24,6 +24,8 @@
  function calculate(form){
   const work=form&&('calculate' in form.dataset?preview:'preview' in form.dataset?rehearse:null)
   if(!work)return
+  // An answer about what the form said before would bring back old values.
+  calls.get(form)?.abort()
   clearTimeout(timers.get(form))
   timers.set(form,setTimeout(()=>work(form),140))
  }

@@ -318,6 +318,9 @@ func (a *Engine) runMailings() (bool, error) {
 	}
 	defer done()
 	a.principal, a.origin = "worker", "mailings"
+	// Nobody is there to repair what a rule for saving refuses.
+	defer func(was bool) { a.itself = was }(a.itself)
+	a.itself = true
 	n := a.writer().resource(c.Sent.Resource)
 	today := 0
 	for _, y := range a.state.where(n.Route, n.field(c.Sent.Day).Key, a.day(0)) {
@@ -546,6 +549,9 @@ func (a *Engine) endMailings(sent int) error {
 	}
 	defer done()
 	a.principal, a.origin = portalWord, "stop"
+	// No rule for saving can keep somebody from stopping these emails.
+	defer func(was bool) { a.itself = was }(a.itself)
+	a.itself = true
 	c, s, w := a.config.Mail.Mailings, a.state.clone(), a.writer()
 	n := w.resource(c.Sent.Resource)
 	x := s.find(n.Route, sent)

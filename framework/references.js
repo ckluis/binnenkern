@@ -70,9 +70,10 @@
   function look(now){
    clearTimeout(timer)
    const mine=++ticket,q=typed().trim()
+   list.setAttribute('aria-busy','true')
    timer=setTimeout(async()=>{
-    try{const found=await options.items(q);if(mine===ticket&&box.isConnected&&open){draw(found.rows,q,found.more);place()}}
-    catch{if(mine===ticket&&open){list.textContent=say('Search does not answer. Try again.')}}
+    try{const found=await options.items(q);if(mine===ticket&&box.isConnected&&open){draw(found.rows,q,found.more);place();list.removeAttribute('aria-busy')}}
+    catch{if(mine===ticket&&open){list.textContent=say('Search does not answer. Try again.');list.removeAttribute('aria-busy')}}
    },now?0:140)
   }
   function begin(){
