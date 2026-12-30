@@ -24,9 +24,7 @@
  async function draw(box,focus){
   const n=++asked,url=new URL(location.href)
   url.searchParams.set('_rules',one('[name=_rules]',box).value)
-  const response=await fetch(url,{headers:{Accept:'text/html'}}).catch(()=>null)
-  if(!response?.ok||n!==asked)return
-  const next=one('[data-own-rules]',new DOMParser().parseFromString(await response.text(),'text/html'))
+  const page=await drawn(url,()=>n===asked&&box.isConnected),next=page&&one('[data-own-rules]',page)
   if(!next)return
   box.replaceChildren(...next.childNodes)
   if(focus)one(focus,box)?.focus()

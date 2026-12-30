@@ -113,8 +113,24 @@ function notice(text,undo){
 // A page that looks for news by itself says so, because nobody may be there.
 async function page(url,signal,alone){
  const response=await fetch(url,{signal,headers:{Accept:'text/html',...alone&&{'X-By-Itself':'1'}}})
- if(!response.ok)throw Error(response.status===404?say('This is gone, or you cannot open it.'):await response.text())
+ if(!response.ok)throw Error(response.status===404?say('This is gone, or you cannot open it.'):await refusal(response))
  return new DOMParser().parseFromString(await response.text(),'text/html')
+}
+// Some choices decide what a form asks next, and the server draws that. drawn
+// gets the page again, and goes on trying while the connection or the server is
+// gone. Without a word the form would look complete. last tells whether nobody chose again.
+async function drawn(url,last){
+ for(let wait=1000;last();wait=Math.min(wait*2,30000)){
+  const response=await fetch(url,{headers:{Accept:'text/html'}}).catch(()=>null)
+  if(!last())return null
+  if(response?.ok&&!signedOut(response)){
+   const text=await response.text().catch(()=>null)
+   if(text!==null)return last()?new DOMParser().parseFromString(text,'text/html'):null
+  }else if(response&&(signedOut(response)||response.status<=500)){notice(await refusal(response));return null}
+  if(wait>1000)notice(say('The next choices are not here yet. Trying again.'))
+  await new Promise(done=>setTimeout(done,wait))
+ }
+ return null
 }
 function records(){return all('[select] [data-key]').map(x=>x.matches('a')?x:one('a[href]',x)).filter(Boolean)}
 // Keep independent drafts for forms that share a record action. Scoped to this tab and document.
@@ -379,6 +395,8 @@ function outcome(run){
 async function refusal(response){
  if(signedOut(response))return say('You are signed out. Sign in in another tab, then try this again.')
  const text=await response.text()
+ // A whole page says what is wrong in its heading.
+ if(/^text\/html/.test(response.headers?.get('Content-Type')))return one('main h1',new DOMParser().parseFromString(text,'text/html'))?.textContent.trim()||say('Something went wrong')
  return response.status===409&&/^revision conflict/.test(text)?say('This record changed. Reopen it and compare your draft before saving.'):text
 }
 async function send(url,body,form){

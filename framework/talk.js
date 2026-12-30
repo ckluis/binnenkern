@@ -29,10 +29,15 @@ function stick(){
 }
 document.addEventListener('bk-refresh',stick);document.addEventListener('bk-grew',stick)
 document.addEventListener('DOMContentLoaded',stick)
-// From here on the listener above hears Enter. What early.js kept goes now.
+// From here on the listener above hears Enter. What early.js kept goes now,
+// and the scripts hear of every choice that was made without them.
 if(globalThis.bkEarly){
  const early=globalThis.bkEarly;early.over=true
- document.addEventListener('DOMContentLoaded',()=>{const area=early.held;early.held=null;if(area?.isConnected&&area.value.trim())area.form.requestSubmit(one('button[value=post]',area.form))})
+ document.addEventListener('DOMContentLoaded',()=>{
+  for(const x of early.chosen)if(x.isConnected)for(const kind of ['input','change'])x.dispatchEvent(new Event(kind,{bubbles:true}))
+  early.chosen.clear()
+  const area=early.held;early.held=null;if(area?.isConnected&&area.value.trim())area.form.requestSubmit(one('button[value=post]',area.form))
+ })
 }
 // Typing @ lists colleagues and # lists records. Choosing one writes the name or
 // the number, so the text stays readable everywhere.

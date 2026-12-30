@@ -10,10 +10,10 @@ function open({phone=false}={}){
  const form={dataset:{},setAttribute(k){this.dataset[k]=''},requestSubmit(){sent.push(area.value)},querySelector:()=>null,querySelectorAll:()=>[]}
  const area={value:'',form,isConnected:true,selectionStart:0,selectionEnd:0,matches:q=>q==='textarea[data-enter]',setRangeText(v){this.value+=v}}
  const document={addEventListener:(k,f)=>(heard[k]||=[]).push(f),querySelector:()=>null,querySelectorAll:()=>[],createElement:()=>({}),removeEventListener(){}}
- const ctx=vm.createContext({document,matchMedia:()=>({matches:phone}),location:{hash:''},one:()=>null,all:()=>[],chosen:()=>[],say:x=>x,window:{addEventListener(){}}})
+ const ctx=vm.createContext({document,Event:class{constructor(type,o){Object.assign(this,{type,...o})}},matchMedia:()=>({matches:phone}),location:{hash:''},one:()=>null,all:()=>[],chosen:()=>[],say:x=>x,window:{addEventListener(){}}})
  const tell=(kind,more)=>{const e={target:area,defaultPrevented:false,preventDefault(){this.defaultPrevented=true},...more};for(const f of heard[kind]||[])f(e);return e}
  vm.runInContext(read('early.js'),ctx)
- return{area,form,sent,tell,enter:more=>tell('keydown',{key:'Enter',...more}),ready(){vm.runInContext(read('talk.js').split('// Typing @')[0],ctx);tell('DOMContentLoaded')}}
+ return{area,form,sent,heard,tell,enter:more=>tell('keydown',{key:'Enter',...more}),ready(){vm.runInContext(read('talk.js').split('// Typing @')[0],ctx);tell('DOMContentLoaded')}}
 }
 test('a message sent early goes when the page is ready, once',()=>{
  const p=open();p.area.value='Which orders wait?';p.tell('input')
@@ -30,4 +30,11 @@ test('a new line, an empty field and a phone send nothing',()=>{
  let p=open();p.area.value='x';assert.equal(p.enter({shiftKey:true}).defaultPrevented,false);p.ready();assert.deepEqual(p.sent,[])
  p=open();p.enter();p.ready();assert.deepEqual(p.sent,[])
  p=open({phone:true});p.area.value='x';assert.equal(p.enter().defaultPrevented,false);p.ready();assert.deepEqual(p.sent,[])
+})
+test('a choice made early is heard once the page is ready, once',()=>{
+ const p=open(),told=[],box=(more={})=>({form:p.form,isConnected:true,matches:q=>/select/.test(q),dispatchEvent(e){told.push(e.type)},...more})
+ const kept=box(),gone=box({isConnected:false}),typed=box({matches:()=>false})
+ for(const target of [kept,kept,gone,typed])p.tell('input',{target})
+ assert.deepEqual(told,[]);p.ready();assert.deepEqual(told,['input','change'])
+ p.tell('input',{target:kept});p.tell('DOMContentLoaded');assert.deepEqual(told,['input','change'])
 })

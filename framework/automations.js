@@ -89,9 +89,8 @@
  async function draw(form,whole,focus){
   const n=++asked,url=new URL(location.href)
   url.searchParams.set('_rule',form.elements.rule.value)
-  const response=await fetch(url,{headers:{Accept:'text/html'}})
-  if(!response.ok||n!==asked)return
-  const page=new DOMParser().parseFromString(await response.text(),'text/html')
+  const page=await drawn(url,()=>n===asked&&form.isConnected)
+  if(!page)return
   for(const name of whole?['data-rule-body','data-rule-words']:['data-rule-words']){
    const at=one('['+name+']',form),next=one('['+name+']',page)
    if(at&&next)at.replaceChildren(...next.childNodes)

@@ -41,9 +41,7 @@
   if(!at)return
   const url=new URL(location.href)
   if(form.hasAttribute('data-dirty'))url.searchParams.set('_layout',form.elements.layout.value)
-  const response=await fetch(url,{headers:{Accept:'text/html'}})
-  if(!response.ok||n!==asked)return
-  const next=one('[data-layout-preview]',new DOMParser().parseFromString(await response.text(),'text/html'))
+  const page=await drawn(url,()=>n===asked&&at.isConnected),next=page&&one('[data-layout-preview]',page)
   if(next)at.replaceChildren(...next.childNodes)
  }
  function tell(form,field){
