@@ -1985,16 +1985,16 @@ Set `BINNENKERN_SCHEDULES=off`, or `HoldSchedules` in the Go options, for a copy
   "Roles": ["sales", "finance"],
   "Plain": ["home", "search"],
   "Without": ["payslips"],
-  "Shown": ["*.unit", "orders.name"],
+  "Shown": ["*.unit", "products.name"],
   "Masked": ["time.rate"]
 }
 ```
 
 `Page` is where administrators answer, stop and read back. `Roles` are the ones whose pages they can give. Support opens the lists and records of that role, and of the pages without records only those in `Plain`, so a page that you add later stays closed until you list it. `Without` are records that it never sees. The records of mail, chats, documents, files, calls, meetings, the assistant, automations and online payments are always left out.
 
-Support reads choices, numbers and dates. Every text is masked, unless `Shown` names it as `resource.field`, or as `*.field` for every record. `Masked` takes a text out again, and also hides a number or a date. An administrator can tick personal data for one visit, which opens the texts. Private fields stay closed even then.
+Support reads choices, numbers and dates. Every text is masked, unless `Shown` names it as `resource.field`, or as `*.field` for every record except a company's own lists and fields. Name only texts that no action fills from a masked one: the title of an order or an entry is something that people wrote. `Masked` takes a text out again, and also hides a number or a date. An administrator can tick personal data for one visit, which opens the texts. Private fields stay closed even then.
 
-In a page `supportAccess` has the requests and visits as `asked`, `open` and `past`, with the `roles` to choose from. `supportSeen` with the number of a visit has what was opened. Both are empty for anybody but an administrator. A form that posts to `/api/support-access` with `op` as `approve`, `refuse` or `stop` answers.
+In a page `supportAccess` has the requests and visits as `asked`, `open` and `past`, with the `roles` to choose from. `supportSeen` with the number of a visit has what was opened, with everything that each address asked for. Both take the number in `more` to go on with older ones, and both are empty for anybody but an administrator. A form that posts to `/api/support-access` with `op` as `approve`, `refuse` or `stop` answers.
 
 Only functions that are known to read no more than support may see work on its pages. The others answer as if there was nothing.
 

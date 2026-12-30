@@ -41,7 +41,7 @@ type Support struct {
 	Without []string `json:"Without,omitempty"`
 	// Support reads no free text, unless the administrator lets it see personal
 	// data. Shown lists the texts that say nothing about a person, such as
-	// orders.name, or *.unit for every record. Masked takes some out again, and
+	// products.name, or *.unit for every record. Masked takes some out again, and
 	// hides a number or a date.
 	Shown  []string `json:"Shown,omitempty"`
 	Masked []string `json:"Masked,omitempty"`
@@ -50,7 +50,7 @@ type Support struct {
 // names tells whether a list has a field of a record.
 func (c *Support) names(list []string, r Resource, f Field) bool {
 	_, short, _ := strings.Cut(f.Name, "_")
-	return slices.Contains(list, r.Route+"."+short) || f.Own == nil && slices.Contains(list, "*."+short)
+	return slices.Contains(list, r.Route+"."+short) || r.Own == nil && f.Own == nil && slices.Contains(list, "*."+short)
 }
 
 // masks tells whether support without personal data reads nothing in a field.
@@ -84,6 +84,7 @@ const (
 	mostAsked      = 3
 	mostAskedDaily = 10
 	mostSeen       = 200
+	mostVisits     = 100
 )
 
 // supportVisit is one request of support, and what became of it.
@@ -136,7 +137,7 @@ const supportTables = `
  CREATE INDEX IF NOT EXISTS support_visit_session ON @support_visit(session_hash) WHERE session_hash<>'';
  CREATE TABLE IF NOT EXISTS @support_seen(
  id bigserial primary key, visit bigint not null references @support_visit, at timestamptz not null default clock_timestamp(),
- page text not null, record integer not null default 0, beside text not null default '', searched boolean not null default false);
+ page text not null, record integer not null default 0, beside text not null default '');
  CREATE INDEX IF NOT EXISTS support_seen_visit ON @support_seen(visit,id);
  CREATE OR REPLACE FUNCTION @support_seen_stays() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'what support has seen stays'; END $$;
  CREATE OR REPLACE TRIGGER support_seen_stays BEFORE UPDATE OR DELETE OR TRUNCATE ON @support_seen FOR EACH STATEMENT EXECUTE FUNCTION @support_seen_stays();`
@@ -221,19 +222,19 @@ func (a *Engine) deskVisit(ctx context.Context, c *fleetCall) error {
 		if e = tx.QueryRowContext(ctx, a.supportSQL("INSERT INTO @support_visit(operator_name,ticket,reason,minutes) VALUES($1,$2,$3,$4) RETURNING id"), c.Operator, in.Ticket, in.Reason, in.Minutes).Scan(&in.Visit); e != nil {
 			return e
 		}
-		e = a.operatorLog(ctx, tx, who, "visit-asked", in.Visit)
+		e = a.operatorLog(ctx, tx, who, fmt.Sprint("visit-asked:", in.Visit), 0)
 	case "open":
 		key, hash := newToken()
 		if e = changedOne(tx.ExecContext(ctx, a.supportSQL(`UPDATE @support_visit SET key_hash=$3,key_until=clock_timestamp()+$4*interval '1 second'
  WHERE id=$1 AND operator_name=$2 AND decision='yes' AND over IS NULL AND expires>clock_timestamp()`), in.Visit, c.Operator, hash, int(supportKeyLife.Seconds()))); e == nil {
 			in.Key = key
-			e = a.operatorLog(ctx, tx, who, "visit-opened", in.Visit)
+			e = a.operatorLog(ctx, tx, who, fmt.Sprint("visit-opened:", in.Visit), 0)
 		} else if e == missing {
 			in.Wrong, e = "This access is not open any more.", nil
 		}
 	case "leave":
 		if e = changedOne(tx.ExecContext(ctx, a.supportSQL("UPDATE @support_visit SET over=clock_timestamp(),session_hash='',key_hash='' WHERE id=$1 AND operator_name=$2 AND over IS NULL AND decision<>'no'"), in.Visit, c.Operator)); e == nil {
-			e = a.operatorLog(ctx, tx, who, "visit-left", in.Visit)
+			e = a.operatorLog(ctx, tx, who, fmt.Sprint("visit-left:", in.Visit), 0)
 		} else if e == missing {
 			e = nil
 		}
@@ -336,7 +337,7 @@ func (a *Engine) decideSupport(ctx context.Context, in Row) (Row, error) {
 		return nil, fmt.Errorf("this request has changed meanwhile, or asks for less time")
 	}
 	if e == nil {
-		e = m.operatorLog(ctx, tx, "tenant/"+a.actor.Login, "visit-"+op, id)
+		e = m.operatorLog(ctx, tx, "tenant/"+a.actor.Login, fmt.Sprintf("visit-%s:%d", op, id), 0)
 	}
 	if e == nil {
 		e = tx.Commit()
@@ -345,7 +346,8 @@ func (a *Engine) decideSupport(ctx context.Context, in Row) (Row, error) {
 }
 
 // supportAccess is what the page for administrators shows.
-func (a *Engine) supportAccess() Row {
+// Older ones come after the number of the last.
+func (a *Engine) supportAccess(before ...any) Row {
 	if !a.decidesSupport() {
 		return nil
 	}
@@ -354,9 +356,13 @@ func (a *Engine) supportAccess() Row {
 	for _, role := range a.supportRoles() {
 		out["roles"] = append(out["roles"].([]Row), Row{"value": role, "label": a.say(label(role))})
 	}
-	list, e := m.visits(ctx, "ORDER BY id DESC LIMIT 100")
+	list, e := m.visits(ctx, "WHERE $1=0 OR id<$1 ORDER BY id DESC LIMIT $2", olderThan(before), mostVisits+1)
 	if e != nil {
 		panic(e)
+	}
+	if out["more"] = int64(0); len(list) > mostVisits {
+		list = list[:mostVisits]
+		out["more"] = list[len(list)-1].ID
 	}
 	for _, x := range list {
 		place := map[string]string{"asked": "asked", "open": "open"}[x.State]
@@ -380,7 +386,8 @@ func (a *Engine) visitRow(x *supportVisit) Row {
 }
 
 // supportSeen lists what support looked at during one visit, the latest first.
-func (a *Engine) supportSeen(id any) (Row, error) {
+// With the number of the last one it goes on from there.
+func (a *Engine) supportSeen(id any, before ...any) (Row, error) {
 	if !a.decidesSupport() {
 		return nil, nil
 	}
@@ -390,12 +397,13 @@ func (a *Engine) supportSeen(id any) (Row, error) {
 		return nil, e
 	}
 	out := a.visitRow(list[0])
-	rows, e := m.db.QueryContext(ctx, m.supportSQL("SELECT at,page,record,beside,searched,count(*) OVER() FROM @support_seen WHERE visit=$1 ORDER BY id DESC LIMIT $2"), list[0].ID, mostSeen)
+	rows, e := m.db.QueryContext(ctx, m.supportSQL("SELECT id,at,page,record,beside,(SELECT count(*) FROM @support_seen WHERE visit=$1) FROM @support_seen WHERE visit=$1 AND ($3=0 OR id<$3) ORDER BY id DESC LIMIT $2"), list[0].ID, mostSeen+1, olderThan(before))
 	if e != nil {
 		return nil, e
 	}
 	defer rows.Close()
-	seen, total := []Row{}, 0
+	seen, total, last := []Row{}, 0, int64(0)
+	out["more"] = int64(0)
 	record := func(route string, id int) Row {
 		if r := a.resource(route); r != nil && id > 0 {
 			x := a.state.find(route, id)
@@ -410,13 +418,19 @@ func (a *Engine) supportSeen(id any) (Row, error) {
 		var at time.Time
 		var page, beside string
 		var id int
-		var searched bool
-		if e = rows.Scan(&at, &page, &id, &beside, &searched, &total); e != nil {
+		var number int64
+		if e = rows.Scan(&number, &at, &page, &id, &beside, &total); e != nil {
 			return nil, e
 		}
-		x := Row{"at": at.UTC().Format(time.RFC3339), "page": page, "searched": searched, "record": record(page, id), "beside": []Row{}, "asked": ""}
+		if len(seen) == mostSeen {
+			out["more"] = last
+			break
+		}
+		last = number
+		x := Row{"at": at.UTC().Format(time.RFC3339), "page": page, "record": record(page, id), "beside": []Row{}, "asked": ""}
 		var asked []string
-		for part := range strings.FieldsSeq(beside) {
+		args, _ := url.ParseQuery(beside)
+		for _, part := range askedParts(args) {
 			_, value, _ := strings.Cut(part, "=")
 			if route, n := splitRecord(value); n > 0 && a.resource(route) != nil {
 				x["beside"] = append(x["beside"].([]Row), record(route, n))
@@ -424,7 +438,7 @@ func (a *Engine) supportSeen(id any) (Row, error) {
 				asked = append(asked, part)
 			}
 		}
-		x["asked"] = strings.Join(asked, " ")
+		x["asked"] = strings.Join(asked, " · ")
 		seen = append(seen, x)
 	}
 	out["seen"], out["total"] = seen, total
@@ -604,7 +618,7 @@ func (a *Engine) supportEnters(w http.ResponseWriter, r *http.Request) {
 		e = tx.QueryRowContext(r.Context(), a.supportSQL(`UPDATE @support_visit SET key_hash='',key_until=NULL,session_hash=$2,session_until=least(expires,clock_timestamp()+$3*interval '1 second')
  WHERE key_hash=$1 AND key_hash<>'' AND key_until>clock_timestamp() AND decision='yes' AND over IS NULL AND expires>clock_timestamp() RETURNING id,operator_name,session_until`), tokenHash(key), hash, int(supportSession.Seconds())).Scan(&id, &who, &until)
 		if e == nil {
-			if e = a.operatorLog(r.Context(), tx, "operator/"+who, "visit-entered", id); e == nil {
+			if e = a.operatorLog(r.Context(), tx, "operator/"+who, fmt.Sprint("visit-entered:", id), 0); e == nil {
 				e = tx.Commit()
 			}
 		}
@@ -842,39 +856,44 @@ func (a *Engine) supportHome() string {
 	return "/none"
 }
 
-// plainArg is a value in an address that says nothing about a person: a word
-// of the application, a number, a date or a record. Words that support looked
-// for can be personal, so of those only that it searched is kept.
-var plainArg = regexp.MustCompile(`^[a-z0-9_/.,:-]{1,60}$`)
+// askedParts writes what an address asks for as name=value.
+func askedParts(args url.Values) (out []string) {
+	for _, name := range slices.Sorted(maps.Keys(args)) {
+		for _, value := range args[name] {
+			out = append(out, name+"="+value)
+		}
+	}
+	return out
+}
 
-// noteSeen keeps the page and everything that its address asks for.
+// olderThan is the number that an older part of a list goes on from.
+func olderThan(before []any) int {
+	if len(before) == 0 {
+		return 0
+	}
+	return max(0, idIn(before[0]))
+}
+
+// noteSeen keeps the page and everything that its address asks for, as it was
+// asked. Only the company reads it. What does not fit is no page.
 func (a *Engine) noteSeen(ctx context.Context, x *supportVisit, parts []string, args url.Values) error {
-	id, more, searched := 0, []string{}, false
+	id := 0
 	if len(parts) == 2 {
 		id = parseID(parts[1])
 	}
-	for _, name := range slices.Sorted(maps.Keys(args)) {
-		for _, value := range args[name] {
-			if value == "" {
-				continue
-			}
-			if name == "where" {
-				// What a filter compares with can be a name as well.
-				if parts := strings.SplitN(value, ":", 3); len(parts) == 3 {
-					value, searched = parts[0]+":"+parts[1], true
-				}
-			}
-			if name != "q" && name != "find" && ident.MatchString(name) && plainArg.MatchString(value) {
-				more = append(more, name+"="+value)
-			} else {
-				searched = true
+	asked := url.Values{}
+	for name, values := range args {
+		for _, value := range values {
+			if value != "" {
+				asked.Add(name, value)
 			}
 		}
 	}
-	if len(more) > 40 {
+	beside := asked.Encode()
+	if len(beside) > 4000 || !utf8.ValidString(strings.Join(askedParts(asked), "")) || strings.Contains(beside, "%00") {
 		return fmt.Errorf("too much in one address")
 	}
-	return changedOne(a.db.ExecContext(ctx, a.supportSQL("INSERT INTO @support_seen(visit,page,record,beside,searched) SELECT id,$2,$3,$4,$5 FROM @support_visit WHERE id=$1 AND decision='yes' AND over IS NULL AND expires>clock_timestamp()"), x.ID, parts[0], id, strings.Join(more, " "), searched))
+	return changedOne(a.db.ExecContext(ctx, a.supportSQL("INSERT INTO @support_seen(visit,page,record,beside) SELECT id,$2,$3,$4 FROM @support_visit WHERE id=$1 AND decision='yes' AND over IS NULL AND expires>clock_timestamp()"), x.ID, parts[0], id, beside))
 }
 
 // supportWriter holds a page back until it is whole, and puts the bar on it.
