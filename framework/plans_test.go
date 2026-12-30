@@ -542,6 +542,13 @@ func TestTimelineNestedGroups(t *testing.T) {
 	if l, _ = drawn(""); l.Until > "2036-01-01" {
 		t.Fatal(l.Until)
 	}
+	// Work below a group that does not count stays out of those above it.
+	p := a.config.Plans["steps"]
+	p.Counted, a.config.Views = "counted", map[string]map[string][]Condition{"jobs": {"counted": {{Field: "job_name", Op: "not", Values: []string{"Roof"}}}}}
+	groups := a.planGroups(a.resource("steps"), p, []Bar{{Group: 3, From: "2026-07-20", Until: "2026-07-31"}, {Group: 4, From: "2026-07-06", Until: "2026-07-10"}, {Group: 3, From: "2026-06-20", Until: "2026-07-31"}}, 0)
+	if g := groups[0]; len(groups) != 4 || g.Title != "House" || g.Count != 1 || g.From != "2026-07-06" || g.Until != "2026-07-10" || g.Over {
+		t.Fatal(groups)
+	}
 	// There is room for some bars only, and a closed group takes none of it.
 	rows = nil
 	for range 450 {

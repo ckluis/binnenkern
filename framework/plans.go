@@ -28,6 +28,9 @@ type Plan struct {
 	Group string     `json:"Group,omitempty"`
 	// Due is the day by which the record of a group should be reached.
 	Due string `json:"Due,omitempty"`
+	// Counted is a view of the groups. What is below another one, such as a
+	// cancelled one, stays out of the time and the count of those above it.
+	Counted string `json:"Counted,omitempty"`
 }
 
 // PlanMarks are records with a day in Date that belong to a planned one by Link.
@@ -73,6 +76,9 @@ func (a *Engine) checkPlans() error {
 			if f := a.resource(r.field(p.Group).Ref).field(p.Due); f == nil || f.Type != "date" || f.protected() {
 				return fmt.Errorf("plan %s needs a day of its groups", route)
 			}
+		}
+		if p.Counted != "" && (p.Group == "" || a.config.Views[a.resource(r.field(p.Group).Ref).Route][p.Counted] == nil) {
+			return fmt.Errorf("plan %s needs a view of its groups that count", route)
 		}
 		if m := p.Marks; m != nil {
 			on := a.resource(m.Resource)
@@ -516,8 +522,12 @@ func (a *Engine) planGroups(r *Resource, p Plan, bars []Bar, top int) []PlanHead
 	}
 	due := of.field(p.Due)
 	all, below := map[int]*PlanHeading{}, map[int][]int{}
+	counts := func(int) bool { return true }
+	if in := a.inView(of, p.Counted); in != nil {
+		counts = func(id int) bool { return in(a.state.find(of.Route, id)) }
+	}
 	for _, b := range bars {
-		child := -1
+		child, out := -1, false
 		for id, n := b.Group, 0; n < 1000; id, n = above(id), n+1 {
 			if id == 0 && n > 0 {
 				break
@@ -533,7 +543,15 @@ func (a *Engine) planGroups(r *Resource, p Plan, bars []Bar, top int) []PlanHead
 				}
 				all[id] = g
 			}
-			g.From, g.Until, g.Count = min(g.From, b.From), max(g.Until, b.Until), g.Count+1
+			switch {
+			case out:
+			case g.Count == 0:
+				// What it had so far does not count.
+				g.From, g.Until, g.Count = b.From, b.Until, 1
+			default:
+				g.From, g.Until, g.Count = min(g.From, b.From), max(g.Until, b.Until), g.Count+1
+			}
+			out = out || id > 0 && !counts(id)
 			if child > 0 && !slices.Contains(below[id], child) {
 				below[id] = append(below[id], child)
 			}
@@ -553,7 +571,7 @@ func (a *Engine) planGroups(r *Resource, p Plan, bars []Bar, top int) []PlanHead
 		})
 		for _, id := range ids {
 			g := all[id]
-			g.Deep, g.Over = deep, g.Due != nil && g.Until > g.Due.Day
+			g.Deep, g.Over = deep, g.Due != nil && g.Count > 0 && g.Until > g.Due.Day
 			out = append(out, *g)
 			list(below[id], deep+1)
 		}
