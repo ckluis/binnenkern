@@ -608,7 +608,7 @@ func (a *Engine) saveRule(id int, draft, of string) (Row, error) {
 			tests[i]["ops"] = slices.DeleteFunc(tests[i]["ops"].([]Row), func(op Row) bool { return op["value"] != "missing" && op["value"] != "present" })
 		}
 	}
-	out["fields"], out["tests"], out["links"] = fields, tests, a.links(r)
+	out["fields"], out["tests"], out["through"] = fields, tests, a.links(r)
 	if r != nil {
 		out["of"], out["one"] = r.Route, r.noun()
 		out["words"] = a.testWords(r, slices.DeleteFunc(slices.Clone(x.If), func(t automationTest) bool { return t.Field == "" }), x.Any)

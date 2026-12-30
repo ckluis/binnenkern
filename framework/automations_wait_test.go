@@ -140,8 +140,8 @@ func TestAutomationsLookThroughLinks(t *testing.T) {
 	w.rule("Bad", `{"of":"jobs","when":{"kind":"created"},"if":[{"field":"job_usr_fk.usr_name","op":"eq","values":["Ada"]}],"then":[{"do":"run","action":"finish"}]}`, 422)
 	// A form in which somebody still chooses is no broken page.
 	x, e := w.a.as(Identity{Login: "boss", User: 1, Role: "admin"}).automation(0, `{"of":"visits","when":{"kind":"created"},"if":[{"field":"vis_job_fk.","op":""}],"then":[{"do":"set"}]}`, "")
-	if e != nil || len(x["tests"].([]Row)) != 1 || len(x["tests"].([]Row)[0]["far"].([]Row)) == 0 || len(x["links"].([]Row)) != 1 {
-		t.Fatal(e, x["tests"], x["links"])
+	if e != nil || len(x["tests"].([]Row)) != 1 || len(x["tests"].([]Row)[0]["far"].([]Row)) == 0 || len(x["through"].([]Row)) != 1 {
+		t.Fatal(e, x["tests"], x["through"])
 	}
 
 	large := w.rule("Large", `{"of":"visits","when":{"kind":"created"},"if":[{"field":"vis_job_fk.job_size","op":"gte","values":["10"]},{"field":"vis_job_fk.job_status","op":"not","values":["Done"]}],"then":[{"do":"choose","branches":[{"if":[{"field":"vis_job_fk.job_size","op":"gt","values":["50"]}],"then":[{"do":"set","values":{"vis_name":"Huge"}}]},{"then":[{"do":"set","values":{"vis_name":"Large"}}]}]}]}`, 200)

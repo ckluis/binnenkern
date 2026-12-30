@@ -728,7 +728,7 @@ func (a *Engine) automation(id int, draft, of string) (Row, error) {
 	}
 	a = a.full()
 	c := a.automating()
-	x, out := automation{When: automationWhen{Kind: "created"}, Then: []automationStep{{Do: "set"}}}, Row{"id": id, "name": "", "on": true}
+	x, out := automation{When: automationWhen{Kind: "created"}, Then: []automationStep{{Do: "set"}}}, Row{"id": id, "name": "", "on": true, "paused": 0}
 	if id > 0 {
 		rule := a.state.find(c.rules.Route, id)
 		if rule == nil {
@@ -736,6 +736,7 @@ func (a *Engine) automation(id int, draft, of string) (Row, error) {
 		}
 		x, _ = c.read(rule)
 		out["name"], out["on"] = argString(rule, c.name), rule[c.on] == true
+		out["paused"] = len(slices.DeleteFunc(slices.Clone(a.state.where(c.runs.Route, c.of, rule["id"])), func(x Row) bool { return x[c.status] != runPaused }))
 	} else if a.automates(of) {
 		x.Of = of
 	}
@@ -765,7 +766,7 @@ func (a *Engine) automation(id int, draft, of string) (Row, error) {
 		out["problem"] = a.inWords(e.Error())
 	}
 	fields, w := a.ruleFields(r, testable), x.When
-	out["links"], out["waits"] = a.links(r), c.waits()
+	out["through"], out["waits"] = a.links(r), c.waits()
 	out["fields"], out["talks"] = fields, a.config.Discussions != nil
 	kinds := []Row{}
 	for _, k := range [][2]string{{"created", "One is added"}, {"changed", "A field changes"}, {"any", "Anything on it changes"}, {"fits", "One starts to meet the conditions"}, {"date", "A date comes near or passes"}, {"every", "On a fixed day"}, {"button", "Somebody presses a button on it"}} {

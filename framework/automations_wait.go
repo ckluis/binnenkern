@@ -144,7 +144,7 @@ func noDate(r *Resource, wait automationStep) string {
 	if f := r.fieldOrNil(wait.Field); f != nil {
 		name = f.Label
 	}
-	return name + " is empty, so there is nothing to wait for"
+	return fmt.Errorf("%s is empty, so there is nothing to wait for", name).Error()
 }
 
 // stillMet leaves out the conditions that a record does not meet when the wait
