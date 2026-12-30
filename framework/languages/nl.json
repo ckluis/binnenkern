@@ -3345,5 +3345,7 @@
   "Otherwise:": "Anders:",
   "Wrote an email: {1}": "Schreef een e-mail: {1}",
   "The next choices are not here yet. Trying again.": "De volgende keuzes zijn er nog niet. Er wordt opnieuw geprobeerd.",
-  "this run goes on or is done, so it cannot be stopped": "deze uitvoering gaat verder of is klaar en kan niet meer worden gestopt"
+  "this run goes on or is done, so it cannot be stopped": "deze uitvoering gaat verder of is klaar en kan niet meer worden gestopt",
+  "This page has changed. Load it again.": "Deze pagina is veranderd. Laad hem opnieuw.",
+  "One moment, the next choices are on their way.": "Een ogenblik, de volgende keuzes komen eraan."
 }

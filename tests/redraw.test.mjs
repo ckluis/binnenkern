@@ -5,7 +5,7 @@ import assert from 'node:assert/strict'
 import {readFileSync} from 'node:fs'
 import vm from 'node:vm'
 const source=readFileSync(new URL('../framework/live.js',import.meta.url),'utf8')
-const part=source.slice(source.indexOf('async function drawn('),source.indexOf('function records()'))
+const part=source.slice(source.indexOf('async function drawn('),source.indexOf('// chosenSince tells'))
 function open(answers){
  const waits=[],notices=[];let asked=0
  const ctx=vm.createContext({fetch:async()=>{const x=answers[Math.min(asked++,answers.length-1)];if(x==='lost')throw new TypeError('lost');return x},

@@ -136,12 +136,27 @@ async function drawn(url,last){
  }
  return null
 }
+// chosenSince tells whether a list has another choice than the server drew.
+const chosenSince=at=>!!at?.options&&at.value!==(([...at.options].find(o=>o.defaultSelected)||at.options[0])?.value??'')
+const pageChanged=()=>notice(say('This page has changed. Load it again.'))
 // drawing lets the part of a form wait that is drawn again. Afterwards the
 // keyboard goes on from the choice, unless somebody is somewhere else by then.
 function drawing(part,busy,box,focus){
  part.inert=busy;part.toggleAttribute('data-drawing',busy);part.setAttribute('aria-busy',String(busy))
  if(!busy&&focus&&(!document.activeElement||document.activeElement===document.body))one(focus,box)?.focus()
 }
+// Until the choices are there, the form shows less than it would send. Letters
+// meant for it are no shortcuts of the page.
+for(const kind of ['submit','click','keydown'])document.addEventListener(kind,e=>{
+ if(kind==='keydown'){
+  if(e.key.length>1||e.metaKey||e.ctrlKey||e.altKey||!document.activeElement||document.activeElement!==document.body||!one('[data-drawing]'))return
+ }else{
+  const form=kind==='submit'?e.target:e.target.closest?.('[data-rule-try]')?.form
+  if(!form||!one('[data-drawing]',form))return
+  notice(say('One moment, the next choices are on their way.'))
+ }
+ e.preventDefault();e.stopImmediatePropagation()
+},true)
 function records(){return all('[select] [data-key]').map(x=>x.matches('a')?x:one('a[href]',x)).filter(Boolean)}
 // Keep independent drafts for forms that share a record action. Scoped to this tab and document.
 const draftKey=form=>(form.getAttribute('id')||Array.from(form.elements,e=>e.name).join('/'))+'@'+form.action

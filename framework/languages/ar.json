@@ -3004,5 +3004,7 @@
   "Otherwise:": "وإلا:",
   "Wrote an email: {1}": "كتبت بريدًا إلكترونيًا: {1}",
   "The next choices are not here yet. Trying again.": "الخيارات التالية لم تصل بعد. تجري المحاولة مرة أخرى.",
-  "this run goes on or is done, so it cannot be stopped": "هذا التشغيل مستمر أو انتهى ولا يمكن إيقافه"
+  "this run goes on or is done, so it cannot be stopped": "هذا التشغيل مستمر أو انتهى ولا يمكن إيقافه",
+  "This page has changed. Load it again.": "تغيّرت هذه الصفحة. أعد تحميلها.",
+  "One moment, the next choices are on their way.": "لحظة، الخيارات التالية في الطريق."
 }

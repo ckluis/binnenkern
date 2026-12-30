@@ -15,6 +15,7 @@
   const allows={}
   for(const row of all('[data-own-allows]',box))allows[row.dataset.ownAllows]=all('input:checked',row).map(x=>x.value)
   return {needed:text(box,'needed'),any:text(box,'any')==='true',when:all('[data-rule-test]',box).map(t=>{
+   if(chosenSince(part(t,'field')))return {field:text(t,'field'),op:'',values:[]}
    const op=text(t,'op'),x={field:text(t,'field'),op}
    if(op!=='missing'&&op!=='present')x.values=read(t,'values')
    return x
@@ -26,7 +27,8 @@
   url.searchParams.set('_rules',one('[name=_rules]',box).value)
   drawing(box,true)
   const page=await drawn(url,()=>n===asked&&box.isConnected),next=page&&one('[data-own-rules]',page)
-  if(!next)return
+  if(!page)return
+  if(!next){drawing(box,false);pageChanged();return}
   box.replaceChildren(...next.childNodes);drawing(box,false,box,focus)
  }
  const keep=(box,rules)=>{one('[name=_rules]',box).value=JSON.stringify(rules);const form=box.closest('form');if(form)form.dataset.dirty=''}

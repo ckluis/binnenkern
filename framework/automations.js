@@ -16,7 +16,7 @@
  let later=0,asked=0
  // moved tells that the page was drawn for another choice. What stands beside
  // it belongs to that one.
- const moved=(box,name)=>{const at=part(box,name);return !!at?.options&&at.value!==(([...at.options].find(o=>o.defaultSelected)||at.options[0])?.value??'')}
+ const moved=(box,name)=>chosenSince(part(box,name))
  // A step that chooses holds branches with conditions and steps of their own.
  // holder is the branch or the form that an element belongs to.
  const holder=x=>x.parentElement.closest('[data-rule-branch],form[data-rule]')
@@ -98,6 +98,7 @@
   url.searchParams.set('_rule',form.elements.rule.value)
   const page=await drawn(url,()=>n===asked&&form.isConnected)
   if(!page)return
+  if(whole&&!one('[data-rule-body]',page)){drawing(one('[data-rule-body]',form),false);pageChanged();return}
   for(const name of whole?['data-rule-body','data-rule-words']:['data-rule-words']){
    const at=one('['+name+']',form),next=one('['+name+']',page)
    if(at&&next)at.replaceChildren(...next.childNodes)
@@ -120,6 +121,8 @@
  document.addEventListener('input',e=>{
   const form=formOf(e.target)
   if(!form||e.target.name==='name')return
+  // The fields on the page still belong to the other kind of record.
+  if(e.target.dataset.rulePart!=='of'&&moved(form,'of'))return
   const rule=ruleOf(form),name=e.target.dataset.rulePart
   // What was chosen for another kind of record means nothing here.
   if(name==='of'){rule.when={kind:rule.when.kind};rule.if=[];const was=JSON.parse(form.elements.rule.value||'{}').then?.[0];rule.then=[was?.do==='event'?{do:'event',service:was.service,event:{}}:{do:'set'}]}
