@@ -151,15 +151,19 @@ func (a *Engine) hasSaveRules(route string) bool {
 // wait for a rule about what a customer owes. So it only counts together with
 // something that changed in the record itself or its lines.
 func (a *Engine) breaks(s *State, r *Resource, x saveRule, before, after Row) bool {
-	if after == nil || !a.meets(r, x.tests(), after) {
+	if after == nil || !a.meets(s, r, x.tests(), after) {
 		return false
 	}
 	if before == nil {
 		return true
 	}
-	if a.meets(r, x.tests(), before) {
+	if a.meets(s, r, x.tests(), before) {
 		return slices.ContainsFunc(x.If, func(t automationTest) bool {
-			f := r.field(t.Field)
+			// Another customer is a change of what the rule asks about the customer.
+			f, own := a.tested(r, t.Field)
+			if f == nil {
+				f = own
+			}
 			return before[f.Key] != after[f.Key] && !a.keptByApp(f)
 		})
 	}
@@ -324,14 +328,21 @@ func (a *Engine) refusal(r *Resource, x saveRule, who Identity, login, number st
 func (a *Engine) misses(r *Resource, x saveRule, who Identity) bool {
 	p, limited := a.config.Policies[who.Role]
 	return limited && who.Role != "admin" && (!p.sees(r.Route) || a.outOfSight(r, x, who.Role) || slices.ContainsFunc(x.If, func(t automationTest) bool {
-		return (&Engine{actor: who}).conceals(*r.field(t.Field))
+		_, f := a.tested(r, t.Field)
+		return (&Engine{actor: who}).conceals(*f)
 	}))
 }
 
 // outOfSight tells whether a role as a whole misses a field of a rule.
 func (a *Engine) outOfSight(r *Resource, x saveRule, role string) bool {
 	return slices.ContainsFunc(x.If, func(t automationTest) bool {
-		return slices.Contains(a.config.Policies[role].Hidden[r.Route], t.Field)
+		p := a.config.Policies[role]
+		if link, f := a.tested(r, t.Field); link != nil {
+			// The sentence can tell something about a customer that is not theirs.
+			_, there, _ := strings.Cut(f.Name, ".")
+			return slices.Contains(p.Hidden[r.Route], link.Name) || !p.sees(link.Ref) || !slices.Contains(p.Shared, link.Ref) || p.Only[link.Ref] != "" || slices.Contains(p.apart, link.Ref) || slices.Contains(p.Hidden[link.Ref], there)
+		}
+		return slices.Contains(p.Hidden[r.Route], t.Field)
 	})
 }
 
@@ -358,14 +369,14 @@ func (a *Engine) breaking(x saveRule) []Row {
 	r, rules := a.resource(x.Of), []Condition{}
 	if !x.Any {
 		for _, t := range x.If {
-			if t.Op != "contains" && t.Op != "without" && r.field(t.Field).Many == "" && !blank(t, r.field(t.Field)) {
+			if !strings.Contains(t.Field, ".") && t.Op != "contains" && t.Op != "without" && r.field(t.Field).Many == "" && !blank(t, r.field(t.Field)) {
 				rules = append(rules, Condition{Field: t.Field, Op: t.Op, Values: t.Values})
 			}
 		}
 	}
 	var out []Row
 	for _, y := range a.narrowedBy(&a.state, x.Of, rules) {
-		if a.meets(r, x.tests(), y) {
+		if a.meets(&a.state, r, x.tests(), y) {
 			out = append(out, y)
 		}
 	}
@@ -597,7 +608,7 @@ func (a *Engine) saveRule(id int, draft, of string) (Row, error) {
 			tests[i]["ops"] = slices.DeleteFunc(tests[i]["ops"].([]Row), func(op Row) bool { return op["value"] != "missing" && op["value"] != "present" })
 		}
 	}
-	out["fields"], out["tests"] = fields, tests
+	out["fields"], out["tests"], out["links"] = fields, tests, a.links(r)
 	if r != nil {
 		out["of"], out["one"] = r.Route, r.noun()
 		out["words"] = a.testWords(r, slices.DeleteFunc(slices.Clone(x.If), func(t automationTest) bool { return t.Field == "" }), x.Any)
@@ -615,6 +626,6 @@ func (a *Engine) saveRule(id int, draft, of string) (Row, error) {
 		}
 	}
 	slices.Sort(unseen)
-	out["unseen"], out["personal"] = unseen, slices.ContainsFunc(x.If, func(t automationTest) bool { return r.field(t.Field).withheld() })
+	out["unseen"], out["personal"] = unseen, slices.ContainsFunc(x.If, func(t automationTest) bool { _, f := a.tested(r, t.Field); return f.withheld() })
 	return out, nil
 }

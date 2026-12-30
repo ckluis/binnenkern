@@ -98,7 +98,7 @@ func (a *Engine) picks(r *Resource, f Field, x Row, now any) []string {
 
 // needs tells whether a record without a value for this field lacks one.
 func (a *Engine) needs(r *Resource, f Field, x Row) bool {
-	return f.Own != nil && f.Own.Required && f.Formula == "" && a.meets(r, automation{If: f.Own.When, Any: f.Own.Any}, x)
+	return f.Own != nil && f.Own.Required && f.Formula == "" && a.meets(nil, r, automation{If: f.Own.When, Any: f.Own.Any}, x)
 }
 
 // unseen tells whether the person who writes misses a field.
@@ -254,6 +254,9 @@ func (a *Engine) describeNeed(r *Resource, f *Field, in Row) error {
 	}
 	if _, given := in["when"]; !given {
 		return nil
+	}
+	if slices.ContainsFunc(o.When, func(t automationTest) bool { return strings.Contains(t.Field, ".") }) {
+		return fmt.Errorf("choose a field of the record itself")
 	}
 	a.typedTests(r, o.When)
 	if e := a.proveTests(r, o.When); e != nil {

@@ -247,7 +247,7 @@ func TestAutomations(t *testing.T) {
 
 	// Words in a text count in any case, and one of several is enough.
 	c := automationTest{Field: "job_name", Op: "contains", Values: []string{"valve, PUMP"}}
-	if r := d.a.resource("jobs"); !d.a.meets(r, automation{If: []automationTest{c}}, d.a.state.find("jobs", 1)) || d.a.meets(r, automation{If: []automationTest{{Field: "job_name", Op: "without", Values: c.Values}}}, d.a.state.find("jobs", 1)) || d.a.proveAutomation(automation{Of: "jobs", When: automationWhen{Kind: "created"}, If: []automationTest{{Field: "job_name", Op: "contains", Values: []string{","}}}}) == nil {
+	if r := d.a.resource("jobs"); !d.a.meets(&d.a.state, r, automation{If: []automationTest{c}}, d.a.state.find("jobs", 1)) || d.a.meets(&d.a.state, r, automation{If: []automationTest{{Field: "job_name", Op: "without", Values: c.Values}}}, d.a.state.find("jobs", 1)) || d.a.proveAutomation(automation{Of: "jobs", When: automationWhen{Kind: "created"}, If: []automationTest{{Field: "job_name", Op: "contains", Values: []string{","}}}}) == nil {
 		t.Fatal("words do not count")
 	}
 

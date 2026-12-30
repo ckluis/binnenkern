@@ -277,7 +277,7 @@ func (a *Engine) typedSteps(r *Resource, list []automationStep) error {
 func (a *Engine) typedTests(r *Resource, tests []automationTest) {
 	for i := range tests {
 		t := &tests[i]
-		f := r.fieldOrNil(t.Field)
+		_, f := a.tested(r, t.Field)
 		if f != nil {
 			for n, v := range t.Values {
 				t.Values[n] = a.meant(f, v)
@@ -305,7 +305,7 @@ func (a *Engine) tryAutomation(x automation, person int) (Row, error) {
 	if r != nil {
 		var fit []Row
 		for _, y := range a.state.all(x.Of) {
-			if a.meets(r, x, y) {
+			if a.meets(&a.state, r, x, y) {
 				fit = append(fit, y)
 			}
 		}
@@ -540,15 +540,18 @@ func (a *Engine) comparison(words, field, value string) string {
 // testWords says which conditions count.
 func (a *Engine) testWords(r *Resource, list []automationTest, anyOf bool) string {
 	name := func(key string) string {
-		if f := r.fieldOrNil(key); f != nil {
+		if _, f := a.tested(r, key); f != nil {
 			return f.Label
 		}
 		return a.say("a field that is gone")
 	}
 	var tests []string
 	for _, t := range list {
+		if strings.HasSuffix(t.Field, ".") {
+			continue // somebody still chooses what to look at
+		}
 		words := ""
-		if f := r.fieldOrNil(t.Field); f != nil && len(t.Values) > 0 {
+		if _, f := a.tested(r, t.Field); f != nil && len(t.Values) > 0 {
 			var values []string
 			for _, v := range t.Values {
 				values = append(values, a.valueWords(f, v))
@@ -692,6 +695,7 @@ func (a *Engine) automation(id int, draft, of string) (Row, error) {
 		out["problem"] = a.inWords(e.Error())
 	}
 	fields, w := a.ruleFields(r, testable), x.When
+	out["links"] = a.links(r)
 	out["fields"], out["talks"] = fields, a.config.Discussions != nil
 	kinds := []Row{}
 	for _, k := range [][2]string{{"created", "One is added"}, {"changed", "A field changes"}, {"any", "Anything on it changes"}, {"fits", "One starts to meet the conditions"}, {"date", "A date comes near or passes"}, {"every", "On a fixed day"}} {
@@ -800,11 +804,18 @@ func (a *Engine) stepRows(r *Resource, route string, fields, own []Row, list []a
 func (a *Engine) testRows(r *Resource, fields []Row, list []automationTest) []Row {
 	tests := []Row{}
 	for i, t := range list {
-		in := a.chosenIn(fields, t.Field, t.Values)
+		in, chosen, far, there := a.chosenIn(fields, t.Field, t.Values), t.Field, []Row(nil), ""
+		_, f := a.tested(r, t.Field)
+		if near, rest, linked := strings.Cut(t.Field, "."); linked {
+			chosen, there, far = near+".", rest, a.linkedFields(r, near)
+			if f != nil {
+				in = a.chosenIn([]Row{a.fieldRow(f)}, t.Field, t.Values)
+			}
+		}
 		ops := []Row{}
 		if in != nil {
 			names := []string{"eq", "not"}
-			if isPlainText(r.field(t.Field)) {
+			if isPlainText(f) {
 				names = []string{"contains", "without", "eq", "not"}
 			}
 			if in["kind"] == "date" || in["kind"] == "number" || in["kind"] == "integer" {
@@ -821,7 +832,7 @@ func (a *Engine) testRows(r *Resource, fields []Row, list []automationTest) []Ro
 				ops = append(ops, Row{"value": op, "label": a.say(words), "on": op == t.Op})
 			}
 		}
-		tests = append(tests, Row{"n": i, "field": t.Field, "in": in, "ops": ops, "bare": t.Op == "present" || t.Op == "missing"})
+		tests = append(tests, Row{"n": i, "field": chosen, "far": far, "there": there, "in": in, "ops": ops, "bare": t.Op == "present" || t.Op == "missing"})
 	}
 	return tests
 }
@@ -901,30 +912,67 @@ func (a *Engine) ruleFields(r *Resource, fits func(*Field) bool) []Row {
 		if !fits(f) || f.Quiet {
 			continue
 		}
-		kind, ref, choices := f.Type, f.Ref, []Row{}
-		if f.Many != "" {
-			ref = f.Many
-		}
-		switch {
-		case ref != "":
-			kind = "record"
-			if to := a.resource(ref); to != nil && a.state.size(ref) <= 200 {
-				kind = "choice"
-				for _, y := range a.state.all(ref) {
-					choices = append(choices, Row{"value": plain(y["id"]), "label": a.recordTitle(*to, y)})
-				}
-				a.tellApart(f, to, choices)
-			}
-		case len(f.Enum) > 0:
-			kind = "choice"
-			for _, v := range f.Enum {
-				choices = append(choices, Row{"value": v, "label": a.word(v)})
-			}
-		case f.Type == "boolean":
-			kind = "choice"
-			choices = []Row{{"value": "true", "label": a.say("Yes")}, {"value": "false", "label": a.say("No")}}
-		}
-		out = append(out, Row{"name": f.Name, "label": f.Label, "kind": kind, "type": f.Type, "to": ref, "several": f.Many != "", "choices": choices, "optional": f.Optional})
+		out = append(out, a.fieldRow(f))
 	}
 	return out
+}
+
+// links lists what conditions can look at through a link, such as the customer
+// of an order.
+func (a *Engine) links(r *Resource) []Row {
+	out := []Row{}
+	if r == nil {
+		return out
+	}
+	for i := range r.Fields {
+		if f := &r.Fields[i]; !f.Quiet && a.leads(f) && len(a.linkedFields(r, f.Name)) > 0 {
+			out = append(out, Row{"name": f.Name + ".", "label": f.Label})
+		}
+	}
+	return out
+}
+
+// linkedFields lists the fields of the record that a link names.
+func (a *Engine) linkedFields(r *Resource, link string) []Row {
+	out, l := []Row{}, r.fieldOrNil(link)
+	if !a.leads(l) {
+		return out
+	}
+	to := a.resource(l.Ref)
+	for i := range to.Fields {
+		if f := &to.Fields[i]; !f.Quiet {
+			if _, g := a.tested(r, link+"."+f.Name); g != nil {
+				out = append(out, Row{"name": f.Name, "label": f.Label})
+			}
+		}
+	}
+	return out
+}
+
+// fieldRow is a field as a form offers it.
+func (a *Engine) fieldRow(f *Field) Row {
+	kind, ref, choices := f.Type, f.Ref, []Row{}
+	if f.Many != "" {
+		ref = f.Many
+	}
+	switch {
+	case ref != "":
+		kind = "record"
+		if to := a.resource(ref); to != nil && a.state.size(ref) <= 200 {
+			kind = "choice"
+			for _, y := range a.state.all(ref) {
+				choices = append(choices, Row{"value": plain(y["id"]), "label": a.recordTitle(*to, y)})
+			}
+			a.tellApart(f, to, choices)
+		}
+	case len(f.Enum) > 0:
+		kind = "choice"
+		for _, v := range f.Enum {
+			choices = append(choices, Row{"value": v, "label": a.word(v)})
+		}
+	case f.Type == "boolean":
+		kind = "choice"
+		choices = []Row{{"value": "true", "label": a.say("Yes")}, {"value": "false", "label": a.say("No")}}
+	}
+	return Row{"name": f.Name, "label": f.Label, "kind": kind, "type": f.Type, "to": ref, "several": f.Many != "", "choices": choices, "optional": f.Optional}
 }

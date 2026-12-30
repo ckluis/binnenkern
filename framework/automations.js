@@ -20,7 +20,7 @@
  const within=(box,kind)=>all('['+kind+']',box).filter(x=>holder(x)===box)
  const own=(box,name)=>{const at=all('[data-rule-part="'+name+'"]',box).find(x=>holder(x)===box&&!x.closest('[data-rule-test]'));return at?.value||''}
  const testsOf=box=>within(box,'data-rule-test').map(t=>{
-  const op=text(t,'op'),x={field:text(t,'field'),op}
+  const op=text(t,'op'),x={field:text(t,'field')+(text(t,'field').endsWith('.')?text(t,'far'):''),op}
   if(op!=='missing'&&op!=='present')x.values=read(t,'values')
   return x
  })
@@ -109,11 +109,13 @@
   const test=spot(form,rule,e.target.closest('[data-rule-test]'),'data-rule-test'),step=spot(form,rule,e.target.closest('[data-rule-step]'),'data-rule-step'),value=e.target.closest('[data-rule-value]')
   if(name==='field'&&test)test.list[test.i]={field:e.target.value,op:'',values:[]}
   else if(name==='field'&&!step)delete rule.when.to
+  // Another field of the linked record. The test names it already.
+  if(name==='far'&&test)test.list[test.i]={field:test.list[test.i].field,op:'',values:[]}
   if(name==='do')step.list[step.i]=(fresh[e.target.value]||(()=>({do:e.target.value})))()
   if(name==='create')delete step.list[step.i].values
   if(name==='name'&&value)step.list[step.i].values[e.target.value]=''
   keep(form,rule)
-  follow(form,['of','kind','every','field','op','do','create','name'].includes(name)||e.target.value==='pick',where(form,e.target))
+  follow(form,['of','kind','every','field','far','op','do','create','name'].includes(name)||e.target.value==='pick',where(form,e.target))
  })
  // A list too long to show answers while somebody types.
  let seek=0

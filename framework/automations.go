@@ -354,7 +354,7 @@ func (a *Engine) proveTests(r *Resource, tests []automationTest) error {
 		return fmt.Errorf("there is room for %d conditions", mostTests)
 	}
 	for _, t := range tests {
-		f := r.fieldOrNil(t.Field)
+		_, f := a.tested(r, t.Field)
 		if !testable(f) {
 			return fmt.Errorf("choose a field for each condition")
 		}
@@ -499,8 +499,36 @@ func (a *Engine) automaticValue(f Field, text string) (any, error) {
 	return v, nil
 }
 
-// meets tells whether a record looks the way a rule asks for.
-func (a *Engine) meets(r *Resource, x automation, row Row) bool {
+// tested finds the field that a condition looks at. sor_acc_fk.acc_limit is a
+// field of the record that a link names, such as the customer of an order. It
+// comes with its link, and with a label that names both.
+func (a *Engine) tested(r *Resource, name string) (link, f *Field) {
+	near, there, linked := strings.Cut(name, ".")
+	if !linked {
+		return nil, r.fieldOrNil(name)
+	}
+	link = r.fieldOrNil(near)
+	if !a.leads(link) {
+		return nil, nil
+	}
+	g := a.resource(link.Ref).fieldOrNil(there)
+	if !testable(g) || g.withheld() || g.Key == "id" {
+		return nil, nil
+	}
+	far := *g
+	far.Name, far.Label = name, link.Label+": "+g.Label
+	return link, &far
+}
+
+// leads tells whether conditions can look at the record that a link names. What
+// is known about people stays out, and so do records with rights of their own.
+func (a *Engine) leads(link *Field) bool {
+	return testable(link) && link.Ref != "" && link.Many == "" && link.Ref != a.config.IdentityResource && a.resource(link.Ref) != nil && !slices.Contains(a.guarded(), link.Ref)
+}
+
+// meets tells whether a record looks the way a rule asks for. A record that a
+// link names is read as it is in the same state.
+func (a *Engine) meets(s *State, r *Resource, x automation, row Row) bool {
 	if row == nil {
 		return false
 	}
@@ -508,14 +536,21 @@ func (a *Engine) meets(r *Resource, x automation, row Row) bool {
 		return true
 	}
 	for _, t := range x.If {
-		f := r.fieldOrNil(t.Field)
-		held := false
-		if f != nil {
+		link, f := a.tested(r, t.Field)
+		held, from := false, row
+		if link != nil {
+			// Without a customer, nothing is known about the customer.
+			from = nil
+			if s != nil && row[link.Key] != nil {
+				from = s.find(link.Ref, num(row[link.Key]))
+			}
+		}
+		if f != nil && from != nil {
 			values := slices.Clone(t.Values)
 			for i := range values {
 				values[i] = a.resolveDay(values[i])
 			}
-			value := row[f.Key]
+			value := from[f.Key]
 			// A text of nothing but spaces is empty for who reads it.
 			if text, ok := value.(string); ok && strings.TrimSpace(text) == "" {
 				value = nil
@@ -543,17 +578,17 @@ func has(f Field, rule Condition, v any) bool {
 }
 
 // starts tells whether a change of a record starts a rule.
-func (a *Engine) starts(r *Resource, x automation, before, after Row) bool {
+func (a *Engine) starts(s *State, r *Resource, x automation, before, after Row) bool {
 	if after == nil {
 		return false
 	}
 	switch x.When.Kind {
 	case "created":
-		return before == nil && a.meets(r, x, after)
+		return before == nil && a.meets(s, r, x, after)
 	case "any":
-		return before != nil && moved(r, before, after) && a.meets(r, x, after)
+		return before != nil && moved(r, before, after) && a.meets(s, r, x, after)
 	case "fits":
-		return !a.meets(r, x, before) && a.meets(r, x, after)
+		return !a.meets(s, r, x, before) && a.meets(s, r, x, after)
 	case "changed":
 		f := r.fieldOrNil(x.When.Field)
 		if f == nil || before == nil || before[f.Key] == after[f.Key] {
@@ -562,7 +597,7 @@ func (a *Engine) starts(r *Resource, x automation, before, after Row) bool {
 		if len(x.When.To) > 0 && !has(*f, Condition{Op: "eq", Values: x.When.To}, after[f.Key]) {
 			return false
 		}
-		return a.meets(r, x, after)
+		return a.meets(s, r, x, after)
 	}
 	return false
 }
@@ -622,7 +657,7 @@ func (a *Engine) queueRuns(s *State) error {
 			before, after := s.before(route, id), s.find(route, id)
 			for _, rule := range rules[route] {
 				x, _ := c.read(rule)
-				if slices.Contains(through, fmt.Sprint(num(rule["id"]))) || !a.starts(r, x, before, after) {
+				if slices.Contains(through, fmt.Sprint(num(rule["id"]))) || !a.starts(s, r, x, before, after) {
 					continue
 				}
 				if e := c.queue(s, rule, joinRecord(route, id), a.chain); e != nil {
@@ -684,7 +719,7 @@ func (a *Engine) queueDays(c *automating) error {
 						continue
 					}
 					for _, row := range a.state.all(x.Of) {
-						if a.meets(r, x, row) {
+						if a.meets(&s, r, x, row) {
 							if e := c.queue(&s, rule, joinRecord(x.Of, num(row["id"])), ""); e != nil {
 								return e
 							}
@@ -701,7 +736,7 @@ func (a *Engine) queueDays(c *automating) error {
 				for _, row := range a.narrowedBy(&a.state, x.Of, []Condition{{Field: w.Field, Op: "gte", Values: []string{first}}, {Field: w.Field, Op: "lte", Values: []string{last}}}) {
 					on := argString(row, date)
 					key := automaticKey(id, num(row["id"]), on)
-					if on == "" || on < first || on > last || s.Fired[key] || !a.meets(r, x, row) {
+					if on == "" || on < first || on > last || s.Fired[key] || !a.meets(&s, r, x, row) {
 						continue
 					}
 					mark(key)
@@ -911,7 +946,7 @@ func (a *Engine) obey(s *State, c *automating, run, rule Row) (string, []string,
 			return runSkipped, []string{"The record is not there any more"}, nil
 		}
 		// Somebody may have changed it since.
-		if !a.meets(r, x, row) {
+		if !a.meets(s, r, x, row) {
 			return runSkipped, []string{"The record did not meet the conditions any more"}, nil
 		}
 	}
@@ -940,7 +975,7 @@ func (a *Engine) takeSteps(s *State, c *automating, r *Resource, id int, run, ru
 		}
 		// It looks at the record as the steps before left it.
 		at := slices.IndexFunc(step.Branches, func(b automationBranch) bool {
-			return a.meets(r, automation{If: b.If, Any: b.Any}, row)
+			return a.meets(s, r, automation{If: b.If, Any: b.Any}, row)
 		})
 		if at < 0 {
 			lines = append(lines, "No branch fitted")
