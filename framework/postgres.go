@@ -237,6 +237,11 @@ func (a *Engine) connect(s *State) error {
 	if e = a.guardVersion(ctx, tx); e != nil {
 		return e
 	}
+	// Two engines can open at the same moment, such as a maintenance pass and
+	// the first visitor. The second waits here, before it touches these tables.
+	if _, e = tx.ExecContext(ctx, "SELECT pg_advisory_xact_lock(hashtext($1))", a.db.schema); e != nil {
+		return e
+	}
 	if e = a.observeDDL(ctx, tx); e != nil {
 		return e
 	}

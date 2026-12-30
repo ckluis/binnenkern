@@ -23,6 +23,9 @@ type Health struct {
 	// automations that failed in that week, and SchedulesFailed the schedules
 	// whose last run left something undone.
 	EmailsFailed, RunsFailed, SchedulesFailed int
+	// RunsWaiting are the automations that wait between two steps, and RunsLate
+	// those that should have gone on more than an hour ago.
+	RunsWaiting, RunsLate int
 	// LastUse is the last day on which somebody signed in or saved something.
 	LastUse string `json:",omitempty"`
 	// Bytes is what the workspace takes in PostgreSQL, without its files.
@@ -59,6 +62,7 @@ func (h *Health) issues() (out []string) {
 	}
 	note(h.EmailsFailed, "1 email could not be sent in the last week", "%d emails could not be sent in the last week")
 	note(h.RunsFailed, "1 automation failed in the last week", "%d automations failed in the last week")
+	note(h.RunsLate, "1 automation should have gone on more than an hour ago", "%d automations should have gone on more than an hour ago")
 	note(h.SchedulesFailed, "The last run of 1 schedule left something undone", "The last runs of %d schedules left something undone")
 	if h.Room >= fullRoom {
 		out = append(out, fmt.Sprintf("%d%% of the records it may keep in memory are there", h.Room))
@@ -141,6 +145,20 @@ func (a *Engine) healthIn(ctx context.Context, v *Health, schema, since string) 
 	}
 	if c := a.config.Automations; c != nil {
 		if e := count(&v.RunsFailed, c.Runs.Resource, "SELECT count(*) FROM @ WHERE "+q(c.Runs.Status)+"=$1 AND left("+q(c.Runs.At)+"::text,10)>=$2", runFailed, since); e != nil {
+			return e
+		}
+		// These times are texts in UTC, so they sort. A company that did not open
+		// since the field was added has no such column.
+		hour := instant(a.now().Add(-time.Hour))
+		if c.Runs.Until != "" {
+			if e := count(&v.RunsWaiting, c.Runs.Resource, "SELECT count(*) FROM @ WHERE "+q(c.Runs.Status)+"=$1", runPaused); e != nil {
+				return e
+			}
+			if e := count(&v.RunsLate, c.Runs.Resource, "SELECT count(*) FROM @ x WHERE "+q(c.Runs.Status)+"=$1 AND to_jsonb(x)->>$2::text<$3", runPaused, c.Runs.Until, hour); e != nil {
+				return e
+			}
+		}
+		if e := count(&v.RunsLate, c.Runs.Resource, "SELECT count(*) FROM @ WHERE "+q(c.Runs.Status)+"=$1 AND left("+q(c.Runs.At)+"::text,19)<$2", runWaiting, strings.TrimSuffix(hour, "Z")); e != nil {
 			return e
 		}
 	}

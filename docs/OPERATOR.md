@@ -44,6 +44,7 @@ The desk shows for each workspace what goes wrong in it, with a sentence for eve
 | --- | --- | --- |
 | Failed emails | Emails of the last seven days that were given up | From one |
 | Automations | Runs of the last seven days that failed | From one |
+| Automations that wait | Runs that wait between two steps. Those that should have gone on more than an hour ago, or did not start in that time, are late | From one that is late |
 | Schedules | Schedules whose last run left something undone | From one |
 | Server errors | Answers with a code of 500 or more in the last 24 hours, since the server started | From five |
 | Database | How often PostgreSQL could not do its work in those 24 hours, for example without room on the disk or without a free connection. A save that fails so gives a message and no server error, so it is counted apart | From one |
@@ -63,7 +64,7 @@ The desk reads what each workspace reported last and opens none of them for it. 
 
 The desk names a workspace by its address. Who made it, and why it could not be made, can hold personal details. For those use `binnenkern workspaces`.
 
-**Stop, start and retry.** Operations stops a workspace, starts it again, or lets a failed one be made again. The desk asks to type the address of the workspace first. After a stop on the desk nobody gets in from the next request on. After one with the command, or from another server, that takes up to three seconds. Pages that were open, and the work that the workspace does by itself, end within about ten seconds. A maintenance pass that is at work in it at that moment finishes that one workspace first. Everything in the workspace is kept. The desk lists the last 30 of these with the operator and the time. The list cannot be changed, and what the command does is in it as `command`.
+**Stop, start and retry.** Operations stops a workspace, starts it again, or lets a failed one be made again. The desk asks to type the address of the workspace first. After a stop on the desk nobody gets in from the next request on. After one with the command, or from another server, that takes up to three seconds. Pages that were open, and the work that the workspace does by itself, end within about ten seconds. That holds for a maintenance pass that is at work in it too. Automations that wait stay where they are. After a start those that are due go on, each once. Everything in the workspace is kept. The desk lists the last 30 of these with the operator and the time. The list cannot be changed, and what the command does is in it as `command`.
 
 `tests/desk.mjs` of the ERP sends every form of the desk in a real browser. It stops at a form that it does not know, so add new ones there.
 

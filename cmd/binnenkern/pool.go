@@ -284,13 +284,31 @@ func (p *tenantPool) sweep(ctx context.Context) {
 		}
 		a, e := hosts[host].open(true)
 		if e == nil {
-			e = a.ServiceTenant(ctx)
+			e = p.service(ctx, host, a.ServiceTenant)
 			a.Close()
 		}
 		if e != nil {
 			log.Printf("Fleet maintenance failed for %s", host)
 		}
 	}
+}
+
+// service lets a pass end soon after somebody stops the workspace.
+func (p *tenantPool) service(ctx context.Context, host string, pass func(context.Context) error) error {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	go func() {
+		for ctx.Err() == nil {
+			select {
+			case <-ctx.Done():
+			case <-time.After(3 * time.Second):
+				if p.shut(ctx, host) {
+					cancel()
+				}
+			}
+		}
+	}()
+	return pass(ctx)
 }
 
 func (p *tenantPool) run(ctx context.Context, interval time.Duration) {
