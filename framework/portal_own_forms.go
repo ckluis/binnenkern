@@ -132,7 +132,10 @@ func (a *Engine) ownForm(name string) (PortalForm, Row, bool) {
 			in.Kind = "email"
 		}
 		if in.Kind == "choice" {
-			in.Kind, in.Choices = "", splitChoices(text(q, y, c.Questions.Choices))
+			// Without answers to choose from, visitors write their own.
+			if in.Choices = splitChoices(text(q, y, c.Questions.Choices)); len(in.Choices) == 0 {
+				in.Kind = ""
+			}
 		}
 		if in.Kind == "text" {
 			in.Kind = ""

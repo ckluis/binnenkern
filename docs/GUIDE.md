@@ -1674,6 +1674,27 @@ The connection has to be encrypted, with `"security": "starttls"`, which is the 
 
 **One email for each of several records.** Link to `/email?about=invoices` with the attribute `data-rows` inside a list, and the numbers of the ticked rows follow as `rows=1,2,3`. The page asks `letters "invoices" "1,2,3" ""` for one ready email per record, each with its own address, words and PDF, and a reason for every record that cannot be written to. A form that posts `do=each`, `about` and `rows` to `/api/emails` sends them, up to 100 at once. `.more` counts the records beyond that. The reply names what went out and what did not, and `sentMails` lists both on the page after it. `do=cancel` with the numbers of the emails in `id` takes back every email that has not left yet.
 
+### Send emails to everybody on a list
+
+`Mailings` in `Mail` sends an email to the people of a campaign, a few at a time:
+
+```json
+"Mailings": {"Resource": "campaign_emails", "Of": "cem_cpg_fk", "Going": "running", "Daily": 1000,
+  "Subject": "cem_subject", "Body": "cem_body", "Author": "cem_usr_fk", "Days": "cem_days", "Problem": "cem_problem",
+  "Status": "cem_status", "Live": "Sending", "Halted": "Stopped",
+  "Members": {"Resource": "campaign_members", "Of": "cpm_cpg_fk", "Scope": "writable", "Answered": "answered",
+    "People": ["cpm_led_fk", "cpm_con_fk"], "Reach": "reach_member", "Hear": "hear_member"},
+  "Sent": {"Resource": "campaign_sends", "Mailing": "ces_cem_fk", "Member": "ces_cpm_fk", "Email": "ces_eml_fk", "Day": "ces_day"},
+  "Stops": {"leads": "led_no_mail", "contacts": "con_no_mail"}}
+```
+
+- **Who gets it:** members in the view `Scope`, while the campaign is in the view `Going` and the email has the status `Live`. Nobody gets the same one twice, and an address that is on the list twice counts once. `Daily` is the most that go out in a day.
+- **One after the other:** a second email goes `Days` after the one before it, to whoever got that one and is still in `Scope`.
+- **Actions:** `Reach` runs on a member when an email is written, and `Hear` when they answer one. An automatic answer does not count.
+- **How it stops:** each email has a link below it and the headers `List-Unsubscribe` and `List-Unsubscribe-Post`. The link opens a page with a button, because some mail programs open every link. After that, `Stops` is set on everybody with that address, and an email that still waits is not sent.
+- **When it cannot work:** without a mail server or an `Address` nothing goes out, because nobody could stop it. The email gets the status `Halted`, with the reason in `Problem`.
+- `mailing ID` gives a page the counts `sent`, `waiting`, `failed`, `answered` and `next`, and a `fault` before anything went out.
+
 ### Take in email
 
 An email from outside can answer a record or open a new one. Add `From` and `Key` to `Emails`, the values `received` and `read` to its status, and `Incoming`:
@@ -2055,6 +2076,20 @@ Send changes to `/api/automations` with `op`: `save`, `on`, `off` and `delete` f
 - Addresses in your own network, on the server itself and of cloud machines are refused, when somebody types them and again when the call connects. Redirects are not followed. `BINNENKERN_INSIDE_SERVICES=10.0.0.8:8080` allows one after all, for whoever runs the server.
 - A call leaves after the change is saved, so a slow service holds up nobody. Each has an `Idempotency-Key` that stays the same. It goes again by itself, up to six times in about six hours, when certainly nothing arrived or when a repeat does no harm: with `PUT` and `DELETE`, or with a service that is marked to skip what it already had. After any other failure it waits in the inbox, because the service may have had it, and an administrator decides.
 - What was sent is deleted as soon as the call is done. The first part of the answer stays with the run.
+
+**Events for other systems.** `event` tells a service what happened, with the fields that an administrator ticks on a screen:
+
+```json
+{"of": "orders", "when": {"kind": "any"}, "then": [{"do": "event", "service": 1, "event": {
+  "fields": ["sor_status", "sor_acc_fk"], "personal": [],
+  "lines": [{"of": "order_lines", "fields": ["sol_prd_fk", "sol_quantity"]}]}}]}
+```
+
+- **What goes along:** the kind of event, the name of the rule, the time, the number of the record and the chosen fields. A link to another record goes as its number and name. `any` starts it at a new record and at each change.
+- **Personal data:** a field with a `privacy` class or with a name in it goes only from `personal`, never from `fields`. Private fields, secrets and texts of a mailbox are never offered. A free text loses email addresses and telephone numbers.
+- **Who set it up:** the rule stops when its maker is no longer an administrator. Another administrator can save it again.
+- **While it waits:** the content is encrypted with `services.key`, and deleted when the call is done.
+- **Signing:** a service can have a key to sign with, `sign` in `service-save`. Each call then has `X-BK-Time` and `X-BK-Signature`, which is the HMAC-SHA256 in hexadecimal of the time, a dot and the exact text that was sent. The other system should refuse a time that is more than a few minutes old.
 
 `services` lists them with `id`, `name`, `host`, `header`, `repeats`, `rules`, `failed`, `last`, `problem` and `tested`. A run has its `calls`. The operations are `service-save`, `service-test`, `service-delete`, `call-again` and `call-leave`.
 
@@ -4014,6 +4049,25 @@ Sign-ins of customers have a book of their own. They work like [those of colleag
 - **Whose page it is:** `Brand` stands above a form instead of the title of the portal, for visitors who are no customers.
 - **Its address:** `form_path "apply" $id` returns the address while the form is open for that record, and nothing otherwise. Without a record it returns the address of the list.
 - **Files:** `Files` takes up to `Most` files of `Size` megabytes. It looks at the first bytes as well as the name, and takes `pdf`, `docx`, `odt`, `png` and `jpg`. They end up with the files of the new record, for whoever may read that. They are not checked for viruses, so open them on a computer with a scanner.
+
+#### Forms that people make themselves
+
+`Own` turns a list into public forms, so that somebody can make one for a campaign without a new version:
+
+```json
+"Own": {"Resource": "web_forms", "Title": "wfm_name", "Text": "wfm_text", "Button": "wfm_button", "Done": "wfm_done",
+  "Status": "wfm_status", "Open": "Open", "Opens": "leads", "Link": "led_wfm_fk", "Rest": "led_need",
+  "Copy": {"led_cpg_from_fk": "wfm_cpg_fk", "led_usr_owner_fk": "wfm_usr_owner_fk"},
+  "Instead": {"led_company": ["led_person", "led_email"]},
+  "Questions": {"Resource": "form_questions", "Label": "wfq_label", "Kind": "wfq_kind", "Into": "wfq_into",
+    "Choices": "wfq_choices", "Optional": "wfq_optional", "Kinds": {"Short text": "text", "Choice": "choice"},
+    "Fields": {"Contact person": "led_person", "Email": "led_email"}, "Emails": ["Email"]}}
+```
+
+- The questions are the lines of a form, up to 40. The form works at `/portal/form/own-3` while its status is `Open`, and `form_link "own-3"` gives the address in a page.
+- `Fields` says which field an answer fills in. Every other answer goes to `Rest`, with its question. People who make a form can choose only from `Fields`, so a visitor never fills in anything else.
+- `Copy` takes fields of the form, `Link` names the form, and `Instead` fills in a required field that nobody asked for. A linked record that can no longer be chosen, such as a cancelled campaign, is left out.
+- The same limits hold as for other public forms.
 
 #### When many people write
 

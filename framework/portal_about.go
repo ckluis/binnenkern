@@ -302,6 +302,16 @@ func (a *Engine) portalChoice(w http.ResponseWriter, f *PortalForm, base, name, 
 	page(200, "choice", Row{"Title": f.About.Label, "About": f.About, "Subjects": all, "Found": true})
 }
 
+// formLink is the whole address of a form, or its path while the server does
+// not know its own address.
+func (v *view) formLink(name string) string {
+	path := v.formPath(name)
+	if at := v.a.main().opt.Address; at != "" && path != "" {
+		return strings.TrimSuffix(at, "/") + path
+	}
+	return path
+}
+
 // formPath is the public address of a form, or of the form about one record
 // while somebody can fill it in.
 func (v *view) formPath(name string, id ...any) string {

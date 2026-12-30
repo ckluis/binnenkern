@@ -473,7 +473,7 @@ func (v *view) mailingRow(id any) Row {
 		}
 	}
 	if e := a.mailingFault(c, x); e != nil {
-		out["fault"] = v.a.inWords(e.Error())
+		out["fault"] = v.a.inWords(sentence(e.Error()))
 	}
 	return out
 }
