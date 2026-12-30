@@ -6,6 +6,7 @@ import (
 	"crypto/hmac"
 	"fmt"
 	"log"
+	"maps"
 	"net/http"
 	"slices"
 	"strconv"
@@ -55,12 +56,27 @@ type MailingSent struct {
 const (
 	mostMailWaits = 40
 	mostMailed    = 5000
-	// After so many in a row from the start, the mailing itself is wrong.
+	// After so many in a row from the start it looks for somebody who can get it,
+	// among so many that come next. Without one, the mailing itself is wrong.
 	mostUnwritten = 5
+	mostTried     = 500
 	// mailingRest is how long one rests that cannot be saved.
 	mailingRest = 10 * time.Minute
 	mailingWord = "\x01mailing"
 )
+
+// heldMailing is a mailing with an email that could not be saved, so that only
+// this server knows about it.
+type heldMailing struct {
+	at  time.Time
+	why string
+}
+
+// heldMail tells whether a mailing still rests, and why.
+func (a *Engine) heldMail(id int) (heldMailing, bool) {
+	x, ok := a.main().mailingsHeld[id]
+	return x, ok && a.main().now().Sub(x.at) < mailingRest
+}
 
 func (a *Engine) checkMailings() error {
 	c := a.config.Mail.Mailings
@@ -244,6 +260,12 @@ func (a *Engine) restarts(s *State, r Resource, before, x Row) {
 	if before == nil || x[status] != c.Live || before[status] == c.Live {
 		return
 	}
+	// Who starts it again does not wait for the rest of one that failed.
+	root := a
+	for root.asker != nil {
+		root = root.asker
+	}
+	delete(root.main().mailingsHeld, num(x["id"]))
 	n := a.resource(c.Sent.Resource)
 	for _, y := range slices.Clone(s.where(n.Route, n.field(c.Sent.Mailing).Key, x["id"])) {
 		if y[n.field(c.Sent.Email).Key] == nil {
@@ -305,7 +327,8 @@ func (a *Engine) runMailings() (bool, error) {
 		return false, e
 	}
 	busy := func(x Row) bool {
-		return a.now().Sub(a.mailingsHeld[num(x["id"])]) >= mailingRest && len(c.next(a, &a.state, x, 1)) > 0
+		_, held := a.heldMail(num(x["id"]))
+		return !held && len(c.next(a, &a.state, x, 1)) > 0
 	}
 	idle := !slices.ContainsFunc(c.going(a, &a.state), busy)
 	release()
@@ -347,16 +370,18 @@ func (a *Engine) runMailings() (bool, error) {
 		// Not even the reason could be noted. It rests, and the others go on.
 		log.Printf("mailings: %s %d: %v", c.Resource, num(list[i]["id"]), e)
 		if a.mailingsHeld == nil {
-			a.mailingsHeld = map[int]time.Time{}
+			a.mailingsHeld = map[int]heldMailing{}
 		}
-		a.mailingsHeld[num(list[i]["id"])] = a.now()
+		a.mailingsHeld[num(list[i]["id"])] = heldMailing{a.now(), e.Error()}
+	} else {
+		delete(a.mailingsHeld, num(list[i]["id"]))
 	}
 	return true, nil
 }
 
 // nextMailing writes to the next one on the list. Whoever it cannot write to is
-// skipped with the reason. A mailing that can go to nobody is halted, and so is
-// one that skipped the first few on its list.
+// skipped with the reason. When the first few on its list cannot get it, it goes
+// to the first one after them who can, and it is halted when there is nobody.
 func (a *Engine) nextMailing(c *Mailings, x Row) (State, error) {
 	why := a.mailingFault(a.main(), c, x)
 	if why == nil {
@@ -366,7 +391,13 @@ func (a *Engine) nextMailing(c *Mailings, x Row) (State, error) {
 			return s, nil
 		}
 		if c.written(a, &a.state, x["id"]) == 0 && len(a.state.where(c.Sent.Resource, a.resource(c.Sent.Resource).field(c.Sent.Mailing).Key, x["id"])) >= mostUnwritten-1 {
-			return a.haltMailing(c, x, why)
+			rest := c.next(a, &a.state, x, mostTried)
+			for _, member := range rest[1:] {
+				if s = a.state.clone(); a.mailOne(&s, c, x, member) == nil {
+					return s, nil
+				}
+			}
+			return a.haltMailing(c, x, fmt.Errorf("nobody of the first %d people could get it", mostUnwritten-1+len(rest)))
 		}
 		s = a.state.clone()
 		in := Row{c.Sent.Mailing: x["id"], c.Sent.Member: member["id"], c.Sent.Day: a.day(0), c.Sent.Problem: a.reason(c.Sent.Resource, c.Sent.Problem, why)}
@@ -615,7 +646,7 @@ func (v *view) mailingRow(id any) Row {
 		return nil
 	}
 	m, n := a.mailing(), a.resource(c.Sent.Resource)
-	out := Row{"sent": 0, "waiting": 0, "failed": 0, "answered": 0, "without": c.without(a, x), "next": len(c.next(a, &a.state, x, mostMailed)), "fault": ""}
+	out := Row{"sent": 0, "waiting": 0, "failed": 0, "answered": 0, "without": c.without(a, x), "next": len(c.next(a, &a.state, x, mostMailed)), "fault": "", "held": nil}
 	skipped := []Row{}
 	for _, y := range a.state.where(n.Route, n.field(c.Sent.Mailing).Key, x["id"]) {
 		if y[n.field(c.Sent.Email).Key] == nil {
@@ -639,8 +670,37 @@ func (v *view) mailingRow(id any) Row {
 		}
 	}
 	out["skipped"], out["problem"] = skipped, v.reason(argString(x, a.resource(c.Resource).field(c.Problem).Key))
+	// It goes on by itself. What went wrong is for administrators.
+	if held, yes := v.a.heldMail(num(x["id"])); yes {
+		why := ""
+		if v.a.actor.Role == "admin" {
+			why = v.a.main().scrub(held.why)
+		}
+		out["held"] = Row{"until": held.at.Add(mailingRest).In(v.a.location()).Format("15:04"), "why": why}
+	}
 	if e := a.mailingFault(v.a.main(), c, x); e != nil {
 		out["fault"] = v.reason(v.a.inWords(e.Error()))
+	}
+	return out
+}
+
+// heldMailings lists, for administrators, the mailings with an email that could
+// not be saved.
+func (a *Engine) heldMailings() []Row {
+	if a.config.Mail == nil || a.config.Mail.Mailings == nil || a.actor.Role != "admin" {
+		return nil
+	}
+	c := a.config.Mail.Mailings
+	r := a.main().resource(c.Resource)
+	var out []Row
+	for _, id := range slices.Sorted(maps.Keys(a.main().mailingsHeld)) {
+		held, yes := a.heldMail(id)
+		x := a.main().state.find(c.Resource, id)
+		if !yes || x == nil || x[r.field(c.Status).Key] != c.Live || !a.reads(c.Resource, id) {
+			continue
+		}
+		out = append(out, Row{"key": fmt.Sprintf("held/%d-%d", id, held.at.Unix()), "resource": c.Resource, "id": id, "title": a.recordTitle(*r, x), "number": numberOf(r, id),
+			"detail": a.sayWith("An email could not be saved. It goes on at {1}.", held.at.Add(mailingRest).In(a.location()).Format("15:04")), "value": "", "due": "", "href": a.recordPath(c.Resource, id), "actions": []Row{}})
 	}
 	return out
 }
