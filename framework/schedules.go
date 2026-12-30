@@ -884,6 +884,9 @@ func (a *Engine) runSchedules() (bool, error) {
 				return false, e
 			}
 		}
+		if e = a.closeFinished(c, name, x); e != nil {
+			return false, e
+		}
 		rows, on := a.due(c, name, x)
 		if on == "" {
 			continue
@@ -937,6 +940,55 @@ func (a *Engine) runSchedules() (bool, error) {
 	}
 	a.quietAt = a.quiet()
 	return false, nil
+}
+
+// closeFinished ends the entry of a schedule that an earlier release had
+// finished. That release saved the end without the entry itself, so the entry
+// still says that it runs, and records that fit only since then would get their
+// turn too. Such a save changed no record and marked none as done, which no
+// other save of a schedule does. One that was really broken off has none, and
+// goes on. An engine looks once for each day.
+func (a *Engine) closeFinished(c *scheduling, name string, x Routine) error {
+	if a.db == nil || x.Every == "" {
+		return nil
+	}
+	today, _ := dated(a.day(0))
+	on := dayText(x.occurrence(today))
+	at := name + "/" + on
+	if a.endings[at] {
+		return nil
+	}
+	if a.endings == nil {
+		a.endings = map[string]bool{}
+	}
+	for _, y := range c.entries(&a.state, name) {
+		if y[c.day] != on || y[c.person] != nil || y[c.status] != scheduleRunning {
+			continue
+		}
+		ns, ended := a.db.schema, false
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		// A save of the origin history wrote all markers again, so what is
+		// before it cannot be told.
+		if e := a.db.QueryRowContext(ctx, `SELECT EXISTS(SELECT FROM `+ns+`commits m WHERE m.origin=$1 AND m.principal='worker'
+ AND m.revision>(SELECT min(revision) FROM `+ns+`record_changes WHERE resource=$2 AND record_id=$3)
+ AND m.revision>(SELECT coalesce(max(revision),0) FROM `+ns+`commits WHERE origin='history' AND principal='system')
+ AND NOT EXISTS(SELECT FROM `+ns+`record_changes r WHERE r.revision=m.revision)
+ AND NOT EXISTS(SELECT FROM `+ns+`history h WHERE h.revision=m.revision))`, "schedule "+name, c.r.Route, num(y["id"])).Scan(&ended); e != nil {
+			return e
+		}
+		if !ended {
+			continue
+		}
+		s := a.state.clone()
+		z := s.edit(c.r.Route, num(y["id"]))
+		z[c.status], z["version"] = scheduleRan, float64(num(z["version"])+1)
+		if e := a.commit(s); e != nil {
+			return e
+		}
+	}
+	a.endings[at] = true
+	return nil
 }
 
 // maySchedule tells whether the caller pauses a schedule and runs it now.

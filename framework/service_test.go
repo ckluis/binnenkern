@@ -2,7 +2,9 @@ package binnenkern
 
 import (
 	"context"
+	"database/sql"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -253,4 +255,82 @@ func TestOpenWhileSomebodySaves(t *testing.T) {
 	}
 	close(stop)
 	<-saved
+}
+
+// An earlier release left a schedule that was finished as one that still runs.
+// It ends without another run, and one that was broken off goes on.
+func TestFinishedSchedulesStayFinished(t *testing.T) {
+	dsn := os.Getenv("BK_SCHEDULES_TEST_DATABASE")
+	if dsn == "" {
+		t.Skip("run tests/lines.sh")
+	}
+	o := Options{Dir: contracts(t, weekdays[time.Now().UTC().Weekday()]), DatabaseURL: dsn, InitDatabase: true, HoldSchedules: true, Identities: []Identity{{Login: "boss", User: 1, Role: "admin", Secret: "boss"}}}
+	x, e := Open(o)
+	if e != nil {
+		t.Fatal(e)
+	}
+	x.Close()
+	o.InitDatabase = false
+	add := func(a *Engine, name string) {
+		t.Helper()
+		desk{t, a}.post("boss", "/api/contracts", `{"ctr_name":"`+name+`","ctr_status":"Active","ctr_amount":50}`, 200)
+	}
+	// round opens the application, lets the schedules run and counts the reviews.
+	round := func(name string) (reviews int, status string) {
+		t.Helper()
+		a, e := Open(o)
+		if e != nil {
+			t.Fatal(e)
+		}
+		defer a.Close()
+		if name != "" {
+			add(a, name)
+		}
+		for more := true; more; {
+			if more, e = a.runSchedules(); e != nil {
+				t.Fatal(e)
+			}
+		}
+		if e = a.db.QueryRow("SELECT (SELECT count(*) FROM bk_contracts.review_rev WHERE rev_kind='week'),run_status FROM bk_contracts.run_run WHERE run_schedule='reviews' AND run_status<>'Resumed'").Scan(&reviews, &status); e != nil {
+			t.Fatal(e)
+		}
+		return
+	}
+	if n, status := round("First"); n != 1 || status != "Ran" {
+		t.Fatal(n, status)
+	}
+	db, e := sql.Open("pgx", dsn)
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer db.Close()
+	run := func(text string) {
+		t.Helper()
+		if r, e := db.Exec(text); e != nil {
+			t.Fatal(text, e)
+		} else if n, _ := r.RowsAffected(); n != 1 {
+			t.Fatal(text, n)
+		}
+	}
+	entry := "(SELECT run_id FROM bk_contracts.run_run WHERE run_schedule='reviews' AND run_status<>'Resumed')"
+	var end int
+	if e = db.QueryRow("SELECT max(revision) FROM bk_contracts.record_changes WHERE resource='runs' AND record_id=" + entry).Scan(&end); e != nil {
+		t.Fatal(e)
+	}
+	// This is how the earlier release left it.
+	before := func() {
+		run(fmt.Sprintf("DELETE FROM bk_contracts.record_changes WHERE resource='runs' AND revision=%d", end))
+		run("UPDATE bk_contracts.run_run SET run_status='Running',run_version=run_version-1 WHERE run_id=" + entry)
+	}
+	before()
+	if n, status := round("Second"); n != 1 || status != "Ran" {
+		t.Fatal("it ran again: ", n, status)
+	}
+	// Here it only noted that there was nothing to do for one record, and then
+	// the server stopped.
+	run("UPDATE bk_contracts.run_run SET run_status='Running' WHERE run_id=" + entry)
+	run(fmt.Sprintf("INSERT INTO bk_contracts.history VALUES('fired','schedule/reviews/99/x',%d,'true')", end))
+	if n, status := round(""); n != 2 || status != "Ran" {
+		t.Fatal("what was broken off does not go on: ", n, status)
+	}
 }

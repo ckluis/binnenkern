@@ -638,6 +638,8 @@ type Engine struct {
 	// quietAt is the state in which no schedule had anything to do, and tried
 	// names the records that failed in this version today.
 	quietAt string
+	// endings are the schedules and days that closeFinished looked at.
+	endings map[string]bool
 	tried   map[string]bool
 	// also joins the commit of the next action.
 	also              func(*State) error
