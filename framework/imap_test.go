@@ -139,7 +139,7 @@ func TestMailboxElsewhere(t *testing.T) {
 	if e := round(); e != nil {
 		t.Fatal(e)
 	}
-	if n := len(p.a.state.all("talks")); n != 2 {
+	if n := len(p.all("talks")); n != 2 {
 		t.Fatalf("%d conversations", n)
 	}
 	if x := p.talk(1); x["unread"] != false || x["start"] != "From my phone" || x["ours"] != true || x["last"] != "2026-12-14T09:00:00Z" || x["with"] != "Zoe Ash" {
@@ -153,8 +153,8 @@ func TestMailboxElsewhere(t *testing.T) {
 		t.Errorf("the mailbox: %v", x)
 	}
 	// The next round finds only what is new.
-	version, count := box()["version"], len(p.a.state.all("emails"))
-	if e := round(); e != nil || box()["version"] != version || len(p.a.state.all("emails")) != count {
+	version, count := box()["version"], len(p.all("emails"))
+	if e := round(); e != nil || box()["version"] != version || len(p.all("emails")) != count {
 		t.Error("a round without news changed something", e)
 	}
 	h.put("INBOX", 10, "", mail(3, "References: <h1@acme.example>\n", "An answer"))
@@ -167,16 +167,16 @@ func TestMailboxElsewhere(t *testing.T) {
 		t.Fatal(e)
 	}
 	h.put(`Sent "Items"`, 4, `\Seen`, strings.ReplaceAll(p.leaves(), "\r\n", "\n"))
-	count = len(p.a.state.all("emails"))
-	if e := round(); e != nil || len(p.a.state.all("emails")) != count {
+	count = len(p.all("emails"))
+	if e := round(); e != nil || len(p.all("emails")) != count {
 		t.Error("a copy counts twice", e)
 	}
 	// After the numbers of the server start again, nothing comes twice.
 	h.Lock()
 	h.validity = 8
 	h.Unlock()
-	if e := round(); e != nil || len(p.a.state.all("emails")) != count || box()["seen"] != "8:11 8:4" {
-		t.Error("new numbers:", e, len(p.a.state.all("emails")), count, box())
+	if e := round(); e != nil || len(p.all("emails")) != count || box()["seen"] != "8:11 8:4" {
+		t.Error("new numbers:", e, len(p.all("emails")), count, box())
 	}
 	// What goes wrong stands at the mailbox, and goes away again.
 	wrong := func(what, want string) {

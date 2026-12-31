@@ -32,8 +32,8 @@ func TestMailboxPhoneAnswer(t *testing.T) {
 	p.at = p.at.Add(10 * time.Minute)
 	p.round()
 	p.round()
-	texts := fmt.Sprint(p.a.state.all("emails"))
-	if len(p.a.state.all("emails")) != 3 || !strings.Contains(texts, "FIRST") || !strings.Contains(texts, "SECOND") {
+	texts := fmt.Sprint(p.all("emails"))
+	if len(p.all("emails")) != 3 || !strings.Contains(texts, "FIRST") || !strings.Contains(texts, "SECOND") {
 		t.Error("here:", texts)
 	}
 	p.h.Lock()
@@ -187,7 +187,7 @@ func TestMailboxUnreadable(t *testing.T) {
 		p.a.collect(context.Background(), p.b)
 		p.at = p.at.Add(time.Hour)
 	}
-	if n := len(p.a.state.all("emails")); n != 14 || p.h.find("a") != "Archief" {
+	if n := len(p.all("emails")); n != 14 || p.h.find("a") != "Archief" {
 		t.Error(n, "emails of 14, the finished one in", p.h.find("a"))
 	}
 }
@@ -225,8 +225,8 @@ func TestMailboxManyFolders(t *testing.T) {
 		p.h.Unlock()
 		p.h.put("INBOX", "a", true)
 		p.h.put("Verzonden", "s", true)
-		if e := p.a.collect(context.Background(), p.b); e != nil || len(p.a.state.all("emails")) != 2 {
-			t.Error("both", both, e, "emails", len(p.a.state.all("emails")))
+		if e := p.a.collect(context.Background(), p.b); e != nil || len(p.all("emails")) != 2 {
+			t.Error("both", both, e, "emails", len(p.all("emails")))
 		}
 	}
 }
@@ -262,7 +262,7 @@ func TestMailboxOutage(t *testing.T) {
 			}
 			miss := ""
 			for i := range 5 {
-				if !strings.Contains(fmt.Sprint(p.a.state.all("emails")), fmt.Sprint("About n", i)) {
+				if !strings.Contains(fmt.Sprint(p.all("emails")), fmt.Sprint("About n", i)) {
 					miss += fmt.Sprint(" n", i)
 				}
 			}
@@ -506,8 +506,8 @@ func TestMailboxLeftOut(t *testing.T) {
 		p.at = p.at.Add(time.Minute)
 	}
 	box := p.a.state.find("boxes", 1)
-	if len(p.a.state.all("emails")) != 2 || !strings.Contains(argString(box, "problem"), "(1)") || !strings.HasSuffix(argString(box, "seen"), " 0=2") {
-		t.Error("left out:", len(p.a.state.all("emails")), box)
+	if len(p.all("emails")) != 2 || !strings.Contains(argString(box, "problem"), "(1)") || !strings.HasSuffix(argString(box, "seen"), " 0=2") {
+		t.Error("left out:", len(p.all("emails")), box)
 	}
 	p.does2("b", "do", "done")
 	p.a.collect(context.Background(), p.b)
@@ -520,7 +520,7 @@ func TestMailboxLeftOut(t *testing.T) {
 	stop = false
 	p.round()
 	box = p.a.state.find("boxes", 1)
-	if len(p.a.state.all("emails")) != 3 || box["problem"] != nil || strings.Contains(argString(box, "seen"), "=") {
-		t.Error("handed over:", len(p.a.state.all("emails")), box)
+	if len(p.all("emails")) != 3 || box["problem"] != nil || strings.Contains(argString(box, "seen"), "=") {
+		t.Error("handed over:", len(p.all("emails")), box)
 	}
 }

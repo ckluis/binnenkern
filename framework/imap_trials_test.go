@@ -21,7 +21,7 @@ func (p *bothSides) has(name string) bool { return p.counts()["About "+name] == 
 // counts tells how often each email is here.
 func (p *bothSides) counts() map[string]int {
 	out := map[string]int{}
-	for _, x := range p.a.state.all("emails") {
+	for _, x := range p.all("emails") {
 		out[argString(x, "subject")]++
 	}
 	return out
@@ -245,8 +245,8 @@ func TestMailboxBadRow(t *testing.T) {
 				p.at = p.at.Add(65 * time.Minute)
 				p.try()
 			}
-			if len(p.a.state.all("emails")) != 63+k || strings.Contains(p.box(), "could not") {
-				t.Error(how, k, "healed:", len(p.a.state.all("emails")), p.box())
+			if len(p.all("emails")) != 63+k || strings.Contains(p.box(), "could not") {
+				t.Error(how, k, "healed:", len(p.all("emails")), p.box())
 			}
 		}
 	}
@@ -332,7 +332,7 @@ func TestMailboxQuiet(t *testing.T) {
 		p.round()
 		p.h.put("INBOX", "new", false)
 		p.round()
-		if n := len(p.a.state.all("emails")); n != 1 || !p.has("new") {
+		if n := len(p.all("emails")); n != 1 || !p.has("new") {
 			t.Error("both", both, n, p.box())
 		}
 	}

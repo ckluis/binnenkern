@@ -169,7 +169,7 @@ func TestMailboxBetween(t *testing.T) {
 			return ""
 		}
 		p.round()
-		if p.about("a")["state"] != "open" || both && len(p.a.state.all("copies")) != 1 {
+		if p.about("a")["state"] != "open" || both && len(p.all("copies")) != 1 {
 			t.Error("the email is not here")
 		}
 	}
@@ -281,7 +281,7 @@ func TestMailboxPoison(t *testing.T) {
 		p.h.put("INBOX", fmt.Sprint("n", i), false)
 		p.a.collect(context.Background(), p.b)
 	}
-	if n := len(p.a.state.all("emails")); n != 10 {
+	if n := len(p.all("emails")); n != 10 {
 		t.Error(n, "of 10 emails came in")
 	}
 	if at := p.h.find("b"); at != "Archief" {
@@ -307,7 +307,7 @@ func TestMailboxRenamed(t *testing.T) {
 	p.round()
 	p.at = p.at.Add(5 * time.Minute)
 	p.round()
-	if n, m := len(p.h.in("Verzonden").list), len(p.a.state.all("emails")); n != 1 || m != 2 {
+	if n, m := len(p.h.in("Verzonden").list), len(p.all("emails")); n != 1 || m != 2 {
 		t.Error("there", n, "and here", m)
 	}
 	// An answer names the email as the provider does.
@@ -542,7 +542,7 @@ func TestMailboxForgotten(t *testing.T) {
 	}); e != nil {
 		t.Fatal(e)
 	}
-	if n := len(p.a.state.all("copies")); n != 0 {
+	if n := len(p.all("copies")); n != 0 {
 		t.Error(n, "copies stay")
 	}
 	p.h.moves("a", "INBOX")
@@ -551,7 +551,7 @@ func TestMailboxForgotten(t *testing.T) {
 	}
 	p.round()
 	p.round()
-	if n := len(p.a.state.all("emails")); n != 1 || p.h.find("a") != "INBOX" || len(p.a.state.all("copies")) != 0 {
-		t.Error("afterwards:", n, p.h.find("a"), p.a.state.all("copies"))
+	if n := len(p.all("emails")); n != 1 || p.h.find("a") != "INBOX" || len(p.all("copies")) != 0 {
+		t.Error("afterwards:", n, p.h.find("a"), p.all("copies"))
 	}
 }

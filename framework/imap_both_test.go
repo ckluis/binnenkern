@@ -379,7 +379,7 @@ func (p *bothSides) round() {
 
 // all gives copies of the records as they are now. What the server does by
 // itself goes on meanwhile, so this looks while nothing is being written.
-func (p *bothSides) all(route string) []Row {
+func (p *postOffice) all(route string) []Row {
 	p.a.mu.RLock()
 	defer p.a.mu.RUnlock()
 	out := slices.Clone(p.a.state.all(route))
@@ -433,7 +433,7 @@ func TestMailboxBothSides(t *testing.T) {
 			h.put("Archief", "old", true)
 			h.put("Prullenbak", "rubbish", true)
 			p.round()
-			if n := len(p.a.state.all("talks")); n != 5 {
+			if n := len(p.all("talks")); n != 5 {
 				t.Fatalf("%d conversations", n)
 			}
 			p.same("new", "a", "open", true, "INBOX new")
@@ -490,12 +490,12 @@ func TestMailboxBothSides(t *testing.T) {
 
 			p.round()
 			// Nothing doubles, and a quiet round changes nothing.
-			count, revision := len(p.a.state.all("emails")), p.a.state.Revision
+			count, revision := len(p.all("emails")), p.a.state.Revision
 			asked := len(h.asked)
 			p.round()
 			p.round()
-			if len(p.a.state.all("emails")) != count || count != 5 || p.a.state.Revision != revision {
-				t.Error("a quiet round changed something", count, len(p.a.state.all("emails")), revision, p.a.state.Revision)
+			if len(p.all("emails")) != count || count != 5 || p.a.state.Revision != revision {
+				t.Error("a quiet round changed something", count, len(p.all("emails")), revision, p.a.state.Revision)
 			}
 			for _, x := range h.asked[asked:] {
 				if strings.Contains(x, "STORE") || strings.Contains(x, "MOVE") || strings.Contains(x, "COPY") || strings.HasPrefix(x, "SELECT") || h.steady && strings.Contains(x, "UNSEEN") {
@@ -517,10 +517,10 @@ func TestMailboxBothSides(t *testing.T) {
 			p.does2("b", "do", "done")
 			p.round()
 			p.same("new numbers", "b", "done", false, "Archief")
-			if n := len(p.a.state.all("emails")); n != count {
+			if n := len(p.all("emails")); n != count {
 				t.Error("new numbers double emails", n)
 			}
-			for _, x := range p.a.state.all("boxes") {
+			for _, x := range p.all("boxes") {
 				if x["problem"] != nil {
 					t.Error(x["problem"])
 				}
@@ -565,8 +565,8 @@ func TestMailboxBothSent(t *testing.T) {
 	p.at = p.at.Add(5 * time.Minute)
 	p.round()
 	p.round()
-	if in() != 2 || len(p.a.state.all("emails")) != 3 {
-		t.Error("twice:", in(), len(p.a.state.all("emails")))
+	if in() != 2 || len(p.all("emails")) != 3 {
+		t.Error("twice:", in(), len(p.all("emails")))
 	}
 	// An answer that is written in another program.
 	p.h.put("Verzonden", "phone", true, "In-Reply-To: <a@acme.example>")
@@ -615,7 +615,7 @@ func TestMailboxBothBroken(t *testing.T) {
 					p.round()
 					p.same("a", "a", "done", false, "Archief")
 					p.same("b", "b", "trash", true, "Prullenbak new")
-					if n := len(p.a.state.all("emails")); n != 2 {
+					if n := len(p.all("emails")); n != 2 {
 						t.Error(n, "emails")
 					}
 				})
