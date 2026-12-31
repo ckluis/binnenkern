@@ -48,13 +48,56 @@ var earlyTag = fmt.Sprintf(`<script src="/early.js?v=%x"></script>`, sha256.Sum2
 
 // usedEarly finds a field in which Enter sends, and forms that
 // the server draws again after a choice.
-var usedEarly = regexp.MustCompile(`<textarea\b[^>]*\sdata-enter\b|\sdata-rule-part=|<form\b[^>]*\sdata-layout\b`)
+func usedEarly(page []byte) bool {
+	return tagHas(page, "<textarea", "data-enter") || tagHas(page, "", "data-rule-part=") || tagHas(page, "<form", "data-layout")
+}
+
+// tagHas tells whether a tag on a page has an attribute. It looks for the
+// attribute first, which most pages don't have, and then for its tag.
+func tagHas(page []byte, tag, attribute string) bool {
+	word := func(b []byte) bool {
+		return len(b) > 0 && (b[0] == '_' || b[0] >= '0' && b[0] <= '9' || b[0]|0x20 >= 'a' && b[0]|0x20 <= 'z')
+	}
+	// inside tells whether the tag is still open at read, so that a long text
+	// with the attribute many times is read once.
+	inside, read := false, 0
+	for at := 0; ; {
+		i := bytes.Index(page[at:], []byte(attribute))
+		if i < 0 {
+			return false
+		}
+		i += at
+		at = i + 1
+		if i == 0 || !strings.ContainsRune(pageSpace, rune(page[i-1])) {
+			continue
+		}
+		if tag == "" {
+			return true
+		}
+		before := page[read:i]
+		read = i
+		if j := bytes.LastIndexByte(before, '>'); j >= 0 {
+			inside, before = false, before[j+1:]
+		}
+		for !inside {
+			j := bytes.Index(before, []byte(tag))
+			if j < 0 {
+				break
+			}
+			before = before[j+len(tag):]
+			inside = !word(before)
+		}
+		if inside && !word(page[i+len(attribute):]) {
+			return true
+		}
+	}
+}
 
 // withEarly puts a small script in front of a page with such a field, for
 // whoever types or chooses before the other scripts are there. A browser keeps it, so it
 // is fetched once.
 func withEarly(page []byte) []byte {
-	if !usedEarly.Match(page) {
+	if !usedEarly(page) {
 		return page
 	}
 	at := bytes.Index(page, []byte("</head>"))

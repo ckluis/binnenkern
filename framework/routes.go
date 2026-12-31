@@ -118,7 +118,44 @@ func mounted(base, path string) string {
 	return base + path
 }
 
-var pageLink = regexp.MustCompile(`(?i)[[:space:]](?:href|action)\s*=\s*["']/[^"'<>]*["']`)
+// mountLinks puts the address of the application in front of every link and form
+// on a page: href or action after a space, with a quoted address from the root.
+// It goes from one = to the next. A pattern over the whole page took an eighth
+// of the time of a request.
+func mountLinks(page []byte, mount func(string) string) []byte {
+	out := make([]byte, 0, len(page)+len(page)/16)
+	done := 0
+	for at := 0; ; {
+		i := bytes.IndexByte(page[at:], '=')
+		if i < 0 {
+			return append(out, page[done:]...)
+		}
+		i += at
+		at = i + 1
+		// The name can't begin in what an earlier link already took.
+		name := bytes.TrimRight(page[done:i], pageSpace)
+		start := len(name)
+		for start > 0 && (name[start-1]|0x20) >= 'a' && (name[start-1]|0x20) <= 'z' {
+			start--
+		}
+		if start == 0 || !strings.ContainsRune(pageSpace+"\v", rune(name[start-1])) || !bytes.EqualFold(name[start:], []byte("href")) && !bytes.EqualFold(name[start:], []byte("action")) {
+			continue
+		}
+		value := bytes.TrimLeft(page[at:], pageSpace)
+		if len(value) < 2 || value[0] != '"' && value[0] != '\'' || value[1] != '/' {
+			continue
+		}
+		from := len(page) - len(value) + 1
+		n := bytes.IndexAny(page[from:], `"'<>`)
+		if n < 0 || page[from+n] == '<' || page[from+n] == '>' {
+			continue
+		}
+		out = append(append(out, page[done:from]...), mount(string(page[from:from+n]))...)
+		done, at = from+n, from+n+1
+	}
+}
+
+const pageSpace = " \t\n\f\r"
 
 type mountedWriter struct {
 	http.ResponseWriter
@@ -164,10 +201,7 @@ func (w *mountedWriter) flush() {
 	if w.html.Len() == 0 {
 		return
 	}
-	out := pageLink.ReplaceAllFunc(w.html.Bytes(), func(attr []byte) []byte {
-		i := bytes.IndexByte(attr, '/')
-		return []byte(string(attr[:i]) + w.mount(string(attr[i:len(attr)-1])) + string(attr[len(attr)-1:]))
-	})
+	out := mountLinks(w.html.Bytes(), w.mount)
 	if w.theme != "" {
 		out = bytes.Replace(out, []byte("<html"), []byte(`<html data-theme="`+w.theme+`"`), 1)
 	}
