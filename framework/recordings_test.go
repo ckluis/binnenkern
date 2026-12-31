@@ -65,6 +65,15 @@ func TestRecordings(t *testing.T) {
 	files := t.TempDir()
 	o := bk.Options{Dir: dir, Calls: server, FileDirectory: files, File: filepath.Join(t.TempDir(), "state.json"), Now: func() time.Time { return time.Now().Add(time.Duration(later.Load())) }}
 	o.Identities = []bk.Identity{{Login: "ada", User: 1, Role: "maker", Secret: "ada"}, {Login: "bo", User: 2, Role: "maker", Secret: "bo"}, {Login: "di", User: 4, Role: "packer", Secret: "di"}, {Login: "cy", User: 3, Role: "maker", Secret: "cy"}, {Login: "root", User: 5, Role: "admin", Secret: "root"}}
+	if at := os.Getenv("BK_TALK_TEST_DATABASE"); at != "" {
+		o.File, o.DatabaseURL, o.InitDatabase = "", at, true
+		x, e := bk.Open(o)
+		if e != nil {
+			t.Fatal(e)
+		}
+		x.Close()
+		o.InitDatabase = false
+	}
 	engine, e := bk.Open(o)
 	if e != nil {
 		t.Fatal(e)

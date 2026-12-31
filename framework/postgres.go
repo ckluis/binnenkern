@@ -408,12 +408,15 @@ func (a *Engine) removable(route string) bool {
 	for _, m := range a.config.Merges {
 		merges = merges || m.Along[route] != nil
 	}
+	if c := a.config.Calls; c != nil && c.Recordings != nil && c.Recordings.Resource == route {
+		return true // A recording goes when its time is over, or when somebody deletes it.
+	}
 	// Where an email is elsewhere no longer matters once nobody looks there.
 	return route == a.copiesRoute() || a.extraHours(route) || merges || due || planned || mention || rule || a.isLine(route) || a.config.Imports[route].Batch != "" || a.config.Weeks[route].Day != "" || slices.Contains(a.relationLists(), route)
 }
 
 // removeLine deletes a line the document dropped, a record of an import that
-// is taken back, an emptied cell of a week, a planned part, extra hours of a week that came back, a changed day of a series, the text of a forgotten person, an automation, a rule for saving, a record that became another one, or a mention that a message no
+// is taken back, an emptied cell of a week, a planned part, extra hours of a week that came back, a changed day of a series, a recording of a call, the text of a forgotten person, an automation, a rule for saving, a record that became another one, or a mention that a message no
 // longer has. Its last image is already in the journal, so the entry written here only marks the removal.
 func (a *Engine) mayRemove(r Resource) error {
 	if !a.removable(r.Route) {
