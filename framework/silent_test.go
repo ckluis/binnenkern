@@ -15,6 +15,9 @@ import (
 // there is an answer or some time went by. One alone says nothing about a server.
 func TestServersThatSayNothing(t *testing.T) {
 	const name = "silent.example"
+	chance := patient
+	defer func() { patient = chance }()
+	patient = func() bool { return false }
 	no, long := errors.New("no answer"), time.Now().Add(-time.Minute)
 	of := func(workspace string) context.Context {
 		return (&Engine{opt: Options{DatabaseURL: workspace}}).inPass(t.Context())
@@ -40,7 +43,16 @@ func TestServersThatSayNothing(t *testing.T) {
 	if _, _, short := hurried(t.Context(), name); short {
 		t.Fatal("a server that stays open hurries")
 	}
+	patient = func() bool { return true }
+	quiet(false, "nobody ever gets the whole time")
+	patient = func() bool { return false }
+	soon, cancel, _ := hurried(of("d"), name)
+	defer cancel()
+	noteAnswer(soon, name, long, no)
 	hushed.Lock()
+	if len(hushed.of[name].missed) != 2 {
+		t.Error("one that hurried counts as well")
+	}
 	hushed.of[name].until = time.Now()
 	for who := range hushed.of[name].missed {
 		hushed.of[name].missed[who] = time.Now().Add(-hushedFor - time.Second)

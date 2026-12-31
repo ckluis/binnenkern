@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"maps"
+	"math/rand/v2"
 	"sync"
 	"time"
 )
@@ -34,7 +35,15 @@ var hushed = struct {
 	of map[string]*silence
 }{of: map[string]*silence{}}
 
-type passMark struct{}
+type (
+	passMark  struct{}
+	hurryMark struct{}
+)
+
+// patient tells whether one gets its whole time all the same. Chance picks one
+// in three, so that a slow server that does answer is reached in the end, and
+// not all of them wait at the same pass.
+var patient = func() bool { return rand.IntN(3) == 0 }
 
 // inPass marks what a maintenance pass asks of others for a workspace. A server
 // that stays open waits for nobody else, so it asks as always.
@@ -57,7 +66,7 @@ func noteAnswer(ctx context.Context, server string, began time.Time, e error) {
 	}
 	// One that refuses a connection does so at once and holds up nobody. Whoever
 	// hurried does not know, and a pass that was stopped does not either.
-	if time.Since(began) < outsideTurn/2 || errors.Is(ctx.Err(), context.Canceled) {
+	if time.Since(began) < outsideTurn/2 || ctx.Value(hurryMark{}) != nil || errors.Is(ctx.Err(), context.Canceled) {
 		return
 	}
 	now := time.Now()
@@ -89,9 +98,9 @@ func saysNothing(ctx context.Context, server string) bool {
 // hurried gives the time to ask a server in. Short tells that it is only a
 // moment.
 func hurried(ctx context.Context, server string) (out context.Context, cancel func(), short bool) {
-	if !saysNothing(ctx, server) {
+	if !saysNothing(ctx, server) || patient() {
 		return ctx, func() {}, false
 	}
-	out, cancel = context.WithTimeout(ctx, hurriedFor)
+	out, cancel = context.WithTimeout(context.WithValue(ctx, hurryMark{}, true), hurriedFor)
 	return out, cancel, true
 }

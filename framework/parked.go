@@ -216,7 +216,7 @@ func (a *Engine) payTurn(ctx context.Context) error {
 	for range 3 {
 		if e := a.payRound(ctx); e != nil || ctx.Err() != nil {
 			if e == nil && short && outer.Err() == nil && saysNothing(outer, server) {
-				e = &payTrouble{text: "The provider does not answer now.", detail: "the provider did not answer", again: true}
+				e = &payTrouble{text: "The server cannot be reached. Try again in a moment.", detail: "the provider did not answer", again: true}
 			}
 			return e
 		}
