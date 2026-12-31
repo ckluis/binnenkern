@@ -80,7 +80,7 @@ func TestActivity(t *testing.T) {
 // Values in an entry go when a person is erased, and a name that turns private
 // later is taken out of the entries that have it.
 func TestActivityForgets(t *testing.T) {
-	a := open(t, bk.Options{Dir: "../apps/fieldwork"})
+	a := open(t, bk.Options{Dir: "../apps/fieldwork", DatabaseURL: os.Getenv("BK_LINES_TEST_DATABASE"), InitDatabase: os.Getenv("BK_LINES_TEST_DATABASE") != ""})
 	log := func(route string, id int) string {
 		return a.get(fmt.Sprintf("/activity?resource=%s&id=%d", route, id))
 	}

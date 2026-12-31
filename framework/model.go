@@ -2069,8 +2069,21 @@ func (a *Engine) commit(s State) error {
 		if e := a.storeSQL(s); e != nil {
 			return e
 		}
-	} else if e := a.saveFile(s); e != nil {
-		return e
+	} else {
+		// PostgreSQL refuses this as well. Without this check a test with a file
+		// would not show it.
+		for route, ids := range s.touched {
+			for id := range ids {
+				if s.find(route, id) == nil && s.before(route, id) != nil {
+					if e := a.mayRemove(*a.resource(route)); e != nil {
+						return e
+					}
+				}
+			}
+		}
+		if e := a.saveFile(s); e != nil {
+			return e
+		}
 	}
 	if a.db == nil && a.commandKey != "" {
 		a.repeats = append(a.repeats, answered{a.commandKey, a.commandHash, s.Revision})

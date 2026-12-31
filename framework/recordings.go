@@ -681,14 +681,16 @@ func (a *Engine) deleteRecording(who Identity, id int) error {
 }
 
 // forgetRecordings takes away what was recorded in a meeting that has to be
-// forgotten. The caller commits, and drops the files after that. A file that
-// stays behind has lost its key.
+// forgotten. The files go once the caller has committed.
 func (a *Engine) forgetRecordings(s *State, about string) {
 	d := a.recordingBook()
 	if d == nil {
 		return
 	}
 	for _, x := range slices.Clone(s.where(d.r.Route, d.about, about)) {
+		if name := argString(x, d.store); name != "" {
+			s.dropped = append(s.dropped, name)
+		}
 		s.remove(d.r.Route, num(x["id"]))
 	}
 }
