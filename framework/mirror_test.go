@@ -17,7 +17,7 @@ func TestStylesMirror(t *testing.T) {
 		t.Fatal("where are the stylesheets?", files, more)
 	}
 	// Places on a canvas are places, whichever way people read.
-	place := regexp.MustCompile(`\.bk-layer|\.bk-piece|\.bk-canvas-more`)
+	place := regexp.MustCompile(`\.bk-layer|\.bk-piece|\.bk-canvas-more|\.bk-shape|\.bk-cursor`)
 	for _, name := range append(files, more...) {
 		raw, e := os.ReadFile(name)
 		if e != nil {

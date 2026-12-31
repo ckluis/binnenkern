@@ -40,6 +40,10 @@ type DrawnFields struct {
 // that a line joins, and Record is what a card shows.
 type PieceFields struct {
 	Resource, About, Key, Kind, Text, X, Y, Width, Height, Color, Record, From, To, Place, Author, At string
+	// Look keeps how a piece looks beyond its color, such as a dashed line, large
+	// words or that it stays where it is. Path keeps what somebody drew by hand.
+	Look string `json:"Look,omitempty"`
+	Path string `json:"Path,omitempty"`
 }
 
 //go:embed canvas.js
@@ -55,14 +59,46 @@ const (
 	mostCanvasEdge = 100000 // how far from the middle a piece can stand
 	leastPiece     = 16
 	mostPieceSize  = 10000
+	mostPath       = 8000 // characters of a stroke, about a thousand points
 )
 
 // The kinds of pieces the page knows. An application lists the ones it wants in
 // the choices of Kind. The first is the usual one.
-var pieceKinds = []string{"note", "text", "box", "oval", "frame", "line", "record", "file"}
+var pieceKinds = []string{"note", "text", "box", "oval", "diamond", "frame", "line", "record", "file", "pen"}
 
 // Pieces of these kinds hold nothing but words, so one can turn into another.
-var wordedKinds = []string{"note", "text", "box", "oval"}
+var wordedKinds = []string{"note", "text", "box", "oval", "diamond"}
+
+// A piece has at most one look of each group.
+var (
+	lineLooks  = [][]string{{"bent", "curved"}, {"dashed"}, {"plain", "both"}}
+	wordLooks  = [][]string{{"small", "large", "huge"}, {"locked"}}
+	otherLooks = [][]string{{"locked"}}
+	strokes    = regexp.MustCompile(`^[0-9]{1,4},[0-9]{1,4}( [0-9]{1,4},[0-9]{1,4})+$`)
+)
+
+// lookOf brings the looks of a piece in one order. Those that a kind does not
+// have are left out, because a box can turn into a note.
+func lookOf(kind, look string) (string, error) {
+	groups := otherLooks
+	if kind == "line" {
+		groups = lineLooks
+	} else if slices.Contains(wordedKinds, kind) || kind == "pen" {
+		groups = wordLooks
+	}
+	have, out := strings.Fields(look), []string{}
+	for _, x := range have {
+		if !slices.ContainsFunc(slices.Concat(lineLooks, wordLooks), func(g []string) bool { return slices.Contains(g, x) }) {
+			return "", fmt.Errorf("a piece does not look like %q", x)
+		}
+	}
+	for _, g := range groups {
+		if i := slices.IndexFunc(have, func(x string) bool { return slices.Contains(g, x) }); i >= 0 {
+			out = append(out, have[i])
+		}
+	}
+	return strings.Join(out, " "), nil
+}
 
 func (c *Canvas) resources() []string {
 	if c == nil {
@@ -86,6 +122,13 @@ func (a *Engine) checkCanvas() error {
 	for _, name := range []string{p.X, p.Y, p.Width, p.Height} {
 		fields = append(fields, wantedField{name, "integer", "", false, false, ""})
 	}
+	if p.Look != "" {
+		fields = append(fields, wantedField{p.Look, "string", "", false, true, ""})
+	}
+	if p.Path != "" {
+		// Somebody can write a name by hand.
+		fields = append(fields, wantedField{p.Path, "string", "", false, true, "text"})
+	}
 	if e := a.checkKept("canvases", p.Resource, fields); e != nil {
 		return e
 	}
@@ -96,6 +139,9 @@ func (a *Engine) checkCanvas() error {
 	}
 	if slices.Contains(kinds, "file") && a.config.Files == nil {
 		return fmt.Errorf("files on a canvas need Files")
+	}
+	if slices.Contains(kinds, "pen") && p.Path == "" {
+		return fmt.Errorf("drawing by hand needs Path")
 	}
 	if len(r.field(p.Color).Enum) == 0 {
 		return fmt.Errorf("%s needs the colors to choose from", p.Color)
@@ -124,6 +170,7 @@ type easel struct {
 	r                                                  *Resource
 	about, key, kind, text, x, y, w, h, color          string
 	record, from, to, place, author, drew, fieldPrefix string
+	look, path                                         string
 }
 
 func (a *Engine) easel() *easel {
@@ -139,6 +186,12 @@ func (a *Engine) easel() *easel {
 	d.x, d.y, d.w, d.h = k(p.X), k(p.Y), k(p.Width), k(p.Height)
 	d.record, d.from, d.to, d.place, d.author, d.drew = k(p.Record), k(p.From), k(p.To), k(p.Place), k(p.Author), k(p.At)
 	d.fieldPrefix = d.r.prefix()
+	if p.Look != "" {
+		d.look = k(p.Look)
+	}
+	if p.Path != "" {
+		d.path = k(p.Path)
+	}
 	return d
 }
 
@@ -177,6 +230,35 @@ func (a *Engine) ofCanvas(route string) []string {
 	return slices.DeleteFunc([]string{on.At, on.By}, func(name string) bool { return name == "" })
 }
 
+// mixedLook keeps what somebody else changed about a piece since the look that
+// this person saw.
+func mixedLook(saw, now, want string) string {
+	out := []string{}
+	has := func(look string, group []string) string {
+		for _, x := range strings.Fields(look) {
+			if slices.Contains(group, x) {
+				return x
+			}
+		}
+		return ""
+	}
+	for _, x := range strings.Fields(want) {
+		if !slices.ContainsFunc(slices.Concat(lineLooks, wordLooks), func(g []string) bool { return slices.Contains(g, x) }) {
+			return want // which is refused
+		}
+	}
+	for _, g := range slices.Concat(lineLooks, wordLooks) {
+		x := has(want, g)
+		if x == has(saw, g) {
+			x = has(now, g)
+		}
+		if x != "" {
+			out = append(out, x)
+		}
+	}
+	return strings.Join(out, " ")
+}
+
 // drawStep is one change to a canvas. What it leaves out stays as it is, so
 // somebody who moves a note does not undo the words another one writes in it.
 type drawStep struct {
@@ -194,6 +276,9 @@ type drawStep struct {
 	W      *int    `json:"w"`
 	H      *int    `json:"h"`
 	Layer  string  `json:"layer"` // front or back
+	Look   *string `json:"look"`
+	Saw    *string `json:"saw"`  // the look before, so that two people keep both
+	Path   *string `json:"path"` // of a stroke, from 0,0 to 1000,1000
 }
 type drawRequest struct {
 	About string     `json:"about"`
@@ -257,7 +342,7 @@ func (d *easel) put(a *Engine, s *State, about string, steps []drawStep) error {
 			switch {
 			case !slices.Contains(kinds, *x.Kind):
 				return fmt.Errorf("unknown kind of piece")
-			case old != nil && (!slices.Contains(wordedKinds, kind) || !slices.Contains(append(wordedKinds, "record"), *x.Kind)):
+			case old != nil && (!slices.Contains(wordedKinds, kind) || !slices.Contains(wordedKinds, *x.Kind) && *x.Kind != "record"):
 				return fmt.Errorf("a %s does not turn into a %s", kind, *x.Kind)
 			}
 			kind = *x.Kind
@@ -293,6 +378,22 @@ func (d *easel) put(a *Engine, s *State, about string, steps []drawStep) error {
 				in[y.name] = float64(n)
 			}
 		}
+		if d.look != "" && (x.Look != nil || in[p.Kind] != nil && old != nil) {
+			look := argString(old, d.look)
+			if x.Look != nil {
+				look = *x.Look
+				if x.Saw != nil && old != nil {
+					look = mixedLook(*x.Saw, argString(old, d.look), look)
+				}
+			}
+			look, e := lookOf(kind, look)
+			if e != nil {
+				return e
+			}
+			if look != argString(old, d.look) {
+				in[p.Look] = orNil(look)
+			}
+		}
 		if x.Layer == "front" {
 			high++
 			in[p.Place] = high
@@ -301,6 +402,13 @@ func (d *easel) put(a *Engine, s *State, about string, steps []drawStep) error {
 			in[p.Place] = low
 		}
 		switch kind {
+		case "pen":
+			if old == nil {
+				if x.Path == nil || len(*x.Path) > mostPath || !strokes.MatchString(*x.Path) {
+					return fmt.Errorf("a stroke needs two points or more")
+				}
+				in[p.Path] = *x.Path
+			}
 		case "line":
 			from, to := argString(old, d.from), argString(old, d.to)
 			if x.From != nil {
@@ -439,6 +547,15 @@ func (a *Engine) drawing(route string, id int, since string) Row {
 		}
 		text := a.textValue(argString(x, d.text))
 		item := Row{"key": key, "kind": kind, "text": text, "html": template.HTML(""), "x": num(x[d.x]), "y": num(x[d.y]), "w": num(x[d.w]), "h": num(x[d.h]), "color": x[d.color], "place": x[d.place], "from": argString(x, d.from), "to": argString(x, d.to), "by": a.named(num(x[d.author]))}
+		if d.look != "" {
+			item["look"] = argString(x, d.look)
+		}
+		if kind == "pen" {
+			item["path"] = ""
+			if path := argString(x, d.path); !a.opt.StrictText && strokes.MatchString(path) {
+				item["path"] = path
+			}
+		}
 		switch kind {
 		case "file":
 			item["html"] = template.HTML("<p>This file was removed.</p>")
@@ -454,7 +571,7 @@ func (a *Engine) drawing(route string, id int, since string) Row {
 		items = append(items, item)
 	}
 	p := d.r.field(d.Pieces.Kind)
-	return Row{"about": about, "at": last, "may": a.draws(route, id), "order": order, "items": items, "cards": cards, "rev": d.full.state.Revision, "kinds": p.Enum, "colors": d.r.field(d.Pieces.Color).Enum, "limit": cmp.Or(d.r.field(d.Pieces.Text).Limit, mostPieceText)}
+	return Row{"about": about, "at": last, "may": a.draws(route, id), "order": order, "items": items, "cards": cards, "rev": d.full.state.Revision, "looks": d.look != "", "kinds": p.Enum, "colors": d.r.field(d.Pieces.Color).Enum, "most": mostPieces, "limit": cmp.Or(d.r.field(d.Pieces.Text).Limit, mostPieceText)}
 }
 
 // cardOf is what a card on a canvas shows of a record to the caller. Without
@@ -534,8 +651,10 @@ func (a *Engine) copiesCanvas(s *State, r Resource, x Row) error {
 			continue
 		}
 		in := Row{p.About: joinRecord(r.Route, num(x["id"])), p.Author: float64(a.actor.User), p.At: now}
-		for name, key := range map[string]string{p.Key: d.key, p.Kind: d.kind, p.Text: d.text, p.X: d.x, p.Y: d.y, p.Width: d.w, p.Height: d.h, p.Color: d.color, p.Record: d.record, p.From: d.from, p.To: d.to, p.Place: d.place} {
-			in[name] = y[key]
+		for name, key := range map[string]string{p.Look: d.look, p.Path: d.path, p.Key: d.key, p.Kind: d.kind, p.Text: d.text, p.X: d.x, p.Y: d.y, p.Width: d.w, p.Height: d.h, p.Color: d.color, p.Record: d.record, p.From: d.from, p.To: d.to, p.Place: d.place} {
+			if name != "" {
+				in[name] = y[key]
+			}
 		}
 		if _, e := d.full.applyOperation(s, *d.r, 0, in, false, keptAction); e != nil {
 			return e
@@ -584,6 +703,13 @@ func (a *Engine) sketch(route string, id int) template.HTML {
 			}
 		case "oval":
 			fmt.Fprintf(&pieces, `<ellipse data-kind="oval" data-color="%s" cx="%d" cy="%d" rx="%d" ry="%d"/>`, color, num(x[d.x])+num(x[d.w])/2, num(x[d.y])+num(x[d.h])/2, num(x[d.w])/2, num(x[d.h])/2)
+		case "diamond":
+			x, y, w, h := num(x[d.x]), num(x[d.y]), num(x[d.w]), num(x[d.h])
+			fmt.Fprintf(&pieces, `<polygon data-kind="diamond" data-color="%s" points="%d,%d %d,%d %d,%d %d,%d"/>`, color, x+w/2, y, x+w, y+h/2, x+w/2, y+h, x, y+h/2)
+		case "pen":
+			if !a.opt.StrictText {
+				fmt.Fprintf(&pieces, `<polyline data-kind="pen" data-color="%s" points="%s"/>`, color, d.stroke(x))
+			}
 		default:
 			b := &pieces
 			if kind == "frame" {
@@ -594,6 +720,68 @@ func (a *Engine) sketch(route string, id int) template.HTML {
 	}
 	const room = 40
 	return template.HTML(fmt.Sprintf(`<svg class="bk-sketch" viewBox="%d %d %d %d" preserveAspectRatio="xMidYMid meet" aria-hidden="true">`, left-room, top-room, right-left+2*room, bottom-top+2*room) + frames.String() + lines.String() + pieces.String() + `</svg>`)
+}
+
+// stroke gives up to fifty points of what somebody drew, for a small picture.
+func (d *easel) stroke(x Row) string {
+	path := argString(x, d.path)
+	if !strokes.MatchString(path) {
+		return ""
+	}
+	points := strings.Fields(path)
+	every := len(points)/50 + 1
+	out := []string{}
+	for i, point := range points {
+		if i%every != 0 && i != len(points)-1 {
+			continue
+		}
+		a, b, _ := strings.Cut(point, ",")
+		out = append(out, fmt.Sprintf("%d,%d", num(x[d.x])+parseID(a)*num(x[d.w])/1000, num(x[d.y])+parseID(b)*num(x[d.h])/1000))
+	}
+	return strings.Join(out, " ")
+}
+
+// placesOf gives the pieces of a canvas in the order somebody reads them.
+func (a *Engine) placesOf(about string) map[string]int {
+	out := map[string]int{}
+	d := a.easel()
+	if d == nil {
+		return out
+	}
+	list := d.of(&d.full.state, about)
+	slices.SortStableFunc(list, func(x, y Row) int {
+		return cmp.Or(cmp.Compare(num(x[d.y])/80, num(y[d.y])/80), cmp.Compare(num(x[d.x]), num(y[d.x])))
+	})
+	for i, x := range list {
+		out[argString(x, d.key)] = i + 1
+	}
+	return out
+}
+
+// quotesPiece is what a comment on a piece says it is about. The page does not
+// send it: everybody who sees the canvas reads it, also those who may not open
+// the record on a card. Of such a card it is the number.
+func (a *Engine) quotesPiece(about, key string) (string, bool) {
+	route, id := splitRecord(about)
+	if !a.hasCanvas(route, id) {
+		return "", false
+	}
+	d := a.easel()
+	for _, x := range d.of(&d.full.state, about) {
+		if argString(x, d.key) != key {
+			continue
+		}
+		switch kind := argString(x, d.kind); kind {
+		case "record":
+			card := a.cardOf(argString(x, d.record))
+			return argString(card, "number"), true
+		case "file":
+			return "", true
+		default:
+			return argString(x, d.text), true
+		}
+	}
+	return "", false
 }
 
 // onCanvas finds the records whose canvas has the words of a search, each once.

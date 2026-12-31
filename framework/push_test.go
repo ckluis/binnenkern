@@ -192,6 +192,15 @@ func streams(t *testing.T, o bk.Options) {
 	has(t, ben.until("writing"), `"about":"`+his+`"`, `"name":"Ada`)
 	send("admin", "/api/live", form, url.Values{"about": {his}, "done": {"1"}}.Encode(), 204)
 	has(t, ben.until("writing"), `"done":true`)
+	// Where somebody points on a canvas goes the same way, without a mark that
+	// they write. Anything that is no place is not passed on as one.
+	send("admin", "/api/live", form, url.Values{"about": {his}, "spot": {"-120,40"}}.Encode(), 204)
+	pointed := ben.until("writing")
+	has(t, pointed, `"spot":"-120,40"`, `"name":"Ada`)
+	without(t, pointed, `"done"`)
+	send("admin", "/api/live", form, url.Values{"about": {his}, "spot": {"<b>"}}.Encode(), 204)
+	without(t, ben.until("writing"), "spot", "<b>")
+	send("ada", "/api/live", form, url.Values{"about": {his}, "spot": {"1,1"}}.Encode(), 404)
 	send("ada", "/api/live", form, url.Values{"about": {his}}.Encode(), 404)
 	if s := ada.calm() + ben.calm(); strings.Contains(s, "writing") {
 		t.Fatalf("somebody hears of writing they cannot see:\n%s", s)

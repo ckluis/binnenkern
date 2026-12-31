@@ -48,6 +48,7 @@ function showPeople(){
 const writers=new Map()
 function showWriting(news){
  const {about,name,done,at}=news
+ if(news.spot)return document.dispatchEvent(new CustomEvent('bk-spot',{detail:news}))
  if(at||at===''&&news.done)document.dispatchEvent(new CustomEvent('bk-writer',{detail:news}))
  if(at)return
  const key=about+' '+name

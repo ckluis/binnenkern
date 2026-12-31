@@ -11,6 +11,7 @@ import (
 	"log"
 	mathrand "math/rand/v2"
 	"net/http"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -90,6 +91,7 @@ type note struct {
 	Person   int    `json:"person,omitempty"`
 	Done     bool   `json:"done,omitempty"`
 	At       string `json:"at,omitempty"`
+	Spot     string `json:"spot,omitempty"`
 	Here     []int  `json:"here,omitempty"`
 	All      bool   `json:"all,omitempty"`
 	Chat     int    `json:"chat,omitempty"`
@@ -339,14 +341,36 @@ func (p *pulse) tellHere() {
 }
 
 // tellWriting says that somebody is writing about a record, or is done, to those
-// who look at it. The caller holds the pulse.
-func (p *pulse) tellWriting(about, at string, person int, done bool) {
+// who look at it. A spot is where on a canvas somebody points, and only the last
+// one of each person counts. The caller holds the pulse.
+func (p *pulse) tellWriting(about, at, spot string, person int, done bool) {
 	for l := range p.listeners {
-		if l.who.User != person && slices.Contains(l.watch, about) && len(l.writing) < 10 {
-			l.writing = append(l.writing, Row{"about": about, "at": at, "person": person, "done": done})
-			l.nudge()
+		if l.who.User == person || !slices.Contains(l.watch, about) {
+			continue
 		}
+		if spot != "" {
+			l.writing = pointing(l.writing, Row{"about": about, "spot": spot, "person": person})
+		} else if len(l.writing) < 10 {
+			l.writing = append(l.writing, Row{"about": about, "at": at, "person": person, "done": done})
+		}
+		l.nudge()
 	}
+}
+
+// spots are where somebody points on a canvas, or that they left it.
+var spots = regexp.MustCompile(`^(-?[0-9]{1,6},-?[0-9]{1,6}|gone)$`)
+
+// pointing puts the last spot of a person in the place of an earlier one.
+func pointing(list []Row, x Row) []Row {
+	i := slices.IndexFunc(list, func(y Row) bool {
+		return y["spot"] != nil && y["person"] == x["person"] && y["about"] == x["about"]
+	})
+	if i >= 0 {
+		list[i] = x
+	} else if len(list) < 60 {
+		list = append(list, x)
+	}
+	return list
 }
 
 // nowWith does some work with the engine as it is now.
@@ -435,8 +459,13 @@ func (a *Engine) liveHTTP(w http.ResponseWriter, r *http.Request) bool {
 		if at != "" && !blockKey.MatchString(at) {
 			at = ""
 		}
-		a.pulse.tellWriting(watch[0], at, id.User, r.Form.Get("done") != "")
-		a.pulse.mail = append(a.pulse.mail, Row{"about": watch[0], "at": at, "person": id.User, "done": r.Form.Get("done") != ""})
+		if spot := r.Form.Get("spot"); spots.MatchString(spot) {
+			a.pulse.tellWriting(watch[0], "", spot, id.User, false)
+			a.pulse.mail = pointing(a.pulse.mail, Row{"about": watch[0], "spot": spot, "person": id.User})
+		} else {
+			a.pulse.tellWriting(watch[0], at, "", id.User, r.Form.Get("done") != "")
+			a.pulse.mail = append(a.pulse.mail, Row{"about": watch[0], "at": at, "person": id.User, "done": r.Form.Get("done") != ""})
+		}
 		a.speak()
 		a.pulse.mu.Unlock()
 		w.WriteHeader(http.StatusNoContent)
@@ -520,7 +549,13 @@ func (a *Engine) liveHTTP(w http.ResponseWriter, r *http.Request) bool {
 			out += event("people", there)
 		}
 		for _, x := range writing {
-			out += event("writing", Row{"about": x["about"], "at": x["at"], "person": x["person"], "name": name(x["person"].(int)), "done": x["done"]})
+			news := Row{"about": x["about"], "person": x["person"], "name": name(x["person"].(int))}
+			if x["spot"] != nil {
+				news["spot"] = x["spot"]
+			} else {
+				news["at"], news["done"] = x["at"], x["done"]
+			}
+			out += event("writing", news)
 		}
 		if len(aloud) > 0 {
 			if a.nowWith(func() {
@@ -656,7 +691,7 @@ func (a *Engine) tellOthers(ctx context.Context) {
 			if x["chat"] != nil {
 				continue
 			}
-			notes = append(notes, note{From: p.name, About: argString(x, "about"), At: argString(x, "at"), Person: x["person"].(int), Done: x["done"] == true})
+			notes = append(notes, note{From: p.name, About: argString(x, "about"), At: argString(x, "at"), Spot: argString(x, "spot"), Person: x["person"].(int), Done: x["done"] == true})
 		}
 		p.mail = nil
 		if p.hearing {
@@ -785,7 +820,7 @@ func (a *Engine) told(n note) bool {
 	case n.Chat > 0:
 		p.hearsAloud(n)
 	case n.About != "":
-		p.tellWriting(n.About, n.At, n.Person, n.Done)
+		p.tellWriting(n.About, n.At, n.Spot, n.Person, n.Done)
 	default:
 		now := time.Now()
 		before := p.everyone(now)

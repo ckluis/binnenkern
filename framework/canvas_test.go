@@ -26,10 +26,10 @@ func boards(change ...string) []string {
 	const optional, private = `,"optional":true`, `,"privacy":{"class":"text","subject":"employee","purpose":"operations"}`
 	list := append(papers(),
 		`{"route":"blocks"`, table("boards", "board_brd", "brd", [3]string{"name", "string", ""}, [3]string{"open", "boolean", `,"default":true`}, [3]string{"changed", "string", optional}, [3]string{"usr_fk", "integer", optional}, [3]string{"brd_from_fk", "integer", optional}, [3]string{"about", "string", `,"any":true,"optional":true`})+","+
-			table("pieces", "piece_pie", "pie", [3]string{"about", "string", `,"any":true`}, [3]string{"key", "string", ""}, [3]string{"kind", "string", `,"enum":["note","text","box","oval","frame","line","record"]`}, [3]string{"text", "string", private + optional}, [3]string{"x", "integer", ""}, [3]string{"y", "integer", ""}, [3]string{"w", "integer", ""}, [3]string{"h", "integer", ""}, [3]string{"color", "string", `,"enum":["yellow","blue"]`}, [3]string{"record", "string", `,"any":true,"optional":true`}, [3]string{"from", "string", optional}, [3]string{"to", "string", optional}, [3]string{"place", "number", ""}, [3]string{"usr_fk", "integer", ""}, [3]string{"at", "string", ""})+`,{"route":"blocks"`,
+			table("pieces", "piece_pie", "pie", [3]string{"about", "string", `,"any":true`}, [3]string{"key", "string", ""}, [3]string{"kind", "string", `,"enum":["note","text","box","oval","frame","line","record","diamond","pen"]`}, [3]string{"text", "string", private + optional}, [3]string{"x", "integer", ""}, [3]string{"y", "integer", ""}, [3]string{"w", "integer", ""}, [3]string{"h", "integer", ""}, [3]string{"color", "string", `,"enum":["yellow","blue"]`}, [3]string{"record", "string", `,"any":true,"optional":true`}, [3]string{"from", "string", optional}, [3]string{"to", "string", optional}, [3]string{"place", "number", ""}, [3]string{"usr_fk", "integer", ""}, [3]string{"at", "string", ""}, [3]string{"look", "string", optional}, [3]string{"path", "string", private + optional})+`,{"route":"blocks"`,
 		`"Tied":{"papers":"ppr_about"}`, `"Tied":{"papers":"ppr_about","boards":"brd_about"}`,
 		`"Views":{"papers"`, `"Views":{"boards":{"open":[{"Field":"brd_open","Op":"eq","Values":["true"]}]},"papers"`,
-		`"Writing":{"On"`, `"Canvas":{"On":{"boards":{"At":"brd_changed","By":"brd_usr_fk","Copy":"brd_brd_from_fk"}},"Pieces":{"Resource":"pieces","About":"pie_about","Key":"pie_key","Kind":"pie_kind","Text":"pie_text","X":"pie_x","Y":"pie_y","Width":"pie_w","Height":"pie_h","Color":"pie_color","Record":"pie_record","From":"pie_from","To":"pie_to","Place":"pie_place","Author":"pie_usr_fk","At":"pie_at"}},"Writing":{"On"`,
+		`"Writing":{"On"`, `"Canvas":{"On":{"boards":{"At":"brd_changed","By":"brd_usr_fk","Copy":"brd_brd_from_fk"}},"Pieces":{"Resource":"pieces","About":"pie_about","Key":"pie_key","Kind":"pie_kind","Text":"pie_text","X":"pie_x","Y":"pie_y","Width":"pie_w","Height":"pie_h","Color":"pie_color","Record":"pie_record","From":"pie_from","To":"pie_to","Place":"pie_place","Author":"pie_usr_fk","At":"pie_at","Look":"pie_look","Path":"pie_path"}},"Writing":{"On"`,
 		`{"maker":{"Shared":["papers",`, `{"maker":{"Shared":["boards","papers",`,
 		`"Create":["papers",`, `"Create":["boards","papers",`, `"Edit":["papers",`, `"Edit":["boards","papers",`,
 		`"helper":{"Only":{"papers":"open"},"Shared":["papers",`, `"helper":{"Only":{"boards":"open","papers":"open"},"Shared":["boards","papers",`,
@@ -243,9 +243,9 @@ func TestAgentsDraw(t *testing.T) {
 // Definitions that cannot work do not start.
 func TestCanvasDefinitions(t *testing.T) {
 	for name, x := range map[string][2]string{
-		"first kind": {`"enum":["note","text","box","oval","frame","line","record"]`, `"enum":["box","note"]`}, "kind": {`"enum":["note","text","box","oval","frame","line","record"]`, `"enum":["note","star"]`},
-		"files": {`"enum":["note","text","box","oval","frame","line","record"]`, `"enum":["note","file"]`}, "colors": {`,"enum":["yellow","blue"]`, ""}, "place": {`"X":"pie_x"`, `"X":"pie_place"`},
-		"list": {`"Canvas":{"On":{"boards"`, `"Canvas":{"On":{"pieces"`}, "moment": {`"At":"brd_changed"`, `"At":"brd_name"`}, "seen": {`"Shared":["boards","papers",`, `"Shared":["pieces","boards","papers",`},
+		"first kind": {`"enum":["note","text","box","oval","frame","line","record","diamond","pen"]`, `"enum":["box","note"]`}, "kind": {`"enum":["note","text","box","oval","frame","line","record","diamond","pen"]`, `"enum":["note","star"]`},
+		"files": {`"enum":["note","text","box","oval","frame","line","record","diamond","pen"]`, `"enum":["note","file"]`}, "colors": {`,"enum":["yellow","blue"]`, ""}, "place": {`"X":"pie_x"`, `"X":"pie_place"`},
+		"list": {`"Canvas":{"On":{"boards"`, `"Canvas":{"On":{"pieces"`}, "pen without a path": {`,"Path":"pie_path"`, ""}, "bare path": {`"Path":"pie_path"`, `"Path":"pie_to"`}, "moment": {`"At":"brd_changed"`, `"At":"brd_name"`}, "seen": {`"Shared":["boards","papers",`, `"Shared":["pieces","boards","papers",`},
 	} {
 		list := boards()
 		found := false
@@ -274,4 +274,93 @@ func startsWith(t *testing.T, change ...string) error {
 		a.Close()
 	}
 	return e
+}
+
+// Lines have a shape and arrows, words a size, and a hand draws. What a piece
+// does not have is left out, and what no piece has is refused.
+func TestLooksOnACanvas(t *testing.T) {
+	b := newBoard(t)
+	look := func(want string) {
+		t.Helper()
+		var x struct {
+			Looks bool
+			Items []struct{ Key, Kind, Look, Path string }
+		}
+		b.token = "bo"
+		if e := json.Unmarshal([]byte(b.get("/api/canvas?about="+b.about)), &x); e != nil {
+			t.Fatal(e)
+		}
+		out := []string{}
+		for _, y := range x.Items {
+			out = append(out, y.Kind+":"+y.Look+":"+y.Path)
+		}
+		if got := strings.Join(out, "|"); got != want || !x.Looks {
+			t.Fatalf("the looks are\n%s\nand not\n%s", got, want)
+		}
+	}
+	b.draw("ada", 200, m{"key": "aaaaaa", "kind": "note", "look": "locked large"}, m{"key": "bbbbbb", "kind": "diamond", "x": 400}, m{"key": "cccccc", "kind": "line", "from": "aaaaaa", "to": "bbbbbb", "look": "both dashed bent large"}, m{"key": "dddddd", "kind": "pen", "path": "0,0 500,1000 1000,20", "look": "huge", "w": 100, "h": 50})
+	look("note:large locked:|diamond::|line:bent dashed both:|pen:huge:0,0 500,1000 1000,20")
+
+	// One changes the look while another moves it, and a stroke stays as drawn.
+	b.draw("bo", 200, m{"key": "aaaaaa", "x": 80}, m{"key": "cccccc", "look": "curved plain"}, m{"key": "dddddd", "path": "0,0 1,1", "w": 300})
+	b.draw("ada", 200, m{"key": "aaaaaa", "look": ""}, m{"key": "bbbbbb", "kind": "box", "look": "small"})
+	look("note::|box:small:|line:curved plain:|pen:huge:0,0 500,1000 1000,20")
+
+	// Both change how one piece looks at the same moment, and both stay.
+	b.draw("ada", 200, m{"key": "aaaaaa", "look": "locked", "saw": ""})
+	b.draw("bo", 200, m{"key": "aaaaaa", "look": "large", "saw": ""})
+	look("note:large locked:|box:small:|line:curved plain:|pen:huge:0,0 500,1000 1000,20")
+	b.draw("ada", 422, m{"key": "aaaaaa", "look": "shiny", "saw": ""})
+	b.draw("ada", 200, m{"key": "aaaaaa", "look": "", "saw": "large locked"})
+
+	// A card has no words of its own to make small.
+	b.token = "ada"
+	b.do("POST", "/api/papers", `{"ppr_name":"Lease"}`, 200)
+	b.draw("ada", 200, m{"key": "bbbbbb", "kind": "record", "record": "papers/1"})
+	look("note::|record::|line:curved plain:|pen:huge:0,0 500,1000 1000,20")
+	for name, step := range map[string]m{
+		"look": {"key": "aaaaaa", "look": "large url(x)"}, "no path": {"key": "eeeeee", "kind": "pen"}, "one point": {"key": "eeeeee", "kind": "pen", "path": "1,1"},
+		"words": {"key": "eeeeee", "kind": "pen", "path": `0,0 1,1"><script>`}, "far": {"key": "eeeeee", "kind": "pen", "path": "0,0 10000,1"},
+		"long": {"key": "eeeeee", "kind": "pen", "path": "0,0" + strings.Repeat(" 1,1", 2000)}, "turned": {"key": "aaaaaa", "kind": "pen", "path": "0,0 1,1"}, "back": {"key": "dddddd", "kind": "note"},
+	} {
+		if text := b.draw("ada", 422, step); text == "" {
+			t.Error(name, "is refused without a word")
+		}
+	}
+	// A copy looks the same, and a program reads no points.
+	b.token = "bo"
+	b.do("POST", "/api/boards", `{"brd_name":"Again","brd_brd_from_fk":1}`, 200)
+	b.about = "boards/2"
+	look("note::|record::|line:curved plain:|pen:huge:0,0 500,1000 1000,20")
+	seen := b.rpc("tools/call", `{"name":"read_canvas","arguments":{"about":"boards/2"}}`)
+	has(t, seen, "curved plain")
+	without(t, seen, "500,1000")
+	without(t, b.rpc("tools/list", `{}`), `"pen"`)
+}
+
+// People talk about one piece. What a comment is about comes from the canvas
+// and not from the page, so it never tells the name of a record on a card.
+func TestCommentsOnAPiece(t *testing.T) {
+	field := func(name, more string) string {
+		return fmt.Sprintf(`{"name":"msg_%s","label":%q,"type":"string","description":"A field.","optional":true%s},`, name, name, more)
+	}
+	b := newBoard(t, `{"name":"msg_edited"`, field("passage", "")+field("quote", "")+field("settled", "")+`{"name":"msg_edited"`,
+		`"Messages":{`, `"Messages":{"Passage":"msg_passage","Quote":"msg_quote","Settled":"msg_settled",`)
+	b.do("POST", "/api/papers", `{"ppr_name":"Secret walrus","ppr_open":false}`, 200)
+	b.draw("ada", 200, m{"key": "aaaaaa", "kind": "record", "record": "papers/1"}, m{"key": "bbbbbb", "kind": "note", "text": "Open the **gate**", "y": 400}, m{"key": "cccccc", "kind": "pen", "path": "0,0 9,9"})
+	b.say("ada", 200, "do", "post", "about", "boards/1", "text", "Too early", "passage", "aaaaaa", "quote", "Secret walrus")
+	b.say("cy", 200, "do", "post", "about", "boards/1", "text", "Which one", "passage", "bbbbbb", "quote", "Something else")
+	b.token = "cy"
+	seen := b.get("/api/discussions?about=boards/1")
+	has(t, seen, `"passage":"aaaaaa"`, `"quote":"PPR-1"`, `"quote":"Open the gate"`)
+	without(t, seen, "walrus", "Something else")
+
+	// Not about what is not there, not with other words, and not by a stranger.
+	b.say("ada", 404, "do", "post", "about", "boards/1", "text", "No", "passage", "zzzzzz")
+	b.say("ada", 404, "do", "post", "about", "boards/1", "text", "No", "passage", "bbbbbb", "was", "Open the **gate**", "proposal", "Shut it")
+	b.token = "ada"
+	b.do("POST", "/api/boards", `{"brd_name":"Closed","brd_open":false}`, 200)
+	b.about = "boards/2"
+	b.draw("ada", 200, m{"key": "aaaaaa", "kind": "note", "text": "Narwhal"})
+	b.say("cy", 404, "do", "post", "about", "boards/2", "text", "Hm", "passage", "aaaaaa")
 }

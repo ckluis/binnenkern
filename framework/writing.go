@@ -1330,14 +1330,18 @@ func textHTMLOf(x Row, bring ...string) template.HTML {
 func (a *Engine) comments(route string, id int) []Row {
 	out := []Row{}
 	t, d := a.talk(), a.scribe()
-	if t == nil || t.Messages.Passage == "" || !a.talks(route, id) || !a.hasText(route, id) {
+	if t == nil || t.Messages.Passage == "" || !a.talks(route, id) || !a.hasText(route, id) && !a.hasCanvas(route, id) {
 		return out
 	}
 	about := joinRecord(route, id)
 	passage := t.messages.field(t.Messages.Passage).Key
 	place := map[string]int{}
-	for i, x := range d.of(&d.full.state, about) {
-		place[argString(x, d.key)] = i + 1
+	if a.hasText(route, id) {
+		for i, x := range d.of(&d.full.state, about) {
+			place[argString(x, d.key)] = i + 1
+		}
+	} else {
+		place = a.placesOf(about)
 	}
 	for _, x := range t.newest(about, 0, 500, false) {
 		if x[passage] == nil {
@@ -1347,7 +1351,7 @@ func (a *Engine) comments(route string, id int) []Row {
 		if thread["root"].(Row)["removed"] == true && thread["count"] == 0 {
 			continue
 		}
-		if t.Messages.Proposal != "" {
+		if t.Messages.Proposal != "" && a.hasText(route, id) {
 			a.showWords(t, d, about, x, thread["root"].(Row))
 		}
 		thread["writes"] = a.writes(route, id)

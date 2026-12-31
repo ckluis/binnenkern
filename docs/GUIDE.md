@@ -1334,11 +1334,13 @@ As long as somebody has a record in the view `While` about an applicant, the `Fi
   "On": {"canvases": {"At": "cvs_changed", "By": "cvs_usr_last_fk", "Copy": "cvs_cvs_from_fk"}},
   "Pieces": {"Resource": "pieces", "About": "pie_about", "Key": "pie_key", "Kind": "pie_kind", "Text": "pie_text",
     "X": "pie_x", "Y": "pie_y", "Width": "pie_width", "Height": "pie_height", "Color": "pie_color",
-    "Record": "pie_record", "From": "pie_from", "To": "pie_to", "Place": "pie_place", "Author": "pie_usr_fk", "At": "pie_at"}
+    "Record": "pie_record", "From": "pie_from", "To": "pie_to", "Place": "pie_place", "Author": "pie_usr_fk", "At": "pie_at", "Look": "pie_look", "Path": "pie_path"}
 }
 ```
 
-`On` names the lists with a canvas. `At` and `By` tell who drew last. A record whose `Copy` names another one starts with a copy of what is on it, such as a template. The kinds and colors are the choices of the fields `Kind` and `Color`. The page knows `note`, `text`, `box`, `oval`, `frame`, `line`, `record` and `file`. A canvas holds up to 3,000 pieces.
+`On` names the lists with a canvas. `At` and `By` tell who drew last. A record whose `Copy` names another one starts with a copy of what is on it, such as a template. The kinds and colors are the choices of the fields `Kind` and `Color`. The page knows `note`, `text`, `box`, `oval`, `diamond`, `frame`, `line`, `pen`, `record` and `file`. A canvas holds up to 3,000 pieces.
+
+`Look` and `Path` may be left out. `Look` is an optional text for what a piece has besides its color. A line is `bent` or `curved`, `dashed`, and `plain` or `both` for no arrow or two. Notes, texts and shapes have `small`, `large` or `huge` words, a pen a width with the same names. Every piece but a line can be `locked`. `Path` keeps what somebody drew by hand, and the kind `pen` needs it. Give it the privacy class `text`, because a hand can write a name, and a limit of 8,000.
 
 ```html
 <div data-canvas="canvases/{{$id}}" data-list="pieces" data-live="canvases/{{$id}}"
@@ -1346,9 +1348,13 @@ As long as somebody has a record in the view `While` about an applicant, the `Fi
 <span data-canvas-state="canvases/{{$id}}" aria-live="polite"></span>
 ```
 
-The element takes the height your page gives it. Everything else comes with it: tools, zoom, undo, copying, keys and touch. `data-files` lets people drop pictures and files, up to that size. `data-fixed="yes"` only shows the canvas. `data-make` offers to turn a note into a record: `[{"route": "tasks", "field": "tsk_name", "label": "Task", "limit": 120, "with": {"tsk_about": "projects/1"}}]`. `sketch "canvases" $id` draws a small picture of a canvas for a list.
+The element takes the height your page gives it. Everything else comes with it: tools, zoom, undo, copying, keys and touch. From the keyboard, Tab goes from piece to piece and M to the buttons for what is chosen. `data-files` lets people drop pictures and files, up to that size. `data-fixed="yes"` only shows the canvas. `data-make` offers to turn a note into a record: `[{"route": "tasks", "field": "tsk_name", "label": "Task", "limit": 120, "with": {"tsk_about": "projects/1"}}]`. `sketch "canvases" $id` draws a small picture of a canvas for a list, with straight lines.
 
-**Together.** Two people who move different pieces, or who write in the same note, keep what both did. Undo takes back only what you did yourself. A piece shows who is working on it.
+A button with `data-canvas-picture="canvases/{{$id}}"` saves the canvas as a picture, or only the pieces somebody chose. When there are frames, people can show them one by one on the whole screen.
+
+**Together.** Two people who move different pieces, or who write in the same note, keep what both did. So do two people who change different things about how one piece looks, when `saw` in a step tells the look before. Undo takes back only what you did yourself. A piece shows who is working on it, and everybody sees where the others point. A locked piece is not moved, changed or removed by accident on the page. It is no right: another program can still change it.
+
+**Comments on a piece.** With `data-comments="yes"` and the fields `Passage`, `Quote` and `Settled` of `Discussions`, people talk about one piece, just as about a paragraph of a text. The quote comes from the canvas itself. Of a card it is only the number, because not everybody may read the record. `comments "canvases" $id` lists them, and an element with `data-passage` belongs to the piece with that key. Give it `data-of="canvases/{{$id}}"` too: a button with `data-to-passage` in it goes to the piece, and is dimmed when the piece is gone.
 
 **Rights.** Whoever reads the record sees its canvas, and whoever may change the record draws. A card shows its record as it is now, with the title, state and amount, to people who may read that record. Others see its number and kind. The pieces have no list of their own that goes around this, and `inTexts` finds the words on a canvas next to those in texts.
 

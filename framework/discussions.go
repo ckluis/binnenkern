@@ -215,8 +215,8 @@ func (a *Engine) checkDiscussions() error {
 		}
 	}
 	if m.Passage != "" {
-		if a.config.Writing == nil || m.Under == "" {
-			return fmt.Errorf("comments on a passage need texts and answers")
+		if a.config.Writing == nil && a.config.Canvas == nil || m.Under == "" {
+			return fmt.Errorf("comments on a passage need texts or a canvas, and answers")
 		}
 		for _, name := range []string{m.Passage, m.Quote, m.Settled} {
 			if f := a.resource(m.Resource).field(name); f == nil || f.Type != "string" || !f.Optional || f.Private {
@@ -702,10 +702,17 @@ func (a *Engine) discussWith(form url.Values, sent []receivedFile) (Row, error) 
 			under = cmp.Or(num(up[t.under]), under)
 		}
 		passage := form.Get("passage")
-		if passage != "" && (under > 0 || t.Messages.Passage == "" || !a.hasText(route, record) || !blockKey.MatchString(passage)) {
+		quote := form.Get("quote")
+		if passage != "" && !a.hasText(route, record) {
+			var there bool
+			if quote, there = a.quotesPiece(about, passage); !there || proposes {
+				return nil, missing
+			}
+		}
+		if passage != "" && (under > 0 || t.Messages.Passage == "" || !blockKey.MatchString(passage)) {
 			return nil, missing
 		}
-		more := Row{t.Messages.Passage: passage, t.Messages.Quote: excerpt(plainText(form.Get("quote")), 200)}
+		more := Row{t.Messages.Passage: passage, t.Messages.Quote: excerpt(plainText(quote), 200)}
 		if proposes {
 			if passage == "" {
 				return nil, missing
