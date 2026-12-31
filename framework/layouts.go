@@ -520,8 +520,18 @@ func (a *Engine) mixed(now, then custom) custom {
 	// The copies share nothing with what is stored.
 	var old custom
 	json.Unmarshal(encode(then), &old)
-	next := custom{Fields: map[string][]Field{}, Layouts: old.Layouts}
+	next := custom{Fields: map[string][]Field{}, Layouts: old.Layouts, Addons: map[string]Addon{}}
 	today := a.day(0)
+	for key, x := range now.Addons {
+		if y, there := old.Addons[key]; there {
+			y.Offer = x.Offer
+			x = y
+		} else if x.active() {
+			// Its lists and fields go away below, and can come back.
+			x.Removed = today
+		}
+		next.Addons[key] = x
+	}
 	for _, r := range now.Lists {
 		o := *r.Own
 		if i := slices.IndexFunc(old.Lists, func(x Resource) bool { return x.Route == r.Route }); i >= 0 {

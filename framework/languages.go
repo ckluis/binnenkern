@@ -958,7 +958,7 @@ var readMaps = map[string]bool{"Names": true, "ComponentLabels": true, "Feedback
 
 // keptParts are settings with such names that are not words, or that belong to
 // whoever wrote them.
-var keptParts = map[string]bool{"Evaluations": true, "Checks": true, "Translations": true, "Policies": true, "Workflows": true, "Listed": true, "Layouts": true, "Shelved": true, "Imports": true}
+var keptParts = map[string]bool{"Evaluations": true, "Checks": true, "Translations": true, "Policies": true, "Workflows": true, "Listed": true, "Layouts": true, "Shelved": true, "Imports": true, "Addons": true}
 
 func translated(v reflect.Value, name string, p *phrases) reflect.Value {
 	switch v.Kind() {

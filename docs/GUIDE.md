@@ -1129,6 +1129,39 @@ You can change a part without giving up the rest:
 
 Relay draws its technicians this way. The ERP keeps its own frame around 18 lists, such as arrivals and finished goods.
 
+### Offer add-ons
+
+An add-on is a set of lists and fields that somebody made ready, in one JSON file. Put the ones you ship in the folder `addons` of your application. They are in the catalogue at once, and an administrator can put other files next to them while it runs.
+
+```json
+{"addon": "vehicles", "name": "Vehicles", "version": 1, "author": "Fieldwork", "about": "Cars and vans with their checks.",
+ "lists": [{"key": "vehicles", "name": "Vehicles", "place": "Sales", "roles": {"sales": "write"}, "lanes": "state"}],
+ "fields": [
+  {"key": "plate", "on": "vehicles", "label": "Number plate", "kind": "text", "unique": true},
+  {"key": "state", "on": "vehicles", "label": "State", "kind": "choice", "choices": ["On the road", "In the garage"]},
+  {"key": "van", "on": "accounts", "label": "Usual van", "kind": "link", "to": "vehicles"}]}
+```
+
+A list takes what `add` of `/api/own-lists` takes, and a field what `add` of `/api/own-fields` takes. Three words are different. `key` names each part and stays the same in every version. `on` says what a field is for, and `to` what it links to: a list of the file, or records of your application. Conditions, `depends`, `lanes`, `day`, `until` and calculations such as `[monthly] * 12` can use these keys too. A file holds no code, and everything in it passes the checks of the pages for lists and fields.
+
+`addOns` gives a page the catalogue, and `addOns "vehicles"` also what that one would do now: `open` has `adds` and `removes` with the steps, or `addsNo` and `removesNo` with the reason why not. The page sends its changes to `/api/add-ons`:
+
+| `op` | What it does |
+|---|---|
+| `offer` | Puts the text in `file` in the catalogue. |
+| `forget` | Takes such a file out of it. |
+| `install` | Adds the one in `addon`, or renews it. With `version`, only when that is still the one in the catalogue. |
+| `remove` | Archives its lists, and its fields on other records. |
+
+Each of them is one version of the definitions, so all of it works or nothing changes, and an administrator can go back to the version before.
+
+- **A new version** has the same `addon` and a higher `version`. It changes only what its maker changed since the last one. What an administrator changed, archived or deleted stays that way, and so do the roles. Parts that are gone from the file go into the archive. A field cannot become another kind of field. Give that one a new `key`.
+- **Taking one away** keeps every record. Adding it again brings them back. It is refused while a field that an administrator made needs a part of it.
+- **What does not fit** is said before anything changes. A role, a picture or a heading in the menu that your application does not have is left out. A second list with the same name is refused.
+- **Making one.** `GET /api/add-ons?make=x_vehicles&make=accounts&name=Vehicles` gives a file with that list and the added fields of accounts. It has no records. `author`, `about` and `version` are optional.
+
+An add-on has no reports, automations or changed forms.
+
 ### Let an administrator arrange forms
 
 An administrator can also put the fields of a form in another order, under headings, and leave some out for a role. This works for the records in `OwnFields` and for all added lists, without a setting.

@@ -55,6 +55,9 @@ type OwnList struct {
 	By     int    `json:"by,omitempty"`
 	// Archived is the day the list was put away with all its records.
 	Archived string `json:"archived,omitempty"`
+	// Addon says which add-on made it, and what it is called there, such as
+	// vehicles/garages.
+	Addon string `json:"addon,omitempty"`
 }
 
 const (
@@ -70,9 +73,10 @@ type custom struct {
 	Fields  map[string][]Field `json:"fields,omitempty"`
 	Lists   []Resource         `json:"lists,omitempty"`
 	Layouts map[string]Layout  `json:"layouts,omitempty"`
+	Addons  map[string]Addon   `json:"addons,omitempty"`
 }
 
-func (c custom) empty() bool { return len(c.Fields)+len(c.Lists)+len(c.Layouts) == 0 }
+func (c custom) empty() bool { return len(c.Fields)+len(c.Lists)+len(c.Layouts)+len(c.Addons) == 0 }
 
 // same compares what two companies that keep files have.
 func (c custom) same(d custom) bool {
@@ -81,9 +85,9 @@ func (c custom) same(d custom) bool {
 
 // custom and keepCustom read and write what a store in a file holds. With
 // PostgreSQL it is part of the stored definitions.
-func (s *State) custom() custom { return custom{s.Own, s.OwnLists, s.Layouts} }
+func (s *State) custom() custom { return custom{s.Own, s.OwnLists, s.Layouts, s.Addons} }
 func (s *State) keepCustom(c custom) {
-	s.Own, s.OwnLists, s.Layouts = c.Fields, c.Lists, c.Layouts
+	s.Own, s.OwnLists, s.Layouts, s.Addons = c.Fields, c.Lists, c.Layouts, c.Addons
 }
 
 // The names of an own list are ones that the application cannot use, so a later
@@ -440,7 +444,7 @@ func (a *Engine) changeLists(in Row) (Row, error) {
 			return a.listRow(*a.resource(route)), nil
 		}
 		if op == "archive" {
-			if by := own.linking(a, route); by != "" {
+			if by := own.linking(a, route, nil); by != "" {
 				return nil, fmt.Errorf("%s links to this list. Archive that field first", by)
 			}
 			o.Archived, message = a.day(0), "Archive the list "+o.Name
@@ -495,10 +499,11 @@ func (a *Engine) changeLists(in Row) (Row, error) {
 	return Row{"list": route}, nil
 }
 
-// linking names a field in use that points at a list from somewhere else.
-func (c custom) linking(a *Engine, route string) string {
+// linking names a field in use that points at a list from somewhere else, but
+// not from a list that goes away together with it.
+func (c custom) linking(a *Engine, route string, together map[string]bool) string {
 	for from, list := range c.Fields {
-		if r := a.resource(from); from == route || r == nil || r.Own != nil && r.Own.Archived != "" {
+		if r := a.resource(from); from == route || together[from] || r == nil || r.Own != nil && r.Own.Archived != "" {
 			continue
 		}
 		for _, f := range list {
@@ -687,7 +692,7 @@ func (a *Engine) listRow(r Resource) Row {
 		days = append(days, Row{"name": f.Name, "label": f.Label})
 	}
 	return Row{"list": r.Route, "opens": o.Opens, "lanes": o.Lanes, "day": o.Day, "until": o.Until, "laneFields": lanes, "dayFields": days, "name": o.Name, "one": o.One, "code": o.Code, "about": o.About, "icon": o.Icon, "place": o.Place, "roles": roles, "shared": o.Shared,
-		"archived": o.Archived, "since": o.Since, "by": a.userName(o.By), "fields": fields, "records": a.state.size(r.Route), "empty": a.state.last(r.Route) == 0 && a.state.Sequences[r.Route] == 0}
+		"archived": o.Archived, "since": o.Since, "by": a.userName(o.By), "addon": a.addonOf(o.Addon), "fields": fields, "records": a.state.size(r.Route), "empty": a.state.last(r.Route) == 0 && a.state.Sequences[r.Route] == 0}
 }
 
 // ownLists describes everything the page with own lists shows.
@@ -814,6 +819,11 @@ func (a *Engine) ownListsHTTP(w http.ResponseWriter, r *http.Request, editor boo
 }
 
 func (a *Engine) answerOwn(w http.ResponseWriter, r *http.Request, editor bool, read func() any, change func(Row) (Row, error)) {
+	a.answerForms(w, r, editor, 64*1024, read, change)
+}
+
+// answerForms takes a form of at most so many bytes.
+func (a *Engine) answerForms(w http.ResponseWriter, r *http.Request, editor bool, most int64, read func() any, change func(Row) (Row, error)) {
 	switch {
 	case !editor || a.policy != nil:
 		result(w, nil, forbidden)
@@ -826,7 +836,7 @@ func (a *Engine) answerOwn(w http.ResponseWriter, r *http.Request, editor bool, 
 		var e error
 		if strings.HasPrefix(r.Header.Get("Content-Type"), "application/json") {
 			in, e = parse(r)
-		} else if form, ok := formOf(w, r); ok {
+		} else if form, ok := formUpTo(w, r, most); ok {
 			in = ownForm(form)
 		} else {
 			return

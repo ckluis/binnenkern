@@ -82,6 +82,8 @@ type OwnField struct {
 	By      int      `json:"by,omitempty"`
 	// Archived is the day the field was put away with all its values.
 	Archived string `json:"archived,omitempty"`
+	// Addon says which add-on made it, and what it is called there.
+	Addon string `json:"addon,omitempty"`
 }
 type Rename struct {
 	From string `json:"from"`
@@ -157,14 +159,17 @@ func (s Snapshot) own() custom {
 	for route, l := range s.Config.Layouts {
 		layouts[route] = l
 	}
-	return custom{out, s.lists(), layouts}
+	return custom{out, s.lists(), layouts, s.Config.Addons}
 }
 
 // withOwn gives the definitions these added fields, lists and forms in place of
 // the ones they have. The definitions have to be expanded.
 func (s Snapshot) withOwn(all custom) Snapshot {
 	own, were := all.Fields, s.Config.Layouts
-	s.Config.Shelved, s.Config.Layouts = nil, nil
+	s.Config.Shelved, s.Config.Layouts, s.Config.Addons = nil, nil, nil
+	if len(all.Addons) > 0 {
+		s.Config.Addons = all.Addons
+	}
 	s.withoutLists()
 	s.withLists(all.Lists)
 	hidden := map[string][]string{}
@@ -370,6 +375,12 @@ func alongOwn(s *State, from *Resource, x Row, to *Resource, values Row) {
 // redefine takes changed fields into use. The caller holds the engine.
 func (a *Engine) redefine(own custom, message string) error {
 	s := a.snapshotModel().withOwn(own)
+	if a.tries {
+		// A trial of an add-on changes nothing but itself. The real change has
+		// all the checks.
+		a.config, a.model = s.Config, s.Model
+		return nil
+	}
 	if e := a.distinct(s); e != nil {
 		return e
 	}
@@ -1446,7 +1457,7 @@ func (a *Engine) ownRow(route string, f Field) Row {
 	out := Row{"field": f.Name, "resource": route, "label": f.Label, "description": f.Description, "kind": o.Kind, "kindLabel": kindOf(o.Kind).label,
 		"group": o.Group, "required": o.Required, "late": o.Late, "listed": o.Listed, "printed": o.Printed, "personal": o.Personal,
 		"limited": o.Limited, "seen": append([]string{}, o.Seen...), "guarded": o.Guarded, "changed": append([]string{}, o.Changed...),
-		"choices": choices, "to": f.Ref, "unit": f.Unit, "archived": o.Archived, "since": o.Since, "by": a.userName(o.By), "uses": append([]string{}, a.ownFormulas(route, f.Name)...),
+		"choices": choices, "to": f.Ref, "unit": f.Unit, "archived": o.Archived, "since": o.Since, "by": a.userName(o.By), "addon": a.addonOf(o.Addon), "uses": append([]string{}, a.ownFormulas(route, f.Name)...),
 		"unique": f.Unique, "when": append([]automationTest{}, o.When...), "any": o.Any, "depends": o.Depends, "allows": o.Allows, "lowest": o.Lowest, "highest": o.Highest, "rules": a.rulesInWords(r, f)}
 	if f.Description == f.Label {
 		out["description"] = ""

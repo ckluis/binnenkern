@@ -230,6 +230,8 @@ type Config struct {
 	// Drawn names the lists without a page of their own. The framework draws a
 	// list, a record and a form for them, with every button the caller has.
 	Drawn []string `json:"Drawn,omitempty"`
+	// Addons are the ones that a workspace knows, by name.
+	Addons map[string]Addon `json:"Addons,omitempty"`
 	// Layouts are the forms that an administrator arranged.
 	Layouts      map[string]Layout                 `json:"Layouts,omitempty"`
 	Rollouts     map[string]Rollout                `json:"Rollouts,omitempty"`
@@ -486,6 +488,7 @@ type State struct {
 	Own      map[string][]Field `json:"own,omitempty"`
 	OwnLists []Resource         `json:"ownLists,omitempty"`
 	Layouts  map[string]Layout  `json:"layouts,omitempty"`
+	Addons   map[string]Addon   `json:"addons,omitempty"`
 	Past     []OwnVersion       `json:"past,omitempty"`
 	// Worked tells which definitions the calculated values come from, for a
 	// store in a file.
@@ -590,6 +593,8 @@ type Engine struct {
 	indexing *background
 	// asker is the view of whoever asked for what this one writes in full.
 	asker *Engine
+	// tries marks a copy that tries out an add-on.
+	tries bool
 	// announced is the configuration for a request that does not hold the engine
 	// yet. A copy, because another version can arrive meanwhile.
 	announced     atomic.Pointer[Config]
