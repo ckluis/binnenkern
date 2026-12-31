@@ -653,3 +653,44 @@ func TestPayingCardFromAnOlderPage(t *testing.T) {
 	x.opens(three, 120)
 	x.autos()
 }
+
+// The provider tells once that money went back. When there is no time left to
+// look at a payment after that, a later round still does.
+func TestPayingNewsWithoutTime(t *testing.T) {
+	x := newCounter(t, true)
+	_, intent := x.paid("card")
+	x.later(time.Hour)
+	x.round()
+	x.moves("Payment 120 Booked fee 2.05")
+	forget := func() {
+		// Another server goes on, which knows only what is saved.
+		p := &x.a.paysOnline
+		p.wakes, p.asked = nil, time.Time{}
+	}
+	x.m.back(intent["id"].(string), 4000, "")
+	provider, conn, e := x.a.payProvider()
+	if e != nil {
+		t.Fatal(e)
+	}
+	if e = x.a.payNews(t.Context(), provider, conn, map[int]bool{}); e != nil {
+		t.Fatal(e)
+	}
+	forget()
+	x.later(25 * time.Minute)
+	x.round()
+	x.moves("Payment 120 Booked fee 2.05", "Refund 40 Booked fee 0")
+
+	// The same for a refund that was asked for here, also when no news comes.
+	x.d.post("boss", "/api/backs", `{"bck_onl_fk":1,"bck_amount":30}`, 200)
+	if e = x.a.sendRefund(t.Context(), provider, conn, 1); e != nil {
+		t.Fatal(e)
+	}
+	forget()
+	x.m.events = nil
+	x.later(25 * time.Minute)
+	x.round()
+	x.moves("Payment 120 Booked fee 2.05", "Refund 40 Booked fee 0", "Refund 30 Booked fee 0")
+	if y := x.payment(1); y["waits"] == true && x.clock().Sub(x.a.cashier().time(y, x.a.cashier().Payments.Next)) >= 0 {
+		t.Fatal("it is asked for without end: ", y)
+	}
+}

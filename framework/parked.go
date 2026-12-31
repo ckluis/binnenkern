@@ -128,6 +128,7 @@ func (a *Engine) askOutside(ctx context.Context, until time.Time) (wait func() e
 	if at := time.Now().Add(outsideTurn); at.After(until) {
 		until = at
 	}
+	ctx = inPass(ctx)
 	turn, cancel := context.WithDeadline(ctx, until)
 	var all sync.WaitGroup
 	var mu sync.Mutex
@@ -205,6 +206,9 @@ func (a *Engine) stands() (int, error) {
 // payTurn also looks at what the first round gave reason for, such as a payment
 // of which some money just went back.
 func (a *Engine) payTurn(ctx context.Context) error {
+	if provider, _, _ := a.payProvider(); provider != nil && saysNothing(ctx, provider.server()) {
+		return nil
+	}
 	for range 3 {
 		if e := a.payRound(ctx); e != nil || ctx.Err() != nil {
 			return e
@@ -223,6 +227,7 @@ func (a *Engine) payTurn(ctx context.Context) error {
 // boxTurn is one mailbox whose time has come.
 type boxTurn struct {
 	key    string
+	server string
 	at     time.Time
 	faults int
 	find   func(p *post) Row
@@ -233,17 +238,17 @@ type boxTurn struct {
 // time for all of them, and one that was too slow before gets more.
 func (a *Engine) readBoxes(ctx, turn context.Context, kept *outsideKept, now time.Time) error {
 	var list []boxTurn
-	add := func(key string, find func(p *post) Row, read func(ctx context.Context) error) {
+	add := func(key, server string, find func(p *post) Row, read func(ctx context.Context) error) {
 		if ok, faults := kept.due(key, now); ok {
 			kept.mu.Lock()
 			at := kept.next[key]
 			kept.mu.Unlock()
-			list = append(list, boxTurn{key, at, faults, find, read})
+			list = append(list, boxTurn{key, server, at, faults, find, read})
 		}
 	}
 	if a.opt.Mailer != nil {
 		for _, b := range a.opt.Mailer.Boxes {
-			add("mailbox "+strings.ToLower(b.Address), func(p *post) Row { return p.find(b.Address) }, func(ctx context.Context) error { return a.collect(ctx, b) })
+			add("mailbox "+strings.ToLower(b.Address), b.IMAP, func(p *post) Row { return p.find(b.Address) }, func(ctx context.Context) error { return a.collect(ctx, b) })
 		}
 	}
 	var failed error
@@ -253,7 +258,11 @@ func (a *Engine) readBoxes(ctx, turn context.Context, kept *outsideKept, now tim
 			failed = e
 		} else {
 			for _, id := range slices.Sorted(maps.Keys(book.Boxes)) {
-				add(fmt.Sprint("sign-in ", id), func(p *post) Row { return p.full.state.find(p.Resource, id) }, func(ctx context.Context) error { return a.collectSigned(ctx, id) })
+				server := ""
+				if p := mailMakerOf(book.Boxes[id].Provider); p != nil {
+					server = "mail " + p.name
+				}
+				add(fmt.Sprint("sign-in ", id), server, func(p *post) Row { return p.full.state.find(p.Resource, id) }, func(ctx context.Context) error { return a.collectSigned(ctx, id) })
 			}
 		}
 	}
@@ -302,12 +311,23 @@ func (a *Engine) readBox(ctx, own context.Context, b boxTurn) (bad, ok bool) {
 		return
 	}
 	began := time.Now()
-	_, _, before, _ := look()
+	id, address, before, problem := look()
+	if saysNothing(ctx, b.server) {
+		// The pages of those who wait longer say so too.
+		at, e := time.Parse(time.RFC3339, before)
+		if id > 0 && problem == "" && e == nil && a.now().Sub(at) > longestRest {
+			if lock := a.onlyOne(BoxServer{Address: address}); lock != nil {
+				steady(func() error { return a.boxNote(id, before, mailTooSlow, lock) })
+			}
+		}
+		return false, false
+	}
 	e := steady(func() error { return b.read(own) })
 	if ctx.Err() != nil {
 		return false, false
 	}
-	id, address, seen, problem := look()
+	var seen string
+	id, address, seen, problem = look()
 	if id == 0 {
 		return e != nil, true
 	}
@@ -337,7 +357,7 @@ func (a *Engine) askBank(ctx context.Context) error {
 	r := &a.ratesRead
 	r.next, r.read = kept.rates, kept.ratesRead
 	defer func() { kept.rates, kept.ratesRead = r.next, r.read }()
-	return steady(func() error { return a.readDailyRates(ctx, false) })
+	return steady(func() error { return a.readDailyRates(inPass(ctx), false) })
 }
 
 // carryParked lets companies hear from each other, two at a time, so that not
@@ -348,9 +368,9 @@ func (g *group) carryParked(ctx context.Context, until time.Time) error {
 	if a.config.Companies.Dealings == nil || a.opt.ReadAPI || len(a.state.Companies) == 0 {
 		return nil
 	}
-	pairs, stands, e := g.pairs(ctx)
-	if e != nil || len(pairs) == 0 {
-		return e
+	pairs, stands, failed := g.pairs(ctx)
+	if ctx.Err() != nil || len(pairs) == 0 {
+		return failed
 	}
 	kept, now := a.outsideMemory(), a.now()
 	if at := time.Now().Add(outsideTurn); at.After(until) {
@@ -359,7 +379,6 @@ func (g *group) carryParked(ctx context.Context, until time.Time) error {
 	from := max(0, slices.IndexFunc(pairs, func(x [2]string) bool { return x[0]+" "+x[1] == kept.pair }))
 	kept.pair = ""
 	defer func() { g.only, g.until = nil, time.Time{} }()
-	var failed error
 	for _, x := range slices.Concat(pairs[from:], pairs[:from]) {
 		name := x[0] + " " + x[1]
 		stand := stands[x[0]] + " " + stands[x[1]] + " " + stands["first"]
@@ -392,6 +411,7 @@ func (g *group) pairs(ctx context.Context) (out [][2]string, stands map[string]s
 	if e != nil {
 		return nil, nil, e
 	}
+	var failed error
 	d := a.config.Companies.Dealings
 	table := a.resource(d.Resource).Table
 	words, stands := []string{"first"}, map[string]string{}
@@ -405,19 +425,22 @@ func (g *group) pairs(ctx context.Context) (out [][2]string, stands map[string]s
 		}
 		ns, there := q("bk_"+name)+".", false
 		if e = a.db.QueryRowContext(ctx, "SELECT to_regclass($1) IS NOT NULL", ns+q(table)).Scan(&there); e != nil {
-			return nil, nil, e
+			failed = errors.Join(failed, e)
+			continue // The others need not wait for one that is broken.
 		} else if !there {
 			continue // It did not open yet, so nothing is on its way.
 		}
 		var stand int64
 		var others []byte
 		if e = a.db.QueryRowContext(ctx, "SELECT (SELECT revision FROM "+ns+"registry WHERE id=1),(SELECT coalesce(jsonb_agg(DISTINCT "+q(d.Company)+"),'[]') FROM "+ns+q(table)+" WHERE "+q(d.Status)+"=$1 OR "+q(d.Status)+" IN ($2,$3) AND "+q(d.Way)+"=$4)", dealTaken, dealSending, dealWaiting, dealSent).Scan(&stand, &others); e != nil {
-			return nil, nil, e
+			failed = errors.Join(failed, e)
+			continue
 		}
 		stands[word] = fmt.Sprint(stand)
 		var with []string
 		if e = json.Unmarshal(others, &with); e != nil {
-			return nil, nil, e
+			failed = errors.Join(failed, e)
+			continue
 		}
 		for _, other := range with {
 			x := [2]string{min(word, other), max(word, other)}
@@ -427,7 +450,7 @@ func (g *group) pairs(ctx context.Context) (out [][2]string, stands map[string]s
 		}
 	}
 	slices.SortFunc(out, func(x, y [2]string) int { return slices.Compare(x[:], y[:]) })
-	return out, stands, nil
+	return out, stands, failed
 }
 
 // newGroup is for a pass, which opens companies only while it needs them.

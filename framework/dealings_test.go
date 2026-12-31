@@ -3,6 +3,7 @@ package binnenkern_test
 import (
 	"cmp"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http/httptest"
 	"os"
@@ -600,5 +601,62 @@ func TestStrayAddressWhileACompanyIsAdded(t *testing.T) {
 			// Closing would wait for the same lock.
 			panic(fmt.Sprintf("company %d is not added, and nobody gets an answer", i))
 		}
+	}
+}
+
+// A company that cannot save gets nothing, and holds up no other one.
+func TestCompaniesDealAroundABrokenOne(t *testing.T) {
+	if os.Getenv("BK_COMPANIES_TEST_DATABASE") != "" {
+		t.Skip("changes files")
+	}
+	a, _, o := associated(t)
+	a.do("POST", "/api/companies", `{"name":"Quay","word":"quay"}`, 200)
+	a.do("PATCH", "/api/customers/2", `{"cus_version":1,"cus_firm":"quay"}`, 200)
+	their := ""
+	_ = filepath.WalkDir(filepath.Dir(o.File), func(path string, d os.DirEntry, e error) error {
+		if e == nil && !d.IsDir() && strings.Contains(path, "harbour") && strings.HasSuffix(path, ".json") {
+			their = path
+		}
+		return e
+	})
+	if their == "" {
+		t.Fatal("no file of the other company")
+	}
+	for i := range 6 {
+		a.do("POST", "/api/orders", fmt.Sprintf(`{"ord_name":"Saws","ord_cus_fk":%d,"order_lines":[{"orl_god_fk":1,"orl_count":3}]}`, i%2+1), 200)
+	}
+	// Both are open, so that it can only no longer save.
+	a.do("GET", "/harbour/api/buys", "", 200)
+	a.do("GET", "/quay/api/buys", "", 200)
+	// Nothing can take the place of a folder that is not empty.
+	if e := errors.Join(os.Rename(their, their+".kept"), os.MkdirAll(filepath.Join(their, "x"), 0o700)); e != nil {
+		t.Fatal(e)
+	}
+	for i := range 6 {
+		a.do("POST", "/api/actions/book", fmt.Sprintf(`{"id":%d,"version":1}`, i+1), 200)
+	}
+	got := func(firm string) int {
+		return strings.Count(a.do("GET", "/"+firm+"/api/buys", "", 200), `"buy_id"`)
+	}
+	for range 1500 {
+		if got("quay") == 3 {
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if got("quay") != 3 {
+		t.Fatal(got("quay"), " arrived")
+	}
+	if e := errors.Join(os.RemoveAll(their), os.Rename(their+".kept", their)); e != nil {
+		t.Fatal(e)
+	}
+	for range 1500 {
+		if got("harbour") == 3 {
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if got("quay") != 3 || got("harbour") != 3 {
+		t.Fatal(got("quay"), " and ", got("harbour"), " arrived in the end")
 	}
 }

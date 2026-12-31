@@ -215,7 +215,9 @@ func askMail(ctx context.Context, p *mailMaker, method, address, pass, kind stri
 	for i := 0; i+1 < len(headers); i += 2 {
 		r.Header.Set(headers[i], headers[i+1])
 	}
+	began := time.Now()
 	w, e := mailClient.Do(r)
+	noteAnswer(ctx, "mail "+p.name, began, e)
 	if e != nil {
 		if arrived.Load() {
 			return nil, &mailFault{fmt.Errorf("%s did not confirm the email. It may have arrived, so ask before you send it again.", p.name).Error(), false}
@@ -304,8 +306,15 @@ func (t *mailTokens) lasts() time.Duration {
 func (a *Engine) askToken(ctx context.Context, p *mailMaker, app *mailApp, secret string, form url.Values) (*mailTokens, error) {
 	form.Set("client_id", app.Client)
 	form.Set("client_secret", secret)
-	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	if ctx.Err() != nil {
+		return nil, fmt.Errorf("%s cannot be reached.", p.name)
+	}
+	// The answer can replace the old sign-in, and nobody can ask for it again.
+	// So it gets a moment more when the time of whoever asks is up.
+	outer := ctx
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(outer), 20*time.Second)
 	defer cancel()
+	defer context.AfterFunc(outer, func() { time.AfterFunc(8*time.Second, cancel) })()
 	r, e := http.NewRequestWithContext(ctx, "POST", p.at(a, "tokens", app.Tenant), strings.NewReader(form.Encode()))
 	if e != nil {
 		return nil, fmt.Errorf("%s cannot be reached.", p.name)
@@ -313,7 +322,9 @@ func (a *Engine) askToken(ctx context.Context, p *mailMaker, app *mailApp, secre
 	r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	r.Header.Set("Accept", "application/json")
 	r.Header.Set("User-Agent", "Binnenkern")
+	began := time.Now()
 	w, e := mailClient.Do(r)
+	noteAnswer(outer, "mail "+p.name, began, e)
 	if e != nil {
 		return nil, fmt.Errorf("%s cannot be reached.", p.name)
 	}

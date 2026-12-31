@@ -597,6 +597,9 @@ func (a *Engine) readDailyRates(ctx context.Context, asked bool) error {
 	if file == "" || now.Before(r.next) {
 		return nil
 	}
+	if u, e := url.Parse(cmp.Or(a.main().opt.RatesAddress, ratesHome)); e == nil && saysNothing(ctx, u.Host) {
+		return nil
+	}
 	r.read = now
 	days, e := a.fetchRates(ctx, file)
 	if e == nil && file == ratesDaily && days[0].day > ratesMissed(last) {
@@ -642,7 +645,9 @@ func (a *Engine) fetchRates(ctx context.Context, file string) ([]ratesDay, error
 	}
 	req.Header.Set("User-Agent", "Binnenkern")
 	req.Header.Set("Accept", "application/xml, text/xml")
+	began := time.Now()
 	res, e := client.Do(req)
+	noteAnswer(ctx, u.Host, began, e)
 	if e != nil {
 		return nil, away
 	}

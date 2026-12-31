@@ -153,8 +153,15 @@ func (a *Engine) betweenPasses() between {
 }
 
 func (a *Engine) keepBetween(k between) {
-	today := "/" + a.day(0)
-	maps.DeleteFunc(k.tried, func(at string, _ bool) bool { return !strings.HasSuffix(at, today) })
+	if len(k.tried) > 0 {
+		// Others may be saving at this moment.
+		steady(func() error {
+			return a.nowWith(func() {
+				today := "/" + a.day(0)
+				maps.DeleteFunc(k.tried, func(at string, _ bool) bool { return !strings.HasSuffix(at, today) })
+			})
+		})
+	}
 	name := a.opt.DatabaseURL + " " + a.db.schema
 	passes.Lock()
 	defer passes.Unlock()

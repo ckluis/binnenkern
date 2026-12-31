@@ -1371,13 +1371,18 @@ func (g *group) carryOnce() error {
 			}
 			g.waiting.Store(true)
 		}
+		// What one company cannot take in waits, and so does all that comes after
+		// it for the same one. The others go on.
+		var failed error
+		stuck := map[string]bool{}
 		for _, x := range sent {
 			if g.late() {
 				g.waiting.Store(true)
-				return nil
+				return failed
 			}
-			id, other := num(x["id"]), all[argString(x, k.company)]
-			if other == nil {
+			to := argString(x, k.company)
+			id, other := num(x["id"]), all[to]
+			if other == nil || stuck[to] {
 				continue
 			}
 			var p *parcel
@@ -1385,7 +1390,7 @@ func (g *group) carryOnce() error {
 			if x[k.status] == dealSending {
 				free, e := a.look(!a.distant())
 				if e != nil {
-					return e
+					return errors.Join(failed, e)
 				}
 				problem = steady(func() (e error) {
 					p, ready, e = a.pack(x)
@@ -1393,7 +1398,7 @@ func (g *group) carryOnce() error {
 				})
 				free()
 				if problem != nil && again(problem) {
-					return problem
+					return errors.Join(failed, problem)
 				}
 				if !ready {
 					continue
@@ -1422,16 +1427,17 @@ func (g *group) carryOnce() error {
 				}
 			}
 			if e != nil {
-				return e
+				failed, stuck[to] = errors.Join(failed, e), true
+				continue
 			}
 			if got.status == "" || got.status == x[k.status] && got.why == argString(x, k.why) {
 				continue
 			}
 			if e = work(a, func() error { return a.learn(id, got) }); e != nil {
-				return e
+				return errors.Join(failed, e)
 			}
 		}
-		return nil
+		return failed
 	}
 	for _, word := range words {
 		if g.only != nil && !slices.Contains(g.only, word) {

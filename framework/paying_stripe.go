@@ -92,6 +92,13 @@ func stripeAmount(units int64, code string) float64 {
 	return n
 }
 
+func (s *stripeMoney) server() string {
+	if u, e := url.Parse(s.at); e == nil {
+		return u.Host
+	}
+	return s.at
+}
+
 func (s *stripeMoney) call(ctx context.Context, method, path string, form url.Values, key string, out any) error {
 	at, body := s.at+path, io.Reader(nil)
 	if method == "GET" {
@@ -114,7 +121,9 @@ func (s *stripeMoney) call(ctx context.Context, method, path string, form url.Va
 	if key != "" {
 		req.Header.Set("Idempotency-Key", key)
 	}
+	began := time.Now()
 	res, e := payClient.Do(req)
+	noteAnswer(ctx, req.URL.Host, began, e)
 	if e != nil {
 		return &payTrouble{text: "Stripe does not answer now. Try again in a moment.", detail: "Stripe did not answer", again: true}
 	}

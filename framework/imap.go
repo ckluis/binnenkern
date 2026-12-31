@@ -185,6 +185,7 @@ func (b BoxServer) open(ctx context.Context) (*imapLink, error) {
 	first, cancel := context.WithTimeout(ctx, signInTime)
 	defer cancel()
 	var conn net.Conn
+	began := time.Now()
 	switch {
 	case b.Security == "" || b.Security == "tls":
 		conn, e = (&tls.Dialer{Config: secure}).DialContext(first, "tcp", b.IMAP)
@@ -194,6 +195,7 @@ func (b BoxServer) open(ctx context.Context) (*imapLink, error) {
 		return nil, fmt.Errorf("The mailbox offers no secure connection.")
 	}
 	if e != nil {
+		noteAnswer(ctx, b.IMAP, began, e)
 		if why := notSecure(host, e); why != nil {
 			return nil, why
 		}
@@ -206,6 +208,7 @@ func (b BoxServer) open(ctx context.Context) (*imapLink, error) {
 	c := &imapLink{conn: conn, r: bufio.NewReader(conn)}
 	fail := func(e error) (*imapLink, error) { conn.Close(); return nil, e }
 	hello, e := c.answer(mostAnswer)
+	noteAnswer(ctx, b.IMAP, began, e)
 	if e != nil {
 		return fail(e)
 	}

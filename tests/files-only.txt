@@ -13,3 +13,4 @@ TestAssistantStoresNoSecrets # reads the file; TestAssistantForgetsTypedNames ha
 TestRatesBrokenCompany
 TestTimelineNestedGroups
 TestAutomationsWaitAfterAFailedSave
+TestCompaniesDealAroundABrokenOne

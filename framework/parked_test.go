@@ -32,6 +32,9 @@ func alone(both [2]*Engine) {
 	outsidePasses.Lock()
 	clear(outsidePasses.of)
 	outsidePasses.Unlock()
+	hushed.Lock()
+	clear(hushed.of)
+	hushed.Unlock()
 }
 
 // quietServer is a mail server that takes a connection and says nothing.

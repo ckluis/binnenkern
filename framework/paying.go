@@ -117,6 +117,8 @@ var (
 
 // payProvider is what a payment provider has to be able to do.
 type payProvider interface {
+	// server is where it is asked.
+	server() string
 	// accept checks a new key.
 	accept(context.Context) (payAccount, error)
 	// start opens a page where somebody can pay, and stop closes it.
@@ -583,15 +585,44 @@ func (a *Engine) payNews(ctx context.Context, provider payProvider, x *payConnec
 		return e
 	}
 	c := a.cashier()
+	fresh := map[int]bool{}
 	for _, n := range list {
 		if y := c.find(&a.state, n); y != nil && c.time(y, c.Payments.Checked).Before(n.At.Add(2*time.Minute)) {
-			ids[num(y["id"])] = true
+			fresh[num(y["id"])] = true
 		}
 	}
 	release()
-	// Those are looked at right after this. When the server stops in between,
-	// the next one starts a little earlier again.
+	if len(fresh) > 0 {
+		// They are looked at right after this, but there may be no time for all of
+		// them. The same news does not come twice, so each payment keeps that it
+		// has some.
+		if e = steady(func() error {
+			return a.payChange(func(c *cashier, s *State) error {
+				same := true
+				for _, id := range slices.Sorted(maps.Keys(fresh)) {
+					if y := s.find(c.list.Route, id); y != nil && c.belongs(y, x) && c.asksAgain(y, now) {
+						same = false
+						if _, e := c.keep(s, c.list, id, Row{c.Payments.Waits: true, c.Payments.Next: stamp(now)}); e != nil {
+							return e
+						}
+					}
+				}
+				if same {
+					return errPaySame
+				}
+				return nil
+			})
+		}); e != nil {
+			return e
+		}
+		maps.Copy(ids, fresh)
+	}
 	return a.keepHeard(x, now)
+}
+
+// asksAgain tells whether a payment would not be looked at now by itself.
+func (c *cashier) asksAgain(y Row, now time.Time) bool {
+	return c.of(y, c.Payments.Waits) != true || now.Before(c.time(y, c.Payments.Next))
 }
 
 // find is the payment that some news is about, or nothing when it was not made
@@ -1161,8 +1192,16 @@ func (a *Engine) sendRefund(ctx context.Context, provider payProvider, conn *pay
 		case t != nil:
 			in[q.Status], in[q.Detail] = q.Refused, t.text
 		}
-		_, e := c.keep(s, r, id, in)
-		return e
+		if _, e := c.keep(s, r, id, in); e != nil || in[q.Status] != q.Sent {
+			return e
+		}
+		// What it moved is asked for next, also by another server when this one
+		// stops here.
+		if y := s.find(c.list.Route, payment); y != nil && c.asksAgain(y, a.now()) {
+			_, e := c.keep(s, c.list, payment, Row{c.Payments.Waits: true, c.Payments.Next: stamp(a.now())})
+			return e
+		}
+		return nil
 	}), func() error { a.wake(payment); return nil }())
 }
 
