@@ -376,11 +376,13 @@ func (a *Engine) readOutsideCalendars(ctx context.Context) error {
 		go func() {
 			defer func() { <-room; work.Done() }()
 			var raw []byte
-			tag, same, e := "", false, j.wrong
+			tag, same, e, began := "", false, j.wrong, time.Now()
 			if e == nil {
 				raw, tag, same, e = a.fetchCalendar(ctx, j.address, j.tag)
 			}
-			if ctx.Err() != nil {
+			// A pass gives them a limited time. One that had a fair part of it and
+			// did not answer is away, and the others come first in the next pass.
+			if ctx.Err() != nil && (ctx.Err() != context.DeadlineExceeded || e == nil || time.Since(began) < outsideTurn/2) {
 				return
 			}
 			if e == nil && !same {

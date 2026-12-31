@@ -714,7 +714,8 @@ func (a *Engine) tidyRecordings() {
 			id, name := num(x["id"]), argString(x, d.store)
 			if !a.recordingLives(d, x) {
 				due, names = append(due, id), append(names, name)
-			} else if x[d.seconds] == nil && !runs[id] {
+			} else if x[d.seconds] == nil && !runs[id] && !a.opt.CheckOnly {
+				// A pass knows of no call that is going on.
 				path, e := a.blobPath(name)
 				if e != nil {
 					continue

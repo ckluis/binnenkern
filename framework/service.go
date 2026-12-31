@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"maps"
-	"net/http"
 	"slices"
 	"strings"
 	"sync"
@@ -25,9 +24,17 @@ func (a *Engine) ServiceTenant(ctx context.Context) error {
 	until := time.Now().Add(catchUpFor)
 	if a.config.Companies != nil && a.opt.Company == "" {
 		// The first company also has to know that there are others.
-		a.group = &group{main: a, members: map[string]*Engine{}, doors: map[string]http.Handler{}, retry: map[string]time.Time{}}
+		a.group = newGroup(a)
 	}
-	err := errors.Join(a.serve(ctx, until), a.serveCompanies(ctx, until), steady(func() error { return a.indexEvaluations(ctx) }))
+	err := a.serve(ctx, until)
+	if ctx.Err() == nil {
+		err = errors.Join(err, a.askBank(ctx))
+	}
+	err = errors.Join(err, a.serveCompanies(ctx, until))
+	if a.group != nil && ctx.Err() == nil {
+		err = errors.Join(err, a.group.carryParked(ctx, until))
+	}
+	err = errors.Join(err, steady(func() error { return a.indexEvaluations(ctx) }))
 	if ctx.Err() != nil {
 		return errors.Join(err, ctx.Err())
 	}
@@ -40,7 +47,15 @@ func (a *Engine) ServiceTenant(ctx context.Context) error {
 // serve does the work of one company.
 func (a *Engine) serve(ctx context.Context, until time.Time) error {
 	now := time.Now()
-	err := errors.Join(steady(func() error { return a.tick(now) }), steady(func() error { return a.maintain(now) }), a.doWaiting(ctx, until))
+	err := errors.Join(steady(func() error { return a.tick(now) }), steady(func() error { return a.maintain(now) }))
+	stood, e := a.stands()
+	answers := a.askOutside(ctx, until)
+	err = errors.Join(err, a.doWaiting(ctx, until))
+	err = errors.Join(err, e, answers())
+	if now, e := a.stands(); ctx.Err() == nil && e == nil && now != stood {
+		// What came in can give work, such as the answer to an email.
+		err = errors.Join(err, a.doWaiting(ctx, until))
+	}
 	if !a.opt.DisableObservation {
 		_, e := a.db.ExecContext(ctx, "DELETE FROM "+a.db.schema+"obs_event WHERE expires<=now()")
 		err = errors.Join(err, e)

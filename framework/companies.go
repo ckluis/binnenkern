@@ -86,9 +86,13 @@ type group struct {
 	words atomic.Pointer[[]string]
 	// dealing lets one at a time carry dealings over, and waiting tells that
 	// there are some.
-	dealing          sync.Mutex
-	waiting, busy    atomic.Bool
-	rest             atomic.Int64
+	dealing       sync.Mutex
+	waiting, busy atomic.Bool
+	rest          atomic.Int64
+	// only names the companies that a pass has open now, and until is when it
+	// ends. Both are empty while a server stays open.
+	only             []string
+	until            time.Time
 	wake, stop, done chan struct{}
 }
 

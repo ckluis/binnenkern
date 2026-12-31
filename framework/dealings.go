@@ -1295,7 +1295,7 @@ func (g *group) carryOver() (e error) {
 	g.busy.Store(true)
 	defer g.busy.Store(false)
 	for range 20 {
-		if !g.waiting.Swap(false) {
+		if g.late() || !g.waiting.Swap(false) {
 			return nil
 		}
 		if e = g.carryOnce(); e != nil {
@@ -1307,6 +1307,9 @@ func (g *group) carryOver() (e error) {
 	return nil
 }
 
+// late tells whether a pass has no time left for this.
+func (g *group) late() bool { return !g.until.IsZero() && time.Now().After(g.until) }
+
 func (g *group) carryOnce() error {
 	list, e := g.listed()
 	if e != nil || len(list) == 0 {
@@ -1316,10 +1319,13 @@ func (g *group) carryOnce() error {
 	words := []string{"first"}
 	var failed error
 	for _, c := range list {
+		if g.only != nil && !slices.Contains(g.only, c.Word) {
+			continue
+		}
 		m, _, e := g.member(c.Word)
 		if e != nil {
 			// The others need not wait for one that does not open.
-			failed = e
+			failed = errors.Join(failed, e)
 			continue
 		}
 		all[c.Word] = m
@@ -1334,7 +1340,7 @@ func (g *group) carryOnce() error {
 		a.principal, a.origin = "companies", "dealings"
 		return steady(do)
 	}
-	for _, word := range words {
+	one := func(word string) error {
 		a := all[word]
 		free, e := a.look(!a.distant())
 		if e != nil {
@@ -1344,6 +1350,10 @@ func (g *group) carryOnce() error {
 		free()
 		k := a.dealer()
 		for _, x := range taken {
+			if g.late() {
+				g.waiting.Store(true)
+				return nil
+			}
 			e = work(a, func() error {
 				now := a.state.find(k.r.Route, num(x["id"]))
 				if now == nil || now[k.status] != dealTaken {
@@ -1362,6 +1372,10 @@ func (g *group) carryOnce() error {
 			g.waiting.Store(true)
 		}
 		for _, x := range sent {
+			if g.late() {
+				g.waiting.Store(true)
+				return nil
+			}
 			id, other := num(x["id"]), all[argString(x, k.company)]
 			if other == nil {
 				continue
@@ -1417,6 +1431,14 @@ func (g *group) carryOnce() error {
 				return e
 			}
 		}
+		return nil
+	}
+	for _, word := range words {
+		if g.only != nil && !slices.Contains(g.only, word) {
+			continue
+		}
+		// What goes wrong in one company keeps the others from nothing.
+		failed = errors.Join(failed, steady(func() error { return one(word) }))
 	}
 	return failed
 }

@@ -721,6 +721,9 @@ func (a *Engine) ratesClosed(today string) string {
 			last = max(last, m.closedThrough(&m.state, m.config.Locks[d.Lock], 0))
 			return nil
 		})
+		if a.opt.CheckOnly {
+			a.group.empty() // A pass keeps only one of them open.
+		}
 		e = cmp.Or(e, e2)
 	}
 	if e != nil {

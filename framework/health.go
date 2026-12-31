@@ -26,6 +26,12 @@ type Health struct {
 	// RunsWaiting are the automations that wait between two steps, and RunsLate
 	// those that should have gone on more than an hour ago.
 	RunsWaiting, RunsLate int
+	// MailboxesFailing and CalendarsFailing cannot be read now. RatesFailing says
+	// that the daily rates do not arrive, PaymentsSilent in how many companies
+	// the payment provider gave no answer for over an hour, and DealsLate how
+	// many messages between two companies are on their way for as long.
+	MailboxesFailing, CalendarsFailing, PaymentsSilent, DealsLate int
+	RatesFailing                                                  bool
 	// LastUse is the last day on which somebody signed in or saved something.
 	LastUse string `json:",omitempty"`
 	// Bytes is what the workspace takes in PostgreSQL, without its files.
@@ -64,6 +70,13 @@ func (h *Health) issues() (out []string) {
 	note(h.RunsFailed, "1 automation failed in the last week", "%d automations failed in the last week")
 	note(h.RunsLate, "1 automation should have gone on more than an hour ago", "%d automations should have gone on more than an hour ago")
 	note(h.SchedulesFailed, "The last run of 1 schedule left something undone", "The last runs of %d schedules left something undone")
+	note(h.MailboxesFailing, "1 mailbox cannot be read", "%d mailboxes cannot be read")
+	note(h.CalendarsFailing, "1 outside calendar cannot be read", "%d outside calendars cannot be read")
+	note(h.PaymentsSilent, "The payment provider gave no answer for more than an hour", "The payment providers of %d companies gave no answer for more than an hour")
+	if h.RatesFailing {
+		out = append(out, "The daily exchange rates do not arrive")
+	}
+	note(h.DealsLate, "1 message between companies is on its way for more than an hour", "%d messages between companies are on their way for more than an hour")
 	if h.Room >= fullRoom {
 		out = append(out, fmt.Sprintf("%d%% of the records it may keep in memory are there", h.Room))
 	}
@@ -89,6 +102,12 @@ func (a *Engine) health(ctx context.Context, again bool) (*Health, error) {
 	names := []string{a.storeName()}
 	for _, c := range a.state.Companies {
 		names = append(names, storeName(a.config.Name, c.Word))
+	}
+	if d := a.dailyRates(); d != nil && !a.opt.HoldSchedules {
+		if x := d.setting(&a.state); x != nil && x[d.on] == true {
+			word, _, _ := strings.Cut(argString(x, d.problem), " ")
+			v.RatesFailing = word == ratesAway || word == ratesWrong || word == ratesOld
+		}
 	}
 	since := a.now().UTC().AddDate(0, 0, -7).Format(time.DateOnly)
 	for _, name := range names {
@@ -161,6 +180,36 @@ func (a *Engine) healthIn(ctx context.Context, v *Health, schema, since string) 
 		if e := count(&v.RunsLate, c.Runs.Resource, "SELECT count(*) FROM @ WHERE "+q(c.Runs.Status)+"=$1 AND left("+q(c.Runs.At)+"::text,19)<$2", runWaiting, strings.TrimSuffix(hour, "Z")); e != nil {
 			return e
 		}
+	}
+	if c := a.config.Mail; c != nil && c.Boxes != nil && c.Boxes.Problem != "" {
+		if e := count(&v.MailboxesFailing, c.Boxes.Resource, "SELECT count(*) FROM @ x WHERE coalesce(to_jsonb(x)->>$1::text,'')<>''", c.Boxes.Problem); e != nil {
+			return e
+		}
+	}
+	if c := a.config.Calendar; c != nil && c.Outside != nil {
+		if e := count(&v.CalendarsFailing, c.Outside.Resource, "SELECT count(*) FROM @ x WHERE coalesce(to_jsonb(x)->>$1::text,'')<>''", c.Outside.Problem); e != nil {
+			return e
+		}
+	}
+	ago := a.now().Add(-time.Hour).UTC().Format(time.RFC3339)
+	if c := a.config.Companies; c != nil && c.Dealings != nil {
+		// One that waits for an earlier one, which a person has to take in, is not
+		// late.
+		d := c.Dealings
+		if e := count(&v.DealsLate, d.Resource, "SELECT count(*) FROM @ x WHERE "+q(d.At)+"<$1 AND ("+q(d.Status)+"=$2 OR "+q(d.Status)+"=$3 AND NOT EXISTS(SELECT FROM @ y WHERE y."+q(d.Company)+"=x."+q(d.Company)+" AND y."+q(d.Status)+"=$4 AND y."+q(d.Way)+"=$5))", ago, dealTaken, dealSending, dealWaiting, dealSent); e != nil {
+			return e
+		}
+	}
+	if c := a.config.Paying; c != nil && !a.opt.HoldSchedules {
+		silent := 0
+		ok, e := there(payTable)
+		if e == nil && ok {
+			e = count(&silent, c.Payments.Resource, "SELECT count(*) FROM "+ns+payTable+" WHERE (body->'connection'->>'at')::timestamptz<$1::timestamptz AND coalesce((body->>'heard')::timestamptz,'-infinity')<$1::timestamptz AND EXISTS(SELECT FROM @)", ago)
+		}
+		if e != nil {
+			return e
+		}
+		v.PaymentsSilent += silent
 	}
 	if c := a.config.Schedules; c != nil {
 		id := q(a.resource(c.Log.Resource).prefix() + "_id")
