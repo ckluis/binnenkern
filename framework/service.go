@@ -21,7 +21,6 @@ func (a *Engine) ServiceTenant(ctx context.Context) error {
 		return ctx.Err()
 	}
 	a.startObservation()
-	defer a.leaveOutside()
 	until := time.Now().Add(catchUpFor)
 	if a.config.Companies != nil && a.opt.Company == "" {
 		// The first company also has to know that there are others.
@@ -105,7 +104,6 @@ func (a *Engine) serveCompanies(ctx context.Context, until time.Time) error {
 		}
 		if e == nil {
 			e = m.serve(ctx, until)
-			m.leaveOutside()
 		}
 		err = errors.Join(err, e)
 		g.empty()

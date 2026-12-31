@@ -84,8 +84,12 @@ func (a *Engine) outsideMemory() *outsideKept {
 	return k
 }
 
-// leaveOutside gives the memory back at the end of a pass.
+// leaveOutside gives the memory back at the end of a pass, or when an engine
+// closes.
 func (a *Engine) leaveOutside() {
+	if a.db == nil {
+		return
+	}
 	p := &outsidePasses
 	p.Lock()
 	defer p.Unlock()

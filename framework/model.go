@@ -1098,6 +1098,7 @@ func open(o Options, begun **Engine, alone bool) (*Engine, error) {
 	return a, nil
 }
 func (a *Engine) Close() {
+	defer a.leaveOutside()
 	a.Quiet()
 	a.ratesRead.close() // It looks in the other companies.
 	if a.group != nil {
