@@ -763,6 +763,8 @@ Fieldwork adds customer success, forecasting and coaching to the file-based work
 
 Events, workflow runs and timers have their own table, `history`. The first start of this release moves them out of the registry row of an existing database, in one transaction. Only starting the server does this. Checks, evaluations and inspections refuse an older database and leave it unchanged. Take a backup and stop every server and reader of the earlier release first. One that still runs refuses requests after the move. There is no automatic way back, so a rollback restores the backup.
 
+Earlier releases left a daily, weekly or monthly schedule that was finished as `Running` in PostgreSQL. After a restart in the same period it could run again on records that fitted only since then, such as a second draft invoice. This release closes those entries at its first start and does not run them again. A record that failed in such a run waits for the next period, so look at the page about schedules for failures and do those by hand. Drafts that an earlier release made twice stay. Check the invoices that schedules drafted in the last periods before you send them.
+
 File-backed workspaces need no SQL. For an existing PostgreSQL installation of the previous Fieldwork registry, stop the server, take a database backup and run the following from the project root. The transaction rejects a different registry definition. A fresh database can use the normal initialization command.
 
 ```bash
