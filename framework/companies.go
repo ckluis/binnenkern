@@ -93,6 +93,7 @@ type group struct {
 	// ends. Both are empty while a server stays open.
 	only             []string
 	until            time.Time
+	started          bool
 	wake, stop, done chan struct{}
 }
 

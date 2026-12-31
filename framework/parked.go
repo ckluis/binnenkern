@@ -407,7 +407,7 @@ func (g *group) carryParked(ctx context.Context, until time.Time) error {
 			kept.pair = name
 			return failed
 		}
-		g.only, g.until = x[:], until
+		g.only, g.until, g.started = x[:], until, false
 		g.waiting.Store(true)
 		e := steady(g.carryOver)
 		g.empty()

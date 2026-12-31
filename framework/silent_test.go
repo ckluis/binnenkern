@@ -107,3 +107,19 @@ func TestPassesAtOnceShareNoMemory(t *testing.T) {
 	}
 	b.leaveOutside()
 }
+
+// Two companies that took all the time to open still have a turn, and only one.
+func TestSlowCompaniesHaveATurn(t *testing.T) {
+	g := &group{}
+	if g.begins(); g.late() || g.started {
+		t.Fatal("a server that stays open has no end")
+	}
+	g.until = time.Now().Add(-time.Minute)
+	if g.begins(); g.late() || time.Until(g.until) > outsideTurn {
+		t.Fatal("they have no turn")
+	}
+	g.until = time.Now().Add(-time.Minute)
+	if g.begins(); !g.late() {
+		t.Fatal("their turn has no end")
+	}
+}

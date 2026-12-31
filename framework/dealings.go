@@ -1310,6 +1310,18 @@ func (g *group) carryOver() (e error) {
 // late tells whether a pass has no time left for this.
 func (g *group) late() bool { return !g.until.IsZero() && time.Now().After(g.until) }
 
+// begins gives two companies in a pass their turn after they opened. On a slow
+// machine that can take all the time there was, and at every pass again.
+func (g *group) begins() {
+	if g.until.IsZero() || g.started {
+		return
+	}
+	g.started = true
+	if at := time.Now().Add(outsideTurn); at.After(g.until) {
+		g.until = at
+	}
+}
+
 func (g *group) carryOnce() error {
 	list, e := g.listed()
 	if e != nil || len(list) == 0 {
@@ -1331,6 +1343,7 @@ func (g *group) carryOnce() error {
 		all[c.Word] = m
 		words = append(words, c.Word)
 	}
+	g.begins()
 	work := func(a *Engine, do func() error) error {
 		done, e := a.beginDecision()
 		if e != nil {
