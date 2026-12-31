@@ -5,6 +5,7 @@
 TestCalls               # TestCallsOutside does the same with PostgreSQL
 TestCompaniesDealOnce   # breaks the files on purpose
 TestKeyIsKeptEncrypted  # looks in the file with the data
+TestStableApps          # old applications, frozen in files
 
 # These serve a page for a test in a browser, and skip without it.
 TestFitting

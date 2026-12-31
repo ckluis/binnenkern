@@ -1,0 +1,1 @@
+tool draw_canvas: takes steps[].look as string

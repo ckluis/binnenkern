@@ -69,6 +69,24 @@ func TestKernDatabase(t *testing.T) {
 	if err != nil || n != 1 {
 		t.Fatal("missing SQL impact", n, err)
 	}
+	// A catalog that a later version wrote is named as such, before any word in
+	// it that this version does not know.
+	for _, x := range []string{`UPDATE kern.definition_def SET def_value=def_value||'{"Format":2,"NotYet":1}' WHERE def_kind='Settings'`, `UPDATE kern.field_fld SET fld_rules=fld_rules||'{"notYet":1}'`} {
+		if _, err = a.db.Exec(x); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if x, e := Open(o); e == nil || !strings.Contains(e.Error(), "in format 2") {
+		if e == nil {
+			x.Close()
+		}
+		t.Fatal("a later format in the catalog:", e)
+	}
+	for _, x := range []string{`UPDATE kern.definition_def SET def_value=def_value-'Format'-'NotYet' WHERE def_kind='Settings'`, `UPDATE kern.field_fld SET fld_rules=fld_rules-'notYet'`} {
+		if _, err = a.db.Exec(x); err != nil {
+			t.Fatal(err)
+		}
+	}
 	file, err := Open(Options{Dir: "../apps/fieldwork", CheckOnly: true})
 	if err != nil {
 		t.Fatal(err)

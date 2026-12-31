@@ -1,0 +1,990 @@
+calls: field Options.Address []string
+calls: field Options.Port int
+calls: field Options.Relay *Relay
+calls: field Relay.Certificate string
+calls: field Relay.Key string
+calls: field Relay.Listen string
+calls: field Relay.Public string
+calls: func Listen(Options) (*Server, error)
+calls: func Server.Close() (error)
+calls: func Server.Enter(context.Context, string, string, string, func()) (string, error)
+calls: func Server.Leave(string, string) ()
+calls: func Server.Seats(string, string) ([]bk.CallSeat, map[string]bk.CallPlace)
+calls: func Server.Share(string, string) ()
+calls: func Server.Ways() ([]bk.CallWay)
+calls: type Options struct
+calls: type Relay struct
+calls: type Server struct
+framework: const CallCamera
+framework: const CallScreen
+framework: const CallSound
+framework: const FormatVersion
+framework: const MostInCall
+framework: const MostPictures
+framework: field APIChanges.Added []string
+framework: field APIChanges.Breaks []string
+framework: field APIChanges.Retired []string
+framework: field Approver.Most any
+framework: field Approver.Person int
+framework: field Approver.Role string
+framework: field Arranged.Lines []ArrangedLine
+framework: field Arranged.Missing []ArrangedLine
+framework: field Arranged.Periods []string
+framework: field Arranged.Twice []Row
+framework: field ArrangedLine.Amounts []float64
+framework: field ArrangedLine.Empty []bool
+framework: field ArrangedLine.Group Row
+framework: field ArrangedLine.Kind string
+framework: field ArrangedLine.Name string
+framework: field Automation.Action string
+framework: field Automation.Harness string
+framework: field Automation.Model string
+framework: field Automation.Name string
+framework: field Balance.Label string
+framework: field Balance.Left json.Number
+framework: field Balance.LeftLink string
+framework: field Balance.Net json.Number
+framework: field Balance.Right json.Number
+framework: field Balance.RightLink string
+framework: field Balance.Value string
+framework: field Bar.Done bool
+framework: field Bar.Edge int
+framework: field Bar.Free bool
+framework: field Bar.From string
+framework: field Bar.Group int
+framework: field Bar.Heading string
+framework: field Bar.Height int
+framework: field Bar.ID int
+framework: field Bar.Index int
+framework: field Bar.Late bool
+framework: field Bar.Length int
+framework: field Bar.Marks []PlanMark
+framework: field Bar.Record Row
+framework: field Bar.Title string
+framework: field Bar.Until string
+framework: field Bar.Version int
+framework: field Bar.Width int
+framework: field Bar.X int
+framework: field Bar.Y int
+framework: field Baseline.Action string
+framework: field Baseline.NewFailures int64
+framework: field Baseline.Passed int64
+framework: field Baseline.Release string
+framework: field Baseline.Samples int64
+framework: field Baseline.Through int64
+framework: field BoxServer.Address string in files address
+framework: field BoxServer.Archive string in files archive
+framework: field BoxServer.Authority string in files authority
+framework: field BoxServer.Both bool in files both
+framework: field BoxServer.Days int in files days
+framework: field BoxServer.IMAP string in files imap
+framework: field BoxServer.Password string
+framework: field BoxServer.Security string in files security
+framework: field BoxServer.SendSecurity string in files sendSecurity
+framework: field BoxServer.Sent string in files sent
+framework: field BoxServer.Server string in files server
+framework: field BoxServer.Trash string in files trash
+framework: field BoxServer.User string
+framework: field CallPlace.Kind CallKind
+framework: field CallPlace.Seat string
+framework: field CallSeat.ID string
+framework: field CallSeat.Live bool
+framework: field CallWay.Credential string in files credential
+framework: field CallWay.URLs []string in files urls
+framework: field CallWay.Username string in files username
+framework: field Candidate.Arguments Row
+framework: field Candidate.CostMicros int64
+framework: field Candidate.DurationMS int64
+framework: field Candidate.Tool string
+framework: field CaseFrame.At time.Time
+framework: field CaseFrame.Frame Frame
+framework: field CaseUpdate.At time.Time
+framework: field CaseUpdate.Party string
+framework: field CaseUpdate.Text string
+framework: field CheckResult.Actual string in files actual
+framework: field CheckResult.Check Check in files check
+framework: field CheckResult.Name string in files name
+framework: field CheckResult.Pass bool in files pass
+framework: field Company.Books string in files books
+framework: field Company.Name string in files name
+framework: field Company.Since string in files since
+framework: field Company.Word string in files word
+framework: field DeskSpace.Created time.Time
+framework: field DeskSpace.Do string
+framework: field DeskSpace.Faults int
+framework: field DeskSpace.Issues []string
+framework: field DeskSpace.Refused int
+framework: field DeskSpace.Report *TenantReport
+framework: field DeskSpace.Status string
+framework: field DeskSpace.Tenant string
+framework: field DeskSpace.Word string
+framework: field Destination.Endpoint string
+framework: field Destination.Secret string
+framework: field Destination.Transport http.RoundTripper in files -
+framework: field Directive.Catalog int64
+framework: field Directive.Generation int
+framework: field Directive.Key string
+framework: field Directive.Percent int
+framework: field Directive.Status string
+framework: field Directive.Target string
+framework: field Directive.Tenant string
+framework: field Edge.Reason string in files reason
+framework: field Edge.Source string in files source
+framework: field Edge.Target string in files target
+framework: field ExecutionContext.AccountingCurrency string
+framework: field ExecutionContext.Application string
+framework: field ExecutionContext.BusinessZone string
+framework: field ExecutionContext.Catalog int64
+framework: field ExecutionContext.Direction string
+framework: field ExecutionContext.Language string
+framework: field ExecutionContext.Locale string
+framework: field ExecutionContext.Measures string
+framework: field ExecutionContext.Plane string
+framework: field ExecutionContext.Tenant string
+framework: field ExecutionContext.ViewerZone string
+framework: field ExecutionPlan.Fields []string in files fields
+framework: field ExecutionPlan.Mode string in files mode
+framework: field ExecutionPlan.Reason string in files reason
+framework: field FeatureStatus.Enabled bool
+framework: field FeatureStatus.Generation int
+framework: field FeatureStatus.Key string
+framework: field FeatureStatus.Percent int
+framework: field FeatureStatus.Target string
+framework: field Federation.Audience string
+framework: field Federation.Client *http.Client in files -
+framework: field Federation.ClientID string
+framework: field Federation.ClientSecret string
+framework: field Federation.Endpoint string
+framework: field Federation.Issuer string
+framework: field Federation.RequiredACR string
+framework: field Feedback.Alias string in files alias
+framework: field Feedback.Created string in files created
+framework: field Feedback.Field string in files field
+framework: field Feedback.ID int in files id
+framework: field Feedback.Level string in files level
+framework: field Feedback.Message string in files message
+framework: field Feedback.Page string in files page
+framework: field Feedback.Reopened int in files reopened
+framework: field Feedback.Reporter string in files reporter
+framework: field Feedback.Resolution string in files resolution
+framework: field Feedback.Review int in files review
+framework: field Feedback.Status string in files status
+framework: field Feedback.Target string in files target
+framework: field Feedback.Verified bool in files verified
+framework: field FleetDay.Day string
+framework: field FleetDay.Failed int
+framework: field FleetDay.MRR int64
+framework: field FleetDay.Misses int
+framework: field FleetDay.Reporting int
+framework: field FleetDay.Samples int
+framework: field Frame.Boxes [][]int
+framework: field Frame.Kind string
+framework: field Frame.Scroll int
+framework: field Frame.Target string
+framework: field Frame.X int
+framework: field Frame.Y int
+framework: field Gate.Baseline int64
+framework: field Gate.Mode string
+framework: field Gate.Reset int64
+framework: field Graph.Edges []Edge in files edges
+framework: field Graph.Nodes []string in files nodes
+framework: field Graph.Relationships []Relationship in files relationships
+framework: field Graph.Version int64 in files version
+framework: field HallOptions.Address string
+framework: field HallOptions.Daily int
+framework: field HallOptions.DatabaseURL string
+framework: field HallOptions.Directory string
+framework: field HallOptions.Domain string
+framework: field HallOptions.Each int
+framework: field HallOptions.Idle bool
+framework: field HallOptions.Most int
+framework: field HallOptions.Now func() time.Time
+framework: field HallOptions.Prefix string
+framework: field HallOptions.Reserved []string
+framework: field HallOptions.Workspace Options
+framework: field Health.Bytes int64
+framework: field Health.CalendarsFailing int
+framework: field Health.DealsLate int
+framework: field Health.EmailsFailed int
+framework: field Health.LastUse string
+framework: field Health.MailboxesFailing int
+framework: field Health.PaymentsSilent int
+framework: field Health.RatesFailing bool
+framework: field Health.Room int
+framework: field Health.RunsFailed int
+framework: field Health.RunsLate int
+framework: field Health.RunsWaiting int
+framework: field Health.SchedulesFailed int
+framework: field Identity.Automation *Automation
+framework: field Identity.Companies []string in files Companies
+framework: field Identity.Destination string
+framework: field Identity.Expires *time.Time
+framework: field Identity.Grants map[string][]int
+framework: field Identity.Login string
+framework: field Identity.Preferences Preferences
+framework: field Identity.Purposes []string
+framework: field Identity.Replay bool
+framework: field Identity.Role string
+framework: field Identity.Secret string in files secret
+framework: field Identity.Subject string
+framework: field Identity.Support *supportVisit in files -
+framework: field Identity.Team []int
+framework: field Identity.User int
+framework: field Job.Action string
+framework: field Job.Attempts int
+framework: field Job.Due time.Time
+framework: field Job.Error string
+framework: field Job.ID int
+framework: field Job.Run int
+framework: field Job.Status string
+framework: field Mailer.Authority string in files authority
+framework: field Mailer.Boxes []BoxServer in files boxes
+framework: field Mailer.Folder string in files folder
+framework: field Mailer.From string in files from
+framework: field Mailer.Incoming string in files incoming
+framework: field Mailer.Password string
+framework: field Mailer.ReplyTo string in files replyTo
+framework: field Mailer.Security string in files security
+framework: field Mailer.Server string in files server
+framework: field Mailer.User string
+framework: field Mark.Label string
+framework: field Mark.Width int
+framework: field Mark.X int
+framework: field Mistake.Kind string
+framework: field Mistake.Name string
+framework: field ModelAnswer.Calls []ModelCall
+framework: field ModelAnswer.Cost float64
+framework: field ModelAnswer.Raw json.RawMessage
+framework: field ModelAnswer.Read int
+framework: field ModelAnswer.Text string
+framework: field ModelAnswer.Trouble string
+framework: field ModelAnswer.Written int
+framework: field ModelCall.ID string in files id
+framework: field ModelCall.In Row in files in
+framework: field ModelCall.Name string in files name
+framework: field ModelQuestion.Rules string
+framework: field ModelQuestion.Said []ModelTurn
+framework: field ModelQuestion.Tell func(more string) in files -
+framework: field ModelQuestion.Tools []Row
+framework: field ModelTurn.Call string
+framework: field ModelTurn.Calls []ModelCall
+framework: field ModelTurn.Raw json.RawMessage
+framework: field ModelTurn.Text string
+framework: field ModelTurn.Who string
+framework: field ModelTurn.Wrong bool
+framework: field Movement.At time.Time
+framework: field Movement.Current int64
+framework: field Movement.Kind string
+framework: field Movement.Prior int64
+framework: field Movement.Tenant string
+framework: field Observation has sample
+framework: field Observation.Feedback int
+framework: field Observation.Frame *Frame
+framework: field Observation.Outcome string
+framework: field Observation.Release string
+framework: field Observation.Revision int
+framework: field Observation.Session string
+framework: field Observation.Spans map[string]int64
+framework: field Observation.Template string
+framework: field Observation.Trace string
+framework: field Operator.Login string
+framework: field Operator.Role string
+framework: field Operator.Secret string
+framework: field Operator.Tenants []string
+framework: field Operator.Workspaces bool
+framework: field OperatorDirectory.Every func() time.Duration in files -
+framework: field OperatorDirectory.Hall *Hall in files -
+framework: field OperatorDirectory.Host string
+framework: field OperatorDirectory.Portfolio *Portfolio in files -
+framework: field OperatorDirectory.PublicStatus map[string][]string
+framework: field OperatorDirectory.Reports *Portfolio in files -
+framework: field OperatorDirectory.StaleSeconds int
+framework: field OperatorDirectory.StoreEnv string
+framework: field OperatorDirectory.Users []Operator
+framework: field Options.Accounts bool
+framework: field Options.Address string
+framework: field Options.Adopt bool
+framework: field Options.AppPrefix string
+framework: field Options.BootstrapFile string
+framework: field Options.Calls CallServer in files -
+framework: field Options.CatalogKey string
+framework: field Options.CheckOnly bool
+framework: field Options.Company string
+framework: field Options.DatabaseURL string
+framework: field Options.Destinations map[string]Destination
+framework: field Options.Develop bool
+framework: field Options.Dir string
+framework: field Options.DisableObservation bool
+framework: field Options.ErasureDirectory string
+framework: field Options.Federation *Federation
+framework: field Options.File string
+framework: field Options.FileDirectory string
+framework: field Options.FixedPages bool
+framework: field Options.HoldSchedules bool
+framework: field Options.Identities []Identity
+framework: field Options.ImportState bool
+framework: field Options.InitDatabase bool
+framework: field Options.InsideServices []string
+framework: field Options.KeepRows int
+framework: field Options.KeyDirectory string
+framework: field Options.MailAddresses map[string]string
+framework: field Options.Mailer *Mailer
+framework: field Options.MaxResidentRows int
+framework: field Options.Model Model in files -
+framework: field Options.ModelAddresses map[string]string
+framework: field Options.Now func() time.Time in files -
+framework: field Options.Operations map[string]Operation
+framework: field Options.Password string
+framework: field Options.PaymentAddresses map[string]string
+framework: field Options.Portfolio *Portfolio
+framework: field Options.PrivacyKey []byte
+framework: field Options.Protect bool
+framework: field Options.RatesAddress string
+framework: field Options.ReadAPI bool
+framework: field Options.ReaderOwner int
+framework: field Options.ReaderToken string
+framework: field Options.Release string
+framework: field Options.ReplayPrivacy bool
+framework: field Options.SaveApart bool
+framework: field Options.StrictText bool
+framework: field Options.Tenant string
+framework: field Options.TimeZone string
+framework: field Options.Trusted bool
+framework: field Options.Whole bool
+framework: field Options.WholeReads func(route, who string)
+framework: field Outcome.Action string
+framework: field Outcome.Agent string
+framework: field Outcome.At time.Time
+framework: field Outcome.Catalog int64
+framework: field Outcome.CostMicros int64
+framework: field Outcome.Critical bool
+framework: field Outcome.DurationMS int64
+framework: field Outcome.Harness string
+framework: field Outcome.ID int64
+framework: field Outcome.Model string
+framework: field Outcome.Pass bool
+framework: field Outcome.Release string
+framework: field Outcome.Results []Verdict
+framework: field Outcome.Reviews map[string]bool
+framework: field Outcome.Revision int
+framework: field Outcome.Scenario string
+framework: field Outcome.Source string
+framework: field Outcome.Trace string
+framework: field OwnVersion.At string in files at
+framework: field OwnVersion.By string in files by
+framework: field OwnVersion.Custom custom in files custom
+framework: field OwnVersion.ID int in files id
+framework: field OwnVersion.Message string in files message
+framework: field Placed.Columns map[string][]PlacedPart in files columns
+framework: field Placed.First string in files first
+framework: field PlacedPart.Card *PageCard in files card
+framework: field PlacedPart.Off bool in files off
+framework: field PlacedPart.Part string in files part
+framework: field PlanHeading.Count int
+framework: field PlanHeading.Deep int
+framework: field PlanHeading.Due *PlanMark
+framework: field PlanHeading.From string
+framework: field PlanHeading.Height int
+framework: field PlanHeading.ID int
+framework: field PlanHeading.Index int
+framework: field PlanHeading.Over bool
+framework: field PlanHeading.Record Row
+framework: field PlanHeading.Shut bool
+framework: field PlanHeading.Title string
+framework: field PlanHeading.Until string
+framework: field PlanHeading.Width int
+framework: field PlanHeading.X int
+framework: field PlanHeading.Y int
+framework: field PlanLine.Bar *Bar
+framework: field PlanLine.Heading *PlanHeading
+framework: field PlanMark.Day string
+framework: field PlanMark.Done bool
+framework: field PlanMark.ID int
+framework: field PlanMark.Late bool
+framework: field PlanMark.Title string
+framework: field PlanMark.X int
+framework: field PlanMark.Y int
+framework: field Relationship.Field string in files field
+framework: field Relationship.Inverse string in files inverse
+framework: field Relationship.Many bool in files many
+framework: field Relationship.Optional bool in files optional
+framework: field Relationship.Role string in files role
+framework: field Relationship.Source string in files source
+framework: field Relationship.Target string in files target
+framework: field RolloutDecision.Generation int
+framework: field RolloutDecision.Percent int
+framework: field RolloutDecision.Target string
+framework: field Run.Actor int
+framework: field Run.Definition string
+framework: field Run.History []string
+framework: field Run.ID int
+framework: field Run.Made map[string]int
+framework: field Run.Name string
+framework: field Run.Next int
+framework: field Run.Record int
+framework: field Run.Resource string
+framework: field Run.Started time.Time
+framework: field Run.Status string
+framework: field Run.Updated time.Time
+framework: field Run.Waiting string
+framework: field Schedule.Destinations []string in files destinations
+framework: field Schedule.RetentionDays int in files retentionDays
+framework: field Schedule.RotationDays int in files rotationDays
+framework: field SpaceTurn.At time.Time
+framework: field SpaceTurn.By string
+framework: field SpaceTurn.Did string
+framework: field SpaceTurn.Word string
+framework: field State.Apart map[string]bool in files apart
+framework: field State.Behind map[string]string in files behind
+framework: field State.Checks map[int]Check in files checks
+framework: field State.Companies []Company in files companies
+framework: field State.Events []Row in files events
+framework: field State.Feedback []Feedback in files feedback
+framework: field State.Fired map[string]bool in files fired
+framework: field State.Follows int64 in files follows
+framework: field State.Jobs []Job in files jobs
+framework: field State.Layouts map[string]Layout in files layouts
+framework: field State.Merged map[string]int in files merged
+framework: field State.Own map[string][]Field in files own
+framework: field State.OwnLists []Resource in files ownLists
+framework: field State.Past []OwnVersion in files past
+framework: field State.Revision int in files revision
+framework: field State.Rollouts map[string]RolloutDecision in files rollouts
+framework: field State.Rows map[string][]Row in files rows
+framework: field State.Runs []Run in files runs
+framework: field State.Sequences map[string]int in files sequences
+framework: field State.Subscription *Subscription in files subscription
+framework: field State.Taken int in files taken
+framework: field State.Worked string in files worked
+framework: field Subscription.Offer string
+framework: field Subscription.Until time.Time
+framework: field SupportAsk.Do string
+framework: field SupportAsk.Key string
+framework: field SupportAsk.Minutes int
+framework: field SupportAsk.Reason string
+framework: field SupportAsk.Ticket string
+framework: field SupportAsk.Visit int64
+framework: field SupportAsk.Visits []*supportVisit
+framework: field SupportAsk.Wrong string
+framework: field SupportCommand.Grant int64
+framework: field SupportCommand.Minutes int
+framework: field SupportCommand.Op string
+framework: field SupportCommand.Operator string
+framework: field SupportCommand.Record int
+framework: field SupportCommand.Reply string
+framework: field SupportCommand.Resource string
+framework: field SupportCommand.Reveal string
+framework: field SupportCommand.Session string
+framework: field SupportCommand.Ticket string
+framework: field SupportEvent.Action string
+framework: field SupportEvent.Actor string
+framework: field SupportEvent.At time.Time
+framework: field SupportEvent.Grant int64
+framework: field SupportGrant.Active bool
+framework: field SupportGrant.Author string
+framework: field SupportGrant.ID int64
+framework: field SupportGrant.Operator string
+framework: field SupportGrant.Record int
+framework: field SupportGrant.Resource string
+framework: field SupportGrant.Reveal string
+framework: field SupportGrant.Revoked bool
+framework: field SupportGrant.Ticket string
+framework: field SupportGrant.Until time.Time
+framework: field SupportGrant.Updates []CaseUpdate
+framework: field SupportRecord.Fields []Row
+framework: field SupportRecord.Frames []CaseFrame
+framework: field SupportRecord.Grant int64
+framework: field SupportRecord.Record int
+framework: field SupportRecord.Replies map[string]string
+framework: field SupportRecord.Resource string
+framework: field SupportRecord.Tenant string
+framework: field SupportRecord.Ticket string
+framework: field SupportRecord.Until time.Time
+framework: field SupportRecord.Updates []CaseUpdate
+framework: field TenantReport.Application string
+framework: field TenantReport.At time.Time
+framework: field TenantReport.Catalog int64
+framework: field TenantReport.Dead int
+framework: field TenantReport.Failed int
+framework: field TenantReport.Faults int
+framework: field TenantReport.Features []FeatureStatus
+framework: field TenantReport.Feedback int
+framework: field TenantReport.Health *Health
+framework: field TenantReport.Issues []string
+framework: field TenantReport.MRR int64
+framework: field TenantReport.Misses int
+framework: field TenantReport.Overdue int
+framework: field TenantReport.Paused bool
+framework: field TenantReport.Pending int
+framework: field TenantReport.Plan string
+framework: field TenantReport.Refused int
+framework: field TenantReport.Release string
+framework: field TenantReport.Revision int
+framework: field TenantReport.Stale bool
+framework: field TenantReport.Tenant string
+framework: field TenantReport.Trials int
+framework: field TenantReport.Zone string
+framework: field Timeline.Bars []Bar
+framework: field Timeline.Breaks []Mark
+framework: field Timeline.Day int
+framework: field Timeline.End string
+framework: field Timeline.From string
+framework: field Timeline.Head int
+framework: field Timeline.Headings []PlanHeading
+framework: field Timeline.Height int
+framework: field Timeline.Lines []PlanLine
+framework: field Timeline.Months []Mark
+framework: field Timeline.More int
+framework: field Timeline.Paths []string
+framework: field Timeline.Row int
+framework: field Timeline.Rows int
+framework: field Timeline.Scale string
+framework: field Timeline.Start string
+framework: field Timeline.Ticks []Mark
+framework: field Timeline.Today int
+framework: field Timeline.Undated []Row
+framework: field Timeline.Until string
+framework: field Timeline.Width int
+framework: field Verdict.Critical bool
+framework: field Verdict.Name string
+framework: field Verdict.Pass bool
+framework: field Workspace.Company string
+framework: field Workspace.Created time.Time
+framework: field Workspace.Database string
+framework: field Workspace.Login string
+framework: field Workspace.Person string
+framework: field Workspace.Problem string
+framework: field Workspace.Status string
+framework: field Workspace.Tries int
+framework: field Workspace.Word string
+framework: field custom.Fields map[string][]Field in files fields
+framework: field custom.Layouts map[string]Layout in files layouts
+framework: field custom.Lists []Resource in files lists
+framework: field sample.At time.Time
+framework: field sample.Micros int64
+framework: field sample.Mode string
+framework: field sample.Operation string
+framework: field sample.Status int
+framework: field sample.Surface string
+framework: field sample.Version int64
+framework: field supportVisit.Asked time.Time
+framework: field supportVisit.By string
+framework: field supportVisit.Decided time.Time
+framework: field supportVisit.ID int64
+framework: field supportVisit.Minutes int
+framework: field supportVisit.Operator string
+framework: field supportVisit.Over time.Time
+framework: field supportVisit.Personal bool
+framework: field supportVisit.Reason string
+framework: field supportVisit.Role string
+framework: field supportVisit.State string
+framework: field supportVisit.Ticket string
+framework: field supportVisit.Until time.Time
+framework: func CheckFormat([]byte) (error)
+framework: func Engine.API() ([]string)
+framework: func Engine.AddUntranslated(string) (error)
+framework: func Engine.Behind() ([]string)
+framework: func Engine.Catalog(string, string, int64, int64) (any, error)
+framework: func Engine.CheckTotals(context.Context, bool) (int, []string, error)
+framework: func Engine.Checks() ([]CheckResult)
+framework: func Engine.Close() ()
+framework: func Engine.CompareAPI(io.Reader) (APIChanges, error)
+framework: func Engine.CompareRights(io.Reader) ([]string, error)
+framework: func Engine.Examples() ([]CheckResult)
+framework: func Engine.FileCheck(bool) (map[string]any, error)
+framework: func Engine.Handler() (http.Handler)
+framework: func Engine.Impact(string) (Row, error)
+framework: func Engine.Inspect() (Row, error)
+framework: func Engine.Invite(string, string, int) (string, error)
+framework: func Engine.Quiet() ()
+framework: func Engine.Rights() ([]string)
+framework: func Engine.SendReport(context.Context) (error)
+framework: func Engine.ServiceTenant(context.Context) (error)
+framework: func Engine.StyleChecks() ([]CheckResult)
+framework: func Engine.Subscribe(string, time.Time, int) (error)
+framework: func Engine.TopicChecks() ([]CheckResult)
+framework: func Engine.Untranslated(string) ([]string, []string)
+framework: func Engine.Words() ([]string)
+framework: func Field.IsMoney() (bool)
+framework: func Field.Step() (string)
+framework: func Fleet(map[string]*Engine) (http.Handler, error)
+framework: func Hall.Close() ()
+framework: func Hall.Find(context.Context, string) (Workspace, bool)
+framework: func Hall.Handler() (http.Handler)
+framework: func Hall.Host() (string)
+framework: func Hall.Hosts(context.Context) (map[string]Workspace)
+framework: func Hall.List(context.Context) (map[string]Workspace)
+framework: func Hall.Options(Workspace) (Options, error)
+framework: func Hall.Stopped(Workspace) (bool)
+framework: func Hall.Turn(context.Context, string, string, string) (error)
+framework: func KeptReports() (*Portfolio)
+framework: func Mistake.Rules() ([]byte, error)
+framework: func Mistakes(string, []byte) ([]Mistake, error)
+framework: func Names.MarshalJSON() ([]byte, error)
+framework: func Names.UnmarshalJSON([]byte) (error)
+framework: func Open(Options) (*Engine, error)
+framework: func OpenHall(HallOptions) (*Hall, error)
+framework: func OpenPortfolio(context.Context, string, time.Duration) (*Portfolio, error)
+framework: func OperatorFleet(http.Handler, map[string]string, OperatorDirectory) (http.Handler, error)
+framework: func PortalFiles.Accept() (string)
+framework: func PortalFiles.Rule() (string)
+framework: func Portfolio.Close() ()
+framework: func PracticeModel.Answer(context.Context, ModelQuestion) (ModelAnswer, error)
+framework: func PracticeModel.Name() (string)
+framework: func Row.Links() (Row)
+framework: func Sign(string, []byte, time.Time) (string, string)
+framework: type APIChanges struct
+framework: type Above struct
+framework: type Accounts struct
+framework: type Action struct
+framework: type ActionGate struct
+framework: type Ages struct
+framework: type Aimed struct
+framework: type Aims struct
+framework: type Allowance struct
+framework: type Analysis struct
+framework: type Approver struct
+framework: type Arranged struct
+framework: type ArrangedLine struct
+framework: type Arrangement struct
+framework: type Assistant struct
+framework: type AssistantChats struct
+framework: type AssistantLimit struct
+framework: type AssistantSpent struct
+framework: type AssistantTurns struct
+framework: type Attach struct
+framework: type Automation struct
+framework: type AutomationCalls struct
+framework: type AutomationRules struct
+framework: type AutomationRuns struct
+framework: type AutomationServices struct
+framework: type Automations struct
+framework: type Back struct
+framework: type Balance struct
+framework: type Bar struct
+framework: type Baseline struct
+framework: type Billing struct
+framework: type BillingAgreement struct
+framework: type BillingKinds struct
+framework: type BillingLines struct
+framework: type BillingPrice struct
+framework: type BillingUsage struct
+framework: type Blind struct
+framework: type BlockFields struct
+framework: type BoardTile struct
+framework: type Booking struct
+framework: type BoxServer struct
+framework: type Boxes struct
+framework: type Budget struct
+framework: type BusinessCalendar struct
+framework: type Calendar struct
+framework: type CalendarBooking struct
+framework: type CalendarChanges struct
+framework: type CalendarEvents struct
+framework: type CalendarFeeds struct
+framework: type CalendarMeetings struct
+framework: type CalendarOutside struct
+framework: type CalendarPeople struct
+framework: type CallKind int
+framework: type CallPlace struct
+framework: type CallRecordings struct
+framework: type CallSeat struct
+framework: type CallServer interface{Enter(ctx context.Context, room, seat, offer string, changed func()) (answer string, e error); Leave(room, seat string); Share(room, seat string); Seats(room, seat string) ([]CallSeat, map[string]CallPlace); Close() error}
+framework: type CallWay struct
+framework: type Calls struct
+framework: type Candidate struct
+framework: type Canvas struct
+framework: type Capacity struct
+framework: type CaseFrame struct
+framework: type CaseUpdate struct
+framework: type Check struct
+framework: type CheckResult struct
+framework: type Choice struct
+framework: type Circle struct
+framework: type ClaimQueue struct
+framework: type Clock struct
+framework: type Clocks struct
+framework: type Code struct
+framework: type Collection struct
+framework: type Combination struct
+framework: type CombinationAxis struct
+framework: type Companies struct
+framework: type Company struct
+framework: type Condition struct
+framework: type Config struct
+framework: type ConversationFields struct
+framework: type CopyFields struct
+framework: type Coupons struct
+framework: type Criterion struct
+framework: type CurrencyTranslation struct
+framework: type DailyRateSettings struct
+framework: type DailyRates struct
+framework: type DataPolicy struct
+framework: type Dealing struct
+framework: type DealingFields struct
+framework: type Dealings struct
+framework: type Delivery struct
+framework: type DeskSpace struct
+framework: type Destination struct
+framework: type Directive struct
+framework: type Discussions struct
+framework: type Door struct
+framework: type DrawnFields struct
+framework: type EarlyAmount struct
+framework: type Edge struct
+framework: type EditionFields struct
+framework: type Eliminations struct
+framework: type EmailFields struct
+framework: type Engine struct
+framework: type Envelope struct
+framework: type Evaluation struct
+framework: type Example struct
+framework: type ExchangeRate struct
+framework: type ExecutionContext struct
+framework: type ExecutionPlan struct
+framework: type Expected struct
+framework: type Extension struct
+framework: type Extra struct
+framework: type ExtraHours struct
+framework: type ExtraRules struct
+framework: type FeatureStatus struct
+framework: type Federation struct
+framework: type Feedback struct
+framework: type Field struct
+framework: type Figure struct
+framework: type Files struct
+framework: type Fill struct
+framework: type First struct
+framework: type FirstStage struct
+framework: type FleetDay struct
+framework: type Flow struct
+framework: type Flowing struct
+framework: type FollowFields struct
+framework: type Following struct
+framework: type Forecast struct
+framework: type Forgets struct
+framework: type Forgotten struct
+framework: type Frame struct
+framework: type Gate struct
+framework: type Goals struct
+framework: type Graph struct
+framework: type Hall struct
+framework: type HallOptions struct
+framework: type Health struct
+framework: type Identity struct
+framework: type Import struct
+framework: type Inbox struct
+framework: type InboxMarks struct
+framework: type InboxSource struct
+framework: type Incoming struct
+framework: type Infer struct
+framework: type InstalmentDocument struct
+framework: type InstalmentPlan struct
+framework: type Instalments struct
+framework: type Job struct
+framework: type Judge struct
+framework: type Keeper struct
+framework: type Labor struct
+framework: type Languages struct
+framework: type Lapse struct
+framework: type Layout struct
+framework: type LayoutPart struct
+framework: type Lead struct
+framework: type Lifecycle struct
+framework: type Limit struct
+framework: type LineParts struct
+framework: type LineRule struct
+framework: type Lines struct
+framework: type Load struct
+framework: type Lock struct
+framework: type Mail struct
+framework: type MailPeople struct
+framework: type MailRecord struct
+framework: type MailStart struct
+framework: type Mailer struct
+framework: type MailingMembers struct
+framework: type MailingSent struct
+framework: type Mailings struct
+framework: type Mark struct
+framework: type Measure struct
+framework: type MentionFields struct
+framework: type Merge struct
+framework: type MessageFields struct
+framework: type Metric struct
+framework: type Mistake struct
+framework: type Model interface{Name() string; Answer(ctx context.Context, q ModelQuestion) (ModelAnswer, error)}
+framework: type ModelAnswer struct
+framework: type ModelCall struct
+framework: type ModelQuestion struct
+framework: type ModelTurn struct
+framework: type Move struct
+framework: type Movement struct
+framework: type Names []string
+framework: type Naming struct
+framework: type Near struct
+framework: type Notice struct
+framework: type Observation struct
+framework: type Offer struct
+framework: type Offline struct
+framework: type OfflineDevices struct
+framework: type OfflineKept struct
+framework: type OfflineLines struct
+framework: type OfflinePayments struct
+framework: type OfflineSession struct
+framework: type OpenInvoices struct
+framework: type Opening struct
+framework: type OpeningHours struct
+framework: type Operation func(record, input Row) (Row, error)
+framework: type Operator struct
+framework: type OperatorDirectory struct
+framework: type Options struct
+framework: type OtherFields struct
+framework: type Outcome struct
+framework: type Outlook struct
+framework: type Outside struct
+framework: type OwnBoards struct
+framework: type OwnField struct
+framework: type OwnFields struct
+framework: type OwnList struct
+framework: type OwnLists struct
+framework: type OwnPages struct
+framework: type OwnQuestions struct
+framework: type OwnReports struct
+framework: type OwnTexts struct
+framework: type OwnVersion struct
+framework: type Package struct
+framework: type PageCard struct
+framework: type Parties struct
+framework: type Partner struct
+framework: type Passes struct
+framework: type Paying struct
+framework: type PayingAgreement struct
+framework: type PayingDocument struct
+framework: type PayingMoves struct
+framework: type PayingPayments struct
+framework: type PayingRefunds struct
+framework: type PayingSaved struct
+framework: type People struct
+framework: type Phase struct
+framework: type PieceFields struct
+framework: type Placed struct
+framework: type PlacedPart struct
+framework: type Plan struct
+framework: type PlanHeading struct
+framework: type PlanLine struct
+framework: type PlanMark struct
+framework: type PlanMarks struct
+framework: type Policy struct
+framework: type Portal struct
+framework: type PortalAbout struct
+framework: type PortalAction struct
+framework: type PortalAnswer struct
+framework: type PortalAnswerLines struct
+framework: type PortalFiles struct
+framework: type PortalForm struct
+framework: type PortalHelp struct
+framework: type PortalInput struct
+framework: type PortalLines struct
+framework: type PortalMark struct
+framework: type PortalOwnForms struct
+framework: type PortalRecord struct
+framework: type PortalShop struct
+framework: type PortalState struct
+framework: type PortalStatement struct
+framework: type PortalView struct
+framework: type Portfolio struct
+framework: type PracticeModel struct
+framework: type Preferences struct
+framework: type Presentation struct
+framework: type Print struct
+framework: type PromotionLines struct
+framework: type Promotions struct
+framework: type Proof struct
+framework: type ProofAsk struct
+framework: type Quality struct
+framework: type Queue struct
+framework: type Range struct
+framework: type Rate struct
+framework: type Rates struct
+framework: type ReactionFields struct
+framework: type ReadyBoard struct
+framework: type ReadyReport struct
+framework: type Region struct
+framework: type RelationKind struct
+framework: type Relations struct
+framework: type Relationship struct
+framework: type Rename struct
+framework: type Repeat struct
+framework: type Repeating struct
+framework: type Report struct
+framework: type ReportSends struct
+framework: type Resource struct
+framework: type RoleNote struct
+framework: type Rollout struct
+framework: type RolloutDecision struct
+framework: type Rollup struct
+framework: type Rooms struct
+framework: type Roster struct
+framework: type RoundTotals struct
+framework: type Rounds struct
+framework: type Routine struct
+framework: type Row map[string]any
+framework: type Rule struct
+framework: type Rulebook struct
+framework: type Run struct
+framework: type SaveRules struct
+framework: type SavedViews struct
+framework: type Schedule struct
+framework: type ScheduleLog struct
+framework: type Schedules struct
+framework: type Share struct
+framework: type SignUp struct
+framework: type Snapshot struct
+framework: type SomeAmount struct
+framework: type Source struct
+framework: type SpaceTurn struct
+framework: type Span struct
+framework: type Split struct
+framework: type Spread struct
+framework: type SpreadDocument struct
+framework: type Stages struct
+framework: type State struct
+framework: type Statement struct
+framework: type StatementEntry struct
+framework: type Stay struct
+framework: type Step struct
+framework: type Steward struct
+framework: type Stretch struct
+framework: type Structure struct
+framework: type Subject struct
+framework: type Subscription struct
+framework: type Suggestion struct
+framework: type Supply struct
+framework: type Support struct
+framework: type SupportAsk struct
+framework: type SupportCommand struct
+framework: type SupportEvent struct
+framework: type SupportGrant struct
+framework: type SupportRecord struct
+framework: type SwapRules struct
+framework: type TemplateFields struct
+framework: type TenantReport struct
+framework: type Timeline struct
+framework: type Topic struct
+framework: type Traces struct
+framework: type Trail struct
+framework: type Transition struct
+framework: type Translation struct
+framework: type Tree struct
+framework: type Trend struct
+framework: type Verdict struct
+framework: type Week struct
+framework: type Workspace struct
+framework: type Writing struct
+framework: type WrittenFields struct
+framework: type ZoneField struct
+framework: type automationTest struct
+framework: type custom struct
+framework: type sample struct
+framework: type supportVisit struct
+framework: var ErrCallFull

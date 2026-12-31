@@ -175,10 +175,17 @@ func planTenant(ctx context.Context, host string, d deployment) (tenantPlan, err
 		if d.Snapshot != "" {
 			files = append(files, d.Snapshot)
 			var s bk.Snapshot
+			raw, e := os.ReadFile(d.Snapshot)
+			if e == nil {
+				e = bk.CheckFormat(raw)
+			}
+			if e != nil {
+				return v, fmt.Errorf("invalid snapshot: %w", e)
+			}
 			if configError(d.Snapshot, &s) != nil || strings.ToLower(strings.ReplaceAll(s.Config.Name, " ", "_")) != v.App {
 				return v, fmt.Errorf("invalid snapshot")
 			}
-			raw, _ := json.Marshal(s)
+			raw, _ = json.Marshal(s)
 			var digest string
 			if db.QueryRowContext(ctx, "SELECT ver_digest FROM kern.version_ver WHERE ver_id=$1 AND ver_app_fk=$2", v.Base, v.App).Scan(&digest) != nil {
 				return v, fmt.Errorf("catalog unavailable")

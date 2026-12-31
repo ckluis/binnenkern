@@ -197,6 +197,7 @@ func (a *Engine) actionSchema(d Action) Row {
 		f := *a.input(d, name)
 		f.Optional = a.clears(d, name)
 		props[name] = f.schema()
+		a.markRetired("field:"+f.Name, props[name].(Row))
 		if !slices.Contains(d.Optional, name) {
 			required = append(required, name)
 		}
@@ -220,6 +221,7 @@ func (a *Engine) actionSchema(d Action) Row {
 			f := *into.field(k)
 			f.Default = nil
 			fields[k] = f.schema()
+			a.markRetired("field:"+f.Name, fields[k].(Row))
 			if !f.Optional {
 				needs = append(needs, k)
 			}
@@ -658,6 +660,7 @@ func (a *Engine) operationTools(editor bool) []Row {
 func (a *Engine) describeOperations(paths Row, editor bool) {
 	for _, x := range a.describe(editor) {
 		op := Row{"operationId": x["tool"], "description": x["description"], "responses": Row{"200": Row{"description": "Result"}}}
+		a.markRetired(x["kind"].(string)+":"+x["name"].(string), op)
 		method := "get"
 		if x["kind"] == "action" {
 			method = "post"

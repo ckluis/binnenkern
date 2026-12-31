@@ -75,6 +75,7 @@ func TestDrawnFrameAndParts(t *testing.T) {
 	dir := drawnApp(t)
 	for name, text := range map[string]string{
 		"pages/_drawn/index.html":       `<title>Ours</title><main source=":list" live><h1>Our {{title ":list"}}</h1><drawn-list></drawn-list></main>`,
+		"pages/_drawn/[id].html":        `<title>One</title><main source=":list" record=":id" live><h1>One of our {{title ":list"}}</h1><drawn-record></drawn-record></main>`,
 		"components/drawn-actions.html": `<b>Our buttons for {{.route}}</b>`,
 	} {
 		file := filepath.Join(dir, name)
@@ -90,7 +91,11 @@ func TestDrawnFrameAndParts(t *testing.T) {
 	if body := c.d.get("boss", "/offers", 200); !strings.Contains(body, "<h1>Our Offers</h1>") || !strings.Contains(body, "Bread") {
 		t.Fatal(body)
 	}
-	if body := c.d.get("boss", "/offers/1", 200); !strings.Contains(body, "Our buttons for offers") || strings.Contains(body, `action="/api/actions/send"`) {
+	if body := c.d.get("boss", "/offers/1", 200); !strings.Contains(body, "<h1>One of our Offers</h1>") || !strings.Contains(body, "Our buttons for offers") || strings.Contains(body, `action="/api/actions/send"`) {
+		t.Fatal(body)
+	}
+	// The promise in STABILITY.md: frames load this address.
+	if body := c.d.get("boss", "/drawn.css", 200); !strings.Contains(body, "--drawn-brand") {
 		t.Fatal(body)
 	}
 }

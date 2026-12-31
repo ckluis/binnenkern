@@ -6,7 +6,7 @@ A Go framework for business applications. Describe what a record means, who owns
 
 **Preview release** · [Website](https://ckluis.github.io/binnenkern/) · [MIT](LICENSE) · [ERP example](https://github.com/ckluis/binnenkern-erp)
 
-Use fictional data for evaluation. Catalog formats, APIs and the Go embedding interface can change. No long-term support or compatibility window has been established. See [security boundaries](SECURITY.md) and [deployment choices](docs/TENANCY.md).
+Use fictional data for evaluation. Formats, APIs and the Go interface [stay compatible between versions](docs/STABILITY.md), and tests check that. There is no long-term support. See [security boundaries](SECURITY.md) and [deployment choices](docs/TENANCY.md).
 
 ## Operate across customers and countries
 
@@ -114,6 +114,8 @@ Open [Books](http://127.0.0.1:8188/app/books). Change the markup in `my-books/co
 | How do I follow batches and serial numbers? | [Numbers, scanning and checks](docs/GUIDE.md#follow-batches-and-serial-numbers) |
 | How do I build a till or another fast entry screen? | [Enter lines fast](docs/GUIDE.md#enter-lines-fast) |
 | How does a page go on when the connection is down? | [Go on without a connection](docs/GUIDE.md#go-on-without-a-connection) |
+| Will my app and its API work with the next version? | [What stays the same](docs/STABILITY.md) |
+| How do I notice that a change breaks programs of others? | [Check your own application](docs/STABILITY.md#check-your-own-application) |
 | How do I notice when a role gains a permission? | [Save what every role may do](docs/GUIDE.md#save-what-every-role-may-do) |
 | Do my tests notice a wrong rule? | [Make deliberate mistakes](docs/GUIDE.md#make-deliberate-mistakes) |
 | How do I print an invoice? | [Print documents](docs/GUIDE.md#print-documents) |

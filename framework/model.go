@@ -217,6 +217,9 @@ type Condition struct {
 	Values    []string
 }
 type Config struct {
+	// Format is the version of the format these definitions are written in. None
+	// means the first.
+	Format int `json:"Format,omitempty"`
 	// OwnFields lets an administrator add fields. Shelved holds the ones that
 	// are put away with their values.
 	OwnFields *OwnFields         `json:"OwnFields,omitempty"`
@@ -729,7 +732,10 @@ func load(path string, out any) error {
 	if e != nil {
 		return e
 	}
-	if e = strictJSON(b, out); e != nil {
+	if e = checkFormat(b, out); e == nil {
+		e = strictJSON(b, out)
+	}
+	if e != nil {
 		return fmt.Errorf("%s: %w", path, e)
 	}
 	return nil

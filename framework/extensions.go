@@ -289,6 +289,8 @@ func (a *Engine) enforceState(r Resource, old, x Row, transition bool, action st
 // Package overlays are declarative and additive. Equal definitions are
 // reusable, a conflicting tenant customization requires manual reconciliation.
 type Package struct {
+	// Format is the version of the format this package is written in.
+	Format            int `json:",omitempty"`
 	Application, Name string
 	Entities          []Resource
 	Lifecycles        map[string]Lifecycle

@@ -188,7 +188,7 @@ func (a *Engine) openapi(editor bool) Row {
 		paths["/api/measure"] = Row{"post": Row{"operationId": "convert_measure", "requestBody": Row{"required": true, "content": Row{"application/json": Row{"schema": measureSchema()}}}, "responses": Row{"200": Row{"description": "Exact pair conversion with provenance"}}}}
 	}
 	a.describeOperations(paths, editor)
-	return Row{"openapi": "3.1.0", "info": Row{"title": a.config.Name, "version": "1.0.0", "x-catalog-version": a.version}, "paths": paths, "components": Row{"schemas": defs}}
+	return Row{"openapi": "3.1.0", "info": Row{"title": a.config.Name, "version": "1.0.0", "x-format": FormatVersion, "x-catalog-version": a.version}, "paths": paths, "components": Row{"schemas": defs}}
 }
 func tool(name, desc string, in Row) Row {
 	return Row{"name": name, "description": desc, "inputSchema": in}
@@ -796,6 +796,9 @@ func (a *Engine) client(editor bool) string {
 			}
 			if f.Optional {
 				typ += " | null"
+			}
+			if a.retired("field:" + f.Name) {
+				out.WriteString("  /** @deprecated */\n")
 			}
 			fmt.Fprintf(&out, "  %s: %s\n", f.Name, typ)
 		}

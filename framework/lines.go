@@ -645,6 +645,7 @@ func plural(n int, noun string) string {
 func (a *Engine) shape(r Resource, op string) Row {
 	out := r.shape(op)
 	props := out["properties"].(Row)
+	a.markRetiredFields(props)
 	for _, route := range a.linesOf(r.Route) {
 		l := a.config.Lines[route]
 		child := a.public(*a.resource(route), a.policy == nil)
@@ -669,6 +670,7 @@ func (a *Engine) shape(r Resource, op string) Row {
 			}
 			text = "The complete lines in order. On an update a line left out is removed. Leave the property out to keep the current lines."
 		}
+		a.markRetiredFields(fields)
 		props[route] = Row{"type": "array", "description": text, "items": item, "minItems": l.Minimum, "maxItems": l.limit()}
 		if op == "create" && l.Minimum > 0 || op == "read" {
 			req, _ := out["required"].([]string)

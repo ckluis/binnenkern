@@ -1,0 +1,155 @@
+command "api"
+command "augment"
+command "check"
+command "dev"
+command "diff"
+command "doctor"
+command "export"
+command "fleet"
+command "history"
+command "impact"
+command "inspect"
+command "install"
+command "migrate"
+command "mistakes"
+command "new"
+command "package"
+command "plan"
+command "publish"
+command "receive"
+command "resource"
+command "rights"
+command "rollback"
+command "test"
+command "validate"
+command "verify"
+command "words"
+command "workspaces"
+flag -adopt-db of binnenkern, Bool
+flag -all of binnenkern, Bool
+flag -app of binnenkern api, String
+flag -app of binnenkern mistakes, String
+flag -app of binnenkern rights, String
+flag -app of binnenkern words, String
+flag -app of binnenkern, String
+flag -app-prefix of binnenkern, String
+flag -base of binnenkern, Int64
+flag -catalog of binnenkern, String
+flag -catalog-key of binnenkern, String
+flag -check of binnenkern, Bool
+flag -company of binnenkern, String
+flag -compare of binnenkern api, String
+flag -compare of binnenkern rights, String
+flag -consumer of mirror, String
+flag -files of binnenkern, String
+flag -fleet of binnenkern, String
+flag -fleet-capacity of binnenkern, Int
+flag -fleet-sweep of binnenkern, Duration
+flag -impact of binnenkern, String
+flag -import-state of binnenkern, Bool
+flag -init-db of binnenkern, Bool
+flag -inputs of binnenkern, String
+flag -inspect of binnenkern, Bool
+flag -invite of binnenkern, String
+flag -invite-person of binnenkern, Int
+flag -invite-role of binnenkern, String
+flag -json of binnenkern, Bool
+flag -language of binnenkern words, String
+flag -limit of binnenkern mistakes, Duration
+flag -list of binnenkern mistakes, Bool
+flag -mail of binnenkern receive, String
+flag -max-resident-rows of binnenkern, Int
+flag -only of binnenkern mistakes, String
+flag -out of mirror, String
+flag -port of binnenkern, Int
+flag -port of mirror, Int
+flag -previous of binnenkern, String
+flag -protect of binnenkern, Bool
+flag -read-api of binnenkern, Bool
+flag -ready of binnenkern, Bool
+flag -replay-privacy of binnenkern, Bool
+flag -revision of binnenkern, Int
+flag -rights of binnenkern mistakes, String
+flag -sample of binnenkern mistakes, Int
+flag -save of binnenkern api, String
+flag -save of binnenkern rights, String
+flag -save of binnenkern words, Bool
+flag -server of binnenkern receive, String
+flag -server of binnenkern, String
+flag -signup of binnenkern workspaces, String
+flag -signup of binnenkern, String
+flag -since of binnenkern mistakes, String
+flag -snapshot of binnenkern, String
+flag -subscribe of binnenkern, String
+flag -totals of binnenkern, String
+flag -until of binnenkern, String
+flag -verify of binnenkern, Bool
+flag -version of binnenkern, Int64
+flag -workers of binnenkern mistakes, Int
+setting deployment.Accounts bool
+setting deployment.Address string
+setting deployment.AppPrefix string
+setting deployment.Bootstrap string
+setting deployment.DatabaseEnv string
+setting deployment.DestinationFile string
+setting deployment.Dir string
+setting deployment.ErasureDirectory string
+setting deployment.FileDirectory string
+setting deployment.IdentityFile string
+setting deployment.KeepRows int
+setting deployment.KeyDirectory string
+setting deployment.MailFile string
+setting deployment.MaxResidentRows int
+setting deployment.ProviderFile string
+setting deployment.Snapshot string
+setting deployment.StrictText bool
+setting deployment.Tenant string
+setting signUpFile.Address string
+setting signUpFile.Daily int
+setting signUpFile.DatabaseEnv string
+setting signUpFile.Directory string
+setting signUpFile.Domain string
+setting signUpFile.Each int
+setting signUpFile.Most int
+setting signUpFile.Prefix string
+setting signUpFile.Reserved []string
+setting signUpFile.Workspace struct{Dir, AppPrefix, MailFile string; MaxResidentRows, KeepRows int; StrictText bool}
+variable BINNENKERN_ACCOUNTS
+variable BINNENKERN_ADDRESS
+variable BINNENKERN_APP_PREFIX
+variable BINNENKERN_ASSISTANT
+variable BINNENKERN_CALLS
+variable BINNENKERN_CALLS_ADDRESS
+variable BINNENKERN_CALLS_RELAY
+variable BINNENKERN_CALLS_RELAY_CERTIFICATE
+variable BINNENKERN_CALLS_RELAY_KEY
+variable BINNENKERN_CALLS_RELAY_LISTEN
+variable BINNENKERN_DATABASE_URL
+variable BINNENKERN_DESTINATIONS
+variable BINNENKERN_DISABLE_OBSERVATION
+variable BINNENKERN_ERASURE_DIRECTORY
+variable BINNENKERN_FILES
+variable BINNENKERN_FIXED_PAGES
+variable BINNENKERN_IDENTITIES
+variable BINNENKERN_INSIDE_SERVICES
+variable BINNENKERN_KEEP_ROWS
+variable BINNENKERN_KEY_DIRECTORY
+variable BINNENKERN_LOCALE
+variable BINNENKERN_MAIL
+variable BINNENKERN_MAIL_ADDRESSES
+variable BINNENKERN_MODEL_ADDRESSES
+variable BINNENKERN_OPERATORS
+variable BINNENKERN_PASSWORD
+variable BINNENKERN_PAYMENT_ADDRESSES
+variable BINNENKERN_PRIVACY_KEY
+variable BINNENKERN_PROVIDER
+variable BINNENKERN_RATES_ADDRESS
+variable BINNENKERN_READER_OWNER
+variable BINNENKERN_READER_TOKEN
+variable BINNENKERN_RELEASE
+variable BINNENKERN_SCHEDULES
+variable BINNENKERN_SIGNUP
+variable BINNENKERN_STRICT_TEXT
+variable BINNENKERN_TENANT
+variable BINNENKERN_TOKEN
+variable BINNENKERN_URL

@@ -262,6 +262,14 @@ func readVersion(ctx context.Context, tx *sql.Tx, key string, id int64) (Snapsho
 	if err := tx.QueryRowContext(ctx, "SELECT ver_digest FROM kern.version_ver WHERE ver_id=$1 AND ver_app_fk=$2", id, key).Scan(&digest); err != nil {
 		return s, err
 	}
+	// The number comes first, because the rest can hold words of a later version.
+	var settings []byte
+	if err := tx.QueryRowContext(ctx, "SELECT def_value FROM kern.definition_def WHERE def_ver_fk=$1 AND def_kind='Settings'", id).Scan(&settings); err != nil && err != sql.ErrNoRows {
+		return s, err
+	}
+	if err := checkFormat(settings, &s.Config); err != nil {
+		return s, err
+	}
 	rows, err := tx.QueryContext(ctx, `SELECT ent_route,ent_table,ent_alias,fld_name,fld_key,fld_type,fld_label,fld_description,fld_unit,fld_private,fld_optional,coalesce(rel_target,''),fld_rules
  FROM kern.entity_ent JOIN kern.field_fld ON ent_route=fld_entity AND ent_ver_fk=fld_ver_fk
  LEFT JOIN kern.relationship_rel ON rel_field=fld_name AND rel_ver_fk=fld_ver_fk

@@ -691,6 +691,10 @@ go run ./cmd/binnenkern rights -app my-app -compare my-app/rights.txt
 
 Keep the file next to the application. `-compare` prints a plus for what is new, a minus for what is gone, and exits with 1 when anything differs. A pull request that gives a role one more permission then shows that line. In Go, use `Engine.Rights` and `Engine.CompareRights`.
 
+### Keep the API of your application the same
+
+`binnenkern api -app my-app -save my-app/api.txt` writes down what programs can ask of an application and what they get. With `-compare` it says which changes would break them. [What stays the same](STABILITY.md#check-your-own-application) explains the list, how to announce that something will go, and what Binnenkern itself promises.
+
 ### Make deliberate mistakes
 
 Rules are data, so the framework can break them one at a time and see whether anything notices:

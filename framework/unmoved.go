@@ -16,7 +16,7 @@ import (
 // may do. They decide nothing about the records that are there. Whatever is
 // not in this list, and not looked at below, counts for every record.
 var aboutPeople = []string{
-	"Name", "Home", "Topics", "Reports", "ReportPages", "Policies", "Everyone", "ComponentLabels", "Presentation", "Notices", "Checks", "Stewards",
+	"Format", "Name", "Home", "Topics", "Reports", "ReportPages", "Policies", "Everyone", "ComponentLabels", "Presentation", "Notices", "Checks", "Stewards",
 	"SavedViews", "Prints", "Homes", "OwnReports", "OwnPages", "Imports", "Inbox", "Translations", "Languages", "Aliases", "FieldTerms", "DefaultSort", "Actions",
 	"Statements", "Suggestions", "FeedbackWorkflows", "Arrangements", "Discussions", "Writing", "Canvas", "Calls", "Assistant", "Calendar", "Files",
 	"Mail", "Portal", "SignUp", "Schedules", "Automations", "SaveRules", "Evaluations", "Budgets", "Offers", "Deliveries", "Forecasts", "Envelopes", "Analyses",
