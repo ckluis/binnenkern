@@ -877,6 +877,80 @@ func TestMailboxSignInTwoServers(t *testing.T) {
 	x.app(ada, "google")
 }
 
+// Two servers need a new pass at the same moment, and the provider ends a sign-in
+// that comes twice. One of them renews it, and the other goes on with that.
+func TestMailboxSignInRenewedAtOnce(t *testing.T) {
+	if os.Getenv("BK_ACCOUNTS_TEST_DATABASE") == "" {
+		t.Skip("requires disposable postgres")
+	}
+	x := newMaker(t)
+	p, ada, _ := mailPorch(t, x, nil)
+	x.app(ada, "microsoft")
+	x.connects(ada, "microsoft", "connected", "box", "1", "days", "3")
+	other, e := Open(p.o)
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer other.Close()
+	other.stopSigned()
+	<-other.signedDone
+	servers := []*Engine{p.a, other}
+	of := func(a *Engine) *mailAccess {
+		b, e := a.mailBook()
+		if e != nil || b.Boxes[1] == nil {
+			t.Fatal(e)
+		}
+		return b.Boxes[1]
+	}
+	x.breaks(func(_ http.ResponseWriter, r *http.Request) bool {
+		if r.URL.Path == "/tokens" {
+			time.Sleep(100 * time.Millisecond)
+		}
+		return false
+	})
+	for range 5 {
+		var all sync.WaitGroup
+		for _, a := range servers {
+			a.signedMail.work.Lock()
+			clear(a.signedMail.passes)
+			a.signedMail.work.Unlock()
+			access := of(a)
+			all.Go(func() {
+				if _, e := a.mailToken(t.Context(), 1, access, ""); e != nil {
+					t.Error(e)
+				}
+			})
+		}
+		all.Wait()
+	}
+	p.a.signedMail.mu.Lock()
+	p.a.signedMail.read = time.Time{}
+	p.a.signedMail.mu.Unlock()
+	if y := of(p.a); y.Ended || !y.Renewing.IsZero() {
+		t.Fatal("it ended, or is still being renewed: ", y.Ended, y.Renewing)
+	}
+
+	// A server that stopped halfway keeps it from the others for a short time.
+	if e = p.a.changeMailBook(func(b *mailBook, _ *Engine) error {
+		b.Boxes[1].Renewing = time.Now().Add(700 * time.Millisecond)
+		return nil
+	}); e != nil {
+		t.Fatal(e)
+	}
+	soon, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
+	defer cancel()
+	access := of(other)
+	other.signedMail.work.Lock()
+	clear(other.signedMail.passes)
+	other.signedMail.work.Unlock()
+	if _, e = other.mailToken(soon, 1, access, ""); e == nil {
+		t.Fatal("it does not wait for the other server")
+	}
+	if _, e = other.mailToken(t.Context(), 1, access, ""); e != nil {
+		t.Fatal("it is kept away for good: ", e)
+	}
+}
+
 // The days that somebody chose hold, also after more days before, and what the
 // provider does not hand over is tried again, however old it is.
 func TestMailboxSignInDaysGoogle(t *testing.T)    { mailboxDays(t, "google") }

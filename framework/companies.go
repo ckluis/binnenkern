@@ -71,6 +71,10 @@ type Company struct {
 	Books string `json:"books,omitempty"`
 }
 
+// errNotOpen is of a company that did not open a moment ago. It is there, so it
+// is not the same as one that nobody knows.
+var errNotOpen = errors.New("the company did not open, and is tried again in a moment")
+
 // group holds the companies that this process serves.
 type group struct {
 	main *Engine
@@ -81,7 +85,9 @@ type group struct {
 	members map[string]*Engine
 	doors   map[string]http.Handler
 	retry   map[string]time.Time
-	closed  bool
+	// late has those of them that exist and did not open.
+	late   map[string]bool
+	closed bool
 	// words start the addresses of the companies, as far as a page knows them.
 	words atomic.Pointer[[]string]
 	// dealing lets one at a time carry dealings over, and waiting tells that
@@ -322,19 +328,31 @@ func (g *group) listed() ([]Company, error) {
 // member opens a company at its first use. The caller holds no lock.
 func (g *group) member(word string) (*Engine, http.Handler, error) {
 	// known tells also whether there is no use in trying to open it now.
+	var no error
 	known := func() (*Engine, http.Handler, bool) {
 		g.mu.Lock()
 		defer g.mu.Unlock()
+		if no = missing; g.late[word] && !g.closed {
+			no = errNotOpen
+		}
 		return g.members[word], g.doors[word], g.members[word] != nil || g.closed || time.Now().Before(g.retry[word])
 	}
-	later := func(wait time.Duration) {
+	later := func(wait time.Duration, there bool) {
 		g.mu.Lock()
 		defer g.mu.Unlock()
 		// Somebody who tries addresses does not ask the database each time.
 		if len(g.retry) > 1000 {
 			clear(g.retry)
+			clear(g.late)
 		}
-		g.retry[word] = time.Now().Add(wait)
+		if g.late == nil {
+			g.late = map[string]bool{}
+		}
+		if g.retry[word] = time.Now().Add(wait); there {
+			g.late[word] = true
+		} else {
+			delete(g.late, word)
+		}
 	}
 	m, door, done := known()
 	if !done {
@@ -343,7 +361,7 @@ func (g *group) member(word string) (*Engine, http.Handler, error) {
 		m, door, done = known()
 	}
 	if done && m == nil {
-		return nil, nil, missing
+		return nil, nil, no
 	} else if done {
 		return m, door, nil
 	}
@@ -355,7 +373,7 @@ func (g *group) member(word string) (*Engine, http.Handler, error) {
 	at := slices.IndexFunc(list, func(c Company) bool { return c.Word == word })
 	if at < 0 {
 		// Whoever adds it now comes after this, and lets it open at once.
-		later(time.Second)
+		later(time.Second, false)
 	}
 	free()
 	// Whoever added it may have opened it meanwhile.
@@ -370,7 +388,7 @@ func (g *group) member(word string) (*Engine, http.Handler, error) {
 		m, e = Open(o)
 	}
 	if e != nil {
-		later(10 * time.Second)
+		later(10*time.Second, true)
 		return nil, nil, e
 	}
 	door = m.Handler()
@@ -378,6 +396,7 @@ func (g *group) member(word string) (*Engine, http.Handler, error) {
 	closed := g.closed
 	if !closed {
 		g.members[word], g.doors[word] = m, door
+		delete(g.late, word)
 	}
 	g.mu.Unlock()
 	if closed {
@@ -441,7 +460,10 @@ func (g *group) handler(first http.Handler) http.Handler {
 		case errors.Is(e, missing):
 			first.ServeHTTP(w, r)
 		default:
-			log.Printf("Company %s: %v", head, e)
+			if !errors.Is(e, errNotOpen) {
+				log.Printf("Company %s: %v", head, e)
+			}
+			w.Header().Set("Retry-After", "10")
 			http.Error(w, "This company cannot be opened now. Try again in a moment.", http.StatusServiceUnavailable)
 		}
 	})
@@ -1162,6 +1184,7 @@ func (a *Engine) addCompany(name, word, books string, worth float64) (string, er
 	a.group.know(s.Companies)
 	a.group.mu.Lock()
 	delete(a.group.retry, word)
+	delete(a.group.late, word)
 	if kept {
 		a.group.members[word], a.group.doors[word] = m, m.Handler()
 	}

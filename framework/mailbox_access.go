@@ -74,6 +74,9 @@ type mailAccess struct {
 	Ended bool   `json:"ended,omitempty"`
 	Why   string `json:"why,omitempty"`
 	Left  bool   `json:"left,omitempty"`
+	// Renewing is until when one server has the sign-in renewed. A provider can
+	// take it back when two of them bring the same one.
+	Renewing time.Time `json:"renewing,omitzero"`
 }
 
 // mailOwed starts where a sign-in stopped, and is over when a later one has read
@@ -417,6 +420,62 @@ func (a *Engine) appCodes(p *mailMaker, client string) (app *mailApp, secret str
 	return
 }
 
+// renewFor is longer than a provider can take to renew a sign-in.
+const renewFor = 40 * time.Second
+
+// takeSignIn gives the sign-in of a mailbox to renew. Of several servers one at
+// a time has it, until mark at most. The others wait, and then find the newest.
+func (a *Engine) takeSignIn(ctx context.Context, p *mailMaker, box int, x *mailAccess) (token string, mark time.Time, e error) {
+	closed := fmt.Errorf("This server cannot read the sign-in of this mailbox. Sign in again when this stays.")
+	of := func(b *mailBook) (*mailAccess, error) {
+		if y := b.Boxes[box]; y != nil && y.At.Equal(x.At) && !y.Ended {
+			return y, nil
+		}
+		return nil, errSignedOut
+	}
+	if a.db == nil {
+		token, e = a.unsealed(func(b *mailBook) (string, error) {
+			y, e := of(b)
+			if e != nil {
+				return "", e
+			}
+			return a.accessToken(box, y, y.Token, false)
+		})
+		if e != nil && !errors.Is(e, errSignedOut) {
+			e = closed
+		}
+		return
+	}
+	for {
+		busy := false
+		now := time.Now()
+		mark = now.Add(renewFor).Round(0)
+		e = a.changeMailBook(func(b *mailBook, key *Engine) error {
+			y, e := of(b)
+			if e != nil {
+				return e
+			}
+			// A time that is too far away is of a server with another clock.
+			if busy = y.Renewing.After(now) && y.Renewing.Before(now.Add(2*renewFor)); busy {
+				return conflict
+			}
+			if token, e = key.accessToken(box, y, y.Token, false); e != nil {
+				return closed // Another server may be able to, so this does not end it.
+			}
+			y.Renewing = mark
+			return nil
+		})
+		if !busy {
+			return
+		}
+		select {
+		case <-ctx.Done():
+			return "", mark, fmt.Errorf("%s cannot be reached.", p.name)
+		case <-time.After(200 * time.Millisecond):
+		}
+	}
+}
+
 // mailToken gives a pass for the provider, and asks for a new one when the old
 // one is over or was refused.
 func (a *Engine) mailToken(ctx context.Context, box int, x *mailAccess, refused string) (string, error) {
@@ -439,34 +498,36 @@ func (a *Engine) mailToken(ctx context.Context, box int, x *mailAccess, refused 
 	if e != nil {
 		return "", e
 	}
-	token, e := a.unsealed(func(b *mailBook) (string, error) {
-		now := b.Boxes[box]
-		if now == nil || !now.At.Equal(x.At) || now.Ended {
-			return "", errSignedOut
-		}
-		return a.accessToken(box, now, now.Token, false)
-	})
-	if e != nil {
-		if errors.Is(e, errSignedOut) {
-			return "", e
-		}
-		// Another server may be able to, so this does not end it.
-		return "", fmt.Errorf("This server cannot read the sign-in of this mailbox. Sign in again when this stays.")
-	}
-	got, e := a.askToken(ctx, p, app, secret, url.Values{"grant_type": {"refresh_token"}, "refresh_token": {token}, "scope": {strings.Join(p.scopes(x.Send), " ")}})
+	token, mark, e := a.takeSignIn(ctx, p, box, x)
 	if e != nil {
 		return "", e
 	}
-	if got.Refresh != "" && got.Refresh != token {
-		// The provider replaces it. Losing the new one would end the sign-in later.
-		if e = a.changeMailBook(func(b *mailBook, key *Engine) (e error) {
-			if y := b.Boxes[box]; y != nil && y.At.Equal(x.At) && !y.Ended {
-				y.Token, e = key.accessToken(box, y, got.Refresh, true)
+	got, e := a.askToken(ctx, p, app, secret, url.Values{"grant_type": {"refresh_token"}, "refresh_token": {token}, "scope": {strings.Join(p.scopes(x.Send), " ")}})
+	renewed := ""
+	if e == nil && got.Refresh != token {
+		renewed = got.Refresh
+	}
+	if renewed != "" || !mark.IsZero() {
+		// The provider can replace it. Losing the new one would end the sign-in
+		// later.
+		if e := a.changeMailBook(func(b *mailBook, key *Engine) (e error) {
+			y := b.Boxes[box]
+			if y == nil || !y.At.Equal(x.At) {
+				return nil
+			}
+			if y.Renewing.Equal(mark) {
+				y.Renewing = time.Time{}
+			}
+			if renewed != "" && !y.Ended {
+				y.Token, e = key.accessToken(box, y, renewed, true)
 			}
 			return
-		}); e != nil {
+		}); e != nil && renewed != "" {
 			log.Printf("Mailbox %d: the renewed sign-in could not be saved", box)
 		}
+	}
+	if e != nil {
+		return "", e
 	}
 	c.work.Lock()
 	c.passes[box] = mailPass{got.Access, time.Now().Add(got.lasts()), x.At}

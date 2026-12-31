@@ -660,3 +660,36 @@ func TestCompaniesDealAroundABrokenOne(t *testing.T) {
 		t.Fatal(got("quay"), " and ", got("harbour"), " arrived in the end")
 	}
 }
+
+// A company that does not open now says so, and is not one that nobody knows.
+func TestCompaniesThatDoNotOpenYet(t *testing.T) {
+	if os.Getenv("BK_COMPANIES_TEST_DATABASE") != "" {
+		t.Skip("changes files")
+	}
+	a, _, o := associated(t)
+	a.do("POST", "/api/companies", `{"name":"Quay","word":"quay"}`, 200)
+	their := ""
+	_ = filepath.WalkDir(filepath.Dir(o.File), func(path string, d os.DirEntry, e error) error {
+		if e == nil && !d.IsDir() && strings.HasSuffix(path, "quay.json") {
+			their = path
+		}
+		return e
+	})
+	if their == "" {
+		t.Fatal("no file of the new company")
+	}
+	if e := errors.Join(os.Rename(their, their+".kept"), os.Mkdir(their, 0o700)); e != nil {
+		t.Fatal(e)
+	}
+	for range 3 {
+		if s := a.do("GET", "/quay/api/buys", "", 503); !strings.Contains(s, "Try again in a moment") {
+			t.Fatal(s)
+		}
+	}
+	a.do("GET", "/key/api/buys", "", 404)
+	if e := errors.Join(os.Remove(their), os.Rename(their+".kept", their)); e != nil {
+		t.Fatal(e)
+	}
+	time.Sleep(10 * time.Second)
+	a.do("GET", "/quay/api/buys", "", 200)
+}
