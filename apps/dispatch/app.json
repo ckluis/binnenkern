@@ -203,6 +203,7 @@
     }
   },
   "Name": "Relay",
+  "Drawn": ["technicians"],
   "Home": "/board",
   "ReportPages": {
     "orders": "/board"

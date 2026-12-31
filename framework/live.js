@@ -390,7 +390,8 @@ async function refresh(force=false,news){
   // What somebody is still writing, such as a note, stays.
   if(force)remember(current)
   current.replaceWith(fresh)
-  if(force){hydrateLines(fresh);restoreDrafts(fresh);syncReferences(fresh)}
+  if(force){hydrateLines(fresh);restoreDrafts(fresh)}
+  syncReferences(fresh)
   fresh.scrollLeft=x;fresh.scrollTop=y
   if(offsets)one('[data-scroll]',fresh)?.scrollTo(...offsets)
  }
@@ -1173,7 +1174,7 @@ function shortcuts(){
  box.showModal()
 }
 const quickSearch=()=>all('main input[type=search],main [data-filter]').find(x=>x.offsetParent&&!x.closest('dialog,[popover]'))
-const createLink=()=>all('a[href*="/create?"]').find(x=>x.offsetParent&&!x.closest('dialog,[popover]'))
+const createLink=()=>all('a[href*="/create?"],a[href*="?new=yes"],a[href*="&new=yes"]').find(x=>x.offsetParent&&!x.closest('dialog,[popover]'))
 // A box that a key opens takes the focus, so that the keyboard goes on in it.
 const pressed=button=>{
  button.click()
@@ -1243,8 +1244,10 @@ function syncReferences(root){
  for(const select of all('select[data-parent]',root)){
   const parent=select.form.elements.namedItem(select.dataset.parent)
   if(!parent)continue
+  // A link to something out of sight stays until its parent changes.
+  select.dataset.was??=parent.value
   for(const option of select.options){
-   const hide=!!option.value&&option.dataset.ref!==parent.value
+   const hide=!!option.value&&('kept' in option.dataset?select.dataset.was:option.dataset.ref)!==parent.value
    option.disabled=option.hidden=hide
    if(hide&&option.selected)select.value=''
   }

@@ -554,7 +554,7 @@ A number that somebody types or scans can name a record too, such as the number 
 
 A date can end after a number of months, such as a warranty: `"ends": {"from": "eqp_sold", "months": "eqp_months"}`.
 
-`"Named": "{bin_prd_fk} in {bin_whs_fk}"` in `Presentation` puts a title together from fields for records without a name of their own.
+`"Named": "{bin_prd_fk} in {bin_whs_fk}"` in `Presentation` puts a title together from fields for records without a name of their own. With nothing between the fields, as in `"{cpm_led_fk}{cpm_con_fk}"`, the first one that is filled in is the title.
 
 ### Reach a state in more than one way
 
@@ -1092,6 +1092,38 @@ The settings page sends its changes to `/api/own-lists`:
 Put `keys` in `data-keys` around it and `put` in `data-put` on each lane or day, and make the cards with `moves` draggable. Dragging then saves, with a way back. For a record with a last day, `data-put-also` names that field, `data-until` has its value and `data-length` the days between, so that it stays as long as it was. The ERP has both in `own-board.html` and `own-calendar.html`.
 
 `roles` says who works with it, such as `{"sales": "write", "support": "read", "rep": "own"}`. With `own`, people see and change only the records they own. Everybody else does not see the list. With several companies each one has records of its own, unless the list is `shared`. That can’t change later.
+
+### Let the framework draw the pages of a list
+
+Not every list deserves a page of its own. Name such lists in `Drawn`, and the framework draws them:
+
+```json
+"Drawn": ["technicians", "arrivals"]
+```
+
+Each gets three pages at once. `/technicians` is the list, with search, views, sorting, filters and buttons for several records together. `/technicians/1` is the record, with its fields, lines, files, discussion, activity and the records of other lists that link to it. `/technicians?new=yes` and `/technicians/1?edit=yes` are the form, with an editor for lines that adds up while somebody types. Files and discussions show when the application has them.
+
+The record has a button for each action the person can take now, with a form for what the action asks: values, choices, amounts per line and records to tie. The buttons of automations stand next to them. Roles reach these pages through `Pages`, `Create` and `Edit` like any other page, and see the fields and actions they have.
+
+`Presentation` decides what shows. `List` names the columns, `Columns` or `Short` the fields of the form next to those that every record needs, `Actions` the order of the buttons, and `State`, `Totals` and `Value` what the record shows besides its form.
+
+A list with a page file cannot be in `Drawn`, and neither can lines, the bookkeeping of the framework, or a list with one record from `Singles`. The application refuses to start then and names the list. To draw a page yourself, add the file and take the name out.
+
+You can change a part without giving up the rest:
+
+- Set colors on `:root` with `--drawn-brand`, `--drawn-fill`, `--drawn-ink`, `--drawn-dim`, `--drawn-edge`, `--drawn-soft`, `--drawn-page` and `--drawn-round`. The style sheet of your own frame does that.
+- Put your own menu and head around the pages with `pages/_drawn/index.html` and `pages/_drawn/[id].html`, where `:list` stands for the name of the list. Load `/drawn.css` there, and use `<drawn-list></drawn-list>` and `<drawn-record></drawn-record>` for the content.
+- Replace one part with a component of the same name: `drawn-menu`, `drawn-list`, `drawn-selection`, `drawn-record`, `drawn-actions`, `drawn-form`, `drawn-field`, `drawn-value` or `drawn-line`.
+
+| Function | What it gives |
+|---|---|
+| `drawnLists` | `name` of the application, and in `lists` the drawn lists this person can open, with `route`, `name` and `current`. |
+| `drawnFields .route` | The parts of a record with their `fields`, like `recordParts`, with the amounts and states that the list shows. |
+| `drawnForm .route .id` | The parts of the form. |
+| `drawnColumns "order_lines"` | The fields of a line. |
+| `connected .route .id` | The records of other lists that point at this one, in the shape of `linkedHere`, with the address of a new one in `add`. |
+
+Relay draws its technicians this way. The ERP keeps its own frame around 18 lists, such as arrivals and finished goods.
 
 ### Let an administrator arrange forms
 

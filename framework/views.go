@@ -515,6 +515,8 @@ func (v *view) functions(ctx Row) template.FuncMap {
 		"position": func(i int) int { return i + 1 },
 		"latest":   v.latest,
 		"sourceOf": v.sourceLinks,
+		// These are for the pages that the framework draws itself.
+		"drawnLists": v.drawnLists, "drawnColumns": v.drawnColumns, "drawnPicker": v.drawnPicker, "drawnAttached": v.drawnAttached, "drawnFields": v.drawnFields, "drawnForm": v.drawnForm, "connected": v.connected, "numeric": func(f Field) bool { return numeric(&f) },
 		"spares": func(n, from int) []int {
 			out := make([]int, max(0, min(n, 20)))
 			for i := range out {

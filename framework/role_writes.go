@@ -141,6 +141,10 @@ func (a *Engine) checkRoleInput(r Resource, id int, in Row) error {
 			if f.Ref == "" || v == nil || f.None != "" && v == 0.0 || old != nil && old[f.Key] == v {
 				continue
 			}
+			// Leaving the field out gives a new record the same link.
+			if (old == nil || old["id"] == nil) && !f.Optional && f.From == "" && f.Default != nil && fmt.Sprint(f.Default) == fmt.Sprint(v) {
+				continue
+			}
 			if n := num(v); v != float64(n) || a.state.find(f.Ref, n) == nil {
 				return fmt.Errorf("%s: %w", f.Label, missing)
 			}
@@ -216,6 +220,9 @@ func (a *Engine) opens(page string) bool {
 			return false
 		}
 		page = listPages
+	}
+	if a.main().drawn(page) {
+		return true
 	}
 	c := &a.main().sources
 	c.mu.Lock()

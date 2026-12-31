@@ -308,7 +308,7 @@ func (root *Engine) Handler() http.Handler {
 			root.observeHTTP(meter, r, id, !reader)
 			return
 		}
-		if path != "/api/revision" && path != "/live.js" && path != "/early.js" && path != "/commands.css" && path != "/print.css" && path != "/print.js" && path != "/studio.css" && path != "/access" && path != "/my_access" {
+		if path != "/api/revision" && path != "/live.js" && path != "/early.js" && path != "/commands.css" && path != "/drawn.css" && path != "/print.css" && path != "/print.js" && path != "/studio.css" && path != "/access" && path != "/my_access" {
 			root.beginObservation(meter, r, id)
 		}
 		if !readOnly && root.replayCommand(w, r) {
@@ -448,6 +448,10 @@ func (root *Engine) Handler() http.Handler {
 			case "/commands.css":
 				w.Header().Set("Content-Type", "text/css")
 				fmt.Fprint(w, commandsCSS, "\n", chartsCSS, "\n", calendarCSS, "\n", canvasCSS, "\n", mirrorCSS, "\n", cardsCSS)
+				return
+			case "/drawn.css":
+				w.Header().Set("Content-Type", "text/css; charset=utf-8")
+				fmt.Fprint(w, drawnCSS)
 				return
 			case "/early.js":
 				w.Header().Set("Content-Type", "text/javascript; charset=utf-8")

@@ -823,6 +823,9 @@ func (root *Engine) supportServes(w http.ResponseWriter, r *http.Request, x *sup
 	case "/commands.css":
 		text("text/css", commandsCSS+"\n"+chartsCSS+"\n"+calendarCSS+"\n"+canvasCSS+"\n"+mirrorCSS+"\n"+cardsCSS)
 		return
+	case "/drawn.css":
+		text("text/css", drawnCSS)
+		return
 	case "/early.js":
 		text("text/javascript", earlyJS)
 		return
@@ -985,12 +988,12 @@ const supportCSS = `#support-bar{position:sticky;top:0;z-index:2147483000;displa
 // companies and other systems.
 var supportOpen = strings.Fields(`
 	activeChildren activeFilters address adds affects analysis ancestors anyOf arrange asks available average barcode beyond books booksIn branches
-	businessZone canFigure canReport canState cardOf cell choice choices chosen closedThrough coalesce code columns combinations companyName count
-	couponWorks date daysOff daysSince decimal defaultValue dict difference editable enabled envelopes exact exploded field fieldname fields figures
+	businessZone canFigure canReport canState cardOf cell choice choices chosen closedThrough coalesce code columns combinations companyName connected count
+	couponWorks date daysOff daysSince decimal defaultValue dict difference drawnAttached drawnColumns drawnFields drawnForm drawnLists drawnPicker editable enabled envelopes exact exploded field fieldname fields figures
 	findCode first fixed float folds forced forecast formParts from fullDate goals groupBy groupTotals groups hasField highlights home
 	hoursSince href human id iff initials inputAmount items joined keep keys label laidOut languages latest layoutOf len lineName lineParent
 	lineReference lineRoutes lines linkedHere list listBoard listCalendar listFields listMode load lower lowerFirst may menuLists moment monthName
-	monthsOf naming nearest next noun number numberHistory numberHolders numberReach numberTrail numbersFor offers onCalendar orderBy outlook
+	monthsOf naming nearest next noun number numberHistory numberHolders numberReach numberTrail numbersFor numeric offers onCalendar orderBy outlook
 	ownFields ownLists ownRules page pageName party percent periodName periodRows periodSpan periods picker placedParts position prefix presentation prev
 	principal printable prior probability problem proofMissing proposals puts quarter quarters query ratio ready record recordParts recordTitle reference
 	relatable related relationWords relations report resource round roundNow rounded route rows running same scope search sentence sequence several

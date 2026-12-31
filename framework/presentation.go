@@ -283,7 +283,8 @@ func (a *Engine) titleFor(r Resource, x Row, reader bool) string {
 		return a.directName(peers)
 	}
 	if pattern := a.config.Presentation[r.Route].Named; pattern != "" {
-		known := true
+		// With nothing between them, the first field that is filled in names it.
+		known, either, first := true, namedField.ReplaceAllString(pattern, "") == "", ""
 		text := namedField.ReplaceAllStringFunc(pattern, func(m string) string {
 			f := r.field(m[1 : len(m)-1])
 			if f == nil {
@@ -293,13 +294,20 @@ func (a *Engine) titleFor(r Resource, x Row, reader bool) string {
 			v := x[f.Key]
 			if to := a.resource(f.Ref); f.Ref != "" && to != nil && v != nil {
 				if y := a.state.find(f.Ref, num(v)); y != nil {
-					return a.titleFor(*to, y, reader)
+					v = a.titleFor(*to, y, reader)
+				} else {
+					v = nil
 				}
-				v = nil
 			}
 			known = known && v != nil
+			if v != nil && first == "" {
+				first = plain(v)
+			}
 			return plain(v)
 		})
+		if either && first != "" {
+			return first
+		}
 		if known {
 			return text
 		}

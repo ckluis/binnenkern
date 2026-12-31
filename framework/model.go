@@ -224,6 +224,9 @@ type Config struct {
 	// Listed describes the lists that an administrator added, by resource. The
 	// history of the definitions keeps it here, next to the policies.
 	Listed map[string]OwnList `json:"Listed,omitempty"`
+	// Drawn names the lists without a page of their own. The framework draws a
+	// list, a record and a form for them, with every button the caller has.
+	Drawn []string `json:"Drawn,omitempty"`
 	// Layouts are the forms that an administrator arranged.
 	Layouts      map[string]Layout                 `json:"Layouts,omitempty"`
 	Rollouts     map[string]Rollout                `json:"Rollouts,omitempty"`
@@ -1362,6 +1365,9 @@ func (a *Engine) checkModel() error {
 		return err
 	}
 	if err := a.checkOwnPages(); err != nil {
+		return err
+	}
+	if err := a.checkDrawn(); err != nil {
 		return err
 	}
 	if err := a.checkOwnReports(); err != nil {

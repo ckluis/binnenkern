@@ -799,8 +799,8 @@ func (v *view) listCard(c PageCard, of int, out Row) error {
 	if a.opens(c.On) {
 		out["href"] = address("/"+c.On, q)
 	}
-	if c.Link != "" && a.mayWrite(c.On, false, a.policy == nil) && a.opens("create") {
-		out["add"] = "/create?" + url.Values{"resource": {c.On}, c.Link: {fmt.Sprint(of)}}.Encode()
+	if c.Link != "" && a.mayWrite(c.On, false, a.policy == nil) {
+		out["add"] = a.createPath(c.On, url.Values{c.Link: {fmt.Sprint(of)}})
 	}
 	return nil
 }

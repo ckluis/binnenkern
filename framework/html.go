@@ -204,6 +204,9 @@ func sharedText(key string, parse func() (*parsedTrees, error)) (*parsedTrees, e
 
 // hasPage reports whether the application has a file for a page.
 func (a *Engine) hasPage(name ...string) bool {
+	if a.main().drawn(strings.TrimSuffix(name[0], ".html")) {
+		return true
+	}
 	name[0] = pageFolder(name[0])
 	path := filepath.Join(append([]string{a.opt.Dir, "pages"}, name...)...)
 	fixed := a.main().opt.FixedPages
@@ -355,7 +358,11 @@ func (a *Engine) library(funcs template.FuncMap, files []componentFile) (map[str
 	}
 	c.mu.Unlock()
 	trees := map[string]*syntax.Tree{}
-	for _, f := range append([]componentFile{{name: "reference", data: []byte(referenceTemplate)}}, files...) {
+	builtin := []componentFile{{name: "reference", data: []byte(referenceTemplate)}}
+	if len(a.config.Drawn) > 0 {
+		builtin = append(builtin, componentFile{name: "drawn", data: []byte(drawnParts)})
+	}
+	for _, f := range append(builtin, files...) {
 		p, e := a.parsed(funcs, f.name, string(f.data))
 		if e != nil {
 			return nil, e
@@ -463,6 +470,9 @@ func (a *Engine) templates(v *view, ctx Row, fingerprint io.Writer) (*templates,
 	for _, f := range files {
 		fingerprint.Write(f.data)
 	}
+	if len(a.config.Drawn) > 0 {
+		io.WriteString(fingerprint, drawnParts)
+	}
 	trees, e := a.library(funcs, files)
 	if e != nil {
 		return nil, e
@@ -501,7 +511,13 @@ func (a *Engine) page(w http.ResponseWriter, r *http.Request, parts []string) {
 	if a.develops() {
 		saved = a.savedFiles()
 	}
-	b, e := os.ReadFile(filepath.Join(a.opt.Dir, "pages", file))
+	var b []byte
+	var e error
+	if a.main().drawn(parts[0]) {
+		b, e = a.drawnFile(parts[0], id)
+	} else {
+		b, e = os.ReadFile(filepath.Join(a.opt.Dir, "pages", file))
+	}
 	if os.IsNotExist(e) && id == 0 {
 		b, e = os.ReadFile(filepath.Join(a.opt.Dir, "pages", folder, "index.html"))
 	}
