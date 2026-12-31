@@ -4413,6 +4413,13 @@ Use separate databases and credentials per tenant. A [bounded fleet](TENANCY.md)
 
 The full server still keeps a working set for HTML, workflow decisions and validation. PostgreSQL coordinates decisions per application, checks revisions at commit and journals changed rows, actor, interface, business events and catalog version. Other processes apply missed record images. Concurrent requests can originate from different servers, but decisions serialize. This is a correctness boundary and a throughput limit. File mode has no shared lock or journal.
 
+#### Recordings that were kept too long
+
+With PostgreSQL, earlier versions could not delete a recording of a call: not when somebody pressed Delete, not when its days were over, and not when an applicant was forgotten whose meeting was recorded. Each of these said that it failed and changed nothing. Nobody could open a recording after its days either, but the encrypted file and its key stayed.
+
+- **Within a minute after the first start of this version, all recordings whose days are over are deleted for good.** In a workspace of a bounded fleet that nobody opens, a maintenance pass does it. That is what everybody in the call agreed to. After that only a backup from before the update has them.
+- Look on the page of the schedules for applicants whose data could not be deleted. The next daily run takes them along. What somebody asked for by hand has to be asked again. Nothing was half deleted, so that removes everything.
+
 #### Many people who save at once
 
 Every save is decided on its own, in the order in which it came, and sees all that was decided before it. Document numbers, stock, balances and closed months therefore come out as if people had saved one by one. What they share is the transaction. Saves that wait for each other go to PostgreSQL together, up to 64 saves or 25 milliseconds in one transaction, and the next one is decided while PostgreSQL writes the one before. Each save keeps its own revision, receipt and lines in the history.

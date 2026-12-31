@@ -46,6 +46,11 @@ The desk shows for each workspace what goes wrong in it, with a sentence for eve
 | Automations | Runs of the last seven days that failed | From one |
 | Automations that wait | Runs that wait between two steps. Those that should have gone on more than an hour ago, or did not start in that time, are late | From one that is late |
 | Schedules | Schedules whose last run left something undone | From one |
+| Mailboxes | Mailboxes that cannot be read | From one |
+| Outside calendars | Calendars of others that cannot be read | From one |
+| Online payments | Whether the payment provider gave no answer for more than an hour | At once |
+| Exchange rates | Whether the daily rates do not arrive | At once |
+| Between companies | Messages of one company to another that are on their way for more than an hour. Those that wait for an earlier one do not count | From one |
 | Server errors | Answers with a code of 500 or more in the last 24 hours, since the server started | From five |
 | Database | How often PostgreSQL could not do its work in those 24 hours, for example without room on the disk or without a free connection. A save that fails so gives a message and no server error, so it is counted apart | From one |
 | Last use | The last day on which somebody signed in, used a session that is still open, or saved something. The key of a program counts only when it saves. Where sign-ins come from a gateway or an identity file, only saving counts | Never |
