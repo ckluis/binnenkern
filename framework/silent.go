@@ -3,38 +3,50 @@ package binnenkern
 import (
 	"context"
 	"errors"
+	"maps"
 	"sync"
 	"time"
 )
 
-// Many workspaces can wait for the same server, such as that of the payment
+// Many workspaces can need the same server, such as that of the payment
 // provider. A maintenance pass visits them one by one, so a server that says
-// nothing would cost each of them its whole time. After one of them waited for
-// nothing, the others leave that server alone for a while. Then one asks again.
+// nothing would cost each of them its whole time. When two workspaces waited
+// for nothing, the others still ask, but do not wait long. Any answer ends
+// that, and so does some time, because a server can also be slow.
 
-// longestSilence is how long nobody asks a server that keeps saying nothing.
-const longestSilence = 10 * time.Minute
+const (
+	// hurriedFor is how long a workspace waits for a server that said nothing to
+	// two others.
+	hurriedFor = 3 * time.Second
+	// hushedFor is how long that lasts, and how far apart the two can be.
+	hushedFor = 10 * time.Minute
+)
 
+// silence is when each workspace last waited for nothing, and until when others
+// hurry.
 type silence struct {
-	until time.Time
-	times int
+	missed map[string]time.Time
+	until  time.Time
 }
 
 var hushed = struct {
 	sync.Mutex
-	of map[string]silence
-}{of: map[string]silence{}}
+	of map[string]*silence
+}{of: map[string]*silence{}}
 
 type passMark struct{}
 
-// inPass marks what a maintenance pass asks of others. A server that stays open
-// waits for nobody else, so it asks as always.
-func inPass(ctx context.Context) context.Context { return context.WithValue(ctx, passMark{}, true) }
+// inPass marks what a maintenance pass asks of others for a workspace. A server
+// that stays open waits for nobody else, so it asks as always.
+func (a *Engine) inPass(ctx context.Context) context.Context {
+	return context.WithValue(ctx, passMark{}, a.opt.DatabaseURL)
+}
 
 // noteAnswer is told how a question to a server went that was asked at began.
 // Any answer counts, also a refusal.
 func noteAnswer(ctx context.Context, server string, began time.Time, e error) {
-	if ctx.Value(passMark{}) == nil {
+	who, ok := ctx.Value(passMark{}).(string)
+	if !ok {
 		return
 	}
 	hushed.Lock()
@@ -43,40 +55,43 @@ func noteAnswer(ctx context.Context, server string, began time.Time, e error) {
 		delete(hushed.of, server)
 		return
 	}
-	// One that refuses a connection does so at once and holds up nobody, and a
-	// pass that was stopped says nothing about the server.
+	// One that refuses a connection does so at once and holds up nobody. Whoever
+	// hurried does not know, and a pass that was stopped does not either.
 	if time.Since(began) < outsideTurn/2 || errors.Is(ctx.Err(), context.Canceled) {
 		return
 	}
+	now := time.Now()
+	maps.DeleteFunc(hushed.of, func(_ string, x *silence) bool {
+		maps.DeleteFunc(x.missed, func(_ string, at time.Time) bool { return now.Sub(at) > hushedFor })
+		return len(x.missed) == 0 && now.After(x.until)
+	})
 	x := hushed.of[server]
-	if x.times > 0 && began.Before(x.until) && x.until.Sub(time.Now()) > probeFor {
-		return // Several asked at the same time.
+	if x == nil {
+		x = &silence{missed: map[string]time.Time{}}
+		hushed.of[server] = x
 	}
-	x.times++
-	x.until = time.Now().Add(min(longestSilence, time.Minute<<min(x.times, 10)))
-	hushed.of[server] = x
+	if x.missed[who] = now; len(x.missed) > 1 {
+		x.until = now.Add(hushedFor)
+	}
 }
 
-// probeFor is how long the others wait for the one that asks again.
-const probeFor = 30 * time.Second
-
-// saysNothing tells whether to leave a server alone now. Whoever hears no after
-// a silence is the one that asks.
+// saysNothing tells whether two workspaces just waited for a server in vain.
 func saysNothing(ctx context.Context, server string) bool {
 	if ctx.Value(passMark{}) == nil {
 		return false
 	}
 	hushed.Lock()
 	defer hushed.Unlock()
-	x, ok := hushed.of[server]
-	if !ok {
-		return false
+	x := hushed.of[server]
+	return x != nil && time.Now().Before(x.until)
+}
+
+// hurried gives the time to ask a server in. Short tells that it is only a
+// moment.
+func hurried(ctx context.Context, server string) (out context.Context, cancel func(), short bool) {
+	if !saysNothing(ctx, server) {
+		return ctx, func() {}, false
 	}
-	now := time.Now()
-	if now.Before(x.until) {
-		return true
-	}
-	x.until = now.Add(probeFor)
-	hushed.of[server] = x
-	return false
+	out, cancel = context.WithTimeout(ctx, hurriedFor)
+	return out, cancel, true
 }

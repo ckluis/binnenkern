@@ -536,7 +536,7 @@ func (a *Engine) payCharge(ctx context.Context, id int, may bool) error {
 	ref, e := provider.seek(ctx, order.Customer, order.Key)
 	if e == nil && ref == "" {
 		if !going {
-			return nil
+			return a.payRest(id)
 		}
 		if !may {
 			return a.payEnd(id, payEnded, "The card was not charged before another key took over.", false)
@@ -559,7 +559,7 @@ func (a *Engine) payCharge(ctx context.Context, id int, may bool) error {
 		// Without an answer nobody knows whether an earlier try took the money.
 		return a.payLater(id, e)
 	case !going:
-		return nil
+		return a.payRest(id)
 	case t.key:
 		return a.payEnd(id, payEnded, t.text, false)
 	case t.refused && t.intent != "":
@@ -574,6 +574,19 @@ func (a *Engine) payCharge(ctx context.Context, id int, may bool) error {
 		return e
 	}
 	return a.payLook(ctx, id)
+}
+
+// payRest has nobody look again at a payment that is over, whatever the news
+// about it was.
+func (a *Engine) payRest(id int) error {
+	return a.payChange(func(c *cashier, s *State) error {
+		y := s.find(c.list.Route, id)
+		if y == nil || c.of(y, c.Payments.Waits) != true || c.going(y) {
+			return errPaySame
+		}
+		_, e := c.keep(s, c.list, id, Row{c.Payments.Waits: false, c.Payments.Next: nil})
+		return e
+	})
 }
 
 func (a *Engine) payEnd(id int, status, why string, stopped bool) error {

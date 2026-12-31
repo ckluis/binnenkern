@@ -11,53 +11,47 @@ import (
 	"time"
 )
 
-// After one workspace waited for nothing, the others leave a server alone until
-// one of them asks again.
+// After two workspaces waited for nothing, the others wait only a moment, until
+// there is an answer or some time went by. One alone says nothing about a server.
 func TestServersThatSayNothing(t *testing.T) {
 	const name = "silent.example"
 	no, long := errors.New("no answer"), time.Now().Add(-time.Minute)
-	ctx := inPass(t.Context())
-	set := func(ago time.Duration) {
-		hushed.Lock()
-		x := hushed.of[name]
-		x.until = time.Now().Add(-ago)
-		hushed.of[name] = x
-		hushed.Unlock()
+	of := func(workspace string) context.Context {
+		return (&Engine{opt: Options{DatabaseURL: workspace}}).inPass(t.Context())
 	}
-	rest := func() time.Duration {
-		hushed.Lock()
-		defer hushed.Unlock()
-		return time.Until(hushed.of[name].until).Round(time.Minute)
+	quiet := func(want bool, why string) {
+		t.Helper()
+		ctx, cancel, short := hurried(of("c"), name)
+		defer cancel()
+		if at, ok := ctx.Deadline(); short != want || ok != want || ok && time.Until(at) > hurriedFor {
+			t.Fatal(why)
+		}
 	}
 	noteAnswer(t.Context(), name, long, no) // Not a pass.
-	noteAnswer(ctx, name, time.Now(), no)   // It refused at once.
-	stopped, stop := context.WithCancel(ctx)
+	stopped, stop := context.WithCancel(of("a"))
 	stop()
 	noteAnswer(stopped, name, long, no)
-	if saysNothing(ctx, name) {
-		t.Fatal("it is left alone without a reason")
+	noteAnswer(of("a"), name, long, no)
+	noteAnswer(of("a"), name, long, no)
+	noteAnswer(of("b"), name, time.Now(), no) // It refused at once.
+	quiet(false, "one workspace decides for all")
+	noteAnswer(of("b"), name, long, no)
+	quiet(true, "two waited for nothing, and the others still wait as long")
+	if _, _, short := hurried(t.Context(), name); short {
+		t.Fatal("a server that stays open hurries")
 	}
-	noteAnswer(ctx, name, long, no)
-	noteAnswer(ctx, name, long, no) // Asked at the same time.
-	if !saysNothing(ctx, name) || rest() != 2*time.Minute {
-		t.Fatal("asked again at once, or after ", rest())
+	hushed.Lock()
+	hushed.of[name].until = time.Now()
+	for who := range hushed.of[name].missed {
+		hushed.of[name].missed[who] = time.Now().Add(-hushedFor - time.Second)
 	}
-	if saysNothing(t.Context(), name) {
-		t.Fatal("a server that stays open does not ask")
-	}
-	for _, want := range []time.Duration{4, 8, 10, 10} {
-		set(time.Second)
-		if saysNothing(ctx, name) || !saysNothing(ctx, name) {
-			t.Fatal("not exactly one asks again")
-		}
-		if noteAnswer(ctx, name, long, no); rest() != want*time.Minute {
-			t.Fatal(rest(), " and not ", want)
-		}
-	}
-	noteAnswer(ctx, name, long, nil)
-	if saysNothing(ctx, name) {
-		t.Fatal("it answered, and is still left alone")
-	}
+	hushed.Unlock()
+	quiet(false, "nobody gives it its time again")
+	noteAnswer(of("a"), name, long, no)
+	quiet(false, "what was long ago still counts")
+	noteAnswer(of("b"), name, long, no)
+	noteAnswer(of("c"), name, long, nil)
+	quiet(false, "it answered")
 }
 
 // A provider can replace a sign-in when it is used. The answer is kept, also
@@ -71,7 +65,7 @@ func TestRenewedSignInIsNotLost(t *testing.T) {
 	}))
 	defer s.Close()
 	a := &Engine{opt: Options{MailAddresses: map[string]string{"microsoft": s.URL}}}
-	ctx, cancel := context.WithTimeout(inPass(t.Context()), 200*time.Millisecond)
+	ctx, cancel := context.WithTimeout((&Engine{}).inPass(t.Context()), 200*time.Millisecond)
 	defer cancel()
 	p := mailMakerOf("microsoft")
 	got, e := a.askToken(ctx, p, &mailApp{Client: "c"}, "s", url.Values{})

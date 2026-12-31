@@ -128,7 +128,7 @@ func (a *Engine) askOutside(ctx context.Context, until time.Time) (wait func() e
 	if at := time.Now().Add(outsideTurn); at.After(until) {
 		until = at
 	}
-	ctx = inPass(ctx)
+	ctx = a.inPass(ctx)
 	turn, cancel := context.WithDeadline(ctx, until)
 	var all sync.WaitGroup
 	var mu sync.Mutex
@@ -206,11 +206,18 @@ func (a *Engine) stands() (int, error) {
 // payTurn also looks at what the first round gave reason for, such as a payment
 // of which some money just went back.
 func (a *Engine) payTurn(ctx context.Context) error {
-	if provider, _, _ := a.payProvider(); provider != nil && saysNothing(ctx, provider.server()) {
-		return nil
+	outer, short, server := ctx, false, ""
+	if provider, _, _ := a.payProvider(); provider != nil {
+		var cancel func()
+		server = provider.server()
+		ctx, cancel, short = hurried(ctx, server)
+		defer cancel()
 	}
 	for range 3 {
 		if e := a.payRound(ctx); e != nil || ctx.Err() != nil {
+			if e == nil && short && outer.Err() == nil && saysNothing(outer, server) {
+				e = &payTrouble{text: "The provider does not answer now.", detail: "the provider did not answer", again: true}
+			}
 			return e
 		}
 		p := &a.paysOnline
@@ -279,12 +286,12 @@ func (a *Engine) readBoxes(ctx, turn context.Context, kept *outsideKept, now tim
 		}
 		all.Go(func() {
 			defer func() { <-room }()
-			own, cancel := turn, func() {}
-			if b.faults > 0 {
+			own, cancel, short := hurried(turn, b.server)
+			if b.faults > 0 && !short {
 				own, cancel = context.WithTimeout(ctx, patientTurn)
 			}
 			defer cancel()
-			if bad, ok := a.readBox(ctx, own, b); ok {
+			if bad, ok := a.readBox(ctx, own, b, short); ok {
 				kept.done(b.key, now, fetchEvery, longestRest, bad)
 			}
 		})
@@ -294,9 +301,10 @@ func (a *Engine) readBoxes(ctx, turn context.Context, kept *outsideKept, now tim
 }
 
 // readBox reads one mailbox, and tells whether something is wrong with it. One
-// that got nowhere in its time says so on its page. Ok is false when the whole
-// pass ended.
-func (a *Engine) readBox(ctx, own context.Context, b boxTurn) (bad, ok bool) {
+// that got nowhere in its time says so on its page. Short tells that its server
+// said nothing to others, so that it had little time. Ok is false when the
+// whole pass ended.
+func (a *Engine) readBox(ctx, own context.Context, b boxTurn, short bool) (bad, ok bool) {
 	look := func() (id int, address, seen, problem string) {
 		if e := a.looks(func(p *post) {
 			if p == nil {
@@ -311,23 +319,12 @@ func (a *Engine) readBox(ctx, own context.Context, b boxTurn) (bad, ok bool) {
 		return
 	}
 	began := time.Now()
-	id, address, before, problem := look()
-	if saysNothing(ctx, b.server) {
-		// The pages of those who wait longer say so too.
-		at, e := time.Parse(time.RFC3339, before)
-		if id > 0 && problem == "" && e == nil && a.now().Sub(at) > longestRest {
-			if lock := a.onlyOne(BoxServer{Address: address}); lock != nil {
-				steady(func() error { return a.boxNote(id, before, mailTooSlow, lock) })
-			}
-		}
-		return false, false
-	}
+	_, _, before, _ := look()
 	e := steady(func() error { return b.read(own) })
 	if ctx.Err() != nil {
 		return false, false
 	}
-	var seen string
-	id, address, seen, problem = look()
+	id, address, seen, problem := look()
 	if id == 0 {
 		return e != nil, true
 	}
@@ -335,7 +332,7 @@ func (a *Engine) readBox(ctx, own context.Context, b boxTurn) (bad, ok bool) {
 		if seen != before {
 			return false, true // It came further, and goes on at the next pass.
 		}
-		if time.Since(began) < outsideTurn/2 {
+		if time.Since(began) < outsideTurn/2 && !(short && saysNothing(ctx, b.server)) {
 			return false, false // It came last and had no fair turn.
 		}
 		if lock := a.onlyOne(BoxServer{Address: address}); lock != nil {
@@ -357,7 +354,7 @@ func (a *Engine) askBank(ctx context.Context) error {
 	r := &a.ratesRead
 	r.next, r.read = kept.rates, kept.ratesRead
 	defer func() { kept.rates, kept.ratesRead = r.next, r.read }()
-	return steady(func() error { return a.readDailyRates(inPass(ctx), false) })
+	return steady(func() error { return a.readDailyRates(a.inPass(ctx), false) })
 }
 
 // carryParked lets companies hear from each other, two at a time, so that not

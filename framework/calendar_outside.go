@@ -377,9 +377,6 @@ func (a *Engine) readOutsideCalendars(ctx context.Context) error {
 			defer func() { <-room; work.Done() }()
 			var raw []byte
 			tag, same, e, began := "", false, j.wrong, time.Now()
-			if u, bad := url.Parse(j.address); bad == nil && e == nil && saysNothing(ctx, u.Host) {
-				return
-			}
 			if e == nil {
 				raw, tag, same, e = a.fetchCalendar(ctx, j.address, j.tag)
 			}
@@ -450,8 +447,10 @@ func (a *Engine) fetchCalendar(ctx context.Context, address, tag string) (raw []
 		if tag != "" {
 			req.Header.Set("If-None-Match", tag)
 		}
+		soon, cancel, _ := hurried(ctx, u.Host)
+		defer cancel()
 		began := time.Now()
-		res, e := a.serviceClient(u).Do(req)
+		res, e := a.serviceClient(u).Do(req.WithContext(soon))
 		noteAnswer(ctx, u.Host, began, e)
 		if errors.Is(e, errInside) {
 			return nil, "", false, refuse("This address is inside the network of the server. Use one that is open to the internet.")

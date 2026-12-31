@@ -596,26 +596,38 @@ func (a *Engine) payNews(ctx context.Context, provider payProvider, x *payConnec
 		// They are looked at right after this, but there may be no time for all of
 		// them. The same news does not come twice, so each payment keeps that it
 		// has some.
-		if e = steady(func() error {
-			return a.payChange(func(c *cashier, s *State) error {
-				same := true
-				for _, id := range slices.Sorted(maps.Keys(fresh)) {
-					if y := s.find(c.list.Route, id); y != nil && c.belongs(y, x) && c.asksAgain(y, now) {
-						same = false
-						if _, e := c.keep(s, c.list, id, Row{c.Payments.Waits: true, c.Payments.Next: stamp(now)}); e != nil {
-							return e
+		mark := func(list ...int) error {
+			return steady(func() error {
+				return a.payChange(func(c *cashier, s *State) error {
+					same := true
+					for _, id := range list {
+						if y := s.find(c.list.Route, id); y != nil && c.belongs(y, x) && c.asksAgain(y, now) {
+							same = false
+							if _, e := c.keep(s, c.list, id, Row{c.Payments.Waits: true, c.Payments.Next: stamp(now)}); e != nil {
+								return e
+							}
 						}
 					}
-				}
-				if same {
-					return errPaySame
-				}
-				return nil
+					if same {
+						return errPaySame
+					}
+					return nil
+				})
 			})
-		}); e != nil {
-			return e
 		}
 		maps.Copy(ids, fresh)
+		list := slices.Sorted(maps.Keys(fresh))
+		if e = mark(list...); e != nil {
+			// One that cannot be saved keeps the others from nothing. Its news is
+			// asked for again.
+			e = nil
+			for _, id := range list {
+				e = errors.Join(e, mark(id))
+			}
+			if e != nil {
+				return e
+			}
+		}
 	}
 	return a.keepHeard(x, now)
 }
