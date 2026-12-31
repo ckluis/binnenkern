@@ -38,3 +38,10 @@ test('a choice made early is heard once the page is ready, once',()=>{
  assert.deepEqual(told,[]);p.ready();assert.deepEqual(told,['input','change'])
  p.tell('input',{target:kept});p.tell('DOMContentLoaded');assert.deepEqual(told,['input','change'])
 })
+test('saving a rule early waits for the scripts, once',()=>{
+ const p=open(),sent=[],rule=(more={})=>({isConnected:true,matches:q=>/data-rule/.test(q),requestSubmit(b){sent.push(b)},...more}),button={isConnected:true}
+ assert.equal(p.tell('submit',{target:rule(),submitter:button}).defaultPrevented,true)
+ assert.equal(p.tell('submit',{target:rule({matches:()=>false}),submitter:button}).defaultPrevented,false)
+ p.ready();assert.deepEqual(sent,[button]);p.tell('DOMContentLoaded');assert.equal(sent.length,1)
+ assert.equal(p.tell('submit',{target:rule(),submitter:button}).defaultPrevented,false)
+})

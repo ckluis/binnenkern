@@ -112,6 +112,11 @@
   if(whole||body.inert){drawing(body,true);draw(form,true,focus).catch(()=>{})}
   else later=setTimeout(()=>draw(form,false).catch(()=>{}),300)
  }
+ // After the back button the browser fills in old choices by itself, beside the
+ // fields of the page as it was at first.
+ addEventListener('pageshow',e=>{
+  if(!e.persisted)for(const form of all('form[data-rule]')){const body=one('[data-rule-body]',form);if(body&&!body.inert&&all('select[data-rule-part]',body).some(chosenSince))follow(form,true)}
+ })
  // where names an element in a way that also finds it in the next drawing.
  function where(form,at){
   const row=at.closest('[data-rule-send],[data-rule-value],[data-rule-test],[data-rule-step],[data-rule-branch],[data-rule-when]')
