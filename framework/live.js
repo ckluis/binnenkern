@@ -138,6 +138,9 @@ async function drawn(url,last){
 }
 // chosenSince tells whether a list has another choice than the server drew.
 const chosenSince=at=>!!at?.options&&at.value!==(([...at.options].find(o=>o.defaultSelected)||at.options[0])?.value??'')
+// cameBack tells that the browser fills in this page as it was before, beside
+// choices that the server drew as at first.
+const cameBack=()=>performance.getEntriesByType('navigation')[0]?.type==='back_forward'
 const pageChanged=()=>notice(say('This page has changed. Load it again.'))
 // drawing lets the part of a form wait that is drawn again. Afterwards the
 // keyboard goes on from the choice, unless somebody is somewhere else by then.

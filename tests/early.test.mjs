@@ -39,9 +39,15 @@ test('a choice made early is heard once the page is ready, once',()=>{
  p.tell('input',{target:kept});p.tell('DOMContentLoaded');assert.deepEqual(told,['input','change'])
 })
 test('saving a rule early waits for the scripts, once',()=>{
- const p=open(),sent=[],rule=(more={})=>({isConnected:true,matches:q=>/data-rule/.test(q),requestSubmit(b){sent.push(b)},...more}),button={isConnected:true}
+ const p=open(),sent=[],rule=(more={})=>({isConnected:true,matches:q=>/data-rule/.test(q),requestSubmit(b){sent.push(b)},...more}),button={isConnected:true,busy:false,setAttribute(){this.busy=true},removeAttribute(){this.busy=false}}
  assert.equal(p.tell('submit',{target:rule(),submitter:button}).defaultPrevented,true)
  assert.equal(p.tell('submit',{target:rule({matches:()=>false}),submitter:button}).defaultPrevented,false)
  p.ready();assert.deepEqual(sent,[button]);p.tell('DOMContentLoaded');assert.equal(sent.length,1)
  assert.equal(p.tell('submit',{target:rule(),submitter:button}).defaultPrevented,false)
+})
+test('a change after an early save takes the save back',()=>{
+ const p=open(),sent=[],button={isConnected:true,busy:false,setAttribute(){this.busy=true},removeAttribute(){this.busy=false}}
+ const rule={isConnected:true,matches:q=>/data-rule/.test(q),setAttribute(){},requestSubmit(b){sent.push(b)}}
+ p.tell('submit',{target:rule,submitter:button});assert.equal(button.busy,true)
+ p.tell('input',{target:{form:rule,matches:()=>false}});assert.equal(button.busy,false);p.ready();assert.deepEqual(sent,[])
 })

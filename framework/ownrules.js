@@ -34,7 +34,7 @@
  const keep=(box,rules)=>{one('[name=_rules]',box).value=JSON.stringify(rules);const form=box.closest('form');if(form)form.dataset.dirty=''}
  // After the back button, as with automations.
  addEventListener('pageshow',e=>{
-  if(!e.persisted)for(const box of all('[data-own-rules]'))if(!box.inert&&all('select[data-rule-part]',box).some(chosenSince))draw(box)
+  if(!e.persisted)for(const box of all('[data-own-rules]'))if(!box.inert&&(cameBack()||all('select[data-rule-part]',box).some(chosenSince)))draw(box)
  })
  document.addEventListener('input',e=>{
   const box=e.target.closest?.('[data-own-rules]'),name=e.target.dataset?.rulePart

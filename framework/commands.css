@@ -118,3 +118,5 @@ textarea[data-title]{display:block;width:100%;box-sizing:border-box;padding:0;bo
 .bk-paste textarea{box-sizing:border-box;width:100%;min-height:150px;padding:10px 11px;border:1px solid var(--bk-edge);border-radius:8px;background:var(--bk-page);color:inherit;font:14px/1.5 system-ui;resize:vertical}.bk-filling{color:var(--bk-soft,inherit);font:13px system-ui;opacity:.75}[data-filled] :is(input,select,textarea):not(.bk-held){background-color:color-mix(in srgb,var(--bk-brand) 9%,transparent)!important}.bk-left{grid-column:1/-1;margin:0 0 14px;padding:10px 13px;border:1px solid var(--bk-edge);border-inline-start:3px solid var(--bk-brand);border-radius:8px;color:var(--bk-ink);font:14px/1.5 system-ui}.bk-left ul{margin:4px 0 0;padding-inline-start:18px}@media(pointer:coarse){.bk-paste textarea{font-size:16px}}
 /* A part of a form that the server draws again. A quick answer shows nothing. */
 [data-drawing]{opacity:.5;cursor:progress;transition:opacity .15s .25s}
+/* A save that waits for the scripts of the page. */
+button[aria-busy=true]{opacity:.5;cursor:progress}

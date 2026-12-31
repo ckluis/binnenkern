@@ -8,12 +8,15 @@ const early=globalThis.bkEarly={held:null,saved:null,chosen:new Set,over:false}
 document.addEventListener('input',e=>{
  if(early.over)return
  e.target.form?.setAttribute('data-dirty','')
+ if(early.saved&&e.target.form===early.saved[0])early.drop()
  if(e.target.matches?.('[data-rule-part],[data-rule-part] input,[data-own-rules] input,[data-layout] input,[data-layout] select'))early.chosen.add(e.target)
 })
-// Those forms send a summary that the scripts keep. Saving waits for them.
+// Those forms send a summary that the scripts keep. Saving waits for them, and
+// its button shows that. Whoever changes something meanwhile saves it again.
+early.drop=()=>{const [,button]=early.saved||[];button?.removeAttribute('aria-busy');early.saved=null}
 document.addEventListener('submit',e=>{
  if(early.over||!e.target.matches?.('[data-rule],[data-layout]')&&!e.target.querySelector?.('[data-own-rules]'))return
- e.preventDefault();early.saved=[e.target,e.submitter]
+ e.preventDefault();early.drop();early.saved=[e.target,e.submitter];e.submitter?.setAttribute('aria-busy','true')
 })
 document.addEventListener('keydown',e=>{
  if(early.over||e.key!=='Enter'||e.shiftKey||e.metaKey||e.ctrlKey||e.altKey||e.isComposing||!e.target.matches?.('textarea[data-enter]')||matchMedia('(pointer:coarse)').matches)return

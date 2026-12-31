@@ -112,10 +112,10 @@
   if(whole||body.inert){drawing(body,true);draw(form,true,focus).catch(()=>{})}
   else later=setTimeout(()=>draw(form,false).catch(()=>{}),300)
  }
- // After the back button the browser fills in old choices by itself, beside the
- // fields of the page as it was at first.
+ // After the back button the rule is the one somebody left, and not the one that
+ // the page shows.
  addEventListener('pageshow',e=>{
-  if(!e.persisted)for(const form of all('form[data-rule]')){const body=one('[data-rule-body]',form);if(body&&!body.inert&&all('select[data-rule-part]',body).some(chosenSince))follow(form,true)}
+  if(!e.persisted)for(const form of all('form[data-rule]')){const body=one('[data-rule-body]',form);if(body&&!body.inert&&(cameBack()||all('select[data-rule-part]',body).some(chosenSince)))follow(form,true)}
  })
  // where names an element in a way that also finds it in the next drawing.
  function where(form,at){

@@ -36,7 +36,7 @@ if(globalThis.bkEarly){
  document.addEventListener('DOMContentLoaded',()=>{
   for(const x of early.chosen)if(x.isConnected)for(const kind of ['input','change'])x.dispatchEvent(new Event(kind,{bubbles:true}))
   early.chosen.clear()
-  const [form,button]=early.saved||[];early.saved=null;if(form?.isConnected)form.requestSubmit(button?.isConnected?button:undefined)
+  const [form,button]=early.saved||[];early.drop();if(form?.isConnected)form.requestSubmit(button?.isConnected?button:undefined)
   const area=early.held;early.held=null;if(area?.isConnected&&area.value.trim())area.form.requestSubmit(one('button[value=post]',area.form))
  })
 }
