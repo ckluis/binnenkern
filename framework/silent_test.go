@@ -88,3 +88,22 @@ func TestRenewedSignInIsNotLost(t *testing.T) {
 		t.Fatal("it asks after its time is up")
 	}
 }
+
+// Two passes of one workspace at once share nothing in memory.
+func TestPassesAtOnceShareNoMemory(t *testing.T) {
+	open := func() *Engine { return &Engine{opt: Options{DatabaseURL: "at once"}, db: &database{schema: "x."}} }
+	a, b := open(), open()
+	first, second := a.outsideMemory(), b.outsideMemory()
+	if first == second || a.outsideMemory() != first {
+		t.Fatal("two passes have the same memory, or one has two")
+	}
+	b.leaveOutside()
+	if b.outsideMemory() == first {
+		t.Fatal("one gives back what another has")
+	}
+	a.leaveOutside()
+	if b.outsideMemory() != first {
+		t.Fatal("the next pass knows nothing of the last one")
+	}
+	b.leaveOutside()
+}

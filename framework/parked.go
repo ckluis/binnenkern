@@ -36,6 +36,9 @@ const (
 // outsideKept is what an engine that stays open remembers about others. It is
 // in memory only. Whatever has to survive is in the database.
 type outsideKept struct {
+	// by is the engine that has it now. Another one of the same company begins
+	// without, like another server.
+	by        *Engine
 	used      time.Time
 	next      map[string]time.Time
 	faults    map[string]int
@@ -67,14 +70,28 @@ func (a *Engine) outsideMemory() *outsideKept {
 	p := &outsidePasses
 	p.Lock()
 	defer p.Unlock()
-	maps.DeleteFunc(p.of, func(_ string, k *outsideKept) bool { return time.Since(k.used) > 24*time.Hour })
+	maps.DeleteFunc(p.of, func(_ string, k *outsideKept) bool { return k.by == nil && time.Since(k.used) > 24*time.Hour })
 	k := p.of[name]
-	if k == nil {
+	if k == nil || k.by != nil && k.by != a {
+		other := k != nil
 		k = &outsideKept{next: map[string]time.Time{}, faults: map[string]int{}, dealt: map[string]string{}}
+		if other {
+			return k
+		}
 		p.of[name] = k
 	}
-	k.used = time.Now()
+	k.by, k.used = a, time.Now()
 	return k
+}
+
+// leaveOutside gives the memory back at the end of a pass.
+func (a *Engine) leaveOutside() {
+	p := &outsidePasses
+	p.Lock()
+	defer p.Unlock()
+	if k := p.of[a.opt.DatabaseURL+" "+a.db.schema]; k != nil && k.by == a {
+		k.by = nil
+	}
 }
 
 // due tells whether something has its turn, and how often it failed so far.
