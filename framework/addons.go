@@ -1019,7 +1019,11 @@ func (t *addonTrial) archiving(fields []Row, together map[string]bool) []func() 
 			if t.aside[f.Name] == "" && r.Own != nil && r.Own.Archived != "" {
 				return nil
 			}
-			if _, e := t.b.changeOwn(Row{"op": "archive", "field": f.Name}); e != nil {
+			_, e := t.b.changeOwn(Row{"op": "archive", "field": f.Name})
+			// In a list that is in the archive, something from before can need it.
+			// Then it stays there with that.
+			stays := e != nil && r.Own != nil && r.Own.Archived != ""
+			if e != nil && !stays {
 				return e
 			}
 			if label, aside := t.aside[f.Name]; aside {
@@ -1030,6 +1034,9 @@ func (t *addonTrial) archiving(fields []Row, together map[string]bool) []func() 
 				if e := t.b.redefine(own, ""); e != nil {
 					return e
 				}
+			}
+			if stays {
+				return nil
 			}
 			t.say(addonStep{Do: "away", What: "field", Name: f.Label, Where: t.b.labelOf(route)})
 			return nil
@@ -1116,8 +1123,15 @@ func (t *addonTrial) bring() error {
 		return e
 	}
 	// No name keeps the mark of this trial.
-	if bytes.Contains(encode(t.b.snapshotModel().own()), []byte(`\u0000`)) {
-		return fmt.Errorf("this version cannot take the place of the one in use")
+	for _, r := range t.b.snapshotModel().own().Lists {
+		if strings.Contains(r.Own.Name, asideMark) {
+			return fmt.Errorf("this version cannot take the place of the one in use")
+		}
+	}
+	for _, list := range t.b.snapshotModel().own().Fields {
+		if slices.ContainsFunc(list, func(f Field) bool { return strings.Contains(f.Label, asideMark) }) {
+			return fmt.Errorf("this version cannot take the place of the one in use")
+		}
 	}
 	slices.SortStableFunc(t.steps, func(x, y addonStep) int {
 		last := func(s addonStep) int { return slices.Index([]string{"away", "yours", "keep", "norole"}, s.Do) }

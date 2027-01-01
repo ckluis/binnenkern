@@ -409,6 +409,14 @@ func TestAddonsRenameTogether(t *testing.T) {
 	has(t, x.cars(), `"archived":[{`, `"label":"B"`)
 	without(t, x.cars(), `\u0000`)
 
+	// Nor does a calculation in such a list stand in the way.
+	sum := `{"key":%[1]q,"on":"cars","label":"Cost","kind":"number","description":"write \\u0000"},{"key":"twice","on":"cars","label":"Twice","kind":"formula","result":"number","formula":"[%[1]s] * 2"}`
+	x = fleetOf(t, fleetCars, fmt.Sprintf(sum, "cost"))
+	x.lists(200, `{"op":"archive","list":"x_cars"}`)
+	x.renew(2, fleetCars, fmt.Sprintf(sum, "cost2"))
+	x.lists(200, `{"op":"restore","list":"x_cars"}`)
+	has(t, x.cars(), `"formula":"[Cost] * 2"`)
+
 	// A condition goes on with the choices that are left.
 	x = fleetOf(t, fleetCars, `{"key":"s","on":"cars","label":"S","kind":"choice","choices":["a","b","c"]}`)
 	x.own(200, `{"op":"change","field":"x0a_x_s","choices":["b","c"]}`)
