@@ -115,7 +115,11 @@ func (v *view) lookalikes(route string, at int, in Row) []Row {
 		sure int
 	}
 	var found []match
+	near := v.a.nearBy(r, x)
 	for _, y := range v.couldBe(r, x) {
+		if !near(y) {
+			continue
+		}
 		id := num(y["id"])
 		if id == at || at > 0 && apart[pairKey(route, at, id)] {
 			continue
@@ -158,10 +162,37 @@ func (v *view) lookalikes(route string, at int, in Row) []Row {
 	return out
 }
 
+// nearBy tells quickly that a record cannot look like x, because its texts are
+// longer or shorter by more than a letter.
+func (a *Engine) nearBy(r *Resource, x Row) func(Row) bool {
+	type text struct {
+		key  string
+		size int
+	}
+	var sets [][]text
+	for _, set := range a.lookalike(r.Route).Alike {
+		var texts []text
+		for _, name := range set {
+			if f := r.field(name); f != nil && f.kind() == "text" {
+				texts = append(texts, text{f.Key, len([]rune(core(plain(x[f.Key]))))})
+			}
+		}
+		sets = append(sets, texts)
+	}
+	return func(y Row) bool {
+		return slices.ContainsFunc(sets, func(set []text) bool {
+			return !slices.ContainsFunc(set, func(t text) bool {
+				n := len([]rune(core(plain(y[t.key])))) - t.size
+				return n < -1 || n > 1
+			})
+		})
+	}
+}
+
 // couldBe are the records worth comparing with what somebody writes. A long
 // list stays in PostgreSQL, which finds the ones that have a word of it.
 func (v *view) couldBe(r *Resource, x Row) []Row {
-	rows := v.a.maybeTwins(r, x)
+	rows := v.a.maybeTwins(r, x, true)
 	if v.a.main().state.distant(r.Route) == nil {
 		return rows
 	}
@@ -172,34 +203,46 @@ func (v *view) couldBe(r *Resource, x Row) []Row {
 	for _, set := range v.a.lookalike(r.Route).Alike {
 		for _, name := range set {
 			f := r.field(name)
-			text, _ := x[f.Key].(string)
-			if f.kind() != "text" || text == "" {
+			if f == nil || f.kind() != "text" {
 				continue
 			}
-			// The longest word says most. An address is one word.
-			longest := strings.ToLower(text)
+			text, _ := x[f.Key].(string)
+			words := []string{strings.ToLower(text)} // an address is one word
 			if !strings.Contains(text, "@") {
-				longest = ""
-				for _, word := range strings.Fields(normalize(text)) {
-					if len([]rune(word)) > len([]rune(longest)) && !slices.Contains(legalForms, word) {
-						longest = word
-					}
+				words = slices.DeleteFunc(strings.Fields(normalize(text)), func(w string) bool { return slices.Contains(legalForms, w) })
+			}
+			words = words[:min(len(words), 8)]
+			longest := ""
+			for _, word := range words {
+				if len([]rune(word)) > len([]rune(longest)) {
+					longest = word
 				}
 			}
-			l, ok := v.listOf(r.Route).(*list)
+			all, ok := v.listOf(r.Route).(*list)
 			if !ok || len([]rune(longest)) < 3 {
 				continue
 			}
-			if l = l.found(longest); l == nil {
-				continue
-			}
-			for _, y := range l.newest(lookedAlike) {
-				if id := num(y["id"]); !seen[id] {
-					if y = v.a.state.find(r.Route, id); y != nil {
-						seen[id] = true
-						rows = append(rows, y)
+			take := func(words []string) (n int) {
+				l := all
+				for _, word := range words {
+					if l = l.found(word); l == nil {
+						return 0
 					}
 				}
+				for _, y := range l.newest(lookedAlike) {
+					n++
+					if id := num(y["id"]); !seen[id] {
+						if y = v.a.state.find(r.Route, id); y != nil {
+							seen[id] = true
+							rows = append(rows, y)
+						}
+					}
+				}
+				return n
+			}
+			// The longest word says most when one of them has a typing error.
+			if take(words) == 0 && len(words) > 1 {
+				take([]string{longest})
 			}
 		}
 	}

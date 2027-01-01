@@ -157,7 +157,7 @@ func (root *Engine) Handler() http.Handler {
 			limit = maxMailBytes + formRoom
 		}
 		r.Body = http.MaxBytesReader(w, r.Body, limit)
-		readOnly := r.Method == "GET" || r.Method == "HEAD" || r.Method == "POST" && (r.URL.Path == "/query" || r.URL.Path == "/query/calculate" || r.URL.Path == "/query/references" || r.URL.Path == "/query/quick" || r.URL.Path == "/query/rules" || r.URL.Path == "/query/field" || r.URL.Path == "/query/choices" || r.URL.Path == "/observe/capture" || isPreview(r.URL.Path) || isImportPreview(r.URL.Path))
+		readOnly := r.Method == "GET" || r.Method == "HEAD" || r.Method == "POST" && (r.URL.Path == "/query" || r.URL.Path == "/query/calculate" || r.URL.Path == "/query/references" || r.URL.Path == "/query/quick" || r.URL.Path == "/query/rules" || r.URL.Path == "/query/field" || r.URL.Path == "/query/choices" || r.URL.Path == "/observe/capture" || strings.HasPrefix(r.URL.Path, "/api/alike/") || isPreview(r.URL.Path) || isImportPreview(r.URL.Path))
 		if !readOnly {
 			payload, e := io.ReadAll(r.Body)
 			if e != nil {

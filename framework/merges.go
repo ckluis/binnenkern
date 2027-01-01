@@ -496,11 +496,11 @@ func (a *Engine) likeness(r Resource, x Row) []string {
 		keys := []string{strconv.Itoa(i)}
 		for _, name := range set {
 			f := r.field(name)
-			text := plain(x[f.Key])
 			if f == nil || !present(x[f.Key]) || a.masks(*f) {
 				keys = nil
 				break
 			}
+			text := plain(x[f.Key])
 			if f.kind() == "text" {
 				if text = core(text); len([]rune(text)) < 3 {
 					keys = nil
@@ -540,7 +540,7 @@ func (v *view) twins(route string, id any) []Row {
 	apart := v.a.main().state.Apart
 	mine := v.a.likeness(*r, x)
 	var out []Row
-	for _, y := range v.a.maybeTwins(r, x) {
+	for _, y := range v.a.maybeTwins(r, x, false) {
 		if n := num(y["id"]); n == at || apart[pairKey(route, at, n)] {
 			continue
 		}
@@ -553,15 +553,17 @@ func (v *view) twins(route string, id any) []Row {
 
 // maybeTwins are the records worth comparing with one. A list that stays in
 // PostgreSQL is not read whole for one page, so there only the ones with a
-// value that is exactly the same count.
-func (a *Engine) maybeTwins(r *Resource, x Row) []Row {
-	if a.main().state.distant(r.Route) == nil {
+// value that is exactly the same count. PostgreSQL cannot search what is sealed
+// there, so quick leaves those fields out.
+func (a *Engine) maybeTwins(r *Resource, x Row, quick bool) []Row {
+	far := a.main().state.distant(r.Route)
+	if far == nil {
 		return a.state.all(r.Route)
 	}
 	found := map[int]Row{}
 	for _, set := range a.lookalike(r.Route).Alike {
 		f := r.field(set[0])
-		if f == nil || !present(x[f.Key]) || a.masks(*f) {
+		if f == nil || !present(x[f.Key]) || a.masks(*f) || quick && far.sealed(*f) {
 			continue
 		}
 		for _, y := range a.state.where(r.Route, f.Key, x[f.Key]) {

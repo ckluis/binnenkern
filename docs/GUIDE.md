@@ -3713,7 +3713,7 @@ A form can tell that there is a customer like the one somebody is adding, before
 
 For a record that exists, add `data-id="7"`. Then `data-merge` leads to the page where two become one, for whoever may merge, and a pair that somebody called different stays away. A new record can still be saved, and `twins` shows the pair on its page afterwards.
 
-A person hears only of records they see, by fields they see. Case, punctuation and legal forms such as Ltd do not count. Of a list that is too long to keep at hand, the records with the longest word of the text are compared, so a typing error in a name of one word is not found there. Programs ask `POST /api/alike/suppliers` with `{"values": {"sup_name": "Cedar"}}`, and get at most five.
+A person hears only of records they see, by fields they see. Case, punctuation and legal forms such as Ltd do not count. Of a list that is too long to keep at hand, the newest 300 with all words of the text are compared, or with its longest word when none has them all. A typing error in a name of one word is not found there, and neither is a field that is encrypted. Programs ask `POST /api/alike/suppliers` with `{"values": {"sup_name": "Cedar"}}`, and get at most five.
 
 ### Move a record to another parent
 

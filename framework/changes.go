@@ -197,7 +197,7 @@ func (a *Engine) newestEvents(q changesAsked, see func(numbered) bool) int {
 				return x.at + 1
 			}
 		}
-		if early != "" && len(part) == 0 && len(a.pastEvents(s, "key::bigint=(SELECT max(key::bigint) FROM "+a.db.schema+"history WHERE kind='event' AND key::bigint>=$1 AND key::bigint<$2 AND left(body->>'at',10)>=$3)", low, at, early)) == 0 {
+		if low > 0 && early != "" && len(part) == 0 && len(a.pastEvents(s, "key::bigint=(SELECT max(key::bigint) FROM "+a.db.schema+"history WHERE kind='event' AND key::bigint>=$1 AND key::bigint<$2 AND left(body->>'at',10)>=$3)", low, at, early)) == 0 {
 			return 0 // Everything here is from before the first day.
 		}
 		if at = low; left < 0 {

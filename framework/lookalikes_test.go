@@ -35,7 +35,7 @@ func TestLookalikes(t *testing.T)           { lookalikes(t, false) }
 func TestLookalikesOfLongList(t *testing.T) { lookalikes(t, true) }
 
 func lookalikes(t *testing.T, long bool) {
-	o := bk.Options{Dir: doubled(t, `"Merges":`, `"Lookalikes":{"orders":{"Alike":[["ord_name","ord_cus_fk"]]}},"Merges":`), DatabaseURL: os.Getenv("BK_LINES_TEST_DATABASE"), HoldSchedules: true}
+	o := bk.Options{Dir: doubled(t, `"Merges":`, `"Lookalikes":{"orders":{"Alike":[["ord_name","ord_cus_fk"]]}},"Merges":`, `"reader":{`, `"blind":{"Pages":["customers"],"Shared":["customers"],"Create":["customers"],"Hidden":{"customers":["cus_site"]}},"reader":{`), DatabaseURL: os.Getenv("BK_LINES_TEST_DATABASE"), HoldSchedules: true}
 	o.InitDatabase = o.DatabaseURL != ""
 	if long && o.InitDatabase {
 		o.KeepRows = 1
@@ -44,7 +44,7 @@ func lookalikes(t *testing.T, long bool) {
 	if e := os.WriteFile(page, []byte(`<main live>by [{{alikeBy "customers" 0}}] edit [{{alikeBy "customers" 1}}] persons [{{alikeBy "persons" 0}}] none [{{alikeBy "tours" 0}}]</main>`), 0o600); e != nil {
 		t.Fatal(e)
 	}
-	for _, x := range []string{"admin", "seller", "reader"} {
+	for _, x := range []string{"admin", "seller", "blind", "reader"} {
 		o.Identities = append(o.Identities, bk.Identity{Login: x, User: 1, Role: x, Secret: x})
 	}
 	a := open(t, o)
@@ -108,6 +108,14 @@ func lookalikes(t *testing.T, long bool) {
 		if got := a.status("POST", path, `{"values":{"per_email":"ann@harbor.example","ord_name":"one"}}`); got != want {
 			t.Errorf("%s: %d", path, got)
 		}
+	}
+	a.token = "blind"
+	has(t, a.get("/customers"), "by [cus_name]")
+	if x := ask("customers", `{"values":{"cus_name":"Harbor Foods","cus_site":"Harbor.example"}}`); len(x) == 0 || x[0].Why != "name" {
+		t.Fatalf("with a hidden field: %+v", x)
+	}
+	if x := ask("customers", `{"values":{"cus_site":"Harbor.example"}}`); len(x) != 0 {
+		t.Fatalf("by a hidden field: %+v", x)
 	}
 	a.token = "reader"
 	has(t, a.get("/customers"), "by []", "edit [cus_name cus_site]")
