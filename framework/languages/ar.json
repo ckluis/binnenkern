@@ -3136,5 +3136,7 @@
   "this takes too long, because the add-on is too large or too tangled": "يستغرق هذا وقتا طويلا لأن الإضافة كبيرة أو متشابكة أكثر من اللازم",
   "what is at the address of the list is not a list of add-ons": "ما يوجد في عنوان القائمة ليس قائمة إضافات",
   "your catalogue has another one with that name. Take that out first": "في الكتالوج إضافة أخرى بهذا الاسم. أخرجها أولا",
-  "{1} has texts with signs that nobody can see, so it stays out": "في {1} نصوص فيها علامات لا يراها أحد، لذلك تبقى خارجا"
+  "{1} has texts with signs that nobody can see, so it stays out": "في {1} نصوص فيها علامات لا يراها أحد، لذلك تبقى خارجا",
+  "an add-on of a list has room for {1} fields": "تتسع الإضافة من قائمة لعدد {1} من الحقول",
+  "what {1} says for {2} is not complete": "ما يذكره {1} عن {2} غير مكتمل"
 }

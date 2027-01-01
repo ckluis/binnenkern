@@ -35,6 +35,7 @@ func WriteMarket(dir, name string, key ed25519.PrivateKey) ([]MarketFile, error)
 	}
 	mine := marketKeyMark + base64.StdEncoding.EncodeToString(key.Public().(ed25519.PublicKey))
 	before := map[string]marketEntry{}
+	var signed []marketEntry
 	old, e := os.ReadFile(filepath.Join(dir, marketIndex))
 	if e != nil && !os.IsNotExist(e) {
 		return nil, e
@@ -47,6 +48,7 @@ func WriteMarket(dir, name string, key ed25519.PrivateKey) ([]MarketFile, error)
 		if name == "" {
 			name = x.Name
 		}
+		signed = x.Addons
 		for _, y := range x.Addons {
 			before[y.File] = y
 		}
@@ -78,6 +80,13 @@ func WriteMarket(dir, name string, key ed25519.PrivateKey) ([]MarketFile, error)
 			Signature: base64.StdEncoding.EncodeToString(ed25519.Sign(key, append([]byte(signedAddon), raw...)))}
 		if was, there := before[file]; there && was.Key != mine {
 			y = was
+		} else if i := slices.IndexFunc(signed, func(was marketEntry) bool {
+			_, e := was.opened(raw, "")
+			return was.Key != mine && e == nil
+		}); i >= 0 {
+			// Somebody gave the file of another maker a new name.
+			y = signed[i]
+			y.File = file
 		}
 		// A list that the application would refuse is no use to anybody.
 		if _, e = y.opened(raw, name); e != nil {

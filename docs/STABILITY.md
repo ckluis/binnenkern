@@ -27,6 +27,7 @@ These can change in any version:
 - The words, looks and HTML of pages that the framework makes itself, and the names of classes in them.
 - The text of an error. The status code stays.
 - Addresses that `/openapi.json` does not describe, also when the guide mentions them. Only `/openapi.json` itself, `/mcp`, `/client.ts`, `/api/contract`, `/api/fields`, `/api/operations`, `/api/snapshot`, `/api/revision` and `/drawn.css` stay.
+- The [list with add-ons of others](GUIDE.md#let-an-administrator-choose-add-ons-of-others): its shape and signatures, its settings with `BINNENKERN_MARKET` and `MarketFile`, the command `market`, `addOnsOfOthers`, and in Go `Market`, `MarketMaker`, `MarketFile`, `MarketKeyMark`, `WriteMarket` and `AddonOrigin`. It is on trial. What a workspace took from a list stays as it is.
 - Tables in PostgreSQL that the framework keeps for itself, and anything unexported in Go.
 - What the framework does wrong. A fault in what an application may do or who may see something is repaired at once, also when a program relied on it. The release notes then say so.
 

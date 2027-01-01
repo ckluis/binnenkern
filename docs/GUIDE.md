@@ -1142,20 +1142,20 @@ An add-on is a set of lists and fields that somebody made ready, in one JSON fil
   {"key": "van", "on": "accounts", "label": "Usual van", "kind": "link", "to": "vehicles"}]}
 ```
 
-A list takes what `add` of `/api/own-lists` takes, and a field what `add` of `/api/own-fields` takes. Three words are different. `key` names each part and stays the same in every version. `on` says what a field is for, and `to` what it links to: a list of the file, or records of your application. Conditions, `depends`, `lanes`, `day`, `until` and calculations such as `[monthly] * 12` can use these keys too. A file holds no code, and everything in it passes the checks of the pages for lists and fields.
+A list takes what `add` of `/api/own-lists` takes, and a field what `add` of `/api/own-fields` takes. Three words are different. `key` names each part and stays the same in every version. `on` says what a field is for, and `to` what it links to: a list of the file, or records of your application. Conditions, `depends`, `lanes`, `day`, `until` and calculations such as `[monthly] * 12` can use these keys too. Yes and no are `true` and `false`, and a file with another kind of value somewhere is refused. A file holds no code, and everything in it passes the checks of the pages for lists and fields.
 
-`addOns` gives a page the catalogue, and `addOns "vehicles"` also what that one would do now: `open` has `adds` and `removes` with the steps, or `addsNo` and `removesNo` with the reason why not. `addsOK` and `removesOK` say whether it can be done, also when there are no steps. The page sends its changes to `/api/add-ons`:
+`addOns` gives a page the catalogue, and `addOns "vehicles"` also what that one would do now: `open` has `adds` and `removes` with the steps, or `addsNo` and `removesNo` with the reason why not. `addsOK` and `removesOK` say whether it can be done, also when there are no steps. The `settings` of a step are what the field or list has afterwards, and not what the file says. The page sends its changes to `/api/add-ons`:
 
 | `op` | What it does |
 |---|---|
 | `offer` | Puts the text in `file` in the catalogue. |
 | `forget` | Takes such a file out of it. |
-| `install` | Adds the one in `addon`, or renews it. With `version`, only when that is still the one in the catalogue. |
+| `install` | Adds the one in `addon`, or renews it. With `version`, only when that is still the one in the catalogue, and with `sum` only when it is the same file. |
 | `remove` | Archives its lists, and its fields on other records. |
 
 Each of them is one version of the definitions, so all of it works or nothing changes, and an administrator can go back to the version before.
 
-- **A new version** has the same `addon` and a higher `version`. It changes only what its maker changed since the last one. What an administrator changed, archived or deleted stays that way, also when the maker changed the same thing, and a step with `yours` says so. Roles stay as they are. A new version can limit a field to some roles, and never opens up one that was limited. Parts that are gone from the file go into the archive. A field cannot become another kind of field. Give that one a new `key`. It can have the same label, because the old one goes first. Another file with a version that is in the catalogue already is refused, so nobody installs something else than they looked at.
+- **A new version** has the same `addon` and a higher `version`. It changes only what its maker changed since the last one. What an administrator changed, archived or deleted stays that way, also when the maker changed the same thing, and a step with `yours` says so. Roles stay as they are. A new version can limit a field to some roles, and never opens up one that was limited. Parts that are gone from the file go into the archive. A field cannot become another kind of field. Give that one a new `key`. It can have the same label, because the old one goes first. Another file with a version that is in the catalogue already is refused. Send the `sum` that `addOns` gives along with `install`, so that nobody installs something else than they looked at.
 - **Taking one away** keeps every record. Adding it again brings them back. It is refused while a field that an administrator made needs a part of it.
 - **What does not fit** is said before anything changes. A role, a picture or a heading in the menu that your application does not have is left out. A second list with the same name is refused.
 - **Making one.** `GET /api/add-ons?make=x_vehicles&make=accounts&name=Vehicles` gives a file with that list and the added fields of accounts. It has no records. `author`, `about` and `version` are optional.
@@ -1174,11 +1174,11 @@ Add-ons can also come from a list that somebody else keeps. Without a setting th
 
 `From` is the path of a file, or an address that starts with `https://`. The files of the add-ons are in the same folder. An address in your own network has to be in `BINNENKERN_INSIDE_SERVICES`. The server asks nothing until an administrator presses a button, follows no redirect, and keeps what it read until somebody looks again or the server stops. Each server reads the list for itself.
 
-**Every file is signed by its maker.** So whoever keeps the list can leave an add-on out, or keep an old version in it, and cannot change one. A file that is not exactly what was signed stays out, and so does one with signs in its texts that nobody can see.
+**Every file is signed by its maker.** So whoever keeps the list can leave an add-on out, or keep an old version in it, and cannot change one. A file that is not exactly what was signed stays out. So does one with signs in its texts that nobody can see, or with more than 200 fields.
 
 **A signature does not say who somebody is.** It says that two versions are from the same maker. In `Makers` you name those whose keys you got from themselves, such as by phone. Of all others an administrator reads that nobody checked who made it, with a short mark of the key to compare. With `"Only": true` the others are not shown.
 
-**One name belongs to one maker.** When an add-on is in use, or was before, only its own maker can renew it. A maker with a new key can do that after you add the key to their `Keys`. An add-on that your application brings, or that came from a file, is never renewed from a list.
+**One name belongs to one maker.** When an add-on is in use, or was before, only its own maker can renew it. A maker with a new key can do that after you add the key to their `Keys`. An add-on that your application brings, or that came from a file, is never renewed from a list. An administrator can still bring in a file with that name. From then on it counts as one that came from a file, and its maker in the list cannot renew it any more.
 
 `addOnsOfOthers "garage"` gives a page the list with the words that somebody looks for, or nothing when there is no list for this person. `read` is empty until somebody looked. Of each add-on, `maker` is the name that you gave, `author` what it says about itself and `mark` the short mark. `state` is `here`, `used`, `newer`, `no` with the reason in `why`, or empty. Two more words for `/api/add-ons`:
 
@@ -1196,9 +1196,9 @@ go run ./cmd/binnenkern market key ~/maker.key
 go run ./cmd/binnenkern market sign -key ~/maker.key -name "Ada's garage" my-add-ons
 ```
 
-Keep the key out of the folder and make a copy of it. Without it you cannot renew your add-ons, and whoever has it can. Others can add their files to the same folder and sign them with their own key. The command never signs what somebody else signed before.
+Keep the key out of the folder and make a copy of it. Without it you cannot renew your add-ons, and whoever has it can. Others can add their files to the same folder and sign them with their own key. The command does not sign what the `index.json` in that folder says somebody else signed, so leave that file there.
 
-The shape of the list is on trial until others use it, and is not part of [what stays the same](STABILITY.md) yet.
+The shape of the list, the command `market`, its settings and the names in Go that go with it are on trial until others use them. They are not part of [what stays the same](STABILITY.md) yet.
 
 ### Let an administrator arrange forms
 

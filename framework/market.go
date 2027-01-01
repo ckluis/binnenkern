@@ -19,6 +19,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 	"unicode"
@@ -44,8 +45,10 @@ type Market struct {
 	Only bool
 
 	asking sync.Mutex
-	mu     sync.Mutex
-	list   *marketList
+	// bringing counts those who read a file.
+	bringing atomic.Int32
+	mu       sync.Mutex
+	list     *marketList
 }
 
 // MarketMaker is somebody whose keys the operator got in a way that they trust.
@@ -86,8 +89,11 @@ type marketList struct {
 const (
 	mostMarketBytes   = 2 * 1024 * 1024
 	mostMarketEntries = 2000
-	shownOfMarket     = 50
-	marketKeyMark     = "ed25519:"
+	mostMarketFields  = 200
+	// mostBringing is how many read a file of the list at the same time.
+	mostBringing  = 8
+	shownOfMarket = 50
+	marketKeyMark = "ed25519:"
 	// signedAddon starts what a maker signs, so that a signature for something
 	// else never counts here.
 	signedAddon = "binnenkern add-on 1\n"
@@ -200,16 +206,28 @@ func (a *Engine) checkMarket() error {
 // honestText refuses what a person does not see, or sees in another order than
 // it is, because others wrote it.
 func honestText(text string, most int) bool {
+	letters := []rune(text)
+	for i, r := range letters {
+		// These two belong between letters of scripts that join them, such as in
+		// Persian and Hindi, and nowhere else.
+		if (r == '\u200c' || r == '\u200d') && (i == 0 || i == len(letters)-1 || !joins(letters[i-1]) || !joins(letters[i+1])) {
+			return false
+		}
+	}
 	return utf8.ValidString(text) && utf8.RuneCountInString(text) <= most && !strings.ContainsFunc(text, func(r rune) bool {
 		switch r {
 		case '\u200c', '\u200d':
-			// Persian and many small pictures need these.
 			return false
 		case '\u034f', '\u115f', '\u1160', '\u17b4', '\u17b5', '\u2800', '\u3164', '\uffa0', utf8.RuneError:
 			return true
 		}
-		return unicode.IsControl(r) || unicode.In(r, unicode.Cf, unicode.Zl, unicode.Zp, unicode.Co)
+		return unicode.IsControl(r) || unicode.In(r, unicode.Variation_Selector, unicode.Cf, unicode.Zl, unicode.Zp, unicode.Co)
 	})
+}
+
+func joins(r rune) bool {
+	return unicode.In(r, unicode.L, unicode.M) && unicode.In(r, unicode.Arabic, unicode.Syriac, unicode.Mongolian, unicode.Inherited, unicode.Devanagari, unicode.Bengali,
+		unicode.Gurmukhi, unicode.Gujarati, unicode.Oriya, unicode.Tamil, unicode.Telugu, unicode.Kannada, unicode.Malayalam, unicode.Sinhala)
 }
 
 // honest looks at every text in a part of an add-on.
@@ -391,6 +409,10 @@ func (a *Engine) bring(ctx context.Context, addon, key, version string) (*AddonF
 	if version != "" && version != fmt.Sprint(y.Version) {
 		return nil, fmt.Errorf("the list has another version of %s by now. Look at it again", y.Name)
 	}
+	defer m.bringing.Add(-1)
+	if m.bringing.Add(1) > mostBringing {
+		return nil, errMarketBusy
+	}
 	raw, e := a.readBeside(ctx, y.File, mostAddonBytes)
 	if e != nil {
 		return nil, errAddonAway
@@ -411,6 +433,10 @@ func (y *marketEntry) opened(raw []byte, list string) (*AddonFile, error) {
 	}
 	if x.Addon != y.Addon || x.Version != y.Version || x.Name != y.Name || x.Author != y.Author || x.About != y.About {
 		return nil, fmt.Errorf("the list says something else about %s than its maker did, so it stays out", y.Name)
+	}
+	if len(x.Fields) > mostMarketFields {
+		// Everybody in the workspace waits while an administrator looks at it.
+		return nil, fmt.Errorf("an add-on of a list has room for %d fields", mostMarketFields)
 	}
 	parts := append(slices.Clone(x.Lists), x.Fields...)
 	if slices.ContainsFunc(parts, func(in Row) bool { return !honest(in) }) {
@@ -483,6 +509,12 @@ func (a *Engine) fromOthers(search ...string) Row {
 
 type broughtMark struct{}
 
+// brought is the file that was read for a request, or why there is none.
+type brought struct {
+	file  *AddonFile
+	wrong error
+}
+
 // marketHTTP asks for the list or for one of its add-ons, before the request
 // takes the engine. So nobody waits for a slow server but who asked. A file that
 // was checked goes along to the change itself.
@@ -509,23 +541,11 @@ func (root *Engine) marketHTTP(w http.ResponseWriter, r *http.Request) (*http.Re
 	if op != "look" && op != "bring" {
 		return r, false
 	}
-	release, e := root.acquire(!root.distant())
+	may, back, e := root.mayLook(r)
 	if e != nil {
 		http.Error(w, "Model refresh failed", 503)
 		return r, true
 	}
-	id, reader, ok := root.authenticate(r)
-	may, back := false, ""
-	if ok && !reader && id.Automation == nil && root.works(id) && root.access(r, id) == nil {
-		a := root
-		if id.Role != "" {
-			a = root.as(id)
-		}
-		top := a.main()
-		may = a.policy == nil && top.config.OwnFields != nil && !top.follower()
-		back = a.formReturn(r)
-	}
-	release()
 	if !may {
 		result(w, nil, forbidden)
 		return r, true
@@ -544,9 +564,27 @@ func (root *Engine) marketHTTP(w http.ResponseWriter, r *http.Request) (*http.Re
 		return r, true
 	}
 	file, e := root.bring(ctx, argString(in, "addon"), argString(in, "key"), plain(in["version"]))
+	// The change itself answers, also when this went wrong. A request that came
+	// before gets the answer from then.
+	return r.WithContext(context.WithValue(r.Context(), broughtMark{}, brought{file, e})), false
+}
+
+// mayLook tells whether this request is of an administrator who can change the
+// add-ons, and where a page goes after it.
+func (root *Engine) mayLook(r *http.Request) (may bool, back string, e error) {
+	release, e := root.acquire(!root.distant())
 	if e != nil {
-		result(w, nil, e)
-		return r, true
+		return false, "", e
 	}
-	return r.WithContext(context.WithValue(r.Context(), broughtMark{}, file)), false
+	defer release()
+	id, reader, ok := root.authenticate(r)
+	if !ok || reader || id.Automation != nil || !root.works(id) || root.access(r, id) != nil {
+		return false, "", nil
+	}
+	a := root
+	if id.Role != "" {
+		a = root.as(id)
+	}
+	top := a.main()
+	return a.policy == nil && top.config.OwnFields != nil && !top.follower(), a.formReturn(r), nil
 }

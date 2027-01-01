@@ -260,24 +260,144 @@ func TestMarketOnlyKnown(t *testing.T) {
 	x.bring(s, "ada", "fleet", 200)
 }
 
-// The largest file that somebody can think of does not hold up a workspace.
+// The largest file that somebody can think of does not hold up a workspace, and
+// goes away as easily as it came.
 func TestMarketLargeFile(t *testing.T) {
 	s := newBooth(t)
-	var lists, fields []string
-	for n := range 10 {
-		lists = append(lists, fmt.Sprintf(`{"key":"l%d","name":"List %d"}`, n, n))
-		for i := 49; i > 0; i-- {
-			// Each needs the next one in the file, which is the worst order.
-			fields = append(fields, fmt.Sprintf(`{"key":"f%d","on":"l%d","label":"F%d","kind":"formula","result":"number","formula":"[f%d] + 1"}`, i, n, i, i-1))
+	// file has lists with calculations that need each other, in an order that is
+	// bad for adding or for taking away.
+	file := func(version, lists, each int, forwards bool) string {
+		var made, fields []string
+		for n := range lists {
+			made = append(made, fmt.Sprintf(`{"key":"l%d","name":"List %d"}`, n, n))
+			for k := range each {
+				i := each - 1 - k
+				if forwards {
+					i = k
+				}
+				if i == 0 {
+					fields = append(fields, fmt.Sprintf(`{"key":"f0","on":"l%d","label":"F0","kind":"number"}`, n))
+					continue
+				}
+				fields = append(fields, fmt.Sprintf(`{"key":"f%d","on":"l%d","label":"F%d","kind":"formula","result":"number","formula":"[f%d] + 1"}`, i, n, i, i-1))
+			}
 		}
-		fields = append(fields, fmt.Sprintf(`{"key":"f0","on":"l%d","label":"F0","kind":"number"}`, n))
+		return fleetFile(version, strings.Join(made, ","), strings.Join(fields, ","))
 	}
-	s.put("ada", fleetFile(1, strings.Join(lists, ","), strings.Join(fields, ",")), nil)
+	s.put("ada", file(1, 4, 50, false), nil)
+	s.put("eve", file(1, 5, 41, false), nil)
+	x := shopOf(t, &bk.Market{From: filepath.Join(s.dir, "index.json")})
+	has(t, x.bring(s, "eve", "fleet", 422), "200 fields")
+	x.bring(s, "ada", "fleet", 200)
+	quick := func(what string, do func()) {
+		t.Helper()
+		at := time.Now()
+		if do(); time.Since(at) > 8*time.Second {
+			t.Fatal(what, "held up the workspace for", time.Since(at))
+		}
+	}
+	quick("looking", func() { has(t, x.get("/api/add-ons?addon=fleet"), `"addsOK":true`) })
+	quick("adding", func() { x.do("POST", "/api/add-ons", `{"op":"install","addon":"fleet"}`, 200) })
+	quick("taking away", func() { x.do("POST", "/api/add-ons", `{"op":"remove","addon":"fleet"}`, 200) })
+
+	// A file of an administrator can be larger, and goes away as well.
+	x = shopOf(t, nil)
+	x.do("POST", "/api/add-ons", offer(t, file(1, 10, 50, true)), 200)
+	x.do("POST", "/api/add-ons", `{"op":"install","addon":"fleet"}`, 200)
+	quick("taking away", func() { x.do("POST", "/api/add-ons", `{"op":"remove","addon":"fleet"}`, 200) })
+	without(t, x.get("/api/own-lists"), `"archived":""`)
+}
+
+// A file that cannot be saved, or that means something else than it says, stays
+// out before anything is stored.
+func TestMarketKindsOfValue(t *testing.T) {
+	s := newBooth(t)
+	field := func(more string) string {
+		return fleetFile(1, `{"key":"cars","name":"Cars"}`, `{"key":"plate","on":"cars","label":"Plate","kind":"text",`+more+`}`)
+	}
+	deep := strings.Repeat("[", 9990) + strings.Repeat("]", 9990)
+	x := shopOf(t, &bk.Market{From: filepath.Join(s.dir, "index.json")})
+	for _, more := range []string{`"allows":` + deep, `"when":` + deep, `"when":[{"field":"plate","op":"eq","values":` + deep + `}]`, `"allows":{"a":` + deep + `}`, `"seen":` + deep, `"group":` + deep, `"lowest":` + deep, `"required":` + deep,
+		`"required":"on"`, `"unique":"true"`, `"limited":1`, `"guarded":null`, `"lowest":"5"`, `"seen":"clerk"`, `"description":5`, `"allows":{"a":[5]}`} {
+		s.list = nil
+		s.put("ada", field(more), nil)
+		has(t, x.bring(s, "ada", "fleet", 422), "is not complete")
+		has(t, x.do("POST", "/api/add-ons", offer(t, field(more)), 422), "is not complete")
+	}
+	for _, text := range []string{"Pla\ufe0fte", "Pla\u200dte", "Pla\U000e0100te", "\u200cPlate", "Pla\u180bte"} {
+		s.list = nil
+		s.put("ada", strings.Replace(field(`"late":true`), "Plate", text, 1), nil)
+		has(t, x.bring(s, "ada", "fleet", 422), "nobody can see")
+	}
+	s.list = nil
+	s.put("ada", strings.Replace(field(`"late":true`), "Plate", "\u0645\u06cc\u200c\u062e\u0648\u0627\u0647\u0645", 1), nil)
+	x.bring(s, "ada", "fleet", 200)
+
+	// An older one does not take the place of one that waits, and the same number
+	// is not enough to be the same file.
+	page := x.get("/api/add-ons?addon=fleet")
+	sum := strings.SplitN(strings.SplitN(page, `"sum":"`, 2)[1], `"`, 2)[0]
+	x.do("POST", "/api/add-ons", `{"op":"forget","addon":"fleet"}`, 200)
+	s.list = nil
+	s.put("ada", field(`"required":true`), nil)
+	x.bring(s, "ada", "fleet", 200)
+	has(t, x.do("POST", "/api/add-ons", `{"op":"install","addon":"fleet","version":1,"sum":"`+sum+`"}`, 422), "Look at it again")
+	s.list = nil
+	s.put("ada", strings.Replace(field(`"late":true`), `"version":1`, `"version":3`, 1), nil)
+	x.bring(s, "ada", "fleet", 200)
+	s.list = nil
+	s.put("ada", strings.Replace(field(`"late":true`), `"version":1`, `"version":2`, 1), nil)
+	has(t, x.bring(s, "ada", "fleet", 422), "version 3")
+}
+
+// The steps come from what the definitions become, and not from what the maker
+// wrote.
+func TestMarketStepsAreTrue(t *testing.T) {
+	s := newBooth(t)
+	lists := `{"key":"total","name":"Totals","code":"CUS","place":"Nowhere","icon":"truck","roles":{"clerk":"write"}},{"key":"other","name":"Others","code":"OTH"}`
+	s.put("ada", fleetFile(1, lists, `{"key":"amount","on":"total","label":"Seats","kind":"number"},{"key":"amount","on":"other","label":"Weight","kind":"number"},
+		{"key":"total","on":"other","label":"Sum","kind":"formula","result":"number","formula":"[amount] * 1"},
+		{"key":"state","on":"other","label":"State","kind":"choice","choices":["A","B"],"guarded":true,"changed":["clerk","ghost"]}`), nil)
 	x := shopOf(t, &bk.Market{From: filepath.Join(s.dir, "index.json")})
 	x.bring(s, "ada", "fleet", 200)
-	at := time.Now()
 	said := x.get("/api/add-ons?addon=fleet")
-	if took := time.Since(at); took > 15*time.Second || !strings.Contains(said, `"addsOK":true`) && took < 10*time.Second {
-		t.Fatal(said[:300], "a file held up the workspace for", time.Since(at))
+	has(t, said, `{"name":"formula","now":"[Weight] * 1"}`, `{"name":"icon","now":"truck"}`, `{"name":"changed","now":"Clerk"}`, `"do":"norole","what":"field","name":"State"`, `"kind":"ghost"`, `"roles":{"clerk":"write"}`)
+	without(t, said, "Nowhere", `{"name":"code","now":"CUS"}`)
+	x.do("POST", "/api/add-ons", `{"op":"install","addon":"fleet"}`, 200)
+	code := strings.SplitN(strings.SplitN(said, `{"name":"code","now":"`, 2)[1], `"`, 2)[0]
+	has(t, x.get("/api/own-lists"), `"code":"`+code+`"`)
+
+	// A renewal says what an administrator ends up with.
+	var state string
+	for _, name := range strings.Split(x.get("/api/own-fields?resource=x_others"), `"field":"`)[1:] {
+		if strings.Contains(name, `"label":"State"`) {
+			state = strings.SplitN(name, `"`, 2)[0]
+		}
+	}
+	x.own(200, `{"op":"change","field":"`+state+`","choices":["A","Z"]}`)
+	s.put("ada", fleetFile(2, lists, `{"key":"amount","on":"total","label":"Seats","kind":"number"},{"key":"amount","on":"other","label":"Load","kind":"number"},
+		{"key":"total","on":"other","label":"Sum","kind":"formula","result":"number","formula":"[amount] * 1"},
+		{"key":"state","on":"other","label":"State","kind":"choice","choices":["A","B","C"],"guarded":true,"changed":["clerk","ghost"]}`), nil)
+	x.bring(s, "ada", "fleet", 200)
+	said = x.get("/api/add-ons?addon=fleet")
+	has(t, said, `{"name":"choices","now":"A, C, Z"}`, `{"name":"label","now":"Load"}`)
+	x.do("POST", "/api/add-ons", `{"op":"install","addon":"fleet"}`, 200)
+	after := x.get("/api/own-fields?resource=x_others")
+	has(t, after, `"label":"Load"`, `"formula":"[Load] * 1"`)
+}
+
+// Somebody who signs a folder does not sign the work of others in it.
+func TestMarketSignsOnlyOwn(t *testing.T) {
+	s := newBooth(t)
+	s.write("bob.json", fmt.Sprintf(fleetPlain, 1, ""))
+	if _, e := bk.WriteMarket(s.dir, "Friends", s.keys["bob"]); e != nil {
+		t.Fatal(e)
+	}
+	if e := os.Rename(filepath.Join(s.dir, "bob.json"), filepath.Join(s.dir, "bob-1.json")); e != nil {
+		t.Fatal(e)
+	}
+	files, e := bk.WriteMarket(s.dir, "", s.keys["ada"])
+	if e != nil || len(files) != 1 || files[0].Signed || files[0].Key != s.key("bob") {
+		t.Fatal(files, e)
 	}
 }
