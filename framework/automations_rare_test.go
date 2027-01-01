@@ -42,7 +42,7 @@ func TestAutomationsAreChecked(t *testing.T) {
 		"no list of rules":        func(_ *Engine, c *Automations) { c.Rules.Resource = "gone" },
 		"a rule that is no text":  func(_ *Engine, c *Automations) { c.Rules.Rule = "rul_on" },
 		"runs of something else":  func(_ *Engine, c *Automations) { c.Runs.Rule = "run_usr_fk" },
-		"a button for a firm":     func(_ *Engine, c *Automations) { c.Runs.By = "run_rul_fk" },
+		"a button for a rule":     func(_ *Engine, c *Automations) { c.Runs.By = "run_rul_fk" },
 		"an end and no steps":     func(_ *Engine, c *Automations) { c.Runs.Left = "" },
 		"steps and no end":        func(_ *Engine, c *Automations) { c.Runs.Until = "" },
 		"waiting without a state": func(a *Engine, _ *Automations) { a.resource("runs").field("run_state").Enum = automationStates },
@@ -145,7 +145,7 @@ func TestBlanksOfATemplate(t *testing.T) {
 		t.Error(day)
 	}
 	secret := a.resource("firms").field("frm_secret")
-	for name, hide := range map[string]func(){"private": func() { secret.Private = true }, "personal": func() { secret.Private, secret.Privacy = false, &DataPolicy{Class: "personal"} }} {
+	for name, hide := range map[string]func(){"private": func() { secret.Private, secret.Privacy = true, nil }, "personal": func() { secret.Private, secret.Privacy = false, &DataPolicy{Class: "personal"} }} {
 		if hide(); read("tasks.tsk_frm_fk.frm_secret", "tasks/1") != "" {
 			t.Error("shows something", name)
 		}
