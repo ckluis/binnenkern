@@ -346,7 +346,8 @@ func (a *Engine) decideSupport(ctx context.Context, in Row) (Row, error) {
 		if minutes < 1 || minutes > mostSupport {
 			return nil, fmt.Errorf("choose 1 to %d minutes", mostSupport)
 		}
-		e = changedOne(tx.ExecContext(ctx, m.supportSQL(`UPDATE @support_visit SET decision='yes',role=$2,personal=$3,decided=clock_timestamp(),decider=$4,expires=clock_timestamp()+$5*interval '1 minute'
+		// One reading of the clock, so that the visit lasts exactly as long as was decided.
+		e = changedOne(tx.ExecContext(ctx, m.supportSQL(`UPDATE @support_visit SET decision='yes',role=$2,personal=$3,decided=statement_timestamp(),decider=$4,expires=statement_timestamp()+$5*interval '1 minute'
  WHERE id=$1 AND decision='' AND over IS NULL AND asked>clock_timestamp()-interval '7 days' AND minutes>=$5`), id, role, yes("personal"), a.actor.Login, minutes))
 	case "refuse":
 		e = changedOne(tx.ExecContext(ctx, m.supportSQL("UPDATE @support_visit SET decision='no',decided=clock_timestamp(),decider=$2 WHERE id=$1 AND decision='' AND over IS NULL"), id, a.actor.Login))
