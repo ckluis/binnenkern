@@ -138,3 +138,12 @@ test('undo after writing takes back the words, and not what others did meanwhile
  assert.deepEqual([v.data.get('a').text,v.data.get('a').look,v.data.get('b').x],['one','locked',300]);assert.equal(v.data.steps().length,0)
  v.editing={key:'a',was:v.data.get('a'),field:{remove(){}}};v.finish();assert.equal(v.data.past.length,0)
 })
+test('words that somebody else writes in the same piece are not taken back',async()=>{
+ const v=view(piece('a',{text:'one'}));Object.assign(v,{ready:true,els:new Map(),paths:new Map(),root:{dataset:{}},tells(){},step(){}})
+ Object.assign(ctx,{service:x=>x,fetch:async()=>({ok:true,json:async()=>news([piece('a',{text:'one two'})])})})
+ v.editing={key:'a',was:v.data.get('a'),field:{value:'one',selectionStart:3,setSelectionRange(){},remove(){}}}
+ await v.sync(true);assert.equal(v.editing.field.value,'one two');v.finish();assert.equal(v.data.past.length,0)
+ v.editing={key:'a',was:v.data.get('a'),field:{value:'one two',selectionStart:7,setSelectionRange(){},remove(){}}}
+ v.data.set('a',{text:'one two three'});v.editing.field.value='one two three';ctx.fetch=async()=>({ok:true,json:async()=>news([piece('a',{text:'zero one two three'})])})
+ await v.sync();v.finish();v.data.undo();assert.equal(v.data.get('a').text,'zero one two')
+})

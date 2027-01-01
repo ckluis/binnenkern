@@ -940,7 +940,7 @@ class CanvasView{
    const url=service('/api/canvas'),r=steps.length?await fetch(url,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({about:this.about,since,steps})}):await fetch(url+'?about='+encodeURIComponent(this.about)+(since?'&since='+encodeURIComponent(since):''))
    if(!r.ok){const error=Error((await r.text()).trim());error.final=[401,403,404,422].includes(r.status);throw error}
    const news=await r.json(),first=!this.ready
-   if(this.editing){const e=this.editing,was=e.field.value,pos=e.field.selectionStart;this.data.take(news,sent,this.held||undefined);const now=this.data.get(e.key)?.text;if(now!==undefined&&now!==was){e.field.value=now;const p=carry(was,now,pos);e.field.setSelectionRange(p,p)}}
+   if(this.editing){const e=this.editing,was=e.field.value,pos=e.field.selectionStart;this.data.take(news,sent,this.held||undefined);const now=this.data.get(e.key)?.text;if(now!==undefined&&now!==was){e.was={...e.was,text:merged(was,now,e.was.text)};e.field.value=now;const p=carry(was,now,pos);e.field.setSelectionRange(p,p)}}
    else this.data.take(news,sent,this.held||undefined)
    // Nobody goes on writing in a piece that somebody locked.
    if(this.editing&&canvasHas(this.data.get(this.editing.key),'locked'))this.finish()

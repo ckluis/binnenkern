@@ -326,7 +326,14 @@ func TestLooksOnACanvas(t *testing.T) {
 	look("note:large locked:|box:small:|line:curved plain:|pen:huge:0,0 500,1000 1000,20")
 	// That also goes for a piece in which somebody else went on writing.
 	b.draw("ada", 200, m{"key": "bbbbbb", "text": "More", "was": ""})
-	has(t, b.draw("bo", 200, m{"key": "cccccc", "do": "remove"}, m{"key": "bbbbbb", "do": "remove", "was": ""}), `"locked":[`, "More")
+	// The answer has every piece that the request named, also when nothing
+	// changed since, so that the page draws it again.
+	b.token = "bo"
+	at = b.do("POST", "/api/canvas", fmt.Sprintf(`{"about":%q,"since":"2999-01-01T00:00:00Z","steps":[{"key":"cccccc","do":"remove"},{"key":"bbbbbb","do":"remove","was":""}]}`, b.about), 200)
+	has(t, at, `"locked":[]`, "More", `"key":"cccccc"`, `"key":"bbbbbb"`)
+	without(t, at, `"key":"aaaaaa"`)
+	// A new text takes no lock off, and a lock that goes takes its lines along.
+	has(t, b.draw("bo", 200, m{"key": "aaaaaa", "text": "x"}, m{"key": "cccccc", "do": "remove"}, m{"key": "aaaaaa", "do": "remove"}), `"locked":["aaaaaa","cccccc","aaaaaa"]`)
 	look("note:large locked:|box:small:|line:curved plain:|pen:huge:0,0 500,1000 1000,20")
 	b.draw("ada", 200, m{"key": "bbbbbb", "text": "", "was": "More"})
 	has(t, b.draw("bo", 200, m{"key": "aaaaaa", "look": "", "saw": "locked", "x": 160}), `"locked":[]`, `"x":160`)

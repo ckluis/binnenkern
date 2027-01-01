@@ -307,12 +307,17 @@ func (d *easel) put(a *Engine, s *State, about string, steps []drawStep) ([]stri
 	joins := func(key string) bool { return have[key] != nil && have[key][d.kind] != "line" }
 	shut := func(x Row) bool { return x != nil && d.look != "" && isLocked(argString(x, d.look)) }
 	// A piece that somebody locked, or went on writing in, does not go.
-	stays, opens := map[string]bool{}, map[string]bool{}
+	stays, open, wrote := map[string]string{}, map[string]bool{}, map[string]bool{}
 	for _, x := range steps {
-		if old := have[x.Key]; x.Do == "remove" && old != nil {
-			stays[x.Key] = shut(old) && !opens[x.Key] || old[d.kind] != "line" && argString(old, d.text) != x.Was && !opens[x.Key]
+		if old := have[x.Key]; x.Do == "remove" && old != nil && old[d.kind] != "line" {
+			if shut(old) && !open[x.Key] {
+				stays[x.Key] = "locked"
+			} else if argString(old, d.text) != x.Was && !wrote[x.Key] {
+				stays[x.Key] = "written"
+			}
 		}
-		opens[x.Key] = opens[x.Key] || x.Look != nil || x.Text != nil
+		open[x.Key] = open[x.Key] || x.Look != nil && !isLocked(*x.Look)
+		wrote[x.Key] = wrote[x.Key] || x.Text != nil
 	}
 	for _, x := range steps {
 		if !blockKey.MatchString(x.Key) {
@@ -320,11 +325,13 @@ func (d *easel) put(a *Engine, s *State, about string, steps []drawStep) ([]stri
 		}
 		old := have[x.Key]
 		// The lines of a piece that does not go stay with it.
-		if old != nil && old[d.kind] == "line" && (x.Do == "remove" || x.From != nil || x.To != nil) && (stays[argString(old, d.from)] || stays[argString(old, d.to)]) {
-			if shut(have[argString(old, d.from)]) || shut(have[argString(old, d.to)]) {
-				locked = append(locked, x.Key)
+		if old != nil && old[d.kind] == "line" && (x.Do == "remove" || x.From != nil || x.To != nil) {
+			if from, to := stays[argString(old, d.from)], stays[argString(old, d.to)]; from != "" || to != "" {
+				if from == "locked" || to == "locked" {
+					locked = append(locked, x.Key)
+				}
+				continue
 			}
-			continue
 		}
 		// A locked piece stays as it is until a step takes the lock off.
 		if shut(old) {
@@ -524,7 +531,7 @@ func (a *Engine) draw(in drawRequest) (Row, error) {
 		return nil, e
 	}
 	if after := d.of(&s, about); slices.EqualFunc(before, after, func(x, y Row) bool { return x["id"] == y["id"] && x["version"] == y["version"] }) {
-		return a.drawing(route, id, in.Since, locked...), nil
+		return a.drawingBack(route, id, in, locked), nil
 	}
 	// The record says who drew last, but not again for every movement.
 	on, main, now := d.On[route], d.full.resource(route), a.now()
@@ -554,13 +561,27 @@ func (a *Engine) draw(in drawRequest) (Row, error) {
 		// Answer with what is saved now.
 		a.state = a.root.as(a.actor).state
 	}
-	return a.drawing(route, id, in.Since, locked...), nil
+	return a.drawingBack(route, id, in, locked), nil
+}
+
+// drawingBack answers a request. Every piece that it names is there, because what it
+// asked may not have happened.
+func (a *Engine) drawingBack(route string, id int, in drawRequest, locked []string) Row {
+	named := []string{}
+	for _, x := range in.Steps {
+		named = append(named, x.Key)
+	}
+	out := a.drawing(route, id, in.Since, named...)
+	if out != nil {
+		out["locked"] = locked
+	}
+	return out
 }
 
 // drawing gives the canvas of a record: all of it, or the pieces that changed
-// after a moment. The order is always complete, so a page sees what is gone, and
+// after a moment and those that are named. The order is always complete, so a page sees what is gone, and
 // so are the cards, because their records change by themselves.
-func (a *Engine) drawing(route string, id int, since string, locked ...string) Row {
+func (a *Engine) drawing(route string, id int, since string, named ...string) Row {
 	if !a.hasCanvas(route, id) {
 		return nil
 	}
@@ -577,7 +598,7 @@ func (a *Engine) drawing(route string, id int, since string, locked ...string) R
 		if kind == "record" {
 			cards[key] = a.cardOf(argString(x, d.record))
 		}
-		if from != "" && at < from && !slices.Contains(locked, key) {
+		if from != "" && at < from && !slices.Contains(named, key) {
 			continue
 		}
 		text := a.textValue(argString(x, d.text))
@@ -606,7 +627,7 @@ func (a *Engine) drawing(route string, id int, since string, locked ...string) R
 		items = append(items, item)
 	}
 	p := d.r.field(d.Pieces.Kind)
-	return Row{"about": about, "at": last, "may": a.draws(route, id), "order": order, "items": items, "cards": cards, "locked": append([]string{}, locked...), "rev": d.full.state.Revision, "looks": d.look != "", "kinds": p.Enum, "colors": d.r.field(d.Pieces.Color).Enum, "most": mostPieces, "limit": cmp.Or(d.r.field(d.Pieces.Text).Limit, mostPieceText)}
+	return Row{"about": about, "at": last, "may": a.draws(route, id), "order": order, "items": items, "cards": cards, "locked": []string{}, "rev": d.full.state.Revision, "looks": d.look != "", "kinds": p.Enum, "colors": d.r.field(d.Pieces.Color).Enum, "most": mostPieces, "limit": cmp.Or(d.r.field(d.Pieces.Text).Limit, mostPieceText)}
 }
 
 // cardOf is what a card on a canvas shows of a record to the caller. Without
