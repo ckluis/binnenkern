@@ -920,11 +920,9 @@ func (a *Engine) queueDays(c *automating) error {
 						}
 						continue
 					}
-					for _, row := range a.state.all(x.Of) {
-						if a.meets(&s, r, x, row) {
-							if e := c.queue(&s, rule, joinRecord(x.Of, num(row["id"])), ""); e != nil {
-								return e
-							}
+					for _, row := range a.allMeeting(r, x, a.state.all(x.Of)) {
+						if e := c.queue(&s, rule, joinRecord(x.Of, num(row["id"])), ""); e != nil {
+							return e
 						}
 					}
 				}

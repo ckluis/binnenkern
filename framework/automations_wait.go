@@ -173,7 +173,13 @@ func (a *Engine) stillMet(s *State, r *Resource, x remains, row Row) remains {
 			x.If = nil
 		}
 	} else {
-		x.If = slices.DeleteFunc(slices.Clone(x.If), func(t automationTest) bool { return !holds(t) })
+		all := automation{If: x.If}
+		x.If = slices.DeleteFunc(slices.Clone(x.If), func(t automationTest) bool {
+			if a.linesNamed(r, t.Field) != nil {
+				return !holds(a.aboutOneLine(r, all, t)...)
+			}
+			return !holds(t)
+		})
 	}
 	x.To = slices.DeleteFunc(slices.Clone(x.To), func(t automationTest) bool { return !holds(t) })
 	x.If, x.To = a.onThisDay(x.If), a.onThisDay(x.To)

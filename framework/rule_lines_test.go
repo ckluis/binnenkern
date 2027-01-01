@@ -160,6 +160,39 @@ func TestAutomationsLookAtLines(t *testing.T) {
 	}
 }
 
+// A step that ends what two conditions ask of one line ends them together. The
+// wait after it does not ask for them any more.
+func TestAutomationsWaitWithLines(t *testing.T) {
+	w := openRuleDesk(t, lined(t))
+	a := w.a
+	job := w.add("jobs", `{"job_name":"A","job_lines":[{"lin_kind":"Hours","lin_discount":5},{"lin_kind":"Goods","lin_discount":30}]}`)
+	both := []automationTest{{Field: "job_lines.lin_kind", Op: "eq", Values: []string{"Hours"}}, {Field: "job_lines.lin_discount", Op: "gt", Values: []string{"20"}}, {Field: "job_name", Op: "present"}}
+	r, row := a.resource("jobs"), a.state.find("jobs", job)
+	if left := a.stillMet(&a.state, r, remains{If: both}, row); len(left.If) != 1 || left.If[0].Field != "job_name" {
+		t.Fatal(left.If)
+	}
+	if left := a.stillMet(&a.state, r, remains{If: both[1:]}, row); len(left.If) != 2 {
+		t.Fatal(left.If)
+	}
+	// Trying a rule counts the same records as running it would.
+	w.add("jobs", `{"job_name":"B","job_note":"x","job_lines":[{"lin_kind":"Hours","lin_discount":30}]}`)
+	w.add("jobs", `{"job_name":"C","job_note":"x"}`)
+	for _, x := range []struct {
+		rule string
+		want int
+	}{
+		{`"if":[{"field":"job_lines.lin_kind","op":"eq","values":["Hours"]},{"field":"job_lines.lin_discount","op":"gt","values":["20"]}]`, 1},
+		{`"any":true,"if":[{"field":"job_lines.lin_discount","op":"lt","values":["20"]}]`, 1},
+		{`"any":true,"if":[{"field":"job_lines.lin_discount","op":"lt","values":["20"]},{"field":"job_note","op":"present"}]`, 3},
+		{`"if":[{"field":"job_lines.lin_discount","op":"gt","values":["20"]},{"field":"job_note","op":"missing"}]`, 1},
+		{`"if":[{"field":"job_lines.lin_note","op":"missing"}]`, 2},
+		{`"if":[]`, 3},
+	} {
+		out := w.post("boss", "/api/automations", `{"op":"try","name":"T","rule":{"of":"jobs","when":{"kind":"created"},`+x.rule+`,"then":[{"do":"set","values":{"job_note":"y"}}]}}`, 200)
+		says(t, out, fmt.Sprintf(`"count":%d`, x.want))
+	}
+}
+
 // A wait of days can end at a time of day, in the time zone of the company.
 func TestAutomationsWaitForATimeOfDay(t *testing.T) {
 	w := openRuleDesk(t, bureau(t))

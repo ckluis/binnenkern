@@ -359,12 +359,7 @@ func (a *Engine) tryAutomation(x automation, person int) (Row, error) {
 	s := a.state.clone()
 	var row Row
 	if r != nil {
-		var fit []Row
-		for _, y := range a.state.all(x.Of) {
-			if a.meets(&a.state, r, x, y) {
-				fit = append(fit, y)
-			}
-		}
+		fit := a.allMeeting(r, x, a.state.all(x.Of))
 		out["count"] = len(fit)
 		if len(fit) == 0 {
 			return out, nil

@@ -110,34 +110,46 @@ func (a *Engine) changedWithLines(s *State, r *Resource, tests []automationTest)
 	return slices.Sorted(maps.Keys(ids))
 }
 
-// withSuchLines are the documents with a line that could break a rule, or nil
-// when the lines do not decide. Asking for the lines of each document one by one
-// would take long in a large list.
-func (a *Engine) withSuchLines(r *Resource, x automation) map[int]bool {
-	if x.Any {
-		return nil
-	}
+// allMeeting lists which of these records meet the conditions now. It asks for
+// the lines once. Asking for those of each document one by one would take long
+// in a large list.
+func (a *Engine) allMeeting(r *Resource, x automation, list []Row) []Row {
+	rest, such := automation{Any: x.Any}, []map[int]bool{}
 	for _, t := range x.If {
-		lines := a.linesNamed(r, t.Field)
-		if lines == nil {
-			continue
+		if lines := a.linesNamed(r, t.Field); lines != nil {
+			such = append(such, a.withLines(lines, a.aboutOneLine(r, x, t)))
+		} else {
+			rest.If = append(rest.If, t)
 		}
-		rules := []Condition{}
-		tests := a.aboutOneLine(r, x, t)
-		for _, t := range tests {
-			if f := a.lineField(lines, t.Field); f != nil && narrows(t, f) {
-				rules = append(rules, Condition{Field: f.Name, Op: t.Op, Values: t.Values})
-			}
-		}
-		link, out := lines.field(a.config.Lines[lines.Route].Link).Key, map[int]bool{}
-		for _, y := range a.narrowedBy(&a.state, lines.Route, rules) {
-			if a.lineMeets(lines, tests, y) {
-				out[num(y[link])] = true
-			}
-		}
-		return out
 	}
-	return nil
+	return slices.DeleteFunc(slices.Clone(list), func(y Row) bool {
+		for _, with := range such {
+			if with[num(y["id"])] == x.Any {
+				return !x.Any
+			}
+		}
+		if len(rest.If) == 0 && len(such) > 0 {
+			return x.Any
+		}
+		return !a.meets(&a.state, r, rest, y)
+	})
+}
+
+// withLines are the documents with a line that meets these conditions.
+func (a *Engine) withLines(lines *Resource, tests []automationTest) map[int]bool {
+	rules := []Condition{}
+	for _, t := range tests {
+		if f := a.lineField(lines, t.Field); f != nil && narrows(t, f) {
+			rules = append(rules, Condition{Field: f.Name, Op: t.Op, Values: t.Values})
+		}
+	}
+	link, out := lines.field(a.config.Lines[lines.Route].Link).Key, map[int]bool{}
+	for _, y := range a.narrowedBy(&a.state, lines.Route, rules) {
+		if a.lineMeets(lines, tests, y) {
+			out[num(y[link])] = true
+		}
+	}
+	return out
 }
 
 // narrows tells whether a database can test a condition as it is meant here.

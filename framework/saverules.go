@@ -384,17 +384,7 @@ func (a *Engine) breaking(x saveRule) []Row {
 			}
 		}
 	}
-	var out []Row
-	such := a.withSuchLines(r, x.tests())
-	for _, y := range a.narrowedBy(&a.state, x.Of, rules) {
-		if such != nil && !such[num(y["id"])] {
-			continue
-		}
-		if a.meets(&a.state, r, x.tests(), y) {
-			out = append(out, y)
-		}
-	}
-	return out
+	return a.allMeeting(r, x.tests(), a.narrowedBy(&a.state, x.Of, rules))
 }
 
 // breakingRows shows the latest of them.
