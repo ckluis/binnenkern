@@ -70,6 +70,9 @@ type Traces struct {
 	// Names lists records that name numbers without moving them, such as an
 	// inspection of goods in a warehouse.
 	Names []Naming `json:"Names,omitempty"`
+	// Claims lists records that still wait for a decision about the batches they
+	// name. A Split that is Unclaimed leaves those alone.
+	Claims []Claim `json:"Claims,omitempty"`
 	// Through lists links of documents that turn goods into other goods, such
 	// as a work order. A trail follows numbers across them.
 	Through []string `json:"Through,omitempty"`
@@ -120,6 +123,13 @@ type Naming struct {
 	Scope                             string `json:"Scope,omitempty"`
 }
 
+// Claim is a record that holds on to the batches of its Item in the text Numbers
+// while it is in the view Scope. It has no hold on a serial number, which is one
+// thing: what was written about it before it left and came back is past.
+type Claim struct {
+	Resource, Item, Numbers, Scope string
+}
+
 // Back finds the moves that another one reverses: those whose Link holds the
 // value at the end of Path.
 type Back struct {
@@ -130,10 +140,12 @@ type Back struct {
 // Split makes one record for each number of a line, or of a document that has
 // no lines, instead of a single one. Values can use $number.id, $number.name, $number.quantity and
 // $number.expiry next to those of the rule. A line without numbers still makes
-// one plain record.
+// one plain record. Unclaimed leaves out the batches that a record in Claims
+// holds on to, other than the one that the step is about.
 type Split struct {
 	Trace, Item, Numbers string
-	Values               Row `json:"Values,omitempty"`
+	Values               Row  `json:"Values,omitempty"`
+	Unclaimed            bool `json:"Unclaimed,omitempty"`
 }
 
 func (a *Engine) checkTraces() error {
@@ -253,6 +265,18 @@ func (a *Engine) checkTraces() error {
 				}
 			}
 		}
+		for _, x := range c.Claims {
+			r := a.resource(x.Resource)
+			if r == nil || a.config.Views[x.Resource][x.Scope] == nil {
+				return bad("needs a known resource and a view for its claims")
+			}
+			if f := r.fieldOrNil(x.Item); f == nil || f.Ref != items.Route {
+				return bad(fmt.Sprintf("finds no item on %s", x.Resource))
+			}
+			if f := r.fieldOrNil(x.Numbers); f == nil || f.Type != "string" || f.protected() {
+				return bad(fmt.Sprintf("finds no text with numbers for %s", x.Resource))
+			}
+		}
 		for _, link := range slices.Sorted(maps.Keys(c.Back)) {
 			for _, b := range c.Back[link] {
 				from, _ := a.trace(moves, b.Path)
@@ -268,7 +292,7 @@ func (a *Engine) checkTraces() error {
 // checkSplit accepts a rule that repeats over the numbers of its source.
 func (a *Engine) checkSplit(p *Split, to *Resource, made []string, from ...*Resource) bool {
 	c, ok := a.config.Traces[p.Trace]
-	if !ok || !a.checkValue(&Field{Type: "integer", Ref: c.Items.Resource}, p.Item, made, from...) || !a.checkValue(&Field{Type: "string"}, p.Numbers, made, from...) {
+	if !ok || p.Unclaimed && len(c.Claims) == 0 || !a.checkValue(&Field{Type: "integer", Ref: c.Items.Resource}, p.Item, made, from...) || !a.checkValue(&Field{Type: "string"}, p.Numbers, made, from...) {
 		return false
 	}
 	for name, v := range p.Values {
@@ -1397,13 +1421,17 @@ func (a *Engine) split(s *State, p *Split, made map[string]int, from ...record) 
 		return nil, e
 	}
 	item := a.valueOf(s, p.Item, made, from...)
+	claimed := map[string]bool{}
+	if p.Unclaimed {
+		claimed = t.claimed(s, item, from...)
+	}
 	var out []Row
 	for _, x := range lots {
 		row := t.named(s, item, x.name)
 		if row == nil && strings.EqualFold(x.name, unnumberedName) {
 			row = t.unnumbered(s, item)
 		}
-		if row == nil {
+		if row == nil || claimed[strings.ToLower(x.name)] {
 			continue
 		}
 		if x.quantity == nil {
@@ -1417,6 +1445,28 @@ func (a *Engine) split(s *State, p *Split, made map[string]int, from ...record) 
 		out = append(out, number)
 	}
 	return out, nil
+}
+
+// claimed lists the batches of an item that other records hold on to, in small
+// letters.
+func (t *tracing) claimed(s *State, item any, but ...record) map[string]bool {
+	out := map[string]bool{}
+	if thing := s.find(t.items.Route, num(item)); thing == nil || thing[t.items.field(t.Items.Kind).Key] == "Serial" {
+		return out
+	}
+	for _, c := range t.Claims {
+		r := t.full().resource(c.Resource)
+		for _, x := range s.where(r.Route, r.field(c.Item).Key, item) {
+			if slices.ContainsFunc(but, func(b record) bool { return b.resource.Route == r.Route && b.row["id"] == x["id"] }) || !t.full().eligible(Action{Resource: r.Route, Scope: c.Scope}, x) {
+				continue
+			}
+			lots, _ := readLots(argString(x, r.field(c.Numbers).Key))
+			for _, l := range lots {
+				out[strings.ToLower(l.name)] = true
+			}
+		}
+	}
+	return out
 }
 
 // valuesOf fills in the values of a split rule for one number.

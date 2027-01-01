@@ -593,3 +593,44 @@ func TestNumbersStay(t *testing.T) {
 		}
 	}
 }
+
+// A step leaves the numbers alone that another open record names.
+func TestClaimedNumbers(t *testing.T) {
+	const back, view = `"Back":{"mov_gbk_fk"`, `"Views":{`
+	const claims = `"Claims":[{"Resource":"sale_lines","Item":"sli_goo_fk","Numbers":"sli_numbers","Scope":"large"}],`
+	const large = `"sale_lines":{"large":[{"Field":"sli_quantity","Op":"gte","Values":["5"]}]},`
+	const split, unclaimed = `"Values":{"mch_lot_fk":"$number.id","mch_name":"$sal_name"}`, `"Values":{"mch_lot_fk":"$number.id","mch_name":"$sal_name"},"Unclaimed":true`
+	a, e := Open(Options{Dir: pantry(t, back, claims+back, view, view+large, split, unclaimed), Identities: []Identity{{Login: "boss", User: 1, Role: "admin", Secret: "boss"}}})
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer a.Close()
+	d := desk{t, a}
+	d.post("boss", "/api/moves", `{"mov_goo_fk":1,"mov_shl_fk":1,"mov_in":40,"mov_arr_fk":1,"mov_numbers":"A x 20, B x 20"}`, 200)
+	sale := func(numbers string, quantity int) {
+		t.Helper()
+		d.post("boss", "/api/sales", fmt.Sprintf(`{"sal_name":"S","sale_lines":[{"sli_goo_fk":1,"sli_quantity":%d,"sli_numbers":%q}]}`, quantity, numbers), 200)
+	}
+	sale("A x 3, B x 3", 6) // large itself, which does not stop its own step
+	sale("a x 5", 5)        // claims A
+	sale("B x 4", 4)        // too small to claim anything
+	d.post("boss", "/api/actions/ship", `{"id":1,"version":1}`, 200)
+	d.post("boss", "/api/actions/undo", `{"id":1,"version":1}`, 200)
+	holds(t, d.get("boss", "/api/machines/1", 200), `"mch_lot_fk":1`, `"mch_gone":false`)
+	holds(t, d.get("boss", "/api/machines/2", 200), `"mch_lot_fk":2`, `"mch_gone":true`)
+
+	for _, x := range [][2]string{
+		{strings.Replace(claims, "large", "small", 1), "a view for its claims"},
+		{strings.Replace(claims, "sli_goo_fk", "sli_sal_fk", 1), "finds no item on sale_lines"},
+		{strings.Replace(claims, `"sli_numbers"`, `"sli_quantity"`, 1), "no text with numbers for sale_lines"},
+		{"", "undoing"},
+	} {
+		a, e := Open(Options{Dir: pantry(t, back, x[0]+back, view, view+large, split, unclaimed), CheckOnly: true})
+		if e == nil {
+			a.Close()
+		}
+		if e == nil || !strings.Contains(e.Error(), x[1]) {
+			t.Errorf("%s: %v", x[0], e)
+		}
+	}
+}

@@ -408,6 +408,10 @@ Circle.Private string
 Circle.Records map[string]string
 Circle.Shown map[string]string
 Circle.Who string
+Claim.Item string
+Claim.Numbers string
+Claim.Resource string
+Claim.Scope string
 ClaimQueue.Assignee string
 ClaimQueue.Due string
 ClaimQueue.Field string
@@ -2078,6 +2082,7 @@ Span.months string
 Split.Item string
 Split.Numbers string
 Split.Trace string
+Split.Unclaimed bool
 Split.Values Row
 Spread.Amount string
 Spread.Date string
@@ -2248,6 +2253,7 @@ Topic.Title string
 Topic.Tool string
 Traces.Among map[string]Names
 Traces.Back map[string][]Back
+Traces.Claims []Claim
 Traces.Counts []string
 Traces.Entries struct { Resource string; Number string; Move string; Place string; In string; Out string }
 Traces.Free []string

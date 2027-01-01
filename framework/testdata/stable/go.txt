@@ -723,6 +723,7 @@ framework: type Check struct
 framework: type CheckResult struct
 framework: type Choice struct
 framework: type Circle struct
+framework: type Claim struct
 framework: type ClaimQueue struct
 framework: type Clock struct
 framework: type Clocks struct
