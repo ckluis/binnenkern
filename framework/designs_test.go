@@ -16,7 +16,7 @@ const designedOrder = `<header data-letterhead data-rule><div data-company><stro
 <p data-piece="note" data-title="Note">First<br>second</p>
 <h3>Goods</h3><table data-piece="lines" data-title="Lines" data-kept><thead><tr><th data-piece="what" data-kept>What</th><th data-piece="many" class="num">Many</th><th data-piece="price" class="num">Price</th></tr></thead><tbody>{{range lines "order_lines" .id}}<tr><td>{{.sol_name}}</td><td class="num">{{plain .sol_quantity}}</td><td class="num">{{plain .sol_price}}</td></tr>{{end}}</tbody></table>
 {{if eq .route "orders"}}<dl><dt data-piece="date">Date</dt><dd>day</dd> <dt data-piece="by">{{label "Made by"}}</dt><dd>person</dd></dl>{{else}}<p data-piece="other">Other</p>{{end}}
-<section data-piece="thanks"><h2>Thanks</h2><p>Until next time</p></section>`
+<section data-piece="thanks"><h2>Thanks</h2><p>Until next time</p></section><footer>For {{.sor_name}}</footer>`
 
 // An administrator decides what stands on paper, in a browser and in a PDF.
 // Set BK_LINES_TEST_DATABASE to repeat it on PostgreSQL.
@@ -154,6 +154,21 @@ func TestPrintDesigns(t *testing.T) {
 	save("all", `{"paper":"A4","size":"small","ink":"#333333","title":"Never"}`, 200)
 	has(t, a.get("/print/orders/1"), "paper=A4", "Order &lt;form&gt;")
 	has(t, a.get("/print.css?paper=A4&for=orders"), "--ink:#1d4e89", "font-size:11pt")
+
+	// What no document can hold becomes a space, and a long foot breaks.
+	a.do("POST", "/api/orders", `{"sor_name":"Left\u000bright\u0001\ufffe","sor_date":"2026-02-01","sor_usr_fk":2,"order_lines":[{"sol_prd_fk":2,"sol_quantity":3,"sol_price":50}]}`, 200)
+	has(t, paper("/print/orders/3"), "Left right")
+	// A text behind the last piece stands behind everything.
+	inOrder(a.do("POST", "/api/print-designs", `{"op":"preview","resource":"orders","design":{"texts":{"text1":"At the end"}}}`, 200), "Until next time", "For Left", "At the end")
+	has(t, a.get("/print/orders/3?pdf=1"), "%PDF-1.4")
+	foot := strings.Repeat("Chamber 123 ", 16) + "end"
+	save("all", fmt.Sprintf(`{"foot":%q}`, foot), 200)
+	if got := bk.FootLines(foot, 430); len(got) != 2 || strings.Join(got, " ") != foot {
+		t.Fatal(got)
+	}
+	if got := bk.FootLines(strings.Repeat("W", 200), 430); len(got) != 1 {
+		t.Fatal(got)
+	}
 
 	// It is still there after a start, and an earlier version comes back.
 	if db == "" {

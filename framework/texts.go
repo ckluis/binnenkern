@@ -386,6 +386,12 @@ func (a *Engine) ownNamesHere() map[string]string {
 	}
 	for _, route := range sortedKeys(a.config.Designs) {
 		d := a.config.Designs[route]
+		// A field in a text, such as {inv_due}, stays in its translation.
+		put := func(text, where string) {
+			if text != "" && hasWords(text) && out[text] == "" {
+				out[text] = where
+			}
+		}
 		put(d.Title, route)
 		put(d.Foot, route)
 		for _, name := range sortedKeys(d.Names) {

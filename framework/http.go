@@ -444,7 +444,7 @@ func (root *Engine) Handler() http.Handler {
 				return
 			case "/print.css":
 				w.Header().Set("Content-Type", "text/css; charset=utf-8")
-				fmt.Fprint(w, printStyle(r.URL.Query().Get("paper"), r.URL.Query().Has("several"), a.lookOf(r.URL.Query().Get("for"))))
+				fmt.Fprint(w, printStyle(r.URL.Query().Get("paper"), r.URL.Query().Has("several"), a.lookOf(r.URL.Query().Get("for"), r.URL.Query().Get("in"))))
 				return
 			case "/print.js":
 				w.Header().Set("Content-Type", "text/javascript; charset=utf-8")

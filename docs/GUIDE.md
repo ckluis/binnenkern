@@ -3957,7 +3957,7 @@ The PDF uses Helvetica and has the letters of Western European languages. It ref
 | --- | --- |
 | `data-piece="terms"` | A piece with this name. A `th` stands for its whole column, and a `dt` takes its `dd` along. A piece only moves among the pieces beside it, and what has no mark keeps its place. |
 | `data-title="Terms"` | What the administrator calls it, when a `th`, a `dt` or the `h2` or `h3` that it starts with does not say so itself. Those can also get other words. |
-| `data-kept` | The document is not complete without it, so nobody can hide it |
+| `data-kept` | The document is not complete without it, so nobody can hide it. With `data-kept="logo"` it only goes away when there is a logo. On the `h1`, no other title takes its place, such as on a corrected payslip. |
 | `data-letterhead` | On the `header`, with two elements in it that can change places |
 | `data-company` | The element in which the logo comes first |
 
@@ -3968,7 +3968,7 @@ The PDF uses Helvetica and has the letters of Western European languages. It ref
   "names": {"quantity": "Hours"}, "texts": {"text1": "Please pay by {Payment due}."}, "ink": "#1d4e89", "size": "large", "foot": "Chamber of commerce 123"}}
 ```
 
-`order` and `hidden` name pieces, and `names` their other words. `texts` are paragraphs of the administrator, in which a field between braces is filled in. A role for which that field is closed prints nothing there. `ink` is the color of the title and the lines, `size` is small, usual or large, `sides` is narrow, usual or wide, `head` is turned for the company on the right, `paper` is A4 or Letter, and `foot` stands at the bottom of each page. The PDF and the page in the browser both follow the design. Designs belong to what an administrator made, so earlier versions of them come back with `/api/own-versions`, and the texts can be translated with the other own words.
+`order` and `hidden` name pieces, and `names` their other words. `texts` are paragraphs of the administrator, in which a field between braces is filled in. A role for which that field is closed prints nothing there. Give each piece a name of its own: two with one name move and go away together. `ink` is the color of the title and the lines, `size` is small, usual or large, `sides` is narrow, usual or wide, `head` is turned for the company on the right, `paper` is A4 or Letter, and `foot` stands at the bottom of each page, in the language of the document. The PDF and the page in the browser both follow the design. Designs belong to what an administrator made, so earlier versions of them come back with `/api/own-versions`, and the texts can be translated with the other own words.
 
 `"Letterhead": "company"` names the single record whose logo stands on the documents. It needs `Files`. Whoever may change that record sends a picture to `/api/print-logo` as `file`, or `do` with `remove`. The server keeps only its dots, at most 900 by 400, and every company has its own.
 

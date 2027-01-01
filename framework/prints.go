@@ -75,13 +75,13 @@ func printStyle(paper string, several bool, look Look) string {
 		paper, width = "A4", papers["A4"]
 	}
 	if roll(paper) {
-		return "@page{size:" + paper + " auto;margin:0}:root{--paper:" + width + "}\n" + mirrorCSS + strings.Replace(printCSS, "@page{margin:16mm 15mm 18mm}\n", "", 1) + rollCSS + Look{Ink: look.Ink, Size: look.Size}.css()
+		return "@page{size:" + paper + " auto;margin:0}:root{--paper:" + width + "}\n" + mirrorCSS + strings.Replace(printCSS, "@page{margin:16mm 15mm 18mm}\n", "", 1) + rollCSS + Look{Ink: look.Ink, Size: look.Size}.css(true)
 	}
 	numbers := "@page{@bottom-right{content:counter(page) \" / \" counter(pages);font:8pt system-ui,sans-serif;color:#6b7080}}"
 	if several {
 		numbers = ""
 	}
-	return "@page{size:" + strings.ToLower(paper) + "}" + numbers + ":root{--paper:" + width + "}\n" + mirrorCSS + printCSS + look.css()
+	return "@page{size:" + strings.ToLower(paper) + "}" + numbers + ":root{--paper:" + width + "}\n" + mirrorCSS + printCSS + look.css(false)
 }
 
 // Receipt printers print black only, and close to the edge.
@@ -280,8 +280,16 @@ func (a *Engine) printHTTP(w http.ResponseWriter, r *http.Request, editor bool) 
 	if !slices.Contains(paperChoices(usual), paper) {
 		paper = usual
 	}
+	// The foot is in the language of the documents, and in that of the
+	// application when they are not all in one.
+	in := a.config.Defaults.Locale
+	if len(press) == 1 {
+		for in = range press {
+		}
+	}
+	look := a.speaking(in).designFor(route).Look
 	if r.URL.Query().Has("pdf") {
-		raw, e := makePDF(title, paper, sheets.Bytes(), a.pdfLook(a.designFor(route).Look))
+		raw, e := makePDF(title, paper, sheets.Bytes(), a.pdfLook(look))
 		if usual := a.config.Defaults.Locale; errors.As(e, new(letterMissing)) && r.URL.Query().Get("language") != usual {
 			again := r.URL.Query()
 			again.Set("language", usual)
@@ -325,7 +333,7 @@ func (a *Engine) printHTTP(w http.ResponseWriter, r *http.Request, editor bool) 
 		}
 	}
 	whose := ""
-	if a.lookOf(route) != (Look{}) {
+	if look != (Look{}) {
 		whose = route
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
@@ -333,7 +341,7 @@ func (a *Engine) printHTTP(w http.ResponseWriter, r *http.Request, editor bool) 
 	_, e = os.Stat(filepath.Join(a.opt.Dir, "public", "print.css"))
 	own := e == nil
 	html := a.printed(sheets.Bytes())
-	if e = printShell.in(a.words()).Execute(w, Row{"PDF": pdf, "Title": title, "Paper": paper, "Papers": choices, "Languages": others, "Periods": periods, "Back": back, "Count": len(ids), "More": more, "Own": own, "For": whose, "Sheets": template.HTML(html), "Lang": a.execution().Language, "Dir": a.execution().Direction}); e != nil {
+	if e = printShell.in(a.words()).Execute(w, Row{"PDF": pdf, "Title": title, "Paper": paper, "Papers": choices, "Languages": others, "Periods": periods, "Back": back, "Count": len(ids), "More": more, "Own": own, "For": whose, "In": in, "Sheets": template.HTML(html), "Lang": a.execution().Language, "Dir": a.execution().Direction}); e != nil {
 		http.Error(w, e.Error(), 500)
 	}
 	return true
@@ -470,7 +478,7 @@ func (a *Engine) printed(html []byte) []byte {
 
 var printShell = &ownPage{name: "print", text: `<!doctype html>
 <html lang="{{.Lang}}" dir="{{.Dir}}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>{{.Title}}</title><link rel="stylesheet" href="/print.css?paper={{.Paper}}{{with .For}}&amp;for={{.}}{{end}}{{if gt .Count 1}}&amp;several=yes{{end}}">{{if .Own}}<link rel="stylesheet" href="/static/print.css">{{end}}<script defer src="/print.js"></script></head><body class="bk-print">
+<title>{{.Title}}</title><link rel="stylesheet" href="/print.css?paper={{.Paper}}{{with .For}}&amp;for={{.}}&amp;in={{$.In}}{{end}}{{if gt .Count 1}}&amp;several=yes{{end}}">{{if .Own}}<link rel="stylesheet" href="/static/print.css">{{end}}<script defer src="/print.js"></script></head><body class="bk-print">
 <nav class="bk-printbar"><a href="{{.Back}}">Back</a><strong>{{.Title}}{{if gt .Count 1}} · {{.Count}} documents{{end}}</strong>
 <span>{{range .Papers}}<a href="{{.href}}" {{if .on}}aria-current="true"{{end}}>{{.name}}</a>{{end}}</span>{{with .Periods}}<select data-goto aria-label="Period">{{range .}}<optgroup label="{{.label}}">{{range .items}}<option value="{{.href}}" {{if .on}}selected{{end}}>{{.name}}</option>{{end}}</optgroup>{{end}}</select>{{end}}{{with .Languages}}<span>{{range .}}<a href="{{.href}}" {{if .on}}aria-current="true"{{end}}>{{.name}}</a>{{end}}</span>{{end}}
 {{if .Count}}<a href="{{.PDF}}" download>Download PDF</a>{{end}}<button type="button" data-print>Print</button></nav>

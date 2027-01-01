@@ -68,7 +68,7 @@ const (
 	mostDesignText  = 2000
 	mostDesignFoot  = 200
 	mostLogo        = 8 << 20
-	mostLogoDots    = 40_000_000
+	mostLogoDots    = 12_000_000
 )
 
 var (
@@ -109,8 +109,11 @@ func (a *Engine) wholeDesign(d Design, all Look) Design {
 }
 
 // lookOf is the look of a kind of document for whoever may print it.
-func (a *Engine) lookOf(route string) Look {
+func (a *Engine) lookOf(route, locale string) Look {
 	p, known := a.config.Prints[route]
+	if a.config.Regions[locale].Language != "" {
+		a = a.speaking(locale)
+	}
 	if !known || !a.opens(p.page(route)) {
 		return Look{}
 	}
@@ -118,8 +121,12 @@ func (a *Engine) lookOf(route string) Look {
 }
 
 // css says the same to a browser.
-func (l Look) css() string {
+func (l Look) css(roll bool) string {
 	var out strings.Builder
+	less := .5
+	if roll {
+		less = -.5
+	}
 	if side := paperSides[l.Sides]; l.Sides != "" && side > 0 {
 		fmt.Fprintf(&out, "@page{margin:16mm %gmm 18mm}.bk-sheet{--side:%gmm}", side, side)
 	}
@@ -127,9 +134,9 @@ func (l Look) css() string {
 		fmt.Fprintf(&out, ".bk-sheet{--ink:%s}", l.Ink)
 	}
 	if size := paperSizes[l.Size]; l.Size != "" && size > 0 {
-		fmt.Fprintf(&out, ".bk-sheet{font-size:%gpt}", size+.5)
+		fmt.Fprintf(&out, ".bk-sheet{font-size:%gpt}", size+less)
 	}
-	if l.Foot != "" {
+	if l.Foot != "" && !roll {
 		fmt.Fprintf(&out, `@page{@bottom-left{content:%s;font:8pt system-ui,sans-serif;color:#6b7080;width:75%%}}`, cssText(l.Foot))
 	}
 	return out.String()
@@ -233,7 +240,8 @@ func (a *Engine) printPieces(t *templates, route string) []paperPiece {
 		if tag == "table" || tag == "dl" || tag == "header" {
 			p.group, p.kind, p.about = "parts", "part", ""
 		}
-		_, p.kept = attrs["data-kept"]
+		kept, is := attrs["data-kept"]
+		p.kept = is && kept != "logo"
 		words := func(i int) string {
 			if i+1 >= len(tags) {
 				return ""
@@ -383,6 +391,26 @@ type element struct {
 
 func (n *element) has(name string) bool { _, ok := n.attrs[name]; return ok }
 
+// paperSafe puts spaces in place of what no document can hold, such as the
+// line break that a text from a word processor brings. Each place stays where
+// it was.
+func paperSafe(src []byte) []byte {
+	out := src
+	for i := 0; i < len(src); {
+		r, n := utf8.DecodeRune(src[i:])
+		if r < ' ' && r != '\n' && r != '\t' && r != '\r' || r == utf8.RuneError && n == 1 || r == 0xFFFE || r == 0xFFFF {
+			if &out[0] == &src[0] {
+				out = slices.Clone(src)
+			}
+			for j := range n {
+				out[i+j] = ' '
+			}
+		}
+		i += n
+	}
+	return out
+}
+
 func readElements(src []byte) (*element, error) {
 	d := xml.NewDecoder(bytes.NewReader(src))
 	d.Strict, d.AutoClose, d.Entity = false, xml.HTMLAutoClose, xml.HTMLEntity
@@ -445,8 +473,17 @@ func (d *designer) draw() ([]byte, error) {
 	if e != nil {
 		return nil, e
 	}
+	if d.logo == 0 {
+		// The name of the company can only make room for its logo.
+		d.Hidden = slices.DeleteFunc(slices.Clone(d.Hidden), root.keptForLogo)
+	}
 	d.inside(root, root, nil)
 	return d.out.Bytes(), nil
+}
+
+// keptForLogo tells whether a piece only goes away when there is a logo.
+func (n *element) keptForLogo(name string) bool {
+	return n.attrs["data-piece"] == name && n.attrs["data-kept"] == "logo" || slices.ContainsFunc(n.kids, func(k *element) bool { return k.keptForLogo(name) })
 }
 
 func (d *designer) units(n *element) (list []any) {
@@ -474,7 +511,7 @@ func (d *designer) inside(root, n *element, columns []int) {
 		d.out.WriteString(html.EscapeString(name))
 		return
 	}
-	if n.tag == "h1" && d.Title != "" && !d.titled {
+	if n.tag == "h1" && d.Title != "" && !d.titled && !n.has("data-kept") {
 		d.titled = true
 		d.out.WriteString(html.EscapeString(d.Title))
 		return
@@ -519,12 +556,6 @@ func (d *designer) inside(root, n *element, columns []int) {
 			d.text(names[i])
 		}
 	}
-	shown := 0
-	for _, u := range units {
-		if !slices.Contains(d.Hidden, u.name) {
-			shown++
-		}
-	}
 	// Other elements keep their place. A company on the right changes places
 	// with the title.
 	turned := n.tag == "header" && n.has("data-letterhead") && d.Head == "turned" && len(n.kids) == 2
@@ -535,8 +566,7 @@ func (d *designer) inside(root, n *element, columns []int) {
 			d.out.Write(d.src[at:x.parts[0].start])
 			at = x.parts[len(x.parts)-1].stop
 			if !slices.Contains(d.Hidden, x.name) {
-				shown--
-				next(shown == 0)
+				next(false)
 			}
 		case *element:
 			d.out.Write(d.src[at:x.start])
@@ -627,7 +657,7 @@ func (p *printer) designed(src []byte, id int) ([]byte, error) {
 	}
 	r := p.a.resource(p.route)
 	row := p.a.printRow(r, id)
-	w := &designer{Design: d, src: src, logo: logo, fill: func(text string) string {
+	w := &designer{Design: d, src: paperSafe(src), logo: logo, fill: func(text string) string {
 		return paperBraces.ReplaceAllStringFunc(text, func(name string) string {
 			name = name[1 : len(name)-1]
 			if name == "number" {
@@ -661,6 +691,16 @@ func (a *Engine) designFields(route string) []Row {
 	for _, f := range r.Fields {
 		if f.Key != "id" && f.Key != "version" && !f.protected() && !f.Private {
 			out = append(out, Row{"name": f.Name, "label": f.Label})
+		}
+	}
+	// Two fields can have the same label, so those also say their name.
+	count := map[string]int{}
+	for _, f := range out {
+		count[strings.ToLower(plain(f["label"]))]++
+	}
+	for _, f := range out {
+		if label := plain(f["label"]); count[strings.ToLower(label)] > 1 && f["name"] != "number" {
+			f["label"] = label + " (" + plain(f["name"]) + ")"
 		}
 	}
 	return out
@@ -1087,18 +1127,24 @@ func smallLogo(raw []byte) ([]byte, error) {
 		return nil, wrong
 	}
 	box := m.Bounds()
-	from := pictures.NewNRGBA(pictures.Rect(0, 0, box.Dx(), box.Dy()))
-	draw.Draw(from, from.Bounds(), m, box.Min, draw.Src)
+	if box.Empty() || box.Dx() > size.Width || box.Dy() > size.Height {
+		return nil, wrong
+	}
 	scale := min(1, 900/float64(box.Dx()), 400/float64(box.Dy()))
 	to := pictures.NewNRGBA(pictures.Rect(0, 0, max(1, int(float64(box.Dx())*scale)), max(1, int(float64(box.Dy())*scale))))
 	w, h := to.Bounds().Dx(), to.Bounds().Dy()
 	for y := range h {
+		// Only the lines that are needed are there twice.
+		y0 := y * box.Dy() / h
+		y1 := max(y0+1, (y+1)*box.Dy()/h)
+		from := pictures.NewNRGBA(pictures.Rect(0, 0, box.Dx(), y1-y0))
+		draw.Draw(from, from.Bounds(), m, box.Min.Add(pictures.Pt(0, y0)), draw.Src)
 		for x := range w {
 			// The average of the dots that end up here.
-			x0, y0 := x*box.Dx()/w, y*box.Dy()/h
-			x1, y1 := max(x0+1, (x+1)*box.Dx()/w), max(y0+1, (y+1)*box.Dy()/h)
+			x0 := x * box.Dx() / w
+			x1 := max(x0+1, (x+1)*box.Dx()/w)
 			var sum [4]uint64
-			for yy := y0; yy < y1; yy++ {
+			for yy := range y1 - y0 {
 				for xx := x0; xx < x1; xx++ {
 					dot := from.Pix[from.PixOffset(xx, yy):]
 					alpha := uint64(dot[3])

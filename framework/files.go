@@ -520,7 +520,7 @@ func (a *Engine) attachments(route string, id int) Row {
 	}
 	about := joinRecord(route, id)
 	items := []Row{}
-	list := k.ofRecord(&k.full.state, about)
+	list := slices.DeleteFunc(slices.Clone(k.ofRecord(&k.full.state, about)), func(x Row) bool { return argString(x, k.title) == logoTitle })
 	count := len(list)
 	if a.isRoom(route) {
 		list = list[max(0, count-mostRoomFiles):]

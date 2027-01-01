@@ -782,7 +782,7 @@ func makePDF(title, paper string, src []byte, look pdfLook) ([]byte, error) {
 	if !ok {
 		size = pdfPapers["A4"]
 	}
-	root, e := readMarkup(src)
+	root, e := readMarkup(paperSafe(src))
 	if e != nil {
 		return nil, e
 	}
@@ -911,11 +911,13 @@ func pdfFile(title string, size [2]float64, pages []*bytes.Buffer, numbered bool
 		if numbered {
 			fmt.Fprintf(page, "BT %s rg /F1 8 Tf %s 26 Td (%s) Tj ET\n", inkOf(s.ink), pdfNumber(size[0]-side-pdfWidth(number, s)), number)
 		}
-		if at := strings.TrimSpace(foot); at != "" {
-			for pdfWidth(at, s) > size[0]-2*side-60 {
-				at = at[:len(at)-1]
+		lines, small := footLines(foot, size[0]-2*side-60)
+		for n, line := range lines {
+			at := 26 + 9.5*float64(len(lines)-1-n)
+			if len(lines) > 2 {
+				at -= 9.5 // Three lines begin lower, to stay out of the text.
 			}
-			fmt.Fprintf(page, "BT %s rg %s 26 Td %sET\n", inkOf(s.ink), pdfNumber(side), pdfShow(at, "F1", s.size))
+			fmt.Fprintf(page, "BT %s rg %s %s Td %sET\n", inkOf(s.ink), pdfNumber(side), pdfNumber(at), pdfShow(line, "F1", small))
 		}
 		packed, e := deflated(page.Bytes())
 		if e != nil {
@@ -954,4 +956,25 @@ func pdfFile(title string, size [2]float64, pages []*bytes.Buffer, numbered bool
 	}
 	fmt.Fprintf(&b, "trailer\n<</Size %d/Root 1 0 R/Info 5 0 R>>\nstartxref\n%d\n%%%%EOF\n", len(starts)+1, at)
 	return b.Bytes(), nil
+}
+
+// footLines breaks the text at the bottom of a page into at most three lines,
+// in smaller letters when it needs more.
+func footLines(text string, room float64) ([]string, float64) {
+	size := 8.0
+	for {
+		var lines []string
+		for _, word := range strings.Fields(text) {
+			if n := len(lines) - 1; n >= 0 && pdfWidth(lines[n]+" "+word, pdfStyle{size: size}) <= room {
+				lines[n] += " " + word
+			} else {
+				lines = append(lines, word)
+			}
+		}
+		wide := slices.ContainsFunc(lines, func(s string) bool { return pdfWidth(s, pdfStyle{size: size}) > room })
+		if len(lines) <= 3 && !wide || size <= 2 {
+			return lines, size
+		}
+		size -= .5
+	}
 }
