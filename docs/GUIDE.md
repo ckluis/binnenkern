@@ -2063,7 +2063,7 @@ Only functions that are known to read no more than support may see work on its p
     {"field": "sor_reference", "op": "missing"}]}}
 ```
 
-The conditions say what may **not** be saved. They are those of automations, below, also on the record that a link names, and `"any": true` lets one be enough. A personal field takes only `present` and `missing`, so what it says never gets into a rule.
+The conditions say what may **not** be saved. They are those of automations, below, also on the lines and on the record that a link names, and `"any": true` lets one be enough. A personal field takes only `present` and `missing`, so what it says never gets into a rule.
 
 - **Every way in keeps to it:** forms, lists, imports, the API, the portal, actions and the assistant. An import refuses only the rows that break a rule. An automation that breaks one fails, and the inbox says why.
 - **What the application does on its own goes through,** such as taking in an email, because nobody is there to repair it. The page of the rule counts it. A schedule, a document from another company, erasing a person and undoing a merge go through as well.
@@ -2106,7 +2106,7 @@ A rule has a start, conditions and up to twenty steps, with those in branches in
 | Part | What it takes |
 |---|---|
 | `when.kind` | `created`; `changed` with `field` and maybe the new values in `to`; `fits` for a record that begins to meet the conditions; `date` with `field` and `days`, where `-2` is two days before; `every` with `day`, `week` or `month` and the day in `on`; or `button`, below. |
-| `if` | Fields compared with `eq`, `not`, `gt`, `gte`, `lt`, `lte`, `present` or `missing`. In a text, `contains` and `without` look for words with commas between them. `"any": true` lets one condition be enough. `sor_acc_fk.acc_limit` looks at the record that a link names, below. |
+| `if` | Fields compared with `eq`, `not`, `gt`, `gte`, `lt`, `lte`, `present` or `missing`. In a text, `contains` and `without` look for words with commas between them. `"any": true` lets one condition be enough. `sor_acc_fk.acc_limit` looks at the record that a link names, and `order_lines.sol_discount` at the lines, below. |
 | `then.do` | `set` fills in `values`. `turns` gives the record to the next of `people`. `run` does an `action` that asks nothing. `create` adds a record to the list in `create`. `write` puts `text` on the record as a message, where `{Due}` stands for a value and `@Name` tells somebody. `choose`, `wait`, `email`, `call` and `event` are below. |
 
 A value such as `$tsk_name` comes from the record, and `$in7days` is a day from now.
@@ -2145,7 +2145,9 @@ Send changes to `/api/automations` with `op`: `save`, `on`, `off` and `delete` f
 
 Whoever presses it has to see the record. The steps go further than the role itself may, so the maker of the rule decides who gets that. The run says who pressed, and until it is done the button cannot be pressed again for that record.
 
-**Waiting.** `{"do": "wait", "days": 3}` or `"hours": 4` holds a run up between two steps. `{"do": "wait", "field": "sor_due", "days": -2}` waits until two days before a date of the record, and moves along when somebody changes that date. A date that has passed holds up nothing, and without a date the rest does not happen. A wait stands between steps, not inside a branch.
+**The lines of a document.** `{"field": "order_lines.sol_discount", "op": "gt", "values": ["20"]}` holds when one line is like that. Several conditions about the same lines are all about one and the same line, unless `"any": true` lets one be enough. A rule for saving refuses a line that becomes so. A line that was so already holds up nothing else, and people can take it out. With `fits`, a run also starts when only a line changed.
+
+**Waiting.** `{"do": "wait", "days": 3}` or `"hours": 4` holds a run up between two steps. `{"do": "wait", "field": "sor_due", "days": -2}` waits until two days before a date of the record, and moves along when somebody changes that date. With `"time": "09:00"` a wait of days or for a date ends at that time of day, in the time zone of the company. Without days or a date it ends the next time the clock says so, which keeps an email out of the night. A date that has passed holds up nothing, and without a date the rest does not happen. A wait stands between steps, not inside a branch.
 
 - What came before the wait is saved, and the run rests with the steps it still has. A rule that somebody changes meanwhile does not change them.
 - After the wait, the record has to meet the conditions still, and a value in `to` has to be there still. A condition that the earlier steps ended themselves no longer counts, so a rule for new work can open it first.

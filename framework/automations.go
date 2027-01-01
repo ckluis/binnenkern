@@ -121,6 +121,9 @@ type automationStep struct {
 	// moves the end away from it: -2 is two days before that date.
 	Days  int `json:"days,omitempty"`
 	Hours int `json:"hours,omitempty"`
+	// Time is the time of day when a wait of days ends, as 09:00. Without days
+	// it is the next time that the clock says so.
+	Time string `json:"time,omitempty"`
 	// Branches are for choose. The first one that fits does its steps, and the
 	// others do nothing.
 	Branches []automationBranch `json:"branches,omitempty"`
@@ -561,6 +564,15 @@ func (a *Engine) tested(r *Resource, name string) (link, f *Field) {
 	if !linked {
 		return nil, r.fieldOrNil(name)
 	}
+	if lines := a.linesNamed(r, name); lines != nil {
+		g := a.lineField(lines, name)
+		if g == nil {
+			return nil, nil
+		}
+		far := *g
+		far.Name, far.Label = name, a.oneLine(lines)+": "+g.Label
+		return nil, &far
+	}
 	link = r.fieldOrNil(near)
 	if !a.looksThrough(link) {
 		return nil, nil
@@ -583,6 +595,11 @@ func (a *Engine) looksThrough(link *Field) bool {
 // meets tells whether a record looks the way a rule asks for. A record that a
 // link names is read as it is in the same state.
 func (a *Engine) meets(s *State, r *Resource, x automation, row Row) bool {
+	return a.met(s, r, x, row, false)
+}
+
+// met does so for a record as it is, or with past for the lines it had before.
+func (a *Engine) met(s *State, r *Resource, x automation, row Row, past bool) bool {
 	if row == nil {
 		return false
 	}
@@ -590,6 +607,16 @@ func (a *Engine) meets(s *State, r *Resource, x automation, row Row) bool {
 		return true
 	}
 	for _, t := range x.If {
+		if lines := a.linesNamed(r, t.Field); lines != nil {
+			held, tests := false, a.aboutOneLine(r, x, t)
+			if s != nil {
+				held = slices.ContainsFunc(a.linesAt(s, lines, num(row["id"]), past), func(y Row) bool { return a.lineMeets(lines, tests, y) })
+			}
+			if held == x.Any {
+				return held
+			}
+			continue
+		}
 		link, f := a.tested(r, t.Field)
 		held, from := false, row
 		if link != nil {
@@ -600,22 +627,27 @@ func (a *Engine) meets(s *State, r *Resource, x automation, row Row) bool {
 			}
 		}
 		if f != nil && from != nil {
-			values := slices.Clone(t.Values)
-			for i := range values {
-				values[i] = a.resolveDay(values[i])
-			}
-			value := from[f.Key]
-			// A text of nothing but spaces is empty for who reads it.
-			if text, ok := value.(string); ok && strings.TrimSpace(text) == "" {
-				value = nil
-			}
-			held = has(*f, Condition{Field: t.Field, Op: t.Op, Values: values}, value)
+			held = a.testHolds(f, t, from)
 		}
 		if held == x.Any {
 			return held
 		}
 	}
 	return !x.Any
+}
+
+// testHolds tests one field of one record.
+func (a *Engine) testHolds(f *Field, t automationTest, row Row) bool {
+	values := slices.Clone(t.Values)
+	for i := range values {
+		values[i] = a.resolveDay(values[i])
+	}
+	value := row[f.Key]
+	// A text of nothing but spaces is empty for who reads it.
+	if text, ok := value.(string); ok && strings.TrimSpace(text) == "" {
+		value = nil
+	}
+	return has(*f, Condition{Field: t.Field, Op: t.Op, Values: values}, value)
 }
 
 // has tests one value. One of several, such as a label, counts on its own.
@@ -642,7 +674,7 @@ func (a *Engine) starts(s *State, r *Resource, x automation, before, after Row) 
 	case "any":
 		return before != nil && moved(r, before, after) && a.meets(s, r, x, after)
 	case "fits":
-		return !a.meets(s, r, x, before) && a.meets(s, r, x, after)
+		return !a.met(s, r, x, before, true) && a.meets(s, r, x, after)
 	case "changed":
 		f := r.fieldOrNil(x.When.Field)
 		if f == nil || before == nil || before[f.Key] == after[f.Key] {
@@ -716,8 +748,13 @@ func (a *Engine) queueRuns(s *State) error {
 		if route == "" || !a.automates(route) {
 			continue
 		}
-		r := a.resource(route)
-		for _, id := range slices.Sorted(maps.Keys(s.touched[route])) {
+		r, tests := a.resource(route), []automationTest{}
+		for _, rule := range rules[route] {
+			if x, _ := c.read(rule); x.When.Kind == "fits" {
+				tests = append(tests, x.If...)
+			}
+		}
+		for _, id := range a.changedWithLines(s, r, tests) {
 			before, after := s.before(route, id), s.find(route, id)
 			for _, rule := range rules[route] {
 				x, _ := c.read(rule)

@@ -3440,5 +3440,7 @@
   "these definitions are in format {1}, and this version of Binnenkern reads up to format {2}. Update Binnenkern first": "deze definities zijn in formaat {1} en deze versie van Binnenkern leest tot en met formaat {2}. Werk Binnenkern eerst bij",
   "Tab goes from piece to piece. X keeps one while you choose more. M goes to the buttons for what is chosen.": "Tab gaat van onderdeel naar onderdeel. X houdt er een vast terwijl je er meer kiest. M gaat naar de knoppen voor wat gekozen is.",
   "{1} kept": "{1} vastgehouden",
-  "Somebody locked this piece, so it stays as it was": "Iemand heeft dit onderdeel vergrendeld, dus het blijft zoals het was"
+  "Somebody locked this piece, so it stays as it was": "Iemand heeft dit onderdeel vergrendeld, dus het blijft zoals het was",
+  "One {1}": "Eén {1}",
+  "write a time of day such as 09:00, for a wait of days": "schrijf een tijd zoals 09:00, voor een wachttijd van dagen"
 }

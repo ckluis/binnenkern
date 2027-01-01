@@ -54,7 +54,9 @@
   if(x.do==='wait'){
    const n=Math.abs(Number.parseInt(text(s,'days'),10))||0
    if(x.field){if(n)x.days=text(s,'side')==='before'?-n:n}
-   else if(n)x[text(s,'unit')==='hours'?'hours':'days']=n
+   else if(text(s,'unit')==='hours')x.hours=n||1
+   else if(n)x.days=n
+   if(text(s,'time')&&(x.field||text(s,'unit')!=='hours'))x.time=text(s,'time')
   }
   const people=read(s,'people').map(Number)
   if(people.length)x.people=people
@@ -143,7 +145,7 @@
   if(name==='create')delete step.list[step.i].values
   if(name==='name'&&value)step.list[step.i].values[e.target.value]=''
   keep(form,rule)
-  follow(form,['of','kind','every','field','far','op','do','create','name'].includes(name)||e.target.value==='pick',where(form,e.target))
+  follow(form,['of','kind','every','field','far','op','do','create','name','unit'].includes(name)||e.target.value==='pick',where(form,e.target))
  })
  // A list too long to show answers while somebody types.
  let seek=0

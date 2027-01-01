@@ -51,6 +51,11 @@ func (c *automating) remainsOf(run Row) (*remains, error) {
 }
 
 func (a *Engine) proveWait(r *Resource, step automationStep, last, inside bool) error {
+	if step.Time != "" {
+		if _, e := time.Parse("15:04", step.Time); e != nil || len(step.Time) != 5 || step.Hours != 0 {
+			return fmt.Errorf("write a time of day such as 09:00, for a wait of days")
+		}
+	}
 	switch {
 	case !a.config.Automations.waits():
 		return fmt.Errorf("choose what to do")
@@ -63,7 +68,7 @@ func (a *Engine) proveWait(r *Resource, step automationStep, last, inside bool) 
 		if step.Hours != 0 || step.Days < -mostWaitDays || step.Days > mostWaitDays {
 			return fmt.Errorf("stay within a year of the date")
 		}
-	case (step.Days == 0) == (step.Hours == 0) || step.Days < 0 || step.Days > mostWaitDays || step.Hours < 0 || step.Hours > mostWaitHours:
+	case (step.Days == 0) == (step.Hours == 0) && step.Time == "" || step.Days < 0 || step.Days > mostWaitDays || step.Hours < 0 || step.Hours > mostWaitHours:
 		return fmt.Errorf("wait 1 to %d hours, or 1 to %d days", mostWaitHours, mostWaitDays)
 	}
 	if last {
@@ -78,6 +83,17 @@ func instant(t time.Time) string { return t.UTC().Format(time.RFC3339) }
 // date to wait for.
 func (a *Engine) waitEnds(r *Resource, row Row, step automationStep) string {
 	now := a.now().In(a.location())
+	clock, _ := time.Parse("15:04", cmp.Or(step.Time, "00:00"))
+	at := func(day time.Time, more int) time.Time {
+		return time.Date(day.Year(), day.Month(), day.Day()+more, clock.Hour(), clock.Minute(), 0, 0, a.location())
+	}
+	if step.Field == "" && step.Time != "" {
+		end := at(now, step.Days)
+		if step.Days == 0 && !end.After(now) {
+			end = at(now, 1)
+		}
+		return instant(end)
+	}
 	if step.Field == "" {
 		return instant(now.AddDate(0, 0, step.Days).Add(time.Duration(step.Hours) * time.Hour))
 	}
@@ -89,7 +105,7 @@ func (a *Engine) waitEnds(r *Resource, row Row, step automationStep) string {
 	if !ok {
 		return ""
 	}
-	return instant(time.Date(day.Year(), day.Month(), day.Day()+step.Days, 0, 0, 0, 0, a.location()))
+	return instant(at(day, step.Days))
 }
 
 // outcome is how a part of a run ended.
@@ -361,6 +377,14 @@ func (c *automating) stop(s *State, run Row, why string) error {
 
 // waitWords says how long a step waits.
 func (a *Engine) waitWords(r *Resource, step automationStep) string {
+	if step.Time != "" {
+		at := step.Time
+		if step.Field == "" && step.Days == 0 {
+			return a.sayWith("wait until {1}", at)
+		}
+		step.Time = ""
+		return a.sayWith("{1} at {2}", a.waitWords(r, step), at)
+	}
 	if step.Field == "" {
 		switch {
 		case step.Hours == 1:

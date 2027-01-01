@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"maps"
 	"net/http"
 	"slices"
 	"strings"
@@ -157,8 +156,11 @@ func (a *Engine) breaks(s *State, r *Resource, x saveRule, before, after Row) bo
 	if before == nil {
 		return true
 	}
-	if a.meets(s, r, x.tests(), before) {
+	if a.met(s, r, x.tests(), before, true) {
 		return slices.ContainsFunc(x.If, func(t automationTest) bool {
+			if lines := a.linesNamed(r, t.Field); lines != nil {
+				return a.lineChanged(s, lines, a.aboutOneLine(r, x.tests(), t), num(after["id"]))
+			}
 			// Another customer is a change of what the rule asks about the customer.
 			f, own := a.tested(r, t.Field)
 			if f == nil {
@@ -245,7 +247,11 @@ func (a *Engine) breaksRules(s *State) []brokenRule {
 		if len(rules[r.Route]) == 0 {
 			continue
 		}
-		for _, id := range slices.Sorted(maps.Keys(s.touched[r.Route])) {
+		tests := []automationTest{}
+		for _, x := range rules[r.Route] {
+			tests = append(tests, x.If...)
+		}
+		for _, id := range a.changedWithLines(s, r, tests) {
 			for _, x := range rules[r.Route] {
 				if a.breaks(s, r, x, s.before(r.Route, id), s.find(r.Route, id)) {
 					out = append(out, brokenRule{r, id, x})
@@ -337,6 +343,10 @@ func (a *Engine) misses(r *Resource, x saveRule, who Identity) bool {
 func (a *Engine) outOfSight(r *Resource, x saveRule, role string) bool {
 	return slices.ContainsFunc(x.If, func(t automationTest) bool {
 		p := a.config.Policies[role]
+		if lines := a.linesNamed(r, t.Field); lines != nil {
+			f := a.lineField(lines, t.Field)
+			return f == nil || slices.Contains(p.Hidden[lines.Route], f.Name)
+		}
 		if link, f := a.tested(r, t.Field); link != nil {
 			// The sentence can tell something about a customer that is not theirs.
 			_, there, _ := strings.Cut(f.Name, ".")
@@ -369,13 +379,17 @@ func (a *Engine) breaking(x saveRule) []Row {
 	r, rules := a.resource(x.Of), []Condition{}
 	if !x.Any {
 		for _, t := range x.If {
-			if !strings.Contains(t.Field, ".") && t.Op != "contains" && t.Op != "without" && r.field(t.Field).Many == "" && !blank(t, r.field(t.Field)) {
+			if !strings.Contains(t.Field, ".") && narrows(t, r.field(t.Field)) {
 				rules = append(rules, Condition{Field: t.Field, Op: t.Op, Values: t.Values})
 			}
 		}
 	}
 	var out []Row
+	such := a.withSuchLines(r, x.tests())
 	for _, y := range a.narrowedBy(&a.state, x.Of, rules) {
+		if such != nil && !such[num(y["id"])] {
+			continue
+		}
 		if a.meets(&a.state, r, x.tests(), y) {
 			out = append(out, y)
 		}

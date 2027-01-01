@@ -914,7 +914,7 @@ func (a *Engine) stepRows(r *Resource, route string, fields, own []Row, list []a
 		for _, p := range a.people() {
 			people = append(people, Row{"id": p.id, "name": p.name, "on": slices.Contains(step.People, p.id)})
 		}
-		steps = append(steps, Row{"unit": unit, "side": side, "length": max(step.Days, -step.Days, step.Hours), "at": here, "inside": at != "", "many": len(list) > 1, "branches": branches, "otherwise": otherwise, "to": step.To, "subject": step.Subject, "document": step.Document, "service": step.Service, "method": step.Method, "path": step.Path, "send": send, "event": a.eventRows(r, step.Event),
+		steps = append(steps, Row{"unit": unit, "side": side, "length": max(step.Days, -step.Days, step.Hours), "time": step.Time, "at": here, "inside": at != "", "many": len(list) > 1, "branches": branches, "otherwise": otherwise, "to": step.To, "subject": step.Subject, "document": step.Document, "service": step.Service, "method": step.Method, "path": step.Path, "send": send, "event": a.eventRows(r, step.Event),
 			"n": i, "place": i + 1, "do": step.Do, "field": step.Field, "action": step.Action, "create": step.Create, "text": step.Text, "people": people, "values": values, "rest": rest})
 	}
 	return steps
@@ -952,7 +952,7 @@ func (a *Engine) testRows(r *Resource, fields []Row, list []automationTest) []Ro
 				ops = append(ops, Row{"value": op, "label": a.say(words), "on": op == t.Op})
 			}
 		}
-		tests = append(tests, Row{"n": i, "field": chosen, "far": far, "there": there, "in": in, "ops": ops, "bare": t.Op == "present" || t.Op == "missing"})
+		tests = append(tests, Row{"n": i, "field": chosen, "far": far, "there": there, "in": in, "ops": ops, "bare": t.Op == "present" || t.Op == "missing", "line": a.linesNamed(r, t.Field) != nil})
 	}
 	return tests
 }
@@ -1049,11 +1049,30 @@ func (a *Engine) links(r *Resource) []Row {
 			out = append(out, Row{"name": f.Name + ".", "label": f.Label})
 		}
 	}
+	for _, route := range a.linesOf(r.Route) {
+		if len(a.linkedFields(r, route)) > 0 {
+			out = append(out, Row{"name": route + ".", "label": a.oneLine(a.resource(route))})
+		}
+	}
 	return out
 }
 
-// linkedFields lists the fields of the record that a link names.
+// oneLine is how a condition calls a line, as in "One order line".
+func (a *Engine) oneLine(lines *Resource) string {
+	return a.sayWith("One {1}", a.midSentence(lines.noun()))
+}
+
+// linkedFields lists the fields of the record that a link names, or of a line.
 func (a *Engine) linkedFields(r *Resource, link string) []Row {
+	if lines := a.linesNamed(r, link+"."); lines != nil {
+		out := []Row{}
+		for i := range lines.Fields {
+			if f := &lines.Fields[i]; !f.Quiet && a.lineField(lines, link+"."+f.Name) != nil {
+				out = append(out, Row{"name": f.Name, "label": f.Label})
+			}
+		}
+		return out
+	}
 	out, l := []Row{}, r.fieldOrNil(link)
 	if !a.looksThrough(l) {
 		return out

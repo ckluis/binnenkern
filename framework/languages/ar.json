@@ -3095,5 +3095,7 @@
   "A canvas has room for {1} pieces": "تتسع اللوحة لعدد {1} من القطع",
   "Tab goes from piece to piece. X keeps one while you choose more. M goes to the buttons for what is chosen.": "ينتقل Tab من قطعة إلى أخرى. ويُبقي X قطعة مختارة بينما تختار المزيد. وينتقل M إلى أزرار ما هو مختار.",
   "{1} kept": "أُبقيت {1}",
-  "Somebody locked this piece, so it stays as it was": "قفل شخص ما هذه القطعة، لذلك تبقى كما كانت"
+  "Somebody locked this piece, so it stays as it was": "قفل شخص ما هذه القطعة، لذلك تبقى كما كانت",
+  "One {1}": "أحد العناصر: {1}",
+  "write a time of day such as 09:00, for a wait of days": "اكتب وقتًا من اليوم مثل 09:00، لانتظار يُحسب بالأيام"
 }
