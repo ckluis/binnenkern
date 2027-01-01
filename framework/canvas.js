@@ -432,7 +432,7 @@ class CanvasView{
   if(canvasHas(x,'locked'))return this.tell(say('This is locked. Unlock it first.'))
   this.finish()
   const field=make('textarea','bk-edit');field.value=x.text;field.maxLength=this.data.limit||4000;field.setAttribute('aria-label',say('Words'))
-  this.editing={key,field,before:new Map(this.data.now)}
+  this.editing={key,field,was:x}
   if(x.kind==='line'){
    const g=this.paths.get(key)?.querySelector('text');if(!g){this.editing=null;return}field.rows=1;field.classList.add('bk-online');field.style.left=g.getAttribute('x')+'px';field.style.top=g.getAttribute('y')+'px';this.layer.append(field)
   }else{const el=this.els.get(key);el.dataset.editing='';one('.bk-words',el).replaceChildren(field);el.face=''}
@@ -440,7 +440,7 @@ class CanvasView{
    if(x.kind==='line'||x.kind==='frame')return
    const el=this.els.get(key),now=this.data.get(key);if(!el||!now)return
    field.style.height='0';const need=Math.ceil((field.scrollHeight+(x.kind==='oval'?48:x.kind==='diamond'?72:24))/canvasGrid)*canvasGrid;field.style.height=''
-   if(need>now.h){this.data.set(key,{h:need});el.style.height=need+'px'}
+   if(need>now.h){if(this.editing)this.editing.high=need;this.data.set(key,{h:need});el.style.height=need+'px'}
   }
   field.oninput=()=>{this.data.set(key,{text:field.value});grow();this.later()}
   field.onkeydown=e=>{
@@ -456,10 +456,14 @@ class CanvasView{
  finish(){
   const e=this.editing;if(!e)return
   this.editing=null;const el=this.els.get(e.key);if(el){delete el.dataset.editing;el.face=''}else e.field.remove()
-  const x=this.data.get(e.key),was=e.before.get(e.key)
+  const x=this.data.get(e.key),was=e.was
+  if(!x||!was)return this.draw()
+  // Only the writing is taken back with undo, and not what others did meanwhile.
+  const before=new Map(this.data.now),h=x.h===e.high?was.h:x.h
+  if(x.text!==was.text||x.h!==h)before.set(e.key,{...x,text:was.text,h})
   // An empty text can not be found again, so it goes.
-  if(x&&x.kind==='text'&&!x.text.trim())this.act(()=>this.data.remove(e.key),e.before)
-  else if(x!==was)this.act(null,e.before)
+  if(x.kind==='text'&&!x.text.trim())this.act(()=>this.data.remove(e.key),before)
+  else if(before.get(e.key)!==x)this.act(null,before)
   else this.draw()
  }
  // beside starts the next note, joined to nothing, where there is room.

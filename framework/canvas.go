@@ -306,9 +306,13 @@ func (d *easel) put(a *Engine, s *State, about string, steps []drawStep) ([]stri
 	// A line needs two pieces to join, and they stay on the canvas.
 	joins := func(key string) bool { return have[key] != nil && have[key][d.kind] != "line" }
 	shut := func(x Row) bool { return x != nil && d.look != "" && isLocked(argString(x, d.look)) }
-	stays := map[string]bool{}
+	// A piece that somebody locked, or went on writing in, does not go.
+	stays, opens := map[string]bool{}, map[string]bool{}
 	for _, x := range steps {
-		stays[x.Key] = stays[x.Key] || x.Do == "remove" && shut(have[x.Key])
+		if old := have[x.Key]; x.Do == "remove" && old != nil {
+			stays[x.Key] = shut(old) && !opens[x.Key] || old[d.kind] != "line" && argString(old, d.text) != x.Was && !opens[x.Key]
+		}
+		opens[x.Key] = opens[x.Key] || x.Look != nil || x.Text != nil
 	}
 	for _, x := range steps {
 		if !blockKey.MatchString(x.Key) {
@@ -317,7 +321,9 @@ func (d *easel) put(a *Engine, s *State, about string, steps []drawStep) ([]stri
 		old := have[x.Key]
 		// The lines of a piece that does not go stay with it.
 		if old != nil && old[d.kind] == "line" && (x.Do == "remove" || x.From != nil || x.To != nil) && (stays[argString(old, d.from)] || stays[argString(old, d.to)]) {
-			locked = append(locked, x.Key)
+			if shut(have[argString(old, d.from)]) || shut(have[argString(old, d.to)]) {
+				locked = append(locked, x.Key)
+			}
 			continue
 		}
 		// A locked piece stays as it is until a step takes the lock off.

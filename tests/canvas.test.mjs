@@ -131,3 +131,10 @@ test('the keyboard keeps pieces while the view moves',()=>{
  press('x');assert.deepEqual([...v.along],['a','c']);assert.equal(said.length,1+1)
  press('x');assert.deepEqual([...v.along],['a'])
 })
+test('undo after writing takes back the words, and not what others did meanwhile',()=>{
+ const v=view(piece('a',{text:'one'}),piece('b')),was=v.data.get('a');Object.assign(v,{els:new Map(),paths:new Map()})
+ v.editing={key:'a',was,field:{remove(){}}};v.data.set('a',{text:'one two'})
+ v.data.take(news([piece('a',{text:'one',look:'locked'}),piece('b',{x:300})]));v.finish();v.data.undo()
+ assert.deepEqual([v.data.get('a').text,v.data.get('a').look,v.data.get('b').x],['one','locked',300]);assert.equal(v.data.steps().length,0)
+ v.editing={key:'a',was:v.data.get('a'),field:{remove(){}}};v.finish();assert.equal(v.data.past.length,0)
+})
