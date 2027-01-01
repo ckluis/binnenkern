@@ -319,7 +319,7 @@ class CanvasView{
  }
  // ---- Choosing
  choose(keys,more,keep){
-  if(!keep)this.kept=new Set()
+  if(!keep)this.along=new Set()
   if(!more)this.chosen.clear()
   for(const k of keys)if(more&&this.chosen.has(k))this.chosen.delete(k);else this.chosen.add(k)
   this.draw()
@@ -577,7 +577,7 @@ class CanvasView{
    if(this.draws){
     if(whole.length)box.append(this.button('copy',say('Make a copy'),()=>this.double(),canvasMod+'D'))
     if(whole.length&&free.length)box.append(this.button('front',say('To the front'),()=>this.layerTo('front'),']'),this.button('back',say('To the back'),()=>this.layerTo('back'),'['))
-    if(whole.length&&this.data.looks){const shut=whole.every(x=>canvasHas(x,'locked'));const b=this.button(shut?'unlock':'lock',shut?say('Unlock'):say('Lock in its place'),()=>this.styled(['locked'],shut?'':'locked',whole));b.dataset.same='lock';box.append(b)}
+    if(whole.length&&this.data.looks){const shut=whole.every(x=>canvasHas(x,'locked'));const b=this.button(shut?'unlock':'lock',shut?say('Unlock'):say('Lock in its place'),()=>{this.styled(['locked'],shut?'':'locked',whole);this.sync()});b.dataset.same='lock';box.append(b)}
     if(free.length)box.append(this.button('remove',say('Remove'),()=>this.erase(),'Delete'))
    }
    this.root.append(box)
@@ -741,7 +741,7 @@ class CanvasView{
   const way={ArrowLeft:[-1,0],ArrowRight:[1,0],ArrowUp:[0,-1],ArrowDown:[0,1]}[k]
   if(k==='Tab'){
    const next=this.next([...this.chosen].at(-1),e.shiftKey);if(!next)return
-   done();const kept=[...this.kept||[]].filter(k=>k!==next&&this.data.get(k));this.choose([...kept,next],false,true);this.focus(next);const x=this.data.get(next),r=this.top.getBoundingClientRect(),v=this.view
+   done();const kept=[...this.along||[]].filter(k=>k!==next&&this.data.get(k));this.choose([...kept,next],false,true);this.focus(next);const x=this.data.get(next),r=this.top.getBoundingClientRect(),v=this.view
    if(x.kind!=='line'&&(v.x+x.x*v.z<0||v.y+x.y*v.z<0||v.x+(x.x+x.w)*v.z>r.width||v.y+(x.y+x.h)*v.z>r.height))this.show(next);return
   }
   if(way){done();if(may&&this.chosen.size)this.move(way[0]*far,way[1]*far);else this.look(this.view.x-way[0]*60,this.view.y-way[1]*60,this.view.z);return}
@@ -762,7 +762,7 @@ class CanvasView{
   if(k==='1'){done();return this.fit()}
   if(k==='x'&&this.chosen.size){
    // What is kept stays chosen when Tab goes on.
-   done();const last=[...this.chosen].at(-1),kept=this.kept=new Set([...this.chosen].filter(k=>k!==last||!this.kept?.has(k)))
+   done();const last=[...this.chosen].at(-1),kept=this.along=new Set([...this.chosen].filter(k=>k!==last||!this.along?.has(k)))
    return this.tell(say('{1} kept',kept.size))
   }
   if(k==='m'&&this.more){done();return void one('button:not(:disabled),select',this.more)?.focus()}
@@ -938,6 +938,8 @@ class CanvasView{
    const news=await r.json(),first=!this.ready
    if(this.editing){const e=this.editing,was=e.field.value,pos=e.field.selectionStart;this.data.take(news,sent,this.held||undefined);const now=this.data.get(e.key)?.text;if(now!==undefined&&now!==was){e.field.value=now;const p=carry(was,now,pos);e.field.setSelectionRange(p,p)}}
    else this.data.take(news,sent,this.held||undefined)
+   // Nobody goes on writing in a piece that somebody locked.
+   if(this.editing&&canvasHas(this.data.get(this.editing.key),'locked'))this.finish()
    this.fixed=this.root.dataset.fixed!==undefined;this.retry=0;this.refused=false;this.ready=true
    if(first)this.tools()
    if(news.locked?.length)notice(say('Somebody locked this piece, so it stays as it was'))

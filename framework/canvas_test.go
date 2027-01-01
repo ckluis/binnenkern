@@ -320,6 +320,10 @@ func TestLooksOnACanvas(t *testing.T) {
 	has(t, at, `"locked":["aaaaaa","aaaaaa","aaaaaa","aaaaaa"]`, `"x":0`, `"x":420`)
 	without(t, at, "Walrus", `"x":900`)
 	look("note:large locked:|box:small:|line:curved plain:|pen:huge:0,0 500,1000 1000,20")
+	// The lines of a piece that stays are not taken away or given to another.
+	at = b.draw("bo", 200, m{"key": "eeeeee", "kind": "note"}, m{"key": "aaaaaa", "do": "remove"}, m{"key": "cccccc", "do": "remove"}, m{"key": "cccccc", "from": "eeeeee"}, m{"key": "eeeeee", "do": "remove"})
+	has(t, at, `"locked":["aaaaaa","cccccc","cccccc"]`)
+	look("note:large locked:|box:small:|line:curved plain:|pen:huge:0,0 500,1000 1000,20")
 	has(t, b.draw("bo", 200, m{"key": "aaaaaa", "look": "", "saw": "locked", "x": 160}), `"locked":[]`, `"x":160`)
 	look("note:large:|box:small:|line:curved plain:|pen:huge:0,0 500,1000 1000,20")
 	b.draw("ada", 200, m{"key": "aaaaaa", "look": ""})

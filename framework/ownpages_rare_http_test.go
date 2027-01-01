@@ -73,10 +73,9 @@ func TestOwnPagesOfferWhatFits(t *testing.T) {
 	for _, wrong := range []string{`{"kind":"record","on":"customers","of":99}`, `{"kind":"record","on":"nothing","of":1}`, `{"kind":"record","on":"customers","of":2,"fields":["cus_name","cus_name"]}`, `{"kind":"record","on":"customers","of":2,"fields":["cus_id"]}`, `{"kind":"record","on":"customers","of":2,"fields":["cus_gone"]}`} {
 		a.keep("/own-pages/card", url.Values{"page": {page}, "card": {wrong}}, 422)
 	}
-	// A field that is empty shows when the reader can fill it in.
+	// A card with only empty fields has nothing to show, and says so.
 	a.do("PATCH", "/api/customers/2", fmt.Sprintf(`{"cus_version":%v,"cus_grp_fk":null}`, a.one("customers/2")["cus_version"]), 200)
-	empty := a.send("/own-pages/card", url.Values{"page": {"/customers/2"}, "card": {`{"kind":"fields","fields":["cus_grp_fk"]}`}})
-	if empty.Code != 200 && !strings.Contains(empty.Body.String(), "nothing in these fields") {
+	if empty := a.send("/own-pages/card", url.Values{"page": {"/customers/2"}, "card": {`{"kind":"fields","fields":["cus_grp_fk"]}`}}); empty.Code != 422 || !strings.Contains(empty.Body.String(), "nothing in these fields") {
 		t.Fatal(empty.Code, empty.Body)
 	}
 

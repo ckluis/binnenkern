@@ -305,13 +305,23 @@ func (d *easel) put(a *Engine, s *State, about string, steps []drawStep) ([]stri
 	kinds, colors := d.r.field(p.Kind).Enum, d.r.field(p.Color).Enum
 	// A line needs two pieces to join, and they stay on the canvas.
 	joins := func(key string) bool { return have[key] != nil && have[key][d.kind] != "line" }
+	shut := func(x Row) bool { return x != nil && d.look != "" && isLocked(argString(x, d.look)) }
+	stays := map[string]bool{}
+	for _, x := range steps {
+		stays[x.Key] = stays[x.Key] || x.Do == "remove" && shut(have[x.Key])
+	}
 	for _, x := range steps {
 		if !blockKey.MatchString(x.Key) {
 			return nil, fmt.Errorf("invalid piece")
 		}
 		old := have[x.Key]
+		// The lines of a piece that does not go stay with it.
+		if old != nil && old[d.kind] == "line" && (x.Do == "remove" || x.From != nil || x.To != nil) && (stays[argString(old, d.from)] || stays[argString(old, d.to)]) {
+			locked = append(locked, x.Key)
+			continue
+		}
 		// A locked piece stays as it is until a step takes the lock off.
-		if old != nil && d.look != "" && isLocked(argString(old, d.look)) {
+		if shut(old) {
 			look := argString(old, d.look)
 			if x.Look != nil {
 				saw := look

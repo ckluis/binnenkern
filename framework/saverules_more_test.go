@@ -253,7 +253,7 @@ func TestSaveRuleReaders(t *testing.T) {
 	through := saveRule{If: []automationTest{{Field: "vis_job_fk.job_size", Op: "gt", Values: []string{"5"}}}}
 	visits := a.resource("visits")
 	if link, _ := a.tested(visits, "vis_job_fk.job_size"); link == nil {
-		t.Skip("no rule looks through this link")
+		t.Fatal("no rule looks through this link")
 	}
 	for role, p := range map[string]Policy{
 		"hides the link": {Shared: []string{"visits", "jobs"}, Hidden: map[string][]string{"visits": {"vis_job_fk"}}}, "hides the field": {Shared: []string{"visits", "jobs"}, Hidden: map[string][]string{"jobs": {"job_size"}}},

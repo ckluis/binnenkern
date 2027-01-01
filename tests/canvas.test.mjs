@@ -120,3 +120,14 @@ test('a piece that somebody locked meanwhile goes back to how it was',()=>{
  d.take({...news([piece('a',{look:'locked'}),piece('b',{look:'locked'})]),locked:['a','b']},sent)
  assert.equal(d.get('a').x,0);assert.equal(d.get('b').look,'locked');assert.equal(d.steps().length,0)
 })
+test('the keyboard keeps pieces while the view moves',()=>{
+ const v=view(piece('a'),piece('b',{x:900}),piece('c',{x:1800})),style={setProperty(){}},said=[]
+ Object.assign(ctx,{streaming:null,setTimeout:()=>77,clearTimeout(){},one:()=>null,sessionStorage:{setItem(){}}})
+ v.data.may=true;Object.assign(v,{chosen:new Set(),els:new Map(),paths:new Map(),view:{x:0,y:0,z:1},layer:{style},placeBar(){},tell(t){said.push(t)},top:{style,focus(){},getBoundingClientRect:()=>({left:0,top:0,width:600,height:400})}})
+ const press=key=>v.key({key,target:{closest:()=>null},preventDefault(){},stopPropagation(){}})
+ v.look(0,0,1);press('Tab');assert.deepEqual([...v.chosen],['a'])
+ press('x');v.look(-50,0,1);press('Tab');assert.deepEqual([...v.chosen],['a','b'])
+ press('Tab');assert.deepEqual([...v.chosen],['a','c'])
+ press('x');assert.deepEqual([...v.along],['a','c']);assert.equal(said.length,1+1)
+ press('x');assert.deepEqual([...v.along],['a'])
+})
