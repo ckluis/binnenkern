@@ -431,12 +431,17 @@ func (a *Engine) partRow(p Spread, r *Resource, id, position int, item stretch) 
 	return out
 }
 
-// booksPart lets an action book the next part, and nothing else.
+// booksPart lets an action book the next part, and nothing else. A workflow may
+// note something of its own on a part, such as where it was booked.
 func (a *Engine) booksPart(s *State, r Resource, p Spread, id int, input Row, action string) error {
 	if action == keptAction {
 		return nil
 	}
 	x := s.find(r.Route, id)
+	plan := []string{p.Link, p.Position, p.Status, p.From, p.Date, p.Amount, p.Left, p.First}
+	if id > 0 && action != "" && !slices.ContainsFunc(slices.Collect(maps.Keys(input)), func(k string) bool { return slices.Contains(plan, k) }) {
+		return nil
+	}
 	fair := id > 0 && action != "" && x != nil && input[p.Status] == partBooked
 	for k := range input {
 		fair = fair && (k == p.Status || k == r.prefix()+"_version")

@@ -379,7 +379,9 @@ func (a *Engine) analysis(name string, ask url.Values, editor bool) (Row, error)
 		mine := a.mine()
 		if want := only[own]; want != nil && !slices.Contains(mine, want[0]) {
 			return nil, forbidden
-		} else if want == nil {
+		} else if want != nil {
+			only[own] = slices.DeleteFunc(want, func(key any) bool { return !slices.Contains(mine, key) })
+		} else {
 			only[own] = mine
 		}
 	}

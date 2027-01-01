@@ -518,7 +518,7 @@ In the lines of a `Create`, `"Net": ["jln_debit", "jln_credit"]` keeps only the 
 
 These settings belong to a field that refers to another record, except `apart`.
 
-- `"fits": "places"` accepts only records in that view of the other resource, and offers only those in forms and searches. Links that were saved before keep working.
+- `"fits": "places"` accepts only records in that view of the other resource, and offers only those in forms and searches. Links that were saved before keep working, and a record that a workflow makes may copy one from another record.
 - `"differs": "trf_whs_from_fk"` refuses the record that the other field already names, such as a transfer to the warehouse it starts from. With the id of the record itself, such as `"differs": "iss_id"`, a record cannot name itself. An action that offers `Choices` leaves it out.
 - `"apart": "pye_until"` belongs to the first day of a record and names its last one. The server then refuses a record that covers a day of another one, such as two years that overlap.
 - `"unless": "tim_iss_fk"` asks for this optional field or the other one, such as hours on a project or on an issue. Without either, the server refuses the record.
@@ -3621,7 +3621,11 @@ Accounting asks of every amount which part of the business it is for. `Dimension
 
 Each field is an optional link or choice on the line. `From` has, for every kind of record a line can be about, the ways to a value. The first one that leads to something counts. The line of the document goes first, then what the workflow made just before, such as an hour of work, and last the document itself. A value that the rule of the workflow gives stays as it is.
 
-`When` limits this to some lines, and can look at a linked record. Lines that `Merge` only add up when they belong to the same thing. What people enter by hand is theirs to fill in. Use the field as a subject in `Analyses` and `Envelopes` for the result and the budget of each part.
+`When` limits this to some lines, and can look at a linked record. Lines that `Merge` only add up when they belong to the same thing, or all to nothing. What people enter by hand is theirs to fill in.
+
+A field that `fits` a view can be chosen by a person only from that view. A workflow also takes one that is out of use by now, so that an old document can still be taken back. To take something back where it was booked, and not where its record belongs today, keep the value on what was booked and name that first in `From`. A workflow can set such a field on a part of a `Spreads` plan too.
+
+Moving a part below another one counts at once, for everything it ever had. It is not refused when a budget of the other one is full. The next request is. Use the field as a subject in `Analyses` and `Envelopes` for the result and the budget of each part.
 
 ### Commands and keys
 

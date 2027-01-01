@@ -43,7 +43,7 @@ func (a *Engine) checkDimensions() error {
 			for _, route := range sortedKeys(d.Fields[name].From) {
 				for _, path := range choices(d.Fields[name].From[route]) {
 					_, g, _ := a.way(a.resource(route), path)
-					if g == nil || g.Type != f.Type || g.Ref != f.Ref || slices.ContainsFunc(g.Enum, func(x string) bool { return !slices.Contains(f.Enum, x) }) {
+					if g == nil || g.Type != f.Type || g.Ref != f.Ref || len(f.Enum) > 0 && len(g.Enum) == 0 || slices.ContainsFunc(g.Enum, func(x string) bool { return !slices.Contains(f.Enum, x) }) {
 						return bad("cannot take " + name + " from " + path + " of " + route)
 					}
 				}
@@ -95,6 +95,9 @@ func (a *Engine) belongs(s *State, into *Resource, line Row, made map[string]int
 	}
 	sources = append(sources, from[last:]...)
 	for name, one := range d.Fields {
+		// A line that belongs to nothing says so, or it would be added to one
+		// that does.
+		line[name] = line[name]
 		for _, src := range sources {
 			if line[name] != nil {
 				break

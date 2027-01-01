@@ -491,7 +491,7 @@ func (a *Engine) divideGoal(name string, in Row, editor bool) (Row, error) {
 func (a *Engine) sharesBefore(d Analysis, measure string, months []string, about map[string]any) []*big.Rat {
 	only := map[string][]any{}
 	for k, v := range about {
-		only[k] = []any{v}
+		only[k] = a.branch(&a.state, a.about(d, k).Ref, v)
 	}
 	between := func(from, until string) (sums map[string]*big.Rat, any bool) {
 		sums = map[string]*big.Rat{}

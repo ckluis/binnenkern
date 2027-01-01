@@ -103,7 +103,7 @@ func (a *Engine) applyOperation(s *State, r Resource, id int, input Row, runRule
 	pk, rev := r.prefix()+"_id", r.prefix()+"_version"
 	create := id == 0
 	input = a.evenCode(r, input)
-	if a.isLine(r.Route) && action != "@lines" {
+	if a.isLine(r.Route) && action != "@lines" && action != madeLines {
 		return nil, fmt.Errorf("save %s together with their %s", r.Route, a.config.Lines[r.Route].Parent)
 	}
 	if action != keptAction && r.Own != nil && r.Own.Archived != "" {
@@ -304,7 +304,7 @@ func (a *Engine) applyOperation(s *State, r Resource, id int, input Row, runRule
 			}
 		}
 	}
-	if err := a.fitting(s, r, before, x); err != nil {
+	if err := a.fitting(s, r, before, x, input, action); err != nil {
 		return nil, err
 	}
 	if err := a.countDays(s, r, before, x); err != nil {
@@ -462,7 +462,7 @@ func (a *Engine) applyOperation(s *State, r Resource, id int, input Row, runRule
 		return nil, err
 	}
 	// Lines follow a value that an action or a sequence sets on the document.
-	if !create && action != "" && action != "@lines" {
+	if !create && action != "" && action != "@lines" && action != madeLines {
 		if _, err := a.passOn(s, r, before, x); err != nil {
 			return nil, err
 		}

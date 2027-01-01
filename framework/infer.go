@@ -627,7 +627,7 @@ func (a *Engine) inCommon(s *State) error {
 
 // fitting refuses a link to a record that its field is not meant for. Values
 // from before a rule existed stay.
-func (a *Engine) fitting(s *State, r Resource, before, x Row) error {
+func (a *Engine) fitting(s *State, r Resource, before, x, input Row, action string) error {
 	if e := a.unruled(s, r, x); e != nil {
 		return e
 	}
@@ -672,6 +672,11 @@ func (a *Engine) fitting(s *State, r Resource, before, x Row) error {
 			}
 		}
 		if f.Fits == "" || f.Ref == "" || x[f.Key] == nil || x[f.Key] == before[f.Key] || a.keepsRule(r, f, x) {
+			continue
+		}
+		if _, belongs := a.config.Dimensions[r.Route].Fields[f.Name]; (action == "@workflow" || action == madeLines) && (belongs || input[f.Name] == nil) {
+			// Nobody chose it here. What a booking belongs to, and what comes from
+			// another record, was right when somebody chose it there.
 			continue
 		}
 		if to := s.find(f.Ref, num(x[f.Key])); to != nil && !a.eligible(Action{Resource: f.Ref, Scope: f.Fits}, to) {

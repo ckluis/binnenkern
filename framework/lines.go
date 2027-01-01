@@ -280,7 +280,7 @@ func (a *Engine) saveDocument(s *State, r Resource, id int, input Row, runRule b
 	changed := false
 	for _, route := range a.linesOf(r.Route) {
 		if list, ok := lines[route]; ok {
-			moved, e := a.applyLines(s, route, x, list, action == "")
+			moved, e := a.applyLines(s, route, x, list, action)
 			if e != nil {
 				return nil, e
 			}
@@ -384,7 +384,15 @@ func (a *Engine) filled(s *State, r Resource, before, x Row, given map[string][]
 	}
 	return out
 }
-func (a *Engine) applyLines(s *State, route string, parent Row, list []Row, byPerson bool) (bool, error) {
+
+// madeLines is the action of lines that a workflow makes with their document.
+const madeLines = "@made lines"
+
+func (a *Engine) applyLines(s *State, route string, parent Row, list []Row, by string) (bool, error) {
+	byPerson, action := by == "", "@lines"
+	if by == "@workflow" {
+		action = madeLines
+	}
 	l := a.config.Lines[route]
 	r := *a.resource(route)
 	pk, rev := r.prefix()+"_id", r.prefix()+"_version"
@@ -451,7 +459,7 @@ func (a *Engine) applyLines(s *State, route string, parent Row, list []Row, byPe
 				return false, fmt.Errorf("invalid %s on line %d%s", k, i+1, f.because(v))
 			}
 		}
-		x, e := a.applyOperation(s, r, id, values, false, "@lines")
+		x, e := a.applyOperation(s, r, id, values, false, action)
 		if e != nil {
 			return false, fmt.Errorf("line %d: %w", i+1, e)
 		}

@@ -34,6 +34,15 @@ func TestDimensions(t *testing.T) {
 		t.Fatal("the lines belong to somebody else:", entry)
 	}
 
+	// What belongs to nobody is never added to what belongs to somebody.
+	a.do("POST", "/api/sales", `{"sal_name":"Loose","sale_lines":[{"sln_cod_fk":1,"sln_net":5,"sln_usr_fk":3},{"sln_cod_fk":1,"sln_net":10},{"sln_cod_fk":1,"sln_net":2}]}`, 200)
+	a.do("POST", "/api/actions/book", `{"id":2,"version":1}`, 200)
+	entry = a.get("/api/entries/2")
+	has(t, entry, `"enl_net":5,"enl_position":1`, `"enl_net":12,"enl_position":2`)
+	if strings.Count(entry, `"enl_usr_fk":3`) != 1 {
+		t.Fatal("somebody has what belongs to nobody:", entry)
+	}
+
 	for _, wrong := range [][3]string{
 		{`"sales":"sal_usr_fk"`, `"sales":"sal_name"`, "cannot take enl_usr_fk from sal_name of sales"},
 		{`"sales":"sal_usr_fk"`, `"shops":"sal_usr_fk"`, "cannot take"},
