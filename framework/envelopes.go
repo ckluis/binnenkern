@@ -108,12 +108,12 @@ type envelope struct {
 	amount      *big.Rat
 }
 
-func (a *Engine) envelopeOf(d Envelope, x Row) envelope {
+func (a *Engine) envelopeOf(s *State, d Envelope, x Row) envelope {
 	r := a.resource(d.Resource)
 	out := envelope{id: num(x["id"]), row: x, from: argString(x, r.field(d.From).Key), until: argString(x, r.field(d.Until).Key), only: map[string][]any{}, amount: decimal(x[r.field(d.Amount).Key])}
 	for key, name := range d.By {
 		if v := x[r.field(name).Key]; v != nil {
-			out.only[key] = []any{v}
+			out.only[key] = a.branch(s, r.field(name).Ref, v)
 		}
 	}
 	out.stop = d.Stop != "" && x[r.field(d.Stop).Key] == true
@@ -127,7 +127,7 @@ func (a *Engine) standingEnvelopes(s *State, d Envelope) []envelope {
 	var out []envelope
 	for _, x := range a.narrowed(s, d.Resource, d.Scope) {
 		if counts == nil || counts(x) {
-			out = append(out, a.envelopeOf(d, x))
+			out = append(out, a.envelopeOf(s, d, x))
 		}
 	}
 	return out
@@ -139,7 +139,7 @@ func (x envelope) covers(day string, about map[string]any) bool {
 		return false
 	}
 	for key, want := range x.only {
-		if about[key] != want[0] {
+		if !slices.Contains(want, about[key]) {
 			return false
 		}
 	}
@@ -344,12 +344,12 @@ func (a *Engine) envelopesOf(name string, ids ...any) ([]Row, error) {
 		for _, id := range ids {
 			if l.Parent == "" {
 				if x := main.state.find(d.Resource, num(id)); x != nil {
-					list = append(list, main.envelopeOf(d, x))
+					list = append(list, main.envelopeOf(&main.state, d, x))
 				}
 				continue
 			}
 			for _, x := range main.lineRows(main.state, d.Resource, num(id)) {
-				list = append(list, main.envelopeOf(d, x))
+				list = append(list, main.envelopeOf(&main.state, d, x))
 			}
 		}
 	}

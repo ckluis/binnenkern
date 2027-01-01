@@ -3512,6 +3512,7 @@ A page posts to `/own-sends` with `report` or `board`, `every`, `weekday`, `mont
 - A path can follow links. With several paths, the first one that leads somewhere counts.
 - A record without a day counts today. `None` names what has no subject.
 - A period that still runs is compared with as many days of the other one.
+- A subject whose records are in `Trees` has what is below it too, such as a cost centre with its parts. Its row comes right above those, `Depth` says how deep it is, and `Direct` has its own part when that is less. Choosing one looks at everything below it as well.
 
 `{{$f := analysis "sales"}}` reads the address of the page: `by`, `period` such as `2026-Q4`, `compare` with `prior`, `year` or `none`, `sort`, `limit`, and a subject such as `customer=4` to look inside one customer. The result has `Measures`, `Rows`, `Rest`, `Trend` and `Subjects`. `GET /api/analyses/sales` gives the same, and `format=csv` a file. Agents have the tools `analysis`, `outlook` and `envelope`.
 
@@ -3599,11 +3600,27 @@ Nothing is saved, so the answer is always that of the documents that are open no
      "By": {"account": "pul_lac_fk", "department": "pul_pur_fk.pur_dep_fk"}}]}}
 ```
 
-What is used is added up from the records, so a budget that somebody writes in March is right for January too. A subject that is empty in the budget covers everything. `Planned` amounts are shown and never counted.
+What is used is added up from the records, so a budget that somebody writes in March is right for January too. A subject that is empty in the budget covers everything, and one in `Trees` covers what is below it as well. `Planned` amounts are shown and never counted.
 
 When `Stop` is yes, a save that brings the use above the amount is refused, for every caller and through every route. `Holds` limits this to some documents. Everything else still counts. What was over already refuses only what makes it worse.
 
 `envelopes "budget"` lists them, and `envelopes "budget" .bdg_id` those of one budget. `GET /api/envelopes/budget` does the same. `affects "budget" "purchases" .pur_id` tells what a document does to each one before anybody approves it: `This`, `Others`, `Left`, `Over`, and `Waits` while the document does not count yet.
+
+### Say what booked amounts belong to
+
+Accounting asks of every amount which part of the business it is for. `Dimensions` answers that for the lines that workflows make, so that not every workflow has to:
+
+```json
+"Dimensions": {"posting_lines": {
+  "When": [{"Field": "pol_act_fk.act_type", "Op": "eq", "Values": ["Income", "Expense"]}],
+  "Fields": {"pol_ctr_fk": {"From": {
+    "invoice_lines": "ivl_ctr_fk, ivl_prd_fk.prd_ctr_fk",
+    "invoices": "inv_ctr_fk, inv_prj_fk.prj_ctr_fk"}}}}}
+```
+
+Each field is an optional link or choice on the line. `From` has, for every kind of record a line can be about, the ways to a value. The first one that leads to something counts. The line of the document goes before the document itself. A value that the rule of the workflow gives stays as it is.
+
+`When` limits this to some lines, and can look at a linked record. Lines that `Merge` only add up when they belong to the same thing. What people enter by hand is theirs to fill in. Use the field as a subject in `Analyses` and `Envelopes` for the result and the budget of each part.
 
 ### Commands and keys
 

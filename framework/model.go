@@ -372,6 +372,9 @@ type Config struct {
 	// Forecasts say how a period will end next to its goals.
 	Forecasts map[string]Forecast `json:"Forecasts,omitempty"`
 	Envelopes map[string]Envelope `json:"Envelopes,omitempty"`
+	// Dimensions say what the lines of a made document belong to, such as the
+	// cost centre of every amount in the books.
+	Dimensions map[string]Dimensions `json:"Dimensions,omitempty"`
 	// Traces give goods batches and serial numbers that follow every move.
 	// Codes are the fields a scanner finds records by.
 	Traces map[string]Traces `json:"Traces,omitempty"`
@@ -1574,6 +1577,9 @@ func (a *Engine) checkModel() error {
 		return err
 	}
 	if err := a.checkEnvelopes(); err != nil {
+		return err
+	}
+	if err := a.checkDimensions(); err != nil {
 		return err
 	}
 	if err := a.checkTraces(); err != nil {

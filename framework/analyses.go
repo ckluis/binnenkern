@@ -365,7 +365,7 @@ func (a *Engine) analysis(name string, ask url.Values, editor bool) (Row, error)
 			}
 			key = float64(n)
 		}
-		only[x.Name] = []any{key}
+		only[x.Name] = main.branch(&main.state, f.Ref, key)
 		chosen = append(chosen, Row{"Name": x.Name, "Label": x.Label, "Key": text, "Title": a.subjectTitle(x, f, key)})
 	}
 	if a.policy != nil && a.policy.Figures[name] != "" {
@@ -466,14 +466,45 @@ func (a *Engine) analysis(name string, ask url.Values, editor bool) (Row, error)
 			}
 		}
 	}
+	// In a tree each one has what is below it too, and comes right above that.
+	_, tree := main.config.Trees[field.Ref]
+	over, direct, needed := map[any][]any{}, map[any]*line{}, map[any]bool{}
+	if tree {
+		for i := 0; i < len(order); i++ {
+			key := order[i]
+			over[key] = main.above(&main.state, field.Ref, key, only[by])
+			if direct[key] = lines[key]; direct[key] == nil {
+				direct[key] = &line{key: key}
+			}
+			lines[key] = &line{key, map[string]*big.Rat{}, map[string]*big.Rat{}}
+			for _, up := range over[key] {
+				if !slices.Contains(order, up) {
+					order = append(order, up)
+				}
+			}
+		}
+		for _, key := range order {
+			for _, to := range append([]any{key}, over[key]...) {
+				plus(lines[to].now, direct[key].now)
+				plus(lines[to].before, direct[key].before)
+			}
+		}
+	}
+	empty := func(x *line) bool {
+		now, before := d.values(x.now), d.values(x.before)
+		return !slices.ContainsFunc(d.Measures, func(m Measure) bool { return asFloat(now[m.Name]) != 0 || asFloat(before[m.Name]) != 0 })
+	}
+	for _, key := range order {
+		if !empty(lines[key]) {
+			for _, up := range over[key] {
+				needed[up] = true
+			}
+		}
+	}
 	var goalSum *big.Rat
 	for _, key := range order {
 		x := lines[key]
 		now, before := d.values(x.now), d.values(x.before)
-		empty := true
-		for _, m := range d.Measures {
-			empty = empty && asFloat(now[m.Name]) == 0 && asFloat(before[m.Name]) == 0
-		}
 		var goal Row
 		if aims != nil && key != nil {
 			if n := aims.of(period, with(aimed, by, key)); n != nil {
@@ -481,13 +512,21 @@ func (a *Engine) analysis(name string, ask url.Values, editor bool) (Row, error)
 				if goalSum == nil {
 					goalSum = new(big.Rat)
 				}
-				goalSum.Add(goalSum, n)
+				// One below another with a target is part of that.
+				if !slices.ContainsFunc(over[key], func(up any) bool { return aims.of(period, with(aimed, by, up)) != nil }) {
+					goalSum.Add(goalSum, n)
+				}
 			}
 		}
-		if empty && goal == nil {
+		if empty(x) && goal == nil && !needed[key] {
 			continue
 		}
-		row := Row{"Key": keyText(key), "Title": a.subjectTitle(*about, field, key), "Values": now, "Before": before, "Change": grown(now[lead1], before[lead1]), "Share": nil, "Open": "", "Goal": goal}
+		row := Row{"Key": keyText(key), "Title": a.subjectTitle(*about, field, key), "Values": now, "Before": before, "Change": grown(now[lead1], before[lead1]), "Share": nil, "Open": "", "Goal": goal, "Depth": 0, "Direct": nil}
+		if tree {
+			if own := d.values(direct[key].now); !alike(own, now) {
+				row["Direct"] = own
+			}
+		}
 		if t := asFloat(sum[lead1]); t > 0 {
 			row["Share"] = tidy(asFloat(now[lead1]) * 100 / t)
 		}
@@ -508,6 +547,9 @@ func (a *Engine) analysis(name string, ask url.Values, editor bool) (Row, error)
 		}
 		return strings.Compare(x["Title"].(string), y["Title"].(string))
 	})
+	if tree {
+		rows = nested(rows, over, order)
+	}
 	count, limit := len(rows), parseID(ask.Get("limit"))
 	if limit <= 0 || limit > 10000 {
 		limit = mostSubjects
@@ -522,6 +564,9 @@ func (a *Engine) analysis(name string, ask url.Values, editor bool) (Row, error)
 				continue
 			}
 			for _, row := range rows[:limit] {
+				if row["Depth"] != 0 {
+					continue // It is part of the one above it.
+				}
 				less := func(to map[string]*big.Rat, set string) {
 					if to[m.Name] != nil {
 						to[m.Name].Sub(to[m.Name], decimal(row[set].(Row)[m.Name]))
@@ -569,6 +614,39 @@ func (a *Engine) analysis(name string, ask url.Values, editor bool) (Row, error)
 		out["Before"] = Row{"From": first, "Until": last, "Part": part}
 	}
 	return out, nil
+}
+
+// nested puts each row below the one it belongs to and keeps their order.
+func nested(rows []Row, over map[any][]any, order []any) []Row {
+	shown := map[string]bool{}
+	for _, row := range rows {
+		shown[row["Key"].(string)] = true
+	}
+	parent := map[string]string{}
+	for _, key := range order {
+		for _, up := range over[key] {
+			if shown[keyText(up)] {
+				parent[keyText(key)] = keyText(up)
+				break
+			}
+		}
+	}
+	below := map[string][]Row{}
+	for _, row := range rows {
+		up := parent[row["Key"].(string)]
+		below[up] = append(below[up], row)
+	}
+	out := make([]Row, 0, len(rows))
+	var walk func(up string, depth int)
+	walk = func(up string, depth int) {
+		for _, row := range below[up] {
+			row["Depth"] = depth
+			out = append(out, row)
+			walk(row["Key"].(string), depth+1)
+		}
+	}
+	walk("", 0)
+	return out
 }
 
 // next is the subject to go on with once one of the current ones is chosen.
@@ -663,8 +741,11 @@ func (a *Engine) analysisCSV(w http.ResponseWriter, name string, v Row) {
 		head = append(head, sheetText(goals["Label"].(string)))
 	}
 	out.Write(head)
+	var path []string
 	for _, row := range v["Rows"].([]Row) {
-		line := []string{sheetText(row["Title"].(string))}
+		// A row below another says so, because it is part of that one.
+		path = append(path[:min(row["Depth"].(int), len(path))], row["Title"].(string))
+		line := []string{sheetText(strings.Join(path, " / "))}
 		for _, m := range measures {
 			f := Field{Unit: m["Unit"].(string)}
 			line = append(line, inputAmount(f, row["Values"].(Row)[m["Name"].(string)]))

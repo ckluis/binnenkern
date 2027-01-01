@@ -500,7 +500,7 @@ Config.DefaultSort map[string]map[string]string
 Config.DefaultUser int
 Config.Defaults Preferences
 Config.Deliveries map[string]Delivery
-Config.Designs map[string]Design
+Config.Designs map[string]DesignConfig.Dimensions map[string]Dimensions
 Config.Discussions *Discussions
 Config.Drawn []string
 Config.Envelopes map[string]Envelope
@@ -700,7 +700,9 @@ Design.hidden []string
 Design.names map[string]string
 Design.order []string
 Design.texts map[string]string
-Design.title string
+Design.title stringDimension.From map[string]string
+Dimensions.Fields map[string]Dimension
+Dimensions.When []Condition
 Discussions.Follows FollowFields
 Discussions.Mentions MentionFields
 Discussions.Messages MessageFields

@@ -771,6 +771,8 @@ framework: type Delivery struct
 framework: type Design struct
 framework: type DeskSpace struct
 framework: type Destination struct
+framework: type Dimension struct
+framework: type Dimensions struct
 framework: type Directive struct
 framework: type Discussions struct
 framework: type Door struct

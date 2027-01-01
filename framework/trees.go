@@ -105,6 +105,42 @@ func (s *State) levels(route, link string, id, most int) (n int) {
 	return n
 }
 
+// branch gives the keys of a record and of everything below it, or only its own
+// when its kind has no tree.
+func (a *Engine) branch(s *State, route string, key any) []any {
+	out := []any{key}
+	t, ok := a.config.Trees[route]
+	if !ok || key == nil {
+		return out
+	}
+	link := a.resource(route).field(t.Parent).Key
+	for i := 0; i < len(out); i++ {
+		for _, x := range s.where(route, link, out[i]) {
+			if id := float64(num(x["id"])); !slices.Contains(out, any(id)) {
+				out = append(out, id)
+			}
+		}
+	}
+	return out
+}
+
+// above gives the keys over a record in its tree, the nearest first. It stays
+// within the given ones, when there are any.
+func (a *Engine) above(s *State, route string, key any, within []any) (out []any) {
+	t, ok := a.config.Trees[route]
+	if !ok || key == nil {
+		return nil
+	}
+	link := a.resource(route).field(t.Parent).Key
+	for x := s.find(route, num(key)); x != nil && x[link] != nil && len(out) < deepestTree; x = s.find(route, num(x[link])) {
+		if within != nil && !slices.Contains(within, x[link]) {
+			break
+		}
+		out = append(out, x[link])
+	}
+	return out
+}
+
 // closesTree passes on that a record is done, up and down its tree.
 func (a *Engine) closesTree(s *State, r Resource, before, x Row) error {
 	t, ok := a.config.Trees[r.Route]
