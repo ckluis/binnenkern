@@ -451,7 +451,7 @@ func (a *Engine) takeSignIn(ctx context.Context, p *mailMaker, box int, x *mailA
 		now := time.Now()
 		// The servers can have other clocks, and the database has one.
 		if e := a.db.QueryRowContext(ctx, "SELECT clock_timestamp()").Scan(&now); e != nil {
-			return "", mark, closed
+			return "", mark, fmt.Errorf("%s cannot be reached.", p.name)
 		}
 		mark = now.Add(renewFor).Round(0)
 		e = a.changeMailBook(func(b *mailBook, key *Engine) error {

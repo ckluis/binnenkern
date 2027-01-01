@@ -334,3 +334,53 @@ func TestAddonsBackKeepsTheFile(t *testing.T) {
 	x.do("POST", "/api/add-ons", `{"op":"install","addon":"fleet"}`, 200)
 	has(t, x.cars(), `"listed":true`)
 }
+
+// A choice that gets another name in the file takes its rules along.
+func TestAddonsRenameTogether(t *testing.T) {
+	file := `{"key":"why","on":"cars","label":"Why","kind":"text","needed":"when","when":[{"field":"state","op":"eq","values":[%[1]q]}]},{"key":"state","on":"cars","label":"State","kind":"choice","choices":["Drives",%[1]q]}
+		,{"key":"how","on":"cars","label":"How","kind":"choice","choices":["a","b"],"depends":"state","allows":{%[1]q:["a"],"Drives":["b"]}}`
+	x := fleetOf(t, fleetCars, fmt.Sprintf(file, "Broken"))
+	without(t, x.renew(2, fleetCars, fmt.Sprintf(file, "Defect")), `"yours"`)
+	has(t, x.cars(), `"values":["Defect"]`, `"allows":{"Defect":["a"],"Drives":["b"]}`)
+	x.do("POST", "/api/x_cars", `{"x0a_name":"Van","x0a_x_state":"Defect"}`, 422)
+
+	// Something else takes the name of a field that a rule and a calculation
+	// still use, and of a list that a field still links to.
+	x = fleetOf(t, fleetCars+`,{"key":"costs","name":"Costs"}`, `{"key":"state","on":"cars","label":"State","kind":"choice","choices":["Drives","Broken"]},{"key":"why","on":"cars","label":"Why","kind":"text","needed":"when","when":[{"field":"state","op":"eq","values":["Broken"]}]}
+		,{"key":"cost","on":"cars","label":"Cost","kind":"number"},{"key":"twice","on":"cars","label":"Twice","kind":"formula","result":"number","formula":"[cost] * 2"},{"key":"bill","on":"cars","label":"Bill","kind":"link","to":"costs"}`)
+	said := x.renew(2, fleetCars+`,{"key":"costs2","name":"Costs"}`, `{"key":"state2","on":"cars","label":"State","kind":"yesno"},{"key":"why","on":"cars","label":"Why","kind":"text","needed":"when","when":[{"field":"state2","op":"eq","values":["true"]}]}
+		,{"key":"cost2","on":"cars","label":"Cost","kind":"number"},{"key":"twice","on":"cars","label":"Twice","kind":"formula","result":"number","formula":"[cost2] * 2"},{"key":"bill2","on":"cars","label":"Bill","kind":"link","to":"costs2"}`)
+	has(t, said, `"do":"away","name":"State"`, `"do":"away","name":"Cost"`, `"do":"away","name":"Bill"`, `"do":"away","name":"Costs"`)
+	all := x.cars() + x.get("/api/own-lists")
+	without(t, all, `\u0000`)
+	has(t, x.do("POST", "/api/x_cars", `{"x0a_name":"Van","x0a_x_cost_2":4}`, 200), `"x0a_x_twice":8`)
+	has(t, x.get("/x_costs_2"), "<title>Costs</title>")
+	// An error names it without what the trial put behind it.
+	x.own(200, `{"op":"add","resource":"x_cars","kind":"formula","result":"number","label":"Mine","formula":"[Cost] * 3"}`)
+	said = x.look(3, fleetCars, `{"key":"why","on":"cars","label":"Why","kind":"text"}`)
+	has(t, said, "Cost is part of the calculation of Mine")
+
+	// Lists change places, and a part without what it needs stays away.
+	x = fleetOf(t, fleetCars, `{"key":"s","on":"cars","label":"S","kind":"choice","choices":["a","b"]}`)
+	x.own(200, `{"op":"change","field":"x0a_x_s","choices":["b"]}`)
+	said = x.renew(2, `{"key":"new","name":"Cars"},{"key":"cars","name":"Wagons"}`, `{"key":"s","on":"cars","label":"S","kind":"choice","choices":["a","b"]}
+		,{"key":"n","on":"cars","label":"N","kind":"number","needed":"when","when":[{"field":"s","op":"eq","values":["a"]}]},{"key":"c","on":"cars","label":"C","kind":"formula","result":"number","formula":"[n] * 2"}`)
+	has(t, said, `"do":"keep","name":"N"`, `"do":"keep","name":"C"`, `"name":"Wagons"`)
+
+	// A list that was gone for one version has only what the file says.
+	x = fleetOf(t, fleetCars+`,{"key":"costs","name":"Costs"}`, `{"key":"a","on":"costs","label":"A","kind":"text"},{"key":"b","on":"costs","label":"B","kind":"text"}`)
+	x.renew(2, fleetCars, ``)
+	has(t, x.renew(3, fleetCars+`,{"key":"costs","name":"Costs"}`, `{"key":"a","on":"costs","label":"A","kind":"text"}`), `"do":"away","name":"B"`)
+
+	// Going back to when it was only in the catalogue forgets nothing.
+	x = fleetOf(t, fleetCars, `{"key":"plate","on":"cars","label":"Plate","kind":"text"}`)
+	x.own(200, `{"op":"change","field":"x0a_x_plate","label":"Ours"}`)
+	var versions []struct{ ID any }
+	if e := json.Unmarshal([]byte(x.get("/api/own-versions")), &versions); e != nil {
+		t.Fatal(e)
+	}
+	x.do("POST", "/api/own-versions", fmt.Sprintf(`{"version":%v}`, versions[2].ID), 200)
+	has(t, x.get("/api/add-ons"), `"active":false`)
+	x.do("POST", "/api/add-ons", `{"op":"install","addon":"fleet"}`, 200)
+	has(t, x.cars(), `"label":"Ours"`)
+}

@@ -529,9 +529,9 @@ func (a *Engine) mixed(now, then custom) custom {
 	next := custom{Fields: map[string][]Field{}, Layouts: old.Layouts, Addons: map[string]Addon{}}
 	today := a.day(0)
 	for key, x := range now.Addons {
-		if y, there := old.Addons[key]; there {
+		if y := old.Addons[key]; y.Used != nil || x.Used == nil {
 			// The file that was added since is in the catalogue again.
-			if y.Offer = cmp.Or(x.Offer, y.Offer); y.Offer == nil && x.Used != nil && (y.Used == nil || y.Used.Version < x.Used.Version) {
+			if y.Offer = cmp.Or(x.Offer, y.Offer); y.Offer == nil && x.Used != nil && y.Used.Version < x.Used.Version {
 				y.Offer = x.Used
 			}
 			x = y
