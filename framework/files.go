@@ -419,9 +419,32 @@ func (k *filing) ofRecord(s *State, about string) []Row {
 	return out
 }
 
+// filesUp gives the files of a line to its document, before the line goes. Nobody
+// could open them or take them away otherwise.
+func (a *Engine) filesUp(s *State, route string, id int) {
+	k, l := a.filing(), a.config.Lines[route]
+	if k == nil || l.Parent == "" {
+		return
+	}
+	to := joinRecord(l.Parent, num(s.find(route, id)[a.resource(route).field(l.Link).Key]))
+	for _, x := range slices.Clone(k.ofRecord(s, joinRecord(route, id))) {
+		x = s.edit(k.r.Route, num(x["id"]))
+		x[k.about], x["version"] = to, float64(num(x["version"])+1)
+	}
+}
+
 // readsFiles tells whether the caller may open the files of a record. What
-// people send each other in a direct message is for them alone.
+// people send each other in a direct message is for them alone. The files of a
+// line, such as a photo with one check, are for whoever reads its document.
 func (a *Engine) readsFiles(route string, id int) bool {
+	if a.isLine(route) {
+		r := a.resource(route)
+		if r == nil {
+			return false
+		}
+		l, x := a.config.Lines[route], a.state.find(route, id)
+		return x != nil && a.readsFiles(l.Parent, num(x[r.field(l.Link).Key]))
+	}
 	return a.readsMail(route, id) && (!a.isRoom(route) || a.talks(route, id))
 }
 

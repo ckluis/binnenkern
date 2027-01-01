@@ -416,6 +416,7 @@ func (a *Engine) applyLines(s *State, route string, parent Row, list []Row, byPe
 			s.Sequences = map[string]int{}
 		}
 		s.Sequences[route] = max(s.Sequences[route], id)
+		a.filesUp(s, route, id)
 		s.remove(route, id)
 		if e := a.carry(s, r, x, nil); e != nil {
 			return false, e

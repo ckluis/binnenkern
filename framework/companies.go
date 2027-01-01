@@ -915,6 +915,7 @@ func (a *Engine) takeOver(s *State, told []sharedRecord) (bool, error) {
 			}
 			continue
 		}
+		a.filesUp(s, x.route, x.id)
 		s.remove(x.route, x.id)
 	}
 	for _, x := range steps {

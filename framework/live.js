@@ -181,7 +181,7 @@ function restoreDrafts(main){
    review.setAttribute('role','alert')
    review.append(say('This record changed since you started editing.'))
    for(const input of all('input:not([type=hidden]),[data-picker] input[name],textarea,select',form)){
-    if(!input.name||!values.has(input.name)||(input.multiple?values.getAll(input.name).filter(Boolean).join()===worth(input):values.get(input.name)===input.value))continue
+    if(!input.name||input.type==='file'||!values.has(input.name)||(input.multiple?values.getAll(input.name).filter(Boolean).join()===worth(input):values.get(input.name)===input.value))continue
     const line=document.createElement('p')
     line.textContent=say('{1} now reads {2}',input.labels?.[0]?.textContent.trim()||input.name,input.multiple&&[...input.selectedOptions].map(x=>x.text).join(', ')||input.selectedOptions?.[0]?.text||input.value||say('(empty)'))
     review.append(line)
@@ -195,8 +195,8 @@ function restoreDrafts(main){
   if(values)for(const input of all('input:not([type=hidden]),[data-picker] input[name],textarea,select',form)){
    if(input.name&&values.has(input.name)){
     if(input.type==='checkbox'||input.type==='radio')input.checked=values.getAll(input.name).includes(input.value)
-    else if(input.multiple){for(const o of input.options)o.selected=values.getAll(input.name).includes(o.value);input.dispatchEvent(new Event('bk-show'))}
     else if(input.type==='file')putFiles(input,values.getAll(input.name).filter(x=>x.name))
+    else if(input.multiple){for(const o of input.options)o.selected=values.getAll(input.name).includes(o.value);input.dispatchEvent(new Event('bk-show'))}
     else input.value=values.get(input.name);form.dataset.dirty=''}
   }
  }
@@ -297,7 +297,8 @@ window.addEventListener('beforeunload',event=>{
   event.returnValue=true
  }
 })
-document.addEventListener('input',e=>e.target.closest('form')?.setAttribute('data-dirty',''))
+// Files of a record go up at once, so nothing waits in their form.
+document.addEventListener('input',e=>e.target.closest('form:not([data-files])')?.setAttribute('data-dirty',''))
 // The browser points at a field it does not accept, so the field has to show.
 document.addEventListener('invalid',e=>{for(let d=e.target.closest('details');d;d=d.parentElement.closest('details'))d.open=true},true)
 // A choice that needs more than itself, such as a reason, opens the form that asks for it.

@@ -1649,6 +1649,8 @@ These attributes work on any form in a live page:
 
 The contents lie in a directory of their own, outside the database. Each file is encrypted with its own key, and the key is in the record. Someone who has only the directory can read nothing. When a file is removed, or its record is cleaned up under the privacy rules, the key goes too, so older copies of the directory cannot bring the file back. An older copy of the database still has the key.
 
+A line of a document can have files as well, such as a photo with one check of an inspection. Use the line in `about`, as in `inspection_lines/12`. Whoever reads the line and its document can open them. When a line is taken out, its files move to the document.
+
 Whoever can read the record can open its files. Those of a direct message are for the people in it alone. Only the person who added a file, or an administrator, can remove it. The type comes from the contents, never from the sender. The browser shows pictures, PDFs and plain text, and downloads everything else.
 
 In a page, `attachments "orders" .sor_id` returns `items`, `count` and `may`. These attributes do the rest:
@@ -1658,6 +1660,8 @@ In a page, `attachments "orders" .sor_id` returns `items`, `count` and `may`. Th
 | `data-answers="Pass"` | On a button in a form. Chooses this value for every question with round buttons that has no answer yet. Answers that somebody gave stay. |
 | `data-files="26214400"` | On a form for `/api/attachments` with a hidden `about` and a file input. Takes files dropped anywhere on the record and pictures from the clipboard. The value is the limit in bytes. |
 | `data-uploads` | The place in that form for the progress of each upload |
+| `data-files-for="FORM"` | On a part of the page, such as the row of a line, whose files go through the `data-files` form with this `id`. That form stands outside any other form. What people drop on the part goes there. |
+| `data-choose` | On a button in such a part. Asks for files. With `data-uploads="FORM"` on an element, the progress shows there. |
 | `data-pictures` and `data-look="NAME"` | A list, and the links in it that open as pictures one after the other |
 
 Programs use `GET /api/attachments?about=orders/9`, `POST` with `about` and `file` as a form with files, and `GET /attachment/7` for the contents. Agents have the tool `record_files`.

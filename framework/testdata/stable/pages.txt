@@ -36,6 +36,7 @@ attribute data-card
 attribute data-cards
 attribute data-change-field
 attribute data-change-value
+attribute data-choose
 attribute data-chosen
 attribute data-codes
 attribute data-collection
@@ -68,6 +69,7 @@ attribute data-empty
 attribute data-enter
 attribute data-entry
 attribute data-files
+attribute data-files-for
 attribute data-fill
 attribute data-fill-lines
 attribute data-fills

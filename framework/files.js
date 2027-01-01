@@ -10,8 +10,17 @@ function sendFile(form,file,line){
   ask.send(body)
  })
 }
+// A part of a record, such as one check of an inspection, can have files of its
+// own. Its form stands elsewhere on the page, because forms do not nest.
+const sameRoot=x=>outlet?.contains(x)?outlet:document
+const partForm=x=>{const part=x?.closest?.('[data-files-for]');return part?one('#'+CSS.escape(part.dataset.filesFor),sameRoot(part)):null}
+const recordForm=root=>all('form[data-files]',root).find(x=>!x.id||!one('[data-files-for="'+x.id+'"]',root))
+document.addEventListener('click',e=>{
+ const button=e.target.closest?.('button[data-choose]')
+ if(button)one('input[type=file]',partForm(button))?.click()
+})
 async function upload(form,files){
- const list=one('[data-uploads]',form),limit=Number(form.dataset.files)
+ const list=one('[data-uploads]',form)||one('[data-uploads="'+form.id+'"]',sameRoot(form)),limit=Number(form.dataset.files)
  let good=0
  for(const file of files){
   const line=document.createElement('p'),name=document.createElement('span'),bar=document.createElement('progress')
@@ -25,7 +34,7 @@ async function upload(form,files){
   }
  }
  if(!good)return
- if(dialog?.open&&stack.length&&outlet.contains(form)){const top=dialog.scrollTop,left=[...list.children];await show(stack.at(-1),false);one('form[data-files] [data-uploads]',outlet)?.append(...left);dialog.scrollTop=top}
+ if(dialog?.open&&stack.length&&outlet.contains(form)){const top=dialog.scrollTop,left=[...list.children];await show(stack.at(-1),false);one(form.id?'[data-uploads="'+form.id+'"]':'form[data-files] [data-uploads]',outlet)?.append(...left);dialog.scrollTop=top}
  await refresh(true)
  notice(good===1?say('File added'):say('{1} files added',good))
 }
@@ -106,21 +115,23 @@ function attachForm(e){
 }
 // A file can be dropped anywhere on its record.
 const holdsFiles=e=>e.dataTransfer?.types?.includes('Files')
-const filesForm=e=>{const root=dialog?.open?outlet:document,area=e.target.closest?.('main');return area&&root.contains(area)?one('form[data-files]',area):null}
+const filesForm=e=>{const root=dialog?.open?outlet:document,area=e.target.closest?.('main');return area&&root.contains(area)?partForm(e.target)||recordForm(area):null}
 let dropTimer=0
 document.addEventListener('dragover',e=>{
  if(!holdsFiles(e))return
  e.preventDefault()
  const form=attachForm(e)||filesForm(e)
  e.dataTransfer.dropEffect=form?'copy':'none'
- for(const x of all('form[data-over]'))if(x!==form)delete x.dataset.over
+ const part=e.target.closest?.('[data-files-for]'),at=form&&part&&partForm(part)===form?part:form
+ for(const x of all('form[data-over],[data-files-for][data-over]'))if(x!==at)delete x.dataset.over
  if(!form)return
- form.dataset.over='';clearTimeout(dropTimer);dropTimer=setTimeout(()=>delete form.dataset.over,300)
+ at.dataset.over='';clearTimeout(dropTimer);dropTimer=setTimeout(()=>delete at.dataset.over,300)
 })
 document.addEventListener('drop',e=>{
  if(!holdsFiles(e))return
  e.preventDefault()
  const form=attachForm(e)||filesForm(e)
+ for(const x of all('[data-files-for][data-over]'))delete x.dataset.over
  if(form&&e.dataTransfer.files.length){delete form.dataset.over;('attach' in form.dataset?pick:upload)(form,[...e.dataTransfer.files])}
 })
 // A picture from the clipboard, such as a screenshot.

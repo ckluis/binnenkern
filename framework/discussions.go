@@ -1117,8 +1117,16 @@ func (a *Engine) readDiscussion(route string, id int) (Row, error) {
 func (a *Engine) forget(s *State, route string, id int) (quoted []int) {
 	about := joinRecord(route, id)
 	if k := a.filing(); k != nil {
-		for _, x := range k.ofRecord(s, about) {
-			k.take(s, num(x["id"]), "[removed]")
+		of := []string{about}
+		for _, line := range a.linesOf(route) {
+			for _, x := range a.lineRows(*s, line, id) {
+				of = append(of, joinRecord(line, num(x["id"])))
+			}
+		}
+		for _, about := range of {
+			for _, x := range k.ofRecord(s, about) {
+				k.take(s, num(x["id"]), "[removed]")
+			}
 		}
 	}
 	if m := a.mailing(); m != nil {
