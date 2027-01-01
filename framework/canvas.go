@@ -230,6 +230,8 @@ func (a *Engine) ofCanvas(route string) []string {
 	return slices.DeleteFunc([]string{on.At, on.By}, func(name string) bool { return name == "" })
 }
 
+func isLocked(look string) bool { return slices.Contains(strings.Fields(look), "locked") }
+
 // mixedLook keeps what somebody else changed about a piece since the look that
 // this person saw.
 func mixedLook(saw, now, want string) string {
@@ -286,13 +288,14 @@ type drawRequest struct {
 	Steps []drawStep `json:"steps"`
 }
 
-// put saves some pieces of the caller.
-func (d *easel) put(a *Engine, s *State, about string, steps []drawStep) error {
+// put saves some pieces of the caller. It gives the keys of the pieces that it
+// left alone because they are locked.
+func (d *easel) put(a *Engine, s *State, about string, steps []drawStep) ([]string, error) {
 	if len(steps) > mostDrawSteps {
-		return fmt.Errorf("send up to %d changes at once", mostDrawSteps)
+		return nil, fmt.Errorf("send up to %d changes at once", mostDrawSteps)
 	}
 	p, now := d.Pieces, a.now().Format(time.RFC3339Nano)
-	have := map[string]Row{}
+	have, locked := map[string]Row{}, []string{}
 	low, high := 0.0, 0.0
 	for _, x := range d.of(s, about) {
 		have[argString(x, d.key)] = x
@@ -304,9 +307,24 @@ func (d *easel) put(a *Engine, s *State, about string, steps []drawStep) error {
 	joins := func(key string) bool { return have[key] != nil && have[key][d.kind] != "line" }
 	for _, x := range steps {
 		if !blockKey.MatchString(x.Key) {
-			return fmt.Errorf("invalid piece")
+			return nil, fmt.Errorf("invalid piece")
 		}
 		old := have[x.Key]
+		// A locked piece stays as it is until a step takes the lock off.
+		if old != nil && d.look != "" && isLocked(argString(old, d.look)) {
+			look := argString(old, d.look)
+			if x.Look != nil {
+				saw := look
+				if x.Saw != nil {
+					saw = *x.Saw
+				}
+				look = mixedLook(saw, look, *x.Look)
+			}
+			if x.Do == "remove" || isLocked(look) {
+				locked = append(locked, x.Key)
+				continue
+			}
+		}
 		if x.Do == "remove" {
 			// Somebody else may have gone on writing in it. Then it stays.
 			if old == nil || argString(old, d.text) != x.Was {
@@ -323,7 +341,7 @@ func (d *easel) put(a *Engine, s *State, about string, steps []drawStep) error {
 			continue
 		}
 		if x.Do != "" && x.Do != "put" {
-			return fmt.Errorf("choose put or remove")
+			return nil, fmt.Errorf("choose put or remove")
 		}
 		in, kind := Row{}, ""
 		if old != nil {
@@ -333,7 +351,7 @@ func (d *easel) put(a *Engine, s *State, about string, steps []drawStep) error {
 				continue // somebody took it away, and this only moved it
 			}
 			if len(have) >= mostPieces {
-				return fmt.Errorf("a canvas has up to %d pieces", mostPieces)
+				return nil, fmt.Errorf("a canvas has up to %d pieces", mostPieces)
 			}
 			high++
 			in = Row{p.About: about, p.Key: x.Key, p.Color: colors[0], p.X: 0.0, p.Y: 0.0, p.Width: 200.0, p.Height: 120.0, p.Place: high}
@@ -341,9 +359,9 @@ func (d *easel) put(a *Engine, s *State, about string, steps []drawStep) error {
 		if x.Kind != nil && *x.Kind != kind {
 			switch {
 			case !slices.Contains(kinds, *x.Kind):
-				return fmt.Errorf("unknown kind of piece")
+				return nil, fmt.Errorf("unknown kind of piece")
 			case old != nil && (!slices.Contains(wordedKinds, kind) || !slices.Contains(wordedKinds, *x.Kind) && *x.Kind != "record"):
-				return fmt.Errorf("a %s does not turn into a %s", kind, *x.Kind)
+				return nil, fmt.Errorf("a %s does not turn into a %s", kind, *x.Kind)
 			}
 			kind = *x.Kind
 			in[p.Kind] = kind
@@ -354,7 +372,7 @@ func (d *easel) put(a *Engine, s *State, about string, steps []drawStep) error {
 				text = merged(x.Was, argString(old, d.text), text)
 			}
 			if utf8.RuneCountInString(text) > limit {
-				return fmt.Errorf("a piece has up to %d characters", limit)
+				return nil, fmt.Errorf("a piece has up to %d characters", limit)
 			}
 			if old == nil || text != argString(old, d.text) {
 				in[p.Text] = orNil(text)
@@ -362,7 +380,7 @@ func (d *easel) put(a *Engine, s *State, about string, steps []drawStep) error {
 		}
 		if x.Color != nil && (old == nil || old[d.color] != *x.Color) {
 			if !slices.Contains(colors, *x.Color) {
-				return fmt.Errorf("unknown color")
+				return nil, fmt.Errorf("unknown color")
 			}
 			in[p.Color] = *x.Color
 		}
@@ -388,7 +406,7 @@ func (d *easel) put(a *Engine, s *State, about string, steps []drawStep) error {
 			}
 			look, e := lookOf(kind, look)
 			if e != nil {
-				return e
+				return nil, e
 			}
 			if look != argString(old, d.look) {
 				in[p.Look] = orNil(look)
@@ -405,7 +423,7 @@ func (d *easel) put(a *Engine, s *State, about string, steps []drawStep) error {
 		case "pen":
 			if old == nil {
 				if x.Path == nil || len(*x.Path) > mostPath || !strokes.MatchString(*x.Path) {
-					return fmt.Errorf("a stroke needs two points or more")
+					return nil, fmt.Errorf("a stroke needs two points or more")
 				}
 				in[p.Path] = *x.Path
 			}
@@ -418,7 +436,7 @@ func (d *easel) put(a *Engine, s *State, about string, steps []drawStep) error {
 				to = *x.To
 			}
 			if from == to {
-				return fmt.Errorf("a line joins two pieces")
+				return nil, fmt.Errorf("a line joins two pieces")
 			}
 			if !joins(from) || !joins(to) {
 				continue // one of them is gone meanwhile
@@ -434,11 +452,11 @@ func (d *easel) put(a *Engine, s *State, about string, steps []drawStep) error {
 			if x.Record != nil && *x.Record != link {
 				link = argString(Row{"to": a.recordLink(*x.Record)}, "to")
 				if route, id := splitRecord(link); !a.reads(route, id) || slices.Contains(d.full.internal(), route) {
-					return missing
+					return nil, missing
 				}
 			}
 			if link == "" {
-				return fmt.Errorf("choose a record for the card")
+				return nil, fmt.Errorf("choose a record for the card")
 			}
 			if old == nil || old[d.record] != link {
 				in[p.Record] = link
@@ -447,10 +465,10 @@ func (d *easel) put(a *Engine, s *State, about string, steps []drawStep) error {
 			if old == nil || x.Text != nil {
 				k := a.filing()
 				if k == nil || x.Text == nil {
-					return missing
+					return nil, missing
 				}
 				if y := a.opened(parseID(*x.Text)); y == nil || y[k.about] != about {
-					return missing
+					return nil, missing
 				}
 			}
 		}
@@ -465,11 +483,11 @@ func (d *easel) put(a *Engine, s *State, about string, steps []drawStep) error {
 		}
 		y, e := d.full.applyDocument(s, *d.r, id, in, true, keptAction)
 		if e != nil {
-			return e
+			return nil, e
 		}
 		have[x.Key] = y
 	}
-	return nil
+	return locked, nil
 }
 
 // draw changes a canvas for the caller.
@@ -485,11 +503,12 @@ func (a *Engine) draw(in drawRequest) (Row, error) {
 	}
 	s := d.full.state.clone()
 	before := d.of(&s, about)
-	if e := d.put(a, &s, about, in.Steps); e != nil {
+	locked, e := d.put(a, &s, about, in.Steps)
+	if e != nil {
 		return nil, e
 	}
 	if after := d.of(&s, about); slices.EqualFunc(before, after, func(x, y Row) bool { return x["id"] == y["id"] && x["version"] == y["version"] }) {
-		return a.drawing(route, id, in.Since), nil
+		return a.drawing(route, id, in.Since, locked...), nil
 	}
 	// The record says who drew last, but not again for every movement.
 	on, main, now := d.On[route], d.full.resource(route), a.now()
@@ -519,13 +538,13 @@ func (a *Engine) draw(in drawRequest) (Row, error) {
 		// Answer with what is saved now.
 		a.state = a.root.as(a.actor).state
 	}
-	return a.drawing(route, id, in.Since), nil
+	return a.drawing(route, id, in.Since, locked...), nil
 }
 
 // drawing gives the canvas of a record: all of it, or the pieces that changed
 // after a moment. The order is always complete, so a page sees what is gone, and
 // so are the cards, because their records change by themselves.
-func (a *Engine) drawing(route string, id int, since string) Row {
+func (a *Engine) drawing(route string, id int, since string, locked ...string) Row {
 	if !a.hasCanvas(route, id) {
 		return nil
 	}
@@ -542,7 +561,7 @@ func (a *Engine) drawing(route string, id int, since string) Row {
 		if kind == "record" {
 			cards[key] = a.cardOf(argString(x, d.record))
 		}
-		if from != "" && at < from {
+		if from != "" && at < from && !slices.Contains(locked, key) {
 			continue
 		}
 		text := a.textValue(argString(x, d.text))
@@ -571,7 +590,7 @@ func (a *Engine) drawing(route string, id int, since string) Row {
 		items = append(items, item)
 	}
 	p := d.r.field(d.Pieces.Kind)
-	return Row{"about": about, "at": last, "may": a.draws(route, id), "order": order, "items": items, "cards": cards, "rev": d.full.state.Revision, "looks": d.look != "", "kinds": p.Enum, "colors": d.r.field(d.Pieces.Color).Enum, "most": mostPieces, "limit": cmp.Or(d.r.field(d.Pieces.Text).Limit, mostPieceText)}
+	return Row{"about": about, "at": last, "may": a.draws(route, id), "order": order, "items": items, "cards": cards, "locked": append([]string{}, locked...), "rev": d.full.state.Revision, "looks": d.look != "", "kinds": p.Enum, "colors": d.r.field(d.Pieces.Color).Enum, "most": mostPieces, "limit": cmp.Or(d.r.field(d.Pieces.Text).Limit, mostPieceText)}
 }
 
 // cardOf is what a card on a canvas shows of a record to the caller. Without

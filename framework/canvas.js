@@ -196,7 +196,7 @@ class CanvasView{
  constructor(root){
   Object.assign(this,{root,about:root.dataset.canvas,data:new CanvasPieces(root.dataset.canvas),view:{x:0,y:0,z:1},chosen:new Set(),tool:'choose',els:new Map(),paths:new Map(),who:new Map(),others:new Map(),retry:0})
   root.classList.add('bk-canvas');root.replaceChildren()
-  this.top=make('div','bk-surface');this.top.tabIndex=0;this.top.setAttribute('role','group');this.top.setAttribute('aria-roledescription','canvas');this.top.setAttribute('aria-description',say('Tab goes from piece to piece. M goes to the buttons for what is chosen.'));this.top.setAttribute('aria-label',root.getAttribute('aria-label')||say('Canvas'))
+  this.top=make('div','bk-surface');this.top.tabIndex=0;this.top.setAttribute('role','group');this.top.setAttribute('aria-roledescription','canvas');this.top.setAttribute('aria-description',say('Tab goes from piece to piece. X keeps one while you choose more. M goes to the buttons for what is chosen.'));this.top.setAttribute('aria-label',root.getAttribute('aria-label')||say('Canvas'))
   this.layer=make('div','bk-layer');this.svg=document.createElementNS('http://www.w3.org/2000/svg','svg');this.svg.setAttribute('class','bk-lines')
   this.layer.append(this.svg);this.top.append(this.layer)
   this.said=make('p','bk-sr');this.said.setAttribute('role','status')
@@ -318,7 +318,8 @@ class CanvasView{
   g.dataset.color=x.color;g.toggleAttribute('data-chosen',this.chosen.has(x.key));g.setAttribute('aria-label',this.name(x)+(this.chosen.has(x.key)?', '+say('chosen'):''))
  }
  // ---- Choosing
- choose(keys,more){
+ choose(keys,more,keep){
+  if(!keep)this.kept=new Set()
   if(!more)this.chosen.clear()
   for(const k of keys)if(more&&this.chosen.has(k))this.chosen.delete(k);else this.chosen.add(k)
   this.draw()
@@ -740,7 +741,7 @@ class CanvasView{
   const way={ArrowLeft:[-1,0],ArrowRight:[1,0],ArrowUp:[0,-1],ArrowDown:[0,1]}[k]
   if(k==='Tab'){
    const next=this.next([...this.chosen].at(-1),e.shiftKey);if(!next)return
-   done();this.choose([next]);this.focus(next);const x=this.data.get(next),r=this.top.getBoundingClientRect(),v=this.view
+   done();const kept=[...this.kept||[]].filter(k=>k!==next&&this.data.get(k));this.choose([...kept,next],false,true);this.focus(next);const x=this.data.get(next),r=this.top.getBoundingClientRect(),v=this.view
    if(x.kind!=='line'&&(v.x+x.x*v.z<0||v.y+x.y*v.z<0||v.x+(x.x+x.w)*v.z>r.width||v.y+(x.y+x.h)*v.z>r.height))this.show(next);return
   }
   if(way){done();if(may&&this.chosen.size)this.move(way[0]*far,way[1]*far);else this.look(this.view.x-way[0]*60,this.view.y-way[1]*60,this.view.z);return}
@@ -759,6 +760,11 @@ class CanvasView{
   if(k==='-'){done();return this.zoom(this.view.z/1.25)}
   if(k==='0'){done();return this.zoom(1)}
   if(k==='1'){done();return this.fit()}
+  if(k==='x'&&this.chosen.size){
+   // What is kept stays chosen when Tab goes on.
+   done();const last=[...this.chosen].at(-1),kept=this.kept=new Set([...this.chosen].filter(k=>k!==last||!this.kept?.has(k)))
+   return this.tell(say('{1} kept',kept.size))
+  }
   if(k==='m'&&this.more){done();return void one('button:not(:disabled),select',this.more)?.focus()}
   if(!may)return
   if((k==='Delete'||k==='Backspace')&&this.chosen.size){done();return this.erase()}
@@ -934,6 +940,7 @@ class CanvasView{
    else this.data.take(news,sent,this.held||undefined)
    this.fixed=this.root.dataset.fixed!==undefined;this.retry=0;this.refused=false;this.ready=true
    if(first)this.tools()
+   if(news.locked?.length)notice(say('Somebody locked this piece, so it stays as it was'))
    this.draw();this.step(0,true)
    if(first)this.open()
    const left=this.data.steps().length;this.tells(left?'Saving':steps.length?'Saved':'');if(left&&!this.dragging)this.later()

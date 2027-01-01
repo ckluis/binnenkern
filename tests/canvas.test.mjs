@@ -115,3 +115,8 @@ test('a locked piece keeps its layer, and nothing more fits on a full canvas',()
  const v=view(piece('a',{look:'locked'}),piece('b'));v.layerTo('front');assert.deepEqual(plain(v.data.order),['a','b']);assert.deepEqual(plain(v.data.steps()),[{key:'b',layer:'front'}])
  ctx.notice=()=>{};v.data.most=3;assert.equal(v.full(),false);assert.equal(v.full(2),true);assert.equal(v.lay([piece('x'),piece('y')],0,0).length,0)
 })
+test('a piece that somebody locked meanwhile goes back to how it was',()=>{
+ const d=start(piece('a'),piece('b'));d.act(()=>{d.set('a',{x:500});d.remove('b')});const steps=d.steps(),sent=d.sent(steps)
+ d.take({...news([piece('a',{look:'locked'}),piece('b',{look:'locked'})]),locked:['a','b']},sent)
+ assert.equal(d.get('a').x,0);assert.equal(d.get('b').look,'locked');assert.equal(d.steps().length,0)
+})

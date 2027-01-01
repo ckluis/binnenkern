@@ -3093,5 +3093,7 @@
   "a piece does not look like {1}": "لا يمكن أن تبدو القطعة هكذا: {1}",
   "a stroke needs two points or more": "يحتاج الخط المرسوم إلى نقطتين أو أكثر",
   "A canvas has room for {1} pieces": "تتسع اللوحة لعدد {1} من القطع",
-  "Tab goes from piece to piece. M goes to the buttons for what is chosen.": "ينتقل Tab من قطعة إلى أخرى. وينتقل M إلى أزرار ما هو مختار."
+  "Tab goes from piece to piece. X keeps one while you choose more. M goes to the buttons for what is chosen.": "ينتقل Tab من قطعة إلى أخرى. ويُبقي X قطعة مختارة بينما تختار المزيد. وينتقل M إلى أزرار ما هو مختار.",
+  "{1} kept": "أُبقيت {1}",
+  "Somebody locked this piece, so it stays as it was": "قفل شخص ما هذه القطعة، لذلك تبقى كما كانت"
 }

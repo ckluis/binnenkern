@@ -3434,9 +3434,11 @@
   "a piece does not look like {1}": "een onderdeel kan er niet uitzien als {1}",
   "a stroke needs two points or more": "een streek heeft minstens twee punten nodig",
   "A canvas has room for {1} pieces": "Op een canvas passen {1} onderdelen",
-  "Tab goes from piece to piece. M goes to the buttons for what is chosen.": "Tab gaat van onderdeel naar onderdeel. M gaat naar de knoppen voor wat gekozen is.",
   "Format is a number from 1 to {1}": "Format is een getal van 1 tot en met {1}",
   "not a line of an API list: {1}": "geen regel van een API-lijst: {1}",
   "the saved list is empty": "de bewaarde lijst is leeg",
-  "these definitions are in format {1}, and this version of Binnenkern reads up to format {2}. Update Binnenkern first": "deze definities zijn in formaat {1} en deze versie van Binnenkern leest tot en met formaat {2}. Werk Binnenkern eerst bij"
+  "these definitions are in format {1}, and this version of Binnenkern reads up to format {2}. Update Binnenkern first": "deze definities zijn in formaat {1} en deze versie van Binnenkern leest tot en met formaat {2}. Werk Binnenkern eerst bij",
+  "Tab goes from piece to piece. X keeps one while you choose more. M goes to the buttons for what is chosen.": "Tab gaat van onderdeel naar onderdeel. X houdt er een vast terwijl je er meer kiest. M gaat naar de knoppen voor wat gekozen is.",
+  "{1} kept": "{1} vastgehouden",
+  "Somebody locked this piece, so it stays as it was": "Iemand heeft dit onderdeel vergrendeld, dus het blijft zoals het was"
 }

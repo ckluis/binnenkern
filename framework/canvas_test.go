@@ -306,12 +306,23 @@ func TestLooksOnACanvas(t *testing.T) {
 	b.draw("ada", 200, m{"key": "aaaaaa", "look": ""}, m{"key": "bbbbbb", "kind": "box", "look": "small"})
 	look("note::|box:small:|line:curved plain:|pen:huge:0,0 500,1000 1000,20")
 
-	// Both change how one piece looks at the same moment, and both stay.
-	b.draw("ada", 200, m{"key": "aaaaaa", "look": "locked", "saw": ""})
-	b.draw("bo", 200, m{"key": "aaaaaa", "look": "large", "saw": ""})
-	look("note:large locked:|box:small:|line:curved plain:|pen:huge:0,0 500,1000 1000,20")
+	// Both change how one line looks at the same moment, and both stay.
+	b.draw("ada", 200, m{"key": "cccccc", "look": "curved dashed plain", "saw": "curved plain"})
+	b.draw("bo", 200, m{"key": "cccccc", "look": "bent plain", "saw": "curved plain"})
+	look("note::|box:small:|line:bent dashed plain:|pen:huge:0,0 500,1000 1000,20")
+	b.draw("ada", 200, m{"key": "cccccc", "look": "curved plain"})
 	b.draw("ada", 422, m{"key": "aaaaaa", "look": "shiny", "saw": ""})
-	b.draw("ada", 200, m{"key": "aaaaaa", "look": "", "saw": "large locked"})
+
+	// A locked piece stays as it is, and the answer says so, also to whoever had
+	// not heard of the lock. A step that takes the lock off can change more.
+	b.draw("ada", 200, m{"key": "aaaaaa", "look": "locked large"})
+	at := b.draw("bo", 200, m{"key": "aaaaaa", "x": 900}, m{"key": "aaaaaa", "text": "Walrus"}, m{"key": "aaaaaa", "do": "remove"}, m{"key": "aaaaaa", "look": "huge", "saw": ""}, m{"key": "bbbbbb", "x": 420})
+	has(t, at, `"locked":["aaaaaa","aaaaaa","aaaaaa","aaaaaa"]`, `"x":0`, `"x":420`)
+	without(t, at, "Walrus", `"x":900`)
+	look("note:large locked:|box:small:|line:curved plain:|pen:huge:0,0 500,1000 1000,20")
+	has(t, b.draw("bo", 200, m{"key": "aaaaaa", "look": "", "saw": "locked", "x": 160}), `"locked":[]`, `"x":160`)
+	look("note:large:|box:small:|line:curved plain:|pen:huge:0,0 500,1000 1000,20")
+	b.draw("ada", 200, m{"key": "aaaaaa", "look": ""})
 
 	// A card has no words of its own to make small.
 	b.token = "ada"

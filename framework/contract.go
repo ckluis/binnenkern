@@ -284,7 +284,7 @@ func (a *Engine) tools(editor bool) []Row {
 					"record": Row{"type": "string", "description": "For a card: the record, as SOR-9"}, "from": Row{"type": "string", "description": "For a line: the key of the piece where it starts"}, "to": Row{"type": "string", "description": "For a line: the key of the piece where it ends"},
 					"look": Row{"type": "string", "description": "Words for how it looks. A line: bent or curved, dashed, plain without an arrow or both for two. Words: small, large or huge. Any other piece: locked"},
 					"do":   Row{"type": "string", "enum": []string{"remove"}}}, "key")
-				tools = append(tools, tool("draw_canvas", "Add, change, move or remove pieces on a canvas, as yourself. The rest stays as it is.", schema(Row{"about": on, "steps": Row{"type": "array", "minItems": 1, "maxItems": mostDrawSteps, "items": step}}, "about", "steps")))
+				tools = append(tools, tool("draw_canvas", "Add, change, move or remove pieces on a canvas, as yourself. The rest stays as it is. A locked piece does not change until a step sets its look without locked, and the answer names the ones that stayed as they were under locked.", schema(Row{"about": on, "steps": Row{"type": "array", "minItems": 1, "maxItems": mostDrawSteps, "items": step}}, "about", "steps")))
 			}
 		}
 		if a.config.Files != nil {
