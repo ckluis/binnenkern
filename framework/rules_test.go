@@ -71,6 +71,8 @@ func TestWrongRulesStopTheStart(t *testing.T) {
 		{talking, "Discussions/Owners", `{"nothing":"sor_usr_fk"}`, `invalid owner "sor_usr_fk"`},
 		{desk, "Inbox/Marks/Person", `"ibm_item"`, `for inbox marks`},
 		{desk, "Inbox/Marks/Until", `"ibm_read"`, `for inbox marks`},
+		{fieldwork, "Rollup/Phase/Stop", `["closedWon"]`, `invalid inactive phase closedWon`},
+		{fieldwork, "Rollup/Phase/Stop", `["gone"]`, `invalid inactive phase gone`},
 		{fieldwork, "Views/contacts/mail", `[{"Field":"con_email","Op":"eq","Values":["a@b.example"]}]`, `protected view predicate con_email`},
 		{fieldwork, "Policies/success", `{"Owner":{"accounts":"acc_usr_success_fk","tasks":"tsk_usr_owner_fk"},"Shared":["users"],"Actions":["accept_handoff","complete_task"],"Queue":{"tasks":{"Field":"tsk_handoff","Value":"nothing","Assignee":"tsk_usr_success_fk"}}}`, `invalid queue on tasks`},
 		{fieldwork, "Policies/success", `{"Owner":{"accounts":"acc_usr_success_fk","tasks":"tsk_usr_owner_fk"},"Shared":["users"],"Actions":["accept_handoff","complete_task"],"Queue":{"tasks":{"Field":"tsk_handoff","Value":"pending","Assignee":"tsk_name"}}}`, `invalid queue on tasks`},

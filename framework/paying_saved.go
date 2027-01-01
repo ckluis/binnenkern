@@ -576,7 +576,12 @@ func (a *Engine) payCharge(ctx context.Context, id int, may bool) error {
 	}); e != nil {
 		return e
 	}
-	return a.payLook(ctx, id)
+	e = a.payLook(ctx, id)
+	if e != nil && cutShort(ctx) && !cutShort(outer) {
+		// Only the time for this charge is over, and not that of the pass.
+		e = errors.Join(e, a.payLater(id, e))
+	}
+	return e
 }
 
 // payRest has nobody look again at a payment that is over, whatever the news

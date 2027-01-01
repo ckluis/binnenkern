@@ -43,8 +43,12 @@ type (
 	heardMark struct{}
 )
 
-// errQuiet is why the time to ask a server in ended early.
-var errQuiet = errors.New("the server says nothing")
+// errQuiet is why the time to ask a server in ended early. Nobody reads it.
+var errQuiet error = saidNothing{}
+
+type saidNothing struct{}
+
+func (saidNothing) Error() string { return "the server says nothing" }
 
 // patient tells whether a workspace gets its whole time all the same. They take
 // turns, because a server can be silent to one of them only.

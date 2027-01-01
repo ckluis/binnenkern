@@ -3,6 +3,8 @@ package binnenkern
 import (
 	"context"
 	"fmt"
+	"maps"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -745,5 +747,71 @@ func TestPayingWithASlowProvider(t *testing.T) {
 	}
 	if same, _ := payTime(pass, turn, 0); same != turn {
 		t.Fatal("the first try lasts longer than the rest")
+	}
+}
+
+// Refunds and news that a pass had no time for are asked for again by the next
+// one, which has longer.
+func TestPayingBackWithASlowProvider(t *testing.T) {
+	x := newCounter(t, true)
+	x.paid("card")
+	takes := func(d time.Duration) {
+		x.m.mu.Lock()
+		x.m.takes = d
+		x.m.mu.Unlock()
+	}
+	pass := x.a.inPass(t.Context())
+	brief := func() {
+		t.Helper()
+		turn, cancel := context.WithTimeout(pass, 300*time.Millisecond)
+		defer cancel()
+		x.a.payTurn(turn)
+		if turn.Err() == nil {
+			t.Fatal("there was time enough")
+		}
+	}
+	longer := func() {
+		t.Helper()
+		turn, cancel := payTime(pass, pass, 1)
+		defer cancel()
+		if e := x.a.payTurn(turn); e != nil || turn.Err() != nil {
+			t.Fatal(e, turn.Err())
+		}
+	}
+	x.later(time.Hour)
+	longer() // Nothing else is due after this.
+	x.d.post("boss", "/api/backs", `{"bck_onl_fk":1,"bck_amount":30}`, 200)
+	x.a.paysOnline.wakes = nil
+	back := func() Row { return x.a.state.find("backs", 1) }
+	before := maps.Clone(back())
+	takes(800 * time.Millisecond)
+	brief()
+	if !reflect.DeepEqual(before, back()) {
+		t.Fatal("a refund that was cut off has to stay due: ", before, back())
+	}
+	longer()
+	takes(0)
+	if len(x.m.refunds) != 1 {
+		t.Fatal(len(x.m.refunds), "refunds")
+	}
+	x.round()
+	x.moves("Payment 120 Booked fee 2.05", "Refund 30 Booked fee 0")
+
+	x.later(time.Hour)
+	longer()
+	x.later(time.Hour)
+	asked := x.a.paysOnline.asked
+	takes(800 * time.Millisecond)
+	brief()
+	if x.a.paysOnline.asked != asked {
+		t.Fatal("news that was cut off counts as read")
+	}
+	// Time that was longer and still not enough leaves the news for later, so
+	// that the payments get their turn.
+	turn, cancel := whileAnswers(pass, 300*time.Millisecond, time.Minute)
+	defer cancel()
+	x.a.payTurn(turn)
+	if turn.Err() == nil || x.a.paysOnline.asked == asked {
+		t.Fatal("the news keeps the payments waiting")
 	}
 }

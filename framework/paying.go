@@ -525,16 +525,27 @@ func (a *Engine) payRound(ctx context.Context) error {
 		refunds, news = nil, false
 	}
 	for _, id := range refunds {
+		if ctx.Err() != nil {
+			return nil // The others are still due at the next pass.
+		}
 		if e := a.sendRefund(ctx, provider, x, id); e != nil {
 			log.Print("online payments: ", payDetail(e))
 		}
 	}
 	if news && any {
 		p.mu.Lock()
+		before := p.asked
 		p.asked = now
 		p.mu.Unlock()
 		if e := a.payNews(ctx, provider, x, ids); e != nil {
 			log.Print("online payments: ", payDetail(e))
+			if cutShort(ctx) && ctx.Value(heardMark{}) == nil {
+				// The next pass has more time and asks again. When that is not enough
+				// either, the payments go first.
+				p.mu.Lock()
+				p.asked = before
+				p.mu.Unlock()
+			}
 		}
 	}
 	list := []int{}
@@ -1194,7 +1205,9 @@ func (a *Engine) sendRefund(ctx context.Context, provider payProvider, conn *pay
 		e = provider.refund(ctx, intent, amount, code, key)
 	}
 	var t *payTrouble
-	errors.As(e, &t)
+	if errors.As(e, &t) && t.again && cutShort(ctx) {
+		return e // It stays due. The same refund again is still one refund.
+	}
 	payment := num(y["id"])
 	return errors.Join(a.payChange(func(c *cashier, s *State) error {
 		x := s.find(r.Route, id)

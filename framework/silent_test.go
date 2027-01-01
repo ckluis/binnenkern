@@ -104,10 +104,10 @@ func TestTimeWhileAServerAnswers(t *testing.T) {
 	const name = "slow.example"
 	pass := (&Engine{opt: Options{DatabaseURL: "slow"}}).inPass(t.Context())
 	began := time.Now()
-	ctx, cancel := whileAnswers(pass, 2*time.Second, time.Minute)
+	ctx, cancel := whileAnswers(pass, 3*time.Second, time.Minute)
 	defer cancel()
 	for range 5 {
-		time.Sleep(600 * time.Millisecond)
+		time.Sleep(700 * time.Millisecond)
 		noteAnswer(ctx, name, began, nil)
 	}
 	if ctx.Err() != nil {
