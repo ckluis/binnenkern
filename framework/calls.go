@@ -598,9 +598,7 @@ func (a *Engine) enterCall(ctx context.Context, about, seat, offer, allow string
 	}
 	me.talker, me.mic, me.camera = who, mic, camera
 	if l.tape != nil {
-		if l.tape.yes[me.id] = true; l.tape.on {
-			l.tape.has(me)
-		}
+		l.tape.yes[me.id] = true
 	}
 	l.minds(a, about)
 	a.awaitSeat(about, me)
@@ -613,6 +611,10 @@ func (a *Engine) enterCall(ctx context.Context, about, seat, offer, allow string
 		return nil, e
 	}
 	c.mu.Lock()
+	// Only whoever got in is in the recording, and can open it.
+	if l.tape != nil && l.tape.on && l.seats[me.id] == me {
+		l.tape.has(me)
+	}
 	if l.screen != "" {
 		// Whoever just came sees the screen as well. After a reload nobody
 		// shows one any more.

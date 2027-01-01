@@ -177,15 +177,22 @@ func (l *lead) follow(s *source, me *seat, p *rtp.Packet, loud bool) {
 }
 
 // load is about what a room sends at most, as long as the same cameras are on:
-// packets and kilobits a second. Somebody who just came may have a camera too.
+// packets and kilobits a second. Of those who are still connecting as many have
+// a camera as of the others, and the next one has.
 func (r *room) load(more int, now time.Time) (packets, kilobits int) {
 	// Nobody calls alone, so the second person is counted from the start.
-	n, cameras := max(2, len(r.seats)+more), more
+	n, cameras, coming := max(2, len(r.seats)+more), 0, 0
 	for _, x := range r.seats {
-		if !x.live || x.films(now) {
+		if !x.live {
+			coming++
+		} else if x.films(now) {
 			cameras++
 		}
 	}
+	if live := len(r.seats) - coming; live > 0 {
+		coming = (coming*cameras + live - 1) / live
+	}
+	cameras += coming + more
 	heard := n - 1
 	if n > bk.MostAllHeard {
 		heard = bk.MostHeard

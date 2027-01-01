@@ -3139,7 +3139,7 @@
   "{1} has texts with signs that nobody can see, so it stays out": "في {1} نصوص فيها علامات لا يراها أحد، لذلك تبقى خارجا",
   "an add-on of a list has room for {1} fields": "تتسع الإضافة من قائمة لعدد {1} من الحقول",
   "what {1} says for {2} is not complete": "ما يذكره {1} عن {2} غير مكتمل",
-  "You see and hear who spoke last. {1} people are in this call.": "ترى وتسمع من تحدثوا أخيرًا. في هذه المكالمة {1} أشخاص.",
+  "You see and hear who spoke last. {1} people are in this call.": "ترى وتسمع من تحدثوا أخيرًا. عدد المشاركين في هذه المكالمة: {1}.",
   "this server has no room for more people in calls at the moment. Try again later": "لا مكان على هذا الخادم لمزيد من الأشخاص في المكالمات الآن. حاول لاحقًا",
   "Everybody in this call": "كل من في هذه المكالمة",
   "Find somebody": "ابحث عن شخص",

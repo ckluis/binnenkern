@@ -56,6 +56,7 @@ type browser struct {
 	got    map[string][]*rtp.Packet // by the name of the place
 	stop   chan struct{}
 	loud   atomic.Bool
+	drones atomic.Bool
 	dark   atomic.Bool // the camera is off
 	with   webrtc.Configuration
 }
@@ -159,6 +160,10 @@ func (b *browser) enter(places int, first uint16) {
 			sound := &rtp.Packet{Header: rtp.Header{Version: 2, SequenceNumber: n, Timestamp: uint32(n) * 960}, Payload: []byte(id + " sound")}
 			if sound.SetExtension(level, []byte{127}); b.loud.Load() {
 				sound.SetExtension(level, []byte{0x80 | 20})
+				// Whoever speaks has the smallest pauses, and a machine has none.
+				if n%100 == 0 && !b.drones.Load() {
+					sound.SetExtension(level, []byte{127})
+				}
 				sound.Payload = fmt.Appendf(nil, "%s word %d", id, word)
 				word++
 			} else {

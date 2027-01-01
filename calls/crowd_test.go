@@ -106,6 +106,18 @@ func TestCallGrowsIntoACrowd(t *testing.T) {
 		t.Error("the wrong one went")
 	}
 
+	// Six machines that hum do not keep a person out.
+	for _, x := range in {
+		x.loud.Store(false)
+	}
+	for _, x := range in[8:14] {
+		x.drones.Store(true)
+		x.loud.Store(true)
+	}
+	time.Sleep(droning + pausing)
+	in[6].loud.Store(true)
+	until(t, "a person is heard beside machines", func() bool { return slices.Contains(heardBy(s, "p00"), "p06") })
+
 	// Whoever begins after a pause is heard from the first packet, and a moment
 	// before it.
 	for _, x := range in {
@@ -252,5 +264,64 @@ func TestPortHasLanes(t *testing.T) {
 	}
 	if e := p.Close(); e != nil {
 		t.Error(e)
+	}
+}
+
+// A screen that is shared goes on when somebody comes.
+func TestScreenGoesOn(t *testing.T) {
+	s := serving(t)
+	a, b := enter(t, s, "a", 100), enter(t, s, "b", 200)
+	s.Share("room", "a")
+	b.hears("a", bk.CallScreen)
+	a.hears("b", bk.CallCamera)
+	s.mu.Lock()
+	to := s.rooms["room"].seats[1].places[bk.CallScreen][0]
+	s.mu.Unlock()
+	to.mu.Lock()
+	before := to.moveN
+	to.mu.Unlock()
+	c := enter(t, s, "c", 300)
+	s.Share("room", "a")
+	c.hears("a", bk.CallScreen)
+	to.mu.Lock()
+	defer to.mu.Unlock()
+	if to.fresh || to.moveN != before {
+		t.Error("the screen begins anew for b")
+	}
+}
+
+// What a call weighs follows the cameras that are on.
+func TestLoadFollowsCameras(t *testing.T) {
+	now := time.Now()
+	room := func(n, live, films int) *room {
+		r := &room{}
+		for i := range n {
+			x := &seat{live: i < live}
+			for k := range x.sources {
+				x.sources[k] = &source{}
+			}
+			if i < films {
+				x.sources[bk.CallCamera].came.Store(now.UnixMilli())
+			}
+			r.seats = append(r.seats, x)
+		}
+		return r
+	}
+	for _, x := range []struct{ n, live, films, more, packets, kilobits int }{
+		{16, 16, 16, 0, 16 * (15 + 7) * 50, 16 * (15*50 + 7*350)},
+		{16, 16, 0, 0, 16 * 15 * 50, 16 * 15 * 50},
+		{100, 100, 20, 0, 100 * (6 + 7) * 50, 100 * (6*50 + 7*350)},
+		// Ninety are on their way, and nobody films: only the next one may.
+		{99, 9, 0, 1, 100 * (6 + 1) * 50, 100 * (6*50 + 350)},
+		// A third of those who are there film.
+		{12, 6, 2, 0, 12 * (11 + 4) * 50, 12 * (11*50 + 4*350)},
+		// Nobody is there yet, so everybody may.
+		{5, 0, 0, 0, 5 * (4 + 4) * 50, 5 * (4*50 + 4*350)},
+		{0, 0, 0, 1, 2 * (50 + 170), 2 * (50 + 1600)},
+	} {
+		p, k := room(x.n, x.live, x.films).load(x.more, now)
+		if p != x.packets || k != x.kilobits {
+			t.Errorf("%+v: %d packets, %d kilobits", x, p, k)
+		}
 	}
 }

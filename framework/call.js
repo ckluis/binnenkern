@@ -122,7 +122,7 @@ async function connectCall(){
  line.addTransceiver('video',{direction:'recvonly'})
  line.onconnectionstatechange=()=>{
   if(call.line!==line)return
-  if(line.connectionState==='connected'){call.tries=0;if(call.state!=='in')callIs('in','')}
+  if(line.connectionState==='connected'){call.tries=0;call.why='';if(call.state!=='in')callIs('in','')}
   if(line.connectionState==='failed')comeBack()
  }
  fillLines()
@@ -144,7 +144,7 @@ async function connectCall(){
  events.onmessage=e=>{
   const x=JSON.parse(e.data);call.people=newPeople(x);call.places=x.places
   // A screen that the server does not know any more is not shared.
-  if(call.screen&&!x.people.some(p=>p.me&&p.screen)){const s=call.screen;call.screen=null;s.stop()}
+  if(call.screen&&!call.people.some(p=>p.me&&p.screen)){const s=call.screen;call.screen=null;s.stop()}
   if(call.alone!==x.alone&&call.state==='in')callSays(x.alone?say('Everybody from the company has left. The call ends in a minute, unless they come back.'):'')
   call.alone=x.alone
   tapeIs(x.tape)
@@ -199,12 +199,14 @@ async function joinCall(){
 }
 function comeBack(){
  if(!call.joined||call.state==='back'&&call.timer)return
- if(++call.tries>8)return endCall('lost',say('The connection is lost. Your network may block calls.'))
+ if(++call.tries>8)return endCall('lost',call.why||say('The connection is lost. Your network may block calls.'))
  callIs('back',say('The connection is interrupted. Trying again.'))
  call.timer=setTimeout(async()=>{
   call.timer=0
   try{await connectCall()}catch(e){
    if(e.status===404||e.status===403)return endCall('over','')
+   // Such as a server that has no room at the moment.
+   call.why=e.status?e.message:''
    return comeBack()
   }
   clearTimeout(call.wait)

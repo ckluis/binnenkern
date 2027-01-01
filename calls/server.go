@@ -102,7 +102,10 @@ type source struct {
 	came atomic.Int64 // when the newest packet came, in milliseconds
 	said atomic.Int64 // when somebody spoke last
 	beat atomic.Int64 // when it was loud last, a cough included
-	loud int          // only the one who pumps knows it
+	// Only the one who pumps knows these: loud packets, and since when there was
+	// not a quiet one.
+	loud  int
+	since time.Time
 }
 
 const (
@@ -113,6 +116,9 @@ const (
 	quietest = 45
 	// speaking is how many loud packets of 20 milliseconds are no cough.
 	speaking = 12
+	// droning is how long a sound goes on without the smallest pause until it is
+	// taken for a machine or the wind and not for somebody who speaks.
+	droning = 4 * time.Second
 	// choosing is how often the pictures are looked at, and staying is how much
 	// later somebody else has to have spoken to take a place.
 	choosing = 400 * time.Millisecond
@@ -125,9 +131,18 @@ func (s *source) hears(level []byte) (loud bool) {
 		return
 	}
 	if loud = level[0]&0x7f < quietest; loud {
-		s.beat.Store(time.Now().UnixMilli())
+		now := time.Now()
+		if s.since.IsZero() {
+			s.since = now
+		}
+		if now.Sub(s.since) > droning {
+			s.loud = 0
+			return false
+		}
+		s.beat.Store(now.UnixMilli())
 		s.loud = min(s.loud+1, 2*speaking)
 	} else {
+		s.since = time.Time{}
 		s.loud = max(s.loud-1, 0)
 	}
 	if s.loud >= speaking {
@@ -605,9 +620,13 @@ func (s *Server) Share(name, id string) {
 	r.shared = from
 	for _, x := range r.seats {
 		for _, p := range x.places[bk.CallScreen] {
-			p.give(nil, bk.CallScreen)
-			if from != x {
-				p.give(from, bk.CallScreen)
+			to := from
+			if x == from {
+				to = nil
+			}
+			// Whoever sees the screen already goes on without a break.
+			if p.from != to {
+				p.give(to, bk.CallScreen)
 			}
 		}
 	}

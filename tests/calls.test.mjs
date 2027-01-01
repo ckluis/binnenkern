@@ -33,3 +33,22 @@ test('a large call shows who is heard or seen, and oneself',()=>{
  call.places={4:{seat:'s5',kind:'sound'},5:{seat:'s5',kind:'camera'},6:{seat:'s16',kind:'camera'}}
  assert.deepEqual(seats(callShown()),['s0','s5','s16'])
 })
+test('a screen stays when the news are about somebody else',async()=>{
+ let events
+ const line={addTransceiver:()=>({}),setLocalDescription:async()=>{},setRemoteDescription:async()=>{},getTransceivers:()=>[],close(){},localDescription:{sdp:'x'}}
+ const ctx=vm.createContext({document:{addEventListener(){}},addEventListener(){},setInterval(){},clearTimeout(){},setTimeout(){},localStorage:{},window:{},one(){},all:()=>[],say:x=>x,Map,Set,encodeURIComponent,service:x=>x,
+  RTCPeerConnection:class{constructor(){return line}},EventSource:class{constructor(){events=this}addEventListener(){}close(){}},
+  fetch:async()=>({ok:true,json:async()=>({seat:'s0',answer:'y'})})})
+ vm.runInContext(source+readFileSync(new URL('../framework/call_record.js',import.meta.url),'utf8')+';globalThis.parts={call,connectCall}',ctx)
+ const {call,connectCall}=ctx.parts
+ call.box={dataset:{call:'meetings/1'},querySelector(){},querySelectorAll:()=>[]}
+ await connectCall()
+ let stopped=0
+ call.screen={stop(){stopped++}}
+ const news=x=>events.onmessage({data:JSON.stringify({places:{},alone:false,tape:null,...x})})
+ news({people:[person(0,{screen:true}),person(1)]})
+ news({people:[person(1,{mic:true})],gone:[]});news({people:[],gone:[]})
+ assert.equal(stopped,0)
+ news({people:[person(0)],gone:[]})
+ assert.equal(stopped,1)
+})
