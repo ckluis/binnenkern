@@ -291,15 +291,20 @@ func (t *addonTrial) settings(x Row, in Row, words []string, usual bool) []addon
 		}
 		text := plain(v)
 		switch word {
+		case "icon":
+			continue
 		case "key", "on", "op", "roles", "kind", "label", "name":
 			if usual || word != "label" && word != "name" {
 				continue
 			}
-		case "choices", "seen", "changed":
-			text = strings.Join(wordsIn(v), ", ")
-			if word == "choices" {
-				text = strings.Join(choicesIn(v), ", ")
+		case "choices":
+			text = strings.Join(choicesIn(v), ", ")
+		case "seen", "changed":
+			roles := wordsIn(v)
+			for i, role := range roles {
+				roles[i] = t.b.roleLabel(role)
 			}
+			text = strings.Join(roles, ", ")
 		case "depends", "lanes", "day", "until":
 			if text != "" {
 				text = called(text)

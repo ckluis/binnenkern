@@ -1162,6 +1162,44 @@ Each of them is one version of the definitions, so all of it works or nothing ch
 
 An add-on has no reports, automations or changed forms.
 
+### Let an administrator choose add-ons of others
+
+Add-ons can also come from a list that somebody else keeps. Without a setting there is no such list, and nothing is asked. To allow one, write down where it is, and set `BINNENKERN_MARKET` to the path of these settings, `MarketFile` in a deployment or in the settings of the sign-up, or `Market` in the options:
+
+```json
+{"From": "https://example.com/add-ons/index.json",
+ "Makers": [{"Name": "Ada's garage", "Keys": ["ed25519:iojj3XQJ8ZX9UtstPLpdcspnCb8dlBIb83SIAbQPb1w="]}],
+ "Only": false}
+```
+
+`From` is the path of a file, or an address that starts with `https://`. The files of the add-ons are in the same folder. An address in your own network has to be in `BINNENKERN_INSIDE_SERVICES`. The server asks nothing until an administrator presses a button, follows no redirect, and keeps what it read until somebody looks again or the server stops. Each server reads the list for itself.
+
+**Every file is signed by its maker.** So whoever keeps the list can leave an add-on out, or keep an old version in it, and cannot change one. A file that is not exactly what was signed stays out, and so does one with signs in its texts that nobody can see.
+
+**A signature does not say who somebody is.** It says that two versions are from the same maker. In `Makers` you name those whose keys you got from themselves, such as by phone. Of all others an administrator reads that nobody checked who made it, with a short mark of the key to compare. With `"Only": true` the others are not shown.
+
+**One name belongs to one maker.** When an add-on is in use, or was before, only its own maker can renew it. A maker with a new key can do that after you add the key to their `Keys`. An add-on that your application brings, or that came from a file, is never renewed from a list.
+
+`addOnsOfOthers "garage"` gives a page the list with the words that somebody looks for, or nothing when there is no list for this person. `read` is empty until somebody looked. Of each add-on, `maker` is the name that you gave, `author` what it says about itself and `mark` the short mark. `state` is `here`, `used`, `newer`, `no` with the reason in `why`, or empty. Two more words for `/api/add-ons`:
+
+| `op` | What it does |
+|---|---|
+| `look` | Reads the list again. |
+| `bring` | Reads the one in `addon` from the maker in `key`, checks it, and puts it in the catalogue. Nothing is added yet. With `version`, only when that is still the one in the list. |
+
+After `bring` it is an add-on like the others: the page shows every step with all its `settings`, and an administrator decides.
+
+**To offer add-ons yourself**, make a key once and sign the files in a folder. Then put the folder on a web server or on a disk that others can read:
+
+```sh
+go run ./cmd/binnenkern market key ~/maker.key
+go run ./cmd/binnenkern market sign -key ~/maker.key -name "Ada's garage" my-add-ons
+```
+
+Keep the key out of the folder and make a copy of it. Without it you cannot renew your add-ons, and whoever has it can. Others can add their files to the same folder and sign them with their own key. The command never signs what somebody else signed before.
+
+The shape of the list is on trial until others use it, and is not part of [what stays the same](STABILITY.md) yet.
+
 ### Let an administrator arrange forms
 
 An administrator can also put the fields of a form in another order, under headings, and leave some out for a role. This works for the records in `OwnFields` and for all added lists, without a setting.
