@@ -29,6 +29,13 @@ func startCalls() (stop func()) {
 	if way := os.Getenv("BINNENKERN_CALLS_RELAY"); way != "" {
 		o.Relay = &calls.Relay{Public: way, Listen: os.Getenv("BINNENKERN_CALLS_RELAY_LISTEN"), Certificate: os.Getenv("BINNENKERN_CALLS_RELAY_CERTIFICATE"), Key: os.Getenv("BINNENKERN_CALLS_RELAY_KEY")}
 	}
+	for name, to := range map[string]*int{"BINNENKERN_CALLS_LOAD": &o.Load, "BINNENKERN_CALLS_LINE": &o.Line} {
+		if text := os.Getenv(name); text != "" {
+			if *to, e = strconv.Atoi(text); e != nil || *to < 1 {
+				log.Fatalf("%s is a whole number above zero, not %q", name, text)
+			}
+		}
+	}
 	s, e := calls.Listen(o)
 	if e != nil {
 		log.Fatal(e)

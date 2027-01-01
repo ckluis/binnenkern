@@ -18,14 +18,24 @@ import (
 )
 
 // MostInCall is how many people can be in one call.
-const MostInCall = 16
+const MostInCall = 100
+
+// MostAllHeard is how large a call can be in which everybody is heard. In a
+// larger one these are the MostHeard who spoke last.
+const MostAllHeard = 16
+
+// MostHeard is how many voices somebody hears at a time in a larger call.
+const MostHeard = 6
 
 // MostPictures is how many other people somebody sees at a time. In a larger
-// call these are the ones who spoke last. Everybody is heard.
+// call these are the ones who spoke last.
 const MostPictures = 7
 
 // ErrCallFull says that nobody else fits in.
 var ErrCallFull = errors.New("this call is full")
+
+// ErrCallsBusy says that the server has as much to do as it can.
+var ErrCallsBusy = errors.New("this server has no room for more people in calls at the moment. Try again later")
 
 // CallKind is what a stream shows.
 type CallKind int
@@ -108,6 +118,9 @@ const (
 	callBeat  = 20 * time.Second // then the rights are checked again
 	mostOffer = 256 << 10
 	mostCalls = 200 // on one server
+	// callCalm is how long a browser in a large call waits for more news after
+	// some, so that it gets a hundred arrivals in a few parts.
+	callCalm = 150 * time.Millisecond
 )
 
 func (c *Calls) resources() []string {
@@ -241,6 +254,16 @@ func (c *callBook) going(s *State, about string) Row {
 	}
 	return nil
 }
+
+// fitting writes down as many people as the field has room for.
+func fitting(users []int, limit int) string {
+	text := joined(users)
+	for limit > 0 && len(text) > limit {
+		users = users[:len(users)-1]
+		text = joined(users)
+	}
+	return text
+}
 func peopleIn(text string) (out []int) {
 	for part := range strings.SplitSeq(text, ",") {
 		if id := parseID(part); id > 0 {
@@ -257,7 +280,7 @@ func (a *Engine) callOn(route string, id int) Row {
 		return nil
 	}
 	c, about := a.callBook(), joinRecord(route, id)
-	out := Row{"about": about, "route": route, "title": name, "back": href, "href": c.page(about), "going": false, "people": []Row{}, "in": false, "waiting": []string{}, "most": MostInCall, "places": MostInCall - 1, "records": c.Recordings != nil}
+	out := Row{"about": about, "route": route, "title": name, "back": href, "href": c.page(about), "going": false, "people": []Row{}, "in": false, "waiting": []string{}, "most": MostInCall, "places": MostAllHeard - 1, "records": c.Recordings != nil}
 	if c.Recordings != nil {
 		out["keeps"] = c.Recordings.days()
 	}
@@ -729,7 +752,7 @@ func (a *Engine) writeCall(about string, l *liveCall, by int) error {
 		s := d.full.state.clone()
 		at := d.full.now().UTC().Format(time.RFC3339)
 		if x == nil {
-			row := Row{d.About: about, d.By: float64(by), d.At: at, d.People: joined(users), d.Going: true}
+			row := Row{d.About: about, d.By: float64(by), d.At: at, d.People: fitting(users, d.r.field(d.People).Limit), d.Going: true}
 			if waiting != "" {
 				row[d.Waiting] = waiting
 			}
@@ -739,7 +762,7 @@ func (a *Engine) writeCall(about string, l *liveCall, by int) error {
 			}
 			return a.commit(s)
 		}
-		text := joined(users)
+		text := fitting(users, d.r.field(d.People).Limit)
 		if !over && text == argString(x, d.party) && waiting == argString(x, d.waits) {
 			return nil
 		}
@@ -884,12 +907,20 @@ func (a *Engine) callEvents(w http.ResponseWriter, r *http.Request, about string
 		}
 	}
 	send("retry: 1000\n\n")
+	// A page that asks for parts gets everybody once, and then only the people
+	// of whom something changed and those who left.
+	parts := r.URL.Query().Has("parts")
+	var known map[string]string
 	for {
 		x := a.callState(about, seat)
 		if x == nil {
 			// The seat went while the last state was on its way.
 			over()
 			return
+		}
+		crowd := len(x["people"].([]Row)) > MostAllHeard
+		if parts {
+			known = onlyNews(x, known)
 		}
 		if !send("data: " + string(encode(x)) + "\n\n") {
 			return
@@ -902,6 +933,13 @@ func (a *Engine) callEvents(w http.ResponseWriter, r *http.Request, about string
 				over()
 				return
 			}
+			if crowd {
+				select {
+				case <-time.After(callCalm):
+				case <-r.Context().Done():
+					return
+				}
+			}
 		case <-beat.C:
 			if !may() {
 				a.leaveCall(about, seat)
@@ -910,6 +948,28 @@ func (a *Engine) callEvents(w http.ResponseWriter, r *http.Request, about string
 			}
 		}
 	}
+}
+
+// onlyNews leaves in a state of a call what the browser does not know yet, and
+// returns what it knows then. The first state is whole.
+func onlyNews(x Row, known map[string]string) map[string]string {
+	now, people, gone := map[string]string{}, []Row{}, []string{}
+	for _, p := range x["people"].([]Row) {
+		seat, text := p["seat"].(string), string(encode(p))
+		if now[seat] = text; known[seat] != text {
+			people = append(people, p)
+		}
+	}
+	if known != nil {
+		for seat := range known {
+			if now[seat] == "" {
+				gone = append(gone, seat)
+			}
+		}
+		slices.Sort(gone)
+		x["people"], x["gone"] = people, gone
+	}
+	return now
 }
 
 func (a *Engine) callState(about, seat string) Row {

@@ -116,7 +116,8 @@ async function connectCall(){
  const line=call.line=new RTCPeerConnection({bundlePolicy:'max-bundle',iceServers:ways})
  call.out=['audio','video','video'].map(kind=>line.addTransceiver(kind,{direction:'sendonly'}))
  const places=+(call.box.dataset.places||15)
- // Everybody is heard, and those who spoke last are seen.
+ // Everybody is heard, or who spoke last in a large call, and those who spoke
+ // last are seen.
  for(let i=0;i<places;i++){line.addTransceiver('audio',{direction:'recvonly'});if(i<7)line.addTransceiver('video',{direction:'recvonly'})}
  line.addTransceiver('video',{direction:'recvonly'})
  line.onconnectionstatechange=()=>{
@@ -139,9 +140,9 @@ async function connectCall(){
   const a=document.createElement('audio');a.autoplay=true;a.dataset.callSound=x.mid;a.srcObject=new MediaStream([x.receiver.track]);call.box.append(a)
   if(call.speaker&&a.setSinkId)a.setSinkId(call.speaker).catch(()=>{})
  }
- const events=call.events=new EventSource(callPlace()+'&seat='+encodeURIComponent(call.seat))
+ const events=call.events=new EventSource(callPlace()+'&parts&seat='+encodeURIComponent(call.seat))
  events.onmessage=e=>{
-  const x=JSON.parse(e.data);call.people=x.people;call.places=x.places
+  const x=JSON.parse(e.data);call.people=newPeople(x);call.places=x.places
   // A screen that the server does not know any more is not shared.
   if(call.screen&&!x.people.some(p=>p.me&&p.screen)){const s=call.screen;call.screen=null;s.stop()}
   if(call.alone!==x.alone&&call.state==='in')callSays(x.alone?say('Everybody from the company has left. The call ends in a minute, unless they come back.'):'')
@@ -151,6 +152,14 @@ async function connectCall(){
  }
  events.addEventListener('over',()=>{endCall('over','')})
  events.onerror=()=>{if(call.events===events&&events.readyState===EventSource.CLOSED)comeBack()}
+}
+// After the first state only the people come of whom something changed.
+function newPeople(x){
+ if(!x.gone)return x.people
+ const all=new Map(call.people.map(p=>[p.seat,p]))
+ for(const seat of x.gone)all.delete(seat)
+ for(const p of x.people)all.set(p.seat,p)
+ return [...all.values()].sort((a,b)=>a.since-b.since||(a.seat<b.seat?-1:1))
 }
 // Whoever comes in while a call is recorded reads so first, and joins again.
 function tellTape(t){
@@ -235,9 +244,9 @@ function paintCall(){
   const mid=Object.keys(call.places).find(m=>call.places[m].seat===seat&&call.places[m].kind===kind)
   return mid===undefined?null:call.line?.getTransceivers().find(t=>t.mid===mid)?.receiver.track
  }
- const wanted=[]
+ const wanted=[],shown=callShown()
  for(const p of call.people)if(p.screen)wanted.push({key:'screen',p,kind:'screen',track:p.me?null:track(p.seat,'screen')})
- for(const p of call.people)wanted.push({key:p.seat,p,kind:'camera',track:p.me?call.camera:track(p.seat,'camera')})
+ for(const p of shown)wanted.push({key:p.seat,p,kind:'camera',track:p.me?call.camera:track(p.seat,'camera')})
  for(const x of [...tiles.children])if(!wanted.some(w=>w.key===x.dataset.tile))x.remove()
  wanted.forEach((w,i)=>{
   let x=[...tiles.children].find(y=>y.dataset.tile===w.key)
@@ -250,9 +259,37 @@ function paintCall(){
   for(const y of all('[data-call-initials]',x))y.textContent=p.name.split(/\s+/).map(z=>[...z][0]).slice(0,2).join('').toUpperCase()
   const v=one('video',x);if(v){v.muted=true;showTrack(v,on?w.track:null)}
  })
- tiles.dataset.count=call.people.length;tiles.toggleAttribute('data-many',call.people.length>8);tiles.toggleAttribute('data-shared',call.people.some(p=>p.screen))
+ tiles.dataset.count=shown.length;tiles.toggleAttribute('data-many',shown.length>8);tiles.toggleAttribute('data-shared',call.people.some(p=>p.screen))
  for(const x of all('[data-call-count]',box))x.textContent=call.people.length
+ for(const x of all('[data-call-crowd]',box)){x.hidden=shown.length===call.people.length;if(!x.hidden)x.textContent=say('You see and hear who spoke last. {1} people are in this call.',call.people.length)}
+ paintPeople()
  for(const x of all('[data-call-alone]',box))x.hidden=call.state!=='in'||call.people.length!==1
+}
+// In a large call only those have a tile who are heard or seen, and oneself.
+function callShown(){
+ if(call.people.length<=16)return call.people
+ const near=new Set(Object.values(call.places).map(x=>x.seat))
+ return call.people.filter(p=>p.me||near.has(p.seat))
+}
+// A list of everybody, where the page has a place for it.
+function paintPeople(){
+ const box=call.box,list=one('[data-call-people]',box),model=one('template[data-call-person]',box)
+ if(!list||!model)return
+ const find=(one('[data-call-find]',box)?.value||'').trim().toLocaleLowerCase(),rows=new Map([...list.children].map(x=>[x.dataset.seat,x]))
+ let n=0,at=0
+ for(const p of call.people){
+  const fits=p.name.toLocaleLowerCase().includes(find)
+  let x=rows.get(p.seat)
+  rows.delete(p.seat)
+  if(!x){x=model.content.firstElementChild.cloneNode(true);x.dataset.seat=p.seat}
+  if(list.children[at]!==x)list.insertBefore(x,list.children[at]||null)
+  at++;n+=fits;x.hidden=!fits
+  x.toggleAttribute('data-me',p.me);x.toggleAttribute('data-guest',!!p.guest);x.toggleAttribute('data-silent',!p.mic);x.toggleAttribute('data-filmed',!!p.camera)
+  const name=p.me?say('{1} (you)',p.name):p.name
+  for(const y of all('[data-call-name]',x))if(y.textContent!==name)y.textContent=name
+ }
+ for(const x of rows.values())x.remove()
+ for(const x of all('[data-call-nobody]',box))x.hidden=!!n
 }
 function showTrack(video,track){
  if((video.srcObject?.getVideoTracks()[0]||null)===(track||null))return
@@ -270,6 +307,9 @@ setInterval(async()=>{
   if(level<=.02)for(const x of (await t.receiver.getStats().catch(()=>new Map())).values())if(x.type==='inbound-rtp')level=Math.max(level,x.audioLevel||0)
   speaks(p.seat,level>.02)
  }
+ // Whoever lost their place in a large call does not speak for ever.
+ const near=new Set(Object.values(call.places).map(x=>x.seat))
+ for(const x of all('[data-speaking]',call.box))if(!near.has(x.dataset.seat))speaks(x.dataset.seat,false)
  const me=call.people.find(p=>p.me)
  if(me){
   let loud=false
@@ -284,7 +324,7 @@ function speaks(seat,loud){
  // It stays a moment, so that it does not flicker between words.
  if(loud)spoken.set(seat,Date.now())
  const now=Date.now()-(spoken.get(seat)||0)<700
- for(const x of all('[data-seat]',call.box))if(x.dataset.seat===seat&&x.dataset.kind==='camera')x.toggleAttribute('data-speaking',now)
+ for(const x of all('[data-seat]',call.box))if(x.dataset.seat===seat&&x.dataset.kind!=='screen')x.toggleAttribute('data-speaking',now)
 }
 async function listDevices(){
  const list=await navigator.mediaDevices?.enumerateDevices().catch(()=>[])||[],memory=callMemory.get()
@@ -314,6 +354,7 @@ function takeOut(seat){
  const p=call.people.find(x=>x.seat===seat)
  if(p&&confirm(say('Take {1} out of the call? They cannot come back into this one.',p.name)))callPost({do:'out',seat}).catch(e=>callSays(e.message))
 }
+document.addEventListener('input',e=>{if(call.box&&e.target.dataset?.callFind!==undefined)paintPeople()})
 document.addEventListener('change',e=>{if(call.box&&e.target.dataset?.callDevice)chooseDevice(e.target.dataset.callDevice,e.target.value)})
 document.addEventListener('keydown',e=>{
  if(!call.box||e.repeat||!(e.metaKey||e.ctrlKey)||e.shiftKey||e.altKey)return

@@ -367,3 +367,91 @@ func TestCallsNeedAServer(t *testing.T) {
 	p := phone{chatting(t, bk.Options{}, ringing()...), "deals/1"}
 	p.post("ada", 403, m{"do": "enter", "offer": "x"})
 }
+
+// A large call does not send everybody again whenever one of them does
+// something, to a page that asks for that.
+func TestCallsInParts(t *testing.T) {
+	server := &switchboard{rooms: map[string][]string{}, changed: map[string]func(){}}
+	p := phone{chatting(t, bk.Options{Calls: server}, ringing()...), "deals/1"}
+	site := httptest.NewServer(p.h)
+	t.Cleanup(site.Close)
+	seats := []string{}
+	for range bk.MostAllHeard + 1 {
+		seats = append(seats, p.post("ada", 200, m{"do": "enter", "offer": "x", "mic": true})["seat"].(string))
+	}
+	ctx, stop := context.WithCancel(context.Background())
+	t.Cleanup(stop)
+	type news struct {
+		People []struct {
+			Seat string
+			Mic  bool
+			Me   bool
+		}
+		Gone   []string
+		Places map[string]any
+	}
+	listen := func(more string) func() (news, string) {
+		r, _ := http.NewRequestWithContext(ctx, "GET", site.URL+"/api/call?about=deals/1"+more+"&seat="+seats[0], nil)
+		r.Header.Set("Authorization", "Bearer ada")
+		res, e := http.DefaultClient.Do(r)
+		if e != nil {
+			t.Fatal(e)
+		}
+		t.Cleanup(func() { res.Body.Close() })
+		s := bufio.NewScanner(res.Body)
+		s.Buffer(nil, 1<<20)
+		return func() (x news, text string) {
+			for s.Scan() {
+				if text, ok := strings.CutPrefix(s.Text(), "data: "); ok {
+					if e := json.Unmarshal([]byte(text), &x); e != nil {
+						t.Fatal(e)
+					}
+					return x, text
+				}
+			}
+			t.Fatal("the stream ends")
+			return
+		}
+	}
+	parts, whole := listen("&parts"), listen("")
+	if x, text := parts(); len(x.People) != len(seats) || strings.Contains(text, `"gone"`) || !x.People[0].Me || x.People[16].Seat != seats[16] {
+		t.Fatal("the first state is not whole:", text)
+	}
+	whole()
+	// Others may have been told something in between, so this waits for the news.
+	p.post("ada", 200, m{"do": "say", "seat": seats[3], "mic": false})
+	for {
+		x, text := parts()
+		if !strings.Contains(text, `"gone"`) {
+			t.Fatal("a whole state again:", text)
+		}
+		if len(x.People) == 0 {
+			continue
+		}
+		if len(x.People) != 1 || x.People[0].Seat != seats[3] || x.People[0].Mic || len(x.Gone) != 0 || len(x.Places) != 16 {
+			t.Fatal("the news are", text)
+		}
+		break
+	}
+	p.post("ada", 200, m{"do": "leave", "seat": seats[5]})
+	for {
+		x, text := parts()
+		if len(x.Gone) == 0 {
+			continue
+		}
+		if !slices.Equal(x.Gone, []string{seats[5]}) || len(x.People) != 0 {
+			t.Fatal("somebody left:", text)
+		}
+		break
+	}
+	// A page that does not ask for parts always gets everybody.
+	for range 2 {
+		if x, text := whole(); len(x.People) < 16 || strings.Contains(text, `"gone"`) {
+			t.Fatal("not everybody:", text)
+		}
+	}
+	for range bk.MostInCall - bk.MostAllHeard {
+		p.post("ada", 200, m{"do": "enter", "offer": "x"})
+	}
+	p.post("ada", 422, m{"do": "enter", "offer": "x"})
+}

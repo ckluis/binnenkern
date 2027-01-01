@@ -19,11 +19,16 @@ attribute data-calculate
 attribute data-calendar
 attribute data-call
 attribute data-call-alone
+attribute data-call-crowd
 attribute data-call-device
 attribute data-call-do
+attribute data-call-find
 attribute data-call-initials
 attribute data-call-name
+attribute data-call-nobody
 attribute data-call-note
+attribute data-call-people
+attribute data-call-person
 attribute data-call-self
 attribute data-call-tile
 attribute data-call-tiles
@@ -73,6 +78,7 @@ attribute data-files-for
 attribute data-fill
 attribute data-fill-lines
 attribute data-fills
+attribute data-filmed
 attribute data-filter
 attribute data-fixed
 attribute data-flow

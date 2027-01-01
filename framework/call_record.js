@@ -85,7 +85,7 @@ function startTape(t){
  }
  const draw=()=>{
   pen.fillStyle='#12141b';pen.fillRect(0,0,1280,720)
-  const people=call.people,shares=people.find(p=>p.screen),face=p=>p.me?call.camera:p.camera?picture(p.seat,'camera'):null
+  const people=callShown(),shares=call.people.find(p=>p.screen),face=p=>p.me?call.camera:p.camera?picture(p.seat,'camera'):null
   let left=0,wide=1280,columns=Math.ceil(Math.sqrt(people.length))
   if(shares){
    tile(shares,shares.me?call.screen:picture(shares.seat,'screen'),8,8,1024,704,true)

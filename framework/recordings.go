@@ -363,7 +363,7 @@ func (a *Engine) recordFile(t *taping) error {
 }
 func (a *Engine) recordNames(d *recordingBook, s *State, t *taping) {
 	a.calling.mu.Lock()
-	people, names := joined(slices.Sorted(slices.Values(t.people))), cut(strings.Join(t.names, ", "), cmp.Or(d.r.field(d.Names).Limit, 1000))
+	people, names := fitting(slices.Sorted(slices.Values(t.people)), d.r.field(d.People).Limit), cut(strings.Join(t.names, ", "), cmp.Or(d.r.field(d.Names).Limit, 1000))
 	t.kept = len(t.people) + len(t.names)
 	a.calling.mu.Unlock()
 	if y := s.edit(d.r.Route, t.row); y != nil {

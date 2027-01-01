@@ -132,7 +132,13 @@ func enter(t *testing.T, s *Server, id string, first uint16, with ...webrtc.Conf
 	if len(with) > 0 {
 		b.with = with[0]
 	}
-	answer, e := s.Enter(context.Background(), "room", id, b.offer(3), func() { b.news.Add(1) })
+	b.enter(3, first)
+	return b
+}
+func (b *browser) enter(places int, first uint16) {
+	t, s, id := b.t, b.s, b.id
+	t.Helper()
+	answer, e := s.Enter(context.Background(), "room", id, b.offer(places), func() { b.news.Add(1) })
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -142,7 +148,7 @@ func enter(t *testing.T, s *Server, id string, first uint16, with ...webrtc.Conf
 	t.Cleanup(b.away)
 	level := b.level()
 	go func() {
-		n, answered := first, int32(0)
+		n, answered, word := first, int32(0), 0
 		for {
 			select {
 			case <-b.stop:
@@ -153,6 +159,10 @@ func enter(t *testing.T, s *Server, id string, first uint16, with ...webrtc.Conf
 			sound := &rtp.Packet{Header: rtp.Header{Version: 2, SequenceNumber: n, Timestamp: uint32(n) * 960}, Payload: []byte(id + " sound")}
 			if sound.SetExtension(level, []byte{127}); b.loud.Load() {
 				sound.SetExtension(level, []byte{0x80 | 20})
+				sound.Payload = fmt.Appendf(nil, "%s word %d", id, word)
+				word++
+			} else {
+				word = 0
 			}
 			b.tracks[0].WriteRTP(sound)
 			if b.dark.Load() {
@@ -168,7 +178,6 @@ func enter(t *testing.T, s *Server, id string, first uint16, with ...webrtc.Conf
 			}
 		}
 	}()
-	return b
 }
 
 // level is where the sound says how loud it is, and says writes one that does.

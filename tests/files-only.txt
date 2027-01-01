@@ -16,3 +16,4 @@ TestTimelineNestedGroups
 TestAutomationsWaitAfterAFailedSave
 TestCompaniesDealAroundABrokenOne
 TestCompaniesThatDoNotOpenYet
+TestCallsInParts

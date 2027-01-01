@@ -3488,5 +3488,10 @@
   "your catalogue has another one with that name. Take that out first": "je catalogus heeft al een andere met die naam. Haal die er eerst uit",
   "{1} has texts with signs that nobody can see, so it stays out": "{1} heeft teksten met tekens die niemand kan zien, dus die blijft erbuiten",
   "an add-on of a list has room for {1} fields": "een uitbreiding uit een lijst heeft ruimte voor {1} velden",
-  "what {1} says for {2} is not complete": "wat {1} zegt bij {2} is niet compleet"
+  "what {1} says for {2} is not complete": "wat {1} zegt bij {2} is niet compleet",
+  "You see and hear who spoke last. {1} people are in this call.": "Alleen wie het laatst sprak is te horen en te zien. Er zijn {1} mensen in dit gesprek.",
+  "this server has no room for more people in calls at the moment. Try again later": "deze server heeft op dit moment geen plaats voor meer mensen in gesprekken. Probeer het later opnieuw",
+  "Everybody in this call": "Iedereen in dit gesprek",
+  "Find somebody": "Iemand zoeken",
+  "Nobody here has that name.": "Niemand hier heet zo."
 }

@@ -1,4 +1,6 @@
 calls: field Options.Address []string
+calls: field Options.Line int
+calls: field Options.Load int
 calls: field Options.Port int
 calls: field Options.Relay *Relay
 calls: field Relay.Certificate string
@@ -19,6 +21,8 @@ framework: const CallCamera
 framework: const CallScreen
 framework: const CallSound
 framework: const FormatVersion
+framework: const MostAllHeard
+framework: const MostHeard
 framework: const MostInCall
 framework: const MostPictures
 framework: field APIChanges.Added []string
@@ -1009,3 +1013,4 @@ framework: type custom struct
 framework: type sample struct
 framework: type supportVisit struct
 framework: var ErrCallFull
+framework: var ErrCallsBusy
