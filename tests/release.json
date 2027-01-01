@@ -1,30 +1,42 @@
 {
- "date": "2026-12-21",
- "title": "Documents that cannot be quietly rewritten.",
+ "date": "2027-01-01",
+ "title": "One framework that can serve many companies.",
  "changes": [
   [
-   "Protect a document",
-   "A lifecycle can freeze fields after creation, limit changes to named actions and let only a workflow create the record. OpenAPI and MCP omit the operations it blocks."
+   "Work together",
+   "Channels, direct messages, documents and canvases for several people at once, and calls for up to a hundred. A record that somebody shares shows each reader what their own role allows."
   ],
   [
-   "Record who asked",
-   "Name a Creator field and the server fills it from the signed-in identity. Pair it with DifferentFrom so someone else has to approve."
+   "Mail and calendar",
+   "Mailboxes for a person or a team, which can be kept the same as the one at a mail provider. A calendar sends invitations, and people outside choose a free time on a page of their own."
   ],
   [
-   "Balance two sides",
-   "A report can net two groups of the same amount, such as debits and credits, with exact decimal results."
+   "Let administrators build",
+   "Fields, lists, forms, automations and rules that refuse a save, all made on a page. People arrange their own pages, reports and dashboards. Add-ons bring lists and fields in one file."
   ],
   [
-   "Date from a workflow",
-   "A created record can use today, in 30 days or in 90 days for a date field."
+   "Open the door to customers",
+   "A portal where they read, accept, order and ask. They can pay an invoice through Stripe and save a card for a subscription. Somebody without a sign-in can answer behind a secret link."
   ],
   [
-   "Name the button",
-   "Give an action a Label. Workspaces and pages show it in place of the internal name."
+   "Run it for many companies",
+   "Companies sign up by themselves, each with a database of its own. A desk shows the health of every workspace. Support looks in only with permission, for a limited time, and changes nothing. Several companies, currencies and languages work side by side in one workspace."
   ],
   [
-   "See it in an ERP",
-   "Orders, invoices, purchases and a journal use these features in the separate binnenkern-erp project."
+   "Sign in your way",
+   "Passwords, passkeys, or the account people have at their company, with OpenID Connect or SAML. The company's directory can add and stop people with SCIM."
+  ],
+  [
+   "An assistant that asks first",
+   "It reads what the person may read and shows every change before it happens. Connect Anthropic, OpenAI, Google or OpenRouter with a key and a monthly budget of your own."
+  ],
+  [
+   "Forget a person",
+   "Take somebody's name and details out of records, messages, documents and history, and delete the files of their record. With the protected store set up, a restored backup forgets them again. Check other copies yourself."
+  ],
+  [
+   "Formats that stay",
+   "From format 1 on, the JSON formats, the API and the Go interface stay compatible between versions, and tests check it."
   ]
  ]
 }

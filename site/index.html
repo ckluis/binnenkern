@@ -106,12 +106,13 @@ code,pre,.mono{font-family:"JetBrains Mono",ui-monospace,Menlo,monospace}
 
 .split{display:grid;grid-template-columns:minmax(0,.8fr) minmax(0,1.2fr);gap:clamp(28px,6vw,90px)}
 .split .lead{margin-top:22px}
-.vs{display:grid;grid-template-columns:1fr 1.25fr;border-radius:16px;overflow:hidden}
+.vs{display:grid;grid-template-columns:1fr 2.4fr;border-radius:16px;overflow:hidden}
 .vs>div{padding:clamp(20px,2.6vw,36px)}
 .vs>div:first-child{background:#fff}.vs>div:last-child{background:var(--o)}
 .vs h3{font-size:23px;margin-bottom:16px}
 .vs li{padding:10px 0;border-top:1px solid #0000001f;line-height:1.35}
 .vs a{text-decoration-thickness:1px}
+@media(min-width:1000px){.vs>div:last-child ul{columns:2;column-gap:36px}.vs li{break-inside:avoid}}
 
 .shots{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:18px;margin-top:48px}
 .shots a{grid-column:span 2;text-decoration:none;display:flex;flex-direction:column;gap:12px}
@@ -294,26 +295,37 @@ td:nth-child(2){font-weight:750;white-space:nowrap;font-size:20px;letter-spacing
  </div>
  <div class="vs">
   <div><h3>What you make</h3><ul>
-   <li>The clever bit</li><li>The rules of your business</li><li>Your design</li><li>Payments and other outside services</li><li>Hosting and support</li>
+   <li>The clever bit</li><li>The rules of your business</li><li>Your design</li><li>Charging for your own product</li><li>Accounts at outside services</li><li>Hosting and support</li>
   </ul></div>
   <div><h3>What comes along</h3><ul>
    <li><a href="https://ckluis.github.io/binnenkern-erp/#roles">Roles that see only their own work</a></li>
    <li><a href="https://ckluis.github.io/binnenkern-erp/#purchase">Approvals, with limits per person</a></li>
    <li><a href="https://ckluis.github.io/binnenkern-erp/#home">An inbox of what waits for you</a></li>
-   <li><a href="https://ckluis.github.io/binnenkern-erp/#access">Invites, passwords and passkeys</a></li>
+   <li><a href="https://ckluis.github.io/binnenkern-erp/#access">Invites, passwords, passkeys and sign-in through the company</a></li>
    <li><a href="https://ckluis.github.io/binnenkern-erp/#messages">Chat, video calls and shared documents</a></li>
+   <li><a href="https://ckluis.github.io/binnenkern-erp/#canvas">A canvas to think on together</a></li>
+   <li><a href="https://ckluis.github.io/binnenkern-erp/#mailbox">Shared mailboxes</a></li>
+   <li><a href="https://ckluis.github.io/binnenkern-erp/#calendar">A calendar, and pages where customers choose a time</a></li>
    <li><a href="https://ckluis.github.io/binnenkern-erp/#email">Email with templates and PDFs</a></li>
+   <li><a href="https://ckluis.github.io/binnenkern-erp/#leads">Campaigns by email, with a link to stop</a></li>
+   <li><a href="https://ckluis.github.io/binnenkern-erp/#portal">Forms for a website</a></li>
    <li><a href="https://ckluis.github.io/binnenkern-erp/#portal">A portal for your customers</a></li>
+   <li><a href="https://ckluis.github.io/binnenkern-erp/#paying">Invoices that customers pay online, through Stripe</a></li>
    <li><a href="https://ckluis.github.io/binnenkern-erp/#automations">Automations and rules an administrator can build</a></li>
+   <li><a href="https://ckluis.github.io/binnenkern-erp/#own-fields">Fields that an administrator adds</a></li>
+   <li><a href="https://ckluis.github.io/binnenkern-erp/#own-lists">Whole lists of their own, and add-ons</a></li>
    <li><a href="https://ckluis.github.io/binnenkern-erp/#reports">Reports, dashboards and pages people arrange themselves</a></li>
    <li><a href="https://ckluis.github.io/binnenkern-erp/#assistant">An assistant that runs on your own AI key</a></li>
    <li><a href="https://ckluis.github.io/binnenkern-erp/#languages">More than one language, with Dutch included and Arabic from right to left</a></li>
+   <li><a href="https://ckluis.github.io/binnenkern-erp/#companies">Several companies and currencies side by side</a></li>
    <li><a href="https://ckluis.github.io/binnenkern-erp/#lists">Filters, saved views and bulk actions</a></li>
    <li><a href="https://ckluis.github.io/binnenkern-erp/#import">CSV imports you can undo</a></li>
+   <li><a href="https://ckluis.github.io/binnenkern-erp/#offline">A till that goes on when the connection is gone</a></li>
+   <li><a href="https://ckluis.github.io/binnenkern-erp/#hiring">Forgetting an applicant, when they ask or when the time is over</a></li>
    <li>A list, a record and a form with every button, for the screens you don’t want to design</li>
    <li>Sign-up for new customers, each with their own database</li>
-  <li>A desk that shows how every customer’s workspace is doing</li>
-  <li>Support that looks in only after the customer says yes, and changes nothing</li>
+   <li>A desk that shows how every customer’s workspace is doing</li>
+   <li>Support that looks in only after the customer says yes, and changes nothing</li>
    <li>History, help, an API and tools for AI assistants</li>
   </ul></div>
  </div>
@@ -331,7 +343,7 @@ td:nth-child(2){font-weight:750;white-space:nowrap;font-size:20px;letter-spacing
  </div>
  <dl class="nums">
   <div><dt>307</dt><dd>kinds of record, from leads to payslips</dd></div>
-  <div><dt>433</dt><dd>things people can do to them, each with its own rules</dd></div>
+  <div><dt>434</dt><dd>things people can do to them, each with its own rules</dd></div>
   <div><dt>0</dt><dd>lines of server code written for it. The framework runs the definitions.</dd></div>
  </dl>
  <a class="cta go" href="https://ckluis.github.io/binnenkern-erp/">See a whole product built on it <svg viewBox="0 0 18 14" fill="none" stroke="currentColor" stroke-width="2.4" aria-hidden="true"><path d="M1 7h15M10 1l6 6-6 6"/></svg></a>
@@ -342,7 +354,7 @@ td:nth-child(2){font-weight:750;white-space:nowrap;font-size:20px;letter-spacing
  <ul class="no">
   <li><h3>You’re making a game, a social app or a website.</h3><p>Binnenkern is for software where people work on records together: customers, orders, cases, bookings, jobs. Outside that, it’s the wrong tool.</p></li>
   <li><h3>You need it certified and supported today.</h3><p>This is a preview. It has no security certification and no support contract. Build a prototype on it. Don’t put real customer data in it until your own people have checked it.</p></li>
-  <li><h3>You want every connection proven.</h3><p>The assistant, email, company sign-in and automations that call another service were tested against stand-ins, not against the real companies behind them. Try yours before you promise it to a customer.</p></li>
+  <li><h3>You want every connection proven.</h3><p>Email, company sign-in, online payments and automations that call another service were tested against stand-ins, not against the real companies behind them. Of the four AI providers, only OpenRouter was tried with a real account. Try yours before you promise it to a customer.</p></li>
   <li><h3>Thousands of people will save at the same moment.</h3><p>Changes are decided one at a time. In our test with 32 people saving without a pause, the sample took 224 orders a second. That’s plenty for most companies, but it’s a ceiling. Your engineers should test it against your numbers.</p></li>
  </ul>
 </div></section>
@@ -465,11 +477,11 @@ stale write        409 and a reason</pre></div>
  <h2>Does it hold up past a demo?</h2>
  <p class="lead" style="margin-top:18px;color:var(--k)">The ERP is how we find out. When it needs something the framework lacks, the framework gets it.</p>
  <dl class="nums">
-  <div><dt>0</dt><dd>lines of application Go. There are 31,405 lines of Go tests.</dd></div>
-  <div><dt>5,427</dt><dd>fields in 307 tables, with 433 actions on them</dd></div>
-  <div><dt>1,409</dt><dd>MCP tools and 1,040 API paths, none written by hand</dd></div>
+  <div><dt>0</dt><dd>lines of application Go. There are 31,907 lines of Go tests.</dd></div>
+  <div><dt>5,427</dt><dd>fields in 307 tables, with 434 actions on them</dd></div>
+  <div><dt>1,410</dt><dd>MCP tools and 1,041 API paths, none written by hand</dd></div>
  </dl>
- <p style="margin-top:34px;max-width:66ch">The other side of that zero: registry.json and app.json come to about 121,000 lines of formatted JSON, and the screens are 832 HTML files. The complexity of an ERP didn’t vanish. It moved to a place you can query, diff and test.</p>
+ <p style="margin-top:34px;max-width:66ch">The other side of that zero: registry.json and app.json come to about 122,000 lines of formatted JSON, and the screens are 836 HTML files. The complexity of an ERP didn’t vanish. It moved to a place you can query, diff and test.</p>
  <a class="cta go" href="https://github.com/ckluis/binnenkern-erp">Read the ERP’s source</a>
 </div></section>
 
@@ -505,8 +517,8 @@ binnenkern mistakes -app my-app -rights my-app/rights.txt</pre><button data-copy
   <li><h3>Saves are decided one at a time</h3><p class="dim">Saves that arrive together share a transaction, but Go still decides them in turn, and a second server doesn’t raise that limit. Long lists are read straight from PostgreSQL, so reading isn’t the limit. If you expect heavy concurrent writes, <a href="architecture/#together">look at the numbers</a> and measure your own.</p></li>
   <li><h3>Nobody is on call</h3><p class="dim">It’s a preview, without paid support or a security certification. The formats, the APIs and the Go interface do <a href="https://github.com/ckluis/binnenkern/blob/main/docs/STABILITY.md">stay compatible between versions</a>.</p></li>
   <li><h3>You’ll learn a vocabulary</h3><p class="dim">Suffixes like _acc_fk carry meaning, and app.json has its own keys for limits, lifecycles and inboxes. It’s documented, but it’s a thing to learn that isn’t on anyone’s CV.</p></li>
-  <li><h3>Production is still yours</h3><p class="dim">TLS, rate limits, backups and payments are your job. Passwords, passkeys, sign-in through the company with OpenID Connect or SAML, and a directory that keeps the people with SCIM are included. A native mobile app needs its own client.</p></li>
-  <li><h3>Outside services are tested with stand-ins</h3><p class="dim">That goes for the four AI providers, mail servers, identity providers and the calls that automations make. The code follows their published formats, but nobody has run it against a paying account yet. <a href="architecture/#outside">What was tested with what</a></p></li>
+  <li><h3>Production is still yours</h3><p class="dim">TLS, rate limits, backups and charging for your product are your job. Passwords, passkeys, sign-in through the company with OpenID Connect or SAML, and a directory that keeps the people with SCIM are included. A native mobile app needs its own client.</p></li>
+  <li><h3>Outside services are tested with stand-ins</h3><p class="dim">That goes for mail servers, mailboxes at Google and Microsoft, identity providers, Stripe and the calls that automations make. The code follows their published formats, but nobody has run it against a real account yet. Of the four AI providers, only OpenRouter was tried with one. <a href="architecture/#outside">What was tested with what</a></p></li>
  </ul>
 </div></section>
 

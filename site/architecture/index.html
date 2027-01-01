@@ -190,7 +190,7 @@ footer{padding:30px 0;font-size:15px}footer .in{display:flex;gap:10px 26px;flex-
   </div>
  </div>
  <p class="cap">Fieldwork is the sample CRM in the repository. The rest of this page uses it.</p>
- <p>The framework and its command are about 112,000 lines of Go, with another 35,000 lines of Go tests. It depends on <code>pgx</code> and the <code>crypto</code>, <code>net</code> and <code>text</code> packages of the Go project. Video calls are a package of their own, <code>calls</code>, and that one brings in <a href="https://github.com/pion/webrtc">Pion</a>. You can also run it without PostgreSQL, with one JSON file as the store. That mode is for trying things out, and this page is about the other one.</p>
+ <p>The framework and its command are about 160,000 lines of Go, with another 66,000 lines of Go tests. It depends on <code>pgx</code> and the <code>crypto</code>, <code>net</code> and <code>text</code> packages of the Go project. Video calls are a package of their own, <code>calls</code>, and that one brings in <a href="https://github.com/pion/webrtc">Pion</a>. You can also run it without PostgreSQL, with one JSON file as the store. That mode is for trying things out, and this page is about the other one.</p>
 </section>
 
 <section id="files">
@@ -245,7 +245,7 @@ footer{padding:30px 0;font-size:15px}footer .in{display:flex;gap:10px 26px;flex-
  <h3>Nobody loses what they were typing</h3>
  <p>A region with an unsaved form, an open menu or the cursor in it waits. A saved file waits too, and the page says so. We typed half a sentence into a deal while the same deal was changed elsewhere. The text stayed. Saving it was refused with “This record changed. Reopen it and compare your draft before saving.”</p>
  <h3>JavaScript makes it nicer, not possible</h3>
- <p>A row is a link and a form is a form. With JavaScript turned off, we opened a deal and saved a new next step. With it on, the same link opens <a href="https://github.com/ckluis/binnenkern/blob/9ac4f5c/framework/live.js#L134">in a side panel</a>, forms save in place and cards on the board can be dragged. The framework’s own scripts are about 7,900 lines of plain JavaScript without a dependency. A page only loads the ones it uses. The largest are <code>texts.js</code>, for several people writing in one text, and <code>live.js</code>.</p>
+ <p>A row is a link and a form is a form. With JavaScript turned off, we opened a deal and saved a new next step. With it on, the same link opens <a href="https://github.com/ckluis/binnenkern/blob/9ac4f5c/framework/live.js#L134">in a side panel</a>, forms save in place and cards on the board can be dragged. The framework’s own scripts are about 9,900 lines of plain JavaScript without a dependency. A page only loads the ones it uses. The largest are <code>texts.js</code>, for several people writing in one text, and <code>live.js</code>.</p>
  <p>On a server where the files never change, <code>BINNENKERN_FIXED_PAGES=1</code> reads the templates once and skips the check.</p>
 </section>
 
@@ -416,16 +416,20 @@ SELECT * FROM jsonb_populate_record(NULL::opportunity_opp, $1)
  <div class="wide"><table class="stack">
   <thead><tr><th>Part</th><th>Who it talks to</th><th>What we tested it with</th></tr></thead>
   <tbody>
-  <tr><td>Assistant</td><td>Anthropic, OpenAI, Google or OpenRouter, straight from your server, with a key and a budget of your own</td><td>Stand-ins that answer in the format of each provider. No real model yet.</td></tr>
+  <tr><td>Assistant</td><td>Anthropic, OpenAI, Google or OpenRouter, straight from your server, with a key and a budget of your own</td><td>Stand-ins that answer in the format of each provider, and OpenRouter with a real account</td></tr>
   <tr><td>Automations that call a service</td><td>Addresses an administrator has named. <a href="https://github.com/ckluis/binnenkern/blob/9ac4f5c/framework/outside.go#L242">Private networks are refused</a> unless the operator allows them.</td><td>A stand-in service</td></tr>
-  <tr><td>Email</td><td>Your own mail server</td><td>A stand-in mail server</td></tr>
-  <tr><td>Company sign-in</td><td>Your identity provider, through OpenID Connect. There’s no SAML or SCIM.</td><td>A practice provider</td></tr>
+  <tr><td>Email and mailboxes</td><td>Your own mail server, or a mailbox at a provider. People can sign in to it with Google or Microsoft.</td><td>Stand-ins for the servers and for both sign-ins</td></tr>
+  <tr><td>Calendars kept elsewhere</td><td>The address of a calendar that somebody adds</td><td>A stand-in</td></tr>
+  <tr><td>Online payments</td><td>Stripe, with the account of each company. Card numbers never pass through your server.</td><td>A stand-in for Stripe</td></tr>
+  <tr><td>Exchange rates</td><td>The European Central Bank, once somebody turns it on</td><td>A stand-in for the bank</td></tr>
+  <tr><td>Add-ons of others</td><td>One list that the operator names. Every file is signed by its maker.</td><td>Lists on our own machine</td></tr>
+  <tr><td>Company sign-in</td><td>Your identity provider, through OpenID Connect or SAML. Its directory can add and stop people with SCIM.</td><td>Practice providers</td></tr>
   <tr><td>Video calls</td><td>Nobody else. Your server passes sound and pictures between the browsers, for up to a hundred people.</td><td>Real browsers and a hundred simulated people on one computer. Not a hundred people in different offices.</td></tr>
   </tbody></table></div>
  <h3>The assistant is one more caller</h3>
  <p>It <a href="https://github.com/ckluis/binnenkern/blob/9ac4f5c/framework/assistant.go#L860">looks things up</a> as the person who asks, so it finds nothing that person couldn’t open, and private fields never go to a model. It can’t save. A change it proposes waits as a card, and when that person says yes, it runs as an ordinary request with all the rules. What it reads does go to the provider you chose.</p>
  <h3>Automations are data as well</h3>
- <p>An administrator builds a rule on a page: when this happens, if that is true, do these steps. The change is saved first, together with the runs it starts. A worker then does each run in one transaction of its own, so a broken rule never stops anybody from saving. A rule can start another one, never itself, and a chain ends after five. A rule can also wait for days or until a date. What came before is saved, and the run rests with the steps it still has, so a server that was off simply goes on.</p>
+ <p>An administrator builds a rule on a page: when this happens, if that is true, do these steps. The change is saved first, together with the runs it starts. A worker then does each run in one transaction of its own, so a broken rule never stops anybody from saving. A rule can start another one, never itself, and a chain ends after five. A rule can also wait for days, until a date or until a time of day. What came before is saved, and the run rests with the steps it still has, so a server that was off simply goes on.</p>
 </section>
 
 <section id="agents">
