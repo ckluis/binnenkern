@@ -3121,5 +3121,6 @@
   "{1} links to {2}. Choose that list as well": "يرتبط {1} بـ {2}. اختر تلك القائمة أيضًا",
   "{1}: {2} links to this list. Archive that field first": "{1}: يرتبط {2} بهذه القائمة. أرشف ذلك الحقل أولًا",
   "it needs something that is in the archive": "يحتاج إلى شيء موجود في الأرشيف",
-  "it needs something that this add-on does not bring": "يحتاج إلى شيء لا يجلبه هذا الملحق"
+  "it needs something that this add-on does not bring": "يحتاج إلى شيء لا يجلبه هذا الملحق",
+  "this version cannot take the place of the one in use": "لا يمكن لهذا الإصدار أن يحل محل الإصدار المستخدم"
 }

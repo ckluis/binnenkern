@@ -1,6 +1,7 @@
 package binnenkern_test
 
 import (
+	"database/sql"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -197,10 +198,28 @@ func fleetFile(version int, lists, fields string) string {
 }
 func fleetOf(t *testing.T, lists, fields string) fleet {
 	t.Helper()
+	emptied(t)
 	a, _, _ := openLists(t)
 	x := fleet{a, t}
 	x.renew(1, lists, fields)
 	return x
+}
+
+// emptied makes room for the next workspace of a test in the same database.
+func emptied(t *testing.T) {
+	t.Helper()
+	at := os.Getenv("BK_FIGURES_TEST_DATABASE")
+	if at == "" {
+		return
+	}
+	db, e := sql.Open("pgx", at)
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer db.Close()
+	if _, e = db.Exec(`DO $$ DECLARE n text; BEGIN FOR n IN SELECT nspname FROM pg_namespace WHERE nspname NOT LIKE 'pg\_%' AND nspname NOT IN ('public','information_schema') LOOP EXECUTE format('DROP SCHEMA %I CASCADE', n); END LOOP; END $$`); e != nil {
+		t.Fatal(e)
+	}
 }
 
 // look offers a version and gives what it would do.
@@ -307,6 +326,7 @@ func TestAddonsReplaceParts(t *testing.T) {
 func TestAddonsCalculate(t *testing.T) {
 	x := fleetOf(t, fleetCars, `{"key":"other","on":"cars","label":"Amount","kind":"number"},{"key":"amount","on":"cars","label":"Costs","kind":"number"},{"key":"twice","on":"cars","label":"Twice","kind":"formula","result":"number","formula":"[amount] * 2"}`)
 	has(t, x.do("POST", "/api/x_cars", `{"x0a_name":"Van","x0a_x_costs":5,"x0a_x_amount":100}`, 200), `"x0a_x_twice":10`)
+	emptied(t)
 	a, _, _ := openLists(t)
 	x = fleet{a, t}
 	x.own(200, `{"op":"add","resource":"customers","kind":"number","label":"Monthly"}`)
@@ -371,6 +391,29 @@ func TestAddonsRenameTogether(t *testing.T) {
 	x = fleetOf(t, fleetCars+`,{"key":"costs","name":"Costs"}`, `{"key":"a","on":"costs","label":"A","kind":"text"},{"key":"b","on":"costs","label":"B","kind":"text"}`)
 	x.renew(2, fleetCars, ``)
 	has(t, x.renew(3, fleetCars+`,{"key":"costs","name":"Costs"}`, `{"key":"a","on":"costs","label":"A","kind":"text"}`), `"do":"away","name":"B"`)
+
+	// People took B back, so the next version leaves it there.
+	x.own(200, `{"op":"restore","field":"x0b_x_b"}`)
+	x.own(200, `{"op":"change","field":"x0b_x_a","label":"Ours"}`)
+	without(t, x.renew(4, fleetCars+`,{"key":"costs","name":"Costs","about":"New."}`, `{"key":"a","on":"costs","label":"A","kind":"text","listed":true}`), `"away"`)
+	x.renew(5, fleetCars, ``)
+	has(t, x.renew(6, fleetCars+`,{"key":"costs","name":"Costs"}`, `{"key":"a","on":"costs","label":"A","kind":"text"}`), `"do":"yours","name":"Ours"`)
+	has(t, x.get("/api/own-fields?resource=x_costs"), `"label":"Ours"`)
+
+	// A field that goes while its list is in the archive keeps its name there.
+	two := `{"key":"a","on":"cars","label":"A","kind":"text"}`
+	x = fleetOf(t, fleetCars, two+`,{"key":"b","on":"cars","label":"B","kind":"text"}`)
+	x.lists(200, `{"op":"archive","list":"x_cars"}`)
+	x.renew(2, fleetCars, two)
+	x.lists(200, `{"op":"restore","list":"x_cars"}`)
+	has(t, x.cars(), `"archived":[{`, `"label":"B"`)
+	without(t, x.cars(), `\u0000`)
+
+	// A condition goes on with the choices that are left.
+	x = fleetOf(t, fleetCars, `{"key":"s","on":"cars","label":"S","kind":"choice","choices":["a","b","c"]}`)
+	x.own(200, `{"op":"change","field":"x0a_x_s","choices":["b","c"]}`)
+	x.renew(2, fleetCars, `{"key":"s","on":"cars","label":"S","kind":"choice","choices":["a","b","c"]},{"key":"n","on":"cars","label":"N","kind":"number","needed":"when","when":[{"field":"s","op":"eq","values":["a","b"]}]}`)
+	has(t, x.cars(), `"values":["b"]`)
 
 	// Going back to when it was only in the catalogue forgets nothing.
 	x = fleetOf(t, fleetCars, `{"key":"plate","on":"cars","label":"Plate","kind":"text"}`)

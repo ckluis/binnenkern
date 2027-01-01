@@ -3472,5 +3472,6 @@
   "{1}: {2} links to this list. Archive that field first": "{1}: {2} verwijst naar deze lijst. Archiveer dat veld eerst",
   "it needs something that is in the archive": "het heeft iets nodig dat in het archief zit",
   "it needs something that this add-on does not bring": "het heeft iets nodig dat deze uitbreiding niet meebrengt",
-  "the choices of {1} are not a list of texts": "de keuzes van {1} zijn geen lijst met teksten"
+  "the choices of {1} are not a list of texts": "de keuzes van {1} zijn geen lijst met teksten",
+  "this version cannot take the place of the one in use": "deze versie kan niet in de plaats komen van de versie in gebruik"
 }

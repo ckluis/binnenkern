@@ -263,11 +263,13 @@ type addonTrial struct {
 	// their way out gave up.
 	kept  map[string]bool
 	aside map[string]string
+	// back are the lists that came out of the archive.
+	back map[string]bool
 }
 
 func (a *Engine) tryAddon(file *AddonFile, x Addon) *addonTrial {
 	b := a.addonCopy()
-	t := &addonTrial{b: b, file: file, base: x.Used, again: x.Used != nil && x.Removed != "", fresh: map[string]bool{}, kept: map[string]bool{}, aside: map[string]string{}}
+	t := &addonTrial{b: b, file: file, base: x.Used, again: x.Used != nil && x.Removed != "", fresh: map[string]bool{}, kept: map[string]bool{}, aside: map[string]string{}, back: map[string]bool{}}
 	t.was = b.addonCopy()
 	if t.again {
 		own := t.was.snapshotModel().own()
@@ -516,6 +518,7 @@ func (t *addonTrial) list(l Row) error {
 		if _, e := t.b.changeLists(Row{"op": "restore", "list": r.Route}); e != nil {
 			return fmt.Errorf("%s: %w", name, e)
 		}
+		t.back[r.Route] = true
 		t.say(addonStep{Do: "restore", What: "list", Name: r.Own.Name})
 	}
 	// A picture or heading that is not here counts as none.
@@ -535,6 +538,12 @@ func (t *addonTrial) list(l Row) error {
 			continue
 		}
 		maps.Copy(in, here(l, keys))
+	}
+	if was == nil && in["name"] != nil && in["name"] != r.Own.Name {
+		// It was gone for a while, and people know it by this name.
+		delete(in, "name")
+		delete(in, "one")
+		kept = true
 	}
 	if o := r.Own; in["name"] != nil && argString(l, "one") == "" && o.One == singular(o.Name) {
 		in["one"] = ""
@@ -696,12 +705,16 @@ func (t *addonTrial) here(file *AddonFile, route string, self *Field, in Row, st
 		}
 		for i := range tests {
 			tests[i].Field = name(tests[i].Field, false)
-			for n, word := range tests[i].Values {
-				text, there := choice(named(tests[i].Field), word)
-				if tests[i].Values[n] = text; !there {
-					wrong = cmp.Or(wrong, errPutAway)
+			var values []string
+			for _, word := range tests[i].Values {
+				if text, there := choice(named(tests[i].Field), word); there {
+					values = append(values, text)
 				}
 			}
+			if len(values) == 0 && len(tests[i].Values) > 0 {
+				wrong = cmp.Or(wrong, errPutAway)
+			}
+			tests[i].Values = values
 		}
 		var list []any
 		json.Unmarshal(encode(tests), &list)
@@ -856,6 +869,11 @@ func (t *addonTrial) field(x Row) error {
 		}
 		maps.Copy(in, next)
 	}
+	if was == nil && in["label"] != nil && in["label"] != f.Label {
+		// It was gone for a while, and people know it by this name.
+		delete(in, "label")
+		kept = true
+	}
 	if in["label"] != nil && argString(x, "description") == "" && f.Description == f.Label {
 		in["description"] = ""
 	}
@@ -993,7 +1011,12 @@ func (t *addonTrial) archiving(fields []Row, together map[string]bool) []func() 
 		out = append(out, func() error {
 			route := t.route(argString(x, "on"))
 			f, r := t.fieldOf(route, argString(x, "key")), t.b.resource(route)
-			if f == nil || f.Own.Archived != "" || together[route] || r == nil || r.Own != nil && r.Own.Archived != "" {
+			if f == nil || f.Own.Archived != "" || together[route] || r == nil {
+				return nil
+			}
+			// A list in the archive keeps its fields, except for one that this
+			// version does not have any more.
+			if t.aside[f.Name] == "" && r.Own != nil && r.Own.Archived != "" {
 				return nil
 			}
 			if _, e := t.b.changeOwn(Row{"op": "archive", "field": f.Name}); e != nil {
@@ -1076,7 +1099,7 @@ func (t *addonTrial) bring() error {
 	// A list that comes back has its fields from before.
 	for route, list := range t.b.snapshotModel().own().Fields {
 		r := t.b.resource(route)
-		if r == nil || r.Own == nil || !strings.HasPrefix(r.Own.Addon, t.mark("")) {
+		if r == nil || r.Own == nil || !t.back[route] {
 			continue
 		}
 		_, on, _ := strings.Cut(r.Own.Addon, "/")
@@ -1091,6 +1114,10 @@ func (t *addonTrial) bring() error {
 	}
 	if e := t.away(lists, fields); e != nil {
 		return e
+	}
+	// No name keeps the mark of this trial.
+	if bytes.Contains(encode(t.b.snapshotModel().own()), []byte(`\u0000`)) {
+		return fmt.Errorf("this version cannot take the place of the one in use")
 	}
 	slices.SortStableFunc(t.steps, func(x, y addonStep) int {
 		last := func(s addonStep) int { return slices.Index([]string{"away", "yours", "keep", "norole"}, s.Do) }
