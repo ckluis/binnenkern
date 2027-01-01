@@ -3242,6 +3242,7 @@
   "{1} has to be a text",
   "{1} has to be after {2}, when {3} ends",
   "{1} has to be at least {2}",
+  "{1} has to be later, because this waits for something that you cannot open",
   "{1} has to sign in again after a change.",
   "{1} has use on {2} that is not billed yet. Choose that day or a later one, or remove that use",
   "{1} has use that is not billed yet. Add another line instead",

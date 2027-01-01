@@ -137,17 +137,32 @@ func (a *Engine) keepsPlan(s *State, r Resource, before, x, input Row) error {
 			x[start.Key] = until
 		}
 	}
+	if b := p.First; b != nil && before != nil && p.Whole != "" && before[r.field(p.Whole).Key] != x[r.field(p.Whole).Key] {
+		// The first plan is that of the whole it was in.
+		delete(x, r.field(b.Start).Key)
+		delete(x, r.field(b.End).Key)
+	}
 	if p.Ties && before != nil && !a.finished(p, &r, x) && (before[start.Key] != x[start.Key] || before[end.Key] != x[end.Key]) {
 		from, _ := p.spanOf(&r, x)
+		was, _ := p.spanOf(&r, before)
 		for _, w := range a.awaits(s, &r, p, x) {
 			first := s.find(r.Route, w.id)
 			if !w.tie || first == nil || from == "" || !p.bound(&r, x, w) || a.finished(p, &r, first) {
 				continue
 			}
-			// Somebody may not be able to open the other one, so only its number.
-			if _, until := p.spanOf(&r, first); from <= until {
-				return fmt.Errorf("%s has to be after %s, when %s ends", start.Label, until, numberOf(&r, w.id))
+			// Dates that did not fit before do not have to fit now.
+			_, until := p.spanOf(&r, first)
+			if from > until || was != "" && was <= until && p.bound(&r, before, w) {
+				continue
 			}
+			reader := a
+			for reader.asker != nil {
+				reader = reader.asker
+			}
+			if !reader.reads(r.Route, w.id) {
+				return fmt.Errorf("%s has to be later, because this waits for something that you cannot open", start.Label)
+			}
+			return fmt.Errorf("%s has to be after %s, when %s ends", start.Label, until, numberOf(&r, w.id))
 		}
 	}
 	if p.After == "" {
@@ -175,72 +190,162 @@ func (a *Engine) keepsPlan(s *State, r Resource, before, x, input Row) error {
 	}
 	_, until := p.spanOf(&r, first)
 	if from, _ := p.spanOf(&r, x); until != "" && from != "" && from <= until {
-		return fmt.Errorf("%s has to be after %s, when %s ends", start.Label, until, a.recordTitle(r, first))
+		return fmt.Errorf("%s has to be after %s, when %s ends", start.Label, until, a.openTitle(r, first))
 	}
 	return nil
 }
 
 // pushPlan moves the records that come after x when x now ends too late.
-func (a *Engine) pushPlan(s *State, r Resource, before, x Row) error {
+func (a *Engine) pushPlan(s *State, r Resource, before, x Row, action string) error {
 	p, planned := a.config.Plans[r.Route]
-	if !planned || p.After == "" && !p.Ties || a.finished(p, &r, x) {
+	if !planned || action == planAction || p.After == "" && !p.Ties || a.finished(p, &r, x) {
 		return nil
 	}
 	_, until := p.spanOf(&r, x)
 	if _, was := p.spanOf(&r, before); until == "" || until <= was && !a.finished(p, &r, before) {
 		return nil
 	}
-	if p.After != "" {
-		for _, next := range slices.Clone(s.where(r.Route, r.field(p.After).Key, x["id"])) {
-			if e := a.pushAfter(s, r, p, x, next, false); e != nil {
-				return e
+	return a.pushBehind(s, r, p, num(x["id"]), 0)
+}
+
+// pushBehind moves the records that begin before the one they wait for has
+// ended, and then those behind them. Each moves once, after everything that it
+// waits for has its place. With only, the first step is that record alone.
+func (a *Engine) pushBehind(s *State, r Resource, p Plan, id, only int) error {
+	behind := func(id int) (out []int) {
+		if p.After != "" {
+			for _, x := range s.where(r.Route, r.field(p.After).Key, float64(id)) {
+				out = append(out, num(x["id"]))
 			}
 		}
+		if p.Ties {
+			for _, next := range a.heldUp(s, r.Route, id, true) {
+				if !slices.Contains(out, next) {
+					out = append(out, next)
+				}
+			}
+		}
+		return out
 	}
-	if p.Ties {
-		for _, id := range a.heldUp(s, r.Route, num(x["id"]), true) {
-			if e := a.pushAfter(s, r, p, x, s.find(r.Route, id), true); e != nil {
-				return e
+	// The order in which they move. Old data could hold a circle, in which
+	// each still has one place.
+	var order []int
+	seen := map[int]bool{id: true}
+	var visit func(int)
+	visit = func(at int) {
+		for _, next := range behind(at) {
+			if seen[next] || at == id && only > 0 && next != only {
+				continue
+			}
+			seen[next] = true
+			if x := s.find(r.Route, next); x != nil && !a.finished(p, &r, x) {
+				visit(next)
 			}
 		}
+		order = append(order, at)
+	}
+	visit(id)
+	slices.Reverse(order)
+	waiting := map[int]bool{}
+	for _, next := range order {
+		waiting[next] = true
+	}
+	moved := map[int]bool{id: true}
+	for _, at := range order {
+		delete(waiting, at)
+		next := s.find(r.Route, at)
+		from, last := p.spanOf(&r, next)
+		if at == id || from == "" {
+			continue
+		}
+		until, late := "", false
+		for _, w := range a.awaits(s, &r, p, next) {
+			other := s.find(r.Route, w.id)
+			if other == nil || waiting[w.id] || !p.bound(&r, next, w) || a.finished(p, &r, other) {
+				continue
+			}
+			_, on := p.spanOf(&r, other)
+			until, late = max(until, on), late || moved[w.id] && from <= on
+		}
+		if !late {
+			continue
+		}
+		start, end := r.field(p.Start).Key, r.field(p.End).Key
+		on, _ := dated(until)
+		on = p.workday(on.AddDate(0, 0, 1))
+		values := Row{r.prefix() + "_version": next["version"]}
+		if next[start] != nil {
+			values[p.Start] = dayText(on)
+		}
+		if next[end] != nil {
+			values[p.End] = dayText(p.ending(on, from, last))
+		}
+		if _, e := a.applyOperation(s, r, at, values, false, planAction); e != nil {
+			return fmt.Errorf("%s: %w", a.openTitle(r, next), e)
+		}
+		moved[at] = true
 	}
 	return nil
 }
 
-// pushAfter moves a record that begins before x has ended, to after everything
-// that it waits for.
-func (a *Engine) pushAfter(s *State, r Resource, p Plan, x, next Row, tie bool) error {
-	if x == nil || next == nil || a.finished(p, &r, x) || a.finished(p, &r, next) || !p.bound(&r, next, planWait{num(x["id"]), tie}) {
-		return nil
+// openTitle names a record in a message. Whoever reads it may not be able to
+// open that record, and then sees only its number.
+func (a *Engine) openTitle(r Resource, x Row) string {
+	id, reader := num(x["id"]), a
+	for reader.asker != nil {
+		reader = reader.asker
 	}
-	_, until := p.spanOf(&r, x)
-	from, last := p.spanOf(&r, next)
-	if from == "" || until == "" || from > until {
-		return nil
+	if reader.reads(r.Route, id) {
+		return reader.recordTitle(*reader.resource(r.Route), reader.state.find(r.Route, id))
 	}
-	if p.Ties && a.waitsFor(s, &r, p, num(x["id"]), num(next["id"])) {
-		return nil // Old data could hold a circle.
+	return numberOf(&r, id)
+}
+
+// planOrder puts the changes of a batch that move records on a timeline in the
+// order of their new days, so that a record moves before those that wait for it.
+func (a *Engine) planOrder(changes []any) []any {
+	type move struct {
+		at   int
+		from string
 	}
-	for _, w := range a.awaits(s, &r, p, next) {
-		if other := s.find(r.Route, w.id); other != nil && p.bound(&r, next, w) && !a.finished(p, &r, other) {
-			_, on := p.spanOf(&r, other)
-			until = max(until, on)
+	places, seen := map[string][]move{}, map[string]bool{}
+	for i, raw := range changes {
+		item, _ := raw.(map[string]any)
+		route, _ := item["route"].(string)
+		values, _ := item["values"].(map[string]any)
+		p, planned := a.config.Plans[route]
+		r, id := a.resource(route), num(item["id"])
+		key := fmt.Sprint(route, " ", id)
+		if id > 0 && seen[key] {
+			return changes // Two changes of one record keep their order.
+		}
+		seen[key] = true
+		if !planned || r == nil || id < 1 {
+			continue
+		}
+		_, first := values[p.Start]
+		_, last := values[p.End]
+		x := maps.Clone(a.state.find(route, id))
+		if x == nil || !first && !last {
+			continue
+		}
+		for _, name := range []string{p.Start, p.End} {
+			if v, ok := values[name]; ok {
+				x[r.field(name).Key] = v
+			}
+		}
+		from, _ := p.spanOf(r, x)
+		places[route] = append(places[route], move{i, from})
+	}
+	out := slices.Clone(changes)
+	for _, moves := range places {
+		sorted := slices.Clone(moves)
+		slices.SortStableFunc(sorted, func(x, y move) int { return cmp.Compare(x.from, y.from) })
+		for n, m := range moves {
+			out[m.at] = changes[sorted[n].at]
 		}
 	}
-	start, end := r.field(p.Start).Key, r.field(p.End).Key
-	on, _ := dated(until)
-	on = p.workday(on.AddDate(0, 0, 1))
-	values := Row{r.prefix() + "_version": next["version"]}
-	if next[start] != nil {
-		values[p.Start] = dayText(on)
-	}
-	if next[end] != nil {
-		values[p.End] = dayText(p.ending(on, from, last))
-	}
-	if _, e := a.applyOperation(s, r, num(next["id"]), values, false, planAction); e != nil {
-		return fmt.Errorf("%s: %w", a.recordTitle(r, next), e)
-	}
-	return nil
+	return out
 }
 func (p Plan) workday(t time.Time) time.Time {
 	for p.Weekdays && (t.Weekday() == time.Saturday || t.Weekday() == time.Sunday) {

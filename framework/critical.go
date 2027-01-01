@@ -147,7 +147,9 @@ func (p Plan) workdays(from, until string) int {
 }
 
 // mostCritical is how many records the longest chain is looked for in.
-const mostCritical = 5000
+// It is less for a list that stays in the database, which answers one question
+// at a time.
+const mostCritical, mostCriticalFar = 5000, 500
 
 type planNode struct {
 	from, until  string
@@ -156,6 +158,11 @@ type planNode struct {
 	waits        []planWait
 	behind       []int
 	now          bool
+	// Promise marks one with only a last day, which no relation moves.
+	promise bool
+	// Overlap is how many days it moves at once as soon as it has to move,
+	// because it begins before something that it waits for has ended.
+	overlap int
 	// Driver is what this one waits for the longest, and critical the chain of
 	// those up to the record that ends last.
 	driver   int
@@ -181,9 +188,12 @@ func (a *Engine) critical(r *Resource, p Plan, bars []Bar) map[int]*planNode {
 		add(b.ID)
 	}
 	whole, after := r.field(p.Whole), r.field(p.After)
-	wholes := map[int]bool{}
+	wholes, most := map[int]bool{}, mostCritical
+	if a.state.far(r.Route) != nil || p.Ties && main.state.far(main.config.Relations[r.Route].List) != nil {
+		most = mostCriticalFar
+	}
 	for i := 0; i < len(list); i++ {
-		if len(list) > mostCritical {
+		if len(list) > most {
 			return nil
 		}
 		id := list[i]
@@ -200,6 +210,7 @@ func (a *Engine) critical(r *Resource, p Plan, bars []Bar) map[int]*planNode {
 			}
 		}
 		n.waits = a.awaits(&main.state, r, p, x)
+		n.promise = !p.bound(r, x, planWait{tie: true})
 		for _, w := range n.waits {
 			add(w.id)
 		}
@@ -240,11 +251,15 @@ func (a *Engine) critical(r *Resource, p Plan, bars []Bar) map[int]*planNode {
 					continue
 				}
 				if !loose {
+					linked[key(id)], linked[key(w.id)] = true, true
+					if w.tie && n.promise {
+						continue
+					}
 					if last := nodes[n.driver]; last == nil || before.until > last.until {
 						n.driver = w.id
 					}
 					before.behind = append(before.behind, id)
-					linked[key(id)], linked[key(w.id)] = true, true
+					n.overlap = max(n.overlap, 1-p.workdays(before.until, n.from))
 				} else if n.whole == 0 && before.whole == 0 {
 					parent[root(id)] = root(w.id)
 				}
@@ -269,7 +284,13 @@ func (a *Engine) critical(r *Resource, p Plan, bars []Bar) map[int]*planNode {
 		n.now = true
 		least := p.workdays(n.until, ends[key(id)])
 		for _, next := range n.behind {
-			least = min(least, max(0, p.workdays(n.until, nodes[next].from)-1)+spare(next))
+			// Until the next one begins nothing moves. Then it may move further
+			// than that, when it did not fit already.
+			room, after := p.workdays(n.until, nodes[next].from)-1, spare(next)
+			if nodes[next].overlap > after {
+				after = 0
+			}
+			least = min(least, room+after)
 		}
 		n.spare, n.known, n.now = max(0, least), true, false
 		return n.spare

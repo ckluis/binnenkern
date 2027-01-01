@@ -3528,5 +3528,6 @@
   "expected keep or forget": "verwacht: keep of forget",
   "there is no first plan": "er is geen eerste plan",
   "these dates are the first plan already, or nothing has a date": "deze datums zijn het eerste plan al, of niets heeft een datum",
-  "{1} waits for {2}": "{1} wacht op {2}"
+  "{1} waits for {2}": "{1} wacht op {2}",
+  "{1} has to be later, because this waits for something that you cannot open": "{1} moet later zijn, want dit wacht op iets dat je niet kunt openen"
 }

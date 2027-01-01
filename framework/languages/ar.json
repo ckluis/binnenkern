@@ -3178,5 +3178,6 @@
   "expected keep or forget": "المتوقع keep أو forget",
   "there is no first plan": "لا توجد خطة أولى",
   "these dates are the first plan already, or nothing has a date": "هذه التواريخ هي الخطة الأولى بالفعل، أو لا شيء له تاريخ",
-  "{1} waits for {2}": "{1} ينتظر {2}"
+  "{1} waits for {2}": "{1} ينتظر {2}",
+  "{1} has to be later, because this waits for something that you cannot open": "يجب أن يكون {1} لاحقًا، لأن هذا ينتظر شيئًا لا يمكنك فتحه"
 }

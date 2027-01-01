@@ -443,7 +443,7 @@ func (a *Engine) applyOperation(s *State, r Resource, id int, input Row, runRule
 			return nil, err
 		}
 	}
-	if err := a.pushPlan(s, r, before, x); err != nil {
+	if err := a.pushPlan(s, r, before, x, action); err != nil {
 		return nil, err
 	}
 	if err := a.rounds(s, r, before, x, create); err != nil {
@@ -531,7 +531,8 @@ func (a *Engine) batch(in Row) error {
 	if len(changes) == 0 || len(changes) > 500 {
 		return fmt.Errorf("expected 1 to 500 changes")
 	}
-	for _, raw := range changes {
+	own := map[string]bool{}
+	for _, raw := range a.planOrder(changes) {
 		item, _ := raw.(map[string]any)
 		name, _ := item["route"].(string)
 		r := a.resource(name)
@@ -561,6 +562,16 @@ func (a *Engine) batch(in Row) error {
 		if props == nil {
 			return fmt.Errorf("missing values")
 		}
+		// An earlier change of this batch may have moved this one along on a
+		// timeline. That is no change by somebody else.
+		key, version := fmt.Sprint(name, " ", id), r.prefix()+"_version"
+		if _, planned := a.config.Plans[name]; planned && id > 0 && !own[key] {
+			if was, now := a.state.find(name, id), s.find(name, id); was != nil && now != nil && props[version] == was["version"] {
+				props = maps.Clone(props)
+				props[version] = now["version"]
+			}
+		}
+		own[key] = true
 		if _, e := a.applyDocument(&s, *r, id, props, true, ""); e != nil {
 			return e
 		}

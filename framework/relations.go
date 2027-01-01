@@ -186,7 +186,7 @@ func (a *Engine) relate(s *State, route string, id, other int, word string, remo
 	if k.Holds {
 		a.holdBack(s, route, to)
 		if p := a.config.Plans[route]; p.Ties && !remove {
-			if e := a.pushAfter(s, r, p, s.find(route, from), s.find(route, to), true); e != nil {
+			if e := a.pushBehind(s, r, p, from, to); e != nil {
 				return e
 			}
 		}
