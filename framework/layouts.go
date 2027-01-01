@@ -443,6 +443,11 @@ func (s *State) remember(before, after custom, at, by, message string) {
 		past = append(past, OwnVersion{ID: 1, Message: "Before the first change", Custom: before})
 	}
 	past = append(past, OwnVersion{ID: past[len(past)-1].ID + 1, At: at, By: by, Message: message, Custom: after})
+	// Files that wait in the catalogue are kept once. Going back needs only
+	// those in use.
+	for i := range past {
+		past[i].Custom.Addons = withoutOffers(past[i].Custom.Addons)
+	}
 	s.Past = past[max(0, len(past)-mostOwnVersions):]
 }
 
@@ -526,7 +531,9 @@ func (a *Engine) mixed(now, then custom) custom {
 	for key, x := range now.Addons {
 		if y, there := old.Addons[key]; there {
 			// The file that was added since is in the catalogue again.
-			y.Offer = cmp.Or(x.Offer, y.Offer)
+			if y.Offer = cmp.Or(x.Offer, y.Offer); y.Offer == nil && x.Used != nil && (y.Used == nil || y.Used.Version < x.Used.Version) {
+				y.Offer = x.Used
+			}
 			x = y
 		} else if x.active() {
 			// Its lists and fields go away below, and can come back.
@@ -585,3 +592,15 @@ func (a *Engine) mixed(now, then custom) custom {
 
 // ownNow is when a change of an administrator was made.
 func (a *Engine) ownNow() string { return a.now().UTC().Format(time.RFC3339) }
+
+func withoutOffers(all map[string]Addon) map[string]Addon {
+	if len(all) == 0 {
+		return nil
+	}
+	out := map[string]Addon{}
+	for key, x := range all {
+		x.Offer = nil
+		out[key] = x
+	}
+	return out
+}

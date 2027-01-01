@@ -1,8 +1,10 @@
 package binnenkern
 
 import (
+	"bytes"
 	"cmp"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"maps"
@@ -52,7 +54,7 @@ func (x Addon) active() bool { return x.Used != nil && x.Removed == "" }
 
 const (
 	mostAddons     = 100
-	mostAddonBytes = 256 * 1024
+	mostAddonBytes = 128 * 1024
 	// addonFolder is where the application keeps its catalogue.
 	addonFolder = "addons"
 )
@@ -132,6 +134,29 @@ func readAddon(data []byte) (*AddonFile, error) {
 		}
 		if e := check(in, addonFieldKeys, on, "label"); e != nil {
 			return nil, e
+		}
+		if v, given := in["choices"]; given {
+			list, ok := v.([]any)
+			if text, line := v.(string); line {
+				for one := range strings.SplitSeq(text, "\n") {
+					list = append(list, one)
+				}
+				ok = true
+			}
+			names := []any{}
+			for _, one := range list {
+				if row, named := one.(map[string]any); named {
+					one = row["name"]
+				}
+				text, word := one.(string)
+				if ok = ok && word; strings.TrimSpace(text) != "" {
+					names = append(names, strings.Join(strings.Fields(text), " "))
+				}
+			}
+			if !ok {
+				return nil, fmt.Errorf("the choices of %s are not a list of texts", argString(in, "key"))
+			}
+			in["choices"] = names
 		}
 		if in["kind"] == "formula" && argString(in, "formula") == "" {
 			return nil, fmt.Errorf("%s has no calculation", argString(in, "key"))
@@ -238,7 +263,13 @@ func (a *Engine) tryAddon(file *AddonFile, x Addon) *addonTrial {
 	b := &Engine{config: a.config, model: a.model, opt: a.opt, state: a.state, db: a.db, actor: a.actor, version: a.version, tries: true}
 	return &addonTrial{b: b, file: file, base: x.Used, again: x.Used != nil && x.Removed != "", fresh: map[string]bool{}}
 }
-func (t *addonTrial) say(s addonStep) { t.steps = append(t.steps, s) }
+func (t *addonTrial) say(s addonStep) {
+	if s.Do != "yours" || !slices.ContainsFunc(t.steps, func(x addonStep) bool {
+		return x.Do == s.Do && x.What == s.What && x.Name == s.Name && x.Where == s.Where
+	}) {
+		t.steps = append(t.steps, s)
+	}
+}
 func (t *addonTrial) mark(key string) string {
 	return t.file.Addon + "/" + key
 }
@@ -279,30 +310,112 @@ func (t *addonTrial) name(route, word string) string {
 	return word
 }
 
+var (
+	// errPutAway is of a part that needs another one which an administrator put
+	// away. The rest goes on without it.
+	errPutAway = errors.New("it needs something that is in the archive")
+	// errNotYet is of a part that has to wait for another one.
+	errNotYet = errors.New("it needs something that this add-on does not bring")
+)
+
+// needs gives the name of a field that another one uses. The field can be part
+// of the file and not be here yet, or not any more.
+func (t *addonTrial) needs(route string, x Row) (string, error) {
+	key, on := argString(x, "key"), argString(x, "on")
+	f := t.fieldOf(route, key)
+	if f != nil && f.Own.Archived == "" {
+		return f.Name, nil
+	}
+	if !t.again && t.base.field(on, key) != nil {
+		return "", errPutAway
+	}
+	return "", errNotYet
+}
+
 // known leaves out roles that this application does not have.
 func (t *addonTrial) known(role string) bool {
 	_, ok := t.b.config.Policies[role]
 	return ok
 }
 
+// addonGroups are settings that say something together.
+var addonGroups = [][]string{{"required", "needed", "when", "any"}, {"depends", "allows"}, {"lowest", "highest"}}
+
+// groupOf has all settings that go along with one.
+func groupOf(key string) []string {
+	for _, g := range addonGroups {
+		if slices.Contains(g, key) {
+			return g
+		}
+	}
+	return []string{key}
+}
+
 // changedKeys are the settings that differ from the version before. What the
 // maker left alone stays as an administrator has it now.
-func changedKeys(now, was Row, but ...[]string) Row {
-	out := Row{}
+func changedKeys(now, was Row, but ...[]string) [][]string {
 	skip := slices.Concat(but...)
-	for key, v := range now {
-		if !slices.Contains(skip, key) && !bytesEqual(v, was[key]) {
-			out[key] = v
-		}
+	keys := map[string]bool{}
+	for key := range now {
+		keys[key] = true
 	}
 	for key := range was {
-		if _, still := now[key]; !still && !slices.Contains(skip, key) {
-			if out[key] = nil; key == "needed" {
-				out[key] = ""
-			}
+		keys[key] = true
+	}
+	var out [][]string
+	done := map[string]bool{}
+	for _, key := range sortedKeys(keys) {
+		if done[key] || slices.Contains(skip, key) || bytesEqual(now[key], was[key]) {
+			continue
 		}
+		g := groupOf(key)
+		for _, k := range g {
+			done[k] = true
+		}
+		out = append(out, g)
 	}
 	return out
+}
+
+// picked takes some settings. One that is not there gets its usual value.
+func picked(x Row, keys []string) Row {
+	out := Row{}
+	for _, key := range keys {
+		out[key] = x[key]
+	}
+	return out
+}
+
+// copy is a trial within the trial.
+func (t *addonTrial) copy() *Engine {
+	return &Engine{config: t.b.config, model: t.b.model, opt: t.b.opt, state: t.b.state, db: t.b.db, actor: t.b.actor, version: t.b.version, tries: true}
+}
+
+// asMade tells whether a part still has the settings that the version before
+// gave it. Filling those in again then changes nothing.
+func (t *addonTrial) asMade(route, name string, in Row) bool {
+	b := t.copy()
+	look := func() any {
+		if name == "" {
+			return b.resource(route).Own
+		}
+		for _, f := range b.snapshotModel().own().Fields[route] {
+			if f.Name == name {
+				return f
+			}
+		}
+		return nil
+	}
+	was := encode(look())
+	var e error
+	if in["op"] = "change"; name == "" {
+		in["list"] = route
+		_, e = b.changeLists(in)
+	} else {
+		in["field"] = name
+		_, e = b.changeOwn(in)
+	}
+	return e == nil && bytes.Equal(was, encode(look()))
 }
 
 func (t *addonTrial) lists() error {
@@ -367,8 +480,30 @@ func (t *addonTrial) lists() error {
 			}
 			t.say(addonStep{Do: "restore", What: "list", Name: r.Own.Name})
 		}
-		in := changedKeys(l, was, addonOnceKeys, addonViewKeys)
-		drop(in)
+		// A picture or heading that is not here counts as none.
+		here := func(x Row, keys []string) Row {
+			in := picked(x, keys)
+			for key, have := range map[string][]string{"icon": c.Icons, "place": c.Places} {
+				if text := argString(in, key); text != "" && !slices.Contains(have, text) {
+					in[key] = ""
+				}
+			}
+			return in
+		}
+		in, kept := Row{}, false
+		for _, keys := range changedKeys(l, was, addonOnceKeys, addonViewKeys) {
+			if was != nil && !t.asMade(r.Route, "", here(was, keys)) {
+				kept = true
+				continue
+			}
+			maps.Copy(in, here(l, keys))
+		}
+		if o := r.Own; in["name"] != nil && argString(l, "one") == "" && o.One == singular(o.Name) {
+			in["one"] = ""
+		}
+		if kept {
+			t.say(addonStep{Do: "yours", What: "list", Name: r.Own.Name})
+		}
 		if len(in) == 0 {
 			continue
 		}
@@ -406,15 +541,61 @@ func (t *addonTrial) markField(route, name, key string) error {
 	return t.b.redefine(own, "")
 }
 
-// here writes the settings of a field with the names that count here.
-func (t *addonTrial) here(route string, in Row) error {
+// here writes the settings of a field with the names that count here. With
+// strict, all that it needs has to be there.
+func (t *addonTrial) here(file *AddonFile, route string, in Row, strict bool) error {
 	delete(in, "key")
 	delete(in, "on")
+	// find looks for a field of the file, by its key and then by its label.
+	find := func(word string, label bool) Row {
+		for _, by := range []string{"key", "label"} {
+			for _, f := range file.Fields {
+				if (by == "key" || label) && strings.EqualFold(argString(f, by), word) && t.route(argString(f, "on")) == route {
+					return f
+				}
+			}
+		}
+		return nil
+	}
+	var wrong error
+	name := func(word string, label bool) string {
+		x := find(word, label)
+		if x == nil {
+			return word
+		}
+		if !strict {
+			return t.name(route, argString(x, "key"))
+		}
+		name, e := t.needs(route, x)
+		wrong = cmp.Or(wrong, e)
+		return name
+	}
+	// An administrator can have given a choice another name.
+	choice := func(field, word string) string {
+		for _, f := range t.b.snapshotModel().own().Fields[route] {
+			if f.Name == field {
+				return renamedChoice(&f, word)
+			}
+		}
+		return word
+	}
 	if to := argString(in, "to"); to != "" {
-		in["to"] = t.route(to)
+		if in["to"] = t.route(to); strict && file.list(to) != nil {
+			if r := t.listOf(to); r == nil || r.Own.Archived != "" {
+				return errPutAway
+			}
+		}
 	}
 	if by := argString(in, "depends"); by != "" {
-		in["depends"] = t.name(route, by)
+		by = name(by, false)
+		in["depends"] = by
+		if allows, ok := in["allows"].(map[string]any); ok {
+			next := map[string]any{}
+			for word, v := range allows {
+				next[choice(by, word)] = v
+			}
+			in["allows"] = next
+		}
 	}
 	if v := in["when"]; v != nil {
 		var tests []automationTest
@@ -422,22 +603,22 @@ func (t *addonTrial) here(route string, in Row) error {
 			return fmt.Errorf("the conditions are not complete")
 		}
 		for i := range tests {
-			tests[i].Field = t.name(route, tests[i].Field)
+			tests[i].Field = name(tests[i].Field, false)
+			for n, word := range tests[i].Values {
+				tests[i].Values[n] = choice(tests[i].Field, word)
+			}
 		}
 		var list []any
 		json.Unmarshal(encode(tests), &list)
 		in["when"] = list
 	}
 	if text := argString(in, "formula"); text != "" {
-		// A calculation names fields by their label or by their key.
 		in["formula"] = formulaLabel.ReplaceAllStringFunc(text, func(m string) string {
 			word := strings.TrimSpace(m[1 : len(m)-1])
-			for _, f := range t.file.Fields {
-				if t.route(argString(f, "on")) == route && (f["key"] == word || strings.EqualFold(argString(f, "label"), word)) {
-					return "[" + t.name(route, argString(f, "key")) + "]"
-				}
+			if find(word, true) == nil {
+				return m
 			}
-			return m
+			return "[" + name(word, true) + "]"
 		})
 	}
 	for _, key := range []string{"seen", "changed"} {
@@ -445,25 +626,27 @@ func (t *addonTrial) here(route string, in Row) error {
 			in[key] = leaving(wordsIn(v), func(role string) bool { return !t.known(role) })
 		}
 	}
-	return nil
+	return wrong
+}
+
+// renamedChoice is what a choice is called by now.
+func renamedChoice(f *Field, word string) string {
+	for _, x := range f.Own.Renames {
+		if x.From == word {
+			word = x.To
+		}
+	}
+	return word
 }
 
 // choices are those of a new version, with what people here added, took out or
 // gave another name.
 func (t *addonTrial) choices(f *Field, now, was Row) []any {
-	renamed := func(word string) string {
-		for _, x := range f.Own.Renames {
-			if x.From == word {
-				word = x.To
-			}
-		}
-		return word
-	}
 	read := func(in Row) []string {
 		list, _ := in["choices"].([]any)
 		out := []string{}
 		for _, one := range list {
-			out = append(out, renamed(strings.Join(strings.Fields(plain(one)), " ")))
+			out = append(out, renamedChoice(f, plain(one)))
 		}
 		return out
 	}
@@ -505,7 +688,10 @@ func (t *addonTrial) field(x Row) error {
 	}
 	if f == nil {
 		in := maps.Clone(x)
-		if e := t.here(route, in); e != nil {
+		if e := t.here(t.file, route, in, true); errors.Is(e, errPutAway) {
+			t.say(addonStep{Do: "keep", What: "field", Name: label, Where: r.plural()})
+			return nil
+		} else if e != nil {
 			return e
 		}
 		in["op"], in["resource"] = "add", route
@@ -517,30 +703,17 @@ func (t *addonTrial) field(x Row) error {
 			return e
 		}
 		step := addonStep{Do: "add", What: "field", Name: label, Where: r.plural(), Kind: kindOf(argString(x, "kind")).label}
-		if own := t.fieldOf(route, key).Own; own.Limited {
-			step.Roles = map[string]string{}
-			for _, role := range own.Seen {
-				step.Roles[role] = "read"
-			}
-		}
+		step.Roles = seenBy(in)
 		t.say(step)
 		return nil
 	}
+	another := f.Own.Kind != argString(x, "kind") || f.Ref != t.route(argString(x, "to")) || x["personal"] == true && !f.Own.Personal ||
+		f.Own.Kind == "formula" && f.money() && x["result"] == "number"
 	for _, word := range addonFixedKeys {
-		if was != nil && !bytesEqual(x[word], was[word]) {
-			return fmt.Errorf("this version makes another kind of field of it, and that needs another key")
-		}
+		another = another || was != nil && !bytesEqual(x[word], was[word])
 	}
-	in := changedKeys(x, was, addonOnceKeys, addonFixedKeys, []string{"choices", "seen", "changed"})
-	if !bytesEqual(x["choices"], was["choices"]) {
-		in["choices"] = t.choices(f, x, was)
-	}
-	// Who sees it only counts when that is new.
-	if in["limited"] == true && !f.Own.Limited {
-		in["seen"] = x["seen"]
-	}
-	if in["guarded"] == true && !f.Own.Guarded {
-		in["changed"] = x["changed"]
+	if another {
+		return fmt.Errorf("this version makes another kind of field of it, and that needs another key")
 	}
 	if f.Own.Archived != "" {
 		if _, e := t.b.changeOwn(Row{"op": "restore", "field": f.Name}); e != nil {
@@ -548,30 +721,82 @@ func (t *addonTrial) field(x Row) error {
 		}
 		t.say(addonStep{Do: "restore", What: "field", Name: f.Label, Where: r.plural()})
 	}
+	in, kept := Row{}, false
+	for _, keys := range changedKeys(x, was, addonOnceKeys, addonFixedKeys, []string{"choices", "limited", "seen", "guarded", "changed"}) {
+		if was != nil {
+			made := picked(was, keys)
+			if keys[0] == "description" && argString(was, "description") == "" && f.Description == was["label"] {
+				// Without words of its own it has the name from before.
+				made["description"] = was["label"]
+			}
+			if e := t.here(t.base, route, made, false); e != nil || !t.asMade(route, f.Name, made) {
+				kept = true
+				continue
+			}
+		}
+		next := picked(x, keys)
+		if e := t.here(t.file, route, next, true); errors.Is(e, errPutAway) {
+			kept = true
+			continue
+		} else if e != nil {
+			return e
+		}
+		maps.Copy(in, next)
+	}
+	if in["label"] != nil && argString(x, "description") == "" && f.Description == f.Label {
+		in["description"] = ""
+	}
+	if !bytesEqual(x["choices"], was["choices"]) {
+		in["choices"] = t.choices(f, x, was)
+	}
+	// A new version can keep a field from people, and never opens one up. Who
+	// may see or change it is up to the administrator after that.
+	for key, who := range map[string]string{"limited": "seen", "guarded": "changed"} {
+		if x[key] == true && was[key] != true && !(key == "limited" && f.Own.Limited || key == "guarded" && f.Own.Guarded) {
+			in[key], in[who] = true, leaving(wordsIn(x[who]), func(role string) bool { return !t.known(role) })
+		}
+	}
+	if kept {
+		t.say(addonStep{Do: "yours", What: "field", Name: f.Label, Where: r.plural()})
+	}
 	if len(in) == 0 {
 		return nil
-	}
-	if e := t.here(route, in); e != nil {
-		return e
 	}
 	in["op"], in["field"] = "change", f.Name
 	if _, e := t.b.changeOwn(in); e != nil {
 		return e
 	}
-	t.say(addonStep{Do: "change", What: "field", Name: f.Label, Where: r.plural()})
+	t.say(addonStep{Do: "change", What: "field", Name: f.Label, Where: r.plural(), Roles: seenBy(in)})
 	return nil
+}
+
+// seenBy names the roles that a field is for from now on.
+func seenBy(in Row) map[string]string {
+	if in["limited"] != true {
+		return nil
+	}
+	out := map[string]string{}
+	for _, role := range wordsIn(in["seen"]) {
+		out[role] = "read"
+	}
+	return out
 }
 
 // inTurn does what can be done, and tries the rest again as long as that helps.
 // A calculation can come before the numbers that it needs.
-func inTurn[T any](list []T, do func(T) error) error {
+func (t *addonTrial) inTurn(list []func() error) error {
 	for len(list) > 0 {
-		var left []T
+		var left []func() error
 		var first error
-		for _, x := range list {
-			if e := do(x); e != nil {
-				first = cmp.Or(first, e)
-				left = append(left, x)
+		for _, do := range list {
+			config, model, said := t.b.config, t.b.model, len(t.steps)
+			if e := do(); e != nil {
+				// Half of it does not count.
+				t.b.config, t.b.model, t.steps = config, model, t.steps[:said]
+				if first == nil || errors.Is(first, errNotYet) {
+					first = e
+				}
+				left = append(left, do)
 			}
 		}
 		if len(left) == len(list) {
@@ -582,14 +807,17 @@ func inTurn[T any](list []T, do func(T) error) error {
 	return nil
 }
 
-func (t *addonTrial) fields() error {
-	e := inTurn(t.file.Fields, func(x Row) error {
-		if e := t.field(x); e != nil {
-			return fmt.Errorf("%s: %w", cmp.Or(argString(x, "label"), argString(x, "key")), e)
-		}
-		return nil
-	})
-	if e != nil {
+func (t *addonTrial) fields(gone []Row) error {
+	list := t.archiving(gone, nil)
+	for _, x := range t.file.Fields {
+		list = append(list, func() error {
+			if e := t.field(x); e != nil {
+				return fmt.Errorf("%s: %w", cmp.Or(argString(x, "label"), argString(x, "key")), e)
+			}
+			return nil
+		})
+	}
+	if e := t.inTurn(list); e != nil {
 		return e
 	}
 	for _, l := range t.file.Lists {
@@ -614,12 +842,25 @@ func (t *addonTrial) fields() error {
 		if t.fresh[route] {
 			was = nil
 		}
-		for _, word := range addonViewKeys {
-			if text := argString(l, word); text != argString(was, word) {
-				if in[word] = text; word != "opens" && text != "" {
-					in[word] = t.name(route, text)
-				}
+		now := map[string]string{"opens": r.Own.Opens, "lanes": r.Own.Lanes, "day": r.Own.Day, "until": r.Own.Until}
+		here := func(x Row, word string) string {
+			text := argString(x, word)
+			if word == "opens" && text == "list" {
+				return ""
+			} else if word == "opens" || text == "" {
+				return text
 			}
+			return t.name(route, text)
+		}
+		for _, word := range addonViewKeys {
+			if argString(l, word) == argString(was, word) {
+				continue
+			}
+			if was != nil && now[word] != here(was, word) {
+				t.say(addonStep{Do: "yours", What: "list", Name: r.Own.Name})
+				continue
+			}
+			in[word] = here(l, word)
 		}
 		if len(in) > 0 {
 			in["op"], in["list"] = "change", route
@@ -631,6 +872,27 @@ func (t *addonTrial) fields() error {
 	return nil
 }
 
+// archiving has a step for each field that goes into the archive. What stands on
+// a list goes and comes back with that list.
+func (t *addonTrial) archiving(fields []Row, together map[string]bool) []func() error {
+	var out []func() error
+	for _, x := range fields {
+		out = append(out, func() error {
+			route := t.route(argString(x, "on"))
+			f, r := t.fieldOf(route, argString(x, "key")), t.b.resource(route)
+			if f == nil || f.Own.Archived != "" || together[route] || r == nil || r.Own != nil && r.Own.Archived != "" {
+				return nil
+			}
+			if _, e := t.b.changeOwn(Row{"op": "archive", "field": f.Name}); e != nil {
+				return e
+			}
+			t.say(addonStep{Do: "away", What: "field", Name: f.Label, Where: t.b.labelOf(route)})
+			return nil
+		})
+	}
+	return out
+}
+
 // away archives parts of the add-on together. Their records and values stay.
 func (t *addonTrial) away(lists, fields []Row) error {
 	together := map[string]bool{}
@@ -639,36 +901,22 @@ func (t *addonTrial) away(lists, fields []Row) error {
 			together[r.Route] = true
 		}
 	}
-	e := inTurn(fields, func(x Row) error {
-		route := t.route(argString(x, "on"))
-		f := t.fieldOf(route, argString(x, "key"))
-		// What stands on a list goes and comes back with that list.
-		if f == nil || f.Own.Archived != "" || together[route] {
-			return nil
+	return t.inTurn(append(t.archiving(fields, together), func() error {
+		own := t.b.snapshotModel().own()
+		for i, r := range own.Lists {
+			if !together[r.Route] {
+				continue
+			}
+			if by := own.linking(t.b, r.Route, together); by != "" {
+				return fmt.Errorf("%s: %s links to this list. Archive that field first", r.Own.Name, by)
+			}
+			o := *r.Own
+			o.Archived = t.b.day(0)
+			own.Lists[i].Own = &o
+			t.say(addonStep{Do: "away", What: "list", Name: o.Name})
 		}
-		if _, e := t.b.changeOwn(Row{"op": "archive", "field": f.Name}); e != nil {
-			return e
-		}
-		t.say(addonStep{Do: "away", What: "field", Name: f.Label, Where: t.b.labelOf(route)})
-		return nil
-	})
-	if e != nil || len(together) == 0 {
-		return e
-	}
-	own := t.b.snapshotModel().own()
-	for i, r := range own.Lists {
-		if !together[r.Route] {
-			continue
-		}
-		if by := own.linking(t.b, r.Route, together); by != "" {
-			return fmt.Errorf("%s: %s links to this list. Archive that field first", r.Own.Name, by)
-		}
-		o := *r.Own
-		o.Archived = t.b.day(0)
-		own.Lists[i].Own = &o
-		t.say(addonStep{Do: "away", What: "list", Name: o.Name})
-	}
-	return t.b.redefine(own, "")
+		return t.b.redefine(own, "")
+	}))
 }
 
 // add brings in the version of the file, whatever was there before.
@@ -676,20 +924,28 @@ func (t *addonTrial) add() error {
 	if len(t.file.Lists) > 0 && t.b.config.OwnFields.Lists == nil {
 		return fmt.Errorf("this application has no room for lists of your own")
 	}
+	var lists, fields []Row
+	if t.base != nil {
+		lists = slices.DeleteFunc(slices.Clone(t.base.Lists), func(x Row) bool { return t.file.list(argString(x, "key")) != nil })
+		fields = slices.DeleteFunc(slices.Clone(t.base.Fields), func(x Row) bool { return t.file.field(argString(x, "on"), argString(x, "key")) != nil })
+		// What goes makes room for something with the same name. What is still in
+		// use goes later, when the rest has changed.
+		t.away(lists, fields)
+	}
 	if e := t.lists(); e != nil {
 		return e
 	}
-	if e := t.fields(); e != nil {
+	if e := t.fields(fields); e != nil {
 		return e
 	}
-	if t.base == nil {
-		return nil
+	if e := t.away(lists, fields); e != nil {
+		return e
 	}
-	gone := func(list []Row, now func(Row) Row) []Row {
-		return slices.DeleteFunc(slices.Clone(list), func(x Row) bool { return now(x) != nil })
-	}
-	return t.away(gone(t.base.Lists, func(x Row) Row { return t.file.list(argString(x, "key")) }),
-		gone(t.base.Fields, func(x Row) Row { return t.file.field(argString(x, "on"), argString(x, "key")) }))
+	slices.SortStableFunc(t.steps, func(x, y addonStep) int {
+		last := func(s addonStep) int { return slices.Index([]string{"away", "yours", "keep", "norole"}, s.Do) }
+		return last(x) - last(y)
+	})
+	return nil
 }
 
 // changeAddons puts a file in the catalogue, and adds, renews or takes away an
@@ -726,6 +982,9 @@ func (a *Engine) changeAddons(in Row) (Row, error) {
 		}
 		if x.Used != nil && file.Version <= x.Used.Version {
 			return nil, fmt.Errorf("version %d of %s is here already", x.Used.Version, x.Used.Name)
+		}
+		if x.Offer != nil && file.Version == x.Offer.Version && !bytesEqual(file, x.Offer) {
+			return nil, fmt.Errorf("version %d of %s is here already", x.Offer.Version, x.Offer.Name)
 		}
 		x.Offer = file
 		own.Addons[file.Addon] = x
@@ -849,12 +1108,24 @@ func (a *Engine) addons(open ...string) Row {
 		for _, name := range []string{"adds", "addsNo", "removes", "removesNo"} {
 			shown[name] = nil
 		}
+		for _, name := range []string{"addsOK", "removesOK"} {
+			shown[name] = false
+		}
 		if first != "" {
 			continue
 		}
 		tell := func(name string, do func(*addonTrial) error, file *AddonFile) {
 			t := top.tryAddon(file, x)
-			if e := do(t); e != nil {
+			e := do(t)
+			if e == nil {
+				// The same checks as the real change, also on the records.
+				s := top.snapshotModel().withOwn(t.b.snapshotModel().own())
+				if e = top.distinct(s); e == nil {
+					_, e = top.withSnapshot(s)
+				}
+			}
+			shown[name+"OK"] = e == nil
+			if e != nil {
 				shown[name+"No"] = a.say(e.Error())
 				return
 			}
@@ -916,6 +1187,10 @@ func (a *Engine) makeAddon(name, author, about string, version int, routes []str
 		return key
 	}
 	listKeys, taken := map[string]string{}, map[string]bool{}
+	for _, r := range a.model {
+		// The word of a list is never one of records of the application.
+		taken[r.Route] = r.Own == nil
+	}
 	for _, route := range routes {
 		r := a.resource(route)
 		if !a.takesOwn(route) {

@@ -183,3 +183,154 @@ func TestAddonsMade(t *testing.T) {
 	has(t, b.get("/api/own-lists"), `"lanes":"x0b_x_state"`)
 	has(t, b.get("/api/own-fields?resource=x_car_costs"), `"formula":"[Costs] * 2"`)
 }
+
+// fleet is an add-on with one list for cars, and whatever a test needs.
+type fleet struct {
+	*suite
+	t *testing.T
+}
+
+const fleetCars = `{"key":"cars","name":"Cars","roles":{"clerk":"write"}}`
+
+func fleetFile(version int, lists, fields string) string {
+	return fmt.Sprintf(`{"addon":"fleet","name":"Fleet","version":%d,"lists":[%s],"fields":[%s]}`, version, lists, fields)
+}
+func fleetOf(t *testing.T, lists, fields string) fleet {
+	t.Helper()
+	a, _, _ := openLists(t)
+	x := fleet{a, t}
+	x.renew(1, lists, fields)
+	return x
+}
+
+// look offers a version and gives what it would do.
+func (x fleet) look(version int, lists, fields string) string {
+	x.t.Helper()
+	x.do("POST", "/api/add-ons", offer(x.t, fleetFile(version, lists, fields)), 200)
+	var page struct{ Open map[string]any }
+	if e := json.Unmarshal([]byte(x.get("/api/add-ons?addon=fleet")), &page); e != nil {
+		x.t.Fatal(e)
+	}
+	b, _ := json.Marshal([]any{page.Open["adds"], page.Open["addsNo"], page.Open["addsOK"]})
+	return string(b)
+}
+func (x fleet) renew(version int, lists, fields string) string {
+	x.t.Helper()
+	said := x.look(version, lists, fields)
+	x.do("POST", "/api/add-ons", `{"op":"install","addon":"fleet"}`, 200)
+	return said
+}
+func (x fleet) cars() string { return x.get("/api/own-fields?resource=x_cars") }
+
+// A new version leaves alone what an administrator changed, also when its maker
+// changed the same thing, and never shows a field to more people.
+func TestAddonsKeepWhatPeopleChanged(t *testing.T) {
+	pay := `{"key":"pay","on":"cars","label":"Salary","kind":"text"%s}`
+	x := fleetOf(t, fleetCars, fmt.Sprintf(pay, `,"limited":true,"seen":["clerk"],"guarded":true,"changed":["clerk"]`))
+	x.own(200, `{"op":"change","field":"x0a_x_salary","limited":true,"seen":["chief"]}`)
+	x.made("x_cars", "x0a", `{"x0a_name":"Van","x0a_x_salary":"TOPSECRET"}`)
+	x.renew(2, fleetCars, fmt.Sprintf(pay, ``))
+	has(t, x.cars(), `"limited":true`, `"seen":["chief"]`, `"guarded":true`)
+	x.token = "clerk"
+	without(t, x.get("/api/x_cars/1"), "TOPSECRET")
+	x.token = "admin"
+	// A field that was open can become one for a few people.
+	plate := `{"key":"plate","on":"cars","label":"Plate","kind":"text"%s}`
+	x = fleetOf(t, fleetCars, fmt.Sprintf(plate, ``))
+	has(t, x.renew(2, fleetCars, fmt.Sprintf(plate, `,"limited":true,"seen":["chief"]`)), `"roles":{"chief":"read"}`)
+	has(t, x.cars(), `"limited":true`, `"seen":["chief"]`)
+
+	costs := `{"key":"broken","on":"cars","label":"Broken","kind":"yesno"},{"key":"cost","on":"cars","label":%q,"kind":"text","group":%q,"needed":"when","when":[{"field":"broken","op":"eq","values":[%q]}]}`
+	x = fleetOf(t, fleetCars+`,{"key":"trips","name":"Trips","about":"One."}`, fmt.Sprintf(costs, "Costs", "Money", "true"))
+	x.own(200, `{"op":"change","field":"x0a_x_costs","label":"Ours","needed":""}`)
+	x.lists(200, `{"op":"change","list":"x_trips","name":"Rides"}`)
+	said := x.renew(2, fleetCars+`,{"key":"trips","name":"Journeys","about":"Two."}`, fmt.Sprintf(costs, "Theirs", "Prices", "false"))
+	has(t, said, `"do":"yours","name":"Ours"`, `"do":"yours","name":"Rides"`)
+	has(t, x.cars(), `"label":"Ours"`, `"group":"Prices"`)
+	without(t, x.cars(), `"required":true`, "Theirs")
+	has(t, x.get("/api/own-lists"), `"name":"Rides"`, `"about":"Two."`)
+	without(t, x.get("/api/own-lists"), "Journeys")
+
+	// What another name or the archive has does not stand in the way.
+	state := `{"key":"state","on":"cars","label":"State","kind":"choice","choices":["Drives","Broken"]}`
+	x = fleetOf(t, fleetCars+`,{"key":"costs","name":"Costs"}`, state)
+	x.own(200, `{"op":"change","field":"x0a_x_state","choices":["Drives",{"name":"Defect","was":"Broken"}]}`)
+	x.lists(200, `{"op":"archive","list":"x_costs"}`)
+	said = x.renew(2, fleetCars+`,{"key":"costs","name":"Costs"}`, state+`,{"key":"why","on":"cars","label":"Why","kind":"text","needed":"when","when":[{"field":"state","op":"eq","values":["Broken"]}]}
+		,{"key":"how","on":"cars","label":"How","kind":"choice","choices":["a","b"],"depends":"state","allows":{"Broken":["a"],"Drives":["b"]}},{"key":"bill","on":"cars","label":"Bill","kind":"link","to":"costs"}`)
+	has(t, said, `"do":"keep","name":"Bill"`, `"do":"add","kind":"Text","name":"Why"`)
+	has(t, x.cars(), `"values":["Defect"]`, `"allows":{"Defect":["a"],"Drives":["b"]}`)
+	without(t, x.cars(), `"Bill"`)
+}
+
+// A new version can put something else in the place of what it had.
+func TestAddonsReplaceParts(t *testing.T) {
+	cost := `{"key":"cost","on":"cars","label":"Costs","kind":"text"}`
+	x := fleetOf(t, fleetCars, cost)
+	x.renew(2, fleetCars, `{"key":"cost2","on":"cars","label":"Costs","kind":"number"},{"key":"twice","on":"cars","label":"Twice","kind":"formula","result":"number","formula":"[cost2] * 2"}`)
+	has(t, x.cars(), `"kind":"number"`)
+	// What a calculation needed goes after the calculation has changed.
+	has(t, x.renew(3, fleetCars, `{"key":"cost3","on":"cars","label":"Price","kind":"number"},{"key":"twice","on":"cars","label":"Twice","kind":"formula","result":"number","formula":"[cost3] * 2"}`), `"do":"away","name":"Costs"`)
+	has(t, x.cars(), `"formula":"[Price] * 2"`)
+	// The same key as another kind is another field.
+	has(t, x.look(4, fleetCars, strings.Replace(cost, `"text"`, `"yesno"`, 1)), "another kind of field", "false]")
+	x.do("POST", "/api/add-ons", `{"op":"install","addon":"fleet"}`, 422)
+
+	x = fleetOf(t, `{"key":"cars","name":"Cars","icon":"truck","place":"Sales"}`, cost)
+	x.renew(2, `{"key":"wagons","name":"Cars"}`, strings.Replace(cost, `"on":"cars"`, `"on":"wagons"`, 1))
+	has(t, x.get("/x_cars_2"), "<title>Cars</title>")
+	x = fleetOf(t, `{"key":"cars","name":"Cars","icon":"truck","place":"Sales"}`, ``)
+	x.renew(2, `{"key":"cars","name":"Cars"}`, ``)
+	has(t, x.get("/api/own-lists"), `"icon":""`, `"place":""`)
+
+	// Choices can be a text with lines, or have a name each.
+	for _, form := range [][2]string{{`"A\nB"`, `"A\nB\nC"`}, {`[{"name":"A"},{"name":"B"}]`, `[{"name":"A"},{"name":"B"},{"name":"C"}]`}} {
+		x = fleetOf(t, fleetCars, `{"key":"s","on":"cars","label":"State","kind":"choice","choices":`+form[0]+`}`)
+		x.renew(2, fleetCars, `{"key":"s","on":"cars","label":"State","kind":"choice","choices":`+form[1]+`}`)
+		has(t, x.cars(), `"C"`)
+		without(t, x.cars(), "map[")
+	}
+	// Only the page for the real change sees the records, and so does a look.
+	plate := `{"key":"p","on":"cars","label":"Plate","kind":"text"%s}`
+	x = fleetOf(t, fleetCars, fmt.Sprintf(plate, ``))
+	x.made("x_cars", "x0a", `{"x0a_name":"A","x0a_x_plate":"1"}`)
+	x.made("x_cars", "x0a", `{"x0a_name":"B","x0a_x_plate":"1"}`)
+	has(t, x.look(2, fleetCars, fmt.Sprintf(plate, `,"unique":true`)), "have the same Plate")
+	// Nobody puts another file in the place of one that somebody looks at.
+	x.do("POST", "/api/add-ons", offer(t, fleetFile(2, fleetCars, fmt.Sprintf(plate, `,"listed":true`))), 422)
+	// A version with other words alone can be used as well.
+	x = fleetOf(t, fleetCars, cost)
+	has(t, x.look(2, fleetCars, cost), `[[],null,true]`)
+}
+
+// A key in a calculation is that of the file, and not a label that looks alike.
+func TestAddonsCalculate(t *testing.T) {
+	x := fleetOf(t, fleetCars, `{"key":"other","on":"cars","label":"Amount","kind":"number"},{"key":"amount","on":"cars","label":"Costs","kind":"number"},{"key":"twice","on":"cars","label":"Twice","kind":"formula","result":"number","formula":"[amount] * 2"}`)
+	has(t, x.do("POST", "/api/x_cars", `{"x0a_name":"Van","x0a_x_costs":5,"x0a_x_amount":100}`, 200), `"x0a_x_twice":10`)
+	a, _, _ := openLists(t)
+	x = fleet{a, t}
+	x.own(200, `{"op":"add","resource":"customers","kind":"number","label":"Monthly"}`)
+	x.renew(1, ``, `{"key":"yearly","on":"customers","label":"Year","kind":"formula","result":"number","formula":"[monthly] * 12"},{"key":"monthly","on":"customers","label":"Costs a month","kind":"number"}`)
+	has(t, x.get("/api/own-fields?resource=customers"), `"formula":"[Costs a month] * 12"`)
+	// A list of your own and records of the application never have one word.
+	x.lists(200, `{"op":"add","name":"Goods!"}`)
+	x.own(200, `{"op":"add","resource":"x_goods","kind":"text","label":"On the list"}`)
+	x.own(200, `{"op":"add","resource":"goods","kind":"text","label":"On the goods"}`)
+	has(t, x.get("/api/add-ons?name=Mix&make=x_goods&make=goods"), `"on": "goods_2"`, `"on": "goods"`)
+}
+
+// Going back to before a file came keeps the file.
+func TestAddonsBackKeepsTheFile(t *testing.T) {
+	plate := `{"key":"p","on":"cars","label":"Plate","kind":"text"%s}`
+	x := fleetOf(t, fleetCars, fmt.Sprintf(plate, ``))
+	x.renew(2, fleetCars, fmt.Sprintf(plate, `,"listed":true`))
+	var versions []struct{ ID any }
+	if e := json.Unmarshal([]byte(x.get("/api/own-versions")), &versions); e != nil {
+		t.Fatal(e)
+	}
+	x.do("POST", "/api/own-versions", fmt.Sprintf(`{"version":%v}`, versions[2].ID), 200)
+	has(t, x.get("/api/add-ons"), `"used":1`, `"version":2`, `"newer":true`)
+	without(t, x.cars(), `"listed":true`)
+	x.do("POST", "/api/add-ons", `{"op":"install","addon":"fleet"}`, 200)
+	has(t, x.cars(), `"listed":true`)
+}

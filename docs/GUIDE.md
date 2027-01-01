@@ -1144,7 +1144,7 @@ An add-on is a set of lists and fields that somebody made ready, in one JSON fil
 
 A list takes what `add` of `/api/own-lists` takes, and a field what `add` of `/api/own-fields` takes. Three words are different. `key` names each part and stays the same in every version. `on` says what a field is for, and `to` what it links to: a list of the file, or records of your application. Conditions, `depends`, `lanes`, `day`, `until` and calculations such as `[monthly] * 12` can use these keys too. A file holds no code, and everything in it passes the checks of the pages for lists and fields.
 
-`addOns` gives a page the catalogue, and `addOns "vehicles"` also what that one would do now: `open` has `adds` and `removes` with the steps, or `addsNo` and `removesNo` with the reason why not. The page sends its changes to `/api/add-ons`:
+`addOns` gives a page the catalogue, and `addOns "vehicles"` also what that one would do now: `open` has `adds` and `removes` with the steps, or `addsNo` and `removesNo` with the reason why not. `addsOK` and `removesOK` say whether it can be done, also when there are no steps. The page sends its changes to `/api/add-ons`:
 
 | `op` | What it does |
 |---|---|
@@ -1155,7 +1155,7 @@ A list takes what `add` of `/api/own-lists` takes, and a field what `add` of `/a
 
 Each of them is one version of the definitions, so all of it works or nothing changes, and an administrator can go back to the version before.
 
-- **A new version** has the same `addon` and a higher `version`. It changes only what its maker changed since the last one. What an administrator changed, archived or deleted stays that way, and so do the roles. Parts that are gone from the file go into the archive. A field cannot become another kind of field. Give that one a new `key`.
+- **A new version** has the same `addon` and a higher `version`. It changes only what its maker changed since the last one. What an administrator changed, archived or deleted stays that way, also when the maker changed the same thing, and a step with `yours` says so. Roles stay as they are. A new version can limit a field to some roles, and never opens up one that was limited. Parts that are gone from the file go into the archive. A field cannot become another kind of field. Give that one a new `key`. It can have the same label, because the old one goes first. Another file with a version that is in the catalogue already is refused, so nobody installs something else than they looked at.
 - **Taking one away** keeps every record. Adding it again brings them back. It is refused while a field that an administrator made needs a part of it.
 - **What does not fit** is said before anything changes. A role, a picture or a heading in the menu that your application does not have is left out. A second list with the same name is refused.
 - **Making one.** `GET /api/add-ons?make=x_vehicles&make=accounts&name=Vehicles` gives a file with that list and the added fields of accounts. It has no records. `author`, `about` and `version` are optional.

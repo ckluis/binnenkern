@@ -3119,5 +3119,7 @@
   "{1} does not say which records it is for": "لا يذكر {1} السجلات المخصص لها",
   "{1} has no calculation": "ليس لـ {1} عملية حسابية",
   "{1} links to {2}. Choose that list as well": "يرتبط {1} بـ {2}. اختر تلك القائمة أيضًا",
-  "{1}: {2} links to this list. Archive that field first": "{1}: يرتبط {2} بهذه القائمة. أرشف ذلك الحقل أولًا"
+  "{1}: {2} links to this list. Archive that field first": "{1}: يرتبط {2} بهذه القائمة. أرشف ذلك الحقل أولًا",
+  "it needs something that is in the archive": "يحتاج إلى شيء موجود في الأرشيف",
+  "it needs something that this add-on does not bring": "يحتاج إلى شيء لا يجلبه هذا الملحق"
 }
