@@ -114,9 +114,13 @@ func (a *Engine) changedWithLines(s *State, r *Resource, tests []automationTest)
 // the lines once. Asking for those of each document one by one would take long
 // in a large list.
 func (a *Engine) allMeeting(r *Resource, x automation, list []Row) []Row {
-	rest, such := automation{Any: x.Any}, []map[int]bool{}
+	rest, such, asked := automation{Any: x.Any}, []map[int]bool{}, map[string]bool{}
 	for _, t := range x.If {
 		if lines := a.linesNamed(r, t.Field); lines != nil {
+			if asked[lines.Route] && !x.Any {
+				continue
+			}
+			asked[lines.Route] = true
 			such = append(such, a.withLines(lines, a.aboutOneLine(r, x, t)))
 		} else {
 			rest.If = append(rest.If, t)
