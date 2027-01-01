@@ -544,6 +544,9 @@ type Options struct {
 	// InsideServices names hosts with their port, such as erp.local:8443, that
 	// automations can call although they are inside the network of the server.
 	InsideServices []string
+	// Market is a list of add-ons that others made. Without it there is none, and
+	// an administrator can still bring in a file.
+	Market *Market `json:"-"`
 	// Model answers in the assistant until a company connects one of its own.
 	Model Model `json:"-"`
 	// Calls passes sound and pictures on. Without it there are no calls. Whoever
@@ -833,6 +836,9 @@ func open(o Options, begun **Engine, alone bool) (*Engine, error) {
 		return nil, err
 	}
 	if err := o.Mailer.check(); err != nil {
+		return nil, err
+	}
+	if err := a.checkMarket(); err != nil {
 		return nil, err
 	}
 	if err := a.checkDirectory(); err != nil {

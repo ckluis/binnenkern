@@ -163,6 +163,9 @@ func main() {
 		readConfig(path, &o.Mailer)
 	}
 	o.InsideServices = insideServices()
+	if o.Market, e = marketOf(os.Getenv("BINNENKERN_MARKET")); e != nil {
+		log.Fatal(e)
+	}
 	switch kind := os.Getenv("BINNENKERN_ASSISTANT"); kind {
 	case "":
 	case "practice":

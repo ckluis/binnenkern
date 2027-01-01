@@ -14,6 +14,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"time"
 	"unicode"
 	"unicode/utf8"
 )
@@ -37,6 +38,9 @@ type AddonFile struct {
 	// links to: a list of the file, or records of the application.
 	Lists  []Row `json:"lists,omitempty"`
 	Fields []Row `json:"fields,omitempty"`
+	// From is there when this came from a list of others, see Market. A file
+	// cannot say it about itself.
+	From *AddonOrigin `json:"from,omitempty"`
 }
 
 // Addon is what a workspace knows about one.
@@ -56,7 +60,8 @@ const (
 	mostAddons     = 100
 	mostAddonBytes = 128 * 1024
 	// addonFolder is where the application keeps its catalogue.
-	addonFolder = "addons"
+	addonFolder  = "addons"
+	longestTrial = 10 * time.Second
 )
 
 var (
@@ -79,7 +84,7 @@ func readAddon(data []byte) (*AddonFile, error) {
 		return nil, fmt.Errorf("an add-on can have %d kB at most", mostAddonBytes/1024)
 	}
 	var x AddonFile
-	if e := strictJSON(data, &x); e != nil {
+	if e := strictJSON(data, &x); e != nil || x.From != nil {
 		return nil, fmt.Errorf("this is not the file of an add-on")
 	}
 	if !addonName.MatchString(x.Addon) {
@@ -247,6 +252,90 @@ type addonStep struct {
 	Kind  string `json:"kind,omitempty"`
 	// Roles are those that a new list or a limited field is for.
 	Roles map[string]string `json:"roles,omitempty"`
+	// Settings are what else a new part gets, and what changes of an older one.
+	Settings []addonSetting `json:"settings,omitempty"`
+}
+
+// addonSetting is one setting by its word in the file, and what it becomes.
+// Yes and no are true and false, and empty is what it is without it.
+type addonSetting struct {
+	Name string `json:"name"`
+	Now  string `json:"now"`
+}
+
+// settings tells all that a part of the file says, in the order of the words.
+func (t *addonTrial) settings(x Row, in Row, words []string, usual bool) []addonSetting {
+	var out []addonSetting
+	// called gives the label of a field, for its key.
+	called := func(key string) string {
+		for _, f := range t.file.Fields {
+			if f["key"] == key && (f["on"] == x["on"] || f["on"] == x["key"]) {
+				return argString(f, "label")
+			}
+		}
+		if r := t.b.resource(t.route(argString(x, "on"))); r != nil {
+			if f := r.field(key); f != nil {
+				return f.Label
+			}
+		}
+		return key
+	}
+	for _, word := range words {
+		v, given := in[word]
+		if !given {
+			continue
+		}
+		if _, there := x[word]; there {
+			// What the maker wrote reads better than what the engine made of it.
+			v = x[word]
+		}
+		text := plain(v)
+		switch word {
+		case "key", "on", "op", "roles", "kind", "label", "name":
+			if usual || word != "label" && word != "name" {
+				continue
+			}
+		case "choices", "seen", "changed":
+			text = strings.Join(wordsIn(v), ", ")
+			if word == "choices" {
+				text = strings.Join(choicesIn(v), ", ")
+			}
+		case "depends", "lanes", "day", "until":
+			if text != "" {
+				text = called(text)
+			}
+		case "to":
+			if r := t.b.resource(t.route(text)); r != nil {
+				text = r.plural()
+			}
+		case "formula":
+			text = formulaLabel.ReplaceAllStringFunc(text, func(m string) string { return "[" + called(strings.TrimSpace(m[1:len(m)-1])) + "]" })
+		case "when":
+			var tests []automationTest
+			strictJSON(encode(v), &tests)
+			said := []string{}
+			for _, x := range tests {
+				said = append(said, strings.TrimSpace(called(x.Field)+" "+t.b.say(compareWords[x.Op])+" "+strings.Join(x.Values, ", ")))
+			}
+			text = strings.Join(said, "; ")
+		case "allows":
+			said := []string{}
+			if allows, ok := v.(map[string]any); ok {
+				for _, one := range sortedKeys(allows) {
+					said = append(said, one+": "+strings.Join(choicesIn(allows[one]), ", "))
+				}
+			}
+			text = strings.Join(said, "; ")
+		}
+		if text == "<nil>" || usual && (text == "" || text == "false") {
+			text = ""
+		}
+		if usual && text == "" {
+			continue
+		}
+		out = append(out, addonSetting{word, text})
+	}
+	return out
 }
 
 // addonTrial makes the changes on a copy that nobody else sees.
@@ -265,11 +354,13 @@ type addonTrial struct {
 	aside map[string]string
 	// back are the lists that came out of the archive.
 	back map[string]bool
+	// until is when a file that takes too long is given up, because others wait.
+	until time.Time
 }
 
 func (a *Engine) tryAddon(file *AddonFile, x Addon) *addonTrial {
 	b := a.addonCopy()
-	t := &addonTrial{b: b, file: file, base: x.Used, again: x.Used != nil && x.Removed != "", fresh: map[string]bool{}, kept: map[string]bool{}, aside: map[string]string{}, back: map[string]bool{}}
+	t := &addonTrial{b: b, file: file, base: x.Used, again: x.Used != nil && x.Removed != "", fresh: map[string]bool{}, kept: map[string]bool{}, aside: map[string]string{}, back: map[string]bool{}, until: time.Now().Add(longestTrial)}
 	t.was = b.addonCopy()
 	if t.again {
 		own := t.was.snapshotModel().own()
@@ -511,7 +602,7 @@ func (t *addonTrial) list(l Row) error {
 			return e
 		}
 		t.fresh[route] = true
-		t.say(addonStep{Do: "add", What: "list", Name: t.b.resource(route).Own.Name, Roles: roles})
+		t.say(addonStep{Do: "add", What: "list", Name: t.b.resource(route).Own.Name, Roles: roles, Settings: t.settings(l, l, addonListKeys, true)})
 		return nil
 	}
 	if r.Own.Archived != "" {
@@ -558,7 +649,7 @@ func (t *addonTrial) list(l Row) error {
 	if _, e := t.b.changeLists(in); e != nil {
 		return fmt.Errorf("%s: %w", name, e)
 	}
-	t.say(addonStep{Do: "change", What: "list", Name: t.b.resource(r.Route).Own.Name})
+	t.say(addonStep{Do: "change", What: "list", Name: t.b.resource(r.Route).Own.Name, Settings: t.settings(l, in, addonListKeys, false)})
 	return nil
 }
 
@@ -830,6 +921,7 @@ func (t *addonTrial) field(x Row) error {
 		}
 		step := addonStep{Do: "add", What: "field", Name: label, Where: r.plural(), Kind: kindOf(argString(x, "kind")).label}
 		step.Roles = seenBy(in)
+		step.Settings = t.settings(x, x, addonFieldKeys, true)
 		t.say(step)
 		return nil
 	}
@@ -897,7 +989,7 @@ func (t *addonTrial) field(x Row) error {
 	if _, e := t.b.changeOwn(in); e != nil {
 		return e
 	}
-	t.say(addonStep{Do: "change", What: "field", Name: f.Label, Where: r.plural(), Roles: seenBy(in)})
+	t.say(addonStep{Do: "change", What: "field", Name: f.Label, Where: r.plural(), Roles: seenBy(in), Settings: t.settings(x, in, addonFieldKeys, false)})
 	return nil
 }
 
@@ -920,6 +1012,9 @@ func (t *addonTrial) inTurn(list []func() error) error {
 		var left []func() error
 		var first error
 		for _, do := range list {
+			if time.Now().After(t.until) {
+				return fmt.Errorf("this takes too long, because the add-on is too large or too tangled")
+			}
 			config, model, said := t.b.config, t.b.model, len(t.steps)
 			if e := do(); e != nil {
 				// Half of it does not count.
@@ -997,6 +1092,9 @@ func (t *addonTrial) fields(gone []Row) error {
 			in["op"], in["list"] = "change", route
 			if _, e := t.b.changeLists(in); e != nil {
 				return fmt.Errorf("%s: %w", argString(l, "name"), e)
+			}
+			if !t.fresh[route] {
+				t.say(addonStep{Do: "change", What: "list", Name: r.Own.Name, Settings: t.settings(l, in, addonListKeys, false)})
 			}
 		}
 	}
@@ -1143,7 +1241,7 @@ func (t *addonTrial) bring() error {
 // changeAddons puts a file in the catalogue, and adds, renews or takes away an
 // add-on. That is one version of the definitions, so all of it works or
 // nothing changes.
-func (a *Engine) changeAddons(in Row) (Row, error) {
+func (a *Engine) changeAddons(in Row, brought *AddonFile) (Row, error) {
 	a = a.main()
 	if a.config.OwnFields == nil {
 		return nil, missing
@@ -1157,14 +1255,23 @@ func (a *Engine) changeAddons(in Row) (Row, error) {
 		own.Addons = map[string]Addon{}
 	}
 	op, key := argString(in, "op"), argString(in, "addon")
-	if op == "offer" {
+	if op == "offer" || op == "bring" {
 		var data []byte
 		if text, ok := in["file"].(string); ok {
 			data = []byte(strings.TrimPrefix(text, "\ufeff"))
 		} else {
 			data = encode(in["file"])
 		}
-		file, e := readAddon(data)
+		var file *AddonFile
+		var e error
+		if op == "offer" {
+			file, e = readAddon(data)
+		} else if file = brought; file == nil {
+			e = missing
+		} else {
+			files, _ := a.addonFiles()
+			e = a.takes(own.Addons, files, file.Addon, file.From.Key)
+		}
 		if e != nil {
 			return nil, e
 		}
@@ -1243,7 +1350,7 @@ func (a *Engine) changeAddons(in Row) (Row, error) {
 		own = t.b.snapshotModel().own()
 		addons[key], own.Addons = x, addons
 	default:
-		return nil, fmt.Errorf("expected offer, forget, install or remove")
+		return nil, fmt.Errorf("expected offer, look, bring, forget, install or remove")
 	}
 	if e := a.redefine(own, message); e != nil {
 		return nil, e
@@ -1279,9 +1386,13 @@ func (a *Engine) addons(open ...string) Row {
 			continue
 		}
 		row := Row{"addon": key, "name": file.Name, "about": file.About, "author": file.Author, "version": file.Version, "lists": len(file.Lists), "fields": len(file.Fields),
-			"active": x.active(), "newer": x.active() && file.Version > x.Used.Version, "removed": x.Removed, "since": x.Since, "by": a.userName(x.By), "own": x.Offer != nil, "used": 0, "opens": []Row{}}
+			"active": x.active(), "newer": x.active() && file.Version > x.Used.Version, "removed": x.Removed, "since": x.Since, "by": a.userName(x.By), "own": x.Offer != nil && x.Offer.From == nil, "waits": x.Offer != nil, "from": nil, "used": 0, "opens": []Row{}}
 		if x.Used != nil {
 			row["used"] = x.Used.Version
+		}
+		if file.From != nil {
+			// Only the operator can say that a name is right.
+			row["from"] = Row{"list": file.From.List, "mark": MarketKeyMark(file.From.Key), "maker": top.opt.Market.maker(file.From.Key)}
 		}
 		if x.active() {
 			opens := []Row{}
@@ -1508,6 +1619,14 @@ func (a *Engine) addonsHTTP(w http.ResponseWriter, r *http.Request, editor bool)
 		out.Encode(x)
 		return true
 	}
-	a.answerForms(w, r, editor, 4*mostAddonBytes, func() any { return a.addons(q.Get("addon")) }, a.changeAddons)
+	a.answerForms(w, r, editor, 4*mostAddonBytes, func() any {
+		if q.Has("others") {
+			return a.fromOthers(q.Get("others"))
+		}
+		return a.addons(q.Get("addon"))
+	}, func(in Row) (Row, error) {
+		brought, _ := r.Context().Value(broughtMark{}).(*AddonFile)
+		return a.changeAddons(in, brought)
+	})
 	return true
 }

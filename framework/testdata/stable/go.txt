@@ -250,6 +250,16 @@ framework: field Mailer.User string
 framework: field Mark.Label string
 framework: field Mark.Width int
 framework: field Mark.X int
+framework: field Market.From string
+framework: field Market.Makers []MarketMaker
+framework: field Market.Only bool
+framework: field MarketFile.Addon string
+framework: field MarketFile.File string
+framework: field MarketFile.Key string
+framework: field MarketFile.Signed bool
+framework: field MarketFile.Version int
+framework: field MarketMaker.Keys []string
+framework: field MarketMaker.Name string
 framework: field Mistake.Kind string
 framework: field Mistake.Name string
 framework: field ModelAnswer.Calls []ModelCall
@@ -329,6 +339,7 @@ framework: field Options.KeepRows int
 framework: field Options.KeyDirectory string
 framework: field Options.MailAddresses map[string]string
 framework: field Options.Mailer *Mailer
+framework: field Options.Market *Market in files -
 framework: field Options.MaxResidentRows int
 framework: field Options.Model Model in files -
 framework: field Options.ModelAddresses map[string]string
@@ -620,6 +631,7 @@ framework: func Hall.Options(Workspace) (Options, error)
 framework: func Hall.Stopped(Workspace) (bool)
 framework: func Hall.Turn(context.Context, string, string, string) (error)
 framework: func KeptReports() (*Portfolio)
+framework: func MarketKeyMark(string) (string)
 framework: func Mistake.Rules() ([]byte, error)
 framework: func Mistakes(string, []byte) ([]Mistake, error)
 framework: func Names.MarshalJSON() ([]byte, error)
@@ -635,6 +647,7 @@ framework: func PracticeModel.Answer(context.Context, ModelQuestion) (ModelAnswe
 framework: func PracticeModel.Name() (string)
 framework: func Row.Links() (Row)
 framework: func Sign(string, []byte, time.Time) (string, string)
+framework: func WriteMarket(string, string, ed25519.PrivateKey) ([]MarketFile, error)
 framework: type APIChanges struct
 framework: type Above struct
 framework: type Accounts struct
@@ -642,6 +655,7 @@ framework: type Action struct
 framework: type ActionGate struct
 framework: type Addon struct
 framework: type AddonFile struct
+framework: type AddonOrigin struct
 framework: type Ages struct
 framework: type Aimed struct
 framework: type Aims struct
@@ -810,6 +824,9 @@ framework: type MailingMembers struct
 framework: type MailingSent struct
 framework: type Mailings struct
 framework: type Mark struct
+framework: type Market struct
+framework: type MarketFile struct
+framework: type MarketMaker struct
 framework: type Measure struct
 framework: type MentionFields struct
 framework: type Merge struct

@@ -37,6 +37,8 @@ func commands() {
 		os.Exit(apiCommand(args, os.Stdout, os.Stderr))
 	case "words":
 		os.Exit(wordsCommand(args, os.Stdout, os.Stderr))
+	case "market":
+		os.Exit(marketCommand(args, os.Stdout, os.Stderr))
 	case "mistakes":
 		os.Exit(mistakesCommand(args, os.Stdout, os.Stderr))
 	case "workspaces":
@@ -152,12 +154,12 @@ func configError(file string, out any) error {
 }
 
 type deployment struct {
-	Bootstrap, Snapshot                                                                                                                                string
-	portfolio                                                                                                                                          *bk.Portfolio
-	KeepRows, MaxResidentRows                                                                                                                          int
-	AppPrefix, Tenant, Dir, DatabaseEnv, IdentityFile, ProviderFile, DestinationFile, KeyDirectory, ErasureDirectory, FileDirectory, MailFile, Address string
-	Accounts                                                                                                                                           bool
-	StrictText                                                                                                                                         bool
+	Bootstrap, Snapshot                                                                                                                                            string
+	portfolio                                                                                                                                                      *bk.Portfolio
+	KeepRows, MaxResidentRows                                                                                                                                      int
+	AppPrefix, Tenant, Dir, DatabaseEnv, IdentityFile, ProviderFile, DestinationFile, KeyDirectory, ErasureDirectory, FileDirectory, MailFile, MarketFile, Address string
+	Accounts                                                                                                                                                       bool
+	StrictText                                                                                                                                                     bool
 	// A workspace that somebody made without help has its settings from there.
 	hall  *bk.Hall
 	space bk.Workspace
@@ -227,6 +229,10 @@ func (d deployment) options(offline bool) (bk.Options, error) {
 		if e := configError(d.MailFile, &o.Mailer); e != nil {
 			return o, e
 		}
+	}
+	var e error
+	if o.Market, e = marketOf(d.MarketFile); e != nil {
+		return o, e
 	}
 	return o, nil
 }

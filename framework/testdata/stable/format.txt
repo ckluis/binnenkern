@@ -48,9 +48,12 @@ AddonFile.about string
 AddonFile.addon string
 AddonFile.author string
 AddonFile.fields []Row
+AddonFile.from *AddonOrigin
 AddonFile.lists []Row
 AddonFile.name string
 AddonFile.version int
+AddonOrigin.key string
+AddonOrigin.list string
 Ages.Date string
 Ages.Days []int
 Ages.First string

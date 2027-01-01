@@ -3448,7 +3448,6 @@
   "another file has this add-on already": "een ander bestand heeft deze uitbreiding al",
   "choose at least one list, or records with fields of your own": "kies minstens één lijst, of records met eigen velden",
   "every company has the same add-ons. Change them in {1}": "alle bedrijven hebben dezelfde uitbreidingen. Wijzig ze in {1}",
-  "expected offer, forget, install or remove": "kies offer, forget, install of remove",
   "give the add-on a name that starts with a letter, such as Vehicles": "geef de uitbreiding een naam die met een letter begint, zoals Voertuigen",
   "the add-on has no name": "de uitbreiding heeft geen naam",
   "the add-on has {1} twice": "de uitbreiding heeft {1} twee keer",
@@ -3473,5 +3472,19 @@
   "it needs something that is in the archive": "het heeft iets nodig dat in het archief zit",
   "it needs something that this add-on does not bring": "het heeft iets nodig dat deze uitbreiding niet meebrengt",
   "the choices of {1} are not a list of texts": "de keuzes van {1} zijn geen lijst met teksten",
-  "this version cannot take the place of the one in use": "deze versie kan niet in de plaats komen van de versie in gebruik"
+  "this version cannot take the place of the one in use": "deze versie kan niet in de plaats komen van de versie in gebruik",
+  "expected offer, look, bring, forget, install or remove": "verwacht offer, look, bring, forget, install of remove",
+  "somebody is reading the list right now. Try again in a moment": "iemand leest de lijst op dit moment. Probeer het zo nog eens",
+  "the file of this add-on cannot be read now. Look at the list again, or try later": "het bestand van deze uitbreiding is nu niet te lezen. Bekijk de lijst opnieuw, of probeer het later",
+  "the list has another version of {1} by now. Look at it again": "de lijst heeft inmiddels een andere versie van {1}. Bekijk die opnieuw",
+  "the list of add-ons cannot be read now. Try again later, or ask who looks after this installation": "de lijst met uitbreidingen is nu niet te lezen. Probeer het later, of vraag wie deze installatie beheert",
+  "the list says something else about {1} than its maker did, so it stays out": "de lijst zegt iets anders over {1} dan de maker, dus die blijft erbuiten",
+  "the one you know by that name came from a file, so only a file can renew it": "de uitbreiding met die naam kwam uit een bestand, dus alleen een bestand kan die vernieuwen",
+  "the one you know by that name is from another maker": "de uitbreiding met die naam is van een andere maker",
+  "this application brings an add-on with that name itself": "deze toepassing heeft zelf al een uitbreiding met die naam",
+  "this file is not what its maker signed, so it stays out": "dit bestand is niet wat de maker heeft ondertekend, dus het blijft erbuiten",
+  "this takes too long, because the add-on is too large or too tangled": "dit duurt te lang, omdat de uitbreiding te groot of te verweven is",
+  "what is at the address of the list is not a list of add-ons": "op het adres van de lijst staat geen lijst met uitbreidingen",
+  "your catalogue has another one with that name. Take that out first": "uw catalogus heeft al een andere met die naam. Haal die er eerst uit",
+  "{1} has texts with signs that nobody can see, so it stays out": "{1} heeft teksten met tekens die niemand kan zien, dus die blijft erbuiten"
 }

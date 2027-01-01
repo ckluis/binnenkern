@@ -138,6 +138,9 @@ func (root *Engine) Handler() http.Handler {
 			root.readRequest(w, r)
 			return
 		}
+		if r, served = root.marketHTTP(w, r); served {
+			return
+		}
 		if root.connectHTTP(w, r) || root.mailSignHTTP(w, r) || root.payingHTTP(w, r) || root.writeHTTP(w, r) || root.fillHTTP(w, r) {
 			return
 		}

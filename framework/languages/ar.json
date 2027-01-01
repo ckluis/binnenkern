@@ -3122,5 +3122,19 @@
   "{1}: {2} links to this list. Archive that field first": "{1}: يرتبط {2} بهذه القائمة. أرشف ذلك الحقل أولًا",
   "it needs something that is in the archive": "يحتاج إلى شيء موجود في الأرشيف",
   "it needs something that this add-on does not bring": "يحتاج إلى شيء لا يجلبه هذا الملحق",
-  "this version cannot take the place of the one in use": "لا يمكن لهذا الإصدار أن يحل محل الإصدار المستخدم"
+  "this version cannot take the place of the one in use": "لا يمكن لهذا الإصدار أن يحل محل الإصدار المستخدم",
+  "expected offer, look, bring, forget, install or remove": "المتوقع offer أو look أو bring أو forget أو install أو remove",
+  "somebody is reading the list right now. Try again in a moment": "شخص آخر يقرأ القائمة الآن. حاول مرة أخرى بعد لحظة",
+  "the file of this add-on cannot be read now. Look at the list again, or try later": "لا يمكن قراءة ملف هذه الإضافة الآن. اعرض القائمة من جديد أو حاول لاحقا",
+  "the list has another version of {1} by now. Look at it again": "في القائمة الآن إصدار آخر من {1}. اعرضه من جديد",
+  "the list of add-ons cannot be read now. Try again later, or ask who looks after this installation": "لا يمكن قراءة قائمة الإضافات الآن. حاول لاحقا أو اسأل من يدير هذا النظام",
+  "the list says something else about {1} than its maker did, so it stays out": "تقول القائمة عن {1} غير ما قاله صانعها، لذلك تبقى خارجا",
+  "the one you know by that name came from a file, so only a file can renew it": "الإضافة التي تعرفها بهذا الاسم جاءت من ملف، فلا يجددها إلا ملف",
+  "the one you know by that name is from another maker": "الإضافة التي تعرفها بهذا الاسم من صانع آخر",
+  "this application brings an add-on with that name itself": "في هذا التطبيق نفسه إضافة بهذا الاسم",
+  "this file is not what its maker signed, so it stays out": "هذا الملف ليس ما وقعه صانعه، لذلك يبقى خارجا",
+  "this takes too long, because the add-on is too large or too tangled": "يستغرق هذا وقتا طويلا لأن الإضافة كبيرة أو متشابكة أكثر من اللازم",
+  "what is at the address of the list is not a list of add-ons": "ما يوجد في عنوان القائمة ليس قائمة إضافات",
+  "your catalogue has another one with that name. Take that out first": "في الكتالوج إضافة أخرى بهذا الاسم. أخرجها أولا",
+  "{1} has texts with signs that nobody can see, so it stays out": "في {1} نصوص فيها علامات لا يراها أحد، لذلك تبقى خارجا"
 }

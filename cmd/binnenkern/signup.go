@@ -25,6 +25,8 @@ type signUpFile struct {
 	DatabaseEnv, Prefix, Directory string
 	Most, Daily, Each              int
 	Reserved                       []string
+	// MarketFile names the list of add-ons that every workspace can choose from.
+	MarketFile string
 	// Workspace is what every new workspace has in common.
 	Workspace struct {
 		Dir, AppPrefix, MailFile  string
@@ -38,7 +40,7 @@ func openHall(file string, taken map[string]deployment, idle bool) (*bk.Hall, er
 	if e := configError(file, &f); e != nil {
 		return nil, e
 	}
-	d := deployment{Accounts: true, DatabaseEnv: f.DatabaseEnv, Dir: f.Workspace.Dir, AppPrefix: f.Workspace.AppPrefix, MailFile: f.Workspace.MailFile, MaxResidentRows: f.Workspace.MaxResidentRows, KeepRows: f.Workspace.KeepRows, StrictText: f.Workspace.StrictText}
+	d := deployment{Accounts: true, DatabaseEnv: f.DatabaseEnv, Dir: f.Workspace.Dir, AppPrefix: f.Workspace.AppPrefix, MailFile: f.Workspace.MailFile, MarketFile: f.MarketFile, MaxResidentRows: f.Workspace.MaxResidentRows, KeepRows: f.Workspace.KeepRows, StrictText: f.Workspace.StrictText}
 	o, e := d.options(false)
 	if e != nil {
 		return nil, fmt.Errorf("signing up needs a directory, a database and a way to send email: %w", e)

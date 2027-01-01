@@ -10,6 +10,7 @@ command "history"
 command "impact"
 command "inspect"
 command "install"
+command "market"
 command "migrate"
 command "mistakes"
 command "new"
@@ -54,11 +55,13 @@ flag -invite of binnenkern, String
 flag -invite-person of binnenkern, Int
 flag -invite-role of binnenkern, String
 flag -json of binnenkern, Bool
+flag -key of binnenkern market sign, String
 flag -language of binnenkern words, String
 flag -limit of binnenkern mistakes, Duration
 flag -list of binnenkern mistakes, Bool
 flag -mail of binnenkern receive, String
 flag -max-resident-rows of binnenkern, Int
+flag -name of binnenkern market sign, String
 flag -only of binnenkern mistakes, String
 flag -out of mirror, String
 flag -port of binnenkern, Int
@@ -99,6 +102,7 @@ setting deployment.IdentityFile string
 setting deployment.KeepRows int
 setting deployment.KeyDirectory string
 setting deployment.MailFile string
+setting deployment.MarketFile string
 setting deployment.MaxResidentRows int
 setting deployment.ProviderFile string
 setting deployment.Snapshot string
@@ -110,6 +114,7 @@ setting signUpFile.DatabaseEnv string
 setting signUpFile.Directory string
 setting signUpFile.Domain string
 setting signUpFile.Each int
+setting signUpFile.MarketFile string
 setting signUpFile.Most int
 setting signUpFile.Prefix string
 setting signUpFile.Reserved []string
@@ -137,6 +142,7 @@ variable BINNENKERN_KEY_DIRECTORY
 variable BINNENKERN_LOCALE
 variable BINNENKERN_MAIL
 variable BINNENKERN_MAIL_ADDRESSES
+variable BINNENKERN_MARKET
 variable BINNENKERN_MODEL_ADDRESSES
 variable BINNENKERN_OPERATORS
 variable BINNENKERN_PASSWORD
