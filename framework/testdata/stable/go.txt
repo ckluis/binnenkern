@@ -51,8 +51,11 @@ framework: field Balance.Net json.Number
 framework: field Balance.Right json.Number
 framework: field Balance.RightLink string
 framework: field Balance.Value string
+framework: field Bar.Critical bool
 framework: field Bar.Done bool
+framework: field Bar.Dot int
 framework: field Bar.Edge int
+framework: field Bar.First *FirstPlan
 framework: field Bar.Free bool
 framework: field Bar.From string
 framework: field Bar.Group int
@@ -63,7 +66,9 @@ framework: field Bar.Index int
 framework: field Bar.Late bool
 framework: field Bar.Length int
 framework: field Bar.Marks []PlanMark
+framework: field Bar.Middle int
 framework: field Bar.Record Row
+framework: field Bar.Spare int
 framework: field Bar.Title string
 framework: field Bar.Until string
 framework: field Bar.Version int
@@ -175,6 +180,12 @@ framework: field Feedback.Review int in files review
 framework: field Feedback.Status string in files status
 framework: field Feedback.Target string in files target
 framework: field Feedback.Verified bool in files verified
+framework: field FirstPlan.Days int
+framework: field FirstPlan.From string
+framework: field FirstPlan.Until string
+framework: field FirstPlan.Width int
+framework: field FirstPlan.X int
+framework: field FirstPlan.Y int
 framework: field FleetDay.Day string
 framework: field FleetDay.Failed int
 framework: field FleetDay.MRR int64
@@ -419,6 +430,9 @@ framework: field PlanMark.Late bool
 framework: field PlanMark.Title string
 framework: field PlanMark.X int
 framework: field PlanMark.Y int
+framework: field PlanPath.Critical bool
+framework: field PlanPath.D string
+framework: field PlanPath.Tight bool
 framework: field Relationship.Field string in files field
 framework: field Relationship.Inverse string in files inverse
 framework: field Relationship.Many bool in files many
@@ -543,12 +557,15 @@ framework: field TenantReport.Trials int
 framework: field TenantReport.Zone string
 framework: field Timeline.Bars []Bar
 framework: field Timeline.Breaks []Mark
+framework: field Timeline.Chained bool
 framework: field Timeline.Day int
 framework: field Timeline.End string
 framework: field Timeline.From string
 framework: field Timeline.Head int
 framework: field Timeline.Headings []PlanHeading
 framework: field Timeline.Height int
+framework: field Timeline.Kept bool
+framework: field Timeline.Later int
 framework: field Timeline.Lines []PlanLine
 framework: field Timeline.Months []Mark
 framework: field Timeline.More int
@@ -558,9 +575,11 @@ framework: field Timeline.Rows int
 framework: field Timeline.Scale string
 framework: field Timeline.Start string
 framework: field Timeline.Ticks []Mark
+framework: field Timeline.Tie string
 framework: field Timeline.Today int
 framework: field Timeline.Undated []Row
 framework: field Timeline.Until string
+framework: field Timeline.Ways []PlanPath
 framework: field Timeline.Width int
 framework: field Verdict.Critical bool
 framework: field Verdict.Name string
@@ -781,6 +800,7 @@ framework: type Figure struct
 framework: type Files struct
 framework: type Fill struct
 framework: type First struct
+framework: type FirstPlan struct
 framework: type FirstStage struct
 framework: type FleetDay struct
 framework: type Flow struct
@@ -901,10 +921,12 @@ framework: type PieceFields struct
 framework: type Placed struct
 framework: type PlacedPart struct
 framework: type Plan struct
+framework: type PlanFirst struct
 framework: type PlanHeading struct
 framework: type PlanLine struct
 framework: type PlanMark struct
 framework: type PlanMarks struct
+framework: type PlanPath struct
 framework: type Policy struct
 framework: type Portal struct
 framework: type PortalAbout struct

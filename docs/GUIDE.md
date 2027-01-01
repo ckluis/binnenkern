@@ -2321,11 +2321,22 @@ Whoever presses it has to see the record. The steps go further than the role its
 - `Done` names a view of finished records. They hold up nothing and stay where they were.
 - `Weekdays` skips Saturdays and Sundays when records move along.
 
+A record can wait for more than one other. With `"Ties": true`, the [relations](#relate-records-to-each-other) that hold a record up count like `After`:
+
+```json
+"Plans": {"tasks": {"Start": "tsk_start", "End": "tsk_dueDate", "After": "tsk_tsk_after_fk", "Ties": true, "Done": "done", "Weekdays": true,
+  "Whole": "tsk_prj_fk", "First": {"Start": "tsk_first_start", "End": "tsk_first_end"}}}
+```
+
+- A record begins after the last of those it waits for. A new relation moves it there at once, and a later move of any of them takes it along. A record with only an end keeps that day, as it is a promise and not a plan. The timeline then shows the line between them as broken.
+- `Whole` links to what the records make together, such as their project. The timeline gives each open bar the days that it can end later before the last record of the whole ends later, as `.Spare`, and -1 when nothing tells. `.Critical` marks the chain that decides when everything ends: the last record, what it waits for the longest, and so on. It looks at all records of the whole that the reader can open, also those that the page leaves out.
+- `First` names two optional, derived dates that remember the first plan. Whoever may change both the whole and its records sends `of` with the number of the whole to `/api/timelines/tasks`, and `do` with `keep` or `forget`. Each bar then has `.First` with its place, its dates, and in `.Days` how many days later it ends now.
+
 `"Group": "prj_ini_fk"` puts the bars under headings, one for each record that this link names. `"Marks": {"Resource": "milestones", "Link": "mls_prj_fk", "Date": "mls_date", "Done": "reached"}` draws days of their own on a bar, and `Done` names the view of those that were reached.
 
 When the records of a group form a tree (see [Put records below each other](#put-records-below-each-other)), the headings are nested too. Each one shows the time that all work in it takes, also in the groups below. `"Due": "ini_date"` names the day by which the record of a group should be reached, and `Over` says that its work ends later. `"Counted": "counted"` names a view of the groups: what is below another one, such as a cancelled one, stays out of the time and the count of those above it.
 
-In a page, `timeline "tasks" .rows .args.zoom` returns `Lines` from top to bottom, each with a `Heading` or a `Bar`. A fourth value names groups to close, such as `"3,7"`: their headings stay, and the bars and groups below them do not. `More` counts the bars above 400, which are left out. A fifth names the group to begin with, and leaves out the ones above it. The timeline also has the bars with their place in pixels, the paths between them, the marks for days, weeks and months, and the rows without dates. Records that wait for each other stay together. Draw each bar as a `<g data-span data-key="…">` with a `data-bar` inside a `data-plan` element. People then drag a bar or its end, or use the arrow keys, Shift for the end, Enter to save and Escape to leave it. The ERP has a complete example in `app/components/plan-view.html`.
+In a page, `timeline "tasks" .rows .args.zoom` returns `Lines` from top to bottom, each with a `Heading` or a `Bar`. A fourth value names groups to close, such as `"3,7"`: their headings stay, and the bars and groups below them do not. `More` counts the bars above 400, which are left out. A fifth names the group to begin with, and leaves out the ones above it. The timeline also has the bars with their place in pixels, the paths between them, the same paths as `Ways` that say whether they are `Critical` or `Tight`, the marks for days, weeks and months, and the rows without dates. Records that wait for each other stay together. Draw each bar as a `<g data-span data-key="…">` with a `data-bar` inside a `data-plan` element. A dot with `data-from-bar` in it and `data-tie="{{.Tie}}"` on the `data-plan` element let people draw a relation from one bar to another. People then drag a bar or its end, or use the arrow keys, Shift for the end, Enter to save and Escape to leave it. The ERP has a complete example in `app/components/plan-view.html`.
 
 ### Measure time against a promise
 

@@ -3172,5 +3172,11 @@
   "there is no field {1} to fill in": "لا يوجد حقل {1} لملئه",
   "this color is hard to read on white paper. Choose a darker one": "هذا اللون صعب القراءة على الورق الأبيض. اختر لونًا أغمق",
   "this picture is too large": "هذه الصورة كبيرة جدًا",
-  "use letters, numbers and signs": "استخدم الحروف والأرقام والرموز"
+  "use letters, numbers and signs": "استخدم الحروف والأرقام والرموز",
+  "Kept the dates as the first plan": "حُفظت التواريخ كخطة أولى",
+  "Removed the first plan": "أُزيلت الخطة الأولى",
+  "expected keep or forget": "المتوقع keep أو forget",
+  "there is no first plan": "لا توجد خطة أولى",
+  "these dates are the first plan already, or nothing has a date": "هذه التواريخ هي الخطة الأولى بالفعل، أو لا شيء له تاريخ",
+  "{1} waits for {2}": "{1} ينتظر {2}"
 }

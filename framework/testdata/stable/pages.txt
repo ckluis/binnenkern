@@ -95,6 +95,7 @@ attribute data-folds
 attribute data-for
 attribute data-fresh
 attribute data-from
+attribute data-from-bar
 attribute data-full
 attribute data-grid
 attribute data-grid-from
@@ -258,6 +259,7 @@ attribute data-then
 attribute data-there
 attribute data-tick
 attribute data-ticks
+attribute data-tie
 attribute data-tint
 attribute data-title
 attribute data-to-passage

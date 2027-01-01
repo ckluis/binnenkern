@@ -149,6 +149,9 @@ func (a *Engine) relate(s *State, route string, id, other int, word string, remo
 		if had != nil {
 			return errors.New("these two are related like that already")
 		}
+		if p := a.config.Plans[route]; k.Holds && p.Ties && a.waitsFor(s, &r, p, from, to) {
+			return fmt.Errorf("%s already comes before %s", a.recordTitle(r, y), a.recordTitle(r, x))
+		}
 		if k.Straight {
 			// Whoever comes back to the first one went around.
 			next, seen := []int{to}, map[int]bool{}
@@ -182,6 +185,11 @@ func (a *Engine) relate(s *State, route string, id, other int, word string, remo
 	a.happened(s, r, to, verb+strings.ToLower(cmpText(k.Inverse, k.Name))+" "+numberOf(&r, from), nil)
 	if k.Holds {
 		a.holdBack(s, route, to)
+		if p := a.config.Plans[route]; p.Ties && !remove {
+			if e := a.pushAfter(s, r, p, s.find(route, from), s.find(route, to), true); e != nil {
+				return e
+			}
+		}
 	}
 	if k.Stage != "" && !remove && !a.config.Stages[route].finished(x[r.field(a.config.Stages[route].Stage).Key]) {
 		x = s.find(route, from)

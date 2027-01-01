@@ -3522,5 +3522,11 @@
   "there is no field {1} to fill in": "er is geen veld {1} om in te vullen",
   "this color is hard to read on white paper. Choose a darker one": "deze kleur is moeilijk te lezen op wit papier. Kies een donkerdere",
   "this picture is too large": "deze afbeelding is te groot",
-  "use letters, numbers and signs": "gebruik letters, cijfers en tekens"
+  "use letters, numbers and signs": "gebruik letters, cijfers en tekens",
+  "Kept the dates as the first plan": "De datums bewaard als het eerste plan",
+  "Removed the first plan": "Het eerste plan verwijderd",
+  "expected keep or forget": "verwacht: keep of forget",
+  "there is no first plan": "er is geen eerste plan",
+  "these dates are the first plan already, or nothing has a date": "deze datums zijn het eerste plan al, of niets heeft een datum",
+  "{1} waits for {2}": "{1} wacht op {2}"
 }

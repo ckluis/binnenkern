@@ -124,3 +124,34 @@ document.addEventListener('click',e=>{
  if(!link||e.metaKey||e.ctrlKey||e.shiftKey)return
  e.preventDefault();moreLines(link.href).catch(error=>notice(error.message))
 })
+
+// Drag from the dot behind a bar to another one, which then waits for it.
+let tying=null
+document.addEventListener('pointerdown',e=>{
+ const dot=e.target.closest?.('[data-from-bar]')
+ if(!dot||e.button||busy)return
+ const draw=dot.ownerSVGElement,line=document.createElementNS('http://www.w3.org/2000/svg','path')
+ line.setAttribute('class','tying');draw.append(line)
+ tying={dot,draw,line,to:null};dot.setPointerCapture(e.pointerId);drag=dot
+ e.preventDefault();e.stopImmediatePropagation()
+},true)
+document.addEventListener('pointermove',e=>{
+ if(!tying)return
+ const at=tying.draw.getBoundingClientRect(),{dot,line}=tying
+ line.setAttribute('d','M'+dot.getAttribute('cx')+' '+dot.getAttribute('cy')+'L'+(e.clientX-at.left)+' '+(e.clientY-at.top))
+ const bar=document.elementFromPoint(e.clientX,e.clientY)?.closest('[data-span]')
+ const to=bar&&bar!==dot.closest('[data-span]')&&bar.ownerSVGElement===tying.draw?bar:null
+ if(to===tying.to)return
+ tying.to?.classList.remove('tieto');to?.classList.add('tieto');tying.to=to
+ const tip=one('[data-spanning]',tying.draw.closest('[data-plan]'))
+ if(tip&&to)tip.textContent=say('{1} waits for {2}',to.dataset.title,dot.closest('[data-span]').dataset.title)
+})
+function endTie(e){
+ if(!tying)return
+ const {dot,draw,line,to}=tying,plan=draw.closest('[data-plan]')
+ tying=null;if(drag===dot)drag=null
+ line.remove();to?.classList.remove('tieto');spun=true;setTimeout(()=>spun=false,0)
+ if(to&&e.type==='pointerup')submit('/api/relations/'+plan.dataset.plan,new URLSearchParams([['id',dot.dataset.fromBar],['kind',plan.dataset.tie],['other',to.dataset.key]]))
+}
+document.addEventListener('pointerup',endTie)
+document.addEventListener('pointercancel',endTie)

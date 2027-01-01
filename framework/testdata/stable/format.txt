@@ -1610,10 +1610,15 @@ Plan.Counted string
 Plan.Done string
 Plan.Due string
 Plan.End string
+Plan.First *PlanFirst
 Plan.Group string
 Plan.Marks *PlanMarks
 Plan.Start string
+Plan.Ties bool
 Plan.Weekdays bool
+Plan.Whole string
+PlanFirst.End string
+PlanFirst.Start string
 PlanMarks.Date string
 PlanMarks.Done string
 PlanMarks.Link string

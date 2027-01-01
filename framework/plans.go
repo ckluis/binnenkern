@@ -17,6 +17,14 @@ import (
 type Plan struct {
 	Start, End string
 	After      string `json:"After,omitempty"`
+	// Ties lets the relations that hold a record up count like After, so a
+	// record can wait for several others. See Relations.
+	Ties bool `json:"Ties,omitempty"`
+	// Whole is a link to what the records make together, such as their project.
+	// The critical path is the chain that decides when all of it is ready.
+	Whole string `json:"Whole,omitempty"`
+	// First names two dates that remember the first plan, to compare with.
+	First *PlanFirst `json:"First,omitempty"`
 	// Done names a view of finished records. They hold up nothing and stay where
 	// they were.
 	Done string `json:"Done,omitempty"`
@@ -62,6 +70,9 @@ func (a *Engine) checkPlans() error {
 		}
 		if f := own(p.After, "integer"); p.After != "" && (f == nil || f.Ref != route || !f.Optional) {
 			return fmt.Errorf("plan %s needs an optional link to %s to come after", route, route)
+		}
+		if e := a.checkPlanOrder(route, r, p); e != nil {
+			return e
 		}
 		if p.Done != "" && a.config.Views[route][p.Done] == nil {
 			return fmt.Errorf("plan %s needs a view of what is done", route)
@@ -126,6 +137,19 @@ func (a *Engine) keepsPlan(s *State, r Resource, before, x, input Row) error {
 			x[start.Key] = until
 		}
 	}
+	if p.Ties && before != nil && !a.finished(p, &r, x) && (before[start.Key] != x[start.Key] || before[end.Key] != x[end.Key]) {
+		from, _ := p.spanOf(&r, x)
+		for _, w := range a.awaits(s, &r, p, x) {
+			first := s.find(r.Route, w.id)
+			if !w.tie || first == nil || from == "" || !p.bound(&r, x, w) || a.finished(p, &r, first) {
+				continue
+			}
+			// Somebody may not be able to open the other one, so only its number.
+			if _, until := p.spanOf(&r, first); from <= until {
+				return fmt.Errorf("%s has to be after %s, when %s ends", start.Label, until, numberOf(&r, w.id))
+			}
+		}
+	}
 	if p.After == "" {
 		return nil
 	}
@@ -140,6 +164,9 @@ func (a *Engine) keepsPlan(s *State, r Resource, before, x, input Row) error {
 				return fmt.Errorf("%s: %s already waits for this one", after.Label, a.recordTitle(r, s.find(r.Route, id)))
 			}
 			next = num(s.find(r.Route, next)[after.Key])
+		}
+		if p.Ties && x["id"] != nil && a.waitsFor(s, &r, p, id, num(x["id"])) {
+			return fmt.Errorf("%s: %s already waits for this one", after.Label, a.recordTitle(r, s.find(r.Route, id)))
 		}
 	}
 	first := s.find(r.Route, id)
@@ -156,31 +183,62 @@ func (a *Engine) keepsPlan(s *State, r Resource, before, x, input Row) error {
 // pushPlan moves the records that come after x when x now ends too late.
 func (a *Engine) pushPlan(s *State, r Resource, before, x Row) error {
 	p, planned := a.config.Plans[r.Route]
-	if !planned || p.After == "" || a.finished(p, &r, x) {
+	if !planned || p.After == "" && !p.Ties || a.finished(p, &r, x) {
 		return nil
 	}
 	_, until := p.spanOf(&r, x)
 	if _, was := p.spanOf(&r, before); until == "" || until <= was && !a.finished(p, &r, before) {
 		return nil
 	}
+	if p.After != "" {
+		for _, next := range slices.Clone(s.where(r.Route, r.field(p.After).Key, x["id"])) {
+			if e := a.pushAfter(s, r, p, x, next, false); e != nil {
+				return e
+			}
+		}
+	}
+	if p.Ties {
+		for _, id := range a.heldUp(s, r.Route, num(x["id"]), true) {
+			if e := a.pushAfter(s, r, p, x, s.find(r.Route, id), true); e != nil {
+				return e
+			}
+		}
+	}
+	return nil
+}
+
+// pushAfter moves a record that begins before x has ended, to after everything
+// that it waits for.
+func (a *Engine) pushAfter(s *State, r Resource, p Plan, x, next Row, tie bool) error {
+	if x == nil || next == nil || a.finished(p, &r, x) || a.finished(p, &r, next) || !p.bound(&r, next, planWait{num(x["id"]), tie}) {
+		return nil
+	}
+	_, until := p.spanOf(&r, x)
+	from, last := p.spanOf(&r, next)
+	if from == "" || until == "" || from > until {
+		return nil
+	}
+	if p.Ties && a.waitsFor(s, &r, p, num(x["id"]), num(next["id"])) {
+		return nil // Old data could hold a circle.
+	}
+	for _, w := range a.awaits(s, &r, p, next) {
+		if other := s.find(r.Route, w.id); other != nil && p.bound(&r, next, w) && !a.finished(p, &r, other) {
+			_, on := p.spanOf(&r, other)
+			until = max(until, on)
+		}
+	}
 	start, end := r.field(p.Start).Key, r.field(p.End).Key
-	for _, next := range slices.Clone(s.where(r.Route, r.field(p.After).Key, x["id"])) {
-		from, last := p.spanOf(&r, next)
-		if a.finished(p, &r, next) || from == "" || from > until {
-			continue
-		}
-		on, _ := dated(until)
-		on = p.workday(on.AddDate(0, 0, 1))
-		values := Row{r.prefix() + "_version": next["version"]}
-		if next[start] != nil {
-			values[p.Start] = dayText(on)
-		}
-		if next[end] != nil {
-			values[p.End] = dayText(p.ending(on, from, last))
-		}
-		if _, e := a.applyOperation(s, r, num(next["id"]), values, false, planAction); e != nil {
-			return fmt.Errorf("%s: %w", a.recordTitle(r, next), e)
-		}
+	on, _ := dated(until)
+	on = p.workday(on.AddDate(0, 0, 1))
+	values := Row{r.prefix() + "_version": next["version"]}
+	if next[start] != nil {
+		values[p.Start] = dayText(on)
+	}
+	if next[end] != nil {
+		values[p.End] = dayText(p.ending(on, from, last))
+	}
+	if _, e := a.applyOperation(s, r, num(next["id"]), values, false, planAction); e != nil {
+		return fmt.Errorf("%s: %w", a.recordTitle(r, next), e)
 	}
 	return nil
 }
@@ -220,7 +278,16 @@ type Timeline struct {
 	Headings []PlanHeading
 	Lines    []PlanLine
 	Paths    []string
-	Undated  []Row
+	// Ways are the same paths with what they say about the plan.
+	Ways []PlanPath
+	// Tie is the relation that a person can draw from one bar to another.
+	Tie string
+	// Chained says that something waits for something, so there is a critical
+	// path. Kept says that there is a first plan, and Later how many days the
+	// last record ends after that.
+	Chained, Kept bool
+	Later         int
+	Undated       []Row
 	// More counts the bars that there is no room for.
 	More int
 }
@@ -231,8 +298,9 @@ type Mark struct {
 type Bar struct {
 	ID, Version, Index, X, Y, Width, Height, Length int
 	Title, From, Until                              string
-	// Edge is where the handle at the end of the bar begins.
-	Edge int
+	// Edge is where the handle at the end of the bar begins. Dot and Middle are
+	// the place behind it from which a relation is drawn.
+	Edge, Dot, Middle int
 	// Free is false when dates of this record cannot change.
 	Done, Late, Free bool
 	Record           Row
@@ -240,6 +308,12 @@ type Bar struct {
 	Heading string
 	Group   int
 	Marks   []PlanMark
+	// Critical bars decide when everything ends: the last one, and what each
+	// waits for the longest. Spare counts the days that one can end later before
+	// everything ends later, and is -1 when nothing tells.
+	Critical bool
+	Spare    int
+	First    *FirstPlan
 }
 
 // PlanHeading is a group with the time that all work in it takes, also in the
@@ -322,7 +396,45 @@ func (a *Engine) laidOut(route string, rows []Row, scale string, more ...any) (*
 		}
 		done := a.finished(p, r, x)
 		t.Bars = append(t.Bars, Bar{ID: id, Version: num(x["version"]), Index: len(t.Bars), Title: a.recordTitle(*r, x), From: from, Until: until, Done: done, Late: !done && until < today,
-			Free: a.mayWrite(route, true, a.policy == nil) && a.editable(*r, x), Record: row, Marks: marks, Group: group})
+			Free: a.mayWrite(route, true, a.policy == nil) && a.editable(*r, x), Record: row, Marks: marks, Group: group, Spare: -1, First: p.firstOf(r, x)})
+	}
+	// What the records wait for, as far as it is here to see.
+	holds, shown := map[int][]planWait{}, map[int]bool{}
+	for _, b := range t.Bars {
+		shown[b.ID] = true
+	}
+	for _, b := range t.Bars {
+		for _, w := range a.awaits(&a.main().state, r, p, a.state.find(route, b.ID)) {
+			if shown[w.id] {
+				holds[b.ID] = append(holds[b.ID], w)
+			}
+		}
+	}
+	nodes := a.critical(r, p, t.Bars)
+	planned, ended := "", ""
+	for i := range t.Bars {
+		b := &t.Bars[i]
+		if n := nodes[b.ID]; n != nil && n.known {
+			b.Spare, b.Critical, t.Chained = n.spare, n.critical, true
+		}
+		if b.First != nil {
+			t.Kept, planned = true, max(planned, b.First.Until)
+			b.First.Days = p.workdays(b.First.Until, b.Until)
+			if b.First.From >= nearby(first, -1) && b.First.Until <= nearby(last, 1) {
+				first, last = min(first, b.First.From), max(last, b.First.Until)
+			}
+		}
+		ended = max(ended, b.Until)
+	}
+	if t.Kept {
+		t.Later = p.workdays(planned, ended)
+	}
+	if p.Ties && a.mayWrite(route, true, a.policy == nil) {
+		for _, k := range a.config.Relations[route].Kinds {
+			if k.Holds && t.Tie == "" {
+				t.Tie = k.Name
+			}
+		}
 	}
 	// Records that wait for each other stay together, below the first of them.
 	where := map[int]Bar{}
@@ -333,12 +445,8 @@ func (a *Engine) laidOut(route string, rows []Row, scale string, more ...any) (*
 	for _, b := range t.Bars {
 		at := b
 		// Old data could hold a circle, which has no first record.
-		for n := 0; p.After != "" && n < len(where); n++ {
-			before, ok := where[num(a.state.find(route, at.ID)[r.field(p.After).Key])]
-			if !ok {
-				break
-			}
-			at = before
+		for n := 0; len(holds[at.ID]) > 0 && n < len(where); n++ {
+			at = where[holds[at.ID][0].id]
 		}
 		head[b.ID] = at
 	}
@@ -473,30 +581,35 @@ func (a *Engine) laidOut(route string, rows []Row, scale string, more ...any) (*
 			b.Marks[j].X, b.Marks[j].Y = x(b.Marks[j].Day)+t.Day/2, b.Y+b.Height/2
 		}
 		b.Width = x(b.Until) + t.Day - b.X
-		b.Edge = b.X + b.Width - 8
+		b.Edge, b.Dot, b.Middle = b.X+b.Width-8, b.X+b.Width+7, b.Y+b.Height/2
 		b.Length = b.Width / t.Day
+		if f := b.First; f != nil {
+			f.X, f.Y, f.Width = x(f.From), b.Y+b.Height+2, x(f.Until)+t.Day-x(f.From)
+		}
 		at[b.ID] = b
 	}
-	if p.After != "" {
-		key := r.field(p.After).Key
-		for i := range t.Bars {
-			b := &t.Bars[i]
-			from := at[num(a.state.find(route, b.ID)[key])]
+	for i := range t.Bars {
+		b := &t.Bars[i]
+		for _, w := range holds[b.ID] {
+			from := at[w.id]
 			if from == nil {
 				continue
 			}
+			way := PlanPath{Tight: !from.Done && !b.Done && b.From <= from.Until}
+			way.Critical = from.Critical && b.Critical && nodes[b.ID].driver == w.id
 			x1, y1, x2, y2 := from.X+from.Width, from.Y+from.Height/2, b.X, b.Y+b.Height/2
 			bend := max(x1+6, min(x2-8, x1+10))
 			if x2 >= x1+12 {
-				t.Paths = append(t.Paths, fmt.Sprintf("M%d %dH%dV%dH%d", x1, y1, bend, y2, x2-2))
-				continue
+				way.D = fmt.Sprintf("M%d %dH%dV%dH%d", x1, y1, bend, y2, x2-2)
+			} else {
+				// Around the bar when the next one starts before there is room.
+				turn := y2 - planRow/2
+				if y2 < y1 {
+					turn = y2 + planRow/2
+				}
+				way.D = fmt.Sprintf("M%d %dH%dV%dH%dV%dH%d", x1, y1, x1+6, turn, x2-8, y2, x2-2)
 			}
-			// Around the bar when the next one starts before there is room.
-			turn := y2 - planRow/2
-			if y2 < y1 {
-				turn = y2 + planRow/2
-			}
-			t.Paths = append(t.Paths, fmt.Sprintf("M%d %dH%dV%dH%dV%dH%d", x1, y1, x1+6, turn, x2-8, y2, x2-2))
+			t.Ways, t.Paths = append(t.Ways, way), append(t.Paths, way.D)
 		}
 	}
 	return t, nil
