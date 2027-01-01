@@ -490,7 +490,7 @@ func (a *Engine) masks(f Field) bool { return a.policy != nil && a.conceals(f) }
 // likeness gives the values by which a record looks like another one. Texts
 // that may hold a typing error give every text with one letter less as well.
 func (a *Engine) likeness(r Resource, x Row) []string {
-	m := a.config.Merges[r.Route]
+	m := a.lookalike(r.Route)
 	var out []string
 	for i, set := range m.Alike {
 		keys := []string{strconv.Itoa(i)}
@@ -559,7 +559,7 @@ func (a *Engine) maybeTwins(r *Resource, x Row) []Row {
 		return a.state.all(r.Route)
 	}
 	found := map[int]Row{}
-	for _, set := range a.config.Merges[r.Route].Alike {
+	for _, set := range a.lookalike(r.Route).Alike {
 		f := r.field(set[0])
 		if f == nil || !present(x[f.Key]) || a.masks(*f) {
 			continue

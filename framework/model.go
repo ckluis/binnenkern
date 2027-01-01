@@ -339,6 +339,9 @@ type Config struct {
 	Trees     map[string]Tree      `json:"Trees,omitempty"`
 	// Merges make one record of two that stand for the same thing.
 	Merges map[string]Merge `json:"Merges,omitempty"`
+	// Lookalikes warn whoever adds a record when there is one like it, in lists
+	// that cannot be merged.
+	Lookalikes map[string]Lookalike `json:"Lookalikes,omitempty"`
 	// Promotions are discounts that look at all lines of a document.
 	Promotions *Promotions `json:"Promotions,omitempty"`
 	// Offline lets pages go on without a connection, such as a till.
@@ -1587,6 +1590,9 @@ func (a *Engine) checkModel() error {
 		return err
 	}
 	if err := a.checkMerges(); err != nil {
+		return err
+	}
+	if err := a.checkLookalikes(); err != nil {
 		return err
 	}
 	if err := a.checkImports(); err != nil {

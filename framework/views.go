@@ -511,7 +511,7 @@ func (v *view) functions(ctx Row) template.FuncMap {
 	return template.FuncMap{
 		"float":    func(n any) (float64, error) { return strconv.ParseFloat(fmt.Sprint(n), 64) },
 		"decimal":  func(n json.Number) (float64, error) { return n.Float64() },
-		"commands": v.commands, "related": v.related, "alike": v.alike, "lines": v.lines, "editable": v.editable, "fixed": v.fixed, "lineName": lineName, "offers": v.offers, "lineReference": v.lineReference, "running": running, "exact": v.exact, "inputAmount": inputAmount, "lineRoutes": v.a.linesOf, "lineParent": func(route string) string { return v.a.config.Lines[route].Parent },
+		"commands": v.commands, "related": v.related, "alike": v.alike, "alikeBy": v.a.alikeBy, "lines": v.lines, "editable": v.editable, "fixed": v.fixed, "lineName": lineName, "offers": v.offers, "lineReference": v.lineReference, "running": running, "exact": v.exact, "inputAmount": inputAmount, "lineRoutes": v.a.linesOf, "lineParent": func(route string) string { return v.a.config.Lines[route].Parent },
 		"position": func(i int) int { return i + 1 },
 		"latest":   v.latest,
 		"sourceOf": v.sourceLinks,

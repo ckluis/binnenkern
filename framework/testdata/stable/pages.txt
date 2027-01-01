@@ -1,6 +1,8 @@
 attribute data-add-row
 attribute data-again
 attribute data-align
+attribute data-alike
+attribute data-alike-list
 attribute data-all
 attribute data-also
 attribute data-among
@@ -97,6 +99,7 @@ attribute data-helper
 attribute data-here
 attribute data-holds
 attribute data-hotkey
+attribute data-id
 attribute data-import
 attribute data-import-file
 attribute data-import-preview
@@ -137,6 +140,7 @@ attribute data-mark
 attribute data-me
 attribute data-meeting-form
 attribute data-mentions
+attribute data-merge
 attribute data-mirror
 attribute data-more
 attribute data-name
@@ -146,6 +150,7 @@ attribute data-needs
 attribute data-next
 attribute data-note
 attribute data-notes
+attribute data-number
 attribute data-numbered
 attribute data-numbers
 attribute data-of
@@ -242,6 +247,7 @@ attribute data-text
 attribute data-theme
 attribute data-theme-choice
 attribute data-then
+attribute data-there
 attribute data-tick
 attribute data-ticks
 attribute data-tint
@@ -289,6 +295,7 @@ function addsCompany()
 function affects(string, string, interface {})
 function agenda(string)
 function alike(string, string, interface {})
+function alikeBy(string, interface {})
 function allChanges()
 function allCompanies()
 function allowance(string, interface {}, string)

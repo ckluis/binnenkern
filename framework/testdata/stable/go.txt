@@ -820,6 +820,7 @@ framework: type LineRule struct
 framework: type Lines struct
 framework: type Load struct
 framework: type Lock struct
+framework: type Lookalike struct
 framework: type Mail struct
 framework: type MailPeople struct
 framework: type MailRecord struct

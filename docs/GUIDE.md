@@ -3694,6 +3694,27 @@ What this needs is kept with the history, and protected fields in it are encrypt
 
 In a page, `undoable "accounts" 0` lists the merges that can be taken back, or those into one record when you give its number. `unmerging "accounts" 12` shows what would happen, with a `problem` when it cannot. The same comes from `GET /api/merges/accounts?recent=1` and `?undo=12`. Send `undo`, `keep_version` and `along`, such as `["orders/31"]`, to `POST /api/merges/accounts`.
 
+### Warn of a duplicate while somebody writes it down
+
+A form can tell that there is a customer like the one somebody is adding, before they save. A list with `Merges` needs nothing more. Another list names what gives two away under `Lookalikes`, in the same words:
+
+```json
+"Lookalikes": {"suppliers": {"Alike": [["sup_name"], ["sup_email"]], "Typos": ["sup_name"]}}
+```
+
+`alikeBy "suppliers" .id` gives the fields that the form has to send, and is empty for whoever does not write such records. Put an element in the form with a template for one record:
+
+```html
+{{with alikeBy "suppliers" 0}}<div data-alike="suppliers" data-by="{{.}}" role="status" hidden>Is it one of these?
+  <div data-alike-list></div>
+  <template><p><a data-there target="_blank"><span data-title></span></a> <span data-number></span>, alike in <span data-why></span>
+    <a data-merge target="_blank">Make one of both</a></p></template></div>{{end}}
+```
+
+For a record that exists, add `data-id="7"`. Then `data-merge` leads to the page where two become one, for whoever may merge, and a pair that somebody called different stays away. A new record can still be saved, and `twins` shows the pair on its page afterwards.
+
+A person hears only of records they see, by fields they see. Case, punctuation and legal forms such as Ltd do not count. Of a list that is too long to keep at hand, the records with the longest word of the text are compared, so a typing error in a name of one word is not found there. Programs ask `POST /api/alike/suppliers` with `{"values": {"sup_name": "Cedar"}}`, and get at most five.
+
 ### Move a record to another parent
 
 A contact who changes to another customer can take open deals along with `Moves`:

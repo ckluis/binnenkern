@@ -527,6 +527,7 @@ Config.Lines map[string]Lines
 Config.Listed map[string]OwnList
 Config.Loads map[string]Load
 Config.Locks map[string]Lock
+Config.Lookalikes map[string]Lookalike
 Config.Mail *Mail
 Config.Merges map[string]Merge
 Config.Moves map[string]Move
@@ -1174,6 +1175,8 @@ Lock.Later []string
 Lock.Message string
 Lock.Resource string
 Lock.Scope string
+Lookalike.Alike [][]string
+Lookalike.Typos []string
 Mail.Addresses map[string]string
 Mail.Boxes *Boxes
 Mail.Company string
