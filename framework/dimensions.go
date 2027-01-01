@@ -95,9 +95,12 @@ func (a *Engine) belongs(s *State, into *Resource, line Row, made map[string]int
 	}
 	sources = append(sources, from[last:]...)
 	for name, one := range d.Fields {
+		if _, said := line[name]; said {
+			continue // The rule says it, also when that is nothing.
+		}
 		// A line that belongs to nothing says so, or it would be added to one
 		// that does.
-		line[name] = line[name]
+		line[name] = nil
 		for _, src := range sources {
 			if line[name] != nil {
 				break

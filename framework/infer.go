@@ -369,6 +369,9 @@ func (a *Engine) checkLinks(r *Resource, f Field, towards map[column][]column) e
 	if rest := r.fieldOrNil(f.Rests); f.Rests != "" && (rest == nil || !numeric(rest) || rest.protected() || f.Derived || f.Formula != "" || rest == r.field(f.Name)) {
 		return fmt.Errorf("%s cannot wait for %s", f.Name, f.Rests)
 	}
+	if f.Outlives && (f.Ref == "" || f.Fits == "") {
+		return fmt.Errorf("%s cannot outlive a view without fits", f.Name)
+	}
 	if f.Loose && (f.Ref == "" || f.Derived) {
 		return fmt.Errorf("%s cannot be loose", f.Name)
 	}
@@ -627,7 +630,7 @@ func (a *Engine) inCommon(s *State) error {
 
 // fitting refuses a link to a record that its field is not meant for. Values
 // from before a rule existed stay.
-func (a *Engine) fitting(s *State, r Resource, before, x, input Row, action string) error {
+func (a *Engine) fitting(s *State, r Resource, before, x Row, action string) error {
 	if e := a.unruled(s, r, x); e != nil {
 		return e
 	}
@@ -674,16 +677,36 @@ func (a *Engine) fitting(s *State, r Resource, before, x, input Row, action stri
 		if f.Fits == "" || f.Ref == "" || x[f.Key] == nil || x[f.Key] == before[f.Key] || a.keepsRule(r, f, x) {
 			continue
 		}
-		if _, belongs := a.config.Dimensions[r.Route].Fields[f.Name]; (action == "@workflow" || action == madeLines) && (belongs || input[f.Name] == nil) {
-			// Nobody chose it here. What a booking belongs to, and what comes from
-			// another record, was right when somebody chose it there.
-			continue
+		if f.Outlives && (action == "@workflow" || action == madeLines) {
+			continue // It was right when somebody chose it, and chosenFits has seen what they choose now.
 		}
-		if to := s.find(f.Ref, num(x[f.Key])); to != nil && !a.eligible(Action{Resource: f.Ref, Scope: f.Fits}, to) {
-			if f.Refusal != "" {
-				return errors.New(f.Refusal)
+		if e := a.stillFits(s, f, x[f.Key]); e != nil {
+			return e
+		}
+	}
+	return nil
+}
+
+// stillFits refuses a linked record outside the view it has to be in.
+func (a *Engine) stillFits(s *State, f Field, key any) error {
+	to := s.find(f.Ref, num(key))
+	if to == nil || a.eligible(Action{Resource: f.Ref, Scope: f.Fits}, to) {
+		return nil
+	}
+	if f.Refusal != "" {
+		return errors.New(f.Refusal)
+	}
+	return fmt.Errorf("%s cannot be used as %s", a.recordTitle(*a.resource(f.Ref), to), strings.ToLower(f.Label))
+}
+
+// chosenFits checks what a person chose for a record that a workflow makes, in
+// the fields that the workflow itself may fill with something older.
+func (a *Engine) chosenFits(s *State, r *Resource, chosen Row) error {
+	for k, v := range chosen {
+		if f := r.fieldOrNil(k); f != nil && f.Outlives && v != nil {
+			if e := a.stillFits(s, *f, v); e != nil {
+				return e
 			}
-			return fmt.Errorf("%s cannot be used as %s", a.recordTitle(*a.resource(f.Ref), to), strings.ToLower(f.Label))
 		}
 	}
 	return nil

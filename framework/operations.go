@@ -304,7 +304,7 @@ func (a *Engine) applyOperation(s *State, r Resource, id int, input Row, runRule
 			}
 		}
 	}
-	if err := a.fitting(s, r, before, x, input, action); err != nil {
+	if err := a.fitting(s, r, before, x, action); err != nil {
 		return nil, err
 	}
 	if err := a.countDays(s, r, before, x); err != nil {

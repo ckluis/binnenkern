@@ -432,7 +432,8 @@ func (a *Engine) partRow(p Spread, r *Resource, id, position int, item stretch) 
 }
 
 // booksPart lets an action book the next part, and nothing else. A workflow may
-// note something of its own on a part, such as where it was booked.
+// note something of its own on a part, such as where it was booked. So may an
+// action with an input for it.
 func (a *Engine) booksPart(s *State, r Resource, p Spread, id int, input Row, action string) error {
 	if action == keptAction {
 		return nil

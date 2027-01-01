@@ -825,6 +825,9 @@ func (a *Engine) create(s *State, w *Rule, r *Resource, x Row, made map[string]i
 	}
 	wanted := a.expects(s, nil, w.Create, w.Values, made, source)
 	a.resource(w.Create).usual(values)
+	if e := a.chosenFits(s, a.resource(w.Create), inputs); e != nil {
+		return nil, e
+	}
 	maps.Copy(values, inputs)
 	alongOwn(s, r, x, a.resource(w.Create), values)
 	lines, changed, kept := map[string][]Row{}, []any{}, false
@@ -857,6 +860,9 @@ func (a *Engine) create(s *State, w *Rule, r *Resource, x Row, made map[string]i
 				i := slices.IndexFunc(chosen, func(pick Row) bool { return pick[key] == line[key] })
 				if i < 0 {
 					continue
+				}
+				if e := a.chosenFits(s, into, chosen[i]); e != nil {
+					return nil, e
 				}
 				maps.Copy(line, chosen[i])
 			} else if len(rule.Upto) != 0 {

@@ -500,7 +500,8 @@ Config.DefaultSort map[string]map[string]string
 Config.DefaultUser int
 Config.Defaults Preferences
 Config.Deliveries map[string]Delivery
-Config.Designs map[string]DesignConfig.Dimensions map[string]Dimensions
+Config.Designs map[string]Design
+Config.Dimensions map[string]Dimensions
 Config.Discussions *Discussions
 Config.Drawn []string
 Config.Envelopes map[string]Envelope
@@ -700,7 +701,8 @@ Design.hidden []string
 Design.names map[string]string
 Design.order []string
 Design.texts map[string]string
-Design.title stringDimension.From map[string]string
+Design.title string
+Dimension.From map[string]string
 Dimensions.Fields map[string]Dimension
 Dimensions.When []Condition
 Discussions.Follows FollowFields
@@ -891,6 +893,7 @@ Field.name string
 Field.none string
 Field.once bool
 Field.optional bool
+Field.outlives bool
 Field.own *OwnField
 Field.pattern string
 Field.privacy *DataPolicy

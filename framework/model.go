@@ -92,6 +92,9 @@ type Field struct {
 	// Fits names a view that a linked record has to be in when it is chosen,
 	// such as the products that are kept in stock.
 	Fits string `json:"fits,omitempty"`
+	// Outlives lets a workflow use a record that no longer fits, such as the
+	// cost center of an old order. A person still chooses only what fits.
+	Outlives bool `json:"outlives,omitempty"`
 	// Differs names another link that cannot hold the same record, or the id of
 	// this record, so that it cannot name itself.
 	Differs string `json:"differs,omitempty"`
