@@ -114,7 +114,7 @@ func TestCallGrowsIntoACrowd(t *testing.T) {
 		x.drones.Store(true)
 		x.loud.Store(true)
 	}
-	time.Sleep(droning + pausing)
+	time.Sleep(2*listening*20*time.Millisecond + pausing)
 	in[6].loud.Store(true)
 	until(t, "a person is heard beside machines", func() bool { return slices.Contains(heardBy(s, "p00"), "p06") })
 
@@ -323,5 +323,54 @@ func TestLoadFollowsCameras(t *testing.T) {
 		if p != x.packets || k != x.kilobits {
 			t.Errorf("%+v: %d packets, %d kilobits", x, p, k)
 		}
+	}
+}
+
+// A voice is told from noise, also when somebody speaks beside a machine.
+func TestVoiceAboveNoise(t *testing.T) {
+	s := &source{}
+	say := func(level byte, packets int) (voices int) {
+		for range packets {
+			if s.hears([]byte{0x80 | level}) {
+				voices++
+			}
+		}
+		return
+	}
+	if n := say(25, 20); n != 20 {
+		t.Error("whoever speaks with their first packet is not heard:", n)
+	}
+	if n := say(60, 200) + say(127, 200); n != 0 {
+		t.Error("silence is a voice:", n)
+	}
+	// The first loud packet counts, and so does a long speech with small pauses.
+	if n := say(25, 1); n != 1 {
+		t.Error("the first packet of a word is not heard")
+	}
+	for range 20 {
+		if n := say(25, 60); n != 60 {
+			t.Fatal("somebody who speaks is taken for a machine:", n)
+		}
+		say(70, 2)
+	}
+	// A fan is heard at first, and then no more.
+	say(35, 3*listening)
+	if n := say(35, 200); n != 0 {
+		t.Error("a fan is a voice:", n)
+	}
+	// Whoever speaks beside the fan is heard at once and for as long as they
+	// speak, because the fan alone is heard between the words.
+	for range 20 {
+		if n := say(20, 60); n != 60 {
+			t.Fatal("a voice beside a fan is not heard:", n)
+		}
+		if n := say(35, 3); n != 0 {
+			t.Error("the fan is heard between words")
+		}
+	}
+	// When the fan stops, a soft voice is heard again.
+	say(80, 5)
+	if n := say(40, 50); n != 50 {
+		t.Error("a soft voice after the fan:", n)
 	}
 }

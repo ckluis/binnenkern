@@ -190,7 +190,7 @@ async function joinCall(){
  if(call.state==='joining'||call.state==='in')return
  const name=one('[data-call-guest]',call.box)
  if(name&&!name.value.trim()){callSays(say('Write your name first.'));return name.focus()}
- call.tries=0;call.joined=true;call.since=Date.now();callIs('joining','')
+ call.tries=0;call.why='';call.joined=true;call.since=Date.now();callIs('joining','')
  try{await connectCall()}catch(e){
   call.line?.close();callIs('ready',e.status?e.message:say('The server cannot be reached. Try again in a moment.'))
   return
@@ -203,10 +203,10 @@ function comeBack(){
  callIs('back',say('The connection is interrupted. Trying again.'))
  call.timer=setTimeout(async()=>{
   call.timer=0
-  try{await connectCall()}catch(e){
+  try{await connectCall();call.why=''}catch(e){
    if(e.status===404||e.status===403)return endCall('over','')
    // Such as a server that has no room at the moment.
-   call.why=e.status?e.message:''
+   call.why=e.status===422?e.message:''
    return comeBack()
   }
   clearTimeout(call.wait)

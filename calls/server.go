@@ -102,10 +102,11 @@ type source struct {
 	came atomic.Int64 // when the newest packet came, in milliseconds
 	said atomic.Int64 // when somebody spoke last
 	beat atomic.Int64 // when it was loud last, a cough included
-	// Only the one who pumps knows these: loud packets, and since when there was
-	// not a quiet one.
-	loud  int
-	since time.Time
+	// Only the one who pumps knows these: how many packets were loud, and the
+	// quietest one in this window and in the one before.
+	loud   int
+	calm   [2]byte
+	window int
 }
 
 const (
@@ -116,37 +117,47 @@ const (
 	quietest = 45
 	// speaking is how many loud packets of 20 milliseconds are no cough.
 	speaking = 12
-	// droning is how long a sound goes on without the smallest pause until it is
-	// taken for a machine or the wind and not for somebody who speaks.
-	droning = 4 * time.Second
+	// listening is how many packets a window has in which the quietest one is
+	// looked for: two seconds. Somebody who speaks has small pauses in that
+	// time. A fan or a car has none, and a voice beside it has to be louder by
+	// so many decibels.
+	listening = 100
+	above     = 8
 	// choosing is how often the pictures are looked at, and staying is how much
 	// later somebody else has to have spoken to take a place.
 	choosing = 400 * time.Millisecond
 	staying  = 2 * time.Second
 )
 
-// hears notes how loud a packet is, and tells whether somebody can be heard.
-func (s *source) hears(level []byte) (loud bool) {
+// hears notes how loud a packet is, and tells whether it may be a voice. Noise
+// that never stops is none, and a voice has to be louder than that.
+func (s *source) hears(level []byte) (voice bool) {
 	if len(level) == 0 {
 		return
 	}
-	if loud = level[0]&0x7f < quietest; loud {
-		now := time.Now()
-		if s.since.IsZero() {
-			s.since = now
-		}
-		if now.Sub(s.since) > droning {
-			s.loud = 0
-			return false
-		}
-		s.beat.Store(now.UnixMilli())
+	// Decibels below the loudest, so a large number is quiet.
+	quiet := level[0] & 0x7f
+	if s.calm == [2]byte{} {
+		// Nobody knows yet how quiet it is there, so the first word counts.
+		s.calm, s.window = [2]byte{0, 127}, listening
+	}
+	if s.calm[0] = max(s.calm[0], quiet); s.window == 0 {
+		s.calm = [2]byte{quiet, s.calm[0]}
+		s.window = listening
+	}
+	s.window--
+	now := time.Now().UnixMilli()
+	if quiet < quietest {
 		s.loud = min(s.loud+1, 2*speaking)
+		if noise := max(s.calm[0], s.calm[1]); noise >= quietest || quiet+above <= noise {
+			voice = true
+			s.beat.Store(now)
+		}
 	} else {
-		s.since = time.Time{}
 		s.loud = max(s.loud-1, 0)
 	}
 	if s.loud >= speaking {
-		s.said.Store(time.Now().UnixMilli())
+		s.said.Store(now)
 	}
 	return
 }
