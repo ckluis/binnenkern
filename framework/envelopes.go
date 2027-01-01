@@ -86,10 +86,8 @@ func (a *Engine) checkEnvelopes() error {
 				if src.By[key] == "" {
 					continue
 				}
-				if len(choices(src.By[key])) > 1 {
-					return bad("needs one path for " + key)
-				}
-				if _, g, _ := a.way(a.resource(src.Resource), src.By[key]); g.Ref != f.Ref || g.Type != f.Type {
+				// The first path that leads to something counts, which checkSource looked at.
+				if _, g, _ := a.way(a.resource(src.Resource), choices(src.By[key])[0]); g.Ref != f.Ref || g.Type != f.Type {
 					return bad("means different things by " + key)
 				}
 			}
@@ -180,7 +178,7 @@ func (a *Engine) portionOf(s *State, d Envelope, src Source, x Row, find func(st
 // document, such as its department.
 func (a *Engine) parentOf(src Source) string {
 	l := a.config.Lines[src.Resource]
-	for _, path := range append(slices.Collect(maps.Values(src.By)), src.Date) {
+	for _, path := range choices(strings.Join(append(slices.Collect(maps.Values(src.By)), src.Date), ",")) {
 		if l.Parent != "" && strings.HasPrefix(path, l.Link+".") {
 			return l.Parent
 		}

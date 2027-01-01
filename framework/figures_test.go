@@ -207,7 +207,6 @@ func TestFigureDefinitions(t *testing.T) {
 		{`"Scope":"sent","Date"`, `"Scope":"gone","Date"`, "one of their views"},
 		{`"amount":"bok_amount"},"By":{"account":"bok_act_fk"}},"Account"`, `"amount":"bok_act_fk"},"By":{"account":"bok_act_fk"}},"Account"`, "cannot add up"},
 		{`"good":"sln_god_other_fk, sln_god_fk"`, `"good":"sln_god_other_fk, sln_sal_fk"`, "cannot tell records apart"},
-		{`{"account":"byl_act_fk"`, `{"account":"byl_act_fk, byl_act_fk"`, "needs one path for account"},
 		{`"good":"sln_god_other_fk, sln_god_fk"`, `"good":"sln_god_fk.god_size"`, "cannot tell records apart"},
 		{`"good":"sln_god_other_fk, sln_god_fk"`, `"good":"sln_sal_fk"`, "different things by good"},
 		{`,{"Name":"person","Label":"Person","None":"Nobody"}`, ``, "no subject person"},
