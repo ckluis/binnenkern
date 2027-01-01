@@ -163,9 +163,9 @@ type portionUsed struct {
 	amount *big.Rat
 }
 
-func (a *Engine) portionOf(d Envelope, src Source, x Row, find func(string, int) Row) *portionUsed {
+func (a *Engine) portionOf(s *State, d Envelope, src Source, x Row, find func(string, int) Row) *portionUsed {
 	by := sortedKeys(d.By)
-	f := a.counting(src, question{by: by, daily: true}, find).of(x)
+	f := a.counting(src, a.keptTo(s, src, question{by: by, daily: true}), find).of(x)
 	if f == nil || f.sums["amount"].Sign() == 0 {
 		return nil
 	}
@@ -232,11 +232,11 @@ func (a *Engine) within(s *State) error {
 				continue
 			}
 			for id := range a.moved(s, src) {
-				if x := a.portionOf(d, src, s.before(src.Resource, id), s.before); x != nil {
+				if x := a.portionOf(s, d, src, s.before(src.Resource, id), s.before); x != nil {
 					x.amount = new(big.Rat).Neg(x.amount)
 					added = append(added, x)
 				}
-				if x := a.portionOf(d, src, s.find(src.Resource, id), s.find); x != nil {
+				if x := a.portionOf(s, d, src, s.find(src.Resource, id), s.find); x != nil {
 					added = append(added, x)
 				}
 			}
@@ -387,7 +387,7 @@ func (a *Engine) affects(name, route string, id any) ([]Row, error) {
 			rows = main.lineRows(*s, src.Resource, num(id))
 		}
 		for _, x := range rows {
-			if p := main.portionOf(d, src, x, s.find); p != nil {
+			if p := main.portionOf(s, d, src, x, s.find); p != nil {
 				pieces = append(pieces, found{*p, src.Planned})
 			}
 		}

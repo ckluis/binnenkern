@@ -134,7 +134,7 @@ func (a *Engine) dues(x Expected, through string, late int) []moneyDue {
 	s, r := &a.state, a.resource(x.Resource)
 	today := a.day(0)
 	src := Source{Resource: x.Resource, Scope: x.Scope, Date: x.Date, Sums: map[string]string{"amount": x.Amount}}
-	c := a.counting(src, question{}, s.find)
+	c := a.counting(src, a.keptTo(s, src, question{}), s.find)
 	var terms func(Row) any
 	if x.Terms != "" {
 		terms = a.reader(r, x.Terms, s.find)

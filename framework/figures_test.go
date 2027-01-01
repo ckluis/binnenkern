@@ -196,6 +196,8 @@ func TestFigureDefinitions(t *testing.T) {
 		{`"Analyses":{"sales"`, `"Analyses":{"cash"`, "a name of its own"},
 		{`{"Name":"count","Label":"Units"}`, `{"Name":"net","Label":"Units"}`, "every measure"},
 		{`{"Name":"count","Label":"Units"}`, `{"Name":"number","Label":"Units"}`, "does not add up number"},
+		{`{"Resource":"sale_lines","Scope":"sent",`, `{"Resource":"sale_lines","Scope":"sent","Of":{"customer":"buyers"},`, "keeps to no view of customer"},
+		{`{"Resource":"sale_lines","Scope":"sent",`, `{"Resource":"sale_lines","Scope":"sent","Of":{"kind":"dealers"},`, "keeps to no view of kind"},
 		{`"count":"-bak_count"`, `"count":"-bak_amount"`, "different units"},
 		{`"Left":"net","Right":"cost"`, `"Left":"net","Right":"count"`, "one unit for margin"},
 		{`"Op":"percent"`, `"Op":"half"`, "one unit for rate"},

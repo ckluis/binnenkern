@@ -3510,6 +3510,7 @@ A page posts to `/own-sends` with `report` or `board`, `every`, `weekday`, `mont
 
 - A minus sign takes an amount off, such as a credit note.
 - A path can follow links. With several paths, the first one that leads somewhere counts.
+- `"Of": {"account": "income"}` keeps a source to records whose subject is in that view of its own list. A source may leave out a measure that it says nothing about.
 - A record without a day counts today. `None` names what has no subject.
 - A period that still runs is compared with as many days of the other one.
 - A subject whose records are in `Trees` has what is below it too, such as a cost centre with its parts. Its row comes right above those, `Depth` says how deep it is, and `Direct` has its own part when that is less. Choosing one looks at everything below it as well.

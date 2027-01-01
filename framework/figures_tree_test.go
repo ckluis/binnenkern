@@ -78,3 +78,29 @@ func TestFiguresOfATree(t *testing.T) {
 	has(t, a.get("/api/envelopes/budget"), `"Used":100`)
 	check("/api/envelopes/budget")
 }
+
+// A source can keep to a view of one of its subjects, and leave out measures
+// that it says nothing about.
+func TestFiguresKeepToAView(t *testing.T) {
+	const back = `{"Resource":"backs","Date":"bak_day",`
+	const views, kinds = `"Views":{`, `"Views":{"customers":{"dealers":[{"Field":"cus_grp_fk","Op":"present"}],"others":[{"Field":"cus_grp_fk","Op":"missing"}]},`
+	const sent = `{"Resource":"sale_lines","Scope":"sent",`
+	change := []string{views, kinds, sent, sent + `"Of":{"customer":"dealers"},`, back + `"Sums":{"net":"-bak_amount","count":"-bak_count","cost":"-bak_cost"}`, back + `"Of":{"customer":"others"},"Sums":{"net":"-bak_amount"}`}
+	a, check := house(t, change...)
+	for customer, amount := range map[int]int{1: 10, 2: 20, 3: 40} {
+		a.do("POST", "/api/sales", fmt.Sprintf(`{"sal_cus_fk":%d,"sal_day":"2026-07-02","sale_lines":[{"sln_god_fk":1,"sln_count":1,"sln_amount":%d,"sln_cost":1}]}`, customer, amount), 200)
+		a.do("POST", "/api/backs", fmt.Sprintf(`{"bak_cus_fk":%d,"bak_day":"2026-07-03","bak_count":1,"bak_amount":%d,"bak_cost":1}`, customer, amount/10), 200)
+	}
+	for ask, want := range map[string]string{
+		"by=customer":            "customer,Net,Units,Cost,Margin,Margin %\r\nMill,20.00,1,1.00,19.00,95\r\nHarbor,10.00,1,1.00,9.00,90\r\nWalk in,-4.00,0,0.00,-4.00,\r\n",
+		"by=customer&customer=3": "customer,Net,Units,Cost,Margin,Margin %\r\nWalk in,-4.00,0,0.00,-4.00,\r\n",
+		"by=good&customer=1":     "good,Net,Units,Cost,Margin,Margin %\r\nSaw,10.00,1,1.00,9.00,90\r\n",
+		"by=customer&group=1":    "customer,Net,Units,Cost,Margin,Margin %\r\nMill,20.00,1,1.00,19.00,95\r\nHarbor,10.00,1,1.00,9.00,90\r\n",
+	} {
+		got := strings.TrimPrefix(a.get("/api/analyses/sales?period=2026-07&compare=none&format=csv&"+ask), "\ufeff")
+		if !strings.EqualFold(got, want) {
+			t.Errorf("%s: %q, not %q", ask, got, want)
+		}
+	}
+	check("/api/analyses/sales?by=customer&period=2026-07")
+}

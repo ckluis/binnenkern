@@ -55,16 +55,22 @@ func (a *Engine) checkAnalyses() error {
 				return bad("needs a name and a label for every measure")
 			}
 			if m.Left+m.Right+m.Op == "" {
-				unit := ""
-				for i, src := range d.Sources {
+				unit, found := "", false
+				for _, src := range d.Sources {
+					if src.Sums[m.Name] == "" {
+						continue // It says nothing about this one.
+					}
 					f := a.resource(src.Resource).fieldOrNil(strings.TrimPrefix(src.Sums[m.Name], "-"))
-					if src.Sums[m.Name] == "" || f == nil {
+					if f == nil {
 						return bad("does not add up " + m.Name + " of " + src.Resource)
 					}
-					if i > 0 && f.Unit != unit {
+					if found && f.Unit != unit {
 						return bad("adds " + m.Name + " up in different units")
 					}
-					unit = f.Unit
+					unit, found = f.Unit, true
+				}
+				if !found {
+					return bad("does not add up " + m.Name)
 				}
 				known[m.Name], added[m.Name] = unit, true
 				continue
@@ -666,7 +672,11 @@ func (a *Engine) units(d Analysis) map[string]string {
 	for _, m := range d.Measures {
 		switch m.Op {
 		case "":
-			out[m.Name] = a.resource(d.Sources[0].Resource).field(strings.TrimPrefix(d.Sources[0].Sums[m.Name], "-")).Unit
+			for _, src := range d.Sources {
+				if src.Sums[m.Name] != "" {
+					out[m.Name] = a.resource(src.Resource).field(strings.TrimPrefix(src.Sums[m.Name], "-")).Unit
+				}
+			}
 		case "percent":
 			out[m.Name] = "%"
 		default:

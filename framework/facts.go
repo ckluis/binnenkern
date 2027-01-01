@@ -29,6 +29,9 @@ type Source struct {
 	// links: ivl_inv_fk.inv_acc_fk.acc_cgr_fk. With several paths the first one
 	// that leads somewhere counts: ivl_dll_fk.dll_prd_fk, ivl_prd_fk.
 	By map[string]string `json:"By,omitempty"`
+	// Of keeps to records whose subject is in a view of its own list, such as
+	// amounts on an account of income.
+	Of map[string]string `json:"Of,omitempty"`
 	// Planned records show what is coming and do not count yet.
 	Planned bool `json:"Planned,omitempty"`
 }
@@ -113,7 +116,37 @@ func (a *Engine) checkSource(s Source) error {
 			}
 		}
 	}
+	for _, name := range sortedKeys(s.Of) {
+		_, f, _ := a.way(r, choices(s.By[name])[0])
+		if f == nil || f.Ref == "" || a.config.Views[f.Ref][s.Of[name]] == nil {
+			return fmt.Errorf("keeps to no view of %s", name)
+		}
+	}
 	return nil
+}
+
+// keptTo adds to a question what a source keeps to by itself.
+func (a *Engine) keptTo(s *State, src Source, q question) question {
+	if len(src.Of) == 0 {
+		return q
+	}
+	only := maps.Clone(q.only)
+	if only == nil {
+		only = map[string][]any{}
+	}
+	for name, view := range src.Of {
+		_, f, _ := a.way(a.resource(src.Resource), choices(src.By[name])[0])
+		in := a.inView(a.resource(f.Ref), view)
+		list := []any{}
+		for _, x := range a.narrowed(s, f.Ref, view) {
+			if asked, ok := q.only[name]; in(x) && (!ok || slices.Contains(asked, any(float64(num(x["id"]))))) {
+				list = append(list, float64(num(x["id"])))
+			}
+		}
+		only[name] = list
+	}
+	q.only = only
+	return q
 }
 
 // reader reads one path of a stored record.
@@ -236,6 +269,7 @@ func (c *counting) of(x Row) *fact {
 // and what this transaction changed is put right after it.
 func (a *Engine) facts(s *State, src Source, q question) []*fact {
 	a = a.main()
+	q = a.keptTo(s, src, q)
 	at := map[string]*fact{}
 	var order []string
 	add := func(f *fact, sign int64) {
