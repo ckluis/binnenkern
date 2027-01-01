@@ -73,6 +73,7 @@ Every line leads to the page that answers it.
 | --- | --- |
 | How do I model an order with lines? | [Documents with lines](docs/GUIDE.md#documents-with-lines) |
 | How do I merge a customer who was added twice, or take that back? | [Make one record of two](docs/GUIDE.md#make-one-record-of-two) |
+| How do I warn of a duplicate while somebody types? | [Warn of a duplicate](docs/GUIDE.md#warn-of-a-duplicate-while-somebody-writes-it-down) |
 | How do records block each other, or hang below each other? | [Relations](docs/GUIDE.md#relate-records-to-each-other) and [trees](docs/GUIDE.md#put-records-below-each-other) |
 | How do I count days off and balances that build up? | [Days in a row](docs/GUIDE.md#days-in-a-row) and [balances](docs/GUIDE.md#balances-that-build-up) |
 | How do I follow batches and serial numbers? | [Numbers, scanning and checks](docs/GUIDE.md#follow-batches-and-serial-numbers) |
@@ -152,14 +153,15 @@ Every line leads to the page that answers it.
 | How do people change many records with one key? | [One letter](docs/GUIDE.md#change-records-with-one-letter) |
 | How do I build a till or another fast entry screen? | [Enter lines fast](docs/GUIDE.md#enter-lines-fast) |
 | How does a page go on when the connection is down? | [Go on without a connection](docs/GUIDE.md#go-on-without-a-connection) |
-| How do I print an invoice? | [Print documents](docs/GUIDE.md#print-documents) |
+| How do I print an invoice, and who arranges what is on it? | [Print documents](docs/GUIDE.md#print-documents) |
 | How do I import a CSV file? | [Import CSV files](docs/GUIDE.md#import-csv-files) |
 | Can the framework draw the pages of a list? | [Pages with every button](docs/GUIDE.md#let-the-framework-draw-the-pages-of-a-list) |
 | How do people arrange their own pages? | [Let people arrange pages](docs/GUIDE.md#let-people-arrange-pages) |
 | How do people build reports and dashboards? | [Reports and dashboards](docs/GUIDE.md#let-people-build-reports-and-dashboards) |
-| How do I draw a plan over time? | [Put records on a timeline](docs/GUIDE.md#put-records-on-a-timeline) |
+| How do I draw a plan over time, and see what decides the end? | [Put records on a timeline](docs/GUIDE.md#put-records-on-a-timeline) |
 | How does the app speak more than one language, also from right to left? | [Languages](docs/GUIDE.md#speak-more-than-one-language) and [right to left](docs/GUIDE.md#languages-that-run-from-right-to-left) |
 | Whose clock counts? | [Let people choose the time zone](docs/GUIDE.md#let-people-choose-the-time-zone) |
+| Who changed what, across all records? | [Look through the changes](docs/GUIDE.md#look-through-the-changes-of-all-records) |
 | How does somebody take back a change? | [Take a change back](docs/GUIDE.md#take-a-change-back) |
 | How do people change a value without a form? | [Let people edit where they read](docs/GUIDE.md#let-people-edit-where-they-read) |
 | How do people work with the keyboard? | [Commands and keys](docs/GUIDE.md#commands-and-keys) |
