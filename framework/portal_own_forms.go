@@ -197,7 +197,12 @@ func (a *Engine) builtForm(c *PortalOwnForms, x Row) (PortalForm, error) {
 	}
 	for field, taken := range fixed {
 		room, n := cmp.Or(to.field(field).Limit, 500)-taken, len(free[field])
-		if room < n*20 || room < -2 {
+		// Nothing stands between the last answer and the end.
+		end := 2
+		if field == c.Rest {
+			end = 1
+		}
+		if n > 0 && room < n*20 || room < -end {
 			return f, fmt.Errorf("too much goes to %s. Ask less, or choose another field for some questions", to.field(field).Label)
 		}
 		for _, i := range free[field] {
