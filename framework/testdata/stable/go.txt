@@ -434,6 +434,7 @@ framework: field SpaceTurn.At time.Time
 framework: field SpaceTurn.By string
 framework: field SpaceTurn.Did string
 framework: field SpaceTurn.Word string
+framework: field State.Addons map[string]Addon in files addons
 framework: field State.Apart map[string]bool in files apart
 framework: field State.Behind map[string]string in files behind
 framework: field State.Checks map[int]Check in files checks
@@ -557,6 +558,7 @@ framework: field Workspace.Problem string
 framework: field Workspace.Status string
 framework: field Workspace.Tries int
 framework: field Workspace.Word string
+framework: field custom.Addons map[string]Addon in files addons
 framework: field custom.Fields map[string][]Field in files fields
 framework: field custom.Layouts map[string]Layout in files layouts
 framework: field custom.Lists []Resource in files lists
@@ -638,6 +640,8 @@ framework: type Above struct
 framework: type Accounts struct
 framework: type Action struct
 framework: type ActionGate struct
+framework: type Addon struct
+framework: type AddonFile struct
 framework: type Ages struct
 framework: type Aimed struct
 framework: type Aims struct

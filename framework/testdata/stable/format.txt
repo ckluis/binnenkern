@@ -39,6 +39,18 @@ ActionGate.Explanation string
 ActionGate.Inside bool
 ActionGate.Person string
 ActionGate.Scope string
+Addon.by int
+Addon.offer *AddonFile
+Addon.removed string
+Addon.since string
+Addon.used *AddonFile
+AddonFile.about string
+AddonFile.addon string
+AddonFile.author string
+AddonFile.fields []Row
+AddonFile.lists []Row
+AddonFile.name string
+AddonFile.version int
 Ages.Date string
 Ages.Days []int
 Ages.First string
@@ -454,6 +466,7 @@ Condition.Values []string
 Config.AccountingCurrency string
 Config.Accounts *Accounts
 Config.Actions map[string]Action
+Config.Addons map[string]Addon
 Config.Aliases map[string]string
 Config.Allowances map[string]Allowance
 Config.Analyses map[string]Analysis
@@ -1354,6 +1367,7 @@ OwnBoards.Removed string
 OwnBoards.Resource string
 OwnBoards.Shared string
 OwnBoards.Tiles string
+OwnField.addon string
 OwnField.allows map[string][]string
 OwnField.any bool
 OwnField.archived string
@@ -1380,6 +1394,7 @@ OwnFields.Links []string
 OwnFields.Lists *OwnLists
 OwnFields.Resources []string
 OwnList.about string
+OwnList.addon string
 OwnList.archived string
 OwnList.by int
 OwnList.code string

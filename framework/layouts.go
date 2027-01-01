@@ -1,6 +1,7 @@
 package binnenkern
 
 import (
+	"cmp"
 	_ "embed"
 	"encoding/json"
 	"fmt"
@@ -524,7 +525,8 @@ func (a *Engine) mixed(now, then custom) custom {
 	today := a.day(0)
 	for key, x := range now.Addons {
 		if y, there := old.Addons[key]; there {
-			y.Offer = x.Offer
+			// The file that was added since is in the catalogue again.
+			y.Offer = cmp.Or(x.Offer, y.Offer)
 			x = y
 		} else if x.active() {
 			// Its lists and fields go away below, and can come back.

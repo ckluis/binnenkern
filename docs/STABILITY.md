@@ -10,7 +10,7 @@ Everything here is **format 1**, which holds from December 31, 2026.
 
 | What you build on | What stays |
 | --- | --- |
-| `app.json`, `registry.json`, `examples.json`, packages and exported definitions | Every name in them, and the kind of value it takes |
+| `app.json`, `registry.json`, `examples.json`, packages, [add-ons](GUIDE.md#offer-add-ons) and exported definitions | Every name in them, and the kind of value it takes |
 | Pages and components | The functions they can call with their arguments, and the `data-` attributes in the [guide](GUIDE.md) that scripts of the framework look for |
 | [Drawn pages](GUIDE.md#let-the-framework-draw-the-pages-of-a-list) | The names of the parts and colors that an application can replace, `/drawn.css`, and the files in `pages/_drawn` with `:list` in them |
 | The HTTP API of an application | Every address, input and answer that `/openapi.json` describes, conditions in `where`, status codes 403, 404, 409 and 422, and `Idempotency-Key` |

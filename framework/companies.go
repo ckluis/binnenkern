@@ -85,9 +85,9 @@ type group struct {
 	members map[string]*Engine
 	doors   map[string]http.Handler
 	retry   map[string]time.Time
-	// late has those of them that exist and did not open.
-	late   map[string]bool
-	closed bool
+	// unopened has those of them that exist and did not open.
+	unopened map[string]bool
+	closed   bool
 	// words start the addresses of the companies, as far as a page knows them.
 	words atomic.Pointer[[]string]
 	// dealing lets one at a time carry dealings over, and waiting tells that
@@ -332,7 +332,7 @@ func (g *group) member(word string) (*Engine, http.Handler, error) {
 	known := func() (*Engine, http.Handler, bool) {
 		g.mu.Lock()
 		defer g.mu.Unlock()
-		if no = missing; g.late[word] && !g.closed {
+		if no = missing; g.unopened[word] && !g.closed {
 			no = errNotOpen
 		}
 		return g.members[word], g.doors[word], g.members[word] != nil || g.closed || time.Now().Before(g.retry[word])
@@ -343,15 +343,15 @@ func (g *group) member(word string) (*Engine, http.Handler, error) {
 		// Somebody who tries addresses does not ask the database each time.
 		if len(g.retry) > 1000 {
 			clear(g.retry)
-			clear(g.late)
+			clear(g.unopened)
 		}
-		if g.late == nil {
-			g.late = map[string]bool{}
+		if g.unopened == nil {
+			g.unopened = map[string]bool{}
 		}
 		if g.retry[word] = time.Now().Add(wait); there {
-			g.late[word] = true
+			g.unopened[word] = true
 		} else {
-			delete(g.late, word)
+			delete(g.unopened, word)
 		}
 	}
 	m, door, done := known()
@@ -396,7 +396,7 @@ func (g *group) member(word string) (*Engine, http.Handler, error) {
 	closed := g.closed
 	if !closed {
 		g.members[word], g.doors[word] = m, door
-		delete(g.late, word)
+		delete(g.unopened, word)
 	}
 	g.mu.Unlock()
 	if closed {
@@ -1184,7 +1184,7 @@ func (a *Engine) addCompany(name, word, books string, worth float64) (string, er
 	a.group.know(s.Companies)
 	a.group.mu.Lock()
 	delete(a.group.retry, word)
-	delete(a.group.late, word)
+	delete(a.group.unopened, word)
 	if kept {
 		a.group.members[word], a.group.doors[word] = m, m.Handler()
 	}

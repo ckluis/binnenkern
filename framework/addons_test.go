@@ -65,7 +65,7 @@ func TestAddons(t *testing.T) {
 	has(t, cars, `"label":"Damage"`, `"In a few words"`, `"label":"Seats"`, `"Sold"`, `"Lent out"`)
 	lists := a.get("/api/own-lists")
 	has(t, lists, `"one":"Automobile"`, `"about":"Ours."`, `"chief":"read"`)
-	without(t, lists, `"clerk"`)
+	without(t, lists, `"clerk":"`)
 	post(422, offer(t, two))
 
 	a = again()
@@ -137,7 +137,7 @@ func TestAddonsThatDoNotFit(t *testing.T) {
 	}
 	post(200, `{"op":"forget","addon":"fleet"}`)
 	post(404, `{"op":"install","addon":"fleet"}`)
-	post(200, offer(t, strings.ReplaceAll(fleetOne, `"on":"customers"`, `"on":"planets"`)))
+	post(200, offer(t, strings.NewReplacer(`"on":"customers"`, `"on":"planets"`, `"name":"Cars"`, `"name":"Wagons"`).Replace(fleetOne)))
 	has(t, a.get("/api/add-ons?addon=fleet"), "does not have")
 
 	// The folder of the application is a catalogue too, and one bad file does

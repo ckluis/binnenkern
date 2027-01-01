@@ -746,7 +746,7 @@ func (a *Engine) changeAddons(in Row) (Row, error) {
 		if x.Offer == nil {
 			return nil, missing
 		}
-		message = "Take " + x.Offer.Name + " out of the catalogue of add-ons"
+		message = fmt.Sprintf("Take %s out of the catalogue of add-ons", x.Offer.Name)
 		if x.Offer = nil; x.Used == nil {
 			delete(own.Addons, key)
 		} else {
