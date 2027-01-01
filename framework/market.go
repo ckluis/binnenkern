@@ -210,7 +210,7 @@ func honestText(text string, most int) bool {
 	for i, r := range letters {
 		// These two belong between letters of scripts that join them, such as in
 		// Persian and Hindi, and nowhere else.
-		if (r == '\u200c' || r == '\u200d') && (i == 0 || i == len(letters)-1 || !joins(letters[i-1]) || !joins(letters[i+1])) {
+		if (r == '\u200c' || r == '\u200d') && !joins(letters[:i], letters[i+1:]) {
 			return false
 		}
 	}
@@ -225,8 +225,15 @@ func honestText(text string, most int) bool {
 	})
 }
 
-func joins(r rune) bool {
-	return unicode.In(r, unicode.L, unicode.M) && unicode.In(r, unicode.Arabic, unicode.Syriac, unicode.Mongolian, unicode.Inherited, unicode.Devanagari, unicode.Bengali,
+func joins(before, after []rune) bool {
+	// An accent goes with the letter before it.
+	for len(before) > 0 && unicode.Is(unicode.M, before[len(before)-1]) {
+		before = before[:len(before)-1]
+	}
+	return len(before) > 0 && len(after) > 0 && joinedScript(before[len(before)-1]) && joinedScript(after[0])
+}
+func joinedScript(r rune) bool {
+	return unicode.IsLetter(r) && unicode.In(r, unicode.Arabic, unicode.Syriac, unicode.Mongolian, unicode.Devanagari, unicode.Bengali,
 		unicode.Gurmukhi, unicode.Gujarati, unicode.Oriya, unicode.Tamil, unicode.Telugu, unicode.Kannada, unicode.Malayalam, unicode.Sinhala)
 }
 

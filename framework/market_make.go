@@ -81,8 +81,11 @@ func WriteMarket(dir, name string, key ed25519.PrivateKey) ([]MarketFile, error)
 		if was, there := before[file]; there && was.Key != mine {
 			y = was
 		} else if i := slices.IndexFunc(signed, func(was marketEntry) bool {
+			if was.Key == mine || was.Addon != x.Addon || was.Version != x.Version {
+				return false
+			}
 			_, e := was.opened(raw, "")
-			return was.Key != mine && e == nil
+			return e == nil
 		}); i >= 0 {
 			// Somebody gave the file of another maker a new name.
 			y = signed[i]

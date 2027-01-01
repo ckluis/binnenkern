@@ -167,6 +167,10 @@ func TestAddonsMade(t *testing.T) {
 	file := a.get("/api/add-ons?name=Garage&version=4&author=Ada&make=x_cars&make=x_car_costs&make=customers")
 	has(t, file, `"addon": "garage"`, `"version": 4`, `[costs] * 2`, `"field": "state"`)
 	without(t, file, "Secret van", "x0a", "x_cars")
+	// Choices can wait for another field without a word about which go together.
+	a.own(200, `{"op":"add","resource":"customers","label":"Size","kind":"choice","choices":["S","L"]}`)
+	a.own(200, `{"op":"add","resource":"customers","label":"Cut","kind":"choice","choices":["A","B"],"depends":"cus_x_size"}`)
+	without(t, a.get("/api/add-ons?name=Sizes&make=x_cars&make=x_car_costs&make=customers"), "allows")
 	a.token = "clerk"
 	if x := a.do("GET", "/api/add-ons?name=Garage&make=x_cars", "", 403); strings.Contains(x, "garage") {
 		t.Fatal(x)

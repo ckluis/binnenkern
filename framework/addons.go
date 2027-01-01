@@ -159,6 +159,8 @@ func readAddon(data []byte) (*AddonFile, error) {
 			return fmt.Errorf("the add-on has %s twice", key)
 		}
 		seen[on+"/"+key] = true
+		// Nothing for a word is the same as leaving it out.
+		maps.DeleteFunc(in, func(_ string, v any) bool { return v == nil })
 		for word := range in {
 			if !slices.Contains(keys, word) {
 				return fmt.Errorf("%s says %s, which this version does not know", key, word)
@@ -431,6 +433,8 @@ func (t *addonTrial) told() {
 	now, order := t.b.addonParts()
 	fill := func(s *addonStep, id string) bool {
 		p, before := now[id], was[id]
+		// What comes back can be long ago, so that says everything too.
+		whole := s.Do != "change"
 		words := addonFieldWords
 		if p.field == "" {
 			words = addonListWords
@@ -438,7 +442,7 @@ func (t *addonTrial) told() {
 		s.Settings, s.Roles = nil, nil
 		for _, word := range words {
 			text := t.b.partInWords(p, word)
-			if s.Do == "add" {
+			if whole {
 				if text == "" || text == "false" || word == "name" || word == "label" {
 					continue
 				}
@@ -447,15 +451,17 @@ func (t *addonTrial) told() {
 			}
 			s.Settings = append(s.Settings, addonSetting{word, text})
 		}
-		if s.Do == "add" || !bytesEqual(p.roles, before.roles) {
+		if whole || !bytesEqual(p.roles, before.roles) {
 			s.Roles = p.roles
 		}
-		return s.Do == "add" || len(s.Settings) > 0 || len(s.Roles) > 0
+		return whole || len(s.Settings) > 0 || len(s.Roles) > 0
 	}
 	var steps []addonStep
 	done := map[string]bool{}
 	for _, s := range t.steps {
-		if s.Do == "add" || s.Do == "change" {
+		if s.Do == "restore" {
+			fill(&s, s.route+"/"+s.field)
+		} else if s.Do == "add" || s.Do == "change" {
 			id := s.route + "/" + s.field
 			if done[id] || !fill(&s, id) {
 				continue
@@ -748,7 +754,7 @@ func (t *addonTrial) list(l Row) error {
 			return fmt.Errorf("%s: %w", name, e)
 		}
 		t.back[r.Route] = true
-		t.say(addonStep{Do: "restore", What: "list", Name: r.Own.Name})
+		t.say(addonStep{Do: "restore", What: "list", Name: r.Own.Name, route: r.Route})
 	}
 	// A picture or heading that is not here counts as none.
 	here := func(x Row, keys []string) Row {
@@ -1074,7 +1080,7 @@ func (t *addonTrial) field(x Row) error {
 		if _, e := t.b.changeOwn(Row{"op": "restore", "field": f.Name}); e != nil {
 			return e
 		}
-		t.say(addonStep{Do: "restore", What: "field", Name: f.Label, Where: r.plural()})
+		t.say(addonStep{Do: "restore", What: "field", Name: f.Label, Where: r.plural(), route: route, field: f.Name})
 	}
 	in, kept := Row{}, false
 	for _, keys := range changedKeys(x, was, addonOnceKeys, addonFixedKeys, []string{"choices", "limited", "seen", "guarded", "changed"}) {
@@ -1842,7 +1848,9 @@ func (a *Engine) makeAddon(name, author, about string, version int, routes []str
 			}
 			if o.Depends != "" {
 				in["depends"] = word(o.Depends)
-				in["allows"] = o.Allows
+				if len(o.Allows) > 0 {
+					in["allows"] = o.Allows
+				}
 			}
 			x.Fields = append(x.Fields, in)
 		}

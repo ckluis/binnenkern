@@ -318,13 +318,13 @@ func TestMarketKindsOfValue(t *testing.T) {
 	deep := strings.Repeat("[", 9990) + strings.Repeat("]", 9990)
 	x := shopOf(t, &bk.Market{From: filepath.Join(s.dir, "index.json")})
 	for _, more := range []string{`"allows":` + deep, `"when":` + deep, `"when":[{"field":"plate","op":"eq","values":` + deep + `}]`, `"allows":{"a":` + deep + `}`, `"seen":` + deep, `"group":` + deep, `"lowest":` + deep, `"required":` + deep,
-		`"required":"on"`, `"unique":"true"`, `"limited":1`, `"guarded":null`, `"lowest":"5"`, `"seen":"clerk"`, `"description":5`, `"allows":{"a":[5]}`} {
+		`"required":"on"`, `"unique":"true"`, `"limited":1`, `"lowest":"5"`, `"seen":"clerk"`, `"description":5`, `"allows":{"a":[5]}`} {
 		s.list = nil
 		s.put("ada", field(more), nil)
 		has(t, x.bring(s, "ada", "fleet", 422), "is not complete")
 		has(t, x.do("POST", "/api/add-ons", offer(t, field(more)), 422), "is not complete")
 	}
-	for _, text := range []string{"Pla\ufe0fte", "Pla\u200dte", "Pla\U000e0100te", "\u200cPlate", "Pla\u180bte"} {
+	for _, text := range []string{"Pla\ufe0fte", "Pla\u200dte", "Pla\U000e0100te", "\u200cPlate", "Pla\u0301\u200c\u0301te", "Pla\u180bte"} {
 		s.list = nil
 		s.put("ada", strings.Replace(field(`"late":true`), "Plate", text, 1), nil)
 		has(t, x.bring(s, "ada", "fleet", 422), "nobody can see")
@@ -332,6 +332,8 @@ func TestMarketKindsOfValue(t *testing.T) {
 	s.list = nil
 	s.put("ada", strings.Replace(field(`"late":true`), "Plate", "\u0645\u06cc\u200c\u062e\u0648\u0627\u0647\u0645", 1), nil)
 	x.bring(s, "ada", "fleet", 200)
+
+	x.do("POST", "/api/add-ons", offer(t, strings.Replace(field(`"late":true,"required":null,"allows":null`), `"fleet"`, `"vans"`, 1)), 200)
 
 	// An older one does not take the place of one that waits, and the same number
 	// is not enough to be the same file.
@@ -384,6 +386,9 @@ func TestMarketStepsAreTrue(t *testing.T) {
 	x.do("POST", "/api/add-ons", `{"op":"install","addon":"fleet"}`, 200)
 	after := x.get("/api/own-fields?resource=x_others")
 	has(t, after, `"label":"Load"`, `"formula":"[Load] * 1"`)
+	// What comes back says all that it is.
+	x.do("POST", "/api/add-ons", `{"op":"remove","addon":"fleet"}`, 200)
+	has(t, x.get("/api/add-ons?addon=fleet"), `"do":"restore","what":"list","name":"Totals","roles":{"clerk":"write"},"settings":[`)
 }
 
 // Somebody who signs a folder does not sign the work of others in it.
