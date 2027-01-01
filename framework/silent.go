@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"maps"
-	"math/rand/v2"
 	"sync"
 	"time"
 )
@@ -12,22 +11,25 @@ import (
 // Many workspaces can need the same server, such as that of the payment
 // provider. A maintenance pass visits them one by one, so a server that says
 // nothing would cost each of them its whole time. When two workspaces waited
-// for nothing, the others still ask, but do not wait long. Any answer ends
-// that, and so does some time, because a server can also be slow.
+// for nothing, the others still ask, but wait only a moment for a first answer.
+// One of them in a minute waits as long as always, so that a slow server is
+// noticed too. Any answer ends the hurry, and so does some time.
 
 const (
-	// hurriedFor is how long a workspace waits for a server that said nothing to
-	// two others.
-	hurriedFor = 3 * time.Second
+	// hurriedFor is how long a workspace waits for the first answer of a server
+	// that said nothing to two others.
+	hurriedFor = time.Second
+	// patientEach is how often one of them waits its whole time all the same.
+	patientEach = time.Minute
 	// hushedFor is how long that lasts, and how far apart the two can be.
 	hushedFor = 10 * time.Minute
 )
 
 // silence is when each workspace last waited for nothing, and until when others
-// hurry.
+// hurry. Tried is when each had its whole time meanwhile, and last when any had.
 type silence struct {
-	missed map[string]time.Time
-	until  time.Time
+	missed, tried map[string]time.Time
+	until, last   time.Time
 }
 
 var hushed = struct {
@@ -38,12 +40,24 @@ var hushed = struct {
 type (
 	passMark  struct{}
 	hurryMark struct{}
+	heardMark struct{}
 )
 
-// patient tells whether one gets its whole time all the same. Chance picks one
-// in three, so that a slow server that does answer is reached in the end, and
-// not all of them wait at the same pass.
-var patient = func() bool { return rand.IntN(3) == 0 }
+// errQuiet is why the time to ask a server in ended early.
+var errQuiet = errors.New("the server says nothing")
+
+// patient tells whether a workspace gets its whole time all the same. They take
+// turns, because a server can be silent to one of them only.
+func (x *silence) patient(who string, now time.Time) bool {
+	if now.Sub(x.tried[who]) < outsideTurn {
+		return true // Its other questions go along.
+	}
+	if now.Sub(x.last) < patientEach || now.Sub(x.tried[who]) < hushedFor {
+		return false
+	}
+	x.tried[who], x.last = now, now
+	return true
+}
 
 // inPass marks what a maintenance pass asks of others for a workspace. A server
 // that stays open waits for nobody else, so it asks as always.
@@ -62,11 +76,14 @@ func noteAnswer(ctx context.Context, server string, began time.Time, e error) {
 	defer hushed.Unlock()
 	if e == nil {
 		delete(hushed.of, server)
+		if heard, ok := ctx.Value(heardMark{}).(func()); ok {
+			heard()
+		}
 		return
 	}
 	// One that refuses a connection does so at once and holds up nobody. Whoever
 	// hurried does not know, and a pass that was stopped does not either.
-	if time.Since(began) < outsideTurn/2 || ctx.Value(hurryMark{}) != nil || errors.Is(ctx.Err(), context.Canceled) {
+	if time.Since(began) < outsideTurn/2 || ctx.Value(hurryMark{}) != nil || errors.Is(ctx.Err(), context.Canceled) && context.Cause(ctx) != errQuiet {
 		return
 	}
 	now := time.Now()
@@ -76,12 +93,19 @@ func noteAnswer(ctx context.Context, server string, began time.Time, e error) {
 	})
 	x := hushed.of[server]
 	if x == nil {
-		x = &silence{missed: map[string]time.Time{}}
+		x = &silence{missed: map[string]time.Time{}, tried: map[string]time.Time{}}
 		hushed.of[server] = x
 	}
+	x.last = now // The next that waits this long comes a while after this one.
 	if x.missed[who] = now; len(x.missed) > 1 {
 		x.until = now.Add(hushedFor)
 	}
+}
+
+// cutShort tells whether the time of a pass ended before the answer came. That
+// says nothing about what was asked, so it stays due for the next pass.
+func cutShort(ctx context.Context) bool {
+	return ctx.Value(passMark{}) != nil && ctx.Err() != nil
 }
 
 // saysNothing tells whether two workspaces just waited for a server in vain.
@@ -96,11 +120,38 @@ func saysNothing(ctx context.Context, server string) bool {
 }
 
 // hurried gives the time to ask a server in. Short tells that it is only a
-// moment.
+// moment, unless the server answers in it.
 func hurried(ctx context.Context, server string) (out context.Context, cancel func(), short bool) {
-	if !saysNothing(ctx, server) || patient() {
+	if !saysNothing(ctx, server) {
 		return ctx, func() {}, false
 	}
-	out, cancel = context.WithTimeout(context.WithValue(ctx, hurryMark{}, true), hurriedFor)
-	return out, cancel, true
+	hushed.Lock()
+	x := hushed.of[server]
+	whole := x == nil || x.patient(ctx.Value(passMark{}).(string), time.Now())
+	hushed.Unlock()
+	if whole {
+		return ctx, func() {}, false
+	}
+	out, end := context.WithCancelCause(context.WithValue(ctx, hurryMark{}, true))
+	wait := time.AfterFunc(hurriedFor, func() {
+		if saysNothing(ctx, server) {
+			end(errQuiet)
+		}
+	})
+	return out, func() { wait.Stop(); end(nil) }, true
+}
+
+// whileAnswers gives time that goes on as long as others answer: each is how
+// long the next answer can take, and most is the end for all of them.
+func whileAnswers(ctx context.Context, each, most time.Duration) (context.Context, func()) {
+	ctx, stop := context.WithTimeout(ctx, most)
+	ctx, end := context.WithCancelCause(ctx)
+	wait := time.AfterFunc(each, func() { end(errQuiet) })
+	// An answer that comes too late does not start it again.
+	heard := func() {
+		if wait.Stop() {
+			wait.Reset(each)
+		}
+	}
+	return context.WithValue(ctx, heardMark{}, heard), func() { wait.Stop(); end(nil); stop() }
 }

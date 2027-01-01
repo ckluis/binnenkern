@@ -25,6 +25,10 @@ const (
 	// patientTurn is for a mailbox that was too slow before. It comes only as
 	// often as its rest allows, so the others wait for it once an hour at most.
 	patientTurn = time.Minute
+	// patientPay is for payments that did not get through before. It lasts only
+	// while the provider answers, each time within patientAnswer.
+	patientPay    = 90 * time.Second
+	patientAnswer = payWait + 2*time.Second
 	// longestRest is between two tries of something that keeps failing. A
 	// payment waits shorter, because somebody may look at the page.
 	longestRest = time.Hour
@@ -181,8 +185,10 @@ func (a *Engine) askOutside(ctx context.Context, until time.Time) (wait func() e
 	if c.Paying != nil && !a.opt.HoldSchedules {
 		p := &a.paysOnline
 		p.asked, p.collected, p.tired = kept.asked, kept.collected, kept.tired
-		if ok, _ := kept.due("payments", now); ok {
+		if ok, faults := kept.due("payments", now); ok {
 			run(func() error {
+				turn, cancel := payTime(ctx, turn, faults)
+				defer cancel()
 				e := a.payTurn(turn)
 				if errors.Is(e, conflict) {
 					e = nil // The next pass comes soon enough.
@@ -222,6 +228,15 @@ func (a *Engine) stands() (int, error) {
 	}
 	defer release()
 	return a.state.Revision, nil
+}
+
+// payTime is how long payments have in a pass: as long as the rest, and longer
+// while the provider answers when that was not enough before.
+func payTime(ctx, turn context.Context, faults int) (context.Context, func()) {
+	if faults == 0 {
+		return turn, func() {}
+	}
+	return whileAnswers(ctx, patientAnswer, patientPay)
 }
 
 // payTurn also looks at what the first round gave reason for, such as a payment

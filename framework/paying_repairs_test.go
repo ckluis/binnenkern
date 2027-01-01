@@ -1,6 +1,7 @@
 package binnenkern
 
 import (
+	"context"
 	"fmt"
 	"slices"
 	"strings"
@@ -692,5 +693,57 @@ func TestPayingNewsWithoutTime(t *testing.T) {
 	x.moves("Payment 120 Booked fee 2.05", "Refund 40 Booked fee 0", "Refund 30 Booked fee 0")
 	if y := x.payment(1); y["waits"] == true && x.clock().Sub(x.a.cashier().time(y, x.a.cashier().Payments.Next)) >= 0 {
 		t.Fatal("it is asked for without end: ", y)
+	}
+}
+
+// A provider can need seconds for each answer, and one look at a payment asks
+// several things. A pass whose time is up leaves the payment due, and the next
+// one goes on as long as answers come.
+func TestPayingWithASlowProvider(t *testing.T) {
+	x := newCounter(t, true)
+	offer := x.offer(1, "Lamps", true)
+	x.m.pays(x.begin(x.zoe, offer, "120"), "card")
+	x.later(2 * time.Minute)
+	takes := func(d time.Duration) {
+		x.m.mu.Lock()
+		x.m.takes = d
+		x.m.mu.Unlock()
+	}
+	takes(700 * time.Millisecond)
+	due := x.payment(1)["next"]
+	pass := x.a.inPass(t.Context())
+	turn, cancel := context.WithTimeout(pass, 1800*time.Millisecond)
+	defer cancel()
+	for range 2 {
+		// The news comes first, and can take all the time.
+		x.a.payTurn(turn)
+	}
+	if y := x.payment(1); turn.Err() == nil || due == nil || y["next"] != due || y["waits"] != true {
+		t.Fatal("the payment has to wait for what the pass had no time for: ", due, y)
+	}
+	x.opens(offer, 120)
+	more, cancel := payTime(pass, turn, 1)
+	defer cancel()
+	if e := x.a.payTurn(more); e != nil || more.Err() != nil {
+		t.Fatal(e, more.Err())
+	}
+	x.opens(offer, 0)
+	x.moves("Payment 120 Booked fee 2.05")
+
+	// A provider that is away for one payment puts off that one.
+	offer = x.offer(1, "Chairs", true)
+	x.begin(x.zoe, offer, "120")
+	x.later(2 * time.Minute)
+	takes(0)
+	x.m.mu.Lock()
+	x.m.down = true
+	x.m.mu.Unlock()
+	due = x.payment(2)["next"]
+	x.a.payTurn(pass)
+	if x.payment(2)["next"] == due {
+		t.Fatal("a payment without an answer is asked at every pass")
+	}
+	if same, _ := payTime(pass, turn, 0); same != turn {
+		t.Fatal("the first try lasts longer than the rest")
 	}
 }

@@ -687,7 +687,8 @@ func (a *Engine) payLook(ctx context.Context, id int) error {
 		// Another key is in use now, or the page was never made.
 		return a.payUnseen(id, mine)
 	}
-	ctx, cancel := context.WithTimeout(ctx, 3*payWait)
+	outer := ctx
+	ctx, cancel := context.WithTimeout(outer, 3*payWait)
 	defer cancel()
 	if surplus {
 		// Somebody paid in another way meanwhile, or the document is void.
@@ -696,6 +697,9 @@ func (a *Engine) payLook(ctx context.Context, id int) error {
 		}
 	}
 	seen, e := provider.look(ctx, ref)
+	if e != nil && cutShort(outer) {
+		return e
+	}
 	if e != nil {
 		return errors.Join(e, a.payLater(id, e))
 	}

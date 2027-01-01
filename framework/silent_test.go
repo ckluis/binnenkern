@@ -15,18 +15,15 @@ import (
 // there is an answer or some time went by. One alone says nothing about a server.
 func TestServersThatSayNothing(t *testing.T) {
 	const name = "silent.example"
-	chance := patient
-	defer func() { patient = chance }()
-	patient = func() bool { return false }
 	no, long := errors.New("no answer"), time.Now().Add(-time.Minute)
 	of := func(workspace string) context.Context {
 		return (&Engine{opt: Options{DatabaseURL: workspace}}).inPass(t.Context())
 	}
 	quiet := func(want bool, why string) {
 		t.Helper()
-		ctx, cancel, short := hurried(of("c"), name)
+		_, cancel, short := hurried(of("c"), name)
 		defer cancel()
-		if at, ok := ctx.Deadline(); short != want || ok != want || ok && time.Until(at) > hurriedFor {
+		if short != want {
 			t.Fatal(why)
 		}
 	}
@@ -43,27 +40,97 @@ func TestServersThatSayNothing(t *testing.T) {
 	if _, _, short := hurried(t.Context(), name); short {
 		t.Fatal("a server that stays open hurries")
 	}
-	patient = func() bool { return true }
-	quiet(false, "nobody ever gets the whole time")
-	patient = func() bool { return false }
+
+	// One that hurries waits a moment, and does not count.
+	began := time.Now()
 	soon, cancel, _ := hurried(of("d"), name)
 	defer cancel()
+	select {
+	case <-soon.Done():
+	case <-time.After(20 * time.Second):
+	}
+	if took := time.Since(began); context.Cause(soon) != errQuiet || took < hurriedFor || took > 15*time.Second {
+		t.Fatal("it waited ", took, context.Cause(soon))
+	}
 	noteAnswer(soon, name, long, no)
-	hushed.Lock()
-	if len(hushed.of[name].missed) != 2 {
-		t.Error("one that hurried counts as well")
+	then := func(work func(x *silence)) {
+		hushed.Lock()
+		defer hushed.Unlock()
+		work(hushed.of[name])
 	}
-	hushed.of[name].until = time.Now()
-	for who := range hushed.of[name].missed {
-		hushed.of[name].missed[who] = time.Now().Add(-hushedFor - time.Second)
+	then(func(x *silence) {
+		if len(x.missed) != 2 {
+			t.Error("one that hurried counts as well")
+		}
+	})
+
+	// Once in a while one of them waits its whole time, and each in its turn.
+	then(func(x *silence) { x.last = time.Now().Add(-patientEach) })
+	quiet(false, "nobody ever gets the whole time")
+	quiet(false, "its second question has less time")
+	if _, cancel, short := hurried(of("d"), name); !short {
+		t.Fatal("two at once get the whole time")
+	} else {
+		cancel()
 	}
-	hushed.Unlock()
+	then(func(x *silence) { x.last, x.tried["c"] = time.Now().Add(-patientEach), time.Now().Add(-time.Minute) })
+	quiet(true, "the same one has its turn again")
+	if _, _, short := hurried(of("d"), name); short {
+		t.Fatal("the next one has no turn")
+	}
+
+	then(func(x *silence) {
+		x.until = time.Now()
+		for who := range x.missed {
+			x.missed[who] = time.Now().Add(-hushedFor - time.Second)
+		}
+	})
 	quiet(false, "nobody gives it its time again")
 	noteAnswer(of("a"), name, long, no)
 	quiet(false, "what was long ago still counts")
 	noteAnswer(of("b"), name, long, no)
+	late, cancel, short := hurried(of("e"), name)
+	defer cancel()
 	noteAnswer(of("c"), name, long, nil)
 	quiet(false, "it answered")
+	time.Sleep(hurriedFor + 200*time.Millisecond)
+	if !short || late.Err() != nil {
+		t.Fatal("one that hurried goes on once the server answers: ", short, late.Err())
+	}
+}
+
+// Time that lasts while a server answers ends soon after the last answer.
+func TestTimeWhileAServerAnswers(t *testing.T) {
+	const name = "slow.example"
+	pass := (&Engine{opt: Options{DatabaseURL: "slow"}}).inPass(t.Context())
+	began := time.Now()
+	ctx, cancel := whileAnswers(pass, 2*time.Second, time.Minute)
+	defer cancel()
+	for range 5 {
+		time.Sleep(600 * time.Millisecond)
+		noteAnswer(ctx, name, began, nil)
+	}
+	if ctx.Err() != nil {
+		t.Fatal("it ended between two answers")
+	}
+	<-ctx.Done()
+	if context.Cause(ctx) != errQuiet || !cutShort(ctx) || time.Since(began) > 30*time.Second {
+		t.Fatal("it waits on without an answer: ", context.Cause(ctx), time.Since(began))
+	}
+	noteAnswer(ctx, name, began, nil)
+	if ctx.Err() == nil {
+		t.Fatal("an answer that is too late starts it again")
+	}
+	most, cancel := whileAnswers(pass, time.Minute, 100*time.Millisecond)
+	defer cancel()
+	<-most.Done()
+	if most.Err() != context.DeadlineExceeded {
+		t.Fatal(most.Err())
+	}
+	gone, stop := context.WithCancel(t.Context())
+	if stop(); cutShort(gone) {
+		t.Fatal("a server that stays open counts as a pass")
+	}
 }
 
 // A provider can replace a sign-in when it is used. The answer is kept, also

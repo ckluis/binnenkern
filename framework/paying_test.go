@@ -59,6 +59,8 @@ type mockStripe struct {
 	only string
 	// during happens once, while a page is made.
 	during func()
+	// takes is how long each answer takes.
+	takes time.Duration
 }
 
 func newMockStripe(t *testing.T, now func() time.Time) *mockStripe {
@@ -77,6 +79,10 @@ func (m *mockStripe) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		m.during = nil
 		defer f()
 	}
+	m.mu.Lock()
+	takes := m.takes
+	m.mu.Unlock()
+	time.Sleep(takes)
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	raw, _ := io.ReadAll(r.Body)

@@ -528,7 +528,8 @@ func (a *Engine) payCharge(ctx context.Context, id int, may bool) error {
 	// that the provider forgot by now are no reason to pay any more.
 	fresh := going && c.fits(card, conn) && a.now().Sub(c.time(y, c.Payments.At)) < payRepeat && c.card(card, v.Status) == v.Ready && c.dueBut(&a.state, route, doc, id) >= amount-tiny
 	release()
-	ctx, cancel := context.WithTimeout(ctx, 2*payWait)
+	outer := ctx
+	ctx, cancel := context.WithTimeout(outer, 2*payWait)
 	defer cancel()
 	// First the provider says whether it has this payment already. An answer can
 	// have been lost, and a workspace can come from an older copy.
@@ -555,6 +556,8 @@ func (a *Engine) payCharge(ctx context.Context, id int, may bool) error {
 	case e == nil:
 	case t == nil:
 		return e
+	case t.again && cutShort(outer):
+		return e // The next pass asks again, and first whether it went through.
 	case t.again || t.key && !asked:
 		// Without an answer nobody knows whether an earlier try took the money.
 		return a.payLater(id, e)
