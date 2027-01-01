@@ -105,6 +105,7 @@ Every line leads to the page that answers it.
 | How do I give a discount by code? | [Run promotions](docs/GUIDE.md#run-promotions) |
 | How do I set targets for sales, next to what was sold? | [Put goals next to the figures](docs/GUIDE.md#put-goals-next-to-the-figures) |
 | How do I warn about a budget, or stop at it? | [Keep to a budget](docs/GUIDE.md#keep-to-a-budget) |
+| What does each part of the business earn and cost? | [Say what booked amounts belong to](docs/GUIDE.md#say-what-booked-amounts-belong-to) |
 | How do I close a month? | [Close a period](docs/GUIDE.md#close-a-period) |
 | What does a customer owe, and since when? | [A running account](docs/GUIDE.md#keep-a-running-account) and [report by age](docs/GUIDE.md#report-by-age) |
 | How do I divide freight over goods to the cent? | [Divide an amount over lines](docs/GUIDE.md#divide-an-amount-over-lines) |

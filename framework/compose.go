@@ -882,7 +882,7 @@ func (a *Engine) create(s *State, w *Rule, r *Resource, x Row, made map[string]i
 					}
 				}
 			}
-			a.belongs(s, into, line, from...)
+			a.belongs(s, into, line, made, from...)
 			if rule.Merge && merge(into, added, line, rule.Adds...) {
 				continue
 			}

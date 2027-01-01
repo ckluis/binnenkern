@@ -68,7 +68,7 @@ func (a *Engine) valueAlong(s *State, r *Resource, x Row, path string) any {
 }
 
 // belongs fills in what a line belongs to, as far as the rule does not say so.
-func (a *Engine) belongs(s *State, into *Resource, line Row, from ...record) {
+func (a *Engine) belongs(s *State, into *Resource, line Row, made map[string]int, from ...record) {
 	d, ok := a.config.Dimensions[into.Route]
 	if !ok {
 		return
@@ -84,8 +84,18 @@ func (a *Engine) belongs(s *State, into *Resource, line Row, from ...record) {
 			return
 		}
 	}
+	// Something that this booking just made knows better than the document it is
+	// about, such as an hour of work than the whole work order.
+	last := max(0, len(from)-1)
+	sources := slices.Clone(from[:last])
+	for _, route := range sortedKeys(made) {
+		if x := s.find(route, made[route]); x != nil {
+			sources = append(sources, record{a.resource(route), x})
+		}
+	}
+	sources = append(sources, from[last:]...)
 	for name, one := range d.Fields {
-		for _, src := range from {
+		for _, src := range sources {
 			if line[name] != nil {
 				break
 			}

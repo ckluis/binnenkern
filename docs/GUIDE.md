@@ -3619,7 +3619,7 @@ Accounting asks of every amount which part of the business it is for. `Dimension
     "invoices": "inv_ctr_fk, inv_prj_fk.prj_ctr_fk"}}}}}
 ```
 
-Each field is an optional link or choice on the line. `From` has, for every kind of record a line can be about, the ways to a value. The first one that leads to something counts. The line of the document goes before the document itself. A value that the rule of the workflow gives stays as it is.
+Each field is an optional link or choice on the line. `From` has, for every kind of record a line can be about, the ways to a value. The first one that leads to something counts. The line of the document goes first, then what the workflow made just before, such as an hour of work, and last the document itself. A value that the rule of the workflow gives stays as it is.
 
 `When` limits this to some lines, and can look at a linked record. Lines that `Merge` only add up when they belong to the same thing. What people enter by hand is theirs to fill in. Use the field as a subject in `Analyses` and `Envelopes` for the result and the budget of each part.
 
