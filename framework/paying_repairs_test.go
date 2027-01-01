@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"maps"
+	"path"
 	"reflect"
 	"slices"
 	"strings"
@@ -813,5 +814,142 @@ func TestPayingBackWithASlowProvider(t *testing.T) {
 	x.a.payTurn(turn)
 	if turn.Err() == nil || x.a.paysOnline.asked == asked {
 		t.Fatal("the news keeps the payments waiting")
+	}
+}
+
+// Refunds or news that never get an answer can take all the time of a pass. The
+// next one then begins with the payments and the saved cards, and the one after
+// that with the others again. In a database each pass opens the workspace anew,
+// with only what earlier passes kept.
+func TestPayingWhenOneQuestionHangs(t *testing.T) {
+	for _, hangs := range []string{"POST /v1/refunds", "GET /v1/events"} {
+		t.Run(path.Base(hangs), func(t *testing.T) {
+			if strings.HasPrefix(hangs, "GET") {
+				another(t)
+			}
+			x := newPlans(t)
+			x.saves(1)
+			bill := x.bill(1, 5)
+			x.later(5 * 24 * time.Hour)
+			x.again()
+			offer := x.offer(1, "Lamps", true)
+			x.m.pays(x.begin(x.zoe, offer, "120"), "card")
+			x.d.post("boss", "/api/backs", `{"bck_onl_fk":1,"bck_amount":30}`, 200)
+			x.later(2 * time.Minute)
+			// pass gives what was asked until the time was over.
+			pass := func() []string {
+				t.Helper()
+				x.a.paysOnline.wakes = nil
+				turn, cancel := context.WithTimeout(x.a.inPass(t.Context()), 20*time.Second)
+				defer cancel()
+				x.m.mu.Lock()
+				x.m.hangs, x.m.hung = hangs, cancel
+				before := len(x.m.calls)
+				x.m.mu.Unlock()
+				if x.a.db == nil {
+					x.a.payTurn(turn)
+				} else {
+					defer x.a.leaveOutside()
+					clear(x.a.outsideMemory().next) // It does not rest first.
+					x.a.paysOnline = paysOnline{}
+					x.a.opt.HoldSchedules = false
+					e := x.a.askOutside(turn, time.Now().Add(20*time.Second))()
+					if x.a.opt.HoldSchedules = true; e != nil {
+						t.Fatal(e)
+					}
+				}
+				x.m.mu.Lock()
+				defer x.m.mu.Unlock()
+				list := x.m.calls[before:]
+				if !slices.Contains(list, hangs) {
+					t.Fatal("not asked: ", list)
+				}
+				return list
+			}
+			pass()
+			x.opens(offer, 120)
+			x.autos()
+			list := pass()
+			x.opens(offer, 0)
+			x.opens(bill, 0)
+			// The news is known before a card pays, unless nobody answers it.
+			if news, charge := slices.Index(list, "GET /v1/events"), slices.Index(list, "POST /v1/payment_intents"); charge < 0 || news < 0 || (news < charge) != (hangs == "POST /v1/refunds") {
+				t.Fatal("asked in another order: ", list)
+			}
+			x.autos(payPaid)
+			again := x.offer(1, "Chairs", true)
+			x.m.pays(x.begin(x.zoe, again, "120"), "card")
+			x.later(2 * time.Minute)
+			pass()
+			x.opens(again, 120)
+			pass()
+			x.opens(again, 0)
+			if n := x.charges(); n != 1 {
+				t.Fatal(n, "charges instead of 1")
+			}
+		})
+	}
+}
+
+// When refunds and news both hang, each is still asked, and the payments and the
+// saved cards get their turn in between.
+func TestPayingWhenTwoQuestionsHang(t *testing.T) {
+	x := newPlans(t)
+	x.saves(1)
+	bill := x.bill(1, 5)
+	x.later(5 * 24 * time.Hour)
+	x.again()
+	offer := x.offer(1, "Lamps", true)
+	x.m.pays(x.begin(x.zoe, offer, "120"), "card")
+	x.d.post("boss", "/api/backs", `{"bck_onl_fk":1,"bck_amount":30}`, 200)
+	x.later(2 * time.Minute)
+	for i, want := range []struct {
+		last        string
+		offer, bill float64
+	}{{"POST /v1/refunds", 120, 120}, {"GET /v1/events", 0, 120}, {"POST /v1/refunds", 0, 0}, {"GET /v1/events", 0, 0}, {"POST /v1/refunds", 0, 0}} {
+		x.a.paysOnline.wakes = nil
+		turn, cancel := context.WithTimeout(x.a.inPass(t.Context()), 20*time.Second)
+		x.m.mu.Lock()
+		x.m.hangs, x.m.hung = "POST /v1/refunds, GET /v1/events", cancel
+		x.m.mu.Unlock()
+		x.a.payTurn(turn)
+		cancel()
+		x.m.mu.Lock()
+		last := x.m.calls[len(x.m.calls)-1]
+		x.m.mu.Unlock()
+		if last != want.last || x.open(offer) != want.offer || x.open(bill) != want.bill {
+			t.Fatalf("pass %d ended with %s, and %v and %v are open", i+1, last, x.open(offer), x.open(bill))
+		}
+	}
+	if n := x.charges(); n != 1 {
+		t.Fatal(n, "charges instead of 1")
+	}
+}
+
+// A card that cannot be removed now keeps no other card from paying.
+func TestPayingWhileACardCannotGo(t *testing.T) {
+	x := newPlans(t)
+	x.saves(1)
+	x.d.post("boss", "/api/plans", `{"pln_name":"Chairs","pln_shp_fk":1}`, 200)
+	x.saves(2)
+	x.ends(1)
+	x.later(2 * time.Minute)
+	x.m.mu.Lock()
+	method := x.a.state.find("cards", 1)["method"].(string)
+	x.m.mu.Unlock()
+	turn, cancel := context.WithTimeout(x.a.inPass(t.Context()), 20*time.Second)
+	defer cancel()
+	x.m.mu.Lock()
+	x.m.hangs, x.m.hung = "POST /v1/payment_methods/"+method+"/detach", cancel
+	x.m.mu.Unlock()
+	x.a.payRound(turn) // It notes that the card goes.
+	if n := x.charges(); n != 0 || turn.Err() != nil {
+		t.Fatal("too early: ", x.m.calls)
+	}
+	bill := x.bill(2, 0)
+	x.later(2 * time.Minute)
+	x.a.payRound(turn)
+	if x.opens(bill, 0); turn.Err() == nil {
+		t.Fatal("the card was not asked to go: ", x.m.calls, x.a.state.all("cards"))
 	}
 }

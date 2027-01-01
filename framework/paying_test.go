@@ -61,6 +61,9 @@ type mockStripe struct {
 	during func()
 	// takes is how long each answer takes.
 	takes time.Duration
+	// hangs has the questions that never get an answer, and hung is told of it.
+	hangs string
+	hung  func()
 }
 
 func newMockStripe(t *testing.T, now func() time.Time) *mockStripe {
@@ -80,8 +83,19 @@ func (m *mockStripe) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		defer f()
 	}
 	m.mu.Lock()
-	takes := m.takes
+	takes, hung := m.takes, m.hung
+	question := r.Method + " " + r.URL.Path
+	hangs := slices.Contains(strings.Split(m.hangs, ", "), question)
+	if hangs {
+		m.calls = append(m.calls, question)
+	}
 	m.mu.Unlock()
+	if hangs {
+		io.Copy(io.Discard, r.Body)
+		hung()
+		<-r.Context().Done()
+		return
+	}
 	time.Sleep(takes)
 	m.mu.Lock()
 	defer m.mu.Unlock()

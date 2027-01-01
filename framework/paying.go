@@ -106,6 +106,9 @@ const (
 	// The provider keeps its news for thirty days.
 	payNewsKept = 29 * 24 * time.Hour
 	payAtOnce   = 4
+
+	// What can take all the time of a pass.
+	payRefunds, payNewsList = "refunds", "news"
 )
 
 var (
@@ -420,8 +423,11 @@ type paysOnline struct {
 	collected time.Time
 	// tired is when the key could not be read.
 	tired time.Time
-	stop  context.CancelFunc
-	done  chan struct{}
+	// behind is what took all the time of a pass, refunds or news, so that the
+	// others come first in the next one.
+	behind string
+	stop   context.CancelFunc
+	done   chan struct{}
 }
 
 // wake has the worker look at payments right away.
@@ -495,6 +501,8 @@ func (a *Engine) payRound(ctx context.Context) error {
 	}
 	p.wakes = nil
 	news := now.Sub(p.asked) >= payNewsEach || now.Before(p.asked)
+	behind := p.behind
+	p.behind = ""
 	turn := c.Saved != nil && (now.Sub(p.collected) >= payCollectEach || now.Before(p.collected))
 	p.mu.Unlock()
 	any := false
@@ -524,15 +532,26 @@ func (a *Engine) payRound(ctx context.Context) error {
 	if provider == nil {
 		refunds, news = nil, false
 	}
-	for _, id := range refunds {
-		if ctx.Err() != nil {
-			return nil // The others are still due at the next pass.
-		}
-		if e := a.sendRefund(ctx, provider, x, id); e != nil {
-			log.Print("online payments: ", payDetail(e))
+	turn = turn && any && provider != nil
+	news = news && any
+	var failed error
+	took := "" // Which of refunds and news was asked last.
+	back := func() {
+		for _, id := range refunds {
+			if ctx.Err() != nil {
+				return
+			}
+			took = payRefunds
+			if e := a.sendRefund(ctx, provider, x, id); e != nil {
+				log.Print("online payments: ", payDetail(e))
+			}
 		}
 	}
-	if news && any {
+	hear := func() {
+		if !news || ctx.Err() != nil {
+			return
+		}
+		news, took = false, payNewsList
 		p.mu.Lock()
 		before := p.asked
 		p.asked = now
@@ -548,14 +567,49 @@ func (a *Engine) payRound(ctx context.Context) error {
 			}
 		}
 	}
-	list := []int{}
-	for id := range ids {
-		list = append(list, id)
+	look := func() { a.payLooks(ctx, ids) }
+	charge := func() {
+		if !turn || ctx.Err() != nil {
+			return
+		}
+		turn = false
+		p.mu.Lock()
+		p.collected = now
+		p.mu.Unlock()
+		failed = a.collectNow(ctx, provider, x)
 	}
-	slices.Sort(list)
+	// Cards come after payments and news, so that what was paid in another way is
+	// known. Only news that took all the time before, or that gets no answer now,
+	// does not keep them waiting.
+	order := []func(){back, hear, look, charge}
+	switch behind {
+	case payRefunds:
+		order = []func(){look, hear, look, charge, back}
+	case payNewsList:
+		order = []func(){look, charge, back, hear, look}
+	}
+	for _, step := range order {
+		step()
+	}
+	// Whatever has no time left in this pass is still due at the next one, which
+	// begins with the others.
+	if (len(ids) > 0 || turn || news) && cutShort(ctx) {
+		p.mu.Lock()
+		p.behind = took
+		p.mu.Unlock()
+	}
+	return failed
+}
+
+// payLooks asks after payments, a few at a time. Those that had their turn leave
+// the list.
+func (a *Engine) payLooks(ctx context.Context, ids map[int]bool) {
+	list := slices.Sorted(maps.Keys(ids))
 	for len(list) > 0 && ctx.Err() == nil {
 		var all sync.WaitGroup
-		for _, id := range list[:min(len(list), payAtOnce)] {
+		now := list[:min(len(list), payAtOnce)]
+		for _, id := range now {
+			delete(ids, id)
 			all.Go(func() {
 				if e := steady(func() error { return a.payLook(ctx, id) }); e != nil {
 					log.Print("online payments: ", payDetail(e))
@@ -567,16 +621,8 @@ func (a *Engine) payRound(ctx context.Context) error {
 			})
 		}
 		all.Wait()
-		list = list[min(len(list), payAtOnce):]
+		list = list[len(now):]
 	}
-	if turn && any && provider != nil {
-		// After the rest, so that what was paid in another way is known.
-		p.mu.Lock()
-		p.collected = now
-		p.mu.Unlock()
-		return a.collectNow(ctx, provider, x)
-	}
-	return nil
 }
 
 // payNews asks what happened since the last time, so that a message that never

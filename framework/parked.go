@@ -54,6 +54,7 @@ type outsideKept struct {
 	// rates and ratesRead are of the bank, the others of the payments.
 	rates, ratesRead        time.Time
 	asked, collected, tired time.Time
+	behind                  string
 	// dealt has the revisions at which two companies had nothing left to do, and
 	// pair is where the next pass goes on.
 	dealt map[string]string
@@ -184,7 +185,7 @@ func (a *Engine) askOutside(ctx context.Context, until time.Time) (wait func() e
 	}
 	if c.Paying != nil && !a.opt.HoldSchedules {
 		p := &a.paysOnline
-		p.asked, p.collected, p.tired = kept.asked, kept.collected, kept.tired
+		p.asked, p.collected, p.tired, p.behind = kept.asked, kept.collected, kept.tired, kept.behind
 		if ok, faults := kept.due("payments", now); ok {
 			run(func() error {
 				turn, cancel := payTime(ctx, turn, faults)
@@ -214,7 +215,7 @@ func (a *Engine) askOutside(ctx context.Context, until time.Time) (wait func() e
 			kept.calendars = r.next
 		}
 		if p := &a.paysOnline; c.Paying != nil {
-			kept.asked, kept.collected, kept.tired = p.asked, p.collected, p.tired
+			kept.asked, kept.collected, kept.tired, kept.behind = p.asked, p.collected, p.tired, p.behind
 		}
 		return failed
 	}
@@ -251,7 +252,7 @@ func (a *Engine) payTurn(ctx context.Context) error {
 	}
 	for range 3 {
 		if e := a.payRound(ctx); e != nil || ctx.Err() != nil {
-			if e == nil && short && outer.Err() == nil && saysNothing(outer, server) {
+			if (e == nil || errors.Is(e, conflict)) && short && outer.Err() == nil && saysNothing(outer, server) {
 				e = &payTrouble{text: "The server cannot be reached. Try again in a moment.", detail: "the provider did not answer", again: true}
 			}
 			return e

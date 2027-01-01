@@ -446,14 +446,18 @@ func (a *Engine) collectNow(ctx context.Context, provider payProvider, conn *pay
 			return nil
 		})
 	}
-	for _, id := range leaving {
-		e = errors.Join(e, a.forgetCard(ctx, provider, conn, id))
-	}
 	for _, t := range turns {
 		if ctx.Err() != nil {
 			break
 		}
 		e = errors.Join(e, steady(func() error { return a.collectOne(ctx, conn, t) }))
+	}
+	// Cards that go have time, and the provider can be silent about them.
+	for _, id := range leaving {
+		if ctx.Err() != nil {
+			break
+		}
+		e = errors.Join(e, a.forgetCard(ctx, provider, conn, id))
 	}
 	return e
 }
