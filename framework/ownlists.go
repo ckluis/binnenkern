@@ -73,10 +73,13 @@ type custom struct {
 	Fields  map[string][]Field `json:"fields,omitempty"`
 	Lists   []Resource         `json:"lists,omitempty"`
 	Layouts map[string]Layout  `json:"layouts,omitempty"`
+	Designs map[string]Design  `json:"designs,omitempty"`
 	Addons  map[string]Addon   `json:"addons,omitempty"`
 }
 
-func (c custom) empty() bool { return len(c.Fields)+len(c.Lists)+len(c.Layouts)+len(c.Addons) == 0 }
+func (c custom) empty() bool {
+	return len(c.Fields)+len(c.Lists)+len(c.Layouts)+len(c.Designs)+len(c.Addons) == 0
+}
 
 // same compares what two companies that keep files have.
 func (c custom) same(d custom) bool {
@@ -85,9 +88,9 @@ func (c custom) same(d custom) bool {
 
 // custom and keepCustom read and write what a store in a file holds. With
 // PostgreSQL it is part of the stored definitions.
-func (s *State) custom() custom { return custom{s.Own, s.OwnLists, s.Layouts, s.Addons} }
+func (s *State) custom() custom { return custom{s.Own, s.OwnLists, s.Layouts, s.Designs, s.Addons} }
 func (s *State) keepCustom(c custom) {
-	s.Own, s.OwnLists, s.Layouts, s.Addons = c.Fields, c.Lists, c.Layouts, c.Addons
+	s.Own, s.OwnLists, s.Layouts, s.Designs, s.Addons = c.Fields, c.Lists, c.Layouts, c.Designs, c.Addons
 }
 
 // The names of an own list are ones that the application cannot use, so a later
@@ -809,6 +812,14 @@ func (a *Engine) ownListsHTTP(w http.ResponseWriter, r *http.Request, editor boo
 		read, change = func() any { return a.ownLists() }, a.changeLists
 	case "/api/layouts":
 		read, change = func() any { return a.layoutRow(r.URL.Query().Get("resource"), "") }, a.changeLayout
+	case "/api/print-designs":
+		read, change = func() any {
+			row, e := a.newView(r).designRow(r.URL.Query().Get("resource"))
+			if e != nil {
+				return Row{"error": e.Error()}
+			}
+			return row
+		}, a.changeDesign
 	case "/api/own-versions":
 		read, change = func() any { return a.ownVersions() }, a.restoreOwn
 	default:

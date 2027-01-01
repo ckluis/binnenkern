@@ -159,14 +159,21 @@ func (s Snapshot) own() custom {
 	for route, l := range s.Config.Layouts {
 		layouts[route] = l
 	}
-	return custom{out, s.lists(), layouts, s.Config.Addons}
+	designs := maps.Clone(s.Config.Designs)
+	if designs == nil {
+		designs = map[string]Design{}
+	}
+	return custom{out, s.lists(), layouts, designs, s.Config.Addons}
 }
 
 // withOwn gives the definitions these added fields, lists and forms in place of
 // the ones they have. The definitions have to be expanded.
 func (s Snapshot) withOwn(all custom) Snapshot {
 	own, were := all.Fields, s.Config.Layouts
-	s.Config.Shelved, s.Config.Layouts, s.Config.Addons = nil, nil, nil
+	s.Config.Shelved, s.Config.Layouts, s.Config.Designs, s.Config.Addons = nil, nil, nil, nil
+	if len(all.Designs) > 0 {
+		s.Config.Designs = all.Designs
+	}
 	if len(all.Addons) > 0 {
 		s.Config.Addons = all.Addons
 	}

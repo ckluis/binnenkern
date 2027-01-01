@@ -39,14 +39,14 @@ func TestFilterForm(t *testing.T) {
 
 // Paper has an end.
 func TestPaperLimits(t *testing.T) {
-	if _, e := makePDF("Long", "A4", []byte(strings.Repeat("<p>line</p>", 60000))); e == nil || !strings.Contains(e.Error(), "too long") {
+	if _, e := makePDF("Long", "A4", []byte(strings.Repeat("<p>line</p>", 60000)), pdfLook{}); e == nil || !strings.Contains(e.Error(), "too long") {
 		t.Fatal(e)
 	}
-	if _, e := makePDF("Fine", "A4", []byte(strings.Repeat("<p>line</p>", 600))); e != nil {
+	if _, e := makePDF("Fine", "A4", []byte(strings.Repeat("<p>line</p>", 600)), pdfLook{}); e != nil {
 		t.Fatal(e)
 	}
 	// Words share a line until it is full.
-	raw, e := makePDF("Words", "A4", []byte("<p>"+strings.Repeat("word ", 600)+"</p>"))
+	raw, e := makePDF("Words", "A4", []byte("<p>"+strings.Repeat("word ", 600)+"</p>"), pdfLook{})
 	if e != nil || strings.Count(string(raw), "/Type/Page/") != 1 {
 		t.Fatal(strings.Count(string(raw), "/Type/Page/"), e)
 	}
@@ -191,7 +191,7 @@ func latin(s string) string {
 // Letters of technical texts come from the font that has them, and paragraphs
 // in a cell stand below each other.
 func TestPDFSymbols(t *testing.T) {
-	raw, e := makePDF("Check", "A4", []byte("<table><tbody><tr><td>48 MΩ ≤ 50 Ω</td><td><p>One</p><p>Two</p></td></tr></tbody></table>"))
+	raw, e := makePDF("Check", "A4", []byte("<table><tbody><tr><td>48 MΩ ≤ 50 Ω</td><td><p>One</p><p>Two</p></td></tr></tbody></table>"), pdfLook{})
 	if e != nil {
 		t.Fatal(e)
 	}

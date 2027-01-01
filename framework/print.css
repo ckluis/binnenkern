@@ -9,7 +9,7 @@
 .bk-printbar select{font:inherit;color:#474c5a;background:white;border:1px solid #dcdfe7;border-radius:7px;padding:8px 10px;max-width:12rem}
 .bk-printbar button{font:600 14px system-ui,sans-serif;color:white;background:#4f46c8;border:0;border-radius:8px;padding:10px 16px;cursor:pointer}
 .bk-printnote{max-width:var(--paper);margin:20px auto 0;padding:0 20px;font:14px/1.5 system-ui,sans-serif}
-.bk-sheet{width:var(--paper);max-width:calc(100% - 24px);margin:24px auto;padding:16mm 15mm 18mm;background:white;box-shadow:0 1px 3px #1b20351f,0 10px 40px #1b203514}
+.bk-sheet{width:var(--paper);max-width:calc(100% - 24px);margin:24px auto;padding:16mm var(--side,15mm) 18mm;background:white;box-shadow:0 1px 3px #1b20351f,0 10px 40px #1b203514}
 .bk-sheet table{width:100%;border-collapse:collapse}
 .bk-sheet thead{display:table-header-group}
 .bk-sheet tr,.bk-keep{break-inside:avoid}
@@ -23,3 +23,4 @@
 .bk-block[data-depth="1"]{margin-inline-start:7mm}.bk-block[data-depth="2"]{margin-inline-start:14mm}.bk-block[data-depth="3"]{margin-inline-start:21mm}.bk-block[data-depth="4"]{margin-inline-start:28mm}.bk-block[data-depth="5"]{margin-inline-start:35mm}
 .bk-block[data-kind=quote]{border-inline-start:1.5pt solid #b9bdc9;padding-inline-start:4mm;color:#3f4552}.bk-block[data-kind=code]>.bk-body{font:8.5pt/1.5 ui-monospace,Menlo,monospace;background:#f4f5f8;padding:3mm;border-radius:3pt;-webkit-print-color-adjust:exact;print-color-adjust:exact}.bk-block a{color:inherit}.bk-block img{max-width:100%;max-height:200mm}
 .bk-table{border-collapse:collapse;width:100%;font-size:.93em}.bk-table :is(td,th){border:.5pt solid #b9bdc9;padding:1.4mm 2mm;text-align:var(--start,left);vertical-align:top;font-weight:inherit;white-space:pre-wrap;overflow-wrap:anywhere}.bk-table th{font-weight:620;background:#f4f5f8;-webkit-print-color-adjust:exact;print-color-adjust:exact}.bk-table [data-right]{text-align:var(--end,right);font-variant-numeric:tabular-nums}.bk-table tr{break-inside:avoid}
+.bk-logo{display:block;max-width:64mm;max-height:17mm;margin-block-end:2mm}[data-align=right]>.bk-logo{margin-inline-start:auto}.bk-text{margin:6mm 0;max-width:130mm}.bk-text p{white-space:pre-line}.bk-text h2{font-size:12pt;font-weight:620;margin:0 0 1mm}

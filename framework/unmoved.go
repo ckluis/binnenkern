@@ -20,7 +20,7 @@ var aboutPeople = []string{
 	"SavedViews", "Prints", "Homes", "OwnReports", "OwnPages", "Imports", "Inbox", "Translations", "Languages", "Aliases", "FieldTerms", "DefaultSort", "Actions",
 	"Statements", "Suggestions", "FeedbackWorkflows", "Arrangements", "Discussions", "Writing", "Canvas", "Calls", "Assistant", "Calendar", "Files",
 	"Mail", "Portal", "SignUp", "Schedules", "Automations", "SaveRules", "Evaluations", "Budgets", "Offers", "Deliveries", "Forecasts", "Envelopes", "Analyses",
-	"Outlooks", "Traces", "Keepers", "Accounts", "Layouts",
+	"Outlooks", "Traces", "Keepers", "Accounts", "Layouts", "Designs", "Letterhead",
 }
 var wordIn = regexp.MustCompile(`[A-Za-z0-9_]+`)
 

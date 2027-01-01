@@ -526,7 +526,7 @@ func (a *Engine) mixed(now, then custom) custom {
 	// The copies share nothing with what is stored.
 	var old custom
 	json.Unmarshal(encode(then), &old)
-	next := custom{Fields: map[string][]Field{}, Layouts: old.Layouts, Addons: map[string]Addon{}}
+	next := custom{Fields: map[string][]Field{}, Layouts: old.Layouts, Designs: old.Designs, Addons: map[string]Addon{}}
 	today := a.day(0)
 	for key, x := range now.Addons {
 		if y := old.Addons[key]; y.Used != nil || x.Used == nil {

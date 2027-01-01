@@ -51,6 +51,7 @@ attribute data-column
 attribute data-columns
 attribute data-commands
 attribute data-comments
+attribute data-company
 attribute data-copied
 attribute data-count
 attribute data-count-all
@@ -64,6 +65,10 @@ attribute data-counts
 attribute data-create
 attribute data-day
 attribute data-delete-recording
+attribute data-design
+attribute data-design-item
+attribute data-design-list
+attribute data-design-preview
 attribute data-differs
 attribute data-drop-row
 attribute data-due
@@ -108,6 +113,7 @@ attribute data-into
 attribute data-item
 attribute data-joins
 attribute data-keep
+attribute data-kept
 attribute data-key
 attribute data-key-for
 attribute data-keys
@@ -126,6 +132,7 @@ attribute data-lead
 attribute data-leave
 attribute data-length
 attribute data-letter
+attribute data-letterhead
 attribute data-line
 attribute data-lines
 attribute data-lines-of
@@ -189,6 +196,7 @@ attribute data-person
 attribute data-pick
 attribute data-pick-all
 attribute data-pictures
+attribute data-piece
 attribute data-pieces
 attribute data-place
 attribute data-places
@@ -366,6 +374,7 @@ function deals(string, interface {})
 function deciders(string, interface {})
 function decimal(json.Number)
 function defaultValue(Field)
+function designOf(string)
 function dict(...interface {})
 function difference(interface {}, interface {})
 function direction(interface {})

@@ -500,6 +500,7 @@ Config.DefaultSort map[string]map[string]string
 Config.DefaultUser int
 Config.Defaults Preferences
 Config.Deliveries map[string]Delivery
+Config.Designs map[string]Design
 Config.Discussions *Discussions
 Config.Drawn []string
 Config.Envelopes map[string]Envelope
@@ -522,6 +523,7 @@ Config.Instalments map[string]Instalments
 Config.Keepers map[string]Keeper
 Config.Languages *Languages
 Config.Layouts map[string]Layout
+Config.Letterhead string
 Config.Lifecycles map[string]Lifecycle
 Config.Lines map[string]Lines
 Config.Listed map[string]OwnList
@@ -693,6 +695,12 @@ Dealings.Rules map[string]Dealing
 Dealings.Through map[string]string
 Delivery.Action string
 Delivery.Destination string
+Design.Look Look
+Design.hidden []string
+Design.names map[string]string
+Design.order []string
+Design.texts map[string]string
+Design.title string
 Discussions.Follows FollowFields
 Discussions.Mentions MentionFields
 Discussions.Messages MessageFields
@@ -1175,6 +1183,12 @@ Lock.Later []string
 Lock.Message string
 Lock.Resource string
 Lock.Scope string
+Look.foot string
+Look.head string
+Look.ink string
+Look.paper string
+Look.sides string
+Look.size string
 Lookalike.Alike [][]string
 Lookalike.Typos []string
 Mail.Addresses map[string]string

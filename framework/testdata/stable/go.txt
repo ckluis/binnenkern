@@ -454,6 +454,7 @@ framework: field State.Apart map[string]bool in files apart
 framework: field State.Behind map[string]string in files behind
 framework: field State.Checks map[int]Check in files checks
 framework: field State.Companies []Company in files companies
+framework: field State.Designs map[string]Design in files designs
 framework: field State.Events []Row in files events
 framework: field State.Feedback []Feedback in files feedback
 framework: field State.Fired map[string]bool in files fired
@@ -574,6 +575,7 @@ framework: field Workspace.Status string
 framework: field Workspace.Tries int
 framework: field Workspace.Word string
 framework: field custom.Addons map[string]Addon in files addons
+framework: field custom.Designs map[string]Design in files designs
 framework: field custom.Fields map[string][]Field in files fields
 framework: field custom.Layouts map[string]Layout in files layouts
 framework: field custom.Lists []Resource in files lists
@@ -747,6 +749,7 @@ framework: type Dealing struct
 framework: type DealingFields struct
 framework: type Dealings struct
 framework: type Delivery struct
+framework: type Design struct
 framework: type DeskSpace struct
 framework: type Destination struct
 framework: type Directive struct
@@ -820,6 +823,7 @@ framework: type LineRule struct
 framework: type Lines struct
 framework: type Load struct
 framework: type Lock struct
+framework: type Look struct
 framework: type Lookalike struct
 framework: type Mail struct
 framework: type MailPeople struct

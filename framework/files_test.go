@@ -713,7 +713,7 @@ func TestMailSettings(t *testing.T) {
 func TestPDF(t *testing.T) {
 	src := `<header data-columns="1 1" data-rule><div><strong>Shop</strong><p>1 Road<br>Town</p></div><div data-align="right"><h1>Invoice</h1></div></header>
 <p data-mark>Draft</p><p data-paper="no">Only on the screen</p><table><thead><tr><th>What</th><th class="num">Amount</th></tr></thead><tbody>` + strings.Repeat(`<tr><td>Long table (row) \ Größe</td><td class="num">€1,000.00</td></tr>`, 90) + `</tbody></table><dl data-sums><div data-total><dt>Total</dt><dd>€90,000.00</dd></div></dl>`
-	raw, e := makePDF("Invoice – 1", "A4", []byte(src))
+	raw, e := makePDF("Invoice – 1", "A4", []byte(src), pdfLook{})
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -733,7 +733,7 @@ func TestPDF(t *testing.T) {
 			t.Fatalf("object %d is not at %d", i+1, offset)
 		}
 	}
-	if _, e = makePDF("x", "A4", []byte("<p>Привет</p>")); e == nil {
+	if _, e = makePDF("x", "A4", []byte("<p>Привет</p>"), pdfLook{}); e == nil {
 		t.Fatal("letters the font does not have went through")
 	}
 }

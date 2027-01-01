@@ -384,6 +384,17 @@ func (a *Engine) ownNamesHere() map[string]string {
 			put(part.Name, route)
 		}
 	}
+	for _, route := range sortedKeys(a.config.Designs) {
+		d := a.config.Designs[route]
+		put(d.Title, route)
+		put(d.Foot, route)
+		for _, name := range sortedKeys(d.Names) {
+			put(d.Names[name], route)
+		}
+		for _, name := range sortedKeys(d.Texts) {
+			put(d.Texts[name], route)
+		}
+	}
 	return out
 }
 

@@ -69,19 +69,19 @@ func paperChoices(paper string) []string {
 }
 
 // Several documents in one file have no shared page numbers.
-func printStyle(paper string, several bool) string {
+func printStyle(paper string, several bool, look Look) string {
 	width, ok := papers[paper]
 	if !ok {
 		paper, width = "A4", papers["A4"]
 	}
 	if roll(paper) {
-		return "@page{size:" + paper + " auto;margin:0}:root{--paper:" + width + "}\n" + mirrorCSS + strings.Replace(printCSS, "@page{margin:16mm 15mm 18mm}\n", "", 1) + rollCSS
+		return "@page{size:" + paper + " auto;margin:0}:root{--paper:" + width + "}\n" + mirrorCSS + strings.Replace(printCSS, "@page{margin:16mm 15mm 18mm}\n", "", 1) + rollCSS + Look{Ink: look.Ink, Size: look.Size}.css()
 	}
 	numbers := "@page{@bottom-right{content:counter(page) \" / \" counter(pages);font:8pt system-ui,sans-serif;color:#6b7080}}"
 	if several {
 		numbers = ""
 	}
-	return "@page{size:" + strings.ToLower(paper) + "}" + numbers + ":root{--paper:" + width + "}\n" + mirrorCSS + printCSS
+	return "@page{size:" + strings.ToLower(paper) + "}" + numbers + ":root{--paper:" + width + "}\n" + mirrorCSS + printCSS + look.css()
 }
 
 // Receipt printers print black only, and close to the edge.
@@ -91,6 +91,9 @@ const rollCSS = `.bk-print{font-size:9pt;line-height:1.35;color:black}.bk-sheet{
 `
 
 func (a *Engine) checkPrints() error {
+	if e := a.checkLetterhead(); e != nil {
+		return e
+	}
 	for route, p := range a.config.Prints {
 		r := a.resource(route)
 		if r == nil || a.isLine(route) || p.Component == "" || p.Page != "" && !ident.MatchString(p.Page) || p.Paper != "" && papers[p.Paper] == "" || !slices.Contains([]string{"", "month", "quarter", "year"}, p.Period) {
@@ -268,17 +271,17 @@ func (a *Engine) printHTTP(w http.ResponseWriter, r *http.Request, editor bool) 
 		}
 		title += " " + a.periodName(period)
 	}
-	paper, usual := r.URL.Query().Get("paper"), a.usualPaper(p)
+	paper, usual := r.URL.Query().Get("paper"), a.usualPaper(route)
 	if len(press) == 1 {
 		for _, on := range press {
-			usual = on.a.usualPaper(p)
+			usual = on.a.usualPaper(route)
 		}
 	}
 	if !slices.Contains(paperChoices(usual), paper) {
 		paper = usual
 	}
 	if r.URL.Query().Has("pdf") {
-		raw, e := makePDF(title, paper, sheets.Bytes())
+		raw, e := makePDF(title, paper, sheets.Bytes(), a.pdfLook(a.designFor(route).Look))
 		if usual := a.config.Defaults.Locale; errors.As(e, new(letterMissing)) && r.URL.Query().Get("language") != usual {
 			again := r.URL.Query()
 			again.Set("language", usual)
@@ -321,19 +324,29 @@ func (a *Engine) printHTTP(w http.ResponseWriter, r *http.Request, editor bool) 
 			others = append(others, Row{"name": x.name, "href": "/print/" + path + "?" + q.Encode(), "on": len(languages) == 1 && languages[x.language]})
 		}
 	}
+	whose := ""
+	if a.lookOf(route) != (Look{}) {
+		whose = route
+	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
 	_, e = os.Stat(filepath.Join(a.opt.Dir, "public", "print.css"))
 	own := e == nil
 	html := a.printed(sheets.Bytes())
-	if e = printShell.in(a.words()).Execute(w, Row{"PDF": pdf, "Title": title, "Paper": paper, "Papers": choices, "Languages": others, "Periods": periods, "Back": back, "Count": len(ids), "More": more, "Own": own, "Sheets": template.HTML(html), "Lang": a.execution().Language, "Dir": a.execution().Direction}); e != nil {
+	if e = printShell.in(a.words()).Execute(w, Row{"PDF": pdf, "Title": title, "Paper": paper, "Papers": choices, "Languages": others, "Periods": periods, "Back": back, "Count": len(ids), "More": more, "Own": own, "For": whose, "Sheets": template.HTML(html), "Lang": a.execution().Language, "Dir": a.execution().Direction}); e != nil {
 		http.Error(w, e.Error(), 500)
 	}
 	return true
 }
 
 // usualPaper is the paper of a print. What goes to a country with A4 is on A4.
-func (a *Engine) usualPaper(p Print) string {
+func (a *Engine) usualPaper(route string) string {
+	return a.paperOf(a.config.Prints[route], a.config.Designs[route].Look.over(a.config.Designs[allPrints].Look))
+}
+func (a *Engine) paperOf(p Print, look Look) string {
+	if look.Paper != "" && !roll(p.Paper) {
+		return look.Paper
+	}
 	_, country, _ := strings.Cut(a.execution().Locale, "-")
 	if p.Paper == "" || p.Outside && p.Paper == "Letter" && !slices.Contains([]string{"US", "CA", "MX", "PH", "CO", "CL"}, country) {
 		return "A4"
@@ -405,7 +418,7 @@ func (a *Engine) printIn(p Print, route string, id int, args url.Values, period 
 	if period != "" {
 		title += " " + a.periodName(period)
 	}
-	raw, e = makePDF(title, a.usualPaper(p), sheet.Bytes())
+	raw, e = makePDF(title, a.usualPaper(route), sheet.Bytes(), a.pdfLook(on.design.Look))
 	// The letters of the fonts do not cover every language. A document that goes
 	// out is then made in the language of the application.
 	if usual := a.config.Defaults.Locale; errors.As(e, new(letterMissing)) && p.Outside && a.execution().Locale != usual {
@@ -423,6 +436,7 @@ type printer struct {
 	component string
 	view      *view
 	set       *templates
+	design    Design
 }
 
 func (a *Engine) printer(v *view, route string, id int) (*printer, error) {
@@ -431,11 +445,19 @@ func (a *Engine) printer(v *view, route string, id int) (*printer, error) {
 		return nil, e
 	}
 	name := a.config.Prints[route].Component
-	return &printer{a, route, name, v, t}, t.use(name)
+	return &printer{a, route, name, v, t, a.designFor(route)}, t.use(name)
 }
 func (p *printer) sheet(out io.Writer, id int) error {
 	p.view.path = "/print/" + joinRecord(p.route, id)
-	return p.set.set.ExecuteTemplate(out, p.component, p.a.printRow(p.a.resource(p.route), id))
+	var plain bytes.Buffer
+	if e := p.set.set.ExecuteTemplate(&plain, p.component, p.a.printRow(p.a.resource(p.route), id)); e != nil {
+		return e
+	}
+	sheet, e := p.designed(plain.Bytes(), id)
+	if e == nil {
+		_, e = out.Write(sheet)
+	}
+	return e
 }
 
 // printed leaves out the links a role may not follow.
@@ -448,7 +470,7 @@ func (a *Engine) printed(html []byte) []byte {
 
 var printShell = &ownPage{name: "print", text: `<!doctype html>
 <html lang="{{.Lang}}" dir="{{.Dir}}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>{{.Title}}</title><link rel="stylesheet" href="/print.css?paper={{.Paper}}{{if gt .Count 1}}&amp;several=yes{{end}}">{{if .Own}}<link rel="stylesheet" href="/static/print.css">{{end}}<script defer src="/print.js"></script></head><body class="bk-print">
+<title>{{.Title}}</title><link rel="stylesheet" href="/print.css?paper={{.Paper}}{{with .For}}&amp;for={{.}}{{end}}{{if gt .Count 1}}&amp;several=yes{{end}}">{{if .Own}}<link rel="stylesheet" href="/static/print.css">{{end}}<script defer src="/print.js"></script></head><body class="bk-print">
 <nav class="bk-printbar"><a href="{{.Back}}">Back</a><strong>{{.Title}}{{if gt .Count 1}} · {{.Count}} documents{{end}}</strong>
 <span>{{range .Papers}}<a href="{{.href}}" {{if .on}}aria-current="true"{{end}}>{{.name}}</a>{{end}}</span>{{with .Periods}}<select data-goto aria-label="Period">{{range .}}<optgroup label="{{.label}}">{{range .items}}<option value="{{.href}}" {{if .on}}selected{{end}}>{{.name}}</option>{{end}}</optgroup>{{end}}</select>{{end}}{{with .Languages}}<span>{{range .}}<a href="{{.href}}" {{if .on}}aria-current="true"{{end}}>{{.name}}</a>{{end}}</span>{{end}}
 {{if .Count}}<a href="{{.PDF}}" download>Download PDF</a>{{end}}<button type="button" data-print>Print</button></nav>

@@ -313,6 +313,10 @@ type Config struct {
 	Inbox  *Inbox              `json:"Inbox,omitempty"`
 	Homes  map[string][]Figure `json:"Homes,omitempty"`
 	Prints map[string]Print    `json:"Prints,omitempty"`
+	// Designs are the printed documents that an administrator arranged, and
+	// Letterhead is the single record whose logo stands on them.
+	Designs    map[string]Design `json:"Designs,omitempty"`
+	Letterhead string            `json:"Letterhead,omitempty"`
 	// Singles are resources with one record at most, such as the company.
 	Singles []string `json:"Singles,omitempty"`
 	// Plans put records on a timeline. Weeks let people enter a week at once.
@@ -491,6 +495,7 @@ type State struct {
 	Own      map[string][]Field `json:"own,omitempty"`
 	OwnLists []Resource         `json:"ownLists,omitempty"`
 	Layouts  map[string]Layout  `json:"layouts,omitempty"`
+	Designs  map[string]Design  `json:"designs,omitempty"`
 	Addons   map[string]Addon   `json:"addons,omitempty"`
 	Past     []OwnVersion       `json:"past,omitempty"`
 	// Worked tells which definitions the calculated values come from, for a

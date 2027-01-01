@@ -3951,6 +3951,27 @@ The reader prints it from the browser, or downloads the PDF that the server make
 
 The PDF uses Helvetica and has the letters of Western European languages. It refuses a text with other letters instead of leaving gaps. Print those from the browser. A sheet in a language with such letters comes in the language of `Defaults`.
 
+**Designs of an administrator.** With `OwnFields`, an administrator arranges each kind of document without touching the component. The component says what can move, go away or have other words:
+
+| Attribute | Effect |
+| --- | --- |
+| `data-piece="terms"` | A piece with this name. A `th` stands for its whole column, and a `dt` takes its `dd` along. A piece only moves among the pieces beside it, and what has no mark keeps its place. |
+| `data-title="Terms"` | What the administrator calls it, when a `th`, a `dt` or the `h2` or `h3` that it starts with does not say so itself. Those can also get other words. |
+| `data-kept` | The document is not complete without it, so nobody can hide it |
+| `data-letterhead` | On the `header`, with two elements in it that can change places |
+| `data-company` | The element in which the logo comes first |
+
+`designOf "invoices"` gives an administrator the pieces in their order as `.groups`, the `.title`, the `.look` and the newest record as `.sample`. `designOf "all"` is the look of every document that does not say something else. A form marked `data-design` arranges them, with a list marked `data-design-list` for each group and `data-design-item` for each piece, and draws the unsaved design in the element marked `data-design-preview`. It sends `op` save or reset, `resource` and `design` to `/api/print-designs`:
+
+```json
+{"op": "save", "resource": "invoices", "design": {"title": "Tax invoice", "order": ["lines", "text1", "terms"], "hidden": ["discount"],
+  "names": {"quantity": "Hours"}, "texts": {"text1": "Please pay by {Payment due}."}, "ink": "#1d4e89", "size": "large", "foot": "Chamber of commerce 123"}}
+```
+
+`order` and `hidden` name pieces, and `names` their other words. `texts` are paragraphs of the administrator, in which a field between braces is filled in. A role for which that field is closed prints nothing there. `ink` is the color of the title and the lines, `size` is small, usual or large, `sides` is narrow, usual or wide, `head` is turned for the company on the right, `paper` is A4 or Letter, and `foot` stands at the bottom of each page. The PDF and the page in the browser both follow the design. Designs belong to what an administrator made, so earlier versions of them come back with `/api/own-versions`, and the texts can be translated with the other own words.
+
+`"Letterhead": "company"` names the single record whose logo stands on the documents. It needs `Files`. Whoever may change that record sends a picture to `/api/print-logo` as `file`, or `do` with `remove`. The server keeps only its dots, at most 900 by 400, and every company has its own.
+
 A print can belong to another page. With `"Page": "aging"`, a role that opens `/aging` can print a customer statement at `/print/accounts/7`, even without a page for accounts. The component can read `period` from the address.
 
 A paper about a stretch of time, such as a statement, says so with `"Period": "month"`, `"quarter"` or `"year"`. The component then always finds a period in `query "period"`: the chosen one, or the current one of that kind. The page above the paper offers the recent months, quarters and years, and the file name ends with the period. An email about the record takes `period` too, from the address of the page and from the form that sends it. Its text can use `{period}`, and `compose` and `letters` give the period back as `.period`.

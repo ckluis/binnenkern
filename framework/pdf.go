@@ -5,6 +5,8 @@ import (
 	"compress/zlib"
 	"encoding/xml"
 	"fmt"
+	pictures "image"
+	"image/color"
 	"io"
 	"math"
 	"slices"
@@ -250,7 +252,11 @@ type pdfWord struct {
 	glued, end bool
 }
 
-type pdfLayout struct{ err error }
+type pdfLayout struct {
+	err  error
+	ink  pdfInk
+	logo pictures.Image
+}
 
 func (l *pdfLayout) letters(v string) string {
 	out, e := winAnsi(v)
@@ -429,8 +435,20 @@ func (l *pdfLayout) blocks(n *markup, s pdfStyle, x, w float64) []pdfBlock {
 		return l.text(words, s, x, w)
 	}
 	switch n.tag {
+	case "img":
+		if !n.has("data-logo") || l.logo == nil {
+			return nil
+		}
+		box := l.logo.Bounds()
+		wide, high := float64(box.Dx()), float64(box.Dy())
+		scale := min(181/wide, 48/high, w/wide)
+		wide, high = wide*scale, high*scale
+		if s.right {
+			x += w - wide
+		}
+		return []pdfBlock{{height: high + 6, ops: []pdfOp{{kind: 'i', x: x, w: wide, h: high}}}}
 	case "h1":
-		s.size, s.bold = 19, true
+		s.size, s.bold, s.ink = 19, true, l.ink
 		return append(inline(s, false), pdfGap(3))
 	case "h2":
 		s.size, s.ink = 8.5, pdfGray
@@ -470,7 +488,7 @@ func (l *pdfLayout) blocks(n *markup, s pdfStyle, x, w float64) []pdfBlock {
 	if n.has("data-rule") {
 		b := joinBlocks(out)
 		b.height += 14
-		b.ops = append(b.ops, pdfOp{kind: 'l', x: x, y: b.height, w: w, h: 1.4, style: pdfStyle{ink: pdfBlack}})
+		b.ops = append(b.ops, pdfOp{kind: 'l', x: x, y: b.height, w: w, h: 1.4, style: pdfStyle{ink: l.ink}})
 		out = []pdfBlock{b}
 	}
 	if len(out) > 0 && (n.tag == "section" || n.tag == "header") {
@@ -612,7 +630,7 @@ func (l *pdfLayout) pairs(n *markup, s pdfStyle, x, w float64) []pdfBlock {
 			row.ops = append(row.ops, op)
 		}
 		if r.total {
-			row.ops = append(row.ops, pdfOp{kind: 'l', x: x, y: 5, w: w, h: .7, style: pdfStyle{ink: pdfBlack}})
+			row.ops = append(row.ops, pdfOp{kind: 'l', x: x, y: 5, w: w, h: .7, style: pdfStyle{ink: l.ink}})
 			row.height += 3
 		}
 		out = append(out, row)
@@ -759,7 +777,7 @@ func (l *pdfLayout) table(n *markup, s pdfStyle, x, w float64) []pdfBlock {
 }
 
 // makePDF lays markup out on pages.
-func makePDF(title, paper string, src []byte) ([]byte, error) {
+func makePDF(title, paper string, src []byte, look pdfLook) ([]byte, error) {
 	size, ok := pdfPapers[paper]
 	if !ok {
 		size = pdfPapers["A4"]
@@ -768,10 +786,20 @@ func makePDF(title, paper string, src []byte) ([]byte, error) {
 	if e != nil {
 		return nil, e
 	}
-	l := &pdfLayout{}
+	l := &pdfLayout{ink: inkFrom(look.Ink), logo: look.logo}
 	side, top, text := pdfSide, pdfTop, 9.5
 	if roll(paper) {
 		side, top, text = 8.5, 14.0, 8
+	}
+	if size := paperSizes[look.Size]; size > 0 {
+		text += size - 9.5
+	}
+	if wide := paperSides[look.Sides]; wide > 0 && !roll(paper) {
+		side = wide * 72 / 25.4
+	}
+	foot := ""
+	if !roll(paper) {
+		foot = l.letters(look.Foot)
 	}
 	list := l.blocks(root, pdfStyle{size: text, ink: pdfBlack}, side, size[0]-2*side)
 	if l.err != nil {
@@ -800,6 +828,8 @@ func makePDF(title, paper string, src []byte) ([]byte, error) {
 				fmt.Fprintf(page, "BT %s rg %s %s Td %sET\n", inkOf(op.style.ink), pdfNumber(op.x), pdfNumber(at), pdfShow(op.text, font, op.style.size))
 			case 'l':
 				fmt.Fprintf(page, "%s RG %s w %s %s m %s %s l S\n", inkOf(op.style.ink), pdfNumber(op.h), pdfNumber(op.x), pdfNumber(at), pdfNumber(op.x+op.w), pdfNumber(at))
+			case 'i':
+				fmt.Fprintf(page, "q %s 0 0 %s %s %s cm /I1 Do Q\n", pdfNumber(op.w), pdfNumber(op.h), pdfNumber(op.x), pdfNumber(at-op.h))
 			case 'r':
 				fmt.Fprintf(page, "%s rg %s %s %s %s re f\n", inkOf(op.style.ink), pdfNumber(op.x), pdfNumber(at-op.h), pdfNumber(op.w), pdfNumber(op.h))
 			}
@@ -829,7 +859,7 @@ func makePDF(title, paper string, src []byte) ([]byte, error) {
 		}
 		draw(b)
 	}
-	return pdfFile(title, size, pages, !roll(paper))
+	return pdfFile(title, size, pages, !roll(paper), side, foot, look.logo)
 }
 func inkOf(v pdfInk) string {
 	return pdfNumber(v[0]) + " " + pdfNumber(v[1]) + " " + pdfNumber(v[2])
@@ -841,8 +871,16 @@ func pdfEscape(v string) string {
 	return strings.NewReplacer(`\`, `\\`, "(", `\(`, ")", `\)`, "\r", " ", "\n", " ").Replace(v)
 }
 
+func deflated(raw []byte) ([]byte, error) {
+	var out bytes.Buffer
+	z := zlib.NewWriter(&out)
+	z.Write(raw)
+	e := z.Close()
+	return out.Bytes(), e
+}
+
 // pdfFile writes the objects of a PDF and where each of them starts.
-func pdfFile(title string, size [2]float64, pages []*bytes.Buffer, numbered bool) ([]byte, error) {
+func pdfFile(title string, size [2]float64, pages []*bytes.Buffer, numbered bool, side float64, foot string, logo pictures.Image) ([]byte, error) {
 	var b bytes.Buffer
 	var starts []int
 	object := func(body string) {
@@ -854,31 +892,61 @@ func pdfFile(title string, size [2]float64, pages []*bytes.Buffer, numbered bool
 	for i := range pages {
 		kids[i] = fmt.Sprintf("%d 0 R", 6+2*i)
 	}
+	picture := ""
+	if logo != nil {
+		picture = fmt.Sprintf("/XObject<</I1 %d 0 R>>", 7+2*len(pages))
+	}
 	name := "FEFF"
 	for _, u := range utf16.Encode([]rune(title)) {
 		name += fmt.Sprintf("%04X", u)
 	}
 	object("<</Type/Catalog/Pages 2 0 R/ViewerPreferences<</DisplayDocTitle true>>>>")
-	object(fmt.Sprintf("<</Type/Pages/Count %d/Kids[%s]/MediaBox[0 0 %s %s]/Resources<</Font<</F1 3 0 R/F2 4 0 R/F3 %d 0 R>>>>>>", len(pages), strings.Join(kids, " "), pdfNumber(size[0]), pdfNumber(size[1]), 6+2*len(pages)))
+	object(fmt.Sprintf("<</Type/Pages/Count %d/Kids[%s]/MediaBox[0 0 %s %s]/Resources<</Font<</F1 3 0 R/F2 4 0 R/F3 %d 0 R>>%s>>>>", len(pages), strings.Join(kids, " "), pdfNumber(size[0]), pdfNumber(size[1]), 6+2*len(pages), picture))
 	object("<</Type/Font/Subtype/Type1/BaseFont/Helvetica/Encoding/WinAnsiEncoding>>")
 	object("<</Type/Font/Subtype/Type1/BaseFont/Helvetica-Bold/Encoding/WinAnsiEncoding>>")
 	object("<</Title<" + name + ">>>")
 	for i, page := range pages {
-		foot := fmt.Sprintf("%d / %d", i+1, len(pages))
+		number := fmt.Sprintf("%d / %d", i+1, len(pages))
 		s := pdfStyle{size: 8, ink: pdfGray}
 		if numbered {
-			fmt.Fprintf(page, "BT %s rg /F1 8 Tf %s 26 Td (%s) Tj ET\n", inkOf(s.ink), pdfNumber(size[0]-pdfSide-pdfWidth(foot, s)), foot)
+			fmt.Fprintf(page, "BT %s rg /F1 8 Tf %s 26 Td (%s) Tj ET\n", inkOf(s.ink), pdfNumber(size[0]-side-pdfWidth(number, s)), number)
 		}
-		var packed bytes.Buffer
-		z := zlib.NewWriter(&packed)
-		z.Write(page.Bytes())
-		if e := z.Close(); e != nil {
+		if at := strings.TrimSpace(foot); at != "" {
+			for pdfWidth(at, s) > size[0]-2*side-60 {
+				at = at[:len(at)-1]
+			}
+			fmt.Fprintf(page, "BT %s rg %s 26 Td %sET\n", inkOf(s.ink), pdfNumber(side), pdfShow(at, "F1", s.size))
+		}
+		packed, e := deflated(page.Bytes())
+		if e != nil {
 			return nil, e
 		}
 		object(fmt.Sprintf("<</Type/Page/Parent 2 0 R/Contents %d 0 R>>", 7+2*i))
-		object(fmt.Sprintf("<</Length %d/Filter/FlateDecode>>\nstream\n%s\nendstream", packed.Len(), packed.String()))
+		object(fmt.Sprintf("<</Length %d/Filter/FlateDecode>>\nstream\n%s\nendstream", len(packed), packed))
 	}
 	object("<</Type/Font/Subtype/Type1/BaseFont/Symbol>>")
+	if logo != nil {
+		// The colors, and how much of each dot shows.
+		box := logo.Bounds()
+		var dots, clear []byte
+		for y := box.Min.Y; y < box.Max.Y; y++ {
+			for x := box.Min.X; x < box.Max.X; x++ {
+				c := color.NRGBAModel.Convert(logo.At(x, y)).(color.NRGBA)
+				dots, clear = append(dots, c.R, c.G, c.B), append(clear, c.A)
+			}
+		}
+		for i, raw := range [][]byte{dots, clear} {
+			packed, e := deflated(raw)
+			if e != nil {
+				return nil, e
+			}
+			kind := fmt.Sprintf("/ColorSpace/DeviceRGB/SMask %d 0 R", 8+2*len(pages))
+			if i == 1 {
+				kind = "/ColorSpace/DeviceGray"
+			}
+			object(fmt.Sprintf("<</Type/XObject/Subtype/Image/Width %d/Height %d/BitsPerComponent 8%s/Length %d/Filter/FlateDecode>>\nstream\n%s\nendstream", box.Dx(), box.Dy(), kind, len(packed), packed))
+		}
+	}
 	at := b.Len()
 	fmt.Fprintf(&b, "xref\n0 %d\n0000000000 65535 f \n", len(starts)+1)
 	for _, n := range starts {
