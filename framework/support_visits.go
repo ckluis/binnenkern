@@ -780,6 +780,7 @@ func (a *Engine) supportPolicy(p Policy, x *supportVisit) Policy {
 	p.Actions, p.Create, p.Edit, p.Merge, p.Email, p.Notes, p.Enters, p.Queue, p.Near, p.Inside = nil, nil, nil, nil, nil, nil, nil, nil, nil, nil
 	p.Shared = slices.DeleteFunc(slices.Clone(p.Shared), shut)
 	p.Owner = nil
+	p.Changes = false
 	// Figures add up records that a role cannot open, and a report can be about
 	// a value that support does not read.
 	p.Figures = nil

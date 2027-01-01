@@ -1602,6 +1602,7 @@ PlanMarks.Done string
 PlanMarks.Link string
 PlanMarks.Resource string
 Policy.Actions []string
+Policy.Changes bool
 Policy.Create []string
 Policy.Edit []string
 Policy.Email []string

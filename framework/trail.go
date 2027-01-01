@@ -185,6 +185,9 @@ func (a *Engine) remote(ctx context.Context, tx *sql.Tx, s *State) error {
 	if e := a.index(ctx, tx, "history", "history_subject", "((body->>'kind'),(body->>'id')) WHERE kind='event'"); e != nil {
 		return e
 	}
+	if e := a.index(ctx, tx, "history", "history_order", "((key::bigint)) WHERE kind='event'"); e != nil {
+		return e
+	}
 	if e := tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT FROM pg_collation WHERE collname='und-x-icu')").Scan(&a.unicode); e != nil || !a.unicode {
 		return e
 	}

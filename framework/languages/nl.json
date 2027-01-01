@@ -3493,5 +3493,14 @@
   "this server has no room for more people in calls at the moment. Try again later": "deze server heeft op dit moment geen plaats voor meer mensen in gesprekken. Probeer het later opnieuw",
   "Everybody in this call": "Iedereen in dit gesprek",
   "Find somebody": "Iemand zoeken",
-  "Nobody here has that name.": "Niemand hier heet zo."
+  "Nobody here has that name.": "Niemand hier heet zo.",
+  "Added": "Toegevoegd",
+  "Automatic": "Automatisch",
+  "Kept private": "Blijft privé",
+  "Removed": "Verwijderd",
+  "There is more. Choose a shorter time.": "Er is meer. Kies een kortere tijd.",
+  "Time (UTC)": "Tijd (UTC)",
+  "choose a list first": "kies eerst een lijst",
+  "look for fewer words": "zoek op minder woorden",
+  "write a day such as 2026-12-31": "schrijf een dag zoals 2026-12-31"
 }

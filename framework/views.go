@@ -1040,7 +1040,7 @@ func (v *view) functions(ctx Row) template.FuncMap {
 		},
 		"query": v.args.Get, "url": v.url, "folds": v.folds, "adds": v.adds, "rows": v.listOf, "scope": v.scopeOf, "where": whereOf, "search": v.searchIn,
 		"resource": v.a.resource, "field": v.field, "home": v.home, "totalIn": v.totalIn, "total": v.totalOf, "probability": v.probability,
-		"today": v.a.day, "label": v.a.said, "activity": v.activity, "page": func() Row { return ctx },
+		"today": v.a.day, "label": v.a.said, "activity": v.activity, "allChanges": v.allChanges, "readsChanges": v.a.readsChanges, "page": func() Row { return ctx },
 		"feedback": func() []Feedback {
 			level := v.args.Get("level")
 			if level == "" {

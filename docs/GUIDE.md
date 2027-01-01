@@ -1002,6 +1002,30 @@ Every save adds an entry to the activity of the record: who, when, and each fiel
 
 A role reads the entries of the records it sees, with the fields it sees. Notes and calls that people write are for administrators and for the roles that name the record under `Notes` in their policy, such as `"Notes": ["accounts", "opportunities"]`. Such a role adds them with a form to `/actions/accounts/7` (`_action` is `note`, `_type` is `Note` or `Call`, `_text` is what happened) and reads what others wrote on these records. In a page, `may "note" "accounts"` tells whether to show the form. Personal, restricted and declared text fields are named without their values. Erasing a person clears the values in the entries along with the text.
 
+### Look through the changes of all records
+
+`allChanges` is the same for every list together: who changed which field of which record, from what to what, the newest first. An administrator has it, and a role with `"Changes": true` in its policy. `readsChanges` tells whether the reader does, so that a menu can leave the page out. What somebody looks for stands in the address of the page:
+
+| In the address | Looks for |
+| --- | --- |
+| `of=accounts` | one list, with the lines of its records |
+| `id=7` | one record of that list, with the ones that were merged into it |
+| `field=acc_name` | one field of that list or of its lines |
+| `by=3`, `by=auto` | what one person changed, or what happened by itself |
+| `from=2026-12-01`, `until=2026-12-31` | days in the time zone of the company |
+| `words=oak table` | all these words in the name, the number, the field or the values |
+
+```html
+{{with allChanges}}{{range .entries}}<p>{{.who}} {{.number}} {{range .changes}}{{.label}}: {{.from}} to {{.to}}{{end}}</p>{{end}}
+{{with .older}}<a href="/changes?{{.}}">Earlier changes</a>{{end}}{{end}}
+```
+
+It also gives `lists`, `fields` and `people` to choose from, `newest` with the address of the first page, and `wrong` when the address asks for something that is not there. A page reads about 200,000 events at most, so with rare words it can be empty and still have an `older`.
+
+`GET /api/record-changes` takes the same words and answers with `entries` and `next`. Pass `next` on as `before` for what came earlier. With `format=csv` it gives a file with one line for each field, 10,000 lines or a little more, and `X-Next` in the head of the answer when there is more.
+
+The rules are those of the activity. A role finds only records it sees now and fields it sees, also when it searches. A personal, restricted or declared text field is named without its value, and no search finds the value. What was erased or has expired stays away. Notes, calls and conversations are not in it. An administrator also reads what happened to a record that is gone. Support does not open it.
+
 ### Let an administrator add fields
 
 A business wants to know things that you did not think of. Say which records may have fields of their own, and what such a field may link to:

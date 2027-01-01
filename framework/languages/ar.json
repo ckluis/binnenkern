@@ -3143,5 +3143,14 @@
   "this server has no room for more people in calls at the moment. Try again later": "لا مكان على هذا الخادم لمزيد من الأشخاص في المكالمات الآن. حاول لاحقًا",
   "Everybody in this call": "كل من في هذه المكالمة",
   "Find somebody": "ابحث عن شخص",
-  "Nobody here has that name.": "لا أحد هنا بهذا الاسم."
+  "Nobody here has that name.": "لا أحد هنا بهذا الاسم.",
+  "Added": "أُضيف",
+  "Automatic": "تلقائي",
+  "Kept private": "تبقى القيمة خاصة",
+  "Removed": "أُزيل",
+  "There is more. Choose a shorter time.": "هناك المزيد. اختر فترة أقصر.",
+  "Time (UTC)": "الوقت (UTC)",
+  "choose a list first": "اختر قائمة أولاً",
+  "look for fewer words": "ابحث بكلمات أقل",
+  "write a day such as 2026-12-31": "اكتب يومًا مثل 2026-12-31"
 }

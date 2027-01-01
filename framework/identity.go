@@ -80,6 +80,9 @@ type Policy struct {
 	// records, also those the role cannot open. A subject that links to a user
 	// keeps the role to its own figures and those of its team.
 	Figures map[string]string `json:"Figures,omitempty"`
+	// Changes lets this role look through the changes of all records that it
+	// sees. An administrator always can.
+	Changes bool `json:"Changes,omitempty"`
 	// masked lists texts that are there and say nothing. See Support.
 	masked map[string][]string
 	// apart lists what a private group can keep from this role.
