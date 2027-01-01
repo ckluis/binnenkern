@@ -86,7 +86,7 @@ func allChanges(t *testing.T, old bool) {
 			t.Errorf("%s: %d entries, want %d", query, len(x), want)
 		}
 	}
-	for _, query := range []string{"of=entries&field=sor_name", "of=nothing", "field=sor_name", "id=1", "from=yesterday", "of=orders&field=sor_none"} {
+	for _, query := range []string{"of=entries&field=sor_name", "of=nothing", "field=sor_name", "id=1", "from=yesterday", "of=orders&field=sor_none", "of=orders&id=zz", "by=somebody", "before=x"} {
 		if got := a.status("GET", "/api/record-changes?"+query, ""); got < 400 || got > 499 {
 			t.Errorf("%s: %d", query, got)
 		}
@@ -131,7 +131,11 @@ func TestAllChangesPages(t *testing.T) {
 		t.Helper()
 		want, before := 120, 0
 		for page := 0; page < 9; page++ {
-			x := a.changed(t, fmt.Sprintf("of=accounts&field=acc_name&before=%d", before))
+			query := "of=accounts&field=acc_name"
+			if before > 0 {
+				query += fmt.Sprint("&before=", before)
+			}
+			x := a.changed(t, query)
 			for _, e := range x.Entries {
 				if e.Changes[0]["to"] != fmt.Sprint("Name ", want) {
 					t.Fatalf("page %d has %v, want Name %d", page, e.Changes[0]["to"], want)
@@ -180,5 +184,23 @@ func TestAllChangesForget(t *testing.T) {
 	a.h.ServeHTTP(w, r)
 	if w.Code == http.StatusOK {
 		t.Error("changes can be written")
+	}
+}
+
+// A first day ends the search, also when everything before it is long.
+func TestAllChangesSinceADay(t *testing.T) {
+	db := os.Getenv("BK_LINES_TEST_DATABASE")
+	o := bk.Options{Dir: "../apps/fieldwork", DatabaseURL: db, InitDatabase: db != ""}
+	a := open(t, o)
+	a.do("PATCH", "/api/accounts/2", `{"acc_version":1,"acc_name":"Name 1"}`, 200)
+	if db != "" {
+		o.InitDatabase, o.KeepRows = false, 1
+		a = open(t, o)
+	}
+	if x := a.changed(t, "from=2999-01-01"); len(x.Entries) != 0 || x.Next != 0 {
+		t.Errorf("a day to come: %v", x)
+	}
+	if x := a.changed(t, "from=2000-01-01&of=accounts&field=acc_name"); len(x.Entries) != 1 || x.Next != 0 {
+		t.Errorf("since long ago: %v", x)
 	}
 }

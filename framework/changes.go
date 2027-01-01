@@ -3,6 +3,7 @@ package binnenkern
 import (
 	"encoding/csv"
 	"fmt"
+	"html/template"
 	"maps"
 	"net/http"
 	"net/url"
@@ -21,7 +22,9 @@ const (
 	shownChanges  = 50     // entries on a page
 	mostExported  = 10000  // changes in a file
 	changesAtOnce = 5000   // events that are read together
-	changesLooked = 200000 // events that one request looks at
+	changesLooked = 200000 // events that one file looks at, and a page without words
+	wordsLooked   = 40000  // events that a page looks at for words
+	quietBefore   = 5000   // events from before the first day that end the search
 	// longestSave is how much of one save is read as a whole. An import can add
 	// thousands of records in one.
 	longestSave = 100
@@ -43,10 +46,17 @@ type changesAsked struct {
 	from, until string
 	words       []string
 	before      int
+	most        int // events to look at
 }
 
 func (v *view) changesAsked(in url.Values) (q changesAsked, e error) {
-	q = changesAsked{route: in.Get("of"), id: idIn(in.Get("id")), field: in.Get("field"), person: idIn(in.Get("by")), automatic: in.Get("by") == "auto", from: in.Get("from"), until: in.Get("until"), before: idIn(in.Get("before"))}
+	q = changesAsked{route: in.Get("of"), id: idIn(in.Get("id")), field: in.Get("field"), person: idIn(in.Get("by")), automatic: in.Get("by") == "auto", from: in.Get("from"), until: in.Get("until"), before: idIn(in.Get("before")), most: changesLooked}
+	for _, key := range []string{"id", "by", "before"} {
+		// A search that leaves out what it does not understand would say too much.
+		if text := in.Get(key); text != "" && idIn(text) < 1 && !(key == "by" && q.automatic) {
+			return q, fmt.Errorf("the address of this search is not complete")
+		}
+	}
 	if q.words = strings.Fields(strings.ToLower(in.Get("words"))); len(in.Get("words")) > 200 {
 		return q, fmt.Errorf("look for fewer words")
 	}
@@ -130,10 +140,19 @@ func (a *Engine) newestEvents(q changesAsked, see func(numbered) bool) int {
 	fits := func(e Row) bool {
 		return (alias == "" || e["kind"] == alias) && (len(ids) == 0 || slices.Contains(ids, num(e["id"])))
 	}
-	left := changesLooked
+	left := q.most
+	early, quiet := "", 0
+	if d, e := time.Parse(time.DateOnly, q.from); e == nil {
+		early = d.AddDate(0, 0, -1).Format(time.DateOnly)
+	}
 	for ; at > s.past; at-- {
 		if left--; left < 0 {
 			return at
+		}
+		if argString(s.Events[at-1-s.past], "at") >= early {
+			quiet = 0
+		} else if quiet++; quiet >= quietBefore {
+			return 0
 		}
 		if e := s.Events[at-1-s.past]; fits(e) && !see(numbered{at - 1, withoutNote(e)}) {
 			return at
@@ -158,8 +177,8 @@ func (a *Engine) newestEvents(q changesAsked, see func(numbered) bool) int {
 		if q.person > 0 {
 			and("body->>'actor'=$%d", strconv.Itoa(q.person))
 		}
-		if d, e := time.Parse(time.DateOnly, q.from); e == nil {
-			and("left(body->>'at',10)>=$%d", d.AddDate(0, 0, -1).Format(time.DateOnly))
+		if early != "" {
+			and("left(body->>'at',10)>=$%d", early)
 		}
 		if d, e := time.Parse(time.DateOnly, q.until); e == nil {
 			and("left(body->>'at',10)<=$%d", d.AddDate(0, 0, 1).Format(time.DateOnly))
@@ -177,6 +196,9 @@ func (a *Engine) newestEvents(q changesAsked, see func(numbered) bool) int {
 			if !see(numbered{x.at, withoutNote(x.body)}) {
 				return x.at + 1
 			}
+		}
+		if early != "" && len(part) == 0 && len(a.pastEvents(s, "key::bigint=(SELECT max(key::bigint) FROM "+a.db.schema+"history WHERE kind='event' AND key::bigint>=$1 AND key::bigint<$2 AND left(body->>'at',10)>=$3)", low, at, early)) == 0 {
+			return 0 // Everything here is from before the first day.
 		}
 		if at = low; left < 0 {
 			return at
@@ -223,17 +245,25 @@ func (v *view) changesOf(q changesAsked, most int, count func(Row) int) (out []R
 		}
 		return plain(e["save"]) + "/" + plain(e["actor"]) + "/" + argString(e, "login")
 	}
+	start := main.state.past + len(main.state.Events)
+	if q.before > 0 && q.before < start {
+		start = q.before
+	}
 	next = main.newestEvents(q, func(x numbered) bool {
+		switch argString(x.body, "type") {
+		case "change", "action":
+		case "privacy":
+			if v.a.policy != nil {
+				return true // The activity of a record leaves these out as well.
+			}
+		default:
+			return true
+		}
 		if len(save) > 0 && (key(x.body) == "" || key(x.body) != key(save[0].body) || len(save) >= longestSave) {
 			told()
 			if found >= most {
 				return false // This one is the first of the next page.
 			}
-		}
-		switch argString(x.body, "type") {
-		case "change", "action", "privacy":
-		default:
-			return true
 		}
 		person, _ := strconv.Atoi(plain(x.body["actor"]))
 		if q.person > 0 && person != q.person || q.automatic && (x.body["workflow"] == nil || main.clicked(x.body, person)) {
@@ -246,6 +276,9 @@ func (v *view) changesOf(q changesAsked, most int, count func(Row) int) (out []R
 		return true
 	})
 	if len(save) > 0 {
+		if first := save[0].at + 1; next > 0 && first < start {
+			return out, first // The next page has this save as a whole.
+		}
 		told()
 	}
 	return out, next
@@ -331,18 +364,22 @@ func (v *view) allChanges() Row {
 		// Somebody who chooses another list leaves the field of the last one.
 		asked.Del("field")
 	}
-	link := func(before int) string {
+	// An address that is made here goes into a link as it is.
+	link := func(before int) template.URL {
 		x := maps.Clone(asked)
 		if x.Del("before"); before > 0 {
 			x.Set("before", strconv.Itoa(before))
 		}
-		return x.Encode()
+		return template.URL(x.Encode())
 	}
-	out := Row{"lists": v.changeLists(), "fields": fields, "people": v.changePeople(), "field": asked.Get("field"), "entries": []Row{}, "older": "", "newest": link(0), "asked": len(asked) > 0, "wrong": "", "most": mostExported}
+	out := Row{"lists": v.changeLists(), "fields": fields, "people": v.changePeople(), "field": asked.Get("field"), "entries": []Row{}, "older": template.URL(""), "newest": link(0), "asked": len(asked) > 0, "wrong": "", "most": mostExported}
 	q, e := v.changesAsked(asked)
 	if e != nil {
 		out["wrong"] = v.a.say(e.Error())
 		return out
+	}
+	if len(q.words) > 0 {
+		q.most = wordsLooked
 	}
 	list, next := v.changesOf(q, shownChanges, func(Row) int { return 1 })
 	if out["entries"] = list; next > 0 {
@@ -383,6 +420,9 @@ func (a *Engine) changesHTTP(w http.ResponseWriter, r *http.Request, editor bool
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	if v.args.Get("format") != "csv" {
+		if len(q.words) > 0 {
+			q.most = wordsLooked
+		}
 		list, next := v.changesOf(q, shownChanges, func(Row) int { return 1 })
 		reply(w, Row{"entries": list, "next": next})
 		return true

@@ -1020,9 +1020,9 @@ A role reads the entries of the records it sees, with the fields it sees. Notes 
 {{with .older}}<a href="/changes?{{.}}">Earlier changes</a>{{end}}{{end}}
 ```
 
-It also gives `lists`, `fields` and `people` to choose from, `newest` with the address of the first page, and `wrong` when the address asks for something that is not there. A page reads about 200,000 events at most, so with rare words it can be empty and still have an `older`.
+It also gives `lists`, `fields` and `people` to choose from, `newest` with the address of the first page, and `wrong` when the address asks for something that is not there. A page reads about 200,000 events at most, and 40,000 when it looks for words, so with rare words it can be empty and still have an `older`.
 
-`GET /api/record-changes` takes the same words and answers with `entries` and `next`. Pass `next` on as `before` for what came earlier. With `format=csv` it gives a file with one line for each field, 10,000 lines or a little more, and `X-Next` in the head of the answer when there is more.
+`GET /api/record-changes` takes the same words and answers with `entries` and `next`. Pass `next` on as `before` for what came earlier. It is a place in the whole history, so a role can tell from it about how many events there are. With `format=csv` it gives a file with one line for each field, 10,000 lines or a little more, and `X-Next` in the head of the answer when there is more.
 
 The rules are those of the activity. A role finds only records it sees now and fields it sees, also when it searches. A personal, restricted or declared text field is named without its value, and no search finds the value. What was erased or has expired stays away. Notes, calls and conversations are not in it. An administrator also reads what happened to a record that is gone. Support does not open it.
 
