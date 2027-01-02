@@ -15,6 +15,14 @@
    "Fields, lists, forms, automations and rules that refuse a save, all made on a page. They also arrange printed documents and PDFs, with a logo. People arrange their own pages, reports and dashboards. Add-ons bring lists and fields in one file."
   ],
   [
+   "Know who changed what",
+   "One page shows the changes of all records, with the old and new value, and searches them by list, person, day and word. A form warns when a record like it is there already, while somebody types."
+  ],
+  [
+   "See what decides the end",
+   "A plan over time shows its critical path and what moved since the first plan. A task can wait for several others, and one that runs late moves the ones behind it."
+  ],
+  [
    "Open the door to customers",
    "A portal where they read, accept, order and ask. They can pay an invoice through Stripe and save a card for a subscription. Somebody without a sign-in can answer behind a secret link."
   ],

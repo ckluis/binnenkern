@@ -307,6 +307,7 @@ td:nth-child(2){font-weight:750;white-space:nowrap;font-size:20px;letter-spacing
    <li><a href="https://ckluis.github.io/binnenkern-erp/#mailbox">Shared mailboxes</a></li>
    <li><a href="https://ckluis.github.io/binnenkern-erp/#calendar">A calendar, and pages where customers choose a time</a></li>
    <li><a href="https://ckluis.github.io/binnenkern-erp/#email">Email with templates and PDFs</a></li>
+   <li><a href="https://ckluis.github.io/binnenkern-erp/#prints">Printed documents that an administrator arranges, with a preview</a></li>
    <li><a href="https://ckluis.github.io/binnenkern-erp/#leads">Campaigns by email, with a link to stop</a></li>
    <li><a href="https://ckluis.github.io/binnenkern-erp/#portal">Forms for a website</a></li>
    <li><a href="https://ckluis.github.io/binnenkern-erp/#portal">A portal for your customers</a></li>
@@ -326,7 +327,9 @@ td:nth-child(2){font-weight:750;white-space:nowrap;font-size:20px;letter-spacing
    <li>Sign-up for new customers, each with their own database</li>
    <li>A desk that shows how every customer’s workspace is doing</li>
    <li>Support that looks in only after the customer says yes, and changes nothing</li>
-   <li>History, help, an API and tools for AI assistants</li>
+   <li><a href="https://ckluis.github.io/binnenkern-erp/#changes">Who changed what, across all records</a></li>
+   <li><a href="https://ckluis.github.io/binnenkern-erp/#leads">A warning about duplicates while somebody types</a></li>
+   <li>Help, an API and tools for AI assistants</li>
   </ul></div>
  </div>
 </div></section>
@@ -336,7 +339,7 @@ td:nth-child(2){font-weight:750;white-space:nowrap;font-size:20px;letter-spacing
  <p class="lead" style="margin-top:22px">An ERP has every tedious feature there is, which makes it a good test. You probably don’t want to build one. But if the framework can carry a cash register, a factory floor and a payroll in one product, it can probably carry yours.</p>
  <div class="shots">
   <a href="https://ckluis.github.io/binnenkern-erp/#till"><span><img loading="lazy" src="img/till.webp" width="1200" height="861" alt="A till with product tiles on the left and a ticket on the right."></span><b>A till for the shop</b></a>
-  <a href="https://ckluis.github.io/binnenkern-erp/#projects"><span><img loading="lazy" src="img/timeline.webp" width="1200" height="565" alt="A project timeline where six tasks follow each other."></span><b>A timeline for the project manager</b></a>
+  <a href="https://ckluis.github.io/binnenkern-erp/#projects"><span><img loading="lazy" src="img/timeline.webp" width="1200" height="600" alt="A project timeline with its critical path, and a thin line under each task where it was planned first."></span><b>A timeline for the project manager</b></a>
   <a href="https://ckluis.github.io/binnenkern-erp/#support"><span><img loading="lazy" src="img/issue.webp" width="1200" height="815" alt="A support issue with the conversation and the time left to solve it."></span><b>A support desk with a clock</b></a>
   <a href="https://ckluis.github.io/binnenkern-erp/#shop"><span><img loading="lazy" src="img/shop.webp" width="1200" height="590" alt="A shop floor page with large cards for each job."></span><b>Big buttons for the workshop</b></a>
   <a href="https://ckluis.github.io/binnenkern-erp/#home"><span><img loading="lazy" src="img/home.webp" width="1200" height="878" alt="The home page of someone in finance, with overdue invoices."></span><b>A morning list for finance</b></a>
@@ -477,11 +480,11 @@ stale write        409 and a reason</pre></div>
  <h2>Does it hold up past a demo?</h2>
  <p class="lead" style="margin-top:18px;color:var(--k)">The ERP is how we find out. When it needs something the framework lacks, the framework gets it.</p>
  <dl class="nums">
-  <div><dt>0</dt><dd>lines of application Go. There are 31,907 lines of Go tests.</dd></div>
-  <div><dt>5,427</dt><dd>fields in 307 tables, with 434 actions on them</dd></div>
+  <div><dt>0</dt><dd>lines of application Go. There are 32,215 lines of Go tests.</dd></div>
+  <div><dt>5,429</dt><dd>fields in 307 tables, with 434 actions on them</dd></div>
   <div><dt>1,410</dt><dd>MCP tools and 1,041 API paths, none written by hand</dd></div>
  </dl>
- <p style="margin-top:34px;max-width:66ch">The other side of that zero: registry.json and app.json come to about 122,000 lines of formatted JSON, and the screens are 836 HTML files. The complexity of an ERP didn’t vanish. It moved to a place you can query, diff and test.</p>
+ <p style="margin-top:34px;max-width:66ch">The other side of that zero: registry.json and app.json come to about 122,000 lines of formatted JSON, and the screens are 845 HTML files. The complexity of an ERP didn’t vanish. It moved to a place you can query, diff and test.</p>
  <a class="cta go" href="https://github.com/ckluis/binnenkern-erp">Read the ERP’s source</a>
 </div></section>
 
