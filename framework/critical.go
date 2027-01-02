@@ -25,13 +25,16 @@ type PlanPath struct {
 	// Critical lines tie two bars of the critical path. Tight ones are not
 	// kept: the second one begins too early.
 	Critical, Tight bool
+	// Gap is how many days have to pass between the two.
+	Gap int
 }
 
 // planWait is a record that another one waits for, and whether a relation says
-// so instead of the field After.
+// so instead of the field After. Gap is how many days pass in between.
 type planWait struct {
 	id  int
 	tie bool
+	gap int
 }
 
 func (a *Engine) checkPlanOrder(route string, r *Resource, p Plan) error {
@@ -59,7 +62,7 @@ func (a *Engine) checkPlanOrder(route string, r *Resource, p Plan) error {
 
 // heldUp gives the other side of the relations that hold a record up, or with
 // behind the records that it holds up itself.
-func (a *Engine) heldUp(s *State, route string, id int, behind bool) []int {
+func (a *Engine) heldUp(s *State, route string, id int, behind bool) []planWait {
 	main := a.main()
 	c := main.config.Relations[route]
 	list := main.resource(c.List)
@@ -67,10 +70,15 @@ func (a *Engine) heldUp(s *State, route string, id int, behind bool) []int {
 	if behind {
 		own, other = other, own
 	}
-	var out []int
+	gap := list.field(c.Gap)
+	var out []planWait
 	for _, z := range s.where(c.List, own, float64(id)) {
 		if k, _, _ := c.worded(argString(z, list.field(c.Kind).Key)); k.Holds {
-			out = append(out, num(z[other]))
+			w := planWait{id: num(z[other]), tie: true}
+			if gap != nil {
+				w.gap = num(z[gap.Key])
+			}
+			out = append(out, w)
 		}
 	}
 	return out
@@ -83,12 +91,15 @@ func (a *Engine) awaits(s *State, r *Resource, p Plan, x Row) []planWait {
 		return nil
 	}
 	if f := r.field(p.After); f != nil && num(x[f.Key]) > 0 {
-		out = append(out, planWait{id: num(x[f.Key])})
+		out = append(out, planWait{id: num(x[f.Key]), gap: p.between(r, x)})
 	}
 	if p.Ties {
-		for _, id := range a.heldUp(s, r.Route, num(x["id"]), false) {
-			if !slices.ContainsFunc(out, func(w planWait) bool { return w.id == id }) {
-				out = append(out, planWait{id, true})
+		for _, tie := range a.heldUp(s, r.Route, num(x["id"]), false) {
+			if i := slices.IndexFunc(out, func(w planWait) bool { return w.id == tie.id }); i < 0 {
+				out = append(out, tie)
+			} else if p.bound(r, x, tie) {
+				// Both say it, and the longer wait counts.
+				out[i].gap = max(out[i].gap, tie.gap)
 			}
 		}
 	}
@@ -156,7 +167,7 @@ type planNode struct {
 	whole, spare int
 	open, known  bool
 	waits        []planWait
-	behind       []int
+	behind       []planWait
 	now          bool
 	// Promise marks one with only a last day, which no relation moves.
 	promise bool
@@ -166,6 +177,7 @@ type planNode struct {
 	// Driver is what this one waits for the longest, and critical the chain of
 	// those up to the record that ends last.
 	driver   int
+	held     string
 	critical bool
 }
 
@@ -221,7 +233,7 @@ func (a *Engine) critical(r *Resource, p Plan, bars []Bar) map[int]*planNode {
 		}
 		if p.Ties {
 			for _, next := range a.heldUp(&main.state, r.Route, id, true) {
-				add(next)
+				add(next.id)
 			}
 		}
 	}
@@ -255,11 +267,12 @@ func (a *Engine) critical(r *Resource, p Plan, bars []Bar) map[int]*planNode {
 					if w.tie && n.promise {
 						continue
 					}
-					if last := nodes[n.driver]; last == nil || before.until > last.until {
-						n.driver = w.id
+					until := p.rests(before.until, w.gap)
+					if n.driver == 0 || until > n.held {
+						n.driver, n.held = w.id, until
 					}
-					before.behind = append(before.behind, id)
-					n.overlap = max(n.overlap, 1-p.workdays(before.until, n.from))
+					before.behind = append(before.behind, planWait{id: id, gap: w.gap})
+					n.overlap = max(n.overlap, 1-p.workdays(until, n.from))
 				} else if n.whole == 0 && before.whole == 0 {
 					parent[root(id)] = root(w.id)
 				}
@@ -286,8 +299,8 @@ func (a *Engine) critical(r *Resource, p Plan, bars []Bar) map[int]*planNode {
 		for _, next := range n.behind {
 			// Until the next one begins nothing moves. Then it may move further
 			// than that, when it did not fit already.
-			room, after := p.workdays(n.until, nodes[next].from)-1, spare(next)
-			if nodes[next].overlap > after {
+			room, after := p.workdays(p.rests(n.until, next.gap), nodes[next.id].from)-1, spare(next.id)
+			if nodes[next.id].overlap > after {
 				after = 0
 			}
 			least = min(least, room+after)

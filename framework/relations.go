@@ -3,8 +3,10 @@ package binnenkern
 import (
 	"errors"
 	"fmt"
+	"math"
 	"net/http"
 	"slices"
+	"strconv"
 	"strings"
 )
 
@@ -19,6 +21,9 @@ type Relations struct {
 	// blocks it is not done yet. Done names the field that tells.
 	Blocked string `json:"Blocked,omitempty"`
 	Done    string `json:"Done,omitempty"`
+	// Gap is a number in List: the days that pass between the two when the first
+	// holds up the second. See Plan.
+	Gap string `json:"Gap,omitempty"`
 }
 
 // RelationKind is one way two records belong together. Inverse says it from the
@@ -51,6 +56,9 @@ func (a *Engine) checkRelations() error {
 		kind := list.field(c.Kind)
 		if kind == nil || c.From == c.To {
 			return fmt.Errorf("the relations of %s need a kind", route)
+		}
+		if f := list.field(c.Gap); c.Gap != "" && (f == nil || f.Type != "integer" || f.Ref != "" || !f.Optional || f.protected() || !a.config.Plans[route].Ties) {
+			return fmt.Errorf("the days between %s need an optional number and a plan with Ties", route)
 		}
 		words := map[string]bool{}
 		for _, k := range c.Kinds {
@@ -105,13 +113,20 @@ func (c Relations) worded(word string) (k RelationKind, turned, ok bool) {
 	return k, false, false
 }
 
-// relate adds or takes away a tie between two records.
-func (a *Engine) relate(s *State, route string, id, other int, word string, remove bool) error {
+// relate adds or takes away a tie between two records. With a gap that many days
+// pass between them, also when they are tied already.
+func (a *Engine) relate(s *State, route string, id, other int, word string, remove bool, gap ...int) error {
 	c := a.config.Relations[route]
 	r, list := *a.resource(route), *a.resource(c.List)
 	k, turned, ok := c.worded(word)
 	if !ok {
 		return fmt.Errorf("there is no relation %q", word)
+	}
+	if len(gap) > 0 && (remove || c.Gap == "" || !k.Holds) {
+		return errors.New("this relation has no days in between")
+	}
+	if len(gap) > 0 && (gap[0] < 0 || gap[0] > mostBetween) {
+		return fmt.Errorf("enter 0 to %d days", mostBetween)
 	}
 	from, to := id, other
 	if turned {
@@ -135,6 +150,15 @@ func (a *Engine) relate(s *State, route string, id, other int, word string, remo
 	}
 	if look(from, to); had == nil && k.Inverse == "" {
 		look(to, from)
+	}
+	if had != nil && len(gap) > 0 && num(had[list.field(c.Gap).Key]) != gap[0] {
+		if _, e := a.applyOperation(s, list, num(had["id"]), Row{list.prefix() + "_version": had["version"], c.Gap: float64(gap[0])}, false, relationAction); e != nil {
+			return e
+		}
+		for _, x := range [][2]int{{from, to}, {to, from}} {
+			a.happened(s, r, x[0], fmt.Sprintf("Changed the days between this and %s to %d", numberOf(&r, x[1]), gap[0]), nil)
+		}
+		return a.pushBehind(s, r, a.config.Plans[route], from, to)
 	}
 	if remove {
 		if had == nil {
@@ -172,7 +196,11 @@ func (a *Engine) relate(s *State, route string, id, other int, word string, remo
 				}
 			}
 		}
-		if _, e := a.applyOperation(s, list, 0, Row{c.From: float64(from), c.To: float64(to), c.Kind: k.Name}, false, relationAction); e != nil {
+		tie := Row{c.From: float64(from), c.To: float64(to), c.Kind: k.Name}
+		if len(gap) > 0 {
+			tie[c.Gap] = float64(gap[0])
+		}
+		if _, e := a.applyOperation(s, list, 0, tie, false, relationAction); e != nil {
 			return e
 		}
 	}
@@ -266,7 +294,11 @@ func (v *view) relations(route string, id any) ([]Row, error) {
 		for _, z := range main.state.where(c.List, own, float64(at)) {
 			other := num(z[theirs])
 			if z[kind] == k.Name && v.a.reads(route, other) {
-				rows = append(rows, v.a.context(*r, v.a.state.find(route, other), 0))
+				row := v.a.context(*r, v.a.state.find(route, other), 0)
+				if k.Holds && c.Gap != "" {
+					row["gap"] = num(z[list.field(c.Gap).Key])
+				}
+				rows = append(rows, row)
 			}
 		}
 		if len(rows) > 0 {
@@ -419,6 +451,12 @@ func (a *Engine) relationsHTTP(w http.ResponseWriter, r *http.Request, editor bo
 			return true
 		}
 		in = Row{"id": float64(parseID(r.PostForm.Get("id"))), "kind": r.PostForm.Get("kind"), "other": r.PostForm.Get("other"), "remove": r.PostForm.Get("remove") == "yes"}
+		if text := strings.TrimSpace(r.PostForm.Get("gap")); text != "" {
+			in["gap"] = text
+			if n, e := strconv.Atoi(text); e == nil {
+				in["gap"] = float64(n)
+			}
+		}
 	} else {
 		var e error
 		if in, e = parse(r); e != nil {
@@ -452,7 +490,15 @@ func (a *Engine) relationsHTTP(w http.ResponseWriter, r *http.Request, editor bo
 		if !known && in["remove"] != nil {
 			return errors.New("remove is true or false")
 		}
-		if e := full.relate(&s, route, id, other, argString(in, "kind"), remove); e != nil {
+		var gap []int
+		if in["gap"] != nil {
+			n, ok := in["gap"].(float64)
+			if !ok || n != math.Trunc(n) || math.Abs(n) > 1e6 {
+				return fmt.Errorf("enter 0 to %d days", mostBetween)
+			}
+			gap = []int{int(n)}
+		}
+		if e := full.relate(&s, route, id, other, argString(in, "kind"), remove, gap...); e != nil {
 			return e
 		}
 		return a.main().commit(s)

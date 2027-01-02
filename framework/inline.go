@@ -5,7 +5,6 @@ import (
 	_ "embed"
 	"fmt"
 	"html/template"
-	"maps"
 	"net/http"
 	"net/url"
 	"slices"
@@ -221,8 +220,9 @@ func (a *Engine) changeMany(route string, in Row, editor, again bool) (Row, erro
 		labels = append(labels, f.Label)
 	}
 	slices.Sort(labels)
-	var back []Row
-	done, failed, e := a.eachOne(route, in["rows"], func(b *Engine, r *Resource, x Row) (string, error) {
+	rows := a.inPlanOrder(route, in["rows"], func(int) Row { return values })
+	before := a.asTheyAre(route, rows)
+	done, failed, e := a.eachOne(route, rows, func(b *Engine, r *Resource, x Row) (string, error) {
 		given := Row{r.prefix() + "_version": x["version"]}
 		for name, value := range values {
 			if change, ok := value.(map[string]any); ok && r.field(name).Many != "" {
@@ -233,19 +233,17 @@ func (a *Engine) changeMany(route string, in Row, editor, again bool) (Row, erro
 			}
 			given[name] = value
 		}
-		was := maps.Clone(x)
 		if _, e := b.write(*r, num(x["id"]), given, ""); e != nil {
 			return inPlainWords(e, r, values), nil
-		}
-		if again {
-			if way := b.wayBack(route, was); way != nil {
-				back = append(back, way)
-			}
 		}
 		return "", nil
 	})
 	if e != nil {
 		return nil, e
+	}
+	var back []Row
+	if again {
+		back = a.waysBack(route, before, done)
 	}
 	return withBack(Row{"action": "change", "label": strings.Join(labels, ", "), "done": done, "failed": failed}, route, back), nil
 }
@@ -272,7 +270,12 @@ func (a *Engine) eachOne(route string, rows any, visit func(*Engine, *Resource, 
 	if len(items) == 0 || len(items) > maxBatch {
 		return nil, nil, fmt.Errorf("select 1 to %d records", maxBatch)
 	}
-	type pick struct{ id, version float64 }
+	// Nobody else saves in between. A record that is another one now was changed
+	// by a record before it in the same list, such as the task it waits for.
+	type pick struct {
+		id    float64
+		stale bool
+	}
 	var picks []pick
 	seen := map[float64]bool{}
 	for _, item := range items {
@@ -283,7 +286,8 @@ func (a *Engine) eachOne(route string, rows any, visit func(*Engine, *Resource, 
 			return nil, nil, fmt.Errorf("expected an id and a version for each record")
 		}
 		seen[id] = true
-		picks = append(picks, pick{id, version})
+		now := a.state.find(route, int(id))
+		picks = append(picks, pick{id, now != nil && now["version"] != version})
 	}
 	// One receipt covers one commit. Here the versions stop a repeat instead.
 	if a.root != nil {
@@ -302,7 +306,7 @@ func (a *Engine) eachOne(route string, rows any, visit func(*Engine, *Resource, 
 		title, reason := fmt.Sprintf("%s-%d", r.code(), int(p.id)), ""
 		if x == nil {
 			reason = "This record is not available."
-		} else if title += " " + b.recordTitle(*r, x); x["version"] != p.version {
+		} else if title += " " + b.recordTitle(*r, x); p.stale {
 			reason = staleRow
 		} else if reason, err = visit(b, r, x); err != nil {
 			return nil, nil, err

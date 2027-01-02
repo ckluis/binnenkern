@@ -2320,6 +2320,7 @@ Whoever presses it has to see the record. The steps go further than the role its
 - `After` links to the record that has to end first. When that one moves later, the records behind it move along and keep their length. Moving it earlier leaves them where they are. A circle is refused.
 - `Done` names a view of finished records. They hold up nothing and stay where they were.
 - `Weekdays` skips Saturdays and Sundays when records move along.
+- `"Gap": "tsk_gap"` names an optional whole number of the record: the days that pass after the end of the other one, 0 to 365. With `Weekdays` they are working days. Whoever enters more days moves the record, and fewer leave it where it is.
 
 A record can wait for more than one other. With `"Ties": true`, the [relations](#relate-records-to-each-other) that hold a record up count like `After`:
 
@@ -2329,6 +2330,7 @@ A record can wait for more than one other. With `"Ties": true`, the [relations](
 ```
 
 - A record begins after the last of those it waits for. A new relation moves it there at once, and a later move of any of them takes it along. A record with only an end keeps that day, as it is a promise and not a plan. The timeline then shows the line between them as broken. Dates that did not fit before a relation counted can still change, also when they still do not fit.
+- A relation has days in between of its own when `Gap` of `Relations` names an optional whole number in the list of relations. Send `gap` with the relation to `/api/relations/tasks`, also for one that exists, and `relations` gives it back in each row. When the record and a relation name the same other one, the longer wait counts. Each of the `Ways` of a timeline has its `Gap`.
 - `Whole` links to what the records make together, such as their project. The timeline gives each open bar the days that it can end later before the last record of the whole ends later, as `.Spare`, and -1 when nothing tells. `.Critical` marks the chain that decides when everything ends: the last record, what it waits for the longest, and so on. It looks at all records of the whole that the reader can open, also those that the page leaves out. More than 5,000 records that hang together have no days to spare, and no more than 500 when the list is so long that it stays in the database.
 - `First` names two optional, derived dates that remember the first plan. Whoever may change both the whole and its records sends `of` with the number of the whole to `/api/timelines/tasks`, and `do` with `keep` or `forget`. Each bar then has `.First` with its place, its dates, and in `.Days` how many days later it ends now. A record that moves to another whole leaves its first plan behind.
 

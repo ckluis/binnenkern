@@ -432,6 +432,7 @@ framework: field PlanMark.X int
 framework: field PlanMark.Y int
 framework: field PlanPath.Critical bool
 framework: field PlanPath.D string
+framework: field PlanPath.Gap int
 framework: field PlanPath.Tight bool
 framework: field Relationship.Field string in files field
 framework: field Relationship.Inverse string in files inverse

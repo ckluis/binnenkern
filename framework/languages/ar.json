@@ -3186,5 +3186,10 @@
   "step {1}: a promotion where some units cost less has no steps": "الخطوة {1}: العرض الذي تقل فيه تكلفة بعض الوحدات ليس له خطوات",
   "step {1}: enter from how many units or from which amount it counts": "الخطوة {1}: أدخل عدد الوحدات أو المبلغ الذي تبدأ منه",
   "step {1}: this promotion takes a percentage off, so each step needs a percentage and no amount": "الخطوة {1}: يخصم هذا العرض نسبة مئوية، فتحتاج كل خطوة إلى نسبة لا إلى مبلغ",
-  "step {1}: this promotion takes an amount off, so each step needs an amount and no percentage": "الخطوة {1}: يخصم هذا العرض مبلغًا، فتحتاج كل خطوة إلى مبلغ لا إلى نسبة"
+  "step {1}: this promotion takes an amount off, so each step needs an amount and no percentage": "الخطوة {1}: يخصم هذا العرض مبلغًا، فتحتاج كل خطوة إلى مبلغ لا إلى نسبة",
+  "Changed the days between this and {1} to {2}": "تغيير الأيام بين هذا و{1} إلى {2}",
+  "this relation has no days in between": "لا توجد أيام فاصلة في هذه العلاقة",
+  "enter 0 to {1} days": "أدخل من 0 إلى {1} يومًا",
+  "{1}: enter 0 to {2} days": "{1}: أدخل من 0 إلى {2} يومًا",
+  "{1} has to be after {2}, when the days after {3} have passed": "يجب أن يكون {1} بعد {2}، عندما تمر الأيام التي تلي {3}"
 }

@@ -16,11 +16,11 @@ import (
 func chained(t *testing.T, change ...string) *Engine {
 	t.Helper()
 	dir := workshop(t, "", append([]string{
-		`"Weekdays":true}}`, `"Weekdays":true,"Ties":true,"Whole":"stp_job_fk","First":{"Start":"stp_first_start","End":"stp_first_end"}}},
-		"Relations":{"steps":{"List":"step_ties","From":"tie_stp_from_fk","To":"tie_stp_to_fk","Kind":"tie_kind","Blocked":"stp_held","Done":"stp_done","Kinds":[{"Name":"Same as"},{"Name":"Holds up","Inverse":"Held up by","Straight":true,"Holds":true}]}}`,
+		`"Weekdays":true}}`, `"Weekdays":true,"Gap":"stp_gap","Ties":true,"Whole":"stp_job_fk","First":{"Start":"stp_first_start","End":"stp_first_end"}}},
+		"Relations":{"steps":{"List":"step_ties","From":"tie_stp_from_fk","To":"tie_stp_to_fk","Kind":"tie_kind","Gap":"tie_gap","Blocked":"stp_held","Done":"stp_done","Kinds":[{"Name":"Same as"},{"Name":"Holds up","Inverse":"Held up by","Straight":true,"Holds":true}]}}`,
 		`"Edit":["hours","steps"]`, `"Edit":["hours","steps","jobs"]`,
-		`{"name":"stp_done",`, `{"name":"stp_held","label":"held","type":"boolean","description":"A field.","default":false,"derived":true},{"name":"stp_first_start","label":"first start","type":"date","description":"A field.","optional":true,"derived":true},{"name":"stp_first_end","label":"first end","type":"date","description":"A field.","optional":true,"derived":true},{"name":"stp_done",`,
-		`{"route":"bills",`, `{"route":"step_ties","table":"step_tie_tie","fields":[{"name":"tie_id","label":"id","type":"integer","description":"A field."},{"name":"tie_version","label":"version","type":"integer","description":"A field."},{"name":"tie_stp_from_fk","label":"from","type":"integer","description":"A field."},{"name":"tie_stp_to_fk","label":"to","type":"integer","description":"A field."},{"name":"tie_kind","label":"kind","type":"string","description":"A field.","enum":["Same as","Holds up"]}]},{"route":"bills",`,
+		`{"name":"stp_done",`, `{"name":"stp_gap","label":"days between","type":"integer","description":"A field.","optional":true},{"name":"stp_held","label":"held","type":"boolean","description":"A field.","default":false,"derived":true},{"name":"stp_first_start","label":"first start","type":"date","description":"A field.","optional":true,"derived":true},{"name":"stp_first_end","label":"first end","type":"date","description":"A field.","optional":true,"derived":true},{"name":"stp_done",`,
+		`{"route":"bills",`, `{"route":"step_ties","table":"step_tie_tie","fields":[{"name":"tie_id","label":"id","type":"integer","description":"A field."},{"name":"tie_version","label":"version","type":"integer","description":"A field."},{"name":"tie_stp_from_fk","label":"from","type":"integer","description":"A field."},{"name":"tie_stp_to_fk","label":"to","type":"integer","description":"A field."},{"name":"tie_kind","label":"kind","type":"string","description":"A field.","enum":["Same as","Holds up"]},{"name":"tie_gap","label":"days","type":"integer","description":"A field.","optional":true}]},{"route":"bills",`,
 	}, change...)...)
 	o := Options{Dir: dir, Now: func() time.Time { return time.Date(2026, 7, 1, 9, 0, 0, 0, time.UTC) }, Identities: []Identity{{Login: "ben", User: 2, Role: "maker", Secret: "ben"}, {Login: "admin", User: 1, Role: "admin", Secret: "admin"}}}
 	if o.DatabaseURL = os.Getenv("BK_LINES_TEST_DATABASE"); o.DatabaseURL != "" {
@@ -300,7 +300,7 @@ func TestDaysToSpare(t *testing.T) {
 	}
 	for seed := range int64(40) {
 		random := rand.New(rand.NewSource(seed))
-		a := chained(t, `"Weekdays":true,"Ties"`, fmt.Sprintf(`"Weekdays":%v,"Ties"`, seed%3 > 0))
+		a := chained(t, `"Weekdays":true,"Gap"`, fmt.Sprintf(`"Weekdays":%v,"Gap"`, seed%3 > 0))
 		r, p := *a.resource("steps"), a.config.Plans["steps"]
 		if _, e := a.write(*a.resource("jobs"), 0, Row{"job_name": "Job"}, ""); e != nil {
 			t.Fatal(e)
@@ -323,7 +323,7 @@ func TestDaysToSpare(t *testing.T) {
 		for i := 2; i <= many; i++ {
 			for range 2 {
 				s := a.state.clone()
-				if a.relate(&s, "steps", 1+random.Intn(i-1), i, "Holds up", false) == nil {
+				if a.relate(&s, "steps", 1+random.Intn(i-1), i, "Holds up", false, max(0, random.Intn(5)-2)) == nil {
 					if e := a.commit(s); e != nil {
 						t.Fatal(e)
 					}

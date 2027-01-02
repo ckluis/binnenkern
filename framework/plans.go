@@ -17,6 +17,9 @@ import (
 type Plan struct {
 	Start, End string
 	After      string `json:"After,omitempty"`
+	// Gap is a number of days that pass between the end of After and the start.
+	// A relation has its own, see Relations.
+	Gap string `json:"Gap,omitempty"`
 	// Ties lets the relations that hold a record up count like After, so a
 	// record can wait for several others. See Relations.
 	Ties bool `json:"Ties,omitempty"`
@@ -71,6 +74,9 @@ func (a *Engine) checkPlans() error {
 		if f := own(p.After, "integer"); p.After != "" && (f == nil || f.Ref != route || !f.Optional) {
 			return fmt.Errorf("plan %s needs an optional link to %s to come after", route, route)
 		}
+		if f := own(p.Gap, "integer"); p.Gap != "" && (p.After == "" || f == nil || f.Ref != "" || !f.Optional) {
+			return fmt.Errorf("plan %s needs an optional number of days to come after", route)
+		}
 		if e := a.checkPlanOrder(route, r, p); e != nil {
 			return e
 		}
@@ -116,6 +122,29 @@ func (a *Engine) finished(p Plan, r *Resource, x Row) bool {
 	return p.Done != "" && x != nil && a.eligible(Action{Resource: r.Route, Scope: p.Done}, x)
 }
 
+// mostBetween is how many days can pass between two records.
+const mostBetween = 365
+
+// rests gives the last day that has to pass before the next record can begin.
+func (p Plan) rests(until string, gap int) string {
+	on, ok := dated(until)
+	if !ok || gap < 1 {
+		return until
+	}
+	for range min(gap, mostBetween) {
+		on = p.workday(on.AddDate(0, 0, 1))
+	}
+	return dayText(on)
+}
+
+// between gives the days that pass after the record in After.
+func (p Plan) between(r *Resource, x Row) int {
+	if f := r.field(p.Gap); f != nil {
+		return num(x[f.Key])
+	}
+	return 0
+}
+
 // keepsPlan checks the dates of a record against each other and against the
 // record it comes after.
 func (a *Engine) keepsPlan(s *State, r Resource, before, x, input Row) error {
@@ -124,6 +153,10 @@ func (a *Engine) keepsPlan(s *State, r Resource, before, x, input Row) error {
 		return nil
 	}
 	start, end := r.field(p.Start), r.field(p.End)
+	gap := p.between(&r, x)
+	if gap != p.between(&r, before) && (gap < 0 || gap > mostBetween) {
+		return fmt.Errorf("%s: enter 0 to %d days", r.field(p.Gap).Label, mostBetween)
+	}
 	if from, until := argString(x, start.Key), argString(x, end.Key); from != "" && until != "" && from > until && (before[start.Key] != x[start.Key] || before[end.Key] != x[end.Key]) {
 		// Someone who moves one end past the other means a shorter or later one.
 		_, first := input[p.Start]
@@ -152,6 +185,7 @@ func (a *Engine) keepsPlan(s *State, r Resource, before, x, input Row) error {
 			}
 			// Dates that did not fit before do not have to fit now.
 			_, until := p.spanOf(&r, first)
+			until = p.rests(until, w.gap)
 			if from > until || was != "" && was <= until && p.bound(&r, before, w) {
 				continue
 			}
@@ -162,7 +196,7 @@ func (a *Engine) keepsPlan(s *State, r Resource, before, x, input Row) error {
 			if !reader.reads(r.Route, w.id) {
 				return fmt.Errorf("%s has to be later, because this waits for something that you cannot open", start.Label)
 			}
-			return fmt.Errorf("%s has to be after %s, when %s ends", start.Label, until, numberOf(&r, w.id))
+			return tooEarly(start.Label, until, numberOf(&r, w.id), w.gap)
 		}
 	}
 	if p.After == "" {
@@ -185,14 +219,36 @@ func (a *Engine) keepsPlan(s *State, r Resource, before, x, input Row) error {
 		}
 	}
 	first := s.find(r.Route, id)
-	if first == nil || a.finished(p, &r, first) || before[after.Key] == x[after.Key] && before[start.Key] == x[start.Key] && before[end.Key] == x[end.Key] {
+	same := before[after.Key] == x[after.Key] && before[start.Key] == x[start.Key] && before[end.Key] == x[end.Key]
+	if first == nil || a.finished(p, &r, first) || same && gap <= p.between(&r, before) {
 		return nil
 	}
 	_, until := p.spanOf(&r, first)
-	if from, _ := p.spanOf(&r, x); until != "" && from != "" && from <= until {
-		return fmt.Errorf("%s has to be after %s, when %s ends", start.Label, until, a.openTitle(r, first))
+	until = p.rests(until, gap)
+	from, last := p.spanOf(&r, x)
+	if until == "" || from == "" || from > until {
+		return nil
+	}
+	if !same {
+		return tooEarly(start.Label, until, a.openTitle(r, first), gap)
+	}
+	// Somebody who only enters more days moves the record.
+	on, _ := dated(until)
+	on = p.workday(on.AddDate(0, 0, 1))
+	if x[start.Key] != nil {
+		x[start.Key] = dayText(on)
+	}
+	if x[end.Key] != nil {
+		x[end.Key] = dayText(p.ending(on, from, last))
 	}
 	return nil
+}
+
+func tooEarly(start, until, first string, gap int) error {
+	if gap > 0 {
+		return fmt.Errorf("%s has to be after %s, when the days after %s have passed", start, until, first)
+	}
+	return fmt.Errorf("%s has to be after %s, when %s ends", start, until, first)
 }
 
 // pushPlan moves the records that come after x when x now ends too late.
@@ -220,8 +276,8 @@ func (a *Engine) pushBehind(s *State, r Resource, p Plan, id, only int) error {
 		}
 		if p.Ties {
 			for _, next := range a.heldUp(s, r.Route, id, true) {
-				if !slices.Contains(out, next) {
-					out = append(out, next)
+				if !slices.Contains(out, next.id) {
+					out = append(out, next.id)
 				}
 			}
 		}
@@ -265,6 +321,7 @@ func (a *Engine) pushBehind(s *State, r Resource, p Plan, id, only int) error {
 				continue
 			}
 			_, on := p.spanOf(&r, other)
+			on = p.rests(on, w.gap)
 			until, late = max(until, on), late || moved[w.id] && from <= on
 		}
 		if !late {
@@ -344,6 +401,32 @@ func (a *Engine) planOrder(changes []any) []any {
 		for n, m := range moves {
 			out[m.at] = changes[sorted[n].at]
 		}
+	}
+	return out
+}
+
+// inPlanOrder puts picked records of a timeline in the order of their new days,
+// so that a record moves before those that wait for it.
+func (a *Engine) inPlanOrder(route string, rows any, values func(id int) Row) any {
+	items, ok := rows.([]any)
+	p, planned := a.config.Plans[route]
+	if !ok || !planned || len(items) > maxBatch {
+		return rows
+	}
+	var changes []any
+	for _, raw := range items {
+		x, _ := raw.(map[string]any)
+		given := map[string]any{}
+		for name, v := range values(num(x["id"])) {
+			if name == p.Start || name == p.End {
+				given[name] = v
+			}
+		}
+		changes = append(changes, map[string]any{"route": route, "id": x["id"], "values": given, "pick": raw})
+	}
+	var out []any
+	for _, x := range a.planOrder(changes) {
+		out = append(out, x.(map[string]any)["pick"])
 	}
 	return out
 }
@@ -700,7 +783,7 @@ func (a *Engine) laidOut(route string, rows []Row, scale string, more ...any) (*
 			if from == nil {
 				continue
 			}
-			way := PlanPath{Tight: !from.Done && !b.Done && b.From <= from.Until}
+			way := PlanPath{Gap: w.gap, Tight: !from.Done && !b.Done && b.From <= p.rests(from.Until, w.gap)}
 			way.Critical = from.Critical && b.Critical && nodes[b.ID].driver == w.id
 			x1, y1, x2, y2 := from.X+from.Width, from.Y+from.Height/2, b.X, b.Y+b.Height/2
 			bend := max(x1+6, min(x2-8, x1+10))

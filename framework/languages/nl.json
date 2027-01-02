@@ -3536,5 +3536,10 @@
   "step {1}: a promotion where some units cost less has no steps": "stap {1}: een actie waarbij sommige stuks goedkoper zijn, heeft geen stappen",
   "step {1}: enter from how many units or from which amount it counts": "stap {1}: voer in vanaf hoeveel stuks of vanaf welk bedrag deze telt",
   "step {1}: this promotion takes a percentage off, so each step needs a percentage and no amount": "stap {1}: deze actie geeft een percentage korting, dus elke stap vraagt om een percentage en niet om een bedrag",
-  "step {1}: this promotion takes an amount off, so each step needs an amount and no percentage": "stap {1}: deze actie haalt een bedrag van de prijs af, dus elke stap vraagt om een bedrag en niet om een percentage"
+  "step {1}: this promotion takes an amount off, so each step needs an amount and no percentage": "stap {1}: deze actie haalt een bedrag van de prijs af, dus elke stap vraagt om een bedrag en niet om een percentage",
+  "Changed the days between this and {1} to {2}": "De dagen tussen dit en {1} gewijzigd naar {2}",
+  "this relation has no days in between": "bij deze relatie horen geen dagen ertussen",
+  "enter 0 to {1} days": "voer 0 tot {1} dagen in",
+  "{1}: enter 0 to {2} days": "{1}: voer 0 tot {2} dagen in",
+  "{1} has to be after {2}, when the days after {3} have passed": "{1} moet na {2} zijn, als de dagen na {3} voorbij zijn"
 }
