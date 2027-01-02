@@ -1537,19 +1537,18 @@ func (l reportsOf) Translated(collection string) (nets, error) {
 	return out, e
 }
 
-// Outside is the part of some balances that belongs to other owners than the
+// Others is the part of some balances that belongs to other owners than the
 // group.
-func (l reportsOf) Outside(collection string, groups ...any) (nets, error) {
-	out, e := l.Nets(collection, groups...)
+func (l reportsOf) Others(of nets) nets {
+	out := nets{Each: slices.Clone(of.Each)}
 	all := 0.0
-	out.Any = false
-	for i := range out.Each {
+	for i := range min(len(out.Each), len(l)) {
 		out.Each[i] = math.Round(out.Each[i]*(100-l[i].Owned))/100 + 0
 		all += out.Each[i]
 		out.Any = out.Any || l[i].Owned < 100
 	}
 	out.Sum = tidy(all)
-	return out, e
+	return out
 }
 
 // Plus adds up two rows of balances.

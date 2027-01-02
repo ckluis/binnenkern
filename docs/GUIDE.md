@@ -3373,10 +3373,10 @@ Here 1160 is a loan given and 2060 a loan received, 1170 the shares in a company
 "Stakes": {"Resource": "stakes", "Company": "stk_company", "Share": "stk_share", "From": "stk_from"}
 ```
 
-The figures together still count all of every company. `Outside` tells which part of them belongs to others, at the share on the last day of the period:
+The figures together still count all of every company. `Others` tells which part of them belongs to others, at the share on the last day of the period:
 
 ```html
-{{$others := $all.Outside "now" $income $spend}}
+{{$others := $all.Others ($all.Nets "now" $income $spend)}}
 {{if $others.Any}}<p>{{$others.Sum}} belongs to other owners.</p>{{end}}
 ```
 
