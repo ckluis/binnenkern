@@ -489,7 +489,7 @@ func (a *Engine) advance(s *State, run *Run, now time.Time) error {
 			}
 			run.History = append(run.History, fmt.Sprintf("added %d %s", added, step.Add.Into))
 		case step.Book != nil:
-			id, err := a.book(s, step.Book, r, x, a.valueOf(s, step.Book.Through, run.Made, record{r, x}))
+			id, err := a.book(s, step.Book, r, x, a.valueOf(s, step.Book.Through, run.Made, record{r, x}), a.valueOf(s, step.Book.Amount, run.Made, record{r, x}))
 			if err != nil {
 				return err
 			}

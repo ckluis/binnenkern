@@ -22,6 +22,12 @@ type Spread struct {
 	// day. Left is the value of the record after it.
 	Link, Position, Status, From, Date, Amount string
 	Left                                       string `json:"Left,omitempty"`
+	// Interest makes it the plan of a loan. This field of the part holds the
+	// interest that is paid with it, next to the amount that goes off the loan.
+	Interest string `json:"Interest,omitempty"`
+	// Undo lets an action set the last booked part to Reversed. It stays in the
+	// list, and is planned again.
+	Undo bool `json:"Undo,omitempty"`
 	// First is a yes/no field that marks the next part to book.
 	First    string         `json:"First,omitempty"`
 	Document SpreadDocument `json:"Document"`
@@ -44,11 +50,16 @@ type SpreadDocument struct {
 	Every string         `json:"Every,omitempty"`
 	Steps map[string]int `json:"Steps,omitempty"`
 	// Method is a choice, and Methods says what its values mean: even or
-	// declining. Nothing is planned for another value. Without it parts are even.
+	// declining, or payment, even or end for a loan. Nothing is planned for another value. Without it parts are even.
 	Method  string            `json:"Method,omitempty"`
 	Methods map[string]string `json:"Methods,omitempty"`
-	// Rate is the share in percent that a declining amount loses in a year.
+	// Rate is the share in percent that a declining amount loses in a year, or
+	// the interest of a loan in a year.
 	Rate string `json:"Rate,omitempty"`
+	// Opens is the day of the first payment of a loan. Without it, that is one
+	// period after the start. Payment is kept: what is paid the next time.
+	Opens   string `json:"Opens,omitempty"`
+	Payment string `json:"Payment,omitempty"`
 	// Through is the last day that is booked. The framework moves it on. A
 	// record that began elsewhere can start with a day.
 	Through string
@@ -66,6 +77,9 @@ type SpreadDocument struct {
 // makes is $new.<spread>, and there is none when nothing is left to book.
 type Booking struct {
 	Spread, Through string
+	// Amount is what is paid back on a loan that day, next to its plan. The
+	// interest through that day is booked with it.
+	Amount string `json:"Amount,omitempty"`
 	All             bool `json:"All,omitempty"`
 	// Behind lets the day come before the last booked one. Nothing is booked
 	// then, and what was booked early stays.
@@ -126,12 +140,22 @@ func (a *Engine) checkSpreads() error {
 				return bad("needs a choice of methods")
 			}
 			for name, how := range d.Methods {
-				if !slices.Contains(doc.field(d.Method).Enum, name) || how != "even" && (how != "declining" || d.Rate == "") {
+				if !slices.Contains(doc.field(d.Method).Enum, name) || p.Interest == "" && how != "even" && (how != "declining" || d.Rate == "") || p.Interest != "" && !slices.Contains(repaying, how) {
 					return bad("cannot use the method " + name)
 				}
 			}
 		}
-		for name, kind := range map[string]string{d.Next: "date", d.Amount: "number", d.End: "date"} {
+		if p.Undo && !slices.Contains(r.field(p.Status).Enum, partReversed) {
+			return bad("needs the state Reversed to take one back")
+		}
+		if p.Interest != "" {
+			if why := a.checkRepaying(p, r, doc); why != "" {
+				return bad(why)
+			}
+		} else if d.Opens+d.Payment != "" {
+			return bad("needs a field for the interest")
+		}
+		for name, kind := range map[string]string{d.Payment: "number", d.Next: "date", d.Amount: "number", d.End: "date"} {
 			if name == "" {
 				continue
 			}
@@ -164,6 +188,8 @@ type stretch struct {
 	from, to time.Time
 	amount   *big.Rat
 	left     *big.Rat
+	interest *big.Rat
+	cut      bool
 }
 
 // monthsIn counts the months between two days, and parts of a month by its days.
@@ -190,6 +216,9 @@ func lastOf(day time.Time, months int) time.Time {
 // layOut plans what is still to be booked for a record. A cut ends a part on
 // that day as well.
 func (a *Engine) layOut(s *State, p Spread, r, doc *Resource, x Row, booked []Row, cut time.Time) []stretch {
+	if p.Interest != "" {
+		return a.afterClosed(s, p, doc, x, a.payOff(p, r, doc, x, booked, cut))
+	}
 	d := p.Document
 	get := func(name string) any {
 		if name == "" {
@@ -267,11 +296,20 @@ func (a *Engine) layOut(s *State, p Spread, r, doc *Resource, x Row, booked []Ro
 		remaining.Sub(remaining, part)
 		left.Sub(left, amount)
 		value.Sub(value, amount)
-		out = append(out, stretch{from, to, amount, new(big.Rat).Set(value)})
+		out = append(out, stretch{from: from, to: to, amount: amount, left: new(big.Rat).Set(value)})
 		from = to.AddDate(0, 0, 1)
 	}
+	return a.afterClosed(s, p, doc, x, out)
+}
+
+// afterClosed moves what falls into a closed stretch to the first part after it.
+func (a *Engine) afterClosed(s *State, p Spread, doc *Resource, x Row, out []stretch) []stretch {
 	if p.Lock == "" {
 		return out
+	}
+	every := 1
+	if d := p.Document; d.Every != "" {
+		every = d.Steps[plain(x[doc.field(d.Every).Key])]
 	}
 	closed, ok := dated(a.closedThrough(s, a.config.Locks[p.Lock], 0))
 	if !ok {
@@ -290,6 +328,9 @@ func (a *Engine) layOut(s *State, p Spread, r, doc *Resource, x Row, booked []Ro
 	}
 	for _, y := range out[:late] {
 		out[late].amount.Add(out[late].amount, y.amount)
+		if y.interest != nil {
+			out[late].interest.Add(out[late].interest, y.interest)
+		}
 	}
 	out[late].from = out[0].from
 	return out[late:]
@@ -373,6 +414,15 @@ func (a *Engine) spreadOne(s *State, p Spread, r, doc *Resource, id int, current
 	if d.Scope == "" || a.eligible(Action{Resource: doc.Route, Scope: d.Scope}, x) {
 		list = a.layOut(s, p, r, doc, x, booked, time.Time{})
 	}
+	if n := len(booked); n > 0 && p.Interest != "" && p.Left != "" {
+		// Somebody can book another amount than was planned.
+		key, left := r.field(p.Left).Key, r.field(p.Left).round(decimal(x[doc.field(d.Value).Key]))
+		if booked[n-1][key] != left {
+			y := s.edit(r.Route, num(booked[n-1]["id"]))
+			y[key] = left
+			a.touch(*r, y)
+		}
+	}
 	for i, y := range booked {
 		if p.First != "" && y[r.field(p.First).Key] == true || num(y[place]) != i+1 {
 			y = s.edit(r.Route, num(y["id"]))
@@ -397,12 +447,15 @@ func (a *Engine) spreadOne(s *State, p Spread, r, doc *Resource, id int, current
 		s.remove(r.Route, num(old["id"]))
 	}
 	delete(values, d.Through)
-	var next, amount, end any
+	var next, amount, end, payment any
 	if len(list) > 0 {
+		if p.Interest != "" {
+			payment = r.field(p.Amount).round(new(big.Rat).Add(list[0].amount, list[0].interest))
+		}
 		next, amount = dayText(list[0].to), r.field(p.Amount).round(list[0].amount)
 		end = dayText(list[len(list)-1].to)
 	}
-	for name, v := range map[string]any{d.Next: next, d.Amount: amount, d.End: end} {
+	for name, v := range map[string]any{d.Next: next, d.Amount: amount, d.End: end, d.Payment: payment} {
 		if name != "" {
 			values[doc.field(name).Key] = v
 		}
@@ -428,6 +481,9 @@ func (a *Engine) partRow(p Spread, r *Resource, id, position int, item stretch) 
 	if p.Left != "" {
 		out[r.field(p.Left).Key] = r.field(p.Left).round(item.left)
 	}
+	if p.Interest != "" {
+		out[r.field(p.Interest).Key] = r.field(p.Interest).round(item.interest)
+	}
 	return out
 }
 
@@ -439,14 +495,14 @@ func (a *Engine) booksPart(s *State, r Resource, p Spread, id int, input Row, ac
 		return nil
 	}
 	x := s.find(r.Route, id)
-	plan := []string{p.Link, p.Position, p.Status, p.From, p.Date, p.Amount, p.Left, p.First}
+	plan := []string{p.Link, p.Position, p.Status, p.From, p.Date, p.Amount, p.Left, p.First, p.Interest}
 	if id > 0 && action != "" && !slices.ContainsFunc(slices.Collect(maps.Keys(input)), func(k string) bool { return slices.Contains(plan, k) }) {
 		return nil
 	}
-	fair := id > 0 && action != "" && x != nil && input[p.Status] == partBooked
-	for k := range input {
-		fair = fair && (k == p.Status || k == r.prefix()+"_version")
+	if p.Undo && id > 0 && action != "" && x != nil && input[p.Status] == partReversed && x[r.field(p.Status).Key] == partBooked && len(input) <= 2 {
+		return a.bookedBack(s, r, p, x)
 	}
+	fair := id > 0 && action != "" && x != nil && input[p.Status] == partBooked && p.givenPart(r, input)
 	if !fair {
 		return fmt.Errorf("%s follow from their record", r.Route)
 	}
@@ -468,6 +524,9 @@ func (a *Engine) checkBooking(b *Booking, r *Resource, made []string) bool {
 	}
 	if b.Reverse {
 		return b.Through == "" && !b.All && !b.Behind && slices.Contains(a.resource(b.Spread).field(p.Status).Enum, partReversed)
+	}
+	if b.Amount != "" && (p.Interest == "" || b.All || !a.checkValue(a.resource(b.Spread).field(p.Amount), b.Amount, made, r)) || p.Interest != "" && !b.All && b.Amount == "" {
+		return false
 	}
 	return a.checkValue(a.resource(r.Route).field(p.Document.Through), b.Through, made, r)
 }
@@ -500,7 +559,7 @@ func (a *Engine) unbook(s *State, route string, doc *Resource, x Row) error {
 }
 
 // book writes one part from the last booked day through another one.
-func (a *Engine) book(s *State, b *Booking, doc *Resource, x Row, through any) (int, error) {
+func (a *Engine) book(s *State, b *Booking, doc *Resource, x Row, through, extra any) (int, error) {
 	p := a.config.Spreads[b.Spread]
 	if b.Reverse {
 		return 0, a.unbook(s, b.Spread, doc, x)
@@ -529,6 +588,13 @@ func (a *Engine) book(s *State, b *Booking, doc *Resource, x Row, through any) (
 	whole := p
 	whole.Lock = ""
 	var one *stretch
+	if p.Interest != "" {
+		var e error
+		if one, e = a.bookExtra(s, b, p, r, doc, x, booked, day, extra); one == nil || e != nil {
+			return 0, e
+		}
+		return a.bookOne(s, p, r, doc, x, len(booked)+1, *one)
+	}
 	for _, item := range a.layOut(s, whole, r, doc, x, booked, day) {
 		if item.to.After(day) && !b.All {
 			break
@@ -548,8 +614,14 @@ func (a *Engine) book(s *State, b *Booking, doc *Resource, x Row, through any) (
 			one.from = day
 		}
 	}
+	return a.bookOne(s, p, r, doc, x, len(booked)+1, *one)
+}
+
+// bookOne writes a booked part, and moves the day through which it is booked.
+func (a *Engine) bookOne(s *State, p Spread, r, doc *Resource, x Row, position int, one stretch) (int, error) {
+	id, key := num(x["id"]), doc.field(p.Document.Through).Key
 	row := Row{"id": float64(max(s.Sequences[r.Route], s.last(r.Route)) + 1), "version": 1.0, r.field(p.Status).Key: partBooked}
-	for k, v := range a.partRow(p, r, id, len(booked)+1, *one) {
+	for k, v := range a.partRow(p, r, id, position, one) {
 		row[k] = v
 	}
 	if p.First != "" {
