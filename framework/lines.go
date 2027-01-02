@@ -230,6 +230,10 @@ func (a *Engine) saveDocument(s *State, r Resource, id int, input Row, runRule b
 	}
 	if action == "" {
 		for route, list := range lines {
+			if list, e = a.unpacked(s, route, list); e != nil {
+				return nil, e
+			}
+			lines[route] = list
 			child := *a.resource(route)
 			for _, line := range list {
 				if e = a.guardAttached(s, child, num(line[child.prefix()+"_id"]), line); e != nil {

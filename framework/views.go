@@ -537,7 +537,7 @@ func (v *view) functions(ctx Row) template.FuncMap {
 		"chosen":      v.severalChosen,
 		"several":     v.severalOf,
 		"states":      v.states,
-		"twins":       v.twins, "duplicates": v.duplicates, "merging": v.merging, "undoable": v.joined, "couponWorks": v.couponWorks, "unmerging": v.unmerging, "moving": v.moving, "mayMove": func(route string) bool { return v.a.mayMove(route, v.a.policy == nil) }, "mayMerge": func(route string) bool { return v.a.mayMerge(route, v.a.policy == nil) },
+		"twins":       v.twins, "duplicates": v.duplicates, "merging": v.merging, "undoable": v.joined, "couponWorks": v.couponWorks, "bundled": v.bundled, "nextSteps": v.nextSteps, "unmerging": v.unmerging, "moving": v.moving, "mayMove": func(route string) bool { return v.a.mayMove(route, v.a.policy == nil) }, "mayMerge": func(route string) bool { return v.a.mayMerge(route, v.a.policy == nil) },
 		"relations":     v.relations,
 		"relationWords": v.relationWords,
 		"relatable":     v.relatable,

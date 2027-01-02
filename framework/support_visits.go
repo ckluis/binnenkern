@@ -991,7 +991,7 @@ const supportCSS = `#support-bar{position:sticky;top:0;z-index:2147483000;displa
 var supportOpen = strings.Fields(`
 	activeChildren activeFilters address adds affects analysis ancestors anyOf arrange asks available average barcode beyond books booksIn branches
 	businessZone canFigure canReport canState cardOf cell choice choices chosen closedThrough coalesce code columns combinations companyName connected count
-	couponWorks date daysOff daysSince decimal defaultValue dict difference drawnAttached drawnColumns drawnFields drawnForm drawnLists drawnPicker editable enabled envelopes exact exploded field fieldname fields figures
+	bundled couponWorks date daysOff daysSince decimal defaultValue dict difference drawnAttached drawnColumns drawnFields drawnForm drawnLists drawnPicker editable enabled envelopes exact exploded field fieldname fields figures
 	findCode first fixed float folds forced forecast formParts from fullDate goals groupBy groupTotals groups hasField highlights home
 	hoursSince href human id iff initials inputAmount items joined keep keys label laidOut languages latest layoutOf len lineName lineParent
 	lineReference lineRoutes lines linkedHere list listBoard listCalendar listFields listMode load lower lowerFirst may menuLists moment monthName

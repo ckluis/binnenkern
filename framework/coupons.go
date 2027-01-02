@@ -259,7 +259,6 @@ func (a *Engine) offOf(x Row) float64 {
 // topped is a line while promotions come on top of what it costs already.
 type topped struct {
 	*goods
-	places          int
 	quantity, price *big.Rat
 	// net is what it costs, in the currency of the document, and first the
 	// discount it had. Fixed lines have a discount that somebody entered.
@@ -295,7 +294,17 @@ func cents(n *big.Rat, places int) *big.Rat {
 func (a *Engine) addOnTop(l PromotionLines, top []Row, child *Resource, list []*topped) {
 	p := a.config.Promotions
 	r := a.resource(p.Resource)
-	for _, x := range top {
+	// Of the steps of one promotion only the last one that is reached counts.
+	reached := map[any]int{}
+	for i, x := range top {
+		if a.reachesStep(l, x, child, list) {
+			reached[x["id"]] = i
+		}
+	}
+	for i, x := range top {
+		if last, ok := reached[x["id"]]; ok && i < last {
+			continue
+		}
 		of := func(name string) float64 { n, _ := x[r.field(name).Key].(float64); return n }
 		var lines []*topped
 		units, value, another := 0.0, 0.0, false
@@ -353,6 +362,22 @@ func (a *Engine) addOnTop(l PromotionLines, top []Row, child *Resource, list []*
 		exact := new(big.Rat).Sub(hundred, new(big.Rat).Quo(new(big.Rat).Mul(g.net, hundred), full))
 		g.percent = shortest(exact, g.places, g.quantity, g.price, g.net.FloatString(g.places))
 	}
+}
+
+// reachesStep tells whether there is enough for one step of a promotion on top.
+func (a *Engine) reachesStep(l PromotionLines, x Row, child *Resource, list []*topped) bool {
+	p := a.config.Promotions
+	r := a.resource(p.Resource)
+	units, value := 0.0, 0.0
+	for _, g := range list {
+		if fits, _ := a.covers(l.Covers, x, child, g.row); fits && g.units > tiny {
+			net, _ := g.net.Float64()
+			units, value = units+g.units, value+net*g.worth
+		}
+	}
+	buy, _ := x[r.field(p.Buy).Key].(float64)
+	amount, _ := x[r.field(p.Amount).Key].(float64)
+	return units > tiny && units+tiny >= buy && value+0.005 >= amount
 }
 
 // couponWorks tells whether the code of a document lowers its price now.

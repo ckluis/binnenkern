@@ -30,6 +30,10 @@ type Promotions struct {
 	// of codes.
 	Coded   string   `json:"Coded,omitempty"`
 	Coupons *Coupons `json:"Coupons,omitempty"`
+	// Steps give more to whoever buys more, and Bundles are products that are
+	// sold together for a price of their own.
+	Steps   *PromotionSteps `json:"Steps,omitempty"`
+	Bundles *Bundles        `json:"Bundles,omitempty"`
 	// Lines names the document lines that promotions work on.
 	Lines map[string]PromotionLines
 }
@@ -63,6 +67,11 @@ type PromotionLines struct {
 	Coupon string `json:"Coupon,omitempty"`
 	Party  string `json:"Party,omitempty"`
 	Counts string `json:"Counts,omitempty"`
+	// Bundle links a line to the bundle it is a part of, Item to its product, and
+	// Unit to what its quantity counts.
+	Bundle string `json:"Bundle,omitempty"`
+	Item   string `json:"Item,omitempty"`
+	Unit   string `json:"Unit,omitempty"`
 }
 
 func (a *Engine) checkPromotions() error {
@@ -146,6 +155,9 @@ func (a *Engine) checkPromotions() error {
 			}
 		}
 	}
+	if e := a.checkPromotionSteps(); e != nil {
+		return e
+	}
 	return a.checkCoupons()
 }
 
@@ -186,6 +198,8 @@ type goods struct {
 	most  float64
 	best  any
 	usual float64
+	// places is how many decimals the currency of the line has.
+	places int
 }
 
 // share is what one promotion does to one line.
@@ -429,6 +443,13 @@ func (a *Engine) promote(s *State, r Resource, doc Row, given map[string][]Row) 
 			continue
 		}
 		child := a.resource(route)
+		out, e := a.unbundled(s, l, child, rows)
+		if e != nil {
+			return moved, e
+		}
+		if out {
+			moved, rows = true, a.lineRows(*s, route, num(doc["id"]))
+		}
 		link, offer, percent := child.field(l.Link), child.field(l.Offer), *child.field(l.Percent)
 		list := make([]*goods, len(rows))
 		read := func(x Row, name string) float64 {
@@ -453,10 +474,18 @@ func (a *Engine) promote(s *State, r Resource, doc Row, given map[string][]Row) 
 			bare := maps.Clone(x)
 			delete(bare, offer.Key)
 			g.usual, _ = a.usual(*s, *child, percent, bare).(float64)
+			unit := percent.Unit
+			if f := child.field(l.Price); f.CurrencyField != "" {
+				unit = a.currencyOf(*child, f.CurrencyField, x)
+			} else if f.Unit != "" {
+				unit = f.Unit
+			}
+			g.places = max(moneyScale(unit), 0)
 			list[i] = g
 		}
 		running := a.promoted(s, l, &r, doc, argString(rows[0], child.field(l.Day).Key))
-		running, top := a.onTop(running)
+		running, top := a.onTop(a.stepped(s, running))
+		a.giveBundles(s, l, child, list)
 		if s.single {
 			// A list of prices shows what one costs, without an amount off a whole
 			// order.
@@ -468,7 +497,6 @@ func (a *Engine) promote(s *State, r Resource, doc Row, given map[string][]Row) 
 			a.deal(l, running, child, list)
 		}
 		sent := given[route]
-		places := make([]int, len(list))
 		// Offers are what promotions give a line, and usual what it has when nobody
 		// entered a discount.
 		auto, offers, usual := make([]bool, len(list)), make([]any, len(list)), make([]any, len(list))
@@ -477,21 +505,14 @@ func (a *Engine) promote(s *State, r Resource, doc Row, given map[string][]Row) 
 			x := maps.Clone(g.row)
 			auto[i] = x[percent.Key] == a.usual(*s, *child, percent, x)
 			delete(x, offer.Key)
-			unit := percent.Unit
-			if f := child.field(l.Price); f.CurrencyField != "" {
-				unit = a.currencyOf(*child, f.CurrencyField, x)
-			} else if f.Unit != "" {
-				unit = f.Unit
-			}
-			places[i] = max(moneyScale(unit), 0)
 			quantity, price := decimal(x[child.field(l.Quantity).Key]), decimal(x[child.field(l.Price).Key])
 			if g.off.Sign() > 0 {
-				if n := g.percent(places[i], quantity, price); n > 0 {
+				if n := g.percent(g.places, quantity, price); n > 0 {
 					x[offer.Key] = n
 				}
 			}
 			offers[i], usual[i] = x[offer.Key], a.usual(*s, *child, percent, x)
-			all[i] = &topped{goods: g, places: places[i], quantity: quantity, price: price}
+			all[i] = &topped{goods: g, quantity: quantity, price: price}
 		}
 		// A line whose discount somebody entered takes no part in what comes on
 		// top. Whether they did shows once it is worked out.
