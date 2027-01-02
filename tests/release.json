@@ -23,6 +23,10 @@
    "A plan over time shows its critical path and what moved since the first plan. A task can wait for several others, and one that runs late moves the ones behind it."
   ],
   [
+   "Price it your way",
+   "Price lists, codes, and promotions whose discount grows in steps with what somebody buys. Several products can go together for one price, and each keeps a line of its own. On a timeline, days can pass between two tasks."
+  ],
+  [
    "Know what each part earns",
    "Booked amounts say by themselves which part of the business they belong to, such as a cost center. Figures and budgets count what is below it, so a part of a part counts for both."
   ],
