@@ -3380,7 +3380,7 @@ The figures together still count all of every company. `Others` tells which part
 {{if $others.Any}}<p>{{$others.Sum}} belongs to other owners.</p>{{end}}
 ```
 
-`.Owned` of each company in `across` is its percentage, and 100 as long as nobody wrote down another one.
+`.Owned` of each company in `across` is its percentage, and 100 as long as nobody wrote down another one. A share from a later day waits for that day. Only the first company keeps the list. The others refuse a record in it, and so does a word that is no other company.
 
 ### Hold records while a total is too high
 

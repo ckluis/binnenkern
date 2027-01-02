@@ -2100,6 +2100,9 @@ func (a *Engine) commit(s State) error {
 	if e := a.informs(&s); e != nil {
 		return e
 	}
+	if e := a.stakesKnown(&s); e != nil {
+		return e
+	}
 	if e := a.partnersKnown(&s); e != nil {
 		return e
 	}

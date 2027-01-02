@@ -86,6 +86,29 @@ func (a *Engine) checkStakes() error {
 	return nil
 }
 
+// stakesKnown refuses a share of something that is no other company. The list
+// counts in the first company only, so the others keep none.
+func (a *Engine) stakesKnown(s *State) error {
+	if a.config.Companies == nil || a.config.Companies.Stakes == nil {
+		return nil
+	}
+	d := a.config.Companies.Stakes
+	f := a.resource(d.Resource).field(d.Company)
+	for id := range s.touched[d.Resource] {
+		x := s.find(d.Resource, id)
+		if x == nil {
+			continue
+		}
+		if a.main().follower() {
+			return fmt.Errorf("write down who owns a company in the first company")
+		}
+		if word := argString(x, f.Key); word == "first" || a.nameOfOther(word) == "" {
+			return fmt.Errorf("%s names no other company of this workspace", f.Label)
+		}
+	}
+	return nil
+}
+
 // owned is the percentage of a company that the first one has on a day, or now.
 // It is all of it, as long as nobody wrote down anything else.
 func (a *Engine) owned(word, day string) float64 {
@@ -94,10 +117,11 @@ func (a *Engine) owned(word, day string) float64 {
 		return 100
 	}
 	r := a.resource(d.Resource)
+	day = cmp.Or(day, a.day(0))
 	share, last, seen := 100.0, "", 0
 	for _, x := range a.state.where(d.Resource, r.field(d.Company).Key, word) {
 		from, _ := x[r.field(d.From).Key].(string)
-		if day != "" && from > day || from < last || from == last && num(x["id"]) < seen {
+		if from > day || from < last || from == last && num(x["id"]) < seen {
 			continue
 		}
 		if n, ok := x[r.field(d.Share).Key].(float64); ok {
@@ -1588,7 +1612,7 @@ func (v *view) across(name, period string) (reportsOf, error) {
 			return nil, e
 		}
 		until, _ := x["until"].(string)
-		one := reportOf{branch: p, Report: x, Owned: root.owned(p.Word, until)}
+		one := reportOf{branch: p, Report: x, Owned: g.main.owned(p.Word, until)}
 		if e = m.inOneCurrency(root, name, period, &one); e != nil {
 			return nil, e
 		}

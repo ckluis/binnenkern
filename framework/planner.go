@@ -71,6 +71,9 @@ func (a *Engine) planEdit(r Resource, in Row) ExecutionPlan {
 	if a.main().follower() && (a.isShared(r.Route) || r.Route == a.config.Companies.Resource) {
 		return full("List of all companies")
 	}
+	if c := a.config.Companies; c != nil && c.Stakes != nil && c.Stakes.Resource == r.Route {
+		return full("Shares of companies")
+	}
 	if a.hasSaveRules(r.Route) {
 		return full("Rules for saving")
 	}

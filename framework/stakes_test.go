@@ -84,6 +84,10 @@ func TestCompaniesOwnEachOther(t *testing.T) {
 	has(t, left("2026-04", "10", -200), "Harbour owned 100", "others false")
 	a.do("POST", "/api/stakes", `{"stk_firm":"harbour","stk_share":80,"stk_day":"2026-05-01"}`, 200)
 	a.do("POST", "/api/stakes", `{"stk_firm":"harbour","stk_share":62.5,"stk_day":"2026-07-01"}`, 200)
+	// A share of nobody, or one in another company, would count for nothing.
+	a.do("POST", "/api/stakes", `{"stk_firm":"harbor","stk_share":80,"stk_day":"2026-05-01"}`, 422)
+	a.do("POST", "/api/stakes", `{"stk_firm":"first","stk_share":80,"stk_day":"2026-05-01"}`, 422)
+	a.do("POST", there+"/api/stakes", `{"stk_firm":"harbour","stk_share":80,"stk_day":"2026-05-01"}`, 422)
 	entry(there, "2026-05-10", "null", 10, 40, 1000)
 	entry(there, "2026-05-11", "null", 60, 10, 200)
 	has(t, left("2026-04", "63", 200), "Tools &amp; Co owned 100 Harbour owned 100")
