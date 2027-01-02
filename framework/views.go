@@ -1009,7 +1009,7 @@ func (v *view) functions(ctx Row) template.FuncMap {
 			}
 			return v.a.runReport(name, period[0], v.a.policy == nil)
 		},
-		"feedbackTargets": v.a.feedbackTargets,
+		"feedbackTargets": v.a.feedbackTargets, "feedbackNear": v.feedbackNear,
 		// companies lists those the viewer may open, when there are several.
 		"companies": func() []branch { return v.a.places(v.a.actor) },
 		"across":    v.across,

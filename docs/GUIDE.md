@@ -729,6 +729,8 @@ go run ./cmd/binnenkern retest 7 2 fixed -server "$BINNENKERN_URL"
 
 Open Feedback from a page or record panel. Choose a level and subject, then describe the problem and expected outcome. The app includes a page pattern such as `/opportunities/:id`. It excludes record IDs, query strings and record contents from automatic context. Text you enter is stored in the editor queue.
 
+A form on every page offers only what that page is about: `feedbackNear .pagePath .route` gives the page, the fields and actions of its list, and the workflows. `feedbackTargets` alone gives every subject of the application, which can be thousands. Use that on a page of its own.
+
 | Level | Source | Example target |
 |---|---|---|
 | Field | Registry | opp_amount |

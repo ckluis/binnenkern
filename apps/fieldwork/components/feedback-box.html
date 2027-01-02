@@ -12,7 +12,7 @@
 <form data-report class="editor" method="post" action="/feedback">
 <input type="hidden" name="page" value="{{.pagePath}}">
 <label>What is this about?
-<select name="subject">{{template "subjects" (dict "targets" (feedbackTargets) "level" "page" "target" .pagePath)}}</select></label>
+<select name="subject">{{template "subjects" (dict "targets" (feedbackNear .pagePath .route) "level" "page" "target" .pagePath)}}</select></label>
 <label>What happened, and what did you expect?
 <textarea name="message" maxlength="2000" required rows="5" placeholder="I was trying to…"></textarea></label>
 <small>Includes the page pattern {{.pagePath}}. Leave out customer details.</small>

@@ -11,6 +11,22 @@ import (
 	"time"
 )
 
+// A page offers what it is about, and not all subjects of the application.
+func TestFeedbackNearby(t *testing.T) {
+	a := open(t, bk.Options{Dir: "../apps/fieldwork", File: filepath.Join(t.TempDir(), "state.json")})
+	_, box, ok := strings.Cut(a.get("/app/opportunities"), `<select name="subject">`)
+	if !ok {
+		t.Fatal("no feedback on the page")
+	}
+	box, _, _ = strings.Cut(box, "</select>")
+	has(t, box, `value="page:/opportunities" selected`, `value="field:opp_amount"`, `value="action:win_deal"`, `value="workflow:unlisted"`)
+	for _, far := range []string{"field:tsk_", "component:", `value="page:/accounts"`} {
+		if strings.Contains(box, far) {
+			t.Fatal("a page about deals offers", far)
+		}
+	}
+}
+
 func TestFeedbackLevels(t *testing.T) {
 	o := bk.Options{Dir: "../apps/fieldwork", File: filepath.Join(t.TempDir(), "state.json")}
 	a := open(t, o)

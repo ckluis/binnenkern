@@ -67,6 +67,36 @@ func (a *Engine) feedbackTargets() targets {
 	return t
 }
 
+// feedbackNear lists what somebody on one page can write about. A whole application has thousands of
+// subjects, too many to choose from and too many to send along with every page.
+func (v *view) feedbackNear(about ...string) targets {
+	all := v.a.feedbackTargets()
+	near := targets{"workflow": all["workflow"]}
+	add := func(level, name string) {
+		if text := all[level][name]; text != "" {
+			if near[level] == nil {
+				near[level] = map[string]string{}
+			}
+			near[level][name] = text
+		}
+	}
+	for _, name := range about {
+		if strings.HasPrefix(name, "/") {
+			add("page", name)
+		} else if r := v.a.resource(name); r != nil {
+			for _, f := range r.Fields {
+				add("field", f.Name)
+			}
+			for key, action := range v.a.config.Actions {
+				if action.Resource == r.Route {
+					add("action", key)
+				}
+			}
+		}
+	}
+	return near
+}
+
 func feedbackSchema() Row {
 	text := Row{"type": "string"}
 	positive := Row{"type": "integer", "minimum": 1}
