@@ -17,3 +17,5 @@ TestAutomationsWaitAfterAFailedSave
 TestCompaniesDealAroundABrokenOne
 TestCompaniesThatDoNotOpenYet
 TestCallsInParts
+TestDaysToSpare         # moves copies in memory
+TestPlanOrderIsChecked  # reads only the settings
