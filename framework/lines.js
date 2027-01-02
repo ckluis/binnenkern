@@ -141,18 +141,24 @@
  // A grid of quantities, such as the sizes and colors of a shirt, becomes one
  // line for each quantity in it. What has a line already counts up.
  async function pour(grid){
-  const table=one('[data-lines="'+grid.dataset.fills+'"]',grid.closest('form')),filled=all('[data-fill]',grid).filter(x=>Number(x.value)>0)
+  const table=one('[data-lines="'+grid.dataset.fills+'"]',grid.closest('form')),choice=one('[data-bundled]',grid),times=one('[data-times]',grid)
+  const filled=all('[data-fill]',grid).filter(x=>choice?one('[data-with]',x.parentElement)?.checked!==false:Number(x.value)>0)
+  if(choice&&!choice.value)return choice.focus()
+  if(times&&!(times.value&&times.reportValidity()))return times.focus()
   if(!table||!filled.length)return one('[data-fill]',grid)?.focus()
   const bad=filled.find(x=>!x.checkValidity())
   if(bad)return bad.reportValidity()
   const at=(row,name)=>one('[name$="['+name+']"]',row),{item,amount,unit}=grid.dataset
   // The grid counts pieces, so a line in boxes stays apart.
-  const loose=row=>!Number(at(row,unit)?.value)
+  const like=(row,x)=>Number(at(row,unit)?.value||0)===Number(x.dataset.unit||0)
+  // A line of a bundle and one by itself stay apart.
+  const set=choice?.value||'',of=row=>one('[data-bundle]',row)
   for(const x of filled){
-   const there=rows(table).find(row=>at(row,item)?.value===x.dataset.fill&&loose(row)&&all('[data-own]',row).every(y=>!y.value))
+   const there=rows(table).find(row=>at(row,item)?.value===x.dataset.fill&&like(row,x)&&(of(row)?.value||'')===set&&all('[data-own]',row).every(y=>!y.value))
    const row=there||rows(table).find(row=>!at(row,item)?.value&&!all('input:not([type=hidden])',row).some(y=>y.value&&!y.closest('.bk-combo')&&y.value!==y.defaultValue))||add(table,false)
-   const what=at(row,item),many=at(row,amount)
-   many.value=Math.round(((there?Number(many.value)||0:0)+Number(x.value))*1e6)/1e6
+   const what=at(row,item),many=at(row,amount),more=choice?Number(x.dataset.each)*Number(times.value):Number(x.value)
+   if(of(row))of(row).value=set
+   many.value=Math.round(((there?Number(many.value)||0:0)+more)*1e6)/1e6
    if(!there){
     // A new row gets its list of products a moment later.
     if(!row.isConnected)return
@@ -164,10 +170,12 @@
      what.dispatchEvent(new Event('change',{bubbles:true}))
     }
     const count=at(row,unit)
-    if(count){count.replaceChildren(new Option('',0));count.value=0}
+    if(count){const unit=x.dataset.unit||0;count.replaceChildren(new Option(x.dataset.unitName||'',unit));count.value=unit}
    }
-   x.value=''
+   if(!choice)x.value=''
   }
+  if(times)times.value=1
+  for(const extra of all('[data-with]',grid))extra.checked=false
   grid.closest('[popover]')?.hidePopover()
   changed(table.closest('form'))
  }

@@ -111,6 +111,14 @@ func TestPromotionSteps(t *testing.T) {
 	a.is(a.order("", `{"oln_god_fk":3,"oln_count":19}`), 3, 19, 190)
 	a.is(a.order("", `{"oln_god_fk":3,"oln_count":20}`), 3, 20, 190)
 	a.is(a.order("", `{"oln_god_fk":3,"oln_count":50}`), 3, 50, 460)
+	for _, x := range [][2]string{
+		{`"dea_off":5,"deal_steps":[{"des_off":20}]`, "from how many units"},
+		{`"dea_off":5,"deal_steps":[{"des_buy":5,"des_less":20}]`, "needs a percentage"},
+		{`"dea_off":0,"dea_less":5,"deal_steps":[{"des_buy":5,"des_off":20}]`, "needs an amount"},
+		{`"dea_buy":1,"dea_get":1,"deal_steps":[{"des_buy":5,"des_off":20}]`, "has no steps"},
+	} {
+		has(t, a.do("POST", "/api/deals", `{"dea_name":"Wrong",`+x[0]+`}`, 422), x[1])
+	}
 }
 
 // Set BK_PRICES_TEST_DATABASE to repeat the same steps on PostgreSQL.
@@ -175,6 +183,7 @@ func TestBundles(t *testing.T) {
 			t.Error(line, got)
 		}
 	}
+	has(t, a.do("POST", "/api/kits", `{"kit_name":"None","kit_parts":[{"kip_god_fk":1,"kip_extra":true}]}`, 422), "always comes with it")
 	refused(fmt.Sprintf(`{"oln_kit_fk":%d,"oln_count":1.5}`, set), "whole number")
 	a.do("PATCH", fmt.Sprintf("/api/kits/%d", set), `{"kit_version":1,"kit_on":false}`, 200)
 	refused(fmt.Sprintf(`{"oln_kit_fk":%d}`, set), "not in use")

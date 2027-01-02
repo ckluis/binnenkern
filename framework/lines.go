@@ -315,6 +315,9 @@ func (a *Engine) saveDocument(s *State, r Resource, id int, input Row, runRule b
 			return nil, e
 		}
 	}
+	if e = a.sound(s, r, num(x["id"])); e != nil {
+		return nil, e
+	}
 	a.reset(s, r, num(x["id"]))
 	if changed && !create {
 		a.touch(r, x)

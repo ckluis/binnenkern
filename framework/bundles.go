@@ -35,7 +35,14 @@ type Bundles struct {
 	// Optional is a boolean for a part that somebody can leave out. It costs extra
 	// when the bundle has a price.
 	Optional string `json:"Optional,omitempty"`
+	// Copies are lines that come from others, such as those of an invoice. Each
+	// path leads to what the line it came from says.
+	Copies map[string]BundleCopy `json:"Copies,omitempty"`
 }
+
+// BundleCopy tells where a copied line finds its bundle, its product and how many
+// pieces it is about.
+type BundleCopy struct{ Bundle, Item, Units string }
 
 func (a *Engine) checkPromotionSteps() error {
 	p := a.config.Promotions
@@ -86,6 +93,18 @@ func (a *Engine) checkPromotionSteps() error {
 	}{{r, c.Active, "boolean", false}, {r, c.Price, "number", false}, {r, c.Percent, "number", false}, {parts, c.Quantity, "number", false}, {parts, c.Units, "number", true}, {parts, c.Optional, "boolean", true}} {
 		if f := x.r.field(x.name); (f == nil || f.Type != x.kind) && (x.name != "" || !x.optional) {
 			return fmt.Errorf("bundles cannot use %q of %s", x.name, x.r.Route)
+		}
+	}
+	for _, route := range slices.Sorted(maps.Keys(c.Copies)) {
+		x, child := c.Copies[route], a.resource(route)
+		if child == nil || !a.isLine(route) {
+			return fmt.Errorf("%q is no list of lines that copies a bundle", route)
+		}
+		bundle, _ := a.trace(child, x.Bundle)
+		item, _ := a.trace(child, x.Item)
+		units, _ := a.trace(child, x.Units)
+		if bundle == nil || bundle.Ref != c.Resource || item == nil || item.Ref != parts.field(c.Item).Ref || units == nil || units.Type != "number" {
+			return fmt.Errorf("%s cannot copy a bundle from these fields", route)
 		}
 	}
 	if !r.field(c.Price).Optional {
@@ -353,17 +372,14 @@ func (v *view) bundled(route string, rows []Row) []Row {
 	alone := func(x Row) { out = append(out, Row{"count": 0.0, "bundle": nil, "rows": []Row{x}}) }
 	p := main.config.Promotions
 	child := main.resource(route)
-	name := ""
+	var copied BundleCopy
 	if child != nil && p != nil && p.Bundles != nil {
-		name = p.Lines[route].Bundle
-		// Lines that only copy the bundle, such as those of an invoice.
-		for _, f := range child.Fields {
-			if name == "" && f.Ref == p.Bundles.Resource {
-				name = f.Name
-			}
+		copied = p.Bundles.Copies[route]
+		if l := p.Lines[route]; l.Bundle != "" {
+			copied = BundleCopy{l.Bundle, l.Item, l.Quantity}
 		}
 	}
-	if name == "" {
+	if copied.Bundle == "" {
 		for _, x := range rows {
 			alone(x)
 		}
@@ -373,7 +389,7 @@ func (v *view) bundled(route string, rows []Row) []Row {
 	groups, at := map[int][]Row{}, map[int]int{}
 	for _, x := range rows {
 		line := main.state.find(route, num(x[id]))
-		b := num(line[child.field(name).Key])
+		b := num(main.follow(child, line, copied.Bundle))
 		if b == 0 {
 			alone(x)
 			continue
@@ -397,8 +413,12 @@ func (v *view) bundled(route string, rows []Row) []Row {
 			has := map[any]float64{}
 			for _, x := range groups[b] {
 				line := main.state.find(route, num(x[id]))
-				item, n := main.unitsOf(route, child, line)
-				has[item] += n
+				n, _ := main.follow(child, line, copied.Units).(float64)
+				if f := child.field(p.Lines[route].Size); f != nil {
+					size, _ := line[f.Key].(float64)
+					n *= size
+				}
+				has[main.follow(child, line, copied.Item)] += n
 			}
 			if count := bundlesIn(main.bundleParts(&main.state, b), has); count > 0 {
 				whole = append(whole, Row{"count": count, "bundle": float64(b), "name": main.recordTitle(*main.resource(p.Bundles.Resource), main.state.find(p.Bundles.Resource, b)), "rows": groups[b]})
@@ -412,28 +432,44 @@ func (v *view) bundled(route string, rows []Row) []Row {
 	return whole
 }
 
-// unitsOf gives the product of a line and its number of pieces.
-func (a *Engine) unitsOf(route string, child *Resource, line Row) (any, float64) {
-	l := a.config.Promotions.Lines[route]
-	read := func(name string) float64 {
-		if f := child.field(name); f != nil {
-			if n, ok := line[f.Key].(float64); ok {
-				return n
-			}
+// sound refuses a promotion with steps that could never count, and a bundle with
+// nothing in it that everybody gets.
+func (a *Engine) sound(s *State, r Resource, id int) error {
+	p := a.config.Promotions
+	if p == nil {
+		return nil
+	}
+	if c := p.Bundles; c != nil && r.Route == c.Resource {
+		if !slices.ContainsFunc(a.bundleParts(s, id), func(x bundlePart) bool { return !x.optional }) {
+			return fmt.Errorf("a bundle needs at least one part that always comes with it")
 		}
-		return 1
+		return nil
 	}
-	if l.Bundle != "" {
-		return line[child.field(l.Item).Key], read(l.Quantity) * read(l.Size)
+	if p.Steps == nil || r.Route != p.Resource {
+		return nil
 	}
-	// A line that only copies has fields of the same kind.
-	item := a.resource(a.config.Promotions.Bundles.Parts).field(a.config.Promotions.Bundles.Item).Ref
-	for _, f := range child.Fields {
-		if f.Ref == item {
-			return line[f.Key], read(child.prefix()+"_quantity") * read(child.prefix()+"_size")
+	x, steps := s.find(r.Route, id), a.resource(p.Steps.Lines)
+	of := func(r *Resource, x Row, name string) float64 {
+		if name == "" {
+			return 0
+		}
+		n, _ := x[r.field(name).Key].(float64)
+		return n
+	}
+	for i, y := range a.lineRows(*s, p.Steps.Lines, id) {
+		less, off := of(steps, y, p.Steps.Percent), of(steps, y, p.Steps.Off)
+		switch {
+		case of(&r, x, p.Get) > 0:
+			return fmt.Errorf("step %d: a promotion where some units cost less has no steps", i+1)
+		case of(steps, y, p.Steps.Buy) <= 0 && of(steps, y, p.Steps.Amount) <= 0:
+			return fmt.Errorf("step %d: enter from how many units or from which amount it counts", i+1)
+		case a.offOf(x) > 0 && (off <= 0 || less > 0):
+			return fmt.Errorf("step %d: this promotion takes an amount off, so each step needs an amount and no percentage", i+1)
+		case a.offOf(x) <= 0 && (less <= 0 || off > 0):
+			return fmt.Errorf("step %d: this promotion takes a percentage off, so each step needs a percentage and no amount", i+1)
 		}
 	}
-	return nil, 0
+	return nil
 }
 
 // nextSteps tells what is missing in a document for a better discount of the

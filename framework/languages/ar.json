@@ -3179,5 +3179,12 @@
   "there is no first plan": "لا توجد خطة أولى",
   "these dates are the first plan already, or nothing has a date": "هذه التواريخ هي الخطة الأولى بالفعل، أو لا شيء له تاريخ",
   "{1} waits for {2}": "{1} ينتظر {2}",
-  "{1} has to be later, because this waits for something that you cannot open": "يجب أن يكون {1} لاحقًا، لأن هذا ينتظر شيئًا لا يمكنك فتحه"
+  "{1} has to be later, because this waits for something that you cannot open": "يجب أن يكون {1} لاحقًا، لأن هذا ينتظر شيئًا لا يمكنك فتحه",
+  "a bundle needs at least one part that always comes with it": "تحتاج الباقة إلى جزء واحد على الأقل يأتي معها دائمًا",
+  "line {1}: a bundle needs a whole number": "السطر {1}: تحتاج الباقة إلى عدد صحيح",
+  "line {1}: this bundle is not in use": "السطر {1}: هذه الباقة غير مستخدمة",
+  "step {1}: a promotion where some units cost less has no steps": "الخطوة {1}: العرض الذي تقل فيه تكلفة بعض الوحدات ليس له خطوات",
+  "step {1}: enter from how many units or from which amount it counts": "الخطوة {1}: أدخل عدد الوحدات أو المبلغ الذي تبدأ منه",
+  "step {1}: this promotion takes a percentage off, so each step needs a percentage and no amount": "الخطوة {1}: يخصم هذا العرض نسبة مئوية، فتحتاج كل خطوة إلى نسبة لا إلى مبلغ",
+  "step {1}: this promotion takes an amount off, so each step needs an amount and no percentage": "الخطوة {1}: يخصم هذا العرض مبلغًا، فتحتاج كل خطوة إلى مبلغ لا إلى نسبة"
 }

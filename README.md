@@ -102,6 +102,8 @@ Every line leads to the page that answers it.
 | How do I compare sales by customer, product or person? | [Compare figures by any subject](docs/GUIDE.md#compare-figures-by-any-subject) |
 | How much cash should come in and go out? | [Say how much cash to expect](docs/GUIDE.md#say-how-much-cash-to-expect) |
 | Will we reach the goal of this quarter, per person and team? | [Say how a period will end](docs/GUIDE.md#say-how-a-period-will-end) |
+| How do I give more discount to who buys more? | [Run promotions](docs/GUIDE.md#run-promotions) |
+| How do I sell products together for one price? | [Sell bundles](docs/GUIDE.md#sell-bundles) |
 | How do I give a discount by code? | [Run promotions](docs/GUIDE.md#run-promotions) |
 | How do I set targets for sales, next to what was sold? | [Put goals next to the figures](docs/GUIDE.md#put-goals-next-to-the-figures) |
 | How do I warn about a budget, or stop at it? | [Keep to a budget](docs/GUIDE.md#keep-to-a-budget) |

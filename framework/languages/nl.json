@@ -3529,5 +3529,12 @@
   "there is no first plan": "er is geen eerste plan",
   "these dates are the first plan already, or nothing has a date": "deze datums zijn het eerste plan al, of niets heeft een datum",
   "{1} waits for {2}": "{1} wacht op {2}",
-  "{1} has to be later, because this waits for something that you cannot open": "{1} moet later zijn, want dit wacht op iets dat je niet kunt openen"
+  "{1} has to be later, because this waits for something that you cannot open": "{1} moet later zijn, want dit wacht op iets dat je niet kunt openen",
+  "a bundle needs at least one part that always comes with it": "een bundel heeft minstens één onderdeel nodig dat er altijd bij hoort",
+  "line {1}: a bundle needs a whole number": "regel {1}: een bundel vraagt om een heel aantal",
+  "line {1}: this bundle is not in use": "regel {1}: deze bundel is niet in gebruik",
+  "step {1}: a promotion where some units cost less has no steps": "stap {1}: een actie waarbij sommige stuks goedkoper zijn, heeft geen stappen",
+  "step {1}: enter from how many units or from which amount it counts": "stap {1}: voer in vanaf hoeveel stuks of vanaf welk bedrag deze telt",
+  "step {1}: this promotion takes a percentage off, so each step needs a percentage and no amount": "stap {1}: deze actie geeft een percentage korting, dus elke stap vraagt om een percentage en niet om een bedrag",
+  "step {1}: this promotion takes an amount off, so each step needs an amount and no percentage": "stap {1}: deze actie haalt een bedrag van de prijs af, dus elke stap vraagt om een bedrag en niet om een percentage"
 }

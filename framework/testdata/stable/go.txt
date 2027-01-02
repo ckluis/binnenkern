@@ -719,6 +719,8 @@ framework: type Booking struct
 framework: type BoxServer struct
 framework: type Boxes struct
 framework: type Budget struct
+framework: type BundleCopy struct
+framework: type Bundles struct
 framework: type BusinessCalendar struct
 framework: type Calendar struct
 framework: type CalendarBooking struct
@@ -953,6 +955,7 @@ framework: type Preferences struct
 framework: type Presentation struct
 framework: type Print struct
 framework: type PromotionLines struct
+framework: type PromotionSteps struct
 framework: type Promotions struct
 framework: type Proof struct
 framework: type ProofAsk struct

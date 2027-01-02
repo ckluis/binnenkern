@@ -3798,6 +3798,35 @@ Lines without `Coupon`, such as those of a till, leave out promotions with a cod
 
 `Offer` and `Link` are derived, optional fields. In the portal, `Offers` of `Shop` names a text of the promotion that customers read next to the products it covers. The list shows the price of one unit of each product, so nothing in it is cheaper because of its neighbors.
 
+Steps give more to whoever buys more, such as 10% from 25 units after 5% from 10. They are lines of the promotion, for which `Get` is 0:
+
+```json
+"Promotions": {"Steps": {"Lines": "promotion_steps", "Buy": "pms_buy", "Amount": "pms_amount", "Percent": "pms_percent", "Off": "pms_off"}}
+```
+
+The step that is reached and gives most counts for everything the promotion covers, not only for the units above it. In a page, `nextSteps "orders" .ord_id` lists what is missing for a better step: `promotion` and `name`, `units` and `amount` that are missing, and the `percent` or `off` it gives.
+
+### Sell bundles
+
+`Bundles` sells products together for a price of their own. It is a part of `Promotions`, and works with any list of lines that `Promotions` names:
+
+```json
+"Promotions": {
+  "Bundles": {"Resource": "bundles", "Active": "bnd_active", "Price": "bnd_price", "Percent": "bnd_percent",
+    "Parts": "bundle_lines", "Item": "bnl_prd_fk", "Quantity": "bnl_quantity", "Unit": "bnl_pun_fk", "Units": "bnl_units", "Optional": "bnl_optional",
+    "Copies": {"invoice_lines": {"Bundle": "inl_orl_fk.orl_bnd_fk", "Item": "inl_orl_fk.orl_prd_fk", "Units": "inl_units"}}},
+  "Lines": {"order_lines": {"Bundle": "orl_bnd_fk", "Item": "orl_prd_fk", "Unit": "orl_pun_fk"}}}
+```
+
+Send a line with only a bundle and a whole number, such as `{"orl_bnd_fk": 3, "orl_quantity": 2}`, and it becomes a line for each part that always comes with it. A line with a bundle and a product stays as it is, which is how somebody adds an `Optional` part.
+
+- **What it costs:** `Price` is for one bundle, in the currency of the books. The lines share it by what they cost, to the cent, and keep it as a percentage in `Offer`. Without a price, `Percent` comes off every part. Optional parts cost extra when there is a price.
+- **Whole bundles:** the price counts for as many whole bundles as the lines make. A piece that is left over costs what it always does, and without one of its parts there is no bundle. A line whose product is no part of the bundle leaves it.
+- **Beside other discounts:** a customer who already pays less keeps that. Pieces of a bundle do not count for usual promotions, and those on top of others still come off. A discount that somebody types stays.
+- **Afterwards:** a bundle that is no longer `Active` cannot be sent any more, and documents keep the one they have. An action that creates a document copies the link like `Offer` and the discount.
+
+In a page, `bundled "order_lines" $rows` puts the lines of a bundle together, in the place of the first. Each entry has `count`, `name`, `bundle` and the `rows`. A line by itself has a `count` of 0. `Copies` lets it read the lines of an invoice, which keep no bundle themselves.
+
 ### Relate records to each other
 
 `Relations` ties two records of one kind, such as a task that blocks another:
