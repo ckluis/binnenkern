@@ -3351,9 +3351,34 @@ With [books in several currencies](#give-a-company-books-in-another-currency) tw
 
 `Booked` is the day on which the buyer booked it, so that the figures of an earlier day still count it. The sales are left out at the rate at which they were sold.
 
+`Between` adds pairs of accounts for what companies have of each other besides invoices. The first of a pair belongs to the one that lends or owns, the second to the other one:
+
+```json
+"Between": [[1160, 2060], [1170, 3010]]
+```
+
+Here 1160 is a loan given and 2060 a loan received, 1170 the shares in a company and 3010 the capital they paid for. Both disappear. What does not match stays in the figures: a loan that only one of them has booked, or shares that cost more than the capital behind them. `.Held` lists each of them with the lender or owner as `First`, `Here` and `There` for what each has in its books, and `Left` for the rest.
+
 `.Pairs` compares what each two companies say they owe. `Here` is the amount in the books of the `First`, `There` in those of the `Second`, and `Difference` is explained by `Unbooked`, invoices that the buyer has not booked, and `Other`, such as a payment that only one of them has. That last part stays in the figures until both have it.
 
 `.Partial` is true for a reader who cannot open every company. Nothing is left out for them, because the other half is missing. In PostgreSQL the amounts come from totals per day, so the size of the ledger does not matter.
+
+#### Say how much of a company belongs to others
+
+`Stakes` under `Companies` names a list of the first company with what it owns of the others: a text with the word of the company, a percentage, and the day from which it holds.
+
+```json
+"Stakes": {"Resource": "stakes", "Company": "stk_company", "Share": "stk_share", "From": "stk_from"}
+```
+
+The figures together still count all of every company. `Outside` tells which part of them belongs to others, at the share on the last day of the period:
+
+```html
+{{$others := $all.Outside "now" $income $spend}}
+{{if $others.Any}}<p>{{$others.Sum}} belongs to other owners.</p>{{end}}
+```
+
+`.Owned` of each company in `across` is its percentage, and 100 as long as nobody wrote down another one.
 
 ### Hold records while a total is too high
 

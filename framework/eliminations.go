@@ -32,6 +32,10 @@ type Eliminations struct {
 	// books in two currencies the entries alone cannot tell them from a change
 	// of the rate.
 	Open *OpenInvoices `json:",omitempty"`
+	// Between are more accounts that hold what two companies have of each
+	// other, such as a loan, or shares and the capital they paid for. The first
+	// of a pair belongs to the one that lends or owns, the second to the other.
+	Between [][2]int `json:",omitempty"`
 }
 
 // OpenInvoices are the records of a scope that name the other company, with
@@ -45,6 +49,16 @@ type betweenCompanies struct {
 	// Partial tells that the viewer does not see every company.
 	Partial bool
 	Pairs   []betweenPair
+	Held    []heldPair
+}
+
+// heldPair is what two companies have of each other on a pair of accounts.
+// First lends or owns. Left is what the two do not agree on, as debits less
+// credits, and stays in the figures.
+type heldPair struct {
+	First, Second     branch
+	Account, Opposite int
+	Here, There, Left float64
 }
 
 // betweenPair is what two companies owe each other, as each has it in its
@@ -95,6 +109,15 @@ func (a *Engine) checkEliminations() error {
 	}
 	if d.Exchange < 0 || seen[d.Exchange] {
 		return bad("Exchange is an account of its own")
+	}
+	seen[d.Exchange] = true
+	for _, pair := range d.Between {
+		for _, id := range pair {
+			if id <= 0 || seen[id] {
+				return bad("Between has pairs of accounts that nothing else here uses")
+			}
+			seen[id] = true
+		}
 	}
 	if a.config.Companies.Rates == nil {
 		return nil
@@ -403,6 +426,24 @@ func (v *view) between(period string) (*betweenCompanies, error) {
 					less[due] += one.Other
 				} else {
 					less[owed] += one.Other
+				}
+				for _, pair := range d.Between {
+					a, b := plain(pair[0]), plain(pair[1])
+					left := round(ours[a] + theirs[a] + ours[b] + theirs[b])
+					less[a] += max(left, 0) - ours[a] - theirs[a]
+					less[b] += min(left, 0) - ours[b] - theirs[b]
+					if name != d.Now {
+						continue
+					}
+					// Both can lend to each other, so each way is a line.
+					one := heldPair{First: all[i].branch, Second: all[j].branch, Account: pair[0], Opposite: pair[1], Here: round(ours[a]), There: round(-theirs[b])}
+					two := heldPair{First: all[j].branch, Second: all[i].branch, Account: pair[0], Opposite: pair[1], Here: round(theirs[a]), There: round(-ours[b])}
+					for _, x := range []heldPair{one, two} {
+						if x.Here != 0 || x.There != 0 {
+							x.Left = round(x.Here - x.There)
+							out.Held = append(out.Held, x)
+						}
+					}
 				}
 				sum := 0.0
 				for _, n := range less {

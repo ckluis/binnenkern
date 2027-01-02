@@ -464,6 +464,7 @@ Companies.Rates *Rates
 Companies.Resource string
 Companies.Several []string
 Companies.Shared []string
+Companies.Stakes *Stakes
 Companies.Start string
 Companies.Together []string
 Companies.Translation *CurrencyTranslation
@@ -735,6 +736,7 @@ EditionFields.Name string
 EditionFields.Resource string
 EditionFields.Text string
 Eliminations.Before string
+Eliminations.Between [][2]int
 Eliminations.Company string
 Eliminations.Cost int
 Eliminations.Due int
@@ -2153,6 +2155,10 @@ Stages.Outside *Outside
 Stages.Stage string
 Stages.Started string
 Stages.State string
+Stakes.Company string
+Stakes.From string
+Stakes.Resource string
+Stakes.Share string
 Statement.Currency string
 Statement.Description string
 Statement.Entries []StatementEntry

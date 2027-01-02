@@ -1003,6 +1003,7 @@ framework: type Split struct
 framework: type Spread struct
 framework: type SpreadDocument struct
 framework: type Stages struct
+framework: type Stakes struct
 framework: type State struct
 framework: type Statement struct
 framework: type StatementEntry struct

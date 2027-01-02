@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"log"
 	"maps"
+	"math"
 	"math/big"
 	"net/http"
 	"os"
@@ -58,6 +59,52 @@ type Companies struct {
 	Dealings *Dealings `json:"Dealings,omitempty"`
 	// Eliminations leave that out of the figures of all companies together.
 	Eliminations *Eliminations `json:"Eliminations,omitempty"`
+	// Stakes tell how much of a company belongs to others.
+	Stakes *Stakes `json:"Stakes,omitempty"`
+}
+
+// Stakes name the list of the first company that tells how much of each other
+// company it owns: the field with the word of the Company, its Share as a
+// percentage, and the day From which it holds.
+type Stakes struct{ Resource, Company, Share, From string }
+
+func (a *Engine) checkStakes() error {
+	d := a.config.Companies.Stakes
+	if d == nil {
+		return nil
+	}
+	bad := func(why string) error { return fmt.Errorf("Companies.Stakes: %s", why) }
+	r := a.resource(d.Resource)
+	if r == nil || a.isShared(d.Resource) {
+		return bad("Resource names a list that companies do not share")
+	}
+	for _, x := range [][2]string{{d.Company, "string"}, {d.Share, "number"}, {d.From, "date"}} {
+		if f := r.fieldOrNil(x[0]); f == nil || f.Type != x[1] || f.protected() {
+			return bad("Company is a text, Share a number and From a date of " + r.Route)
+		}
+	}
+	return nil
+}
+
+// owned is the percentage of a company that the first one has on a day, or now.
+// It is all of it, as long as nobody wrote down anything else.
+func (a *Engine) owned(word, day string) float64 {
+	d := a.config.Companies.Stakes
+	if d == nil || word == "first" {
+		return 100
+	}
+	r := a.resource(d.Resource)
+	share, last, seen := 100.0, "", 0
+	for _, x := range a.state.where(d.Resource, r.field(d.Company).Key, word) {
+		from, _ := x[r.field(d.From).Key].(string)
+		if day != "" && from > day || from < last || from == last && num(x["id"]) < seen {
+			continue
+		}
+		if n, ok := x[r.field(d.Share).Key].(float64); ok {
+			share, last, seen = min(100, max(0, n)), from, num(x["id"])
+		}
+	}
+	return share
 }
 
 // Company is one of the companies after the first. Its word is the start of
@@ -217,6 +264,9 @@ func (a *Engine) checkCompanies() error {
 		}
 	}
 	if e := a.checkBooks(); e != nil {
+		return e
+	}
+	if e := a.checkStakes(); e != nil {
 		return e
 	}
 	if e := a.checkEliminations(); e != nil {
@@ -1397,7 +1447,9 @@ type reportOf struct {
 	// Rate is what one unit of its currency is worth at the end of the period,
 	// when its figures are translated.
 	Rate float64
-	in   map[string]*translator
+	// Owned is the percentage that belongs to the group at the end of the period.
+	Owned float64
+	in    map[string]*translator
 }
 
 // reportsOf is the same report of several companies.
@@ -1485,6 +1537,21 @@ func (l reportsOf) Translated(collection string) (nets, error) {
 	return out, e
 }
 
+// Outside is the part of some balances that belongs to other owners than the
+// group.
+func (l reportsOf) Outside(collection string, groups ...any) (nets, error) {
+	out, e := l.Nets(collection, groups...)
+	all := 0.0
+	out.Any = false
+	for i := range out.Each {
+		out.Each[i] = math.Round(out.Each[i]*(100-l[i].Owned))/100 + 0
+		all += out.Each[i]
+		out.Any = out.Any || l[i].Owned < 100
+	}
+	out.Sum = tidy(all)
+	return out, e
+}
+
 // Plus adds up two rows of balances.
 func (n nets) Plus(o nets) nets {
 	out := nets{Each: slices.Clone(n.Each), Sum: tidy(n.Sum + o.Sum), Any: n.Any || o.Any}
@@ -1521,7 +1588,8 @@ func (v *view) across(name, period string) (reportsOf, error) {
 		if e != nil {
 			return nil, e
 		}
-		one := reportOf{branch: p, Report: x}
+		until, _ := x["until"].(string)
+		one := reportOf{branch: p, Report: x, Owned: root.owned(p.Word, until)}
 		if e = m.inOneCurrency(root, name, period, &one); e != nil {
 			return nil, e
 		}
