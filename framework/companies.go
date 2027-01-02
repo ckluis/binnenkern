@@ -302,13 +302,25 @@ func (o *Options) alone() error {
 	return nil
 }
 
-// openCompanies serves the companies next to the first.
-func (a *Engine) openCompanies() {
-	if a.config.Companies == nil || a.opt.Company != "" {
-		return
+// gatherCompanies makes room for the companies next to the first.
+func (a *Engine) gatherCompanies() {
+	if a.config.Companies != nil && a.opt.Company == "" {
+		a.group = &group{main: a, members: map[string]*Engine{}, doors: map[string]http.Handler{}, retry: map[string]time.Time{}}
+		if a.config.Companies.Dealings != nil && a.opt.seed == nil {
+			// Work that begins before the dealings do can already tell of one.
+			a.group.wake = make(chan struct{}, 1)
+		}
 	}
-	a.group = &group{main: a, members: map[string]*Engine{}, doors: map[string]http.Handler{}, retry: map[string]time.Time{}}
-	for _, c := range a.state.Companies {
+}
+
+// openCompanies opens them. The caller holds no lock, and the first one may
+// work already.
+func (a *Engine) openCompanies() {
+	list, e := a.group.listed()
+	if e != nil {
+		log.Printf("The companies did not open: %v", e)
+	}
+	for _, c := range list {
 		if _, _, e := a.group.member(c.Word); e != nil {
 			log.Printf("Company %s did not open: %v", c.Word, e)
 		}

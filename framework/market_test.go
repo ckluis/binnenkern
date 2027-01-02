@@ -292,7 +292,9 @@ func TestMarketLargeFile(t *testing.T) {
 	quick := func(what string, do func()) {
 		t.Helper()
 		at := time.Now()
-		if do(); time.Since(at) > 8*time.Second {
+		// Each takes a second on a laptop, and eight on a busy machine that also
+		// looks for races.
+		if do(); time.Since(at) > 20*time.Second {
 			t.Fatal(what, "held up the workspace for", time.Since(at))
 		}
 	}

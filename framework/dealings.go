@@ -1468,7 +1468,7 @@ func (g *group) startDealings() {
 		return
 	}
 	g.waiting.Store(true)
-	g.wake, g.stop, g.done = make(chan struct{}, 1), make(chan struct{}), make(chan struct{})
+	g.stop, g.done = make(chan struct{}), make(chan struct{})
 	go func() {
 		defer close(g.done)
 		tick := time.NewTicker(time.Second)

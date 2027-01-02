@@ -1086,7 +1086,7 @@ func open(o Options, begun **Engine, alone bool) (*Engine, error) {
 			}
 			done()
 		}
-		a.openCompanies()
+		a.gatherCompanies()
 	}
 	if !o.InitDatabase && !o.CheckOnly && o.seed == nil {
 		a.startObservation()
@@ -1105,14 +1105,18 @@ func open(o Options, begun **Engine, alone bool) (*Engine, error) {
 		a.startDailyRates()
 		a.startOutside()
 		a.startPaying()
-		if a.group != nil && !o.ReadAPI {
-			a.group.startDealings()
-		}
 		if o.Portfolio != nil {
 			ctx, cancel := context.WithCancel(context.Background())
 			a.stopReports = cancel
 			a.reportsDone = make(chan struct{})
 			go a.reportWorker(ctx, a.reportsDone)
+		}
+	}
+	if a.group != nil {
+		// Their work changes what this one holds, so they open when it is ready.
+		a.openCompanies()
+		if o.seed == nil && !o.ReadAPI {
+			a.group.startDealings()
 		}
 	}
 	return a, nil
