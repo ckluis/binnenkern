@@ -27,6 +27,10 @@
    "Booked amounts say by themselves which part of the business they belong to, such as a cost center. Figures and budgets count what is below it, so a part of a part counts for both."
   ],
   [
+   "See a group as one",
+   "Companies lend each other money or own each other, and the figures together leave that out. They also tell which part belongs to other owners."
+  ],
+  [
    "Open the door to customers",
    "A portal where they read, accept, order and ask. They can pay an invoice through Stripe and save a card for a subscription. Somebody without a sign-in can answer behind a secret link."
   ],
