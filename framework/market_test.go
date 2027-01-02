@@ -289,8 +289,6 @@ func TestMarketLargeFile(t *testing.T) {
 	x := shopOf(t, &bk.Market{From: filepath.Join(s.dir, "index.json")})
 	has(t, x.bring(s, "eve", "fleet", 422), "200 fields")
 	x.bring(s, "ada", "fleet", 200)
-	// Each takes a second on a laptop, and eight on a busy machine that also looks
-	// for races.
 	quick := func(what string, do func()) {
 		t.Helper()
 		at := time.Now()
