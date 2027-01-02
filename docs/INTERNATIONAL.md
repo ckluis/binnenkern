@@ -63,7 +63,7 @@ POST /api/measure and the MCP tool convert_measure take decimal strings. Support
 curl -fsS -H 'Content-Type: application/json' -d '{"value":"1","from":"lb","to":"kg"}' http://127.0.0.1:8182/api/measure
 ```
 
-To enable FX, publish a rate with an approved source and the exact direction and day. The sample below is fictional. There is no external rate feed. Conversion returns the rate key, source, date, factor and catalog version. Save this evidence with any downstream financial decision. No rate is inferred when the pair or date is missing.
+To enable FX, publish a rate with an approved source and the exact direction and day. The sample below is fictional. These rates in the catalog arrive by hand. An application that keeps rates as records can get them from the European Central Bank every working day, see [Let the exchange rates arrive](GUIDE.md#let-the-exchange-rates-arrive). Conversion returns the rate key, source, date, factor and catalog version. Save this evidence with any downstream financial decision. No rate is inferred when the pair or date is missing.
 
 ```json
 {
