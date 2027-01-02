@@ -243,6 +243,13 @@ func (a *Engine) clears(d Action, name string) bool {
 	f := a.input(d, name)
 	return d.Creates == nil && f != nil && f.Optional && slices.Contains(d.Optional, name)
 }
+
+// keeps tells whether an input keeps the value of its record when nobody gives
+// one. The default of its field is for new records.
+func (d Action) keeps(name string) bool {
+	return d.Creates == nil && d.Suggest[name] == nil && slices.Contains(d.Optional, name)
+}
+
 func (a *Engine) actionValues(d Action, x, in Row) (Row, error) {
 	expected := 2 + len(d.Inputs)
 	for _, k := range d.Optional {

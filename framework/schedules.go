@@ -696,6 +696,9 @@ func (a *Engine) runSchedule(name string, x Routine, row Row, on string, person 
 		}
 		in := Row{"id": float64(id), "version": row["version"]}
 		for _, k := range d.Inputs {
+			if d.keeps(k) {
+				continue
+			}
 			if v := a.suggest(d, k, row); v != nil {
 				in[k] = v
 			}

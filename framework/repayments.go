@@ -29,9 +29,6 @@ func (a *Engine) checkRepaying(p Spread, r, doc *Resource) string {
 	if g := doc.fieldOrNil(d.Opens); d.Opens != "" && (g == nil || g.Type != "date" || g.Formula != "") {
 		return "needs a date for the first payment"
 	}
-	if d.Payment != "" && (doc.fieldOrNil(d.Payment) == nil || doc.field(d.Payment).Type != "number" || !doc.field(d.Payment).Optional || doc.field(d.Payment).Formula != "") {
-		return "cannot keep " + d.Payment
-	}
 	return ""
 }
 
@@ -110,7 +107,7 @@ func (a *Engine) payOff(p Spread, r, doc *Resource, x Row, booked []Row, cut tim
 		}
 		before := start
 		if k > 0 {
-			before = day(k-1)
+			before = day(k - 1)
 		}
 		whole := since.Equal(before) && (k > 0 || skip == 1)
 		interest := yearly(left, interestShare(since, to, every, whole))

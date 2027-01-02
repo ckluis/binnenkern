@@ -2,6 +2,7 @@ package binnenkern
 
 import (
 	"fmt"
+	"os"
 	"slices"
 	"strings"
 	"testing"
@@ -12,13 +13,13 @@ import (
 func loaned(t *testing.T, change ...string) string {
 	return machines(t, append([]string{
 		`"Left":"prt_left"`, `"Left":"prt_left","Interest":"prt_interest","Undo":true`,
-		`"Rest":"thg_rest",`, `"Opens":"thg_opens","Payment":"thg_pays",`,
+		`"Rest":"thg_rest",`, `"Opens":"thg_opens","Payment":"thg_pays","Interest":"thg_ahead",`,
 		`"Methods":{"Even":"even","Falling":"declining"}`, `"Methods":{"Even":"even","Falling":"payment","By hand":"end"}`,
 		`"Set":{"prt_status":"Booked"}}`, `"Inputs":["prt_amount","prt_interest"],"Optional":["prt_amount","prt_interest"],"Set":{"prt_status":"Booked"}},"back":{"Description":"It was a mistake.","Resource":"parts","Scope":"booked","Set":{"prt_status":"Reversed"}}`,
 		`"Through":"$new.ends.enx_date"`, `"Through":"$new.ends.enx_date","Amount":"$thg_rest"`,
 		`{"Set":{"thg_status":"Gone"}}`, `{"Set":{"thg_rest":0}}`,
 		`{"name":"prt_left"`, `{"name":"prt_interest","label":"Interest","type":"number","description":"A field.","unit":"USD","default":0,"minimum":0},{"name":"prt_left"`,
-		`{"name":"thg_through"`, `{"name":"thg_opens","label":"Opens","type":"date","description":"A field.","optional":true},{"name":"thg_pays","label":"Pays","type":"number","description":"A field.","unit":"USD","optional":true},{"name":"thg_through"`,
+		`{"name":"thg_through"`, `{"name":"thg_opens","label":"Opens","type":"date","description":"A field.","optional":true},{"name":"thg_ahead","label":"Ahead","type":"number","description":"A field.","unit":"USD","optional":true},{"name":"thg_pays","label":"Pays","type":"number","description":"A field.","unit":"USD","optional":true},{"name":"thg_through"`,
 	}, change...)...)
 }
 
@@ -27,7 +28,7 @@ func TestLoansAreChecked(t *testing.T) {
 		{`"Interest":"prt_interest"`, `"Interest":"prt_date"`, "an amount for the interest"},
 		{`"Falling":"payment"`, `"Falling":"declining"`, "cannot use the method"},
 		{`"Opens":"thg_opens"`, `"Opens":"thg_name"`, "a date for the first payment"},
-		{`"Payment":"thg_pays"`, `"Payment":"thg_price"`, "cannot keep"},
+		{`"Payment":"thg_pays"`, `"Payment":"thg_start"`, "cannot keep"},
 		{`"Opens":"thg_opens"`, `"Opens":"thg_opens","Rest":"thg_rest"`, "no rest"},
 		{`,"Interest":"prt_interest"`, ``, "needs a field for the interest"},
 		{`,"Amount":"$thg_rest"`, ``, "selling"},
@@ -46,7 +47,7 @@ func TestLoansAreChecked(t *testing.T) {
 // Every payment has its interest, the parts add up to the loan, and what
 // happens next to the plan changes only what is still to come.
 func TestLoansArePaidBack(t *testing.T) {
-	a, e := Open(Options{Dir: loaned(t), Now: func() time.Time { return time.Date(2026, 12, 15, 12, 0, 0, 0, time.UTC) }})
+	a, e := Open(Options{Dir: loaned(t), DatabaseURL: os.Getenv("BK_SPREADS_TEST_DATABASE"), InitDatabase: os.Getenv("BK_SPREADS_TEST_DATABASE") != "", Now: func() time.Time { return time.Date(2026, 12, 15, 12, 0, 0, 0, time.UTC) }})
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -106,7 +107,7 @@ func TestLoansArePaidBack(t *testing.T) {
 			t.Errorf("payment %d is %v", i+1, pay)
 		}
 	}
-	if len(list) != 12 || sum != 12000 || interest != 393.58 || list[0]["date"] != "2026-02-28" || list[1]["date"] != "2026-03-31" || list[11]["date"] != "2027-01-31" || thing(1)["pays"] != 1032.8 {
+	if len(list) != 12 || sum != 12000 || interest != 393.58 || list[0]["date"] != "2026-02-28" || list[1]["date"] != "2026-03-31" || list[11]["date"] != "2027-01-31" || thing(1)["pays"] != 1032.8 || thing(1)["ahead"] != 393.58 {
 		t.Fatal(len(list), sum, interest, plan(1), thing(1))
 	}
 	// The payment stays the same to the cent after every booking.

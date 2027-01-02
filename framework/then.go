@@ -39,6 +39,9 @@ func (a *Engine) thenRun(s *State, r Resource, id int, then string) error {
 	}
 	in := Row{"id": float64(id), "version": x["version"]}
 	for _, k := range d.Inputs {
+		if d.keeps(k) {
+			continue
+		}
 		if v := b.suggest(d, k, x); v != nil {
 			in[k] = v
 		} else if !slices.Contains(d.Optional, k) {

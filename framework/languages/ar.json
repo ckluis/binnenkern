@@ -3181,5 +3181,9 @@
   "{1} waits for {2}": "{1} ينتظر {2}",
   "{1} has to be later, because this waits for something that you cannot open": "يجب أن يكون {1} لاحقًا، لأن هذا ينتظر شيئًا لا يمكنك فتحه",
   "write down who owns a company in the first company": "دوّن في الشركة الأولى من يملك شركة",
-  "{1} names no other company of this workspace": "{1} لا يسمي شركة أخرى في مساحة العمل هذه"
+  "{1} names no other company of this workspace": "{1} لا يسمي شركة أخرى في مساحة العمل هذه",
+  "enter an amount": "أدخل مبلغًا",
+  "take back the last one first": "اسحب الأخيرة أولًا",
+  "that is more than is still open": "هذا أكثر مما بقي مفتوحًا",
+  "use a day from {1} on": "استخدم يومًا من {1} فصاعدًا"
 }

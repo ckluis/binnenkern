@@ -437,6 +437,36 @@ The part it makes is `$new.asset_parts`, and later steps can use it. There is no
 
 `{"Book": {"Spread": "asset_parts", "Reverse": true}}` takes back everything that was booked, for something that was put in use by mistake. The status needs a third value for it, `Reversed`. Those parts stay in the list, and the plan starts over from the first day. The workflow itself takes the amounts out of the value and the ledger.
 
+#### A loan with interest
+
+With `Interest` on the plan, each part pays back a piece of an amount and the interest on what was open. That is a loan, or anything else that is paid off in time.
+
+```json
+"Spreads": {"loan_parts": {
+  "Link": "lnp_lon_fk", "Position": "lnp_position", "Status": "lnp_status", "From": "lnp_from", "Date": "lnp_date",
+  "Amount": "lnp_amount", "Interest": "lnp_interest", "Left": "lnp_left", "First": "lnp_first", "Undo": true, "Lock": "books",
+  "Document": {"Value": "lon_left", "Start": "lon_start", "Opens": "lon_opens", "Months": "lon_months",
+    "Every": "lon_every", "Steps": {"Month": 1, "Quarter": 3, "Half year": 6, "Year": 12},
+    "Method": "lon_method", "Methods": {"Same payment": "payment", "Same part": "even", "At the end": "end"}, "Rate": "lon_rate",
+    "Through": "lon_through", "Next": "lon_next", "Payment": "lon_pays", "Interest": "lon_to_come", "End": "lon_end", "Scope": "planned"}
+}}
+```
+
+- `payment` keeps what is paid each time the same, `even` keeps the part that goes off the loan the same, and `end` pays back everything with the last one. The last payment takes what rounding left.
+- `Rate` is percent a year. A whole period counts by its months, and a shorter or longer one by its days out of 365.
+- Payments fall on the day of the month of `Opens`, the first payment, or one period after `Start` when it is empty. A loan that pays on the 31st pays on the last day of a shorter month.
+- On the record, `Payment` is kept as what is paid the next time, and `Interest` as all interest that is still to come.
+- The action that books a part may take the amount and the interest as inputs, for when the bank took something else. The rest is planned again.
+- `Undo` lets an action set the last booked part to `Reversed`. It stays in the list, and the same payment is planned again.
+
+Something extra is booked beside the plan, with the interest through that day:
+
+```json
+{"Book": {"Spread": "loan_parts", "Through": "$lon_extra_on", "Amount": "$lon_extra"}}
+```
+
+`"All": true` in place of `Amount` pays back what is left. Both are refused while a planned payment from before that day is not booked.
+
 ### Bill an agreement by the period and by use
 
 `Billings` works out what the next bill of an agreement holds: a charge for each of its lines, with the days it covers and the price of those days. A schedule makes the bills, and the charges wait in their own list until then, so people can see what is coming.

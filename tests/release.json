@@ -31,6 +31,10 @@
    "Companies lend each other money or own each other, and the figures together leave that out. They also tell which part belongs to other owners."
   ],
   [
+   "Plan what is paid off in time",
+   "Give an amount, its months and its interest, and the framework plans every payment. Something paid extra, another amount at the bank or a payment that failed plans the rest again."
+  ],
+  [
    "Open the door to customers",
    "A portal where they read, accept, order and ask. They can pay an invoice through Stripe and save a card for a subscription. Somebody without a sign-in can answer behind a secret link."
   ],

@@ -3531,5 +3531,9 @@
   "{1} waits for {2}": "{1} wacht op {2}",
   "{1} has to be later, because this waits for something that you cannot open": "{1} moet later zijn, want dit wacht op iets dat je niet kunt openen",
   "write down who owns a company in the first company": "leg in het eerste bedrijf vast van wie een bedrijf is",
-  "{1} names no other company of this workspace": "{1} noemt geen ander bedrijf van deze werkruimte"
+  "{1} names no other company of this workspace": "{1} noemt geen ander bedrijf van deze werkruimte",
+  "enter an amount": "vul een bedrag in",
+  "take back the last one first": "neem eerst de laatste terug",
+  "that is more than is still open": "dat is meer dan er nog open is",
+  "use a day from {1} on": "gebruik een dag vanaf {1}"
 }

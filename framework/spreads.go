@@ -57,9 +57,11 @@ type SpreadDocument struct {
 	// the interest of a loan in a year.
 	Rate string `json:"Rate,omitempty"`
 	// Opens is the day of the first payment of a loan. Without it, that is one
-	// period after the start. Payment is kept: what is paid the next time.
-	Opens   string `json:"Opens,omitempty"`
-	Payment string `json:"Payment,omitempty"`
+	// period after the start. Payment and Interest are kept: what is paid the
+	// next time, and all interest that is still to come.
+	Opens    string `json:"Opens,omitempty"`
+	Payment  string `json:"Payment,omitempty"`
+	Interest string `json:"Interest,omitempty"`
 	// Through is the last day that is booked. The framework moves it on. A
 	// record that began elsewhere can start with a day.
 	Through string
@@ -80,7 +82,7 @@ type Booking struct {
 	// Amount is what is paid back on a loan that day, next to its plan. The
 	// interest through that day is booked with it.
 	Amount string `json:"Amount,omitempty"`
-	All             bool `json:"All,omitempty"`
+	All    bool   `json:"All,omitempty"`
 	// Behind lets the day come before the last booked one. Nothing is booked
 	// then, and what was booked early stays.
 	Behind bool `json:"Behind,omitempty"`
@@ -152,10 +154,10 @@ func (a *Engine) checkSpreads() error {
 			if why := a.checkRepaying(p, r, doc); why != "" {
 				return bad(why)
 			}
-		} else if d.Opens+d.Payment != "" {
+		} else if d.Opens+d.Payment+d.Interest != "" {
 			return bad("needs a field for the interest")
 		}
-		for name, kind := range map[string]string{d.Payment: "number", d.Next: "date", d.Amount: "number", d.End: "date"} {
+		for name, kind := range map[string]string{d.Payment: "number", d.Interest: "number", d.Next: "date", d.Amount: "number", d.End: "date"} {
 			if name == "" {
 				continue
 			}
@@ -447,15 +449,20 @@ func (a *Engine) spreadOne(s *State, p Spread, r, doc *Resource, id int, current
 		s.remove(r.Route, num(old["id"]))
 	}
 	delete(values, d.Through)
-	var next, amount, end, payment any
+	var next, amount, end, payment, ahead any
 	if len(list) > 0 {
 		if p.Interest != "" {
 			payment = r.field(p.Amount).round(new(big.Rat).Add(list[0].amount, list[0].interest))
+			all := new(big.Rat)
+			for _, y := range list {
+				all.Add(all, y.interest)
+			}
+			ahead = r.field(p.Interest).round(all)
 		}
 		next, amount = dayText(list[0].to), r.field(p.Amount).round(list[0].amount)
 		end = dayText(list[len(list)-1].to)
 	}
-	for name, v := range map[string]any{d.Next: next, d.Amount: amount, d.End: end, d.Payment: payment} {
+	for name, v := range map[string]any{d.Next: next, d.Amount: amount, d.End: end, d.Payment: payment, d.Interest: ahead} {
 		if name != "" {
 			values[doc.field(name).Key] = v
 		}
