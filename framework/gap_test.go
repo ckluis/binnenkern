@@ -124,6 +124,13 @@ func TestPlansWithDaysBetween(t *testing.T) {
 		t.Fatal(a.state.all("steps"))
 	}
 	// Both cannot end on one day, and the answer says why.
+	first, second := a.state.find("steps", 1)["end"], a.state.find("steps", 2)["start"]
+	out = many(rows(2, 1), Row{"stp_end": "2026-07-14"}, 1)
+	// The one that was refused moved along with the other, so it comes back too.
+	back(out, 2)
+	if a.state.find("steps", 1)["end"] != first || a.state.find("steps", 2)["start"] != second {
+		t.Fatal(a.state.all("steps"))
+	}
 	out = many(rows(2, 1), Row{"stp_end": "2026-07-14"}, 1)
 	days("01 14", "16 17", "27 28")
 	if text := fmt.Sprint(out["failed"]); !strings.Contains(text, "has to be after 2026-07-15") {

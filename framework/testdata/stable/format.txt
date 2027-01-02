@@ -258,6 +258,7 @@ Budget.ErrorBPS int
 Budget.P95MS int
 BundleCopy.Bundle string
 BundleCopy.Item string
+BundleCopy.Terms string
 BundleCopy.Units string
 Bundles.Active string
 Bundles.Copies map[string]BundleCopy
@@ -1859,6 +1860,7 @@ PromotionLines.Percent string
 PromotionLines.Price string
 PromotionLines.Quantity string
 PromotionLines.Size string
+PromotionLines.Terms string
 PromotionLines.Unit string
 PromotionLines.Where string
 PromotionLines.Worth string

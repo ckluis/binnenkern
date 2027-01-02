@@ -26,9 +26,9 @@ func bundling(more ...string) []string {
 	return couponing(append([]string{
 		`{"route":"codes"`, lists + `{"route":"codes"`,
 		`"Lines":{"order_lines":`, `"Lines":{"deal_steps":{"Parent":"deals","Link":"des_dea_fk","Position":"des_position"},"kit_parts":{"Parent":"kits","Link":"kip_kit_fk","Position":"kip_position"},"order_lines":`,
-		`{"name":"oln_price"`, f("oln_kit_fk", "integer", optional) + `,{"name":"oln_price"`,
+		`{"name":"oln_price"`, f("oln_kit_fk", "integer", optional) + `,` + f("oln_kit_terms", "string", `,"derived":true`+optional) + `,{"name":"oln_price"`,
 		`"Promotions":{"Resource":"deals"`, `"Promotions":{"Resource":"deals","Steps":{"Lines":"deal_steps","Buy":"des_buy","Amount":"des_amount","Percent":"des_off","Off":"des_less"},"Bundles":{"Resource":"kits","Active":"kit_on","Price":"kit_price","Percent":"kit_less","Parts":"kit_parts","Item":"kip_god_fk","Quantity":"kip_count","Optional":"kip_extra"}`,
-		`"Offer":"oln_deal"`, `"Offer":"oln_deal","Bundle":"oln_kit_fk","Item":"oln_god_fk"`,
+		`"Offer":"oln_deal"`, `"Offer":"oln_deal","Bundle":"oln_kit_fk","Item":"oln_god_fk","Terms":"oln_kit_terms"`,
 	}, more...)...)
 }
 
@@ -40,6 +40,7 @@ func TestBundleRules(t *testing.T) {
 		{`"Bundle":"oln_kit_fk"`, `"Bundle":"oln_god_fk"`, "optional link to kits"},
 		{`"Item":"oln_god_fk"`, `"Item":"oln_knd_fk"`, "what a bundle is made of"},
 		{`"Parts":"kit_parts"`, `"Parts":"deal_steps"`, "made of"},
+		{`"Terms":"oln_kit_terms"`, `"Terms":"oln_name"`, "derived and optional text"},
 		{`"Price":"kit_price"`, `"Price":"kit_less"`, "has to be optional"},
 		{`"Percent":"kit_less"`, `"Percent":"kit_on"`, `cannot use "kit_on"`},
 		{`"Optional":"kip_extra"`, `"Optional":"kip_count"`, `cannot use "kip_count"`},
@@ -111,6 +112,10 @@ func TestPromotionSteps(t *testing.T) {
 	a.is(a.order("", `{"oln_god_fk":3,"oln_count":19}`), 3, 19, 190)
 	a.is(a.order("", `{"oln_god_fk":3,"oln_count":20}`), 3, 20, 190)
 	a.is(a.order("", `{"oln_god_fk":3,"oln_count":50}`), 3, 50, 460)
+	// On top of others the step that gives most counts too, whatever their order.
+	a.do("PATCH", fmt.Sprintf("/api/deals/%d", deal+2), `{"dea_version":1,"dea_on":false}`, 200)
+	a.made("deals", "dea", `{"dea_name":"Odd","dea_top":true,"dea_buy":10,"dea_off":20,"deal_steps":[{"des_buy":50,"des_off":5}]}`)
+	a.is(a.order("", `{"oln_god_fk":3,"oln_count":50}`), 3, 50, 400)
 	for _, x := range [][2]string{
 		{`"dea_off":5,"deal_steps":[{"des_off":20}]`, "from how many units"},
 		{`"dea_off":5,"deal_steps":[{"des_buy":5,"des_less":20}]`, "needs a percentage"},
@@ -183,9 +188,25 @@ func TestBundles(t *testing.T) {
 			t.Error(line, got)
 		}
 	}
+	// Who changes a bundle does not change the documents that have it.
+	kept := a.order("", fmt.Sprintf(`{"oln_kit_fk":%d}`, set))
+	a.do("PATCH", fmt.Sprintf("/api/kits/%d", set), `{"kit_version":1,"kit_price":50,"kit_parts":[{"kip_god_fk":1,"kip_count":5}]}`, 200)
+	l = a.lines(kept)
+	a.do("PATCH", fmt.Sprintf("/api/orders/%d", kept), fmt.Sprintf(`{"ord_version":%v,"order_lines":[{"oln_id":%v},{"oln_id":%v},{"oln_id":%v},{"oln_god_fk":3,"oln_count":1}]}`, a.one(fmt.Sprintf("orders/%d", kept))["ord_version"], l[0]["oln_id"], l[1]["oln_id"], l[2]["oln_id"]), 200)
+	total = 0
+	for _, l := range a.lines(kept)[:3] {
+		total += l["oln_amount"].(float64)
+	}
+	if fmt.Sprintf("%.2f", total) != "269.99" {
+		t.Error("after a change of the bundle it costs", total, a.lines(kept))
+	}
+	a.do("PATCH", fmt.Sprintf("/api/kits/%d", set), `{"kit_version":2,"kit_price":299.99,"kit_parts":[{"kip_god_fk":1},{"kip_god_fk":2},{"kip_god_fk":3,"kip_count":3}]}`, 200)
+
+	has(t, a.do("POST", "/api/kits", `{"kit_name":"Free","kit_price":0,"kit_parts":[{"kip_god_fk":1}]}`, 422), "more than 0")
 	has(t, a.do("POST", "/api/kits", `{"kit_name":"None","kit_parts":[{"kip_god_fk":1,"kip_extra":true}]}`, 422), "always comes with it")
 	refused(fmt.Sprintf(`{"oln_kit_fk":%d,"oln_count":1.5}`, set), "whole number")
-	a.do("PATCH", fmt.Sprintf("/api/kits/%d", set), `{"kit_version":1,"kit_on":false}`, 200)
+	a.do("PATCH", fmt.Sprintf("/api/kits/%d", set), `{"kit_version":3,"kit_on":false}`, 200)
+	refused(part(1, 1), "not in use")
 	refused(fmt.Sprintf(`{"oln_kit_fk":%d}`, set), "not in use")
 	o.CheckOnly = true
 	b, e := bk.Open(o)

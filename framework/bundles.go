@@ -2,6 +2,7 @@ package binnenkern
 
 import (
 	"cmp"
+	"encoding/json"
 	"fmt"
 	"maps"
 	"math"
@@ -41,8 +42,8 @@ type Bundles struct {
 }
 
 // BundleCopy tells where a copied line finds its bundle, its product and how many
-// pieces it is about.
-type BundleCopy struct{ Bundle, Item, Units string }
+// pieces it is about. Terms leads to what the bundle was then.
+type BundleCopy struct{ Bundle, Item, Units, Terms string }
 
 func (a *Engine) checkPromotionSteps() error {
 	p := a.config.Promotions
@@ -68,6 +69,9 @@ func (a *Engine) checkPromotionSteps() error {
 		}
 		if f := child.field(l.Bundle); f == nil || f.Ref != c.Resource || !f.Optional || f.Derived {
 			return fmt.Errorf("%q has to be an optional link to %s", l.Bundle, c.Resource)
+		}
+		if f := child.field(l.Terms); f == nil || f.Type != "string" || !f.Derived || !f.Optional || f.Limit > 0 || f.From != "" || f.Follows != "" || f.Formula != "" {
+			return fmt.Errorf("%q has to be a derived and optional text without a limit", l.Terms)
 		}
 		parts := a.resource(c.Parts)
 		if f := child.field(l.Item); f == nil || parts == nil || parts.field(c.Item) == nil || f.Ref == "" || f.Ref != parts.field(c.Item).Ref {
@@ -103,7 +107,8 @@ func (a *Engine) checkPromotionSteps() error {
 		bundle, _ := a.trace(child, x.Bundle)
 		item, _ := a.trace(child, x.Item)
 		units, _ := a.trace(child, x.Units)
-		if bundle == nil || bundle.Ref != c.Resource || item == nil || item.Ref != parts.field(c.Item).Ref || units == nil || units.Type != "number" {
+		terms, _ := a.trace(child, x.Terms)
+		if terms == nil || terms.Type != "string" || bundle == nil || bundle.Ref != c.Resource || item == nil || item.Ref != parts.field(c.Item).Ref || units == nil || units.Type != "number" {
 			return fmt.Errorf("%s cannot copy a bundle from these fields", route)
 		}
 	}
@@ -150,9 +155,66 @@ func (a *Engine) stepped(s *State, list []Row) []Row {
 
 // bundlePart is what one bundle needs of a product, in pieces.
 type bundlePart struct {
-	item     any
-	units    float64
-	optional bool
+	Item     any     `json:"item"`
+	Units    float64 `json:"units"`
+	Optional bool    `json:"extra,omitempty"`
+}
+
+// bundleTerms is what a bundle was when it came on a document, which keeps it
+// when somebody changes the bundle. Without a price the percentage counts.
+type bundleTerms struct {
+	Name    string       `json:"name"`
+	Price   *float64     `json:"price,omitempty"`
+	Percent float64      `json:"percent,omitempty"`
+	Parts   []bundlePart `json:"parts"`
+}
+
+func (a *Engine) bundleNow(s *State, id int) *bundleTerms {
+	c := a.config.Promotions.Bundles
+	r, x := a.resource(c.Resource), s.find(c.Resource, id)
+	if x == nil {
+		return nil
+	}
+	t := &bundleTerms{Name: a.recordTitle(*r, x), Parts: a.bundleParts(s, id)}
+	if n, ok := x[r.field(c.Price).Key].(float64); ok {
+		t.Price = &n
+	}
+	t.Percent, _ = x[r.field(c.Percent).Key].(float64)
+	return t
+}
+
+func (t *bundleTerms) has(item any) bool {
+	return t != nil && slices.ContainsFunc(t.Parts, func(p bundlePart) bool { return p.Item == item })
+}
+
+func readTerms(text any) *bundleTerms {
+	t := &bundleTerms{}
+	if x, _ := text.(string); x == "" || json.Unmarshal([]byte(x), t) != nil || len(t.Parts) == 0 {
+		return nil
+	}
+	return t
+}
+
+// bundleTerms gives what each bundle on a document is there. That is what it was
+// when it came there, unless somebody added a product that it got since then.
+func (a *Engine) bundleTerms(s *State, l PromotionLines, child *Resource, rows []Row) map[int]*bundleTerms {
+	out := map[int]*bundleTerms{}
+	if l.Bundle == "" {
+		return out
+	}
+	key, item, terms := child.field(l.Bundle).Key, child.field(l.Item).Key, child.field(l.Terms).Key
+	for _, x := range rows {
+		if id := num(x[key]); id > 0 && out[id] == nil {
+			out[id] = readTerms(x[terms])
+		}
+	}
+	for _, id := range slices.Sorted(maps.Keys(out)) {
+		now := a.bundleNow(s, id)
+		if out[id] == nil || slices.ContainsFunc(rows, func(x Row) bool { return num(x[key]) == id && !out[id].has(x[item]) && now.has(x[item]) }) {
+			out[id] = now
+		}
+	}
+	return out
 }
 
 func (a *Engine) bundleParts(s *State, id int) []bundlePart {
@@ -162,10 +224,10 @@ func (a *Engine) bundleParts(s *State, id int) []bundlePart {
 	var out []bundlePart
 	for _, x := range a.lineRows(*s, c.Parts, id) {
 		n, _ := x[units].(float64)
-		p := bundlePart{item: x[r.field(c.Item).Key], units: n, optional: c.Optional != "" && x[r.field(c.Optional).Key] == true}
-		if i := slices.IndexFunc(out, func(y bundlePart) bool { return y.item == p.item && y.optional == p.optional }); i >= 0 {
-			out[i].units += n
-		} else if n > 0 && p.item != nil {
+		p := bundlePart{Item: x[r.field(c.Item).Key], Units: n, Optional: c.Optional != "" && x[r.field(c.Optional).Key] == true}
+		if i := slices.IndexFunc(out, func(y bundlePart) bool { return y.Item == p.Item && y.Optional == p.Optional }); i >= 0 {
+			out[i].Units += n
+		} else if n > 0 && p.Item != nil {
 			out = append(out, p)
 		}
 	}
@@ -176,8 +238,8 @@ func (a *Engine) bundleParts(s *State, id int) []bundlePart {
 func bundlesIn(parts []bundlePart, has map[any]float64) float64 {
 	n := math.Inf(1)
 	for _, p := range parts {
-		if !p.optional {
-			n = min(n, math.Floor(has[p.item]/p.units+tiny))
+		if !p.Optional {
+			n = min(n, math.Floor(has[p.Item]/p.Units+tiny))
 		}
 	}
 	if math.IsInf(n, 1) {
@@ -187,23 +249,39 @@ func bundlesIn(parts []bundlePart, has map[any]float64) float64 {
 }
 
 // unpacked replaces a line that only names a bundle by a line for each part of
-// it that is needed.
-func (a *Engine) unpacked(s *State, route string, list []Row) ([]Row, error) {
+// it that is needed. A bundle that is not in use stays where it is already.
+func (a *Engine) unpacked(s *State, route string, id int, list []Row) ([]Row, error) {
 	p := a.config.Promotions
 	if p == nil || p.Lines[route].Bundle == "" {
 		return list, nil
 	}
 	l, c, child := p.Lines[route], p.Bundles, a.resource(route)
 	parts := a.resource(c.Parts)
+	there := map[int]bool{}
+	if id > 0 {
+		for _, x := range a.lineRows(*s, route, id) {
+			there[num(x[child.field(l.Bundle).Key])] = true
+		}
+	}
 	var out []Row
 	for i, item := range list {
-		if item[l.Bundle] == nil || item[l.Item] != nil || num(item[child.prefix()+"_id"]) > 0 {
+		if item[l.Bundle] == nil {
 			out = append(out, item)
 			continue
 		}
 		x := s.find(c.Resource, num(item[l.Bundle]))
+		_, chosen := item[l.Item]
+		chosen = chosen || num(item[child.prefix()+"_id"]) > 0
+		if chosen && (x == nil || there[num(x["id"])]) {
+			out = append(out, item)
+			continue
+		}
 		if x == nil || x[a.resource(c.Resource).field(c.Active).Key] != true {
 			return nil, fmt.Errorf("line %d: this bundle is not in use", i+1)
+		}
+		if chosen {
+			out = append(out, item)
+			continue
 		}
 		count := 1.0
 		if v, given := item[l.Quantity]; given {
@@ -239,9 +317,8 @@ func (a *Engine) unpacked(s *State, route string, list []Row) ([]Row, error) {
 // giveBundles gives the lines of each bundle the discount with which they cost
 // together what the bundle costs. What the customer pays already counts when
 // that is less. Pieces of a bundle do not count for a promotion.
-func (a *Engine) giveBundles(s *State, l PromotionLines, child *Resource, list []*goods) {
-	c := a.config.Promotions.Bundles
-	if c == nil || l.Bundle == "" {
+func (a *Engine) giveBundles(s *State, l PromotionLines, child *Resource, list []*goods, terms map[int]*bundleTerms) {
+	if l.Bundle == "" {
 		return
 	}
 	key, item := child.field(l.Bundle).Key, child.field(l.Item).Key
@@ -251,32 +328,30 @@ func (a *Engine) giveBundles(s *State, l PromotionLines, child *Resource, list [
 			groups[id] = append(groups[id], g)
 		}
 	}
-	r := a.resource(c.Resource)
 	for _, id := range slices.Sorted(maps.Keys(groups)) {
-		x, parts, has := s.find(c.Resource, id), a.bundleParts(s, id), map[any]float64{}
-		if x == nil {
+		t, has := terms[id], map[any]float64{}
+		if t == nil {
 			continue
 		}
 		for _, g := range groups[id] {
 			has[g.row[item]] += g.units
 		}
-		count := bundlesIn(parts, has)
+		count := bundlesIn(t.Parts, has)
 		if count <= 0 {
 			continue
 		}
-		price, fixed := x[r.field(c.Price).Key].(float64)
-		less := decimal(x[r.field(c.Percent).Key])
+		fixed, less := t.Price != nil, decimal(t.Percent)
 		if !fixed && less.Sign() <= 0 {
 			continue
 		}
 		need := map[any]float64{}
-		for _, p := range parts {
-			if p.optional {
+		for _, p := range t.Parts {
+			if p.Optional {
 				if !fixed {
-					need[p.item] = math.Inf(1)
+					need[p.Item] = math.Inf(1)
 				}
 			} else {
-				need[p.item] += p.units * count
+				need[p.Item] += p.Units * count
 			}
 		}
 		// used is the piece of a line that is in the bundle, whole what the line
@@ -309,7 +384,7 @@ func (a *Engine) giveBundles(s *State, l PromotionLines, child *Resource, list [
 			lines = append(lines, t)
 		}
 		if fixed && len(lines) > 0 {
-			to = new(big.Rat).Mul(decimal(price), new(big.Rat).SetFloat64(count))
+			to = new(big.Rat).Mul(decimal(*t.Price), new(big.Rat).SetFloat64(count))
 			to = cents(to.Quo(to, new(big.Rat).SetFloat64(lines[0].worth)), lines[0].places)
 			if to.Cmp(now) < 0 {
 				// Each line takes its part of what is still left, so the last one takes
@@ -343,18 +418,29 @@ func (a *Engine) giveBundles(s *State, l PromotionLines, child *Resource, list [
 	}
 }
 
-// unbundled takes a line out of a bundle when its product is no part of it.
-func (a *Engine) unbundled(s *State, l PromotionLines, child *Resource, rows []Row) (bool, error) {
+// unbundled takes a line out of a bundle when its product is no part of it. The
+// others keep what the bundle is.
+func (a *Engine) unbundled(s *State, l PromotionLines, child *Resource, rows []Row, terms map[int]*bundleTerms) (bool, error) {
 	if l.Bundle == "" {
 		return false, nil
 	}
 	moved := false
 	for i, x := range rows {
-		id := num(x[child.field(l.Bundle).Key])
-		if id == 0 || slices.ContainsFunc(a.bundleParts(s, id), func(p bundlePart) bool { return p.item == x[child.field(l.Item).Key] }) {
+		id, had := num(x[child.field(l.Bundle).Key]), x[child.field(l.Terms).Key]
+		if id == 0 && had == nil {
 			continue
 		}
-		if _, e := a.applyOperation(s, *child, num(x["id"]), Row{child.prefix() + "_version": x["version"], l.Bundle: nil}, false, "@lines"); e != nil {
+		values := Row{child.prefix() + "_version": x["version"]}
+		if t := terms[id]; t.has(x[child.field(l.Item).Key]) {
+			text := string(encode(t))
+			if had == text {
+				continue
+			}
+			values[l.Terms] = text
+		} else {
+			values[l.Bundle], values[l.Terms] = nil, nil
+		}
+		if _, e := a.applyOperation(s, *child, num(x["id"]), values, false, "@lines"); e != nil {
 			return moved, fmt.Errorf("line %d: %w", i+1, e)
 		}
 		moved = true
@@ -363,20 +449,21 @@ func (a *Engine) unbundled(s *State, l PromotionLines, child *Resource, rows []R
 }
 
 // bundled puts the lines of a document that belong to one bundle together, at
-// the place of the first. Count is how many whole bundles there are. A line by
-// itself, and those of a bundle that is not whole, come with a count of 0. The
-// name is part of the document, so everybody who sees the document sees it.
+// the place of the first. Count is how many whole bundles there are. Whole says
+// that the lines are exactly those, so that they have one price. An extra part, a
+// line by itself and those of a bundle that is not complete come with a count of
+// 0. The name is part of the document, so everybody who sees that sees it.
 func (v *view) bundled(route string, rows []Row) []Row {
 	main := v.a.main()
 	var out []Row
-	alone := func(x Row) { out = append(out, Row{"count": 0.0, "bundle": nil, "rows": []Row{x}}) }
+	alone := func(x Row) { out = append(out, Row{"count": 0.0, "whole": false, "bundle": nil, "rows": []Row{x}}) }
 	p := main.config.Promotions
 	child := main.resource(route)
 	var copied BundleCopy
 	if child != nil && p != nil && p.Bundles != nil {
 		copied = p.Bundles.Copies[route]
 		if l := p.Lines[route]; l.Bundle != "" {
-			copied = BundleCopy{l.Bundle, l.Item, l.Quantity}
+			copied = BundleCopy{l.Bundle, l.Item, l.Quantity, l.Terms}
 		}
 	}
 	if copied.Bundle == "" {
@@ -410,9 +497,13 @@ func (v *view) bundled(route string, rows []Row) []Row {
 			if place != i {
 				continue
 			}
-			has := map[any]float64{}
+			has, needed := map[any]float64{}, map[any]float64{}
+			var t *bundleTerms
 			for _, x := range groups[b] {
 				line := main.state.find(route, num(x[id]))
+				if t == nil {
+					t = readTerms(main.follow(child, line, copied.Terms))
+				}
 				n, _ := main.follow(child, line, copied.Units).(float64)
 				if f := child.field(p.Lines[route].Size); f != nil {
 					size, _ := line[f.Key].(float64)
@@ -420,12 +511,33 @@ func (v *view) bundled(route string, rows []Row) []Row {
 				}
 				has[main.follow(child, line, copied.Item)] += n
 			}
-			if count := bundlesIn(main.bundleParts(&main.state, b), has); count > 0 {
-				whole = append(whole, Row{"count": count, "bundle": float64(b), "name": main.recordTitle(*main.resource(p.Bundles.Resource), main.state.find(p.Bundles.Resource, b)), "rows": groups[b]})
-				continue
+			if t == nil {
+				t = main.bundleNow(&main.state, b)
 			}
+			count := 0.0
+			if t != nil {
+				count = bundlesIn(t.Parts, has)
+				for _, y := range t.Parts {
+					if !y.Optional {
+						needed[y.Item] += y.Units * count
+					}
+				}
+			}
+			var parts, others []Row
+			exact := true
 			for _, x := range groups[b] {
-				whole = append(whole, Row{"count": 0.0, "bundle": nil, "rows": []Row{x}})
+				item := main.follow(child, main.state.find(route, num(x[id])), copied.Item)
+				if needed[item] > 0 {
+					parts, exact = append(parts, x), exact && math.Abs(needed[item]-has[item]) <= tiny
+				} else {
+					others = append(others, x)
+				}
+			}
+			if len(parts) > 0 {
+				whole = append(whole, Row{"count": count, "whole": exact, "bundle": float64(b), "name": t.Name, "rows": parts})
+			}
+			for _, x := range others {
+				whole = append(whole, Row{"count": 0.0, "whole": false, "bundle": nil, "rows": []Row{x}})
 			}
 		}
 	}
@@ -440,8 +552,12 @@ func (a *Engine) sound(s *State, r Resource, id int) error {
 		return nil
 	}
 	if c := p.Bundles; c != nil && r.Route == c.Resource {
-		if !slices.ContainsFunc(a.bundleParts(s, id), func(x bundlePart) bool { return !x.optional }) {
+		if !slices.ContainsFunc(a.bundleParts(s, id), func(x bundlePart) bool { return !x.Optional }) {
 			return fmt.Errorf("a bundle needs at least one part that always comes with it")
+		}
+		x, of := s.find(r.Route, id), a.resource(r.Route)
+		if n, ok := x[of.field(c.Price).Key].(float64); ok && n <= 0 {
+			return fmt.Errorf("%s: enter more than 0, or leave it empty to take a percentage off", of.field(c.Price).Label)
 		}
 		return nil
 	}
@@ -504,15 +620,20 @@ func (v *view) nextSteps(route string, id any) []Row {
 				continue
 			}
 			units, value, worth := 0.0, 0.0, 1.0
+			_, top := main.onTop([]Row{deal})
 			for _, line := range rows {
-				if fits, _ := main.covers(l.Covers, deal, child, line); !fits || l.Bundle != "" && line[child.field(l.Bundle).Key] != nil {
+				if fits, _ := main.covers(l.Covers, deal, child, line); !fits || len(top) == 0 && l.Bundle != "" && line[child.field(l.Bundle).Key] != nil {
 					continue
 				}
 				if l.Worth != "" {
 					worth = read(line, l.Worth)
 				}
 				n := read(line, l.Quantity)
-				units, value = units+n*read(line, l.Size), value+n*read(line, l.Price)*worth
+				cost := n * read(line, l.Price) * worth
+				if less, _ := line[child.field(l.Percent).Key].(float64); len(top) > 0 {
+					cost *= 1 - less/100
+				}
+				units, value = units+n*read(line, l.Size), value+cost
 			}
 			if units <= tiny {
 				continue
@@ -526,7 +647,23 @@ func (v *view) nextSteps(route string, id any) []Row {
 			}
 			now := 0.0
 			var next Row
-			for _, y := range main.stepped(&main.state, []Row{deal}) {
+			steps := main.stepped(&main.state, []Row{deal})
+			if len(top) > 0 {
+				// What the lines cost has this discount in it already. It counts from
+				// what they cost before that.
+				best, full := 0.0, value
+				for _, y := range steps {
+					before := value + main.offOf(y)
+					if main.offOf(deal) <= 0 && gives(y) < 100 {
+						before = value / (1 - gives(y)/100)
+					}
+					if gives(y) > best && units+tiny >= of(y, p.Buy) && before+0.005 >= of(y, p.Amount) {
+						best, full = gives(y), before
+					}
+				}
+				value = full
+			}
+			for _, y := range steps {
 				if units+tiny >= of(y, p.Buy) && value+0.005 >= of(y, p.Amount) {
 					now = max(now, gives(y))
 				} else if next == nil && gives(y) > now {

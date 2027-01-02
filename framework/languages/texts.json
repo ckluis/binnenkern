@@ -3484,6 +3484,7 @@
   "{1}: choose another kind of record",
   "{1}: choose {2} to {3}",
   "{1}: enter 0 to {2} days",
+  "{1}: enter more than 0, or leave it empty to take a percentage off",
   "{1}: there is no amount called {2}",
   "{1}: this goes more than {2} levels deep",
   "{1}: this service cannot narrow a list",

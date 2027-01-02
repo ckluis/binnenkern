@@ -151,7 +151,10 @@ func (a *Engine) relate(s *State, route string, id, other int, word string, remo
 	if look(from, to); had == nil && k.Inverse == "" {
 		look(to, from)
 	}
-	if had != nil && len(gap) > 0 && num(had[list.field(c.Gap).Key]) != gap[0] {
+	if had != nil && len(gap) > 0 {
+		if num(had[list.field(c.Gap).Key]) == gap[0] {
+			return nil
+		}
 		if _, e := a.applyOperation(s, list, num(had["id"]), Row{list.prefix() + "_version": had["version"], c.Gap: float64(gap[0])}, false, relationAction); e != nil {
 			return e
 		}

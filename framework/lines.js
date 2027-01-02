@@ -193,8 +193,8 @@
   place.replaceChildren()
   if(!select.value)return
   try{
-   const found=one('[data-grid]',await page(pageBase+select.dataset.gridFrom.replace('{id}',encodeURIComponent(select.value))))
-   if(found&&grid.isConnected&&select.selectedOptions[0]){place.replaceChildren(...found.childNodes);one('[data-fill]',place)?.focus()}
+   const asked=select.value,found=one('[data-grid]',await page(pageBase+select.dataset.gridFrom.replace('{id}',encodeURIComponent(select.value))))
+   if(found&&grid.isConnected&&select.selectedOptions[0]&&select.value===asked){place.replaceChildren(...found.childNodes);one('[data-fill]',place)?.focus()}
   }catch{notice(say('The server did not answer. Choose it again.'))}
  }
  // One amount covers several lines in order, and the lines add up to it.

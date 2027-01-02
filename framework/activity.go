@@ -91,10 +91,14 @@ func (a *Engine) lineDifferences(route string, before, now []Row) []any {
 	for _, x := range before {
 		was[num(x["id"])] = x
 	}
+	terms := ""
+	if p := a.config.Promotions; p != nil {
+		terms = p.Lines[route].Terms
+	}
 	whole := func(x Row) map[string]any {
 		out := map[string]any{}
 		for _, f := range r.Fields {
-			if v := x[f.Key]; v != nil && f.Formula == "" && !f.Private && !f.historyExcluded() && f.Name != l.Link && f.Name != l.Position && f.Key != "version" {
+			if v := x[f.Key]; v != nil && f.Formula == "" && !f.Private && !f.historyExcluded() && f.Name != l.Link && f.Name != l.Position && f.Name != terms && f.Key != "version" {
 				out[f.Name] = remembered(v)
 			}
 		}

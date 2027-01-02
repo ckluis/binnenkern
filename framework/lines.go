@@ -230,7 +230,7 @@ func (a *Engine) saveDocument(s *State, r Resource, id int, input Row, runRule b
 	}
 	if action == "" {
 		for route, list := range lines {
-			if list, e = a.unpacked(s, route, list); e != nil {
+			if list, e = a.unpacked(s, route, id, list); e != nil {
 				return nil, e
 			}
 			lines[route] = list
@@ -725,7 +725,11 @@ func (a *Engine) lineValues(res *Resource, form url.Values) (Row, map[string][]i
 		list := []Row{}
 		for _, i := range slices.Sorted(maps.Keys(rows)) {
 			row := rows[i]
-			blank, open := true, false
+			blank, open, emptied := true, false, false
+			bundle, item := "", ""
+			if p := a.config.Promotions; p != nil {
+				bundle, item = p.Lines[route].Bundle, p.Lines[route].Item
+			}
 			for k := range row {
 				f := child.field(k)
 				if f == nil {
@@ -736,10 +740,11 @@ func (a *Engine) lineValues(res *Resource, form url.Values) (Row, map[string][]i
 					open = true
 				}
 				if v == "" {
+					emptied = emptied || k == item
 					if !f.Optional {
 						delete(row, k)
 					}
-				} else if f.Key != "id" && (f.Default == nil || v != plain(f.Default)) && !(f.None != "" && v == "0") {
+				} else if k != bundle && f.Key != "id" && (f.Default == nil || v != plain(f.Default)) && !(f.None != "" && v == "0") {
 					blank = false
 				}
 			}
@@ -749,6 +754,10 @@ func (a *Engine) lineValues(res *Resource, form url.Values) (Row, map[string][]i
 			values, e := valuesFor(child, row)
 			if e != nil {
 				return nil, nil, fmt.Errorf("%w on line %d", e, i+1)
+			}
+			if bundle != "" && emptied {
+				// Somebody took the product out, so this is no bundle to unpack.
+				values[item] = nil
 			}
 			list = append(list, values)
 			places[route] = append(places[route], i)

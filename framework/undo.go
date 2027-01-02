@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"maps"
 	"net/http"
+	"slices"
 )
 
 // A page that sends this header learns with the answer how to take the change
@@ -63,14 +64,15 @@ func (a *Engine) asTheyAre(route string, rows any) map[int]Row {
 	return out
 }
 
-// waysBack lists what all of a batch did to each record that it changed, also
-// what followed from another one in it.
+// waysBack lists what a batch did to each picked record, also to one that was
+// refused itself and moved along with another.
 func (a *Engine) waysBack(route string, before map[int]Row, done []Row) (back []Row) {
-	for _, x := range done {
-		if was := before[num(x["id"])]; was != nil {
-			if way := a.wayBack(route, was); way != nil {
-				back = append(back, way)
-			}
+	if len(done) == 0 {
+		return nil
+	}
+	for _, id := range slices.Sorted(maps.Keys(before)) {
+		if way := a.wayBack(route, before[id]); way != nil {
+			back = append(back, way)
 		}
 	}
 	return back

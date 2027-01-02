@@ -3191,5 +3191,6 @@
   "this relation has no days in between": "لا توجد أيام فاصلة في هذه العلاقة",
   "enter 0 to {1} days": "أدخل من 0 إلى {1} يومًا",
   "{1}: enter 0 to {2} days": "{1}: أدخل من 0 إلى {2} يومًا",
-  "{1} has to be after {2}, when the days after {3} have passed": "يجب أن يكون {1} بعد {2}، عندما تمر الأيام التي تلي {3}"
+  "{1} has to be after {2}, when the days after {3} have passed": "يجب أن يكون {1} بعد {2}، عندما تمر الأيام التي تلي {3}",
+  "{1}: enter more than 0, or leave it empty to take a percentage off": "{1}: أدخل أكثر من 0، أو اتركه فارغًا لخصم نسبة مئوية"
 }

@@ -68,10 +68,12 @@ type PromotionLines struct {
 	Party  string `json:"Party,omitempty"`
 	Counts string `json:"Counts,omitempty"`
 	// Bundle links a line to the bundle it is a part of, Item to its product, and
-	// Unit to what its quantity counts.
+	// Unit to what its quantity counts. Terms is a derived text in which the line
+	// keeps what the bundle was when it came on the document.
 	Bundle string `json:"Bundle,omitempty"`
 	Item   string `json:"Item,omitempty"`
 	Unit   string `json:"Unit,omitempty"`
+	Terms  string `json:"Terms,omitempty"`
 }
 
 func (a *Engine) checkPromotions() error {
@@ -443,7 +445,8 @@ func (a *Engine) promote(s *State, r Resource, doc Row, given map[string][]Row) 
 			continue
 		}
 		child := a.resource(route)
-		out, e := a.unbundled(s, l, child, rows)
+		terms := a.bundleTerms(s, l, child, rows)
+		out, e := a.unbundled(s, l, child, rows, terms)
 		if e != nil {
 			return moved, e
 		}
@@ -485,7 +488,7 @@ func (a *Engine) promote(s *State, r Resource, doc Row, given map[string][]Row) 
 		}
 		running := a.promoted(s, l, &r, doc, argString(rows[0], child.field(l.Day).Key))
 		running, top := a.onTop(a.stepped(s, running))
-		a.giveBundles(s, l, child, list)
+		a.giveBundles(s, l, child, list, terms)
 		if s.single {
 			// A list of prices shows what one costs, without an amount off a whole
 			// order.

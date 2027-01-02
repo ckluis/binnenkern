@@ -294,15 +294,19 @@ func cents(n *big.Rat, places int) *big.Rat {
 func (a *Engine) addOnTop(l PromotionLines, top []Row, child *Resource, list []*topped) {
 	p := a.config.Promotions
 	r := a.resource(p.Resource)
-	// Of the steps of one promotion only the last one that is reached counts.
+	// Of the steps of one promotion only the one that gives most counts.
+	gives := func(x Row) float64 {
+		n, _ := x[r.field(p.Percent).Key].(float64)
+		return cmp.Or(a.offOf(x), n)
+	}
 	reached := map[any]int{}
 	for i, x := range top {
-		if a.reachesStep(l, x, child, list) {
+		if best, ok := reached[x["id"]]; a.reachesStep(l, x, child, list) && (!ok || gives(x) > gives(top[best])) {
 			reached[x["id"]] = i
 		}
 	}
 	for i, x := range top {
-		if last, ok := reached[x["id"]]; ok && i < last {
+		if best, ok := reached[x["id"]]; ok && i != best {
 			continue
 		}
 		of := func(name string) float64 { n, _ := x[r.field(name).Key].(float64); return n }

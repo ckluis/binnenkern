@@ -3541,5 +3541,6 @@
   "this relation has no days in between": "bij deze relatie horen geen dagen ertussen",
   "enter 0 to {1} days": "voer 0 tot {1} dagen in",
   "{1}: enter 0 to {2} days": "{1}: voer 0 tot {2} dagen in",
-  "{1} has to be after {2}, when the days after {3} have passed": "{1} moet na {2} zijn, als de dagen na {3} voorbij zijn"
+  "{1} has to be after {2}, when the days after {3} have passed": "{1} moet na {2} zijn, als de dagen na {3} voorbij zijn",
+  "{1}: enter more than 0, or leave it empty to take a percentage off": "{1}: voer meer dan 0 in, of laat het leeg om een percentage korting te geven"
 }
