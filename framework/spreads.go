@@ -580,7 +580,7 @@ func (a *Engine) book(s *State, b *Booking, doc *Resource, x Row, through, extra
 		return 0, nil
 	}
 	id, key := num(x["id"]), doc.field(d.Through).Key
-	if last, ok := dated(x[key]); ok && day.Before(last) && !b.All {
+	if last, ok := dated(x[key]); ok && day.Before(last) && (!b.All || p.Interest != "") {
 		if b.Behind {
 			return 0, nil
 		}

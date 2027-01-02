@@ -457,7 +457,7 @@ With `Interest` on the plan, each part pays back a piece of an amount and the in
 - Payments fall on the day of the month of `Opens`, the first payment, or one period after `Start` when it is empty. A loan that pays on the 31st pays on the last day of a shorter month.
 - On the record, `Payment` is kept as what is paid the next time, and `Interest` as all interest that is still to come.
 - The action that books a part may take the amount and the interest as inputs, for when the bank took something else. The rest is planned again.
-- `Undo` lets an action set the last booked part to `Reversed`. It stays in the list, and the same payment is planned again.
+- `Undo` lets an action set the last booked part to `Reversed`. It stays in the list, and the same payment is planned again. A schedule would book that one at once, so let the workflow mark the loan, and leave marked loans out of the view that the schedule follows.
 
 Something extra is booked beside the plan, with the interest through that day:
 

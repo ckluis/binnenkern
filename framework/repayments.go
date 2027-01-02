@@ -88,12 +88,14 @@ func (a *Engine) payOff(p Spread, r, doc *Resource, x Row, booked []Row, cut tim
 	period := big.NewRat(int64(every), 12)
 	fixed := cents(evenPayment(left, new(big.Rat).Mul(rate, period), n-k))
 	if how == "payment" && len(booked) > 0 {
-		// Rounding must not change the payment by a cent every month.
+		// What rounding leaves goes to the last payment and changes no other.
 		last := booked[len(booked)-1]
 		paid := decimal(last[amountOf.Key])
 		was := new(big.Rat).Add(paid, yearly(new(big.Rat).Add(left, paid), period))
 		if t, ok := dated(last[r.field(p.Date).Key]); ok && k > 0 && t.Equal(day(k-1)) {
-			if gap := new(big.Rat).Sub(was, fixed); gap.Abs(gap).Cmp(big.NewRat(1, 100)) <= 0 {
+			gap := new(big.Rat).Sub(was, fixed)
+			gap.Mul(gap.Abs(gap), big.NewRat(int64(n-k), 1))
+			if gap.Cmp(new(big.Rat).Mul(oneStep(amountOf.Unit), big.NewRat(int64(n), 1))) <= 0 {
 				fixed = was
 			}
 		}
@@ -135,6 +137,15 @@ func (a *Engine) payOff(p Spread, r, doc *Resource, x Row, booked []Row, cut tim
 	return out
 }
 
+// oneStep is the smallest amount of a currency, such as a cent or a whole yen.
+func oneStep(unit string) *big.Rat {
+	n := big.NewRat(1, 1)
+	for range moneyScale(unit) {
+		n.Quo(n, big.NewRat(10, 1))
+	}
+	return n
+}
+
 // evenPayment is what pays back an amount with its interest in n equal parts.
 func evenPayment(left, rate *big.Rat, n int) *big.Rat {
 	if i, _ := rate.Float64(); i > 0 && n > 0 {
@@ -172,7 +183,12 @@ func (a *Engine) bookExtra(s *State, b *Booking, p Spread, r, doc *Resource, x R
 			break
 		}
 		if !item.cut {
-			return nil, fmt.Errorf("book the one of %s first", readableDay(dayText(item.to)))
+			// A closed month can have moved it to a later day.
+			next := item.to
+			if list := a.layOut(s, p, r, doc, x, booked, time.Time{}); len(list) > 0 {
+				next = list[0].to
+			}
+			return nil, fmt.Errorf("book the one of %s first", readableDay(dayText(next)))
 		}
 		one = &item
 	}
@@ -185,9 +201,14 @@ func (a *Engine) bookExtra(s *State, b *Booking, p Spread, r, doc *Resource, x R
 func (a *Engine) bookedBack(s *State, r Resource, p Spread, x Row) error {
 	date, link, doc := r.field(p.Date).Key, r.field(p.Link).Key, a.resource(r.field(p.Link).Ref)
 	place, last := r.field(p.Position).Key, 0
+	var before Row
 	for _, y := range s.where(r.Route, link, x[link]) {
-		if y[r.field(p.Status).Key] == partBooked {
-			last = max(last, num(y[place]))
+		if y[r.field(p.Status).Key] != partBooked {
+			continue
+		}
+		last = max(last, num(y[place]))
+		if num(y[place]) < num(x[place]) && (before == nil || num(y[place]) > num(before[place])) {
+			before = y
 		}
 	}
 	if num(x[place]) != last {
@@ -197,14 +218,10 @@ func (a *Engine) bookedBack(s *State, r Resource, p Spread, x Row) error {
 	if y == nil {
 		return missing
 	}
+	// It is booked through the one before it, or not at all.
 	var through any
-	if from, ok := dated(x[r.field(p.From).Key]); ok {
-		if argString(x, r.field(p.From).Key) != argString(x, date) {
-			from = from.AddDate(0, 0, -1)
-		}
-		if start, ok := dated(y[doc.field(p.Document.Start).Key]); ok && from.After(start) {
-			through = dayText(from)
-		}
+	if before != nil {
+		through = before[date]
 	}
 	y[doc.field(p.Document.Through).Key] = through
 	a.touch(*doc, y)

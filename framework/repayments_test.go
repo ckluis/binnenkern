@@ -193,4 +193,37 @@ func TestLoansArePaidBack(t *testing.T) {
 	add(`"thg_price":1000,"thg_start":"2026-09-15","thg_months":4,"thg_method":"By hand","thg_rate":12`)
 	d.post("boss", "/api/closings", `{"clo_end":"2026-11-30"}`, 200)
 	is("closed", plan(7), "26-12-15 0+30=1000, 27-01-15 1000+10=0")
+	patch(7, `"thg_rest":100`)
+	if s := do("sell", 7, `,"enx_date":"2026-12-10"`, 422); !strings.Contains(s, "Dec 15, 2026 first") {
+		t.Fatal(s)
+	}
+
+	// A payment with the interest of a single day comes back as it was.
+	add(`"thg_price":1200,"thg_start":"2026-12-01","thg_months":4,"thg_rate":12,"thg_rest":300`)
+	do("sell", 8, `,"enx_date":"2026-12-31"`, 200)
+	is("a day before", plan(8), "*26-12-31 300+11.84=900, 27-01-01 225+0.3=675, 27-02-01 225+6.75=450, 27-03-01 225+4.5=225, 27-04-01 225+2.25=0")
+	do("book", next(8), "", 200)
+	do("back", num(parts(8)[1]["id"]), "", 200)
+	is("a day before, back", plan(8), "*26-12-31 300+11.84=900, 27-01-01 225+0.3=675, 27-02-01 225+6.75=450, 27-03-01 225+4.5=225, 27-04-01 225+2.25=0")
+	do("book", next(8), "", 200)
+	patch(8, `"thg_rest":100`)
+	do("sell", 8, `,"enx_date":"2027-01-02"`, 200)
+	do("back", num(parts(8)[2]["id"]), "", 200)
+	is("a day after, back", plan(8), "*26-12-31 300+11.84=900, *27-01-01 225+0.3=675, 27-02-01 225+6.75=450, 27-03-01 225+4.5=225, 27-04-01 225+2.25=0")
+	// Nothing is paid back before what is booked already.
+	do("finish", 8, "", 422)
+
+	// Over five years the payment stays the same too. The last one takes what
+	// rounding left.
+	add(`"thg_price":25000,"thg_start":"2026-12-05","thg_months":60,"thg_method":"Falling","thg_rate":5`)
+	for i := range 60 {
+		x := a.state.find("parts", next(9))
+		if pay := tidy(x["amount"].(float64) + x["interest"].(float64)); i < 59 && pay != 471.78 || pay < 471 || pay > 473 {
+			t.Errorf("payment %d became %v", i+1, pay)
+		}
+		do("book", next(9), "", 200)
+	}
+	if thing(9)["value"] != 0.0 {
+		t.Error(thing(9))
+	}
 }
